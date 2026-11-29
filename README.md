@@ -104,4 +104,5 @@ polished just before their milestone starts.
 ## Licence
 
 Owned by the author. The suite crates FDC builds on carry the MIT License with the OpenAI/Anthropic Rider. Code lifted
-from them keeps that rider in FDC's LICENSE (plan §29.7). Release stays internal through M4 (ODR-07).
+from them keeps that rider in FDC's LICENSE (plan §29.7). The plan and research are public; ODR-07 keeps the gym,
+its binaries and runnable receipts internal through M4.
