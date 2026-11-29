@@ -100,3 +100,6 @@ session scratchpad; no cargo builds (host load ~70-130 on 36 cores); sibling rep
   `licence_permissions.toml` (App. H.10) and refusal 521 withdrawn (521 is a SUB-SAFE spare); the operator-only
   schedule scenario is retired. Beads: BD-001 closed; its 4 edges removed; rider gate text removed from all 417
   beads. All plan checkers clean on `assemble.py --check --fresh`.
+- 2026-11-29: private GitHub repo https://github.com/Dicklesworthstone/franken_deathcare (import commit 6d265e8);
+  README.md, .gitignore, CHANGELOG.md added. planning/brenner/.git (empty bootstrap repo, no commits) renamed to
+  .git.brenner-bootstrap so its files are tracked; nothing deleted.
