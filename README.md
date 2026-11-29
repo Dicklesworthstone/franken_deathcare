@@ -103,6 +103,6 @@ polished just before their milestone starts.
 
 ## Licence
 
-Owned by the author. The suite crates FDC builds on carry the MIT License with the OpenAI/Anthropic Rider. Code lifted
-from them keeps that rider in FDC's LICENSE (plan §29.7). The plan and research are public; ODR-07 keeps the gym,
-its binaries and runnable receipts internal through M4.
+[MIT License with the OpenAI/Anthropic Rider](LICENSE), the same licence as FrankenSim and the rest of the franken
+suite. Copyright (c) 2026 Jeffrey Emanuel. Any distribution of this work or a derivative must include the rider
+unmodified.
