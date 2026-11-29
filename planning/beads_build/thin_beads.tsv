@@ -1,0 +1,56 @@
+BD-012	BD-012: Custody-cell LedgerWriter, hash chain, L-01
+BD-013	BD-013: Lab harness bin; `xtask lab-run`
+BD-017	BD-017: [H] Curator's pooled-care reads: ON §53(2), FL 497, TX 712
+BD-029	BD-029: Lexicon; 12 golden flags without setters
+BD-047	BD-047: Edition sources as snapshotter rows
+BD-049	BD-049: Register cells: custody, case, space, contract, trust
+BD-052	BD-052: Synthetic decedent generator (ids only)
+BD-061	BD-061: Forecast verbs; `tape show\|status`
+BD-064	BD-064: [H] M0 exit record; allowlist
+BD-067	BD-067: Effect FSM: AgentEffect vs HumanAct
+BD-071	BD-071: Scorecard; proof appended before scoring
+BD-072	BD-072: COI walls, consent registry, their verbs
+BD-086	BD-086: FS-1 family: 8 homes, TX, 100%-trust member
+BD-088	BD-088: Bilateral legs, dual TagDigest, CustodyUnknown
+BD-089	BD-089: Legal clocks from edition rows; deadlines
+BD-092	BD-092: EDRS-outage and authd-outage modes
+BD-098	BD-098: Ops verbs: plan, check, card, reserve, trade
+BD-105	BD-105: `gpl` verbs
+BD-113	BD-113: Trust and care verbs
+BD-136	BD-136: [H] M1 exit record; allowlist
+BD-140	BD-140: `fdcared`: region tree and CLI socket
+BD-141	BD-141: Mandates and plan lines
+BD-154	BD-154: `cemetery develop\|recognize\|estate` verbs
+BD-159	BD-159: `custody trace --late` after outages
+BD-162	BD-162: FA slot verbs; `fa reconcile --key`
+BD-166	BD-166: `xtask fa-head-rehearsal`, weekly from M2
+BD-168	BD-168: `finance explain\|compile` linked by key
+BD-178	BD-178: Registry graph and routing in ingest
+BD-180	BD-180: Workbench: BL-5 + ActPacket (D9)
+BD-189	BD-189: [H] M2 exit record; allowlist
+BD-193	BD-193: Shadow month through the signed outbox
+BD-205	BD-205: [H] M3 exit record; allowlist
+BD-208	BD-208: FS-3 reduced rung; measured request cost
+BD-210	BD-210: Pack consolidation citing book certificates
+BD-215	BD-215: Pooled dispatch or retort class at L3 in Sim
+BD-225	BD-225: Airlock row for the `fdcare-ingest` bin
+BD-226	BD-226: Walking skeleton v0 on stubs
+BD-227	BD-227: M0 evidence bundle manifest, claim map
+BD-228	BD-228: Access gaps, revisions, data rights, rule topics
+BD-229	BD-229: [H] Further M0 OPEN rulings (§39.2)
+BD-245	BD-245: `cash quality --view` dimensions
+BD-250	BD-250: `xtask evidence bundle`; the M1 bundle
+BD-251	BD-251: Skeleton v1 on real kernels
+BD-255	BD-255: [H] Further M1 OPEN rulings (§39.3)
+BD-257	BD-257: `StrategicReceipt`, three matched arms
+BD-262	BD-262: Acquisition opportunities; `atlas acquire`
+BD-271	BD-271: Mutual aid; `ops aid`, `ops resilience`
+BD-296	BD-296: [H] Further M2 OPEN rulings (§39.4)
+BD-300	BD-300: Service and acquisition reads
+BD-302	BD-302: [H] Further M3 OPEN rulings (§39.5)
+BD-305	BD-305: S0 `fdcare-core::{ids, count}` (§9.4)
+BD-310	BD-310: `monitor show`, `investigate open\|show`
+BD-311	BD-311: Custody, eligibility, deadline, discrepancy, exposure view
+BD-312	BD-312: `atlas reconcile`, `demand mix show`, `demand benchmark list`
+BD-313	BD-313: `workforce coverage\|credential\|roster\|compare`
+BD-316	BD-316: Preneed, obligations and backlog verbs

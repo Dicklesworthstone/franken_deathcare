@@ -1,0 +1,48 @@
+fdc-program-upi.1.49	BD-047: Edition sources as snapshotter rows
+fdc-program-upi.1.50	BD-048: L3 coverage map; no row ⇒ Indeterminate
+fdc-program-upi.1.51	BD-049: Register cells: custody, case, space, contract, trust
+fdc-program-upi.1.52	BD-050: Two-leg custody transitions; no ActRecord constructor
+fdc-program-upi.1.53	BD-051: Queue, cooler and trade known answers
+fdc-program-upi.1.54	BD-052: Synthetic decedent generator (ids only)
+fdc-program-upi.1.55	BD-053: [H] Red team attacks the sealer
+fdc-program-upi.1.56	BD-054: Envelope FMT-ENV-1 with epistemic summary
+fdc-program-upi.1.57	BD-055: CLI, completions, robot-docs from `verbs.toml`
+fdc-program-upi.1.58	BD-056: Orientation: triage, next, capabilities, doctor
+fdc-program-upi.1.59	BD-057: `world list\|open\|show`; unbound 345, Real 308
+fdc-program-upi.1.60	BD-058: M0 reads, §7–§12: claims, ledger
+fdc-program-upi.1.61	BD-059: Data verbs and `public reproduce`
+fdc-program-upi.1.62	BD-060: Scope, stack and rider verbs
+fdc-program-upi.1.63	BD-061: Forecast verbs; `tape show\|status`
+fdc-program-upi.1.64	BD-062: Data OPENs due in M0
+fdc-program-upi.1.65	BD-063: TX rows enter the edition, labelled
+fdc-program-upi.1.66	BD-219: Scoring domain; no clip after resolution
+fdc-program-upi.1.67	BD-220: Exceptional-scalar goldens on two ISAs
+fdc-program-upi.1.68	BD-221: Generated plan snippets checked against source
+fdc-program-upi.1.69	BD-222: CDC adapter editions; flag and floor rules
+fdc-program-upi.1.70	BD-223: Terms arm, drop-one mutants, lineage fixtures
+fdc-program-upi.1.71	BD-224: Sealer frames (FMT-SEALER-1), timing arm
+fdc-program-upi.1.72	BD-225: Airlock row for the `fdcare-ingest` bin
+fdc-program-upi.1.73	BD-226: Walking skeleton v0 on stubs
+fdc-program-upi.1.74	BD-227: M0 evidence bundle manifest, claim map
+fdc-program-upi.1.75	BD-306: M0 reads, §13–§14: atlas, demand
+fdc-program-upi.1.76	BD-308: M0 reads, §24: law and rules
+fdc-program-upi.1.77	BD-228: Access gaps, revisions, data rights, rule topics
+fdc-program-upi.1.78	BD-229: [H] Further M0 OPEN rulings (§39.2)
+fdc-program-upi.1.79	BD-307: M0 reads, §15–§16: case, custody, ops
+fdc-program-upi.1.80	E2E WP-02 · M0: Workspace, toolchain, stack and scope control composed end to end
+fdc-program-upi.1.81	E2E WP-03 · M0: Lifts and the upstream-ask register composed end to end
+fdc-program-upi.1.82	E2E WP-04 · M0: Runtime, the lab harness and the one `Cx` composed end to end
+fdc-program-upi.1.83	E2E WP-05 · M0: Registries, refusals and the no-claim lexicon composed end to end
+fdc-program-upi.1.84	E2E WP-06 · M0: Units, money, time, claims and supports composed end to end
+fdc-program-upi.1.85	E2E WP-07 · M0: Ledger, determinism, forecast registry and tape composed end to end
+fdc-program-upi.1.86	E2E WP-08 · M0: Public-data lane, Day-1 snapshots and the issuer mirror composed end to end
+fdc-program-upi.1.87	E2E WP-09 · M0: National atlas and demand composed end to end
+fdc-program-upi.1.88	E2E WP-10 · M0: Law editions, coverage, verification and statute watch composed end to end
+fdc-program-upi.1.89	E2E WP-11 · M0: Reserved acts, worlds and Sim agency composed end to end
+fdc-program-upi.1.90	E2E WP-12 · M0: Sealer, HumanActModel and red team composed end to end
+fdc-program-upi.1.91	E2E WP-13 · M0: Case, custody, clocks and interlocks composed end to end
+fdc-program-upi.1.92	E2E WP-14 · M0: Operations, the reservation register and A′ composed end to end
+fdc-program-upi.1.93	E2E WP-23 · M0: Agent surface and the fresh-agent gate composed end to end
+fdc-program-upi.1.94	E2E WP-37 · M0: T-H: suite contract and evidence exchange composed end to end
+fdc-program-upi.1.95	E2E WP-38 · M0: Decisive demonstrations and the walking skeleton composed end to end
+fdc-program-upi.1.96	BD-064: [H] M0 exit record; allowlist

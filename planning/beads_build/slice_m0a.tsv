@@ -1,0 +1,48 @@
+fdc-program-upi.1.1	BD-002: Workspace: 10 M0 shells incl. xtask; ingest shell; toolchain
+fdc-program-upi.1.2	Shared e2e harness: xtask e2e and the JSONL test-log schema
+fdc-program-upi.1.3	BD-001: [H] OPEN-LIC-1a permission record (agents, lab runs)
+fdc-program-upi.1.4	BD-003: [H] Day-1 vintage capture of every §10.4 lane
+fdc-program-upi.1.5	BD-004: [H] Verifier route at M0 (ODR-06)
+fdc-program-upi.1.6	BD-005: TX statute fetch: clocks, waiting, signers, ch. 154
+fdc-program-upi.1.7	BD-006: SCI FY2025 roll-forward from pinned cells
+fdc-program-upi.1.8	BD-007: Registry files and generator
+fdc-program-upi.1.9	BD-008: Reserved-act seed: ADJ-2 union, D5 objection
+fdc-program-upi.1.10	BD-009: Day-1 snapshotter `fdcare-ingest::snapshot`
+fdc-program-upi.1.11	BD-010: Sealer skeleton: own crate, OS user, frames
+fdc-program-upi.1.12	BD-011: asupersync `=0.7.0`: regions, KernelCtl
+fdc-program-upi.1.13	BD-012: Custody-cell LedgerWriter, hash chain, L-01
+fdc-program-upi.1.14	BD-013: Lab harness bin; `xtask lab-run`
+fdc-program-upi.1.15	BD-014: GATE-AS-RUN-01 (a1): cancel, panic per await
+fdc-program-upi.1.16	BD-015: GATE-AS-RUN-01 (a2): seeded kills
+fdc-program-upi.1.17	BD-016: GATE-AS-RUN-01 (b): EpisodeRegion lifecycle
+fdc-program-upi.1.18	BD-017: [H] Curator's pooled-care reads: ON §53(2), FL 497, TX 712
+fdc-program-upi.1.19	BD-018: [H] M0 owner rulings
+fdc-program-upi.1.20	BD-019: Scope, layer and contract checks
+fdc-program-upi.1.21	BD-020: Stack lock, `stack drift`, `check-cx\|closure`
+fdc-program-upi.1.22	BD-021: Feature parity: `xtask check-features`
+fdc-program-upi.1.23	BD-022: Lifts L-02…L-04; origin archive, receipt
+fdc-program-upi.1.24	BD-023: Capability, macaroon and IO-denial assertions
+fdc-program-upi.1.25	BD-024: Upstream-ask register (FMT-ASK-1)
+fdc-program-upi.1.26	BD-025: `Qty`, bases, i128 money; refuse, never convert
+fdc-program-upi.1.27	BD-026: DcInstant, legal clocks, quad-temporal stamps
+fdc-program-upi.1.28	BD-305: S0 `fdcare-core::{ids, count}` (§9.4)
+fdc-program-upi.1.29	BD-027: Claim algebra NL-1…NL-20; L-05 lift
+fdc-program-upi.1.30	BD-028: Refusal types, exit families, `why <code>`
+fdc-program-upi.1.31	BD-029: Lexicon; 12 golden flags without setters
+fdc-program-upi.1.32	BD-030: Constant sources and MMWR table
+fdc-program-upi.1.33	BD-031: CAS, segments, register-before-resolve, replay
+fdc-program-upi.1.34	BD-032: Witness and anchor receipts (git anchor)
+fdc-program-upi.1.35	BD-033: Forecast registry and vintage tape
+fdc-program-upi.1.36	BD-034: Freeze §12.4 formats (ADR-LEDGER-03)
+fdc-program-upi.1.37	BD-035: Lane × sink matrix registry, 224 labelled cells
+fdc-program-upi.1.38	BD-036: Licence lanes, the firewall
+fdc-program-upi.1.39	BD-037: Twelve planted snapshot faults
+fdc-program-upi.1.40	BD-038: WONDER county × month TSV lane
+fdc-program-upi.1.41	BD-039: StatCan 13-10-0768 monthly lane with `Stale`
+fdc-program-upi.1.42	BD-040: EDGAR issuer mirror, 9M-2026 cells
+fdc-program-upi.1.43	BD-041: DECIDE-PUB-01 registered (blind Q4-2026)
+fdc-program-upi.1.44	BD-042: SCI KPI-vector registration, witnessed
+fdc-program-upi.1.45	BD-043: Tabular skeleton: AssetbaseCore and AssetbaseOdbl
+fdc-program-upi.1.46	BD-044: Gaps census and ignorance map (FMT-ATLAS-2)
+fdc-program-upi.1.47	BD-045: Vintage importer, chain-ladder, suppression
+fdc-program-upi.1.48	BD-046: Edition kernel, FMT-EDITION-1, TX Synthetic

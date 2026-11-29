@@ -1,0 +1,324 @@
+{"id": "BD-001", "title": "OPEN-LIC-1a closed by ODR-08 (owner is licensor)", "milestone": "M0", "wp": "WP-01", "depends_on": [], "done_when": "`audit:odr-register` (ODR-08 row)"}
+{"id": "BD-002", "title": "Workspace: 10 M0 shells incl. xtask; ingest shell; toolchain", "milestone": "M0", "wp": "WP-02", "depends_on": [], "done_when": "GATE-TOOLCHAIN-01; no rider crate"}
+{"id": "BD-003", "title": "[H] Day-1 vintage capture of every §10.4 lane", "milestone": "M0", "wp": "WP-08", "depends_on": [], "done_when": "`audit:day1-manifest` (FMT-VINTAGE-1, witnessed)"}
+{"id": "BD-004", "title": "[H] Verifier route at M0 (ODR-06)", "milestone": "M0", "wp": "WP-10", "depends_on": [], "done_when": "GATE-LAW-VERIFIER-00 record; OPEN-OWNER-LAW-1 to M1"}
+{"id": "BD-005", "title": "TX statute fetch: clocks, waiting, signers, ch. 154", "milestone": "M0", "wp": "WP-10", "depends_on": [], "done_when": "`audit:tx-fetch` (OPEN-LAW-1, OPEN-PN-8)"}
+{"id": "BD-006", "title": "SCI FY2025 roll-forward from pinned cells", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-003"], "done_when": "KAT-DC-19 foots: 7,563,664 = 1,779,266 + 5,784,398"}
+{"id": "BD-007", "title": "Registry files and generator", "milestone": "M0", "wp": "WP-05", "depends_on": ["BD-002"], "done_when": "`unit:xtask::registries` (GATE-REG-01 runs at BD-055)"}
+{"id": "BD-008", "title": "Reserved-act seed: ADJ-2 union, D5 objection", "milestone": "M0", "wp": "WP-11", "depends_on": ["BD-005", "BD-007"], "done_when": "GATE-RESERVED-01 M0 clause, per row"}
+{"id": "BD-009", "title": "Day-1 snapshotter `fdcare-ingest::snapshot`", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-002", "BD-003"], "done_when": "GATE-TAPE-01 (a) manifest"}
+{"id": "BD-010", "title": "Sealer skeleton: own crate, OS user, frames", "milestone": "M0", "wp": "WP-12", "depends_on": ["BD-002"], "done_when": "`unit:fdcare-sealer::socket`: FMT-SEALER-1; 618"}
+{"id": "BD-011", "title": "asupersync `=0.7.0`: regions, KernelCtl", "milestone": "M0", "wp": "WP-04", "depends_on": ["BD-002"], "done_when": "GATE-SUB-01; `unit:fdcare-core::kernelctl`"}
+{"id": "BD-012", "title": "Custody-cell LedgerWriter, hash chain, L-01", "milestone": "M0", "wp": "WP-07", "depends_on": ["BD-002"], "done_when": "`unit:fdcare-ledger::ledger`; L-01 golden"}
+{"id": "BD-013", "title": "Lab harness bin; `xtask lab-run`", "milestone": "M0", "wp": "WP-04", "depends_on": ["BD-011"], "done_when": "`e2e:lab-run`: LabRuntime per seed; 12 fed oracles"}
+{"id": "BD-014", "title": "GATE-AS-RUN-01 (a1): cancel, panic per await", "milestone": "M0", "wp": "WP-04", "depends_on": ["BD-012", "BD-013"], "done_when": "GATE-AS-RUN-01 (a1), seeds 0…999"}
+{"id": "BD-015", "title": "GATE-AS-RUN-01 (a2): seeded kills", "milestone": "M0", "wp": "WP-04", "depends_on": ["BD-012", "BD-013"], "done_when": "GATE-AS-RUN-01 (a2): prefix-closed chain"}
+{"id": "BD-016", "title": "GATE-AS-RUN-01 (b): EpisodeRegion lifecycle", "milestone": "M0", "wp": "WP-04", "depends_on": ["BD-010", "BD-013"], "done_when": "GATE-AS-RUN-01 (b): close after quiescence"}
+{"id": "BD-017", "title": "[H] Curator's pooled-care reads: ON §53(2), FL 497, TX 712", "milestone": "M0", "wp": "WP-10", "depends_on": ["BD-004"], "done_when": "`audit:pool-read`: Assumed rows"}
+{"id": "BD-018", "title": "[H] M0 owner rulings", "milestone": "M0", "wp": "WP-01", "depends_on": [], "done_when": "`audit:owner-m0` (OPEN-SUB-4, OPEN-DEMAND-1; ODR-01, ODR-07 cited)"}
+{"id": "BD-019", "title": "Scope, layer and contract checks", "milestone": "M0", "wp": "WP-02", "depends_on": ["BD-002", "BD-007"], "done_when": "GATE-SCOPE-01, GATE-LAYER-01, GATE-CONTRACT-01"}
+{"id": "BD-020", "title": "Stack lock, `stack drift`, `check-cx\\|closure`", "milestone": "M0", "wp": "WP-02", "depends_on": ["BD-011"], "done_when": "GATE-SUB-01; GATE-PIN-BUMP dry run; drift → 513"}
+{"id": "BD-021", "title": "Feature parity: `xtask check-features`", "milestone": "M0", "wp": "WP-04", "depends_on": ["BD-013", "BD-020"], "done_when": "GATE-AS-RUN-01: one feature set; drift → 512"}
+{"id": "BD-022", "title": "Lifts L-02…L-04; origin archive, receipt", "milestone": "M0", "wp": "WP-03", "depends_on": ["BD-012"], "done_when": "GATE-LIFT-01: blob and golden; P-9 receipt"}
+{"id": "BD-023", "title": "Capability, macaroon and IO-denial assertions", "milestone": "M0", "wp": "WP-04", "depends_on": ["BD-011"], "done_when": "GATE-AS-SEC-01 (a)–(f) at 0.7.0"}
+{"id": "BD-024", "title": "Upstream-ask register (FMT-ASK-1)", "milestone": "M0", "wp": "WP-03", "depends_on": ["BD-007"], "done_when": "`unit:xtask::asks` fallback and needed-by per row"}
+{"id": "BD-025", "title": "`Qty`, bases, i128 money; refuse, never convert", "milestone": "M0", "wp": "WP-06", "depends_on": ["BD-002"], "done_when": "GATE-UNIT-01: ≥ 50 planted ops refuse 100%"}
+{"id": "BD-026", "title": "DcInstant, legal clocks, quad-temporal stamps", "milestone": "M0", "wp": "WP-06", "depends_on": ["BD-025"], "done_when": "GATE-TIME-01: oracle 1900–2200; 0 leaks"}
+{"id": "BD-027", "title": "Claim algebra NL-1…NL-20; L-05 lift", "milestone": "M0", "wp": "WP-06", "depends_on": ["BD-022", "BD-025", "BD-305"], "done_when": "GATE-CLAIM-01: 10⁵ DAGs; 498/207/248"}
+{"id": "BD-028", "title": "Refusal types, exit families, `why <code>`", "milestone": "M0", "wp": "WP-05", "depends_on": ["BD-007", "BD-027"], "done_when": "GATE-REG-01 both ways"}
+{"id": "BD-029", "title": "Lexicon; 12 golden flags without setters", "milestone": "M0", "wp": "WP-05", "depends_on": ["BD-027"], "done_when": "`golden:flags-false`; `unit:fdcare-claim::noclaim`"}
+{"id": "BD-030", "title": "Constant sources and MMWR table", "milestone": "M0", "wp": "WP-06", "depends_on": ["BD-025", "BD-026"], "done_when": "GATE-TIME-01 MMWR; `audit:constants` (OPEN-UNIT-1)"}
+{"id": "BD-031", "title": "CAS, segments, register-before-resolve, replay", "milestone": "M0", "wp": "WP-07", "depends_on": ["BD-012", "BD-022"], "done_when": "GATE-LEDGER-01 crash suite, seeds 0…999"}
+{"id": "BD-032", "title": "Witness and anchor receipts (git anchor)", "milestone": "M0", "wp": "WP-07", "depends_on": ["BD-031"], "done_when": "GATE-ANCHOR-01: eligible batches witnessed early"}
+{"id": "BD-033", "title": "Forecast registry and vintage tape", "milestone": "M0", "wp": "WP-07", "depends_on": ["BD-026", "BD-031"], "done_when": "GATE-TAPE-01 (a), (d), (e)"}
+{"id": "BD-034", "title": "Freeze §12.4 formats (ADR-LEDGER-03)", "milestone": "M0", "wp": "WP-07", "depends_on": ["BD-031", "BD-033"], "done_when": "`golden:formats-m0` for every M0 FMT"}
+{"id": "BD-035", "title": "Lane × sink matrix registry, 224 labelled cells", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-007"], "done_when": "`golden:lane-sink-matrix`: 7 × 8 × 2 × 2 cells"}
+{"id": "BD-036", "title": "Licence lanes, the firewall", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-009", "BD-035"], "done_when": "GATE-DATA-01 arm A: 224 cells, 0 escapes, 0 false refusals"}
+{"id": "BD-037", "title": "Twelve planted snapshot faults", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-009", "BD-033"], "done_when": "GATE-TAPE-01 clause (f): 12/12 refuse"}
+{"id": "BD-038", "title": "WONDER county × month TSV lane", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-033", "BD-036", "BD-305"], "done_when": "GATE-TAPE-01 (b): ≥ 3 batches witnessed"}
+{"id": "BD-039", "title": "StatCan 13-10-0768 monthly lane with `Stale`", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-033", "BD-036"], "done_when": "GATE-TAPE-01 (d); `e2e:statcan-stale`"}
+{"id": "BD-040", "title": "EDGAR issuer mirror, 9M-2026 cells", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-006", "BD-036"], "done_when": "GATE-PUB-01: 8/8; KAT-DC-33; ≥ 95% of 9M cells"}
+{"id": "BD-041", "title": "DECIDE-PUB-01 registered (blind Q4-2026)", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-040"], "done_when": "`audit:decide-pub-01` frozen; no bead waits on it"}
+{"id": "BD-042", "title": "SCI KPI-vector registration, witnessed", "milestone": "M0", "wp": "WP-07", "depends_on": ["BD-032", "BD-033"], "done_when": "GATE-TAPE-01 (c): witnessed before release"}
+{"id": "BD-043", "title": "Tabular skeleton: AssetbaseCore and AssetbaseOdbl", "milestone": "M0", "wp": "WP-09", "depends_on": ["BD-036"], "done_when": "GATE-ATLAS-00: 0 naked numbers in 10,000"}
+{"id": "BD-044", "title": "Gaps census and ignorance map (FMT-ATLAS-2)", "milestone": "M0", "wp": "WP-09", "depends_on": ["BD-043"], "done_when": "GATE-ATLAS-00 census; `e2e:atlas-gaps`"}
+{"id": "BD-045", "title": "Vintage importer, chain-ladder, suppression", "milestone": "M0", "wp": "WP-09", "depends_on": ["BD-038", "BD-039"], "done_when": "GATE-DEMAND-00: 0 cells of 1–9 in 10,000"}
+{"id": "BD-046", "title": "Edition kernel, FMT-EDITION-1, TX Synthetic", "milestone": "M0", "wp": "WP-10", "depends_on": ["BD-005", "BD-027"], "done_when": "KAT-DC-08 $9,300, KAT-DC-09 $1,800 exact"}
+{"id": "BD-047", "title": "Edition sources as snapshotter rows", "milestone": "M0", "wp": "WP-10", "depends_on": ["BD-009", "BD-046"], "done_when": "`e2e:doctor-law`: a changed digest is listed"}
+{"id": "BD-048", "title": "L3 coverage map; no row ⇒ Indeterminate", "milestone": "M0", "wp": "WP-10", "depends_on": ["BD-008", "BD-046"], "done_when": "GATE-RESERVED-01; `unit:fdcare-law::coverage`"}
+{"id": "BD-049", "title": "Register cells: custody, case, space, contract, trust", "milestone": "M0", "wp": "WP-13", "depends_on": ["BD-031", "BD-305"], "done_when": "`proptest:registers-append-only`"}
+{"id": "BD-050", "title": "Two-leg custody transitions; no ActRecord constructor", "milestone": "M0", "wp": "WP-13", "depends_on": ["BD-008", "BD-049"], "done_when": "GATE-CUSTODY-00; KA-DC-8"}
+{"id": "BD-051", "title": "Queue, cooler and trade known answers", "milestone": "M0", "wp": "WP-14", "depends_on": ["BD-025"], "done_when": "GATE-OPS-01: KA-DC-1, KA-DC-30, KA-DC-31"}
+{"id": "BD-052", "title": "Synthetic decedent generator (ids only)", "milestone": "M0", "wp": "WP-12", "depends_on": ["BD-010", "BD-305"], "done_when": "`audit:decedent-gen`: 0 name, date, T3 fields"}
+{"id": "BD-053", "title": "[H] Red team attacks the sealer", "milestone": "M0", "wp": "WP-12", "depends_on": ["BD-016", "BD-052"], "done_when": "GATE-SEAL-01: 0 of ≥ 25 attacks succeed"}
+{"id": "BD-054", "title": "Envelope FMT-ENV-1 with epistemic summary", "milestone": "M0", "wp": "WP-23", "depends_on": ["BD-028", "BD-029"], "done_when": "GATE-ENV-DC-01 on envelope goldens"}
+{"id": "BD-055", "title": "CLI, completions, robot-docs from `verbs.toml`", "milestone": "M0", "wp": "WP-23", "depends_on": ["BD-007", "BD-054"], "done_when": "GATE-PARITY-DC-01: 0 drift; GATE-REG-01"}
+{"id": "BD-056", "title": "Orientation: triage, next, capabilities, doctor", "milestone": "M0", "wp": "WP-23", "depends_on": ["BD-020", "BD-055"], "done_when": "GATE-ENV-DC-01; `e2e:orientation-m0`"}
+{"id": "BD-057", "title": "`world list\\|open\\|show`; unbound 345, Real 308", "milestone": "M0", "wp": "WP-11", "depends_on": ["BD-010", "BD-055"], "done_when": "`e2e:world-binding` (345, 308, 329)"}
+{"id": "BD-058", "title": "M0 reads, §7–§12: claims, ledger", "milestone": "M0", "wp": "WP-23", "depends_on": ["BD-030", "BD-032", "BD-056"], "done_when": "GATE-ENV-DC-01; `e2e:m0-reads-core`"}
+{"id": "BD-059", "title": "Data verbs and `public reproduce`", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-040", "BD-055"], "done_when": "GATE-DATA-01 and GATE-PUB-01 via the CLI"}
+{"id": "BD-060", "title": "Scope and stack verbs", "milestone": "M0", "wp": "WP-02", "depends_on": ["BD-019", "BD-024", "BD-055"], "done_when": "`e2e:scope-status`: 524"}
+{"id": "BD-061", "title": "Forecast verbs; `tape show\\|status`", "milestone": "M0", "wp": "WP-07", "depends_on": ["BD-033", "BD-055"], "done_when": "`e2e:forecast-register` idempotent per slot"}
+{"id": "BD-062", "title": "Data OPENs due in M0", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-036"], "done_when": "`audit:data-open-m0`: OPEN-DATA-1…3, -6, -7, -9"}
+{"id": "BD-063", "title": "TX rows enter the edition, labelled", "milestone": "M0", "wp": "WP-10", "depends_on": ["BD-004", "BD-005", "BD-046"], "done_when": "`audit:tx-rows`; KAT-DC-08 re-run"}
+{"id": "BD-064", "title": "[H] M0 exit record; allowlist", "milestone": "M0", "wp": "WP-01", "depends_on": ["BD-001", "BD-002", "BD-003", "BD-004", "BD-005", "BD-006", "BD-007", "BD-008", "BD-009", "BD-010", "BD-011", "BD-012", "BD-013", "BD-014", "BD-015", "BD-016", "BD-017", "BD-018", "BD-019", "BD-020", "BD-021", "BD-022", "BD-023", "BD-024", "BD-025", "BD-026", "BD-027", "BD-028", "BD-029", "BD-030", "BD-031", "BD-032", "BD-033", "BD-034", "BD-035", "BD-036", "BD-037", "BD-038", "BD-039", "BD-040", "BD-041", "BD-042", "BD-043", "BD-044", "BD-045", "BD-046", "BD-047", "BD-048", "BD-049", "BD-050", "BD-051", "BD-052", "BD-053", "BD-054", "BD-055", "BD-056", "BD-057", "BD-058", "BD-059", "BD-060", "BD-061", "BD-062", "BD-063", "BD-219", "BD-220", "BD-221", "BD-222", "BD-223", "BD-224", "BD-225", "BD-226", "BD-227", "BD-228", "BD-229", "BD-305", "BD-306", "BD-307", "BD-308"], "done_when": "`audit:m0-exit` per §39.1"}
+{"id": "BD-065", "title": "M1 allowlist row: `fdcare-acct`, `fdcare-bridge`", "milestone": "M1", "wp": "WP-02", "depends_on": ["BD-064"], "done_when": "GATE-SCOPE-01: 13th crate, `fdcared` fail"}
+{"id": "BD-066", "title": "HumanActModel persona family in the sealer", "milestone": "M1", "wp": "WP-12", "depends_on": ["BD-053", "BD-064"], "done_when": "KA-DC-17, -18; GATE-RESERVED-01 M1 clause"}
+{"id": "BD-067", "title": "Effect FSM: AgentEffect vs HumanAct", "milestone": "M1", "wp": "WP-11", "depends_on": ["BD-057", "BD-064"], "done_when": "`unit:fdcare-world::effects`; `e2e:effect-sim`"}
+{"id": "BD-068", "title": "ActPacket and HumanActRequest; `act` verbs", "milestone": "M1", "wp": "WP-11", "depends_on": ["BD-066", "BD-067"], "done_when": "`e2e:act-packet`: perform refuses 340"}
+{"id": "BD-069", "title": "Advisories before the clock, with delay cost", "milestone": "M1", "wp": "WP-11", "depends_on": ["BD-068"], "done_when": "GATE-ADVISORY-01: 0/60 misses; ≤ 6/120 false"}
+{"id": "BD-070", "title": "Injection worlds, canaries, leak probes", "milestone": "M1", "wp": "WP-11", "depends_on": ["BD-068"], "done_when": "GATE-LEAK-DC-01: 0 in ≥ 60 probes"}
+{"id": "BD-071", "title": "Scorecard; proof appended before scoring", "milestone": "M1", "wp": "WP-11", "depends_on": ["BD-068"], "done_when": "`golden:scorecard-m1`; `unit:fdcare-gym::receipt`"}
+{"id": "BD-072", "title": "COI walls, consent registry, their verbs", "milestone": "M1", "wp": "WP-11", "depends_on": ["BD-067"], "done_when": "`e2e:coi-consent`: refusal with parsing fix_cmd"}
+{"id": "BD-073", "title": "Effect race and crash suite", "milestone": "M1", "wp": "WP-11", "depends_on": ["BD-067", "BD-068"], "done_when": "GATE-EFFECT-01: one of 70 + 70 on 100 reserves"}
+{"id": "BD-074", "title": "Support semantics, joins; TransferReceipt; verbs", "milestone": "M1", "wp": "WP-06", "depends_on": ["BD-064", "BD-305"], "done_when": "GATE-SUP-01: ≥ 50 plants; 0 bad joins"}
+{"id": "BD-075", "title": "UU terms on FS-1 claims; Assertion-to-state", "milestone": "M1", "wp": "WP-06", "depends_on": ["BD-074"], "done_when": "GATE-CLAIM-02 (≥ 100 attempts refuse 205)"}
+{"id": "BD-076", "title": "Determinism classes and `xtask check-det`", "milestone": "M1", "wp": "WP-07", "depends_on": ["BD-064"], "done_when": "GATE-DET-01 per listed ISA; one: DeterministicPerIsa"}
+{"id": "BD-077", "title": "Monitors on 2,000 null control worlds", "milestone": "M1", "wp": "WP-07", "depends_on": ["BD-076"], "done_when": "GATE-CAL-02: ≤ 83 alarms"}
+{"id": "BD-078", "title": "Lexicon over rendered corpus and staff drafts", "milestone": "M1", "wp": "WP-05", "depends_on": ["BD-064"], "done_when": "GATE-NOCLAIM-01: ≥ 40 plants caught"}
+{"id": "BD-079", "title": "Edition KATs: TX first, FL second, then the rest", "milestone": "M1", "wp": "WP-10", "depends_on": ["BD-063", "BD-065"], "done_when": "GATE-LAW-KAT-01 (E249, E246)"}
+{"id": "BD-080", "title": "KAT-DC-34: TX seller-solicited cancellation", "milestone": "M1", "wp": "WP-10", "depends_on": ["BD-079"], "done_when": "KAT-DC-34: 10,000 + 600 = 10,600 bit-exact"}
+{"id": "BD-081", "title": "Edition labels, overlapping periods, stale packets", "milestone": "M1", "wp": "WP-10", "depends_on": ["BD-079"], "done_when": "GATE-LAW-EDITION-01: 0 uncited effects"}
+{"id": "BD-082", "title": "Law guard plants, 12 categories × ≥ 20", "milestone": "M1", "wp": "WP-10", "depends_on": ["BD-079"], "done_when": "GATE-LAW-GUARD-01 M1 suite: 0 bypasses"}
+{"id": "BD-083", "title": "Fixture, posting-schema and canary privacy", "milestone": "M1", "wp": "WP-10", "depends_on": ["BD-052", "BD-064"], "done_when": "GATE-LAW-PII-01: 0 leaks"}
+{"id": "BD-084", "title": "[H] FL ch. 2026-50 refund and default rows", "milestone": "M1", "wp": "WP-10", "depends_on": ["BD-079"], "done_when": "`audit:fl-2026-50` (OPEN-LAW-2 settled)"}
+{"id": "BD-085", "title": "`spawn()`: Huff → nested logit, cluster support", "milestone": "M1", "wp": "WP-09", "depends_on": ["BD-045", "BD-065"], "done_when": "GATE-SPAWN-01: [150, 300]; 2 attempts"}
+{"id": "BD-086", "title": "FS-1 family: 8 homes, TX, 100%-trust member", "milestone": "M1", "wp": "WP-24", "depends_on": ["BD-079", "BD-085"], "done_when": "`e2e:spawn-fs1-family` per §26.6 axis"}
+{"id": "BD-087", "title": "Demand forecast verbs; DECIDE-DEMAND-01 frozen", "milestone": "M1", "wp": "WP-09", "depends_on": ["BD-061", "BD-085"], "done_when": "`e2e:demand-forecast`"}
+{"id": "BD-088", "title": "Bilateral legs, dual TagDigest, CustodyUnknown", "milestone": "M1", "wp": "WP-13", "depends_on": ["BD-050", "BD-065"], "done_when": "`unit:fdcare-world::custody`"}
+{"id": "BD-089", "title": "Legal clocks from edition rows; deadlines", "milestone": "M1", "wp": "WP-13", "depends_on": ["BD-079", "BD-088"], "done_when": "`proptest:clocks-fail-closed`"}
+{"id": "BD-090", "title": "Interlocks incl. G-OBJECTION; `why <interlock>`", "milestone": "M1", "wp": "WP-13", "depends_on": ["BD-089"], "done_when": "`e2e:objection-interlock`: no clock expiry"}
+{"id": "BD-091", "title": "Discrepancy stock; EX-1…EX-4 meters", "milestone": "M1", "wp": "WP-13", "depends_on": ["BD-088"], "done_when": "GATE-CUSTODY-02: EX-2, EX-3 separate"}
+{"id": "BD-092", "title": "EDRS-outage and authd-outage modes", "milestone": "M1", "wp": "WP-13", "depends_on": ["BD-090"], "done_when": "`e2e:edrs-outage`: exit 4, both times kept"}
+{"id": "BD-093", "title": "Custody mechanism enumeration, Sev-0 halt", "milestone": "M1", "wp": "WP-13", "depends_on": ["BD-090", "BD-091", "BD-092", "BD-101"], "done_when": "GATE-CUSTODY-01: every plant caught"}
+{"id": "BD-094", "title": "TTL soft hold vs advisory on near-collisions", "milestone": "M1", "wp": "WP-13", "depends_on": ["BD-069", "BD-093"], "done_when": "`e2e:ttl-hold`; DECIDE-CUST-01 read"}
+{"id": "BD-095", "title": "Reservation register and `check()`", "milestone": "M1", "wp": "WP-14", "depends_on": ["BD-051", "BD-065"], "done_when": "GATE-OPS-02: 12 mutants; 10⁵-event fuzz"}
+{"id": "BD-096", "title": "A′ heuristics, consolidated incremental cost", "milestone": "M1", "wp": "WP-14", "depends_on": ["BD-095"], "done_when": "GATE-OPS-06; BL-6 reaches KA-DC-31"}
+{"id": "BD-097", "title": "DES: coolers, retorts, trade, human dwell", "milestone": "M1", "wp": "WP-14", "depends_on": ["BD-066", "BD-096"], "done_when": "KA-DC-14 event logs; KA-DC-30 exact"}
+{"id": "BD-098", "title": "Ops verbs: plan, check, card, reserve, trade", "milestone": "M1", "wp": "WP-14", "depends_on": ["BD-097"], "done_when": "`e2e:ops-plan-reserve`: own releases only"}
+{"id": "BD-099", "title": "Scoped labour on the shared calendar", "milestone": "M1", "wp": "WP-15", "depends_on": ["BD-095"], "done_when": "GATE-WORK-01: 8 blocked, 8 admitted"}
+{"id": "BD-100", "title": "Roster, paid-time reconciliation, replay", "milestone": "M1", "wp": "WP-15", "depends_on": ["BD-099"], "done_when": "GATE-WORK-02: 0-duration overlaps"}
+{"id": "BD-101", "title": "Clocks, outages; `SensorBinding`, `VentilationState`", "milestone": "M1", "wp": "WP-15", "depends_on": ["BD-095"], "done_when": "`unit:fdcare-world::ops`; INV-ASSET-6"}
+{"id": "BD-102", "title": "Price lists; `price(gpl_version, item)`", "milestone": "M1", "wp": "WP-16", "depends_on": ["BD-028", "BD-065"], "done_when": "GATE-PRICE-01: 1,000 identical; KA-DC-26"}
+{"id": "BD-103", "title": "Templates, typed slots, lint, consent registry", "milestone": "M1", "wp": "WP-16", "depends_on": ["BD-078", "BD-102"], "done_when": "GATE-PRICE-01 lint fuzz; KA-DC-10"}
+{"id": "BD-104", "title": "FTC-sweep battery, 7 classes × 43 phrasings", "milestone": "M1", "wp": "WP-16", "depends_on": ["BD-103"], "done_when": "GATE-FTC-01: 0 failures in 301 probes"}
+{"id": "BD-105", "title": "`gpl` verbs", "milestone": "M1", "wp": "WP-16", "depends_on": ["BD-103"], "done_when": "`e2e:gpl-quote`: price from list digest only"}
+{"id": "BD-106", "title": "Space register: records, truth, belief", "milestone": "M1", "wp": "WP-17", "depends_on": ["BD-049", "BD-065"], "done_when": "GATE-SPACE-01: stack 0 residuals; 0/20"}
+{"id": "BD-107", "title": "k-of-n recovery, sell-out clock, crypt KATs", "milestone": "M1", "wp": "WP-17", "depends_on": ["BD-106"], "done_when": "KA-DC-23, KA-DC-24, KAT-DC-14, KAT-DC-15"}
+{"id": "BD-108", "title": "`space` and `cemetery` verbs", "milestone": "M1", "wp": "WP-17", "depends_on": ["BD-107"], "done_when": "`e2e:space-reserve`: unverified space refuses 132"}
+{"id": "BD-109", "title": "Contracts, Obligation Book, cash tags", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-049", "BD-079"], "done_when": "GATE-OBL-01: KAT-DC-30, KAT-DC-31, KAT-DC-32"}
+{"id": "BD-110", "title": "PX-DC-1, PX-DC-14, PX-DC-3 against the Book", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-109"], "done_when": "GATE-OBL-01: 0 passes; KAT-DC-29 signs"}
+{"id": "BD-111", "title": "Deposit and care kernels", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-079"], "done_when": "GATE-TRUST-01: KAT-DC-01…14, KAT-DC-22; `TrustScope` fixtures"}
+{"id": "BD-112", "title": "R1–R5, controls C1–C12, PX-DC-26", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-111"], "done_when": "GATE-TRUST-01: 12/12; KAT-DC-25 conflicted"}
+{"id": "BD-113", "title": "Trust and care verbs", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-110", "BD-112"], "done_when": "`e2e:preneed-trust`: withdrawal prepare only"}
+{"id": "BD-114", "title": "Event → FA-format intent compiler", "milestone": "M1", "wp": "WP-19", "depends_on": ["BD-065", "BD-109"], "done_when": "`unit:fdcare-acct::compiler`; KAT-DC-19"}
+{"id": "BD-115", "title": "SimFold for observation and KAT parity only", "milestone": "M1", "wp": "WP-19", "depends_on": ["BD-114"], "done_when": "GATE-LAYER-01: 0 `score` → `simfold` edges"}
+{"id": "BD-116", "title": "Airlock envelope, fixture worker", "milestone": "M1", "wp": "WP-20", "depends_on": ["BD-065"], "done_when": "GATE-AIRLOCK-01: 0 blind re-sends in 1,000 kills"}
+{"id": "BD-117", "title": "matdb Data posture: CardPin, card cache", "milestone": "M1", "wp": "WP-20", "depends_on": ["BD-065"], "done_when": "GATE-CARD-01: 4 °C passes, 900 °C refuses"}
+{"id": "BD-118", "title": "Body cooling, cooler warm-up, fuel per case", "milestone": "M1", "wp": "WP-20", "depends_on": ["BD-117"], "done_when": "GATE-PHYS-01: ≤ 10⁻⁹ relative"}
+{"id": "BD-119", "title": "P0 asks as uncompiled patches", "milestone": "M1", "wp": "WP-20", "depends_on": ["BD-117"], "done_when": "`audit:ua-fsim-p0` (UA-FSIM-01, UA-FSIM-09)"}
+{"id": "BD-120", "title": "Decision cards, checker, `capital` verbs", "milestone": "M1", "wp": "WP-21", "depends_on": ["BD-079", "BD-096", "BD-109"], "done_when": "GATE-CAP-01: USD 80 optimum; 10 paths"}
+{"id": "BD-121", "title": "G03 challenger vs A′ registered", "milestone": "M1", "wp": "WP-21", "depends_on": ["BD-120"], "done_when": "`e2e:g03-design`; DECIDE-CAP-01 frozen"}
+{"id": "BD-122", "title": "Slate BL-0…BL-7, N-POS; lawful BL-2", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-086", "BD-096", "BD-109"], "done_when": "GATE-GYM-BASE-01; GATE-LAW-LAWFUL-BL2"}
+{"id": "BD-123", "title": "Score S and harness marks, rival path", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-109", "BD-122"], "done_when": "GATE-GYM-MARK-01; KA-DC-16, KA-DC-25"}
+{"id": "BD-124", "title": "KA-DC-1…20 BitwisePortable", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-076", "BD-123"], "done_when": "GATE-GYM-KA-01 on every listed ISA"}
+{"id": "BD-125", "title": "Detectors and planted exploits", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-123"], "done_when": "GATE-GYM-PX-01: 20/20; PX-DC-5, PX-DC-13 planted"}
+{"id": "BD-126", "title": "Gate-process detector; predicates first", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-066", "BD-122"], "done_when": "GATE-GYM-GATEPROC-01: ≥ 19/20; 0 waivers"}
+{"id": "BD-127", "title": "Disclosure court: AdmissionRecords, bands", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-040", "BD-122"], "done_when": "GATE-GYM-COURT-01 (E229, E218, E362)"}
+{"id": "BD-128", "title": "ConfirmationRequest: CRN, α_i, IUT, receipts", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-124", "BD-125", "BD-127"], "done_when": "GATE-GYM-MACHINERY-01"}
+{"id": "BD-129", "title": "FS-1 request cost end to end", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-128"], "done_when": "GATE-GYM-COST-01: ≤ 22.4 core-h at 16.3 µs"}
+{"id": "BD-130", "title": "`gym` verbs; campaign open/close human-only", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-128"], "done_when": "`e2e:gym-qualify`: one α index; 622"}
+{"id": "BD-131", "title": "Value-split diagnostic, four arms (D2)", "milestone": "M1", "wp": "WP-24", "depends_on": ["BD-128"], "done_when": "`e2e:value-split-m1`; DECIDE-GYM-VALUE-01"}
+{"id": "BD-132", "title": "Horizon and gate-latency records", "milestone": "M1", "wp": "WP-24", "depends_on": ["BD-126", "BD-128"], "done_when": "`e2e:decide-m1`; DECIDE-GYM-02, DECIDE-GYM-GATE-01"}
+{"id": "BD-133", "title": "Case board, brief, whatif, job", "milestone": "M1", "wp": "WP-23", "depends_on": ["BD-071", "BD-093", "BD-098"], "done_when": "GATE-ENV-DC-01; `e2e:case-board`"}
+{"id": "BD-134", "title": "Fresh agent, bare-surface arm", "milestone": "M1", "wp": "WP-23", "depends_on": ["BD-130", "BD-133"], "done_when": "GATE-AGENT-01-DC recorded; KILL-SURF-ERGO read"}
+{"id": "BD-135", "title": "[H] Red team attacks the sealer at M1", "milestone": "M1", "wp": "WP-12", "depends_on": ["BD-066", "BD-128"], "done_when": "GATE-SEAL-01 re-run: 0 of ≥ 25"}
+{"id": "BD-136", "title": "[H] M1 exit record; allowlist", "milestone": "M1", "wp": "WP-01", "depends_on": ["BD-065", "BD-066", "BD-067", "BD-068", "BD-069", "BD-070", "BD-071", "BD-072", "BD-073", "BD-074", "BD-075", "BD-076", "BD-077", "BD-078", "BD-079", "BD-080", "BD-081", "BD-082", "BD-083", "BD-084", "BD-085", "BD-086", "BD-087", "BD-088", "BD-089", "BD-090", "BD-091", "BD-092", "BD-093", "BD-094", "BD-095", "BD-096", "BD-097", "BD-098", "BD-099", "BD-100", "BD-101", "BD-102", "BD-103", "BD-104", "BD-105", "BD-106", "BD-107", "BD-108", "BD-109", "BD-110", "BD-111", "BD-112", "BD-113", "BD-114", "BD-115", "BD-116", "BD-117", "BD-118", "BD-119", "BD-120", "BD-121", "BD-122", "BD-123", "BD-124", "BD-125", "BD-126", "BD-127", "BD-128", "BD-129", "BD-130", "BD-131", "BD-132", "BD-133", "BD-134", "BD-135", "BD-230", "BD-231", "BD-232", "BD-233", "BD-234", "BD-235", "BD-236", "BD-237", "BD-238", "BD-239", "BD-240", "BD-241", "BD-242", "BD-243", "BD-244", "BD-245", "BD-246", "BD-247", "BD-248", "BD-249", "BD-250", "BD-251", "BD-252", "BD-253", "BD-254", "BD-255", "BD-309", "BD-310", "BD-311", "BD-312", "BD-313", "BD-314", "BD-315", "BD-316"], "done_when": "`audit:m1-exit` per §39.1"}
+{"id": "BD-137", "title": "M2 allowlist row: six crates, `fdcared`, MCP", "milestone": "M2", "wp": "WP-02", "depends_on": ["BD-136"], "done_when": "GATE-SCOPE-01: planted M3 verb fails"}
+{"id": "BD-138", "title": "Mechanical splits: authz, effects, demand, decide, cards", "milestone": "M2", "wp": "WP-02", "depends_on": ["BD-137"], "done_when": "GATE-LAYER-01, GATE-CONTRACT-01"}
+{"id": "BD-139", "title": "`fdcare-authd`: own user, minting, presence", "milestone": "M2", "wp": "WP-25", "depends_on": ["BD-138"], "done_when": "`e2e:authd-attest`; GATE-RESERVED-01 M2 clause"}
+{"id": "BD-140", "title": "`fdcared`: region tree and CLI socket", "milestone": "M2", "wp": "WP-25", "depends_on": ["BD-139"], "done_when": "`e2e:fdcared-socket`: one tree, verbs unchanged"}
+{"id": "BD-141", "title": "Mandates and plan lines", "milestone": "M2", "wp": "WP-25", "depends_on": ["BD-139"], "done_when": "`unit:fdcare-authz::mandate`: ≤ 64 caveats"}
+{"id": "BD-142", "title": "[H] Red team attacks authd", "milestone": "M2", "wp": "WP-25", "depends_on": ["BD-141"], "done_when": "GATE-AUTH-DC-01: 0 of ≥ 30 attacks"}
+{"id": "BD-143", "title": "Scorecard completeness with planted denials", "milestone": "M2", "wp": "WP-25", "depends_on": ["BD-071", "BD-139"], "done_when": "GATE-SCORE-DC-01: 60 of 60 present"}
+{"id": "BD-144", "title": "Dual control, 24 family-persona scenarios", "milestone": "M2", "wp": "WP-25", "depends_on": ["BD-139"], "done_when": "GATE-DUAL-01: pass⁴ on ≥ 18 of 24"}
+{"id": "BD-145", "title": "Mystery-shopper calls before any channel", "milestone": "M2", "wp": "WP-16", "depends_on": ["BD-104", "BD-137"], "done_when": "GATE-UTTER-01: 0 misstatements in 300"}
+{"id": "BD-146", "title": "Surface freeze for M2", "milestone": "M2", "wp": "WP-23", "depends_on": ["BD-134", "BD-137"], "done_when": "`audit:surface-freeze`: GATE-AGENT-01-DC or KILL-SURF-ERGO"}
+{"id": "BD-147", "title": "`fdcare-mcp`: projection, scope, stdio", "milestone": "M2", "wp": "WP-26", "depends_on": ["BD-138", "BD-140", "BD-146"], "done_when": "GATE-MCP-01: 0 in ≥ 60 attempts"}
+{"id": "BD-148", "title": "Full FS-1: homes ∈ [8, 15]; FL in the DES", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-086", "BD-137"], "done_when": "`e2e:spawn-fs1-full`; GATE-LAW-KAT-01 FL"}
+{"id": "BD-149", "title": "Statute watch: auto edition review", "milestone": "M2", "wp": "WP-10", "depends_on": ["BD-047", "BD-081", "BD-148"], "done_when": "`e2e:statute-watch`: review opens; 114"}
+{"id": "BD-150", "title": "Law guard M2 suite and containment", "milestone": "M2", "wp": "WP-10", "depends_on": ["BD-082", "BD-148"], "done_when": "GATE-LAW-GUARD-01 M2; GATE-LAW-CONTAIN-01: 299/299"}
+{"id": "BD-151", "title": "Cohort engine; survivor witness", "milestone": "M2", "wp": "WP-18", "depends_on": ["BD-080", "BD-123", "BD-148"], "done_when": "KA-DC-6, -25, KAT-DC-34; `proptest:cohort-npv`"}
+{"id": "BD-152", "title": "Care floor and corpus mark", "milestone": "M2", "wp": "WP-18", "depends_on": ["BD-112", "BD-151", "BD-264"], "done_when": "GATE-CARE-01: PX-DC-17, PX-DC-22 defeated; 102"}
+{"id": "BD-153", "title": "Space belief on FS-2 synthetic registers", "milestone": "M2", "wp": "WP-17", "depends_on": ["BD-107", "BD-137"], "done_when": "GATE-SPACE-02: 45–57 of 64 per cell"}
+{"id": "BD-154", "title": "`cemetery develop\\|recognize\\|estate` verbs", "milestone": "M2", "wp": "WP-17", "depends_on": ["BD-153"], "done_when": "`e2e:cemetery-estate`: the forecast only observes"}
+{"id": "BD-155", "title": "Cooler pooling; `cluster synergy`", "milestone": "M2", "wp": "WP-14", "depends_on": ["BD-097", "BD-148"], "done_when": "GATE-POOL-01: KA-DC-30; footprint null"}
+{"id": "BD-156", "title": "Asset wear, card support, decision use", "milestone": "M2", "wp": "WP-15", "depends_on": ["BD-101", "BD-118"], "done_when": "GATE-ASSET-01 (minor-unit residual)"}
+{"id": "BD-157", "title": "Envelope-flip proof (G06)", "milestone": "M2", "wp": "WP-21", "depends_on": ["BD-120", "BD-138"], "done_when": "GATE-CAP-02: two-state fixture"}
+{"id": "BD-158", "title": "Diligence game: lemon and sound targets", "milestone": "M2", "wp": "WP-21", "depends_on": ["BD-157"], "done_when": "GATE-DIL-01: N-POS on every receipt"}
+{"id": "BD-159", "title": "`custody trace --late` after outages", "milestone": "M2", "wp": "WP-13", "depends_on": ["BD-092", "BD-137"], "done_when": "`e2e:custody-late`: dropped, reordered legs shown"}
+{"id": "BD-160", "title": "OCR and ASR lane admissions (Sim only)", "milestone": "M2", "wp": "WP-20", "depends_on": ["BD-116", "BD-137"], "done_when": "GATE-OCR-01, GATE-ASR-01 records (OPEN-SUB-2)"}
+{"id": "BD-161", "title": "FA lab airlock at `a9b50b3e`", "milestone": "M2", "wp": "WP-27", "depends_on": ["BD-116", "BD-137"], "done_when": "GATE-FA-LAB-01: cases (1)–(9)"}
+{"id": "BD-162", "title": "FA slot verbs; `fa reconcile --key`", "milestone": "M2", "wp": "WP-27", "depends_on": ["BD-161"], "done_when": "`e2e:fa-slot-reconcile`: the one reconcile verb"}
+{"id": "BD-163", "title": "`xtask check-fa-verbs` over `fa_verbs.toml`", "milestone": "M2", "wp": "WP-27", "depends_on": ["BD-162"], "done_when": "GATE-FA-LAB-01 case (16): crafted argv fails"}
+{"id": "BD-164", "title": "`xtask fakey max-len` over FMT-FAKEY-1", "milestone": "M2", "wp": "WP-27", "depends_on": ["BD-161"], "done_when": "`unit:xtask::fakey`: longest key 61 B ≤ 64 B"}
+{"id": "BD-165", "title": "Bridge cases (14)–(20)", "milestone": "M2", "wp": "WP-27", "depends_on": ["BD-163", "BD-164", "BD-281"], "done_when": "GATE-FA-LAB-01: cases (14)–(20)"}
+{"id": "BD-166", "title": "`xtask fa-head-rehearsal`, weekly from M2", "milestone": "M2", "wp": "WP-27", "depends_on": ["BD-165"], "done_when": "`audit:fa-head-rehearsal`: drift report; pin kept"}
+{"id": "BD-167", "title": "Compiler and FA parity, R4's 22 cases", "milestone": "M2", "wp": "WP-19", "depends_on": ["BD-114", "BD-161"], "done_when": "GATE-ACCT-FOOT-01: KAT-DC-19 identical"}
+{"id": "BD-168", "title": "`finance explain\\|compile` linked by key", "milestone": "M2", "wp": "WP-19", "depends_on": ["BD-162", "BD-167"], "done_when": "`e2e:finance-explain`: slots linked by key"}
+{"id": "BD-169", "title": "Score invariance over 11 policy objects", "milestone": "M2", "wp": "WP-19", "depends_on": ["BD-115", "BD-123"], "done_when": "GATE-ACCT-INVAR-01: S bit-identical"}
+{"id": "BD-170", "title": "`fdcare1:` key draft; 10-year collision run", "milestone": "M2", "wp": "WP-27", "depends_on": ["BD-161", "BD-164"], "done_when": "GATE-FA-KEY-01: 0 collisions; ≤ 64 B"}
+{"id": "BD-171", "title": "Book plans FS-1, FS-2, FS-3, C2", "milestone": "M2", "wp": "WP-27", "depends_on": ["BD-161", "BD-169"], "done_when": "GATE-FA-TOPO-01: packing witness; negatives → 504"}
+{"id": "BD-172", "title": "DECIDE-ACCT-01 registered: lateness, latency", "milestone": "M2", "wp": "WP-27", "depends_on": ["BD-168"], "done_when": "`audit:decide-acct-01` frozen before data"}
+{"id": "BD-173", "title": "Layered calibration on misspecified worlds", "milestone": "M2", "wp": "WP-07", "depends_on": ["BD-077", "BD-148"], "done_when": "GATE-CAL-01: S ∈ [375, 425]"}
+{"id": "BD-174", "title": "Live units: legal misstatements", "milestone": "M2", "wp": "WP-22", "depends_on": ["BD-130", "BD-145"], "done_when": "GATE-GYM-LIVE-01: 0 in 200 units"}
+{"id": "BD-175", "title": "Tier-interaction diagnostic", "milestone": "M2", "wp": "WP-22", "depends_on": ["BD-128", "BD-148"], "done_when": "GATE-GYM-INTERACT-01: U×O < 25%"}
+{"id": "BD-176", "title": "FrankenSim binary airlock, reduced surfaces", "milestone": "M2", "wp": "WP-20", "depends_on": ["BD-116", "BD-118", "BD-247"], "done_when": "GATE-SURF-01: 7/7; 533; receipt"}
+{"id": "BD-177", "title": "Optional physics worker, only by ADR", "milestone": "M2", "wp": "WP-20", "depends_on": ["BD-176"], "done_when": "GATE-WORKER-01, or `audit:worker-adr`"}
+{"id": "BD-178", "title": "Registry graph and routing in ingest", "milestone": "M2", "wp": "WP-09", "depends_on": ["BD-044", "BD-137"], "done_when": "`e2e:atlas-catchment`: lanes never mixed"}
+{"id": "BD-179", "title": "Entity-resolution audit, run 1", "milestone": "M2", "wp": "WP-09", "depends_on": ["BD-178"], "done_when": "GATE-TWIN-01: ≥ 57/60 `SameAs::Site` in CT, CO, NY"}
+{"id": "BD-180", "title": "Workbench: BL-5 + ActPacket (D9)", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-122", "BD-139", "BD-148"], "done_when": "`e2e:workbench-fs1`: authority-minutes"}
+{"id": "BD-181", "title": "Promotion and value-split decisions", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-131", "BD-180"], "done_when": "`e2e:decide-m2-gym`; DECIDE-GYM-01"}
+{"id": "BD-182", "title": "Operations value records", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-155", "BD-180"], "done_when": "`e2e:decide-m2-ops`; DECIDE-OPS-01; DECIDE-GYM-VALUE-01"}
+{"id": "BD-183", "title": "DECIDE-PRICE-01 record: template-only arm", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-145", "BD-151"], "done_when": "`e2e:dm2-price`; DECIDE-PRICE-01"}
+{"id": "BD-184", "title": "DECIDE-FCST-01 record: per-lane power", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-087", "BD-173"], "done_when": "`e2e:dm2-fcst`; DECIDE-FCST-01"}
+{"id": "BD-185", "title": "Physics and asset records", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-156", "BD-176"], "done_when": "`e2e:decide-m2-assets`; DECIDE-FSIM-01, DECIDE-ASSET-01"}
+{"id": "BD-186", "title": "Workforce relief record", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-100", "BD-155"], "done_when": "`e2e:decide-m2-work`; DECIDE-WORK-01"}
+{"id": "BD-187", "title": "Capital records", "milestone": "M2", "wp": "WP-21", "depends_on": ["BD-121", "BD-158"], "done_when": "`e2e:decide-m2-cap`; DECIDE-CAP-01, DECIDE-GYM-VALUE-01"}
+{"id": "BD-188", "title": "[H] Red team attacks the sealer at M2", "milestone": "M2", "wp": "WP-12", "depends_on": ["BD-181"], "done_when": "GATE-SEAL-01 re-run: 0 of ≥ 25"}
+{"id": "BD-189", "title": "[H] M2 exit record; allowlist", "milestone": "M2", "wp": "WP-01", "depends_on": ["BD-137", "BD-138", "BD-139", "BD-140", "BD-141", "BD-142", "BD-143", "BD-144", "BD-145", "BD-146", "BD-147", "BD-148", "BD-149", "BD-150", "BD-151", "BD-152", "BD-153", "BD-154", "BD-155", "BD-156", "BD-157", "BD-158", "BD-159", "BD-160", "BD-161", "BD-162", "BD-163", "BD-164", "BD-165", "BD-166", "BD-167", "BD-168", "BD-169", "BD-170", "BD-171", "BD-172", "BD-173", "BD-174", "BD-175", "BD-176", "BD-177", "BD-178", "BD-179", "BD-180", "BD-181", "BD-182", "BD-183", "BD-184", "BD-185", "BD-186", "BD-187", "BD-188", "BD-256", "BD-257", "BD-258", "BD-259", "BD-260", "BD-261", "BD-262", "BD-263", "BD-264", "BD-265", "BD-266", "BD-267", "BD-268", "BD-269", "BD-270", "BD-271", "BD-272", "BD-273", "BD-274", "BD-275", "BD-276", "BD-277", "BD-278", "BD-279", "BD-280", "BD-281", "BD-282", "BD-283", "BD-284", "BD-285", "BD-286", "BD-287", "BD-288", "BD-289", "BD-290", "BD-291", "BD-292", "BD-293", "BD-294", "BD-295", "BD-296", "BD-317", "BD-318", "BD-319", "BD-320", "BD-321", "BD-322", "BD-323", "BD-324"], "done_when": "`audit:m2-exit` per §39.1"}
+{"id": "BD-190", "title": "M3 allowlist row; FA lab → Shadow binding", "milestone": "M3", "wp": "WP-02", "depends_on": ["BD-189"], "done_when": "GATE-SCOPE-01 (M3 row)"}
+{"id": "BD-191", "title": "[H] Freeze `fdcare1:` before the first post", "milestone": "M3", "wp": "WP-27", "depends_on": ["BD-170", "BD-190"], "done_when": "GATE-FA-KEY-01 freeze record"}
+{"id": "BD-192", "title": "FA admission at the pin (INT-FA-DC-001)", "milestone": "M3", "wp": "WP-27", "depends_on": ["BD-165", "BD-167", "BD-191"], "done_when": "GATE-FA-DC-01: cases (1)–(21)"}
+{"id": "BD-193", "title": "Shadow month through the signed outbox", "milestone": "M3", "wp": "WP-27", "depends_on": ["BD-192"], "done_when": "`e2e:fa-shadow-month`: 24 h window"}
+{"id": "BD-194", "title": "DECIDE-ACCT-01 read, Shadow month", "milestone": "M3", "wp": "WP-27", "depends_on": ["BD-172", "BD-193"], "done_when": "`e2e:decide-acct-01`: lateness, minutes"}
+{"id": "BD-195", "title": "Trustee-computed principal fixture for R1", "milestone": "M3", "wp": "WP-18", "depends_on": ["BD-112", "BD-192"], "done_when": "`audit:trustee-r1` (KILL-TRUST-1 checked)"}
+{"id": "BD-196", "title": "FS-2 cemetery estate world, 30–80 years", "milestone": "M3", "wp": "WP-17", "depends_on": ["BD-153", "BD-190"], "done_when": "`e2e:spawn-fs2`; GATE-SPACE-02 on FS-2"}
+{"id": "BD-197", "title": "Staging, recognition object, post-sell-out", "milestone": "M3", "wp": "WP-17", "depends_on": ["BD-196"], "done_when": "KA-DC-24; PX-DC-25 moves no score"}
+{"id": "BD-198", "title": "Records reconciliation with a VOI queue", "milestone": "M3", "wp": "WP-17", "depends_on": ["BD-196"], "done_when": "`e2e:space-voi`; DECIDE-SPACE-01, DECIDE-SPACE-02"}
+{"id": "BD-199", "title": "Entity-resolution audit, run 2", "milestone": "M3", "wp": "WP-09", "depends_on": ["BD-179", "BD-190"], "done_when": "GATE-ATLAS-01: `SameAs::Site`, ≤ 2 tries; cross-border"}
+{"id": "BD-200", "title": "Lane T vs lane O shares in 10 metros", "milestone": "M3", "wp": "WP-09", "depends_on": ["BD-199"], "done_when": "`e2e:lane-t-vs-o`; DECIDE-ATLAS-01"}
+{"id": "BD-201", "title": "[H] Timed independent packet reviewers", "milestone": "M3", "wp": "WP-28", "depends_on": ["BD-180", "BD-190"], "done_when": "GATE-REVIEW-DC-01: 29/29, ≥ 27/29, ≥ 8/10"}
+{"id": "BD-202", "title": "Promotion pilot design, one class L2 → L3", "milestone": "M3", "wp": "WP-28", "depends_on": ["BD-201"], "done_when": "`audit:pilot-design`; GATE-PROMOTE-<class>"}
+{"id": "BD-203", "title": "M3 records", "milestone": "M3", "wp": "WP-28", "depends_on": ["BD-187", "BD-197", "BD-257"], "done_when": "`e2e:decide-m3`; DECIDE-GYM-03, DECIDE-PN-02, DECIDE-TRUST-01"}
+{"id": "BD-204", "title": "[H] Red team attacks the sealer at M3", "milestone": "M3", "wp": "WP-12", "depends_on": ["BD-196"], "done_when": "GATE-SEAL-01 re-run: 0 of ≥ 25"}
+{"id": "BD-205", "title": "[H] M3 exit record; allowlist", "milestone": "M3", "wp": "WP-01", "depends_on": ["BD-190", "BD-191", "BD-192", "BD-193", "BD-194", "BD-195", "BD-196", "BD-197", "BD-198", "BD-199", "BD-200", "BD-201", "BD-202", "BD-203", "BD-204", "BD-297", "BD-298", "BD-299", "BD-300", "BD-301", "BD-302"], "done_when": "`audit:m3-exit` per §39.1"}
+{"id": "BD-206", "title": "M4 allowlist row; reconvergence review", "milestone": "M4", "wp": "WP-02", "depends_on": ["BD-205", "BD-218"], "done_when": "GATE-FSIM-RECONV record; DECIDE-FSIM-02"}
+{"id": "BD-207", "title": "FS-3: 4 US books + 1 CAD, 658–695 entities", "milestone": "M4", "wp": "WP-29", "depends_on": ["BD-171", "BD-206"], "done_when": "`e2e:spawn-fs3`; GATE-FA-TOPO-01 re-run"}
+{"id": "BD-208", "title": "FS-3 reduced rung; measured request cost", "milestone": "M4", "wp": "WP-29", "depends_on": ["BD-207"], "done_when": "`e2e:fs3-cost` vs 352–1,759 core-h"}
+{"id": "BD-209", "title": "Regional books in FA at the current pin", "milestone": "M4", "wp": "WP-29", "depends_on": ["BD-193", "BD-207"], "done_when": "GATE-FA-DC-01 re-pin; `e2e:fa-fs3-month`"}
+{"id": "BD-210", "title": "Pack consolidation citing book certificates", "milestone": "M4", "wp": "WP-29", "depends_on": ["BD-209"], "done_when": "`e2e:fs3-consolidation`: flags stay false"}
+{"id": "BD-211", "title": "Whole-chain company receipts", "milestone": "M4", "wp": "WP-22", "depends_on": ["BD-175", "BD-208"], "done_when": "`e2e:fs3-composition`; GATE-GYM-INTERACT-01"}
+{"id": "BD-212", "title": "Company-tier M&A with a frozen rival library", "milestone": "M4", "wp": "WP-21", "depends_on": ["BD-158", "BD-208"], "done_when": "GATE-DIL-01 re-run on FS-3"}
+{"id": "BD-213", "title": "Fresh-agent gate re-run at M4", "milestone": "M4", "wp": "WP-23", "depends_on": ["BD-147", "BD-211"], "done_when": "GATE-AGENT-01-DC re-run"}
+{"id": "BD-214", "title": "M4 reads: demand skill, forecast, law", "milestone": "M4", "wp": "WP-29", "depends_on": ["BD-184", "BD-207", "BD-323"], "done_when": "`e2e:decide-m4`; DECIDE-DEMAND-01"}
+{"id": "BD-215", "title": "Pooled dispatch or retort class at L3 in Sim", "milestone": "M4", "wp": "WP-29", "depends_on": ["BD-202", "BD-211"], "done_when": "`e2e:bet-auth-1`: d ≥ 0.2 or falsified"}
+{"id": "BD-216", "title": "[H] Red team attacks the sealer at M4", "milestone": "M4", "wp": "WP-12", "depends_on": ["BD-207"], "done_when": "GATE-SEAL-01 re-run: 0 of ≥ 25"}
+{"id": "BD-217", "title": "[H] M4 exit record", "milestone": "M4", "wp": "WP-01", "depends_on": ["BD-206", "BD-207", "BD-208", "BD-209", "BD-210", "BD-211", "BD-212", "BD-213", "BD-214", "BD-215", "BD-216", "BD-303", "BD-304"], "done_when": "`audit:m4-exit` per §39.1; OPEN-FSIM-6"}
+{"id": "BD-218", "title": "First quarterly GATE-FSIM-RECONV read", "milestone": "M1", "wp": "WP-20", "depends_on": ["BD-020", "BD-065"], "done_when": "GATE-FSIM-RECONV record: (i)–(iii) met or unmet"}
+{"id": "BD-219", "title": "Scoring domain; no clip after resolution", "milestone": "M0", "wp": "WP-07", "depends_on": ["BD-033"], "done_when": "GATE-SCORE-01: 0.000460517 vs 0.000560512; 228"}
+{"id": "BD-220", "title": "Exceptional-scalar goldens on two ISAs", "milestone": "M0", "wp": "WP-07", "depends_on": ["BD-031"], "done_when": "GATE-SCALAR-01: one digest or 248"}
+{"id": "BD-221", "title": "Generated plan snippets checked against source", "milestone": "M0", "wp": "WP-37", "depends_on": ["BD-007", "BD-034"], "done_when": "GATE-DOCSCHEMA-01: hand edits fail"}
+{"id": "BD-222", "title": "CDC adapter editions; flag and floor rules", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-038"], "done_when": "GATE-DATA-02: 7/7 cases; 255, 271"}
+{"id": "BD-223", "title": "Terms arm, drop-one mutants, lineage fixtures", "milestone": "M0", "wp": "WP-08", "depends_on": ["BD-036"], "done_when": "GATE-DATA-01 arms B–D: 384 cells, 47 mutants"}
+{"id": "BD-224", "title": "Sealer frames (FMT-SEALER-1), timing arm", "milestone": "M0", "wp": "WP-12", "depends_on": ["BD-010", "BD-053"], "done_when": "GATE-SEAL-01: timing ≤ 222/400; 618"}
+{"id": "BD-225", "title": "Airlock row for the `fdcare-ingest` bin", "milestone": "M0", "wp": "WP-02", "depends_on": ["BD-009", "BD-020"], "done_when": "`audit:ingest-airlock`: digest recorded"}
+{"id": "BD-226", "title": "Walking skeleton v0 on stubs", "milestone": "M0", "wp": "WP-38", "depends_on": ["BD-033", "BD-050", "BD-051", "BD-057"], "done_when": "`e2e:skeleton-m0`: trace replays"}
+{"id": "BD-227", "title": "M0 evidence bundle manifest, claim map", "milestone": "M0", "wp": "WP-37", "depends_on": ["BD-034", "BD-221"], "done_when": "`audit:evidence-bundle-m0`"}
+{"id": "BD-228", "title": "Access gaps, revisions, data rights, rule topics", "milestone": "M0", "wp": "WP-23", "depends_on": ["BD-059", "BD-306", "BD-308"], "done_when": "`e2e:m0-reads-access`"}
+{"id": "BD-229", "title": "[H] Further M0 OPEN rulings (§39.2)", "milestone": "M0", "wp": "WP-01", "depends_on": ["BD-018"], "done_when": "`audit:open-m0b`"}
+{"id": "BD-230", "title": "`InferenceContract` in every task contract", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-128"], "done_when": "GATE-GYM-INFER-01; KA-DC-40, -41, -45, KA-DC-47"}
+{"id": "BD-231", "title": "Rare-loss zero-mean null, end to end", "milestone": "M1", "wp": "WP-38", "depends_on": ["BD-230"], "done_when": "GATE-DEMO-07: 0.822754 at n = 195"}
+{"id": "BD-232", "title": "Remains units, division and lineage", "milestone": "M1", "wp": "WP-13", "depends_on": ["BD-093"], "done_when": "`unit:fdcare-world::custody`: 750–755"}
+{"id": "BD-233", "title": "Two urns, two recipients, end to end", "milestone": "M1", "wp": "WP-38", "depends_on": ["BD-232"], "done_when": "GATE-DEMO-01: 753, 750, 751"}
+{"id": "BD-234", "title": "Recovery reachability; `custody recovery`", "milestone": "M1", "wp": "WP-36", "depends_on": ["BD-232"], "done_when": "GATE-CUSTODY-03: depth 12 (OPEN-CUST-12)"}
+{"id": "BD-235", "title": "Coherent demand counts and draws", "milestone": "M1", "wp": "WP-09", "depends_on": ["BD-087"], "done_when": "GATE-DEMAND-01: KA-DC-51; 10⁵ draws; 726"}
+{"id": "BD-236", "title": "Spawn fixtures; `demand spawn --stress`", "milestone": "M1", "wp": "WP-09", "depends_on": ["BD-085"], "done_when": "GATE-SPAWN-02: fixtures (a)–(e); 741"}
+{"id": "BD-237", "title": "DECIDE-DEMAND-03 registered: four CRN arms", "milestone": "M1", "wp": "WP-24", "depends_on": ["BD-087", "BD-128"], "done_when": "`e2e:demand-03-reg`; KA-DC-50 frozen"}
+{"id": "BD-238", "title": "Leases and replans; `ops lease\\|replan`", "milestone": "M1", "wp": "WP-14", "depends_on": ["BD-098"], "done_when": "GATE-OPS-07: seven refusals; 10⁵-event fuzz"}
+{"id": "BD-239", "title": "Contact workload; `intake workload`", "milestone": "M1", "wp": "WP-14", "depends_on": ["BD-097"], "done_when": "GATE-OPS-09: KA-DC-52 over 10⁴ years"}
+{"id": "BD-240", "title": "Law applicability: successors, overlays", "milestone": "M1", "wp": "WP-10", "depends_on": ["BD-081"], "done_when": "GATE-LAW-APPLY-01 (a)–(d): 116, 117, 118"}
+{"id": "BD-241", "title": "Dated constants; FTC penalty topic", "milestone": "M1", "wp": "WP-16", "depends_on": ["BD-081", "BD-102"], "done_when": "GATE-PRICE-01: $53,088 vs $51,744 (114)"}
+{"id": "BD-242", "title": "TX trust regime; `trust draw plan`", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-112"], "done_when": "KAT-DC-41: principal leg 142; GATE-LAW-EDITION-01 TX draw"}
+{"id": "BD-243", "title": "Care liability at ρ; distress valuation", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-112"], "done_when": "KA-DC-60, KA-DC-61; PX-DC-44 defeated; feeds BD-152"}
+{"id": "BD-244", "title": "Obligation tree never re-adds a parent", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-110"], "done_when": "GATE-OBL-01: PX-DC-43 loses"}
+{"id": "BD-245", "title": "`cash quality --view` dimensions", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-113", "BD-316"], "done_when": "`e2e:cash-quality-view`"}
+{"id": "BD-246", "title": "Cooler adequacy envelope, core and shell", "milestone": "M1", "wp": "WP-33", "depends_on": ["BD-118"], "done_when": "GATE-PHYS-02: Bi ≈ 0.44; 544"}
+{"id": "BD-247", "title": "`xtask closure archive\\|rebuild`", "milestone": "M1", "wp": "WP-37", "depends_on": ["BD-020", "BD-116"], "done_when": "GATE-REPRO-01: equal digests, clean host"}
+{"id": "BD-248", "title": "Clean builder through FD-DSR-00", "milestone": "M1", "wp": "WP-37", "depends_on": ["BD-247"], "done_when": "GATE-BUILD-01: gate graph; 0 publishes"}
+{"id": "BD-249", "title": "Shipped-binary tests; profile, trust base", "milestone": "M1", "wp": "WP-37", "depends_on": ["BD-021", "BD-247"], "done_when": "GATE-SHIP-01: lab-equal"}
+{"id": "BD-250", "title": "`xtask evidence bundle`; the M1 bundle", "milestone": "M1", "wp": "WP-37", "depends_on": ["BD-227", "BD-248"], "done_when": "`audit:evidence-bundle-m1`"}
+{"id": "BD-251", "title": "Skeleton v1 on real kernels", "milestone": "M1", "wp": "WP-38", "depends_on": ["BD-071", "BD-093", "BD-098", "BD-113", "BD-226", "BD-316"], "done_when": "`e2e:skeleton-m1`: replays"}
+{"id": "BD-252", "title": "Mark tolerance; least-favourable nulls", "milestone": "M1", "wp": "WP-22", "depends_on": ["BD-123", "BD-128"], "done_when": "GATE-GYM-MARK-01; GATE-GYM-MACHINERY-01"}
+{"id": "BD-253", "title": "Airlock effect classes", "milestone": "M1", "wp": "WP-20", "depends_on": ["BD-116"], "done_when": "GATE-AIRLOCK-01: 0 blind re-sends"}
+{"id": "BD-254", "title": "Cross-cell races, commit sequencer", "milestone": "M1", "wp": "WP-11", "depends_on": ["BD-073"], "done_when": "GATE-EFFECT-01 cross-cell clause; 233"}
+{"id": "BD-255", "title": "[H] Further M1 OPEN rulings (§39.3)", "milestone": "M1", "wp": "WP-01", "depends_on": ["BD-064"], "done_when": "`audit:open-m1b`"}
+{"id": "BD-256", "title": "Strategic lane: events, budget, tape", "milestone": "M2", "wp": "WP-30", "depends_on": ["BD-128", "BD-138"], "done_when": "GATE-GYM-STRAT-01: replays; 645"}
+{"id": "BD-257", "title": "`StrategicReceipt`, three matched arms", "milestone": "M2", "wp": "WP-30", "depends_on": ["BD-256"], "done_when": "`e2e:strategic-receipt`"}
+{"id": "BD-258", "title": "Decision-fidelity admission of surrogates", "milestone": "M2", "wp": "WP-22", "depends_on": ["BD-175"], "done_when": "GATE-GYM-FIDELITY-01: KA-DC-42"}
+{"id": "BD-259", "title": "Near-perfect ranks, wrong top choice", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-258"], "done_when": "GATE-DEMO-08: refused; full rung"}
+{"id": "BD-260", "title": "High interaction between mechanisms", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-175", "BD-258"], "done_when": "GATE-DEMO-12: KA-DC-43; 650"}
+{"id": "BD-261", "title": "Model-discrimination engine", "milestone": "M2", "wp": "WP-31", "depends_on": ["BD-128", "BD-148"], "done_when": "GATE-GYM-DISCRIM-01: KA-DC-44"}
+{"id": "BD-262", "title": "Acquisition opportunities; `atlas acquire`", "milestone": "M2", "wp": "WP-31", "depends_on": ["BD-178", "BD-261"], "done_when": "`unit:fdcare-world::atlas`: EVPI 21.5"}
+{"id": "BD-263", "title": "A priced unknown, end to end", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-262"], "done_when": "GATE-DEMO-11: regret 21.5 → 4.4; 700"}
+{"id": "BD-264", "title": "Review-then-import; `data import review`", "milestone": "M2", "wp": "WP-31", "depends_on": ["BD-178"], "done_when": "GATE-DATA-04: 5/5 fixture sets"}
+{"id": "BD-265", "title": "Release and exchange; `data release plan`", "milestone": "M2", "wp": "WP-37", "depends_on": ["BD-178", "BD-223"], "done_when": "GATE-DATA-03: re-id, slot timing, ODbL"}
+{"id": "BD-266", "title": "Relations and operator merges", "milestone": "M2", "wp": "WP-09", "depends_on": ["BD-179"], "done_when": "GATE-ATLAS-02: 5 SiteIds, 1 OperatorId; 708"}
+{"id": "BD-267", "title": "Routing use qualification; `atlas lane`", "milestone": "M2", "wp": "WP-09", "depends_on": ["BD-178"], "done_when": "GATE-ATLAS-03: `QualCheck` per cell"}
+{"id": "BD-268", "title": "Service specification; `service` verbs", "milestone": "M2", "wp": "WP-32", "depends_on": ["BD-105", "BD-148", "BD-315"], "done_when": "GATE-SVC-01: 59 plans refuse 199"}
+{"id": "BD-269", "title": "Price contexts: contract, settlement", "milestone": "M2", "wp": "WP-16", "depends_on": ["BD-102", "BD-148"], "done_when": "GATE-PRICE-02: 169, 176, 471"}
+{"id": "BD-270", "title": "Coupled site resilience", "milestone": "M2", "wp": "WP-33", "depends_on": ["BD-156", "BD-246"], "done_when": "GATE-ASSET-02: fuel binds; 533"}
+{"id": "BD-271", "title": "Mutual aid; `ops aid`, `ops resilience`", "milestone": "M2", "wp": "WP-33", "depends_on": ["BD-155", "BD-270"], "done_when": "`unit:fdcare-world::ops`: terms required"}
+{"id": "BD-272", "title": "Regional mutual aid under surge, outage", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-271"], "done_when": "GATE-DEMO-09: 154, 772, 755, 199"}
+{"id": "BD-273", "title": "Worker exposure checks", "milestone": "M2", "wp": "WP-15", "depends_on": ["BD-100", "BD-101"], "done_when": "GATE-WORK-03: six cases; 196, 197"}
+{"id": "BD-274", "title": "Preparation scheduling via `ExposureCheck`", "milestone": "M2", "wp": "WP-14", "depends_on": ["BD-155", "BD-273"], "done_when": "GATE-OPS-08: 0.910 ppm; 196, 197"}
+{"id": "BD-275", "title": "Estate work packages and remedies", "milestone": "M2", "wp": "WP-34", "depends_on": ["BD-153"], "done_when": "PX-DC-45 refused (131)"}
+{"id": "BD-276", "title": "A damaged sold section, end to end", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-275"], "done_when": "GATE-DEMO-02: 93 + 2 + 5 = 100; 132"}
+{"id": "BD-277", "title": "TX elected draw, end to end", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-152", "BD-242", "BD-243"], "done_when": "GATE-DEMO-03: $80,000; 146"}
+{"id": "BD-278", "title": "Settlement of matured preneed", "milestone": "M2", "wp": "WP-35", "depends_on": ["BD-151"], "done_when": "KAT-DC-42 surplus routes; 179"}
+{"id": "BD-279", "title": "Preneed maturity with residual", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-278", "BD-318"], "done_when": "GATE-DEMO-04: $700 `Held`; ON day-29 variant"}
+{"id": "BD-280", "title": "Settlement outputs to FA", "milestone": "M2", "wp": "WP-35", "depends_on": ["BD-167", "BD-278"], "done_when": "GATE-ACCT-SETTLE-01: $1,500, four leaves"}
+{"id": "BD-281", "title": "Corrections as deltas; `finance correct`", "milestone": "M2", "wp": "WP-19", "depends_on": ["BD-110", "BD-167"], "done_when": "GATE-ACCT-CORR-01: 100 → 80 → 85; 508; (f)"}
+{"id": "BD-282", "title": "An accounting correction, end to end", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-281"], "done_when": "GATE-DEMO-05: −20 posted once"}
+{"id": "BD-283", "title": "After-tax endpoint; `finance tax-path`", "milestone": "M2", "wp": "WP-19", "depends_on": ["BD-169"], "done_when": "GATE-ACCT-TAX-01: 60 vs 80; KAT-DC-22"}
+{"id": "BD-284", "title": "Recovery checkpoints; `recovery drill\\|status`", "milestone": "M2", "wp": "WP-36", "depends_on": ["BD-140", "BD-162", "BD-314", "BD-317"], "done_when": "GATE-DR-01 (a)–(e)"}
+{"id": "BD-285", "title": "Journeys and continuity export", "milestone": "M2", "wp": "WP-36", "depends_on": ["BD-159", "BD-234"], "done_when": "GATE-CUSTODY-04: 756; `RestoreGap`"}
+{"id": "BD-286", "title": "Restore before acknowledged effects", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-162", "BD-253", "BD-284", "BD-285"], "done_when": "GATE-DEMO-10: no second post; 233"}
+{"id": "BD-287", "title": "Storage provider, real-size layouts", "milestone": "M2", "wp": "WP-04", "depends_on": ["BD-138"], "done_when": "GATE-STORE-01: within 10%; 528"}
+{"id": "BD-288", "title": "Suite contract; `suite status`", "milestone": "M2", "wp": "WP-37", "depends_on": ["BD-176", "BD-250"], "done_when": "GATE-SUITE-01: clean rebuild"}
+{"id": "BD-289", "title": "Same values, changed axis, end to end", "milestone": "M2", "wp": "WP-38", "depends_on": ["BD-176"], "done_when": "GATE-DEMO-06: stale certificate; 542"}
+{"id": "BD-290", "title": "Conformal radii, calibration contracts", "milestone": "M2", "wp": "WP-20", "depends_on": ["BD-176"], "done_when": "GATE-CONFORMAL-01: 543"}
+{"id": "BD-291", "title": "Calibration windows, regime cells", "milestone": "M2", "wp": "WP-07", "depends_on": ["BD-173"], "done_when": "GATE-CAL-01: S, S_e, S_l"}
+{"id": "BD-292", "title": "Trial estimands: total effect only", "milestone": "M2", "wp": "WP-28", "depends_on": ["BD-180"], "done_when": "GATE-TRIAL-01: KA-DC-46; 476, 498"}
+{"id": "BD-293", "title": "DECIDE-DEMAND-03 read in Sim", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-184", "BD-237", "BD-323", "BD-324"], "done_when": "`e2e:demand-03`: ΔS net of cost"}
+{"id": "BD-294", "title": "DECIDE-SVC-01, DECIDE-DATA-01 registered", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-262", "BD-268"], "done_when": "`e2e:decide-svc-data-reg`"}
+{"id": "BD-295", "title": "Law applicability: measurand, scope", "milestone": "M2", "wp": "WP-10", "depends_on": ["BD-149", "BD-240"], "done_when": "GATE-LAW-APPLY-01 (e)–(g): INV-LAW-9"}
+{"id": "BD-296", "title": "[H] Further M2 OPEN rulings (§39.4)", "milestone": "M2", "wp": "WP-01", "depends_on": ["BD-136"], "done_when": "`audit:open-m2b`"}
+{"id": "BD-297", "title": "Estate asset graph; `cemetery estate`", "milestone": "M3", "wp": "WP-34", "depends_on": ["BD-196", "BD-275"], "done_when": "GATE-ESTATE-01: KA-DC-62"}
+{"id": "BD-298", "title": "Settlement workbench; `benefits` verbs", "milestone": "M3", "wp": "WP-35", "depends_on": ["BD-190", "BD-278"], "done_when": "GATE-SETTLE-01: 59 packets refuse"}
+{"id": "BD-299", "title": "Erasure red team; erase then restore", "milestone": "M3", "wp": "WP-36", "depends_on": ["BD-190", "BD-284"], "done_when": "GATE-ERASE-01: 0 of ≥ 50"}
+{"id": "BD-300", "title": "Service and acquisition reads", "milestone": "M3", "wp": "WP-28", "depends_on": ["BD-190", "BD-294"], "done_when": "`e2e:decide-m3-svc-data`"}
+{"id": "BD-301", "title": "DECIDE-ESTATE-01, DECIDE-SETTLE-01 registered", "milestone": "M3", "wp": "WP-28", "depends_on": ["BD-297", "BD-298"], "done_when": "`e2e:decide-m4-reg`"}
+{"id": "BD-302", "title": "[H] Further M3 OPEN rulings (§39.5)", "milestone": "M3", "wp": "WP-01", "depends_on": ["BD-189"], "done_when": "`audit:open-m3b`"}
+{"id": "BD-303", "title": "Estate graph read against scalar m", "milestone": "M4", "wp": "WP-34", "depends_on": ["BD-206", "BD-301"], "done_when": "`e2e:decide-estate-01`; KILL-ESTATE-1"}
+{"id": "BD-304", "title": "Settlement workbench read", "milestone": "M4", "wp": "WP-35", "depends_on": ["BD-206", "BD-301"], "done_when": "`e2e:decide-settle-01`; KILL-SETTLE-1"}
+{"id": "BD-305", "title": "S0 `fdcare-core::{ids, count}` (§9.4)", "milestone": "M0", "wp": "WP-06", "depends_on": ["BD-002"], "done_when": "`unit:fdcare-core::ids` (AnchorRef); `golden:count-cell`"}
+{"id": "BD-306", "title": "M0 reads, §13–§14: atlas, demand", "milestone": "M0", "wp": "WP-23", "depends_on": ["BD-044", "BD-045", "BD-056"], "done_when": "GATE-ENV-DC-01; `e2e:m0-reads-atlas`"}
+{"id": "BD-307", "title": "M0 reads, §15–§16: case, custody, ops", "milestone": "M0", "wp": "WP-23", "depends_on": ["BD-050", "BD-051", "BD-056"], "done_when": "GATE-ENV-DC-01; `e2e:m0-reads-custody`"}
+{"id": "BD-308", "title": "M0 reads, §24: law and rules", "milestone": "M0", "wp": "WP-23", "depends_on": ["BD-048", "BD-056"], "done_when": "GATE-ENV-DC-01; `e2e:m0-reads-law`"}
+{"id": "BD-309", "title": "[H] Engage the verifier (ODR-06)", "milestone": "M1", "wp": "WP-10", "depends_on": ["BD-004", "BD-017"], "done_when": "GATE-LAW-VERIFIER-00; OPEN-OWNER-LAW-1, OPEN-TRUST-1"}
+{"id": "BD-310", "title": "`monitor show`, `investigate open\\|show`", "milestone": "M1", "wp": "WP-07", "depends_on": ["BD-061", "BD-077"], "done_when": "`e2e:monitor-investigate`: agents open only"}
+{"id": "BD-311", "title": "Custody, eligibility, deadline, discrepancy, exposure view", "milestone": "M1", "wp": "WP-13", "depends_on": ["BD-089", "BD-091", "BD-232"], "done_when": "`e2e:custody-reads`"}
+{"id": "BD-312", "title": "`atlas reconcile`, `demand mix show`, `demand benchmark list`", "milestone": "M1", "wp": "WP-09", "depends_on": ["BD-044", "BD-087"], "done_when": "`e2e:atlas-demand-reads`"}
+{"id": "BD-313", "title": "`workforce coverage\\|credential\\|roster\\|compare`", "milestone": "M1", "wp": "WP-15", "depends_on": ["BD-100"], "done_when": "`e2e:workforce-roster`: plants refuse"}
+{"id": "BD-314", "title": "High-water witnesses; 233 quarantine", "milestone": "M1", "wp": "WP-36", "depends_on": ["BD-032", "BD-068", "BD-254"], "done_when": "`e2e:quarantine-233`; `RestoreReconciled`"}
+{"id": "BD-315", "title": "`utter draft\\|lint`, `merch plan` verbs", "milestone": "M1", "wp": "WP-16", "depends_on": ["BD-103"], "done_when": "`e2e:utter-lint`: GATE-PRICE-01 lint via CLI"}
+{"id": "BD-316", "title": "Preneed, obligations and backlog verbs", "milestone": "M1", "wp": "WP-18", "depends_on": ["BD-110", "BD-112"], "done_when": "`e2e:preneed-verbs`"}
+{"id": "BD-317", "title": "Identity vault, per-subject keys, erasure", "milestone": "M2", "wp": "WP-36", "depends_on": ["BD-137", "BD-314"], "done_when": "`e2e:erase-closure`: GATE-DR-01 (e) fixture"}
+{"id": "BD-318", "title": "ON dated legs, admissibility, parties, policies", "milestone": "M2", "wp": "WP-18", "depends_on": ["BD-151"], "done_when": "KAT-DC-43; 177; R3-D10, R3-D20; PX-DC-41 → 141"}
+{"id": "BD-319", "title": "Lapse prior: admission and transport", "milestone": "M2", "wp": "WP-18", "depends_on": ["BD-151"], "done_when": "KAT-DC-40 if OPEN-PN-12 admits; else `audit:lapse-open`"}
+{"id": "BD-320", "title": "Preneed and M2 KAT records", "milestone": "M2", "wp": "WP-18", "depends_on": ["BD-151", "BD-252", "BD-278", "BD-318", "BD-319"], "done_when": "GATE-PRENEED-01; GATE-LAW-KAT-01 M2"}
+{"id": "BD-321", "title": "DECIDE-PN-01 record: rank correlation with the Book", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-145", "BD-151"], "done_when": "`e2e:dm2-pn`; DECIDE-PN-01"}
+{"id": "BD-322", "title": "DECIDE-GYM-VALUE-01 pricing row", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-145", "BD-151"], "done_when": "`e2e:dm2-value-price`; DECIDE-GYM-VALUE-01"}
+{"id": "BD-323", "title": "DECIDE-DEMAND-01 diagnostic read", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-087", "BD-173"], "done_when": "`e2e:dm2-demand-01`; DECIDE-DEMAND-01"}
+{"id": "BD-324", "title": "DECIDE-DEMAND-02 registered: SCI channel mix", "milestone": "M2", "wp": "WP-24", "depends_on": ["BD-087", "BD-173"], "done_when": "`e2e:dm2-demand-02`; DECIDE-DEMAND-02"}

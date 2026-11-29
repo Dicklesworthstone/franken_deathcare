@@ -1,0 +1,55 @@
+# --- OS and editors ---
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# --- Python (planning tools) ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Rust (when the workspace lands; builds go through rch onto $BUILD_SSD) ---
+/target/
+**/target/
+target/test-logs/
+
+# --- Beads: the SQLite DB and its sidecars are local (.beads/.gitignore); issues.jsonl is tracked ---
+.beads/*.db
+.beads/*.db-*
+.beads/*.lock
+
+# --- Local agent and tool state ---
+.ee/
+.ntm/
+.claude/settings.local.json
+.claude/worktrees/
+
+# --- Process files, logs, backups, scratch ---
+*.pid
+*.log
+*.bak
+*.bak[0-9]*
+*.orig
+*.rej
+*.tmp
+tmp/
+scratch/
+
+# --- Secrets (never commit) ---
+.env
+.env.*
+*.pem
+*.key
+*.p12
+credentials*.json
+
+# Empty git dir left by the Brenner bootstrap script (renamed so its files are tracked here)
+planning/brenner/.git.brenner-bootstrap/

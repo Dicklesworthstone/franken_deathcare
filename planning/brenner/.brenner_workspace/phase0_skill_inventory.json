@@ -1,0 +1,40 @@
+{
+  "checked_at": "2026-11-28T19:42:54Z",
+  "jsm_available": true,
+  "jsm_authenticated": false,
+  "binaries": {
+    "br": true,
+    "ntm": true,
+    "ubs": true
+  },
+  "skills": {
+    "ntm": {"installed": true, "via": "user"},
+    "vibing-with-ntm": {"installed": true, "via": "user"},
+    "agent-mail": {"installed": true, "via": "user"},
+    "beads-br": {"installed": true, "via": "user"},
+    "beads-bv": {"installed": true, "via": "user"},
+    "cass": {"installed": true, "via": "user"},
+    "cass-memory": {"installed": true, "via": "user"},
+    "flywheel": {"installed": true, "via": "user"},
+    "multi-model-triangulation": {"installed": true, "via": "user"},
+    "operationalizing-expertise": {"installed": true, "via": "user"},
+    "idea-wizard": {"installed": true, "via": "user"},
+    "multi-pass-bug-hunting": {"installed": true, "via": "user"},
+    "ubs": {"installed": true, "via": "user"},
+    "open-beads-weighted-tmux-agent-sessions": {"installed": true, "via": "user"},
+    "codebase-archaeology": {"installed": true, "via": "user"},
+    "codebase-report": {"installed": true, "via": "user"},
+    "reality-check-for-project": {"installed": true, "via": "user"},
+    "modes-of-reasoning-project-analysis": {"installed": true, "via": "user"},
+    "fixing-beads-problems": {"installed": true, "via": "user"},
+    "sw": {"installed": true, "via": "user"},
+    "sc": {"installed": true, "via": "user"},
+    "flywheel-with-two-agents-per-repo": {"installed": true, "via": "user"},
+    "agent-fungibility-philosophy": {"installed": true, "via": "user"},
+    "dueling-idea-wizards": {"installed": true, "via": "user"},
+    "cc-hooks": {"installed": true, "via": "user"}
+  },
+  "fallbacks_active": [
+
+  ]
+}
