@@ -5,55 +5,95 @@
 - **Purpose:** Out-of-process security boundary holding sealed world truth, RNG seeds, scorer secrets, synthetic
   canaries, `WorldDecedentKey` mappings, and Sim `HumanActModel` personas under a dedicated OS user account so agent
   processes cannot inspect or tamper with evaluation truth (ADR-GYM-03, ADR-SCOPE-04, INV-P1).
-- **Layer:** `B` (security-boundary binary; plan §30.5). Std-only; may depend only on S0 (`fdcare-core`) and K;
-  nothing in the workspace may depend on `fdcare-sealer`.
+- **Layer:** `B` (security-boundary binary; plan §30.5). Std-only; depends only on S0 (`fdcare-core`, which is itself
+  std-only with zero external crates); nothing in the workspace may depend on `fdcare-sealer`.
 - **Closure:** `main`.
-- **Unlock:** `M0` (BD-002 empty bin shell; BD-010 implements `FMT-SEALER-1` protocol and peer-uid checks).
+- **Unlock:** `M0` (BD-002 empty bin shell; BD-010 implements `FMT-SEALER-1` v1 framing, canonical hand-written
+  codecs, isolated OS peer-uid verification, dual Unix sockets, `G-SEAL` refusal `618`, and `doctor` diagnostics).
 
 ## Owns and Does Not Own
 
-- **Owns:** `fdcare-sealer` binary, `FMT-SEALER-1` Unix-socket frame server (client socket 0660 and admin socket
-  0600), peer-uid checks (`SO_PEERCRED` on Linux, `getpeereid` on macOS), sealed truth, seeds, scorer secrets,
-  canaries, and Sim `HumanActModel`.
+- **Owns:** `fdcare-sealer` binary (`serve`, `doctor`, `health`), `FMT-SEALER-1` Unix-socket frame server (client
+  socket `0660` group `fdcare` and admin socket `0600` sealer uid only), isolated peer-uid FFI (`SO_PEERCRED` on
+  Linux, `getpeereid` on macOS — the sole `unsafe` call in the crate), `G-SEAL` separation enforcement (`618`),
+  state directory (`0700`), opaque M0 episode handles, M0 `HumanAct` `Pending` stub, and (in later milestones) sealed
+  truth, seeds, scorer secrets, canaries, and Sim `HumanActModel`.
 - **Does not own:** Policy evaluation harness (`fdcare-gym`), production authority (`fdcare-authd`, M2), async runtime
   (`fdcare-runtime`, stays std-only synchronous), or CLI verbs (`fdcare-cli`).
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Shell state (BD-002):** Empty binary entry point only; no protocol or scoring logic yet.
-- **Planned protocol & formats:** `FMT-SEALER-1` v1 framed binary messages (`u32` LE length <= 1 MiB, magic `FDCR`,
-  `u16` LE version, hand-written canonical encoding, CRC-32C; never serde).
-- **Determinism class:** `BitwisePortable` deterministic seed streams and canonical frame encoding.
+- **Protocol `FMT-SEALER-1` (frozen v1, BD-010):**
+  - Section-12.4 `Frame` (`fdcare_sealer::frame`): `len: u32` LE (`6 <= len <= 1_048_576`, exact 1 MiB ceiling),
+    `body: [u8; len]` beginning with magic `b"FDCR"` and `version: u16` LE (`1`), followed by the hand-written
+    canonical payload (never `serde`), and `crc32c: u32` LE (Castagnoli CRC-32C over `body`).
+  - Canonical messages (`fdcare_sealer::protocol`): `WireMessage::{ClientCall, AdminCall, Reply}`,
+    `SealerClientCall::{Estimate, Commit, Status, Receipt, Episode(Open|Close), HumanAct, CanaryScan, Health}`,
+    `SealerAdminCall::{CampaignOpen, CampaignClose}`, `SealerReply::{Quote, Admitted, Status, Receipt, Episode,
+    HumanAct, Canary, Health, Admin, Refused}`, `SealerRefusal`, `EpisodeHandle` (opaque, no seed), `HumanActOutcome`,
+    `CanaryVerdict` (never names the canary).
+  - Peer credentials (`fdcare_sealer::peer_cred`): `PeerCred { uid, gid, pid }` via one audited FFI call
+    (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
+  - Socket server & doctor (`fdcare_sealer::socket`): `SocketKind::{Client, Admin}`, `SeparationConfig`,
+    `DoctorReport` (reports uids, socket modes, group, state-dir mode, protocol version — never secrets),
+    `SealerState`, `SealerServer`.
+- **M0 skeleton behaviour:** `Health` returns `Health { version: 1 }`; `Episode(Open|Close)` manages opaque handles
+  (no seed); `HumanAct` returns `HumanActOutcome::Pending`; all other properly authenticated calls on their matching
+  socket return typed `FDCARE-REF-524` (`NotOnAllowlist` / capability unavailable in M0).
+- **Determinism class:** `BitwisePortable` deterministic canonical frame encoding and keyed BLAKE3 opaque handles.
 
 ## Invariants and Guards
 
-- **INV-P1 / ADR-SCOPE-04:** Runs under a separate OS user; rejects client connections from its own uid (`618`) and
-  rejects admin calls from any uid other than its own.
+- **INV-P1 / ADR-SCOPE-04 / `G-SEAL`:** Runs under a separate OS user (`fdcare-sealer`), with state dir mode `0700`
+  owned by the sealer uid, client socket mode `0660` (group `fdcare`), and admin socket mode `0600` (sealer uid only).
+  Rejects client connections whose peer uid equals the sealer uid (`618`), rejects admin connections from any uid
+  other than the sealer uid (`618`), rejects wrong-socket calls in both directions (`618`), and rejects oversize
+  (`> 1 MiB`), truncated, bad-CRC, bad-magic, or unsupported-version (`!= 1`) frames (`618`) with bounded allocation.
+- **Static non-leakage:** No `SealerReply` variant or nested reply struct contains seeds, truth members, sealed `H`,
+  persona parameters, or canary answers; keys and salts are never logged.
 - **INV-P3:** Never mints Shadow or Real `HumanAct` tokens (Sim `HumanActModel` only).
 - **INV-P8:** Agent actions never represent reserved human acts; only `HumanActModel` mints Sim human acts.
-- **Layer invariant (§30.5):** Std-only closure; zero `asupersync` dependency; zero reverse dependencies from any
-  other crate in main or satellites.
+- **Operator OS-user provisioning (agents NEVER run `sudo`):**
+  - *Linux (`x86_64-linux`):* operator runs `sudo groupadd --system fdcare`,
+    `sudo useradd --system --no-create-home --shell /usr/sbin/nologin --gid fdcare fdcare-sealer`, adds the agent
+    account to group `fdcare`, and creates `/var/lib/fdcare-sealer` owned by `fdcare-sealer:fdcare` mode `0700`.
+  - *macOS (`aarch64-darwin`):* operator creates role group `fdcare` and daemon user `_fdcare_sealer` via `dscl`,
+    adds the agent account to `fdcare`, and runs `fdcare-sealer serve` as a `launchd` daemon under `_fdcare_sealer`
+    with state dir mode `0700`.
+  - *Unprivileged CI/dev stand-in (`e2e:sealer-separation`):* when tests run under a single unprivileged non-root OS
+    account without `sudo`, `e2e:sealer-separation` tests (a) real same-uid `SO_PEERCRED`/`getpeereid` rejection
+    (`618`) on the live client socket and (b) a clearly labeled unprivileged stand-in (`sealer_uid = current_uid + 1`)
+    plus live OS `0o000` `PermissionDenied` probes for state-dir read and admin-socket connect, recorded explicitly in
+    `target/test-logs/sealer-separation.jsonl`.
+- **Layer invariant (§30.5):** Std-only closure; zero external crates; zero `asupersync` dependency; zero reverse
+  dependencies from any other crate in main or satellites; single audited `unsafe` FFI module (`peer_cred`).
 
 ## Refusals with Exit and Fix
 
 - `FDCARE-REF-325` (`Real closed`, exit 7): any request for a Real lane; fix: `fdcare world list`.
 - `FDCARE-REF-340` (`ReservedActByAgent`, exit 7): unauthorized reserved-act attempt; fix:
   `fdcare act packet <subject> <ActId>`.
+- `FDCARE-REF-524` (`NotOnAllowlist` / capability unavailable at M0, exit 8): authorized call for a post-M0 sealer
+  capability (`Estimate`, `Commit`, `Status`, `Receipt`, `CanaryScan`, `CampaignOpen`, `CampaignClose`) in the M0
+  skeleton; fix: `wait, or draft an amendment`.
 - `FDCARE-REF-525` (`LayerBackEdge`, exit 8): any crate depending on `fdcare-sealer` or sealer depending on E/U/T;
   fix: `move the type down`.
-- `FDCARE-REF-618` (`Sealer separation absent`, exit 7): missing OS-user separation or peer uid check failure; fix:
-  `fdcare doctor --component sealer`.
+- `FDCARE-REF-618` (`Sealer separation absent`, exit 7): missing OS-user separation, peer-uid check failure
+  (sealer uid on client socket or non-sealer uid on admin socket), wrong-socket call in either direction, socket/dir
+  mode or group mismatch, or invalid `FMT-SEALER-1` frame (oversize, truncated, CRC mismatch, bad magic, version
+  `!= 1`, malformed canonical body); fix: `fdcare doctor --component sealer`.
 
 ## No-Claims
 
 - Process isolation defends against in-process and same-account tampering; it does not defend against a compromised
   root/host administrator. Sim `HumanActModel` outputs never certify real-world human compliance (§S12 flags constant
-  false). Internal use only through M4 (ODR-07).
+  false). Unprivileged single-uid test stand-ins prove protocol/guard behaviour and are never represented as real
+  two-account OS isolation. Internal use only through M4 (ODR-07).
 
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`).
-- **Consume rows:** None (std-only).
+- **Consume rows:** None (std-only; links `fdcare-core` S0 only).
 - **Lifts & analogues:** `A-05` (`fmine-gen/src/seal.rs` Pattern analogue only, upgraded to process boundary per
   INV-P1; no lifted code).
 
