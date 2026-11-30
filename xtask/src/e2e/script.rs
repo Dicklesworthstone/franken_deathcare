@@ -2413,12 +2413,79 @@ pub fn check_features_e2e_script() -> Script {
     }
 }
 
+/// Built-in BD-054 `e2e:check-envelopes` script (`GATE-ENV-DC-01`, `FMT-ENV-1`, `R3-M22`).
+///
+/// Runs `xtask check-envelopes --json` on the live repository (asserting 100% of active M0 verb
+/// goldens, 7 BD-034 format-freeze vectors including N−1 `"0.9"` reader, `registries/formats.toml`
+/// digests + `fuzz:fmt-env-1`, all 81 `BatchStream` exit-precedence pairs, interrupted/resumed
+/// batch, mixed `Unknown` + hard refusal exit `9`, and >32 KiB `ProtectedContinuation` paging),
+/// then runs all 9 negative defect checks on isolated sandbox copies.
+#[must_use]
+pub fn check_envelopes_e2e_script() -> Script {
+    let clean_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-ENV-DC-01")))
+        .and_then(|e| e.with_json_path("/format", JsonValue::str("FMT-ENV-1")))
+        .and_then(|e| e.with_json_path("/n_minus_1_verified", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/formats_toml_verified", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/exit_precedence_pairs_verified", JsonValue::Int(81)))
+        .and_then(|e| e.with_json_path("/r3_m22_interrupted_resumed", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/r3_m22_mixed_unknown_exit_9", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/fuzz_cap_breaches", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/fuzz_untrusted_escapes", JsonValue::Int(0)))
+        .expect("check-envelopes clean expectation");
+
+    let mut steps = vec![Step::new(
+        "live-repo-gate-env-dc-01",
+        vec![
+            "xtask".to_owned(),
+            "check-envelopes".to_owned(),
+            "--json".to_owned(),
+        ],
+        clean_expect,
+    )];
+
+    for &case in crate::envelopes::NEGATIVE_ENVELOPE_CASES {
+        let (exp_code, exp_exit) = crate::envelopes::expected_negative_code_and_exit(case)
+            .expect("registered negative envelope case");
+        let neg_expect = Expect::ok()
+            .with_exit(i32::from(exp_exit))
+            .with_refusal(RefusalCode::from_u16(exp_code))
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-ENV-DC-01")))
+            .and_then(|e| e.with_json_path("/planted", JsonValue::str(case)))
+            .expect("check-envelopes negative expectation");
+        steps.push(Step::new(
+            format!("negative-{case}"),
+            vec![
+                "xtask".to_owned(),
+                "check-envelopes".to_owned(),
+                "--planted".to_owned(),
+                case.to_owned(),
+                "--json".to_owned(),
+            ],
+            neg_expect,
+        ));
+    }
+
+    Script {
+        name: "check-envelopes".to_owned(),
+        description: "BD-054 GATE-ENV-DC-01: FMT-ENV-1 all active M0 verbs, epistemic fold, N-1 reader, R3-M22 streams/32KiB paging, fuzz:fmt-env-1 & 9 negative checks".to_owned(),
+        world_id: "sim-envelopes-001".to_owned(),
+        seed: 54,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
     let mut scripts = vec![
         anchor_e2e_script(),
         asks_e2e_script(),
+        check_envelopes_e2e_script(),
         check_features_e2e_script(),
         harness_selftest_script(),
         lab_run_e2e_script(),

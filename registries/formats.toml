@@ -1,0 +1,47 @@
+# Persisted & wire format freeze registry (ADR-LEDGER-03, App. K.2, BD-034, BD-054).
+# Seeded by BD-054 with FMT-ENV-1; BD-034 populates the §12.4 binary formats and freeze machinery.
+
+[meta]
+schema = "fdcare.formats/1"
+format = "FMT-FORMATS-1"
+owner = "§12.3"
+edit = "curated"
+milestone = "M0"
+digest = "cff559436cfc9d404ee2d7f18b48c2a925a6352343969a1cb434a139d2c28d60"
+
+[[format]]
+id = "FMT-ENV-1"
+owner_section = "§11.4"
+owning_bead = "BD-054"
+version = "1.0"
+n_minus_1_version = "0.9"
+codec = "text-json-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-cli"
+decoder_module = "fdcare_cli::envelope"
+fuzz_target = "fuzz:fmt-env-1"
+golden_dir = "crates/fdcare-cli/tests/goldens/envelopes"
+golden_manifest_digest = "fca9027f7cd18c29af94adda22c2dcab0416ddc2a69540f1db3c279b88eccc08"
+golden_digests = [
+    "capabilities.golden.json:b2950af8457280b6645ffa990e78d8e0a987b1333a22944f77a9837bc1ca2c49",
+    "crate_contract.golden.json:a9f3d53ad7af28c410c418c7f59be2239b1a7d28f7b0a291d55b9b091c321ca1",
+    "doctor.golden.json:864b975dca485ea585eb280a3c7e50b40e2ac122d7b4d8aa7ffc3337586614c4",
+    "fmt_env_1_boundary_protected_page.golden.json:3eaf20815e89e80a91d5e0514e8c0a0dd7bb8b12005a74b74fbd96a04b7f8f77",
+    "fmt_env_1_legacy_v0_9.golden.json:568944971b4971c9028e62e629f192700b5cb83f078e943f033ca85c5cf9fd14",
+    "fmt_env_1_minimal.golden.json:f99fa5578480bf9470f1453e69386d9578ac19b12958e3c23ba5b31d9e279cd5",
+    "fmt_env_1_refusal_active_fix.golden.json:2bf5e95980a6b412692212d366e99c2ebacc217063c69d918ae1a8cb434a6752",
+    "fmt_env_1_stream_item.golden.json:70931632707212940c1a89fff8bc3c6f60c06a751ec70ff02a9f86fc16f781d4",
+    "fmt_env_1_stream_summary.golden.json:cd4beed8058064ace43b561807677ff717ccc50709db848d96651c55a71b73a9",
+    "fmt_env_1_typical_claims.golden.json:864b975dca485ea585eb280a3c7e50b40e2ac122d7b4d8aa7ffc3337586614c4",
+    "key_show.golden.json:333719132d5e16882db4d8607d57bd961ad45bb8c5e9628242a39f36f0ebff6b",
+    "ledger_head.golden.json:a0aacfef00c4f6b16f9fdd4d66538e4d3addf9381f40c6b95fd2714ed9ce4492",
+    "robot_docs.golden.json:1e4b63d7ee21c492844a89d231081b46c800b3d60e711bba48c7b5c7034de1e6",
+    "scope_status.golden.json:61fcbdc84664a92af3a4b9693dba5146ab31d2da6b1387bf669fad5960078058",
+    "stack_show.golden.json:8f3fe554c006a573f3b688b4a3ac4f976330050dff441f9ad33eda0a368a1ab1",
+    "why.golden.json:f40258e0f70961e2b8ddd85a0c49303a8f0987af3fc05d154459296d4852296f",
+    "world_list.golden.json:32dca200b93b2d3380b0e3ff9ff7aa48aa89aa70d19939fbb0c38a0ad153d238",
+    "world_open.golden.json:2bf5e95980a6b412692212d366e99c2ebacc217063c69d918ae1a8cb434a6752",
+]

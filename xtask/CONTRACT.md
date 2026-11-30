@@ -14,9 +14,9 @@
   (`close-reason-lint`), and `GATE-TOOLCHAIN-01` receipt recording (plan §17.4, §29.1, §29.4–§29.9, §30.4–§30.9,
   §34.3, §41.1).
 - **Layer:** `T` (tooling; plan §30.5). May inspect or depend on any workspace crate; never a production dependency
-  of any other crate. `#![forbid(unsafe_code)]`; links only std-only workspace crates (`fdcare-core`, `fdcare-world`,
-  `fdcare-ledger`; zero external crates, zero `asupersync`, never `fdcare-sealer` which runs out-of-process per
-  `INV-P1`).
+  of any other crate. `#![forbid(unsafe_code)]`; links only std-only workspace crates (`fdcare-core`, `fdcare-claim`,
+  `fdcare-world`, `fdcare-ledger`; zero external crates, zero `asupersync`, never `fdcare-sealer` which runs
+  out-of-process per `INV-P1`).
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 workspace checks, BD-007 registries, `fdc-program-upi.1.2` shared e2e harness and frozen
   v1 JSONL test-log schema, BD-019 `xtask::scope` / `check-allowlist|layers|seals|contracts` / `e2e:scope-checks` /
@@ -80,6 +80,13 @@
     resolved `asupersync` feature sets equal exactly `slim-runtime-profile + process` with `default-features = false`,
     zero forbidden features, isolated `closures/ingest`, and zero `--all-features` in scripts/CI; emits a
     deterministic BLAKE3 receipt or `FDCARE-REF-512` exit `8` with per-profile diffs).
+  - `envelopes` (`xtask/src/envelopes.rs`, `GATE-ENV-DC-01`, `e2e:check-envelopes`, BD-054):
+    `ENVELOPE_GOLDENS_RELDIR`, `FMT_ENV_1_FREEZE_FILES`, `NEGATIVE_ENVELOPE_CASES`, `EnvelopesCheckReport`,
+    `expected_negative_code_and_exit`, `check_envelopes`, `run_negative_envelope_case`,
+    `execute_check_envelopes_subcommand`, `execute_check_envelopes_subcommand_in_sandbox` (validates 100% of `active`
+    M0 verb rows in `registries/verbs.toml` against `FMT-ENV-1` / `INV-ENV-1..4`, verifies BD-034 freeze vectors and
+    N−1 `"0.9"` reader digests against `registries/formats.toml`, exercises `R3-M22` streams / 81-pair exit precedence
+    / >32 KiB `ProtectedContinuation` paging and bounded `fuzz:fmt-env-1`, and runs 9 isolated negative defect checks).
   - `lifts` (`xtask/src/lifts.rs`, `GATE-LIFT-01`, BD-022): `LiftFailure`, `LiftOriginReceipt`, `ReceiptFileEntry`,
     `ReceiptGoldenEntry`, `LiftCheckReport`, `LiftCheckOptions`, `git_blob_sha1_hex`, `sha1_hex`,
     `parse_origin_receipt`, `split_e028_provenance_header`, `check_lifts`, `run_planted_lift_check`,
@@ -183,8 +190,12 @@
   `kept descriptive; witness or cutoff bound missing or overlapping`.
 - `FDCARE-REF-233` (`StaleAnchor`, exit 6): anchored head sits behind live ledger head or `HighWaterWitness`; fix:
   `` `fdcare ledger head` ``.
-- `FDCARE-REF-235` (`DigestMismatch`, exit 8): anchored head digest disagrees with live BD-031 ledger record; fix:
+- `FDCARE-REF-235` (`DigestMismatch`, exit 8): anchored head digest disagrees with live BD-031 ledger record or tampered sealed `FMT-ENV-1` envelope; fix:
   `never repaired in place; fdcare ledger verify --cell <cell>`.
+- `FDCARE-REF-237` (`EnvelopeFlagViolation`, exit 8): non-false or malformed §S12 flag in `FMT-ENV-1` envelope (`G-ENV-1`); fix:
+  `output quarantined (G-ENV-1)`.
+- `FDCARE-REF-238` (`ForgedComputedField`, exit 8): `FMT-ENV-1` `epistemic` summary disagrees with real `data` claims or protected-omitted state; fix:
+  `colour, state, calibration or eligibility arrived caller-set`.
 - `FDCARE-REF-239` (`WitnessInvalid`, exit 8): network remote rejected in M0 stand-in push, tampered witness token or
   receipt, host-date-only witness, or agent-writable anchor remote detected by doctor; fix:
   `re-anchor; the batch stays gate-ineligible`.
@@ -212,6 +223,8 @@
 - `FDCARE-REF-325` (`RealClosed`, exit 7): e2e script targets a Real/production world; fix: `use a synthetic Sim world id`.
 - `FDCARE-REF-346` (`UnknownScript`, exit 2): `xtask e2e <name>` names an unregistered script; fix lists every
   registered script name.
+- `FDCARE-REF-494` (`NakedNumber`, exit 7): bare domain number detected in `FMT-ENV-1` `data` (`G-NAKED`); fix:
+  `emit a Claim with unit, support, as-of and class; fdcare claim show <id>`.
 - `FDCARE-REF-510` (`RuntimeIdNotUnique`, exit 8): main closure resolves `!= 1` `asupersync` package id or a
   version/checksum mismatch against `FD-AS-00`, or ingest closure resolves `> 1` `asupersync` id; fix:
   `drop or airlock it`.
@@ -259,7 +272,9 @@
   `target/test-logs/anchor.jsonl`), `GATE-TAPE-01` (`tape-register`, `e2e:tape-register`,
   `target/test-logs/tape-register.jsonl`), `GATE-SCALAR-01` (`check-scalar`, `e2e:scalar-goldens`,
   `target/test-logs/scalar-goldens.jsonl`), `GATE-AS-RUN-01` (`check-features`, `e2e:check-features`,
-  `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-SUB-01`,
+  `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-ENV-DC-01`
+  (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
+  `gate_records/GATE-ENV-DC-01.toml`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
 
 ## Split or Retirement Condition

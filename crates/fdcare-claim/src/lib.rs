@@ -8,6 +8,7 @@
 
 pub mod absence;
 pub mod claim;
+pub mod envelope;
 pub mod guards;
 pub mod lift;
 pub mod measurand;

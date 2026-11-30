@@ -15,7 +15,9 @@
 ## Owns and Does Not Own
 
 - **Owns:** `claim`, `measurand`, `absence`, `uu`, `guards`, `support`, `refusal`, `lift` (L-05: `label`, `refclass`,
-  `repr`, `cone`, `cone::replay`, `evidence_origin`, `epistemic`), plus `noclaim` (BD-028).
+  `repr`, `cone`, `cone::replay`, `evidence_origin`, `epistemic`), `noclaim` (BD-029), and the pure §11.4 `FMT-ENV-1`
+  envelope codec, computed `EpistemicSummary` (`NL-1`, `NL-2`, `NL-5`, `NL-15`), `ProtectedContinuation`, and
+  `BatchStream` core (`envelope`, BD-054, re-exported by `fdcare-cli::envelope`).
 - **Does not own:** S0 primitives (`fdcare-core`), append-only ledger storage (`fdcare-ledger`), law editions
   (`fdcare-law`), world registers (`fdcare-world`), async runtime (`fdcare-runtime`), or I/O.
 
@@ -49,6 +51,13 @@
 - **Refusal migration (`refusal`, BD-028):** `ClaimRefusal` (`23` variants across exits `3`, `7`, `8`) converts
   losslessly onto `fdcare_core::refusal::Refusal` via `to_refusal` / `into_refusal` / `From<ClaimRefusal>`, inheriting
   its family, exit, and `Recovery` strictly from `RefusalCatalog`.
+- **Envelope core (`envelope`, `FMT-ENV-1` v `"1.0"` + N−1 `"0.9"`, BD-054):** `Envelope`, `EnvelopeBuilder`,
+  `EpistemicSummary` (real computed `NL-1`/`NL-2`/`NL-5`/`NL-15` fold; compile-fail proof of zero setters),
+  `EnvelopeClaim`, `EnvelopeWorld`, `EnvelopeAnchor`, `EnvelopeCertificate`, `EnvelopeRefusal`, `HoldKind`, `HoldItem`,
+  `DeadlineItem`, `EffectState`, `ProtectedContinuation`, `ProtectedPager`, `InvocationOutput`, `BatchStream`,
+  `StreamItem`, `StreamSummary`, `BatchExecutor`, `exit_severity_rank`, `combine_stream_exit`, `VerifyOptions`,
+  `run_fmt_env_1_decoder_fuzz` (`fuzz:fmt-env-1`), enforcing `INV-ENV-1..4`, `G-ENV-1` (`237`), `G-NAKED` (`494`),
+  tamper verification (`235`), summary-vs-body verification (`238`), and 32,768-byte / 32-item protected-list caps.
 - **Determinism class:** `BitwisePortable` pure kernel functions (INV-P5).
 
 ## Invariants and Guards
@@ -83,11 +92,15 @@
 - `FDCARE-REF-207` (`MeasurandFamilyMix`, exit 3): `keep the families apart; only a registered renderer changes family (NL-9)`.
 - `FDCARE-REF-208` (`ClaimWorldMismatch`, exit 3): `use a claim from the verb's world; fdcare world show`.
 - `FDCARE-REF-209` (`AbsenceNotEvidence`, exit 3): `fdcare claim absence <id> shows the extent, q_min and decay`.
+- `FDCARE-REF-235` (`DigestMismatch`, exit 8): `never repaired in place; fdcare ledger verify --cell <cell>` (tampered sealed `FMT-ENV-1` envelope).
+- `FDCARE-REF-237` (`EnvelopeFlagViolation`, exit 8): `output quarantined (G-ENV-1)`.
 - `FDCARE-REF-238` (`ForgedComputedField`, exit 8): `colour, state, calibration or eligibility arrived caller-set`.
 - `FDCARE-REF-240` (`ConflictedSources`, exit 3): `opens a reconciliation case; fdcare claim trace <id> lists the sources`.
 - `FDCARE-REF-244` (`CrossWorldMerge`, exit 3): `worlds never merge (INV-P3)`.
 - `FDCARE-REF-248` (`NonCanonicalScalar`, exit 3): `names the field and FMT-SCALAR-1 rule: NaN, infinity, order, signed zero, support`.
 - `FDCARE-REF-257` (`ExcludedSourceT3`, exit 7): `excluded T3 source stays refused (registries/excluded_sources.toml)`.
+- `FDCARE-REF-325` (`RealClosed`, exit 7): `fdcare world list` (Real world kind rejected in `FMT-ENV-1`).
+- `FDCARE-REF-346` (`UnknownVerbFlagOrId`, exit 2): `edit-distance-1 non-mutating command` (invalid page limit or `--protected-after` cursor).
 - `FDCARE-REF-490` (`NoClaimWording`, exit 7): `fdcare robot-docs lexicon`.
 - `FDCARE-REF-491` (`UnbudgetedUnknowns`, exit 7): `attach one UuTerm; each ε cites a RefClassId (fdcare refclass list)`.
 - `FDCARE-REF-493` (`IndeterminateRenderedAsNumber`, exit 7): `render the state; fdcare claim why <id> names what would resolve it`.
@@ -97,7 +110,9 @@
 - `FDCARE-REF-497` (`RequirementAsNumber`, exit 7): `render the outcome as Met, NotMet or Indeterminate`.
 - `FDCARE-REF-498` (`ObservationalAsInterventional`, exit 7): `cite the assignment record, or render an observational association`.
 - `FDCARE-REF-511` (`CxOutsideRuntime`, exit 8): `take KernelCtl`.
+- `FDCARE-REF-524` (`NotOnAllowlist`, exit 8): `wait, or draft an amendment`.
 - `FDCARE-REF-525` (`LayerBackEdge`, exit 8): `move the type down`.
+- `FDCARE-REF-526` (`ContractIncomplete`, exit 8): `envelope must satisfy FMT-ENV-1 schema and INV-ENV-3 invariants`.
 
 ## No-Claims
 

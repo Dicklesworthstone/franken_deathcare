@@ -7,6 +7,7 @@
 pub mod anchor;
 pub mod asks;
 pub mod e2e;
+pub mod envelopes;
 pub mod features;
 pub mod lab;
 pub mod lifts;
@@ -26,6 +27,7 @@ use std::path::{Path, PathBuf};
 use crate::anchor::execute_anchor_subcommand;
 use crate::asks::execute_asks_subcommand;
 use crate::e2e::{run_e2e_cli, run_e2e_probe};
+use crate::envelopes::execute_check_envelopes_subcommand;
 use crate::features::execute_check_features_subcommand;
 use crate::lab::execute_lab_run_subcommand;
 use crate::lifts::execute_check_lifts_subcommand;
@@ -91,6 +93,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         }
         "check-features" => {
             run_captured_subcommand(execute_check_features_subcommand(&args[1..], repo_root))
+        }
+        "check-envelopes" => {
+            run_captured_subcommand(execute_check_envelopes_subcommand(&args[1..], repo_root))
         }
         "check-lifts" => {
             run_captured_subcommand(execute_check_lifts_subcommand(&args[1..], repo_root))
@@ -279,6 +284,7 @@ fn print_usage() {
            check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types (511)\n\
            check-closure          GATE-SUB-01: verify main & ingest closures (510/511/512/513)\n\
            check-features         GATE-AS-RUN-01: verify asupersync feature parity across prod/lab/test (512)\n\
+           check-envelopes        GATE-ENV-DC-01: verify FMT-ENV-1 verb goldens, epistemic fold, R3-M22 & fuzz\n\
            check-lifts            GATE-LIFT-01: verify L-01..L-04 blobs, P-9 receipt, and goldens (527/513)\n\
            check-refusals         GATE-REG-01: verify refusals.toml, robot-docs, App I, plan tables & workspace\n\
            check-scalar           GATE-SCALAR-01: verify FMT-SCALAR-1 two-ISA goldens, nan_bound & bounded fuzz\n\

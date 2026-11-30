@@ -8,12 +8,17 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "fdcare_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "fdcare"
 path = "src/main.rs"
 
-# U layer (plan §28, §30.4–§30.5): agent/operator CLI binary `fdcare`.
+# U layer (plan §28, §30.4–§30.5): agent/operator CLI binary `fdcare` + `fdcare-cli::envelope` library.
 # May depend on S0, K, S1, and E below it; never depends on layer B (`fdcare-sealer`) or T (`xtask`).
 [dependencies]
+fdcare-claim.workspace = true
 fdcare-core.workspace = true
 fdcare-runtime.workspace = true
