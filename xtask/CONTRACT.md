@@ -3,35 +3,48 @@
 ## Purpose, Layer, Closure and Unlock
 
 - **Purpose:** Repository-level build, governance, registry, stack-lock, closure, lift, and e2e verification tool
-  implementing workspace scope checks (`check-allowlist`), layer-law checks (`check-layers`), nine-heading contract
-  verification (`check-contracts`), banned/rider dependency enforcement (`check-deps`), runtime-type isolation
+  implementing workspace scope checks (`check-allowlist`), per-module layer-law and seal call-site checks
+  (`check-layers`, `check-seals`), nine-heading crate and boundary-module contract verification with refusal-citation
+  cross-checking (`check-contracts`), banned/rider dependency enforcement (`check-deps`), runtime-type isolation
   (`check-cx`), per-closure `cargo metadata` & lock verification (`check-closure`), `GATE-LIFT-01` origin-archive /
   P-9 receipt / provenance / golden verification (`check-lifts`), `FMT-STACK-1` lock parsing, drift
   detection, and `GATE-PIN-BUMP` dry runs (`stack drift|show|pin-bump-dry-run`), toolchain pin verification
   (`check-toolchain`), App. H.1 registry lints/generator (`registries`, `check-registry-owners`), the shared
   deterministic e2e harness (`e2e`), close-reason linting (`close-reason-lint`), and `GATE-TOOLCHAIN-01` receipt
-  recording (plan §29.4–§29.9, §30.4, §30.6–§30.9, §34.3, §41.1).
+  recording (plan §17.4, §29.4–§29.9, §30.4–§30.9, §34.3, §41.1).
 - **Layer:** `T` (tooling; plan §30.5). May inspect or depend on any workspace crate; never a production dependency
   of any other crate. `#![forbid(unsafe_code)]`; depends only on S0 `fdcare-core` (zero external crates).
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 workspace checks, BD-007 registries, `fdc-program-upi.1.2` shared e2e harness and frozen
-  v1 JSONL test-log schema, BD-020 stack lock / `stack drift` / `check-cx|closure` / `GATE-SUB-01` / `GATE-PIN-BUMP`,
-  BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`; expanded by BD-019, BD-225).
+  v1 JSONL test-log schema, BD-019 `xtask::scope` / `check-allowlist|layers|seals|contracts` / `e2e:scope-checks` /
+  `GATE-SCOPE-01` / `GATE-LAYER-01` / `GATE-CONTRACT-01`, BD-020 stack lock / `stack drift` / `check-cx|closure` /
+  `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`; expanded by BD-225).
 
 ## Owns and Does Not Own
 
-- **Owns:** Workspace governance checks (`check-allowlist`, `check-layers`, `check-contracts`, `check-deps`,
-  `check-cx`, `check-closure`, `check-lifts`, `check-toolchain`, `check-workspace`, `close-reason-lint`, `toolchain-01`),
-  `FMT-STACK-1` lock parsing/canonical serialization/drift checks/pin-bump dry runs (`stack drift|show|pin-bump-dry-run`),
-  App. H.1 registry checks and deterministic generator (`registries`, `check-registry-owners`), the shared `xtask e2e`
+- **Owns:** Workspace governance checks (`check-allowlist`, `check-layers`, `check-seals`, `check-contracts`,
+  `check-deps`, `check-cx`, `check-closure`, `check-lifts`, `check-toolchain`, `check-workspace`, `close-reason-lint`,
+  `toolchain-01`), `FMT-STACK-1` lock parsing/canonical serialization/drift checks/pin-bump dry runs
+  (`stack drift|show|pin-bump-dry-run`), App. H.1 registry checks and deterministic generator (`registries`,
+  `check-registry-owners`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the shared `xtask e2e`
   harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log schema, future crossing/airlock checks
-  (BD-019/BD-225), and gate records (`GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`).
+  (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`,
+  `GATE-LIFT-01`).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
   (`fdcare-sealer`), or user-facing CLI verbs (`fdcare-cli`).
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::registries`, `xtask::stack`, `xtask::lifts`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::lifts`, `xtask::e2e`, `xtask::toml_lite`):**
+  - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
+    `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
+    `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
+    `SealRow`, `SealsCheckReport`, `LayerCheckReport`, `ContractCheckReport`, `ScopeGateReceipt`, `crate_layer`,
+    `canonical_crate_name`, `module_direct_edge_allowed`, `module_reachable_pair_allowed`, `check_module_graph`,
+    `brute_force_reachability_oracle`, `parse_allowlist_file`, `check_allowlist_full`, `parse_seals_file`,
+    `check_seals`, `check_layers_full`, `check_contracts_full`, `execute_check_allowlist_subcommand`,
+    `execute_check_layers_subcommand`, `execute_check_seals_subcommand`, `execute_check_contracts_subcommand`,
+    `run_planted_allowlist`, `run_planted_layers`, `run_planted_seals`, `run_planted_contracts`.
   - `workspace`: `CheckFailure` (`code`, `name`, `exit_code`, `fix`, `detail`), `WorkspaceSummary`, `ToolchainReceipt`,
     `check_allowlist`, `check_contracts`, `check_layers`, `check_deps`, `check_cx`, `check_toolchain`,
     `check_workspace`, `close_reason_lint`.

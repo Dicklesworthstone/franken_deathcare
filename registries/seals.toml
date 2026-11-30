@@ -1,0 +1,35 @@
+# Sealed-constructor call-site allowlist for `fdcare-world::utter::seal` (plan §17.4, §30.5, App. H.24).
+# Enforced by `xtask check-seals` as part of `GATE-LAYER-01` (refusal FDCARE-REF-525 LayerBackEdge, exit 8).
+# Each `utter::seal::*` constructor may be invoked only from its owning sibling module (and declared inside `fdcare-world::utter`).
+
+[meta]
+schema = "fdcare.seals/1"
+format = "FMT-SEALS-1"
+owner = "§17.4, §30.5"
+edit = "curated"
+milestone = "M0"
+digest = "159a062be119ef3f83cd2de500f1d1b32e3ca1136157b0ef09c5342e34153b67"
+
+[[seal]]
+id = "seal-utter-contracted"
+fn = "utter::seal::contracted"
+owner_module = "fdcare-world::contract"
+minted_type = "ContractedPriceRef"
+status = "active"
+milestone = "M0"
+
+[[seal]]
+id = "seal-utter-settlement"
+fn = "utter::seal::settlement"
+owner_module = "fdcare-world::settle"
+minted_type = "SettlementAmountRef"
+status = "active"
+milestone = "M0"
+
+[[seal]]
+id = "seal-utter-service-plan"
+fn = "utter::seal::service_plan"
+owner_module = "fdcare-world::service"
+minted_type = "ServicePlanView"
+status = "active"
+milestone = "M0"

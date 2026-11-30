@@ -8,6 +8,7 @@ pub mod e2e;
 pub mod lifts;
 pub mod registries;
 pub mod reserved_acts;
+pub mod scope;
 pub mod stack;
 pub mod toml_lite;
 pub mod workspace;
@@ -20,10 +21,13 @@ use crate::registries::{
     RegistryLintFinding, check_registries, check_registry_owners, digest_registries,
     generate_registries, run_e2e_registries,
 };
+use crate::scope::{
+    execute_check_allowlist_subcommand, execute_check_contracts_subcommand,
+    execute_check_layers_subcommand, execute_check_seals_subcommand,
+};
 use crate::stack::{execute_check_closure_subcommand, execute_check_cx_subcommand, run_stack_cli};
 use crate::workspace::{
-    CheckFailure, check_allowlist, check_contracts, check_deps, check_layers, check_toolchain,
-    check_workspace, close_reason_lint, run_toolchain_01,
+    CheckFailure, check_deps, check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
 };
 
 /// Execute an `xtask` CLI invocation and return its process exit code (never 1; plan §S10).
@@ -47,28 +51,18 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
                 );
             }),
         ),
-        "check-allowlist" => report_result(check_allowlist(repo_root).map(|r| {
-            println!(
-                "ok: check-allowlist (milestone={}, main={}/{}, ingest={}, bins={})",
-                r.active_milestone,
-                r.main_crates.len(),
-                r.max_main_crates,
-                r.ingest_crates.len(),
-                r.bins.len()
-            );
-        })),
-        "check-contracts" => report_result(check_contracts(repo_root).map(|r| {
-            println!(
-                "ok: check-contracts ({} crates verified with all 9 §30.6 headings)",
-                r.checked_crates.len()
-            );
-        })),
-        "check-layers" => report_result(check_layers(repo_root).map(|r| {
-            println!(
-                "ok: check-layers (crates={}, core_deps={}, edges={})",
-                r.checked_crates, r.core_dependency_count, r.checked_edges
-            );
-        })),
+        "check-allowlist" => {
+            run_captured_subcommand(execute_check_allowlist_subcommand(&args[1..], repo_root))
+        }
+        "check-contracts" => {
+            run_captured_subcommand(execute_check_contracts_subcommand(&args[1..], repo_root))
+        }
+        "check-layers" => {
+            run_captured_subcommand(execute_check_layers_subcommand(&args[1..], repo_root))
+        }
+        "check-seals" => {
+            run_captured_subcommand(execute_check_seals_subcommand(&args[1..], repo_root))
+        }
         "check-deps" => report_result(check_deps(repo_root).map(|r| {
             println!(
                 "ok: check-deps (manifests={}, deny_bans_verified={})",
@@ -245,9 +239,10 @@ fn print_usage() {
         "Usage: xtask <subcommand>\n\
          Subcommands:\n\
            check-workspace        Run allowlist, contract, layer, deps, cx, and toolchain checks\n\
-           check-allowlist        GATE-SCOPE-01: verify members, crates/*, bins, ingest closure\n\
-           check-contracts        GATE-CONTRACT-01: verify 9-heading CONTRACT.md in every crate\n\
-           check-layers           GATE-LAYER-01: verify §30.5 layer table and S0 zero-dep rule\n\
+           check-allowlist        GATE-SCOPE-01: verify members, crates/*, bins, verbs, <=12 main (524)\n\
+           check-contracts        GATE-CONTRACT-01: verify 9-heading CONTRACT.md & refusal citations (526)\n\
+           check-layers           GATE-LAYER-01: verify per-module §30.5 layers, ADJ-5, INV-SCOPE-2 & seals (525)\n\
+           check-seals            GATE-LAYER-01: verify utter::seal call sites against registries/seals.toml (525)\n\
            check-deps             GATE-SUB-01: verify deny.toml and zero banned/rider crates\n\
            check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types (511)\n\
            check-closure          GATE-SUB-01: verify main & ingest closures (510/511/512/513)\n\

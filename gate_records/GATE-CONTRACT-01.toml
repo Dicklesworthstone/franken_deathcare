@@ -1,0 +1,14 @@
+# Gate record for GATE-CONTRACT-01 (plan §30.6, §30.9, §34.3, App. H.18; BD-019).
+
+[gate]
+id = "GATE-CONTRACT-01"
+version = 1
+milestone = "M0"
+owner = "§30.9"
+bead = "fdc-program-upi.1.20"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo run -p xtask -- check-contracts && cargo run -p xtask -- e2e scope-checks"
+log_path = "target/test-logs/scope-checks.jsonl"
+arithmetic = "checked_crates=11/11 (all 9 §30.6 headings non-empty, 0 duplicates), checked_boundary_modules=1/1 (fdcare-world::authz with all 9 §30.6 headings), dangling_refusal_citations=0 (every cited FDCARE-REF-* verified active in registries/refusals.toml), planted_negatives_killed=12/12 (all 9 missing crate headings, missing boundary-module heading, unknown FDCARE-REF-999 citation, uncontracted boundary module effects.rs -> FDCARE-REF-526 exit 8)"
+licenses = "Deterministic nine-heading §30.6 CONTRACT.md verification across every main and ingest crate plus implemented M2-split boundary modules, cross-checked against registries/refusals.toml with 0 dangling refusal citations."

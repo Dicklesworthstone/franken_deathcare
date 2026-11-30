@@ -1319,23 +1319,41 @@ fn run_xtask_inproc_fallback(
                 .map(|r| format!("ok: check-toolchain (root={})\n", r.root_channel)),
         ),
         "check-allowlist" => {
-            map_workspace_check(crate::workspace::check_allowlist(repo_root).map(|r| {
-                format!(
-                    "ok: check-allowlist (milestone={}, main={}/{})\n",
-                    r.active_milestone,
-                    r.main_crates.len(),
-                    r.max_main_crates
-                )
-            }))
+            let (exit_code, stdout, stderr) =
+                crate::scope::execute_check_allowlist_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
         }
-        "check-contracts" => map_workspace_check(
-            crate::workspace::check_contracts(repo_root)
-                .map(|r| format!("ok: check-contracts ({} crates)\n", r.checked_crates.len())),
-        ),
-        "check-layers" => map_workspace_check(
-            crate::workspace::check_layers(repo_root)
-                .map(|r| format!("ok: check-layers (core_deps={})\n", r.core_dependency_count)),
-        ),
+        "check-contracts" => {
+            let (exit_code, stdout, stderr) =
+                crate::scope::execute_check_contracts_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "check-layers" => {
+            let (exit_code, stdout, stderr) =
+                crate::scope::execute_check_layers_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "check-seals" => {
+            let (exit_code, stdout, stderr) =
+                crate::scope::execute_check_seals_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "check-deps" => map_workspace_check(
             crate::workspace::check_deps(repo_root)
                 .map(|r| format!("ok: check-deps (banned={})\n", r.deny_bans_verified)),

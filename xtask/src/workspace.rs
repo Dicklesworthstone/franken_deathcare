@@ -274,70 +274,6 @@ pub struct WorkspaceSummary {
     pub toolchain: ToolchainReport,
 }
 
-/// Layer classification per plan §30.5.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Layer {
-    S0,
-    K(u8),
-    S1,
-    E,
-    U,
-    BSealer,
-    BAuthd,
-    T,
-    Ingest,
-}
-
-fn crate_layer(crate_name: &str) -> Option<Layer> {
-    match crate_name {
-        "fdcare-core" => Some(Layer::S0),
-        "fdcare-claim" => Some(Layer::K(0)),
-        "fdcare-law" => Some(Layer::K(1)),
-        "fdcare-world" => Some(Layer::K(2)),
-        "fdcare-gym" | "fdcare-acct" => Some(Layer::K(3)),
-        "fdcare-ledger" => Some(Layer::S1),
-        "fdcare-runtime" | "fdcare-bridge" => Some(Layer::E),
-        "fdcare-cli" => Some(Layer::U),
-        "fdcare-sealer" => Some(Layer::BSealer),
-        "fdcare-authd" => Some(Layer::BAuthd),
-        "xtask" => Some(Layer::T),
-        "fdcare-ingest" => Some(Layer::Ingest),
-        _ => None,
-    }
-}
-
-fn layer_edge_allowed(from_crate: &str, to_crate: &str) -> bool {
-    if from_crate == to_crate {
-        return true;
-    }
-    let (Some(from), Some(to)) = (crate_layer(from_crate), crate_layer(to_crate)) else {
-        return false;
-    };
-    // Nothing in production depends on layer B or layer T.
-    if matches!(to, Layer::BSealer | Layer::BAuthd | Layer::T) && !matches!(from, Layer::T) {
-        return false;
-    }
-    match from {
-        Layer::S0 => false,
-        Layer::K(rank) => match to {
-            Layer::S0 => true,
-            Layer::K(to_rank) => to_rank < rank,
-            _ => false,
-        },
-        Layer::S1 => matches!(to, Layer::S0 | Layer::K(_)),
-        Layer::E => match to {
-            Layer::S0 | Layer::K(_) | Layer::S1 => true,
-            Layer::E => from_crate == "fdcare-runtime" && to_crate == "fdcare-bridge",
-            _ => false,
-        },
-        Layer::U => matches!(to, Layer::S0 | Layer::K(_) | Layer::S1 | Layer::E),
-        Layer::BSealer => matches!(to, Layer::S0 | Layer::K(_)),
-        Layer::BAuthd => matches!(to, Layer::S0 | Layer::K(_) | Layer::E),
-        Layer::T => true,
-        Layer::Ingest => matches!(to, Layer::S0),
-    }
-}
-
 #[derive(Debug, Clone)]
 struct DiscoveredCrate {
     name: String,
@@ -460,252 +396,18 @@ fn discover_crates(
     }
 }
 
-fn discover_bins_for_crate(krate: &DiscoveredCrate) -> Vec<(String, String)> {
-    let mut bins = Vec::new();
-    if let Some(arr) = krate.doc.get("bin").and_then(Value::as_array) {
-        for item in arr {
-            if let Some(bin_name) = item.get("name").and_then(Value::as_str) {
-                bins.push((krate.name.clone(), bin_name.to_owned()));
-            }
-        }
-    }
-    let autobins = krate
-        .doc
-        .get_path(&["package", "autobins"])
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    if autobins {
-        if bins.is_empty() && krate.dir.join("src").join("main.rs").is_file() {
-            bins.push((krate.name.clone(), krate.name.clone()));
-        }
-        let bin_dir = krate.dir.join("src").join("bin");
-        if let Ok(entries) = fs::read_dir(&bin_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) == Some("rs")
-                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                {
-                    let pair = (krate.name.clone(), stem.to_owned());
-                    if !bins.contains(&pair) {
-                        bins.push(pair);
-                    }
-                }
-            }
-        }
-    }
-    bins
-}
-
 /// GATE-SCOPE-01 (`xtask check-allowlist`): verify workspace members, `crates/*` directories,
-/// excluded ingest closure, binary targets, and `<= 12` main-crate ceiling against
-/// `registries/allowlist.toml`.
+/// excluded satellite closures, binary targets, `verbs.toml` ceiling, and `<= 12` main-crate
+/// ceiling against `registries/allowlist.toml` (delegates to [`crate::scope::check_allowlist_full`]).
 pub fn check_allowlist(repo_root: &Path) -> Result<AllowlistReport, Vec<CheckFailure>> {
-    let allowlist_path = repo_root.join("registries").join("allowlist.toml");
-    let allow_doc =
-        read_toml(&allowlist_path, CheckFailure::not_on_allowlist).map_err(|f| vec![f])?;
-
-    let mut failures = Vec::new();
-    let active_milestone = allow_doc
-        .get_path(&["meta", "active_milestone"])
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    if active_milestone.is_empty() {
-        return Err(vec![CheckFailure::not_on_allowlist(
-            "registries/allowlist.toml missing [meta] active_milestone",
-        )]);
-    }
-
-    let milestones = allow_doc
-        .get("milestone")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            vec![CheckFailure::not_on_allowlist(
-                "registries/allowlist.toml missing [[milestone]] rows",
-            )]
-        })?;
-
-    let active_row = milestones
-        .iter()
-        .find(|row| row.get("milestone").and_then(Value::as_str) == Some(active_milestone.as_str()))
-        .ok_or_else(|| {
-            vec![CheckFailure::not_on_allowlist(format!(
-                "registries/allowlist.toml has no [[milestone]] row for active_milestone '{active_milestone}'"
-            ))]
-        })?;
-
-    let row_status = active_row
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if row_status != "active" {
-        failures.push(CheckFailure::not_on_allowlist(format!(
-            "active milestone '{active_milestone}' row must have status = \"active\", found '{row_status}'"
-        )));
-    }
-
-    let max_main_crates = active_row
-        .get("max_main_crates")
-        .and_then(Value::as_int)
-        .unwrap_or(12);
-    if max_main_crates <= 0
-        || ((active_milestone == "M0" || active_milestone == "M1") && max_main_crates > 12)
-    {
-        failures.push(CheckFailure::not_on_allowlist(format!(
-            "active milestone '{active_milestone}' max_main_crates must be in 1..=12, found {max_main_crates}"
-        )));
-    }
-    let max_main = usize::try_from(max_main_crates).unwrap_or(12);
-
-    let allowed_main: BTreeSet<String> = string_list(active_row.get_path(&["crates", "main"]))
-        .into_iter()
-        .collect();
-    let allowed_ingest: BTreeSet<String> = string_list(active_row.get_path(&["crates", "ingest"]))
-        .into_iter()
-        .collect();
-
-    let mut allowed_bins: BTreeSet<(String, String)> = BTreeSet::new();
-    if let Some(bin_rows) = active_row.get("bins").and_then(Value::as_array) {
-        for pair in bin_rows {
-            if let Some(elems) = pair.as_array()
-                && elems.len() == 2
-                && let (Some(c), Some(b)) = (elems[0].as_str(), elems[1].as_str())
-            {
-                allowed_bins.insert((c.to_owned(), b.to_owned()));
-            }
-        }
-    }
-
-    let (root_doc, crates) = discover_crates(repo_root)?;
-
-    // Verify `closures/ingest` is listed in root `[workspace] exclude`.
-    let excludes: BTreeSet<String> = string_list(root_doc.get_path(&["workspace", "exclude"]))
-        .into_iter()
-        .collect();
-    if !excludes.contains("closures/ingest") {
-        failures.push(CheckFailure::not_on_allowlist(
-            "root Cargo.toml [workspace] exclude must list \"closures/ingest\"",
-        ));
-    }
-
-    let mut actual_main = Vec::new();
-    let mut actual_ingest = Vec::new();
-    let mut actual_bins = Vec::new();
-
-    for krate in &crates {
-        match krate.closure {
-            "main" => {
-                actual_main.push(krate.name.clone());
-                if !allowed_main.contains(&krate.name) {
-                    failures.push(CheckFailure::not_on_allowlist(format!(
-                        "main workspace member '{}' is not on active {} allowlist",
-                        krate.name, active_milestone
-                    )));
-                }
-            }
-            "ingest" => {
-                actual_ingest.push(krate.name.clone());
-                if !allowed_ingest.contains(&krate.name) {
-                    failures.push(CheckFailure::not_on_allowlist(format!(
-                        "ingest closure crate '{}' is not on active {} allowlist",
-                        krate.name, active_milestone
-                    )));
-                }
-            }
-            other => {
-                failures.push(CheckFailure::not_on_allowlist(format!(
-                    "unknown closure '{other}' for crate '{}'",
-                    krate.name
-                )));
-            }
-        }
-        for bin_pair in discover_bins_for_crate(krate) {
-            if !allowed_bins.contains(&bin_pair) {
-                failures.push(CheckFailure::not_on_allowlist(format!(
-                    "binary target '{}' in crate '{}' is not on active {} allowlist",
-                    bin_pair.1, bin_pair.0, active_milestone
-                )));
-            }
-            actual_bins.push(bin_pair);
-        }
-    }
-
-    if actual_main.len() > max_main {
-        failures.push(CheckFailure::not_on_allowlist(format!(
-            "main workspace has {} crates, exceeding max_main_crates ({max_main})",
-            actual_main.len()
-        )));
-    }
-
-    let actual_main_set: BTreeSet<String> = actual_main.iter().cloned().collect();
-    for expected in &allowed_main {
-        if !actual_main_set.contains(expected) {
-            failures.push(CheckFailure::not_on_allowlist(format!(
-                "allowlisted {} main crate '{expected}' is missing from workspace members",
-                active_milestone
-            )));
-        }
-    }
-    let actual_ingest_set: BTreeSet<String> = actual_ingest.iter().cloned().collect();
-    for expected in &allowed_ingest {
-        if !actual_ingest_set.contains(expected) {
-            failures.push(CheckFailure::not_on_allowlist(format!(
-                "allowlisted {} ingest crate '{expected}' is missing from closures/ingest",
-                active_milestone
-            )));
-        }
-    }
-
-    // Check `crates/*` directory entries so no off-list crate directory exists on disk.
-    let crates_dir = repo_root.join("crates");
-    if let Ok(entries) = fs::read_dir(&crates_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir()
-                && let Some(dir_name) = path.file_name().and_then(|s| s.to_str())
-                && !allowed_main.contains(dir_name)
-            {
-                failures.push(CheckFailure::not_on_allowlist(format!(
-                    "directory crates/{dir_name} is outside active {} allowlist",
-                    active_milestone
-                )));
-            }
-        }
-    } else {
-        failures.push(CheckFailure::not_on_allowlist(format!(
-            "crates/ directory missing at {}",
-            crates_dir.display()
-        )));
-    }
-
-    // Verify every active crate has a `[[crate]]` atlas row in allowlist.toml.
-    let mut atlas_names = BTreeSet::new();
-    if let Some(crate_rows) = allow_doc.get("crate").and_then(Value::as_array) {
-        for row in crate_rows {
-            if let Some(name) = row.get("name").and_then(Value::as_str) {
-                atlas_names.insert(name.to_owned());
-            }
-        }
-    }
-    for name in allowed_main.iter().chain(allowed_ingest.iter()) {
-        if !atlas_names.contains(name) {
-            failures.push(CheckFailure::not_on_allowlist(format!(
-                "active crate '{name}' missing [[crate]] atlas row in registries/allowlist.toml"
-            )));
-        }
-    }
-
-    if failures.is_empty() {
-        Ok(AllowlistReport {
-            active_milestone,
-            max_main_crates: max_main,
-            main_crates: actual_main,
-            ingest_crates: actual_ingest,
-            bins: actual_bins,
-        })
-    } else {
-        Err(failures)
-    }
+    let report = crate::scope::check_allowlist_full(repo_root)?;
+    Ok(AllowlistReport {
+        active_milestone: report.active_milestone.as_str().to_owned(),
+        max_main_crates: report.max_main_crates,
+        main_crates: report.main_crates,
+        ingest_crates: report.ingest_crates,
+        bins: report.bins,
+    })
 }
 
 /// Normalize a Markdown `## ` heading for deterministic matching against §30.6.
@@ -724,79 +426,14 @@ pub fn normalize_heading(raw: &str) -> String {
     out.trim().to_owned()
 }
 
-/// GATE-CONTRACT-01 (`xtask check-contracts`): verify every crate in main + ingest has a
-/// `CONTRACT.md` containing all nine §30.6 headings with non-empty bodies.
+/// GATE-CONTRACT-01 (`xtask check-contracts`): verify every crate and boundary module has a
+/// `CONTRACT.md` / section containing all nine §30.6 headings and valid refusal citations
+/// (delegates to [`crate::scope::check_contracts_full`]).
 pub fn check_contracts(repo_root: &Path) -> Result<ContractReport, Vec<CheckFailure>> {
-    let (_, crates) = discover_crates(repo_root)?;
-    let mut failures = Vec::new();
-    let mut checked = Vec::new();
-
-    for krate in &crates {
-        let contract_path = krate.dir.join("CONTRACT.md");
-        let Ok(content) = fs::read_to_string(&contract_path) else {
-            failures.push(CheckFailure::contract_incomplete(format!(
-                "crate '{}' missing CONTRACT.md at {}",
-                krate.name,
-                contract_path.display()
-            )));
-            continue;
-        };
-
-        let mut in_fence = false;
-        let mut sections: BTreeMap<String, usize> = BTreeMap::new();
-        let mut current_heading: Option<String> = None;
-
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with("```") {
-                in_fence = !in_fence;
-                continue;
-            }
-            if in_fence {
-                continue;
-            }
-            if let Some(rest) = trimmed.strip_prefix("## ") {
-                let norm = normalize_heading(rest);
-                if sections.contains_key(&norm) {
-                    failures.push(CheckFailure::contract_incomplete(format!(
-                        "crate '{}' CONTRACT.md has duplicate heading '## {}'",
-                        krate.name, rest
-                    )));
-                } else {
-                    sections.insert(norm.clone(), 0);
-                }
-                current_heading = Some(norm);
-            } else if !trimmed.is_empty()
-                && let Some(ref heading) = current_heading
-                && let Some(count) = sections.get_mut(heading)
-            {
-                *count += 1;
-            }
-        }
-
-        for &(norm_key, display_name) in REQUIRED_CONTRACT_HEADINGS {
-            match sections.get(norm_key) {
-                None => failures.push(CheckFailure::contract_incomplete(format!(
-                    "crate '{}' CONTRACT.md missing required §30.6 heading '{}'",
-                    krate.name, display_name
-                ))),
-                Some(&0) => failures.push(CheckFailure::contract_incomplete(format!(
-                    "crate '{}' CONTRACT.md heading '{}' has empty body",
-                    krate.name, display_name
-                ))),
-                Some(_) => {}
-            }
-        }
-        checked.push(krate.name.clone());
-    }
-
-    if failures.is_empty() {
-        Ok(ContractReport {
-            checked_crates: checked,
-        })
-    } else {
-        Err(failures)
-    }
+    let report = crate::scope::check_contracts_full(repo_root)?;
+    Ok(ContractReport {
+        checked_crates: report.checked_crates,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -1058,92 +695,17 @@ pub fn check_deps(repo_root: &Path) -> Result<DepsReport, Vec<CheckFailure>> {
     }
 }
 
-/// GATE-LAYER-01 (`xtask check-layers`): verify Cargo dependencies and Rust `use` paths obey
-/// the §30.5 layer table and `fdcare-core` has zero dependencies.
+/// GATE-LAYER-01 (`xtask check-layers`): verify Cargo dependencies, per-module `use` and
+/// qualified paths against the §30.5 layer table, ADJ-5 (`score` -> `simfold`), boundary-module
+/// isolation (`INV-SCOPE-2`), S0 zero-dep rule, and `check-seals` (delegates to
+/// [`crate::scope::check_layers_full`]).
 pub fn check_layers(repo_root: &Path) -> Result<LayerReport, Vec<CheckFailure>> {
-    let (_, crates) = discover_crates(repo_root)?;
-    let mut failures = Vec::new();
-    let mut core_dependency_count = 0usize;
-    let mut checked_edges = 0usize;
-
-    let known_workspace_crates: BTreeSet<String> = crates.iter().map(|c| c.name.clone()).collect();
-
-    for krate in &crates {
-        if crate_layer(&krate.name).is_none() {
-            failures.push(CheckFailure::layer_back_edge(format!(
-                "crate '{}' has no layer assignment in §30.5 layer table",
-                krate.name
-            )));
-            continue;
-        }
-
-        let deps = collect_manifest_deps(&krate.doc);
-        if krate.name == "fdcare-core" {
-            core_dependency_count = deps.len();
-            if !deps.is_empty() {
-                for dep in &deps {
-                    failures.push(CheckFailure::layer_back_edge(format!(
-                        "S0 crate 'fdcare-core' must have zero dependencies, found '{}' in [{}]",
-                        dep.package, dep.section
-                    )));
-                }
-            }
-        }
-
-        for dep in &deps {
-            checked_edges += 1;
-            if (known_workspace_crates.contains(&dep.package)
-                || dep.package.starts_with("fdcare-")
-                || dep.package == "xtask")
-                && !layer_edge_allowed(&krate.name, &dep.package)
-            {
-                failures.push(CheckFailure::layer_back_edge(format!(
-                    "crate '{}' [{}] violates §30.5 layer law by depending on '{}'",
-                    krate.name, dep.section, dep.package
-                )));
-            }
-        }
-
-        // Scan Rust source files under `src/` for `use fdcare_*` / `extern crate fdcare_*`.
-        let src_dir = krate.dir.join("src");
-        let mut rs_files = Vec::new();
-        collect_rs_files(&src_dir, &mut rs_files);
-        for rs_file in rs_files {
-            if let Ok(raw) = fs::read_to_string(&rs_file) {
-                let code = strip_rust_comments_and_strings(&raw);
-                for target_crate in extract_fdcare_crate_refs(&code) {
-                    if target_crate != krate.name && !layer_edge_allowed(&krate.name, &target_crate)
-                    {
-                        failures.push(CheckFailure::layer_back_edge(format!(
-                            "{} in crate '{}' references higher/forbidden crate '{}'",
-                            rs_file.display(),
-                            krate.name,
-                            target_crate
-                        )));
-                    }
-                    if krate.name == "fdcare-gym"
-                        && target_crate == "fdcare-acct"
-                        && code.contains("simfold")
-                    {
-                        failures.push(CheckFailure::layer_back_edge(format!(
-                            "{} violates ADJ-5: fdcare-gym::score may never reference fdcare-acct::simfold",
-                            rs_file.display()
-                        )));
-                    }
-                }
-            }
-        }
-    }
-
-    if failures.is_empty() {
-        Ok(LayerReport {
-            checked_crates: crates.len(),
-            core_dependency_count,
-            checked_edges,
-        })
-    } else {
-        Err(failures)
-    }
+    let report = crate::scope::check_layers_full(repo_root)?;
+    Ok(LayerReport {
+        checked_crates: report.checked_crates,
+        core_dependency_count: report.core_dependency_count,
+        checked_edges: report.checked_edges,
+    })
 }
 
 /// GATE-SUB-01 (`xtask check-cx`): ensure `asupersync` is never named outside `fdcare-runtime`,
@@ -1718,6 +1280,7 @@ fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+#[cfg(test)]
 fn extract_fdcare_crate_refs(code: &str) -> BTreeSet<String> {
     let mut refs = BTreeSet::new();
     let bytes = code.as_bytes();
@@ -1871,6 +1434,9 @@ mod tests {
                 "rust-toolchain.toml",
                 "deny.toml",
                 "registries/allowlist.toml",
+                "registries/verbs.toml",
+                "registries/seals.toml",
+                "registries/refusals.toml",
                 "xtask/Cargo.toml",
                 "xtask/CONTRACT.md",
                 "closures/ingest/Cargo.toml",

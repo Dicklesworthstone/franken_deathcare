@@ -1,0 +1,14 @@
+# Gate record for GATE-LAYER-01 (plan §17.4, §30.5, §30.9, §34.3, App. H.18, App. H.24; BD-019).
+
+[gate]
+id = "GATE-LAYER-01"
+version = 1
+milestone = "M0"
+owner = "§30.9"
+bead = "fdc-program-upi.1.20"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo run -p xtask -- check-layers && cargo run -p xtask -- check-seals && cargo run -p xtask -- e2e scope-checks"
+log_path = "target/test-logs/scope-checks.jsonl"
+arithmetic = "checked_crates=11, core_dependency_count=0 (S0 std-only), back_edges=0, score_to_simfold_edges=0 (ADJ-5), boundary_module_escapes=0 (INV-SCOPE-2 authz/effects/utter), active_seals=3 (registries/seals.toml: utter::seal::{contracted,settlement,service_plan}), unauthorized_seal_calls=0, proptest_random_module_graphs=512/512 exact agreement with Floyd-Warshall brute-force reachability oracle, planted_negatives_killed=7/7 (back-edge, k-type-non-s0 ClaimView->fdcare_ledger::Anchor, score->simfold, authz->ops boundary escape, ops->utter::seal::contracted, aliased ops->utter::seal::settlement, S0 dep -> FDCARE-REF-525 exit 8)"
+licenses = "Deterministic per-module Rust source and Cargo dependency verification against the §30.5 layer law, ADJ-5 score->simfold prohibition, INV-SCOPE-2 boundary module isolation, registries/seals.toml call-site restriction, and 512-graph Floyd-Warshall reachability oracle equivalence."

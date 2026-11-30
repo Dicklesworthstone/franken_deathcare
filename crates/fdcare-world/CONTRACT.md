@@ -113,3 +113,65 @@
 - **Mechanical M2 splits (§30.4, §30.6):** At M2 unlock, modules `demand`, `decide`, `cards` (incl. `cards::physics`),
   `authz`, and `effects` split mechanically into `fdcare-demand`, `fdcare-decide`, `fdcare-cards`, `fdcare-authz`,
   and `fdcare-effects` (OPEN-SCOPE-1 governs any earlier split only by owner ratification at M1).
+
+## Boundary Module: authz
+
+### Purpose, Layer, Closure and Unlock
+
+- **Purpose:** Reserved-act authorization boundary module (`fdcare-world::authz`) drafting non-minting act packets,
+  checking D5 non-expiring `G-OBJECTION` interlocks, and enforcing `INV-P8` so agents cannot mint any `HumanAct<K>`
+  (plan §27.4–§27.8, §27.19, §30.5; BD-008).
+- **Layer:** `K` (rank 2 boundary module; `INV-SCOPE-2` isolated from sibling non-boundary world modules).
+- **Closure:** `main`.
+- **Unlock:** `M0` (BD-008); mechanical split to `fdcare-authz` at `M2`.
+
+### Owns and Does Not Own
+
+- **Owns:** `AuthzEngine`, `ActPacketRequest`, `ActPacketDraft`, `ObjectionCheckInput`, `AuthzTraceEvent`,
+  `AuthzTraceSink`, `VecAuthzTraceSink`, and non-minting packet assembly over `fdcare_core::acts`.
+- **Does not own:** Minting `HumanAct<K>` (owned exclusively by `fdcare-sealer` in Sim and `fdcare-authd` in
+  Shadow), domain registers (`ops`, `custody`, `contract`, `trust`), or `asupersync` I/O (`fdcare-runtime`).
+
+### Public Types and Formats with Versions and Determinism Class
+
+- **Public types:** `AuthzEngine`, `ActPacketRequest`, `ActPacketDraft`, `ObjectionCheckInput`, `AuthzTraceEvent`,
+  `AuthzTraceSink`, `VecAuthzTraceSink`.
+- **Formats:** Non-PII JSONL audit records (`target/test-logs/reserved-acts.jsonl`, schema v1) keyed by `Digest32`.
+- **Determinism class:** `Exact` (pure integer/canonical-digest transitions; zero ambient clock or RNG; `INV-P5`).
+
+### Invariants and Guards
+
+- **INV-P8 / ADR-AUTH-02:** Zero conversion from `ActPacketDraft` or `AgentEffect` to `HumanAct<K>` (enforced by
+  `compile_fail` doctests); every reserved or `Indeterminate` act refuses `FDCARE-REF-340`.
+- **D5 `G-OBJECTION`:** Non-expiring objection interlock cannot be bypassed by TTL or agent override.
+- **INV-SCOPE-2 (§30.5):** Imports only `fdcare-core` (S0), `fdcare-claim`, `fdcare-law`, own submodules, and sibling
+  boundary modules (`effects`, `utter`); zero imports from `fdcare-world::ops` or other non-boundary world modules.
+
+### Refusals with Exit and Fix
+
+- `FDCARE-REF-340` (`ReservedActByAgent`, exit 7): agent attempted reserved or indeterminate act; fix:
+  `fdcare act packet <subject> <ActId>`.
+- `FDCARE-REF-318` (`SeparationOfDutiesViolation`, exit 7): same `HumanId` assigned to separated slots; fix:
+  assign distinct humans per `distinct_person_groups`.
+- `FDCARE-REF-525` (`LayerBackEdge`, exit 8): boundary module imports a forbidden sibling world module or higher layer;
+  fix: `move the type down`.
+
+### No-Claims
+
+- Never mints a `HumanAct<K>`, asserts legal consent validity, verifies identity, or authorizes disposition or
+  cremains release (§S12).
+
+### Stack Rows and Lifts
+
+- **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`).
+- **Consume / Lift rows:** None directly (uses S0 `fdcare-core::lift::hash::Blake3` via `fdcare-core`).
+
+### Verbs and Gates
+
+- **Verbs:** Exposed through `fdcare act packet` (`M0`/`M2`, via `fdcare-cli`).
+- **Gates:** `GATE-RESERVED-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`.
+
+### Split or Retirement Condition
+
+- **Mechanical M2 split (§30.4, §30.5):** Splits mechanically into standalone crate `fdcare-authz` at M2 unlock
+  without changing public signatures or introducing any new downward dependency.

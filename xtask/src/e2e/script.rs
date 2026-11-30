@@ -974,6 +974,221 @@ pub fn lift_check_e2e_script() -> Script {
     }
 }
 
+/// Offline `e2e:scope-checks` script (`BD-019`, `GATE-SCOPE-01`, `GATE-LAYER-01`,
+/// `GATE-CONTRACT-01`):
+/// runs `check-allowlist`, `check-layers`, `check-seals`, `check-contracts`, and
+/// `check-registry-owners` on the clean repository (exit `0`) plus isolated temp-copy planted
+/// defects for `FDCARE-REF-524`, `FDCARE-REF-525`, and `FDCARE-REF-526` (exit `8` with exact fix
+/// text), writing `target/test-logs/scope-checks.jsonl`.
+#[must_use]
+pub fn scope_checks_e2e_script() -> Script {
+    let allow_ok = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate_id", JsonValue::str("GATE-SCOPE-01")))
+        .and_then(|e| e.with_json_path("/outcome", JsonValue::str("Passed")))
+        .expect("scope-checks expectation is well-formed");
+
+    let layers_ok = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate_id", JsonValue::str("GATE-LAYER-01")))
+        .and_then(|e| e.with_json_path("/counts/back_edges", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/counts/score_to_simfold_edges", JsonValue::Int(0)))
+        .expect("scope-checks expectation is well-formed");
+
+    let seals_ok = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/counts/unauthorized_call_sites", JsonValue::Int(0)))
+        .expect("scope-checks expectation is well-formed");
+
+    let contracts_ok = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate_id", JsonValue::str("GATE-CONTRACT-01")))
+        .and_then(|e| e.with_json_path("/counts/dangling_citations", JsonValue::Int(0)))
+        .expect("scope-checks expectation is well-formed");
+
+    let allow_524 = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(524))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str("wait, or draft an amendment"),
+            )
+        })
+        .expect("scope-checks expectation is well-formed");
+
+    let layer_525 = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(525))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("move the type down")))
+        .expect("scope-checks expectation is well-formed");
+
+    let contract_526 = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(526))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("the named heading")))
+        .expect("scope-checks expectation is well-formed");
+
+    Script {
+        name: "scope-checks".to_owned(),
+        description: "Verify GATE-SCOPE-01, GATE-LAYER-01 (with check-seals), GATE-CONTRACT-01, check-registry-owners, and planted 524/525/526 refusals".to_owned(),
+        world_id: "sim-scope-checks-001".to_owned(),
+        seed: 19,
+        steps: vec![
+            Step::new(
+                "check-allowlist-clean",
+                vec!["xtask".to_owned(), "check-allowlist".to_owned()],
+                allow_ok,
+            ),
+            Step::new(
+                "check-layers-clean",
+                vec!["xtask".to_owned(), "check-layers".to_owned()],
+                layers_ok,
+            ),
+            Step::new(
+                "check-seals-clean",
+                vec!["xtask".to_owned(), "check-seals".to_owned()],
+                seals_ok,
+            ),
+            Step::new(
+                "check-contracts-clean",
+                vec!["xtask".to_owned(), "check-contracts".to_owned()],
+                contracts_ok,
+            ),
+            Step::new(
+                "check-registry-owners-clean",
+                vec!["xtask".to_owned(), "check-registry-owners".to_owned()],
+                Expect::ok(),
+            ),
+            Step::new(
+                "planted-allowlist-extra-crate-524",
+                vec![
+                    "xtask".to_owned(),
+                    "check-allowlist".to_owned(),
+                    "--planted".to_owned(),
+                    "extra-crate".to_owned(),
+                ],
+                allow_524.clone(),
+            ),
+            Step::new(
+                "planted-allowlist-extra-bin-524",
+                vec![
+                    "xtask".to_owned(),
+                    "check-allowlist".to_owned(),
+                    "--planted".to_owned(),
+                    "extra-bin".to_owned(),
+                ],
+                allow_524.clone(),
+            ),
+            Step::new(
+                "planted-allowlist-verb-above-ceiling-524",
+                vec![
+                    "xtask".to_owned(),
+                    "check-allowlist".to_owned(),
+                    "--planted".to_owned(),
+                    "verb-above-ceiling".to_owned(),
+                ],
+                allow_524.clone(),
+            ),
+            Step::new(
+                "planted-allowlist-13th-crate-524",
+                vec![
+                    "xtask".to_owned(),
+                    "check-allowlist".to_owned(),
+                    "--planted".to_owned(),
+                    "thirteenth-crate".to_owned(),
+                ],
+                allow_524,
+            ),
+            Step::new(
+                "planted-layers-back-edge-525",
+                vec![
+                    "xtask".to_owned(),
+                    "check-layers".to_owned(),
+                    "--planted".to_owned(),
+                    "back-edge".to_owned(),
+                ],
+                layer_525.clone(),
+            ),
+            Step::new(
+                "planted-layers-k-type-non-s0-525",
+                vec![
+                    "xtask".to_owned(),
+                    "check-layers".to_owned(),
+                    "--planted".to_owned(),
+                    "k-type-non-s0".to_owned(),
+                ],
+                layer_525.clone(),
+            ),
+            Step::new(
+                "planted-layers-score-simfold-525",
+                vec![
+                    "xtask".to_owned(),
+                    "check-layers".to_owned(),
+                    "--planted".to_owned(),
+                    "score-simfold".to_owned(),
+                ],
+                layer_525.clone(),
+            ),
+            Step::new(
+                "planted-layers-boundary-escape-525",
+                vec![
+                    "xtask".to_owned(),
+                    "check-layers".to_owned(),
+                    "--planted".to_owned(),
+                    "boundary-escape".to_owned(),
+                ],
+                layer_525.clone(),
+            ),
+            Step::new(
+                "planted-seals-ops-calls-contracted-525",
+                vec![
+                    "xtask".to_owned(),
+                    "check-seals".to_owned(),
+                    "--planted".to_owned(),
+                    "ops-calls-contracted".to_owned(),
+                ],
+                layer_525,
+            ),
+            Step::new(
+                "planted-contracts-missing-heading-526",
+                vec![
+                    "xtask".to_owned(),
+                    "check-contracts".to_owned(),
+                    "--planted".to_owned(),
+                    "missing-heading".to_owned(),
+                ],
+                contract_526.clone(),
+            ),
+            Step::new(
+                "planted-contracts-unknown-refusal-526",
+                vec![
+                    "xtask".to_owned(),
+                    "check-contracts".to_owned(),
+                    "--planted".to_owned(),
+                    "unknown-refusal".to_owned(),
+                ],
+                contract_526.clone(),
+            ),
+            Step::new(
+                "planted-contracts-missing-boundary-section-526",
+                vec![
+                    "xtask".to_owned(),
+                    "check-contracts".to_owned(),
+                    "--planted".to_owned(),
+                    "missing-boundary-section".to_owned(),
+                ],
+                contract_526,
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -981,6 +1196,7 @@ pub fn registered_scripts() -> Vec<Script> {
         harness_selftest_script(),
         lift_check_e2e_script(),
         registries_e2e_script(),
+        scope_checks_e2e_script(),
         stack_drift_e2e_script(),
         workspace_checks_e2e_script(),
     ];

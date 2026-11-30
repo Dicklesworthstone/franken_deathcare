@@ -1,0 +1,14 @@
+# Gate record for GATE-SCOPE-01 (plan §30.6, §30.9, §34.3, App. H.17, App. H.18; BD-019).
+
+[gate]
+id = "GATE-SCOPE-01"
+version = 1
+milestone = "M0"
+owner = "§30.9"
+bead = "fdc-program-upi.1.20"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo run -p xtask -- check-allowlist && cargo run -p xtask -- check-registry-owners && cargo run -p xtask -- e2e scope-checks"
+log_path = "target/test-logs/scope-checks.jsonl"
+arithmetic = "active_milestone=M0, main_crates=10/12 (<=12 ADR-SCOPE-02), ingest_crates=1 (fdcare-ingest), bins=5 (xtask, fdcare, fdcare-sealer, fdcare-ingest, fdcare-lab never-shipped), active_verbs=11 (all <= verb_ceiling M0), inert_future_milestones=1 (M1 proposed), off_list_members=0, off_list_crates_dirs=0, off_list_bins=0, off_list_verbs=0, planted_negatives_killed=7/7 (extra-crate, inert-m1-crate, fdcare-authd-bin, fdcared-bin, verb-above-ceiling-M3, future-active-row, 13th-main-crate -> FDCARE-REF-524 exit 8)"
+licenses = "Deterministic workspace/allowlist/verb-ceiling verification against registries/allowlist.toml (FMT-ALLOW-1) and registries/verbs.toml (FMT-VERBS-1); proves INV-SCOPE-1 and ADR-SCOPE-02 with 0 off-list members, crates/*, closures/*, bins, or verbs and inert future-milestone handling."
