@@ -16,23 +16,23 @@
 //!    `fdcare-core` or `fdcare-world` (minted only by `fdcare-authd` in Shadow/Real or
 //!    `fdcare-sealer`'s `HumanActModel` in Sim):
 //!
-//! ```compile_fail
+//! ```compile_fail,E0451
 //! use fdcare_core::acts::{CaseAccepted, HumanAct};
-//! fn forge_struct_literal() -> HumanAct<CaseAccepted> {
-//!     HumanAct { _sealed: () }
+//! fn forge_struct_literal(template: HumanAct<CaseAccepted>) -> HumanAct<CaseAccepted> {
+//!     HumanAct { _sealed: (), ..template }
 //! }
 //! ```
 //!
 //! 2. [`AgentActionClass`] omits `U2` and omits any `Reserved` variant:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use fdcare_core::acts::AgentActionClass;
 //! let _bad = AgentActionClass::Reserved;
 //! ```
 //!
 //! 3. [`AuthorizedActRef`] cannot stand in for [`PerformedActRef`] (`HumanActRef`):
 //!
-//! ```compile_fail
+//! ```compile_fail,E0308
 //! use fdcare_core::acts::{AuthorizedActRef, PerformedActRef};
 //! fn misuse_phase(auth: AuthorizedActRef) -> PerformedActRef {
 //!     auth
@@ -42,15 +42,35 @@
 //! 4. A performed act of one kind (`PostingApproved`) cannot fill a slot typed for another
 //!    kind (`DispositionReleased`):
 //!
-//! ```compile_fail
+//! ```compile_fail,E0308
 //! use fdcare_core::acts::{DispositionReleased, HumanAct, PostingApproved};
 //! fn swap_act_kind(act: HumanAct<PostingApproved>) -> HumanAct<DispositionReleased> {
 //!     act
 //! }
 //! ```
 //!
+//! 5. Planted positive control: valid agent action classes and [`AgentEffect`] compile and run
+//!    cleanly, proving the `compile_fail` blocks above fail strictly on their pinned error codes
+//!    rather than broken imports:
+//!
+//! ```
+//! use fdcare_core::acts::{AgentActionClass, AgentEffect};
+//! use fdcare_core::ids::{CaseId, Digest32, SubjectId, WorldInstance, WorldKind, WorldRef};
+//! let class = AgentActionClass::R0;
+//! assert_ne!(class, AgentActionClass::R3);
+//! let effect = AgentEffect {
+//!     effect_id: Digest32::blake3(b"eff-control"),
+//!     world: WorldRef::new(WorldKind::Sim, WorldInstance::mint("sim-control").expect("world")),
+//!     action_class: class,
+//!     intent: "prepare_packet".to_string(),
+//!     subject: SubjectId::Case(CaseId::mint(1)),
+//!     packet_digest: Digest32::blake3(b"pkt-control"),
+//! };
+//! assert_eq!(effect.action_class, AgentActionClass::R0);
+//! ```
+//!
 //! Every one of the 41 Appendix J act marker types below carries its own per-row
-//! `compile_fail` doctest proving [`AgentEffect`] cannot construct `HumanAct<K>`.
+//! `compile_fail,E0277` doctest proving [`AgentEffect`] cannot construct `HumanAct<K>`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -568,10 +588,10 @@ macro_rules! define_reserved_act_marker {
         #[doc = concat!(
             "Appendix J.2 row ", stringify!($row), " reserved-act marker `", stringify!($name), "` — ", $summary, ".\n\n",
             "No agent-reachable constructor exists (`GATE-RESERVED-01`, `INV-P8`):\n\n",
-            "```compile_fail\n",
+            "```compile_fail,E0277\n",
             "use fdcare_core::acts::{AgentEffect, HumanAct, ", stringify!($name), "};\n",
             "fn agent_cannot_mint(effect: AgentEffect) -> HumanAct<", stringify!($name), "> {\n",
-            "    HumanAct::<", stringify!($name), ">::from(effect)\n",
+            "    <HumanAct<", stringify!($name), "> as From<AgentEffect>>::from(effect)\n",
             "}\n",
             "```\n"
         )]

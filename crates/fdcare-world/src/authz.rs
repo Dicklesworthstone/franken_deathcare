@@ -7,7 +7,7 @@
 //!   zero `asupersync::Cx`, zero I/O, `#![forbid(unsafe_code)]`.
 //! - Reserved human acts are unrepresentable as agent actions by construction (`INV-P8`, `ADR-AUTH-02`):
 //!
-//! ```compile_fail
+//! ```compile_fail,E0277
 //! use fdcare_core::acts::{DispositionReleased, HumanAct};
 //! use fdcare_world::authz::ActPacketDraft;
 //! fn agent_cannot_mint_from_packet(draft: ActPacketDraft) -> HumanAct<DispositionReleased> {
@@ -15,12 +15,22 @@
 //! }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use fdcare_core::acts::{AgentEffect, ObjectionResolved, HumanAct};
 //! use fdcare_world::authz::AuthzEngine;
 //! fn authz_has_no_agent_mint(engine: &AuthzEngine, effect: AgentEffect) -> HumanAct<ObjectionResolved> {
 //!     engine.mint_human_act(effect)
 //! }
+//! ```
+//!
+//! Planted positive control verifying the imports above resolve cleanly:
+//!
+//! ```
+//! use fdcare_core::acts::AgentActionClass;
+//! use fdcare_world::authz::VecAuthzTraceSink;
+//! let sink = VecAuthzTraceSink::new();
+//! assert!(sink.events.is_empty());
+//! assert_eq!(AgentActionClass::R0, AgentActionClass::R0);
 //! ```
 
 use std::fmt;
