@@ -229,7 +229,9 @@ impl AskCitation {
             || file_part.starts_with('/')
             || file_part.starts_with('\\')
             || file_part.contains('\\')
-            || file_part.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+            || file_part
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
         {
             return Err(format!(
                 "citation path '{file_part}' must be a clean repo-relative path without leading '/' or '..'"
@@ -617,13 +619,31 @@ pub fn proposes_sibling_edit(text: &str) -> Option<&'static str> {
         ("edit sibling", "proposes editing a sibling repository"),
         ("edit the sibling", "proposes editing a sibling repository"),
         ("modify sibling", "proposes modifying a sibling repository"),
-        ("modify the sibling", "proposes modifying a sibling repository"),
-        ("modify upstream", "proposes modifying an upstream repository"),
+        (
+            "modify the sibling",
+            "proposes modifying a sibling repository",
+        ),
+        (
+            "modify upstream",
+            "proposes modifying an upstream repository",
+        ),
         ("patch sibling", "proposes patching a sibling repository"),
-        ("patch the sibling", "proposes patching a sibling repository"),
-        ("patch in place", "proposes patching a sibling repository in place"),
-        ("commit to sibling", "proposes committing to a sibling repository"),
-        ("push to sibling", "proposes pushing to a sibling repository"),
+        (
+            "patch the sibling",
+            "proposes patching a sibling repository",
+        ),
+        (
+            "patch in place",
+            "proposes patching a sibling repository in place",
+        ),
+        (
+            "commit to sibling",
+            "proposes committing to a sibling repository",
+        ),
+        (
+            "push to sibling",
+            "proposes pushing to a sibling repository",
+        ),
         ("git push", "proposes pushing changes upstream"),
         ("open pr", "proposes sending an upstream pull request"),
         ("open a pr", "proposes sending an upstream pull request"),
@@ -631,7 +651,10 @@ pub fn proposes_sibling_edit(text: &str) -> Option<&'static str> {
         ("submit pr", "proposes submitting an upstream pull request"),
         ("fork sibling", "proposes forking a sibling repository"),
         ("fork upstream", "proposes forking an upstream repository"),
-        ("write to sibling", "proposes writing into a sibling repository"),
+        (
+            "write to sibling",
+            "proposes writing into a sibling repository",
+        ),
     ];
     for &(pat, reason) in FORBIDDEN_PATTERNS {
         if lower.contains(pat) {
@@ -719,9 +742,7 @@ pub fn extract_ask_id_refs(text: &str) -> Vec<String> {
 pub fn filter_asks_needed_by(rows: &[AskRow], ceiling: NeededBy) -> Vec<&AskRow> {
     let mut matched: Vec<&AskRow> = rows
         .iter()
-        .filter(|r| {
-            r.status == "active" && r.needed.is_some_and(|n| n.is_needed_by(ceiling))
-        })
+        .filter(|r| r.status == "active" && r.needed.is_some_and(|n| n.is_needed_by(ceiling)))
         .collect();
     matched.sort_by(|a, b| a.id.cmp(&b.id));
     matched
@@ -1027,7 +1048,10 @@ pub fn check_asks_with_options(
                 findings.push(AskFinding::contract(
                     "ask.id.duplicate",
                     row_label.clone(),
-                    format!("duplicate ask id '{}' in registries/upstream_asks.toml", row.id),
+                    format!(
+                        "duplicate ask id '{}' in registries/upstream_asks.toml",
+                        row.id
+                    ),
                     "remove or renumber the duplicate [[ask]] entry so every id is unique",
                 ));
             }
@@ -1245,14 +1269,17 @@ pub fn check_asks_with_options(
             findings.push(AskFinding::contract(
                 "ask.anchors.missing",
                 row_label.clone(),
-                format!("ask row '{}' is missing non-empty 'anchors' array", row_label),
+                format!(
+                    "ask row '{}' is missing non-empty 'anchors' array",
+                    row_label
+                ),
                 "add anchors = [\"§31.6\", ...] citing the owning plan section or invariant",
             ));
         }
 
         // INV-UA-1: no row may propose editing/patching/forking/pushing to a sibling repository.
-        if let Some(reason) = proposes_sibling_edit(&row.what)
-            .or_else(|| proposes_sibling_edit(&row.fallback))
+        if let Some(reason) =
+            proposes_sibling_edit(&row.what).or_else(|| proposes_sibling_edit(&row.fallback))
         {
             findings.push(AskFinding::contract(
                 "ask.sibling_edit.forbidden",
@@ -1374,10 +1401,8 @@ pub fn list_asks(
             .cloned()
             .collect(),
         None => {
-            let mut active: Vec<AskRow> = rows
-                .into_iter()
-                .filter(|r| r.status == "active")
-                .collect();
+            let mut active: Vec<AskRow> =
+                rows.into_iter().filter(|r| r.status == "active").collect();
             active.sort_by(|a, b| a.id.cmp(&b.id));
             active
         }
@@ -1428,11 +1453,21 @@ pub fn run_planted_asks_check(repo_root: &Path, kind: &str) -> (i32, String, Str
 
     let mutated = match plant_defect_in_sandbox(sandbox.path(), &raw, kind) {
         Ok(s) => s,
-        Err(err) => return (5, String::new(), format!("plant defect '{kind}' failed: {err}\n")),
+        Err(err) => {
+            return (
+                5,
+                String::new(),
+                format!("plant defect '{kind}' failed: {err}\n"),
+            );
+        }
     };
 
     if let Err(err) = write_with_restamped_digest(&asks_path, &mutated) {
-        return (5, String::new(), format!("restamp planted asks failed: {err}\n"));
+        return (
+            5,
+            String::new(),
+            format!("restamp planted asks failed: {err}\n"),
+        );
     }
 
     match check_asks(sandbox.path()) {
@@ -1793,7 +1828,10 @@ pub fn execute_asks_subcommand(args: &[String], repo_root: &Path) -> (i32, Strin
                 return (
                     2,
                     String::new(),
-                    format!("unknown argument '{other}' for `xtask asks`\n{}\n", asks_usage()),
+                    format!(
+                        "unknown argument '{other}' for `xtask asks`\n{}\n",
+                        asks_usage()
+                    ),
                 );
             }
         }
@@ -2066,7 +2104,10 @@ fn scan_plan_p7_lead(path: &Path) -> Result<BeadsScan, AskFinding> {
             bead_ids.insert(bd_id);
         }
         for ask_id in extract_ask_id_refs(line) {
-            ask_refs.push((ask_id, format!("planning/plan_parts/P7_lead.md:{}", idx + 1)));
+            ask_refs.push((
+                ask_id,
+                format!("planning/plan_parts/P7_lead.md:{}", idx + 1),
+            ));
         }
     }
     if bead_ids.is_empty() {
@@ -2102,8 +2143,8 @@ fn extract_bd_bead_ids(text: &str) -> Vec<String> {
                     j += 1;
                 }
                 if j > dig_start {
-                    let right_ok = j == bytes.len()
-                        || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_');
+                    let right_ok =
+                        j == bytes.len() || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_');
                     if right_ok {
                         out.push(text[i..j].to_owned());
                         i = j;
@@ -2355,7 +2396,10 @@ mod tests {
         let report = check_asks(&repo).expect("live registries/upstream_asks.toml must pass");
         assert_eq!(report.format, UPSTREAM_ASKS_FORMAT);
         assert_eq!(report.owner, UPSTREAM_ASKS_OWNER);
-        assert_eq!(report.total_asks, 62, "expected all 62 expanded §31.6/§33.11 rows");
+        assert_eq!(
+            report.total_asks, 62,
+            "expected all 62 expanded §31.6/§33.11 rows"
+        );
         assert_eq!(report.active_asks, 62);
         assert_eq!(report.tombstoned_asks, 0);
         assert_eq!(report.verified_citations, 62);
@@ -2454,10 +2498,8 @@ mod tests {
             "expected ask.beads_catalog.unavailable, got {errs:?}"
         );
 
-        let (code, stdout, _) = execute_asks_subcommand(
-            &["check".to_owned(), "--json".to_owned()],
-            sandbox.path(),
-        );
+        let (code, stdout, _) =
+            execute_asks_subcommand(&["check".to_owned(), "--json".to_owned()], sandbox.path());
         assert_eq!(code, 8);
         assert!(stdout.contains("\"ok\":false"));
         assert!(stdout.contains("\"rule\":\"ask.beads_catalog.unavailable\""));
@@ -2665,7 +2707,9 @@ id = "UA-AS-1"
         assert!(proposes_sibling_edit("fork franken_accounting").is_some());
         assert!(proposes_sibling_edit("open a pr upstream").is_some());
         assert!(proposes_sibling_edit("never fork franken_accounting").is_none());
-        assert!(proposes_sibling_edit("keep fsqlite =0.5.1 confined inside closures/ingest").is_none());
+        assert!(
+            proposes_sibling_edit("keep fsqlite =0.5.1 confined inside closures/ingest").is_none()
+        );
 
         let extracted = extract_ask_id_refs(
             "See ADR-UA-01, INV-UA-1, UA-AS-1, UA-FSIM-25a, and UA-FA-23 (not UA-01).",
@@ -2682,9 +2726,17 @@ id = "UA-AS-1"
             ("duplicate-id", "ask.id.duplicate", "UA-AS-1"),
             ("unexpanded-multi-id", "ask.id.unexpanded", "UA-FSIM-94/95"),
             ("missing-citation", "ask.citation.missing", "UA-FSIM-93"),
-            ("bad-citation-line", "ask.citation.line_out_of_range", "UA-FSIM-96"),
+            (
+                "bad-citation-line",
+                "ask.citation.line_out_of_range",
+                "UA-FSIM-96",
+            ),
             ("unknown-repo", "ask.repo.unknown", "UA-SPEC-97"),
-            ("missing-m0-bead", "ask.needed_m0_m1.missing_bead", "UA-SUITE-98"),
+            (
+                "missing-m0-bead",
+                "ask.needed_m0_m1.missing_bead",
+                "UA-SUITE-98",
+            ),
             ("sibling-edit", "ask.sibling_edit.forbidden", "UA-FSIM-99"),
             ("dangling-ref", "ask.ref.dangling", "UA-FSIM-999"),
             ("tombstone-reused", "ask.id.tombstone_reused", "UA-FSIM-90"),
@@ -2862,8 +2914,11 @@ id = "UA-AS-1"
         let original = fs::read_to_string(&asks_path).expect("read");
 
         // 1. Stale digest detected directly.
-        let stale = format!("{original}\n# trigger stale digest? No, mutate value:\n")
-            .replacen("owner = \"§33.11\"", "owner = \"§33.11\"\nextra = \"x\"", 1);
+        let stale = format!("{original}\n# trigger stale digest? No, mutate value:\n").replacen(
+            "owner = \"§33.11\"",
+            "owner = \"§33.11\"\nextra = \"x\"",
+            1,
+        );
         fs::write(&asks_path, &stale).expect("write stale");
         let errs = check_asks(sandbox.path()).expect_err("stale digest must fail");
         assert!(

@@ -29,7 +29,7 @@ use fdcare_world::registers::{
 use crate::cas::{MetadataContract, RetentionClass};
 use crate::ledger::{
     Anchor, CellId, CommitSequencer, CommittedHead, InvariantScopeId, LedgerReader, LedgerRecord,
-    LedgerRefusal, OpjRecoveryReport, OperationId, PlannedCellWrite, RecordKind, RecordTime,
+    LedgerRefusal, OperationId, OpjRecoveryReport, PlannedCellWrite, RecordKind, RecordTime,
     SequencedCommitReceipt, SequencedOperationRequest, Store, TraceSink, verify_cell,
 };
 use crate::replay::{
@@ -342,7 +342,11 @@ impl ReplayKernel for SingleCellRegisterKernel {
         })?;
         let payload = RegisterPayload::decode_canonical(body_bytes).map_err(|e| {
             LedgerRefusal::InvalidInput {
-                detail: format!("invalid {} payload at seq {}: {e}", self.target_cell.canonical_id(), record.seq),
+                detail: format!(
+                    "invalid {} payload at seq {}: {e}",
+                    self.target_cell.canonical_id(),
+                    record.seq
+                ),
             }
         })?;
         if payload.cell_kind() != self.cell_kind {
@@ -462,9 +466,11 @@ impl ReplayKernel for FiveRegisterReplayKernel {
         let Some(kind) = register_kind_for_cell(record.cell) else {
             return Ok(());
         };
-        audit_payload_bytes_for_pii(kind, body_bytes).map_err(|_| LedgerRefusal::PiiInRegister {
-            cell: record.cell,
-            detector: "five_register_replay_pii_guard",
+        audit_payload_bytes_for_pii(kind, body_bytes).map_err(|_| {
+            LedgerRefusal::PiiInRegister {
+                cell: record.cell,
+                detector: "five_register_replay_pii_guard",
+            }
         })?;
         let payload = RegisterPayload::decode_canonical(body_bytes).map_err(|e| {
             LedgerRefusal::InvalidInput {
@@ -567,8 +573,8 @@ impl RegisterLedgerEngine {
 
     #[must_use]
     pub fn reader(&self) -> LedgerReader {
-        let mut reader = LedgerReader::new(self.world)
-            .with_cell_epoch(CellId::OperationJournal, self.opj_epoch);
+        let mut reader =
+            LedgerReader::new(self.world).with_cell_epoch(CellId::OperationJournal, self.opj_epoch);
         for (&cell, &ep) in &self.cell_epochs {
             reader = reader.with_cell_epoch(cell, ep);
         }
@@ -605,7 +611,11 @@ impl RegisterLedgerEngine {
         let mut heads = BTreeMap::new();
         for kind in RegisterCellKind::ALL_FIVE {
             let cell = cell_id_for_register(kind);
-            let ep = self.cell_epochs.get(&cell).copied().unwrap_or(self.opj_epoch);
+            let ep = self
+                .cell_epochs
+                .get(&cell)
+                .copied()
+                .unwrap_or(self.opj_epoch);
             let rep = verify_cell(store, self.world, cell, ep, sink)?;
             heads.insert(kind, rep.head);
         }
@@ -689,7 +699,14 @@ impl RegisterLedgerEngine {
         recorded: RecordTime,
         sink: &mut dyn TraceSink,
     ) -> Result<SequencedCommitReceipt, RegisterLedgerError> {
-        self.commit_batch_internal(store, op, std::slice::from_ref(payload), recorded, None, sink)
+        self.commit_batch_internal(
+            store,
+            op,
+            std::slice::from_ref(payload),
+            recorded,
+            None,
+            sink,
+        )
     }
 
     /// Validate and atomically commit a multi-cell batch of [`RegisterPayload`] events through
@@ -771,7 +788,8 @@ impl RegisterLedgerEngine {
         for idx in sorted_indices {
             let p = &payloads[idx];
             let body_bytes = p.to_canonical_bytes();
-            let _ = candidate_proj.apply_canonical_bytes(p.cell_kind(), &body_bytes, &mut reg_sink)?;
+            let _ =
+                candidate_proj.apply_canonical_bytes(p.cell_kind(), &body_bytes, &mut reg_sink)?;
             let cell = cell_id_for_register(p.cell_kind());
             let scope_name = format!("register:{}", p.cell_kind().slug());
             let scope = InvariantScopeId::new(scope_name)?;
