@@ -224,6 +224,15 @@
   `FDCARE-REF-325`, PII refused with `FDCARE-REF-212`); sealed truth never read by tests (asks sealer for scores only;
   direct read or canary leak fails with `FDCARE-REF-601`); payloads `> 4 KiB` stored in CAS and logged by digest only;
   fail-closed step evaluation collects all remaining steps, prints the log path, and exits nonzero.
+- **Generated plan regions (GATE-DOCSCHEMA-01, `docschema`):** every `<!-- DOCSCHEMA:BEGIN/END <id> -->` region in
+  `planning/plan_parts/*.md` and in the assembled plan equals its regeneration from the source `docschema::REGIONS`
+  names (struct items verbatim, `[[array]]` registry rows as a table, an item's doctest with hidden lines dropped);
+  unknown, duplicate, misplaced or unterminated markers and any `pub struct` copy of a generated item outside its
+  region fail with `path:line`. `--write` rewrites region bodies only (idempotent, never inserts markers, never
+  touches the plan of record, which `assemble.py` regenerates). Log: `target/test-logs/docschema.jsonl`.
+- **Verifier route (GATE-LAW-VERIFIER-00, `check-verifier-route`):** `gate_records/GATE-LAW-VERIFIER-00.toml` names a
+  route; `SyntheticAssumed` requires every pack Synthetic/Assumed and listed in `registries/editions`, every lane Sim
+  and a re-record bead; `Verified` requires a named non-author verifier. Log: `target/test-logs/verifier-route.jsonl`.
 
 ## Refusals with Exit and Fix
 
@@ -313,6 +322,8 @@
 - Static workspace checks prove structural conformity to the allowlist, layer table, toolchain pin, and contract
   headings; they never claim runtime correctness, legal compliance, or security isolation (those require their
   dedicated behavioral and red-team gates).
+- `docschema` proves that generated plan regions equal their sources; it never claims the plan's hand-written prose
+  is current, and it covers only the regions `docschema::REGIONS` lists.
 
 ## Stack Rows and Lifts
 
@@ -335,7 +346,9 @@
   `gate_records/GATE-ENV-DC-01.toml`), `GATE-PARITY-DC-01` (`check-parity`, `e2e:cli-parity`,
   `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
   (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `GATE-SUB-01`,
-  `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
+  `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`), `GATE-DOCSCHEMA-01`
+  (`docschema`, `target/test-logs/docschema.jsonl`, `gate_records/GATE-DOCSCHEMA-01.toml`), `GATE-LAW-VERIFIER-00`
+  (`check-verifier-route`, `target/test-logs/verifier-route.jsonl`, `gate_records/GATE-LAW-VERIFIER-00.toml`).
 
 ## Split or Retirement Condition
 

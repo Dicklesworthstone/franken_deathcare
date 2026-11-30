@@ -464,8 +464,11 @@ impl CancelProbe for AtomicCancelProbe {
 /// can fabricate or override a kernel's [`DeterminismClass`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RegisteredKernel {
+    /// The `registries/kernels.toml` row id; minted by [`KernelRegistry::lookup`] only.
     id: KernelId,
+    /// Determinism class read from the row; never set by a caller.
     class: DeterminismClass,
+    /// BLAKE3 over the row and its pinned lift closure.
     closure: Digest32,
 }
 
@@ -650,11 +653,45 @@ fn hash_len_str(hasher: &mut Blake3, s: &str) {
 /// - `now`: a [`DcInstant`] from world or journaled time (never a wall clock)
 /// - `budget`: a deterministic [`WorkBudget`] (DES ticks or solver steps)
 /// - `cancel`: a [`CancelProbe`] fed by `asupersync` cancellation and polled at step boundaries
+///
+/// The plan's copy of this struct and of the example below is generated from this file
+/// (GATE-DOCSCHEMA-01, `cargo run -p xtask -- docschema --write`); edit here, never there.
+///
+/// ```rust
+/// use fdcare_core::kernelctl::{
+///     DcInstant, DeterminismClass, KernelCtl, KernelRegistry, NeverCancelProbe, PhiloxKey,
+///     WorkBudget,
+/// };
+/// use fdcare_core::registry::Milestone;
+///
+/// let kernels = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../registries/kernels.toml"));
+/// let lifts = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../registries/lifts.toml"));
+/// let registry = KernelRegistry::from_toml(kernels, lifts, Milestone::M0)?;
+/// let kernel = registry.lookup("kernel-core-exact")?; // an absent row refuses 242
+/// let probe = NeverCancelProbe;
+/// let mut ctl = KernelCtl::new(
+///     kernel,
+///     PhiloxKey::from_sealer_bytes([7; 32]), // from the sealer, never OS entropy
+///     DcInstant::from_micros(0),             // world or journaled time, never a wall clock
+///     WorkBudget::new(1_000),
+///     &probe,
+/// );
+/// assert_eq!(ctl.determinism(), DeterminismClass::Exact); // derived from the row
+/// ctl.step_checkpoint(10)?; // polls cancellation first, then debits the budget
+/// assert!(ctl.step_checkpoint(5_000).is_err()); // over budget: no scoreable output
+/// assert!(registry.lookup("kernel-not-registered").is_err());
+/// # Ok::<(), fdcare_core::kernelctl::KernelCtlRefusal>(())
+/// ```
 pub struct KernelCtl<'a> {
+    /// Row of `registries/kernels.toml`; `determinism()` derives from it, never set.
     pub kernel: RegisteredKernel,
+    /// Keyed stream from the sealer; never OS entropy.
     pub seed: PhiloxKey,
+    /// World or journaled time; never a wall clock; civil time via a site calendar (§8.5).
     pub now: DcInstant,
+    /// DES ticks or solver steps, checked by the kernel.
     pub budget: WorkBudget,
+    /// Polled at step boundaries; fed by the runtime's cancellation (§29.6).
     pub cancel: &'a dyn CancelProbe,
 }
 

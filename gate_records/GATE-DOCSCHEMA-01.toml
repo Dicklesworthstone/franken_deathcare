@@ -1,0 +1,15 @@
+# Gate record for GATE-DOCSCHEMA-01 (plan §12.6, §29.12, §34.3, §35.2, §39.2; BD-221).
+
+[gate]
+id = "GATE-DOCSCHEMA-01"
+version = 1
+milestone = "M0"
+owner = "§12.6"
+bead = "fdc-program-upi.1.68"
+class = "D"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo run -p xtask -- docschema && cargo test -p xtask --lib docschema:: && cargo test -p fdcare-core --doc"
+log_path = "target/test-logs/docschema.jsonl"
+arithmetic = "regions=3/3 equal source byte for byte (struct=1: KernelCtl+RegisteredKernel from crates/fdcare-core/src/kernelctl.rs; table=1: [[kernel]] rows of registries/kernels.toml; example=1: the KernelCtl doctest, compiled and run by cargo test --doc), plan_of_record=3/3, stray_copies=0 across 20 plan parts + the plan of record; planted negatives failed 10/10 with path:line (hand edit of the struct snippet, of the table, of the example; source edit and registry edit without regeneration; hand-written struct copy outside its region; unterminated marker; unknown region id; renamed source item; CLI exit 1 on a planted table edit); --write idempotent (second run rewrites 0 parts)"
+licenses = "Every plan region listed in xtask::docschema::REGIONS equals its regeneration from source; a hand edit of any of them, or a source change without regeneration and reassembly, fails with the path. It licenses nothing about the plan's hand-written prose."
