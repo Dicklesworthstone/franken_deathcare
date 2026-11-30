@@ -318,10 +318,11 @@ pub fn run_script(
     } else {
         None
     };
-    let needs_fdcare = script
-        .steps
-        .iter()
-        .any(|s| s.argv.first().map(String::as_str) == Some("fdcare"));
+    let needs_fdcare = script.steps.iter().any(|s| {
+        s.argv.first().map(String::as_str) == Some("fdcare")
+            || (s.argv.first().map(String::as_str) == Some("xtask")
+                && s.argv.get(1).map(String::as_str) == Some("wp05-m0"))
+    });
     let mut effective_opts = opts.clone();
     if needs_fdcare
         && effective_opts.fdcare_bin.is_none()
@@ -994,18 +995,35 @@ fn run_isolated_command(
     match argv[0].as_str() {
         "xtask" => {
             if let Some(bin) = resolve_xtask_binary(opts) {
-                return spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, sealer_bin);
+                return spawn_os_process(
+                    repo_root,
+                    sandbox,
+                    &bin,
+                    &argv[1..],
+                    stdin,
+                    sealer_bin,
+                    opts.fdcare_bin.as_deref(),
+                );
             }
             Ok(run_xtask_inproc_fallback(
                 repo_root,
                 sandbox,
                 &argv[1..],
                 stdin,
+                opts.fdcare_bin.as_deref(),
             ))
         }
         "fdcare" => {
             let bin = resolve_fdcare_binary(repo_root, opts);
-            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, sealer_bin)
+            spawn_os_process(
+                repo_root,
+                sandbox,
+                &bin,
+                &argv[1..],
+                stdin,
+                sealer_bin,
+                opts.fdcare_bin.as_deref(),
+            )
         }
         "fdcare-sealer" | "fdcare-ingest" => {
             let bin = if argv[0] == "fdcare-sealer"
@@ -1015,7 +1033,15 @@ fn run_isolated_command(
             } else {
                 resolve_workspace_binary(repo_root, &argv[0])
             };
-            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, sealer_bin)
+            spawn_os_process(
+                repo_root,
+                sandbox,
+                &bin,
+                &argv[1..],
+                stdin,
+                sealer_bin,
+                opts.fdcare_bin.as_deref(),
+            )
         }
         other => Err(HarnessError::Violation(ScriptViolation {
             refusal_code: "FDCARE-REF-524",
@@ -1106,6 +1132,7 @@ fn spawn_os_process(
     args: &[String],
     stdin: Option<&[u8]>,
     sealer_bin: Option<&Path>,
+    fdcare_bin: Option<&Path>,
 ) -> Result<ExecOutput, HarnessError> {
     let mut cmd = build_sandboxed_command(allowlisted_bin, args, &sandbox.sealed_dir);
     cmd.current_dir(repo_root)
@@ -1141,6 +1168,9 @@ fn spawn_os_process(
         .env("FDCARE_SEALER_SCORES", &sandbox.sealer_scores_path);
     if let Some(sealer_path) = sealer_bin {
         cmd.env("FDCARE_SEALER_BIN", sealer_path);
+    }
+    if let Some(fdcare_path) = fdcare_bin {
+        cmd.env("FDCARE_BIN", fdcare_path);
     }
 
     let mut child = cmd.spawn().map_err(|e| HarnessError::Io {
@@ -1257,6 +1287,7 @@ fn run_xtask_inproc_fallback(
     sandbox: &SealedWorldSandbox,
     args: &[String],
     stdin: Option<&[u8]>,
+    fdcare_bin: Option<&Path>,
 ) -> ExecOutput {
     let Some(sub) = args.first().map(String::as_str) else {
         return ExecOutput {
@@ -1502,6 +1533,21 @@ fn run_xtask_inproc_fallback(
         "lab-run" => {
             let (exit_code, stdout, stderr) =
                 crate::lab::execute_lab_run_subcommand_with_net_denied(&args[1..], repo_root, true);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "wp05-m0" => {
+            let (exit_code, stdout, stderr) = crate::wp05::execute_wp05_subcommand_in_sandbox(
+                &args[1..],
+                repo_root,
+                &sandbox.public_dir,
+                &sandbox.world_id,
+                sandbox.seed,
+                fdcare_bin,
+            );
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),

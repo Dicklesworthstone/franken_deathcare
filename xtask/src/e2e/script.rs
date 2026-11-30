@@ -2479,6 +2479,314 @@ pub fn check_envelopes_e2e_script() -> Script {
     }
 }
 
+/// Composed WP-05 M0 end-to-end script (`fdc-program-upi.1.83`, `e2e:wp-05-m0`):
+///
+/// Drives BD-007 (registry check, CODEOWNERS, digests, active M0 compile -> staged registries
+/// bundle) -> BD-028 (`GATE-REG-01` + live compiled `fdcare` binary consuming BD-007's staged
+/// registries via `FDCARE_REGISTRIES_DIR` for `robot-docs`, `why 490`, `refusal explain 237`,
+/// and capturing a live `FMT-ENV-1` refusal envelope) -> BD-029 (`NoClaimLexicon` loaded from
+/// BD-007's staged `no_claim_words.toml`, `golden:flags-false`, and `G-ENV-1` flag verification
+/// directly over BD-028's live `fdcare` envelope), followed by cross-component negative tests
+/// (`526`, `212`, `346`, `490`, `237`) and live `fdcare` hard-rule probes (`524` reserved act,
+/// `325` Real-lane closed).
+#[must_use]
+pub fn wp05_m0_e2e_script() -> Script {
+    let reg_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-007")))
+        .and_then(|e| e.with_json_path("/milestone", JsonValue::str("M0")))
+        .and_then(|e| e.with_json_path("/protected_owners_verified", JsonValue::Int(13)))
+        .and_then(|e| e.with_json_path("/active_refusals", JsonValue::Int(360)))
+        .and_then(|e| e.with_json_path("/active_families", JsonValue::Int(71)))
+        .and_then(|e| e.with_json_path("/active_no_claim_words", JsonValue::Int(14)))
+        .and_then(|e| e.with_json_path("/distribution_targets_empty", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp05/registries-bundle.json".to_owned())))
+        .expect("wp05-m0 registries bundle expectation");
+
+    let refusals_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-028")))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-REG-01")))
+        .and_then(|e| e.with_json_path("/mismatches", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/active_codes", JsonValue::Int(360)))
+        .and_then(|e| e.with_json_path("/tombstoned_codes", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/families", JsonValue::Int(71)))
+        .and_then(|e| e.with_json_path("/robot_docs_digests_match_bd007", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/code_490_exit", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/code_490_family", JsonValue::str("GUARD")))
+        .and_then(|e| e.with_json_path("/code_237_exit", JsonValue::Int(8)))
+        .and_then(|e| e.with_json_path("/code_237_family", JsonValue::str("VERIFY")))
+        .and_then(|e| {
+            e.with_json_path(
+                "/code_237_fix_hint",
+                JsonValue::str("output quarantined (G-ENV-1)"),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/live_envelope_refusal_code",
+                JsonValue::str("FDCARE-REF-346"),
+            )
+        })
+        .map(|e| {
+            e.with_evidence(PathPat::Exact("wp05/refusals-handoff.json".to_owned()))
+                .with_evidence(PathPat::Exact("wp05/live-fdcare-envelope.json".to_owned()))
+        })
+        .expect("wp05-m0 refusals handoff expectation");
+
+    let noclaim_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-029")))
+        .and_then(|e| e.with_json_path("/lexicon_words", JsonValue::Int(14)))
+        .and_then(|e| e.with_json_path("/flag_count", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/golden_flags_false_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/live_fdcare_envelope_flags_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/bd028_fix_parity_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/clean_text_ok", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp05/noclaim-handoff.json".to_owned())))
+        .expect("wp05-m0 noclaim handoff expectation");
+
+    let live_why_490_expect = Expect::ok()
+        .with_json_path("/id", JsonValue::str("FDCARE-REF-490"))
+        .and_then(|e| e.with_json_path("/code", JsonValue::Int(490)))
+        .and_then(|e| e.with_json_path("/name", JsonValue::str("NoClaimWording")))
+        .and_then(|e| e.with_json_path("/family", JsonValue::str("GUARD")))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/recovery/class", JsonValue::str("ReviseRequest")))
+        .and_then(|e| {
+            e.with_json_path(
+                "/fix_hint",
+                JsonValue::str(
+                    "`fdcare robot-docs lexicon` lists permitted forms; the claim is the flag holder's",
+                ),
+            )
+        })
+        .expect("wp05-m0 live fdcare why 490 expectation");
+
+    let neg_missing_ref_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(526))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/rule", JsonValue::str("h1.xref.resolve")))
+        .and_then(|e| e.with_json_path("/file", JsonValue::str("registries/verbs.toml")))
+        .and_then(|e| e.with_json_path("/missing_code", JsonValue::Int(999)))
+        .expect("wp05-m0 missing refusal reference expectation");
+
+    let neg_pii_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(212))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/rule", JsonValue::str("h1.pii.forbidden")))
+        .and_then(|e| e.with_json_path("/file", JsonValue::str("registries/verbs.toml")))
+        .expect("wp05-m0 registry PII expectation");
+
+    let neg_unknown_code_expect = Expect::ok()
+        .with_exit(2)
+        .with_refusal(RefusalCode::from_u16(346))
+        .with_json_path("/status", JsonValue::str("refused"))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(2)))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-346")))
+        .and_then(|e| e.with_json_path("/refusal/family", JsonValue::str("AUTH-USAGE")))
+        .expect("wp05-m0 unknown code 346 expectation");
+
+    let neg_noclaim_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(490))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/guard", JsonValue::str("G-NOCLAIM-DC")))
+        .and_then(|e| e.with_json_path("/catalog_verified", JsonValue::Bool(true)))
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str(
+                    "`fdcare robot-docs lexicon` lists permitted forms; the claim is the flag holder's",
+                ),
+            )
+        })
+        .expect("wp05-m0 noclaim consumer 490 expectation");
+
+    let neg_tampered_flag_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(237))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/guard", JsonValue::str("G-ENV-1")))
+        .and_then(|e| e.with_json_path("/reason", JsonValue::str("flag_not_false")))
+        .and_then(|e| {
+            e.with_json_path(
+                "/tampered_flag",
+                JsonValue::str("regulatory_compliance_claim"),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str("output quarantined (G-ENV-1)"),
+            )
+        })
+        .expect("wp05-m0 tampered flag 237 expectation");
+
+    let hard_reserved_act_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(524))
+        .with_json_path("/status", JsonValue::str("refused"))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(8)))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-524")))
+        .and_then(|e| e.with_json_path("/refusal/family", JsonValue::str("SCOPE-VERIFY")))
+        .expect("wp05-m0 reserved act unrepresentable expectation");
+
+    let hard_real_closed_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(325))
+        .with_json_path("/status", JsonValue::str("refused"))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-325")))
+        .and_then(|e| e.with_json_path("/refusal/fix_cmd/verb", JsonValue::str("world list")))
+        .expect("wp05-m0 real lane closed 325 expectation");
+
+    Script {
+        name: "wp-05-m0".to_owned(),
+        description: "WP-05 M0 composed e2e: BD-007 registries -> BD-028 GATE-REG-01 & live fdcare why/robot-docs -> BD-029 lexicon & golden:flags-false + 526/212/346/490/237/524/325 refusals".to_owned(),
+        world_id: "sim-wp05-m0-001".to_owned(),
+        seed: 5,
+        steps: vec![
+            Step::new(
+                "bd007-registries-handoff",
+                vec![
+                    "xtask".to_owned(),
+                    "wp05-m0".to_owned(),
+                    "registries-bundle".to_owned(),
+                    "--out".to_owned(),
+                    "wp05/registries-bundle.json".to_owned(),
+                ],
+                reg_expect,
+            ),
+            Step::new(
+                "bd028-refusals-and-fdcare-why-handoff",
+                vec![
+                    "xtask".to_owned(),
+                    "wp05-m0".to_owned(),
+                    "refusals-handoff".to_owned(),
+                    "--bundle".to_owned(),
+                    "wp05/registries-bundle.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp05/refusals-handoff.json".to_owned(),
+                ],
+                refusals_expect,
+            ),
+            Step::new(
+                "bd029-lexicon-and-flags-false-handoff",
+                vec![
+                    "xtask".to_owned(),
+                    "wp05-m0".to_owned(),
+                    "lexicon-flags-handoff".to_owned(),
+                    "--bundle".to_owned(),
+                    "wp05/registries-bundle.json".to_owned(),
+                    "--refusals".to_owned(),
+                    "wp05/refusals-handoff.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp05/noclaim-handoff.json".to_owned(),
+                ],
+                noclaim_expect,
+            ),
+            Step::new(
+                "fdcare-live-why-490",
+                vec![
+                    "fdcare".to_owned(),
+                    "--world".to_owned(),
+                    "sim-wp05-m0-001".to_owned(),
+                    "why".to_owned(),
+                    "490".to_owned(),
+                    "--json".to_owned(),
+                ],
+                live_why_490_expect,
+            ),
+            Step::new(
+                "neg-cross-registry-missing-refusal-526",
+                vec![
+                    "xtask".to_owned(),
+                    "wp05-m0".to_owned(),
+                    "neg-registry-missing-refusal".to_owned(),
+                    "--bundle".to_owned(),
+                    "wp05/registries-bundle.json".to_owned(),
+                ],
+                neg_missing_ref_expect,
+            ),
+            Step::new(
+                "neg-bd007-pii-in-registry-212",
+                vec![
+                    "xtask".to_owned(),
+                    "wp05-m0".to_owned(),
+                    "neg-registry-pii".to_owned(),
+                    "--bundle".to_owned(),
+                    "wp05/registries-bundle.json".to_owned(),
+                ],
+                neg_pii_expect,
+            ),
+            Step::new(
+                "neg-bd028-fdcare-unknown-code-346",
+                vec![
+                    "fdcare".to_owned(),
+                    "--world".to_owned(),
+                    "sim-wp05-m0-001".to_owned(),
+                    "why".to_owned(),
+                    "999".to_owned(),
+                    "--json".to_owned(),
+                ],
+                neg_unknown_code_expect,
+            ),
+            Step::new(
+                "neg-bd029-noclaim-consumer-bytes-490",
+                vec![
+                    "xtask".to_owned(),
+                    "wp05-m0".to_owned(),
+                    "neg-noclaim-consumer".to_owned(),
+                    "--bundle".to_owned(),
+                    "wp05/registries-bundle.json".to_owned(),
+                ],
+                neg_noclaim_expect,
+            ),
+            Step::new(
+                "neg-bd029-tampered-envelope-flag-237",
+                vec![
+                    "xtask".to_owned(),
+                    "wp05-m0".to_owned(),
+                    "neg-tampered-flag".to_owned(),
+                    "--refusals".to_owned(),
+                    "wp05/refusals-handoff.json".to_owned(),
+                ],
+                neg_tampered_flag_expect,
+            ),
+            Step::new(
+                "hard-rule-no-agent-reserved-act-524",
+                vec![
+                    "fdcare".to_owned(),
+                    "--world".to_owned(),
+                    "sim-wp05-m0-001".to_owned(),
+                    "act".to_owned(),
+                    "attest".to_owned(),
+                    "DispositionReleased".to_owned(),
+                    "--json".to_owned(),
+                ],
+                hard_reserved_act_expect,
+            ),
+            Step::new(
+                "hard-rule-real-lane-closed-325",
+                vec![
+                    "fdcare".to_owned(),
+                    "--world".to_owned(),
+                    "real-prod-001".to_owned(),
+                    "why".to_owned(),
+                    "340".to_owned(),
+                    "--json".to_owned(),
+                ],
+                hard_real_closed_expect,
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -2497,6 +2805,7 @@ pub fn registered_scripts() -> Vec<Script> {
         tape_register_e2e_script(),
         why_e2e_script(),
         workspace_checks_e2e_script(),
+        wp05_m0_e2e_script(),
         wp14_m0_e2e_script(),
     ];
     scripts.sort_by(|a, b| a.name.cmp(&b.name));

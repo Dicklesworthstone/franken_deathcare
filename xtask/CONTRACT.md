@@ -24,7 +24,8 @@
   `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-021 `xtask::features` / `check-features` / `e2e:check-features` /
   `GATE-AS-RUN-01` feature-parity clause, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-024
   `xtask::asks` / `asks` / `e2e:asks` (`FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`), BD-013 `lab-run` / `e2e:lab-run`,
-  `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` / `e2e:wp-14-m0`; expanded by BD-225).
+  `fdc-program-upi.1.83` `xtask::wp05` / `wp05-m0` / `e2e:wp-05-m0`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` /
+  `e2e:wp-14-m0`; expanded by BD-225).
 
 ## Owns and Does Not Own
 
@@ -34,8 +35,8 @@
   runs (`stack drift|show|pin-bump-dry-run`), App. H.1 registry checks and deterministic generator (`registries`,
   `check-registry-owners`), `FMT-ASK-1` upstream-ask register checks, `--needed-by` filtering, and planted defect
   harnesses (`asks`, `e2e:asks`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
-  invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-14 M0 driver (`wp14-m0`,
-  `e2e:wp-14-m0`), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
+  invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-05 M0 driver (`wp05-m0`,
+  `e2e:wp-05-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
   schema, future crossing/airlock checks (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
   `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-AS-RUN-01` feature-parity clause).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
@@ -43,7 +44,7 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp05`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -101,6 +102,12 @@
     `lab_subbuild_target_dir`, `resolve_or_build_fdcare_lab_bin`, `execute_lab_run_subcommand` (invokes never-shipped
     `fdcare-lab` from `fdcare-runtime` without linking `fdcare-runtime` into `xtask`, preserving `INV-CX-1`, using a
     disjoint sub-build target dir so nested builds never deadlock on the outer `CARGO_TARGET_DIR` `.cargo-lock`).
+  - `wp05` (`xtask/src/wp05.rs`, `fdc-program-upi.1.83`, `e2e:wp-05-m0`): `FLAGS_FALSE_GOLDEN_RELPATH`,
+    `WP05_REGISTRIES_BUNDLE_RELPATH`, `WP05_STAGED_REPO_RELPATH`, `WP05_STAGED_REGISTRIES_RELPATH`,
+    `WP05_REFUSALS_HANDOFF_RELPATH`, `WP05_LIVE_ENVELOPE_RELPATH`, `WP05_NOCLAIM_HANDOFF_RELPATH`,
+    `wp05_usage`, `execute_wp05_subcommand`, `execute_wp05_subcommand_in_sandbox` (composes BD-007 registries
+    checks/digests/compilation -> BD-028 `GATE-REG-01` & compiled `fdcare` `why`/`robot-docs` -> BD-029
+    `NoClaimLexicon` & `golden:flags-false` + `G-ENV-1` flag verification over live `fdcare` envelopes).
   - `wp14` (`xtask/src/wp14.rs`, `fdc-program-upi.1.92`, `e2e:wp-14-m0`): `SEALER_BIN_NAME`,
     `DecodedSyntheticDecedent`, `decode_syndec_batch`, `resolve_or_build_fdcare_sealer_bin`,
     `execute_wp14_subcommand`, `execute_wp14_subcommand_in_sandbox` (composes out-of-process `fdcare-sealer`
@@ -223,6 +230,8 @@
 - `FDCARE-REF-325` (`RealClosed`, exit 7): e2e script targets a Real/production world; fix: `use a synthetic Sim world id`.
 - `FDCARE-REF-346` (`UnknownScript`, exit 2): `xtask e2e <name>` names an unregistered script; fix lists every
   registered script name.
+- `FDCARE-REF-490` (`NoClaimWording`, exit 7): banned claim wording detected by `G-NOCLAIM-DC` before consumer-facing
+  bytes; fix: `` `fdcare robot-docs lexicon` lists permitted forms; the claim is the flag holder's ``.
 - `FDCARE-REF-494` (`NakedNumber`, exit 7): bare domain number detected in `FMT-ENV-1` `data` (`G-NAKED`); fix:
   `emit a Claim with unit, support, as-of and class; fdcare claim show <id>`.
 - `FDCARE-REF-510` (`RuntimeIdNotUnique`, exit 8): main closure resolves `!= 1` `asupersync` package id or a
@@ -274,7 +283,8 @@
   `target/test-logs/scalar-goldens.jsonl`), `GATE-AS-RUN-01` (`check-features`, `e2e:check-features`,
   `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-ENV-DC-01`
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
-  `gate_records/GATE-ENV-DC-01.toml`), `GATE-SUB-01`,
+  `gate_records/GATE-ENV-DC-01.toml`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-14-m0`
+  (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
 
 ## Split or Retirement Condition

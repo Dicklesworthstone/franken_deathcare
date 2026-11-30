@@ -20,6 +20,7 @@ pub mod stack;
 pub mod tape;
 pub mod toml_lite;
 pub mod workspace;
+pub mod wp05;
 pub mod wp14;
 
 use std::path::{Path, PathBuf};
@@ -46,6 +47,7 @@ use crate::tape::execute_tape_register_subcommand;
 use crate::workspace::{
     CheckFailure, check_deps, check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
 };
+use crate::wp05::execute_wp05_subcommand;
 use crate::wp14::execute_wp14_subcommand;
 
 /// Execute an `xtask` CLI invocation and return its process exit code (never 1; plan §S10).
@@ -109,6 +111,7 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "anchor" => run_captured_subcommand(execute_anchor_subcommand(&args[1..], repo_root)),
         "asks" => run_captured_subcommand(execute_asks_subcommand(&args[1..], repo_root)),
         "lab-run" => run_captured_subcommand(execute_lab_run_subcommand(&args[1..], repo_root)),
+        "wp05-m0" => run_captured_subcommand(execute_wp05_subcommand(&args[1..], repo_root)),
         "wp14-m0" => run_captured_subcommand(execute_wp14_subcommand(&args[1..], repo_root)),
         "tape-register" => {
             run_captured_subcommand(execute_tape_register_subcommand(&args[1..], repo_root))
@@ -293,6 +296,8 @@ fn print_usage() {
                                   BD-032 GATE-ANCHOR-01 local bare-repo anchor push and witness fixtures\n\
            asks [check|list]      FMT-ASK-1: check/list upstream asks, --needed-by Mk, and --planted checks\n\
            lab-run [flags]        Run never-shipped LabRuntime harness (fdcare-lab) with 12 fed oracles\n\
+           wp05-m0 <step>         WP-05 M0 composed driver (registries -> refusals/fdcare why -> no-claim lexicon)\n\
+           wp14-m0 <step>         WP-14 M0 composed driver (sealer -> ops -> authz -> ledger cold replay)\n\
            stack <drift|show|pin-bump-dry-run>\n\
                                   FMT-STACK-1 lock inspection, drift check (513), and GATE-PIN-BUMP dry run\n\
            check-toolchain        Verify FD-RUST-00 channel pin in root and ingest closures\n\
