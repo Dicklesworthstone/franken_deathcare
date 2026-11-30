@@ -1,0 +1,3242 @@
+# Pinned PO-TIME-1 stdlib datetime + zoneinfo oracle (1900-01-01..=2200-12-31; BD-026).
+# Generated via python3 -I stdlib datetime + zoneinfo + b3sum.
+# Row canonical format hashed per year & globally:
+#   "YYYY-MM-DD,<unix_days>,<iso_dow_1_mon_7_sun>,<day_of_year>,<days_in_month>\n"
+
+[meta]
+schema = "fdcare.time_oracle/1"
+oracle_id = "PO-TIME-1"
+iana_version = "2026f"
+range = "1900-01-01..=2200-12-31"
+total_days = 109938
+global_blake3 = "68ce13f5dd5e1d352271998fb03e4500aee21d0818968e766fb367d6d15f516d"
+tzdata_blake3 = "4f93b1f145a45135795aa11ac8caef38976b3211059dcc9b17c8dca0843ef198"
+
+[[boundary_day]]
+date = "1900-01-01"
+year = 1900
+month = 1
+day = 1
+unix_days = -25567
+iso_dow = 1
+is_leap = false
+
+[[boundary_day]]
+date = "1900-02-28"
+year = 1900
+month = 2
+day = 28
+unix_days = -25509
+iso_dow = 3
+is_leap = false
+
+[[boundary_day]]
+date = "1900-03-01"
+year = 1900
+month = 3
+day = 1
+unix_days = -25508
+iso_dow = 4
+is_leap = false
+
+[[boundary_day]]
+date = "1969-12-31"
+year = 1969
+month = 12
+day = 31
+unix_days = -1
+iso_dow = 3
+is_leap = false
+
+[[boundary_day]]
+date = "1970-01-01"
+year = 1970
+month = 1
+day = 1
+unix_days = 0
+iso_dow = 4
+is_leap = false
+
+[[boundary_day]]
+date = "1999-12-31"
+year = 1999
+month = 12
+day = 31
+unix_days = 10956
+iso_dow = 5
+is_leap = false
+
+[[boundary_day]]
+date = "2000-02-29"
+year = 2000
+month = 2
+day = 29
+unix_days = 11016
+iso_dow = 2
+is_leap = true
+
+[[boundary_day]]
+date = "2000-12-31"
+year = 2000
+month = 12
+day = 31
+unix_days = 11322
+iso_dow = 7
+is_leap = true
+
+[[boundary_day]]
+date = "2024-02-29"
+year = 2024
+month = 2
+day = 29
+unix_days = 19782
+iso_dow = 4
+is_leap = true
+
+[[boundary_day]]
+date = "2027-03-13"
+year = 2027
+month = 3
+day = 13
+unix_days = 20890
+iso_dow = 6
+is_leap = false
+
+[[boundary_day]]
+date = "2027-03-14"
+year = 2027
+month = 3
+day = 14
+unix_days = 20891
+iso_dow = 7
+is_leap = false
+
+[[boundary_day]]
+date = "2027-11-06"
+year = 2027
+month = 11
+day = 6
+unix_days = 21128
+iso_dow = 6
+is_leap = false
+
+[[boundary_day]]
+date = "2027-11-07"
+year = 2027
+month = 11
+day = 7
+unix_days = 21129
+iso_dow = 7
+is_leap = false
+
+[[boundary_day]]
+date = "2100-02-28"
+year = 2100
+month = 2
+day = 28
+unix_days = 47540
+iso_dow = 7
+is_leap = false
+
+[[boundary_day]]
+date = "2100-03-01"
+year = 2100
+month = 3
+day = 1
+unix_days = 47541
+iso_dow = 1
+is_leap = false
+
+[[boundary_day]]
+date = "2200-02-28"
+year = 2200
+month = 2
+day = 28
+unix_days = 84064
+iso_dow = 5
+is_leap = false
+
+[[boundary_day]]
+date = "2200-03-01"
+year = 2200
+month = 3
+day = 1
+unix_days = 84065
+iso_dow = 6
+is_leap = false
+
+[[boundary_day]]
+date = "2200-12-31"
+year = 2200
+month = 12
+day = 31
+unix_days = 84370
+iso_dow = 3
+is_leap = false
+
+[[dst_vector]]
+label = "chicago_2027_spring_start"
+zone = "America/Chicago"
+year = 2027
+month = 3
+day = 13
+hour = 22
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -21600
+utc_us = 1804996800000000
+
+[[dst_vector]]
+label = "chicago_2027_spring_pre_gap"
+zone = "America/Chicago"
+year = 2027
+month = 3
+day = 14
+hour = 1
+minute = 59
+second = 59
+kind = "unique"
+offset_sec = -21600
+utc_us = 1805011199000000
+
+[[dst_vector]]
+label = "chicago_2027_spring_gap_0230"
+zone = "America/Chicago"
+year = 2027
+month = 3
+day = 14
+hour = 2
+minute = 30
+second = 0
+kind = "gap"
+
+[[dst_vector]]
+label = "chicago_2027_spring_post_gap"
+zone = "America/Chicago"
+year = 2027
+month = 3
+day = 14
+hour = 3
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -18000
+utc_us = 1805011200000000
+
+[[dst_vector]]
+label = "chicago_2027_spring_wall_24h"
+zone = "America/Chicago"
+year = 2027
+month = 3
+day = 14
+hour = 22
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -18000
+utc_us = 1805079600000000
+
+[[dst_vector]]
+label = "chicago_2027_spring_elapsed_24h"
+zone = "America/Chicago"
+year = 2027
+month = 3
+day = 14
+hour = 23
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -18000
+utc_us = 1805083200000000
+
+[[dst_vector]]
+label = "chicago_2027_spring_wall_48h"
+zone = "America/Chicago"
+year = 2027
+month = 3
+day = 15
+hour = 22
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -18000
+utc_us = 1805166000000000
+
+[[dst_vector]]
+label = "chicago_2027_spring_elapsed_48h"
+zone = "America/Chicago"
+year = 2027
+month = 3
+day = 15
+hour = 23
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -18000
+utc_us = 1805169600000000
+
+[[dst_vector]]
+label = "chicago_2027_fall_start"
+zone = "America/Chicago"
+year = 2027
+month = 11
+day = 6
+hour = 22
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -18000
+utc_us = 1825556400000000
+
+[[dst_vector]]
+label = "chicago_2027_fall_pre_fold"
+zone = "America/Chicago"
+year = 2027
+month = 11
+day = 7
+hour = 0
+minute = 59
+second = 59
+kind = "unique"
+offset_sec = -18000
+utc_us = 1825567199000000
+
+[[dst_vector]]
+label = "chicago_2027_fall_fold_0130_cdt"
+zone = "America/Chicago"
+year = 2027
+month = 11
+day = 7
+hour = 1
+minute = 30
+second = 0
+kind = "fold"
+offset_sec = -18000
+utc_us = 1825569000000000
+
+[[dst_vector]]
+label = "chicago_2027_fall_fold_0130_cst"
+zone = "America/Chicago"
+year = 2027
+month = 11
+day = 7
+hour = 1
+minute = 30
+second = 0
+kind = "fold"
+offset_sec = -21600
+utc_us = 1825572600000000
+
+[[dst_vector]]
+label = "chicago_2027_fall_post_fold"
+zone = "America/Chicago"
+year = 2027
+month = 11
+day = 7
+hour = 2
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -21600
+utc_us = 1825574400000000
+
+[[dst_vector]]
+label = "chicago_2027_fall_elapsed_24h"
+zone = "America/Chicago"
+year = 2027
+month = 11
+day = 7
+hour = 21
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -21600
+utc_us = 1825642800000000
+
+[[dst_vector]]
+label = "chicago_2027_fall_wall_24h"
+zone = "America/Chicago"
+year = 2027
+month = 11
+day = 7
+hour = 22
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -21600
+utc_us = 1825646400000000
+
+[[dst_vector]]
+label = "chicago_2027_fall_elapsed_48h"
+zone = "America/Chicago"
+year = 2027
+month = 11
+day = 8
+hour = 21
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -21600
+utc_us = 1825729200000000
+
+[[dst_vector]]
+label = "chicago_2027_fall_wall_48h"
+zone = "America/Chicago"
+year = 2027
+month = 11
+day = 8
+hour = 22
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -21600
+utc_us = 1825732800000000
+
+[[dst_vector]]
+label = "utc_epoch"
+zone = "UTC"
+year = 1970
+month = 1
+day = 1
+hour = 0
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = 0
+utc_us = 0
+
+[[dst_vector]]
+label = "ny_2026_summer"
+zone = "America/New_York"
+year = 2026
+month = 7
+day = 4
+hour = 12
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -14400
+utc_us = 1783180800000000
+
+[[dst_vector]]
+label = "phoenix_no_dst_summer"
+zone = "America/Phoenix"
+year = 2027
+month = 7
+day = 15
+hour = 14
+minute = 30
+second = 0
+kind = "unique"
+offset_sec = -25200
+utc_us = 1815687000000000
+
+[[dst_vector]]
+label = "toronto_2027_spring_gap"
+zone = "America/Toronto"
+year = 2027
+month = 3
+day = 14
+hour = 2
+minute = 15
+second = 0
+kind = "gap"
+
+[[dst_vector]]
+label = "st_johns_half_hour_std"
+zone = "America/St_Johns"
+year = 2027
+month = 1
+day = 15
+hour = 10
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -12600
+utc_us = 1800019800000000
+
+[[dst_vector]]
+label = "st_johns_half_hour_dst"
+zone = "America/St_Johns"
+year = 2027
+month = 7
+day = 15
+hour = 10
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -9000
+utc_us = 1815654600000000
+
+[[dst_vector]]
+label = "chicago_2050_posix_spring_gap"
+zone = "America/Chicago"
+year = 2050
+month = 3
+day = 13
+hour = 2
+minute = 30
+second = 0
+kind = "gap"
+
+[[dst_vector]]
+label = "chicago_2050_posix_summer"
+zone = "America/Chicago"
+year = 2050
+month = 6
+day = 15
+hour = 12
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -18000
+utc_us = 2538925200000000
+
+[[dst_vector]]
+label = "chicago_2100_posix_winter"
+zone = "America/Chicago"
+year = 2100
+month = 1
+day = 15
+hour = 12
+minute = 0
+second = 0
+kind = "unique"
+offset_sec = -21600
+utc_us = 4103719200000000
+
+[[dst_vector]]
+label = "chicago_2150_posix_fall_fold_0"
+zone = "America/Chicago"
+year = 2150
+month = 11
+day = 1
+hour = 1
+minute = 30
+second = 0
+kind = "fold"
+offset_sec = -18000
+utc_us = 5706570600000000
+
+[[dst_vector]]
+label = "chicago_2150_posix_fall_fold_1"
+zone = "America/Chicago"
+year = 2150
+month = 11
+day = 1
+hour = 1
+minute = 30
+second = 0
+kind = "fold"
+offset_sec = -21600
+utc_us = 5706574200000000
+
+[[year_digest]]
+year = 1900
+is_leap = false
+days = 365
+jan1_unix_days = -25567
+jan1_iso_dow = 1
+dec31_unix_days = -25203
+blake3 = "fac6b238226e732a08336e1047e8dc70c6656b935c2cdbb99010081116d0d20f"
+
+[[year_digest]]
+year = 1901
+is_leap = false
+days = 365
+jan1_unix_days = -25202
+jan1_iso_dow = 2
+dec31_unix_days = -24838
+blake3 = "e0471fa04c473c01c7ffe87f885e8352e77d6ac866efd24d80f38e28aec38781"
+
+[[year_digest]]
+year = 1902
+is_leap = false
+days = 365
+jan1_unix_days = -24837
+jan1_iso_dow = 3
+dec31_unix_days = -24473
+blake3 = "0decfb850f89d142e80f760963fdb02f2c3399418e8b6169e7a1f57a90513546"
+
+[[year_digest]]
+year = 1903
+is_leap = false
+days = 365
+jan1_unix_days = -24472
+jan1_iso_dow = 4
+dec31_unix_days = -24108
+blake3 = "3fb4b45097cb3de1369425eeada68c45604b82724932b47f87eaf8d872cf5f6a"
+
+[[year_digest]]
+year = 1904
+is_leap = true
+days = 366
+jan1_unix_days = -24107
+jan1_iso_dow = 5
+dec31_unix_days = -23742
+blake3 = "8c2761a644ec78c1f18c71c69c7d3505a7fe79679110f52884cc48c33d4aeb8a"
+
+[[year_digest]]
+year = 1905
+is_leap = false
+days = 365
+jan1_unix_days = -23741
+jan1_iso_dow = 7
+dec31_unix_days = -23377
+blake3 = "18190240fce3e0e63823292ebf08a91da756a28dabf8818cc3b124c54d421ec9"
+
+[[year_digest]]
+year = 1906
+is_leap = false
+days = 365
+jan1_unix_days = -23376
+jan1_iso_dow = 1
+dec31_unix_days = -23012
+blake3 = "fb29143c64fa58e4048bba5e634befdad1dac9e3927953d8f8c833691c6972b1"
+
+[[year_digest]]
+year = 1907
+is_leap = false
+days = 365
+jan1_unix_days = -23011
+jan1_iso_dow = 2
+dec31_unix_days = -22647
+blake3 = "1a3439d1ef41d10a415468d165853bd33ec2c65c34cde037a4c3661d6569d152"
+
+[[year_digest]]
+year = 1908
+is_leap = true
+days = 366
+jan1_unix_days = -22646
+jan1_iso_dow = 3
+dec31_unix_days = -22281
+blake3 = "a96a9e8521396d8a99bab578cc470c2b09bc7890e3ebda25a62ac7192407e5c6"
+
+[[year_digest]]
+year = 1909
+is_leap = false
+days = 365
+jan1_unix_days = -22280
+jan1_iso_dow = 5
+dec31_unix_days = -21916
+blake3 = "8f23c8bc0ac7968d62834e352cab5346e8dcbf8465fe73d590fd6be07d4115ed"
+
+[[year_digest]]
+year = 1910
+is_leap = false
+days = 365
+jan1_unix_days = -21915
+jan1_iso_dow = 6
+dec31_unix_days = -21551
+blake3 = "fb3eb5b4b1a953f814391839103290079627b7688b2736ecab00d60e93e6aa39"
+
+[[year_digest]]
+year = 1911
+is_leap = false
+days = 365
+jan1_unix_days = -21550
+jan1_iso_dow = 7
+dec31_unix_days = -21186
+blake3 = "e74974393d1d31f8bdb55df7ec75b4b42d88d03d1026ae6ed8ec58305956f784"
+
+[[year_digest]]
+year = 1912
+is_leap = true
+days = 366
+jan1_unix_days = -21185
+jan1_iso_dow = 1
+dec31_unix_days = -20820
+blake3 = "33fc77f372f873f47db0875056ea77925f6dbad7544d1407d132139f87aa9aa0"
+
+[[year_digest]]
+year = 1913
+is_leap = false
+days = 365
+jan1_unix_days = -20819
+jan1_iso_dow = 3
+dec31_unix_days = -20455
+blake3 = "abd0f4807338e6ed8b1694a7663f7242ff64158b54e1d4e7d7ac8fac5f85bc12"
+
+[[year_digest]]
+year = 1914
+is_leap = false
+days = 365
+jan1_unix_days = -20454
+jan1_iso_dow = 4
+dec31_unix_days = -20090
+blake3 = "355b0ce025fe1deb8570d06b715f68af79edc081f91b89cbedc288afd078e63c"
+
+[[year_digest]]
+year = 1915
+is_leap = false
+days = 365
+jan1_unix_days = -20089
+jan1_iso_dow = 5
+dec31_unix_days = -19725
+blake3 = "85b4805955fe6619b1a4f09f4bec1afd34abe03e793fdfef61defce8bdfa4807"
+
+[[year_digest]]
+year = 1916
+is_leap = true
+days = 366
+jan1_unix_days = -19724
+jan1_iso_dow = 6
+dec31_unix_days = -19359
+blake3 = "ac00426c17a01a545c98cbd2b8bcb682fd5511e501a8650a8b0346fa3e18a363"
+
+[[year_digest]]
+year = 1917
+is_leap = false
+days = 365
+jan1_unix_days = -19358
+jan1_iso_dow = 1
+dec31_unix_days = -18994
+blake3 = "bf3866919b40fc649549625a688a391647b0f4c7f6b90c70fbb064ca09095c92"
+
+[[year_digest]]
+year = 1918
+is_leap = false
+days = 365
+jan1_unix_days = -18993
+jan1_iso_dow = 2
+dec31_unix_days = -18629
+blake3 = "848df47b85c8ccfd5c1d50d1a963fc97595321d5a2161fe3c167e6f9501b5479"
+
+[[year_digest]]
+year = 1919
+is_leap = false
+days = 365
+jan1_unix_days = -18628
+jan1_iso_dow = 3
+dec31_unix_days = -18264
+blake3 = "eb405e45596fe4a51701bb04fe490f3cba223c45a766ac16186fd324255ca641"
+
+[[year_digest]]
+year = 1920
+is_leap = true
+days = 366
+jan1_unix_days = -18263
+jan1_iso_dow = 4
+dec31_unix_days = -17898
+blake3 = "ecfe9c38da972956b8fe3fae85b292a1e47e6a19523bc34558323b14ac8857f3"
+
+[[year_digest]]
+year = 1921
+is_leap = false
+days = 365
+jan1_unix_days = -17897
+jan1_iso_dow = 6
+dec31_unix_days = -17533
+blake3 = "a4bda63a5d2de637cb51e2c7b3bfafd1a77029d694f08a9019e13500faf68708"
+
+[[year_digest]]
+year = 1922
+is_leap = false
+days = 365
+jan1_unix_days = -17532
+jan1_iso_dow = 7
+dec31_unix_days = -17168
+blake3 = "36899ffb5424031352faebb76f7729485a562c7175fa7b087b068e49521602c2"
+
+[[year_digest]]
+year = 1923
+is_leap = false
+days = 365
+jan1_unix_days = -17167
+jan1_iso_dow = 1
+dec31_unix_days = -16803
+blake3 = "56acbb2b79cf70bc7782ce21479dd21659a834d783c8f502976fe2eb79149a73"
+
+[[year_digest]]
+year = 1924
+is_leap = true
+days = 366
+jan1_unix_days = -16802
+jan1_iso_dow = 2
+dec31_unix_days = -16437
+blake3 = "d66f8814f5167ea0cc4766e3a04f939e23e08949efdef5bedfff64f0b7474e1a"
+
+[[year_digest]]
+year = 1925
+is_leap = false
+days = 365
+jan1_unix_days = -16436
+jan1_iso_dow = 4
+dec31_unix_days = -16072
+blake3 = "ab1aa9774a3af815bba59dd78d137946a1b992a8493a71fcb1587f8f3a27586e"
+
+[[year_digest]]
+year = 1926
+is_leap = false
+days = 365
+jan1_unix_days = -16071
+jan1_iso_dow = 5
+dec31_unix_days = -15707
+blake3 = "07721e9fc4366b86dd91cfffa9da1f49c9c6bc79b8f5a06e7d933083599fbebb"
+
+[[year_digest]]
+year = 1927
+is_leap = false
+days = 365
+jan1_unix_days = -15706
+jan1_iso_dow = 6
+dec31_unix_days = -15342
+blake3 = "9de576bceb13ed845c1c91c60aeaf538402bd874ae1d763200636bb9999d5af8"
+
+[[year_digest]]
+year = 1928
+is_leap = true
+days = 366
+jan1_unix_days = -15341
+jan1_iso_dow = 7
+dec31_unix_days = -14976
+blake3 = "039052db8c3a96d6bd5bbd5818375f80481b89c819ede9e474c599a63ae496c0"
+
+[[year_digest]]
+year = 1929
+is_leap = false
+days = 365
+jan1_unix_days = -14975
+jan1_iso_dow = 2
+dec31_unix_days = -14611
+blake3 = "14f0a3649b0ce56198829d1d4e23b0ba7f613b60ebd2b8d4bcde3a44a35b018a"
+
+[[year_digest]]
+year = 1930
+is_leap = false
+days = 365
+jan1_unix_days = -14610
+jan1_iso_dow = 3
+dec31_unix_days = -14246
+blake3 = "6e273563d970939ea72fc41d44d5b847a67992268925599363e3f5b1fcbff25a"
+
+[[year_digest]]
+year = 1931
+is_leap = false
+days = 365
+jan1_unix_days = -14245
+jan1_iso_dow = 4
+dec31_unix_days = -13881
+blake3 = "06c27ff3421bcd400e99c2548b8a0655ecb2bb5b64ea288deefbad7e6116c08e"
+
+[[year_digest]]
+year = 1932
+is_leap = true
+days = 366
+jan1_unix_days = -13880
+jan1_iso_dow = 5
+dec31_unix_days = -13515
+blake3 = "e2c0bd3337de88f4e5e2eab82e571d0b6bc6b546eb4605afaadb60edd5567b58"
+
+[[year_digest]]
+year = 1933
+is_leap = false
+days = 365
+jan1_unix_days = -13514
+jan1_iso_dow = 7
+dec31_unix_days = -13150
+blake3 = "79e5e367805827ae7e71ad7a4f9cb890bf635a016891e8f1f2222ccf17dcafb0"
+
+[[year_digest]]
+year = 1934
+is_leap = false
+days = 365
+jan1_unix_days = -13149
+jan1_iso_dow = 1
+dec31_unix_days = -12785
+blake3 = "11ee796c701c1adf938f752c701f4126fbe01d47f8b1b620c066ab7a714c09b8"
+
+[[year_digest]]
+year = 1935
+is_leap = false
+days = 365
+jan1_unix_days = -12784
+jan1_iso_dow = 2
+dec31_unix_days = -12420
+blake3 = "b038c08ba9aa68da6a9e4f0ae29f6b43c11bb5c91b7c6503158c82de1ce0a355"
+
+[[year_digest]]
+year = 1936
+is_leap = true
+days = 366
+jan1_unix_days = -12419
+jan1_iso_dow = 3
+dec31_unix_days = -12054
+blake3 = "076925aa011d03e2d2ff5e1eee2d514a6974aa4dccbd19bd0f24823beba12c3d"
+
+[[year_digest]]
+year = 1937
+is_leap = false
+days = 365
+jan1_unix_days = -12053
+jan1_iso_dow = 5
+dec31_unix_days = -11689
+blake3 = "fc09a1a62e33b171b54e2de2a9a0298f9f31292a8d8c929e291b74164a4101a1"
+
+[[year_digest]]
+year = 1938
+is_leap = false
+days = 365
+jan1_unix_days = -11688
+jan1_iso_dow = 6
+dec31_unix_days = -11324
+blake3 = "46efdb787d1a14c913a593b3387703aa0a445bdebf9ea9d557fd924c6a0c6282"
+
+[[year_digest]]
+year = 1939
+is_leap = false
+days = 365
+jan1_unix_days = -11323
+jan1_iso_dow = 7
+dec31_unix_days = -10959
+blake3 = "93d61a1797db226690f7c5e7d3bf13cce6a06012b000520b26290cbb5b803eac"
+
+[[year_digest]]
+year = 1940
+is_leap = true
+days = 366
+jan1_unix_days = -10958
+jan1_iso_dow = 1
+dec31_unix_days = -10593
+blake3 = "08a906641d3ef80db926c478b2cea659a78c458b0cea5526481c455f738ef58c"
+
+[[year_digest]]
+year = 1941
+is_leap = false
+days = 365
+jan1_unix_days = -10592
+jan1_iso_dow = 3
+dec31_unix_days = -10228
+blake3 = "3101f8eb7c68f7d7df0418b83c72da7c7469cea299e0a53d11d7af1447643cde"
+
+[[year_digest]]
+year = 1942
+is_leap = false
+days = 365
+jan1_unix_days = -10227
+jan1_iso_dow = 4
+dec31_unix_days = -9863
+blake3 = "a5efbc303c8f9f2e6bc48c8176a73d5761322bcc682abeb0c0f813009526e209"
+
+[[year_digest]]
+year = 1943
+is_leap = false
+days = 365
+jan1_unix_days = -9862
+jan1_iso_dow = 5
+dec31_unix_days = -9498
+blake3 = "711bbd3a5180c389914e6da2d261f7c9a8776740ad08f569efb03d812f9169f3"
+
+[[year_digest]]
+year = 1944
+is_leap = true
+days = 366
+jan1_unix_days = -9497
+jan1_iso_dow = 6
+dec31_unix_days = -9132
+blake3 = "401fcded41a96bfa0ce3dacd27a60fda004ab5dba7fddc6e6008d0c136cd7151"
+
+[[year_digest]]
+year = 1945
+is_leap = false
+days = 365
+jan1_unix_days = -9131
+jan1_iso_dow = 1
+dec31_unix_days = -8767
+blake3 = "d27fe8b0ba70f6fa7fd2199193caa7fbf47764100e7e1c05724e4bd339ed49dc"
+
+[[year_digest]]
+year = 1946
+is_leap = false
+days = 365
+jan1_unix_days = -8766
+jan1_iso_dow = 2
+dec31_unix_days = -8402
+blake3 = "8b66e0df2fea3a15169562dd92242e0a5300e8dba1e6c005a6b72f488b13ab68"
+
+[[year_digest]]
+year = 1947
+is_leap = false
+days = 365
+jan1_unix_days = -8401
+jan1_iso_dow = 3
+dec31_unix_days = -8037
+blake3 = "e12533185e71be4a1264dc954f96030df9ad7ce07f20443f0f7062520f744a76"
+
+[[year_digest]]
+year = 1948
+is_leap = true
+days = 366
+jan1_unix_days = -8036
+jan1_iso_dow = 4
+dec31_unix_days = -7671
+blake3 = "b714c616d12a29c465a0779aa3ea53b8b3bc5fb280796d954f7c73c833c3c56d"
+
+[[year_digest]]
+year = 1949
+is_leap = false
+days = 365
+jan1_unix_days = -7670
+jan1_iso_dow = 6
+dec31_unix_days = -7306
+blake3 = "d656d59e3ea38e989533a4d46e424e75f3d30da9b943adf15376660704c70fe6"
+
+[[year_digest]]
+year = 1950
+is_leap = false
+days = 365
+jan1_unix_days = -7305
+jan1_iso_dow = 7
+dec31_unix_days = -6941
+blake3 = "6bb56b709f37b909401ccf8c4e28d95e67b5d8bc9c965086faad107d6568e590"
+
+[[year_digest]]
+year = 1951
+is_leap = false
+days = 365
+jan1_unix_days = -6940
+jan1_iso_dow = 1
+dec31_unix_days = -6576
+blake3 = "7bf892412b57b7f77ea63bfc0b43bb900328df267fcbe7154ffd0288838f52f5"
+
+[[year_digest]]
+year = 1952
+is_leap = true
+days = 366
+jan1_unix_days = -6575
+jan1_iso_dow = 2
+dec31_unix_days = -6210
+blake3 = "a3c8fe543cab4f36aaac6a503e3a463cc4642f866ff94a69e4fc928a8a86872c"
+
+[[year_digest]]
+year = 1953
+is_leap = false
+days = 365
+jan1_unix_days = -6209
+jan1_iso_dow = 4
+dec31_unix_days = -5845
+blake3 = "5d5fd8f32db94e02c78bc12837e81ca78bd4cde8154a84706218c970b869bf93"
+
+[[year_digest]]
+year = 1954
+is_leap = false
+days = 365
+jan1_unix_days = -5844
+jan1_iso_dow = 5
+dec31_unix_days = -5480
+blake3 = "97103d72179817403b6b09a389cfc561f63dfd22f5c88c3434cd52e930d7b34a"
+
+[[year_digest]]
+year = 1955
+is_leap = false
+days = 365
+jan1_unix_days = -5479
+jan1_iso_dow = 6
+dec31_unix_days = -5115
+blake3 = "f6047d9b9c9246690718e78ad81c6266c9c69dbaf4673639368254664f03497c"
+
+[[year_digest]]
+year = 1956
+is_leap = true
+days = 366
+jan1_unix_days = -5114
+jan1_iso_dow = 7
+dec31_unix_days = -4749
+blake3 = "f6dfe64047e9ee39f1ad52e31152b2a951de4e68ee47a8b7cbd709c422201aa8"
+
+[[year_digest]]
+year = 1957
+is_leap = false
+days = 365
+jan1_unix_days = -4748
+jan1_iso_dow = 2
+dec31_unix_days = -4384
+blake3 = "3bf0cd6115c599ef53682fd85deac2704880aaea2b7174d0aca4e4117f09ef15"
+
+[[year_digest]]
+year = 1958
+is_leap = false
+days = 365
+jan1_unix_days = -4383
+jan1_iso_dow = 3
+dec31_unix_days = -4019
+blake3 = "4db44903630b7e8e3e1f6253ed0e73c3b47cdd96844895c28896fede88ee14f7"
+
+[[year_digest]]
+year = 1959
+is_leap = false
+days = 365
+jan1_unix_days = -4018
+jan1_iso_dow = 4
+dec31_unix_days = -3654
+blake3 = "bf5da7701fa27408d188221209758627cfca2d0cb4dcbfecc23b5b3b9cad4fce"
+
+[[year_digest]]
+year = 1960
+is_leap = true
+days = 366
+jan1_unix_days = -3653
+jan1_iso_dow = 5
+dec31_unix_days = -3288
+blake3 = "f16939fbd2bae591a7a6db600dc8f8ff7d4810b374cd6838917dd1a9905dc130"
+
+[[year_digest]]
+year = 1961
+is_leap = false
+days = 365
+jan1_unix_days = -3287
+jan1_iso_dow = 7
+dec31_unix_days = -2923
+blake3 = "f8a2e738320d786aa996c700297af15c1372c48249420bb50c8d3176c0558295"
+
+[[year_digest]]
+year = 1962
+is_leap = false
+days = 365
+jan1_unix_days = -2922
+jan1_iso_dow = 1
+dec31_unix_days = -2558
+blake3 = "9298678a9578db4059d6a6bb691584f4c77cc88ad399dc634b64f45aacd6f5e2"
+
+[[year_digest]]
+year = 1963
+is_leap = false
+days = 365
+jan1_unix_days = -2557
+jan1_iso_dow = 2
+dec31_unix_days = -2193
+blake3 = "b82874f373277c7bf88acd68018f7127facb1371fd44ba400578f82cdcd0c494"
+
+[[year_digest]]
+year = 1964
+is_leap = true
+days = 366
+jan1_unix_days = -2192
+jan1_iso_dow = 3
+dec31_unix_days = -1827
+blake3 = "7ee7ab9c63c5e969896db89b62ae76848754dd05b2c4bb858b88a812f45038d3"
+
+[[year_digest]]
+year = 1965
+is_leap = false
+days = 365
+jan1_unix_days = -1826
+jan1_iso_dow = 5
+dec31_unix_days = -1462
+blake3 = "8022cf75fb8b5ff2026b28a3f819af0f839017af66addbb170e1c0f50adc44bc"
+
+[[year_digest]]
+year = 1966
+is_leap = false
+days = 365
+jan1_unix_days = -1461
+jan1_iso_dow = 6
+dec31_unix_days = -1097
+blake3 = "83bc19b6e558981373784611594f79d6a54f837ec19b2a23d17e0c68d4bd9117"
+
+[[year_digest]]
+year = 1967
+is_leap = false
+days = 365
+jan1_unix_days = -1096
+jan1_iso_dow = 7
+dec31_unix_days = -732
+blake3 = "6a78287a6ad2c11ba7c78ea92bd57d8cdf61ee1e7342b77141b31f92e5423653"
+
+[[year_digest]]
+year = 1968
+is_leap = true
+days = 366
+jan1_unix_days = -731
+jan1_iso_dow = 1
+dec31_unix_days = -366
+blake3 = "21c6df49f7f785eb5226926c91146c24dd8a5319f775cd9e4fcc9b5a489b8e9d"
+
+[[year_digest]]
+year = 1969
+is_leap = false
+days = 365
+jan1_unix_days = -365
+jan1_iso_dow = 3
+dec31_unix_days = -1
+blake3 = "59a0cd8fc601d8383a965206361361990ace3e8a1850e3d1289afcb6a1e73262"
+
+[[year_digest]]
+year = 1970
+is_leap = false
+days = 365
+jan1_unix_days = 0
+jan1_iso_dow = 4
+dec31_unix_days = 364
+blake3 = "1f6512bf33bb587102617d16a07ddf970df11db7097d5391c85bcf0127e76c34"
+
+[[year_digest]]
+year = 1971
+is_leap = false
+days = 365
+jan1_unix_days = 365
+jan1_iso_dow = 5
+dec31_unix_days = 729
+blake3 = "dfd1f5ed45251df373ceb79f084d4da5f0a8a7173dc15ccdd38074f6fe424dab"
+
+[[year_digest]]
+year = 1972
+is_leap = true
+days = 366
+jan1_unix_days = 730
+jan1_iso_dow = 6
+dec31_unix_days = 1095
+blake3 = "519a3dd0ac9247fac4c3433d217feac999c3e5efcc7be920438243ce15905339"
+
+[[year_digest]]
+year = 1973
+is_leap = false
+days = 365
+jan1_unix_days = 1096
+jan1_iso_dow = 1
+dec31_unix_days = 1460
+blake3 = "948bc0a697ca799dcef12e04285673e26638cd28db1e59415f9803099e536079"
+
+[[year_digest]]
+year = 1974
+is_leap = false
+days = 365
+jan1_unix_days = 1461
+jan1_iso_dow = 2
+dec31_unix_days = 1825
+blake3 = "d943894aedfc10825c2c577fcb164dee845c1b6bd1488b10250547e3fab47fb0"
+
+[[year_digest]]
+year = 1975
+is_leap = false
+days = 365
+jan1_unix_days = 1826
+jan1_iso_dow = 3
+dec31_unix_days = 2190
+blake3 = "5e508de4d5e0e2c07bebb088f2d53f674b10ae663735dd7c1220669ab3ec2992"
+
+[[year_digest]]
+year = 1976
+is_leap = true
+days = 366
+jan1_unix_days = 2191
+jan1_iso_dow = 4
+dec31_unix_days = 2556
+blake3 = "0e9cac8f5480efce19c053b042e7aefc00e7d899d04f2b37ead4c2ef5860d742"
+
+[[year_digest]]
+year = 1977
+is_leap = false
+days = 365
+jan1_unix_days = 2557
+jan1_iso_dow = 6
+dec31_unix_days = 2921
+blake3 = "cfa4e86d87ebfa1f3a376a8dcec93098417421f542083912bf6884926fe296a0"
+
+[[year_digest]]
+year = 1978
+is_leap = false
+days = 365
+jan1_unix_days = 2922
+jan1_iso_dow = 7
+dec31_unix_days = 3286
+blake3 = "d4f593ed578eb983cffdf3142b2945b914688fd8a10a785f7b4e1b7cd9dc007d"
+
+[[year_digest]]
+year = 1979
+is_leap = false
+days = 365
+jan1_unix_days = 3287
+jan1_iso_dow = 1
+dec31_unix_days = 3651
+blake3 = "e5dd87b5f5d0687687fecfe9633be3c0dffcb7bdc57a9e2e3712c16780e99b84"
+
+[[year_digest]]
+year = 1980
+is_leap = true
+days = 366
+jan1_unix_days = 3652
+jan1_iso_dow = 2
+dec31_unix_days = 4017
+blake3 = "8bc474b3372dcdd453a17dacc6179018d601edc059b7a67bbd1212b779824c7f"
+
+[[year_digest]]
+year = 1981
+is_leap = false
+days = 365
+jan1_unix_days = 4018
+jan1_iso_dow = 4
+dec31_unix_days = 4382
+blake3 = "28b461f125ca3cd55dd767fe383e922a9660bb487ffd0debc82e5ac0072e696f"
+
+[[year_digest]]
+year = 1982
+is_leap = false
+days = 365
+jan1_unix_days = 4383
+jan1_iso_dow = 5
+dec31_unix_days = 4747
+blake3 = "de9b8b38f5ceb565e9c54e7331950cb1aec87134d0561beac92c55a4d5768356"
+
+[[year_digest]]
+year = 1983
+is_leap = false
+days = 365
+jan1_unix_days = 4748
+jan1_iso_dow = 6
+dec31_unix_days = 5112
+blake3 = "78ac157abdc4aac327d8c6f4f37a1c1c6fc126f932759a9f88b89b6c7abe6d16"
+
+[[year_digest]]
+year = 1984
+is_leap = true
+days = 366
+jan1_unix_days = 5113
+jan1_iso_dow = 7
+dec31_unix_days = 5478
+blake3 = "83b4050ed828b9b5e182bb796cf59583a32ab91e1fb825fe141b10d5648c2101"
+
+[[year_digest]]
+year = 1985
+is_leap = false
+days = 365
+jan1_unix_days = 5479
+jan1_iso_dow = 2
+dec31_unix_days = 5843
+blake3 = "924665859041ce86886e2071688323c20042975b69442c68a7d974ebb45c3670"
+
+[[year_digest]]
+year = 1986
+is_leap = false
+days = 365
+jan1_unix_days = 5844
+jan1_iso_dow = 3
+dec31_unix_days = 6208
+blake3 = "bbbed33b2099b8417c1038511ffe3f05d5ff1f696874699e370e4d67c5b2474b"
+
+[[year_digest]]
+year = 1987
+is_leap = false
+days = 365
+jan1_unix_days = 6209
+jan1_iso_dow = 4
+dec31_unix_days = 6573
+blake3 = "30d4f9408e0470e96a948c22babfac2762bd5d5fd04af27c9e7e1ce96db7940f"
+
+[[year_digest]]
+year = 1988
+is_leap = true
+days = 366
+jan1_unix_days = 6574
+jan1_iso_dow = 5
+dec31_unix_days = 6939
+blake3 = "01a52bc0f3660ea6c1e0a0f2722294944b608991311afd609c6ba358014c811d"
+
+[[year_digest]]
+year = 1989
+is_leap = false
+days = 365
+jan1_unix_days = 6940
+jan1_iso_dow = 7
+dec31_unix_days = 7304
+blake3 = "84f0453cb63e72ce21d7660daae9cadd52d41435a1f6fd0713903a91d4fe028c"
+
+[[year_digest]]
+year = 1990
+is_leap = false
+days = 365
+jan1_unix_days = 7305
+jan1_iso_dow = 1
+dec31_unix_days = 7669
+blake3 = "e3ac38bc7794773cb17514d3a1754772d51c84fb37956243d8519057933ce087"
+
+[[year_digest]]
+year = 1991
+is_leap = false
+days = 365
+jan1_unix_days = 7670
+jan1_iso_dow = 2
+dec31_unix_days = 8034
+blake3 = "1f789456bb85404378d1686bd90575608fc1cfd4f2d7d3f76a61f63457a57d88"
+
+[[year_digest]]
+year = 1992
+is_leap = true
+days = 366
+jan1_unix_days = 8035
+jan1_iso_dow = 3
+dec31_unix_days = 8400
+blake3 = "17bd387259dd2a4979fdbabeb9980cb44f09486d44e1179c37b4d3d417b7e67a"
+
+[[year_digest]]
+year = 1993
+is_leap = false
+days = 365
+jan1_unix_days = 8401
+jan1_iso_dow = 5
+dec31_unix_days = 8765
+blake3 = "23461ed59ab5bf05c772365a5edd2022a0879cff3ce8b72e0c91d284936fda3f"
+
+[[year_digest]]
+year = 1994
+is_leap = false
+days = 365
+jan1_unix_days = 8766
+jan1_iso_dow = 6
+dec31_unix_days = 9130
+blake3 = "54e7a95af850e9663c7f15e1e52169b4e7d6e5be2e13b77b7e6ea29495006278"
+
+[[year_digest]]
+year = 1995
+is_leap = false
+days = 365
+jan1_unix_days = 9131
+jan1_iso_dow = 7
+dec31_unix_days = 9495
+blake3 = "3898ad951b11992133a1d3c89520cf1e17fbdeb75ef457269b01608e55f85e8c"
+
+[[year_digest]]
+year = 1996
+is_leap = true
+days = 366
+jan1_unix_days = 9496
+jan1_iso_dow = 1
+dec31_unix_days = 9861
+blake3 = "5c57434e2cfc78b30d8598f4bee85009b3bdc0dbe93973296bae21e575b0d0d9"
+
+[[year_digest]]
+year = 1997
+is_leap = false
+days = 365
+jan1_unix_days = 9862
+jan1_iso_dow = 3
+dec31_unix_days = 10226
+blake3 = "b591e831ed242b4118195cd8fe1e66576be9db5f5882f6b12a2c7b6154885675"
+
+[[year_digest]]
+year = 1998
+is_leap = false
+days = 365
+jan1_unix_days = 10227
+jan1_iso_dow = 4
+dec31_unix_days = 10591
+blake3 = "33570721e15f3e5eb79dbad9ded6a8c987657efca9ebfc4bbf0f91db62ede613"
+
+[[year_digest]]
+year = 1999
+is_leap = false
+days = 365
+jan1_unix_days = 10592
+jan1_iso_dow = 5
+dec31_unix_days = 10956
+blake3 = "56d35bc5bafe08317cf7af062fc3b9bc4a50d9fee4d53a772c20903db89901a4"
+
+[[year_digest]]
+year = 2000
+is_leap = true
+days = 366
+jan1_unix_days = 10957
+jan1_iso_dow = 6
+dec31_unix_days = 11322
+blake3 = "2a6a7b39fba7426c529050697b104d00bdce1b9d2e3e60f46d2badb4ec841900"
+
+[[year_digest]]
+year = 2001
+is_leap = false
+days = 365
+jan1_unix_days = 11323
+jan1_iso_dow = 1
+dec31_unix_days = 11687
+blake3 = "dced41ae13068497cef53af1dfc69ecbbea534d22931e9caa4c2544392781722"
+
+[[year_digest]]
+year = 2002
+is_leap = false
+days = 365
+jan1_unix_days = 11688
+jan1_iso_dow = 2
+dec31_unix_days = 12052
+blake3 = "a46daa041f74115d29c7769ff3768300fb99d779a05ddb172bb0b79663480786"
+
+[[year_digest]]
+year = 2003
+is_leap = false
+days = 365
+jan1_unix_days = 12053
+jan1_iso_dow = 3
+dec31_unix_days = 12417
+blake3 = "4cf7bd4b9860941888cccb3f8d67bd6ff3ce35068499a12bd337b78dcec253f0"
+
+[[year_digest]]
+year = 2004
+is_leap = true
+days = 366
+jan1_unix_days = 12418
+jan1_iso_dow = 4
+dec31_unix_days = 12783
+blake3 = "a6b05e154d08da4736458b598b2c79946da9758528be100ae5adaa2e83f0ae3d"
+
+[[year_digest]]
+year = 2005
+is_leap = false
+days = 365
+jan1_unix_days = 12784
+jan1_iso_dow = 6
+dec31_unix_days = 13148
+blake3 = "ea9321fbe9310697b5cba594b299716b4bcf1b3b1d951b07a09f81552903d933"
+
+[[year_digest]]
+year = 2006
+is_leap = false
+days = 365
+jan1_unix_days = 13149
+jan1_iso_dow = 7
+dec31_unix_days = 13513
+blake3 = "44b67ca701ca704d835e859676ed4c2c8ff66b0e8365bf1e9219527837055e6b"
+
+[[year_digest]]
+year = 2007
+is_leap = false
+days = 365
+jan1_unix_days = 13514
+jan1_iso_dow = 1
+dec31_unix_days = 13878
+blake3 = "d50e2b65287cb64d2e33c0d037189c4489a75ee5d5692deda28e4d365c3d6cd6"
+
+[[year_digest]]
+year = 2008
+is_leap = true
+days = 366
+jan1_unix_days = 13879
+jan1_iso_dow = 2
+dec31_unix_days = 14244
+blake3 = "16323d2ec1f981098cbf1a559177a68273db91e9db068d31a16652a0f78eba08"
+
+[[year_digest]]
+year = 2009
+is_leap = false
+days = 365
+jan1_unix_days = 14245
+jan1_iso_dow = 4
+dec31_unix_days = 14609
+blake3 = "a9b878638b24c9fa55d8c21b8eba94e026f5e8d9979ae4be8ae0ac6db821f6a3"
+
+[[year_digest]]
+year = 2010
+is_leap = false
+days = 365
+jan1_unix_days = 14610
+jan1_iso_dow = 5
+dec31_unix_days = 14974
+blake3 = "833d50925a8d607e9896c07476a4391a1b79863bd3997c09fb09d49ad821a230"
+
+[[year_digest]]
+year = 2011
+is_leap = false
+days = 365
+jan1_unix_days = 14975
+jan1_iso_dow = 6
+dec31_unix_days = 15339
+blake3 = "6bfe1d4d0f25509fd4b8fa1ee8143fee773c1b13b9f7d88a1beb3e3e8ef19682"
+
+[[year_digest]]
+year = 2012
+is_leap = true
+days = 366
+jan1_unix_days = 15340
+jan1_iso_dow = 7
+dec31_unix_days = 15705
+blake3 = "d733e6fab5302134270ff28bb7867e674156cd3784c3d8b78ac1956b09b39907"
+
+[[year_digest]]
+year = 2013
+is_leap = false
+days = 365
+jan1_unix_days = 15706
+jan1_iso_dow = 2
+dec31_unix_days = 16070
+blake3 = "b743438d50702943e216961628bc241169e82c44e9d9a51933f5b8287d5dd76e"
+
+[[year_digest]]
+year = 2014
+is_leap = false
+days = 365
+jan1_unix_days = 16071
+jan1_iso_dow = 3
+dec31_unix_days = 16435
+blake3 = "65e038f2e06d7779524ff968ec065ca014498291a1caca7939ab4855f586f88a"
+
+[[year_digest]]
+year = 2015
+is_leap = false
+days = 365
+jan1_unix_days = 16436
+jan1_iso_dow = 4
+dec31_unix_days = 16800
+blake3 = "255df102b61d0a3ac98aeab8f5afe4beffb5cc4b5c8f72d00583be5edf320015"
+
+[[year_digest]]
+year = 2016
+is_leap = true
+days = 366
+jan1_unix_days = 16801
+jan1_iso_dow = 5
+dec31_unix_days = 17166
+blake3 = "350afdc01ceb0d38752322538226454cd69c7e96c9156103af6cdb4263f818c0"
+
+[[year_digest]]
+year = 2017
+is_leap = false
+days = 365
+jan1_unix_days = 17167
+jan1_iso_dow = 7
+dec31_unix_days = 17531
+blake3 = "204afef74d37bd88c722de7e0ed42af3ac626ea38babeddb45a0f8906cd4d3e2"
+
+[[year_digest]]
+year = 2018
+is_leap = false
+days = 365
+jan1_unix_days = 17532
+jan1_iso_dow = 1
+dec31_unix_days = 17896
+blake3 = "9648804ede61ba2a58d1239cd54b8d3828e633ae16a31ff516291867018a6744"
+
+[[year_digest]]
+year = 2019
+is_leap = false
+days = 365
+jan1_unix_days = 17897
+jan1_iso_dow = 2
+dec31_unix_days = 18261
+blake3 = "96ca24d4d6cf4db1acd9fb99b47d5d8aef47a2e34975f3d630868cb88a7be3ec"
+
+[[year_digest]]
+year = 2020
+is_leap = true
+days = 366
+jan1_unix_days = 18262
+jan1_iso_dow = 3
+dec31_unix_days = 18627
+blake3 = "59f3de727855897220335e0a39a0d993665f487d24b6de10806df978afb882ba"
+
+[[year_digest]]
+year = 2021
+is_leap = false
+days = 365
+jan1_unix_days = 18628
+jan1_iso_dow = 5
+dec31_unix_days = 18992
+blake3 = "4169f9012655374cf0d736f060c32f276508473a72597196c366b05efa4f95b0"
+
+[[year_digest]]
+year = 2022
+is_leap = false
+days = 365
+jan1_unix_days = 18993
+jan1_iso_dow = 6
+dec31_unix_days = 19357
+blake3 = "d7ac5d11f633671e36d7306d897076077c97f1bcce56d2c00e37cebd33fbb393"
+
+[[year_digest]]
+year = 2023
+is_leap = false
+days = 365
+jan1_unix_days = 19358
+jan1_iso_dow = 7
+dec31_unix_days = 19722
+blake3 = "cbb921d69c7e4162ea73224fbb78c1164668f32defbea48b67b747e40b79e94e"
+
+[[year_digest]]
+year = 2024
+is_leap = true
+days = 366
+jan1_unix_days = 19723
+jan1_iso_dow = 1
+dec31_unix_days = 20088
+blake3 = "f4c13f71ea92878b3ccc686d891209e925c075d7e7ca2fcabd40fd19418e8954"
+
+[[year_digest]]
+year = 2025
+is_leap = false
+days = 365
+jan1_unix_days = 20089
+jan1_iso_dow = 3
+dec31_unix_days = 20453
+blake3 = "9950b968adf501c520816ebcc38435985f1283fdcbc3fea618aab8d01b9333b2"
+
+[[year_digest]]
+year = 2026
+is_leap = false
+days = 365
+jan1_unix_days = 20454
+jan1_iso_dow = 4
+dec31_unix_days = 20818
+blake3 = "88811d89f3f7d10002b30ba016dac1cdd261a2c7f582e1989d8d67208a93818e"
+
+[[year_digest]]
+year = 2027
+is_leap = false
+days = 365
+jan1_unix_days = 20819
+jan1_iso_dow = 5
+dec31_unix_days = 21183
+blake3 = "2c290be3dd6ade50c4b894c94e03c48bc95e65f530a8d1c8dc7376539cd1cbc0"
+
+[[year_digest]]
+year = 2028
+is_leap = true
+days = 366
+jan1_unix_days = 21184
+jan1_iso_dow = 6
+dec31_unix_days = 21549
+blake3 = "781e384edc5c9357a7aa3d8ad7e15b1154722ec330c7e50d36997ca0be5b8d8e"
+
+[[year_digest]]
+year = 2029
+is_leap = false
+days = 365
+jan1_unix_days = 21550
+jan1_iso_dow = 1
+dec31_unix_days = 21914
+blake3 = "b32ca70b81f31e3da019794e553080d0e0787cfb87d05c01bfd5c39e467a0317"
+
+[[year_digest]]
+year = 2030
+is_leap = false
+days = 365
+jan1_unix_days = 21915
+jan1_iso_dow = 2
+dec31_unix_days = 22279
+blake3 = "e73de384bf6a0c54f73195991848efaf496575dcab638e00b3cfc0f03df9c544"
+
+[[year_digest]]
+year = 2031
+is_leap = false
+days = 365
+jan1_unix_days = 22280
+jan1_iso_dow = 3
+dec31_unix_days = 22644
+blake3 = "e79394e0a9fa0cc1f17ef9591225043da989cb3f71c11ab0d3bfca54d2d4279d"
+
+[[year_digest]]
+year = 2032
+is_leap = true
+days = 366
+jan1_unix_days = 22645
+jan1_iso_dow = 4
+dec31_unix_days = 23010
+blake3 = "8654f2ddbbbc70776f8a3876977f0e86357e43226088b37e6292b823eece64fe"
+
+[[year_digest]]
+year = 2033
+is_leap = false
+days = 365
+jan1_unix_days = 23011
+jan1_iso_dow = 6
+dec31_unix_days = 23375
+blake3 = "38f55dac5a4e24b16f1d9000236bc6720ae622d8223c4e917cd646a4479d9917"
+
+[[year_digest]]
+year = 2034
+is_leap = false
+days = 365
+jan1_unix_days = 23376
+jan1_iso_dow = 7
+dec31_unix_days = 23740
+blake3 = "1b585dabb74d093db2c4f302b0ca5a5fbd388b33c5bd757fbf6311eb16d45280"
+
+[[year_digest]]
+year = 2035
+is_leap = false
+days = 365
+jan1_unix_days = 23741
+jan1_iso_dow = 1
+dec31_unix_days = 24105
+blake3 = "9aa2520b827be620c7259a02680af59926480928c25c5ad4828aec3ad27f2fee"
+
+[[year_digest]]
+year = 2036
+is_leap = true
+days = 366
+jan1_unix_days = 24106
+jan1_iso_dow = 2
+dec31_unix_days = 24471
+blake3 = "0816ab6f1fa0b8e56bdfbc86f11a574bd019e09a698832b01d8d5f2498e62916"
+
+[[year_digest]]
+year = 2037
+is_leap = false
+days = 365
+jan1_unix_days = 24472
+jan1_iso_dow = 4
+dec31_unix_days = 24836
+blake3 = "b0569bb99a27fd188dbaa067fd956b6f7127dca8425e34c6a7b252744bc1f2a4"
+
+[[year_digest]]
+year = 2038
+is_leap = false
+days = 365
+jan1_unix_days = 24837
+jan1_iso_dow = 5
+dec31_unix_days = 25201
+blake3 = "7b1e2148f0bb74131e9e5609219f7ab50b15697e8260512160278db65c5c549f"
+
+[[year_digest]]
+year = 2039
+is_leap = false
+days = 365
+jan1_unix_days = 25202
+jan1_iso_dow = 6
+dec31_unix_days = 25566
+blake3 = "26c3e35e51549dca07a99881fdd494f19564c082e98db9a45d9ff68b88dd80b7"
+
+[[year_digest]]
+year = 2040
+is_leap = true
+days = 366
+jan1_unix_days = 25567
+jan1_iso_dow = 7
+dec31_unix_days = 25932
+blake3 = "8b8b81b5106f51ac5c8c65cb14c61d85135d9f1e99b34dccccd0194732a577de"
+
+[[year_digest]]
+year = 2041
+is_leap = false
+days = 365
+jan1_unix_days = 25933
+jan1_iso_dow = 2
+dec31_unix_days = 26297
+blake3 = "c5da1bb15db5925d5f40d87b6eb595dace32ed60a4a88d0046260aef154e3162"
+
+[[year_digest]]
+year = 2042
+is_leap = false
+days = 365
+jan1_unix_days = 26298
+jan1_iso_dow = 3
+dec31_unix_days = 26662
+blake3 = "7ebe34cf689989b2683522ea2087fed9f9decb6cd41e58439a52f7ad591683d6"
+
+[[year_digest]]
+year = 2043
+is_leap = false
+days = 365
+jan1_unix_days = 26663
+jan1_iso_dow = 4
+dec31_unix_days = 27027
+blake3 = "c5844acafb510ca4161308c0b74f6e9957fea0753399edbc6144d9f3267d9802"
+
+[[year_digest]]
+year = 2044
+is_leap = true
+days = 366
+jan1_unix_days = 27028
+jan1_iso_dow = 5
+dec31_unix_days = 27393
+blake3 = "5dd2006d5343c4d30b2a769c37d6960f1c8fc2bd4f83f1212d03507e9480fa3e"
+
+[[year_digest]]
+year = 2045
+is_leap = false
+days = 365
+jan1_unix_days = 27394
+jan1_iso_dow = 7
+dec31_unix_days = 27758
+blake3 = "0240ad45f60a3d55b02b4564ea5f5e6e140293070f59fbf061c263896fbff745"
+
+[[year_digest]]
+year = 2046
+is_leap = false
+days = 365
+jan1_unix_days = 27759
+jan1_iso_dow = 1
+dec31_unix_days = 28123
+blake3 = "0caca7198ac89920114d291c1237809ad55a0450d6749c430c8d18a7d7ac02f0"
+
+[[year_digest]]
+year = 2047
+is_leap = false
+days = 365
+jan1_unix_days = 28124
+jan1_iso_dow = 2
+dec31_unix_days = 28488
+blake3 = "62d3fa466dc21de88e2283d4445ded34f7f908a960fb2f195fa178a8d664194c"
+
+[[year_digest]]
+year = 2048
+is_leap = true
+days = 366
+jan1_unix_days = 28489
+jan1_iso_dow = 3
+dec31_unix_days = 28854
+blake3 = "f6cb71a12cc68948f73931e00d12550b72eacbf3cde1161a621c5ec8451c02e5"
+
+[[year_digest]]
+year = 2049
+is_leap = false
+days = 365
+jan1_unix_days = 28855
+jan1_iso_dow = 5
+dec31_unix_days = 29219
+blake3 = "21b9e5707a18db2d1515441a8b15b9ee6722448309b9601d18348ba83992d100"
+
+[[year_digest]]
+year = 2050
+is_leap = false
+days = 365
+jan1_unix_days = 29220
+jan1_iso_dow = 6
+dec31_unix_days = 29584
+blake3 = "7feb563a2021b7a0b0c22daf85adf5ac6b34d24e2d16f0bbdd35cc175ff46455"
+
+[[year_digest]]
+year = 2051
+is_leap = false
+days = 365
+jan1_unix_days = 29585
+jan1_iso_dow = 7
+dec31_unix_days = 29949
+blake3 = "255cfd302557de93fe232f782e41646eaba2ef13d25ee4710c8f86333ad89348"
+
+[[year_digest]]
+year = 2052
+is_leap = true
+days = 366
+jan1_unix_days = 29950
+jan1_iso_dow = 1
+dec31_unix_days = 30315
+blake3 = "5d5bb0d42f64ecab5696be8d8b2b34c9134ab1fda506aab68bb231df7c9c08a5"
+
+[[year_digest]]
+year = 2053
+is_leap = false
+days = 365
+jan1_unix_days = 30316
+jan1_iso_dow = 3
+dec31_unix_days = 30680
+blake3 = "a230c74ca981c4c42d729fe4e7f0d2f2acb8d4640c59ed5d0837deca3dafc359"
+
+[[year_digest]]
+year = 2054
+is_leap = false
+days = 365
+jan1_unix_days = 30681
+jan1_iso_dow = 4
+dec31_unix_days = 31045
+blake3 = "12d8425770b0b1ef03c007f4a30ea765e748f9235a4778c36bb4629e9e2d8bbc"
+
+[[year_digest]]
+year = 2055
+is_leap = false
+days = 365
+jan1_unix_days = 31046
+jan1_iso_dow = 5
+dec31_unix_days = 31410
+blake3 = "df7c519d1520bb1f7ed58a8622a79d015a3769bcc8909a2c40560a117ef27b4d"
+
+[[year_digest]]
+year = 2056
+is_leap = true
+days = 366
+jan1_unix_days = 31411
+jan1_iso_dow = 6
+dec31_unix_days = 31776
+blake3 = "3f9e9c485abc5c0915844d0bfe3e9e6ef2e2c0fc029ad47d02d39095c96347cc"
+
+[[year_digest]]
+year = 2057
+is_leap = false
+days = 365
+jan1_unix_days = 31777
+jan1_iso_dow = 1
+dec31_unix_days = 32141
+blake3 = "50620f210d56ebf3a3e23c3d2adb7b3e9ae414de81a369c18d0c534019b77eb4"
+
+[[year_digest]]
+year = 2058
+is_leap = false
+days = 365
+jan1_unix_days = 32142
+jan1_iso_dow = 2
+dec31_unix_days = 32506
+blake3 = "cd39bf35dd4919143573770d4f4a536ab11a9dac4ce9dded67375c5693a318d0"
+
+[[year_digest]]
+year = 2059
+is_leap = false
+days = 365
+jan1_unix_days = 32507
+jan1_iso_dow = 3
+dec31_unix_days = 32871
+blake3 = "6f31c0fee382f08de34f88fb1e846cfe6016efc9210a3ff9522fb550950349e3"
+
+[[year_digest]]
+year = 2060
+is_leap = true
+days = 366
+jan1_unix_days = 32872
+jan1_iso_dow = 4
+dec31_unix_days = 33237
+blake3 = "cb44befa9961c8c4b16d36812cb6f48d4f3dba23fab62e4ac3b72e3996ef5f88"
+
+[[year_digest]]
+year = 2061
+is_leap = false
+days = 365
+jan1_unix_days = 33238
+jan1_iso_dow = 6
+dec31_unix_days = 33602
+blake3 = "69907a9844b564f3f729df228ae22472e261e7fc3d7ef455a883472d74d0d01d"
+
+[[year_digest]]
+year = 2062
+is_leap = false
+days = 365
+jan1_unix_days = 33603
+jan1_iso_dow = 7
+dec31_unix_days = 33967
+blake3 = "c1b07ee9bf1fae322e5345d4466bda40872c016245b53daa9e6410117faf7967"
+
+[[year_digest]]
+year = 2063
+is_leap = false
+days = 365
+jan1_unix_days = 33968
+jan1_iso_dow = 1
+dec31_unix_days = 34332
+blake3 = "8c1e2b167bd6109b052d45bc6fd5450287a5204647ec103c6307b7316e815588"
+
+[[year_digest]]
+year = 2064
+is_leap = true
+days = 366
+jan1_unix_days = 34333
+jan1_iso_dow = 2
+dec31_unix_days = 34698
+blake3 = "20795b4efb7215cc262faa39491e30cf502fed82e9b7a0b332a233dbd988c1c9"
+
+[[year_digest]]
+year = 2065
+is_leap = false
+days = 365
+jan1_unix_days = 34699
+jan1_iso_dow = 4
+dec31_unix_days = 35063
+blake3 = "f2d546a1a052096a81a273eb6bebfe2ad6cde65b43f3659406e4a94c61e86be7"
+
+[[year_digest]]
+year = 2066
+is_leap = false
+days = 365
+jan1_unix_days = 35064
+jan1_iso_dow = 5
+dec31_unix_days = 35428
+blake3 = "4ac3ba4e38705a650d5458e9175d8e175b5d80aae51be6612ba79ecef6294017"
+
+[[year_digest]]
+year = 2067
+is_leap = false
+days = 365
+jan1_unix_days = 35429
+jan1_iso_dow = 6
+dec31_unix_days = 35793
+blake3 = "cd5a6f885df100ba1a7b7ee54a4f55a79c9ec0365d8327d0a75f978acb91bad7"
+
+[[year_digest]]
+year = 2068
+is_leap = true
+days = 366
+jan1_unix_days = 35794
+jan1_iso_dow = 7
+dec31_unix_days = 36159
+blake3 = "59d76fa4b6b5ffcefc93d09e0bb5b6da5607d4d34ed8361571781c3787bd4914"
+
+[[year_digest]]
+year = 2069
+is_leap = false
+days = 365
+jan1_unix_days = 36160
+jan1_iso_dow = 2
+dec31_unix_days = 36524
+blake3 = "a1420b71712461b746176a2fa0768487869891d4f9aa5c97072bc7f36b69e6b5"
+
+[[year_digest]]
+year = 2070
+is_leap = false
+days = 365
+jan1_unix_days = 36525
+jan1_iso_dow = 3
+dec31_unix_days = 36889
+blake3 = "48075f622e91afcfe22a2c05082db9ca71549f1682d47981779fc4cc52714b81"
+
+[[year_digest]]
+year = 2071
+is_leap = false
+days = 365
+jan1_unix_days = 36890
+jan1_iso_dow = 4
+dec31_unix_days = 37254
+blake3 = "f583adf24bff7fc6cbde31be4dc7019a02e0ae36766e02e93320ed1549ac3d91"
+
+[[year_digest]]
+year = 2072
+is_leap = true
+days = 366
+jan1_unix_days = 37255
+jan1_iso_dow = 5
+dec31_unix_days = 37620
+blake3 = "d06136ee433919fdb877745ffe2f938fff5cc5e10bcb9245791490b2c57b1312"
+
+[[year_digest]]
+year = 2073
+is_leap = false
+days = 365
+jan1_unix_days = 37621
+jan1_iso_dow = 7
+dec31_unix_days = 37985
+blake3 = "841dbafda95f6c2bb218438544555cbf95fb62e94b24df476f5c17739c508abb"
+
+[[year_digest]]
+year = 2074
+is_leap = false
+days = 365
+jan1_unix_days = 37986
+jan1_iso_dow = 1
+dec31_unix_days = 38350
+blake3 = "4738d000200c873b375c16d651a76f6c73aa1d1a78c765670e6c7620e85a38ae"
+
+[[year_digest]]
+year = 2075
+is_leap = false
+days = 365
+jan1_unix_days = 38351
+jan1_iso_dow = 2
+dec31_unix_days = 38715
+blake3 = "27b35da1bf8224b060efdf7bf3c2204886e5778266d1917e9c6670d601bea19c"
+
+[[year_digest]]
+year = 2076
+is_leap = true
+days = 366
+jan1_unix_days = 38716
+jan1_iso_dow = 3
+dec31_unix_days = 39081
+blake3 = "03e1d3a6e548ff7d4ecbfc341484d23f6367d56ac37e8ad614f6f353fe7b454b"
+
+[[year_digest]]
+year = 2077
+is_leap = false
+days = 365
+jan1_unix_days = 39082
+jan1_iso_dow = 5
+dec31_unix_days = 39446
+blake3 = "1e7db877ac5f12432e0a1fc7f656467313fe6cfedb4603ef10f8af2affab9f2d"
+
+[[year_digest]]
+year = 2078
+is_leap = false
+days = 365
+jan1_unix_days = 39447
+jan1_iso_dow = 6
+dec31_unix_days = 39811
+blake3 = "df9d980d72a8dd6c9cb171ff2f565eb1edf3fdbaaa445ba60a93194f0a59e573"
+
+[[year_digest]]
+year = 2079
+is_leap = false
+days = 365
+jan1_unix_days = 39812
+jan1_iso_dow = 7
+dec31_unix_days = 40176
+blake3 = "1a32413540f2a78343508d0c3ddfde58432ad4a482237ec1a3e9fb1849be8f89"
+
+[[year_digest]]
+year = 2080
+is_leap = true
+days = 366
+jan1_unix_days = 40177
+jan1_iso_dow = 1
+dec31_unix_days = 40542
+blake3 = "7d16bcb8d51b240e5580726bb741d5bb24a8ff848264c14a04ce8448452d561b"
+
+[[year_digest]]
+year = 2081
+is_leap = false
+days = 365
+jan1_unix_days = 40543
+jan1_iso_dow = 3
+dec31_unix_days = 40907
+blake3 = "1c1124f3f1bc58523ab24ceb7db2070e0bdb2bac6c7f6b2b141c327c12b1bf9b"
+
+[[year_digest]]
+year = 2082
+is_leap = false
+days = 365
+jan1_unix_days = 40908
+jan1_iso_dow = 4
+dec31_unix_days = 41272
+blake3 = "53584313388b2ca9c6118cdecebeafc68e8b2d1731dd3cee0157364343009729"
+
+[[year_digest]]
+year = 2083
+is_leap = false
+days = 365
+jan1_unix_days = 41273
+jan1_iso_dow = 5
+dec31_unix_days = 41637
+blake3 = "7e87594ac3af4eeca0662de041b6f4264658c5246df8228e91e2a60002cb1198"
+
+[[year_digest]]
+year = 2084
+is_leap = true
+days = 366
+jan1_unix_days = 41638
+jan1_iso_dow = 6
+dec31_unix_days = 42003
+blake3 = "cb1f0bd738cb200a2c9e6f97c7e3bcbcafb14167f53fbcaf12e481133505fef0"
+
+[[year_digest]]
+year = 2085
+is_leap = false
+days = 365
+jan1_unix_days = 42004
+jan1_iso_dow = 1
+dec31_unix_days = 42368
+blake3 = "a30f09ccdedd1bca53752a421fe623ba2dde6d5fd5b230707a80189d34b7c5b8"
+
+[[year_digest]]
+year = 2086
+is_leap = false
+days = 365
+jan1_unix_days = 42369
+jan1_iso_dow = 2
+dec31_unix_days = 42733
+blake3 = "45b49d4705eca09488876a5b730683a6de5d298a5e354cd14a838133927709a8"
+
+[[year_digest]]
+year = 2087
+is_leap = false
+days = 365
+jan1_unix_days = 42734
+jan1_iso_dow = 3
+dec31_unix_days = 43098
+blake3 = "2bb098a586c8a4c6f674ef6ebc003ee3b9c766bda6071df3f953c288a7fbb85a"
+
+[[year_digest]]
+year = 2088
+is_leap = true
+days = 366
+jan1_unix_days = 43099
+jan1_iso_dow = 4
+dec31_unix_days = 43464
+blake3 = "4a0290036a3e1639f3c11e65c53dea75b990019c6d8558e5b33443e5b55cd936"
+
+[[year_digest]]
+year = 2089
+is_leap = false
+days = 365
+jan1_unix_days = 43465
+jan1_iso_dow = 6
+dec31_unix_days = 43829
+blake3 = "9aba7bdb743bfa445280f10fe9fcb957688f3bbbe2706c21321747345e636e8b"
+
+[[year_digest]]
+year = 2090
+is_leap = false
+days = 365
+jan1_unix_days = 43830
+jan1_iso_dow = 7
+dec31_unix_days = 44194
+blake3 = "2744a634c289471752700eb5fa27339d678222d82cb2117381680bd5774e1251"
+
+[[year_digest]]
+year = 2091
+is_leap = false
+days = 365
+jan1_unix_days = 44195
+jan1_iso_dow = 1
+dec31_unix_days = 44559
+blake3 = "bd57b40a3a1a5717e9d3d2203bff3b8664f92da382727793bb914cdbd9330f8d"
+
+[[year_digest]]
+year = 2092
+is_leap = true
+days = 366
+jan1_unix_days = 44560
+jan1_iso_dow = 2
+dec31_unix_days = 44925
+blake3 = "e9da4326b72c13c1cb4044301ea060eb63839c9ca4c23c62e71eab1098611da7"
+
+[[year_digest]]
+year = 2093
+is_leap = false
+days = 365
+jan1_unix_days = 44926
+jan1_iso_dow = 4
+dec31_unix_days = 45290
+blake3 = "f2667f5136abcf0bfa1b0774c33ca484cbc7910817e87cc4709eb81ff368a1c1"
+
+[[year_digest]]
+year = 2094
+is_leap = false
+days = 365
+jan1_unix_days = 45291
+jan1_iso_dow = 5
+dec31_unix_days = 45655
+blake3 = "d1bac37ee300828eec4d2bd9a2d0018b4226c05e357f1ee73b66e56a6b43cf5a"
+
+[[year_digest]]
+year = 2095
+is_leap = false
+days = 365
+jan1_unix_days = 45656
+jan1_iso_dow = 6
+dec31_unix_days = 46020
+blake3 = "36ef61077b80b7719dbeee5d0b52ee1098747f606e4be0713139c95885702e15"
+
+[[year_digest]]
+year = 2096
+is_leap = true
+days = 366
+jan1_unix_days = 46021
+jan1_iso_dow = 7
+dec31_unix_days = 46386
+blake3 = "7dfc5aa0629ee42e2fa461699d4e7dafc8de0e03a7828c349393a4ef7ae0ff84"
+
+[[year_digest]]
+year = 2097
+is_leap = false
+days = 365
+jan1_unix_days = 46387
+jan1_iso_dow = 2
+dec31_unix_days = 46751
+blake3 = "09c1d4bd80c52c3bf120c80e13e62b4263e1cc8112a852c4e055d5417c023f3c"
+
+[[year_digest]]
+year = 2098
+is_leap = false
+days = 365
+jan1_unix_days = 46752
+jan1_iso_dow = 3
+dec31_unix_days = 47116
+blake3 = "c6e8b110f4dfddf8ebc1e8581e204e8fa6d0cb7e5c529f9fd27246cc08b5c750"
+
+[[year_digest]]
+year = 2099
+is_leap = false
+days = 365
+jan1_unix_days = 47117
+jan1_iso_dow = 4
+dec31_unix_days = 47481
+blake3 = "3af1d75bebd91d4c1b6b746c43f028f66ff89ba2c425487a1ac4239717575466"
+
+[[year_digest]]
+year = 2100
+is_leap = false
+days = 365
+jan1_unix_days = 47482
+jan1_iso_dow = 5
+dec31_unix_days = 47846
+blake3 = "fafcf16e747dc652a56cc0c281cdda584fd24276bee13641dcf3a79ee64da574"
+
+[[year_digest]]
+year = 2101
+is_leap = false
+days = 365
+jan1_unix_days = 47847
+jan1_iso_dow = 6
+dec31_unix_days = 48211
+blake3 = "81a9d3d7bd5c695714a28ef8bc5424782e3cd89ee54ee2223a1b549179912707"
+
+[[year_digest]]
+year = 2102
+is_leap = false
+days = 365
+jan1_unix_days = 48212
+jan1_iso_dow = 7
+dec31_unix_days = 48576
+blake3 = "690f3596dafbc9aedbab124d75868c445a46ffd435177730c4213898827876fa"
+
+[[year_digest]]
+year = 2103
+is_leap = false
+days = 365
+jan1_unix_days = 48577
+jan1_iso_dow = 1
+dec31_unix_days = 48941
+blake3 = "1e64a2f5a5270d73812b5407f94e1028b58b3df2a2aa89b9eda9b3af23221c15"
+
+[[year_digest]]
+year = 2104
+is_leap = true
+days = 366
+jan1_unix_days = 48942
+jan1_iso_dow = 2
+dec31_unix_days = 49307
+blake3 = "d0f1431572a94c26c00e94d55ca3468b3941b23856f6e1f0e0f3814355c2ad40"
+
+[[year_digest]]
+year = 2105
+is_leap = false
+days = 365
+jan1_unix_days = 49308
+jan1_iso_dow = 4
+dec31_unix_days = 49672
+blake3 = "751bf30e7511a04b73b7d756d208cc0fca8ab07823f20cd1fac7fe9848a67f67"
+
+[[year_digest]]
+year = 2106
+is_leap = false
+days = 365
+jan1_unix_days = 49673
+jan1_iso_dow = 5
+dec31_unix_days = 50037
+blake3 = "c2830a4401a29d5e87e1e071d7e125c43bfe7bb476bf6c3b36e5afc452993420"
+
+[[year_digest]]
+year = 2107
+is_leap = false
+days = 365
+jan1_unix_days = 50038
+jan1_iso_dow = 6
+dec31_unix_days = 50402
+blake3 = "a4a04d9fa8014b87d7093352d9c468dfe5985602a761d683a2f4215c1f4ba929"
+
+[[year_digest]]
+year = 2108
+is_leap = true
+days = 366
+jan1_unix_days = 50403
+jan1_iso_dow = 7
+dec31_unix_days = 50768
+blake3 = "5734d8d4ee7003c4f123d56eb1097bc674641f77309bea154d767a5fc7585c08"
+
+[[year_digest]]
+year = 2109
+is_leap = false
+days = 365
+jan1_unix_days = 50769
+jan1_iso_dow = 2
+dec31_unix_days = 51133
+blake3 = "fe06a3b09a652ff9101985edc5caec6b58e1802461418d9ee9c99c55f7798ecc"
+
+[[year_digest]]
+year = 2110
+is_leap = false
+days = 365
+jan1_unix_days = 51134
+jan1_iso_dow = 3
+dec31_unix_days = 51498
+blake3 = "4f7fa643cdbc1bcc350de5b708fe55b158f447e0e97f35061aaa9a58dc00afbc"
+
+[[year_digest]]
+year = 2111
+is_leap = false
+days = 365
+jan1_unix_days = 51499
+jan1_iso_dow = 4
+dec31_unix_days = 51863
+blake3 = "9ff406a44d8a84a256982f83cdaa72be91c3072b2c63cf483eae82f938aa57c4"
+
+[[year_digest]]
+year = 2112
+is_leap = true
+days = 366
+jan1_unix_days = 51864
+jan1_iso_dow = 5
+dec31_unix_days = 52229
+blake3 = "cbd6b3e6b05242b3cc86fd01f8d346663b4fed04424eeaa7a684435fcf103202"
+
+[[year_digest]]
+year = 2113
+is_leap = false
+days = 365
+jan1_unix_days = 52230
+jan1_iso_dow = 7
+dec31_unix_days = 52594
+blake3 = "4560d4f97904a4a1f73f37bb33c462d28a3bafd9f98c93435f633734b65e2926"
+
+[[year_digest]]
+year = 2114
+is_leap = false
+days = 365
+jan1_unix_days = 52595
+jan1_iso_dow = 1
+dec31_unix_days = 52959
+blake3 = "2d9fcee9eb67376af3d6c525532df3527eed09d8d9dc9cc774d25ff2b205fd56"
+
+[[year_digest]]
+year = 2115
+is_leap = false
+days = 365
+jan1_unix_days = 52960
+jan1_iso_dow = 2
+dec31_unix_days = 53324
+blake3 = "c4d449ed939d9198f8fa89dfe43b281565dc17e366d71b81bef4c91c981cfdd0"
+
+[[year_digest]]
+year = 2116
+is_leap = true
+days = 366
+jan1_unix_days = 53325
+jan1_iso_dow = 3
+dec31_unix_days = 53690
+blake3 = "3ab3c3516e7c0b270fb8143e7bc926c7f876b7dead8fbe506acc557c73c8a18c"
+
+[[year_digest]]
+year = 2117
+is_leap = false
+days = 365
+jan1_unix_days = 53691
+jan1_iso_dow = 5
+dec31_unix_days = 54055
+blake3 = "0e2944cc0ad2e704abc2146ab44266ac21b8862c5a61e46e59553f60232465bb"
+
+[[year_digest]]
+year = 2118
+is_leap = false
+days = 365
+jan1_unix_days = 54056
+jan1_iso_dow = 6
+dec31_unix_days = 54420
+blake3 = "4b5748dd281bfb6a51697f709cb461fbbefa649759f7f5e4eff091c7b69acffa"
+
+[[year_digest]]
+year = 2119
+is_leap = false
+days = 365
+jan1_unix_days = 54421
+jan1_iso_dow = 7
+dec31_unix_days = 54785
+blake3 = "268cfdf5b1ca48cf2a17ac294928239907824ee90dbc73a878bee5fde6e0a686"
+
+[[year_digest]]
+year = 2120
+is_leap = true
+days = 366
+jan1_unix_days = 54786
+jan1_iso_dow = 1
+dec31_unix_days = 55151
+blake3 = "36904db63f2dc408444f39176da27d7cd3bf234425856ef66f22140cf7df743a"
+
+[[year_digest]]
+year = 2121
+is_leap = false
+days = 365
+jan1_unix_days = 55152
+jan1_iso_dow = 3
+dec31_unix_days = 55516
+blake3 = "c98f4063f4021abe8eb687b09870d508e84c67e43a39f21d70743e32c09699e7"
+
+[[year_digest]]
+year = 2122
+is_leap = false
+days = 365
+jan1_unix_days = 55517
+jan1_iso_dow = 4
+dec31_unix_days = 55881
+blake3 = "582fe16280ba0b3546ed6daa36211169b1ae55e10941a8ba86410bc71c4df7e5"
+
+[[year_digest]]
+year = 2123
+is_leap = false
+days = 365
+jan1_unix_days = 55882
+jan1_iso_dow = 5
+dec31_unix_days = 56246
+blake3 = "096967c5a2cc80aeeafe87616bf41e077035d1fd3f8e0c02ce28e0157962d048"
+
+[[year_digest]]
+year = 2124
+is_leap = true
+days = 366
+jan1_unix_days = 56247
+jan1_iso_dow = 6
+dec31_unix_days = 56612
+blake3 = "fc95053ad88b191b848923d67f2f8144b4ec590b140bafe0753418e5881ede5a"
+
+[[year_digest]]
+year = 2125
+is_leap = false
+days = 365
+jan1_unix_days = 56613
+jan1_iso_dow = 1
+dec31_unix_days = 56977
+blake3 = "c5fc8c2c5f303fc47b69dc917b262489c9f943104ce47266ad0418adfdf2593b"
+
+[[year_digest]]
+year = 2126
+is_leap = false
+days = 365
+jan1_unix_days = 56978
+jan1_iso_dow = 2
+dec31_unix_days = 57342
+blake3 = "9d7c6f4fcd86f463bbbe362d8792e378df85c40dc5efb44ac66bb04654d0d5ca"
+
+[[year_digest]]
+year = 2127
+is_leap = false
+days = 365
+jan1_unix_days = 57343
+jan1_iso_dow = 3
+dec31_unix_days = 57707
+blake3 = "b04939cf733d7dceeec7a2b6197edff2f0285c48de94be5716bb5e265cbf850b"
+
+[[year_digest]]
+year = 2128
+is_leap = true
+days = 366
+jan1_unix_days = 57708
+jan1_iso_dow = 4
+dec31_unix_days = 58073
+blake3 = "93dedae782e9cdd3f5f3c25d4dbf26bb41cdcbefbf666704ed5b75eb53adea92"
+
+[[year_digest]]
+year = 2129
+is_leap = false
+days = 365
+jan1_unix_days = 58074
+jan1_iso_dow = 6
+dec31_unix_days = 58438
+blake3 = "d6a078a5681fdd5b7aa62198fb40ebd39f92a69b9d59976c042403f84d560b2f"
+
+[[year_digest]]
+year = 2130
+is_leap = false
+days = 365
+jan1_unix_days = 58439
+jan1_iso_dow = 7
+dec31_unix_days = 58803
+blake3 = "beb8577bb430d8703000a3b57ff1d254f94b764de78a30098c5b28bd45440e7e"
+
+[[year_digest]]
+year = 2131
+is_leap = false
+days = 365
+jan1_unix_days = 58804
+jan1_iso_dow = 1
+dec31_unix_days = 59168
+blake3 = "a7b5e9e18128641a46eb17da16f9c129f94d390d6ee73edcdc66f6e265e2a0bc"
+
+[[year_digest]]
+year = 2132
+is_leap = true
+days = 366
+jan1_unix_days = 59169
+jan1_iso_dow = 2
+dec31_unix_days = 59534
+blake3 = "7526897eb77a6bf5834f29ec6433a7bfc087e93c44be5049ecd0533993655dd8"
+
+[[year_digest]]
+year = 2133
+is_leap = false
+days = 365
+jan1_unix_days = 59535
+jan1_iso_dow = 4
+dec31_unix_days = 59899
+blake3 = "ee423fda7874ad3bd51fd5894e8b5126f38da9b90b77065fe8cc403460344958"
+
+[[year_digest]]
+year = 2134
+is_leap = false
+days = 365
+jan1_unix_days = 59900
+jan1_iso_dow = 5
+dec31_unix_days = 60264
+blake3 = "b919a09244aadd528286bda18cfce5689e697b65d25cc3887c52fcfdd6307740"
+
+[[year_digest]]
+year = 2135
+is_leap = false
+days = 365
+jan1_unix_days = 60265
+jan1_iso_dow = 6
+dec31_unix_days = 60629
+blake3 = "0ba5446829a649d50993c00f8a9abe1941af65c6413ffcdfe257ec898b29a4f8"
+
+[[year_digest]]
+year = 2136
+is_leap = true
+days = 366
+jan1_unix_days = 60630
+jan1_iso_dow = 7
+dec31_unix_days = 60995
+blake3 = "a6b72095d17f7641c2aeb5ab0fa273d49b7172d9f9c458f95f38b02ed2d98674"
+
+[[year_digest]]
+year = 2137
+is_leap = false
+days = 365
+jan1_unix_days = 60996
+jan1_iso_dow = 2
+dec31_unix_days = 61360
+blake3 = "6b7cfa0b5dcb0e0c9d3989bbbf5c707a4904cc3bcae6ad103316883b67909f4d"
+
+[[year_digest]]
+year = 2138
+is_leap = false
+days = 365
+jan1_unix_days = 61361
+jan1_iso_dow = 3
+dec31_unix_days = 61725
+blake3 = "46266298f0024c347411e96c62f0214da4cbe8dcd7537289f2739e8bdaf254c6"
+
+[[year_digest]]
+year = 2139
+is_leap = false
+days = 365
+jan1_unix_days = 61726
+jan1_iso_dow = 4
+dec31_unix_days = 62090
+blake3 = "1a68f86b040fb1d8b8d6b6f43ae2e17147720714725bcf724b93d3efce4ae5ee"
+
+[[year_digest]]
+year = 2140
+is_leap = true
+days = 366
+jan1_unix_days = 62091
+jan1_iso_dow = 5
+dec31_unix_days = 62456
+blake3 = "0dce4701fba589a55b5272987972a732965c42f9763e42c848c009df16e46286"
+
+[[year_digest]]
+year = 2141
+is_leap = false
+days = 365
+jan1_unix_days = 62457
+jan1_iso_dow = 7
+dec31_unix_days = 62821
+blake3 = "39c3564d173fcb59b8465fd7254cf1d2bfad586b7e3ee3ebeb7700423e30e0a7"
+
+[[year_digest]]
+year = 2142
+is_leap = false
+days = 365
+jan1_unix_days = 62822
+jan1_iso_dow = 1
+dec31_unix_days = 63186
+blake3 = "5c8d34fd926c9b79d3ffe30b506bde0bbe1e4de020a3c689522393c197755504"
+
+[[year_digest]]
+year = 2143
+is_leap = false
+days = 365
+jan1_unix_days = 63187
+jan1_iso_dow = 2
+dec31_unix_days = 63551
+blake3 = "d1ea7aff758a162128dca5545fc8cded65118533bd7756066e8292cef2d96cb5"
+
+[[year_digest]]
+year = 2144
+is_leap = true
+days = 366
+jan1_unix_days = 63552
+jan1_iso_dow = 3
+dec31_unix_days = 63917
+blake3 = "d4da9d2cfd140f153b4bdce4041ae51b46ec4525e6c8b506d6a29f99ed52c8ee"
+
+[[year_digest]]
+year = 2145
+is_leap = false
+days = 365
+jan1_unix_days = 63918
+jan1_iso_dow = 5
+dec31_unix_days = 64282
+blake3 = "4fb3008ad9dbcf6a23b973bc71491d53d7f57b707f65598cc35f396cd0347483"
+
+[[year_digest]]
+year = 2146
+is_leap = false
+days = 365
+jan1_unix_days = 64283
+jan1_iso_dow = 6
+dec31_unix_days = 64647
+blake3 = "5dd67a90b82bc879737021af169f6af4db74620b2582157567ac85a7161c946e"
+
+[[year_digest]]
+year = 2147
+is_leap = false
+days = 365
+jan1_unix_days = 64648
+jan1_iso_dow = 7
+dec31_unix_days = 65012
+blake3 = "b6307af60133b1beb799a75b052355b4282c3c3bb09bdab604464ea6d8ea9a92"
+
+[[year_digest]]
+year = 2148
+is_leap = true
+days = 366
+jan1_unix_days = 65013
+jan1_iso_dow = 1
+dec31_unix_days = 65378
+blake3 = "bc88425d5fd187e019d397f617e4d813d2852d0cdb5f5d72f3a96fa134c047d7"
+
+[[year_digest]]
+year = 2149
+is_leap = false
+days = 365
+jan1_unix_days = 65379
+jan1_iso_dow = 3
+dec31_unix_days = 65743
+blake3 = "26fa38420318661b077ffaadb267686ecfe126a46b6a71dc95b57d8fda13f3f9"
+
+[[year_digest]]
+year = 2150
+is_leap = false
+days = 365
+jan1_unix_days = 65744
+jan1_iso_dow = 4
+dec31_unix_days = 66108
+blake3 = "4e5d8ea6b017382f7a440bcecbb0b1037664ced63a66a6730b55cdaeb056558c"
+
+[[year_digest]]
+year = 2151
+is_leap = false
+days = 365
+jan1_unix_days = 66109
+jan1_iso_dow = 5
+dec31_unix_days = 66473
+blake3 = "4f207d41f56288aef2ee74d2ed02321dbee520fe463c840524ff53f4340c83ac"
+
+[[year_digest]]
+year = 2152
+is_leap = true
+days = 366
+jan1_unix_days = 66474
+jan1_iso_dow = 6
+dec31_unix_days = 66839
+blake3 = "e5e1b6b6f933cfe7c123dd03460d872d733e0fd436973fcb7894dc9f5a7cbd11"
+
+[[year_digest]]
+year = 2153
+is_leap = false
+days = 365
+jan1_unix_days = 66840
+jan1_iso_dow = 1
+dec31_unix_days = 67204
+blake3 = "0dfac68c95c4220c510d3e5ae55b196a7446e2ebd4b2c1b10334cb8abe1353fd"
+
+[[year_digest]]
+year = 2154
+is_leap = false
+days = 365
+jan1_unix_days = 67205
+jan1_iso_dow = 2
+dec31_unix_days = 67569
+blake3 = "c545bee06dada19f940a2a1205e753cce0e6b26af60fea59711b10c65940ba62"
+
+[[year_digest]]
+year = 2155
+is_leap = false
+days = 365
+jan1_unix_days = 67570
+jan1_iso_dow = 3
+dec31_unix_days = 67934
+blake3 = "7a8a688cf539e430e4e04dfdaa007f8d8074f6ff790d606d4763133cf58aa317"
+
+[[year_digest]]
+year = 2156
+is_leap = true
+days = 366
+jan1_unix_days = 67935
+jan1_iso_dow = 4
+dec31_unix_days = 68300
+blake3 = "074a739eae8fe5acde1514ff9af4ac067f6248ed0f919546d54886a516e7a1d9"
+
+[[year_digest]]
+year = 2157
+is_leap = false
+days = 365
+jan1_unix_days = 68301
+jan1_iso_dow = 6
+dec31_unix_days = 68665
+blake3 = "864642ba5fb2039a8146fe87537f91e1c37029f75370c1e951efc1eaa4625d13"
+
+[[year_digest]]
+year = 2158
+is_leap = false
+days = 365
+jan1_unix_days = 68666
+jan1_iso_dow = 7
+dec31_unix_days = 69030
+blake3 = "3dc2a80eebb2ba25c34e3176ebd0884713ad8645db0a3126faea67462f198d99"
+
+[[year_digest]]
+year = 2159
+is_leap = false
+days = 365
+jan1_unix_days = 69031
+jan1_iso_dow = 1
+dec31_unix_days = 69395
+blake3 = "54e47c599365e9d03ccbdf285c775d32245ce054f645b78fcab82a655f27be4a"
+
+[[year_digest]]
+year = 2160
+is_leap = true
+days = 366
+jan1_unix_days = 69396
+jan1_iso_dow = 2
+dec31_unix_days = 69761
+blake3 = "1f0623bbea6068c429886428468e5ab1d179232f062ba410b81865fcdba372bb"
+
+[[year_digest]]
+year = 2161
+is_leap = false
+days = 365
+jan1_unix_days = 69762
+jan1_iso_dow = 4
+dec31_unix_days = 70126
+blake3 = "65afc784d38a50628fca65d66b82f25e1cdbdf184031bd78b72a22ec4111d6fd"
+
+[[year_digest]]
+year = 2162
+is_leap = false
+days = 365
+jan1_unix_days = 70127
+jan1_iso_dow = 5
+dec31_unix_days = 70491
+blake3 = "a5e16544cbbe8468d9544166d0f494090b436b1db4e2722d69af2d03b335193e"
+
+[[year_digest]]
+year = 2163
+is_leap = false
+days = 365
+jan1_unix_days = 70492
+jan1_iso_dow = 6
+dec31_unix_days = 70856
+blake3 = "baf3629e333ce7cdcaf198b8dd6defc436005b37b56327730f2932ccabe3e2f8"
+
+[[year_digest]]
+year = 2164
+is_leap = true
+days = 366
+jan1_unix_days = 70857
+jan1_iso_dow = 7
+dec31_unix_days = 71222
+blake3 = "339b499f542c845017461964b5a06889db6eaa56d902527576da0cc75de12665"
+
+[[year_digest]]
+year = 2165
+is_leap = false
+days = 365
+jan1_unix_days = 71223
+jan1_iso_dow = 2
+dec31_unix_days = 71587
+blake3 = "75bdcdd2014d64a46c059cf3e9b2d59a971777badd08a8a25b565ea6d890b597"
+
+[[year_digest]]
+year = 2166
+is_leap = false
+days = 365
+jan1_unix_days = 71588
+jan1_iso_dow = 3
+dec31_unix_days = 71952
+blake3 = "6a3efb1aa09a7b9a0631adee592cf1b173a5184805cc1bf13c9a7f7527902657"
+
+[[year_digest]]
+year = 2167
+is_leap = false
+days = 365
+jan1_unix_days = 71953
+jan1_iso_dow = 4
+dec31_unix_days = 72317
+blake3 = "d28f3b09360c44f033e35d7cabe50b7063889fdd2d737b33eb0d140ff68cc17e"
+
+[[year_digest]]
+year = 2168
+is_leap = true
+days = 366
+jan1_unix_days = 72318
+jan1_iso_dow = 5
+dec31_unix_days = 72683
+blake3 = "311e0bf0e72949bb518e6a0d498c6f3680282112f7a26292e760ac91b8c9eac3"
+
+[[year_digest]]
+year = 2169
+is_leap = false
+days = 365
+jan1_unix_days = 72684
+jan1_iso_dow = 7
+dec31_unix_days = 73048
+blake3 = "f4f6723c3117773e803036b0d1459374afe65298c0fc671c2aed4b198d7b47a9"
+
+[[year_digest]]
+year = 2170
+is_leap = false
+days = 365
+jan1_unix_days = 73049
+jan1_iso_dow = 1
+dec31_unix_days = 73413
+blake3 = "6e311f2fe323b6d44859717fe721b8beb93433320c1f53ea386aac8842151003"
+
+[[year_digest]]
+year = 2171
+is_leap = false
+days = 365
+jan1_unix_days = 73414
+jan1_iso_dow = 2
+dec31_unix_days = 73778
+blake3 = "84af71b371774713fac2a376140f72dc277390f5cab96799243525f6603852fc"
+
+[[year_digest]]
+year = 2172
+is_leap = true
+days = 366
+jan1_unix_days = 73779
+jan1_iso_dow = 3
+dec31_unix_days = 74144
+blake3 = "935397eeb850fa3d3ef5de9c723142cc21e2feeb5ee38bd7d248d030528d135b"
+
+[[year_digest]]
+year = 2173
+is_leap = false
+days = 365
+jan1_unix_days = 74145
+jan1_iso_dow = 5
+dec31_unix_days = 74509
+blake3 = "f12c0ad6fc3c2b167084cd0eee76cc3770c86241ed66fe6a75246c98caaf1b1e"
+
+[[year_digest]]
+year = 2174
+is_leap = false
+days = 365
+jan1_unix_days = 74510
+jan1_iso_dow = 6
+dec31_unix_days = 74874
+blake3 = "ba43e8d7c3a73a5d114b1d358c27e263a5f230c4053d0070b467518284c35147"
+
+[[year_digest]]
+year = 2175
+is_leap = false
+days = 365
+jan1_unix_days = 74875
+jan1_iso_dow = 7
+dec31_unix_days = 75239
+blake3 = "944bb963705c830032748cea81d088c23e41c814e57419e4c8d8df2ca9cdcfd6"
+
+[[year_digest]]
+year = 2176
+is_leap = true
+days = 366
+jan1_unix_days = 75240
+jan1_iso_dow = 1
+dec31_unix_days = 75605
+blake3 = "484b1d8467d95060c10871d57fc883ffc629228690e7a7ec7b51c4894aaf1170"
+
+[[year_digest]]
+year = 2177
+is_leap = false
+days = 365
+jan1_unix_days = 75606
+jan1_iso_dow = 3
+dec31_unix_days = 75970
+blake3 = "3d29f8210979f1ec0c260b2705803991aaa9b4d3d03b448a955b1aa2fef4dcf4"
+
+[[year_digest]]
+year = 2178
+is_leap = false
+days = 365
+jan1_unix_days = 75971
+jan1_iso_dow = 4
+dec31_unix_days = 76335
+blake3 = "72d5c61a22cc9c74451f5e93cf03a61c98ce3b63b6f603e253ba767d6e6b1172"
+
+[[year_digest]]
+year = 2179
+is_leap = false
+days = 365
+jan1_unix_days = 76336
+jan1_iso_dow = 5
+dec31_unix_days = 76700
+blake3 = "1d6e0bced8a443b52db411c38ccf369672f3c18cf42d671674cf59e04990e8a7"
+
+[[year_digest]]
+year = 2180
+is_leap = true
+days = 366
+jan1_unix_days = 76701
+jan1_iso_dow = 6
+dec31_unix_days = 77066
+blake3 = "1179057c5c51489aab4a9503e65b97d838c3835862d89789916d8d0685ad6dfe"
+
+[[year_digest]]
+year = 2181
+is_leap = false
+days = 365
+jan1_unix_days = 77067
+jan1_iso_dow = 1
+dec31_unix_days = 77431
+blake3 = "c4c2974570d5ee47046c10966a194ade7c8237ebd7142ecb0e56744935b17029"
+
+[[year_digest]]
+year = 2182
+is_leap = false
+days = 365
+jan1_unix_days = 77432
+jan1_iso_dow = 2
+dec31_unix_days = 77796
+blake3 = "bdb3b29fc6abcbbc27ddac0ea0618a2ec5caafeaf2ec4f61f5025987c2adcbce"
+
+[[year_digest]]
+year = 2183
+is_leap = false
+days = 365
+jan1_unix_days = 77797
+jan1_iso_dow = 3
+dec31_unix_days = 78161
+blake3 = "bef409f9d0e86003f87dc7baea810fd05422aba817bdaf5e3076b7278eaa5de2"
+
+[[year_digest]]
+year = 2184
+is_leap = true
+days = 366
+jan1_unix_days = 78162
+jan1_iso_dow = 4
+dec31_unix_days = 78527
+blake3 = "217553e5842778704ebac51e12a13ec67090fa68c05ef717c8a581823a658b1e"
+
+[[year_digest]]
+year = 2185
+is_leap = false
+days = 365
+jan1_unix_days = 78528
+jan1_iso_dow = 6
+dec31_unix_days = 78892
+blake3 = "84d974b4e64f5cb4724d4f22556f2188fde0516663fc2c8a9507c8e611b28e7a"
+
+[[year_digest]]
+year = 2186
+is_leap = false
+days = 365
+jan1_unix_days = 78893
+jan1_iso_dow = 7
+dec31_unix_days = 79257
+blake3 = "ed9d8b0064f195878faf4cb13241c54cc25db68abfd2497ce1d4cc76bb590b06"
+
+[[year_digest]]
+year = 2187
+is_leap = false
+days = 365
+jan1_unix_days = 79258
+jan1_iso_dow = 1
+dec31_unix_days = 79622
+blake3 = "d1539d548b3b6dd6a4d4221ea84d32fc07a2bd8521eff4383220f7ac062bef33"
+
+[[year_digest]]
+year = 2188
+is_leap = true
+days = 366
+jan1_unix_days = 79623
+jan1_iso_dow = 2
+dec31_unix_days = 79988
+blake3 = "781d9ede5678c1eb6c6cbcfc607d6a80b8ff80bad65b17b73920959afbb7e814"
+
+[[year_digest]]
+year = 2189
+is_leap = false
+days = 365
+jan1_unix_days = 79989
+jan1_iso_dow = 4
+dec31_unix_days = 80353
+blake3 = "048acb0b172f733d74bcd8f77cc7664978649ad0c9ffaddfcf38c63cc4b3e2ff"
+
+[[year_digest]]
+year = 2190
+is_leap = false
+days = 365
+jan1_unix_days = 80354
+jan1_iso_dow = 5
+dec31_unix_days = 80718
+blake3 = "365067974ddbc8e0ca955b44b5141d74270b5ed08354ca28ef8b5ca5e4b8ac5c"
+
+[[year_digest]]
+year = 2191
+is_leap = false
+days = 365
+jan1_unix_days = 80719
+jan1_iso_dow = 6
+dec31_unix_days = 81083
+blake3 = "71af557191b5d2688f664819b37e09793a65895a2648305f3096006e46bf31de"
+
+[[year_digest]]
+year = 2192
+is_leap = true
+days = 366
+jan1_unix_days = 81084
+jan1_iso_dow = 7
+dec31_unix_days = 81449
+blake3 = "cd0f8cffff01b02bd34be8c23a2c8751f0792d9cb8bde60ebf5c30dd1527538c"
+
+[[year_digest]]
+year = 2193
+is_leap = false
+days = 365
+jan1_unix_days = 81450
+jan1_iso_dow = 2
+dec31_unix_days = 81814
+blake3 = "2982d4b21e21cfa51ab1161ce02f529d6e6665f31880c573a32e9c1c3fe70a3e"
+
+[[year_digest]]
+year = 2194
+is_leap = false
+days = 365
+jan1_unix_days = 81815
+jan1_iso_dow = 3
+dec31_unix_days = 82179
+blake3 = "acf84c60fba61e8289eef9dfd923e9b7d9033ecee0fcedcc0b42f746bcb3226d"
+
+[[year_digest]]
+year = 2195
+is_leap = false
+days = 365
+jan1_unix_days = 82180
+jan1_iso_dow = 4
+dec31_unix_days = 82544
+blake3 = "d1e6709e16cde2b7515b191f4de01c0a42155fa6f421f6312587f83a24668627"
+
+[[year_digest]]
+year = 2196
+is_leap = true
+days = 366
+jan1_unix_days = 82545
+jan1_iso_dow = 5
+dec31_unix_days = 82910
+blake3 = "2cf1e5f36e5a9e8ff7758dd957b7949cfb467d8b31f407e5ae7fe9803c772db5"
+
+[[year_digest]]
+year = 2197
+is_leap = false
+days = 365
+jan1_unix_days = 82911
+jan1_iso_dow = 7
+dec31_unix_days = 83275
+blake3 = "fb768e2cf6bf75abdbc5a4dc7394acb95a6b9ee9247279459d98f86354fdb917"
+
+[[year_digest]]
+year = 2198
+is_leap = false
+days = 365
+jan1_unix_days = 83276
+jan1_iso_dow = 1
+dec31_unix_days = 83640
+blake3 = "bf3406c08fb66f861c716536c75ffce1a315fc9d802ac7fb96fed18a59c392e7"
+
+[[year_digest]]
+year = 2199
+is_leap = false
+days = 365
+jan1_unix_days = 83641
+jan1_iso_dow = 2
+dec31_unix_days = 84005
+blake3 = "243943a151ac1094c13a2fc5811aa7647aae8ba0c9dcafe7497d68a6625d1af5"
+
+[[year_digest]]
+year = 2200
+is_leap = false
+days = 365
+jan1_unix_days = 84006
+jan1_iso_dow = 3
+dec31_unix_days = 84370
+blake3 = "ecfe9ae19ffd33bdc345941ce1c823aceb8d6bb7de5bd9158862384c5c47eef6"

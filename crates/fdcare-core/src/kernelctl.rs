@@ -313,47 +313,7 @@ impl fmt::Debug for PhiloxKey {
     }
 }
 
-/// Exact world or journaled microsecond timestamp (`i64` since Unix epoch; plan §8.5, §12.4).
-///
-/// Kernels never read a wall clock (`INV-CX-2`); `DcInstant` intentionally provides no
-/// `now()` or `SystemTime` constructor. Civil time is derived through a site calendar (§8.5).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct DcInstant(i64);
-
-impl DcInstant {
-    /// Construct from exact signed microseconds since Unix epoch.
-    #[must_use]
-    pub const fn from_micros(us: i64) -> Self {
-        Self(us)
-    }
-
-    /// Return exact signed microseconds since Unix epoch.
-    #[must_use]
-    pub const fn as_micros(self) -> i64 {
-        self.0
-    }
-
-    /// Checked addition of signed microseconds; returns `None` on overflow.
-    #[must_use]
-    pub const fn checked_add_micros(self, delta_us: i64) -> Option<Self> {
-        match self.0.checked_add(delta_us) {
-            Some(v) => Some(Self(v)),
-            None => None,
-        }
-    }
-
-    /// Checked subtraction returning signed microsecond delta; returns `None` on overflow.
-    #[must_use]
-    pub const fn checked_sub_micros(self, other: Self) -> Option<i64> {
-        self.0.checked_sub(other.0)
-    }
-}
-
-impl fmt::Display for DcInstant {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "DcInstant({}us)", self.0)
-    }
-}
+pub use crate::time::DcInstant;
 
 /// Deterministic work budget (DES ticks or solver steps) checked by a kernel (plan §12.4).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

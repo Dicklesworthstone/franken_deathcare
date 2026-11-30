@@ -69,14 +69,36 @@
       cancel: &'a dyn CancelProbe }`, `RegisteredKernel` (private fields, no setter; minted solely by
       `KernelRegistry::lookup` against `registries/kernels.toml` + `registries/lifts.toml`, refusing `242` if absent),
       `DeterminismClass`, `KernelId`, `NeverCancelProbe`, `AtomicCancelProbe`, `KernelCtlRefusal` (`241`, `242`).
+      Re-exports `DcInstant` from `fdcare-core::time`.
+  - `fdcare-core::time` (BD-026; Determinism class: `Exact`, std-only, zero `chrono`, zero OS tz lookup, stable `1.100`):
+    - Exact checked instants & spans: `DcInstant(i64)` (µs since Unix epoch, moved from `kernelctl`, lossless `From`/`Into`
+      with `money::AsOfInstant`, fail-closed sub-µs rounding via `TimestampRoundingRole`), `Duration(i64)`, `Interval<T>`,
+      `HalfOpen<T>`.
+    - Proleptic Gregorian civil calendar & pinned tzdata (`FD-TZDATA-00`, `data/time/tzdata_us_ca.toml`, 15 US/CA zones):
+      `CivilDate`, `CivilTime`, `Weekday`, `UtcOffset`, `ZoneRef`, `LocalResolution`, `CivilDateTime` (refuses `109` on
+      nonexistent spring gaps and ambiguous fall folds without explicit offset; verified against `PO-TIME-1` over all
+      109,938 days `1900-01-01..=2200-12-31`).
+    - Exact day-count fractions (`ADR-TIME-01`): `YearFraction { num: i128, den: NonZeroU64 }` enforcing
+      `L = 138_506_112_000_000_000 % den == 0` (`DayCountConvention`: `Thirty360Us`, `Act365Fixed`, `Act366`, `ActActIsda`).
+    - Quad-temporal stamps & anchor ordering (`ADR-TIME-02`, `INV-TIME-1`, `INV-TIME-2`): `RecordRef`, `AnchorCut`,
+      `CausalOrder`, `compare_records_by_anchor`, `TemporalStamp`, `StampedRecord<T>`, `as_of_decision`,
+      `verify_as_of_decision_inputs`, `for_period`, `as_published`, `ReportingLagSchedule` (schedules follow-up only,
+      never fills `available`).
+    - Legal clocks & continuous discharge (`ADR-TIME-03`, `INV-TIME-3`, `NL-16`): `LegalClock`, `ClockRule`
+      (`Limit`, `MinimumWait`, `CivilDeadline`), `CivilAnchor`, `LegalDayCount`, `HolidayCalendarId`, `HolidayCalendar`,
+      `Reading`, `CutoffComparator`, `EditionSemanticsStatus`, `Discharge`, `TimedTemperatureReading`, `PermitEvidence`,
+      `EdrsEvidence`, `ClockEvidence`, `BoundDeadlines`, `DischargeStatus`, `IndeterminateReason`, `ClockOutcome`,
+      `ClockEvaluation`, `evaluate_continuous_refrigeration`, TX audit presets (`tx_cremation_wait_48h`,
+      `tx_holding_limit_24h_unread_default`). (`MmwrWeek` is owned by `BD-030`, not here.)
+    - Contract lifetime allocation (`§8.5`, `102`): `ContractLife`, `ContractEnd`, `RecognitionRule`, `AllocationMethod`,
+      `PeriodAllocation` (refuses `102 SupportMismatch` without a registered `RecognitionRule`).
   - `fdcare-core::lift::hash` (BD-012; Lift `L-01`, `FD-FSIM-LIFT`, `BitwisePortable`):
     - Lifted `frankensim` `crates/fs-blake3/src/lib.rs` at `09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23` (`identity.rs`
       excluded; authoritative row in `registries/lifts.toml`); `Digest32::blake3` delegates to `lift::hash::hash_bytes`.
-- **Remaining shell modules (populated by later M0 beads):** `units` `Qty` and bases, `money` `i128` minor-unit money
-  (§8, BD-025); `time` `CivilDate`, legal clocks, MMWR weeks (§8, BD-026); `rights` `SourceRights`,
-  `LicenceLane`, `LineageNode`, `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009);
-  `acts` shared act vocabulary (§12.4); `refusal` `RefusalCode`, exit sub-families, `RecoveryClass` (§11.4, BD-028);
-  `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7, BD-022).
+- **Remaining shell modules (populated by later M0 beads):** `rights` `SourceRights`, `LicenceLane`, `LineageNode`,
+  `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009); `acts` shared act vocabulary
+  (§12.4); `refusal` `RefusalCode`, exit sub-families, `RecoveryClass` (§11.4, BD-028); `lift` L-02…L-04 (`det`,
+  `philox`, `eproc`, §30.7, BD-022); `MmwrWeek` (`BD-030`). (`units` and `money` are implemented by BD-025.)
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards
@@ -94,6 +116,15 @@
   member digest) before any phase is minted (`341`).
 - **INV-SUP-2:** WONDER suppressed cells are stored as `Suppressed { lo: 0, hi: 9 }` and aggregate strictly as
   intervals; `MissingShutdown` poisons sums; no point conversion exists in S0.
+- **INV-TIME-1:** `DcInstant` arithmetic is exact and checked; no floating-point time enters stamps, ordering, or
+  digests; records in different cells are ordered by `AnchorCut` anchors, never wall clocks.
+- **INV-TIME-2:** `as_of_decision(t, anchor)` never returns a record with `available > t`, even when `valid <= t`;
+  paper outage re-entry keeps original time in `collected` and entry time in `recorded`; lags schedule work and never
+  fill `available`.
+- **INV-TIME-3:** Legal clocks evaluate per decedent at one atomic cut under every reading the edition leaves open;
+  `Limit` binds at the earlier reading from the earliest plausible anchor, `MinimumWait` at the later reading from the
+  latest plausible anchor (`ADR-TIME-03`); missing edition semantics, missing cutoff comparators, or gapped
+  refrigeration evidence (`NL-16`) yield `Indeterminate`.
 - **Layer invariant (§30.5):** `fdcare-core` has zero Cargo dependencies (`unit:xtask::workspace`, GATE-LAYER-01).
 - **Pin policy P-5:** No `#![feature(...)]` attributes.
 
@@ -101,6 +132,13 @@
 
 - `FDCARE-REF-100` (`UnregisteredUnit`, exit 3): cross-basis, currency, or unregistered unit mismatch; fix:
   `fdcare units dialect show <src>`.
+- `FDCARE-REF-102` (`SupportMismatch`, exit 3): incompatible temporal supports or `ContractLife` allocated to calendar
+  periods without a registered `RecognitionRule`; fix: `fdcare support check …`.
+- `FDCARE-REF-108` (`AvailabilityLookahead`, exit 3): record with `available > t_dec` offered to an as-of decision cut;
+  fix: `re-run --as-of`.
+- `FDCARE-REF-109` (`CalendarMismatch`, exit 3): nonexistent spring-gap local stamp, ambiguous fall-fold stamp without
+  offset, unknown zone, invalid date/time/interval, non-divisor `YearFraction` denominator, holiday calendar mismatch,
+  or checked arithmetic overflow; fix: `fdcare calendar show --site S`.
 - `FDCARE-REF-241` (`DeterminismClassInsufficient`, exit 3): registered kernel determinism class weaker than required
   or `ThreadVariant`; fix: `re-run in the required class, or use stored outputs`.
 - `FDCARE-REF-242` (`KernelUnregistered`, exit 3): kernel id absent from `registries/kernels.toml` or cites an
@@ -129,6 +167,7 @@
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31` and stable `1.100`).
 - **Consume rows:** None (zero external dependencies).
+- **Pinned data rows:** `FD-TZDATA-00` (IANA tzdata `2026f`, `data/time/tzdata_us_ca.toml`, 15 US/CA zones; zero OS tz lookup).
 - **Lifts (added in later M0 beads, never edited in place per INV-SCOPE-3):**
   - `L-01` (`FD-FSIM-LIFT`): `fs-blake3/src/lib.rs` -> `fdcare-core::lift::hash`
   - `L-02` (`FD-FSIM-LIFT`): `fs-math/src/{det,det/extended,dd,eft,payne}.rs` -> `fdcare-core::lift::det`
