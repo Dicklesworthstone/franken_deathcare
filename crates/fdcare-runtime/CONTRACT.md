@@ -12,15 +12,18 @@
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 shell; BD-011 pins `asupersync =0.7.0`, implements `regions`, `guards`, and `GATE-SUB-01`;
   BD-023 implements `sec` capability, macaroon, plaintext-ATP, IO-denial, and `0.7.0` inheritance assertions for
-  `GATE-AS-SEC-01`; BD-013…BD-015 add the never-shipped lab harness in `fdcare-runtime/lab/`).
+  `GATE-AS-SEC-01`; BD-013 implements `lab` and the never-shipped `fdcare-lab` harness bin at
+  `crates/fdcare-runtime/lab/main.rs` run by `xtask lab-run`).
 
 ## Owns and Does Not Own
 
 - **Owns:** `regions` (region hierarchy, `CapSet` rows with zero `RANDOM`, explicit service-handle passing `INV-CX-5`,
   cancellation/quiescence protocol `INV-CX-6`, `KernelCtl` population `INV-CX-2`, FDC-digest episode ids `INV-CX-8`),
   `guards` (`G-ONE-RUNTIME`, `G-CX`, `GATE-SUB-01`), `sec` (`GATE-AS-SEC-01` R5 `INT-AS-SEC-001` (a)–(f), service-token
-  caveat policy `INV-CX-7` / `FDCARE-REF-519`, ATP off-loopback plaintext guard, ambient IO-denial verification), `Store`
-  implementations, airlock process execution, M2 column-mapping provider, recovery checkpoints.
+  caveat policy `INV-CX-7` / `FDCARE-REF-519`, ATP off-loopback plaintext guard, ambient IO-denial verification), `lab`
+  (never-shipped `fdcare-lab` deterministic `LabRuntime` harness, 12 fed oracles `E110`, `FaultInjectingStore`, suites
+  `a1`/`a2`/`b`/`sec`/`all`), `Store` implementations, airlock process execution, M2 column-mapping provider, recovery
+  checkpoints.
 - **Does not own:** Pure domain kernels (`fdcare-core`, `fdcare-claim`, `fdcare-law`, `fdcare-world`, `fdcare-gym`),
   sealed scorer truth or `HumanActModel` (`fdcare-sealer`), legal authority token semantics (plan §27; runtime macaroons
   never model legal authority), reserved-act minting (`fdcare-authd`, M2), or CLI surface (`fdcare-cli`). `fdcared` is
@@ -55,8 +58,17 @@
       `is_strict_loopback_ip`, `check_atp_transport_policy`, `extract_io_capability_denied`.
     - Assertion drivers & monotonicity proofs: `assert_sec_a`..`assert_sec_f`, `run_gate_as_sec_01_suite`,
       `verify_region_tree_cap_monotonicity`, `assert_monotone_child_cap`.
-- **Planned later M0/M2 types:** `LabRuntime` driver harness bin (BD-013, never shipped), `RecoveryCheckpoint`
-  (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
+  - `fdcare-runtime::lab` & never-shipped binary `fdcare-lab` (`crates/fdcare-runtime/lab/main.rs`, BD-013):
+    - Exact 12 fed oracle roster (`E110`): `FED_ORACLE_NAMES`, `verify_fed_oracle_roster`, `OracleVerdict`.
+    - Fault-injecting `Store` (`fdcare_ledger::ledger::Store` impl): `FsyncTarget`, `SeededFaultRule` (`TornWrite`,
+      `FsyncError`, `Enospc`), `InjectedFaultRecord`, `FaultInjectingStore`.
+    - Harness runner & CLI: `LabSuite` (`A1`, `A2`, `B`, `Sec`, `All`), `LabRunConfig`, `SeedRunRecord`,
+      `LabBatchSummary`, `LabHarnessError`, `run_seed_suite`, `run_seed_planted_leak`, `run_lab_batch`, `run_lab_cli`,
+      `parse_seed_range`, `parse_lab_cli_args`.
+    - Release-exclusion & feature-parity checks: `LAB_HARNESS_BIN_NAME`, `LAB_HARNESS_BIN_PATH`,
+      `LabReleaseExclusionReport`, `verify_harness_adr_sub_02_features`,
+      `verify_lab_bin_excluded_from_release_artifacts`.
+- **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).
 

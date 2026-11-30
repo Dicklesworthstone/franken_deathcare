@@ -1385,6 +1385,15 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "lab-run" => {
+            let (exit_code, stdout, stderr) =
+                crate::lab::execute_lab_run_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "stack" => {
             let (exit_code, stdout, stderr) =
                 crate::stack::execute_stack_subcommand(&args[1..], repo_root);

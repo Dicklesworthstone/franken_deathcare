@@ -9,7 +9,7 @@ owner = "§30.6"
 edit = "curated"
 milestone = "M0"
 active_milestone = "M0"
-digest = "c23a8ab49fa6104f7b31a7cd69834d751c336c641c80c375050ed4efa51294e5"
+digest = "a9f59451326e9fdb7431d8bdbe36477b2b22ba53346ceccc0c2b83baad8715d1"
 
 [[milestone]]
 id = "allow-M0"
@@ -22,6 +22,11 @@ bins = [
     ["fdcare-cli", "fdcare"],
     ["fdcare-sealer", "fdcare-sealer"],
     ["fdcare-ingest", "fdcare-ingest"],
+    ["fdcare-runtime", "fdcare-lab"],
+]
+never_shipped_bins = [
+    ["xtask", "xtask"],
+    ["fdcare-runtime", "fdcare-lab"],
 ]
 crates.main = [
     "xtask",
@@ -50,6 +55,11 @@ bins = [
     ["fdcare-cli", "fdcare"],
     ["fdcare-sealer", "fdcare-sealer"],
     ["fdcare-ingest", "fdcare-ingest"],
+    ["fdcare-runtime", "fdcare-lab"],
+]
+never_shipped_bins = [
+    ["xtask", "xtask"],
+    ["fdcare-runtime", "fdcare-lab"],
 ]
 crates.main = [
     "xtask",
@@ -136,6 +146,7 @@ layer = "E"
 created = "M0"
 status = "active"
 owner = "§29"
+never_shipped_bins = ["fdcare-lab"]
 modules = []
 
 [[crate]]

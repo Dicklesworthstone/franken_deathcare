@@ -1189,11 +1189,145 @@ pub fn scope_checks_e2e_script() -> Script {
     }
 }
 
+/// Offline `e2e:lab-run` script (`BD-013`, plan §29.1, §29.5, §41):
+/// runs one fresh `LabRuntime` per seed (`0..=9`) across all concrete suites (`a1`, `a2`, `b`,
+/// `sec`), asserting all 12 fed oracle verdicts (`E110`) and FDC BLAKE3 trace digests, verifies
+/// the 10-seed batch (40 runs) CAS-spilled trace payload, and verifies the `--planted-leak`
+/// fixture exits nonzero (`8`) naming `task_leak` and `quiescence`.
+#[must_use]
+pub fn lab_run_e2e_script() -> Script {
+    let expected_oracles = JsonValue::Array(
+        crate::lab::FED_ORACLE_NAMES
+            .iter()
+            .map(|name| {
+                let mut m = std::collections::BTreeMap::new();
+                m.insert("name".to_owned(), JsonValue::str(*name));
+                m.insert("ok".to_owned(), JsonValue::Bool(true));
+                JsonValue::Object(m)
+            })
+            .collect(),
+    );
+
+    let mut steps = Vec::with_capacity(12);
+    for seed in 0..10u64 {
+        let seed_expect = Expect::ok()
+            .with_json_path("/ok", JsonValue::Bool(true))
+            .and_then(|e| e.with_json_path("/asupersync_pin", JsonValue::str("0.7.0")))
+            .and_then(|e| e.with_json_path("/fed_oracle_count", JsonValue::Int(12)))
+            .and_then(|e| e.with_json_path("/total_runs", JsonValue::Int(4)))
+            .and_then(|e| e.with_json_path("/passed_runs", JsonValue::Int(4)))
+            .and_then(|e| e.with_json_path("/failed_runs", JsonValue::Int(0)))
+            .and_then(|e| e.with_json_path("/records/0/seed", JsonValue::Int(i128::from(seed))))
+            .and_then(|e| e.with_json_path("/records/0/suite", JsonValue::str("a1")))
+            .and_then(|e| e.with_json_path("/records/0/verdict", JsonValue::str("pass")))
+            .and_then(|e| e.with_json_path("/records/0/quiescent", JsonValue::Bool(true)))
+            .and_then(|e| e.with_json_path("/records/0/oracle_count", JsonValue::Int(12)))
+            .and_then(|e| e.with_json_path("/records/0/oracles", expected_oracles.clone()))
+            .and_then(|e| e.with_json_path("/records/1/suite", JsonValue::str("a2")))
+            .and_then(|e| e.with_json_path("/records/1/verdict", JsonValue::str("pass")))
+            .and_then(|e| e.with_json_path("/records/1/oracle_count", JsonValue::Int(12)))
+            .and_then(|e| e.with_json_path("/records/2/suite", JsonValue::str("b")))
+            .and_then(|e| e.with_json_path("/records/2/verdict", JsonValue::str("pass")))
+            .and_then(|e| e.with_json_path("/records/2/oracle_count", JsonValue::Int(12)))
+            .and_then(|e| e.with_json_path("/records/3/suite", JsonValue::str("sec")))
+            .and_then(|e| e.with_json_path("/records/3/verdict", JsonValue::str("pass")))
+            .and_then(|e| e.with_json_path("/records/3/oracle_count", JsonValue::Int(12)))
+            .expect("lab-run per-seed expectation is well-formed");
+
+        steps.push(Step::new(
+            format!("lab-seed-{seed}"),
+            vec![
+                "xtask".to_owned(),
+                "lab-run".to_owned(),
+                "--suite".to_owned(),
+                "all".to_owned(),
+                "--seed".to_owned(),
+                seed.to_string(),
+                "--json".to_owned(),
+            ],
+            seed_expect,
+        ));
+    }
+
+    let batch_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/asupersync_pin", JsonValue::str("0.7.0")))
+        .and_then(|e| e.with_json_path("/fed_oracle_count", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/total_runs", JsonValue::Int(40)))
+        .and_then(|e| e.with_json_path("/passed_runs", JsonValue::Int(40)))
+        .and_then(|e| e.with_json_path("/failed_runs", JsonValue::Int(0)))
+        .map(|e| e.with_evidence(PathPat::CasDigest))
+        .expect("lab-run batch expectation is well-formed");
+
+    steps.push(Step::new(
+        "lab-batch-0-9",
+        vec![
+            "xtask".to_owned(),
+            "lab-run".to_owned(),
+            "--suite".to_owned(),
+            "all".to_owned(),
+            "--seeds".to_owned(),
+            "0..9".to_owned(),
+            "--json".to_owned(),
+        ],
+        batch_expect,
+    ));
+
+    let planted_leak_expect = Expect::ok()
+        .with_exit(8)
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/planted_leak", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/fed_oracle_count", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/total_runs", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/passed_runs", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/failed_runs", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/first_failure/seed", JsonValue::Int(17)))
+        .and_then(|e| {
+            e.with_json_path("/first_failure/failed_oracles/0", JsonValue::str("task_leak"))
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/first_failure/failed_oracles/1",
+                JsonValue::str("quiescence"),
+            )
+        })
+        .and_then(|e| e.with_json_path("/records/0/verdict", JsonValue::str("fail")))
+        .and_then(|e| e.with_json_path("/records/0/quiescent", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/records/0/oracle_count", JsonValue::Int(12)))
+        .expect("lab-run planted-leak expectation is well-formed");
+
+    steps.push(Step::new(
+        "lab-planted-leak",
+        vec![
+            "xtask".to_owned(),
+            "lab-run".to_owned(),
+            "--suite".to_owned(),
+            "a1".to_owned(),
+            "--seed".to_owned(),
+            "17".to_owned(),
+            "--planted-leak".to_owned(),
+            "--json".to_owned(),
+        ],
+        planted_leak_expect,
+    ));
+
+    Script {
+        name: "lab-run".to_owned(),
+        description: "Run deterministic LabRuntime harness per seed (0..9) across a1/a2/b/sec with 12 fed oracles and planted-leak failure check".to_owned(),
+        world_id: "sim-lab-run-001".to_owned(),
+        seed: 13,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
     let mut scripts = vec![
         harness_selftest_script(),
+        lab_run_e2e_script(),
         lift_check_e2e_script(),
         registries_e2e_script(),
         scope_checks_e2e_script(),

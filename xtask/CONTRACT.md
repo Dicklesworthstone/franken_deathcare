@@ -9,16 +9,18 @@
   (`check-cx`), per-closure `cargo metadata` & lock verification (`check-closure`), `GATE-LIFT-01` origin-archive /
   P-9 receipt / provenance / golden verification (`check-lifts`), `FMT-STACK-1` lock parsing, drift
   detection, and `GATE-PIN-BUMP` dry runs (`stack drift|show|pin-bump-dry-run`), toolchain pin verification
-  (`check-toolchain`), App. H.1 registry lints/generator (`registries`, `check-registry-owners`), the shared
-  deterministic e2e harness (`e2e`), close-reason linting (`close-reason-lint`), and `GATE-TOOLCHAIN-01` receipt
-  recording (plan §17.4, §29.4–§29.9, §30.4–§30.9, §34.3, §41.1).
+  (`check-toolchain`), App. H.1 registry lints/generator (`registries`, `check-registry-owners`), the deterministic
+  `LabRuntime` harness runner (`lab-run`), the shared deterministic e2e harness (`e2e`), close-reason linting
+  (`close-reason-lint`), and `GATE-TOOLCHAIN-01` receipt recording (plan §17.4, §29.1, §29.4–§29.9, §30.4–§30.9,
+  §34.3, §41.1).
 - **Layer:** `T` (tooling; plan §30.5). May inspect or depend on any workspace crate; never a production dependency
   of any other crate. `#![forbid(unsafe_code)]`; depends only on S0 `fdcare-core` (zero external crates).
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 workspace checks, BD-007 registries, `fdc-program-upi.1.2` shared e2e harness and frozen
   v1 JSONL test-log schema, BD-019 `xtask::scope` / `check-allowlist|layers|seals|contracts` / `e2e:scope-checks` /
   `GATE-SCOPE-01` / `GATE-LAYER-01` / `GATE-CONTRACT-01`, BD-020 stack lock / `stack drift` / `check-cx|closure` /
-  `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`; expanded by BD-225).
+  `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-013 `lab-run` /
+  `e2e:lab-run`; expanded by BD-225).
 
 ## Owns and Does Not Own
 
@@ -26,16 +28,16 @@
   `check-deps`, `check-cx`, `check-closure`, `check-lifts`, `check-toolchain`, `check-workspace`, `close-reason-lint`,
   `toolchain-01`), `FMT-STACK-1` lock parsing/canonical serialization/drift checks/pin-bump dry runs
   (`stack drift|show|pin-bump-dry-run`), App. H.1 registry checks and deterministic generator (`registries`,
-  `check-registry-owners`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the shared `xtask e2e`
-  harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log schema, future crossing/airlock checks
-  (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`,
-  `GATE-LIFT-01`).
+  `check-registry-owners`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
+  invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the shared `xtask e2e` harness and frozen
+  `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log schema, future crossing/airlock checks (BD-225), and gate
+  records (`GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
   (`fdcare-sealer`), or user-facing CLI verbs (`fdcare-cli`).
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::lifts`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::lifts`, `xtask::lab`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -63,6 +65,9 @@
     `ReceiptGoldenEntry`, `LiftCheckReport`, `LiftCheckOptions`, `git_blob_sha1_hex`, `sha1_hex`,
     `parse_origin_receipt`, `split_e028_provenance_header`, `check_lifts`, `run_planted_lift_check`,
     `execute_check_lifts_subcommand`.
+  - `lab` (`xtask/src/lab.rs`, BD-013): `LAB_BIN_NAME`, `FED_ORACLE_NAMES`, `VALID_SUITES`, `lab_run_usage`,
+    `resolve_or_build_fdcare_lab_bin`, `execute_lab_run_subcommand` (invokes never-shipped `fdcare-lab` from
+    `fdcare-runtime` without linking `fdcare-runtime` into `xtask`, preserving `INV-CX-1`).
   - `e2e` (`xtask/src/e2e/{log,script,run,mod}.rs`, `fdcare-cli`-independent): `Step`, `Expect`, `Script`, `PathPat`,
     `RefusalCode`, `Bytes`, `JsonPtr`, `JsonValue`, `StepResult`, `AssertionResult`, `FailedAssertionRef`,
     `StepRecord`, `SummaryRecord`, `IndexRecord`, `LogRecord`, `RunOptions`, `RunOutcome`, `AllRunOutcome`,

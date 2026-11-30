@@ -8,5 +8,6 @@
 #![forbid(unsafe_code)]
 
 pub mod guards;
+pub mod lab;
 pub mod regions;
 pub mod sec;

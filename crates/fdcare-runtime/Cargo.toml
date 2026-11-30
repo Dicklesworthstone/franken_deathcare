@@ -8,6 +8,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# Never-shipped deterministic LabRuntime harness binary (plan §29.9, BD-013;
+# on M0 allowlist as never_shipped_bins, built with identical ADR-SUB-02 features).
+[[bin]]
+name = "fdcare-lab"
+path = "lab/main.rs"
+
 # E layer (plan §29.6, §30.5): may depend on S0, K, and S1 below it.
 # Sole main-closure crate permitted to name `asupersync` (FD-AS-00, ADR-SUB-02, P-2, P-3).
 [dependencies]
