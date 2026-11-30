@@ -54,9 +54,15 @@
 
 #![forbid(unsafe_code)]
 
+pub mod coverage;
 pub mod edition;
 pub mod kernel;
+pub mod reserved;
 
+pub use coverage::{
+    CoverageKey, CoverageMap, CoverageResolution, CoverageRow, CoverageSummary,
+    FMT_COVERAGE_FORMAT, FMT_COVERAGE_SCHEMA, RESERVED_ACTS_TOPIC,
+};
 pub use edition::{
     AggregationGrain, CivilInterval, ClockSemanticsSpec, CoiDeclarationRef, CoverageGap,
     DistinctReview, Edition, EditionSet, EditionShowCard, EditionStatus, EvidenceRef,
@@ -73,4 +79,10 @@ pub use kernel::{
     TxPreneedEvaluation, TxPreneedQuery, build_tx_synthetic_preneed_edition,
     build_tx_synthetic_preneed_edition_from_registry, evaluate_tx_preneed, kat_dc_08_query,
     kat_dc_09_query, kat_dc_34_query, verify_tx_preneed_kats,
+};
+pub use reserved::{
+    ApprovedRegistryDiff, LawReservedSlot, RegistryDiffSignature, ReservedGateAudit,
+    ReservedLawLookup, ReservedLawRegistry, ReservedRegistryDiff, SignoffRole,
+    approve_registry_diff, audit_basis_and_persona_rows, audit_uncl_not_legal_cited,
+    basis_kind_label,
 };

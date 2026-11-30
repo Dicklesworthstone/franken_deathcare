@@ -230,12 +230,24 @@ pub enum LawRefusal {
     },
     /// `FDCARE-REF-118` (`ResolvingAuthorityNotRecognized`, exit `3`).
     ResolvingAuthorityNotRecognized { detail: String },
+    /// `FDCARE-REF-205` (`AssertionCannotChangeState`, exit `3`): attempted `ReqOutcome::Met`
+    /// or `NotMet` without a valid non-zero [`EvidenceRef`].
+    MissingEvidence { detail: String },
     /// `FDCARE-REF-242` / `241` / cancellation / budget forwarded from `KernelCtl`.
     Kernel(KernelCtlRefusal),
-    /// `FDCARE-REF-318` (`SoD violation`, exit `7`): `DistinctReview` with `curator == verifier`.
+    /// `FDCARE-REF-317` (`Authority cannot waive a hard item`, exit `7`): reserved-act registry
+    /// diff missing dual sign-off (§24 law lead + §27 owner) or invalid diff signature.
+    DualSignoffRequired { detail: String },
+    /// `FDCARE-REF-318` (`SoD violation`, exit `7`): `DistinctReview` with `curator == verifier`
+    /// or dual-signoff diff signed by the same `HumanId` for both roles.
     DistinctReviewViolation { human_id: HumanId, detail: String },
     /// `FDCARE-REF-325` (`RealDeploymentClosed`, exit `7`): `WorldKind::Real` is closed.
     RealDeploymentClosed { detail: String },
+    /// `FDCARE-REF-526` (`ContractIncomplete`, exit `8`): reserved-act registry / coverage
+    /// contract violation (e.g. `UNCL` cited as `LegalCited`, missing `basis` kind, or bad digest).
+    ContractIncomplete { rule: &'static str, detail: String },
+    /// `FDCARE-REF-636` (`MissingPersonaClass`, exit `3`): reserved-act row lacks a persona class.
+    MissingPersonaClass { act_id: String, detail: String },
     /// Upstream S0 units/money refusal (`100..=107`, exit `3`).
     Unit(UnitRefusal),
     /// Malformed or tampered `FMT-EDITION-1` document or invalid input parameter.
@@ -258,9 +270,13 @@ impl LawRefusal {
             Self::RuleConflictUnresolved { .. } => 116,
             Self::EditionNotYetInForce { .. } => 117,
             Self::ResolvingAuthorityNotRecognized { .. } => 118,
+            Self::MissingEvidence { .. } => 205,
             Self::Kernel(k) => k.refusal_code().unwrap_or(242),
+            Self::DualSignoffRequired { .. } => 317,
             Self::DistinctReviewViolation { .. } => 318,
             Self::RealDeploymentClosed { .. } => 325,
+            Self::ContractIncomplete { .. } => 526,
+            Self::MissingPersonaClass { .. } => 636,
             Self::Unit(u) => u.code(),
             Self::FormatError { .. } => 110,
         }
@@ -281,21 +297,28 @@ impl LawRefusal {
             Self::RuleConflictUnresolved { .. } => "RuleConflictUnresolved",
             Self::EditionNotYetInForce { .. } => "EditionNotYetInForce",
             Self::ResolvingAuthorityNotRecognized { .. } => "ResolvingAuthorityNotRecognized",
+            Self::MissingEvidence { .. } => "AssertionCannotChangeState",
             Self::Kernel(k) => k.name(),
+            Self::DualSignoffRequired { .. } => "Authority cannot waive a hard item",
             Self::DistinctReviewViolation { .. } => "SoD violation",
             Self::RealDeploymentClosed { .. } => "RealDeploymentClosed",
+            Self::ContractIncomplete { .. } => "ContractIncomplete",
+            Self::MissingPersonaClass { .. } => "ReservedActMissingPersona",
             Self::Unit(u) => u.name(),
             Self::FormatError { .. } => "EditionFormatInvalid",
         }
     }
 
-    /// CLI exit code (`registries/refusals.toml` & §24.6: `114` exits `6`, `318`/`325` exit `7`,
-    /// `110..=113`, `115..=118`, `241`/`242`, `100..=107` exit `3`).
+    /// CLI exit code (`registries/refusals.toml` & §24.6: `114` exits `6`, `317`/`318`/`325` exit
+    /// `7`, `526` exits `8`, `110..=113`, `115..=118`, `205`, `241`/`242`, `636`, `100..=107` exit `3`).
     #[must_use]
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::EditionStale { .. } => 6,
-            Self::DistinctReviewViolation { .. } | Self::RealDeploymentClosed { .. } => 7,
+            Self::DualSignoffRequired { .. }
+            | Self::DistinctReviewViolation { .. }
+            | Self::RealDeploymentClosed { .. } => 7,
+            Self::ContractIncomplete { .. } => 8,
             Self::Kernel(k) => k.exit_code().unwrap_or(3),
             Self::Unit(u) => u.exit_code(),
             Self::RuleEditionMissing { .. }
@@ -307,6 +330,8 @@ impl LawRefusal {
             | Self::RuleConflictUnresolved { .. }
             | Self::EditionNotYetInForce { .. }
             | Self::ResolvingAuthorityNotRecognized { .. }
+            | Self::MissingEvidence { .. }
+            | Self::MissingPersonaClass { .. }
             | Self::FormatError { .. } => 3,
         }
     }
@@ -342,9 +367,17 @@ impl LawRefusal {
             Self::ResolvingAuthorityNotRecognized { .. } => {
                 "Obtain the resolution from the authority the row names"
             }
+            Self::MissingEvidence { .. } => {
+                "independent evidence or the named phase record (NL-18); `claim why <id>`"
+            }
             Self::Kernel(k) => k.fix(),
+            Self::DualSignoffRequired { .. } => {
+                "`fdcare act status <case>` / \"a signature never erases a gap\" (both §24 law lead and §27 owner must sign)"
+            }
             Self::DistinctReviewViolation { .. } => "an independent role acts (§27.10)",
             Self::RealDeploymentClosed { .. } => "run in Sim or Shadow only (INV-P3, ODR-02)",
+            Self::ContractIncomplete { .. } => "the named heading",
+            Self::MissingPersonaClass { .. } => "the act stays reserved",
             Self::Unit(_) => "correct unit, currency, or exact arithmetic inputs",
         }
     }
@@ -414,11 +447,15 @@ impl fmt::Display for LawRefusal {
                 "edition '{edition_id}' effective {effective_from} not yet in force at {as_of}"
             ),
             Self::ResolvingAuthorityNotRecognized { detail } => write!(f, "{detail}"),
+            Self::MissingEvidence { detail } => write!(f, "{detail}"),
             Self::Kernel(k) => write!(f, "{k}"),
+            Self::DualSignoffRequired { detail } => write!(f, "{detail}"),
             Self::DistinctReviewViolation { human_id, detail } => {
                 write!(f, "{human_id}: {detail}")
             }
             Self::RealDeploymentClosed { detail } => write!(f, "{detail}"),
+            Self::ContractIncomplete { rule, detail } => write!(f, "[{rule}] {detail}"),
+            Self::MissingPersonaClass { act_id, detail } => write!(f, "{act_id}: {detail}"),
             Self::Unit(u) => write!(f, "{u}"),
             Self::FormatError { rule, detail } => write!(f, "[{rule}] {detail}"),
             Self::ParameterNotFound { edition_id, name } => {
@@ -841,12 +878,62 @@ pub enum CoverageGap {
     ParameterMissing { name: String },
     /// Jurisdiction is not covered by the pack (`113`).
     JurisdictionUnsupported,
+    /// Exact `(jurisdiction, topic, aspect)` coverage row is absent or deleted (L3 fail-closed;
+    /// never defaults to `Met`, `NotMet`, allow, or deny).
+    RowMissing {
+        jurisdiction: String,
+        topic: String,
+        aspect: String,
+    },
+    /// Aspect is an L2 reserved determination requiring a §27 `HumanAct` rather than computation.
+    ReservedActRequired { act_id: String },
     /// Edition verification state is not admitted in this world (e.g., `Synthetic` outside `Sim`).
     WorldNotAdmitted {
         world: WorldKind,
         verification_label: &'static str,
         fix: String,
     },
+}
+
+impl CoverageGap {
+    /// Actionable fix hint describing why the aspect/requirement resolved `Indeterminate`.
+    #[must_use]
+    pub fn fix_text(&self) -> String {
+        match self {
+            Self::EditionUnverified => VERIFIER_ROUTE_FIX_TEXT.to_owned(),
+            Self::EditionMissing => {
+                "Inspect topic/date, request a cited edition or declare a Sim assumption".to_owned()
+            }
+            Self::EditionStale => {
+                "Reload the current edition with `rules show`, or obtain text and re-verify"
+                    .to_owned()
+            }
+            Self::SourceUnread => {
+                "Acquire and hash primary statutory text before computing this aspect".to_owned()
+            }
+            Self::ClockSemanticsUnread => {
+                "Read and record edition clock semantics (OPEN-TIME-2) before evaluating cutoff"
+                    .to_owned()
+            }
+            Self::ParameterMissing { name } => {
+                format!("Add dated statutory parameter '{name}' to the cited edition")
+            }
+            Self::JurisdictionUnsupported => {
+                "Inspect the coverage map and route the affected aspect".to_owned()
+            }
+            Self::RowMissing {
+                jurisdiction,
+                topic,
+                aspect,
+            } => format!(
+                "Inspect the coverage map (`{jurisdiction}/{topic}/{aspect}` absent) and add a cited row or route to human review"
+            ),
+            Self::ReservedActRequired { act_id } => {
+                format!("`fdcare act packet <subject> {act_id}` (L2 reserved act; never computed)")
+            }
+            Self::WorldNotAdmitted { fix, .. } => fix.clone(),
+        }
+    }
 }
 
 /// Validated reference to a reserved act row in `registries/reserved_acts.toml` (App. H.4 / J).
@@ -890,9 +977,36 @@ pub enum RuleAspect {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct EvidenceRef(pub Digest32);
 
+impl EvidenceRef {
+    /// Construct a validated [`EvidenceRef`], refusing an all-zero sentinel digest (`205`).
+    pub fn new(digest: Digest32) -> Result<Self, LawRefusal> {
+        if digest == Digest32::from_bytes([0u8; 32]) {
+            return Err(LawRefusal::MissingEvidence {
+                detail:
+                    "EvidenceRef digest cannot be all-zero (ReqOutcome::Met requires real evidence)"
+                        .to_owned(),
+            });
+        }
+        Ok(Self(digest))
+    }
+
+    /// Return whether this reference carries a real non-zero digest.
+    #[must_use]
+    pub fn is_non_zero(&self) -> bool {
+        self.0 != Digest32::from_bytes([0u8; 32])
+    }
+
+    /// Return the underlying BLAKE3 digest.
+    #[must_use]
+    pub const fn digest(&self) -> Digest32 {
+        self.0
+    }
+}
+
 /// Tri-state statutory requirement outcome (`NL-15`, `INV-LAW-6`, §24.4).
 ///
-/// A requirement outcome NEVER becomes a numeric cost, fine, or reward weight.
+/// A requirement outcome NEVER becomes a numeric cost, fine, or reward weight, and
+/// `ReqOutcome::Met` requires a real non-zero [`EvidenceRef`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ReqOutcome {
     Met {
@@ -905,6 +1019,67 @@ pub enum ReqOutcome {
     Indeterminate {
         reason: CoverageGap,
     },
+}
+
+impl ReqOutcome {
+    /// Construct [`ReqOutcome::Met`] ONLY when a real non-zero [`EvidenceRef`] is provided.
+    /// Missing (`None`) or all-zero digest refuses with `FDCARE-REF-205`.
+    pub fn met(evidence: Option<EvidenceRef>) -> Result<Self, LawRefusal> {
+        let ev = evidence.ok_or_else(|| LawRefusal::MissingEvidence {
+            detail: "ReqOutcome::Met requires an EvidenceRef (none supplied)".to_owned(),
+        })?;
+        let checked = EvidenceRef::new(ev.0)?;
+        Ok(Self::Met { evidence: checked })
+    }
+
+    /// Construct [`ReqOutcome::NotMet`] ONLY with a cited [`EditionId`] and real non-zero [`EvidenceRef`].
+    pub fn not_met(edition: EditionId, evidence: Option<EvidenceRef>) -> Result<Self, LawRefusal> {
+        let ev = evidence.ok_or_else(|| LawRefusal::MissingEvidence {
+            detail: "ReqOutcome::NotMet requires an EvidenceRef (none supplied)".to_owned(),
+        })?;
+        let checked = EvidenceRef::new(ev.0)?;
+        Ok(Self::NotMet {
+            edition,
+            evidence: checked,
+        })
+    }
+
+    /// Construct [`ReqOutcome::Indeterminate`] with an explicit [`CoverageGap`] reason.
+    #[must_use]
+    pub const fn indeterminate(reason: CoverageGap) -> Self {
+        Self::Indeterminate { reason }
+    }
+
+    #[must_use]
+    pub const fn is_met(&self) -> bool {
+        matches!(self, Self::Met { .. })
+    }
+
+    #[must_use]
+    pub const fn is_not_met(&self) -> bool {
+        matches!(self, Self::NotMet { .. })
+    }
+
+    #[must_use]
+    pub const fn is_indeterminate(&self) -> bool {
+        matches!(self, Self::Indeterminate { .. })
+    }
+
+    #[must_use]
+    pub const fn evidence(&self) -> Option<EvidenceRef> {
+        match self {
+            Self::Met { evidence } | Self::NotMet { evidence, .. } => Some(*evidence),
+            Self::Indeterminate { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn coverage_gap(&self) -> Option<&CoverageGap> {
+        match self {
+            Self::Indeterminate { reason } => Some(reason),
+            Self::Met { .. } | Self::NotMet { .. } => None,
+        }
+    }
 }
 
 // ============================================================================
@@ -1502,6 +1677,11 @@ impl EditionSet {
     }
 
     #[must_use]
+    pub fn editions(&self) -> &[Edition] {
+        &self.editions
+    }
+
+    #[must_use]
     pub fn len(&self) -> usize {
         self.editions.len()
     }
@@ -2093,7 +2273,7 @@ fn edition_to_toml_doc(edition: &Edition) -> Result<TomlDocument, LawRefusal> {
     Ok(TomlDocument { root })
 }
 
-fn render_canonical_doc_with_digest(doc: &TomlDocument) -> String {
+pub(crate) fn render_canonical_doc_with_digest(doc: &TomlDocument) -> String {
     let mut out = String::new();
     emit_toml_table(&doc.root, &[], &mut out);
     out
@@ -2226,7 +2406,7 @@ fn emit_toml_inline(val: &TomlValue, out: &mut String) {
     }
 }
 
-fn reject_any_float_in_table(
+pub(crate) fn reject_any_float_in_table(
     table: &BTreeMap<String, TomlValue>,
     prefix: &str,
 ) -> Result<(), LawRefusal> {
@@ -2260,7 +2440,7 @@ fn reject_any_float_in_value(val: &TomlValue, path: &str) -> Result<(), LawRefus
     }
 }
 
-fn req_str(
+pub(crate) fn req_str(
     tbl: &BTreeMap<String, TomlValue>,
     ctx: &str,
     field: &str,
@@ -2874,7 +3054,7 @@ fn parse_fa_currency(code: &str) -> Result<FaUnitRef, LawRefusal> {
     }
 }
 
-fn coverage_gap_code(gap: &CoverageGap) -> String {
+pub(crate) fn coverage_gap_code(gap: &CoverageGap) -> String {
     match gap {
         CoverageGap::EditionUnverified => "EditionUnverified".to_owned(),
         CoverageGap::EditionMissing => "EditionMissing".to_owned(),
@@ -2883,11 +3063,17 @@ fn coverage_gap_code(gap: &CoverageGap) -> String {
         CoverageGap::ClockSemanticsUnread => "ClockSemanticsUnread".to_owned(),
         CoverageGap::ParameterMissing { name } => format!("ParameterMissing:{name}"),
         CoverageGap::JurisdictionUnsupported => "JurisdictionUnsupported".to_owned(),
+        CoverageGap::RowMissing {
+            jurisdiction,
+            topic,
+            aspect,
+        } => format!("RowMissing:{jurisdiction}:{topic}:{aspect}"),
+        CoverageGap::ReservedActRequired { act_id } => format!("ReservedActRequired:{act_id}"),
         CoverageGap::WorldNotAdmitted { .. } => "WorldNotAdmitted".to_owned(),
     }
 }
 
-fn parse_coverage_gap(raw: &str) -> Result<CoverageGap, LawRefusal> {
+pub(crate) fn parse_coverage_gap(raw: &str) -> Result<CoverageGap, LawRefusal> {
     match raw.trim() {
         "EditionUnverified" => Ok(CoverageGap::EditionUnverified),
         "EditionMissing" => Ok(CoverageGap::EditionMissing),
@@ -2901,6 +3087,23 @@ fn parse_coverage_gap(raw: &str) -> Result<CoverageGap, LawRefusal> {
             {
                 return Ok(CoverageGap::ParameterMissing {
                     name: name.to_owned(),
+                });
+            }
+            if let Some(rest) = other.strip_prefix("RowMissing:") {
+                let parts: Vec<&str> = rest.splitn(3, ':').collect();
+                if parts.len() == 3 && parts.iter().all(|p| !p.is_empty()) {
+                    return Ok(CoverageGap::RowMissing {
+                        jurisdiction: parts[0].to_owned(),
+                        topic: parts[1].to_owned(),
+                        aspect: parts[2].to_owned(),
+                    });
+                }
+            }
+            if let Some(act_id) = other.strip_prefix("ReservedActRequired:")
+                && !act_id.is_empty()
+            {
+                return Ok(CoverageGap::ReservedActRequired {
+                    act_id: act_id.to_owned(),
                 });
             }
             Err(LawRefusal::FormatError {

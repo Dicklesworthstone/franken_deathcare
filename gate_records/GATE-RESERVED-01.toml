@@ -1,4 +1,4 @@
-# Gate record for GATE-RESERVED-01 M0 clause (plan §27.19, §34.3, App. H.4, App. J; BD-008).
+# Gate record for GATE-RESERVED-01 M0 clause (plan §24.3–§24.6, §27.19, §34.3, App. H.4, App. J; BD-008 + BD-048).
 
 [gate]
 id = "GATE-RESERVED-01"
@@ -8,7 +8,26 @@ owner = "§27.19"
 bead = "fdc-program-upi.1.9"
 effect = "Blocks"
 outcome = "Passed"
-command = "cargo test -j 1 -p fdcare-core --lib acts && cargo test -j 1 -p fdcare-core --doc acts && cargo test -j 1 -p fdcare-world --test gate_reserved_01 && cargo test -j 1 -p xtask reserved_acts"
+command = "cargo test -j 1 -p fdcare-core --lib acts && cargo test -j 1 -p fdcare-core --doc acts && cargo test -j 1 -p fdcare-world --test gate_reserved_01 && cargo test -j 1 -p fdcare-law && cargo test -j 1 -p fdcare-law --doc && cargo test -j 1 -p xtask reserved_acts"
 log_path = "target/test-logs/reserved-acts.jsonl"
-arithmetic = "appendix_j_acts=41/41, seeded_rows=50 (unique on (id,jurisdiction,stages)), compile_fail_doctests=47 (41 per-act + 4 core structural + 2 world::authz), world_ceiling_sim=50/50, m0_verified_rows=0, uncl_legal_cited_violations=0, missing_persona_636=0, irreversible_rows_with_objection_and_g_irrev=15/15, d5_objection_expires=none, agent_340_refusals=50/50, deleted_row_indeterminate=41/41, reserved_acts_digest=db3f7adfaab088701ac0736ca15ff71826d0872819d5f4c8f547265318080bf7, interlocks_digest=78b161de3a82cf84409b10965a127f3384f2a8517c4aa2e9b2a3400e8b8b2b65, codeowners_protected=2/2"
-licenses = "BoundedExhaustive over all 41 Appendix J.2 acts (50 FMT-RESACT-1 rows) and 12 FMT-INTERLOCK-1 interlocks (incl. D5 objection); CompileFailDoctest per act proving no agent-reachable HumanAct constructor (INV-P8); ExactFixtures over delete-row->Indeterminate, C128 UNCL+LegalCited rejection, missing persona 636, J.2 subject/SoD 318 conflicts, D5 objection 332/317/118 & no-expiry, duplicate key rejection, and Sim agent 340 refusals"
+arithmetic = "appendix_j_acts=41/41, seeded_rows=50 (unique on (id,jurisdiction,stages)), compile_fail_doctests=134 (41 fdcare-core per-act + 4 core structural + 2 world::authz + 82 fdcare-law per-act LawReservedSlot/HumanAct + 5 fdcare-law structural), world_ceiling_sim=50/50, m0_verified_rows=0, uncl_legal_cited_violations=0, missing_persona_636=0, irreversible_rows_with_objection_and_g_irrev=15/15, d5_objection_expires=none, agent_340_refusals=50/50, deleted_row_indeterminate=41/41, coverage_rows=54 (4 US-TX preneed + 50 reserved acts), coverage_subset_deletion_proptest_trials=2000 (0 Met/NotMet on any deleted subset), req_outcome_met_without_evidence=205, unknown_jurisdiction_indeterminate_and_113=ok, dual_signoff_diff_single_317_sod_318=ok, reserved_acts_digest=db3f7adfaab088701ac0736ca15ff71826d0872819d5f4c8f547265318080bf7, interlocks_digest=78b161de3a82cf84409b10965a127f3384f2a8517c4aa2e9b2a3400e8b8b2b65, coverage_digest=f7c2b768d4a99c3cd6c36d1fc01e5dd751f474f05f1b61034f339148aa0552e1, codeowners_protected=2/2"
+licenses = "BoundedExhaustive over all 41 Appendix J.2 acts (50 FMT-RESACT-1 rows), 12 FMT-INTERLOCK-1 interlocks (incl. D5 objection), and 54 FMT-COVERAGE-1 rows; CompileFailDoctest per act in both fdcare-core::acts and fdcare-law::reserved proving no agent-reachable HumanAct constructor (INV-P8) and private-field ApprovedRegistryDiff/DistinctReview guards; ExactFixtures over delete-row->Indeterminate, C128 UNCL+LegalCited 526 rejection, missing basis 526, missing persona 636, dual-signoff §24 law lead + §27 owner registry diff (single->317, same HumanId->318), ReqOutcome::Met evidence 205 guard, unknown jurisdiction Indeterminate + 113, J.2 subject/SoD 318 conflicts, D5 objection 332/317/118 & no-expiry, duplicate key rejection, and Sim agent 340 refusals; PropertyUnderGenerator over 2,000 Philox4x32-10 random deletion subsets of the real registry coverage map proving absence never yields Met or NotMet."
+
+[coverage]
+bead = "fdc-program-upi.1.50"
+owner = "§24.4"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo test -j 1 -p fdcare-law --lib coverage:: && cargo test -j 1 -p fdcare-law --lib reserved:: && cargo test -j 1 -p fdcare-law --doc && cargo test -j 1 -p fdcare-law --test coverage_gate_e2e"
+log_path = "target/test-logs/law-coverage.jsonl"
+coverage_registry = "registries/coverage.toml"
+coverage_digest = "f7c2b768d4a99c3cd6c36d1fc01e5dd751f474f05f1b61034f339148aa0552e1"
+reserved_acts_digest = "db3f7adfaab088701ac0736ca15ff71826d0872819d5f4c8f547265318080bf7"
+coverage_rows = 54
+appendix_j_acts_covered = 41
+reserved_rows_with_basis_and_persona = 50
+law_compile_fail_doctests = 87
+subset_deletion_proptest_trials = 2000
+uncl_legal_cited_violations = 0
+arithmetic = "coverage_rows=54 (4 US-TX preneed + 50 reserved acts), published_coverage_toml_exact_match=true, coverage_digest=f7c2b768d4a99c3cd6c36d1fc01e5dd751f474f05f1b61034f339148aa0552e1, deleted_row_is_indeterminate=passed, any_row_subset_deleted_never_met=2000/2000_trials_0_met, req_outcome_met_requires_evidence=205_on_none_and_zero, unknown_jurisdiction_indeterminate_with_reason=passed_plus_113_guard, uncl_row_not_cited_as_reserved=526_caught_0_live, missing_basis_526_missing_persona_636=caught, registry_diff_requires_law_lead_and_owner=single_317_sod_318_invalid_526_dual_ok, per_row_compile_fail_doctests=82_per_act_plus_5_structural"
+
