@@ -14,7 +14,9 @@
   BD-023 implements `sec` capability, macaroon, plaintext-ATP, IO-denial, and `0.7.0` inheritance assertions for
   `GATE-AS-SEC-01`; BD-013 implements `lab` and the never-shipped `fdcare-lab` harness bin at
   `crates/fdcare-runtime/lab/main.rs` run by `xtask lab-run`; BD-014 implements `lab_a1` for `GATE-AS-RUN-01 (a1)`
-  cancel and panic injection at every named custody-append await point across `seeds 0..=999`).
+  cancel and panic injection at every named custody-append await point across `seeds 0..=999`; BD-015 implements
+  `lab_a2` for `GATE-AS-RUN-01 (a2)` Philox4x32-10-seeded process kills across 1,000 byte offsets with a
+  fault-injecting `Store` covering torn write, fsync error, and ENOSPC).
 
 ## Owns and Does Not Own
 
@@ -25,8 +27,11 @@
   (never-shipped `fdcare-lab` deterministic `LabRuntime` harness, 12 fed oracles `E110`, `FaultInjectingStore`, suites
   `a1`/`a2`/`b`/`sec`/`all`), `lab_a1` (`GATE-AS-RUN-01 (a1)` cancel/panic-per-await engine over `N = 64` custody
   events, 6 named await stages, 384 golden await points, planted-bug negative fixtures `ack-before-publish` /
-  `leaked-guard` / `double-append`), `Store` implementations, airlock process execution, M2 column-mapping provider,
-  recovery checkpoints.
+  `leaked-guard` / `double-append`), `lab_a2` (`GATE-AS-RUN-01 (a2)` seeded process-kill + fault-injecting `Store`
+  recovery engine over `N = 64` custody events, 1,000 distinct Philox4x32-10 byte offsets spanning `header`/`len`/`body`/
+  `crc`/`head`/`dir_fsync`, `torn_write`/`fsync_error`/`enospc`, committed-prefix `235` quarantine verification,
+  byte-identical `Store` image determinism, and planted-bug negative fixtures), `Store` implementations, airlock process
+  execution, M2 column-mapping provider, recovery checkpoints.
 - **Does not own:** Pure domain kernels (`fdcare-core`, `fdcare-claim`, `fdcare-law`, `fdcare-world`, `fdcare-gym`),
   sealed scorer truth or `HumanActModel` (`fdcare-sealer`), legal authority token semantics (plan §27; runtime macaroons
   never model legal authority), reserved-act minting (`fdcare-authd`, M2), or CLI surface (`fdcare-cli`). `fdcared` is
@@ -80,6 +85,16 @@
     - Drivers & audits: `golden_a1_await_points`, `build_scripted_custody_sequence`, `enumerate_a1_await_points`,
       `seed_to_injection_plan`, `run_a1_single_injection`, `run_a1_seed`, `run_a1_seed_with_planted_bug`,
       `run_a1_batch`, `verify_no_catch_unwind_around_asupersync`.
+  - `fdcare-runtime::lab_a2` (`GATE-AS-RUN-01 (a2)`, BD-015):
+    - Constants & types: `A2_SCRIPTED_EVENT_COUNT` (`64`), `A2_STRUCTURAL_REGION_COUNT` (`6`),
+      `A2_STRUCTURAL_REGION_NAMES` (`header`, `len`, `body`, `crc`, `head`, `dir_fsync`), `A2StructuralRegion`,
+      `A2FaultKind` (`TornWrite`, `FsyncError`, `Enospc`), `A2PlantedBug` (`EarlyHeadPublish`, `WrongCrcSpan`,
+      `InPlaceRepair`, `TruncateInsidePrefix`, `ForgedHead`, `KillWithoutRecoveryLeak`), `A2EventByteLayout`,
+      `A2KillTarget`, `A2AssertionFailure`, `A2StoreImageSnapshot`, `A2CoverageHistogram`, `A2SeedLogMeta`,
+      `A2SeedReport`, `A2BatchReport`.
+    - Drivers & generators: `build_a2_custody_sequence`, `compute_a2_stream_layout`, `seed_to_a2_kill_target`,
+      `compute_a2_offset_histogram`, `run_a2_seed`, `run_a2_seed_internal`, `run_a2_seed_with_defect`,
+      `run_a2_batch`, `build_clean_reference_a2_store_image`.
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).

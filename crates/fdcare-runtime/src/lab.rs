@@ -22,7 +22,6 @@ use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use asupersync::cx::{ChildRegionSpec, Cx};
@@ -35,11 +34,9 @@ use asupersync::types::Budget;
 use fdcare_core::ids::{Digest32, WorldKind};
 use fdcare_core::kernelctl::PhiloxKey;
 use fdcare_core::registry::{TomlValue, parse_toml};
-use fdcare_ledger::cas::MetadataContract;
 use fdcare_ledger::ledger::{
-    AppendRequest, CellId, CellMacKey, CommittedHead, InMemoryFaultStore, LedgerReader,
-    LedgerRefusal, LedgerWriter, NoopTraceSink, QuarantineInfo, RecordKind, RecordTime, Store,
-    WriterLease, recover_cell,
+    CellId, CellMacKey, CommittedHead, InMemoryFaultStore, LedgerRefusal, QuarantineInfo, Store,
+    WriterLease,
 };
 
 use crate::guards::{
@@ -48,6 +45,7 @@ use crate::guards::{
     VecRuntimeTraceSink, push_json_escaped,
 };
 use crate::lab_a1::{A1SeedLogMeta, push_oracles_json, push_point_json, run_a1_seed};
+use crate::lab_a2::{A2SeedLogMeta, run_a2_seed};
 use crate::regions::{
     ComputeCaps, EpisodeId, LabRegionTree, OperationsCaps, ProcessCaps, build_in_process_runtime,
 };
@@ -350,6 +348,14 @@ impl FaultInjectingStore {
         self.inner.raw_segment_bytes(world, cell, epoch)
     }
 
+    pub(crate) fn inner(&self) -> &InMemoryFaultStore {
+        &self.inner
+    }
+
+    pub(crate) fn inner_mut(&mut self) -> &mut InMemoryFaultStore {
+        &mut self.inner
+    }
+
     fn check_enospc(&mut self, op: &'static str, write_len: usize) -> Result<(), LedgerRefusal> {
         let next_total = self.bytes_written.saturating_add(write_len);
         if let Some(pos) = self.rules.iter().position(|r| {
@@ -623,6 +629,7 @@ pub struct SeedRunRecord {
     pub sec_variant: Option<SecVariant>,
     pub skipped: Vec<&'static str>,
     pub a1_meta: Option<A1SeedLogMeta>,
+    pub a2_meta: Option<A2SeedLogMeta>,
     pub replay_cmd: String,
     pub failure_reason: Option<String>,
     pub detail: String,
@@ -713,6 +720,31 @@ impl SeedRunRecord {
             out.push_str(",\"panic\":");
             out.push_str(&meta.panic_recovered_count.to_string());
             out.push_str("},\"oracle_verdicts\":");
+            push_oracles_json(&mut out, &self.oracles);
+            out.push_str(",\"failure_reason\":");
+        } else if let Some(ref meta) = self.a2_meta {
+            out.push_str("\",\"offset\":");
+            out.push_str(&meta.offset.to_string());
+            out.push_str(",\"event_seq\":");
+            out.push_str(&meta.event_seq.to_string());
+            out.push_str(",\"region\":\"");
+            out.push_str(meta.region.name());
+            out.push_str("\",\"fault_kind\":\"");
+            out.push_str(meta.fault_kind.as_str());
+            out.push_str("\",\"recovered_seq\":");
+            match meta.recovered_seq {
+                Some(s) => out.push_str(&s.to_string()),
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"recovered_count\":");
+            out.push_str(&meta.recovered_count.to_string());
+            out.push_str(",\"tail_bytes_abandoned\":");
+            out.push_str(&meta.tail_bytes_abandoned.to_string());
+            out.push_str(",\"final_count\":");
+            out.push_str(&meta.final_count.to_string());
+            out.push_str(",\"store_image_digest\":\"");
+            out.push_str(&meta.store_image_digest.to_hex());
+            out.push_str("\",\"oracle_verdicts\":");
             push_oracles_json(&mut out, &self.oracles);
             out.push_str(",\"failure_reason\":");
         } else {
@@ -1076,19 +1108,24 @@ pub(crate) fn extract_12_fed_oracles(report: &LabRunReport) -> Result<Vec<Oracle
     Ok(out)
 }
 
-fn custody_append_request(seed: u64, seq: u64, phase: &str) -> Result<AppendRequest, LabHarnessError> {
+#[cfg(test)]
+fn custody_append_request(
+    seed: u64,
+    seq: u64,
+    phase: &str,
+) -> Result<fdcare_ledger::ledger::AppendRequest, LabHarnessError> {
     let body_bytes =
         format!("custody-lab-event:seed={seed}:seq={seq}:phase={phase}").into_bytes();
-    let recorded = RecordTime::new(
+    let recorded = fdcare_ledger::ledger::RecordTime::new(
         1_700_000_000_000_000_i64 + i64::try_from(seed * 1_000 + seq).unwrap_or(0),
         "lab-sim-clock",
         0,
     )
     .map_err(|e| LabHarnessError::Ledger(e.to_string()))?;
 
-    Ok(AppendRequest {
+    Ok(fdcare_ledger::ledger::AppendRequest {
         world: WorldKind::Sim,
-        kind: RecordKind::ClaimCommit,
+        kind: fdcare_ledger::ledger::RecordKind::ClaimCommit,
         body_bytes,
         deps: if seq == 0 {
             Vec::new()
@@ -1096,7 +1133,7 @@ fn custody_append_request(seed: u64, seq: u64, phase: &str) -> Result<AppendRequ
             vec![(CellId::Custody, seq - 1)]
         },
         recorded,
-        metadata: MetadataContract::non_personal(),
+        metadata: fdcare_ledger::cas::MetadataContract::non_personal(),
         expected_seq: Some(seq),
     })
 }
@@ -1201,6 +1238,7 @@ pub fn run_seed_planted_leak(
         sec_variant: None,
         skipped: Vec::new(),
         a1_meta: None,
+        a2_meta: None,
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1250,6 +1288,7 @@ fn run_suite_a1_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
             cancel_recovered_count: a1.cancel_run.recovered_count,
             panic_recovered_count: a1.panic_run.recovered_count,
         }),
+        a2_meta: None,
         replay_cmd: a1.replay_cmd,
         failure_reason: a1.failure_reason,
         detail,
@@ -1257,224 +1296,45 @@ fn run_suite_a1_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
 }
 
 fn run_suite_a2_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
-    let mut lab = LabRuntime::new(LabConfig::new(seed));
-    let root = lab.state.create_root_region(Budget::INFINITE);
-    let custody_region = lab
-        .state
-        .create_child_region(root, Budget::INFINITE)
-        .map_err(|e| {
-            LabHarnessError::Runtime(RuntimeRefusal::RuntimeIdNotUnique {
-                detail: format!("a2 create custody region failed: {e:?}"),
-            })
-        })?;
-
-    let store = Arc::new(Mutex::new(FaultInjectingStore::new(seed)));
-    let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-    let fault_mode_label = match seed % 3 {
-        0 => "torn_write",
-        1 => "fsync_error",
-        _ => "enospc",
-    };
-
-    let store_w = Arc::clone(&store);
-    let err_w = Arc::clone(&err_slot);
-    let (task_id, _th) = lab
-        .state
-        .create_task(custody_region, Budget::INFINITE, async move {
-            let mut ledger_sink = NoopTraceSink;
-            YieldOnce::new().await;
-
-            // Phase 1: commit custody event seq=0 cleanly.
-            let open1 = {
-                let mut guard = store_w
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                LedgerWriter::open(&mut *guard, WorldKind::Sim, CellId::Custody, 0, &mut ledger_sink)
-            };
-            let mut writer = match open1 {
-                Ok(w) => w,
-                Err(e) => {
-                    *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(format!("a2 phase1 open failed: {e}"));
-                    return;
-                }
-            };
-            let req0 = match custody_append_request(seed, 0, "a2-pre-fault") {
-                Ok(r) => r,
-                Err(e) => {
-                    *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(e.to_string());
-                    return;
-                }
-            };
-            let bytes_after_first = {
-                let mut guard = store_w
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Err(e) = writer.append(&mut *guard, req0, &mut ledger_sink) {
-                    *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(format!("a2 seq0 append failed: {e}"));
-                    return;
-                }
-                guard.bytes_written()
-            };
-
-            // Phase 2: arm deterministic crash/storage fault derived from `seed`, attempt seq=1,
-            // and verify the fault fires as `LedgerRefusal::StoreIo`.
-            YieldOnce::new().await;
-            let rule = match seed % 3 {
-                0 => SeededFaultRule::TornWrite {
-                    byte_offset: 1 + (usize::try_from(seed % 47).unwrap_or(1)),
-                },
-                1 => SeededFaultRule::FsyncError {
-                    target: FsyncTarget::Segment,
-                    after_hits: 1,
-                },
-                _ => SeededFaultRule::Enospc {
-                    after_bytes: bytes_after_first.saturating_add(16),
-                },
-            };
-            let req1_fail = match custody_append_request(seed, 1, "a2-during-fault") {
-                Ok(r) => r,
-                Err(e) => {
-                    *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(e.to_string());
-                    return;
-                }
-            };
-            let fault_fired = {
-                let mut guard = store_w
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                guard.arm_fault(rule);
-                matches!(
-                    writer.append(&mut *guard, req1_fail, &mut ledger_sink),
-                    Err(LedgerRefusal::StoreIo { .. })
-                )
-            };
-            if !fault_fired {
-                *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                    Some(format!("a2 expected StoreIo fault ({fault_mode_label}) did not fire"));
-                return;
-            }
-
-            // Phase 3: simulate process kill & restart; reopen LedgerWriter (runs recover_cell),
-            // verify seq=0 is intact, then commit seq=1 cleanly after recovery.
-            YieldOnce::new().await;
-            let _ = writer;
-            let req1_retry = match custody_append_request(seed, 1, "a2-post-restart") {
-                Ok(r) => r,
-                Err(e) => {
-                    *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(e.to_string());
-                    return;
-                }
-            };
-            let mut guard = store_w
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.simulate_crash_restart();
-            let mut recovered_writer = match LedgerWriter::open(
-                &mut *guard,
-                WorldKind::Sim,
-                CellId::Custody,
-                0,
-                &mut ledger_sink,
-            ) {
-                Ok(w) => w,
-                Err(e) => {
-                    *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(format!("a2 post-restart open failed: {e}"));
-                    return;
-                }
-            };
-            if recovered_writer.next_seq() != 1 {
-                *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(format!(
-                    "a2 post-restart next_seq expected 1, got {}",
-                    recovered_writer.next_seq()
-                ));
-                return;
-            }
-            if let Err(e) = recovered_writer.append(&mut *guard, req1_retry, &mut ledger_sink) {
-                *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                    Some(format!("a2 post-restart seq1 append failed: {e}"));
-                return;
-            }
-            if let Err(e) = recovered_writer.close(&mut *guard) {
-                *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                    Some(format!("a2 post-restart close failed: {e}"));
-            }
-        })
-        .map_err(|e| {
-            LabHarnessError::Runtime(RuntimeRefusal::RuntimeIdNotUnique {
-                detail: format!("a2 create task failed: {e:?}"),
-            })
-        })?;
-    lab.scheduler.lock().schedule(task_id, 0);
-
-    let report = lab.run_until_quiescent_with_report();
-    let oracles = extract_12_fed_oracles(&report)?;
-
-    if let Some(msg) = err_slot
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-    {
-        return Err(LabHarnessError::Ledger(msg));
-    }
-
-    let mut ledger_sink = NoopTraceSink;
-    let mut store_guard = store
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let recovery = recover_cell(&mut *store_guard, WorldKind::Sim, CellId::Custody, 0, &mut ledger_sink)
-        .map_err(|e| LabHarnessError::Ledger(e.to_string()))?;
-    let records = LedgerReader::new(WorldKind::Sim)
-        .read_committed_records(&mut *store_guard, CellId::Custody, &mut ledger_sink)
-        .map_err(|e| LabHarnessError::Ledger(e.to_string()))?;
-
-    let faults_injected = store_guard.injected_faults().len();
-    let chain_ok = recovery.record_count == 2
-        && recovery.abandoned_tail_bytes == 0
-        && records.len() == 2
-        && records[0].seq == 0
-        && records[1].seq == 1
-        && faults_injected == 1;
-
-    let head_bytes = recovery
-        .recovered_head
-        .map_or([0u8; 32], |h| *h.digest.as_bytes());
-    let trace_digest = compute_fdc_trace_digest(LabSuite::A2, seed, &lab, &head_bytes);
-
-    let all_oracles_ok = oracles.iter().all(|o| o.ok);
-    let passed = report.quiescent && all_oracles_ok && chain_ok;
-    let replay_cmd = format!("xtask lab-run --suite a2 --seed {seed}");
-    let failure_reason = if passed {
-        None
-    } else {
-        Some(format!(
-            "a2 failed at seed {seed}: fault={fault_mode_label} injected={faults_injected} chain_ok={chain_ok}; replay: {replay_cmd}"
-        ))
-    };
-
+    let mut inner_sink = NoopRuntimeTraceSink;
+    let a2 = run_a2_seed(seed, &mut inner_sink)?;
+    let rec_seq_label = a2
+        .recovered_seq
+        .map_or_else(|| "none".to_owned(), |s| s.to_string());
+    let detail = format!(
+        "offset={} region={} fault_kind={} recovered_seq={rec_seq_label} abandoned_tail={} final_count={} image={}",
+        a2.target.global_offset,
+        a2.target.region.name(),
+        a2.target.fault_kind.as_str(),
+        a2.tail_bytes_abandoned,
+        a2.final_count,
+        a2.final_image.image_digest.to_hex()
+    );
     Ok(SeedRunRecord {
         suite: LabSuite::A2,
         seed,
-        trace_digest,
-        oracles,
-        quiescent: report.quiescent,
-        faults_injected,
-        passed,
+        trace_digest: a2.trace_digest,
+        oracles: a2.oracles,
+        quiescent: a2.quiescent,
+        faults_injected: 1,
+        passed: a2.passed,
         sec_variant: None,
         skipped: Vec::new(),
         a1_meta: None,
-        replay_cmd,
-        failure_reason,
-        detail: format!(
-            "fault_mode={fault_mode_label} recovered_records={} steps={}",
-            records.len(),
-            report.steps_total
-        ),
+        a2_meta: Some(A2SeedLogMeta {
+            offset: a2.target.global_offset,
+            event_seq: a2.target.event_seq,
+            region: a2.target.region,
+            fault_kind: a2.target.fault_kind,
+            recovered_seq: a2.recovered_seq,
+            recovered_count: a2.recovered_count,
+            tail_bytes_abandoned: a2.tail_bytes_abandoned,
+            final_count: a2.final_count,
+            store_image_digest: a2.final_image.image_digest,
+        }),
+        replay_cmd: a2.replay_cmd,
+        failure_reason: a2.failure_reason,
+        detail,
     })
 }
 
@@ -1540,6 +1400,7 @@ fn run_suite_b_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
         sec_variant: None,
         skipped: Vec::new(),
         a1_meta: None,
+        a2_meta: None,
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1753,6 +1614,7 @@ pub fn run_suite_sec_seed_with_mode(
         sec_variant: Some(sec_variant),
         skipped,
         a1_meta: None,
+        a2_meta: None,
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -2108,7 +1970,7 @@ pub fn verify_harness_adr_sub_02_features(repo_root: &Path) -> Result<(), LabHar
 
     // Verify `#[lab_test]` attribute / `asupersync::lab_test` is never used in executable code
     // of the lab harness sources (comments and string literals excluded).
-    for rel_src in [LAB_HARNESS_BIN_PATH, "src/lab.rs", "src/lab_a1.rs"] {
+    for rel_src in [LAB_HARNESS_BIN_PATH, "src/lab.rs", "src/lab_a1.rs", "src/lab_a2.rs"] {
         let src_path = repo_root
             .join("crates")
             .join("fdcare-runtime")
@@ -2355,6 +2217,7 @@ pub fn verify_lab_bin_excluded_from_release_artifacts(
 mod tests {
     use super::*;
     use crate::guards::verify_stack_lock_and_cargo_lock;
+    use fdcare_ledger::ledger::{LedgerWriter, NoopTraceSink, recover_cell};
 
     fn repo_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))

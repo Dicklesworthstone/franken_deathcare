@@ -1,22 +1,24 @@
-# Gate record for GATE-AS-RUN-01 (plan §29.1, §29.9, §34.3, App. H.18; BD-014 a1).
+# Gate record for GATE-AS-RUN-01 (plan §29.1, §29.6, §29.9, §34.3, App. H.18; BD-014 a1 + BD-015 a2).
 # Suite a1 (cancel & panic per await on custody append path) passed 1000/1000 seeds (0..=999).
-# Suites a2 (BD-015) and b (BD-016) will extend this gate record with their own sections.
+# Suite a2 (seeded kills & fault-injecting Store recovery) passed 1000/1000 seeds (0..=999).
+# Suite b (BD-016) will extend this gate record with its [b] section.
 
 [gate]
 id = "GATE-AS-RUN-01"
 version = 1
 milestone = "M0"
 owner = "§29.9"
-bead = "fdc-program-upi.1.15"
-suite = "a1"
+bead = "fdc-program-upi.1.15,fdc-program-upi.1.16"
+suite = "a1,a2"
 toolchain = "nightly-2026-08-31"
 asupersync_pin = "=0.7.0"
 asupersync_checksum = "dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2"
 asupersync_features = ["slim-runtime-profile", "process"]
 effect = "Blocks"
 outcome = "Passed"
-command = "xtask lab-run --suite a1 --seeds 0..999"
+command = "xtask lab-run --suite a1 --seeds 0..999 && xtask lab-run --suite a2 --seeds 0..999"
 log_path = "target/test-logs/lab-a1.jsonl"
+a2_log_path = "target/test-logs/lab-a2.jsonl"
 fed_oracles = [
   "task_leak",
   "obligation_leak",
@@ -31,8 +33,8 @@ fed_oracles = [
   "supervision",
   "reply_linearity",
 ]
-arithmetic = "suite=a1, seeds=0..=999 (1000/1000 passed, 0 failed), lab_runtimes=2000 (1000 cancel + 1000 panic), scripted_custody_events=64 (56 ClaimCommit + 8 Supersede with multi-edge deps), await_points_per_event=6 (obtain_cx, cas_put, segment_write, fsync, head_publish, ack), total_enumerated_await_points=384, distinct_cancel_points_hit=384/384, distinct_panic_points_hit=384/384, cancel_stage_hits={obtain_cx=167, cas_put=167, segment_write=166, fsync=166, head_publish=167, ack=167}, panic_stage_hits={obtain_cx=166, cas_put=166, segment_write=167, fsync=167, head_publish=167, ack=167}, fed_oracles_clean=12/12, assertions_clean=6/6 (prefix_closed, no_dup_no_lost_ack, unacked_at_most_once, quiescent_inv_cx_6_518, zero_catch_unwind_around_asupersync, 12_fed_oracles), planted_negatives_caught=3/3 (ack-before-publish=235, leaked-guard=518+task_leak+quiescence, double-append=235), batch_digest=67910fce1c376090f76591c5ef7f69787f3c131ff130eb635d0a8963c05067c0"
-licenses = "BoundedExhaustive over all 384 enumerated await points (64 scripted custody events x 6 named stages: obtain_cx, cas_put, segment_write, fsync, head_publish, ack) for both LabRuntime cancellation and native task panic across deterministic seeds 0..=999 with exact 12 fed oracles (E110), ADR-SUB-02 feature parity (default-features=false, slim-runtime-profile, process; zero #[lab_test]), zero user catch_unwind around asupersync values, FDC BLAKE3 trace digests (INV-CX-8), and 3/3 planted-bug sensitivity checks."
+arithmetic = "a1: seeds=0..=999 (1000/1000 passed, 0 failed), lab_runtimes=2000 (1000 cancel + 1000 panic), scripted_custody_events=64 (56 ClaimCommit + 8 Supersede), await_points_per_event=6, total_enumerated_await_points=384, distinct_cancel_points_hit=384/384, distinct_panic_points_hit=384/384, cancel_stage_hits={obtain_cx=167, cas_put=167, segment_write=166, fsync=166, head_publish=167, ack=167}, panic_stage_hits={obtain_cx=166, cas_put=166, segment_write=167, fsync=167, head_publish=167, ack=167}, fed_oracles_clean=12/12, planted_negatives_caught=3/3, batch_digest=67910fce1c376090f76591c5ef7f69787f3c131ff130eb635d0a8963c05067c0; a2: seeds=0..=999 (1000/1000 passed, 0 failed), distinct_philox_offsets=1000/1000, region_histogram={header=15, len=150, body=400, crc=150, head=221, dir_fsync=64}, fault_kind_histogram={torn_write=313, fsync_error=376, enospc=311}, total_tail_bytes_abandoned=70642, prefix_corruption_quarantine_235=100%, bit_identical_replay=100%, fed_oracles_clean=12/12, assertions_clean=8/8, planted_negatives_caught=6/6 (early-head-publish=235, wrong-crc-span=235, in-place-repair=235, truncate-inside-prefix=235, forged-head=235, kill-without-recovery-leak=518+task_leak+quiescence), batch_digest=e834978d2e1f1ef9db08530b9ccd6167aaa226c373dfca857f7227a2b091634d"
+licenses = "BoundedExhaustive over all 384 enumerated a1 await points and stratified Philox4x32-10 (L-03) 1,000 distinct a2 byte offsets across all 6 structural regions (header, len, body, crc, head, dir_fsync) and 3 fault kinds (torn_write, fsync_error, enospc) under ungated LabRuntime::new(LabConfig::new(seed)) with exact 12 fed oracles (E110), ADR-SUB-02 feature parity (default-features=false, slim-runtime-profile, process; zero #[lab_test]), zero user catch_unwind around asupersync values, FDC BLAKE3 trace digests (INV-CX-8), byte-identical Store image determinism, and 9/9 planted-bug sensitivity checks across a1+a2."
 
 [a1]
 bead = "fdc-program-upi.1.15"
@@ -48,4 +50,30 @@ distinct_panic_points_hit = 384
 planted_negatives = ["ack-before-publish", "leaked-guard", "double-append"]
 batch_digest = "67910fce1c376090f76591c5ef7f69787f3c131ff130eb635d0a8963c05067c0"
 log_path = "target/test-logs/lab-a1.jsonl"
+outcome = "Passed"
+
+[a2]
+bead = "fdc-program-upi.1.16"
+command = "xtask lab-run --suite a2 --seeds 0..999"
+seeds = "0..999"
+nightly_seeds = "0..9999"
+passed_seeds = 1000
+failed_seeds = 0
+scripted_events = 64
+distinct_offsets = 1000
+structural_regions = ["header", "len", "body", "crc", "head", "dir_fsync"]
+region_histogram = [15, 150, 400, 150, 221, 64]
+fault_kinds = ["torn_write", "fsync_error", "enospc"]
+fault_kind_histogram = [313, 376, 311]
+total_tail_bytes_abandoned = 70642
+planted_negatives = [
+  "early-head-publish",
+  "wrong-crc-span",
+  "in-place-repair",
+  "truncate-inside-prefix",
+  "forged-head",
+  "kill-without-recovery-leak",
+]
+batch_digest = "e834978d2e1f1ef9db08530b9ccd6167aaa226c373dfca857f7227a2b091634d"
+log_path = "target/test-logs/lab-a2.jsonl"
 outcome = "Passed"
