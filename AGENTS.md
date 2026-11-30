@@ -42,8 +42,9 @@ Rust, on asupersync and the franken suite. The plan is final; **implementation s
    path the bead names; e2e steps through the shared harness logging JSONL to `target/test-logs/<name>.jsonl`.
 5. **Builds go through rch only** (the cargo shim does this automatically; never call cargo by absolute path, never
    bypass the shim). The build host is heavily loaded: while writing a bead, do **not** run `cargo build`,
-   `cargo test` or workspace-wide checks. When the bead is written, run **one** syntax gate for your crate,
-   `cargo check -p <crate> --all-targets`, and fix what it reports. Tests are run centrally in batch verification.
+   `cargo test` or workspace-wide checks. When the bead is written, run **once** for each crate you touched:
+   `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>`, and fix what they
+   report. (Most early hand-offs failed tests that clippy cannot catch.) Batch verification re-runs both centrally.
 6. **Hand off for verification:** add the label `batch-pending`
    (`br update <id> --add-label batch-pending`), and add a comment (`br comments add <id> "..."`) listing the files
    changed, the tests written (names) and the result of your `cargo check`. Then take the next bead.
