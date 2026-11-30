@@ -153,7 +153,10 @@ const FORBIDDEN_PII_FIELDS: &[(&str, &str)] = &[
     ("street_address", "direct_identifier_field:street_address"),
     ("home_address", "direct_identifier_field:home_address"),
     ("mailing_address", "direct_identifier_field:mailing_address"),
-    ("residential_address", "direct_identifier_field:residential_address"),
+    (
+        "residential_address",
+        "direct_identifier_field:residential_address",
+    ),
     ("date_of_birth", "direct_identifier_field:date_of_birth"),
     ("birth_date", "direct_identifier_field:birth_date"),
     ("social_security", "direct_identifier_field:social_security"),
@@ -199,33 +202,50 @@ const PSEUDONYMOUS_KEY_MARKERS: &[&str] = &[
     "tenant_party_key",
 ];
 
+fn bytes_contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn bytes_contains_ascii_icase(haystack: &[u8], lower_needle: &[u8]) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    haystack.windows(lower_needle.len()).any(|window| {
+        window
+            .iter()
+            .zip(lower_needle.iter())
+            .all(|(&h, &n)| h.to_ascii_lowercase() == n)
+    })
+}
+
 /// Scan a CAS/register payload for direct personal identifiers forbidden outside an
 /// encrypted tenant vault (`INV-P10`, `INV-LEDGER-5`).
 ///
+/// Operates directly on raw bytes so non-UTF-8 binary prefixes never bypass PII detection.
 /// Returns `Some(kind_label)` if a direct identifier is detected, or `None` if clean.
 /// The returned `&'static str` names only the detector rule, never the offending value.
 #[must_use]
 pub fn scan_for_direct_identifiers(bytes: &[u8]) -> Option<&'static str> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let lower = text.to_ascii_lowercase();
-
     for &(needle, label) in FORBIDDEN_PII_FIELDS {
-        if lower.contains(needle) {
+        if bytes_contains_ascii_icase(bytes, needle.as_bytes()) {
             return Some(label);
         }
     }
     for &(needle, label) in FORBIDDEN_DELIMITED_KEYS {
-        if lower.contains(needle) {
+        if bytes_contains_ascii_icase(bytes, needle.as_bytes()) {
             return Some(label);
         }
     }
-    if contains_us_ssn(text.as_bytes()) {
+    if contains_us_ssn(bytes) {
         return Some("direct_identifier_pattern:us_ssn");
     }
-    if contains_email_address(text.as_bytes()) {
+    if contains_email_address(bytes) {
         return Some("direct_identifier_pattern:email");
     }
-    if contains_north_american_phone(text.as_bytes()) {
+    if contains_north_american_phone(bytes) {
         return Some("direct_identifier_pattern:phone");
     }
     None
@@ -233,14 +253,13 @@ pub fn scan_for_direct_identifiers(bytes: &[u8]) -> Option<&'static str> {
 
 /// Detect whether `bytes` carries persistent pseudonymous operational keys that require
 /// a protected label, purpose, and retention class (`INV-ID-4`, `ADR-LEDGER-06`).
+///
+/// Operates directly on raw bytes so non-UTF-8 binary prefixes never bypass label checks.
 #[must_use]
 pub fn body_carries_pseudonymous_markers(bytes: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return false;
-    };
     PSEUDONYMOUS_KEY_MARKERS
         .iter()
-        .any(|marker| text.contains(marker))
+        .any(|marker| bytes_contains_subslice(bytes, marker.as_bytes()))
 }
 
 /// Validate a `MetadataContract` against `ADR-LEDGER-06` and `INV-ID-4`.
@@ -437,7 +456,8 @@ mod tests {
 
     #[test]
     fn metadata_contract_requires_label_purpose_and_retention_for_pseudonymous_keys() {
-        let pseudo_body = b"TenantDecedentKey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let pseudo_body =
+            b"TenantDecedentKey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         assert_eq!(
             validate_metadata_contract(&MetadataContract::non_personal(), pseudo_body),
             Err(MetadataLabelFailure::MissingProtectedLabel)
@@ -466,7 +486,59 @@ mod tests {
             validate_metadata_contract(&no_retention, pseudo_body),
             Err(MetadataLabelFailure::MissingRetentionClass)
         );
-        let valid = MetadataContract::protected("chain_of_custody", RetentionClass::StatutoryCustody);
+        let valid =
+            MetadataContract::protected("chain_of_custody", RetentionClass::StatutoryCustody);
         assert!(validate_metadata_contract(&valid, pseudo_body).is_ok());
+    }
+
+    #[test]
+    fn non_utf8_binary_payloads_still_enforce_pii_and_pseudonymous_guards() {
+        let mut pii_field = vec![0xFF, 0xFE, 0x00];
+        pii_field.extend_from_slice(b"DECEDENT_NAME=Jane Doe");
+        assert_eq!(
+            scan_for_direct_identifiers(&pii_field),
+            Some("direct_identifier_field:decedent_name")
+        );
+
+        let mut pii_delim = vec![0x80];
+        pii_delim.extend_from_slice(b"DOB:1950-01-01");
+        assert_eq!(
+            scan_for_direct_identifiers(&pii_delim),
+            Some("direct_identifier_field:dob")
+        );
+
+        let mut pii_ssn = vec![0xFF];
+        pii_ssn.extend_from_slice(b" 123-45-6789 ");
+        assert_eq!(
+            scan_for_direct_identifiers(&pii_ssn),
+            Some("direct_identifier_pattern:us_ssn")
+        );
+
+        let mut pii_email = vec![0xFF];
+        pii_email.extend_from_slice(b" alice@example.com");
+        assert_eq!(
+            scan_for_direct_identifiers(&pii_email),
+            Some("direct_identifier_pattern:email")
+        );
+
+        let mut pii_phone = vec![0xFF];
+        pii_phone.extend_from_slice(b" (512) 555-0199");
+        assert_eq!(
+            scan_for_direct_identifiers(&pii_phone),
+            Some("direct_identifier_pattern:phone")
+        );
+
+        let mut pseudo_bin = vec![0xFF, 0x80, 0x00];
+        pseudo_bin.extend_from_slice(b"TenantDecedentKey:af1349b9f5f9a1a6");
+        assert_eq!(scan_for_direct_identifiers(&pseudo_bin), None);
+        assert!(body_carries_pseudonymous_markers(&pseudo_bin));
+        assert_eq!(
+            validate_metadata_contract(&MetadataContract::non_personal(), &pseudo_bin),
+            Err(MetadataLabelFailure::MissingProtectedLabel)
+        );
+
+        let clean_bin = [0xFF, 0x00, 0xFE, 0x01, b'o', b'k'];
+        assert_eq!(scan_for_direct_identifiers(&clean_bin), None);
+        assert!(!body_carries_pseudonymous_markers(&clean_bin));
     }
 }
