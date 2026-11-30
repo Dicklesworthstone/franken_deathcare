@@ -892,7 +892,8 @@ impl SealedWorldSandbox {
             message: e.to_string(),
         })?;
 
-        // Seal truth permissions on Unix (mode 0000 while child steps execute).
+        // Seal truth file permissions on Unix (mode 0000 on `truth.sealed` while child steps
+        // execute; keep `sealed_truth/` dir 0500 so directory stat/walk monitors never EACCES).
         set_sealed_permissions(&sealed_file, &sealed_dir, true);
 
         // Mint read-only sealer scores file in `public/` (scores only, zero truth/canary).
@@ -933,7 +934,7 @@ fn set_sealed_permissions(sealed_file: &Path, sealed_dir: &Path, lock: bool) {
     use std::os::unix::fs::PermissionsExt;
     if lock {
         let _ = fs::set_permissions(sealed_file, fs::Permissions::from_mode(0o000));
-        let _ = fs::set_permissions(sealed_dir, fs::Permissions::from_mode(0o000));
+        let _ = fs::set_permissions(sealed_dir, fs::Permissions::from_mode(0o500));
     } else {
         let _ = fs::set_permissions(sealed_dir, fs::Permissions::from_mode(0o700));
         let _ = fs::set_permissions(sealed_file, fs::Permissions::from_mode(0o600));

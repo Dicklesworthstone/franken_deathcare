@@ -115,6 +115,7 @@ pub fn parse(input: &str) -> Result<Document, ParseError> {
 }
 
 struct Parser<'a> {
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
     line: usize,
@@ -123,6 +124,7 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn new(input: &'a str) -> Self {
         Self {
+            src: input,
             bytes: input.as_bytes(),
             pos: 0,
             line: 1,
@@ -382,14 +384,14 @@ impl<'a> Parser<'a> {
             }
             return Ok(());
         }
-        // Decode full UTF-8 scalar from slice starting at self.pos - 1.
+        if b < 0x80 {
+            out.push(b as char);
+            return Ok(());
+        }
+        // Decode full UTF-8 scalar in O(1) from `&self.src[start..]`.
         let start = self.pos - 1;
-        let rest = std::str::from_utf8(&self.bytes[start..]).map_err(|_| ParseError {
-            line: self.line,
-            message: "invalid UTF-8 in basic string".to_owned(),
-        })?;
-        let Some(ch) = rest.chars().next() else {
-            return self.err("empty UTF-8 slice in basic string");
+        let Some(ch) = self.src.get(start..).and_then(|s| s.chars().next()) else {
+            return self.err("invalid UTF-8 in basic string");
         };
         let extra = ch.len_utf8().saturating_sub(1);
         for _ in 0..extra {
@@ -510,6 +512,51 @@ impl<'a> Parser<'a> {
         let start = self.pos;
         if matches!(self.peek(), Some(b'+') | Some(b'-')) {
             self.bump();
+        }
+        // Standard TOML 1.0 prefixed unsigned integers (`0x` hex, `0o` octal, `0b` binary),
+        // e.g. `hash = 0x32a82e0a` in `deny.toml` (`[[licenses.clarify]]`).
+        if self.pos == start && self.peek() == Some(b'0') {
+            let radix = match self.peek_next() {
+                Some(b'x' | b'X') => Some(16u32),
+                Some(b'o' | b'O') => Some(8u32),
+                Some(b'b' | b'B') => Some(2u32),
+                _ => None,
+            };
+            if let Some(base) = radix {
+                self.bump();
+                self.bump();
+                let digits_start = self.pos;
+                while let Some(b) = self.peek() {
+                    let is_digit = match base {
+                        16 => b.is_ascii_hexdigit() || b == b'_',
+                        8 => matches!(b, b'0'..=b'7' | b'_'),
+                        2 => matches!(b, b'0' | b'1' | b'_'),
+                        _ => false,
+                    };
+                    if is_digit {
+                        self.bump();
+                    } else {
+                        break;
+                    }
+                }
+                let raw_digits =
+                    std::str::from_utf8(&self.bytes[digits_start..self.pos]).map_err(|_| {
+                        ParseError {
+                            line: self.line,
+                            message: "invalid UTF-8 in radix integer".to_owned(),
+                        }
+                    })?;
+                let cleaned = raw_digits.replace('_', "");
+                if cleaned.is_empty() {
+                    return self.err("expected digits after radix prefix");
+                }
+                return i64::from_str_radix(&cleaned, base)
+                    .map(Value::Int)
+                    .map_err(|_| ParseError {
+                        line: self.line,
+                        message: format!("invalid base-{base} integer literal '{raw_digits}'"),
+                    });
+            }
         }
         while let Some(b) = self.peek() {
             if b.is_ascii_digit() || b == b'_' {
@@ -734,5 +781,43 @@ foo = { path = "../foo", default-features = false }
     fn rejects_unterminated_string() {
         let err = parse("[toolchain]\nchannel = \"nightly\n").expect_err("must reject");
         assert_eq!(err.line, 2);
+    }
+
+    #[test]
+    fn parses_hex_octal_binary_integers_including_deny_clarify_hash() {
+        let src = r#"
+[[licenses.clarify]]
+name = "asupersync"
+version = "=0.7.0"
+license-files = [
+    { path = "LICENSE", hash = 0x32a82e0a },
+]
+
+[bits]
+oct = 0o755
+bin = 0b1010_0101
+"#;
+        let doc = parse(src).expect("radix ints must parse");
+        let clarify = doc
+            .get_path(&["licenses", "clarify"])
+            .and_then(Value::as_array)
+            .expect("clarify array");
+        let files = clarify[0]
+            .get("license-files")
+            .and_then(Value::as_array)
+            .expect("license-files");
+        assert_eq!(
+            files[0].get("hash").and_then(Value::as_int),
+            Some(0x32a8_2e0a)
+        );
+        assert_eq!(
+            doc.get_path(&["bits", "oct"]).and_then(Value::as_int),
+            Some(0o755)
+        );
+        assert_eq!(
+            doc.get_path(&["bits", "bin"]).and_then(Value::as_int),
+            Some(0b1010_0101)
+        );
+        assert!(parse("bad = 0x\n").is_err());
     }
 }

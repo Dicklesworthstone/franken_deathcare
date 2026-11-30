@@ -1725,9 +1725,14 @@ fn extract_fdcare_crate_refs(code: &str) -> BTreeSet<String> {
                 j += 1;
             }
             let ident = &code[i..j];
-            // Check whether followed by `::`, `;`, or ` as ` (import/path reference).
-            let rest = code[j..].trim_start();
-            if rest.starts_with("::") || rest.starts_with(';') || rest.starts_with(" as ") {
+            // Check whether followed by `::`, `;`, or whitespace + `as` + whitespace (import/path reference).
+            let after = &code[j..];
+            let rest = after.trim_start();
+            let is_as_import = after.len() > rest.len()
+                && rest
+                    .strip_prefix("as")
+                    .is_some_and(|tail| tail.starts_with(char::is_whitespace));
+            if rest.starts_with("::") || rest.starts_with(';') || is_as_import {
                 refs.insert(ident.replace('_', "-"));
             }
             i = j;
@@ -1865,6 +1870,9 @@ mod tests {
                 "closures/ingest/CONTRACT.md",
             ] {
                 copy_file_rel(&src_root, &root, Path::new(rel));
+            }
+            if src_root.join("franken-stack.lock").is_file() {
+                copy_file_rel(&src_root, &root, Path::new("franken-stack.lock"));
             }
             copy_dir_tree(
                 &src_root.join("xtask").join("src"),
