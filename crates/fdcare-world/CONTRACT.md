@@ -10,9 +10,11 @@
   `fdcare-law` (K rank 1); Cx-free and `#![forbid(unsafe_code)]`.
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 shell; BD-008 populates `fdcare-world::authz`; BD-049 populates `fdcare-world::registers`
-  for the five append-only domain register cells `custody`, `case`, `space`, `contract`, `trust`; BD-051 populates
-  `fdcare-world::ops` known-answer kernels for `GATE-OPS-01`; further modules populate across M0–M1; mechanical
-  splits at M2).
+  for the five append-only domain register cells `custody`, `case`, `space`, `contract`, `trust`; BD-050 populates
+  `fdcare-world::custody` for two-leg bilateral custody transitions, zero-constructor `ActRecord`/`ActRef`
+  unrepresentability, evidence-based holding clocks, `S0`/`S1`/`S2` verification, `KA-DC-8` conservation, and
+  `GATE-CUSTODY-00`; BD-051 populates `fdcare-world::ops` known-answer kernels for `GATE-OPS-01`; further modules
+  populate across M0–M1; mechanical splits at M2).
 
 ## Owns and Does Not Own
 
@@ -65,7 +67,27 @@
     and typed refusals (`RegisterRefusal::to_refusal` backed by `RefusalCatalog::embedded_m0()`).
   - Persistence & bit-identical replay bind onto `fdcare-ledger::registers` (`Layer S1`: `RegisterLedgerEngine`,
     `SingleCellRegisterKernel`, `FiveRegisterReplayKernel` on real `CommitSequencer` + `replay_at_anchor`).
-- **Planned public types & formats (later M0–M2 beads):** Full custody clocks/discrepancy workflows (`BD-050`),
+- **Implemented M0 module (`fdcare-world::custody`, BD-050, `GATE-CUSTODY-00`, `KA-DC-8`):**
+  - Phase-typed human act records (`ActRecord<P: PhaseBody>` across `Authorized`, `Performed`, `Disputed`, `Corrected`)
+    and kind-typed performed references (`KindedPerformedActRef<K: ReservedActKind>`) with **zero** public or
+    crate-visible constructors outside `fdcare-authd` and `fdcare-sealer` (`INV-P8`, `ADR-PROG-01`), plus
+    `ObservationRecord` (sensor/observer evidence that never advances custody).
+  - Sealed type-state two-leg transfers (`SignedGiveLeg`, `SignedReceiveLeg`, `CompleteTwoLegTransfer::pair`),
+    `ActiveRemainsUnit` / terminal `ConsumedRemainsUnit` (zero transition APIs), `Preservation::Embalmed` accepting
+    only `KindedPerformedActRef<EmbalmingPerformed>`, and `LineageEvent` requiring performed act references.
+  - Non-overridable interlock enforcement (`AllowsOverride` sealed trait + `InterlockOverridePacket` +
+    `check_interlock_override`) blocking any override path for `121` or `125`–`129` at both compile time and runtime.
+  - Evidence-based holding-clock evaluation (`Environment`, `SensorTrace`, `HoldingClockStatus`,
+    `evaluate_holding_clock_status`, `CUSTODY_HARM_MARGIN == 0`): `4.4 °C` straddling `40 °F` leaves clock running
+    fail-closed + raises advisory; setpoint without reading discharges nothing (`E299`).
+  - Runtime bilateral custody state machine (`BilateralCustodyLedger`, `BilateralCustodyState`, `GiveLegEvidence`,
+    `ReceiveLegEvidence`, `BilateralLegPair`, `ConservationReceipt`, `StudyFault`) enforcing `F-DC-1` and `KA-DC-8`
+    zero-margin conservation, plus `S0`/`S1`/`S2` checker vs. count-only control (`evaluate_count_only_control`,
+    `check_custody_schedule`, `evaluate_s0_s1_s2_fixture`) and exhaustive `registries/reserved_acts.toml` audit
+    (`verify_no_agent_action_class_for_any_registry_row`).
+  - All 10 named `GATE-CUSTODY-00` compile-fail clauses pinned by exact `rustc` error codes in
+    `fdcare_world::custody::gate_custody_00_proofs` (verified by `cargo test -p fdcare-world --doc`).
+- **Planned public types & formats (later M0–M2 beads):** Full bilateral dual-TagDigest CLI verbs (`BD-088`–`BD-094`),
   `FMT-RESERVATION-1`, `FMT-OPS-SWAP-1`, `Discrepancy`, `ConsumerDelivery` (`FMT-UTTER-1`), `CardPin`
   (`FMT-CARDPIN-1`), surface readers (`FMT-SURF-1`), `DecisionCard`, effect FSM types.
 - **Determinism class:** `Exact` for integer retort scheduling (`KA-DC-28`), `i128` trade routing (`KA-DC-31`), and
@@ -104,6 +126,8 @@
   `fdcare ops capacity show --site S`.
 - `FDCARE-REF-124` (`DispositionPreconditionIndeterminate`, exit 3): stage-2 identity or precondition missing; fix:
   `fdcare act status <case>`.
+- `FDCARE-REF-125` (`DispositionMethodNotLawful`, exit 3): requested disposition method is not lawful in the active
+  jurisdiction edition (non-overridable); fix: `fdcare rules show --jur J --topic disposition`.
 - `FDCARE-REF-126` (`UnilateralCustodyLeg`, exit 3): unilateral or mismatched bilateral custody leg; fix:
   `fdcare custody show <case>`.
 - `FDCARE-REF-127` (`DecedentCustodyUnknown`, exit 3): downstream act attempted while unit is `CustodyUnknown`; fix:

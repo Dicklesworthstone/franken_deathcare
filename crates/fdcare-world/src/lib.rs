@@ -8,5 +8,6 @@
 #![forbid(unsafe_code)]
 
 pub mod authz;
+pub mod custody;
 pub mod ops;
 pub mod registers;
