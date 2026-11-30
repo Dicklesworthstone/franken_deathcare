@@ -8,12 +8,13 @@
 //!
 //! # BLAKE3 note
 //!
-//! Until `BD-012` lands the lifted `fs-blake3` implementation in
-//! `fdcare-core::lift::hash`, this module contains a pure-Rust, `#![forbid(unsafe_code)]`,
-//! spec-exact BLAKE3 implementation (verified against official BLAKE3 / `b3sum`
-//! test vectors, including keyed mode). When `BD-012` lands `crate::lift::hash`,
-//! `Digest32::blake3` and `Digest32::blake3_keyed` delegate to it with zero
-//! digest drift (recorded in `CONTRACT.md`).
+//! Plain BLAKE3 hashing (`Digest32::blake3`) delegates directly to the lifted
+//! `fs-blake3` implementation in `fdcare-core::lift::hash` (lift `L-01`,
+//! `FD-FSIM-LIFT`). Because `fs-blake3` intentionally exposes plain and
+//! derive-key modes without general-purpose `KEYED_HASH` mode,
+//! `Digest32::blake3_keyed` uses the in-module pure-Rust `#![forbid(unsafe_code)]`
+//! keyed BLAKE3 implementation (verified against official `b3sum --keyed`
+//! test vectors).
 //!
 //! # Invariants enforced here
 //!
@@ -346,10 +347,6 @@ mod blake3_pure {
             output = parent_output(left, output.chaining_value(), key_words, flags);
         }
         output.root_bytes()
-    }
-
-    pub(super) fn hash(input: &[u8]) -> [u8; OUT_LEN] {
-        hash_with_key_and_flags(IV, 0, input)
     }
 
     pub(super) fn keyed_hash(key: &[u8; 32], input: &[u8]) -> [u8; OUT_LEN] {
@@ -705,9 +702,9 @@ impl Digest32 {
         self.0
     }
 
-    /// Compute the standard BLAKE3 digest of `input`.
+    /// Compute the standard BLAKE3 digest of `input` via lifted `L-01` (`crate::lift::hash`).
     pub fn blake3(input: &[u8]) -> Self {
-        Self(blake3_pure::hash(input))
+        Self(crate::lift::hash::hash_bytes(input).0)
     }
 
     /// Compute the keyed BLAKE3 MAC of `input` under a 32-byte key.
