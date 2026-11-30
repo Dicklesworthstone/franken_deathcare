@@ -13,6 +13,7 @@ pub mod registries;
 pub mod reserved_acts;
 pub mod scope;
 pub mod stack;
+pub mod tape;
 pub mod toml_lite;
 pub mod workspace;
 pub mod wp14;
@@ -33,6 +34,7 @@ use crate::scope::{
     execute_check_layers_subcommand, execute_check_seals_subcommand,
 };
 use crate::stack::{execute_check_closure_subcommand, execute_check_cx_subcommand, run_stack_cli};
+use crate::tape::execute_tape_register_subcommand;
 use crate::workspace::{
     CheckFailure, check_deps, check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
 };
@@ -90,6 +92,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "asks" => run_captured_subcommand(execute_asks_subcommand(&args[1..], repo_root)),
         "lab-run" => run_captured_subcommand(execute_lab_run_subcommand(&args[1..], repo_root)),
         "wp14-m0" => run_captured_subcommand(execute_wp14_subcommand(&args[1..], repo_root)),
+        "tape-register" => {
+            run_captured_subcommand(execute_tape_register_subcommand(&args[1..], repo_root))
+        }
         "stack" => run_stack_cli(&args[1..], repo_root),
         "check-toolchain" => report_result(check_toolchain(repo_root).map(|r| {
             println!(
@@ -262,6 +267,7 @@ fn print_usage() {
            check-closure          GATE-SUB-01: verify main & ingest closures (510/511/512/513)\n\
            check-lifts            GATE-LIFT-01: verify L-01..L-04 blobs, P-9 receipt, and goldens (527/513)\n\
            check-refusals         GATE-REG-01: verify refusals.toml, robot-docs, App I, plan tables & workspace\n\
+           tape-register          GATE-TAPE-01: exercise forecast registry, vintage tape & ledger replay\n\
            asks [check|list]      FMT-ASK-1: check/list upstream asks, --needed-by Mk, and --planted checks\n\
            lab-run [flags]        Run never-shipped LabRuntime harness (fdcare-lab) with 12 fed oracles\n\
            stack <drift|show|pin-bump-dry-run>\n\

@@ -85,6 +85,11 @@
     `DecodedSyntheticDecedent`, `decode_syndec_batch`, `resolve_or_build_fdcare_sealer_bin`,
     `execute_wp14_subcommand`, `execute_wp14_subcommand_in_sandbox` (composes out-of-process `fdcare-sealer`
     `decedent-gen`, `fdcare-world::ops`, `fdcare-world::authz`, and real on-disk `fdcare-ledger` cold replay).
+  - `tape` (`xtask/src/tape.rs`, `BD-033`, `GATE-TAPE-01 (a), (d), (e)`, `e2e:tape-register`):
+    `execute_tape_register_subcommand` (exercises `fdcare-ledger::{forecast, tape, ledger, replay}` across all 7
+    §10.4 lanes, paused StatCan `Stale` read exit `4`, synthetic release resolution from first capture, bit-identical
+    `CELL-FCST` + `CELL-TAPE` replay, and negative defect checks raising `221`, `226`, `228`, `230`, `234`, `238`,
+    `247`).
   - `e2e` (`xtask/src/e2e/{log,script,run,mod}.rs`, `fdcare-cli`-independent): `Step`, `Expect`, `Script`, `PathPat`,
     `RefusalCode`, `Bytes`, `JsonPtr`, `JsonValue`, `StepResult`, `AssertionResult`, `FailedAssertionRef`,
     `StepRecord`, `SummaryRecord`, `IndexRecord`, `LogRecord`, `RunOptions`, `RunOutcome`, `AllRunOutcome`,
@@ -213,7 +218,8 @@
 
 - **Verbs:** Builder commands only (`cargo run -p xtask -- <subcommand>`), not user-facing `fdcare` verbs.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01`
-  (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`,
+  (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-TAPE-01` (`tape-register`,
+  `e2e:tape-register`, `target/test-logs/tape-register.jsonl`), `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`,
   `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
 
 ## Split or Retirement Condition

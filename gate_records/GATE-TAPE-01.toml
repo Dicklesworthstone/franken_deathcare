@@ -1,0 +1,14 @@
+# Gate record for GATE-TAPE-01 (plan §10.4, §10.7, §10.8, §34.3, ADR-LEDGER-10; BD-033).
+
+[gate]
+id = "GATE-TAPE-01"
+version = 1
+milestone = "M0"
+owner = "§10.8"
+bead = "fdc-program-upi.1.35"
+effect = "Blocks (M0 clauses (a), (d), (e): week-1 seven-lane tape manifest, paused StatCan Stale rendering, zero eligible after/overlapping cutoff)"
+outcome = "Passed"
+command = "cargo clippy -j 1 -p fdcare-ledger --all-targets -- -D warnings && cargo test -j 1 -p fdcare-ledger && cargo test -j 1 -p xtask --test tape_register_e2e"
+log_path = "target/test-logs/tape-register.jsonl"
+arithmetic = "clause_a_section_10_4_lanes=7/7 (wonder-provisional-residence, wonder-provisional-occurrence, statcan-13-10-0768, issuer-kpi-sci-carriage, cpi-segd02, tx-crematory-annual, wonder-final-annual) all carrying INV-TAPE-1 fields and FMT-VINTAGE-1 SourceManifest digest references with week1_snapshot_manifest verified; clause_d_statcan_13_10_0768=registered+Stale (plain read exit=4 per ADR-GUARD-03; gate scoring and First resolution refuse 234 exit=6 with zero waiver; fresh capture restores Live exit=0); clause_e_eligible_after_or_overlapping_cutoff=0 across 2500 unit + 3000 integration + 500 e2e Philox4x32-10 seeds (6000 total random registration/cutoff/witness schedules); refusal_fixtures=14/14 active codes verified against RefusalCatalog (220..=230, 234, 238, 247) plus 3 compile_fail doctests (E0451, E0616, E0599) + positive control on ForecastAssessment; cell_fcst_and_cell_tape_replay=bit_identical across 3 ReplayKernels (ForecastRegistryProjectionKernel, TapeProjectionKernel, ForecastProjectionKernel); e2e_tape_register=12/12 steps passed and replay log byte-identical"
+licenses = "BoundedExhaustive over the 7 §10.4 lanes, 14 refusal fixtures (220..=230, 234, 238, 247), 3 ForecastAssessment encapsulation compile_fail proofs, and 10 negative e2e fault cases, plus PropertyUnderGenerator over Philox4x32-10 (L-03) seeds for registration/cutoff/witness timing schedules (ADR-LEDGER-10); makes no claim about live public-source forecasting skill or accuracy on future external releases."

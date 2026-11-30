@@ -1888,6 +1888,99 @@ pub fn why_e2e_script() -> Script {
     }
 }
 
+/// Built-in e2e script `tape-register` (`BD-033`, `GATE-TAPE-01 (a), (d), (e)`):
+///
+/// Exercises forecast registration on a Sim lane, week-1 seven-lane tape manifest (`(a)`),
+/// paused StatCan `13-10-0768` rendering `Stale` exit `4` (`(d)`), synthetic release advancement
+/// and first-capture resolution, zero eligible registrations after/overlapping cutoff (`(e)`),
+/// bit-identical `CELL-FCST` + `CELL-TAPE` ledger replay, and negative defect checks.
+#[must_use]
+pub fn tape_register_e2e_script() -> Script {
+    let mut steps = Vec::new();
+
+    let cycle_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/week1_lanes", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/statcan_state", JsonValue::str("Stale")))
+        .and_then(|e| e.with_json_path("/statcan_read_exit", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/eligible_after_cutoff", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/replay_bit_identical", JsonValue::Bool(true)))
+        .expect("tape-register cycle expectation");
+    steps.push(Step::new(
+        "cycle-register-resolve-replay",
+        vec![
+            "xtask".to_owned(),
+            "tape-register".to_owned(),
+            "--json".to_owned(),
+        ],
+        cycle_expect,
+    ));
+
+    let statcan_expect = Expect::ok()
+        .with_exit(4)
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/lane", JsonValue::str("statcan-13-10-0768")))
+        .and_then(|e| e.with_json_path("/state", JsonValue::str("Stale")))
+        .and_then(|e| e.with_json_path("/read_exit_code", JsonValue::Int(4)))
+        .expect("statcan status stale expectation");
+    steps.push(Step::new(
+        "tape-status-statcan-stale",
+        vec![
+            "xtask".to_owned(),
+            "tape-register".to_owned(),
+            "--case".to_owned(),
+            "status-statcan".to_owned(),
+            "--json".to_owned(),
+        ],
+        statcan_expect,
+    ));
+
+    let negative_cases: &[(&str, u16, i32)] = &[
+        ("backdate-tape", 230, 6),
+        ("overwrite-tape", 230, 6),
+        ("edit-forecast", 230, 6),
+        ("late-registration", 221, 3),
+        ("non-first-snapshot", 234, 6),
+        ("stale-lane-score", 234, 6),
+        ("pooled-authors", 226, 3),
+        ("log-min-mass", 228, 3),
+        ("invalid-null-contract", 247, 3),
+        ("forged-assessment", 238, 8),
+    ];
+
+    for &(case_name, code, exit) in negative_cases {
+        let neg_expect = Expect::ok()
+            .with_exit(exit)
+            .with_refusal(RefusalCode::from_u16(code))
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/case", JsonValue::str(case_name)))
+            .expect("tape-register negative expectation");
+        steps.push(Step::new(
+            format!("negative-{case_name}"),
+            vec![
+                "xtask".to_owned(),
+                "tape-register".to_owned(),
+                "--case".to_owned(),
+                case_name.to_owned(),
+                "--json".to_owned(),
+            ],
+            neg_expect,
+        ));
+    }
+
+    Script {
+        name: "tape-register".to_owned(),
+        description:
+            "BD-033 GATE-TAPE-01 (a)(d)(e): seven-lane week-1 tape, paused StatCan Stale status, forecast register/resolve, bit-identical ledger replay, and negative checks"
+                .to_owned(),
+        world_id: "sim-tape-001".to_owned(),
+        seed: 33,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -1899,6 +1992,7 @@ pub fn registered_scripts() -> Vec<Script> {
         registries_e2e_script(),
         scope_checks_e2e_script(),
         stack_drift_e2e_script(),
+        tape_register_e2e_script(),
         why_e2e_script(),
         workspace_checks_e2e_script(),
         wp14_m0_e2e_script(),

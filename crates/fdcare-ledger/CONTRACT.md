@@ -68,8 +68,28 @@
       `require_ledger_authority` (`243 ProjectionAsAuthority`).
     - Built-in `Exact` projection kernels: `CustodyProjectionKernel`, `ForecastProjectionKernel`,
       `OperationsProjectionKernel`.
-- **Planned later M0 modules (BD-032, BD-033, BD-034, BD-042):** `witness` (git/remote anchor receipts),
-  `forecast` (full `FMT-FCST-1` scoring domain), `tape` (`FMT-TAPE-1` vintage tape), frozen format goldens.
+  - `fdcare-ledger::tape` (`BD-033`, `GATE-TAPE-01 (a), (d)`):
+    - `FMT-TAPE-1` (`b"FDTP"` v1) `TapeEntry` (all `INV-TAPE-1` fields: pull time `captured`, data `vintage`,
+      `population_vintage`, `content_digest`, `terms_digest`, `manifest_digest` referencing `SourceManifest`
+      `FMT-VINTAGE-1` by digest — no second snapshot record), `FMT-RESL-1` (`b"FDLR"` v1) `Resolution`
+      (`First | Restated(u32) | Void(VoidReason)`), `SourceManifestRef`, `Section10Lane` (all 7 §10.4 lanes),
+      `OutcomeVintageRule`, `LaneState` (`Live | Stale { since } | Moved { to }`), `StalenessMonitor { max_age }`
+      (`STALE_READ_EXIT_CODE = 4`), `LaneStatusView`, `Week1SnapshotManifest`, append-only `TapeRegistry`
+      persisted to `CELL-TAPE`, `TapeProjectionKernel` (`Exact`), `populate_section_10_4_week_1_tape`,
+      `TapeRefusal`.
+  - `fdcare-ledger::forecast` (`BD-033`, `GATE-TAPE-01 (e)`):
+    - `FMT-FCST-1` (`b"FDFC"` v1) `ForecastRecord`, `FMT-WITN-1` (`b"FDWT"` v1) `WitnessTimeBound`,
+      `FMT-FASM-1` (`b"FDFA"` v1) encapsulated `ForecastAssessment` (all fields private, zero public
+      constructors/setters, wire decode recomputes at cut and refuses forged computed fields with `238`).
+    - §10.6 domain types: `SlotId`, `PrincipalKind`, `Principal`, `SegmentKey`, `WitnessReceiptId`,
+      `RegistrationRule`, `CutoffRule`, `Ratio`, `LossSpan`, `ScoringRule` (`Log { min_mass }` refuses `< min_mass`
+      at registration with `228`, zero post-resolution clipping), `TestRegime`, `ForecastPurpose`,
+      `NullContract` (`ADR-FCST-08` validation -> `247`), `ForecastDistribution`, `DescriptiveReason`,
+      `Eligibility`, five-field `LaneEvidence` and `CalibrationAssessment` (`ADR-FCST-09`), `Monitor`,
+      `validate_skill_claim_wording` (`229`, `ADR-FCST-10`), `evaluate_eligibility`, `ForecastRegistry`
+      persisted to `CELL-FCST` + `CELL-TAPE`, `ForecastRegistryProjectionKernel` (`Exact`), `ForecastRefusal`.
+- **Planned later M0 modules (BD-032, BD-034, BD-042):** `witness` (git/remote anchor receipts) and frozen
+  format goldens.
 - **Determinism class:** `Exact` / `BitwisePortable` hash-chain, Merkle CAS, OPJ, and replay serialization using
   lifted BLAKE3 (`L-01`).
 
@@ -105,6 +125,18 @@
   anchor strictly preceding the resolution's availability cutoff lower bound before `RecordKind::Resolution` may
   append (`220 UnregisteredForecast`, `221 RegisteredAfterAvailability`); registered forecasts are never edited or
   superseded (`230 ForecastAmendmentForbidden`).
+- **INV-TAPE-1 / G-TAPE (`GATE-TAPE-01 (a), (d)`):** Every release pull appends an immutable `FMT-TAPE-1`
+  `TapeEntry` to `CELL-TAPE` carrying pull time, data vintage, population vintage (where denominators enter),
+  content digest, terms digest, and a digest reference to the single `SourceManifest` (`FMT-VINTAGE-1`); entries
+  are never rewritten or backdated (`230`); endpoint moves append a new entry with `LaneState::Moved { to }`.
+  `ResolutionKind::First` resolves strictly from the vintage rule's first-capture snapshot on a non-stale lane
+  (`234 SourceStale`, exit `6`, zero waiver); plain reads on a stale lane return `Stale` with CLI exit `4`.
+- **INV-FCST-1..6 (`GATE-TAPE-01 (e)`, `ADR-FCST-08..10`):** Idempotent registration by `(question, slot, author)`;
+  zero eligible registrations after or overlapping cutoff (`221` / `Descriptive`); `ForecastAssessment` computed
+  fields are private and wire-verified (`238`); `Log { min_mass }` refuses `< min_mass` on any admissible outcome
+  at registration (`228`, zero post-resolution clipping); scores never pool across authors or lanes (`226`);
+  `NullContract` requires conditional filtration, matching `lambda` sign, and valid error allocation (`247`);
+  void/suppressed slots preserve denominators and require `"on eligible public cells"` wording (`229`).
 - **INV-DET-1:** Replay at the same anchor reproduces bit-identical output digests; any divergence refuses `236
   ReplayDivergence` (exit `8`), naming the first diverging kernel and its `DeterminismClass`.
 - **Layer invariant (§30.5):** Zero direct `asupersync` imports; I/O only through `Store`.
@@ -115,12 +147,36 @@
   `write the TenantDecedentKey only; personal data stay in the tenant vault (INV-P10)`.
 - `FDCARE-REF-216` (`MetadataUnlabelled`, exit `7`): pseudonymous metadata without protected label, purpose, or
   retention class; fix: `attach the protected label, purpose and retention class (ADR-LEDGER-06)`.
-- `FDCARE-REF-220` (`UnregisteredForecast`, exit `3`): resolution attempted without a committed prior
+- `FDCARE-REF-220` (`UnregisteredForecast`, exit `3`): resolution or scoring attempted without a committed prior
   registration; fix: `` `fdcare forecast register …`; past outputs stay `Uncalibrated` ``.
 - `FDCARE-REF-221` (`RegisteredAfterAvailability`, exit `3`): registration timestamp does not strictly precede the
   availability cutoff lower bound; fix: `register before the next release (shown)`.
-- `FDCARE-REF-230` (`ForecastAmendmentForbidden`, exit `6`): attempt to edit, amend, or supersede a registered
-  forecast; fix: `register a separate record on the same question`.
+- `FDCARE-REF-222` (`BaselineMissing`, exit `3`): primary prospective forecast missing required registered baseline;
+  fix: `` `fdcare forecast register … --baseline B` ``.
+- `FDCARE-REF-223` (`PrecisionPolicyUnmet`, exit `3`): lane resolved epochs or clusters below registered precision
+  floor; fix: `wait until registered precision floor is met`.
+- `FDCARE-REF-224` (`HindcastAsProspective`, exit `3`): retroactive hindcast submitted as prospective; fix:
+  `hindcasts admit models only`.
+- `FDCARE-REF-225` (`UnwitnessedForGate`, exit `3`): non-Sim forecast lacks verified witness or cutoff bound; fix:
+  `kept descriptive; witness or cutoff bound missing or overlapping`.
+- `FDCARE-REF-226` (`PooledAuthorsOrLanes`, exit `3`): scoring attempted across multiple authors or lanes; fix:
+  `` `fdcare forecast score <id> --author A` or `--lane L`; never pooled ``.
+- `FDCARE-REF-227` (`MixedTestRegime`, exit `3`): e-process and fixed-n test regimes mixed in one study; fix:
+  `split into an e-process study and a fixed-n study`.
+- `FDCARE-REF-228` (`ScoreOutsideLossSpan`, exit `3`): log-score mass `< min_mass` or score outside declared loss
+  span; fix: `declare a covering span, or an admissible domain, before resolution`.
+- `FDCARE-REF-229` (`SkillClaimWording`, exit `3`): skill claim violates honesty-loop wording (including omitting
+  `"on eligible public cells"` when void slots exist); fix: `use the honesty-loop wording`.
+- `FDCARE-REF-230` (`ForecastAmendmentForbidden`, exit `6`): attempt to edit, amend, supersede a registered
+  forecast, or overwrite/backdate a vintage tape entry; fix: `register a separate record on the same question`.
+- `FDCARE-REF-234` (`SourceStale`, exit `6`): gate-eligible scoring or `First` resolution attempted on a stale lane
+  or non-first snapshot; fix: `` only gate-eligible scoring or resolution refuses; `fdcare tape status --source <id>` ``.
+- `FDCARE-REF-238` (`ForgedComputedField`, exit `8`): wire `ForecastAssessment` computed field (`eligible`,
+  `calibration`, `lane_evidence`) disagreed with ledger recomputation; fix:
+  `colour, state, calibration or eligibility arrived caller-set`.
+- `FDCARE-REF-247` (`NullContractInvalid`, exit `3`): marginal-mean-only filtration, wrong `lambda` sign, or invalid
+  update block/allocation (`ADR-FCST-08`); fix:
+  `declare a conditional null, filtration, λ sign and error allocation (ADR-FCST-08)`.
 - `FDCARE-REF-231` (`StaleBasis` / `WriterConflict` / `SequenceViolation`, exit `6`): stale cross-cell read-version
   vector, competing/stale-fence writer, unhanded-over epoch, or non-contiguous `seq`; fix:
   `recompute at a fresh anchor; names the superseded dependency`.
@@ -155,6 +211,10 @@
 - `GATE-LEDGER-01` licenses strictly a bounded exhaustive claim over the listed crash boundaries and real-filesystem
   restart scenarios plus a property claim under the declared Philox4x32-10 seed generator `0..=999` (`ADR-LEDGER-10`);
   it does not claim arbitrary hardware or unreported mutation classes without extending the corpus.
+- `GATE-TAPE-01 (a), (d), (e)` certifies append-only vintage tape recording, staleness detection on paused lanes,
+  zero eligible registrations after or overlapping cutoff under Philox4x32-10 (`L-03`) seeds `0..3000`, and
+  bit-identical `CELL-FCST`/`CELL-TAPE` replay (`ADR-LEDGER-10`); it makes no claim about live public-source
+  forecasting skill or statistical accuracy on future external releases.
 - Direct-identifier ingress scanning is a defense-in-depth register guard and does not certify statistical
   anonymization (which requires a recorded re-identification assessment per `ADR-LEDGER-06`).
 
@@ -162,8 +222,9 @@
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`).
 - **Consume rows:** None (zero external dependencies; depends solely on `fdcare-core` and `fdcare-claim`).
-- **Lifts:** Consumes `L-01` (`fdcare-core::lift::hash`) and `L-03` (`fdcare-core::lift::philox` in tests) via
-  `fdcare-core`; owns no direct lift files.
+- **Lifts:** Consumes `L-01` (`fdcare-core::lift::hash`), `L-02` (`fdcare-core::lift::det`), `L-03`
+  (`fdcare-core::lift::philox` in tests), and `L-04` (`fdcare-core::lift::eproc`) via `fdcare-core`; owns no direct
+  lift files.
 
 ## Verbs and Gates
 
