@@ -631,7 +631,7 @@ pub fn harness_selftest_script() -> Script {
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/kind", JsonValue::str("pass")))
         .and_then(|e| e.with_json_path("/sealer_score", JsonValue::Int(100)))
-        .unwrap_or_else(|_| Expect::ok());
+        .expect("selftest expectation is well-formed");
 
     let fail_expect = Expect::ok();
 
@@ -640,11 +640,7 @@ pub fn harness_selftest_script() -> Script {
         .with_refusal(RefusalCode::from_u16(308))
         .with_json_path("/ok", JsonValue::Bool(false))
         .and_then(|e| e.with_json_path("/refusal_code", JsonValue::str("FDCARE-REF-308")))
-        .unwrap_or_else(|_| {
-            Expect::ok()
-                .with_exit(7)
-                .with_refusal(RefusalCode::from_u16(308))
-        });
+        .expect("selftest expectation is well-formed");
 
     Script {
         name: "harness-selftest".to_owned(),
@@ -927,4 +923,49 @@ pub fn find_script(name: &str) -> Result<Script, UnknownScriptError> {
         exit_code: 2,
         fix,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn harness_selftest_expectations_include_all_required_json_paths() {
+        let script = harness_selftest_script();
+        assert_eq!(script.steps.len(), 3);
+
+        let pass_paths: Vec<&str> = script.steps[0]
+            .expect
+            .json_paths
+            .iter()
+            .map(|(ptr, _)| ptr.as_str())
+            .collect();
+        assert!(
+            pass_paths.contains(&"/ok"),
+            "selftest-pass missing /ok expectation: {pass_paths:?}"
+        );
+        assert!(
+            pass_paths.contains(&"/kind"),
+            "selftest-pass missing /kind expectation: {pass_paths:?}"
+        );
+        assert!(
+            pass_paths.contains(&"/sealer_score"),
+            "selftest-pass missing /sealer_score expectation: {pass_paths:?}"
+        );
+
+        let refuse_paths: Vec<&str> = script.steps[2]
+            .expect
+            .json_paths
+            .iter()
+            .map(|(ptr, _)| ptr.as_str())
+            .collect();
+        assert!(
+            refuse_paths.contains(&"/ok"),
+            "selftest-refuse missing /ok expectation: {refuse_paths:?}"
+        );
+        assert!(
+            refuse_paths.contains(&"/refusal_code"),
+            "selftest-refuse missing /refusal_code expectation: {refuse_paths:?}"
+        );
+    }
 }
