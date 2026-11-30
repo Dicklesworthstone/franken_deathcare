@@ -1,0 +1,809 @@
+//! Five append-only domain register cells (`CELL-CUST`, `CELL-CASE`, `CELL-SPACE`,
+//! `CELL-CONTRACT`, `CELL-TRUST`) bound directly onto `fdcare-ledger`'s real `CommitSequencer`,
+//! `LedgerWriter`, `CELL-OPJ`, register-before-resolve, and `replay_at_anchor` / `ReplayKernel`
+//! machinery (`BD-049`, plan §12 & §15).
+//!
+//! # Layer law (`S1`, plan §30.5)
+//!
+//! - Depends strictly on `fdcare-core` (S0) and `fdcare-world` (K rank 2) plus local S1 ledger
+//!   storage (`crate::ledger`, `crate::cas`, `crate::replay`).
+//! - Zero reimplementation of hash chains, CRC-32C framing, CAS Merkle trees, `CELL-OPJ`
+//!   linearization, or replay verification: every durable write flows through [`CommitSequencer`]
+//!   and every projection rebuild flows through [`replay_at_anchor`].
+//! - `#![forbid(unsafe_code)]`, zero `asupersync`, zero `serde`, zero ambient I/O (`Store` only).
+
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use fdcare_core::ids::{Digest32, TenantId, WorldKind};
+use fdcare_core::kernelctl::{DeterminismClass, KernelId};
+use fdcare_core::lift::hash::Blake3;
+use fdcare_world::registers::{
+    CaseEvent, ContractEvent, CustodyEvent, NoopRegisterTraceSink, RegisterCellKind,
+    RegisterPayload, RegisterRefusal, SpaceEvent, TrustEvent, WorldRegisterProjection,
+    audit_payload_bytes_for_pii, payload_bytes_digest,
+};
+
+use crate::cas::{MetadataContract, RetentionClass};
+use crate::ledger::{
+    Anchor, CellId, CommitSequencer, CommittedHead, InvariantScopeId, LedgerReader, LedgerRecord,
+    LedgerRefusal, OpjRecoveryReport, OperationId, PlannedCellWrite, RecordKind, RecordTime,
+    SequencedCommitReceipt, SequencedOperationRequest, Store, TraceSink, verify_cell,
+};
+use crate::replay::{
+    ProjectionView, ReplayKernel, ReplayResult, replay_at_anchor, verify_replay_match,
+};
+
+const SINGLE_CELL_KERNEL_DOMAIN: &[u8] = b"FDCARE-LEDGER-REG-SINGLE-CELL-V1\0";
+const FIVE_REG_KERNEL_DOMAIN: &[u8] = b"FDCARE-LEDGER-FIVE-REG-REPLAY-V1\0";
+
+/// The five canonical BD-049 ledger cells in deterministic order.
+pub const FIVE_REGISTER_CELLS: [CellId; 5] = [
+    CellId::Custody,
+    CellId::Case,
+    CellId::Space,
+    CellId::Contract,
+    CellId::Trust,
+];
+
+/// Map a K-layer [`RegisterCellKind`] onto its exact S1 [`CellId`].
+#[must_use]
+pub const fn cell_id_for_register(kind: RegisterCellKind) -> CellId {
+    match kind {
+        RegisterCellKind::Custody => CellId::Custody,
+        RegisterCellKind::Case => CellId::Case,
+        RegisterCellKind::Space => CellId::Space,
+        RegisterCellKind::Contract => CellId::Contract,
+        RegisterCellKind::Trust => CellId::Trust,
+    }
+}
+
+/// Map an S1 [`CellId`] back to its [`RegisterCellKind`], if it is one of the five BD-049 cells.
+#[must_use]
+pub const fn register_kind_for_cell(cell: CellId) -> Option<RegisterCellKind> {
+    match cell {
+        CellId::Custody => Some(RegisterCellKind::Custody),
+        CellId::Case => Some(RegisterCellKind::Case),
+        CellId::Space => Some(RegisterCellKind::Space),
+        CellId::Contract => Some(RegisterCellKind::Contract),
+        CellId::Trust => Some(RegisterCellKind::Trust),
+        _ => None,
+    }
+}
+
+/// Combined refusal type surfacing either a K-layer register invariant refusal (`120..129`,
+/// `130..135`, `140..142`, `175..179`, `215`, `750..754`) or an S1 ledger refusal (`215`, `216`,
+/// `220..221`, `230..236`, `243`, `244`, `248`, `618`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum RegisterLedgerError {
+    Domain(RegisterRefusal),
+    Ledger(LedgerRefusal),
+}
+
+impl RegisterLedgerError {
+    /// Numeric catalogue refusal code from `registries/refusals.toml`.
+    #[must_use]
+    pub const fn code(&self) -> u16 {
+        match self {
+            Self::Domain(r) => r.code(),
+            Self::Ledger(l) => l.code(),
+        }
+    }
+
+    /// Canonical process exit code from `registries/refusal_families.toml`.
+    #[must_use]
+    pub const fn exit_code(&self) -> u8 {
+        match self {
+            Self::Domain(r) => r.exit_code(),
+            Self::Ledger(l) => l.exit_code(),
+        }
+    }
+}
+
+impl fmt::Display for RegisterLedgerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Domain(r) => fmt::Display::fmt(r, f),
+            Self::Ledger(l) => fmt::Display::fmt(l, f),
+        }
+    }
+}
+
+impl std::error::Error for RegisterLedgerError {}
+
+impl From<RegisterRefusal> for RegisterLedgerError {
+    fn from(value: RegisterRefusal) -> Self {
+        Self::Domain(value)
+    }
+}
+
+impl From<LedgerRefusal> for RegisterLedgerError {
+    fn from(value: LedgerRefusal) -> Self {
+        Self::Ledger(value)
+    }
+}
+
+/// Build the exact `ADR-LEDGER-06` / `INV-ID-4` [`MetadataContract`] for a typed register payload,
+/// explicitly binding every persistent pseudonymous key (`CaseId`, `TenantDecedentKey`,
+/// `TenantPartyKey`, `RemainsUnitId`, `TagDigest`) to its registered retention class.
+#[must_use]
+pub fn metadata_for_register_payload(payload: &RegisterPayload) -> MetadataContract {
+    match payload {
+        RegisterPayload::Case(ev) => {
+            let mut m = MetadataContract::protected(
+                "register_cell_case_episode",
+                RetentionClass::StatutoryCustody,
+            );
+            match ev {
+                CaseEvent::OpenEpisode {
+                    provider_case,
+                    decedent,
+                    ..
+                } => {
+                    m.bind_protected_key(&provider_case.case_id);
+                    m.bind_protected_key(decedent);
+                }
+                CaseEvent::UpdateStatus { provider_case, .. }
+                | CaseEvent::LinkTransferReceipt { provider_case, .. } => {
+                    m.bind_protected_key(&provider_case.case_id);
+                }
+            }
+            m
+        }
+        RegisterPayload::Custody(ev) => match ev {
+            CustodyEvent::RegisterCoolerCapacity { .. } => MetadataContract::non_personal(),
+            CustodyEvent::IntakeUnit {
+                unit,
+                provider_case,
+                decedent,
+                tag,
+                ..
+            }
+            | CustodyEvent::ReturnUnit {
+                unit,
+                provider_case,
+                decedent,
+                tag,
+                ..
+            } => {
+                let mut m = MetadataContract::protected(
+                    "register_cell_custody_unit_intake",
+                    RetentionClass::StatutoryCustody,
+                );
+                m.bind_protected_key(unit);
+                m.bind_protected_key(&provider_case.case_id);
+                m.bind_protected_key(decedent);
+                m.bind_protected_key(tag);
+                m
+            }
+            _ => MetadataContract::protected(
+                "register_cell_custody_chain",
+                RetentionClass::StatutoryCustody,
+            ),
+        },
+        RegisterPayload::Space(ev) => match ev {
+            SpaceEvent::DevelopSpace { .. }
+            | SpaceEvent::DesignateSaleable { .. }
+            | SpaceEvent::ImpairSpace { .. }
+            | SpaceEvent::RestoreSpace { .. }
+            | SpaceEvent::CancelRight { .. } => MetadataContract::non_personal(),
+            SpaceEvent::IssueRight { holder, .. } => {
+                let mut m = MetadataContract::protected(
+                    "register_cell_space_right_holder",
+                    RetentionClass::ContractObligation,
+                );
+                m.bind_protected_key(holder);
+                m
+            }
+            SpaceEvent::RecordInterment {
+                provider_case,
+                unit,
+                stage2_tag,
+                ..
+            } => {
+                let mut m = MetadataContract::protected(
+                    "register_cell_space_interment",
+                    RetentionClass::StatutoryCustody,
+                );
+                m.bind_protected_key(&provider_case.case_id);
+                m.bind_protected_key(unit);
+                m.bind_protected_key(stage2_tag);
+                m
+            }
+        },
+        RegisterPayload::Contract(ev) => {
+            let mut m = MetadataContract::protected(
+                "register_cell_contract_obligation",
+                RetentionClass::ContractObligation,
+            );
+            match ev {
+                ContractEvent::ExecuteContract {
+                    purchaser,
+                    beneficiary,
+                    ..
+                } => {
+                    m.bind_protected_key(purchaser);
+                    m.bind_protected_key(beneficiary);
+                }
+                ContractEvent::RecordMaturityMatch {
+                    provider_case,
+                    decedent,
+                    ..
+                } => {
+                    m.bind_protected_key(&provider_case.case_id);
+                    m.bind_protected_key(decedent);
+                }
+                ContractEvent::RecordPayment { .. } | ContractEvent::UpdateStatus { .. } => {}
+            }
+            m
+        }
+        RegisterPayload::Trust(ev) => match ev {
+            TrustEvent::EstablishTrust { .. } | TrustEvent::RecordIncomeOrGain { .. } => {
+                MetadataContract::non_personal()
+            }
+            TrustEvent::RecordDeposit { .. }
+            | TrustEvent::RecordWithdrawal { .. }
+            | TrustEvent::RecordDistribution { .. }
+            | TrustEvent::RecordRefund { .. } => MetadataContract::protected(
+                "register_cell_trust_accounting",
+                RetentionClass::ContractObligation,
+            ),
+        },
+    }
+}
+
+// ============================================================================
+// Exact ReplayKernels for Individual Register Cells and Unified 5-Cell Replay
+// ============================================================================
+
+/// Exact deterministic [`ReplayKernel`] auditing and hashing one specific register cell
+/// (`CELL-CUST`, `CELL-CASE`, `CELL-SPACE`, `CELL-CONTRACT`, or `CELL-TRUST`).
+#[derive(Clone, Debug)]
+pub struct SingleCellRegisterKernel {
+    id: KernelId,
+    cell_kind: RegisterCellKind,
+    target_cell: CellId,
+    expected_next_seq: u64,
+    records_applied: u64,
+    last_record_digest: Digest32,
+    running: Vec<(u64, Digest32, Digest32, Digest32)>,
+}
+
+impl SingleCellRegisterKernel {
+    /// Construct a per-cell deterministic replay kernel for `cell_kind`.
+    #[must_use]
+    pub fn new(cell_kind: RegisterCellKind) -> Self {
+        let name = format!("kernel-ledger-reg-{}", cell_kind.slug());
+        Self {
+            id: KernelId::parse(&name).expect("valid static KernelId"),
+            cell_kind,
+            target_cell: cell_id_for_register(cell_kind),
+            expected_next_seq: 0,
+            records_applied: 0,
+            last_record_digest: Digest32::from_bytes([0u8; 32]),
+            running: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub const fn cell_kind(&self) -> RegisterCellKind {
+        self.cell_kind
+    }
+
+    #[must_use]
+    pub const fn records_applied(&self) -> u64 {
+        self.records_applied
+    }
+
+    #[must_use]
+    pub const fn last_record_digest(&self) -> Digest32 {
+        self.last_record_digest
+    }
+}
+
+impl ReplayKernel for SingleCellRegisterKernel {
+    fn kernel_id(&self) -> &KernelId {
+        &self.id
+    }
+
+    fn determinism_class(&self) -> DeterminismClass {
+        DeterminismClass::Exact
+    }
+
+    fn apply_record(
+        &mut self,
+        record: &LedgerRecord,
+        body_bytes: &[u8],
+    ) -> Result<(), LedgerRefusal> {
+        if record.cell != self.target_cell {
+            return Ok(());
+        }
+        if record.seq != self.expected_next_seq {
+            return Err(LedgerRefusal::StaleBasis {
+                cell: self.target_cell,
+                detail: format!(
+                    "non-contiguous seq on {}: expected {}, found {}",
+                    self.target_cell.canonical_id(),
+                    self.expected_next_seq,
+                    record.seq
+                ),
+            });
+        }
+        audit_payload_bytes_for_pii(self.cell_kind, body_bytes).map_err(|e| {
+            LedgerRefusal::PiiInRegister {
+                cell: self.target_cell,
+                detector: match e {
+                    RegisterRefusal::PiiInRegister { .. } => "register_schema_pii_audit",
+                    _ => "register_pii_audit",
+                },
+            }
+        })?;
+        let payload = RegisterPayload::decode_canonical(body_bytes).map_err(|e| {
+            LedgerRefusal::InvalidInput {
+                detail: format!("invalid {} payload at seq {}: {e}", self.target_cell.canonical_id(), record.seq),
+            }
+        })?;
+        if payload.cell_kind() != self.cell_kind {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!(
+                    "cell mismatch at {}#{}: payload says {}",
+                    self.target_cell.canonical_id(),
+                    record.seq,
+                    payload.cell_kind()
+                ),
+            });
+        }
+        let rec_digest = record.digest()?;
+        let p_digest = payload_bytes_digest(body_bytes);
+        self.running
+            .push((record.seq, rec_digest, record.body, p_digest));
+        self.expected_next_seq = self.expected_next_seq.saturating_add(1);
+        self.records_applied = self.records_applied.saturating_add(1);
+        self.last_record_digest = rec_digest;
+        Ok(())
+    }
+
+    fn state_digest(&self) -> Digest32 {
+        let mut h = Blake3::new();
+        h.update(SINGLE_CELL_KERNEL_DOMAIN);
+        h.update(&[self.cell_kind.tag()]);
+        h.update(&self.records_applied.to_le_bytes());
+        for &(seq, rec_d, body_d, pay_d) in &self.running {
+            h.update(&seq.to_le_bytes());
+            h.update(rec_d.as_bytes());
+            h.update(body_d.as_bytes());
+            h.update(pay_d.as_bytes());
+        }
+        Digest32::from_bytes(h.finalize().0)
+    }
+}
+
+/// Apply-order priority within a single atomic `CELL-OPJ` transaction: `Case` episodes open before
+/// `Space`/`Contract`/`Trust` references and before `Custody` units intake into them.
+const fn cell_apply_priority(kind: RegisterCellKind) -> u8 {
+    match kind {
+        RegisterCellKind::Case => 0,
+        RegisterCellKind::Space => 1,
+        RegisterCellKind::Contract => 2,
+        RegisterCellKind::Trust => 3,
+        RegisterCellKind::Custody => 4,
+    }
+}
+
+#[derive(Clone, Debug)]
+struct StagedReplayEntry {
+    opj_seq: u64,
+    cell: RegisterCellKind,
+    cell_seq: u64,
+    record_digest: Digest32,
+    payload: RegisterPayload,
+}
+
+/// Unified [`ReplayKernel`] that consumes records across all five BD-049 register cells during
+/// [`replay_at_anchor`], linearizes them by `CELL-OPJ` sequence (`(opj_seq, priority, cell_seq)`),
+/// and rebuilds the complete [`WorldRegisterProjection`].
+#[derive(Clone, Debug)]
+pub struct FiveRegisterReplayKernel {
+    id: KernelId,
+    staged: Vec<StagedReplayEntry>,
+}
+
+impl Default for FiveRegisterReplayKernel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FiveRegisterReplayKernel {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            id: KernelId::parse("kernel-ledger-five-reg-proj").expect("valid static KernelId"),
+            staged: Vec::new(),
+        }
+    }
+
+    /// Number of register cell records observed during replay.
+    #[must_use]
+    pub fn staged_count(&self) -> usize {
+        self.staged.len()
+    }
+
+    /// Sort staged records strictly by `CELL-OPJ` linearization order and fold every record into
+    /// a fresh [`WorldRegisterProjection`].
+    pub fn rebuild_projection(&self) -> Result<WorldRegisterProjection, RegisterLedgerError> {
+        let mut ordered = self.staged.clone();
+        ordered.sort_by_key(|e| (e.opj_seq, cell_apply_priority(e.cell), e.cell_seq));
+        let mut proj = WorldRegisterProjection::new();
+        let mut sink = NoopRegisterTraceSink;
+        for entry in &ordered {
+            proj.apply_payload(&entry.payload, &mut sink)?;
+        }
+        Ok(proj)
+    }
+}
+
+impl ReplayKernel for FiveRegisterReplayKernel {
+    fn kernel_id(&self) -> &KernelId {
+        &self.id
+    }
+
+    fn determinism_class(&self) -> DeterminismClass {
+        DeterminismClass::Exact
+    }
+
+    fn apply_record(
+        &mut self,
+        record: &LedgerRecord,
+        body_bytes: &[u8],
+    ) -> Result<(), LedgerRefusal> {
+        let Some(kind) = register_kind_for_cell(record.cell) else {
+            return Ok(());
+        };
+        audit_payload_bytes_for_pii(kind, body_bytes).map_err(|_| LedgerRefusal::PiiInRegister {
+            cell: record.cell,
+            detector: "five_register_replay_pii_guard",
+        })?;
+        let payload = RegisterPayload::decode_canonical(body_bytes).map_err(|e| {
+            LedgerRefusal::InvalidInput {
+                detail: format!(
+                    "cannot decode {}#{}: {e}",
+                    record.cell.canonical_id(),
+                    record.seq
+                ),
+            }
+        })?;
+        if payload.cell_kind() != kind {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!(
+                    "payload kind {} disagrees with ledger cell {}",
+                    payload.cell_kind(),
+                    record.cell.canonical_id()
+                ),
+            });
+        }
+        let opj_seq = record
+            .deps
+            .iter()
+            .find(|&&(c, _)| c == CellId::OperationJournal)
+            .map_or(u64::MAX, |&(_, seq)| seq);
+        let record_digest = record.digest()?;
+        self.staged.push(StagedReplayEntry {
+            opj_seq,
+            cell: kind,
+            cell_seq: record.seq,
+            record_digest,
+            payload,
+        });
+        Ok(())
+    }
+
+    fn state_digest(&self) -> Digest32 {
+        let mut h = Blake3::new();
+        h.update(FIVE_REG_KERNEL_DOMAIN);
+        let mut ordered = self.staged.clone();
+        ordered.sort_by_key(|e| (e.opj_seq, cell_apply_priority(e.cell), e.cell_seq));
+        h.update(&(ordered.len() as u64).to_le_bytes());
+        for e in &ordered {
+            h.update(&e.opj_seq.to_le_bytes());
+            h.update(&[e.cell.tag()]);
+            h.update(&e.cell_seq.to_le_bytes());
+            h.update(e.record_digest.as_bytes());
+        }
+        match self.rebuild_projection() {
+            Ok(proj) => {
+                h.update(&[1u8]);
+                h.update(proj.state_digest().as_bytes());
+            }
+            Err(err) => {
+                h.update(&[0u8]);
+                h.update(&err.code().to_le_bytes());
+            }
+        }
+        Digest32::from_bytes(h.finalize().0)
+    }
+}
+
+// ============================================================================
+// RegisterLedgerEngine: Atomic 5-Cell Operations over Real CommitSequencer
+// ============================================================================
+
+/// High-level register engine executing all five domain register cells (`custody`, `case`,
+/// `space`, `contract`, `trust`) strictly on top of BD-031's real [`CommitSequencer`],
+/// [`LedgerReader`], [`verify_cell`], and [`replay_at_anchor`].
+#[derive(Clone, Debug)]
+pub struct RegisterLedgerEngine {
+    world: WorldKind,
+    sequencer: CommitSequencer,
+    opj_epoch: u64,
+    cell_epochs: BTreeMap<CellId, u64>,
+}
+
+impl RegisterLedgerEngine {
+    /// Create a register engine for `(world, tenant)` pinning `epoch` across `CELL-OPJ` and all
+    /// five register cells.
+    #[must_use]
+    pub fn new(world: WorldKind, tenant: TenantId, epoch: u64) -> Self {
+        let mut seq = CommitSequencer::new(world, tenant, epoch);
+        let mut cell_epochs = BTreeMap::new();
+        for cell in FIVE_REGISTER_CELLS {
+            seq = seq.with_cell_epoch(cell, epoch);
+            cell_epochs.insert(cell, epoch);
+        }
+        Self {
+            world,
+            sequencer: seq,
+            opj_epoch: epoch,
+            cell_epochs,
+        }
+    }
+
+    #[must_use]
+    pub const fn world(&self) -> WorldKind {
+        self.world
+    }
+
+    #[must_use]
+    pub fn reader(&self) -> LedgerReader {
+        let mut reader = LedgerReader::new(self.world)
+            .with_cell_epoch(CellId::OperationJournal, self.opj_epoch);
+        for (&cell, &ep) in &self.cell_epochs {
+            reader = reader.with_cell_epoch(cell, ep);
+        }
+        reader
+    }
+
+    /// Snapshot a dependency-closed [`Anchor`] covering `CELL-OPJ` and every populated cell among
+    /// the five register cells.
+    pub fn snapshot_anchor<S: Store>(
+        &self,
+        store: &mut S,
+        sink: &mut dyn TraceSink,
+    ) -> Result<Anchor, LedgerRefusal> {
+        let mut cells = Vec::with_capacity(FIVE_REGISTER_CELLS.len() + 1);
+        cells.push(CellId::OperationJournal);
+        cells.extend_from_slice(&FIVE_REGISTER_CELLS);
+        self.reader().snapshot_anchor(store, &cells, sink)
+    }
+
+    /// Verify all five register cells (plus `CELL-OPJ`) using BD-031's real [`verify_cell`]
+    /// and return the authenticated [`CommittedHead`] of each cell.
+    pub fn verify_all_cells<S: Store>(
+        &self,
+        store: &mut S,
+        sink: &mut dyn TraceSink,
+    ) -> Result<BTreeMap<RegisterCellKind, Option<CommittedHead>>, LedgerRefusal> {
+        let _ = verify_cell(
+            store,
+            self.world,
+            CellId::OperationJournal,
+            self.opj_epoch,
+            sink,
+        )?;
+        let mut heads = BTreeMap::new();
+        for kind in RegisterCellKind::ALL_FIVE {
+            let cell = cell_id_for_register(kind);
+            let ep = self.cell_epochs.get(&cell).copied().unwrap_or(self.opj_epoch);
+            let rep = verify_cell(store, self.world, cell, ep, sink)?;
+            heads.insert(kind, rep.head);
+        }
+        Ok(heads)
+    }
+
+    /// Deterministically replay all five register cells at `as_of` through BD-031's real
+    /// [`replay_at_anchor`] using five per-cell `SingleCellRegisterKernel`s plus the unified
+    /// `FiveRegisterReplayKernel`, returning both the [`ReplayResult`] and a typed
+    /// [`ProjectionView<WorldRegisterProjection>`] carrying its mandatory high-water mark.
+    pub fn replay_at_anchor<S: Store>(
+        &self,
+        store: &mut S,
+        as_of: &Anchor,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(ReplayResult, ProjectionView<WorldRegisterProjection>), RegisterLedgerError> {
+        let mut k_cust = SingleCellRegisterKernel::new(RegisterCellKind::Custody);
+        let mut k_case = SingleCellRegisterKernel::new(RegisterCellKind::Case);
+        let mut k_space = SingleCellRegisterKernel::new(RegisterCellKind::Space);
+        let mut k_contract = SingleCellRegisterKernel::new(RegisterCellKind::Contract);
+        let mut k_trust = SingleCellRegisterKernel::new(RegisterCellKind::Trust);
+        let mut k_five = FiveRegisterReplayKernel::new();
+
+        let reader = self.reader();
+        let result = replay_at_anchor(
+            store,
+            self.world,
+            as_of,
+            &reader,
+            &mut [
+                &mut k_cust,
+                &mut k_case,
+                &mut k_space,
+                &mut k_contract,
+                &mut k_trust,
+                &mut k_five,
+            ],
+            sink,
+        )?;
+        let projection = k_five.rebuild_projection()?;
+        let view = ProjectionView {
+            projection_name: "five_register_world_projection".to_owned(),
+            state: projection,
+            high_water_mark: result.high_water_mark.clone(),
+            anchor_ref: result.anchor_ref,
+            output_digest: result.combined_digest,
+        };
+        Ok((result, view))
+    }
+
+    /// Execute two independent cold replays at `as_of` and verify bit-identical equality across
+    /// every single cell kernel and the unified projection kernel (`INV-DET-1`, refusal `236`).
+    pub fn verify_bit_identical_replay<S: Store>(
+        &self,
+        store: &mut S,
+        as_of: &Anchor,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(ReplayResult, ProjectionView<WorldRegisterProjection>), RegisterLedgerError> {
+        let (r1, v1) = self.replay_at_anchor(store, as_of, sink)?;
+        let (r2, v2) = self.replay_at_anchor(store, as_of, sink)?;
+        verify_replay_match(&r1, &r2, sink)?;
+        if v1.state != v2.state {
+            return Err(LedgerRefusal::ReplayDivergence {
+                kernel_id: "fdcare-ledger::registers::five_cell_projection".to_owned(),
+                class: DeterminismClass::Exact,
+                expected: v1.state.state_digest(),
+                actual: v2.state.state_digest(),
+            }
+            .into());
+        }
+        Ok((r1, v1))
+    }
+
+    /// Validate and atomically commit one [`RegisterPayload`] onto its owning ledger cell via
+    /// [`CommitSequencer`]. On domain refusal, zero bytes are written to any register cell.
+    pub fn commit_event<S: Store>(
+        &mut self,
+        store: &mut S,
+        op: OperationId,
+        payload: &RegisterPayload,
+        recorded: RecordTime,
+        sink: &mut dyn TraceSink,
+    ) -> Result<SequencedCommitReceipt, RegisterLedgerError> {
+        self.commit_batch_internal(store, op, std::slice::from_ref(payload), recorded, None, sink)
+    }
+
+    /// Validate and atomically commit a multi-cell batch of [`RegisterPayload`] events through
+    /// `CELL-OPJ` and [`CommitSequencer`].
+    pub fn commit_batch<S: Store>(
+        &mut self,
+        store: &mut S,
+        op: OperationId,
+        payloads: &[RegisterPayload],
+        recorded: RecordTime,
+        sink: &mut dyn TraceSink,
+    ) -> Result<SequencedCommitReceipt, RegisterLedgerError> {
+        self.commit_batch_internal(store, op, payloads, recorded, None, sink)
+    }
+
+    /// Same as [`Self::commit_batch`], with deterministic crash injection after `limit` cell
+    /// publications post-`CELL-OPJ` commit (delegating directly to
+    /// [`CommitSequencer::submit_with_crash_after_publishes`]).
+    pub fn commit_batch_with_crash_after_publishes<S: Store>(
+        &mut self,
+        store: &mut S,
+        op: OperationId,
+        payloads: &[RegisterPayload],
+        recorded: RecordTime,
+        max_cell_publishes_before_crash: usize,
+        sink: &mut dyn TraceSink,
+    ) -> Result<SequencedCommitReceipt, RegisterLedgerError> {
+        self.commit_batch_internal(
+            store,
+            op,
+            payloads,
+            recorded,
+            Some(max_cell_publishes_before_crash),
+            sink,
+        )
+    }
+
+    /// Delegate crash recovery directly to [`CommitSequencer::recover_and_republish`].
+    pub fn recover_and_republish<S: Store>(
+        &mut self,
+        store: &mut S,
+        sink: &mut dyn TraceSink,
+    ) -> Result<OpjRecoveryReport, LedgerRefusal> {
+        self.sequencer.recover_and_republish(store, sink)
+    }
+
+    fn commit_batch_internal<S: Store>(
+        &mut self,
+        store: &mut S,
+        op: OperationId,
+        payloads: &[RegisterPayload],
+        recorded: RecordTime,
+        crash_after_publishes: Option<usize>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<SequencedCommitReceipt, RegisterLedgerError> {
+        if payloads.is_empty() {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "commit_batch requires at least one RegisterPayload".to_owned(),
+            }
+            .into());
+        }
+
+        // 1. Snapshot the whole read-version vector across all five register cells.
+        let reads = self
+            .sequencer
+            .snapshot_read_vector(store, &FIVE_REGISTER_CELLS, sink)?;
+
+        // 2. Rebuild authoritative state directly from committed ledger records (`INV-LEDGER-2`).
+        let current_anchor = self.snapshot_anchor(store, sink)?;
+        let (_, view) = self.replay_at_anchor(store, &current_anchor, sink)?;
+        let mut candidate_proj = view.state;
+        let mut reg_sink = NoopRegisterTraceSink;
+
+        // 3. Validate every payload in deterministic apply order before touching the ledger.
+        let mut sorted_indices: Vec<usize> = (0..payloads.len()).collect();
+        sorted_indices.sort_by_key(|&i| (cell_apply_priority(payloads[i].cell_kind()), i));
+        let mut planned_writes = Vec::with_capacity(payloads.len());
+        let mut scopes = Vec::new();
+        for idx in sorted_indices {
+            let p = &payloads[idx];
+            let body_bytes = p.to_canonical_bytes();
+            let _ = candidate_proj.apply_canonical_bytes(p.cell_kind(), &body_bytes, &mut reg_sink)?;
+            let cell = cell_id_for_register(p.cell_kind());
+            let scope_name = format!("register:{}", p.cell_kind().slug());
+            let scope = InvariantScopeId::new(scope_name)?;
+            if !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
+            planned_writes.push(PlannedCellWrite {
+                cell,
+                kind: RecordKind::ClaimCommit,
+                body_bytes,
+                extra_deps: Vec::new(),
+                recorded: recorded.clone(),
+                metadata: metadata_for_register_payload(p),
+            });
+        }
+
+        // 4. Linearize & publish atomically via BD-031's real CommitSequencer (`CELL-OPJ`).
+        let req = SequencedOperationRequest {
+            op,
+            reads,
+            scopes,
+            writes: planned_writes,
+            lease: None,
+            recorded,
+        };
+        let receipt = self.sequencer.submit_with_crash_after_publishes(
+            store,
+            req,
+            |_store, _world| Ok(()),
+            crash_after_publishes,
+            sink,
+        )?;
+        Ok(receipt)
+    }
+}

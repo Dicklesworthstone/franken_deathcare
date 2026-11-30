@@ -18,5 +18,8 @@
 #![forbid(unsafe_code)]
 
 pub mod cas;
+pub mod forecast;
 pub mod ledger;
+pub mod registers;
 pub mod replay;
+pub mod tape;

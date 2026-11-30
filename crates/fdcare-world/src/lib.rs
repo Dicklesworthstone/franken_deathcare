@@ -9,3 +9,4 @@
 
 pub mod authz;
 pub mod ops;
+pub mod registers;

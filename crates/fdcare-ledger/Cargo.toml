@@ -8,8 +8,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# S1 layer (plan §30.5): depends only on S0 (`fdcare-core`) and K (`fdcare-claim`).
+# S1 layer (plan §30.5): depends only on S0 (`fdcare-core`) and K (`fdcare-claim`, `fdcare-world`).
 # Performs I/O strictly through a `Store` trait implemented in layer E (`fdcare-runtime`).
 [dependencies]
 fdcare-core.workspace = true
 fdcare-claim.workspace = true
+fdcare-world.workspace = true

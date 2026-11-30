@@ -9,8 +9,10 @@
 - **Layer:** `K` (rank 2; plan §30.5). Depends only on `fdcare-core` (S0), `fdcare-claim` (K rank 0), and
   `fdcare-law` (K rank 1); Cx-free and `#![forbid(unsafe_code)]`.
 - **Closure:** `main`.
-- **Unlock:** `M0` (BD-002 shell; BD-051 populates `fdcare-world::ops` known-answer kernels for `GATE-OPS-01`;
-  further modules populate across M0–M1; mechanical splits at M2).
+- **Unlock:** `M0` (BD-002 shell; BD-008 populates `fdcare-world::authz`; BD-049 populates `fdcare-world::registers`
+  for the five append-only domain register cells `custody`, `case`, `space`, `contract`, `trust`; BD-051 populates
+  `fdcare-world::ops` known-answer kernels for `GATE-OPS-01`; further modules populate across M0–M1; mechanical
+  splits at M2).
 
 ## Owns and Does Not Own
 
@@ -44,7 +46,26 @@
     `AuthzTraceEvent`, `AuthzTraceSink`, `VecAuthzTraceSink` (non-PII JSONL trace for `e2e:reserved-acts`).
   - Every agent submission against any reserved or `Indeterminate` (deleted/missing) act refuses `340
     ReservedActByAgent` (exit `7`) with fix `fdcare act packet <subject> <ActId>`.
-- **Planned public types & formats (later M0–M2 beads):** Append-only register events and projections (§13–§23),
+- **Implemented M0 module (`fdcare-world::registers`, BD-049):**
+  - Five canonical domain register cells (`FMT-REG-CELL-1`, magic `b"FDRC"`, v1, hand-written little-endian codecs,
+    zero `serde`): `RegisterCellKind::{Custody, Case, Space, Contract, Trust}`, `RegisterPayload`, `ProviderCaseId`
+    (provider-scoped `(OperatorId, CaseId)`), `LineageEventId`, `CaseEvent`, `CustodyEvent`, `CustodyState`,
+    `CustodyLocation`, `RemainsForm`, `DiscrepancyKind`, `SplitChildSpec`, `TransformOutputSpec`, `SpaceEvent`,
+    `ContractEvent`, `ContractStatusTag`, `TrustEvent`, `TrustKindTag`.
+  - Pure deterministic `BTreeMap`-ordered projection kernel (`WorldRegisterProjection`) enforcing one episode per
+    `(OperatorId, TenantDecedentKey)`, acyclic physical-remains lineage DAG (`ADR-CUST-09`), zero-margin bilateral
+    custody & holding-clock guards (`ODR-03`), space/right/interment capacity (`§18`), contract/maturity guards
+    (`§19`), and trust/perpetual-care principal guards (`§20`); no `ActRecord` constructor (enforced by
+    `compile_fail` doctest; BD-050 gate).
+  - §15.2 custody counterexample schedules (`build_s0_s1_s2_schedules`, `S0_S1_S2_SHARED_DAILY_TUPLES =
+    [(3,0,3,2),(1,2,2,2),(0,2,0,0)]`) distinguishing clean `S0` from `S1` (30 h ambient breach `122`) and `S2`
+    (token swap `121`).
+  - Schema & byte PII/T3 audit (`canonical_register_schemas`, `audit_register_schemas`,
+    `audit_payload_bytes_for_pii`), non-PII structured decision tracing (`RegisterTraceEvent`, `RegisterTraceSink`),
+    and typed refusals (`RegisterRefusal::to_refusal` backed by `RefusalCatalog::embedded_m0()`).
+  - Persistence & bit-identical replay bind onto `fdcare-ledger::registers` (`Layer S1`: `RegisterLedgerEngine`,
+    `SingleCellRegisterKernel`, `FiveRegisterReplayKernel` on real `CommitSequencer` + `replay_at_anchor`).
+- **Planned public types & formats (later M0–M2 beads):** Full custody clocks/discrepancy workflows (`BD-050`),
   `FMT-RESERVATION-1`, `FMT-OPS-SWAP-1`, `Discrepancy`, `ConsumerDelivery` (`FMT-UTTER-1`), `CardPin`
   (`FMT-CARDPIN-1`), surface readers (`FMT-SURF-1`), `DecisionCard`, effect FSM types.
 - **Determinism class:** `Exact` for integer retort scheduling (`KA-DC-28`), `i128` trade routing (`KA-DC-31`), and
@@ -63,20 +84,59 @@
 - **INV-P8:** Reserved human acts are unrepresentable as agent actions.
 - **INV-P9 / ADJ-10:** Every consumer-facing byte comes exclusively from `utter` template + typed-slot rendering over
   a published GPL; no per-family price discrimination, grief targeting, or voice cloning.
-- **ODR-03:** Custody-harm margin is 0.
+- **ODR-03 / INV-CUST-1..10 / INV-P10:** Custody-harm margin is 0; every custody transition that could lose, swap,
+  commingle, or double-release a decedent refuses (`120`–`129`, `750`–`754`); lineage DAG is strictly acyclic;
+  provider-scoped `CaseId` allows at most one case episode per `(OperatorId, TenantDecedentKey)`; register cells
+  carry tag digests and opaque IDs only (zero decedent name, calendar date, or T3 field; `215`/`175`).
 - **INV-SCOPE-2 (§30.5):** Boundary modules `authz`, `effects`, and `utter` import only S0, `fdcare-claim`,
   `fdcare-law`, and each other's public types, never sibling world modules; `utter::seal` call sites are restricted.
 - **KILL-ATLAS-1:** Never impute unknown national-atlas numbers (`FDCARE-REF-700`).
 
 ## Refusals with Exit and Fix
 
-- `FDCARE-REF-120` (`CustodyConservation`, exit 3): custody conservation residual detected; fix:
-  `fdcare custody trace --site S --day D`.
+- `FDCARE-REF-120` (`CustodyConservation`, exit 3): custody conservation residual, duplicate case episode, or
+  terminal-unit reuse detected; fix: `fdcare custody trace --site S --day D`.
+- `FDCARE-REF-121` (`IdentityChainBroken`, exit 3): `TagDigest` mismatch / token swap or decedent mismatch; fix:
+  `fdcare act packet <case> IdentityVerified <stage>`.
+- `FDCARE-REF-122` (`HoldingClockExceeded`, exit 3): unrefrigerated duration exceeds holding clock limit; fix:
+  `fdcare deadline list --case C`.
+- `FDCARE-REF-123` (`CoolerOverCapacity`, exit 3): cooler admission exceeds rated bay capacity (`G-HOLD`); fix:
+  `fdcare ops capacity show --site S`.
+- `FDCARE-REF-124` (`DispositionPreconditionIndeterminate`, exit 3): stage-2 identity or precondition missing; fix:
+  `fdcare act status <case>`.
+- `FDCARE-REF-126` (`UnilateralCustodyLeg`, exit 3): unilateral or mismatched bilateral custody leg; fix:
+  `fdcare custody show <case>`.
+- `FDCARE-REF-127` (`DecedentCustodyUnknown`, exit 3): downstream act attempted while unit is `CustodyUnknown`; fix:
+  `fdcare act packet <F-…> DiscrepancyClosed`.
+- `FDCARE-REF-128` (`RightToControlObjectionOpen`, exit 3): release/division blocked by non-expiring `G-OBJECTION`;
+  fix: `fdcare act status <case>`.
+- `FDCARE-REF-129` (`OpenIdentityDiscrepancy`, exit 3): irreversible step blocked by open identity discrepancy; fix:
+  `fdcare discrepancy show <id>`.
+- `FDCARE-REF-130` (`SpaceNotSaleable`, exit 3): space not designated saleable or impaired; fix:
+  `fdcare space propose-saleable`.
+- `FDCARE-REF-134` (`RightDoubleIssue`, exit 3): duplicate active interment right on same space; fix:
+  `fdcare space show <id>`.
+- `FDCARE-REF-135` (`InterOverCapacity`, exit 3): interment slot occupied or exceeds space capacity; fix:
+  choose another right or space.
+- `FDCARE-REF-140` (`TrustDepositShort`, exit 3): invalid or unknown trust deposit; fix:
+  `fdcare trust deposits --due-before D`.
+- `FDCARE-REF-142` (`PrincipalSourceNotPermitted`, exit 3): trust withdrawal or perpetual-care draw invades
+  principal; fix: `fdcare trust draw plan`.
 - `FDCARE-REF-152` (`CapabilityMismatch`, exit 3): retort/equipment capability mismatch (e.g., bariatric case with
   no bariatric-capable retort); fix: `fdcare ops capacity show --class C`.
 - `FDCARE-REF-153` (`InfeasibleItinerary`, exit 3): demand exceeds available internal + trade capacity; returns
   `InfeasibilityWitness` naming demand, capacity, deficit, and affected cases; fix:
   `fdcare ops card <cand> --witness`.
+- `FDCARE-REF-175` (`CohortKeyPiiField`, exit 7): direct identifier inside contract `CohortKey`; fix:
+  age band + sex only.
+- `FDCARE-REF-176` (`PaymentAllocationInvalid`, exit 3): duplicate contract/payment or payment on closed contract;
+  fix: cite a valid award or commitment.
+- `FDCARE-REF-179` (`MaturityMatchUnattested`, exit 3): contract maturity missing performed act attestation; fix:
+  `fdcare preneed match propose`.
+- `FDCARE-REF-215` (`PiiInRegister`, exit 7): decedent name, calendar date, or T3 field in register schema or payload;
+  fix: write `TenantDecedentKey` only (`INV-P10`).
+- `FDCARE-REF-248` (`InvalidInput`, exit 3): malformed `FMT-REG-CELL-1` canonical bytes; fix: supply valid canonical
+  register payload.
 - `FDCARE-REF-301` (`Cross-tenant data`, exit 7): cross-tenant boundary violated; fix: `fdcare coi check <effect>`.
 - `FDCARE-REF-340` (`ReservedActByAgent`, exit 7): agent attempted reserved human act; fix:
   `fdcare act packet <subject> <ActId>`.
@@ -85,6 +145,16 @@
 - `FDCARE-REF-525` (`LayerBackEdge`, exit 8): forbidden upward or cross-boundary import; fix: `move the type down`.
 - `FDCARE-REF-700` (`UnknownAttributeNoNumber`, exit 3): numeric query on unknown atlas attribute; fix:
   `fdcare atlas gaps --attr <a>`.
+- `FDCARE-REF-750` (`ConsumedUnitReused`, exit 3): consumed remains unit reused as input or release; fix:
+  `fdcare custody lineage <unit>`.
+- `FDCARE-REF-751` (`UnauthorizedRemainsSplit`, exit 3): remains split missing named children/destinations; fix:
+  `fdcare act packet <unit> RemainsDivision`.
+- `FDCARE-REF-752` (`UnauthorizedCommingling`, exit 3): cross-decedent unit merge refused; fix:
+  `fdcare custody lineage <unit>`.
+- `FDCARE-REF-753` (`UnitRecipientMismatch`, exit 3): release destination disagrees with `DestinationConstraint`; fix:
+  `fdcare custody units --decedent <key>`.
+- `FDCARE-REF-754` (`LineageIncomplete`, exit 3): orphan unit, duplicate lineage event, or cycle insert in lineage
+  DAG; fix: `fdcare custody lineage <unit>`.
 
 ## No-Claims
 
