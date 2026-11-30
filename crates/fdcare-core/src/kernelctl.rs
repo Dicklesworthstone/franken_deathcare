@@ -358,7 +358,10 @@ impl WorkBudget {
 
     /// Attempt to consume `steps`; fails cleanly without mutating if exceeding `max_steps`.
     pub fn try_consume(&mut self, steps: u64) -> Result<(), u64> {
-        let next = self.consumed_steps.checked_add(steps).ok_or(self.remaining())?;
+        let next = self
+            .consumed_steps
+            .checked_add(steps)
+            .ok_or(self.remaining())?;
         if next > self.max_steps {
             return Err(self.remaining());
         }
@@ -520,18 +523,16 @@ impl KernelRegistry {
             detail: format!("failed to parse lifts.toml: {e}"),
         })?;
 
-        let kernel_rows =
-            load_kernels(&kernels_doc, active_milestone).map_err(|e| {
-                KernelCtlRefusal::InvalidInput {
-                    detail: format!("failed to load kernels.toml rows: {e}"),
-                }
-            })?;
-        let (lift_rows, _) =
-            load_lifts(&lifts_doc, active_milestone).map_err(|e| {
-                KernelCtlRefusal::InvalidInput {
-                    detail: format!("failed to load lifts.toml rows: {e}"),
-                }
-            })?;
+        let kernel_rows = load_kernels(&kernels_doc, active_milestone).map_err(|e| {
+            KernelCtlRefusal::InvalidInput {
+                detail: format!("failed to load kernels.toml rows: {e}"),
+            }
+        })?;
+        let (lift_rows, _) = load_lifts(&lifts_doc, active_milestone).map_err(|e| {
+            KernelCtlRefusal::InvalidInput {
+                detail: format!("failed to load lifts.toml rows: {e}"),
+            }
+        })?;
 
         Self::from_rows(&kernel_rows, &lift_rows)
     }
@@ -737,8 +738,8 @@ mod tests {
 
     fn load_repo_kernel_registry() -> KernelRegistry {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let kernels_toml =
-            std::fs::read_to_string(root.join("registries/kernels.toml")).expect("read kernels.toml");
+        let kernels_toml = std::fs::read_to_string(root.join("registries/kernels.toml"))
+            .expect("read kernels.toml");
         let lifts_toml =
             std::fs::read_to_string(root.join("registries/lifts.toml")).expect("read lifts.toml");
         KernelRegistry::from_toml(&kernels_toml, &lifts_toml, Milestone::M0)
@@ -757,7 +758,11 @@ mod tests {
         assert_eq!(exact.id().as_str(), "kernel-core-exact");
         assert_eq!(exact.determinism(), DeterminismClass::Exact);
         assert!(exact.require_class(DeterminismClass::Exact).is_ok());
-        assert!(exact.require_class(DeterminismClass::BitwisePortable).is_ok());
+        assert!(
+            exact
+                .require_class(DeterminismClass::BitwisePortable)
+                .is_ok()
+        );
 
         let det_l02 = reg
             .lookup("kernel-det-l02")

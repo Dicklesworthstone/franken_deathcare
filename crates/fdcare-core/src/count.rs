@@ -73,7 +73,11 @@ pub enum CountError {
     InvalidBounds { lo: u64, hi: u64 },
     /// WONDER lane violation (`hi > 9` or `lo > hi`, or raw `Observed(1..=9)` on
     /// a WONDER release check): `FDCARE-REF-255` (`WonderSuppressionViolation`, exit `7`).
-    WonderSuppressionViolation { lo: u64, hi: u64, detail: &'static str },
+    WonderSuppressionViolation {
+        lo: u64,
+        hi: u64,
+        detail: &'static str,
+    },
     /// Checked `u64` addition overflowed (never wraps).
     Overflow,
     /// Canonical `FMT-SUPP-CELL-1` binary decode failure.
@@ -167,11 +171,7 @@ impl CountCell {
     /// Construct a suppressed interval validated for `lane`.
     ///
     /// On `CountLane::Wonder`, rejects `lo > hi` and `hi > 9` with refusal `255`.
-    pub fn suppressed_for_lane(
-        lo: u64,
-        hi: u64,
-        lane: CountLane,
-    ) -> Result<Self, CountError> {
+    pub fn suppressed_for_lane(lo: u64, hi: u64, lane: CountLane) -> Result<Self, CountError> {
         if lo > hi {
             return match lane {
                 CountLane::General => Err(CountError::InvalidBounds { lo, hi }),
@@ -335,7 +335,10 @@ impl CountCell {
     ) -> Result<(Self, &[u8]), CountError> {
         if input.len() < 7 {
             return Err(CountError::CanonicalDecode {
-                detail: format!("truncated header: need at least 7 bytes, got {}", input.len()),
+                detail: format!(
+                    "truncated header: need at least 7 bytes, got {}",
+                    input.len()
+                ),
             });
         }
         if input[..4] != FMT_SUPP_CELL_MAGIC {
@@ -384,7 +387,7 @@ impl CountCell {
             other => {
                 return Err(CountError::CanonicalDecode {
                     detail: format!("unknown CountCell tag {other}"),
-                })
+                });
             }
         };
         Ok((cell, rest))
@@ -469,8 +472,8 @@ mod tests {
         assert_eq!(
             obs_max_bytes,
             [
-                0x46, 0x44, 0x53, 0x43, 0x01, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                0xff, 0xff
+                0x46, 0x44, 0x53, 0x43, 0x01, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff
             ]
         );
         assert_eq!(
@@ -488,8 +491,8 @@ mod tests {
         assert_eq!(
             supp09_bytes,
             [
-                0x46, 0x44, 0x53, 0x43, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0,
-                0, 0, 0
+                0x46, 0x44, 0x53, 0x43, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0,
+                0, 0
             ]
         );
         assert_eq!(
@@ -582,9 +585,8 @@ mod tests {
             err_gen,
             CountError::InvalidBounds { lo: 10, hi: 0 }
         ));
-        let err_wonder =
-            CountCell::from_canonical_bytes_for_lane(&inverted, CountLane::Wonder)
-                .expect_err("10 > 0 wonder");
+        let err_wonder = CountCell::from_canonical_bytes_for_lane(&inverted, CountLane::Wonder)
+            .expect_err("10 > 0 wonder");
         assert_eq!(err_wonder.refusal_code(), Some(255));
         assert_eq!(err_wonder.exit_code(), Some(7));
 
@@ -603,9 +605,11 @@ mod tests {
         // Release check: Observed(0) and Observed(10) allowed, Observed(1..=9) refuses 255.
         assert!(CountCell::observed(0).validate_wonder_release().is_ok());
         assert!(CountCell::observed(10).validate_wonder_release().is_ok());
-        assert!(CountCell::wonder_suppressed()
-            .validate_wonder_release()
-            .is_ok());
+        assert!(
+            CountCell::wonder_suppressed()
+                .validate_wonder_release()
+                .is_ok()
+        );
         for raw in 1..=9 {
             let err = CountCell::observed(raw)
                 .validate_wonder_release()
@@ -640,7 +644,9 @@ mod tests {
         // Truncated observed / suppressed payloads
         let obs = CountCell::observed(42).to_canonical_bytes().expect("ok");
         assert!(CountCell::from_canonical_bytes(&obs[..10]).is_err());
-        let supp = CountCell::wonder_suppressed().to_canonical_bytes().expect("ok");
+        let supp = CountCell::wonder_suppressed()
+            .to_canonical_bytes()
+            .expect("ok");
         assert!(CountCell::from_canonical_bytes(&supp[..16]).is_err());
 
         // Trailing bytes rejected

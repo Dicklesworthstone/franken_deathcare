@@ -25,7 +25,9 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::{Add, Sub};
 
-use crate::money::{FaUnitRef, MoneyBasis, Rounding, RoundingAudit, RoundingRule, round_rational_i128};
+use crate::money::{
+    FaUnitRef, MoneyBasis, Rounding, RoundingAudit, RoundingRule, round_rational_i128,
+};
 
 /// Maximum decimal scale accepted by [`ExactQty`] so `10_i128.pow(scale)` always
 /// leaves wide headroom for exact integer arithmetic.
@@ -238,11 +240,9 @@ impl fmt::Display for UnitRefusal {
                 f,
                 "money basis field '{field}' differs: left={left_basis} vs right={right_basis}"
             ),
-            Self::UndeclaredRounding { site, reason } => write!(
-                f,
-                "rounding site '{site}': {reason} (fix: {})",
-                self.fix()
-            ),
+            Self::UndeclaredRounding { site, reason } => {
+                write!(f, "rounding site '{site}': {reason} (fix: {})", self.fix())
+            }
         }
     }
 }
@@ -387,7 +387,10 @@ define_basis!(CollectedBasis, "Money::Collected");
 define_basis!(WholesaleBasis, "Money::Wholesale");
 define_basis!(StatutoryBasis, "Money::Statutory");
 define_basis!(TrustCarryingCostBasis, "Money::TrustCarrying::Cost");
-define_basis!(TrustCarryingFairValueBasis, "Money::TrustCarrying::FairValue");
+define_basis!(
+    TrustCarryingFairValueBasis,
+    "Money::TrustCarrying::FairValue"
+);
 define_basis!(CostAtFulfilmentBasis, "Money::CostAtFulfilment");
 
 // Area, routing, temperature, length, mass, clock bases
@@ -503,10 +506,7 @@ impl<D: Dim, B: Basis> Qty<D, B, i128> {
     /// Construct an exact integer-backed `Qty`.
     #[must_use]
     pub const fn from_int(v: i128) -> Self {
-        Self {
-            v,
-            _p: PhantomData,
-        }
+        Self { v, _p: PhantomData }
     }
 }
 
@@ -674,13 +674,13 @@ impl ExactRational {
                 site: "ExactRational::checked_add".to_string(),
                 reason: "i128 overflow summing numerators".to_string(),
             })?;
-        let den = self
-            .den
-            .checked_mul(left_mul)
-            .ok_or_else(|| UnitRefusal::UndeclaredRounding {
-                site: "ExactRational::checked_add".to_string(),
-                reason: "i128 overflow in denominator".to_string(),
-            })?;
+        let den =
+            self.den
+                .checked_mul(left_mul)
+                .ok_or_else(|| UnitRefusal::UndeclaredRounding {
+                    site: "ExactRational::checked_add".to_string(),
+                    reason: "i128 overflow in denominator".to_string(),
+                })?;
         Self::new(num, den)
     }
 
@@ -706,18 +706,18 @@ impl ExactRational {
         }
         let g1 = gcd_u128(self.num.unsigned_abs(), rhs.den.unsigned_abs()) as i128;
         let g2 = gcd_u128(rhs.num.unsigned_abs(), self.den.unsigned_abs()) as i128;
-        let num = (self.num / g1)
-            .checked_mul(rhs.num / g2)
-            .ok_or_else(|| UnitRefusal::UndeclaredRounding {
+        let num = (self.num / g1).checked_mul(rhs.num / g2).ok_or_else(|| {
+            UnitRefusal::UndeclaredRounding {
                 site: "ExactRational::checked_mul".to_string(),
                 reason: "i128 multiplication overflow in numerator".to_string(),
-            })?;
-        let den = (self.den / g2)
-            .checked_mul(rhs.den / g1)
-            .ok_or_else(|| UnitRefusal::UndeclaredRounding {
+            }
+        })?;
+        let den = (self.den / g2).checked_mul(rhs.den / g1).ok_or_else(|| {
+            UnitRefusal::UndeclaredRounding {
                 site: "ExactRational::checked_mul".to_string(),
                 reason: "i128 multiplication overflow in denominator".to_string(),
-            })?;
+            }
+        })?;
         Self::new(num, den)
     }
 
@@ -1140,13 +1140,13 @@ impl ExactQty {
             return Ok(self.clone());
         }
         let factor = pow10_i128(target_scale - self.scale)?;
-        let mantissa = self
-            .mantissa
-            .checked_mul(factor)
-            .ok_or_else(|| UnitRefusal::UndeclaredRounding {
-                site: "ExactQty::rescale_up".to_string(),
-                reason: "i128 overflow scaling mantissa".to_string(),
-            })?;
+        let mantissa =
+            self.mantissa
+                .checked_mul(factor)
+                .ok_or_else(|| UnitRefusal::UndeclaredRounding {
+                    site: "ExactQty::rescale_up".to_string(),
+                    reason: "i128 overflow scaling mantissa".to_string(),
+                })?;
         Self::new(mantissa, target_scale, self.unit.clone())
     }
 
@@ -1188,13 +1188,13 @@ impl ExactQty {
         let target_scale = self.scale.max(rhs.scale);
         let a = self.rescale_up(target_scale)?;
         let b = rhs.rescale_up(target_scale)?;
-        let sum = a
-            .mantissa
-            .checked_add(b.mantissa)
-            .ok_or_else(|| UnitRefusal::UndeclaredRounding {
-                site: "ExactQty::checked_add".to_string(),
-                reason: "i128 addition overflow".to_string(),
-            })?;
+        let sum =
+            a.mantissa
+                .checked_add(b.mantissa)
+                .ok_or_else(|| UnitRefusal::UndeclaredRounding {
+                    site: "ExactQty::checked_add".to_string(),
+                    reason: "i128 addition overflow".to_string(),
+                })?;
         Self::new(sum, target_scale, self.unit.clone())
     }
 
@@ -1210,13 +1210,13 @@ impl ExactQty {
         let target_scale = self.scale.max(rhs.scale);
         let a = self.rescale_up(target_scale)?;
         let b = rhs.rescale_up(target_scale)?;
-        let diff = a
-            .mantissa
-            .checked_sub(b.mantissa)
-            .ok_or_else(|| UnitRefusal::UndeclaredRounding {
-                site: "ExactQty::checked_sub".to_string(),
-                reason: "i128 subtraction overflow".to_string(),
-            })?;
+        let diff =
+            a.mantissa
+                .checked_sub(b.mantissa)
+                .ok_or_else(|| UnitRefusal::UndeclaredRounding {
+                    site: "ExactQty::checked_sub".to_string(),
+                    reason: "i128 subtraction overflow".to_string(),
+                })?;
         Self::new(diff, target_scale, self.unit.clone())
     }
 
@@ -1305,12 +1305,13 @@ pub(crate) fn round_f64_to_scaled_i128(
     //   if exp2 >= 0: integer = sig * 10^scale * 2^exp2, rem = 0
     //   if exp2 < 0:  num = sig * 10^scale, den = 2^(-exp2)
     let p10 = pow10_i128(scale)? as u128;
-    let base_num = u128::from(sig)
-        .checked_mul(p10)
-        .ok_or_else(|| UnitRefusal::UndeclaredRounding {
-            site: "round_f64_to_scaled_i128".to_string(),
-            reason: "u128 overflow scaling f64 significand".to_string(),
-        })?;
+    let base_num =
+        u128::from(sig)
+            .checked_mul(p10)
+            .ok_or_else(|| UnitRefusal::UndeclaredRounding {
+                site: "round_f64_to_scaled_i128".to_string(),
+                reason: "u128 overflow scaling f64 significand".to_string(),
+            })?;
 
     if exp2 >= 0 {
         let shift = exp2 as u32;
@@ -1430,13 +1431,19 @@ pub mod constants {
     /// Exact meters per international foot (`381 / 1250 = 0.3048`).
     #[must_use]
     pub const fn meters_per_foot() -> ExactRational {
-        ExactRational { num: 381, den: 1250 }
+        ExactRational {
+            num: 381,
+            den: 1250,
+        }
     }
 
     /// Exact international feet per meter (`1250 / 381`).
     #[must_use]
     pub const fn feet_per_meter() -> ExactRational {
-        ExactRational { num: 1250, den: 381 }
+        ExactRational {
+            num: 1250,
+            den: 381,
+        }
     }
 
     /// Exact kilograms per avoirdupois pound (`45_359_237 / 100_000_000 = 0.45359237`).
@@ -2276,10 +2283,7 @@ impl QuantityKind {
                 }
                 Ok(())
             }
-            (
-                Self::Quantile { p_bps: p1, of: o1 },
-                Self::Quantile { p_bps: p2, of: o2 },
-            ) => {
+            (Self::Quantile { p_bps: p1, of: o1 }, Self::Quantile { p_bps: p2, of: o2 }) => {
                 if p1 != p2 {
                     return Err(UnitRefusal::BasisMismatch {
                         field: "quantile.p_bps",
@@ -2351,9 +2355,18 @@ impl fmt::Display for EntitySupport {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum TemporalSupport {
     Instant,
-    MmwrWeek { year: i16, week: u8 },
-    SourceWeek { source: String, label: String },
-    CalendarMonth { year: i16, month: u8 },
+    MmwrWeek {
+        year: i16,
+        week: u8,
+    },
+    SourceWeek {
+        source: String,
+        label: String,
+    },
+    CalendarMonth {
+        year: i16,
+        month: u8,
+    },
     CalendarYear(i16),
     ContractLife {
         contract_id: String,
@@ -2429,7 +2442,9 @@ impl SupportDescriptor {
                         allocation_rule: None,
                         ..
                     },
-                ) => "contract life requires a registered allocation rule to map to calendar periods",
+                ) => {
+                    "contract life requires a registered allocation rule to map to calendar periods"
+                }
                 _ => "temporal support mismatch",
             };
             return Err(UnitRefusal::SupportMismatch {
@@ -2580,10 +2595,12 @@ impl TaggedQty {
     /// Attempt an unweighted arithmetic mean — always refuses `103 NonAdditiveAggregate`
     /// for ratios, probabilities, shares, quantiles, categories, temperatures, and drive times.
     pub fn unweighted_mean(items: &[Self]) -> Result<ExactRational, UnitRefusal> {
-        let first = items.first().ok_or_else(|| UnitRefusal::NonAdditiveAggregate {
-            kind: "Empty".to_string(),
-            mix_rule_hint: "cannot compute mean of empty slice",
-        })?;
+        let first = items
+            .first()
+            .ok_or_else(|| UnitRefusal::NonAdditiveAggregate {
+                kind: "Empty".to_string(),
+                mix_rule_hint: "cannot compute mean of empty slice",
+            })?;
         if !first.kind.is_additive() {
             return Err(UnitRefusal::NonAdditiveAggregate {
                 kind: first.kind.variant_name().to_string(),
@@ -2615,10 +2632,12 @@ pub fn weighted_mean_ratio(
     pairs: &[(TaggedQty, TaggedQty)],
 ) -> Result<(ExactRational, ExactRational), UnitRefusal> {
     let (first_ratio, first_weight) =
-        pairs.first().ok_or_else(|| UnitRefusal::NonAdditiveAggregate {
-            kind: "EmptyRatioSet".to_string(),
-            mix_rule_hint: "at least one (ratio, weight) pair required",
-        })?;
+        pairs
+            .first()
+            .ok_or_else(|| UnitRefusal::NonAdditiveAggregate {
+                kind: "EmptyRatioSet".to_string(),
+                mix_rule_hint: "at least one (ratio, weight) pair required",
+            })?;
     let (expected_num, expected_den) = match &first_ratio.kind {
         QuantityKind::Ratio { num, den } => (num.as_ref(), den.as_ref()),
         other => {
@@ -2735,13 +2754,15 @@ mod tests {
 
         // ft -> m -> ft round-trip within 1 unit of declared scale 6
         let ft_orig = ExactQty::parse_decimal("12.500000", UnitRef::feet()).unwrap();
-        let (meters, _) = constants::convert_definitional(&ft_orig, &UnitRef::meters(), &r6).unwrap();
+        let (meters, _) =
+            constants::convert_definitional(&ft_orig, &UnitRef::meters(), &r6).unwrap();
         let (ft_back, _) = constants::convert_definitional(&meters, &UnitRef::feet(), &r6).unwrap();
         assert!((ft_back.mantissa() - ft_orig.mantissa()).abs() <= 1);
 
         // lb -> kg -> lb round-trip within 1 unit of declared scale 6
         let lb_orig = ExactQty::parse_decimal("185.250000", UnitRef::pounds()).unwrap();
-        let (kg, _) = constants::convert_definitional(&lb_orig, &UnitRef::kilograms(), &r6).unwrap();
+        let (kg, _) =
+            constants::convert_definitional(&lb_orig, &UnitRef::kilograms(), &r6).unwrap();
         let (lb_back, _) = constants::convert_definitional(&kg, &UnitRef::pounds(), &r6).unwrap();
         assert!((lb_back.mantissa() - lb_orig.mantissa()).abs() <= 1);
 
@@ -2795,14 +2816,18 @@ mod tests {
         // 40/9 = 4.44444... ; [40/9, 40/9] rounded outward to 2dp must be [4.44, 4.45]
         let x = ExactRational::new(40, 9).unwrap();
         let iv = ExactInterval::closed(x, x).unwrap();
-        let (lo, hi) = iv.round_outward(2, UnitRef::deg_c(), "test.outward").unwrap();
+        let (lo, hi) = iv
+            .round_outward(2, UnitRef::deg_c(), "test.outward")
+            .unwrap();
         assert_eq!(lo.to_decimal_string(), "4.44");
         assert_eq!(hi.to_decimal_string(), "4.45");
 
         // Negative interval [-40/9, -40/9] rounded outward to 2dp must be [-4.45, -4.44]
         let nx = ExactRational::new(-40, 9).unwrap();
         let niv = ExactInterval::closed(nx, nx).unwrap();
-        let (nlo, nhi) = niv.round_outward(2, UnitRef::deg_c(), "test.outward_neg").unwrap();
+        let (nlo, nhi) = niv
+            .round_outward(2, UnitRef::deg_c(), "test.outward_neg")
+            .unwrap();
         assert_eq!(nlo.to_decimal_string(), "-4.45");
         assert_eq!(nhi.to_decimal_string(), "-4.44");
     }
@@ -2820,11 +2845,15 @@ mod tests {
 
         // Scientific notation and malformed decimals refused
         assert_eq!(
-            ExactQty::parse_decimal("1e5", UnitRef::count()).unwrap_err().code(),
+            ExactQty::parse_decimal("1e5", UnitRef::count())
+                .unwrap_err()
+                .code(),
             107
         );
         assert_eq!(
-            ExactQty::parse_decimal("12.", UnitRef::count()).unwrap_err().code(),
+            ExactQty::parse_decimal("12.", UnitRef::count())
+                .unwrap_err()
+                .code(),
             107
         );
 

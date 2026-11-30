@@ -37,7 +37,9 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::OnceLock;
 
-use crate::ids::{AnchorEntry, AnchorRef, ContractId, Digest32, EditionId, RuleRef, SourceId, VintageRef};
+use crate::ids::{
+    AnchorEntry, AnchorRef, ContractId, Digest32, EditionId, RuleRef, SourceId, VintageRef,
+};
 use crate::money::AsOfInstant;
 use crate::registry::{TomlValue, parse_toml};
 use crate::units::{BoundEval, BoundIndeterminate, ExactRational, TempScale, TemperatureReading};
@@ -83,7 +85,10 @@ pub fn pinned_tzdata_version() -> &'static str {
 /// Return all pinned IANA zone identifiers available in S0 (`FD-TZDATA-00`).
 #[must_use]
 pub fn pinned_zone_ids() -> Vec<&'static str> {
-    tz_database().map_or_else(|_| Vec::new(), |db| db.zones.keys().map(String::as_str).collect())
+    tz_database().map_or_else(
+        |_| Vec::new(),
+        |db| db.zones.keys().map(String::as_str).collect(),
+    )
 }
 
 // ============================================================================
@@ -373,7 +378,10 @@ impl DcInstant {
 
     /// Convert this instant into a local [`CivilDateTime`] and [`UtcOffset`] in `zone`
     /// using only pinned `FD-TZDATA-00` transitions.
-    pub fn to_civil_in_zone(self, zone: &ZoneRef) -> Result<(CivilDateTime, UtcOffset), TimeRefusal> {
+    pub fn to_civil_in_zone(
+        self,
+        zone: &ZoneRef,
+    ) -> Result<(CivilDateTime, UtcOffset), TimeRefusal> {
         CivilDateTime::from_instant(self, zone.clone())
     }
 }
@@ -757,7 +765,8 @@ impl CivilDate {
         let m = if mp < 10 { mp + 3 } else { mp - 9 };
         let y = if m <= 2 { y_base + 1 } else { y_base };
 
-        let y_i16 = i16::try_from(y).map_err(|_| overflow_err("CivilDate year out of i16 range"))?;
+        let y_i16 =
+            i16::try_from(y).map_err(|_| overflow_err("CivilDate year out of i16 range"))?;
         let m_u8 = u8::try_from(m).map_err(|_| overflow_err("CivilDate month"))?;
         let d_u8 = u8::try_from(d).map_err(|_| overflow_err("CivilDate day"))?;
         Self::new(y_i16, m_u8, d_u8)
@@ -997,7 +1006,10 @@ impl ZoneRef {
     }
 
     /// Resolve the active `(UtcOffset, is_dst, abbreviation)` at exact UTC instant `instant`.
-    pub fn offset_at(&self, instant: DcInstant) -> Result<(UtcOffset, bool, &'static str), TimeRefusal> {
+    pub fn offset_at(
+        &self,
+        instant: DcInstant,
+    ) -> Result<(UtcOffset, bool, &'static str), TimeRefusal> {
         let db = tz_database()?;
         let zone = db
             .zones
@@ -1010,7 +1022,13 @@ impl ZoneRef {
             })?;
         let (utc_sec, _) = instant.to_secs_and_subsec_micros();
         let state = zone.state_at_utc(utc_sec)?;
-        Ok((UtcOffset { seconds: state.offset_sec }, state.is_dst, state.abbr))
+        Ok((
+            UtcOffset {
+                seconds: state.offset_sec,
+            },
+            state.is_dst,
+            state.abbr,
+        ))
     }
 }
 
@@ -1256,23 +1274,22 @@ fn load_pinned_tzdata() -> Result<TzDatabase, TimeRefusal> {
                     .as_str()
                     .ok_or_else(|| tzdata_corrupt(format!("zone '{id}' non-string transition")))?;
                 let mut parts = s.split(':');
-                let at_utc_sec: i64 = parts
-                    .next()
-                    .and_then(|p| p.parse().ok())
-                    .ok_or_else(|| tzdata_corrupt(format!("zone '{id}' bad transition utc '{s}'")))?;
-                let offset_sec: i32 = parts
-                    .next()
-                    .and_then(|p| p.parse().ok())
-                    .ok_or_else(|| tzdata_corrupt(format!("zone '{id}' bad transition off '{s}'")))?;
+                let at_utc_sec: i64 =
+                    parts.next().and_then(|p| p.parse().ok()).ok_or_else(|| {
+                        tzdata_corrupt(format!("zone '{id}' bad transition utc '{s}'"))
+                    })?;
+                let offset_sec: i32 =
+                    parts.next().and_then(|p| p.parse().ok()).ok_or_else(|| {
+                        tzdata_corrupt(format!("zone '{id}' bad transition off '{s}'"))
+                    })?;
                 let is_dst = parts
                     .next()
                     .ok_or_else(|| tzdata_corrupt(format!("zone '{id}' missing dst flag '{s}'")))?
                     == "1";
-                let abbr = intern_abbr(
-                    parts
-                        .next()
-                        .ok_or_else(|| tzdata_corrupt(format!("zone '{id}' missing abbr '{s}'")))?,
-                );
+                let abbr =
+                    intern_abbr(parts.next().ok_or_else(|| {
+                        tzdata_corrupt(format!("zone '{id}' missing abbr '{s}'"))
+                    })?);
                 transitions.push(TzTransition {
                     at_utc_sec,
                     state: TzState {
@@ -1319,7 +1336,10 @@ fn load_pinned_tzdata() -> Result<TzDatabase, TimeRefusal> {
 }
 
 impl TzZoneData {
-    fn posix_year_transitions(&self, year: i16) -> Result<Option<(TzTransition, TzTransition)>, TimeRefusal> {
+    fn posix_year_transitions(
+        &self,
+        year: i16,
+    ) -> Result<Option<(TzTransition, TzTransition)>, TimeRefusal> {
         if !self.posix.has_dst {
             return Ok(None);
         }
@@ -1357,7 +1377,9 @@ impl TzZoneData {
     fn state_at_utc(&self, utc_sec: i64) -> Result<TzState, TimeRefusal> {
         if let Some(last) = self.transitions.last() {
             if utc_sec < last.at_utc_sec || !self.posix.has_dst {
-                let idx = self.transitions.partition_point(|tr| tr.at_utc_sec <= utc_sec);
+                let idx = self
+                    .transitions
+                    .partition_point(|tr| tr.at_utc_sec <= utc_sec);
                 return Ok(if idx == 0 {
                     self.initial
                 } else {
@@ -1389,9 +1411,15 @@ impl TzZoneData {
         }
     }
 
-    fn transitions_near_utc(&self, lo_utc: i64, hi_utc: i64) -> Result<Vec<(i64, TzState, TzState)>, TimeRefusal> {
+    fn transitions_near_utc(
+        &self,
+        lo_utc: i64,
+        hi_utc: i64,
+    ) -> Result<Vec<(i64, TzState, TzState)>, TimeRefusal> {
         let mut out = Vec::new();
-        let start_idx = self.transitions.partition_point(|tr| tr.at_utc_sec < lo_utc);
+        let start_idx = self
+            .transitions
+            .partition_point(|tr| tr.at_utc_sec < lo_utc);
         for (offset, tr) in self.transitions[start_idx..].iter().enumerate() {
             if tr.at_utc_sec > hi_utc {
                 break;
@@ -1494,7 +1522,10 @@ impl CivilDateTime {
 
     /// Convert an exact UTC [`DcInstant`] into its local [`CivilDateTime`] and active [`UtcOffset`]
     /// (discarding sub-second microseconds; call [`DcInstant::to_secs_and_subsec_micros`] if needed).
-    pub fn from_instant(instant: DcInstant, zone: ZoneRef) -> Result<(Self, UtcOffset), TimeRefusal> {
+    pub fn from_instant(
+        instant: DcInstant,
+        zone: ZoneRef,
+    ) -> Result<(Self, UtcOffset), TimeRefusal> {
         let (offset, _, _) = zone.offset_at(instant)?;
         let (utc_sec, _) = instant.to_secs_and_subsec_micros();
         let local_sec = utc_sec
@@ -1581,7 +1612,9 @@ impl CivilDateTime {
                 let fallback_before = tz.state_at_utc(lo_utc)?;
                 let fallback_after = tz.state_at_utc(hi_utc)?;
                 Ok(LocalResolution::NonexistentGap {
-                    transition: DcInstant::from_secs(local_naive_sec - i64::from(fallback_before.offset_sec))?,
+                    transition: DcInstant::from_secs(
+                        local_naive_sec - i64::from(fallback_before.offset_sec),
+                    )?,
                     before_offset: UtcOffset {
                         seconds: fallback_before.offset_sec,
                     },
@@ -1614,15 +1647,17 @@ impl CivilDateTime {
                     self, self.zone, before_offset, after_offset
                 ),
             }),
-            LocalResolution::AmbiguousFold { earlier, later } => Err(TimeRefusal::CalendarMismatch {
-                zone: self.zone.as_str().to_string(),
-                local_stamp: self.to_string(),
-                kind: CalendarMismatchKind::AmbiguousFoldWithoutOffset,
-                detail: format!(
-                    "local stamp {} is ambiguous in {} without explicit UTC offset (candidates {} and {})",
-                    self, self.zone, earlier.1, later.1
-                ),
-            }),
+            LocalResolution::AmbiguousFold { earlier, later } => {
+                Err(TimeRefusal::CalendarMismatch {
+                    zone: self.zone.as_str().to_string(),
+                    local_stamp: self.to_string(),
+                    kind: CalendarMismatchKind::AmbiguousFoldWithoutOffset,
+                    detail: format!(
+                        "local stamp {} is ambiguous in {} without explicit UTC offset (candidates {} and {})",
+                        self, self.zone, earlier.1, later.1
+                    ),
+                })
+            }
         }
     }
 
@@ -1630,7 +1665,10 @@ impl CivilDateTime {
     ///
     /// Succeeds for a fall-fold local time when `explicit_offset` matches either the earlier
     /// (DST) or later (standard) occurrence; still refuses `109` for a spring gap or wrong offset.
-    pub fn to_instant_with_offset(&self, explicit_offset: UtcOffset) -> Result<DcInstant, TimeRefusal> {
+    pub fn to_instant_with_offset(
+        &self,
+        explicit_offset: UtcOffset,
+    ) -> Result<DcInstant, TimeRefusal> {
         match self.resolve()? {
             LocalResolution::Unique { instant, offset } => {
                 if offset == explicit_offset {
@@ -1992,14 +2030,13 @@ impl AnchorCut {
                 });
             }
         }
-        let anchor_ref = AnchorRef::from_anchor_entries(entries).map_err(|e| {
-            TimeRefusal::CalendarMismatch {
+        let anchor_ref =
+            AnchorRef::from_anchor_entries(entries).map_err(|e| TimeRefusal::CalendarMismatch {
                 zone: "UTC".to_string(),
                 local_stamp: "AnchorCut::from_entries".to_string(),
                 kind: CalendarMismatchKind::InvalidRecordOrAnchor,
                 detail: format!("failed encoding FMT-ANCHOR-1: {e}"),
-            }
-        })?;
+            })?;
         Ok(Self {
             high_water_marks,
             anchor_ref,
@@ -2212,7 +2249,10 @@ pub struct ScheduledPollTime {
 
 impl ReportingLagSchedule {
     /// Compute the next conservative poll time for scheduling work (never fills `available`).
-    pub fn schedule_follow_up(&self, period_end: DcInstant) -> Result<ScheduledPollTime, TimeRefusal> {
+    pub fn schedule_follow_up(
+        &self,
+        period_end: DcInstant,
+    ) -> Result<ScheduledPollTime, TimeRefusal> {
         if self.typical_lag.is_negative() || self.conservative_lag.is_negative() {
             return Err(TimeRefusal::CalendarMismatch {
                 zone: "UTC".to_string(),
@@ -2778,9 +2818,7 @@ pub fn evaluate_continuous_refrigeration(
             return Ok(DischargeStatus::Indeterminate(IndeterminateReason::Missing));
         }
     }
-    let last_at = relevant
-        .last()
-        .map_or(interval_start, |sample| sample.at);
+    let last_at = relevant.last().map_or(interval_start, |sample| sample.at);
     let trailing_gap = interval_end.try_diff(last_at)?.as_micros();
     if trailing_gap > max_gap_us {
         return Ok(DischargeStatus::Indeterminate(IndeterminateReason::Missing));
@@ -2834,7 +2872,10 @@ fn eval_cutoff_minimum_wait(
 
 impl LegalClock {
     /// Compute the `ADR-TIME-03` binding deadlines for this clock given `evidence`.
-    pub fn compute_deadlines(&self, evidence: &ClockEvidence) -> Result<BoundDeadlines, TimeRefusal> {
+    pub fn compute_deadlines(
+        &self,
+        evidence: &ClockEvidence,
+    ) -> Result<BoundDeadlines, TimeRefusal> {
         match &self.rule {
             ClockRule::Limit { max, .. } => {
                 if max.is_negative() {
@@ -2989,7 +3030,8 @@ impl LegalClock {
                         cal.add_business_days(base_date, *days)?
                     }
                 };
-                let end_of_day = CivilDateTime::new(target_date, CivilTime::END_OF_DAY, self.zone.clone());
+                let end_of_day =
+                    CivilDateTime::new(target_date, CivilTime::END_OF_DAY, self.zone.clone());
                 let (binding, hit_gap) = match end_of_day.resolve()? {
                     LocalResolution::Unique { instant, .. } => (instant, false),
                     LocalResolution::AmbiguousFold { earlier, .. } => (earlier.0, false),
@@ -3087,7 +3129,8 @@ impl LegalClock {
                             continue;
                         }
                         if permit.available_at > evidence.eval_at {
-                            indeterminate = Some(IndeterminateReason::LateEvidenceNotAvailableAtCut);
+                            indeterminate =
+                                Some(IndeterminateReason::LateEvidenceNotAvailableAtCut);
                             continue;
                         }
                         if permit.issued_at > evidence.eval_at {
@@ -3108,10 +3151,8 @@ impl LegalClock {
                                 },
                             };
                             if expired {
-                                failed_detail = Some(format!(
-                                    "permit '{}' expired at {}",
-                                    permit.kind, exp
-                                ));
+                                failed_detail =
+                                    Some(format!("permit '{}' expired at {}", permit.kind, exp));
                                 continue;
                             }
                         }
@@ -3349,7 +3390,11 @@ pub struct ContractLife {
 
 impl ContractLife {
     /// Validate and construct a `ContractLife` (terminal end must be `>= from`).
-    pub fn new(contract: ContractId, from: DcInstant, to: ContractEnd) -> Result<Self, TimeRefusal> {
+    pub fn new(
+        contract: ContractId,
+        from: DcInstant,
+        to: ContractEnd,
+    ) -> Result<Self, TimeRefusal> {
         if let Some(end_at) = to.terminal_instant()
             && end_at < from
         {
@@ -3482,8 +3527,12 @@ mod tests {
         let rows: Vec<AnchorEntry> = entries
             .iter()
             .map(|(cell, seq)| {
-                AnchorEntry::new(cell, *seq, Digest32::blake3(format!("{cell}:{seq}").as_bytes()))
-                    .expect("anchor entry")
+                AnchorEntry::new(
+                    cell,
+                    *seq,
+                    Digest32::blake3(format!("{cell}:{seq}").as_bytes()),
+                )
+                .expect("anchor entry")
             })
             .collect();
         AnchorCut::from_entries(&rows).expect("anchor cut")
@@ -3508,7 +3557,10 @@ mod tests {
         let start = cdt(2027, 3, 13, 22, 0, 0, &z);
         let wall_24 = cdt(2027, 3, 14, 22, 0, 0, &z);
         let elapsed_24 = cdt(2027, 3, 14, 23, 0, 0, &z);
-        assert_eq!(wall_24.try_diff(start).unwrap(), Duration::from_hours(23).unwrap());
+        assert_eq!(
+            wall_24.try_diff(start).unwrap(),
+            Duration::from_hours(23).unwrap()
+        );
         assert_eq!(
             elapsed_24.try_diff(start).unwrap(),
             Duration::from_hours(24).unwrap()
@@ -3586,8 +3638,12 @@ mod tests {
         assert_eq!(d_wait.binding_reading, Reading::Elapsed);
 
         // ADR-TIME-03 anchor extremes: plausible window [start - 1h, start + 1h].
-        let earliest = start.try_sub_duration(Duration::from_hours(1).unwrap()).unwrap();
-        let latest = start.try_add_duration(Duration::from_hours(1).unwrap()).unwrap();
+        let earliest = start
+            .try_sub_duration(Duration::from_hours(1).unwrap())
+            .unwrap();
+        let latest = start
+            .try_add_duration(Duration::from_hours(1).unwrap())
+            .unwrap();
         let mut window_ev = ClockEvidence::point(start, elapsed_48);
         window_ev.anchor_window = Interval::new(earliest, latest).unwrap();
 
@@ -3608,7 +3664,9 @@ mod tests {
             CivilTime::new(2, 30, 0).unwrap(),
             z,
         );
-        let err = gap_stamp.to_instant().expect_err("02:30 in spring gap must refuse");
+        let err = gap_stamp
+            .to_instant()
+            .expect_err("02:30 in spring gap must refuse");
         assert_eq!(err.code(), 109);
         assert_eq!(err.exit_code(), 3);
         assert_eq!(err.name(), "CalendarMismatch");
@@ -3674,8 +3732,12 @@ mod tests {
         assert_eq!(d_wait.binding_reading, Reading::WallClock);
 
         // ADR-TIME-03 anchor extremes: plausible window [start - 30m, start + 30m].
-        let earliest = start.try_sub_duration(Duration::from_minutes(30).unwrap()).unwrap();
-        let latest = start.try_add_duration(Duration::from_minutes(30).unwrap()).unwrap();
+        let earliest = start
+            .try_sub_duration(Duration::from_minutes(30).unwrap())
+            .unwrap();
+        let latest = start
+            .try_add_duration(Duration::from_minutes(30).unwrap())
+            .unwrap();
         let mut window_ev = ClockEvidence::point(start, wall_48);
         window_ev.anchor_window = Interval::new(earliest, latest).unwrap();
 
@@ -3715,7 +3777,10 @@ mod tests {
         let t_cst = fold_stamp
             .to_instant_with_offset(UtcOffset::from_hours_minutes(-6, 0).unwrap())
             .expect("CST offset valid");
-        assert_eq!(t_cst.try_diff(t_cdt).unwrap(), Duration::from_hours(1).unwrap());
+        assert_eq!(
+            t_cst.try_diff(t_cdt).unwrap(),
+            Duration::from_hours(1).unwrap()
+        );
 
         // Bogus offset (-4h) refuses 109.
         let bad = fold_stamp
@@ -3728,7 +3793,9 @@ mod tests {
     fn inclusive_cutoff_comparator_and_indeterminate_without_one() {
         let z = ZoneRef::utc();
         let start = DcInstant::from_secs(1_700_000_000).unwrap();
-        let deadline = start.try_add_duration(Duration::from_hours(24).unwrap()).unwrap();
+        let deadline = start
+            .try_add_duration(Duration::from_hours(24).unwrap())
+            .unwrap();
         let ev = ClockEvidence::point(start, deadline);
 
         // Limit at exact deadline instant
@@ -3800,9 +3867,11 @@ mod tests {
     #[test]
     fn fail_closed_sub_microsecond_rounding_direction() {
         // Positive fractional nanos: registration rounds UP, availability rounds DOWN.
-        let reg_pos =
-            DcInstant::from_nanos_fail_closed(1_000_001, TimestampRoundingRole::RegistrationOrWitness)
-                .unwrap();
+        let reg_pos = DcInstant::from_nanos_fail_closed(
+            1_000_001,
+            TimestampRoundingRole::RegistrationOrWitness,
+        )
+        .unwrap();
         let avail_pos =
             DcInstant::from_nanos_fail_closed(1_000_999, TimestampRoundingRole::Availability)
                 .unwrap();
@@ -3903,12 +3972,29 @@ mod tests {
         let mut total_days: usize = 0;
 
         for row in year_rows {
-            let year = i16::try_from(row.get("year").and_then(TomlValue::as_i128).unwrap()).unwrap();
+            let year =
+                i16::try_from(row.get("year").and_then(TomlValue::as_i128).unwrap()).unwrap();
             let exp_leap = row.get("is_leap").and_then(TomlValue::as_bool).unwrap();
-            let exp_days = u16::try_from(row.get("days").and_then(TomlValue::as_i128).unwrap()).unwrap();
-            let exp_j1 = i64::try_from(row.get("jan1_unix_days").and_then(TomlValue::as_i128).unwrap()).unwrap();
-            let exp_j1_dow = u8::try_from(row.get("jan1_iso_dow").and_then(TomlValue::as_i128).unwrap()).unwrap();
-            let exp_d31 = i64::try_from(row.get("dec31_unix_days").and_then(TomlValue::as_i128).unwrap()).unwrap();
+            let exp_days =
+                u16::try_from(row.get("days").and_then(TomlValue::as_i128).unwrap()).unwrap();
+            let exp_j1 = i64::try_from(
+                row.get("jan1_unix_days")
+                    .and_then(TomlValue::as_i128)
+                    .unwrap(),
+            )
+            .unwrap();
+            let exp_j1_dow = u8::try_from(
+                row.get("jan1_iso_dow")
+                    .and_then(TomlValue::as_i128)
+                    .unwrap(),
+            )
+            .unwrap();
+            let exp_d31 = i64::try_from(
+                row.get("dec31_unix_days")
+                    .and_then(TomlValue::as_i128)
+                    .unwrap(),
+            )
+            .unwrap();
             let exp_b3 = row.get("blake3").and_then(TomlValue::as_str).unwrap();
 
             assert_eq!(CivilDate::is_leap_year(year), exp_leap, "year {year} leap");
@@ -3973,8 +4059,10 @@ mod tests {
             let m = u8::try_from(row.get("month").and_then(TomlValue::as_i128).unwrap()).unwrap();
             let d = u8::try_from(row.get("day").and_then(TomlValue::as_i128).unwrap()).unwrap();
             let h = u8::try_from(row.get("hour").and_then(TomlValue::as_i128).unwrap()).unwrap();
-            let min = u8::try_from(row.get("minute").and_then(TomlValue::as_i128).unwrap()).unwrap();
-            let sec = u8::try_from(row.get("second").and_then(TomlValue::as_i128).unwrap()).unwrap();
+            let min =
+                u8::try_from(row.get("minute").and_then(TomlValue::as_i128).unwrap()).unwrap();
+            let sec =
+                u8::try_from(row.get("second").and_then(TomlValue::as_i128).unwrap()).unwrap();
             let kind = row.get("kind").and_then(TomlValue::as_str).unwrap();
 
             let stamp = CivilDateTime::new(
@@ -3990,16 +4078,24 @@ mod tests {
                 "fold" => {
                     let err = stamp.to_instant().expect_err(label);
                     assert_eq!(err.code(), 109, "{label}");
-                    let off = i32::try_from(row.get("offset_sec").and_then(TomlValue::as_i128).unwrap()).unwrap();
-                    let utc_us = i64::try_from(row.get("utc_us").and_then(TomlValue::as_i128).unwrap()).unwrap();
+                    let off =
+                        i32::try_from(row.get("offset_sec").and_then(TomlValue::as_i128).unwrap())
+                            .unwrap();
+                    let utc_us =
+                        i64::try_from(row.get("utc_us").and_then(TomlValue::as_i128).unwrap())
+                            .unwrap();
                     let resolved = stamp
                         .to_instant_with_offset(UtcOffset::from_seconds(off).unwrap())
                         .expect(label);
                     assert_eq!(resolved.as_micros(), utc_us, "{label}");
                 }
                 "unique" => {
-                    let off = i32::try_from(row.get("offset_sec").and_then(TomlValue::as_i128).unwrap()).unwrap();
-                    let utc_us = i64::try_from(row.get("utc_us").and_then(TomlValue::as_i128).unwrap()).unwrap();
+                    let off =
+                        i32::try_from(row.get("offset_sec").and_then(TomlValue::as_i128).unwrap())
+                            .unwrap();
+                    let utc_us =
+                        i64::try_from(row.get("utc_us").and_then(TomlValue::as_i128).unwrap())
+                            .unwrap();
                     let resolved = stamp.to_instant().expect(label);
                     assert_eq!(resolved.as_micros(), utc_us, "{label}");
                     let (rt, rt_off) = CivilDateTime::from_instant(resolved, z).unwrap();
@@ -4027,14 +4123,18 @@ mod tests {
         }
 
         // Exact constant check: lcm(360, 365, 366) * 86_400_000_000.
-        assert_eq!(YEAR_FRACTION_COMMON_DENOM, 1_603_080_u64 * 86_400_000_000_u64);
+        assert_eq!(
+            YEAR_FRACTION_COMMON_DENOM,
+            1_603_080_u64 * 86_400_000_000_u64
+        );
 
         let mut rng = SplitMix64(0xFDC0_2600_714E_0001);
         let base_day = CivilDate::new(1900, 1, 1).unwrap().to_unix_days();
         for _ in 0..500 {
             let d1_off = i64::try_from(rng.next_u64() % 100_000).unwrap();
             let span = i64::try_from(rng.next_u64() % 3_650).unwrap();
-            let mid_span = i64::try_from(rng.next_u64() % (u64::try_from(span + 1).unwrap())).unwrap();
+            let mid_span =
+                i64::try_from(rng.next_u64() % (u64::try_from(span + 1).unwrap())).unwrap();
             let a = CivilDate::from_unix_days(base_day + d1_off).unwrap();
             let b = CivilDate::from_unix_days(base_day + d1_off + mid_span).unwrap();
             let c = CivilDate::from_unix_days(base_day + d1_off + span).unwrap();
@@ -4071,7 +4171,9 @@ mod tests {
     fn continuous_refrigeration_discharge_gaps_single_reading_straddle_and_tx_unread() {
         let z = chicago();
         let start = cdt(2027, 6, 1, 8, 0, 0, &z);
-        let at_30h = start.try_add_duration(Duration::from_hours(30).unwrap()).unwrap();
+        let at_30h = start
+            .try_add_duration(Duration::from_hours(30).unwrap())
+            .unwrap();
         let max_gap = Duration::from_hours(1).unwrap();
 
         let clock = LegalClock::new(
@@ -4101,7 +4203,9 @@ mod tests {
         let mut continuous = Vec::new();
         for h in 0..=30_i64 {
             continuous.push(TimedTemperatureReading {
-                at: start.try_add_duration(Duration::from_hours(h).unwrap()).unwrap(),
+                at: start
+                    .try_add_duration(Duration::from_hours(h).unwrap())
+                    .unwrap(),
                 reading: cold_ok,
             });
         }
@@ -4150,7 +4254,10 @@ mod tests {
         warmed[10].reading = warm;
         let mut ev_warm = ClockEvidence::point(start, at_30h);
         ev_warm.discharge.temperature_readings = warmed;
-        assert_eq!(clock.evaluate(&ev_warm).unwrap().outcome, ClockOutcome::Violated);
+        assert_eq!(
+            clock.evaluate(&ev_warm).unwrap().outcome,
+            ClockOutcome::Violated
+        );
 
         // 6. TX unread holding clock preset: hard check is Indeterminate(MissingEditionSemantics)
         //    while conservative 24h deadline still schedules work.
@@ -4164,7 +4271,9 @@ mod tests {
         );
         assert_eq!(
             tx_eval.deadlines.binding,
-            start.try_add_duration(Duration::from_hours(24).unwrap()).unwrap()
+            start
+                .try_add_duration(Duration::from_hours(24).unwrap())
+                .unwrap()
         );
     }
 
@@ -4172,8 +4281,12 @@ mod tests {
     fn late_edrs_evidence_expiry_and_same_tick_events() {
         let z = ZoneRef::utc();
         let start = DcInstant::from_secs(1_750_000_000).unwrap();
-        let eval_at = start.try_add_duration(Duration::from_hours(30).unwrap()).unwrap();
-        let deadline = start.try_add_duration(Duration::from_hours(24).unwrap()).unwrap();
+        let eval_at = start
+            .try_add_duration(Duration::from_hours(30).unwrap())
+            .unwrap();
+        let deadline = start
+            .try_add_duration(Duration::from_hours(24).unwrap())
+            .unwrap();
 
         let clock = LegalClock::new(
             ClockRule::Limit {
@@ -4193,8 +4306,12 @@ mod tests {
         let mut ev_late = ClockEvidence::point(start, eval_at);
         ev_late.edrs_evidence = Some(EdrsEvidence {
             event: EventKind::PermitIssued,
-            valid_at: start.try_add_duration(Duration::from_hours(12).unwrap()).unwrap(),
-            available_at: eval_at.try_add_duration(Duration::from_hours(2).unwrap()).unwrap(),
+            valid_at: start
+                .try_add_duration(Duration::from_hours(12).unwrap())
+                .unwrap(),
+            available_at: eval_at
+                .try_add_duration(Duration::from_hours(2).unwrap())
+                .unwrap(),
             expires_at: None,
         });
         assert_eq!(
@@ -4208,9 +4325,16 @@ mod tests {
             kind: "ME-HOLD".to_string(),
             issued_at: start,
             available_at: start,
-            expires_at: Some(start.try_add_duration(Duration::from_hours(20).unwrap()).unwrap()),
+            expires_at: Some(
+                start
+                    .try_add_duration(Duration::from_hours(20).unwrap())
+                    .unwrap(),
+            ),
         });
-        assert_eq!(clock.evaluate(&ev_exp).unwrap().outcome, ClockOutcome::Violated);
+        assert_eq!(
+            clock.evaluate(&ev_exp).unwrap().outcome,
+            ClockOutcome::Violated
+        );
 
         // Same-tick event at exact expiry instant: LessOrEqual discharges, StrictLess fails.
         let mut ev_same_tick = ClockEvidence::point(start, deadline);
@@ -4367,8 +4491,10 @@ mod tests {
     fn cross_cell_stamp_ordering_uses_anchor_never_wall_clock() {
         // Cell A has a skewed LATER wall-clock timestamp (t = 9000s) than Cell B (t = 1000s),
         // yet B's anchor includes A's seq 5 while A's anchor does NOT include B's seq 2.
-        let rec_a = RecordRef::new("cell-a", 5, DcInstant::from_secs(9_000).unwrap(), None).unwrap();
-        let rec_b = RecordRef::new("cell-b", 2, DcInstant::from_secs(1_000).unwrap(), None).unwrap();
+        let rec_a =
+            RecordRef::new("cell-a", 5, DcInstant::from_secs(9_000).unwrap(), None).unwrap();
+        let rec_b =
+            RecordRef::new("cell-b", 2, DcInstant::from_secs(1_000).unwrap(), None).unwrap();
 
         let anchor_a = anchor_cut(&[("cell-a", 5)]);
         let anchor_b = anchor_cut(&[("cell-a", 5), ("cell-b", 2)]);
@@ -4461,8 +4587,8 @@ mod tests {
         let p1 = HalfOpen::new(start, mid).unwrap();
         let p2 = HalfOpen::new(mid, end).unwrap();
 
-        let life = ContractLife::new(ContractId::mint(42), start, ContractEnd::Fulfilled(end))
-            .unwrap();
+        let life =
+            ContractLife::new(ContractId::mint(42), start, ContractEnd::Fulfilled(end)).unwrap();
 
         // Without RecognitionRule -> refuses 102 SupportMismatch (exit 3).
         let err = life

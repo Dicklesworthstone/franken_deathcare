@@ -236,11 +236,7 @@ impl fmt::Display for RoundingAudit {
 /// under any of the nine `franken_accounting` rounding laws (`1..=9`).
 ///
 /// Refuses `FDCARE-REF-107` when `den <= 0` or the rounded integer overflows `i128`.
-pub fn round_rational_i128(
-    num: i128,
-    den: i128,
-    rule: RoundingRule,
-) -> Result<i128, UnitRefusal> {
+pub fn round_rational_i128(num: i128, den: i128, rule: RoundingRule) -> Result<i128, UnitRefusal> {
     if den <= 0 {
         return Err(UnitRefusal::UndeclaredRounding {
             site: "round_rational_i128".to_string(),
@@ -710,10 +706,7 @@ impl MoneyBasis {
                     });
                 }
             }
-            (
-                MoneyOf::GplList { gpl_version: v1 },
-                MoneyOf::GplList { gpl_version: v2 },
-            ) => {
+            (MoneyOf::GplList { gpl_version: v1 }, MoneyOf::GplList { gpl_version: v2 }) => {
                 if v1 != v2 {
                     return Err(UnitRefusal::BasisMismatch {
                         field: "money.gpl_version",
@@ -918,7 +911,8 @@ impl Money {
     pub fn from_f64_without_rounding(_value: f64, unit: &FaUnitRef) -> Result<Self, UnitRefusal> {
         Err(UnitRefusal::UndeclaredRounding {
             site: format!("Money::from_f64({})", unit.code),
-            reason: "f64 cannot enter Money without a registered Rounding rule and site".to_string(),
+            reason: "f64 cannot enter Money without a registered Rounding rule and site"
+                .to_string(),
         })
     }
 
@@ -984,13 +978,12 @@ impl Money {
     /// `107` on `i128` overflow; never wraps or converts).
     pub fn checked_add(&self, rhs: &Self) -> Result<Self, UnitRefusal> {
         check_same_currency(&self.unit, &rhs.unit)?;
-        let mantissa =
-            self.mantissa
-                .checked_add(rhs.mantissa)
-                .ok_or_else(|| UnitRefusal::UndeclaredRounding {
-                    site: format!("Money::checked_add({})", self.unit.code),
-                    reason: "i128 overflow adding Money minor units".to_string(),
-                })?;
+        let mantissa = self.mantissa.checked_add(rhs.mantissa).ok_or_else(|| {
+            UnitRefusal::UndeclaredRounding {
+                site: format!("Money::checked_add({})", self.unit.code),
+                reason: "i128 overflow adding Money minor units".to_string(),
+            }
+        })?;
         Ok(Self {
             unit: self.unit.clone(),
             mantissa,
@@ -1001,13 +994,12 @@ impl Money {
     /// `107` on `i128` overflow).
     pub fn checked_sub(&self, rhs: &Self) -> Result<Self, UnitRefusal> {
         check_same_currency(&self.unit, &rhs.unit)?;
-        let mantissa =
-            self.mantissa
-                .checked_sub(rhs.mantissa)
-                .ok_or_else(|| UnitRefusal::UndeclaredRounding {
-                    site: format!("Money::checked_sub({})", self.unit.code),
-                    reason: "i128 overflow subtracting Money minor units".to_string(),
-                })?;
+        let mantissa = self.mantissa.checked_sub(rhs.mantissa).ok_or_else(|| {
+            UnitRefusal::UndeclaredRounding {
+                site: format!("Money::checked_sub({})", self.unit.code),
+                reason: "i128 overflow subtracting Money minor units".to_string(),
+            }
+        })?;
         Ok(Self {
             unit: self.unit.clone(),
             mantissa,
@@ -1054,7 +1046,8 @@ impl Money {
     ) -> Result<(Self, RoundingAudit), UnitRefusal> {
         check_rounding_scale_matches_currency(rounding, &self.unit)?;
         let exact_minor = ExactRational::from_int(self.mantissa).checked_mul(factor)?;
-        let rounded_minor = round_rational_i128(exact_minor.num(), exact_minor.den(), rounding.rule)?;
+        let rounded_minor =
+            round_rational_i128(exact_minor.num(), exact_minor.den(), rounding.rule)?;
         let result = Self {
             unit: self.unit.clone(),
             mantissa: rounded_minor,
@@ -1210,7 +1203,10 @@ impl FxClaim {
         }
         if rate.mantissa() <= 0 {
             return Err(UnitRefusal::CurrencyWithoutFx {
-                left_currency: format!("{from} (non-positive fx rate {})", rate.to_decimal_string()),
+                left_currency: format!(
+                    "{from} (non-positive fx rate {})",
+                    rate.to_decimal_string()
+                ),
                 right_currency: to.to_string(),
             });
         }
@@ -1302,16 +1298,14 @@ impl TaggedMoney {
 
         // Exact rational value in destination minor units:
         // (self.mantissa / 10^src_scale) * (fx.rate.mantissa / 10^fx_scale) * 10^dst_scale
-        let src_major = ExactRational::new(self.money.mantissa, pow10_i128(self.money.unit.scale)?)?;
+        let src_major =
+            ExactRational::new(self.money.mantissa, pow10_i128(self.money.unit.scale)?)?;
         let fx_ratio = fx.rate.to_rational()?;
         let dst_major = src_major.checked_mul(fx_ratio)?;
         let dst_minor_exact =
             dst_major.checked_mul(ExactRational::from_int(pow10_i128(fx.pair.1.scale)?))?;
-        let dst_minor = round_rational_i128(
-            dst_minor_exact.num(),
-            dst_minor_exact.den(),
-            rounding.rule,
-        )?;
+        let dst_minor =
+            round_rational_i128(dst_minor_exact.num(), dst_minor_exact.den(), rounding.rule)?;
 
         let converted_money = Money::from_minor(fx.pair.1.clone(), dst_minor);
         let audit = RoundingAudit::new(
@@ -1541,23 +1535,59 @@ mod tests {
         let nums: [i128; 12] = [5, -5, 15, -15, 25, -25, 35, -35, 21, -21, 29, -29];
         let cases: [(u8, RoundingRule, [i128; 12]); 9] = [
             // 1: HalfUp (ties toward +inf)
-            (1, RoundingRule::HalfUp, [1, 0, 2, -1, 3, -2, 4, -3, 2, -2, 3, -3]),
+            (
+                1,
+                RoundingRule::HalfUp,
+                [1, 0, 2, -1, 3, -2, 4, -3, 2, -2, 3, -3],
+            ),
             // 2: HalfDown (ties toward -inf)
-            (2, RoundingRule::HalfDown, [0, -1, 1, -2, 2, -3, 3, -4, 2, -2, 3, -3]),
+            (
+                2,
+                RoundingRule::HalfDown,
+                [0, -1, 1, -2, 2, -3, 3, -4, 2, -2, 3, -3],
+            ),
             // 3: HalfEven (ties to even neighbour, sign-symmetric)
-            (3, RoundingRule::HalfEven, [0, 0, 2, -2, 2, -2, 4, -4, 2, -2, 3, -3]),
+            (
+                3,
+                RoundingRule::HalfEven,
+                [0, 0, 2, -2, 2, -2, 4, -4, 2, -2, 3, -3],
+            ),
             // 4: HalfAwayFromZero (ties away from 0)
-            (4, RoundingRule::HalfAwayFromZero, [1, -1, 2, -2, 3, -3, 4, -4, 2, -2, 3, -3]),
+            (
+                4,
+                RoundingRule::HalfAwayFromZero,
+                [1, -1, 2, -2, 3, -3, 4, -4, 2, -2, 3, -3],
+            ),
             // 5: HalfTowardZero (ties toward 0)
-            (5, RoundingRule::HalfTowardZero, [0, 0, 1, -1, 2, -2, 3, -3, 2, -2, 3, -3]),
+            (
+                5,
+                RoundingRule::HalfTowardZero,
+                [0, 0, 1, -1, 2, -2, 3, -3, 2, -2, 3, -3],
+            ),
             // 6: Ceiling (toward +inf)
-            (6, RoundingRule::Ceiling, [1, 0, 2, -1, 3, -2, 4, -3, 3, -2, 3, -2]),
+            (
+                6,
+                RoundingRule::Ceiling,
+                [1, 0, 2, -1, 3, -2, 4, -3, 3, -2, 3, -2],
+            ),
             // 7: Floor (toward -inf)
-            (7, RoundingRule::Floor, [0, -1, 1, -2, 2, -3, 3, -4, 2, -3, 2, -3]),
+            (
+                7,
+                RoundingRule::Floor,
+                [0, -1, 1, -2, 2, -3, 3, -4, 2, -3, 2, -3],
+            ),
             // 8: TowardZero (truncate)
-            (8, RoundingRule::TowardZero, [0, 0, 1, -1, 2, -2, 3, -3, 2, -2, 2, -2]),
+            (
+                8,
+                RoundingRule::TowardZero,
+                [0, 0, 1, -1, 2, -2, 3, -3, 2, -2, 2, -2],
+            ),
             // 9: AwayFromZero (away from 0)
-            (9, RoundingRule::AwayFromZero, [1, -1, 2, -2, 3, -3, 4, -4, 3, -3, 3, -3]),
+            (
+                9,
+                RoundingRule::AwayFromZero,
+                [1, -1, 2, -2, 3, -3, 4, -4, 3, -3, 3, -3],
+            ),
         ];
 
         for (law_id, rule, expected) in cases {
@@ -1629,16 +1659,41 @@ mod tests {
         // Den > i128::MAX / 2 must still compare half accurately without 2*rem overflow.
         let den = i128::MAX - 1; // even positive denominator
         let half = den / 2;
-        assert_eq!(round_rational_i128(half, den, RoundingRule::HalfUp).unwrap(), 1);
-        assert_eq!(round_rational_i128(-half, den, RoundingRule::HalfUp).unwrap(), 0);
-        assert_eq!(round_rational_i128(-half, den, RoundingRule::HalfDown).unwrap(), -1);
-        assert_eq!(round_rational_i128(half, den, RoundingRule::HalfEven).unwrap(), 0);
+        assert_eq!(
+            round_rational_i128(half, den, RoundingRule::HalfUp).unwrap(),
+            1
+        );
+        assert_eq!(
+            round_rational_i128(-half, den, RoundingRule::HalfUp).unwrap(),
+            0
+        );
+        assert_eq!(
+            round_rational_i128(-half, den, RoundingRule::HalfDown).unwrap(),
+            -1
+        );
+        assert_eq!(
+            round_rational_i128(half, den, RoundingRule::HalfEven).unwrap(),
+            0
+        );
 
         // Exact i128::MIN / 1 succeeds.
-        assert_eq!(round_rational_i128(i128::MIN, 1, RoundingRule::HalfEven).unwrap(), i128::MIN);
+        assert_eq!(
+            round_rational_i128(i128::MIN, 1, RoundingRule::HalfEven).unwrap(),
+            i128::MIN
+        );
         // Zero / negative denominator refuses 107.
-        assert_eq!(round_rational_i128(1, 0, RoundingRule::HalfEven).unwrap_err().code(), 107);
-        assert_eq!(round_rational_i128(1, -2, RoundingRule::HalfEven).unwrap_err().code(), 107);
+        assert_eq!(
+            round_rational_i128(1, 0, RoundingRule::HalfEven)
+                .unwrap_err()
+                .code(),
+            107
+        );
+        assert_eq!(
+            round_rational_i128(1, -2, RoundingRule::HalfEven)
+                .unwrap_err()
+                .code(),
+            107
+        );
     }
 
     #[test]
@@ -1671,7 +1726,9 @@ mod tests {
 
         // f64 without Rounding always refuses 107.
         assert_eq!(
-            Money::from_f64_without_rounding(10.0, &usd).unwrap_err().code(),
+            Money::from_f64_without_rounding(10.0, &usd)
+                .unwrap_err()
+                .code(),
             107
         );
 
@@ -1690,7 +1747,8 @@ mod tests {
         );
 
         // Rounding scale != currency scale refuses 107.
-        let r_wrong_scale = Rounding::new(RoundingRule::HalfEven, 3, "test.scale_mismatch").unwrap();
+        let r_wrong_scale =
+            Rounding::new(RoundingRule::HalfEven, 3, "test.scale_mismatch").unwrap();
         assert_eq!(
             Money::from_f64_with_rounding(10.0, usd, &r_wrong_scale)
                 .unwrap_err()
@@ -1771,7 +1829,10 @@ mod tests {
         );
         let trust_cost = TaggedMoney::new(
             a.clone(),
-            nominal_pretax_basis(MoneyOf::TrustCarrying(TrustCarryingKind::Cost), 1_767_225_600),
+            nominal_pretax_basis(
+                MoneyOf::TrustCarrying(TrustCarryingKind::Cost),
+                1_767_225_600,
+            ),
         );
         let trust_fv = TaggedMoney::new(
             a.clone(),
@@ -1807,9 +1868,15 @@ mod tests {
         assert_eq!(gpl_v1.checked_add(&gpl_v2).unwrap_err().code(), 101);
         assert_eq!(gpl_v1.checked_add(&collected).unwrap_err().code(), 101);
         assert_eq!(trust_cost.checked_add(&trust_fv).unwrap_err().code(), 106);
-        assert_eq!(collected.checked_add(&real_collected).unwrap_err().code(), 106);
         assert_eq!(
-            collected.checked_add(&after_tax_collected).unwrap_err().code(),
+            collected.checked_add(&real_collected).unwrap_err().code(),
+            106
+        );
+        assert_eq!(
+            collected
+                .checked_add(&after_tax_collected)
+                .unwrap_err()
+                .code(),
             106
         );
     }
@@ -1874,7 +1941,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            src.convert_currency(&fx_wrong_date, &r_cad).unwrap_err().code(),
+            src.convert_currency(&fx_wrong_date, &r_cad)
+                .unwrap_err()
+                .code(),
             106
         );
 
