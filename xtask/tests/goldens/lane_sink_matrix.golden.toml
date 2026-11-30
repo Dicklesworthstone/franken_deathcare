@@ -1,0 +1,206 @@
+# Golden record for `golden:lane-sink-matrix` (BD-035, App. H.9, §32.9; GATE-DATA-01 Arm A).
+# Any cell deletion, key change, or verdict flip changes `canonical_digest` and fails this golden.
+
+[golden]
+id = "golden:lane-sink-matrix"
+schema = "fdcare.golden.lane_sink_matrix/1"
+canonical_digest = "a21e6c0bb8514ad646fce0a342f568d0fdc9287308c69801039b3955b3ab422d"
+positive_controls_digest = "86c456451ff6ce9d176996e98b6d8a4d80f9c97391555a1b70ec20e07b059396"
+plan_gaps_digest = "162b13d5268c9833fcfe8a3e62349e6aa2893c468f4b27b9824206e8cd867e91"
+
+[inputs]
+lane_sink_matrix_toml = "83b62cbb99d8907baa0e51ce1c023dba6dd284743dcb2708550de93b7766dac4"
+refusals_toml = "947f45c1b5f8f7e1add0b0df4c09b425e0eaec8a5a859c0bc0e791c028ee2266"
+refusal_families_toml = "9ae2dd21a75155e148ce97cb64a906f37c8329ed93b91a7abd03f0384c1479f4"
+codeowners = "0317dbce77004dedc9b793f072f7aaeb64df669b2b7d44ff10756333a2931733"
+
+[dimensions]
+classes = 7
+sinks = 8
+encodings = 2
+paths = 2
+total_cells = 224
+allowed_cells = 18
+forbidden_cells = 206
+plan_gap_cells = 42
+positive_control_count = 18
+
+[[class_counts]]
+class = "L-CORE"
+allowed = 12
+forbidden = 20
+total = 32
+
+[[class_counts]]
+class = "L-ODBL"
+allowed = 2
+forbidden = 30
+total = 32
+
+[[class_counts]]
+class = "L-SUP"
+allowed = 2
+forbidden = 30
+total = 32
+
+[[class_counts]]
+class = "L-INT"
+allowed = 2
+forbidden = 30
+total = 32
+
+[[class_counts]]
+class = "L-BAN"
+allowed = 0
+forbidden = 32
+total = 32
+
+[[class_counts]]
+class = "PII"
+allowed = 0
+forbidden = 32
+total = 32
+
+[[class_counts]]
+class = "RiderBound"
+allowed = 0
+forbidden = 32
+total = 32
+
+[[sink_counts]]
+sink = "fixture"
+allowed = 3
+forbidden = 25
+total = 28
+
+[[sink_counts]]
+sink = "fa_outbox"
+allowed = 1
+forbidden = 27
+total = 28
+
+[[sink_counts]]
+sink = "mcp_payload"
+allowed = 5
+forbidden = 23
+total = 28
+
+[[sink_counts]]
+sink = "log"
+allowed = 2
+forbidden = 26
+total = 28
+
+[[sink_counts]]
+sink = "error_text"
+allowed = 2
+forbidden = 26
+total = 28
+
+[[sink_counts]]
+sink = "agent_context"
+allowed = 5
+forbidden = 23
+total = 28
+
+[[sink_counts]]
+sink = "public_release"
+allowed = 0
+forbidden = 28
+total = 28
+
+[[sink_counts]]
+sink = "upstream_patch"
+allowed = 0
+forbidden = 28
+total = 28
+
+[[encoding_counts]]
+encoding = "raw"
+allowed = 3
+forbidden = 109
+total = 112
+
+[[encoding_counts]]
+encoding = "derived"
+allowed = 15
+forbidden = 97
+total = 112
+
+[[path_counts]]
+path = "ingest"
+allowed = 3
+forbidden = 109
+total = 112
+
+[[path_counts]]
+path = "read"
+allowed = 15
+forbidden = 97
+total = 112
+
+[[refusal_counts]]
+code = 212
+name = "PiiInSharedFixture"
+exit = 7
+cells = 4
+
+[[refusal_counts]]
+code = 213
+name = "PiiToFa"
+exit = 7
+cells = 4
+
+[[refusal_counts]]
+code = 253
+name = "OdblCrossLayerTaint"
+exit = 7
+cells = 14
+
+[[refusal_counts]]
+code = 254
+name = "OdblJoinKeyViolation"
+exit = 7
+cells = 12
+
+[[refusal_counts]]
+code = 255
+name = "WonderSuppressionViolation"
+exit = 7
+cells = 22
+
+[[refusal_counts]]
+code = 256
+name = "InternalT2ExportBlocked"
+exit = 7
+cells = 28
+
+[[refusal_counts]]
+code = 257
+name = "ExcludedT3SourceBlocked"
+exit = 7
+cells = 32
+
+[[refusal_counts]]
+code = 258
+name = "PiiDetectedAtIngest"
+exit = 7
+cells = 24
+
+[[refusal_counts]]
+code = 259
+name = "DistributionRiderBlocked"
+exit = 7
+cells = 48
+
+[[refusal_counts]]
+code = 260
+name = "UnlicensedSourceQuarantined"
+exit = 7
+cells = 5
+
+[[refusal_counts]]
+code = 265
+name = "RightsLabelWeakened"
+exit = 7
+cells = 13

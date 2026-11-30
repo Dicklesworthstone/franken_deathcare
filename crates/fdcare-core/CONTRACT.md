@@ -55,15 +55,18 @@
     - `CountCell = Observed(u64) | Suppressed { lo: u64, hi: u64 } | MissingShutdown`, `CountLane { General, Wonder }`,
       `CountError`, checked interval addition (`checked_add`, `checked_sum`; `MissingShutdown` poisons; overflow
       refuses), WONDER `[0, 9]` enforcement (`WONDER_SUPPRESSED_LO = 0`, `WONDER_SUPPRESSED_HI = 9`, `INV-SUP-2`).
-  - `fdcare-core::registry` (BD-007; Determinism class: `Exact`, std-only, zero serde, stable-1.100 compatible):
+  - `fdcare-core::registry` (BD-007, BD-035; Determinism class: `Exact`, std-only, zero serde, stable-1.100 compatible):
     - Std-only TOML subset parser (`TomlDocument`, `TomlValue` with `i128` integers and explicit `Float` preservation,
       `parse_toml`), canonical TOML renderer (`canonicalize_toml`), domain-separated BLAKE3 digester
       (`REGISTRY_DIGEST_DOMAIN`, `canonical_bytes`, `canonical_digest`, `canonical_digest_str` delegating to
       `Digest32::blake3`), H.1 metadata & value types (`RegistryMeta`, `EditMode`, `RowStatus`, `Milestone`,
-      `CurrencyCode`, `MoneyLiteral`, `RegistryError`, `is_valid_schema_id`, `row_is_compiled`), and typed compiled
+      `CurrencyCode`, `MoneyLiteral`, `RegistryError`, `is_valid_schema_id`, `row_is_compiled`), typed compiled
       loaders (`load_meta`, `load_refusal_families`, `load_refusals`, `load_no_claim_words`, `load_verbs`,
       `load_kernels`, `load_lifts`, `load_upstream_asks`, `load_sources`, `load_excluded_sources`,
-      `load_distribution_targets`).
+      `load_distribution_targets`), and App. H.9 `lane_sink_matrix.toml` firewall matrix types & fail-closed
+      evaluator (`LANE_SINK_CELL_COUNT = 224`, `LaneClass`, `SinkKind`, `DataEncoding`, `DataPath`, `CellVerdict`,
+      `LaneSinkKey`, `LaneSinkCell`, `PositiveControlFixture`, `LaneSinkDecision`, `LaneSinkAxisCount`,
+      `LaneSinkHistogram`, `LaneSinkMatrix`, `load_lane_sink_matrix`).
   - `fdcare-core::kernelctl` (BD-011; Determinism class: `Exact`, `ADR-DET-03`, `INV-CX-2`, std-only, stable `1.100`):
     - Normative `KernelCtl<'a> { kernel: RegisteredKernel, seed: PhiloxKey, now: DcInstant, budget: WorkBudget,
       cancel: &'a dyn CancelProbe }`, `RegisteredKernel` (private fields, no setter; minted solely by
@@ -152,6 +155,10 @@
   `Limit` binds at the earlier reading from the earliest plausible anchor, `MinimumWait` at the later reading from the
   latest plausible anchor (`ADR-TIME-03`); missing edition semantics, missing cutoff comparators, or gapped
   refrigeration evidence (`NL-16`) yield `Indeterminate`.
+- **INV-DATA-1 / App. H.9 (`LaneSinkMatrix`):** `registries/lane_sink_matrix.toml` enumerates all `7 × 8 × 2 × 2 = 224`
+  `(class, sink, encoding, path)` cells explicitly with zero wildcards, zero duplicates, and zero defaults to allowed;
+  `L-BAN`, `RiderBound`, `PII`, `L-SUP` raw, `L-INT` raw, and `plan_gap = true` cells are never `Allowed`; every
+  `Allowed` cell names an existing positive-control fixture; `LaneSinkMatrix::evaluate` fails closed.
 - **Layer invariant (§30.5):** `fdcare-core` has zero Cargo dependencies (`unit:xtask::workspace`, GATE-LAYER-01).
 - **Pin policy P-5:** No `#![feature(...)]` attributes.
 
@@ -176,8 +183,24 @@
   unregistered lift closure; fix: `add the registries/kernels.toml row by bead`.
 - `FDCARE-REF-246` (`KeySpaceMismatch`, exit 3): cross-key-space join without `TransferReceipt`; fix:
   `fdcare key show <id>`.
+- `FDCARE-REF-253` (`OdblCrossLayerTaint`, exit 7): ODbL data crossing into `L-CORE`, fixtures, or untagged sinks;
+  fix: `` `fdcare data snapshot --lane odbl --source <id>` ``.
+- `FDCARE-REF-254` (`OdblJoinKeyViolation`, exit 7): raw `osm_id`/ODbL key crossing out of `AssetbaseOdbl`; fix:
+  `` Remap via opaque `SiteId`/`OriginId` ``.
 - `FDCARE-REF-255` (`WonderSuppressionViolation`, exit 7): WONDER suppressed cell with `lo > hi` or `hi > 9`, or raw
-  `Observed(1..=9)` on release check; fix: `Emit Suppressed { lo: 0, hi: 9 }`.
+  `Observed(1..=9)` on release check / `L-SUP` raw matrix cell; fix: `` Emit `Suppressed { lo: 0, hi: 9 }` ``.
+- `FDCARE-REF-256` (`InternalT2ExportBlocked`, exit 7): raw or unapproved `L-INT` export; fix:
+  `Export approved aggregate moments only`.
+- `FDCARE-REF-257` (`ExcludedT3SourceBlocked`, exit 7): `L-BAN` excluded T3 source on any sink; fix:
+  `` Drop T3 source; inspect `fdcare data gaps` ``.
+- `FDCARE-REF-258` (`PiiDetectedAtIngest`, exit 7): personal data (`PII`) at ingest or non-fixture/FA sinks; fix:
+  `` Run `G-PII-INGEST` pre-persistence strip ``.
+- `FDCARE-REF-259` (`DistributionRiderBlocked`, exit 7): `RiderBound` or external `public_release`/`upstream_patch`
+  flow while ODR-07 holds internal-only through M4; fix: `Keep internal (ODR-07: internal through M4)`.
+- `FDCARE-REF-260` (`UnlicensedSourceQuarantined`, exit 7): unverified ingest path or unconfirmed source terms; fix:
+  `Confirm or re-read terms`.
+- `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): flow lacking label purpose/export form or missing matrix cell;
+  fix: `` `fdcare data rights show --artifact <digest>` ``.
 - `FDCARE-REF-341` (`SubjectSpec` mismatch, exit 7): wrong subject kind, cardinality, max, scope, duplicate/empty
   members, or mismatched sorted member digest; fix: supply a `SubjectId` and member list matching the row's
   `SubjectSpec`.
@@ -222,7 +245,8 @@
 - **Verbs:** None directly (library crate consumed by CLI verbs via higher layers).
 - **Gates & Audits:** `GATE-TOOLCHAIN-01` (nightly workspace check + stable `1.100` S0 check), `GATE-LAYER-01`,
   `GATE-CONTRACT-01`, `GATE-UNIT-01`, `GATE-TIME-01` (incl. MMWR clause), `GATE-RESERVED-01`, `GATE-SCALAR-01`,
-  `GATE-LIFT-01`, `audit:constants` (`planning/audits/constants-2026-11-30.md`, `target/test-logs/constants.jsonl`).
+  `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`), `audit:constants`
+  (`planning/audits/constants-2026-11-30.md`, `target/test-logs/constants.jsonl`).
 
 ## Split or Retirement Condition
 

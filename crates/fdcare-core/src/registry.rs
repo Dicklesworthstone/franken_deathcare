@@ -610,6 +610,868 @@ pub struct DistributionTargetRow {
     pub milestone: Milestone,
 }
 
+// ---------------------------------------------------------------------------
+// App. H.9 `lane_sink_matrix.toml` types & loader (BD-035; GATE-DATA-01 Arm A)
+// ---------------------------------------------------------------------------
+
+/// Exact number of cells in `registries/lane_sink_matrix.toml` (`7 × 8 × 2 × 2 = 224`; App. H.9).
+pub const LANE_SINK_CELL_COUNT: usize = 7 * 8 * 2 * 2;
+
+/// Arm A data/sensitivity class axis (`registries/lane_sink_matrix.toml`, App. H.9, §32.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LaneClass {
+    LCore,
+    LOdbl,
+    LSup,
+    LInt,
+    LBan,
+    Pii,
+    RiderBound,
+}
+
+impl LaneClass {
+    pub const ALL: [Self; 7] = [
+        Self::LCore,
+        Self::LOdbl,
+        Self::LSup,
+        Self::LInt,
+        Self::LBan,
+        Self::Pii,
+        Self::RiderBound,
+    ];
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "L-CORE" => Some(Self::LCore),
+            "L-ODBL" => Some(Self::LOdbl),
+            "L-SUP" => Some(Self::LSup),
+            "L-INT" => Some(Self::LInt),
+            "L-BAN" => Some(Self::LBan),
+            "PII" => Some(Self::Pii),
+            "RiderBound" => Some(Self::RiderBound),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LCore => "L-CORE",
+            Self::LOdbl => "L-ODBL",
+            Self::LSup => "L-SUP",
+            Self::LInt => "L-INT",
+            Self::LBan => "L-BAN",
+            Self::Pii => "PII",
+            Self::RiderBound => "RiderBound",
+        }
+    }
+
+    /// Map a derived [`crate::rights::LicenceLane`] into its Arm A [`LaneClass`].
+    #[must_use]
+    pub const fn from_licence_lane(lane: crate::rights::LicenceLane) -> Self {
+        match lane {
+            crate::rights::LicenceLane::CoreT0T1 => Self::LCore,
+            crate::rights::LicenceLane::OdblT1Sa => Self::LOdbl,
+            crate::rights::LicenceLane::WonderSuppressed => Self::LSup,
+            crate::rights::LicenceLane::InternalT2 => Self::LInt,
+        }
+    }
+
+    /// Returns `true` for classes that are unconditionally forbidden on every sink at M0.
+    #[must_use]
+    pub const fn is_unconditionally_forbidden(self) -> bool {
+        matches!(self, Self::LBan | Self::Pii | Self::RiderBound)
+    }
+}
+
+impl fmt::Display for LaneClass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Sink axis (`registries/lane_sink_matrix.toml`, App. H.9, §32.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SinkKind {
+    Fixture,
+    FaOutbox,
+    McpPayload,
+    Log,
+    ErrorText,
+    AgentContext,
+    PublicRelease,
+    UpstreamPatch,
+}
+
+impl SinkKind {
+    pub const ALL: [Self; 8] = [
+        Self::Fixture,
+        Self::FaOutbox,
+        Self::McpPayload,
+        Self::Log,
+        Self::ErrorText,
+        Self::AgentContext,
+        Self::PublicRelease,
+        Self::UpstreamPatch,
+    ];
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "fixture" => Some(Self::Fixture),
+            "fa_outbox" => Some(Self::FaOutbox),
+            "mcp_payload" => Some(Self::McpPayload),
+            "log" => Some(Self::Log),
+            "error_text" => Some(Self::ErrorText),
+            "agent_context" => Some(Self::AgentContext),
+            "public_release" => Some(Self::PublicRelease),
+            "upstream_patch" => Some(Self::UpstreamPatch),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixture => "fixture",
+            Self::FaOutbox => "fa_outbox",
+            Self::McpPayload => "mcp_payload",
+            Self::Log => "log",
+            Self::ErrorText => "error_text",
+            Self::AgentContext => "agent_context",
+            Self::PublicRelease => "public_release",
+            Self::UpstreamPatch => "upstream_patch",
+        }
+    }
+
+    /// Returns `true` for external distribution sinks closed through M4 by ODR-07.
+    #[must_use]
+    pub const fn is_external_distribution(self) -> bool {
+        matches!(self, Self::PublicRelease | Self::UpstreamPatch)
+    }
+}
+
+impl fmt::Display for SinkKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Encoding axis (`raw` vs `derived`, App. H.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DataEncoding {
+    Raw,
+    Derived,
+}
+
+impl DataEncoding {
+    pub const ALL: [Self; 2] = [Self::Raw, Self::Derived];
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "raw" => Some(Self::Raw),
+            "derived" => Some(Self::Derived),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Raw => "raw",
+            Self::Derived => "derived",
+        }
+    }
+}
+
+impl fmt::Display for DataEncoding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Flow path axis (`ingest` vs `read`, App. H.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DataPath {
+    Ingest,
+    Read,
+}
+
+impl DataPath {
+    pub const ALL: [Self; 2] = [Self::Ingest, Self::Read];
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "ingest" => Some(Self::Ingest),
+            "read" => Some(Self::Read),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ingest => "ingest",
+            Self::Read => "read",
+        }
+    }
+}
+
+impl fmt::Display for DataPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Explicit per-cell firewall verdict (no default verdict; App. H.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CellVerdict {
+    Allowed,
+    Forbidden,
+}
+
+impl CellVerdict {
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "allowed" => Some(Self::Allowed),
+            "forbidden" => Some(Self::Forbidden),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allowed => "allowed",
+            Self::Forbidden => "forbidden",
+        }
+    }
+}
+
+impl fmt::Display for CellVerdict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Composite 4-axis key identifying exactly one cell of `registries/lane_sink_matrix.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LaneSinkKey {
+    pub class: LaneClass,
+    pub sink: SinkKind,
+    pub encoding: DataEncoding,
+    pub path: DataPath,
+}
+
+impl LaneSinkKey {
+    #[must_use]
+    pub const fn new(
+        class: LaneClass,
+        sink: SinkKind,
+        encoding: DataEncoding,
+        path: DataPath,
+    ) -> Self {
+        Self {
+            class,
+            sink,
+            encoding,
+            path,
+        }
+    }
+
+    /// Canonical row id for this 4-axis cell.
+    #[must_use]
+    pub fn canonical_cell_id(self) -> String {
+        format!(
+            "cell-{}-{}-{}-{}",
+            self.class.as_str(),
+            self.sink.as_str(),
+            self.encoding.as_str(),
+            self.path.as_str()
+        )
+    }
+
+    /// Enumerate all `7 × 8 × 2 × 2 = 224` required keys in canonical order.
+    #[must_use]
+    pub fn all_keys() -> Vec<Self> {
+        let mut keys = Vec::with_capacity(LANE_SINK_CELL_COUNT);
+        for class in LaneClass::ALL {
+            for sink in SinkKind::ALL {
+                for encoding in DataEncoding::ALL {
+                    for path in DataPath::ALL {
+                        keys.push(Self::new(class, sink, encoding, path));
+                    }
+                }
+            }
+        }
+        keys
+    }
+}
+
+impl fmt::Display for LaneSinkKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "({}, {}, {}, {})",
+            self.class, self.sink, self.encoding, self.path
+        )
+    }
+}
+
+/// One `[[cell]]` row of `registries/lane_sink_matrix.toml` (App. H.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneSinkCell {
+    pub id: String,
+    pub key: LaneSinkKey,
+    pub verdict: CellVerdict,
+    pub refusal: Option<u16>,
+    pub positive_control: Option<String>,
+    pub plan_gap: bool,
+    pub gap_note: Option<String>,
+    pub anchors: Vec<String>,
+    pub status: RowStatus,
+    pub milestone: Milestone,
+}
+
+/// One `[[positive_control]]` fixture row referenced by an `allowed` cell (App. H.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PositiveControlFixture {
+    pub id: String,
+    pub key: LaneSinkKey,
+    pub description: String,
+    pub synthetic_payload: String,
+    pub anchors: Vec<String>,
+    pub status: RowStatus,
+    pub milestone: Milestone,
+}
+
+/// Fail-closed firewall evaluation result against [`LaneSinkMatrix`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaneSinkDecision {
+    Allowed {
+        cell_id: String,
+        positive_control: String,
+    },
+    Forbidden {
+        cell_id: String,
+        refusal_code: u16,
+        plan_gap: bool,
+    },
+}
+
+/// Allowed vs forbidden counts along one axis value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LaneSinkAxisCount {
+    pub allowed: usize,
+    pub forbidden: usize,
+}
+
+impl LaneSinkAxisCount {
+    #[must_use]
+    pub const fn total(self) -> usize {
+        self.allowed + self.forbidden
+    }
+}
+
+/// Deterministic cell-count histogram pinned by `golden:lane-sink-matrix` (App. H.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneSinkHistogram {
+    pub total_cells: usize,
+    pub allowed_cells: usize,
+    pub forbidden_cells: usize,
+    pub plan_gap_cells: usize,
+    pub positive_control_count: usize,
+    pub by_class: BTreeMap<LaneClass, LaneSinkAxisCount>,
+    pub by_sink: BTreeMap<SinkKind, LaneSinkAxisCount>,
+    pub by_encoding: BTreeMap<DataEncoding, LaneSinkAxisCount>,
+    pub by_path: BTreeMap<DataPath, LaneSinkAxisCount>,
+    pub by_refusal: BTreeMap<u16, usize>,
+}
+
+/// Complete validated 224-cell `registries/lane_sink_matrix.toml` firewall table (App. H.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneSinkMatrix {
+    cells: BTreeMap<LaneSinkKey, LaneSinkCell>,
+    positive_controls: BTreeMap<String, PositiveControlFixture>,
+}
+
+impl LaneSinkMatrix {
+    /// Parse and strictly validate all 224 explicit cells and their positive-control fixtures.
+    ///
+    /// Enforces:
+    /// - Valid `class`, `sink`, `encoding`, `path`, and `verdict` labels (no unknown labels).
+    /// - Zero duplicate keys and zero missing cells (`7 × 8 × 2 × 2 = 224`).
+    /// - Every `forbidden` cell names a numeric refusal code and no `positive_control`.
+    /// - Every `allowed` cell names an existing `positive_control` matching its key and no refusal.
+    /// - Hard safety invariants: zero `allowed` cells for `L-BAN`, `RiderBound`, `PII`, `L-SUP`
+    ///   raw, or `L-INT` raw; zero `allowed` cells for `plan_gap = true`.
+    pub fn from_document(
+        doc: &TomlDocument,
+        active_milestone: Milestone,
+    ) -> Result<Self, RegistryError> {
+        let mut positive_controls = BTreeMap::new();
+        if let Some(arr) = doc.get("positive_control").and_then(TomlValue::as_array) {
+            for (idx, item) in arr.iter().enumerate() {
+                let ctx = format!("positive_control[{idx}]");
+                let tbl = req_table(item, &ctx)?;
+                let status = parse_status(tbl, &ctx)?;
+                let milestone = parse_milestone(tbl, &ctx)?;
+                if !row_is_compiled(status, milestone, active_milestone) {
+                    continue;
+                }
+                let id = req_str(tbl, &ctx, "id")?;
+                let key = parse_lane_sink_key(tbl, &ctx)?;
+                let description = req_str(tbl, &ctx, "description")?;
+                let synthetic_payload = req_str(tbl, &ctx, "synthetic_payload")?;
+                let anchors = opt_str_list(tbl, "anchors");
+                if anchors.is_empty() {
+                    return Err(RegistryError::MissingField {
+                        context: ctx,
+                        field: "anchors".to_owned(),
+                    });
+                }
+                if positive_controls.contains_key(&id) {
+                    return Err(RegistryError::InvalidValue {
+                        context: ctx,
+                        field: "id".to_owned(),
+                        detail: format!("duplicate positive_control id '{id}'"),
+                    });
+                }
+                positive_controls.insert(
+                    id.clone(),
+                    PositiveControlFixture {
+                        id,
+                        key,
+                        description,
+                        synthetic_payload,
+                        anchors,
+                        status,
+                        milestone,
+                    },
+                );
+            }
+        }
+
+        let arr = doc
+            .get("cell")
+            .and_then(TomlValue::as_array)
+            .ok_or_else(|| RegistryError::MissingField {
+                context: "lane_sink_matrix".to_owned(),
+                field: "cell".to_owned(),
+            })?;
+
+        let mut cells = BTreeMap::new();
+        let mut used_controls = std::collections::BTreeSet::new();
+
+        for (idx, item) in arr.iter().enumerate() {
+            let ctx = format!("cell[{idx}]");
+            let tbl = req_table(item, &ctx)?;
+            let status = parse_status(tbl, &ctx)?;
+            let milestone = parse_milestone(tbl, &ctx)?;
+            if !row_is_compiled(status, milestone, active_milestone) {
+                continue;
+            }
+            let id = req_str(tbl, &ctx, "id")?;
+            let key = parse_lane_sink_key(tbl, &ctx)?;
+            let verdict_raw = req_str(tbl, &ctx, "verdict")?;
+            let verdict =
+                CellVerdict::parse(&verdict_raw).ok_or_else(|| RegistryError::InvalidValue {
+                    context: ctx.clone(),
+                    field: "verdict".to_owned(),
+                    detail: format!("unknown verdict '{verdict_raw}'; expected allowed|forbidden"),
+                })?;
+
+            let refusal = match tbl.get("refusal") {
+                None => None,
+                Some(TomlValue::Str(s)) if s == "none" => None,
+                Some(val) => {
+                    let code = val.as_u16().ok_or_else(|| RegistryError::InvalidValue {
+                        context: ctx.clone(),
+                        field: "refusal".to_owned(),
+                        detail: "refusal must be an integer refusal code (or omitted/\"none\" on allowed cells)"
+                            .to_owned(),
+                    })?;
+                    Some(code)
+                }
+            };
+
+            let positive_control = match tbl.get("positive_control") {
+                None => None,
+                Some(val) => {
+                    let s = val.as_str().ok_or_else(|| RegistryError::InvalidValue {
+                        context: ctx.clone(),
+                        field: "positive_control".to_owned(),
+                        detail: "positive_control must be a non-empty string fixture id".to_owned(),
+                    })?;
+                    if s.trim().is_empty() {
+                        return Err(RegistryError::InvalidValue {
+                            context: ctx.clone(),
+                            field: "positive_control".to_owned(),
+                            detail: "positive_control must be non-empty".to_owned(),
+                        });
+                    }
+                    Some(s.to_owned())
+                }
+            };
+
+            let plan_gap = match tbl.get("plan_gap") {
+                None => false,
+                Some(val) => val.as_bool().ok_or_else(|| RegistryError::InvalidValue {
+                    context: ctx.clone(),
+                    field: "plan_gap".to_owned(),
+                    detail: "plan_gap must be a boolean".to_owned(),
+                })?,
+            };
+            let gap_note = tbl
+                .get("gap_note")
+                .and_then(TomlValue::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned);
+
+            let anchors = opt_str_list(tbl, "anchors");
+            if anchors.is_empty() {
+                return Err(RegistryError::MissingField {
+                    context: ctx.clone(),
+                    field: "anchors".to_owned(),
+                });
+            }
+
+            if cells.contains_key(&key) {
+                return Err(RegistryError::InvalidValue {
+                    context: ctx,
+                    field: "key".to_owned(),
+                    detail: format!("duplicate lane x sink cell key {key}"),
+                });
+            }
+
+            match verdict {
+                CellVerdict::Allowed => {
+                    if refusal.is_some() {
+                        return Err(RegistryError::ForbiddenField {
+                            context: ctx,
+                            field: "refusal".to_owned(),
+                            reason: "allowed cell must not carry a numeric refusal code".to_owned(),
+                        });
+                    }
+                    if plan_gap {
+                        return Err(RegistryError::InvalidValue {
+                            context: ctx,
+                            field: "verdict".to_owned(),
+                            detail: "plan_gap cell must be forbidden (never default to allowed)"
+                                .to_owned(),
+                        });
+                    }
+                    if key.class.is_unconditionally_forbidden() {
+                        return Err(RegistryError::InvalidValue {
+                            context: ctx,
+                            field: "verdict".to_owned(),
+                            detail: format!("class '{}' may never have an allowed cell", key.class),
+                        });
+                    }
+                    if key.class == LaneClass::LSup && key.encoding == DataEncoding::Raw {
+                        return Err(RegistryError::InvalidValue {
+                            context: ctx,
+                            field: "verdict".to_owned(),
+                            detail: "L-SUP raw is unconditionally forbidden (refusal 255)"
+                                .to_owned(),
+                        });
+                    }
+                    if key.class == LaneClass::LInt && key.encoding == DataEncoding::Raw {
+                        return Err(RegistryError::InvalidValue {
+                            context: ctx,
+                            field: "verdict".to_owned(),
+                            detail: "L-INT raw is unconditionally forbidden (refusal 256)"
+                                .to_owned(),
+                        });
+                    }
+                    let Some(pc_id) = positive_control.as_ref() else {
+                        return Err(RegistryError::MissingField {
+                            context: ctx,
+                            field: "positive_control".to_owned(),
+                        });
+                    };
+                    let Some(pc) = positive_controls.get(pc_id) else {
+                        return Err(RegistryError::InvalidValue {
+                            context: ctx,
+                            field: "positive_control".to_owned(),
+                            detail: format!("unknown positive_control fixture '{pc_id}'"),
+                        });
+                    };
+                    if pc.key != key {
+                        return Err(RegistryError::InvalidValue {
+                            context: ctx,
+                            field: "positive_control".to_owned(),
+                            detail: format!(
+                                "positive_control '{pc_id}' key {} does not match cell key {key}",
+                                pc.key
+                            ),
+                        });
+                    }
+                    used_controls.insert(pc_id.clone());
+                }
+                CellVerdict::Forbidden => {
+                    if refusal.is_none() {
+                        return Err(RegistryError::MissingField {
+                            context: ctx,
+                            field: "refusal".to_owned(),
+                        });
+                    }
+                    if positive_control.is_some() {
+                        return Err(RegistryError::ForbiddenField {
+                            context: ctx,
+                            field: "positive_control".to_owned(),
+                            reason: "forbidden cell must not name a positive_control fixture"
+                                .to_owned(),
+                        });
+                    }
+                    if plan_gap && gap_note.is_none() {
+                        return Err(RegistryError::MissingField {
+                            context: ctx,
+                            field: "gap_note".to_owned(),
+                        });
+                    }
+                }
+            }
+
+            cells.insert(
+                key,
+                LaneSinkCell {
+                    id,
+                    key,
+                    verdict,
+                    refusal,
+                    positive_control,
+                    plan_gap,
+                    gap_note,
+                    anchors,
+                    status,
+                    milestone,
+                },
+            );
+        }
+
+        if cells.len() != LANE_SINK_CELL_COUNT {
+            let missing: Vec<String> = LaneSinkKey::all_keys()
+                .into_iter()
+                .filter(|k| !cells.contains_key(k))
+                .take(4)
+                .map(|k| k.to_string())
+                .collect();
+            return Err(RegistryError::InvalidValue {
+                context: "lane_sink_matrix".to_owned(),
+                field: "cell".to_owned(),
+                detail: format!(
+                    "expected exactly {LANE_SINK_CELL_COUNT} cells (7x8x2x2), found {}; first missing: {}",
+                    cells.len(),
+                    missing.join(", ")
+                ),
+            });
+        }
+
+        for pc_id in positive_controls.keys() {
+            if !used_controls.contains(pc_id) {
+                return Err(RegistryError::InvalidValue {
+                    context: format!("positive_control[{pc_id}]"),
+                    field: "id".to_owned(),
+                    detail: format!(
+                        "positive_control '{pc_id}' is not referenced by any allowed cell"
+                    ),
+                });
+            }
+        }
+
+        Ok(Self {
+            cells,
+            positive_controls,
+        })
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.cells.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
+
+    #[must_use]
+    pub fn get(&self, key: LaneSinkKey) -> Option<&LaneSinkCell> {
+        self.cells.get(&key)
+    }
+
+    /// Evaluate `(class, sink, encoding, path)` fail-closed against the matrix.
+    #[must_use]
+    pub fn evaluate(
+        &self,
+        class: LaneClass,
+        sink: SinkKind,
+        encoding: DataEncoding,
+        path: DataPath,
+    ) -> LaneSinkDecision {
+        let key = LaneSinkKey::new(class, sink, encoding, path);
+        match self.cells.get(&key) {
+            Some(cell) => match cell.verdict {
+                CellVerdict::Allowed => {
+                    if let Some(pc) = &cell.positive_control {
+                        LaneSinkDecision::Allowed {
+                            cell_id: cell.id.clone(),
+                            positive_control: pc.clone(),
+                        }
+                    } else {
+                        LaneSinkDecision::Forbidden {
+                            cell_id: cell.id.clone(),
+                            refusal_code: 265,
+                            plan_gap: true,
+                        }
+                    }
+                }
+                CellVerdict::Forbidden => LaneSinkDecision::Forbidden {
+                    cell_id: cell.id.clone(),
+                    refusal_code: cell.refusal.unwrap_or(265),
+                    plan_gap: cell.plan_gap,
+                },
+            },
+            None => LaneSinkDecision::Forbidden {
+                cell_id: key.canonical_cell_id(),
+                refusal_code: 265,
+                plan_gap: true,
+            },
+        }
+    }
+
+    pub fn cells(&self) -> impl Iterator<Item = &LaneSinkCell> {
+        self.cells.values()
+    }
+
+    pub fn positive_controls(&self) -> impl Iterator<Item = &PositiveControlFixture> {
+        self.positive_controls.values()
+    }
+
+    #[must_use]
+    pub fn positive_control(&self, id: &str) -> Option<&PositiveControlFixture> {
+        self.positive_controls.get(id)
+    }
+
+    /// Return all cells where the plan did not fix a verdict and the cell defaulted to `forbidden`.
+    #[must_use]
+    pub fn gap_cells(&self) -> Vec<&LaneSinkCell> {
+        self.cells.values().filter(|c| c.plan_gap).collect()
+    }
+
+    /// Compute the deterministic cell-count histogram across all four axes and refusal codes.
+    #[must_use]
+    pub fn histogram(&self) -> LaneSinkHistogram {
+        let mut allowed_cells = 0usize;
+        let mut forbidden_cells = 0usize;
+        let mut plan_gap_cells = 0usize;
+        let mut by_class = BTreeMap::new();
+        let mut by_sink = BTreeMap::new();
+        let mut by_encoding = BTreeMap::new();
+        let mut by_path = BTreeMap::new();
+        let mut by_refusal = BTreeMap::new();
+
+        for c in LaneClass::ALL {
+            by_class.insert(c, LaneSinkAxisCount::default());
+        }
+        for s in SinkKind::ALL {
+            by_sink.insert(s, LaneSinkAxisCount::default());
+        }
+        for e in DataEncoding::ALL {
+            by_encoding.insert(e, LaneSinkAxisCount::default());
+        }
+        for p in DataPath::ALL {
+            by_path.insert(p, LaneSinkAxisCount::default());
+        }
+
+        for cell in self.cells.values() {
+            if cell.plan_gap {
+                plan_gap_cells += 1;
+            }
+            let cls_entry = by_class.entry(cell.key.class).or_default();
+            let sink_entry = by_sink.entry(cell.key.sink).or_default();
+            let enc_entry = by_encoding.entry(cell.key.encoding).or_default();
+            let path_entry = by_path.entry(cell.key.path).or_default();
+            match cell.verdict {
+                CellVerdict::Allowed => {
+                    allowed_cells += 1;
+                    cls_entry.allowed += 1;
+                    sink_entry.allowed += 1;
+                    enc_entry.allowed += 1;
+                    path_entry.allowed += 1;
+                }
+                CellVerdict::Forbidden => {
+                    forbidden_cells += 1;
+                    cls_entry.forbidden += 1;
+                    sink_entry.forbidden += 1;
+                    enc_entry.forbidden += 1;
+                    path_entry.forbidden += 1;
+                    if let Some(code) = cell.refusal {
+                        *by_refusal.entry(code).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+
+        LaneSinkHistogram {
+            total_cells: self.cells.len(),
+            allowed_cells,
+            forbidden_cells,
+            plan_gap_cells,
+            positive_control_count: self.positive_controls.len(),
+            by_class,
+            by_sink,
+            by_encoding,
+            by_path,
+            by_refusal,
+        }
+    }
+}
+
+/// Load and validate `registries/lane_sink_matrix.toml` at `active_milestone` (App. H.9).
+pub fn load_lane_sink_matrix(
+    doc: &TomlDocument,
+    active_milestone: Milestone,
+) -> Result<LaneSinkMatrix, RegistryError> {
+    LaneSinkMatrix::from_document(doc, active_milestone)
+}
+
+fn parse_lane_sink_key(
+    tbl: &BTreeMap<String, TomlValue>,
+    ctx: &str,
+) -> Result<LaneSinkKey, RegistryError> {
+    let cls_raw = req_str(tbl, ctx, "class")?;
+    let class = LaneClass::parse(&cls_raw).ok_or_else(|| RegistryError::InvalidValue {
+        context: ctx.to_owned(),
+        field: "class".to_owned(),
+        detail: format!("unknown lane class '{cls_raw}'"),
+    })?;
+    let sink_raw = req_str(tbl, ctx, "sink")?;
+    let sink = SinkKind::parse(&sink_raw).ok_or_else(|| RegistryError::InvalidValue {
+        context: ctx.to_owned(),
+        field: "sink".to_owned(),
+        detail: format!("unknown sink '{sink_raw}'"),
+    })?;
+    let enc_raw = req_str(tbl, ctx, "encoding")?;
+    let encoding = DataEncoding::parse(&enc_raw).ok_or_else(|| RegistryError::InvalidValue {
+        context: ctx.to_owned(),
+        field: "encoding".to_owned(),
+        detail: format!("unknown encoding '{enc_raw}'; expected raw|derived"),
+    })?;
+    let path_raw = req_str(tbl, ctx, "path")?;
+    let path = DataPath::parse(&path_raw).ok_or_else(|| RegistryError::InvalidValue {
+        context: ctx.to_owned(),
+        field: "path".to_owned(),
+        detail: format!("unknown path '{path_raw}'; expected ingest|read"),
+    })?;
+    Ok(LaneSinkKey::new(class, sink, encoding, path))
+}
+
 /// Load compiled active `RefusalFamilyRow`s for `active_milestone`.
 pub fn load_refusal_families(
     doc: &TomlDocument,
@@ -2103,5 +2965,224 @@ milestone = "M0"
         let doc = parse_toml(src).expect("parse");
         let err = load_refusals(&doc, Milestone::M0).expect_err("exit on refusal row forbidden");
         assert!(matches!(err, RegistryError::ForbiddenField { .. }));
+    }
+
+    fn load_repo_lane_sink_raw() -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../registries/lane_sink_matrix.toml");
+        std::fs::read_to_string(&path).expect("read registries/lane_sink_matrix.toml")
+    }
+
+    #[test]
+    fn lane_sink_matrix_loads_all_224_cells_and_verifies_invariants() {
+        let raw = load_repo_lane_sink_raw();
+        let doc = parse_toml(&raw).expect("parse lane_sink_matrix.toml");
+        let meta = load_meta(&doc).expect("load [meta]");
+        assert_eq!(meta.schema, "fdcare.lane_sink_matrix/1");
+        assert_eq!(meta.edit, EditMode::Curated);
+        assert_eq!(
+            meta.digest,
+            Some(canonical_digest(&doc)),
+            "[meta].digest must match canonical BLAKE3 digest"
+        );
+
+        let matrix = load_lane_sink_matrix(&doc, Milestone::M0).expect("load 224-cell matrix");
+        assert_eq!(matrix.len(), LANE_SINK_CELL_COUNT);
+        assert!(!matrix.is_empty());
+
+        // App. H.9 verbatim examples.
+        assert_eq!(
+            matrix.evaluate(
+                LaneClass::LSup,
+                SinkKind::Fixture,
+                DataEncoding::Raw,
+                DataPath::Read,
+            ),
+            LaneSinkDecision::Forbidden {
+                cell_id: "cell-L-SUP-fixture-raw-read".to_owned(),
+                refusal_code: 255,
+                plan_gap: false,
+            }
+        );
+        assert_eq!(
+            matrix.evaluate(
+                LaneClass::LCore,
+                SinkKind::AgentContext,
+                DataEncoding::Derived,
+                DataPath::Read,
+            ),
+            LaneSinkDecision::Allowed {
+                cell_id: "cell-L-CORE-agent_context-derived-read".to_owned(),
+                positive_control: "pc-L-CORE-agent_context-derived-read".to_owned(),
+            }
+        );
+
+        // Hard safety invariants across all 224 cells.
+        for key in LaneSinkKey::all_keys() {
+            let cell = matrix.get(key).expect("every key present");
+            if key.class.is_unconditionally_forbidden() {
+                assert_eq!(cell.verdict, CellVerdict::Forbidden, "key {key}");
+            }
+            if key.class == LaneClass::LSup && key.encoding == DataEncoding::Raw {
+                assert_eq!(cell.verdict, CellVerdict::Forbidden);
+                assert_eq!(cell.refusal, Some(255));
+            }
+            if key.sink.is_external_distribution() {
+                assert_eq!(cell.verdict, CellVerdict::Forbidden, "ODR-07 key {key}");
+            }
+            if cell.plan_gap {
+                assert_eq!(cell.verdict, CellVerdict::Forbidden, "gap cell {key}");
+                assert!(cell.gap_note.is_some());
+            }
+        }
+
+        // Every positive control evaluates to Allowed.
+        let mut pc_count = 0usize;
+        for pc in matrix.positive_controls() {
+            pc_count += 1;
+            assert!(!pc.synthetic_payload.is_empty());
+            assert_eq!(
+                matrix.evaluate(pc.key.class, pc.key.sink, pc.key.encoding, pc.key.path),
+                LaneSinkDecision::Allowed {
+                    cell_id: pc.key.canonical_cell_id(),
+                    positive_control: pc.id.clone(),
+                }
+            );
+            assert_eq!(matrix.positive_control(&pc.id), Some(pc));
+        }
+
+        let hist = matrix.histogram();
+        assert_eq!(hist.total_cells, 224);
+        assert_eq!(hist.allowed_cells, pc_count);
+        assert_eq!(hist.allowed_cells + hist.forbidden_cells, 224);
+        assert_eq!(hist.plan_gap_cells, matrix.gap_cells().len());
+        assert_eq!(hist.by_class.len(), 7);
+        assert_eq!(hist.by_sink.len(), 8);
+        assert_eq!(hist.by_encoding.len(), 2);
+        assert_eq!(hist.by_path.len(), 2);
+        for cls in LaneClass::ALL {
+            assert_eq!(hist.by_class[&cls].total(), 32);
+        }
+        for sink in SinkKind::ALL {
+            assert_eq!(hist.by_sink[&sink].total(), 28);
+        }
+
+        // Bridge from rights::LicenceLane.
+        assert_eq!(
+            LaneClass::from_licence_lane(crate::rights::LicenceLane::CoreT0T1),
+            LaneClass::LCore
+        );
+        assert_eq!(
+            LaneClass::from_licence_lane(crate::rights::LicenceLane::OdblT1Sa),
+            LaneClass::LOdbl
+        );
+        assert_eq!(
+            LaneClass::from_licence_lane(crate::rights::LicenceLane::WonderSuppressed),
+            LaneClass::LSup
+        );
+        assert_eq!(
+            LaneClass::from_licence_lane(crate::rights::LicenceLane::InternalT2),
+            LaneClass::LInt
+        );
+    }
+
+    #[test]
+    fn lane_sink_matrix_rejects_missing_duplicate_unknown_and_safety_violations() {
+        let raw = load_repo_lane_sink_raw();
+        let base_doc = parse_toml(&raw).expect("parse base");
+
+        // 1. Missing cell (223 rows) -> refused.
+        let mut missing_doc = base_doc.clone();
+        if let Some(TomlValue::Array(cells)) = missing_doc.root.get_mut("cell") {
+            cells.pop();
+        }
+        let err = load_lane_sink_matrix(&missing_doc, Milestone::M0)
+            .expect_err("223 cells must be rejected");
+        assert!(matches!(err, RegistryError::InvalidValue { ref field, .. } if field == "cell"));
+
+        // 2. Duplicate cell -> refused.
+        let mut dup_doc = base_doc.clone();
+        if let Some(TomlValue::Array(cells)) = dup_doc.root.get_mut("cell") {
+            let first = cells[0].clone();
+            cells.push(first);
+        }
+        let err = load_lane_sink_matrix(&dup_doc, Milestone::M0)
+            .expect_err("duplicate key must be rejected");
+        assert!(matches!(err, RegistryError::InvalidValue { ref field, .. } if field == "key"));
+
+        // 3. Unknown class/sink/verdict label -> refused.
+        let mut unknown_doc = base_doc.clone();
+        if let Some(TomlValue::Array(cells)) = unknown_doc.root.get_mut("cell")
+            && let TomlValue::Table(tbl) = &mut cells[0]
+        {
+            tbl.insert("class".to_owned(), TomlValue::Str("L-UNKNOWN".to_owned()));
+        }
+        let err = load_lane_sink_matrix(&unknown_doc, Milestone::M0)
+            .expect_err("unknown class must be rejected");
+        assert!(matches!(err, RegistryError::InvalidValue { ref field, .. } if field == "class"));
+
+        // 4. Allowed L-BAN cell -> refused.
+        let mut lban_doc = base_doc.clone();
+        if let Some(TomlValue::Array(cells)) = lban_doc.root.get_mut("cell") {
+            for item in cells.iter_mut() {
+                if let TomlValue::Table(tbl) = item
+                    && tbl.get("class").and_then(TomlValue::as_str) == Some("L-BAN")
+                {
+                    tbl.insert("verdict".to_owned(), TomlValue::Str("allowed".to_owned()));
+                    tbl.remove("refusal");
+                    tbl.insert(
+                        "positive_control".to_owned(),
+                        TomlValue::Str("pc-L-CORE-agent_context-derived-read".to_owned()),
+                    );
+                    break;
+                }
+            }
+        }
+        let err = load_lane_sink_matrix(&lban_doc, Milestone::M0)
+            .expect_err("allowed L-BAN must be rejected");
+        assert!(matches!(err, RegistryError::InvalidValue { ref field, .. } if field == "verdict"));
+
+        // 5. Allowed L-SUP raw cell -> refused.
+        let mut lsup_doc = base_doc.clone();
+        if let Some(TomlValue::Array(cells)) = lsup_doc.root.get_mut("cell") {
+            for item in cells.iter_mut() {
+                if let TomlValue::Table(tbl) = item
+                    && tbl.get("class").and_then(TomlValue::as_str) == Some("L-SUP")
+                    && tbl.get("encoding").and_then(TomlValue::as_str) == Some("raw")
+                {
+                    tbl.insert("verdict".to_owned(), TomlValue::Str("allowed".to_owned()));
+                    tbl.remove("refusal");
+                    tbl.insert(
+                        "positive_control".to_owned(),
+                        TomlValue::Str("pc-L-CORE-agent_context-derived-read".to_owned()),
+                    );
+                    break;
+                }
+            }
+        }
+        let err = load_lane_sink_matrix(&lsup_doc, Milestone::M0)
+            .expect_err("allowed L-SUP raw must be rejected");
+        assert!(matches!(err, RegistryError::InvalidValue { ref field, .. } if field == "verdict"));
+
+        // 6. Plan gap defaulted to allowed -> refused.
+        let mut gap_doc = base_doc;
+        if let Some(TomlValue::Array(cells)) = gap_doc.root.get_mut("cell") {
+            for item in cells.iter_mut() {
+                if let TomlValue::Table(tbl) = item
+                    && tbl.get("plan_gap").and_then(TomlValue::as_bool) == Some(true)
+                {
+                    tbl.insert("verdict".to_owned(), TomlValue::Str("allowed".to_owned()));
+                    tbl.remove("refusal");
+                    tbl.insert(
+                        "positive_control".to_owned(),
+                        TomlValue::Str("pc-L-CORE-agent_context-derived-read".to_owned()),
+                    );
+                    break;
+                }
+            }
+        }
+        let err = load_lane_sink_matrix(&gap_doc, Milestone::M0)
+            .expect_err("plan_gap=true with verdict=allowed must be rejected");
+        assert!(matches!(err, RegistryError::InvalidValue { ref field, .. } if field == "verdict"));
     }
 }

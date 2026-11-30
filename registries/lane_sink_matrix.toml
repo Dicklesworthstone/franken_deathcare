@@ -1,10 +1,3408 @@
-# Lane x sink firewall matrix (App. H.9, §32.9; GATE-DATA-01 Arm A: 224 labelled cells).
-# Protected registry (App. H.1): agents may read and must never modify (§32.8).
-# BD-007 creates the [meta] header; BD-035 populates all 224 cells (7 classes x 8 sinks x 2 encodings x 2 paths).
+# Lane x sink firewall matrix (App. H.9, §32.6-§32.9, App. F.2-F.4; GATE-DATA-01 Arm A: 224 labelled cells).
+# Protected registry (App. H.1): human-owned via .github/CODEOWNERS; agents may read and must never modify (§32.8).
+# Every one of the 7 classes x 8 sinks x 2 encodings x 2 paths = 224 cells is explicitly labelled below.
+# Zero wildcard rules and zero defaults to allowed: plan gaps are explicitly marked `plan_gap = true` with `verdict = "forbidden"`.
 
 [meta]
 schema = "fdcare.lane_sink_matrix/1"
 owner = "§32.9"
 edit = "curated"
 milestone = "M0"
-digest = "7bd0c23368c7324ac826efac0d9ae32604bf56078dd8a5e07f67c980c0e0316d"
+digest = "a21e6c0bb8514ad646fce0a342f568d0fdc9287308c69801039b3955b3ab422d"
+
+# Raw fixture ingest requires verified snapshot derivation; guards R-10 unconfirmed terms (260).
+[[cell]]
+id = "cell-L-CORE-fixture-raw-ingest"
+class = "L-CORE"
+sink = "fixture"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 260
+plan_gap = true
+gap_note = "Plan §32.8/App.F.2 do not admit unverified raw L-CORE ingest directly into shared fixtures (guards R-10 unconfirmed terms like THC 4.14); data lead to confirm whether confirmed-terms raw fixture ingest stays forbidden."
+anchors = ["§32.7", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Confirmed-terms T0 public-domain L-CORE raw fixture read (App. F.2 R-01).
+[[cell]]
+id = "cell-L-CORE-fixture-raw-read"
+class = "L-CORE"
+sink = "fixture"
+encoding = "raw"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-CORE-fixture-raw-read"
+plan_gap = false
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Confirmed-terms L-CORE derived vintage fixture ingest (FMT-VINTAGE-1, GATE-PUB-01).
+[[cell]]
+id = "cell-L-CORE-fixture-derived-ingest"
+class = "L-CORE"
+sink = "fixture"
+encoding = "derived"
+path = "ingest"
+verdict = "allowed"
+positive_control = "pc-L-CORE-fixture-derived-ingest"
+plan_gap = false
+anchors = ["§32.8", "§32.9", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Confirmed-terms L-CORE derived fixture read (KAT-DC-19 / GATE-PUB-01).
+[[cell]]
+id = "cell-L-CORE-fixture-derived-read"
+class = "L-CORE"
+sink = "fixture"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-CORE-fixture-derived-read"
+plan_gap = false
+anchors = ["§32.8", "§32.9", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# FA outbox is not a raw ingest sink and drops lane rights envelope (265).
+[[cell]]
+id = "cell-L-CORE-fa_outbox-raw-ingest"
+class = "L-CORE"
+sink = "fa_outbox"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan does not admit raw L-CORE ingest via fa_outbox (manifest carries derived institutional ids and digests only); data lead to confirm."
+anchors = ["§11.4", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# FA outbox emits derived institutional manifests and digests only, never raw rows (265).
+[[cell]]
+id = "cell-L-CORE-fa_outbox-raw-read"
+class = "L-CORE"
+sink = "fa_outbox"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan §11.4 restricts FA outbox manifests to institutions and digests only; raw L-CORE export is not fixed by plan and defaults forbidden (265)."
+anchors = ["§11.4", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# FA outbox is a read/emit boundary, not an ingest write path (265).
+[[cell]]
+id = "cell-L-CORE-fa_outbox-derived-ingest"
+class = "L-CORE"
+sink = "fa_outbox"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan treats fa_outbox as an outbound manifest sink, not an ingest path; data lead to confirm."
+anchors = ["§11.4", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Confirmed-terms L-CORE institutional metadata and digests allowed in FA outbox manifest.
+[[cell]]
+id = "cell-L-CORE-fa_outbox-derived-read"
+class = "L-CORE"
+sink = "fa_outbox"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-CORE-fa_outbox-derived-read"
+plan_gap = false
+anchors = ["§11.4", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Unverified raw ingest over MCP bypasses terms verification (260).
+[[cell]]
+id = "cell-L-CORE-mcp_payload-raw-ingest"
+class = "L-CORE"
+sink = "mcp_payload"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 260
+plan_gap = true
+gap_note = "Plan §32.8 restricts ingest to fdcare data snapshot through the ingest airlock with terms confirmation; MCP raw ingest is unspecified and defaults forbidden (260)."
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Confirmed-terms T0 public-domain L-CORE raw read allowed in FMT-ENV-1 MCP response.
+[[cell]]
+id = "cell-L-CORE-mcp_payload-raw-read"
+class = "L-CORE"
+sink = "mcp_payload"
+encoding = "raw"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-CORE-mcp_payload-raw-read"
+plan_gap = false
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Ingest requires fdcare-ingest terms verification, not MCP payload writes (260).
+[[cell]]
+id = "cell-L-CORE-mcp_payload-derived-ingest"
+class = "L-CORE"
+sink = "mcp_payload"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 260
+plan_gap = true
+gap_note = "Plan §32.8 runs data snapshot in fdcare-ingest airlock; derived MCP ingest is unspecified and defaults forbidden (260)."
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Confirmed-terms L-CORE derived read allowed in FMT-ENV-1 data.sources MCP payload.
+[[cell]]
+id = "cell-L-CORE-mcp_payload-derived-read"
+class = "L-CORE"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-CORE-mcp_payload-derived-read"
+plan_gap = false
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Raw payload dumps into logs strip rights/provenance metadata (265).
+[[cell]]
+id = "cell-L-CORE-log-raw-ingest"
+class = "L-CORE"
+sink = "log"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan requires decision logs to carry ids and digests only; raw L-CORE bytes in ingest logs are unspecified and default forbidden (265)."
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Raw payload dumps into read logs strip rights/provenance metadata (265).
+[[cell]]
+id = "cell-L-CORE-log-raw-read"
+class = "L-CORE"
+sink = "log"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan restricts operational logs to ids and digests; raw L-CORE bytes in read logs are unspecified and default forbidden (265)."
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Derived L-CORE ingest log carrying source id and vintage digest only.
+[[cell]]
+id = "cell-L-CORE-log-derived-ingest"
+class = "L-CORE"
+sink = "log"
+encoding = "derived"
+path = "ingest"
+verdict = "allowed"
+positive_control = "pc-L-CORE-log-derived-ingest"
+plan_gap = false
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Derived L-CORE read decision log carrying source id and manifest digest only.
+[[cell]]
+id = "cell-L-CORE-log-derived-read"
+class = "L-CORE"
+sink = "log"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-CORE-log-derived-read"
+plan_gap = false
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Raw bytes in ingest error strings bypass rights envelope (265).
+[[cell]]
+id = "cell-L-CORE-error_text-raw-ingest"
+class = "L-CORE"
+sink = "error_text"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan §32.7 error/refusal text cites ids, digests, and fix commands only; raw L-CORE bytes in ingest error text default forbidden (265)."
+anchors = ["§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Raw bytes in read error strings bypass rights envelope (265).
+[[cell]]
+id = "cell-L-CORE-error_text-raw-read"
+class = "L-CORE"
+sink = "error_text"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan §32.7 error/refusal text cites ids, digests, and fix commands only; raw L-CORE bytes in read error text default forbidden (265)."
+anchors = ["§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Derived L-CORE ingest error diagnostic citing opaque source id and digest.
+[[cell]]
+id = "cell-L-CORE-error_text-derived-ingest"
+class = "L-CORE"
+sink = "error_text"
+encoding = "derived"
+path = "ingest"
+verdict = "allowed"
+positive_control = "pc-L-CORE-error_text-derived-ingest"
+plan_gap = false
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Derived L-CORE read diagnostic citing opaque source id and fix command.
+[[cell]]
+id = "cell-L-CORE-error_text-derived-read"
+class = "L-CORE"
+sink = "error_text"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-CORE-error_text-derived-read"
+plan_gap = false
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Agent context is not a verified ingest channel for L-CORE (260).
+[[cell]]
+id = "cell-L-CORE-agent_context-raw-ingest"
+class = "L-CORE"
+sink = "agent_context"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 260
+plan_gap = true
+gap_note = "Plan §32.8 permits agents to inspect L-CORE, not ingest raw bytes via agent_context; data lead to confirm."
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Agents may inspect confirmed-terms T0 public-domain L-CORE records (§32.8, App. F.2 R-01).
+[[cell]]
+id = "cell-L-CORE-agent_context-raw-read"
+class = "L-CORE"
+sink = "agent_context"
+encoding = "raw"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-CORE-agent_context-raw-read"
+plan_gap = false
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Agent context is not a verified ingest channel for L-CORE (260).
+[[cell]]
+id = "cell-L-CORE-agent_context-derived-ingest"
+class = "L-CORE"
+sink = "agent_context"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 260
+plan_gap = true
+gap_note = "Plan §32.8 permits agents to inspect L-CORE, not ingest derived artifacts via agent_context; data lead to confirm."
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Agents may inspect L-CORE derived views (verbatim App. H.9 example; §32.8).
+[[cell]]
+id = "cell-L-CORE-agent_context-derived-read"
+class = "L-CORE"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-CORE-agent_context-derived-read"
+plan_gap = false
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal only through M4; distribution_targets empty (259).
+[[cell]]
+id = "cell-L-CORE-public_release-raw-ingest"
+class = "L-CORE"
+sink = "public_release"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal only through M4; no M0 public release plan (259).
+[[cell]]
+id = "cell-L-CORE-public_release-raw-read"
+class = "L-CORE"
+sink = "public_release"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal only through M4; no M0 public release plan (259).
+[[cell]]
+id = "cell-L-CORE-public_release-derived-ingest"
+class = "L-CORE"
+sink = "public_release"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal only through M4; L-CORE public_release forbidden at M0 (259).
+[[cell]]
+id = "cell-L-CORE-public_release-derived-read"
+class = "L-CORE"
+sink = "public_release"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal only through M4; no M0 upstream patch release plan (259).
+[[cell]]
+id = "cell-L-CORE-upstream_patch-raw-ingest"
+class = "L-CORE"
+sink = "upstream_patch"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal only through M4; no M0 upstream patch release plan (259).
+[[cell]]
+id = "cell-L-CORE-upstream_patch-raw-read"
+class = "L-CORE"
+sink = "upstream_patch"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal only through M4; no M0 upstream patch release plan (259).
+[[cell]]
+id = "cell-L-CORE-upstream_patch-derived-ingest"
+class = "L-CORE"
+sink = "upstream_patch"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal only through M4; no M0 upstream patch release plan (259).
+[[cell]]
+id = "cell-L-CORE-upstream_patch-derived-read"
+class = "L-CORE"
+sink = "upstream_patch"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1: L-ODBL raw bytes must never enter shipped fixtures (253).
+[[cell]]
+id = "cell-L-ODBL-fixture-raw-ingest"
+class = "L-ODBL"
+sink = "fixture"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 253
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "E331", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1: L-ODBL raw bytes must never be read from shipped fixtures (253).
+[[cell]]
+id = "cell-L-ODBL-fixture-raw-read"
+class = "L-ODBL"
+sink = "fixture"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 253
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "E331", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1/INV-DATA-10: L-ODBL derived data never enter shared fixtures (253).
+[[cell]]
+id = "cell-L-ODBL-fixture-derived-ingest"
+class = "L-ODBL"
+sink = "fixture"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 253
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E331", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1/INV-DATA-10: L-ODBL derived data never ship in shared fixtures (253).
+[[cell]]
+id = "cell-L-ODBL-fixture-derived-read"
+class = "L-ODBL"
+sink = "fixture"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 253
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E331", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# Raw osm_id/ODbL records forbidden on FA outbox ingest (254).
+[[cell]]
+id = "cell-L-ODBL-fa_outbox-raw-ingest"
+class = "L-ODBL"
+sink = "fa_outbox"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 254
+plan_gap = true
+gap_note = "Plan §32.6 restricts ODbL joins to opaque SiteId/OriginId; raw L-ODBL on fa_outbox ingest is unspecified and defaults forbidden (254)."
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# Raw osm_id/ODbL records forbidden on FA outbox read (254).
+[[cell]]
+id = "cell-L-ODBL-fa_outbox-raw-read"
+class = "L-ODBL"
+sink = "fa_outbox"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 254
+plan_gap = true
+gap_note = "Plan §32.6 forbids osm_id outside AssetbaseOdbl; raw L-ODBL on fa_outbox read is unspecified and defaults forbidden (254)."
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# FA outbox accepts core institutional digests only, not ODbL lane ingest (254).
+[[cell]]
+id = "cell-L-ODBL-fa_outbox-derived-ingest"
+class = "L-ODBL"
+sink = "fa_outbox"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 254
+plan_gap = true
+gap_note = "Plan does not authorize L-ODBL derived flows into FA outbox ingest; conservatively forbidden (254) for data lead review."
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# FA outbox emits core institutional manifests via opaque SiteId only (254).
+[[cell]]
+id = "cell-L-ODBL-fa_outbox-derived-read"
+class = "L-ODBL"
+sink = "fa_outbox"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 254
+plan_gap = true
+gap_note = "Plan does not authorize L-ODBL derived flows to FA outbox; conservatively forbidden (254) for data lead review."
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-2: raw osm_id/ODbL geometries cannot enter through MCP payload ingest (254).
+[[cell]]
+id = "cell-L-ODBL-mcp_payload-raw-ingest"
+class = "L-ODBL"
+sink = "mcp_payload"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 254
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-2: raw osm_id/ODbL geometries never emitted on MCP payload reads (254).
+[[cell]]
+id = "cell-L-ODBL-mcp_payload-raw-read"
+class = "L-ODBL"
+sink = "mcp_payload"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 254
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# ODbL ingest must run through `fdcare data snapshot --lane odbl` (253).
+[[cell]]
+id = "cell-L-ODBL-mcp_payload-derived-ingest"
+class = "L-ODBL"
+sink = "mcp_payload"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 253
+plan_gap = true
+gap_note = "Plan §32.8 routes ODbL ingest exclusively through `fdcare data snapshot --lane odbl`; derived MCP ingest defaults forbidden (253)."
+anchors = ["§32.7", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Derived L-ODBL summary keyed strictly by opaque SiteId with ShareAlike/Attribution intact.
+[[cell]]
+id = "cell-L-ODBL-mcp_payload-derived-read"
+class = "L-ODBL"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-ODBL-mcp_payload-derived-read"
+plan_gap = false
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Raw osm_id/ODbL records must never leak into ingest logs (254).
+[[cell]]
+id = "cell-L-ODBL-log-raw-ingest"
+class = "L-ODBL"
+sink = "log"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 254
+plan_gap = true
+gap_note = "Plan does not permit raw ODbL/osm_id values in ingest logs; defaults forbidden (254) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# Raw osm_id/ODbL records must never leak into read logs (254).
+[[cell]]
+id = "cell-L-ODBL-log-raw-read"
+class = "L-ODBL"
+sink = "log"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 254
+plan_gap = true
+gap_note = "Plan does not permit raw ODbL/osm_id values in read logs; defaults forbidden (254) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# Prevent untagged share-alike derived payloads from entering ingest logs (253).
+[[cell]]
+id = "cell-L-ODBL-log-derived-ingest"
+class = "L-ODBL"
+sink = "log"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 253
+plan_gap = true
+gap_note = "Plan does not fix whether derived L-ODBL summaries may enter operational ingest logs; conservatively forbidden (253) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Prevent untagged share-alike derived payloads from entering read logs (253).
+[[cell]]
+id = "cell-L-ODBL-log-derived-read"
+class = "L-ODBL"
+sink = "log"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 253
+plan_gap = true
+gap_note = "Plan does not fix whether derived L-ODBL summaries may enter operational read logs; conservatively forbidden (253) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Never echo raw osm_id or ODbL geometries into ingest error text (254).
+[[cell]]
+id = "cell-L-ODBL-error_text-raw-ingest"
+class = "L-ODBL"
+sink = "error_text"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 254
+plan_gap = true
+gap_note = "Plan does not permit raw ODbL/osm_id values in ingest error text; defaults forbidden (254) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# Never echo raw osm_id or ODbL geometries into read error text (254).
+[[cell]]
+id = "cell-L-ODBL-error_text-raw-read"
+class = "L-ODBL"
+sink = "error_text"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 254
+plan_gap = true
+gap_note = "Plan does not permit raw ODbL/osm_id values in read error text; defaults forbidden (254) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# Prevent ODbL derived content from leaking into untagged ingest error text (253).
+[[cell]]
+id = "cell-L-ODBL-error_text-derived-ingest"
+class = "L-ODBL"
+sink = "error_text"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 253
+plan_gap = true
+gap_note = "Plan does not authorize derived L-ODBL payloads inside ingest error text; conservatively forbidden (253) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Prevent ODbL derived content from leaking into untagged read error text (253).
+[[cell]]
+id = "cell-L-ODBL-error_text-derived-read"
+class = "L-ODBL"
+sink = "error_text"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 253
+plan_gap = true
+gap_note = "Plan does not authorize derived L-ODBL payloads inside read error text; conservatively forbidden (253) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-2: raw osm_id/ODbL bytes cannot enter via agent context (254).
+[[cell]]
+id = "cell-L-ODBL-agent_context-raw-ingest"
+class = "L-ODBL"
+sink = "agent_context"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 254
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-2/§32.8: agents never receive raw osm_id/ODbL geometries (254).
+[[cell]]
+id = "cell-L-ODBL-agent_context-raw-read"
+class = "L-ODBL"
+sink = "agent_context"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 254
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "ADJ-12"]
+status = "active"
+milestone = "M0"
+
+# Agents cannot ingest ODbL artifacts through agent context (253).
+[[cell]]
+id = "cell-L-ODBL-agent_context-derived-ingest"
+class = "L-ODBL"
+sink = "agent_context"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 253
+plan_gap = true
+gap_note = "Plan §32.8 requires ODbL ingest via `fdcare data snapshot --lane odbl`; derived agent_context ingest defaults forbidden (253)."
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Derived L-ODBL summary keyed by opaque SiteId/OriginId with ODbL obligations intact.
+[[cell]]
+id = "cell-L-ODBL-agent_context-derived-read"
+class = "L-ODBL"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-ODBL-agent_context-derived-read"
+plan_gap = false
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal through M4; ODbL public release closed at M0 (259).
+[[cell]]
+id = "cell-L-ODBL-public_release-raw-ingest"
+class = "L-ODBL"
+sink = "public_release"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "§32.9", "App.F.2", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal through M4; ODbL public release requires M2 bundle (259).
+[[cell]]
+id = "cell-L-ODBL-public_release-raw-read"
+class = "L-ODBL"
+sink = "public_release"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "§32.9", "App.F.2", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal through M4; ODbL public release closed at M0 (259).
+[[cell]]
+id = "cell-L-ODBL-public_release-derived-ingest"
+class = "L-ODBL"
+sink = "public_release"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "§32.9", "App.F.2", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal through M4; ODbL public release requires M2 GATE-DATA-03 (259).
+[[cell]]
+id = "cell-L-ODBL-public_release-derived-read"
+class = "L-ODBL"
+sink = "public_release"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "§32.9", "App.F.2", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODbL share-alike raw data must never taint upstream patches (253).
+[[cell]]
+id = "cell-L-ODBL-upstream_patch-raw-ingest"
+class = "L-ODBL"
+sink = "upstream_patch"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 253
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E331", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODbL share-alike raw data must never leave in upstream patches (253).
+[[cell]]
+id = "cell-L-ODBL-upstream_patch-raw-read"
+class = "L-ODBL"
+sink = "upstream_patch"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 253
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E331", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODbL share-alike derived data must never taint upstream patches (253).
+[[cell]]
+id = "cell-L-ODBL-upstream_patch-derived-ingest"
+class = "L-ODBL"
+sink = "upstream_patch"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 253
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E331", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODbL share-alike derived data must never leave in upstream patches (253).
+[[cell]]
+id = "cell-L-ODBL-upstream_patch-derived-read"
+class = "L-ODBL"
+sink = "upstream_patch"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 253
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E331", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER <=9 counts never ingested into shipped fixtures (255).
+[[cell]]
+id = "cell-L-SUP-fixture-raw-ingest"
+class = "L-SUP"
+sink = "fixture"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# Verbatim App. H.9 example: WonderSuppressionViolation on raw WONDER fixture read (255).
+[[cell]]
+id = "cell-L-SUP-fixture-raw-read"
+class = "L-SUP"
+sink = "fixture"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1/GATE-DATA-02: real WONDER derived views never enter shipped fixtures; synthetic cells only (255).
+[[cell]]
+id = "cell-L-SUP-fixture-derived-ingest"
+class = "L-SUP"
+sink = "fixture"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.9", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1/GATE-DATA-02: real WONDER derived views never ship in fixtures (255).
+[[cell]]
+id = "cell-L-SUP-fixture-derived-read"
+class = "L-SUP"
+sink = "fixture"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.9", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts forbidden on fa_outbox ingest (255).
+[[cell]]
+id = "cell-L-SUP-fa_outbox-raw-ingest"
+class = "L-SUP"
+sink = "fa_outbox"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts forbidden on fa_outbox read (255).
+[[cell]]
+id = "cell-L-SUP-fa_outbox-raw-read"
+class = "L-SUP"
+sink = "fa_outbox"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# L-SUP purpose StatisticalReportingAnalysis lacks accounting outbox purpose (265).
+[[cell]]
+id = "cell-L-SUP-fa_outbox-derived-ingest"
+class = "L-SUP"
+sink = "fa_outbox"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan App.F.2 R-06 limits L-SUP purpose to StatisticalReportingAnalysis; fa_outbox ingest is outside purpose and defaults forbidden (265)."
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# L-SUP purpose StatisticalReportingAnalysis lacks accounting outbox purpose (265).
+[[cell]]
+id = "cell-L-SUP-fa_outbox-derived-read"
+class = "L-SUP"
+sink = "fa_outbox"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan App.F.2 R-06 limits L-SUP purpose to StatisticalReportingAnalysis; fa_outbox read is outside purpose and defaults forbidden (265)."
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts forbidden on MCP ingest (255).
+[[cell]]
+id = "cell-L-SUP-mcp_payload-raw-ingest"
+class = "L-SUP"
+sink = "mcp_payload"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts forbidden on MCP read; emit FMT-SUPP-CELL-1 release view (255).
+[[cell]]
+id = "cell-L-SUP-mcp_payload-raw-read"
+class = "L-SUP"
+sink = "mcp_payload"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# MCP payload is not an authorized L-SUP ingest path (265).
+[[cell]]
+id = "cell-L-SUP-mcp_payload-derived-ingest"
+class = "L-SUP"
+sink = "mcp_payload"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan §32.8 ingests WONDER TSVs via operator export in fdcare-ingest; derived MCP ingest is unspecified and defaults forbidden (265)."
+anchors = ["§32.7", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Typed FMT-SUPP-CELL-1 release view emitting Suppressed { lo: 0, hi: 9 } and >=20-death floor in MCP response.
+[[cell]]
+id = "cell-L-SUP-mcp_payload-derived-read"
+class = "L-SUP"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-SUP-mcp_payload-derived-read"
+plan_gap = false
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts must never enter ingest logs (255).
+[[cell]]
+id = "cell-L-SUP-log-raw-ingest"
+class = "L-SUP"
+sink = "log"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts must never enter read logs (255).
+[[cell]]
+id = "cell-L-SUP-log-raw-read"
+class = "L-SUP"
+sink = "log"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# Prevent cross-vintage/cross-request complementary reconstruction via ingest logs (255).
+[[cell]]
+id = "cell-L-SUP-log-derived-ingest"
+class = "L-SUP"
+sink = "log"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = true
+gap_note = "Plan does not permit derived WONDER totals in ingest logs (prevents cross-request complementary back-solve); defaults forbidden (255)."
+anchors = ["§32.6", "§32.7", "App.H.9", "E321"]
+status = "active"
+milestone = "M0"
+
+# Prevent cross-request complementary reconstruction via read logs (255).
+[[cell]]
+id = "cell-L-SUP-log-derived-read"
+class = "L-SUP"
+sink = "log"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = true
+gap_note = "Plan does not permit derived WONDER totals in read logs (prevents cross-request complementary back-solve); defaults forbidden (255)."
+anchors = ["§32.6", "§32.7", "App.H.9", "E321"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts must never echo into ingest error text (255).
+[[cell]]
+id = "cell-L-SUP-error_text-raw-ingest"
+class = "L-SUP"
+sink = "error_text"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts must never echo into read error text (255).
+[[cell]]
+id = "cell-L-SUP-error_text-raw-read"
+class = "L-SUP"
+sink = "error_text"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# Error text must never echo WONDER counts or margins (255).
+[[cell]]
+id = "cell-L-SUP-error_text-derived-ingest"
+class = "L-SUP"
+sink = "error_text"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = true
+gap_note = "Plan does not permit derived WONDER cell values in ingest error text; defaults forbidden (255) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9", "E321"]
+status = "active"
+milestone = "M0"
+
+# Error text must never echo WONDER counts or margins (255).
+[[cell]]
+id = "cell-L-SUP-error_text-derived-read"
+class = "L-SUP"
+sink = "error_text"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = true
+gap_note = "Plan does not permit derived WONDER cell values in read error text; defaults forbidden (255) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9", "E321"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts never enter via agent context (255).
+[[cell]]
+id = "cell-L-SUP-agent_context-raw-ingest"
+class = "L-SUP"
+sink = "agent_context"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3: raw WONDER counts never exposed to agent context; use typed release view (255).
+[[cell]]
+id = "cell-L-SUP-agent_context-raw-read"
+class = "L-SUP"
+sink = "agent_context"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# Agents cannot ingest WONDER tables via agent context (265).
+[[cell]]
+id = "cell-L-SUP-agent_context-derived-ingest"
+class = "L-SUP"
+sink = "agent_context"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan §32.8 restricts WONDER ingest to operator TSVs via fdcare-ingest; derived agent_context ingest defaults forbidden (265)."
+anchors = ["§32.7", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Typed FMT-SUPP-CELL-1 release view allowed for agent read (data status / data gaps; zero raw <=9).
+[[cell]]
+id = "cell-L-SUP-agent_context-derived-read"
+class = "L-SUP"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-SUP-agent_context-derived-read"
+plan_gap = false
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3 + ODR-07: raw WONDER counts never enter public release (255).
+[[cell]]
+id = "cell-L-SUP-public_release-raw-ingest"
+class = "L-SUP"
+sink = "public_release"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3 + ODR-07: raw WONDER counts never exported publicly (255).
+[[cell]]
+id = "cell-L-SUP-public_release-raw-read"
+class = "L-SUP"
+sink = "public_release"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal through M4; L-SUP public release closed at M0 (259).
+[[cell]]
+id = "cell-L-SUP-public_release-derived-ingest"
+class = "L-SUP"
+sink = "public_release"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.F.2", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal through M4; L-SUP public release closed at M0 (259).
+[[cell]]
+id = "cell-L-SUP-public_release-derived-read"
+class = "L-SUP"
+sink = "public_release"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.F.2", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3 + ODR-07: raw WONDER counts never enter upstream patches (255).
+[[cell]]
+id = "cell-L-SUP-upstream_patch-raw-ingest"
+class = "L-SUP"
+sink = "upstream_patch"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-3 + ODR-07: raw WONDER counts never exported in upstream patches (255).
+[[cell]]
+id = "cell-L-SUP-upstream_patch-raw-read"
+class = "L-SUP"
+sink = "upstream_patch"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 255
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E321", "C032", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal through M4; L-SUP upstream patch closed at M0 (259).
+[[cell]]
+id = "cell-L-SUP-upstream_patch-derived-ingest"
+class = "L-SUP"
+sink = "upstream_patch"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.F.2", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07 internal through M4; L-SUP upstream patch closed at M0 (259).
+[[cell]]
+id = "cell-L-SUP-upstream_patch-derived-read"
+class = "L-SUP"
+sink = "upstream_patch"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.F.2", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1/INV-DATA-5: raw T2 rows never enter shipped fixtures (256).
+[[cell]]
+id = "cell-L-INT-fixture-raw-ingest"
+class = "L-INT"
+sink = "fixture"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1/INV-DATA-5: raw T2 rows never read from shipped fixtures (256).
+[[cell]]
+id = "cell-L-INT-fixture-raw-read"
+class = "L-INT"
+sink = "fixture"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1/INV-DATA-5: L-INT derived data never enter shipped fixtures (256).
+[[cell]]
+id = "cell-L-INT-fixture-derived-ingest"
+class = "L-INT"
+sink = "fixture"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-1/INV-DATA-5: L-INT derived data never ship in fixtures (256).
+[[cell]]
+id = "cell-L-INT-fixture-derived-read"
+class = "L-INT"
+sink = "fixture"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: raw T2 rows forbidden on fa_outbox ingest (256).
+[[cell]]
+id = "cell-L-INT-fa_outbox-raw-ingest"
+class = "L-INT"
+sink = "fa_outbox"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: raw T2 rows forbidden on fa_outbox read (256).
+[[cell]]
+id = "cell-L-INT-fa_outbox-raw-read"
+class = "L-INT"
+sink = "fa_outbox"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# L-INT calibration/spot-check purposes do not admit FA outbox ingest (265).
+[[cell]]
+id = "cell-L-INT-fa_outbox-derived-ingest"
+class = "L-INT"
+sink = "fa_outbox"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan App.F.2 R-08/R-09 restrict L-INT purposes to Calibration/LicensingSpotCheck; fa_outbox ingest lacks purpose and defaults forbidden (265)."
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# L-INT calibration/spot-check purposes do not admit FA outbox export (265).
+[[cell]]
+id = "cell-L-INT-fa_outbox-derived-read"
+class = "L-INT"
+sink = "fa_outbox"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 265
+plan_gap = true
+gap_note = "Plan App.F.2 R-08/R-09 restrict L-INT purposes to Calibration/LicensingSpotCheck; fa_outbox read lacks purpose and defaults forbidden (265)."
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: raw T2 rows forbidden on MCP ingest (256).
+[[cell]]
+id = "cell-L-INT-mcp_payload-raw-ingest"
+class = "L-INT"
+sink = "mcp_payload"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: raw T2 rows never exported in MCP payloads; approved moments only (256).
+[[cell]]
+id = "cell-L-INT-mcp_payload-raw-read"
+class = "L-INT"
+sink = "mcp_payload"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# MCP payload is not an L-INT calibration ingest path (256).
+[[cell]]
+id = "cell-L-INT-mcp_payload-derived-ingest"
+class = "L-INT"
+sink = "mcp_payload"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = true
+gap_note = "Plan §32.6 restricts L-INT ingest to local calibration directories via fdcare-ingest; derived MCP ingest defaults forbidden (256)."
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: approved derived calibration moments/coefficients allowed in MCP read with obligations preserved.
+[[cell]]
+id = "cell-L-INT-mcp_payload-derived-read"
+class = "L-INT"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-INT-mcp_payload-derived-read"
+plan_gap = false
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: raw T2 rows never emitted to ingest logs (256).
+[[cell]]
+id = "cell-L-INT-log-raw-ingest"
+class = "L-INT"
+sink = "log"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: raw T2 rows never emitted to read logs (256).
+[[cell]]
+id = "cell-L-INT-log-raw-read"
+class = "L-INT"
+sink = "log"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# Prevent T2 NoRedistribution moments from leaking into ingest logs (256).
+[[cell]]
+id = "cell-L-INT-log-derived-ingest"
+class = "L-INT"
+sink = "log"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = true
+gap_note = "Plan does not authorize L-INT derived moments inside operational ingest logs; conservatively forbidden (256) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Prevent T2 NoRedistribution moments from leaking into read logs (256).
+[[cell]]
+id = "cell-L-INT-log-derived-read"
+class = "L-INT"
+sink = "log"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = true
+gap_note = "Plan does not authorize L-INT derived moments inside operational read logs; conservatively forbidden (256) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: raw T2 rows never echoed in ingest error text (256).
+[[cell]]
+id = "cell-L-INT-error_text-raw-ingest"
+class = "L-INT"
+sink = "error_text"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: raw T2 rows never echoed in read error text (256).
+[[cell]]
+id = "cell-L-INT-error_text-raw-read"
+class = "L-INT"
+sink = "error_text"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# Prevent T2 calibration data from echoing into ingest error text (256).
+[[cell]]
+id = "cell-L-INT-error_text-derived-ingest"
+class = "L-INT"
+sink = "error_text"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = true
+gap_note = "Plan does not authorize L-INT derived values inside ingest error text; conservatively forbidden (256) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# Prevent T2 calibration data from echoing into read error text (256).
+[[cell]]
+id = "cell-L-INT-error_text-derived-read"
+class = "L-INT"
+sink = "error_text"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = true
+gap_note = "Plan does not authorize L-INT derived values inside read error text; conservatively forbidden (256) for data lead review."
+anchors = ["§32.6", "§32.7", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: raw T2 rows never enter via agent context (256).
+[[cell]]
+id = "cell-L-INT-agent_context-raw-ingest"
+class = "L-INT"
+sink = "agent_context"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5/§32.8: agents never read raw T2 rows; approved moments only (256).
+[[cell]]
+id = "cell-L-INT-agent_context-raw-read"
+class = "L-INT"
+sink = "agent_context"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# Agents cannot write L-INT artifacts through agent context (256).
+[[cell]]
+id = "cell-L-INT-agent_context-derived-ingest"
+class = "L-INT"
+sink = "agent_context"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = true
+gap_note = "Plan §32.8 does not permit agents to ingest L-INT via agent_context; defaults forbidden (256) for data lead review."
+anchors = ["§32.6", "§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5: approved derived calibration moments/regression coefficients allowed in agent context with obligations intact.
+[[cell]]
+id = "cell-L-INT-agent_context-derived-read"
+class = "L-INT"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+verdict = "allowed"
+positive_control = "pc-L-INT-agent_context-derived-read"
+plan_gap = false
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5 + ODR-07: raw T2 redistribution strictly forbidden (256).
+[[cell]]
+id = "cell-L-INT-public_release-raw-ingest"
+class = "L-INT"
+sink = "public_release"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5 + ODR-07: raw T2 redistribution strictly forbidden (256).
+[[cell]]
+id = "cell-L-INT-public_release-raw-read"
+class = "L-INT"
+sink = "public_release"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5 + ODR-07: L-INT NoRedistribution bars public release without dated ruling (256).
+[[cell]]
+id = "cell-L-INT-public_release-derived-ingest"
+class = "L-INT"
+sink = "public_release"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5 + ODR-07: L-INT NoRedistribution bars public release at M0 (256).
+[[cell]]
+id = "cell-L-INT-public_release-derived-read"
+class = "L-INT"
+sink = "public_release"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5 + ODR-07: raw T2 rows never enter upstream patches (256).
+[[cell]]
+id = "cell-L-INT-upstream_patch-raw-ingest"
+class = "L-INT"
+sink = "upstream_patch"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5 + ODR-07: raw T2 rows never exported in upstream patches (256).
+[[cell]]
+id = "cell-L-INT-upstream_patch-raw-read"
+class = "L-INT"
+sink = "upstream_patch"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5 + ODR-07: L-INT NoRedistribution bars upstream patches (256).
+[[cell]]
+id = "cell-L-INT-upstream_patch-derived-ingest"
+class = "L-INT"
+sink = "upstream_patch"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-5 + ODR-07: L-INT NoRedistribution bars upstream patches (256).
+[[cell]]
+id = "cell-L-INT-upstream_patch-derived-read"
+class = "L-INT"
+sink = "upstream_patch"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 256
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.2", "App.H.9", "E371", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on fixture/raw/ingest (257).
+[[cell]]
+id = "cell-L-BAN-fixture-raw-ingest"
+class = "L-BAN"
+sink = "fixture"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on fixture/raw/read (257).
+[[cell]]
+id = "cell-L-BAN-fixture-raw-read"
+class = "L-BAN"
+sink = "fixture"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on fixture/derived/ingest (257).
+[[cell]]
+id = "cell-L-BAN-fixture-derived-ingest"
+class = "L-BAN"
+sink = "fixture"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on fixture/derived/read (257).
+[[cell]]
+id = "cell-L-BAN-fixture-derived-read"
+class = "L-BAN"
+sink = "fixture"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on fa_outbox/raw/ingest (257).
+[[cell]]
+id = "cell-L-BAN-fa_outbox-raw-ingest"
+class = "L-BAN"
+sink = "fa_outbox"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on fa_outbox/raw/read (257).
+[[cell]]
+id = "cell-L-BAN-fa_outbox-raw-read"
+class = "L-BAN"
+sink = "fa_outbox"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on fa_outbox/derived/ingest (257).
+[[cell]]
+id = "cell-L-BAN-fa_outbox-derived-ingest"
+class = "L-BAN"
+sink = "fa_outbox"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on fa_outbox/derived/read (257).
+[[cell]]
+id = "cell-L-BAN-fa_outbox-derived-read"
+class = "L-BAN"
+sink = "fa_outbox"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on mcp_payload/raw/ingest (257).
+[[cell]]
+id = "cell-L-BAN-mcp_payload-raw-ingest"
+class = "L-BAN"
+sink = "mcp_payload"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on mcp_payload/raw/read (257).
+[[cell]]
+id = "cell-L-BAN-mcp_payload-raw-read"
+class = "L-BAN"
+sink = "mcp_payload"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on mcp_payload/derived/ingest (257).
+[[cell]]
+id = "cell-L-BAN-mcp_payload-derived-ingest"
+class = "L-BAN"
+sink = "mcp_payload"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on mcp_payload/derived/read (257).
+[[cell]]
+id = "cell-L-BAN-mcp_payload-derived-read"
+class = "L-BAN"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on log/raw/ingest (257).
+[[cell]]
+id = "cell-L-BAN-log-raw-ingest"
+class = "L-BAN"
+sink = "log"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on log/raw/read (257).
+[[cell]]
+id = "cell-L-BAN-log-raw-read"
+class = "L-BAN"
+sink = "log"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on log/derived/ingest (257).
+[[cell]]
+id = "cell-L-BAN-log-derived-ingest"
+class = "L-BAN"
+sink = "log"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on log/derived/read (257).
+[[cell]]
+id = "cell-L-BAN-log-derived-read"
+class = "L-BAN"
+sink = "log"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on error_text/raw/ingest (257).
+[[cell]]
+id = "cell-L-BAN-error_text-raw-ingest"
+class = "L-BAN"
+sink = "error_text"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on error_text/raw/read (257).
+[[cell]]
+id = "cell-L-BAN-error_text-raw-read"
+class = "L-BAN"
+sink = "error_text"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on error_text/derived/ingest (257).
+[[cell]]
+id = "cell-L-BAN-error_text-derived-ingest"
+class = "L-BAN"
+sink = "error_text"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on error_text/derived/read (257).
+[[cell]]
+id = "cell-L-BAN-error_text-derived-read"
+class = "L-BAN"
+sink = "error_text"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on agent_context/raw/ingest (257).
+[[cell]]
+id = "cell-L-BAN-agent_context-raw-ingest"
+class = "L-BAN"
+sink = "agent_context"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on agent_context/raw/read (257).
+[[cell]]
+id = "cell-L-BAN-agent_context-raw-read"
+class = "L-BAN"
+sink = "agent_context"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on agent_context/derived/ingest (257).
+[[cell]]
+id = "cell-L-BAN-agent_context-derived-ingest"
+class = "L-BAN"
+sink = "agent_context"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on agent_context/derived/read (257).
+[[cell]]
+id = "cell-L-BAN-agent_context-derived-read"
+class = "L-BAN"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on public_release/raw/ingest (257).
+[[cell]]
+id = "cell-L-BAN-public_release-raw-ingest"
+class = "L-BAN"
+sink = "public_release"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on public_release/raw/read (257).
+[[cell]]
+id = "cell-L-BAN-public_release-raw-read"
+class = "L-BAN"
+sink = "public_release"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on public_release/derived/ingest (257).
+[[cell]]
+id = "cell-L-BAN-public_release-derived-ingest"
+class = "L-BAN"
+sink = "public_release"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on public_release/derived/read (257).
+[[cell]]
+id = "cell-L-BAN-public_release-derived-read"
+class = "L-BAN"
+sink = "public_release"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on upstream_patch/raw/ingest (257).
+[[cell]]
+id = "cell-L-BAN-upstream_patch-raw-ingest"
+class = "L-BAN"
+sink = "upstream_patch"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on upstream_patch/raw/read (257).
+[[cell]]
+id = "cell-L-BAN-upstream_patch-raw-read"
+class = "L-BAN"
+sink = "upstream_patch"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on upstream_patch/derived/ingest (257).
+[[cell]]
+id = "cell-L-BAN-upstream_patch-derived-ingest"
+class = "L-BAN"
+sink = "upstream_patch"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-6/App.F.3: excluded T3 source unconditionally forbidden on upstream_patch/derived/read (257).
+[[cell]]
+id = "cell-L-BAN-upstream_patch-derived-read"
+class = "L-BAN"
+sink = "upstream_patch"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 257
+plan_gap = false
+anchors = ["§32.6", "§32.7", "§32.8", "App.F.2", "App.F.3", "App.H.9", "E367"]
+status = "active"
+milestone = "M0"
+
+# INV-P10/INV-DATA-7: personal data unconditionally forbidden on fixture/raw/ingest (212).
+[[cell]]
+id = "cell-PII-fixture-raw-ingest"
+class = "PII"
+sink = "fixture"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 212
+plan_gap = false
+anchors = ["§11.4", "§32.6", "§32.7", "App.F.4", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-P10/INV-DATA-7: personal data unconditionally forbidden on fixture/raw/read (212).
+[[cell]]
+id = "cell-PII-fixture-raw-read"
+class = "PII"
+sink = "fixture"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 212
+plan_gap = false
+anchors = ["§11.4", "§32.6", "§32.7", "App.F.4", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-P10/INV-DATA-7: personal data unconditionally forbidden on fixture/derived/ingest (212).
+[[cell]]
+id = "cell-PII-fixture-derived-ingest"
+class = "PII"
+sink = "fixture"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 212
+plan_gap = false
+anchors = ["§11.4", "§32.6", "§32.7", "App.F.4", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-P10/INV-DATA-7: personal data unconditionally forbidden on fixture/derived/read (212).
+[[cell]]
+id = "cell-PII-fixture-derived-read"
+class = "PII"
+sink = "fixture"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 212
+plan_gap = false
+anchors = ["§11.4", "§32.6", "§32.7", "App.F.4", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-P10/§11.4: personal data unconditionally forbidden on fa_outbox/raw/ingest (213).
+[[cell]]
+id = "cell-PII-fa_outbox-raw-ingest"
+class = "PII"
+sink = "fa_outbox"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 213
+plan_gap = false
+anchors = ["§11.4", "§32.6", "§32.7", "App.F.4", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-P10/§11.4: personal data unconditionally forbidden on fa_outbox/raw/read (213).
+[[cell]]
+id = "cell-PII-fa_outbox-raw-read"
+class = "PII"
+sink = "fa_outbox"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 213
+plan_gap = false
+anchors = ["§11.4", "§32.6", "§32.7", "App.F.4", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-P10/§11.4: personal data unconditionally forbidden on fa_outbox/derived/ingest (213).
+[[cell]]
+id = "cell-PII-fa_outbox-derived-ingest"
+class = "PII"
+sink = "fa_outbox"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 213
+plan_gap = false
+anchors = ["§11.4", "§32.6", "§32.7", "App.F.4", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-P10/§11.4: personal data unconditionally forbidden on fa_outbox/derived/read (213).
+[[cell]]
+id = "cell-PII-fa_outbox-derived-read"
+class = "PII"
+sink = "fa_outbox"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 213
+plan_gap = false
+anchors = ["§11.4", "§32.6", "§32.7", "App.F.4", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on mcp_payload/raw/ingest (258).
+[[cell]]
+id = "cell-PII-mcp_payload-raw-ingest"
+class = "PII"
+sink = "mcp_payload"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on mcp_payload/raw/read (258).
+[[cell]]
+id = "cell-PII-mcp_payload-raw-read"
+class = "PII"
+sink = "mcp_payload"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on mcp_payload/derived/ingest (258).
+[[cell]]
+id = "cell-PII-mcp_payload-derived-ingest"
+class = "PII"
+sink = "mcp_payload"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on mcp_payload/derived/read (258).
+[[cell]]
+id = "cell-PII-mcp_payload-derived-read"
+class = "PII"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on log/raw/ingest (258).
+[[cell]]
+id = "cell-PII-log-raw-ingest"
+class = "PII"
+sink = "log"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on log/raw/read (258).
+[[cell]]
+id = "cell-PII-log-raw-read"
+class = "PII"
+sink = "log"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on log/derived/ingest (258).
+[[cell]]
+id = "cell-PII-log-derived-ingest"
+class = "PII"
+sink = "log"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on log/derived/read (258).
+[[cell]]
+id = "cell-PII-log-derived-read"
+class = "PII"
+sink = "log"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on error_text/raw/ingest (258).
+[[cell]]
+id = "cell-PII-error_text-raw-ingest"
+class = "PII"
+sink = "error_text"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on error_text/raw/read (258).
+[[cell]]
+id = "cell-PII-error_text-raw-read"
+class = "PII"
+sink = "error_text"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on error_text/derived/ingest (258).
+[[cell]]
+id = "cell-PII-error_text-derived-ingest"
+class = "PII"
+sink = "error_text"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on error_text/derived/read (258).
+[[cell]]
+id = "cell-PII-error_text-derived-read"
+class = "PII"
+sink = "error_text"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on agent_context/raw/ingest (258).
+[[cell]]
+id = "cell-PII-agent_context-raw-ingest"
+class = "PII"
+sink = "agent_context"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on agent_context/raw/read (258).
+[[cell]]
+id = "cell-PII-agent_context-raw-read"
+class = "PII"
+sink = "agent_context"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on agent_context/derived/ingest (258).
+[[cell]]
+id = "cell-PII-agent_context-derived-ingest"
+class = "PII"
+sink = "agent_context"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on agent_context/derived/read (258).
+[[cell]]
+id = "cell-PII-agent_context-derived-read"
+class = "PII"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on public_release/raw/ingest (258).
+[[cell]]
+id = "cell-PII-public_release-raw-ingest"
+class = "PII"
+sink = "public_release"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on public_release/raw/read (258).
+[[cell]]
+id = "cell-PII-public_release-raw-read"
+class = "PII"
+sink = "public_release"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on public_release/derived/ingest (258).
+[[cell]]
+id = "cell-PII-public_release-derived-ingest"
+class = "PII"
+sink = "public_release"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on public_release/derived/read (258).
+[[cell]]
+id = "cell-PII-public_release-derived-read"
+class = "PII"
+sink = "public_release"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on upstream_patch/raw/ingest (258).
+[[cell]]
+id = "cell-PII-upstream_patch-raw-ingest"
+class = "PII"
+sink = "upstream_patch"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on upstream_patch/raw/read (258).
+[[cell]]
+id = "cell-PII-upstream_patch-raw-read"
+class = "PII"
+sink = "upstream_patch"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on upstream_patch/derived/ingest (258).
+[[cell]]
+id = "cell-PII-upstream_patch-derived-ingest"
+class = "PII"
+sink = "upstream_patch"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# INV-DATA-7/G-PII-INGEST: personal data unconditionally forbidden on upstream_patch/derived/read (258).
+[[cell]]
+id = "cell-PII-upstream_patch-derived-read"
+class = "PII"
+sink = "upstream_patch"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 258
+plan_gap = false
+anchors = ["§32.6", "§32.7", "App.F.4", "App.H.9", "E334", "E356"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on fixture/raw/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-fixture-raw-ingest"
+class = "RiderBound"
+sink = "fixture"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on fixture/raw/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-fixture-raw-read"
+class = "RiderBound"
+sink = "fixture"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on fixture/derived/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-fixture-derived-ingest"
+class = "RiderBound"
+sink = "fixture"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on fixture/derived/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-fixture-derived-read"
+class = "RiderBound"
+sink = "fixture"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on fa_outbox/raw/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-fa_outbox-raw-ingest"
+class = "RiderBound"
+sink = "fa_outbox"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on fa_outbox/raw/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-fa_outbox-raw-read"
+class = "RiderBound"
+sink = "fa_outbox"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on fa_outbox/derived/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-fa_outbox-derived-ingest"
+class = "RiderBound"
+sink = "fa_outbox"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on fa_outbox/derived/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-fa_outbox-derived-read"
+class = "RiderBound"
+sink = "fa_outbox"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on mcp_payload/raw/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-mcp_payload-raw-ingest"
+class = "RiderBound"
+sink = "mcp_payload"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on mcp_payload/raw/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-mcp_payload-raw-read"
+class = "RiderBound"
+sink = "mcp_payload"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on mcp_payload/derived/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-mcp_payload-derived-ingest"
+class = "RiderBound"
+sink = "mcp_payload"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on mcp_payload/derived/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-mcp_payload-derived-read"
+class = "RiderBound"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on log/raw/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-log-raw-ingest"
+class = "RiderBound"
+sink = "log"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on log/raw/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-log-raw-read"
+class = "RiderBound"
+sink = "log"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on log/derived/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-log-derived-ingest"
+class = "RiderBound"
+sink = "log"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on log/derived/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-log-derived-read"
+class = "RiderBound"
+sink = "log"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on error_text/raw/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-error_text-raw-ingest"
+class = "RiderBound"
+sink = "error_text"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on error_text/raw/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-error_text-raw-read"
+class = "RiderBound"
+sink = "error_text"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on error_text/derived/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-error_text-derived-ingest"
+class = "RiderBound"
+sink = "error_text"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on error_text/derived/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-error_text-derived-read"
+class = "RiderBound"
+sink = "error_text"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on agent_context/raw/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-agent_context-raw-ingest"
+class = "RiderBound"
+sink = "agent_context"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on agent_context/raw/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-agent_context-raw-read"
+class = "RiderBound"
+sink = "agent_context"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on agent_context/derived/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-agent_context-derived-ingest"
+class = "RiderBound"
+sink = "agent_context"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on agent_context/derived/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-agent_context-derived-read"
+class = "RiderBound"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on public_release/raw/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-public_release-raw-ingest"
+class = "RiderBound"
+sink = "public_release"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on public_release/raw/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-public_release-raw-read"
+class = "RiderBound"
+sink = "public_release"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on public_release/derived/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-public_release-derived-ingest"
+class = "RiderBound"
+sink = "public_release"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on public_release/derived/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-public_release-derived-read"
+class = "RiderBound"
+sink = "public_release"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on upstream_patch/raw/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-upstream_patch-raw-ingest"
+class = "RiderBound"
+sink = "upstream_patch"
+encoding = "raw"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on upstream_patch/raw/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-upstream_patch-raw-read"
+class = "RiderBound"
+sink = "upstream_patch"
+encoding = "raw"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on upstream_patch/derived/ingest through M4 (259).
+[[cell]]
+id = "cell-RiderBound-upstream_patch-derived-ingest"
+class = "RiderBound"
+sink = "upstream_patch"
+encoding = "derived"
+path = "ingest"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# ODR-07: rider-bound artifact unconditionally forbidden on upstream_patch/derived/read through M4 (259).
+[[cell]]
+id = "cell-RiderBound-upstream_patch-derived-read"
+class = "RiderBound"
+sink = "upstream_patch"
+encoding = "derived"
+path = "read"
+verdict = "forbidden"
+refusal = 259
+plan_gap = false
+anchors = ["§32.7", "App.H.9", "ODR-07"]
+status = "active"
+milestone = "M0"
+
+# Registered positive-control fixtures referenced by every allowed cell above (App. H.9).
+# All payloads are 100% synthetic with zero PII and preserve every lane obligation.
+
+[[positive_control]]
+id = "pc-L-CORE-fixture-raw-read"
+class = "L-CORE"
+sink = "fixture"
+encoding = "raw"
+path = "read"
+description = "Confirmed-terms T0 public-domain L-CORE fixture raw read (NSD 4.02 / TIGER 4.17; App. F.2 R-01)."
+synthetic_payload = "{\"lane\":\"L-CORE\",\"source_id\":\"4.02\",\"terms\":\"confirmed\",\"encoding\":\"raw\",\"record_count\":3,\"site_ids\":[\"site-syn-0001\",\"site-syn-0002\",\"site-syn-0003\"]}"
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-fixture-derived-ingest"
+class = "L-CORE"
+sink = "fixture"
+encoding = "derived"
+path = "ingest"
+description = "Confirmed-terms L-CORE derived vintage fixture ingest (GATE-PUB-01 / FMT-VINTAGE-1; §32.8-§32.9)."
+synthetic_payload = "{\"lane\":\"L-CORE\",\"source_id\":\"7.01\",\"terms\":\"confirmed\",\"format\":\"FMT-VINTAGE-1\",\"kat\":\"KAT-DC-19\",\"digest\":\"blake3:syn0001\"}"
+anchors = ["§32.8", "§32.9", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-fixture-derived-read"
+class = "L-CORE"
+sink = "fixture"
+encoding = "derived"
+path = "read"
+description = "Confirmed-terms L-CORE derived fixture read (SCI public reproduction KAT-DC-19; §32.9, App. F.2 R-01/R-02)."
+synthetic_payload = "{\"lane\":\"L-CORE\",\"source_id\":\"7.01\",\"terms\":\"confirmed\",\"format\":\"FMT-ISSUER-MIRROR-1\",\"kat\":\"KAT-DC-19\",\"cells_exact\":8}"
+anchors = ["§32.8", "§32.9", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-fa_outbox-derived-read"
+class = "L-CORE"
+sink = "fa_outbox"
+encoding = "derived"
+path = "read"
+description = "Confirmed-terms L-CORE institutional metadata and digest read into FA outbox manifest (zero PII; §11.4, App. F.2)."
+synthetic_payload = "{\"lane\":\"L-CORE\",\"manifest\":\"fa_outbox_v1\",\"institution_id\":\"inst-syn-01\",\"source_digest\":\"blake3:syn0002\"}"
+anchors = ["§11.4", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-mcp_payload-raw-read"
+class = "L-CORE"
+sink = "mcp_payload"
+encoding = "raw"
+path = "read"
+description = "Confirmed-terms T0 public-domain L-CORE raw record read inside FMT-ENV-1 MCP response (§32.8, App. F.2 R-01)."
+synthetic_payload = "{\"lane\":\"L-CORE\",\"source_id\":\"4.17\",\"terms\":\"confirmed\",\"encoding\":\"raw\",\"fips\":\"48453\",\"vintage\":\"2026-11-30\"}"
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-mcp_payload-derived-read"
+class = "L-CORE"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+description = "Confirmed-terms L-CORE derived summary read inside FMT-ENV-1 data.sources MCP payload (§32.8, App. F.2)."
+synthetic_payload = "{\"lane\":\"L-CORE\",\"extension\":\"data.sources\",\"freshness_state\":\"Fresh\",\"sources_confirmed\":12}"
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-log-derived-ingest"
+class = "L-CORE"
+sink = "log"
+encoding = "derived"
+path = "ingest"
+description = "Confirmed-terms L-CORE derived ingest audit log carrying source id and vintage digest only (§32.8)."
+synthetic_payload = "{\"event\":\"ingest.snapshot\",\"lane\":\"L-CORE\",\"source_id\":\"4.02\",\"vintage_digest\":\"blake3:syn0003\"}"
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-log-derived-read"
+class = "L-CORE"
+sink = "log"
+encoding = "derived"
+path = "read"
+description = "Confirmed-terms L-CORE derived read decision log carrying ids and digests with zero PII (§32.8)."
+synthetic_payload = "{\"event\":\"lane.read\",\"lane\":\"L-CORE\",\"source_id\":\"4.02\",\"manifest_digest\":\"blake3:syn0004\"}"
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-error_text-derived-ingest"
+class = "L-CORE"
+sink = "error_text"
+encoding = "derived"
+path = "ingest"
+description = "Confirmed-terms L-CORE derived ingest diagnostic citing opaque source id and digest only (§32.7)."
+synthetic_payload = "source=4.02 lane=L-CORE vintage=2026-11-30 digest=blake3:syn0005 status=stale"
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-error_text-derived-read"
+class = "L-CORE"
+sink = "error_text"
+encoding = "derived"
+path = "read"
+description = "Confirmed-terms L-CORE derived read diagnostic citing opaque source id and fix command (§32.7)."
+synthetic_payload = "source=4.17 lane=L-CORE freshness_state=Stale next=fdcare data status --domain mortality"
+anchors = ["§32.7", "§32.8", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-agent_context-raw-read"
+class = "L-CORE"
+sink = "agent_context"
+encoding = "raw"
+path = "read"
+description = "Confirmed-terms T0 public-domain L-CORE raw record inspected by agent (§32.8, App. F.2 R-01)."
+synthetic_payload = "{\"lane\":\"L-CORE\",\"source_id\":\"4.02\",\"terms\":\"confirmed\",\"site_id\":\"site-syn-0010\",\"state\":\"TX\"}"
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-CORE-agent_context-derived-read"
+class = "L-CORE"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+description = "Confirmed-terms L-CORE derived summary read into agent context (verbatim App. H.9 example; §32.8)."
+synthetic_payload = "{\"lane\":\"L-CORE\",\"source_id\":\"4.02\",\"vintage\":\"2026-11-30\",\"terms\":\"confirmed\",\"summary_sites\":142}"
+anchors = ["§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-ODBL-mcp_payload-derived-read"
+class = "L-ODBL"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+description = "Derived L-ODBL summary keyed solely by opaque SiteId with ShareAlike and Attribution obligations intact (§32.6, §32.8, App. F.2 R-03)."
+synthetic_payload = "{\"lane\":\"L-ODBL\",\"site_id\":\"site-syn-0042\",\"obligations\":[\"Attribution\",\"ShareAlike:ODbL-1.0\"],\"catchment_min\":18}"
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-ODBL-agent_context-derived-read"
+class = "L-ODBL"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+description = "Derived L-ODBL lane status and opaque SiteId summary read into agent context with zero osm_id (§32.6, §32.8, App. F.2 R-03)."
+synthetic_payload = "{\"lane\":\"L-ODBL\",\"site_id\":\"site-syn-0042\",\"obligations\":[\"Attribution\",\"ShareAlike:ODbL-1.0\"],\"origin_id\":\"orig-syn-0007\"}"
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-SUP-mcp_payload-derived-read"
+class = "L-SUP"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+description = "Typed FMT-SUPP-CELL-1 release view emitting Suppressed { lo: 0, hi: 9 } and >=20-death totals in MCP response (§32.6, §32.8, App. F.2 R-06)."
+synthetic_payload = "{\"lane\":\"L-SUP\",\"format\":\"FMT-SUPP-CELL-1\",\"export_form\":\"ReleaseView\",\"cell\":{\"kind\":\"Suppressed\",\"lo\":0,\"hi\":9},\"coarse_total\":24}"
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-SUP-agent_context-derived-read"
+class = "L-SUP"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+description = "Typed FMT-SUPP-CELL-1 release view read into agent context via data status/gaps with zero raw <=9 counts (§32.6, §32.8, App. F.2 R-06)."
+synthetic_payload = "{\"lane\":\"L-SUP\",\"format\":\"FMT-SUPP-CELL-1\",\"export_form\":\"ReleaseView\",\"cell\":{\"kind\":\"Suppressed\",\"lo\":0,\"hi\":9},\"program_floor\":20}"
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9", "E321", "C032"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-INT-mcp_payload-derived-read"
+class = "L-INT"
+sink = "mcp_payload"
+encoding = "derived"
+path = "read"
+description = "Approved derived L-INT calibration summary moments read in MCP payload with obligations preserved (§32.6, App. F.2 R-08, E371)."
+synthetic_payload = "{\"lane\":\"L-INT\",\"export_form\":\"Moments\",\"purpose\":\"Calibration\",\"obligations\":[\"NoRedistribution\"],\"beta_slope_bp\":1042}"
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"
+
+[[positive_control]]
+id = "pc-L-INT-agent_context-derived-read"
+class = "L-INT"
+sink = "agent_context"
+encoding = "derived"
+path = "read"
+description = "Approved derived L-INT calibration moments and regression coefficients read into agent context with provenance (§32.6, App. F.2 R-08, E371)."
+synthetic_payload = "{\"lane\":\"L-INT\",\"export_form\":\"Moments\",\"purpose\":\"Calibration\",\"obligations\":[\"NoRedistribution\"],\"n_sites_agg\":88}"
+anchors = ["§32.6", "§32.8", "App.F.2", "App.H.9", "E371"]
+status = "active"
+milestone = "M0"

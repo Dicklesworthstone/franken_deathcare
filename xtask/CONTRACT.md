@@ -14,13 +14,15 @@
   (`close-reason-lint`), and `GATE-TOOLCHAIN-01` receipt recording (plan §17.4, §29.1, §29.4–§29.9, §30.4–§30.9,
   §34.3, §41.1).
 - **Layer:** `T` (tooling; plan §30.5). May inspect or depend on any workspace crate; never a production dependency
-  of any other crate. `#![forbid(unsafe_code)]`; depends only on S0 `fdcare-core` (zero external crates).
+  of any other crate. `#![forbid(unsafe_code)]`; links only std-only workspace crates (`fdcare-core`, `fdcare-world`,
+  `fdcare-ledger`; zero external crates, zero `asupersync`, never `fdcare-sealer` which runs out-of-process per
+  `INV-P1`).
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 workspace checks, BD-007 registries, `fdc-program-upi.1.2` shared e2e harness and frozen
   v1 JSONL test-log schema, BD-019 `xtask::scope` / `check-allowlist|layers|seals|contracts` / `e2e:scope-checks` /
   `GATE-SCOPE-01` / `GATE-LAYER-01` / `GATE-CONTRACT-01`, BD-020 stack lock / `stack drift` / `check-cx|closure` /
   `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-013 `lab-run` /
-  `e2e:lab-run`; expanded by BD-225).
+  `e2e:lab-run`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` / `e2e:wp-14-m0`; expanded by BD-225).
 
 ## Owns and Does Not Own
 
@@ -29,9 +31,10 @@
   `toolchain-01`), `FMT-STACK-1` lock parsing/canonical serialization/drift checks/pin-bump dry runs
   (`stack drift|show|pin-bump-dry-run`), App. H.1 registry checks and deterministic generator (`registries`,
   `check-registry-owners`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
-  invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the shared `xtask e2e` harness and frozen
-  `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log schema, future crossing/airlock checks (BD-225), and gate
-  records (`GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`).
+  invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-14 M0 driver (`wp14-m0`,
+  `e2e:wp-14-m0`), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
+  schema, future crossing/airlock checks (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
+  `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
   (`fdcare-sealer`), or user-facing CLI verbs (`fdcare-cli`).
 
@@ -51,8 +54,9 @@
     `check_allowlist`, `check_contracts`, `check_layers`, `check_deps`, `check_cx`, `check_toolchain`,
     `check_workspace`, `close_reason_lint`.
   - `registries`: `RegistryLintFinding`, `RegistryCheckReport`, `OwnersReport`, `GenerateReport`, `CompiledRegistries`,
-    `check_registries`, `check_registry_owners`, `generate_registries`, `digest_registries`,
-    `compile_active_registries`, `run_e2e_registries`.
+    `LaneSinkGoldenSnapshot`, `check_registries`, `check_registry_owners`, `generate_registries`, `digest_registries`,
+    `compile_active_registries`, `lint_lane_sink_matrix_docs`, `render_lane_sink_matrix_golden_toml`,
+    `verify_lane_sink_matrix_golden`, `run_e2e_registries`.
   - `stack` (`xtask/src/stack.rs`, `FMT-STACK-1`, BD-020): `Posture`, `RowStatus`, `StackMeta`, `StackRow`,
     `StackLock` (`parse`, `to_canonical_toml`, `canonical_digest`, `row`, `row_mut`), `StackFailure`,
     `StackTraceEvent`, `StackDriftReport`, `CxCheckReport`, `MetadataClosureReport`, `ClosureCheckReport`,
@@ -68,6 +72,10 @@
   - `lab` (`xtask/src/lab.rs`, BD-013): `LAB_BIN_NAME`, `FED_ORACLE_NAMES`, `VALID_SUITES`, `lab_run_usage`,
     `resolve_or_build_fdcare_lab_bin`, `execute_lab_run_subcommand` (invokes never-shipped `fdcare-lab` from
     `fdcare-runtime` without linking `fdcare-runtime` into `xtask`, preserving `INV-CX-1`).
+  - `wp14` (`xtask/src/wp14.rs`, `fdc-program-upi.1.92`, `e2e:wp-14-m0`): `SEALER_BIN_NAME`,
+    `DecodedSyntheticDecedent`, `decode_syndec_batch`, `resolve_or_build_fdcare_sealer_bin`,
+    `execute_wp14_subcommand`, `execute_wp14_subcommand_in_sandbox` (composes out-of-process `fdcare-sealer`
+    `decedent-gen`, `fdcare-world::ops`, `fdcare-world::authz`, and real on-disk `fdcare-ledger` cold replay).
   - `e2e` (`xtask/src/e2e/{log,script,run,mod}.rs`, `fdcare-cli`-independent): `Step`, `Expect`, `Script`, `PathPat`,
     `RefusalCode`, `Bytes`, `JsonPtr`, `JsonValue`, `StepResult`, `AssertionResult`, `FailedAssertionRef`,
     `StepRecord`, `SummaryRecord`, `IndexRecord`, `LogRecord`, `RunOptions`, `RunOutcome`, `AllRunOutcome`,
@@ -108,6 +116,12 @@
   and `ingest` linking only S0 `fdcare-core`.
 - **Nine-heading rule (§30.6):** Every crate's `CONTRACT.md` must contain all nine required headings with non-empty
   bodies.
+- **Lane × sink matrix governance (`BD-035`, App. H.9, `GATE-DATA-01` Arm A):** `registries/lane_sink_matrix.toml`
+  enumerates all `7 × 8 × 2 × 2 = 224` cells explicitly with zero missing/duplicate keys and zero unknown labels;
+  every forbidden cell names an active exit-7 refusal; every allowed cell names an existing positive-control fixture;
+  zero allowed cells exist for `L-BAN`, `RiderBound`, `PII`, `L-SUP` raw, `L-INT` raw, M0 external distribution sinks
+  (`ODR-07`), or `plan_gap = true` cells; canonical BLAKE3 digest and `golden:lane-sink-matrix` are pinned; protected
+  by `.github/CODEOWNERS` and unchanged by any verb or generator.
 - **E2E harness isolation & determinism (§41.1, INV-P3, INV-P10):** argv-only execution (shell executables and
   shell-string commands rejected before spawn); network denied at spawn time (OS sandbox + proxy scrub + pre-spawn
   guard; socket attempts fail the run with `FDCARE-REF-522`); synthetic Sim worlds only (Real refused with
@@ -119,6 +133,26 @@
 
 - `FDCARE-REF-212` (`PiiInSharedFixture`, exit 7): personal data detected in registry row, world id, argv, stdin, or
   step output; fix: `replace the value with a synthetic id; personal data never enter a fixture`.
+- `FDCARE-REF-213` (`PiiToFa`, exit 7): personal data targeting `fa_outbox`; fix:
+  `the manifest carries institutions and digests only; personal data stay in the vault`.
+- `FDCARE-REF-253` (`OdblCrossLayerTaint`, exit 7): ODbL cross-layer taint into `L-CORE`, fixtures, or untagged sinks;
+  fix: `` `fdcare data snapshot --lane odbl --source <id>` ``.
+- `FDCARE-REF-254` (`OdblJoinKeyViolation`, exit 7): raw `osm_id`/ODbL key crossing out of `AssetbaseOdbl`; fix:
+  `` Remap via opaque `SiteId`/`OriginId` ``.
+- `FDCARE-REF-255` (`WonderSuppressionViolation`, exit 7): `L-SUP` raw or back-solved WONDER `<= 9` allowed or leaked;
+  fix: `` Emit `Suppressed { lo: 0, hi: 9 }` ``.
+- `FDCARE-REF-256` (`InternalT2ExportBlocked`, exit 7): raw or unapproved `L-INT` export allowed; fix:
+  `Export approved aggregate moments only`.
+- `FDCARE-REF-257` (`ExcludedT3SourceBlocked`, exit 7): `L-BAN` excluded T3 source allowed on any sink; fix:
+  `` Drop T3 source; inspect `fdcare data gaps` ``.
+- `FDCARE-REF-258` (`PiiDetectedAtIngest`, exit 7): `PII` allowed on any sink; fix:
+  `` Run `G-PII-INGEST` pre-persistence strip ``.
+- `FDCARE-REF-259` (`DistributionRiderBlocked`, exit 7): `RiderBound` allowed, non-empty `distribution_targets.toml`,
+  or external `public_release`/`upstream_patch` allowed under ODR-07; fix: `Keep internal (ODR-07: internal through M4)`.
+- `FDCARE-REF-260` (`UnlicensedSourceQuarantined`, exit 7): unverified ingest path or unconfirmed terms; fix:
+  `Confirm or re-read terms`.
+- `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): `plan_gap = true` cell defaulted to allowed or label lacks
+  required purpose/export form; fix: `` `fdcare data rights show --artifact <digest>` ``.
 - `FDCARE-REF-325` (`RealClosed`, exit 7): e2e script targets a Real/production world; fix: `use a synthetic Sim world id`.
 - `FDCARE-REF-346` (`UnknownScript`, exit 2): `xtask e2e <name>` names an unregistered script; fix lists every
   registered script name.
@@ -164,7 +198,7 @@
 
 - **Verbs:** Builder commands only (`cargo run -p xtask -- <subcommand>`), not user-facing `fdcare` verbs.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`,
-  `GATE-PIN-BUMP`, `GATE-LIFT-01`.
+  `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
 
 ## Split or Retirement Condition
 

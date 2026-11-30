@@ -12,8 +12,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use fdcare_core::ids::Digest32;
 use fdcare_core::registry::{
-    EditMode, Milestone, MoneyLiteral, RegistryError, RegistryMeta, RowStatus, TomlDocument,
-    TomlValue, canonical_digest, load_distribution_targets, load_excluded_sources, load_kernels,
+    CellVerdict, DataEncoding, DataPath, EditMode, LANE_SINK_CELL_COUNT, LaneClass,
+    LaneSinkHistogram, LaneSinkKey, LaneSinkMatrix, Milestone, MoneyLiteral, RegistryError,
+    RegistryMeta, RowStatus, SinkKind, TomlDocument, TomlValue, canonical_digest,
+    load_distribution_targets, load_excluded_sources, load_kernels, load_lane_sink_matrix,
     load_lifts, load_meta, load_no_claim_words, load_refusal_families, load_refusals, load_sources,
     load_upstream_asks, load_verbs, parse_toml, row_is_compiled,
 };
@@ -157,6 +159,7 @@ pub struct CompiledRegistries {
     pub sources: Vec<fdcare_core::registry::SourceRow>,
     pub excluded_sources: Vec<fdcare_core::registry::ExcludedSourceRow>,
     pub distribution_targets: Vec<fdcare_core::registry::DistributionTargetRow>,
+    pub lane_sink_matrix: LaneSinkMatrix,
 }
 
 /// Returns `true` if `file_name` (basename under `registries/`) is a protected registry (App. H.1).
@@ -499,6 +502,7 @@ pub fn compile_active_registries(repo_root: &Path) -> Result<CompiledRegistries,
     let src_doc = parse_file_str(&reg_dir.join("sources.toml"))?;
     let excl_doc = parse_file_str(&reg_dir.join("excluded_sources.toml"))?;
     let dist_doc = parse_file_str(&reg_dir.join("distribution_targets.toml"))?;
+    let matrix_doc = parse_file_str(&reg_dir.join("lane_sink_matrix.toml"))?;
 
     let (lifts, analogues) = load_lifts(&lift_doc, active_milestone).map_err(|e| e.to_string())?;
     Ok(CompiledRegistries {
@@ -517,6 +521,8 @@ pub fn compile_active_registries(repo_root: &Path) -> Result<CompiledRegistries,
         excluded_sources: load_excluded_sources(&excl_doc, active_milestone)
             .map_err(|e| e.to_string())?,
         distribution_targets: load_distribution_targets(&dist_doc, active_milestone)
+            .map_err(|e| e.to_string())?,
+        lane_sink_matrix: load_lane_sink_matrix(&matrix_doc, active_milestone)
             .map_err(|e| e.to_string())?,
     })
 }
@@ -685,6 +691,21 @@ pub fn check_registries(repo_root: &Path) -> Result<RegistryCheckReport, Vec<Reg
         crate::reserved_acts::lint_reserved_acts_docs(acts_doc, il_doc, &mut findings);
     }
 
+    // 8. Lane x sink matrix registry invariants (App. H.9, §32.6-§32.9, App. F.2; GATE-DATA-01 Arm A).
+    if let (Some(matrix_doc), Some(ref_doc), Some(fam_doc)) = (
+        docs.get("lane_sink_matrix.toml"),
+        docs.get("refusals.toml"),
+        docs.get("refusal_families.toml"),
+    ) {
+        lint_lane_sink_matrix_docs(
+            matrix_doc,
+            ref_doc,
+            fam_doc,
+            active_milestone,
+            &mut findings,
+        );
+    }
+
     if findings.is_empty() {
         Ok(RegistryCheckReport {
             active_milestone,
@@ -726,6 +747,786 @@ fn lint_distribution_targets_empty(
             }
         }
     }
+}
+
+/// App. H.9 (`BD-035`, `GATE-DATA-01` Arm A) lints for `registries/lane_sink_matrix.toml`:
+///
+/// - Rejects unknown `class`, `sink`, `encoding`, `path`, or `verdict` labels (`h9.label.unknown`).
+/// - Rejects duplicate `(class, sink, encoding, path)` cells (`h9.cell.duplicate`).
+/// - Requires all `7 × 8 × 2 × 2 = 224` cells with zero omissions (`h9.cell.missing`).
+/// - Requires every `forbidden` cell to name an active refusal in `registries/refusals.toml`
+///   whose sub-family in `registries/refusal_families.toml` carries **exit code 7**
+///   (`h9.forbidden.refusal`).
+/// - Requires every `allowed` cell to name a registered active `[[positive_control]]` fixture
+///   matching its key with non-empty payload and zero numeric refusal (`h9.allowed.positive_control`).
+/// - Enforces hard safety invariants: zero `allowed` cells for `L-BAN`, `RiderBound`, or `PII`
+///   (`h9.safety.never_allowed_class`); zero `allowed` cells for `L-SUP` raw
+///   (`h9.safety.lsup_raw_forbidden`); zero `allowed` cells for `L-INT` raw
+///   (`h9.safety.lint_raw_forbidden`); zero `allowed` cells for `public_release` or
+///   `upstream_patch` at M0 under ODR-07 (`h9.safety.odr07_external_forbidden`); zero `allowed`
+///   cells with `plan_gap = true` (`h9.plan_gap.must_forbid`).
+pub fn lint_lane_sink_matrix_docs(
+    matrix_doc: &TomlDocument,
+    refusals_doc: &TomlDocument,
+    families_doc: &TomlDocument,
+    active_milestone: Milestone,
+    findings: &mut Vec<RegistryLintFinding>,
+) {
+    const FILE: &str = "registries/lane_sink_matrix.toml";
+
+    // Build map of active refusal code -> (family, exit_code).
+    let mut family_exits: BTreeMap<String, u8> = BTreeMap::new();
+    if let Some(arr) = families_doc.get("family").and_then(TomlValue::as_array) {
+        for item in arr {
+            let Some(tbl) = item.as_table() else { continue };
+            let status = tbl
+                .get("status")
+                .and_then(TomlValue::as_str)
+                .and_then(RowStatus::parse)
+                .unwrap_or(RowStatus::Active);
+            let ms = tbl
+                .get("milestone")
+                .and_then(TomlValue::as_str)
+                .and_then(Milestone::parse)
+                .unwrap_or(Milestone::M0);
+            if !row_is_compiled(status, ms, active_milestone) {
+                continue;
+            }
+            if let (Some(id), Some(exit)) = (
+                tbl.get("id").and_then(TomlValue::as_str),
+                tbl.get("exit").and_then(TomlValue::as_u8),
+            ) {
+                family_exits.insert(id.to_owned(), exit);
+            }
+        }
+    }
+
+    let mut active_refusal_exit: BTreeMap<u16, u8> = BTreeMap::new();
+    if let Some(arr) = refusals_doc.get("refusal").and_then(TomlValue::as_array) {
+        for item in arr {
+            let Some(tbl) = item.as_table() else { continue };
+            let status = tbl
+                .get("status")
+                .and_then(TomlValue::as_str)
+                .and_then(RowStatus::parse)
+                .unwrap_or(RowStatus::Active);
+            let ms = tbl
+                .get("milestone")
+                .and_then(TomlValue::as_str)
+                .and_then(Milestone::parse)
+                .unwrap_or(Milestone::M0);
+            if !row_is_compiled(status, ms, active_milestone) {
+                continue;
+            }
+            if let (Some(code), Some(fam)) = (
+                tbl.get("code").and_then(TomlValue::as_u16),
+                tbl.get("family").and_then(TomlValue::as_str),
+            ) && let Some(&exit) = family_exits.get(fam)
+            {
+                active_refusal_exit.insert(code, exit);
+            }
+        }
+    }
+
+    // Parse active `[[positive_control]]` fixtures.
+    let mut controls: BTreeMap<String, (Option<LaneSinkKey>, bool)> = BTreeMap::new();
+    if let Some(arr) = matrix_doc
+        .get("positive_control")
+        .and_then(TomlValue::as_array)
+    {
+        for (idx, item) in arr.iter().enumerate() {
+            let Some(tbl) = item.as_table() else { continue };
+            let row_id = tbl
+                .get("id")
+                .and_then(TomlValue::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("positive_control[{idx}]"));
+            let status = tbl
+                .get("status")
+                .and_then(TomlValue::as_str)
+                .and_then(RowStatus::parse)
+                .unwrap_or(RowStatus::Active);
+            let ms = tbl
+                .get("milestone")
+                .and_then(TomlValue::as_str)
+                .and_then(Milestone::parse)
+                .unwrap_or(Milestone::M0);
+            if !row_is_compiled(status, ms, active_milestone) {
+                continue;
+            }
+            let key = lint_parse_axis_key(FILE, &row_id, tbl, findings);
+            let payload_ok = tbl
+                .get("synthetic_payload")
+                .and_then(TomlValue::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            if !payload_ok {
+                findings.push(RegistryLintFinding {
+                    file: FILE.to_owned(),
+                    row_id: row_id.clone(),
+                    rule: "h9.allowed.positive_control",
+                    refusal_code: "FDCARE-REF-526",
+                    exit_code: 8,
+                    fix: "supply a non-empty synthetic_payload on every positive_control fixture",
+                    detail: format!(
+                        "positive_control '{row_id}' has missing or empty synthetic_payload"
+                    ),
+                });
+            }
+            lint_row_anchors(FILE, &row_id, tbl, findings);
+            controls.insert(row_id, (key, payload_ok));
+        }
+    }
+
+    let Some(cells_arr) = matrix_doc.get("cell").and_then(TomlValue::as_array) else {
+        findings.push(RegistryLintFinding {
+            file: FILE.to_owned(),
+            row_id: "-".to_owned(),
+            rule: "h9.cell.missing",
+            refusal_code: "FDCARE-REF-526",
+            exit_code: 8,
+            fix: "enumerate all 224 [[cell]] rows (7 classes x 8 sinks x 2 encodings x 2 paths)",
+            detail: "registries/lane_sink_matrix.toml defines zero [[cell]] rows (expected 224)"
+                .to_owned(),
+        });
+        return;
+    };
+
+    let mut seen_keys: BTreeMap<LaneSinkKey, String> = BTreeMap::new();
+    let mut referenced_controls: BTreeSet<String> = BTreeSet::new();
+
+    for (idx, item) in cells_arr.iter().enumerate() {
+        let Some(tbl) = item.as_table() else { continue };
+        let row_id = tbl
+            .get("id")
+            .and_then(TomlValue::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("cell[{idx}]"));
+        let status = tbl
+            .get("status")
+            .and_then(TomlValue::as_str)
+            .and_then(RowStatus::parse)
+            .unwrap_or(RowStatus::Active);
+        let ms = tbl
+            .get("milestone")
+            .and_then(TomlValue::as_str)
+            .and_then(Milestone::parse)
+            .unwrap_or(Milestone::M0);
+        if !row_is_compiled(status, ms, active_milestone) {
+            continue;
+        }
+
+        let key = lint_parse_axis_key(FILE, &row_id, tbl, findings);
+        lint_row_anchors(FILE, &row_id, tbl, findings);
+
+        let verdict_raw = tbl.get("verdict").and_then(TomlValue::as_str).unwrap_or("");
+        let verdict = match CellVerdict::parse(verdict_raw) {
+            Some(v) => Some(v),
+            None => {
+                findings.push(RegistryLintFinding {
+                    file: FILE.to_owned(),
+                    row_id: row_id.clone(),
+                    rule: "h9.label.unknown",
+                    refusal_code: "FDCARE-REF-526",
+                    exit_code: 8,
+                    fix: "set verdict explicitly to \"allowed\" or \"forbidden\" (no default verdict)",
+                    detail: format!("cell '{row_id}' has unknown verdict '{verdict_raw}'"),
+                });
+                None
+            }
+        };
+
+        let refusal_val = tbl.get("refusal");
+        let refusal_code = match refusal_val {
+            None => None,
+            Some(TomlValue::Str(s)) if s == "none" => None,
+            Some(v) => match v.as_u16() {
+                Some(code) => Some(code),
+                None => {
+                    findings.push(RegistryLintFinding {
+                        file: FILE.to_owned(),
+                        row_id: row_id.clone(),
+                        rule: "h9.forbidden.refusal",
+                        refusal_code: "FDCARE-REF-526",
+                        exit_code: 8,
+                        fix: "set refusal to an integer exit-7 refusal code from registries/refusals.toml",
+                        detail: format!("cell '{row_id}' has non-integer refusal value"),
+                    });
+                    None
+                }
+            },
+        };
+        let pos_ctrl = tbl
+            .get("positive_control")
+            .and_then(TomlValue::as_str)
+            .filter(|s| !s.trim().is_empty());
+        let plan_gap = tbl
+            .get("plan_gap")
+            .and_then(TomlValue::as_bool)
+            .unwrap_or(false);
+        let gap_note = tbl
+            .get("gap_note")
+            .and_then(TomlValue::as_str)
+            .filter(|s| !s.trim().is_empty());
+
+        if let Some(k) = key
+            && let Some(prev_id) = seen_keys.insert(k, row_id.clone())
+        {
+            findings.push(RegistryLintFinding {
+                file: FILE.to_owned(),
+                row_id: row_id.clone(),
+                rule: "h9.cell.duplicate",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                fix: "each (class, sink, encoding, path) cell must appear exactly once",
+                detail: format!(
+                    "duplicate key {k} on '{row_id}' (already declared on '{prev_id}')"
+                ),
+            });
+        }
+
+        match verdict {
+            Some(CellVerdict::Forbidden) => {
+                if pos_ctrl.is_some() {
+                    findings.push(RegistryLintFinding {
+                        file: FILE.to_owned(),
+                        row_id: row_id.clone(),
+                        rule: "h9.forbidden.refusal",
+                        refusal_code: "FDCARE-REF-526",
+                        exit_code: 8,
+                        fix: "remove positive_control from forbidden cells",
+                        detail: format!(
+                            "forbidden cell '{row_id}' must not name a positive_control"
+                        ),
+                    });
+                }
+                match refusal_code {
+                    None => findings.push(RegistryLintFinding {
+                        file: FILE.to_owned(),
+                        row_id: row_id.clone(),
+                        rule: "h9.forbidden.refusal",
+                        refusal_code: "FDCARE-REF-526",
+                        exit_code: 8,
+                        fix: "every forbidden cell must name an active exit-7 refusal code in registries/refusals.toml",
+                        detail: format!("forbidden cell '{row_id}' is missing a refusal code"),
+                    }),
+                    Some(code) => match active_refusal_exit.get(&code) {
+                        None => findings.push(RegistryLintFinding {
+                            file: FILE.to_owned(),
+                            row_id: row_id.clone(),
+                            rule: "h9.forbidden.refusal",
+                            refusal_code: "FDCARE-REF-526",
+                            exit_code: 8,
+                            fix: "reference an active exit-7 refusal code defined in registries/refusals.toml",
+                            detail: format!("forbidden cell '{row_id}' names unknown/inactive refusal code {code}"),
+                        }),
+                        Some(&exit) if exit != 7 => findings.push(RegistryLintFinding {
+                            file: FILE.to_owned(),
+                            row_id: row_id.clone(),
+                            rule: "h9.forbidden.refusal",
+                            refusal_code: "FDCARE-REF-526",
+                            exit_code: 8,
+                            fix: "forbidden cells in lane_sink_matrix.toml must use exit-7 refusal codes (DATA-SAFE / DATA-RIGHTS / PII)",
+                            detail: format!(
+                                "forbidden cell '{row_id}' uses refusal code {code} with exit {exit}, expected exit 7"
+                            ),
+                        }),
+                        Some(_) => {}
+                    },
+                }
+                if plan_gap && gap_note.is_none() {
+                    findings.push(RegistryLintFinding {
+                        file: FILE.to_owned(),
+                        row_id: row_id.clone(),
+                        rule: "h9.plan_gap.must_forbid",
+                        refusal_code: "FDCARE-REF-526",
+                        exit_code: 8,
+                        fix: "add gap_note explaining why the data lead must review this gap cell",
+                        detail: format!("plan_gap cell '{row_id}' is missing gap_note"),
+                    });
+                }
+            }
+            Some(CellVerdict::Allowed) => {
+                if refusal_code.is_some() {
+                    findings.push(RegistryLintFinding {
+                        file: FILE.to_owned(),
+                        row_id: row_id.clone(),
+                        rule: "h9.allowed.positive_control",
+                        refusal_code: "FDCARE-REF-526",
+                        exit_code: 8,
+                        fix: "remove numeric refusal code from allowed cells",
+                        detail: format!(
+                            "allowed cell '{row_id}' must not carry a numeric refusal code"
+                        ),
+                    });
+                }
+                if plan_gap {
+                    findings.push(RegistryLintFinding {
+                        file: FILE.to_owned(),
+                        row_id: row_id.clone(),
+                        rule: "h9.plan_gap.must_forbid",
+                        refusal_code: "FDCARE-REF-265",
+                        exit_code: 7,
+                        fix: "set verdict = \"forbidden\" on every plan_gap cell (never default to allowed)",
+                        detail: format!("plan_gap cell '{row_id}' cannot have verdict = \"allowed\""),
+                    });
+                }
+                if let Some(k) = key {
+                    if k.class.is_unconditionally_forbidden() {
+                        let (code, fix) = match k.class {
+                            LaneClass::LBan => (
+                                "FDCARE-REF-257",
+                                "Drop T3 source; inspect `fdcare data gaps`",
+                            ),
+                            LaneClass::Pii => {
+                                ("FDCARE-REF-258", "Run `G-PII-INGEST` pre-persistence strip")
+                            }
+                            _ => (
+                                "FDCARE-REF-259",
+                                "Keep internal (ODR-07: internal through M4)",
+                            ),
+                        };
+                        findings.push(RegistryLintFinding {
+                            file: FILE.to_owned(),
+                            row_id: row_id.clone(),
+                            rule: "h9.safety.never_allowed_class",
+                            refusal_code: code,
+                            exit_code: 7,
+                            fix,
+                            detail: format!(
+                                "class '{}' must have zero allowed cells on any sink (found allowed on {k})",
+                                k.class
+                            ),
+                        });
+                    }
+                    if k.class == LaneClass::LSup && k.encoding == DataEncoding::Raw {
+                        findings.push(RegistryLintFinding {
+                            file: FILE.to_owned(),
+                            row_id: row_id.clone(),
+                            rule: "h9.safety.lsup_raw_forbidden",
+                            refusal_code: "FDCARE-REF-255",
+                            exit_code: 7,
+                            fix: "Emit `Suppressed { lo: 0, hi: 9 }`",
+                            detail: format!(
+                                "L-SUP raw cell {k} must never be allowed (INV-DATA-3, refusal 255)"
+                            ),
+                        });
+                    }
+                    if k.class == LaneClass::LInt && k.encoding == DataEncoding::Raw {
+                        findings.push(RegistryLintFinding {
+                            file: FILE.to_owned(),
+                            row_id: row_id.clone(),
+                            rule: "h9.safety.lint_raw_forbidden",
+                            refusal_code: "FDCARE-REF-256",
+                            exit_code: 7,
+                            fix: "Export approved aggregate moments only",
+                            detail: format!(
+                                "L-INT raw cell {k} must never be allowed (INV-DATA-5, refusal 256)"
+                            ),
+                        });
+                    }
+                    if active_milestone == Milestone::M0 && k.sink.is_external_distribution() {
+                        findings.push(RegistryLintFinding {
+                            file: FILE.to_owned(),
+                            row_id: row_id.clone(),
+                            rule: "h9.safety.odr07_external_forbidden",
+                            refusal_code: "FDCARE-REF-259",
+                            exit_code: 7,
+                            fix: "Keep internal (ODR-07: internal through M4)",
+                            detail: format!(
+                                "external sink '{}' is closed at M0 under ODR-07 (found allowed on {k})",
+                                k.sink
+                            ),
+                        });
+                    }
+                }
+                match pos_ctrl {
+                    None => findings.push(RegistryLintFinding {
+                        file: FILE.to_owned(),
+                        row_id: row_id.clone(),
+                        rule: "h9.allowed.positive_control",
+                        refusal_code: "FDCARE-REF-526",
+                        exit_code: 8,
+                        fix: "every allowed cell must name an existing [[positive_control]] fixture id",
+                        detail: format!("allowed cell '{row_id}' is missing positive_control"),
+                    }),
+                    Some(pc_id) => match controls.get(pc_id) {
+                        None => findings.push(RegistryLintFinding {
+                            file: FILE.to_owned(),
+                            row_id: row_id.clone(),
+                            rule: "h9.allowed.positive_control",
+                            refusal_code: "FDCARE-REF-526",
+                            exit_code: 8,
+                            fix: "register a matching [[positive_control]] fixture in registries/lane_sink_matrix.toml",
+                            detail: format!(
+                                "allowed cell '{row_id}' references unknown positive_control '{pc_id}'"
+                            ),
+                        }),
+                        Some((pc_key, _)) => {
+                            referenced_controls.insert(pc_id.to_owned());
+                            if let (Some(ck), Some(pk)) = (key, *pc_key)
+                                && ck != pk
+                            {
+                                findings.push(RegistryLintFinding {
+                                    file: FILE.to_owned(),
+                                    row_id: row_id.clone(),
+                                    rule: "h9.allowed.positive_control",
+                                    refusal_code: "FDCARE-REF-526",
+                                    exit_code: 8,
+                                    fix: "align positive_control (class, sink, encoding, path) with its cell",
+                                    detail: format!(
+                                        "allowed cell '{row_id}' key {ck} mismatches positive_control '{pc_id}' key {pk}"
+                                    ),
+                                });
+                            }
+                        }
+                    },
+                }
+            }
+            None => {}
+        }
+    }
+
+    // Check completeness: every one of the 7 x 8 x 2 x 2 = 224 cells must be explicitly present.
+    let missing_keys: Vec<LaneSinkKey> = LaneSinkKey::all_keys()
+        .into_iter()
+        .filter(|k| !seen_keys.contains_key(k))
+        .collect();
+    if !missing_keys.is_empty() || seen_keys.len() != LANE_SINK_CELL_COUNT {
+        let sample = missing_keys
+            .iter()
+            .take(5)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        findings.push(RegistryLintFinding {
+            file: FILE.to_owned(),
+            row_id: "-".to_owned(),
+            rule: "h9.cell.missing",
+            refusal_code: "FDCARE-REF-526",
+            exit_code: 8,
+            fix: "enumerate every one of the 224 cells (7 classes x 8 sinks x 2 encodings x 2 paths) with no omissions",
+            detail: format!(
+                "lane_sink_matrix has {} unique valid cells (expected {LANE_SINK_CELL_COUNT}); missing {} cells (first: {sample})",
+                seen_keys.len(),
+                missing_keys.len()
+            ),
+        });
+    }
+
+    // Check zero orphaned positive controls.
+    for pc_id in controls.keys() {
+        if !referenced_controls.contains(pc_id) {
+            findings.push(RegistryLintFinding {
+                file: FILE.to_owned(),
+                row_id: pc_id.clone(),
+                rule: "h9.positive_control.orphan",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                fix: "remove unused positive_control fixture or reference it from its matching allowed cell",
+                detail: format!("positive_control '{pc_id}' is not referenced by any allowed cell"),
+            });
+        }
+    }
+}
+
+fn lint_parse_axis_key(
+    file: &str,
+    row_id: &str,
+    tbl: &BTreeMap<String, TomlValue>,
+    findings: &mut Vec<RegistryLintFinding>,
+) -> Option<LaneSinkKey> {
+    let cls_raw = tbl.get("class").and_then(TomlValue::as_str).unwrap_or("");
+    let class = match LaneClass::parse(cls_raw) {
+        Some(c) => Some(c),
+        None => {
+            findings.push(RegistryLintFinding {
+                file: file.to_owned(),
+                row_id: row_id.to_owned(),
+                rule: "h9.label.unknown",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                fix: "use one of L-CORE, L-ODBL, L-SUP, L-INT, L-BAN, PII, RiderBound",
+                detail: format!("row '{row_id}' has unknown class '{cls_raw}'"),
+            });
+            None
+        }
+    };
+    let sink_raw = tbl.get("sink").and_then(TomlValue::as_str).unwrap_or("");
+    let sink = match SinkKind::parse(sink_raw) {
+        Some(s) => Some(s),
+        None => {
+            findings.push(RegistryLintFinding {
+                file: file.to_owned(),
+                row_id: row_id.to_owned(),
+                rule: "h9.label.unknown",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                fix: "use one of fixture, fa_outbox, mcp_payload, log, error_text, agent_context, public_release, upstream_patch",
+                detail: format!("row '{row_id}' has unknown sink '{sink_raw}'"),
+            });
+            None
+        }
+    };
+    let enc_raw = tbl
+        .get("encoding")
+        .and_then(TomlValue::as_str)
+        .unwrap_or("");
+    let encoding = match DataEncoding::parse(enc_raw) {
+        Some(e) => Some(e),
+        None => {
+            findings.push(RegistryLintFinding {
+                file: file.to_owned(),
+                row_id: row_id.to_owned(),
+                rule: "h9.label.unknown",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                fix: "use encoding \"raw\" or \"derived\"",
+                detail: format!("row '{row_id}' has unknown encoding '{enc_raw}'"),
+            });
+            None
+        }
+    };
+    let path_raw = tbl.get("path").and_then(TomlValue::as_str).unwrap_or("");
+    let path = match DataPath::parse(path_raw) {
+        Some(p) => Some(p),
+        None => {
+            findings.push(RegistryLintFinding {
+                file: file.to_owned(),
+                row_id: row_id.to_owned(),
+                rule: "h9.label.unknown",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                fix: "use path \"ingest\" or \"read\"",
+                detail: format!("row '{row_id}' has unknown path '{path_raw}'"),
+            });
+            None
+        }
+    };
+    Some(LaneSinkKey::new(class?, sink?, encoding?, path?))
+}
+
+fn lint_row_anchors(
+    file: &str,
+    row_id: &str,
+    tbl: &BTreeMap<String, TomlValue>,
+    findings: &mut Vec<RegistryLintFinding>,
+) {
+    let anchors: Vec<&str> = tbl
+        .get("anchors")
+        .and_then(TomlValue::as_array)
+        .map(|a| a.iter().filter_map(TomlValue::as_str).collect())
+        .unwrap_or_default();
+    if anchors.is_empty() || !anchors.iter().all(|a| is_valid_anchor(a)) {
+        findings.push(RegistryLintFinding {
+            file: file.to_owned(),
+            row_id: row_id.to_owned(),
+            rule: "h9.anchors.required",
+            refusal_code: "FDCARE-REF-526",
+            exit_code: 8,
+            fix: "attach non-empty plan anchors (§32.x, App.F.2, App.H.9, ODR-07, E###, C###)",
+            detail: format!("row '{row_id}' lacks valid plan anchors (found {anchors:?})"),
+        });
+    }
+}
+
+/// Deterministic golden summary for `golden:lane-sink-matrix` (BD-035, App. H.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneSinkGoldenSnapshot {
+    pub canonical_digest: String,
+    pub lane_sink_matrix_raw_digest: String,
+    pub refusals_raw_digest: String,
+    pub refusal_families_raw_digest: String,
+    pub codeowners_raw_digest: String,
+    pub positive_controls_digest: String,
+    pub plan_gaps_digest: String,
+    pub histogram: LaneSinkHistogram,
+}
+
+/// Render the canonical `xtask/tests/goldens/lane_sink_matrix.golden.toml` document from the repo.
+pub fn render_lane_sink_matrix_golden_toml(
+    repo_root: &Path,
+) -> Result<(String, LaneSinkGoldenSnapshot), String> {
+    let matrix_path = repo_root.join("registries/lane_sink_matrix.toml");
+    let refusals_path = repo_root.join("registries/refusals.toml");
+    let families_path = repo_root.join("registries/refusal_families.toml");
+    let codeowners_path = repo_root.join(".github/CODEOWNERS");
+
+    let matrix_bytes =
+        fs::read(&matrix_path).map_err(|e| format!("{}: {e}", matrix_path.display()))?;
+    let refusals_bytes =
+        fs::read(&refusals_path).map_err(|e| format!("{}: {e}", refusals_path.display()))?;
+    let families_bytes =
+        fs::read(&families_path).map_err(|e| format!("{}: {e}", families_path.display()))?;
+    let codeowners_bytes =
+        fs::read(&codeowners_path).map_err(|e| format!("{}: {e}", codeowners_path.display()))?;
+
+    let matrix_raw = String::from_utf8(matrix_bytes.clone()).map_err(|e| e.to_string())?;
+    let refusals_raw = String::from_utf8(refusals_bytes.clone()).map_err(|e| e.to_string())?;
+    let families_raw = String::from_utf8(families_bytes.clone()).map_err(|e| e.to_string())?;
+
+    let matrix_doc = parse_toml(&matrix_raw).map_err(|e| e.to_string())?;
+    let refusals_doc = parse_toml(&refusals_raw).map_err(|e| e.to_string())?;
+    let families_doc = parse_toml(&families_raw).map_err(|e| e.to_string())?;
+
+    let matrix = load_lane_sink_matrix(&matrix_doc, Milestone::M0).map_err(|e| e.to_string())?;
+    let refusals = load_refusals(&refusals_doc, Milestone::M0).map_err(|e| e.to_string())?;
+    let families =
+        load_refusal_families(&families_doc, Milestone::M0).map_err(|e| e.to_string())?;
+    let fam_exit: BTreeMap<String, u8> = families.into_iter().map(|f| (f.id, f.exit)).collect();
+    let ref_info: BTreeMap<u16, (String, u8)> = refusals
+        .into_iter()
+        .filter_map(|r| fam_exit.get(&r.family).map(|&ex| (r.code, (r.name, ex))))
+        .collect();
+
+    let canonical_hex = canonical_digest(&matrix_doc).to_hex();
+    let lane_sink_matrix_raw_digest = Digest32::blake3(&matrix_bytes).to_hex();
+    let refusals_raw_digest = Digest32::blake3(&refusals_bytes).to_hex();
+    let refusal_families_raw_digest = Digest32::blake3(&families_bytes).to_hex();
+    let codeowners_raw_digest = Digest32::blake3(&codeowners_bytes).to_hex();
+
+    let mut pc_hash_buf = String::from("fdcare:lane_sink_positive_controls:v1\n");
+    for pc in matrix.positive_controls() {
+        pc_hash_buf.push_str(&format!(
+            "{}|{}|{}|{}|{}|{}\n",
+            pc.id,
+            pc.key.class.as_str(),
+            pc.key.sink.as_str(),
+            pc.key.encoding.as_str(),
+            pc.key.path.as_str(),
+            pc.synthetic_payload
+        ));
+    }
+    let positive_controls_digest = Digest32::blake3(pc_hash_buf.as_bytes()).to_hex();
+
+    let mut gap_hash_buf = String::from("fdcare:lane_sink_plan_gaps:v1\n");
+    for cell in matrix.gap_cells() {
+        gap_hash_buf.push_str(&format!(
+            "{}|{}|{}|{}|{}|{}\n",
+            cell.id,
+            cell.key.class.as_str(),
+            cell.key.sink.as_str(),
+            cell.key.encoding.as_str(),
+            cell.key.path.as_str(),
+            cell.refusal.unwrap_or(0)
+        ));
+    }
+    let plan_gaps_digest = Digest32::blake3(gap_hash_buf.as_bytes()).to_hex();
+
+    let histogram = matrix.histogram();
+    let mut out = String::new();
+    out.push_str("# Golden record for `golden:lane-sink-matrix` (BD-035, App. H.9, §32.9; GATE-DATA-01 Arm A).\n");
+    out.push_str("# Any cell deletion, key change, or verdict flip changes `canonical_digest` and fails this golden.\n\n");
+    out.push_str("[golden]\n");
+    out.push_str("id = \"golden:lane-sink-matrix\"\n");
+    out.push_str("schema = \"fdcare.golden.lane_sink_matrix/1\"\n");
+    out.push_str(&format!("canonical_digest = \"{canonical_hex}\"\n"));
+    out.push_str(&format!(
+        "positive_controls_digest = \"{positive_controls_digest}\"\n"
+    ));
+    out.push_str(&format!("plan_gaps_digest = \"{plan_gaps_digest}\"\n"));
+
+    out.push_str("\n[inputs]\n");
+    out.push_str(&format!(
+        "lane_sink_matrix_toml = \"{lane_sink_matrix_raw_digest}\"\n"
+    ));
+    out.push_str(&format!("refusals_toml = \"{refusals_raw_digest}\"\n"));
+    out.push_str(&format!(
+        "refusal_families_toml = \"{refusal_families_raw_digest}\"\n"
+    ));
+    out.push_str(&format!("codeowners = \"{codeowners_raw_digest}\"\n"));
+
+    out.push_str("\n[dimensions]\n");
+    out.push_str(&format!("classes = {}\n", LaneClass::ALL.len()));
+    out.push_str(&format!("sinks = {}\n", SinkKind::ALL.len()));
+    out.push_str(&format!("encodings = {}\n", DataEncoding::ALL.len()));
+    out.push_str(&format!("paths = {}\n", DataPath::ALL.len()));
+    out.push_str(&format!("total_cells = {}\n", histogram.total_cells));
+    out.push_str(&format!("allowed_cells = {}\n", histogram.allowed_cells));
+    out.push_str(&format!(
+        "forbidden_cells = {}\n",
+        histogram.forbidden_cells
+    ));
+    out.push_str(&format!("plan_gap_cells = {}\n", histogram.plan_gap_cells));
+    out.push_str(&format!(
+        "positive_control_count = {}\n",
+        histogram.positive_control_count
+    ));
+
+    for cls in LaneClass::ALL {
+        let c = histogram.by_class[&cls];
+        out.push_str("\n[[class_counts]]\n");
+        out.push_str(&format!("class = {}\n", quote_toml(cls.as_str())));
+        out.push_str(&format!("allowed = {}\n", c.allowed));
+        out.push_str(&format!("forbidden = {}\n", c.forbidden));
+        out.push_str(&format!("total = {}\n", c.total()));
+    }
+
+    for sink in SinkKind::ALL {
+        let s = histogram.by_sink[&sink];
+        out.push_str("\n[[sink_counts]]\n");
+        out.push_str(&format!("sink = {}\n", quote_toml(sink.as_str())));
+        out.push_str(&format!("allowed = {}\n", s.allowed));
+        out.push_str(&format!("forbidden = {}\n", s.forbidden));
+        out.push_str(&format!("total = {}\n", s.total()));
+    }
+
+    for enc in DataEncoding::ALL {
+        let e = histogram.by_encoding[&enc];
+        out.push_str("\n[[encoding_counts]]\n");
+        out.push_str(&format!("encoding = {}\n", quote_toml(enc.as_str())));
+        out.push_str(&format!("allowed = {}\n", e.allowed));
+        out.push_str(&format!("forbidden = {}\n", e.forbidden));
+        out.push_str(&format!("total = {}\n", e.total()));
+    }
+
+    for path in DataPath::ALL {
+        let p = histogram.by_path[&path];
+        out.push_str("\n[[path_counts]]\n");
+        out.push_str(&format!("path = {}\n", quote_toml(path.as_str())));
+        out.push_str(&format!("allowed = {}\n", p.allowed));
+        out.push_str(&format!("forbidden = {}\n", p.forbidden));
+        out.push_str(&format!("total = {}\n", p.total()));
+    }
+
+    for (&code, &count) in &histogram.by_refusal {
+        let (name, exit) = ref_info
+            .get(&code)
+            .cloned()
+            .unwrap_or_else(|| ("UNKNOWN".to_owned(), 0));
+        out.push_str("\n[[refusal_counts]]\n");
+        out.push_str(&format!("code = {code}\n"));
+        out.push_str(&format!("name = {}\n", quote_toml(&name)));
+        out.push_str(&format!("exit = {exit}\n"));
+        out.push_str(&format!("cells = {count}\n"));
+    }
+
+    let snapshot = LaneSinkGoldenSnapshot {
+        canonical_digest: canonical_hex,
+        lane_sink_matrix_raw_digest,
+        refusals_raw_digest,
+        refusal_families_raw_digest,
+        codeowners_raw_digest,
+        positive_controls_digest,
+        plan_gaps_digest,
+        histogram,
+    };
+    Ok((out, snapshot))
+}
+
+/// Verify `registries/lane_sink_matrix.toml` against the pinned `golden:lane-sink-matrix` file.
+pub fn verify_lane_sink_matrix_golden(repo_root: &Path) -> Result<LaneSinkGoldenSnapshot, String> {
+    let golden_path = repo_root.join("xtask/tests/goldens/lane_sink_matrix.golden.toml");
+    let expected = fs::read_to_string(&golden_path)
+        .map_err(|e| format!("failed to read {}: {e}", golden_path.display()))?;
+    let (actual, snapshot) = render_lane_sink_matrix_golden_toml(repo_root)?;
+    if actual != expected {
+        return Err(format!(
+            "golden:lane-sink-matrix drift detected against {} (computed canonical_digest={})",
+            golden_path.display(),
+            snapshot.canonical_digest
+        ));
+    }
+    Ok(snapshot)
 }
 
 fn lint_document_values(file: &str, doc: &TomlDocument, findings: &mut Vec<RegistryLintFinding>) {
@@ -921,7 +1722,9 @@ fn lint_document_rows(
                         refusal_code: "FDCARE-REF-526",
                         exit_code: 8,
                         fix: "never reuse a tombstoned row id; allocate a fresh id",
-                        detail: format!("tombstoned row id '{dedup_key}' is reused in registries/{file}"),
+                        detail: format!(
+                            "tombstoned row id '{dedup_key}' is reused in registries/{file}"
+                        ),
                     });
                 } else {
                     findings.push(RegistryLintFinding {
@@ -2373,5 +3176,377 @@ mod tests {
         assert!(log_file.is_file(), "JSONL log must be written");
         let raw = fs::read_to_string(&log_file).expect("read jsonl");
         assert_eq!(raw.lines().count(), report.steps.len() + 1);
+    }
+}
+
+#[cfg(test)]
+mod lane_sink_matrix {
+    use super::*;
+
+    fn real_repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask sits directly under repo root")
+            .to_path_buf()
+    }
+
+    fn write_stamped_matrix(sandbox: &RegistrySandbox, raw: &str) {
+        let path = sandbox.path().join("registries/lane_sink_matrix.toml");
+        let doc = parse_toml(raw).expect("mutated lane_sink_matrix.toml must still parse");
+        let stamped = stamp_meta_digest(raw, &canonical_digest(&doc).to_hex());
+        fs::write(&path, stamped).expect("write stamped lane_sink_matrix.toml");
+    }
+
+    fn replace_cell_block(raw: &str, cell_id: &str, replacement: &str) -> String {
+        let needle = format!("[[cell]]\nid = \"{cell_id}\"");
+        let start = raw
+            .find(&needle)
+            .unwrap_or_else(|| panic!("cell block '{cell_id}' not found"));
+        let tail = &raw[start + needle.len()..];
+        let end_rel = tail
+            .find("\n\n")
+            .map(|i| start + needle.len() + i)
+            .unwrap_or(raw.len());
+        let mut out = String::with_capacity(raw.len() + replacement.len());
+        out.push_str(&raw[..start]);
+        out.push_str(replacement);
+        out.push_str(&raw[end_rel..]);
+        out
+    }
+
+    #[test]
+    fn clean_lane_sink_matrix_passes_check_and_compiles_224_cells() {
+        let repo = real_repo_root();
+        let report = check_registries(&repo).expect("clean repo passes check_registries");
+        assert!(report.digests.contains_key("lane_sink_matrix.toml"));
+
+        let compiled = compile_active_registries(&repo).expect("compile_active_registries");
+        assert_eq!(compiled.lane_sink_matrix.len(), LANE_SINK_CELL_COUNT);
+        let hist = compiled.lane_sink_matrix.histogram();
+        assert_eq!(hist.total_cells, 224);
+        assert_eq!(hist.by_class[&LaneClass::LBan].allowed, 0);
+        assert_eq!(hist.by_class[&LaneClass::Pii].allowed, 0);
+        assert_eq!(hist.by_class[&LaneClass::RiderBound].allowed, 0);
+        assert_eq!(hist.by_sink[&SinkKind::PublicRelease].allowed, 0);
+        assert_eq!(hist.by_sink[&SinkKind::UpstreamPatch].allowed, 0);
+    }
+
+    #[test]
+    fn planted_missing_cell_is_refused() {
+        let sandbox =
+            RegistrySandbox::clone_from(&real_repo_root(), "lsm-missing").expect("sandbox");
+        let raw = fs::read_to_string(sandbox.path().join("registries/lane_sink_matrix.toml"))
+            .expect("read");
+        // Delete one explicit cell (223 cells remain).
+        let mutated = replace_cell_block(&raw, "cell-RiderBound-upstream_patch-derived-read", "");
+        write_stamped_matrix(&sandbox, &mutated);
+
+        let errs = check_registries(sandbox.path()).expect_err("223 cells must be refused");
+        assert!(
+            errs.iter().any(|e| {
+                e.rule == "h9.cell.missing"
+                    && e.file == "registries/lane_sink_matrix.toml"
+                    && e.detail.contains("223")
+            }),
+            "expected h9.cell.missing, got {errs:?}"
+        );
+    }
+
+    #[test]
+    fn planted_duplicate_cell_is_refused() {
+        let sandbox = RegistrySandbox::clone_from(&real_repo_root(), "lsm-dup").expect("sandbox");
+        let mut raw = fs::read_to_string(sandbox.path().join("registries/lane_sink_matrix.toml"))
+            .expect("read");
+        raw.push_str(
+            "\n[[cell]]\nid = \"cell-L-BAN-dup-extra\"\nclass = \"L-BAN\"\nsink = \"fixture\"\nencoding = \"raw\"\npath = \"read\"\nverdict = \"forbidden\"\nrefusal = 257\nplan_gap = false\nanchors = [\"App.H.9\"]\nstatus = \"active\"\nmilestone = \"M0\"\n",
+        );
+        write_stamped_matrix(&sandbox, &raw);
+
+        let errs = check_registries(sandbox.path()).expect_err("duplicate cell must be refused");
+        assert!(
+            errs.iter().any(|e| {
+                e.rule == "h9.cell.duplicate"
+                    && e.row_id == "cell-L-BAN-dup-extra"
+                    && e.file == "registries/lane_sink_matrix.toml"
+            }),
+            "expected h9.cell.duplicate, got {errs:?}"
+        );
+    }
+
+    #[test]
+    fn planted_unknown_labels_are_refused() {
+        let cases = [
+            ("class", "class = \"L-BAN\"", "class = \"L-MYSTERY\""),
+            (
+                "sink",
+                "sink = \"upstream_patch\"",
+                "sink = \"slack_webhook\"",
+            ),
+            ("encoding", "encoding = \"raw\"", "encoding = \"encrypted\""),
+            ("path", "path = \"read\"", "path = \"mutate\""),
+            ("verdict", "verdict = \"forbidden\"", "verdict = \"maybe\""),
+        ];
+
+        for (label_name, from, to) in cases {
+            let sandbox = RegistrySandbox::clone_from(
+                &real_repo_root(),
+                &format!("lsm-unknown-{label_name}"),
+            )
+            .expect("sandbox");
+            let raw = fs::read_to_string(sandbox.path().join("registries/lane_sink_matrix.toml"))
+                .expect("read");
+            let needle = "[[cell]]\nid = \"cell-L-BAN-upstream_patch-raw-read\"";
+            let start = raw.find(needle).expect("target cell");
+            let tail = &raw[start..];
+            let end_rel = tail.find("\n\n").unwrap_or(tail.len());
+            let block = &raw[start..start + end_rel];
+            let replaced_block = block.replacen(from, to, 1);
+            assert_ne!(
+                block, replaced_block,
+                "replacement must modify {label_name}"
+            );
+            let mut mutated = String::with_capacity(raw.len());
+            mutated.push_str(&raw[..start]);
+            mutated.push_str(&replaced_block);
+            mutated.push_str(&raw[start + end_rel..]);
+            write_stamped_matrix(&sandbox, &mutated);
+
+            let errs = check_registries(sandbox.path())
+                .expect_err(&format!("unknown {label_name} must be refused"));
+            assert!(
+                errs.iter().any(|e| {
+                    e.rule == "h9.label.unknown" && e.row_id == "cell-L-BAN-upstream_patch-raw-read"
+                }),
+                "case {label_name}: expected h9.label.unknown, got {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn planted_non_exit_7_or_missing_refusal_is_refused() {
+        // Case 1: Refusal 250 has exit 3 (not exit 7).
+        let sb_exit3 =
+            RegistrySandbox::clone_from(&real_repo_root(), "lsm-exit3").expect("sandbox");
+        let raw = fs::read_to_string(sb_exit3.path().join("registries/lane_sink_matrix.toml"))
+            .expect("read");
+        let mutated = replace_cell_block(
+            &raw,
+            "cell-L-BAN-fixture-raw-read",
+            "[[cell]]\nid = \"cell-L-BAN-fixture-raw-read\"\nclass = \"L-BAN\"\nsink = \"fixture\"\nencoding = \"raw\"\npath = \"read\"\nverdict = \"forbidden\"\nrefusal = 250\nplan_gap = false\nanchors = [\"App.H.9\"]\nstatus = \"active\"\nmilestone = \"M0\"",
+        );
+        write_stamped_matrix(&sb_exit3, &mutated);
+        let errs = check_registries(sb_exit3.path()).expect_err("exit-3 refusal must fail");
+        assert!(
+            errs.iter().any(|e| {
+                e.rule == "h9.forbidden.refusal" && e.detail.contains("exit 3, expected exit 7")
+            }),
+            "expected exit-7 refusal error, got {errs:?}"
+        );
+
+        // Case 2: Forbidden cell missing refusal.
+        let sb_miss =
+            RegistrySandbox::clone_from(&real_repo_root(), "lsm-no-ref").expect("sandbox");
+        let mutated2 = replace_cell_block(
+            &raw,
+            "cell-L-BAN-fixture-raw-read",
+            "[[cell]]\nid = \"cell-L-BAN-fixture-raw-read\"\nclass = \"L-BAN\"\nsink = \"fixture\"\nencoding = \"raw\"\npath = \"read\"\nverdict = \"forbidden\"\nplan_gap = false\nanchors = [\"App.H.9\"]\nstatus = \"active\"\nmilestone = \"M0\"",
+        );
+        write_stamped_matrix(&sb_miss, &mutated2);
+        let errs2 = check_registries(sb_miss.path()).expect_err("missing refusal must fail");
+        assert!(
+            errs2.iter().any(|e| e.rule == "h9.forbidden.refusal"),
+            "expected h9.forbidden.refusal, got {errs2:?}"
+        );
+    }
+
+    #[test]
+    fn planted_allowed_without_valid_positive_control_is_refused() {
+        let sandbox =
+            RegistrySandbox::clone_from(&real_repo_root(), "lsm-bad-pc").expect("sandbox");
+        let raw = fs::read_to_string(sandbox.path().join("registries/lane_sink_matrix.toml"))
+            .expect("read");
+        let mutated = replace_cell_block(
+            &raw,
+            "cell-L-CORE-agent_context-derived-read",
+            "[[cell]]\nid = \"cell-L-CORE-agent_context-derived-read\"\nclass = \"L-CORE\"\nsink = \"agent_context\"\nencoding = \"derived\"\npath = \"read\"\nverdict = \"allowed\"\npositive_control = \"pc-does-not-exist\"\nplan_gap = false\nanchors = [\"App.H.9\"]\nstatus = \"active\"\nmilestone = \"M0\"",
+        );
+        write_stamped_matrix(&sandbox, &mutated);
+
+        let errs =
+            check_registries(sandbox.path()).expect_err("unknown positive_control must fail");
+        assert!(
+            errs.iter().any(|e| {
+                e.rule == "h9.allowed.positive_control" && e.detail.contains("pc-does-not-exist")
+            }),
+            "expected h9.allowed.positive_control, got {errs:?}"
+        );
+    }
+
+    #[test]
+    fn planted_safety_violations_for_lban_riderbound_pii_lsup_raw_and_odr07_are_refused() {
+        let cases = [
+            (
+                "lban",
+                "cell-L-BAN-agent_context-derived-read",
+                "L-BAN",
+                "agent_context",
+                "derived",
+                "read",
+                "h9.safety.never_allowed_class",
+                "FDCARE-REF-257",
+            ),
+            (
+                "riderbound",
+                "cell-RiderBound-agent_context-derived-read",
+                "RiderBound",
+                "agent_context",
+                "derived",
+                "read",
+                "h9.safety.never_allowed_class",
+                "FDCARE-REF-259",
+            ),
+            (
+                "pii",
+                "cell-PII-agent_context-derived-read",
+                "PII",
+                "agent_context",
+                "derived",
+                "read",
+                "h9.safety.never_allowed_class",
+                "FDCARE-REF-258",
+            ),
+            (
+                "lsup-raw",
+                "cell-L-SUP-fixture-raw-read",
+                "L-SUP",
+                "fixture",
+                "raw",
+                "read",
+                "h9.safety.lsup_raw_forbidden",
+                "FDCARE-REF-255",
+            ),
+            (
+                "lint-raw",
+                "cell-L-INT-agent_context-raw-read",
+                "L-INT",
+                "agent_context",
+                "raw",
+                "read",
+                "h9.safety.lint_raw_forbidden",
+                "FDCARE-REF-256",
+            ),
+            (
+                "odr07-public",
+                "cell-L-CORE-public_release-derived-read",
+                "L-CORE",
+                "public_release",
+                "derived",
+                "read",
+                "h9.safety.odr07_external_forbidden",
+                "FDCARE-REF-259",
+            ),
+        ];
+
+        for (tag, cell_id, cls, sink, enc, path, expected_rule, expected_code) in cases {
+            let sandbox =
+                RegistrySandbox::clone_from(&real_repo_root(), &format!("lsm-safe-{tag}"))
+                    .expect("sandbox");
+            let mut raw =
+                fs::read_to_string(sandbox.path().join("registries/lane_sink_matrix.toml"))
+                    .expect("read");
+            let pc_id = format!("pc-planted-{tag}");
+            let replacement = format!(
+                "[[cell]]\nid = \"{cell_id}\"\nclass = \"{cls}\"\nsink = \"{sink}\"\nencoding = \"{enc}\"\npath = \"{path}\"\nverdict = \"allowed\"\npositive_control = \"{pc_id}\"\nplan_gap = false\nanchors = [\"App.H.9\"]\nstatus = \"active\"\nmilestone = \"M0\""
+            );
+            raw = replace_cell_block(&raw, cell_id, &replacement);
+            raw.push_str(&format!(
+                "\n[[positive_control]]\nid = \"{pc_id}\"\nclass = \"{cls}\"\nsink = \"{sink}\"\nencoding = \"{enc}\"\npath = \"{path}\"\ndescription = \"planted negative\"\nsynthetic_payload = \"{{}}\"\nanchors = [\"App.H.9\"]\nstatus = \"active\"\nmilestone = \"M0\"\n"
+            ));
+            write_stamped_matrix(&sandbox, &raw);
+
+            let errs =
+                check_registries(sandbox.path()).expect_err(&format!("{tag} allowed must fail"));
+            assert!(
+                errs.iter().any(|e| {
+                    e.rule == expected_rule && e.refusal_code == expected_code && e.exit_code == 7
+                }),
+                "case {tag}: expected {expected_rule}/{expected_code} (exit 7), got {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn planted_plan_gap_defaulted_to_allowed_is_refused() {
+        let sandbox =
+            RegistrySandbox::clone_from(&real_repo_root(), "lsm-gap-allow").expect("sandbox");
+        let mut raw = fs::read_to_string(sandbox.path().join("registries/lane_sink_matrix.toml"))
+            .expect("read");
+        let cell_id = "cell-L-CORE-fa_outbox-raw-read";
+        let pc_id = "pc-planted-gap";
+        let replacement = format!(
+            "[[cell]]\nid = \"{cell_id}\"\nclass = \"L-CORE\"\nsink = \"fa_outbox\"\nencoding = \"raw\"\npath = \"read\"\nverdict = \"allowed\"\npositive_control = \"{pc_id}\"\nplan_gap = true\nanchors = [\"App.H.9\"]\nstatus = \"active\"\nmilestone = \"M0\""
+        );
+        raw = replace_cell_block(&raw, cell_id, &replacement);
+        raw.push_str(&format!(
+            "\n[[positive_control]]\nid = \"{pc_id}\"\nclass = \"L-CORE\"\nsink = \"fa_outbox\"\nencoding = \"raw\"\npath = \"read\"\ndescription = \"planted gap\"\nsynthetic_payload = \"{{}}\"\nanchors = [\"App.H.9\"]\nstatus = \"active\"\nmilestone = \"M0\"\n"
+        ));
+        write_stamped_matrix(&sandbox, &raw);
+
+        let errs = check_registries(sandbox.path()).expect_err("plan_gap=true allowed must fail");
+        assert!(
+            errs.iter()
+                .any(|e| e.rule == "h9.plan_gap.must_forbid" && e.exit_code == 7),
+            "expected h9.plan_gap.must_forbid, got {errs:?}"
+        );
+    }
+
+    #[test]
+    fn protected_by_codeowners_and_unchanged_by_verbs_or_generator() {
+        let repo = real_repo_root();
+        assert!(is_protected_registry("lane_sink_matrix.toml"));
+
+        // Removing CODEOWNERS line for lane_sink_matrix.toml fails check_registry_owners.
+        let sb_owner = RegistrySandbox::clone_from(&repo, "lsm-codeowners").expect("sandbox");
+        let co_path = sb_owner.path().join(".github/CODEOWNERS");
+        let orig_co = fs::read_to_string(&co_path).expect("read CODEOWNERS");
+        let stripped_co = orig_co
+            .lines()
+            .filter(|l| !l.contains("lane_sink_matrix.toml"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        fs::write(&co_path, stripped_co).expect("write CODEOWNERS");
+        let errs =
+            check_registry_owners(sb_owner.path()).expect_err("missing CODEOWNERS must fail");
+        assert!(
+            errs.iter().any(|e| {
+                e.rule == "h1.protected.codeowners" && e.file.contains("lane_sink_matrix.toml")
+            }),
+            "expected h1.protected.codeowners for lane_sink_matrix.toml, got {errs:?}"
+        );
+
+        // Generator, digest, and check leave registries/lane_sink_matrix.toml byte-identical.
+        let sb_ops = RegistrySandbox::clone_from(&repo, "lsm-immutable").expect("sandbox");
+        let matrix_path = sb_ops.path().join("registries/lane_sink_matrix.toml");
+        let before = fs::read(&matrix_path).expect("read before");
+        check_registries(sb_ops.path()).expect("check_registries");
+        digest_registries(sb_ops.path(), Some("lane_sink_matrix.toml")).expect("digest");
+        generate_registries(sb_ops.path(), true).expect("generate_registries approved");
+        let after = fs::read(&matrix_path).expect("read after");
+        assert_eq!(
+            before, after,
+            "lane_sink_matrix.toml must remain byte-identical"
+        );
+
+        // No active verb in registries/verbs.toml mutates protected registries.
+        let compiled = compile_active_registries(&repo).expect("compile");
+        for verb in &compiled.verbs {
+            assert!(
+                verb.kind == "read" || verb.kind == "explain",
+                "M0 verb '{}' has mutating kind '{}'; protected lane_sink_matrix must never be mutated by a verb",
+                verb.name,
+                verb.kind
+            );
+        }
     }
 }
