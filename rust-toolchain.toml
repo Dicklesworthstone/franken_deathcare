@@ -1,0 +1,4 @@
+# FD-RUST-00 (plan §29.5): pinned nightly toolchain for the main closure.
+# S0 crate `fdcare-core` is also checked on stable 1.100 (`cargo +1.100 check -p fdcare-core`).
+[toolchain]
+channel = "nightly-2026-08-31"

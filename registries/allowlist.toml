@@ -1,0 +1,210 @@
+# FrankenDeathcare milestone crate, bin, and verb allowlist (FMT-ALLOW-1; plan §30.6, App. H.17).
+# Enforced by `xtask check-allowlist` (GATE-SCOPE-01; refusal FDCARE-REF-524 NotOnAllowlist, exit 8).
+# Protected registry (App. H.1): active_milestone advances only with an owner-ratified exit record.
+
+[meta]
+schema = "fdcare.allowlist/1"
+format = "FMT-ALLOW-1"
+owner = "§30.6"
+edit = "curated"
+milestone = "M0"
+active_milestone = "M0"
+
+[[milestone]]
+id = "allow-M0"
+milestone = "M0"
+status = "active"
+max_main_crates = 12
+verb_ceiling = "M0"
+bins = [
+    ["xtask", "xtask"],
+    ["fdcare-cli", "fdcare"],
+    ["fdcare-sealer", "fdcare-sealer"],
+    ["fdcare-ingest", "fdcare-ingest"],
+]
+crates.main = [
+    "xtask",
+    "fdcare-core",
+    "fdcare-claim",
+    "fdcare-ledger",
+    "fdcare-runtime",
+    "fdcare-law",
+    "fdcare-world",
+    "fdcare-gym",
+    "fdcare-sealer",
+    "fdcare-cli",
+]
+crates.ingest = [
+    "fdcare-ingest",
+]
+
+[[milestone]]
+id = "allow-M1"
+milestone = "M1"
+status = "proposed"
+max_main_crates = 12
+verb_ceiling = "M1"
+bins = [
+    ["xtask", "xtask"],
+    ["fdcare-cli", "fdcare"],
+    ["fdcare-sealer", "fdcare-sealer"],
+    ["fdcare-ingest", "fdcare-ingest"],
+]
+crates.main = [
+    "xtask",
+    "fdcare-core",
+    "fdcare-claim",
+    "fdcare-ledger",
+    "fdcare-runtime",
+    "fdcare-law",
+    "fdcare-world",
+    "fdcare-gym",
+    "fdcare-sealer",
+    "fdcare-cli",
+    "fdcare-acct",
+    "fdcare-bridge",
+]
+crates.ingest = [
+    "fdcare-ingest",
+]
+
+# Atlas rows (plan §30.4, App. H.17) for all M0 crates (10 main + 1 ingest closure).
+
+[[crate]]
+id = "crate-xtask"
+name = "xtask"
+closure = "main"
+path = "xtask"
+layer = "T"
+created = "M0"
+status = "active"
+owner = "§29–§30"
+modules = []
+
+[[crate]]
+id = "crate-fdcare-core"
+name = "fdcare-core"
+closure = "main"
+path = "crates/fdcare-core"
+layer = "S0"
+created = "M0"
+status = "active"
+owner = "§8–§9, §12.4"
+modules = [
+    { module = "ids", later_crate = "", unlock = "M0" },
+    { module = "units", later_crate = "", unlock = "M0" },
+    { module = "money", later_crate = "", unlock = "M0" },
+    { module = "time", later_crate = "", unlock = "M0" },
+    { module = "count", later_crate = "", unlock = "M0" },
+    { module = "rights", later_crate = "", unlock = "M0" },
+    { module = "acts", later_crate = "", unlock = "M0" },
+    { module = "refusal", later_crate = "", unlock = "M0" },
+    { module = "registry", later_crate = "", unlock = "M0" },
+    { module = "kernelctl", later_crate = "", unlock = "M0" },
+    { module = "lift", later_crate = "", unlock = "M0" },
+]
+
+[[crate]]
+id = "crate-fdcare-claim"
+name = "fdcare-claim"
+closure = "main"
+path = "crates/fdcare-claim"
+layer = "K"
+created = "M0"
+status = "active"
+owner = "§7, §11"
+modules = []
+
+[[crate]]
+id = "crate-fdcare-ledger"
+name = "fdcare-ledger"
+closure = "main"
+path = "crates/fdcare-ledger"
+layer = "S1"
+created = "M0"
+status = "active"
+owner = "§12"
+modules = []
+
+[[crate]]
+id = "crate-fdcare-runtime"
+name = "fdcare-runtime"
+closure = "main"
+path = "crates/fdcare-runtime"
+layer = "E"
+created = "M0"
+status = "active"
+owner = "§29"
+modules = []
+
+[[crate]]
+id = "crate-fdcare-law"
+name = "fdcare-law"
+closure = "main"
+path = "crates/fdcare-law"
+layer = "K"
+created = "M0"
+status = "active"
+owner = "§24"
+modules = []
+
+[[crate]]
+id = "crate-fdcare-world"
+name = "fdcare-world"
+closure = "main"
+path = "crates/fdcare-world"
+layer = "K"
+created = "M0"
+status = "active"
+owner = "§13–§23"
+modules = [
+    { module = "demand", later_crate = "fdcare-demand", unlock = "M2" },
+    { module = "decide", later_crate = "fdcare-decide", unlock = "M2" },
+    { module = "cards", later_crate = "fdcare-cards", unlock = "M2" },
+    { module = "authz", later_crate = "fdcare-authz", unlock = "M2" },
+    { module = "effects", later_crate = "fdcare-effects", unlock = "M2" },
+]
+
+[[crate]]
+id = "crate-fdcare-gym"
+name = "fdcare-gym"
+closure = "main"
+path = "crates/fdcare-gym"
+layer = "K/E"
+created = "M0"
+status = "active"
+owner = "§26"
+modules = []
+
+[[crate]]
+id = "crate-fdcare-sealer"
+name = "fdcare-sealer"
+closure = "main"
+path = "crates/fdcare-sealer"
+layer = "B"
+created = "M0"
+status = "active"
+owner = "§26"
+modules = []
+
+[[crate]]
+id = "crate-fdcare-cli"
+name = "fdcare-cli"
+closure = "main"
+path = "crates/fdcare-cli"
+layer = "U"
+created = "M0"
+status = "active"
+owner = "§28"
+modules = []
+
+[[crate]]
+id = "crate-fdcare-ingest"
+name = "fdcare-ingest"
+closure = "ingest"
+path = "closures/ingest"
+layer = "INGEST"
+created = "M0"
+status = "active"
+owner = "§29.4, §32"
+modules = []

@@ -1,0 +1,18 @@
+[package]
+name = "fdcare-sealer"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "fdcare-sealer"
+path = "src/main.rs"
+
+# B layer (plan §26.4, §30.4–§30.5): std-only security-boundary binary running under its own OS user.
+# Depends only on S0 (`fdcare-core`); nothing in the workspace may depend on `fdcare-sealer`.
+[dependencies]
+fdcare-core.workspace = true

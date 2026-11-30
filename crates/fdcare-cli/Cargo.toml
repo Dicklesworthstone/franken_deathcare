@@ -1,0 +1,19 @@
+[package]
+name = "fdcare-cli"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "fdcare"
+path = "src/main.rs"
+
+# U layer (plan §28, §30.4–§30.5): agent/operator CLI binary `fdcare`.
+# May depend on S0, K, S1, and E below it; never depends on layer B (`fdcare-sealer`) or T (`xtask`).
+[dependencies]
+fdcare-core.workspace = true
+fdcare-runtime.workspace = true

@@ -1,0 +1,152 @@
+//! Repository governance and verification tasks for FrankenDeathcare (`xtask`, layer T).
+//!
+//! Std-only at BD-002 with `#![forbid(unsafe_code)]`.
+
+#![forbid(unsafe_code)]
+
+pub mod toml_lite;
+pub mod workspace;
+
+use std::path::{Path, PathBuf};
+
+use crate::workspace::{
+    CheckFailure, check_allowlist, check_contracts, check_cx, check_deps, check_layers,
+    check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
+};
+
+/// Execute an `xtask` CLI invocation and return its process exit code (never 1; plan §S10).
+pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
+    let Some(cmd) = args.first().map(String::as_str) else {
+        print_usage();
+        return 2;
+    };
+
+    match cmd {
+        "check-workspace" => report_result(
+            check_workspace(repo_root).map(|s| {
+                println!(
+                    "ok: check-workspace (milestone={}, main={}, ingest={}, contracts={}, core_deps={}, toolchain={})",
+                    s.allowlist.active_milestone,
+                    s.allowlist.main_crates.len(),
+                    s.allowlist.ingest_crates.len(),
+                    s.contracts.checked_crates.len(),
+                    s.layers.core_dependency_count,
+                    s.toolchain.root_channel
+                );
+            }),
+        ),
+        "check-allowlist" => report_result(check_allowlist(repo_root).map(|r| {
+            println!(
+                "ok: check-allowlist (milestone={}, main={}/{}, ingest={}, bins={})",
+                r.active_milestone,
+                r.main_crates.len(),
+                r.max_main_crates,
+                r.ingest_crates.len(),
+                r.bins.len()
+            );
+        })),
+        "check-contracts" => report_result(check_contracts(repo_root).map(|r| {
+            println!(
+                "ok: check-contracts ({} crates verified with all 9 §30.6 headings)",
+                r.checked_crates.len()
+            );
+        })),
+        "check-layers" => report_result(check_layers(repo_root).map(|r| {
+            println!(
+                "ok: check-layers (crates={}, core_deps={}, edges={})",
+                r.checked_crates, r.core_dependency_count, r.checked_edges
+            );
+        })),
+        "check-deps" => report_result(check_deps(repo_root).map(|r| {
+            println!(
+                "ok: check-deps (manifests={}, deny_bans_verified={})",
+                r.checked_manifests, r.deny_bans_verified
+            );
+        })),
+        "check-cx" => report_result(check_cx(repo_root).map(|r| {
+            println!("ok: check-cx (files={})", r.checked_files);
+        })),
+        "check-toolchain" => report_result(check_toolchain(repo_root).map(|r| {
+            println!(
+                "ok: check-toolchain (root={}, ingest={})",
+                r.root_channel, r.ingest_channel
+            );
+        })),
+        "close-reason-lint" => {
+            let reason = args[1..].join(" ");
+            match close_reason_lint(&reason) {
+                Ok(()) => {
+                    println!("ok: close-reason-lint");
+                    0
+                }
+                Err(f) => {
+                    eprintln!("{f}");
+                    f.exit_code
+                }
+            }
+        }
+        "toolchain-01" => match run_toolchain_01(repo_root) {
+            Ok(receipt) => {
+                println!(
+                    "GATE-TOOLCHAIN-01 outcome={} arithmetic=\"{}\" log={} digest={}",
+                    receipt.outcome, receipt.arithmetic, receipt.log_path, receipt.log_digest
+                );
+                if receipt.outcome == "Passed" { 0 } else { 8 }
+            }
+            Err(err) => {
+                eprintln!("GATE-TOOLCHAIN-01 runner error: {err}");
+                5
+            }
+        },
+        "-h" | "--help" | "help" => {
+            print_usage();
+            0
+        }
+        other => {
+            eprintln!("unknown xtask subcommand '{other}'");
+            print_usage();
+            2
+        }
+    }
+}
+
+/// Resolve the repository root from `CARGO_MANIFEST_DIR` or current working directory.
+pub fn default_repo_root() -> PathBuf {
+    if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
+        let p = PathBuf::from(manifest_dir);
+        if p.file_name().and_then(|s| s.to_str()) == Some("xtask")
+            && let Some(parent) = p.parent()
+        {
+            return parent.to_path_buf();
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn report_result(res: Result<(), Vec<CheckFailure>>) -> i32 {
+    match res {
+        Ok(()) => 0,
+        Err(failures) => {
+            for f in &failures {
+                eprintln!("{f}");
+            }
+            failures.iter().map(|f| f.exit_code).max().unwrap_or(8)
+        }
+    }
+}
+
+fn print_usage() {
+    eprintln!(
+        "Usage: xtask <subcommand>\n\
+         Subcommands:\n\
+           check-workspace     Run allowlist, contract, layer, deps, cx, and toolchain checks\n\
+           check-allowlist     GATE-SCOPE-01: verify members, crates/*, bins, ingest closure\n\
+           check-contracts     GATE-CONTRACT-01: verify 9-heading CONTRACT.md in every crate\n\
+           check-layers        GATE-LAYER-01: verify §30.5 layer table and S0 zero-dep rule\n\
+           check-deps          GATE-SUB-01: verify deny.toml and zero banned/rider crates\n\
+           check-cx            GATE-SUB-01: verify no stray asupersync or foreign Cx types\n\
+           check-toolchain     Verify FD-RUST-00 channel pin in root and ingest closures\n\
+           close-reason-lint   Lint a bead close reason for a gate record or test-log path\n\
+           toolchain-01        Run GATE-TOOLCHAIN-01 commands and write target/test-logs/toolchain-01.jsonl"
+    );
+}

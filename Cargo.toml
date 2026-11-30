@@ -1,0 +1,42 @@
+# FrankenDeathcare main closure workspace (plan §29.4, §30.4, §30.6).
+# M0 active allowlist: 10 main crates (<= 12 through M1).
+# Satellite closures live under `closures/` as separate excluded workspaces.
+
+[workspace]
+resolver = "2"
+members = [
+    "xtask",
+    "crates/fdcare-core",
+    "crates/fdcare-claim",
+    "crates/fdcare-ledger",
+    "crates/fdcare-runtime",
+    "crates/fdcare-law",
+    "crates/fdcare-world",
+    "crates/fdcare-gym",
+    "crates/fdcare-sealer",
+    "crates/fdcare-cli",
+]
+exclude = [
+    "closures/ingest",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.dependencies]
+# Internal workspace edges only at BD-002 (no rider-licensed or external crates).
+# `fdcare-sealer` (layer B) and `xtask` (layer T) are never workspace dependencies.
+fdcare-core = { path = "crates/fdcare-core" }
+fdcare-claim = { path = "crates/fdcare-claim" }
+fdcare-ledger = { path = "crates/fdcare-ledger" }
+fdcare-runtime = { path = "crates/fdcare-runtime" }
+fdcare-law = { path = "crates/fdcare-law" }
+fdcare-world = { path = "crates/fdcare-world" }
+fdcare-gym = { path = "crates/fdcare-gym" }
+fdcare-cli = { path = "crates/fdcare-cli" }

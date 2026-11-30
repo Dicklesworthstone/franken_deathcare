@@ -1,0 +1,13 @@
+[package]
+name = "fdcare-claim"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# K layer (rank 0; plan §30.5): depends only on S0 (`fdcare-core`). Cx-free.
+[dependencies]
+fdcare-core.workspace = true

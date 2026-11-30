@@ -1,0 +1,13 @@
+[package]
+name = "fdcare-core"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# S0 layer law (§30.5): std-only, zero dependencies, stable-1.100 checkable.
+# The only main-closure crate linked by `closures/ingest`.
+[dependencies]

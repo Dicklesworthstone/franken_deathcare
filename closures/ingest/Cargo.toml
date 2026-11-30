@@ -1,0 +1,22 @@
+# Ingest satellite closure workspace (plan §29.4, §30.6).
+# Listed in root `Cargo.toml` `[workspace] exclude` so Cargo never unifies its graph with main's.
+# BD-002 shell: empty `fdcare-ingest` bin and NO `fsqlite` edge (no rider crate locked here).
+# BD-009 adds `fdcare-ingest::snapshot` and FD-FSQL-00 (`fsqlite =0.5.1` read-only).
+
+[workspace]
+resolver = "2"
+
+[package]
+name = "fdcare-ingest"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "fdcare-ingest"
+path = "src/main.rs"
+
+# Links ONLY S0 `fdcare-core` via in-repo path at the same commit (§29.4 INV-SUB-1, §30.6).
+[dependencies]
+fdcare-core = { path = "../../crates/fdcare-core" }

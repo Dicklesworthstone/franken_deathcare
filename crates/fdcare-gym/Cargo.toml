@@ -1,0 +1,17 @@
+[package]
+name = "fdcare-gym"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# K/E layer (K rank 3; plan §30.5): depends on S0 and K left (`fdcare-claim`, `fdcare-law`, `fdcare-world`).
+# Never depends on `fdcare-sealer` (communicates only via FMT-SEALER-1 socket through runtime) or `fdcare-acct::simfold`.
+[dependencies]
+fdcare-core.workspace = true
+fdcare-claim.workspace = true
+fdcare-law.workspace = true
+fdcare-world.workspace = true

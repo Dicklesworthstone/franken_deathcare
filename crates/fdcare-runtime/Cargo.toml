@@ -1,0 +1,19 @@
+[package]
+name = "fdcare-runtime"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# E layer (plan §29.6, §30.5): may depend on S0, K, and S1 below it.
+# Sole main-closure crate permitted to name `asupersync` (added in BD-011; NO rider crate in BD-002).
+[dependencies]
+fdcare-core.workspace = true
+fdcare-claim.workspace = true
+fdcare-law.workspace = true
+fdcare-world.workspace = true
+fdcare-gym.workspace = true
+fdcare-ledger.workspace = true

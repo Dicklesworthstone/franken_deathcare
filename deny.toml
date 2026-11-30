@@ -1,0 +1,125 @@
+# FrankenDeathcare cargo-deny configuration for the main closure (plan §29.4, §29.5 P-1..P-3, §29.7).
+# Real deployment is closed (Sim and Shadow only); internal use only through M4 (ODR-07).
+# Licensor permission is settled by ODR-08; when rider-licensed Consume rows enter in later beads
+# (e.g., asupersync =0.7.0 in BD-011), each gets a [[licenses.clarify]] block pinned to its LICENSE digest
+# because crates.io SPDX metadata says "MIT" over the OpenAI/Anthropic rider (ADR-SUB-07).
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+ignore = []
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "BSL-1.0",
+]
+confidence-threshold = 0.9
+
+# Workspace crates are `publish = false` and carry the repo's MIT-with-Rider `LICENSE` (ODR-07/ODR-08).
+# External crates.io rider-licensed dependencies added in later beads (e.g. asupersync =0.7.0 in BD-011)
+# are non-private and must declare pinned [[licenses.clarify]] hashes (ADR-SUB-07).
+[licenses.private]
+ignore = true
+
+[bans]
+# Pin policy P-2: one runtime id per closure (no duplicate major/minor copies in main).
+multiple-versions = "deny"
+# Pin policy P-1: exact pins only, never wildcards on external crates; internal workspace path deps allowed.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+# §29.4 banned crates for the main closure (FDCARE-REF-512 BannedDependency, exit 8).
+deny = [
+    # Alternate async runtime: banned in main (wasm-only edge requires an explicit ADR exemption).
+    { name = "tokio", reason = "Banned in main (§29.4); asupersync via fdcare-runtime is the sole runtime (INV-P7)." },
+    # Direct SQLite bindings: banned in main (BET-SUB-2).
+    { name = "rusqlite", reason = "Banned in main (§29.4); no SQLite projection DB in main." },
+    { name = "libsqlite3-sys", reason = "Banned in main (§29.4); no SQLite C library in main." },
+    # ML inference runtimes: banned in main.
+    { name = "ort", reason = "Banned in main (§29.4); media/ML workloads run behind airlocks." },
+    { name = "ort-sys", reason = "Banned in main (§29.4); media/ML workloads run behind airlocks." },
+    # Columnar / Arrow / Parquet stay inside the ingest closure, never main (§29.4, INV-SUB-1).
+    { name = "arrow", reason = "Banned in main (§29.4); Arrow/Parquet stay inside closures/ingest." },
+    { name = "arrow-array", reason = "Banned in main (§29.4); Arrow/Parquet stay inside closures/ingest." },
+    { name = "arrow-schema", reason = "Banned in main (§29.4); Arrow/Parquet stay inside closures/ingest." },
+    { name = "parquet", reason = "Banned in main (§29.4); Parquet stays inside closures/ingest (INV-SUB-1)." },
+    # Python FFI: banned in main.
+    { name = "pyo3", reason = "Banned in main (§29.4); no Python FFI in main closure." },
+    { name = "pyo3-ffi", reason = "Banned in main (§29.4); no Python FFI in main closure." },
+    # Native TLS C/FIPS stacks: banned in main (§29.4).
+    { name = "openssl-sys", reason = "Banned in main (§29.4); native OpenSSL stack forbidden." },
+    { name = "openssl", reason = "Banned in main (§29.4); native OpenSSL stack forbidden." },
+    { name = "aws-lc-sys", reason = "Banned in main (§29.4); aws-lc-sys forbidden." },
+    { name = "aws-lc-rs", reason = "Banned in main (§29.4); aws-lc stack forbidden." },
+    # Satellite-only FrankenSQLite crates (ingest closure only; links asupersync 0.6.2).
+    { name = "fsqlite", reason = "Banned in main (§29.4); confined to closures/ingest (FD-FSQL-00)." },
+    { name = "fsqlite-core", reason = "Banned in main (§29.4); confined to closures/ingest." },
+    { name = "fsqlite-vfs", reason = "Banned in main (§29.4); confined to closures/ingest." },
+    { name = "fsqlite-pager", reason = "Banned in main (§29.4); confined to closures/ingest." },
+    { name = "fsqlite-mvcc", reason = "Banned in main (§29.4); confined to closures/ingest." },
+    { name = "fsqlite-parser", reason = "Banned in main (§29.4); confined to closures/ingest." },
+    { name = "fsqlite-planner", reason = "Banned in main (§29.4); confined to closures/ingest." },
+    { name = "fsqlite-vdbe", reason = "Banned in main (§29.4); confined to closures/ingest." },
+    { name = "fsqlite-types", reason = "Banned in main (§29.4); confined to closures/ingest." },
+    # Satellite-only FastMCP crates (mcp satellite only at M2; links asupersync 0.6.2).
+    { name = "fastmcp", reason = "Banned in main (§29.4); confined to closures/mcp at M2 (FD-FMCP-00)." },
+    { name = "fastmcp-rust", reason = "Banned in main (§29.4); confined to closures/mcp at M2 (FD-FMCP-00)." },
+    { name = "fastmcp-core", reason = "Banned in main (§29.4); confined to closures/mcp at M2." },
+    { name = "fastmcp-protocol", reason = "Banned in main (§29.4); confined to closures/mcp at M2." },
+    { name = "fastmcp-server", reason = "Banned in main (§29.4); confined to closures/mcp at M2." },
+    { name = "fastmcp-transport", reason = "Banned in main (§29.4); confined to closures/mcp at M2." },
+    # FrankenSearch: banned in main (§29.4).
+    { name = "frankensearch", reason = "Banned in main (§29.4)." },
+    { name = "frankensearch-core", reason = "Banned in main (§29.4)." },
+    { name = "frankensearch-index", reason = "Banned in main (§29.4)." },
+    # FrankenSim crates: Lift / Data / Airlock only; Cargo dep forbidden until GATE-FSIM-RECONV (P-7).
+    { name = "frankensim", reason = "Banned in main (§29.4, P-7); FrankenSim is Lift/Data/Airlock only." },
+    { name = "fs-core", reason = "Banned in main (§29.4, P-7); FrankenSim crate." },
+    { name = "fs-math", reason = "Banned in main (§29.4, P-7); FrankenSim crate (Lift L-02 only)." },
+    { name = "fs-exec", reason = "Banned in main (§29.4, INV-CX-4); fs_exec Cx never named." },
+    { name = "fs-qty", reason = "Banned in main (§29.4, ADR-LIFT-02); FrankenSim crate." },
+    { name = "fs-evidence", reason = "Banned in main (§29.4, ADR-LIFT-02); analogue A-01 only." },
+    { name = "fs-blake3", reason = "Banned in main (§29.4, ADR-LIFT-01); Lift L-01 only." },
+    { name = "fs-rand", reason = "Banned in main (§29.4, ADR-LIFT-01); Lift L-03 only." },
+    { name = "fs-eproc", reason = "Banned in main (§29.4, ADR-LIFT-01); Lift L-04 only." },
+    { name = "fs-obs", reason = "Banned in main (§29.4); FrankenSim crate." },
+    { name = "fs-surrogate", reason = "Banned in main (§29.4); FrankenSim crate." },
+    { name = "fs-scenario", reason = "Banned in main (§29.4); analogue A-03 only." },
+    { name = "fs-voi", reason = "Banned in main (§29.4); analogue A-02 only." },
+    { name = "fs-robust", reason = "Banned in main (§29.4); analogue A-02 only." },
+    { name = "fs-g1-train", reason = "Banned in main (§29.4); analogue A-04 only." },
+    # franken_accounting crates: subprocess airlock `fa --json` only (ADR-SUB-05).
+    { name = "franken-accounting", reason = "Banned in main (§29.4, ADR-SUB-05); FA is subprocess airlock only." },
+    { name = "franken_accounting", reason = "Banned in main (§29.4, ADR-SUB-05); FA is subprocess airlock only." },
+    { name = "fa", reason = "Banned in main (§29.4, ADR-SUB-05); FA is subprocess airlock only." },
+    { name = "fa-core", reason = "Banned in main (§29.4, ADR-SUB-05); FA crate." },
+    { name = "fa-ledger", reason = "Banned in main (§29.4, ADR-SUB-05); FA crate." },
+    { name = "fa-cli", reason = "Banned in main (§29.4, ADR-SUB-05); FA crate." },
+    # franken-kernel / franken-evidence / franken-mining: Pattern/Lift only through M1 (ADR-SUB-05, INV-CX-4).
+    { name = "franken-kernel", reason = "Banned in main (§29.4, INV-CX-4); franken_kernel::Cx never named." },
+    { name = "franken_kernel", reason = "Banned in main (§29.4, INV-CX-4); franken_kernel::Cx never named." },
+    { name = "franken-evidence", reason = "Banned in main (§29.4, ADR-SUB-05); Pattern through M1." },
+    { name = "franken_evidence", reason = "Banned in main (§29.4, ADR-SUB-05); Pattern through M1." },
+    { name = "franken-mining", reason = "Banned in main (§29.4, ADR-LIFT-02); Lift L-05 / Pattern only." },
+    { name = "franken_mining", reason = "Banned in main (§29.4, ADR-LIFT-02); Lift L-05 / Pattern only." },
+    # franken_markdown batch feature banned in main (§29.4).
+    { name = "franken-markdown", reason = "Banned in main (§29.4); franken_markdown batch forbidden." },
+    { name = "franken_markdown", reason = "Banned in main (§29.4); franken_markdown batch forbidden." },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

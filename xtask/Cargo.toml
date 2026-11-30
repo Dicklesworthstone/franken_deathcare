@@ -1,0 +1,17 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+
+# T layer (plan §30.4–§30.5): tooling and verification runner; never a production dependency.
+# Std-only at BD-002 so workspace checks run with zero external or rider dependencies.
+[dependencies]

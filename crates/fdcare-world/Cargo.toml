@@ -1,0 +1,16 @@
+[package]
+name = "fdcare-world"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# K layer (rank 2; plan §30.5): depends only on S0 (`fdcare-core`) and K left (`fdcare-claim`, `fdcare-law`).
+# Cx-free; never depends on `fdcare-gym`, `fdcare-ledger`, `fdcare-runtime`, or `fdcare-sealer`.
+[dependencies]
+fdcare-core.workspace = true
+fdcare-claim.workspace = true
+fdcare-law.workspace = true
