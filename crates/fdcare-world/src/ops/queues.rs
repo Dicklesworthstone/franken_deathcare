@@ -249,6 +249,12 @@ pub struct ErlangAResult {
 /// Normalizes incrementally to avoid overflow for large offered loads and terminates once
 /// tail weights contribute `< 1e-18` (with at least `n + 200` states evaluated).
 pub fn erlang_a(params: ErlangAParams) -> Result<ErlangAResult, OpsError> {
+    let params = ErlangAParams::new(
+        params.arrival_rate_per_hour,
+        params.service_rate_per_hour,
+        params.abandonment_rate_per_hour,
+        params.servers,
+    )?;
     if params.arrival_rate_per_hour == 0.0 {
         return Ok(ErlangAResult {
             prob_wait: Probability(0.0),
@@ -269,20 +275,41 @@ pub fn erlang_a(params: ErlangAParams) -> Result<ErlangAResult, OpsError> {
 
     let min_steps = n.saturating_add(200);
     let max_steps = n.saturating_add(50_000);
+    let mut converged = false;
 
     for k in 1..=max_steps {
         let in_service = f64::from(k.min(n));
         let in_queue = f64::from(k.saturating_sub(n));
         let departure_rate = in_service * mu + in_queue * theta;
-        weight *= lam / departure_rate;
+        let ratio = lam / departure_rate;
+        if !ratio.is_finite() {
+            return Err(OpsError::invalid_input(
+                "erlang_a",
+                "birth-death transition ratio overflowed f64",
+            ));
+        }
 
-        // Rescale if intermediate unnormalized weight grows large.
-        if weight > 1e150 {
-            let scale = 1e-150;
+        // Rescale before multiplication/addition whenever weights approach f64 overflow.
+        let max_mag = weight.max(total).max(queue_weight);
+        if max_mag > 1e150 || (ratio > 1.0 && weight > 1e250 / ratio) {
+            let scale = 1.0 / max_mag;
+            if !scale.is_finite() || scale == 0.0 {
+                return Err(OpsError::invalid_input(
+                    "erlang_a",
+                    "birth-death normalization scale underflowed f64",
+                ));
+            }
             weight *= scale;
             total *= scale;
             wait_weight *= scale;
             queue_weight *= scale;
+        }
+        weight *= ratio;
+        if !weight.is_finite() {
+            return Err(OpsError::invalid_input(
+                "erlang_a",
+                "birth-death state weight overflowed f64",
+            ));
         }
 
         total += weight;
@@ -290,15 +317,30 @@ pub fn erlang_a(params: ErlangAParams) -> Result<ErlangAResult, OpsError> {
             wait_weight += weight;
             queue_weight += in_queue * weight;
         }
-        if k >= min_steps && weight < 1e-18 * total {
+        if !total.is_finite() || !wait_weight.is_finite() || !queue_weight.is_finite() {
+            return Err(OpsError::invalid_input(
+                "erlang_a",
+                "birth-death accumulator overflowed f64",
+            ));
+        }
+        if k >= min_steps && ratio < 1.0 && weight < 1e-18 * total {
+            converged = true;
             break;
         }
     }
 
+    if !converged {
+        return Err(OpsError::invalid_input(
+            "erlang_a",
+            format!(
+                "birth-death tail did not converge within {max_steps} states (equilibrium queue exceeds truncation horizon)"
+            ),
+        ));
+    }
+
     let prob_wait = Probability::new((wait_weight / total).clamp(0.0, 1.0))?;
     let expected_queue_length = queue_weight / total;
-    let prob_abandon =
-        Probability::new(((theta * expected_queue_length) / lam).clamp(0.0, 1.0))?;
+    let prob_abandon = Probability::new(((theta * expected_queue_length) / lam).clamp(0.0, 1.0))?;
 
     Ok(ErlangAResult {
         prob_wait,
@@ -321,11 +363,7 @@ pub struct SinusoidalArrivalSpec {
 
 impl SinusoidalArrivalSpec {
     /// Validate sinusoidal arrival parameters.
-    pub fn new(
-        mean_rate_per_day: f64,
-        amplitude: f64,
-        period_days: f64,
-    ) -> Result<Self, OpsError> {
+    pub fn new(mean_rate_per_day: f64, amplitude: f64, period_days: f64) -> Result<Self, OpsError> {
         if !mean_rate_per_day.is_finite() || mean_rate_per_day < 0.0 {
             return Err(OpsError::invalid_input(
                 "mean_rate_per_day",
@@ -422,6 +460,15 @@ pub fn mt_g_inf_integrated_load(
     stay: StayDistribution,
     time_days: f64,
 ) -> Result<OfferedLoad, OpsError> {
+    let arrivals = SinusoidalArrivalSpec::new(
+        arrivals.mean_rate_per_day,
+        arrivals.amplitude,
+        arrivals.period_days,
+    )?;
+    let stay = match stay {
+        StayDistribution::DeterministicDays(d) => StayDistribution::deterministic(d)?,
+        StayDistribution::ExponentialMeanDays(mean) => StayDistribution::exponential(mean)?,
+    };
     if !time_days.is_finite() {
         return Err(OpsError::invalid_input(
             "time_days",
@@ -438,12 +485,23 @@ pub fn mt_g_inf_integrated_load(
             lam0 * d + (lam0 * alpha / w) * ((w * (time_days - d)).cos() - (w * time_days).cos())
         }
         StayDistribution::ExponentialMeanDays(mean) => {
-            // μ = 1 / mean; ∫_0^∞ λ_0 (1 + α sin(ω(t - u))) e^{-μ u} du
-            // = (λ_0 / μ) [1 + (α μ / (μ² + ω²)) (μ sin(ω t) - ω cos(ω t))]
-            let mu = 1.0 / mean;
-            let denom = mu * mu + w * w;
-            let phase = mu * (w * time_days).sin() - w * (w * time_days).cos();
-            (lam0 / mu) * (1.0 + (alpha * mu / denom) * phase)
+            // Rewrite using dimensionless `r = ω · mean` to avoid `(1/mean)²` overflow for
+            // short hold times (`mean < 1e-154`):
+            //   ∫_0^∞ λ_0 (1 + α sin(ω(t - u))) e^{-u / mean} du
+            //   = λ_0 · mean · [1 + (α / (1 + r²)) · (sin(ω t) - r cos(ω t))]
+            let r = w * mean;
+            let wt = w * time_days;
+            let osc = if r.is_finite() {
+                let r2 = r * r;
+                if r2.is_finite() {
+                    (alpha / (1.0 + r2)) * (wt.sin() - r * wt.cos())
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            lam0 * mean * (1.0 + osc)
         }
     };
     OfferedLoad::new(m.max(0.0))
@@ -494,27 +552,116 @@ pub fn mt_g_inf_integrated_load_quadrature(
     OfferedLoad::new(integral.max(0.0))
 }
 
+/// Exact Poisson deviance `D(k, mu) = k * ln(k / mu) + mu - k` for `k > 0, mu > 0`.
+/// Uses Loader's cancellation-free `v = (k - mu) / (k + mu)` series when `k` is near `mu`
+/// so `k * ln(mu) - ln(k!)` never suffers catastrophic cancellation for large `mu`.
+fn poisson_deviance(k: f64, mu: f64) -> f64 {
+    let diff = k - mu;
+    let sum = k + mu;
+    if diff.abs() <= 0.1 * sum {
+        let v = diff / sum;
+        let v2 = v * v;
+        let mut term = 2.0 * k * v * v2;
+        let mut series = term / 3.0;
+        let mut denom = 5.0;
+        for _ in 0..12 {
+            term *= v2;
+            let add = term / denom;
+            series += add;
+            if add.abs() <= 1e-17 * (diff * v).abs().max(series.abs()) {
+                break;
+            }
+            denom += 2.0;
+        }
+        diff * v + series
+    } else {
+        k * (k / mu).ln() + (mu - k)
+    }
+}
+
+/// Stirling remainder `ln(k!) - (k * ln(k) - k + 0.5 * ln(2 * pi * k))` for `k > 256`
+/// (truncation error `< 1 / (1188 * k^9) < 2e-25`, well below IEEE-754 `f64` ULP).
+fn stirling_remainder_f64(k: f64) -> f64 {
+    let inv = 1.0 / k;
+    let inv2 = inv * inv;
+    inv * (1.0 / 12.0 + inv2 * (-1.0 / 360.0 + inv2 * (1.0 / 1260.0 - inv2 / 1680.0)))
+}
+
+fn poisson_pmf_f64(mu: f64, k: f64) -> f64 {
+    if mu == 0.0 {
+        return if k == 0.0 { 1.0 } else { 0.0 };
+    }
+    if k == 0.0 {
+        return (-mu).exp().clamp(0.0, 1.0);
+    }
+    if mu <= 500.0 && k <= 256.0 {
+        let mut term = (-mu).exp();
+        for j in 1..=(k as u32) {
+            term *= mu / f64::from(j);
+            if term == 0.0 && f64::from(j) > mu {
+                return 0.0;
+            }
+        }
+        return term.clamp(0.0, 1.0);
+    }
+    let log_p = if k <= 256.0 {
+        let mut ln_fact = 0.0_f64;
+        for j in 2..=(k as u32) {
+            ln_fact += f64::from(j).ln();
+        }
+        -mu + k * mu.ln() - ln_fact
+    } else {
+        -(poisson_deviance(k, mu) + stirling_remainder_f64(k)) - 0.5 * (2.0 * PI * k).ln()
+    };
+    if log_p.is_nan() {
+        0.0
+    } else {
+        log_p.exp().clamp(0.0, 1.0)
+    }
+}
+
+/// Direct downward summation of `P(N <= k)` when `k <= mu` (monotonically decreasing terms).
+fn poisson_lower_tail_direct(mu: f64, k: u32) -> f64 {
+    let mut term = poisson_pmf_f64(mu, f64::from(k));
+    if term == 0.0 {
+        return 0.0;
+    }
+    let mut sum = term;
+    let mut j = k;
+    while j > 0 {
+        term *= f64::from(j) / mu;
+        sum += term;
+        j -= 1;
+        if term == 0.0 || term <= 1e-18 * sum {
+            break;
+        }
+    }
+    sum.clamp(0.0, 1.0)
+}
+
+/// Direct upward summation of `P(N >= threshold)` when `threshold >= mu` (monotonically decreasing terms).
+fn poisson_upper_tail_direct(mu: f64, threshold: f64) -> f64 {
+    let mut term = poisson_pmf_f64(mu, threshold);
+    if term == 0.0 {
+        return 0.0;
+    }
+    let mut tail = term;
+    let mut j = threshold;
+    while term > 1e-18 * tail {
+        j += 1.0;
+        term *= mu / j;
+        tail += term;
+        if term == 0.0 {
+            break;
+        }
+    }
+    tail.clamp(0.0, 1.0)
+}
+
 /// Exact Poisson point mass `P(N = k)` for `N ~ Poisson(mean)`.
 #[must_use]
 pub fn poisson_pmf(mean: OfferedLoad, k: u32) -> Probability {
-    let mu = mean.erlangs();
-    if mu == 0.0 {
-        return Probability(if k == 0 { 1.0 } else { 0.0 });
-    }
-    if mu <= 500.0 {
-        let mut term = (-mu).exp();
-        for j in 1..=k {
-            term *= mu / f64::from(j);
-        }
-        Probability(term.clamp(0.0, 1.0))
-    } else {
-        let mut log_fact = 0.0_f64;
-        for j in 1..=k {
-            log_fact += f64::from(j).ln();
-        }
-        let log_p = -mu + f64::from(k) * mu.ln() - log_fact;
-        Probability(log_p.exp().clamp(0.0, 1.0))
-    }
+    Probability(poisson_pmf_f64(mean.erlangs(), f64::from(k)))
 }
 
 /// Exact Poisson cumulative distribution `P(N <= k)` for `N ~ Poisson(mean)`.
@@ -524,20 +671,10 @@ pub fn poisson_cdf(mean: OfferedLoad, k: u32) -> Probability {
     if mu == 0.0 {
         return Probability(1.0);
     }
-    if mu <= 500.0 {
-        let mut term = (-mu).exp();
-        let mut sum = term;
-        for j in 1..=k {
-            term *= mu / f64::from(j);
-            sum += term;
-        }
-        Probability(sum.clamp(0.0, 1.0))
+    if f64::from(k) <= mu {
+        Probability(poisson_lower_tail_direct(mu, k))
     } else {
-        let mut sum = 0.0_f64;
-        for j in 0..=k {
-            sum += poisson_pmf(mean, j).value();
-        }
-        Probability(sum.clamp(0.0, 1.0))
+        Probability((1.0 - poisson_upper_tail_direct(mu, f64::from(k) + 1.0)).clamp(0.0, 1.0))
     }
 }
 
@@ -551,20 +688,11 @@ pub fn poisson_upper_tail(mean: OfferedLoad, threshold: u32) -> Probability {
     if mu == 0.0 {
         return Probability(0.0);
     }
-    // Sum directly over the upper tail for high thresholds to preserve full relative accuracy
-    // when `1.0 - cdf` would suffer catastrophic cancellation.
-    let mut term = poisson_pmf(mean, threshold).value();
-    let mut tail = term;
-    let mut j = threshold;
-    for _ in 0..10_000_u32 {
-        j = j.saturating_add(1);
-        term *= mu / f64::from(j);
-        tail += term;
-        if term <= 1e-18 * tail {
-            break;
-        }
+    if f64::from(threshold) >= mu {
+        Probability(poisson_upper_tail_direct(mu, f64::from(threshold)))
+    } else {
+        Probability((1.0 - poisson_lower_tail_direct(mu, threshold - 1)).clamp(0.0, 1.0))
     }
-    Probability(tail.clamp(0.0, 1.0))
 }
 
 /// Exact `M_t / G / ∞` occupancy tail `P(N(t) >= threshold)` under sinusoidal `λ(t)` (`KA-DC-27`).
@@ -611,9 +739,18 @@ mod tests {
 
         // App. D.6 sizing: min bays for B <= 1% at loads 10 / 12 / 18 -> 18 / 20 / 28.
         let tgt = Probability::new(0.01).unwrap();
-        assert_eq!(min_slots_for_blocking(OfferedLoad::new(10.0).unwrap(), tgt).unwrap(), 18);
-        assert_eq!(min_slots_for_blocking(OfferedLoad::new(12.0).unwrap(), tgt).unwrap(), 20);
-        assert_eq!(min_slots_for_blocking(OfferedLoad::new(18.0).unwrap(), tgt).unwrap(), 28);
+        assert_eq!(
+            min_slots_for_blocking(OfferedLoad::new(10.0).unwrap(), tgt).unwrap(),
+            18
+        );
+        assert_eq!(
+            min_slots_for_blocking(OfferedLoad::new(12.0).unwrap(), tgt).unwrap(),
+            20
+        );
+        assert_eq!(
+            min_slots_for_blocking(OfferedLoad::new(18.0).unwrap(), tgt).unwrap(),
+            28
+        );
 
         // App. D.6: 18 bays at loads 12 / 15 / 20 block 2.65% / 8.62% / 22.13%.
         assert!((erlang_b(OfferedLoad::new(12.0).unwrap(), 18).percent() - 2.65).abs() < 0.01);
@@ -629,7 +766,10 @@ mod tests {
             (5.0, 33, 49.9),
         ] {
             let load = OfferedLoad::new(lam_wedge * hold_d).unwrap();
-            assert_eq!(min_slots_for_blocking(load, tgt).unwrap(), expected_min_slots);
+            assert_eq!(
+                min_slots_for_blocking(load, tgt).unwrap(),
+                expected_min_slots
+            );
             assert!((erlang_b(load, 12).percent() - expected_b12_pct).abs() < 0.1);
         }
     }
@@ -690,7 +830,10 @@ mod tests {
         let b32_base = erlang_b(load_base, 32).value();
         let b32_surge = erlang_b(load_surge, 32).value();
         assert!((b32_base - 0.004_651).abs() < 1e-5, "b32_base={b32_base}");
-        assert!((b32_surge - 0.143_212).abs() < 1e-5, "b32_surge={b32_surge}");
+        assert!(
+            (b32_surge - 0.143_212).abs() < 1e-5,
+            "b32_surge={b32_surge}"
+        );
 
         // Exact rounded load literals also match within 1e-5.
         let b32_base_lit = erlang_b(OfferedLoad::new(20.548).unwrap(), 32).value();
@@ -860,5 +1003,79 @@ mod tests {
                 prev = curr;
             }
         }
+    }
+
+    #[test]
+    fn poisson_tails_large_mean_and_extreme_k_do_not_underflow_or_stall() {
+        // Previously, poisson_upper_tail(1000.0, 1) underflowed pmf(1000, 1) to 0.0 and
+        // returned 0.0 instead of 1.0 - e^{-1000} == 1.0.
+        let load_1000 = OfferedLoad::new(1_000.0).unwrap();
+        assert_eq!(poisson_upper_tail(load_1000, 1).value(), 1.0);
+        assert_eq!(poisson_upper_tail(load_1000, 50).value(), 1.0);
+
+        // Near the mode mu = 1000 and mu = 1_000_000, P(N <= mu-1) + P(N >= mu) == 1.0 within 1e-12,
+        // and P(N >= 1000 | mu = 1000) ≈ 0.504205...
+        let cdf_999 = poisson_cdf(load_1000, 999).value();
+        let tail_1000 = poisson_upper_tail(load_1000, 1_000).value();
+        assert!(
+            (cdf_999 + tail_1000 - 1.0).abs() < 1e-12,
+            "cdf_999={cdf_999} tail_1000={tail_1000}"
+        );
+        assert!(
+            (tail_1000 - 0.504_205).abs() < 1e-4,
+            "tail_1000={tail_1000}"
+        );
+
+        let load_1m = OfferedLoad::new(1_000_000.0).unwrap();
+        let cdf_1m = poisson_cdf(load_1m, 999_999).value();
+        let tail_1m = poisson_upper_tail(load_1m, 1_000_000).value();
+        assert!(
+            (cdf_1m + tail_1m - 1.0).abs() < 1e-12,
+            "cdf_1m={cdf_1m} tail_1m={tail_1m}"
+        );
+
+        // Extreme k = u32::MAX returns instantaneously and accurately without looping 2^32 times.
+        let load_10 = OfferedLoad::new(10.0).unwrap();
+        assert_eq!(poisson_pmf(load_10, u32::MAX).value(), 0.0);
+        assert_eq!(poisson_cdf(load_10, u32::MAX).value(), 1.0);
+        assert_eq!(poisson_upper_tail(load_10, u32::MAX).value(), 0.0);
+
+        // Huge mean > u32::MAX: P(N <= u32::MAX) == 0.0 and P(N >= u32::MAX) == 1.0.
+        let load_huge = OfferedLoad::new(1e12).unwrap();
+        assert_eq!(poisson_cdf(load_huge, u32::MAX).value(), 0.0);
+        assert_eq!(poisson_upper_tail(load_huge, u32::MAX).value(), 1.0);
+    }
+
+    #[test]
+    fn erlang_a_refuses_non_convergent_overloaded_chain_instead_of_truncating() {
+        // Equilibrium queue = (1000 - 50*10) / 0.005 = 100_000 > max_steps (50_050).
+        // Previously silently truncated while weights were still growing and returned wrong Ok(...).
+        let overloaded = ErlangAParams::new(1_000.0, 10.0, 0.005, 50).unwrap();
+        assert!(erlang_a(overloaded).is_err());
+
+        // Struct literal with invalid zero servers is also rejected.
+        let invalid = ErlangAParams {
+            arrival_rate_per_hour: 10.0,
+            service_rate_per_hour: 5.0,
+            abandonment_rate_per_hour: 1.0,
+            servers: 0,
+        };
+        assert!(erlang_a(invalid).is_err());
+    }
+
+    #[test]
+    fn mt_g_inf_exponential_stay_avoids_mu_squared_overflow_for_tiny_mean() {
+        // At t = T/4 = 91.25 d, sin(w*t) = 1.0, cos(w*t) = 0.0, so as mean -> 0+:
+        // m(t) -> lam0 * mean * (1 + alpha) = 10 * 1e-200 * 1.5 = 1.5e-199.
+        // Previously mu = 1e200 caused mu*mu = inf and dropped the sinusoidal term (returning 1.0e-199).
+        let arrivals = SinusoidalArrivalSpec::new(10.0, 0.5, 365.0).unwrap();
+        let tiny_stay = StayDistribution::exponential(1e-200).unwrap();
+        let load = mt_g_inf_integrated_load(arrivals, tiny_stay, 91.25).unwrap();
+        let expected = 1.5e-199;
+        assert!(
+            ((load.erlangs() - expected) / expected).abs() < 1e-12,
+            "got={} expected={expected}",
+            load.erlangs()
+        );
     }
 }
