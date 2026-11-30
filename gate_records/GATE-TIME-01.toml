@@ -1,14 +1,16 @@
-# Gate record for GATE-TIME-01 (plan §8.7, §34.3, App. H.18; BD-026).
+# Gate record for GATE-TIME-01 (plan §8.7, §34.3, App. H.18; BD-026 + BD-030 MMWR clause).
 
 [gate]
 id = "GATE-TIME-01"
-version = 1
+version = 2
 milestone = "M0"
 owner = "§8.7"
-bead = "fdc-program-upi.1.27"
+bead = "fdc-program-upi.1.32"
+prior_bead = "fdc-program-upi.1.27"
 effect = "Blocks"
 outcome = "Passed"
-command = "cargo test -p fdcare-core --test gate_time_01"
+command = "cargo test -j 1 -p fdcare-core --test gate_time_01 && cargo test -j 1 -p fdcare-core --test audit_constants"
 log_path = "target/test-logs/time-clocks.jsonl"
-arithmetic = "oracle_days=109938 (1900-01-01..=2200-12-31, 301 per-year BLAKE3 digests + global BLAKE3=68ce13f5dd5e1d352271998fb03e4500aee21d0818968e766fb367d6d15f516d, mismatches=0), dst_vectors=28 (mismatches=0), tzdata_pin=FD-TZDATA-00 (2026f, 15 US/CA zones, BLAKE3=4f93b1f145a45135795aa11ac8caef38976b3211059dcc9b17c8dca0843ef198), e2e_time_clocks_steps=11/11, as_of_decision_leaks=0, year_fraction_L=138506112000000000"
-licenses = "BoundedExhaustive over all 109,938 proleptic Gregorian days 1900..=2200 against pinned PO-TIME-1 stdlib datetime+zoneinfo oracle; ExactFixtures over America/Chicago 2027 spring-gap/fall-fold clocks, ADR-TIME-03 anchor extremes, 109/108/102 refusals, inclusive cutoff, fail-closed rounding, NL-16 continuous refrigeration discharge, late EDRS/expiry/same-tick, and TX audit presets; DeterministicProperty over 500 random YearFraction day-count triples and 250x80 random as_of_decision lag cuts"
+constants_log_path = "target/test-logs/constants.jsonl"
+arithmetic = "oracle_days=109938 (1900-01-01..=2200-12-31, 301 per-year BLAKE3 digests + global BLAKE3=68ce13f5dd5e1d352271998fb03e4500aee21d0818968e766fb367d6d15f516d, mismatches=0), dst_vectors=28 (mismatches=0), tzdata_pin=FD-TZDATA-00 (2026f, 15 US/CA zones, BLAKE3=4f93b1f145a45135795aa11ac8caef38976b3211059dcc9b17c8dca0843ef198), e2e_time_clocks_steps=11/11, as_of_decision_leaks=0, year_fraction_L=138506112000000000, mmwr_oracle_days=11323 (2000-01-01..=2030-12-31, 31 per-year BLAKE3 digests + global BLAKE3=ac51a6b87d51df71b4bbbf295ef1aad77a1bc9b1a93a4a44e8269d03202447c2, file_blake3=34076612370e80b37eaf6828b004987afa2f10b4e7ab2710c74908fa8eb05777, cdc_pdf_blake3=81c42488c173127fbc6bdd18421c9d5cf2803098262eed6bc5b5d63c951c11d1, mismatches=0), mmwr_fixtures=24/24 (2024-12-29->2025-W01 53w, 2026-01-02->2025-W53, 2026 52w), mmwr_absent_oracle_refusal=109, mmwr_to_month_refusal=102, constants_rows=4/4 (Read, exact rationals, float_literals=0, registry_blake3=3cb8fdedb497e55ef376522dd28f7e63297ae3f6fbbdceaf95d168411020c53f)"
+licenses = "BoundedExhaustive over all 109,938 proleptic Gregorian days 1900..=2200 (PO-TIME-1) and all 11,323 MMWR days 2000..=2030 (CDC-MMWR-2000-2030); ExactFixtures over America/Chicago 2027 spring-gap/fall-fold clocks, ADR-TIME-03 anchor extremes, 109/108/102/104 refusals, inclusive cutoff, fail-closed rounding, NL-16 continuous refrigeration discharge, late EDRS/expiry/same-tick, TX audit presets, MMWR 2025/2026 boundaries, OPEN-TIME-1 absent-oracle 109 + source-label admission, MmwrWeek->Month 102, and OPEN-UNIT-1 Read/Unread constants + CAS BLAKE3 + float-literal lint; DeterministicProperty over 500 random YearFraction day-count triples, 250x80 random as_of_decision lag cuts, and 10,000 random exact rational F<->C round-trips"

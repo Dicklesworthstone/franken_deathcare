@@ -1,0 +1,4028 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" prefix="og: https://ogp.me/ns#">
+  <head>
+    <meta charset="utf-8" /><script type="text/javascript">(window.NREUM||(NREUM={})).init={"ajax":{"deny_list":["bam.nr-data.net"]},"feature_flags":["rum_v2"]};(window.NREUM||(NREUM={})).loader_config={"licenseKey":"37b7ccb661","applicationID":"1089704227","browserID":"1134161994"};;/*! For license information please see nr-loader-rum-1.324.1.min.js.LICENSE.txt */
+(()=>{var e={8122(e,t,r){"use strict";r.d(t,{a:()=>i});var n=r(944);function i(e,t){try{if(!e||"object"!=typeof e)return(0,n.R)(3);if(!t||"object"!=typeof t)return(0,n.R)(4);const r=Object.create(Object.getPrototypeOf(t),Object.getOwnPropertyDescriptors(t)),a=0===Object.keys(r).length?e:r;for(let s in a)if(void 0!==e[s])try{if(null===e[s]){r[s]=null;continue}Array.isArray(e[s])&&Array.isArray(t[s])?r[s]=Array.from(new Set([...e[s],...t[s]])):e[s]instanceof Map||e[s]instanceof Set||e[s]instanceof Date||e[s]instanceof RegExp?r[s]=e[s]:"object"==typeof e[s]&&null!==t[s]&&"object"==typeof t[s]?r[s]=i(e[s],t[s]):r[s]=e[s]}catch(e){r[s]||(0,n.R)(1,e)}return r}catch(e){(0,n.R)(2,e)}}},2555(e,t,r){"use strict";r.d(t,{f:()=>s});var n=r(384),i=r(8122);const a={beacon:n.NT.beacon,errorBeacon:n.NT.errorBeacon,licenseKey:void 0,applicationID:void 0,sa:void 0,queueTime:void 0,applicationTime:void 0,ttGuid:void 0,user:void 0,account:void 0,product:void 0,extra:void 0,jsAttributes:{},userAttributes:void 0,atts:void 0,transactionName:void 0,tNamePlain:void 0};function s(e){try{return!!e.licenseKey&&!!e.errorBeacon&&!!e.applicationID}catch(e){return!1}}r.d(t,["D",0,e=>(0,i.a)(e,a)])},7699(e,t,r){"use strict";var n=r(860);const i=1e6,a={[n.K7.logging]:!0,[n.K7.genericEvents]:!0,[n.K7.jserrors]:!0,[n.K7.ajax]:!0};r.d(t,["It",0,i,"KC",0,a,"qh",0,"SESSION_ERROR","zd",0,5e5])},9324(e,t,r){"use strict";r.d(t,["xv",0,"1.324.1"])},981(e,t,r){"use strict";r.d(t,["R",0,{AJAX:"AjaxRequest",PA:"PageAction",UA:"UserAction",BP:"BrowserPerformance",WS:"WebSocket",SPV:"SecurityPolicyViolation",JSE:"JavaScriptError",LOG:"Log",PVE:"PageView",PVT:"PageViewTiming",SR:"SessionReplay",ST:"SessionTrace",BI:"BrowserInteraction"}])},6154(e,t,r){"use strict";var n=r(1863);const i="undefined"!=typeof window&&!!window.document,a="undefined"!=typeof WorkerGlobalScope&&("undefined"!=typeof self&&self instanceof WorkerGlobalScope&&self.navigator instanceof WorkerNavigator||"undefined"!=typeof globalThis&&globalThis instanceof WorkerGlobalScope&&globalThis.navigator instanceof WorkerNavigator),s=i?window:"undefined"!=typeof WorkerGlobalScope&&("undefined"!=typeof self&&self instanceof WorkerGlobalScope&&self||"undefined"!=typeof globalThis&&globalThis instanceof WorkerGlobalScope&&globalThis),o=Boolean("hidden"===s?.document?.visibilityState),c=""+s?.location,u=/iPad|iPhone|iPod/.test(s.navigator?.userAgent),d=u&&"undefined"==typeof SharedWorker,l=((()=>{const e=s.navigator?.userAgent?.match(/Firefox[/\s](\d+\.\d+)/);Array.isArray(e)&&e.length>=2&&e[1]})(),Date.now()-(0,n.t)());r.d(t,["OF",0,u,"RI",0,i,"WN",0,l,"bv",0,a,"gm",0,s,"m",0,c,"mw",0,o,"sb",0,d,"zk",0,()=>{const e=s?.performance?.getEntriesByType?.("navigation")?.[0];if(e&&e.responseStart>0&&e.responseStart<s.performance.now())return e}])},3241(e,t,r){"use strict";r.d(t,{W:()=>i});var n=r(6154);function i(e={}){try{n.gm.dispatchEvent(new CustomEvent("newrelic",{detail:e}))}catch(e){}}},1687(e,t,r){"use strict";r.d(t,{Ak:()=>o,Ze:()=>u,x3:()=>c});var n=r(3241),i=r(3606),a=r(860),s=r(2646);function o(e,t){if(!e)return;const r={staged:!1,priority:a.P3[t]||0};e.runtime.drainRegistry.get(t)||e.runtime.drainRegistry.set(t,r)}function c(e,t){if(!e)return;const r=e.runtime.drainRegistry;r&&(r.get(t)&&r.delete(t),l(e,t,!1),r.size&&d(e))}function u(e,t="feature",r=!1){if(e){if(!e.runtime.drainRegistry.get(t)||r)return l(e,t);e.runtime.drainRegistry.get(t).staged=!0,d(e)}}function d(e){if(!e)return;const t=Array.from(e.runtime.drainRegistry);t.every(([e,t])=>t.staged)&&(t.sort((e,t)=>e[1].priority-t[1].priority),t.forEach(([t])=>{e.runtime.drainRegistry.delete(t),l(e,t)}))}function l(e,t,r=!0){if(!e)return;const a=e.ee,o=i.i.handlers;if(a&&!a.aborted&&a.backlog&&o){if((0,n.W)({type:"lifecycle",name:"drain",feature:t}),r){const e=a.backlog[t],r=o[t];if(r){for(let t=0;e&&t<e.length;++t)f(e[t],r);Object.entries(r).forEach(([e,t])=>{Object.values(t||{}).forEach(t=>{t[0]?.on&&t[0].context()instanceof s.y&&!t[0].listeners(e).includes(t[1])&&t[0].on(e,t[1])})})}}a.isolatedBacklog||delete o[t],a.backlog[t]=null,a.emit("drain-"+t,[])}}function f(e,t){var r=e[1];Object.values(t[r]||{}).forEach(t=>{var r=e[0];if(t[0]===r){var n=t[1],i=e[3],a=e[2];n.apply(i,a)}})}},7836(e,t,r){"use strict";var n=r(384),i=r(8990),a=r(2646),s=r(5607);const o="nr@context:".concat(s.W),c=function e(t,r){var n={},s={},d={},l=!1;try{l=16===r.length&&u.initializedAgents?.[r]?.runtime.isolatedBacklog}catch(e){}var f={on:p,addEventListener:p,removeEventListener:function(e,t){var r=n[e];if(!r)return;for(var i=0;i<r.length;i++)r[i]===t&&r.splice(i,1)},emit:function(e,r,n,i,a){!1!==a&&(a=!0);if(c.aborted&&!i)return;t&&a&&t.emit(e,r,n);var o=g(n);m(e).forEach(e=>{e.apply(o,r)});var u=v()[s[e]];u&&u.push([f,e,r,o]);return o},get:h,listeners:m,context:g,buffer:function(e,t){const r=v();if(t=t||"feature",f.aborted)return;Object.entries(e||{}).forEach(([e,n])=>{s[n]=t,t in r||(r[t]=[])})},abort:function(){f._aborted=!0,Object.keys(f.backlog).forEach(e=>{delete f.backlog[e]})},isBuffering:function(e){return!!v()[s[e]]},debugId:r,backlog:l?{}:t&&"object"==typeof t.backlog?t.backlog:{},isolatedBacklog:l};return Object.defineProperty(f,"aborted",{get:()=>{let e=f._aborted||!1;return e||(t&&(e=t.aborted),e)}}),f;function g(e){return e&&e instanceof a.y?e:e?(0,i.I)(e,o,()=>new a.y(o)):new a.y(o)}function p(e,t){n[e]=m(e).concat(t)}function m(e){return n[e]||[]}function h(t){return d[t]=d[t]||e(f,t)}function v(){return f.backlog}}(void 0,"globalEE"),u=(0,n.Zm)();u.ee||(u.ee=c),r.d(t,["P",0,o,"ee",0,c])},2646(e,t,r){"use strict";r.d(t,{y:()=>n});class n{constructor(e){this.contextId=e}}},9908(e,t,r){"use strict";r.d(t,{d:()=>n,p:()=>i});var n=r(7836).ee.get("handle");function i(e,t,r,i,a){a?(a.buffer([e],i),a.emit(e,t,r)):(n.buffer([e],i),n.emit(e,t,r))}},3606(e,t,r){"use strict";r.d(t,{i:()=>a});var n=r(9908);a.on=s;var i=a.handlers={};function a(e,t,r,a){s(a||n.d,i,e,t,r)}function s(e,t,r,i,a){a||(a="feature"),e||(e=n.d);var s=t[a]=t[a]||{};(s[r]=s[r]||[]).push([e,i])}},3878(e,t,r){"use strict";function n(e,t){return{capture:e,passive:!1,signal:t}}function i(e,t,r=!1,i){window.addEventListener(e,t,n(r,i))}function a(e,t,r=!1,i){document.addEventListener(e,t,n(r,i))}r.d(t,{DD:()=>a,jT:()=>n,sp:()=>i})},5607(e,t,r){"use strict";const n=(0,r(9566).bz)();r.d(t,["W",0,n])},9566(e,t,r){"use strict";r.d(t,{LA:()=>s,bz:()=>a});var n=r(6154);function i(e,t){return e?15&e[t]:16*Math.random()|0}function a(){const e=n.gm?.crypto||n.gm?.msCrypto;let t,r=0;return e&&e.getRandomValues&&(t=e.getRandomValues(new Uint8Array(30))),"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".split("").map(e=>"x"===e?i(t,r++).toString(16):"y"===e?(3&i()|8).toString(16):e).join("")}function s(e){const t=n.gm?.crypto||n.gm?.msCrypto;let r,a=0;t&&t.getRandomValues&&(r=t.getRandomValues(new Uint8Array(e)));const s=[];for(var o=0;o<e;o++)s.push(i(r,a++).toString(16));return s.join("")}},2614(e,t,r){"use strict";r.d(t,["BB",0,18e5,"Wt",0,"NRBA_SESSION::","iL",0,{SAME_TAB:"same-tab",CROSS_TAB:"cross-tab"},"tS",0,{STARTED:"session-started",PAUSE:"session-pause",RESET:"session-reset",RESUME:"session-resume",UPDATE:"session-update"},"wk",0,144e5])},1863(e,t,r){"use strict";function n(){return Math.floor(performance.now())}r.d(t,{t:()=>n})},944(e,t,r){"use strict";r.d(t,{R:()=>i});var n=r(3241);function i(e,t){"function"==typeof console.debug&&(console.debug("New Relic Warning: https://github.com/newrelic/newrelic-browser-agent/blob/main/docs/warning-codes.md#".concat(e),t),(0,n.W)({drained:null,type:"data",name:"warn",feature:"warn",data:{code:e,secondary:t}}))}},8990(e,t,r){"use strict";r.d(t,{I:()=>i});var n=Object.prototype.hasOwnProperty;function i(e,t,r){if(n.call(e,t))return e[t];var i=r();if(Object.defineProperty&&Object.keys)try{return Object.defineProperty(e,t,{value:i,writable:!0,enumerable:!1}),i}catch(e){}return e[t]=i,i}},6389(e,t,r){"use strict";function n(e,t=500,r={}){const n=r?.leading||!1;let i;return(...r)=>{n&&void 0===i&&(e.apply(this,r),i=setTimeout(()=>{i=clearTimeout(i)},t)),n||(clearTimeout(i),i=setTimeout(()=>{e.apply(this,r)},t))}}function i(e){let t=!1;return(...r)=>{t||(t=!0,e.apply(this,r))}}r.d(t,{J:()=>i,s:()=>n})},1910(e,t,r){"use strict";r.d(t,{i:()=>a});var n=r(944);const i=new Map;function a(...e){return e.every(e=>{if(i.has(e))return i.get(e);const t="function"==typeof e?e.toString():"",r=t.includes("[native code]"),a=t.includes("nrWrapper");return r||a||(0,n.R)(64,e?.name||t),i.set(e,r),r})}},5289(e,t,r){"use strict";r.d(t,{GG:()=>s,Qr:()=>c,sB:()=>o});var n=r(3878),i=r(6389);function a(){return"undefined"==typeof document||"complete"===document.readyState}function s(e,t){if(a())return e();const r=(0,i.J)(e),s=setInterval(()=>{a()&&(clearInterval(s),r())},500);(0,n.sp)("load",r,t)}function o(e){if(a())return e();(0,n.DD)("DOMContentLoaded",e)}function c(e){if(a())return e();(0,n.sp)("popstate",e)}},384(e,t,r){"use strict";r.d(t,{Zm:()=>c,bQ:()=>d,dV:()=>u,pV:()=>l});var n=r(6154),i=r(1863),a=r(944),s=r(1910);const o={beacon:"bam.nr-data.net",errorBeacon:"bam.nr-data.net"};function c(){return n.gm.NREUM||(n.gm.NREUM={}),void 0===n.gm.newrelic&&(n.gm.newrelic=n.gm.NREUM),n.gm.NREUM}function u(){let e=c();return e.o||(e.o={ST:n.gm.setTimeout,SI:n.gm.setImmediate||n.gm.setInterval,CT:n.gm.clearTimeout,XHR:n.gm.XMLHttpRequest,REQ:n.gm.Request,EV:n.gm.Event,PR:n.gm.Promise,MO:n.gm.MutationObserver,FETCH:n.gm.fetch,WS:n.gm.WebSocket},(0,s.i)(...Object.values(e.o))),e}function d(e,t){let r=c();r.initializedAgents??={},t.initializedAt={ms:(0,i.t)(),date:new Date},r.initializedAgents[e]=t,2===Object.keys(r.initializedAgents).length&&(0,a.R)(69)}function l(){return function(){let e=c();const t=e.info||{};e.info={beacon:o.beacon,errorBeacon:o.errorBeacon,...t}}(),function(){let e=c();const t=e.init||{};e.init={...t}}(),u(),function(){let e=c();const t=e.loader_config||{};e.loader_config={...t}}(),c()}r.d(t,["NT",0,o])},2843(e,t,r){"use strict";r.d(t,{G:()=>a,u:()=>i});var n=r(3878);function i(e,t=!1,r,i){(0,n.DD)("visibilitychange",function(){if(t)return void("hidden"===document.visibilityState&&e());e(document.visibilityState)},r,i)}function a(e,t,r){(0,n.sp)("pagehide",e,t,r)}},9300(e,t,r){"use strict";r(860).K7.ajax;r.d(t,["mo",0,{NONE:"none",FAILURES:"failures",ALL:"all"}])},3969(e,t,r){"use strict";const n=r(860).K7.metrics;r.d(t,["TZ",0,n,"XG",0,"storeEventMetrics","xV",0,"storeSupportabilityMetrics"])},6630(e,t,r){"use strict";const n=r(860).K7.pageViewEvent;r.d(t,["T",0,n])},782(e,t,r){"use strict";const n=r(860).K7.pageViewTiming;r.d(t,["T",0,n])},4234(e,t,r){"use strict";r.d(t,{W:()=>i});var n=r(1687);class i{constructor(e,t){this.agentRef=e,this.ee=e?.ee,this.featureName=t,this.blocked=!1}deregisterDrain(){(0,n.x3)(this.agentRef,this.featureName)}}},7767(e,t,r){"use strict";var n=r(6154);r.d(t,["V",0,e=>n.RI&&!0===e?.privacy.cookies_enabled])},8362(e,t,r){"use strict";r.d(t,{d:()=>a});var n=r(9566),i=r(1741);class a extends i.W{agentIdentifier=(0,n.LA)(16)}},1741(e,t,r){"use strict";r.d(t,{W:()=>a});var n=r(944),i=r(4261);class a{#e(e,...t){if(this[e]!==a.prototype[e])return this[e](...t);(0,n.R)(35,e)}addPageAction(e,t){return this.#e(i.hG,e,t)}register(e){return this.#e(i.eY,e)}recordCustomEvent(e,t){return this.#e(i.fF,e,t)}setPageViewName(e,t){return this.#e(i.Fw,e,t)}setCustomAttribute(e,t,r){return this.#e(i.cD,e,t,r)}noticeError(e,t){return this.#e(i.o5,e,t)}setUserId(e,t=!1){return this.#e(i.Dl,e,t)}setApplicationVersion(e){return this.#e(i.nb,e)}setErrorHandler(e){return this.#e(i.bt,e)}addRelease(e,t){return this.#e(i.k6,e,t)}log(e,t){return this.#e("log",e,t)}start(){return this.#e("start")}finished(e){return this.#e(i.BL,e)}recordReplay(){return this.#e(i.CH)}pauseReplay(){return this.#e(i.Tb)}addToTrace(e){return this.#e(i.U2,e)}setCurrentRouteName(e){return this.#e(i.PA,e)}interaction(e){return this.#e(i.dT,e)}wrapLogger(e,t,r){return this.#e(i.Wb,e,t,r)}measure(e,t){return this.#e(i.V1,e,t)}consent(e){return this.#e(i.Pv,e)}}},4261(e,t,r){"use strict";r.d(t,["BL",0,"finished","CH",0,"recordReplay","Dl",0,"setUserId","Fw",0,"setPageViewName","PA",0,"setCurrentRouteName","Pv",0,"consent","Tb",0,"pauseReplay","U2",0,"addToTrace","V1",0,"measure","Wb",0,"wrapLogger","bt",0,"setErrorHandler","cD",0,"setCustomAttribute","dT",0,"interaction","eY",0,"register","fF",0,"recordCustomEvent","hG",0,"addPageAction","k6",0,"addRelease","nb",0,"setApplicationVersion","o5",0,"noticeError"])},1738(e,t,r){"use strict";r.d(t,{U:()=>l,Y:()=>d});var n=r(3241),i=r(9908),a=r(1863),s=r(944),o=r(3969),c=r(8362),u=r(860);function d(e,t,r,a){const d=a||r;!d||d[e]&&d[e]!==c.d.prototype[e]||(d[e]=function(){(0,i.p)(o.xV,["API/"+e+"/called"],void 0,u.K7.metrics,r.ee),(0,n.W)({drained:!!r.runtime?.activatedFeatures,type:"data",name:"api",feature:"api-"+e,data:{}});try{return t.apply(this,arguments)}catch(e){(0,s.R)(23,e)}})}function l(e,t,r,n,s){const o=e.info;null===r?delete o.jsAttributes[t]:o.jsAttributes[t]=r,(s||null===r)&&(0,i.p)("api-"+n,[(0,a.t)(),t,r],void 0,"session",e.ee)}},8374(e,t,r){r.nc=(()=>{try{return document?.currentScript?.nonce}catch(e){}return""})()},860(e,t,r){"use strict";const n="events",i="jserrors",a="browser/blobs",s="browser/logs",o={ajax:"ajax",genericEvents:"generic_events",jserrors:i,logging:"logging",metrics:"metrics",pageAction:"page_action",pageViewEvent:"page_view_event",pageViewTiming:"page_view_timing",sessionReplay:"session_replay",sessionTrace:"session_trace",softNav:"soft_navigations"},c={[o.pageViewEvent]:1,[o.pageViewTiming]:2,[o.metrics]:3,[o.jserrors]:4,[o.softNav]:5,[o.ajax]:6,[o.sessionTrace]:7,[o.sessionReplay]:8,[o.logging]:9,[o.genericEvents]:10},u={[o.pageViewEvent]:"rum",[o.pageViewTiming]:n,[o.ajax]:n,[o.softNav]:n,[o.metrics]:i,[o.jserrors]:i,[o.sessionTrace]:a,[o.sessionReplay]:a,[o.logging]:s,[o.genericEvents]:"ins"};r.d(t,["$J",0,u,"K7",0,o,"P3",0,c,"XX",0,i,"Yy",0,s,"df",0,a,"hg",0,"connect"])}};const t={};function r(n){const i=t[n];if(void 0!==i)return i.exports;const a=t[n]={exports:{}};return e[n](a,a.exports,r),a.exports}r.m=e,r.d=(e,t)=>{if(Array.isArray(t))for(var n=0;n<t.length;){var i=t[n++],a=t[n++];r.o(e,i)?0===a&&n++:0===a?Object.defineProperty(e,i,{enumerable:!0,value:t[n++]}):Object.defineProperty(e,i,{enumerable:!0,get:a})}else for(var i in t)r.o(t,i)&&!r.o(e,i)&&Object.defineProperty(e,i,{enumerable:!0,get:t[i]})},r.f={},r.e=e=>Promise.all(Object.keys(r.f).reduce((t,n)=>(r.f[n](e,t),t),[])),r.u=e=>"nr-rum-1.324.1.min.js",r.o=(e,t)=>Object.prototype.hasOwnProperty.call(e,t),(()=>{const e={},t="NRBA-1.324.1.PROD:";r.l=(n,i,a,s)=>{if(e[n])return void e[n].push(i);let o,c;if(void 0!==a){const e=document.getElementsByTagName("script");for(var u=0;u<e.length;u++){const r=e[u];if(r.getAttribute("src")==n||r.getAttribute("data-webpack")==t+a){o=r;break}}}if(!o){c=!0;var d={296:"sha512-zuv39xzZ8AH/HwpVrtkixvcBuOFo2ydcFzMtXjx+3Iwr5g++inX+6YDH7J/8fOCAtBetz8aDyaYCRkGy2nnG/w=="};o=document.createElement("script"),o.charset="utf-8",r.nc&&o.setAttribute("nonce",r.nc),o.setAttribute("data-webpack",t+a),o.src=n,0!==o.src.indexOf(window.location.origin+"/")&&(o.crossOrigin="anonymous"),d[s]&&(o.integrity=d[s])}e[n]=[i];const l=(t,r)=>{o.onerror=o.onload=null,clearTimeout(f);const i=e[n];if(delete e[n],o.parentNode?.removeChild(o),i?.forEach(e=>e(r)),t)return t(r)},f=setTimeout(l.bind(null,void 0,{type:"timeout",target:o}),12e4);o.onerror=l.bind(null,o.onerror),o.onload=l.bind(null,o.onload),c&&document.head.appendChild(o)}})(),r.r=e=>{Symbol.toStringTag&&Object.defineProperty(e,Symbol.toStringTag,{value:"Module"}),Object.defineProperty(e,"__esModule",{value:!0})},r.p="https://js-agent.newrelic.com/",(()=>{const e={374:0,840:0};r.f.j=(t,n)=>{let i=r.o(e,t)?e[t]:void 0;if(0!==i)if(i)n.push(i[2]);else{const a=new Promise((r,n)=>i=e[t]=[r,n]);n.push(i[2]=a);const s=r.p+r.u(t),o=new Error,c=n=>{if(r.o(e,t)&&(i=e[t],0!==i&&(e[t]=void 0),i)){const e=n&&("load"===n.type?"missing":n.type),r=n&&n.target&&n.target.src;o.message="Loading chunk "+t+" failed: ("+e+": "+r+")",o.name="ChunkLoadError",o.type=e,o.request=r,i[1](o)}};r.l(s,c,"chunk-"+t,t)}};const t=(t,n)=>{let[i,a,s]=n;var o,c,u=0;if(i.some(t=>0!==e[t])){for(o in a)r.o(a,o)&&(r.m[o]=a[o]);if(s)s(r)}for(t&&t(n);u<i.length;u++)c=i[u],r.o(e,c)&&e[c]&&e[c][0](),e[c]=0},n=self["webpackChunk:NRBA-1.324.1.PROD"]=self["webpackChunk:NRBA-1.324.1.PROD"]||[];n.forEach(t.bind(null,0)),n.push=t.bind(null,n.push.bind(n))})(),(()=>{"use strict";r(8374);var e=r(8362),t=r(860);const n=Object.values(t.K7);var i=r(384),a=r(1741);var s=r(2555),o=r(981);t.K7.genericEvents,o.R.PA,o.R.UA,o.R.BP;const c={RESOURCES:"experimental.resources",REGISTER:"register"};var u=r(9300);const d=e=>{if(!e||"string"!=typeof e)return!1;try{document.createDocumentFragment().querySelector(e)}catch{return!1}return!0};var l=r(2614),f=r(944),g=r(8122);const p="[data-nr-mask]",m=e=>(0,g.a)(e,(()=>{const e={feature_flags:[],experimental:{register:!1,resources:!1,iframe_bridge:!1,iframe_domains:[]},mask_selector:"*",block_selector:"[data-nr-block]",mask_input_options:{color:!1,date:!1,"datetime-local":!1,email:!1,month:!1,number:!1,range:!1,search:!1,tel:!1,text:!1,time:!1,url:!1,week:!1,textarea:!1,select:!1,password:!0}};return{ajax:{deny_list:void 0,block_internal:!0,enabled:!0,autoStart:!0,capture_payloads:u.mo.NONE},api:{register:{get enabled(){return e.feature_flags.includes(c.REGISTER)||e.experimental.register},set enabled(t){e.experimental.register=t},duplicate_data_to_container:!1,get allow_iframe_bridge(){return e.feature_flags.includes(c.IFRAME_BRIDGE)||e.experimental.iframe_bridge},set allow_iframe_bridge(t){e.experimental.iframe_bridge=t},get iframe_domains(){return e.experimental.iframe_domains},set iframe_domains(t){Array.isArray(t)?e.experimental.iframe_domains=t:(0,f.R)(1,t)}}},browser_consent_mode:{enabled:!1},distributed_tracing:{enabled:void 0,exclude_newrelic_header:void 0,cors_use_newrelic_header:void 0,cors_use_tracecontext_headers:void 0,allowed_origins:void 0},get feature_flags(){return e.feature_flags},set feature_flags(t){e.feature_flags=t},generic_events:{enabled:!0,autoStart:!0},harvest:{interval:30},jserrors:{enabled:!0,autoStart:!0},logging:{enabled:!0,autoStart:!0},metrics:{enabled:!0,autoStart:!0},obfuscate:void 0,page_action:{enabled:!0},page_view_event:{enabled:!0,autoStart:!0},page_view_timing:{enabled:!0,autoStart:!0},performance:{capture_marks:!1,capture_measures:!1,capture_detail:!0,resources:{get enabled(){return e.feature_flags.includes(c.RESOURCES)||e.experimental.resources},set enabled(t){e.experimental.resources=t},asset_types:[],first_party_domains:[],ignore_newrelic:!0}},privacy:{cookies_enabled:!0},proxy:{assets:void 0,beacon:void 0},session:{expiresMs:l.wk,inactiveMs:l.BB},session_replay:{autoStart:!0,enabled:!1,preload:!1,collect_fonts:!1,inline_images:!1,fix_stylesheets:!0,mask_all_inputs:!0,get mask_text_selector(){return e.mask_selector},set mask_text_selector(t){d(t)?e.mask_selector="".concat(t,",").concat(p):""===t||null===t?e.mask_selector=p:(0,f.R)(5,t)},get block_class(){return"nr-block"},get ignore_class(){return"nr-ignore"},get mask_text_class(){return"nr-mask"},get block_selector(){return e.block_selector},set block_selector(t){d(t)?e.block_selector+=",".concat(t):""!==t&&(0,f.R)(6,t)},get mask_input_options(){return e.mask_input_options},set mask_input_options(t){t&&"object"==typeof t?e.mask_input_options={...t,password:!0}:(0,f.R)(7,t)}},session_trace:{enabled:!0,autoStart:!0},soft_navigations:{enabled:!0,autoStart:!0},ssl:void 0,user_actions:{enabled:!0,elementAttributes:["id","className","tagName","type"]},web_sockets:{enabled:!1}}})());var h=r(6154),v=r(9324);let b=0;const y={buildEnv:"PROD",distMethod:"CDN",version:v.xv,originTime:h.WN},_={consented:!1},w={activatedFeatures:void 0,appMetadata:{},configured:!1,get consented(){return this.session?.state?.consent||_.consented},set consented(e){_.consented=e},customTransaction:void 0,denyList:[],disabled:!1,drainRegistry:new Map,connector:void 0,harvester:void 0,v2Target:void 0,isolatedBacklog:!1,isRecording:!1,loaderType:void 0,maxBytes:3e4,obfuscator:void 0,onerror:void 0,ptid:void 0,releaseIds:{},session:void 0,timeKeeper:void 0,registeredEntities:[],jsAttributesMetadata:{bytes:0},get harvestCount(){return++b},listeningForIframeMessages:!1},R="BA";var A=r(7836),x=r(3241);const E={accountID:void 0,trustKey:void 0,agentID:void 0,licenseKey:void 0,applicationID:void 0,xpid:void 0};var S=r(9908);const k="newrelic-iframe-";function T(e,t={},n,o){let{init:c,info:u,loader_config:d,runtime:l={},exposed:f=!0}=t;if(!u){const e=(0,i.pV)();c=e.init,u=e.info,d=e.loader_config}var p;e.init=m(c||{}),e.loader_config=(p=d||{},(0,g.a)(p,E)),u.jsAttributes??={},h.bv&&(u.jsAttributes.isWorker=!0),e.info=(0,s.D)(u);const v=e.init;e.runtime??=(e=>{const t=(0,g.a)(e,w),r=Object.keys(y).reduce((e,t)=>(e[t]={value:y[t],writable:!1,configurable:!0,enumerable:!0},e),{});return Object.defineProperties(t,r)})(l),e.runtime.v2Target??={type:R,instance:e.agentIdentifier,get id(){return e.runtime.appMetadata?.agents?.[0]?.entityGuid},get attributes(){return{"entity.guid":this.id,appId:e.info.applicationID}}},v.proxy.assets&&(e=>{const t=e.startsWith("http");e+="/",r.p=t?e:"https://"+e})(v.proxy.assets),e.runtime.configured||(Object.defineProperty(e,"beacons",{get:()=>[e.info.beacon,e.info.errorBeacon,e.init.proxy.assets,e.init.proxy.beacon].filter(Boolean)}),Object.defineProperty(e.runtime,"denyList",{get:()=>[...e.init.ajax.deny_list||[],...e.init.ajax.block_internal?e.beacons:[]]}),e.runtime.ptid=e.agentIdentifier,function(e){const t=(0,i.pV)();Object.getOwnPropertyNames(a.W.prototype).forEach(r=>{const n=a.W.prototype[r];if("function"!=typeof n||"constructor"===n)return;let i=t[r];e[r]&&!1!==e.exposed&&"micro-agent"!==e.runtime?.loaderType&&(t[r]=(...t)=>{const n=e[r](...t);return i?i(...t):n})})}(e),e.runtime.loaderType=n,e.ee=A.ee.get(e.agentIdentifier),e.exposed=f,(0,x.W)({drained:!!e.runtime.activatedFeatures,type:"lifecycle",name:"initialize",feature:void 0,data:e.config}),e.init.api.register.allow_iframe_bridge&&h.gm.addEventListener("message",t=>{"string"==typeof t.data?.type&&t.data.type.startsWith(k)&&(0,S.p)("iframe-message",[t],void 0,"IFRAME",e.ee)}),e.runtime.configured=!0)}var j=r(1863),P=r(4261),N=r(1738);var O=r(1687),M=r(4234),I=r(5289),D=r(7767);function V(e){return!!(0,i.dV)().o.MO&&(0,D.V)(e)&&!0===e?.session_trace.enabled}var W=r(6389),B=r(7699);const C=new WeakSet,K=new WeakMap;class U extends M.W{constructor(e,t){super(e,t),this.abortHandler=void 0,this.featAggregate=void 0,this.loadedSuccessfully=void 0,this.onAggregateImported=new Promise(e=>{this.loadedSuccessfully=e}),this.deferred=Promise.resolve(),!1===e.init[this.featureName].autoStart?this.deferred=new Promise((t,r)=>{this.ee.on("manual-start-all",(0,W.J)(()=>{(0,O.Ak)(e,this.featureName),t()}))}):(0,O.Ak)(e,t)}importAggregator(e,t,n={}){if(this.featAggregate)return;const i=async()=>{if(await this.deferred,this.#t(e),!(0,s.f)(e.info))return(0,f.R)(43),e.ee.abort(),void this.loadedSuccessfully(!1);try{await async function(e,t,n){if(K.has(e))return K.get(e);const i=(async()=>{if((0,D.V)(e.init))try{const{setupAgentSession:t}=await r.e(296).then(r.bind(r,1768));t(e)}catch(e){(0,f.R)(20,e),t.emit("internal-error",[e]),(0,S.p)(B.qh,[e],void 0,n,t)}if(e.init.api.register.allow_iframe_bridge)try{const{setupIframeMFEMessageListener:t}=await Promise.resolve().then(function(){const e=new Error("Cannot find module '../../loaders/configure/iframe-message-handler'");throw e.code="MODULE_NOT_FOUND",e});t(e)}catch(e){(0,f.R)(23,e)}const[{Connector:i},{Harvester:a}]=await Promise.all([r.e(296).then(r.bind(r,6589)),r.e(296).then(r.bind(r,5237))]);e.runtime.connector=new i(e),e.runtime.harvester=new a(e);const s=Object.values(e.features).filter(t=>e.runtime.drainRegistry.has(t.featureName));Promise.all(s.map(e=>e.onAggregateImported)).then(()=>e.runtime.harvester.startTimer())})();K.set(e,i),await i}(e,this.ee,this.featureName)}catch(e){return(0,f.R)(79,e),this.ee.abort(),void this.loadedSuccessfully(!1)}try{if(!this.#r(this.featureName,e.runtime.session,e.init))return this.abortHandler?.(),(0,O.Ze)(this.agentRef,this.featureName),void this.loadedSuccessfully(!1);const{Aggregate:r}=await t();this.featAggregate=new r(e,n),e.runtime.harvester.initializedAggregates.push(this.featAggregate),this.loadedSuccessfully(!0)}catch(e){(0,f.R)(34,e),this.abortHandler?.(),(0,O.Ze)(this.agentRef,this.featureName,!0),this.loadedSuccessfully(!1)}};h.RI?(0,I.GG)(()=>i(),!0):i()}#r(e,r,n){if(this.blocked)return!1;switch(e){case t.K7.sessionReplay:return V(n)&&!!r;case t.K7.sessionTrace:return!!r;default:return!0}}#t(e){if(!C.has(e)&&(C.add(e),!(0,s.f)(e.info))){const t=(0,i.pV)();let r={...t.info?.jsAttributes};try{r={...r,...e.info?.jsAttributes}}catch(e){}T(e,{...t,info:{...t.info,jsAttributes:r},runtime:e.runtime},e.runtime.loaderType)}}}var L=r(6630);class F extends U{static featureName=L.T;constructor(e){var t;super(e,L.T),this.setupInspectionEvents(),t=e,(0,N.Y)(P.Fw,function(e,r){"string"==typeof e&&("/"!==e.charAt(0)&&(e="/"+e),t.runtime.customTransaction=(r||"http://custom.transaction")+e,(0,S.p)("api-"+P.Fw,[(0,j.t)()],void 0,void 0,t.ee))},t),this.importAggregator(e,()=>e.init.feature_flags.includes("rum_v2")?r.e(296).then(r.bind(r,908)):r.e(296).then(r.bind(r,7927)))}setupInspectionEvents(){const e=(e,t)=>{e&&(0,x.W)({timeStamp:e.timeStamp,loaded:"complete"===e.target.readyState,type:"window",name:t,data:e.target.location+""})};(0,I.sB)(t=>{e(t,"DOMContentLoaded")}),(0,I.GG)(t=>{e(t,"load")}),(0,I.Qr)(t=>{e(t,"navigate")}),this.ee.on(l.tS.UPDATE,(e,t)=>{(0,x.W)({type:"lifecycle",name:"session",data:t})})}}class G extends e.d{constructor(e){var t;(super(),h.gm)?(this.features={},(0,i.bQ)(this.agentIdentifier,this),this.desiredFeatures=new Set(e.features||[]),this.desiredFeatures.add(F),T(this,e,e.loaderType||"agent"),t=this,(0,N.Y)(P.cD,function(e,r,n=!1){if("string"==typeof e){if(["string","number","boolean"].includes(typeof r)||null===r)return(0,N.U)(t,e,r,P.cD,n);(0,f.R)(40,typeof r)}else(0,f.R)(39,typeof e)},t),function(e){(0,N.Y)(P.Dl,function(t,r=!1){if("string"!=typeof t&&null!==t)return void(0,f.R)(41,typeof t);const n=e.info.jsAttributes["enduser.id"];r&&null!=n&&n!==t?(0,S.p)("api-setUserIdAndResetSession",[t],void 0,"session",e.ee):(0,N.U)(e,"enduser.id",t,P.Dl,!0)},e)}(this),function(e){(0,N.Y)(P.nb,function(t){if("string"==typeof t||null===t)return(0,N.U)(e,"application.version",t,P.nb,!1);(0,f.R)(42,typeof t)},e)}(this),function(e){(0,N.Y)("start",function(){e.ee.emit("manual-start-all")},e)}(this),function(e){(0,N.Y)(P.Pv,function(t=!0){if("boolean"==typeof t){if((0,S.p)("api-"+P.Pv,[t],void 0,"session",e.ee),e.runtime.consented=t,t){const t=e.features.page_view_event;t.onAggregateImported.then(e=>{const r=t.featAggregate;e&&!r.sentRum&&r.sendRum?.()})}}else(0,f.R)(65,typeof t)},e)}(this),this.run()):(0,f.R)(21)}get config(){return{info:this.info,init:this.init,loader_config:this.loader_config,runtime:this.runtime}}get api(){return this}run(){try{const e=function(e){const t={};return n.forEach(r=>{t[r]=!!e[r]?.enabled}),t}(this.init),r=[...this.desiredFeatures],i=this.init.feature_flags.includes("rum_v2");r.sort((e,r)=>t.P3[e.featureName]-t.P3[r.featureName]),r.forEach(r=>{if(!e[r.featureName]&&(i||r.featureName!==t.K7.pageViewEvent))return;const n=function(e){switch(e){case t.K7.ajax:return[t.K7.jserrors];case t.K7.sessionTrace:return[t.K7.ajax,t.K7.pageViewEvent];case t.K7.sessionReplay:return[t.K7.sessionTrace];case t.K7.pageViewTiming:return[t.K7.pageViewEvent];default:return[]}}(r.featureName).filter(e=>!(e in this.features));n.length>0&&(0,f.R)(36,{targetFeature:r.featureName,missingDependencies:n}),this.features[r.featureName]=new r(this)})}catch(e){(0,f.R)(22,e);for(const e in this.features)this.features[e].abortHandler?.();const t=(0,i.Zm)();delete t.initializedAgents[this.agentIdentifier]?.features,delete this.sharedAggregator;return t.ee.get(this.agentIdentifier).abort(),!1}}}var H=r(2843),z=r(782);class Y extends U{static featureName=z.T;constructor(e){super(e,z.T),h.RI&&((0,H.u)(()=>(0,S.p)("docHidden",[(0,j.t)()],void 0,z.T,this.ee),!0),(0,H.G)(()=>(0,S.p)("winPagehide",[(0,j.t)()],void 0,z.T,this.ee)),this.importAggregator(e,()=>r.e(296).then(r.bind(r,9981))))}}var Z=r(3969);class q extends U{static featureName=Z.TZ;constructor(e){super(e,Z.TZ),this.importAggregator(e,()=>r.e(296).then(r.bind(r,9623)))}}new G({features:[F,Y,q],loaderType:"lite"})})()})();</script>
+<meta name="description" content="Caution: The units listed in column 1 are in general not to be used in NIST publications, with the exc" />
+<link rel="canonical" href="https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8" />
+<link rel="shortlink" href="https://www.nist.gov/node/777676" />
+<meta name="citation_title" content="NIST Guide to the SI, Appendix B.8: Factors for Units Listed Alphabetically | NIST" />
+<meta property="og:site_name" content="NIST" />
+<meta property="og:type" content="Article" />
+<meta property="og:url" content="https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8" />
+<meta property="og:title" content="NIST Guide to the SI, Appendix B.8: Factors for Units Listed Alphabetically" />
+<meta property="og:description" content="Caution: The units listed in column 1 are in general not to be used in NIST publications, with the exc" />
+<meta property="og:image" content="https://www.nist.gov/sites/default/files/styles/social/public/images/pml/pubs/sp811/bannersm_1.jpg?itok=5fK7cDy9" />
+<meta property="og:image" content="https://www.nist.gov/themes/custom/nist_www/img/homepage/nist_mark.png" />
+<meta property="og:image:width" content="461" />
+<meta property="og:image:height" content="60" />
+<meta property="article:published_time" content="2016-02-01T14:55-05:00" />
+<meta property="article:modified_time" content="2025-08-18T14:13-04:00" />
+<meta name="dcterms.title" content="NIST Guide to the SI, Appendix B.8: Factors for Units Listed Alphabetically" />
+<meta name="dcterms.description" content="Caution: The units listed in column 1 are in general not to be used in NIST publications, with the exc" />
+<meta name="dcterms.date" content="2016-02-01T14:55-05:00" />
+<meta name="dcterms.type" content="text" />
+<meta name="dcterms.format" content="text/html" />
+<meta name="dcterms.identifier" content="https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8" />
+<meta name="dcterms.source" content="NIST" />
+<meta name="dcterms.modified" content="2025-08-18T14:13-04:00" />
+<meta name="dcterms.created" content="2016-02-01T14:55-05:00" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:description" content="Caution: The units listed in column 1 are in general not to be used in NIST publications, with the exc" />
+<meta name="twitter:title" content="NIST Guide to the SI, Appendix B.8: Factors for Units Listed Alphabetically" />
+<meta name="twitter:site" content="NIST" />
+<meta name="google-site-verification" content="QMu0ODkER3rN5hLcMLqNVf7e3bkjYsNLTuhqfH48jCA" />
+<meta name="Generator" content="Drupal 10 (https://www.drupal.org)" />
+<meta name="MobileOptimized" content="width" />
+<meta name="HandheldFriendly" content="true" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<link rel="preconnect" href="https://challenges.cloudflare.com" />
+<meta name="nist_search_modified" class="elastic" content="2025-08-18T14:13:00-04:00" />
+<link rel="icon" href="/themes/custom/nist_www/favicon.ico" type="image/vnd.microsoft.icon" />
+<link rel="prev" href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors" />
+<link rel="up" href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors" />
+<link rel="next" href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b9" />
+
+    <title>NIST Guide to the SI, Appendix B.8: Factors for Units Listed Alphabetically | NIST</title>
+    <link rel="stylesheet" media="all" href="/sites/default/files/css/css_P6zMZru-9Uc9FDLX3HiKDsa2NWbxRcPlPHgmMJmjY0U.css?delta=0&amp;language=en&amp;theme=nist_www&amp;include=eJxlj-0OgzAIRV-oWR-J0JYpGy2mYHRvP91XNPt3zwm5AM6ugC2P2i3iAULCfIeNXad4yMBZW8jaKZY-TygXvOF6EoVRdAi0unC7f-0HQ2PzOIgmlFeGCQeCK1HZt8R_9Z7ykSptB6gk7FC1xMKGSQh-rbAsy6l558q5q7FTsIc51e0XoyeCa2CT" />
+<link rel="stylesheet" media="all" href="/sites/default/files/css/css_T0SlgmQQyQ-vYHeRyraLYfcTs8-mafFnAtPfxXtITcg.css?delta=1&amp;language=en&amp;theme=nist_www&amp;include=eJxlj-0OgzAIRV-oWR-J0JYpGy2mYHRvP91XNPt3zwm5AM6ugC2P2i3iAULCfIeNXad4yMBZW8jaKZY-TygXvOF6EoVRdAi0unC7f-0HQ2PzOIgmlFeGCQeCK1HZt8R_9Z7ykSptB6gk7FC1xMKGSQh-rbAsy6l558q5q7FTsIc51e0XoyeCa2CT" />
+<link rel="stylesheet" media="print" href="/sites/default/files/css/css_vQVQOCzlHNJw5iDYhSbpxZypfDLxB6HxoLMZ9gJ5D5g.css?delta=2&amp;language=en&amp;theme=nist_www&amp;include=eJxlj-0OgzAIRV-oWR-J0JYpGy2mYHRvP91XNPt3zwm5AM6ugC2P2i3iAULCfIeNXad4yMBZW8jaKZY-TygXvOF6EoVRdAi0unC7f-0HQ2PzOIgmlFeGCQeCK1HZt8R_9Z7ykSptB6gk7FC1xMKGSQh-rbAsy6l558q5q7FTsIc51e0XoyeCa2CT" />
+<link rel="stylesheet" media="all" href="/sites/default/files/css/css_gOnxmb-spPavl-VeISV55RW2cZ_feZ1RX7dD5wB5LLU.css?delta=3&amp;language=en&amp;theme=nist_www&amp;include=eJxlj-0OgzAIRV-oWR-J0JYpGy2mYHRvP91XNPt3zwm5AM6ugC2P2i3iAULCfIeNXad4yMBZW8jaKZY-TygXvOF6EoVRdAi0unC7f-0HQ2PzOIgmlFeGCQeCK1HZt8R_9Z7ykSptB6gk7FC1xMKGSQh-rbAsy6l558q5q7FTsIc51e0XoyeCa2CT" />
+
+    <script type="application/json" data-drupal-selector="drupal-settings-json">{"path":{"baseUrl":"\/","pathPrefix":"","currentPath":"node\/777676","currentPathIsAdmin":false,"isFront":false,"currentLanguage":"en"},"pluralDelimiter":"\u0003","suppressDeprecationErrors":true,"gtag":{"tagId":"","consentMode":false,"otherIds":[],"events":[],"additionalConfigInfo":[]},"ajaxPageState":{"libraries":"eJx1kFFywyAMRC_kmCMxAmSsRCAPkJDevoqdtLSZ_IDeipF2gWsTC9mvUqqBASYH_mKVm2xmqC15yR-b5zrhvTHliwnlugHPT5yiSGS0DaKJevznGc5w_yumKVNtJrI44LE-6ZYdV4SA5QcT-SKVGh5YKWCGm03iSId6YYatHk27PKQgPbNAsK1oBsq6FY72BhHtghge4cy7dLxqKyZ1K8IOiu4JJlAFp5P3yPub3vsYYeCX71369V6_asOkv6pWO7pFSjLPew4ELPEbdi-qdw","theme":"nist_www","theme_token":null},"ajaxTrustedUrl":[],"gtm":{"tagId":null,"settings":{"data_layer":"dataLayer","include_classes":false,"allowlist_classes":"","blocklist_classes":"","include_environment":false,"environment_id":"","environment_token":""},"tagIds":["GTM-54VSXXDF"]},"auto_anchors":{"show_automatic_anchor_links":true,"root_elements":".nist-page__region--content, .nist-content-row","anchor_elements":"h2:not(.tl-headline, .nist-subscribe-form__title), h3:not(.tl-headline-date)","link_content":"\u003Cimg src=\u0022\/libraries\/nist-component-library\/dist\/img\/link.svg\u0022 alt=\u0022permalink\u0022\u003E","exclude_admin_pages":true},"back_to_top":{"back_to_top_button_trigger":100,"back_to_top_speed":1200,"back_to_top_prevent_on_mobile":false,"back_to_top_prevent_in_admin":true,"back_to_top_button_type":"image","back_to_top_button_text":"Back to top"},"nist_map":{"mapbox_access_token":"pk.eyJ1IjoidGltd29vZCIsImEiOiJjbXd1bXMzMzIwMDh3MnlvcXBlbTY1end0In0.B6ecrkZvnT7nZptSZJTilg"},"nist_search":{"clickTracking":"search-report-click","isDebug":false,"clickTrackEnabled":true,"message":"NIST Search in debug mode. Check the browsers network inspector for Click Track reporting results..."},"webform":{"dialog":{"options":{"narrow":{"title":"Narrow","width":600},"normal":{"title":"Normal","width":800},"wide":{"title":"Wide","width":1000}},"entity_type":"node","entity_id":"777676"}},"data":{"extlink":{"extTarget":false,"extTargetAppendNewWindowDisplay":true,"extTargetAppendNewWindowLabel":"","extTargetNoOverride":false,"extNofollow":false,"extTitleNoOverride":false,"extNoreferrer":false,"extFollowNoOverride":false,"extClass":"ext","extLabel":"(link is external)","extImgClass":false,"extSubdomains":true,"extExclude":"\\.gov\\\/|\\.mil\\\/|\\manufacturingusa\\.com\\\/","extInclude":"","extCssExclude":".ck-editor, .nist-video-thumbnail__lightbox-trigger, a.nist-icon--mail-blue","extCssInclude":"","extCssExplicit":"","extAlert":true,"extAlertText":"Thank you for visiting NIST. We hope your visit was informative. We have provided a link to this site because it has information that may be of interest to our users. NIST does not necessarily endorse the views expressed or the facts presented on this site. Further, NIST does not endorse any commercial products that may be advertised or available on this site. Click OK to be directed to your link.","extHideIcons":false,"mailtoClass":"0","telClass":"","mailtoLabel":"(link sends email)","telLabel":"(link is a phone number)","extUseFontAwesome":false,"extIconPlacement":"after","extPreventOrphan":false,"extFaLinkClasses":"fa fa-external-link","extFaMailtoClasses":"fa fa-envelope-o","extAdditionalLinkClasses":"","extAdditionalMailtoClasses":"","extAdditionalTelClasses":"","extFaTelClasses":"fa fa-phone","allowedDomains":[],"extExcludeNoreferrer":""}},"user":{"uid":0,"permissionsHash":"46b7d3c8b42ebf4972d5ca84d9ae409d664d4e305f357d9bed81cb505516b8b0"}}</script>
+<script src="/sites/default/files/js/js_Mq-i8KCd7A3Qrogy7STkRVNaLgpRqRYRMOdCXo9FeR8.js?scope=header&amp;delta=0&amp;language=en&amp;theme=nist_www&amp;include=eJxlj1ESwiAMRC9Uy5GYpUkpmpIOoHh8Y3Wcqj_A2yTLBtemHnlatFSHAwwB08UbN93c4e3PdeB7k5Qvjsp1g4xvHKJqFPYN0UU7fnnEGfdvcR1yqs1F0QA5mfOOC4O4fLAm4oybXzUkm5xUBFvlvejnp0TasyjIt2JBUzZrvMobIvuZmZ4buH_p1dUWXi2SqgQU-4ccpYpgzvtee0_v_ZCzc5i1rO59j5QgGh_cL4ID"></script>
+<script src="/modules/contrib/google_tag/js/gtag.js?tp9av5"></script>
+<script src="/modules/contrib/google_tag/js/gtm.js?tp9av5"></script>
+<script src="/sites/default/files/js/js_XfH-7JpvDPUeuGlpcgjn78E9Gd2tXftBwXO964KFQRg.js?scope=header&amp;delta=3&amp;language=en&amp;theme=nist_www&amp;include=eJxlj1ESwiAMRC9Uy5GYpUkpmpIOoHh8Y3Wcqj_A2yTLBtemHnlatFSHAwwB08UbN93c4e3PdeB7k5Qvjsp1g4xvHKJqFPYN0UU7fnnEGfdvcR1yqs1F0QA5mfOOC4O4fLAm4oybXzUkm5xUBFvlvejnp0TasyjIt2JBUzZrvMobIvuZmZ4buH_p1dUWXi2SqgQU-4ccpYpgzvtee0_v_ZCzc5i1rO59j5QgGh_cL4ID"></script>
+
+  </head>
+  <body class="node-777676">
+        <a href="#main-content" class="visually-hidden focusable" data-elastic-exclude>
+      Skip to main content
+    </a>
+    <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-54VSXXDF"
+                  height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+
+      <div class="dialog-off-canvas-main-canvas" data-off-canvas-main-canvas>
+    
+  <!-- nist-index-ignore-start -->
+<section data-elastic-exclude class="usa-banner" aria-label="Official website of the United States government">
+  <div class="usa-accordion">
+    <header class="usa-banner__header">
+      <div class="usa-banner__inner">
+        <div class="grid-col-auto">
+          <img class="usa-banner__header-flag" src="/libraries/nist-component-library/dist/img/us_flag_small.png" alt="U.S. flag">
+        </div>
+        <div class="grid-col-fill tablet:grid-col-auto">
+          <p class="usa-banner__header-text">An official website of the United States government</p>
+          <p class="usa-banner__header-action" aria-hidden="true">Here’s how you know</p>
+        </div>
+        <button class="usa-accordion__button usa-banner__button" aria-expanded="false" aria-controls="gov-banner-default">
+          <span class="usa-banner__button-text">Here’s how you know</span>
+        </button>
+      </div>
+    </header>
+    <div class="usa-banner__content usa-accordion__content" id="gov-banner-default">
+      <div class="grid-row grid-gap-lg">
+        <div class="usa-banner__guidance tablet:grid-col-6">
+          <img class="usa-banner__icon usa-media-block__img" src="/libraries/nist-component-library/dist/img/icon-dot-gov.svg" role="img" alt="" aria-hidden="true">
+          <div class="usa-media-block__body">
+            <p>
+              <strong>Official websites use .gov</strong>
+              <br/>
+              A <strong>.gov</strong> website belongs to an official government organization in the United States.
+            </p>
+          </div>
+        </div>
+        <div class="usa-banner__guidance tablet:grid-col-6">
+          <img class="usa-banner__icon usa-media-block__img" src="/libraries/nist-component-library/dist/img/icon-https.svg" role="img" alt="" aria-hidden="true">
+          <div class="usa-media-block__body">
+            <p>
+              <strong>Secure .gov websites use HTTPS</strong>
+              <br/>
+              A <strong>lock</strong> (  <span class="icon-lock">
+    <svg xmlns="http://www.w3.org/2000/svg" width="52" height="64" viewbox="0 0 52 64" class="usa-banner__lock-image" role="img" aria-labelledby="banner-lock-title banner-lock-description" focusable="false">
+      <title id="banner-lock-title">Lock</title>
+      <desc id="banner-lock-description">A locked padlock</desc><path fill="#000000" fill-rule="evenodd" d="M26 0c10.493 0 19 8.507 19 19v9h3a4 4 0 0 1 4 4v28a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V32a4 4 0 0 1 4-4h3v-9C7 8.507 15.507 0 26 0zm0 8c-5.979 0-10.843 4.77-10.996 10.712L15 19v9h22v-9c0-6.075-4.925-11-11-11z"/></svg>
+  </span>
+) or <strong>https://</strong> means you’ve safely connected to the .gov website. Share sensitive information only on official, secure websites.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- nist-index-ignore-end -->
+
+    
+    <div data-elastic-exclude>
+<!-- nist-index-ignore-start -->
+<div class="nist-print-header" style="display:none;">
+  <p class="nist-print-header__url">https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8</p>
+  <img class="nist-print-header__logo" width="289" height="38" src="/libraries/nist-component-library/dist/img/logo/nist_logo_sidestack.svg" alt="National Institute of Standards and Technology" />
+</div>
+
+
+<div class="usa-overlay"></div>
+<header class="usa-header nist-header--www nist-header--minimal" role="banner">
+      <div class="usa-navbar__outer">
+    <div class="usa-navbar">
+      <div class="usa-logo flex-fill">
+            <a href="/" title="National Institute of Standards and Technology" aria-label="Home">
+      <img src="/libraries/nist-component-library/dist/img/logo/logo.svg" alt="National Institute of Standards and Technology" width="300px" height="80px" />
+    </a>
+        </div>
+      <div class="usa-header__right grid-row flex-auto">
+                                  <div class="grid-col-fill nist-header__search-group">
+                      
+<form class="usa-search usa-search--small"
+  accept-charset="UTF-8"
+  action="/search"
+  id="search_form"
+  method="get"
+  role="search">
+  <label class="usa-sr-only" for="search-form">Search NIST</label>
+  <input class="usa-input" id="search-form" type="search" name="s" placeholder="Search NIST" required="" maxlength="128">
+  <button class="usa-button" type="submit"><img src="/libraries/nist-component-library/dist/img/usa-icons-bg/search--white.svg" class="usa-search__submit-icon" alt="Search"></button>
+</form>
+                  </div>
+                  <div class="grid-col-auto padding-left-1">
+            <button class="usa-menu-btn">Menu</button>
+          </div>
+              </div>
+    </div>
+  </div>
+
+      
+
+
+<nav aria-label="Primary navigation" class="usa-nav">
+  <div class="usa-nav__inner">
+    <button class="usa-nav__close">Close</button>
+    <ul class="usa-nav__primary usa-accordion">
+            <li class="usa-nav__primary-item">
+                <a class="usa-nav__link" href="/publications">Publications</a>
+              </li>
+            <li class="usa-nav__primary-item">
+                <button class="usa-accordion__button usa-nav__link" aria-expanded="false" aria-controls="primary_menu-2"><span>What We Do</span></button>
+        <div id="primary_menu-2" class="usa-nav__submenu usa-megamenu">
+          <div class="grid-row">
+                                                        <div class="tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/topics" class="usa-nav__link">All Topics</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/advanced-communications" class="usa-nav__link">Advanced communications</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/biotechnology" class="usa-nav__link">Bioscience</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/buildings-and-construction" class="usa-nav__link">Buildings and construction</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/chemistry" class="usa-nav__link">Chemistry</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/cybersecurity-and-privacy" class="usa-nav__link">Cybersecurity and Privacy</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/electronics" class="usa-nav__link">Electronics</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/energy" class="usa-nav__link">Energy</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/environment" class="usa-nav__link">Environment</a>
+                              </li>
+                                                          </ul></div><div class="column-break tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/fire" class="usa-nav__link">Fire</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/forensic-science" class="usa-nav__link">Forensic science</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/health" class="usa-nav__link">Health</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/information-technology" class="usa-nav__link">Information technology</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/infrastructure" class="usa-nav__link">Infrastructure</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/manufacturing" class="usa-nav__link">Manufacturing</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/materials" class="usa-nav__link">Materials</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/mathematics-and-statistics" class="usa-nav__link">Mathematics and statistics</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/metrology" class="usa-nav__link">Metrology</a>
+                              </li>
+                                                          </ul></div><div class="column-break tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/nanotechnology" class="usa-nav__link">Nanotechnology</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/neutron-research" class="usa-nav__link">Neutron research</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/performance-excellence" class="usa-nav__link">Performance excellence</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/physics" class="usa-nav__link">Physics</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/public-safety" class="usa-nav__link">Public safety</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/quantum-information-science" class="usa-nav__link">Quantum information science</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/resilience" class="usa-nav__link">Resilience</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/standards" class="usa-nav__link">Standards</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/super-intelligence" class="usa-nav__link">Super intelligence</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/transportation" class="usa-nav__link">Transportation</a>
+                              </li>
+                            </ul>
+            </div>
+          </div>
+        </div>
+              </li>
+            <li class="usa-nav__primary-item">
+                <button class="usa-accordion__button usa-nav__link" aria-expanded="false" aria-controls="primary_menu-3"><span>Labs &amp; Major Programs</span></button>
+        <div id="primary_menu-3" class="usa-nav__submenu usa-megamenu">
+          <div class="grid-row">
+                                                        <div class="tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/laboratories" class="usa-nav__link">Laboratories</a>
+                                <ul class="usa-nav__submenu-list">
+                                  <li>
+                    <a href="/ctl" class="usa-nav__link">Communications Technology Laboratory</a>
+                  </li>
+                                  <li>
+                    <a href="/el" class="usa-nav__link">Engineering Laboratory</a>
+                  </li>
+                                  <li>
+                    <a href="/itl" class="usa-nav__link">Information Technology Laboratory</a>
+                  </li>
+                                  <li>
+                    <a href="/mml" class="usa-nav__link">Material Measurement Laboratory</a>
+                  </li>
+                                  <li>
+                    <a href="/pml" class="usa-nav__link">Physical Measurement Laboratory</a>
+                  </li>
+                                </ul>
+                              </li>
+                                                          </ul></div><div class="column-break tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/user-facilities" class="usa-nav__link">User Facilities</a>
+                                <ul class="usa-nav__submenu-list">
+                                  <li>
+                    <a href="/ncnr" class="usa-nav__link">NIST Center for Neutron Research</a>
+                  </li>
+                                  <li>
+                    <a href="/cnst" class="usa-nav__link">CNST NanoFab</a>
+                  </li>
+                                </ul>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/research-test-beds" class="usa-nav__link">Research Test Beds</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/laboratories/projects-programs" class="usa-nav__link">Research Projects</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/laboratories/tools-instruments" class="usa-nav__link">Tools &amp; Instruments</a>
+                              </li>
+                                                          </ul></div><div class="column-break tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/major-programs" class="usa-nav__link">Major Programs</a>
+                                <ul class="usa-nav__submenu-list">
+                                  <li>
+                    <a href="/chips" class="usa-nav__link">CHIPS for America Initiative</a>
+                  </li>
+                                  <li>
+                    <a href="/cds" class="usa-nav__link">Congressionally Identified Project Program (CIPP)</a>
+                  </li>
+                                  <li>
+                    <a href="/mep" class="usa-nav__link">Manufacturing Extension Partnership (MEP)</a>
+                  </li>
+                                  <li>
+                    <a href="https://www.manufacturingusa.com/" class="usa-nav__link">Manufacturing USA</a>
+                  </li>
+                                  <li>
+                    <a href="/oam" class="usa-nav__link">Office of Advanced Manufacturing</a>
+                  </li>
+                                  <li>
+                    <a href="/tpo" class="usa-nav__link">Technology Partnerships Office</a>
+                  </li>
+                                </ul>
+                              </li>
+                            </ul>
+            </div>
+          </div>
+        </div>
+              </li>
+            <li class="usa-nav__primary-item">
+                <button class="usa-accordion__button usa-nav__link" aria-expanded="false" aria-controls="primary_menu-4"><span>Services &amp; Resources</span></button>
+        <div id="primary_menu-4" class="usa-nav__submenu usa-megamenu">
+          <div class="grid-row">
+                                                        <div class="tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/standards-measurements" class="usa-nav__link">Measurements and Standards</a>
+                                <ul class="usa-nav__submenu-list">
+                                  <li>
+                    <a href="/calibrations" class="usa-nav__link">Calibration Services</a>
+                  </li>
+                                  <li>
+                    <a href="/nvlap" class="usa-nav__link">Laboratory Accreditation (NVLAP)</a>
+                  </li>
+                                  <li>
+                    <a href="/nist-quality-system" class="usa-nav__link">Quality System</a>
+                  </li>
+                                  <li>
+                    <a href="/srm" class="usa-nav__link">Standard Reference Materials (SRMs)</a>
+                  </li>
+                                  <li>
+                    <a href="/sri" class="usa-nav__link">Standard Reference Instruments (SRIs)</a>
+                  </li>
+                                  <li>
+                    <a href="/standardsgov" class="usa-nav__link">Standards.gov</a>
+                  </li>
+                                  <li>
+                    <a href="/pml/time-and-frequency-division/time-services" class="usa-nav__link">Time Services</a>
+                  </li>
+                                  <li>
+                    <a href="/pml/owm" class="usa-nav__link">Office of Weights and Measures</a>
+                  </li>
+                                </ul>
+                              </li>
+                                                          </ul></div><div class="column-break tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/services-resources/software" class="usa-nav__link">Software</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/data" class="usa-nav__link">Data</a>
+                                <ul class="usa-nav__submenu-list">
+                                  <li>
+                    <a href="https://webbook.nist.gov/chemistry/" class="usa-nav__link">Chemistry WebBook</a>
+                  </li>
+                                  <li>
+                    <a href="https://nvd.nist.gov/" class="usa-nav__link">National Vulnerability Database</a>
+                  </li>
+                                  <li>
+                    <a href="/pml/productsservices/physical-reference-data" class="usa-nav__link">Physical Reference Data</a>
+                  </li>
+                                  <li>
+                    <a href="/srd" class="usa-nav__link">Standard Reference Data (SRD)</a>
+                  </li>
+                                </ul>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="https://shop.nist.gov/" class="usa-nav__link">Storefront</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/tpo" class="usa-nav__link">License &amp; Patents</a>
+                              </li>
+                                                          </ul></div><div class="column-break tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="https://csrc.nist.gov/" class="usa-nav__link">Computer Security Resource Center (CSRC)</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/nist-research-library" class="usa-nav__link">NIST Research Library</a>
+                              </li>
+                            </ul>
+            </div>
+          </div>
+        </div>
+              </li>
+            <li class="usa-nav__primary-item">
+                <button class="usa-accordion__button usa-nav__link" aria-expanded="false" aria-controls="primary_menu-5"><span>News &amp; Events</span></button>
+        <div id="primary_menu-5" class="usa-nav__submenu usa-megamenu">
+          <div class="grid-row">
+                                                        <div class="tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/news-events/news" class="usa-nav__link">News</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/news-events/events" class="usa-nav__link">Events</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/blogs" class="usa-nav__link">Blogs</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/nist-focus" class="usa-nav__link">NIST In Focus</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/feature-stories" class="usa-nav__link">Feature Stories</a>
+                              </li>
+                                                          </ul></div><div class="column-break tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/awards" class="usa-nav__link">Awards</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/video-gallery" class="usa-nav__link">Video Gallery</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/image-gallery" class="usa-nav__link">Image Gallery</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/comms/media-contacts" class="usa-nav__link">Media Contacts</a>
+                              </li>
+                            </ul>
+            </div>
+          </div>
+        </div>
+              </li>
+            <li class="usa-nav__primary-item">
+                <button class="usa-accordion__button usa-nav__link" aria-expanded="false" aria-controls="primary_menu-6"><span>About NIST</span></button>
+        <div id="primary_menu-6" class="usa-nav__submenu usa-megamenu">
+          <div class="grid-row">
+                                                        <div class="tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/about-nist" class="usa-nav__link">About Us</a>
+                                <ul class="usa-nav__submenu-list">
+                                  <li>
+                    <a href="/director/leadership" class="usa-nav__link">Leadership</a>
+                  </li>
+                                  <li>
+                    <a href="/director/nist-organization-structure" class="usa-nav__link">Organization Structure</a>
+                  </li>
+                                  <li>
+                    <a href="/about-nist/budget-planning" class="usa-nav__link">Budget &amp; Planning</a>
+                  </li>
+                                </ul>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/contact" class="usa-nav__link">Contact Us</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/about-nist/visit" class="usa-nav__link">Visit</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/careers" class="usa-nav__link">Careers</a>
+                                <ul class="usa-nav__submenu-list">
+                                  <li>
+                    <a href="/iaao/academic-affairs-office" class="usa-nav__link">Student programs</a>
+                  </li>
+                                </ul>
+                              </li>
+                                                          </ul></div><div class="column-break tablet:grid-col-fill"><ul class="usa-nav__submenu-list">
+                            <li class="usa-nav__submenu-item">
+                <a href="/about-nist/work-nist" class="usa-nav__link">Work with NIST</a>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/history" class="usa-nav__link">History</a>
+                                <ul class="usa-nav__submenu-list">
+                                  <li>
+                    <a href="http://nistdigitalarchives.contentdm.oclc.org/" class="usa-nav__link">NIST Digital Archives</a>
+                  </li>
+                                  <li>
+                    <a href="/nist-museum" class="usa-nav__link">NIST Museum</a>
+                  </li>
+                                  <li>
+                    <a href="/nist-and-nobel" class="usa-nav__link">NIST and the Nobel</a>
+                  </li>
+                                </ul>
+                              </li>
+                                                        <li class="usa-nav__submenu-item">
+                <a href="/education" class="usa-nav__link">Educational Resources</a>
+                              </li>
+                            </ul>
+            </div>
+          </div>
+        </div>
+              </li>
+          </ul>
+  </div>
+</nav>
+
+
+
+  
+</header>
+<!-- nist-index-ignore-end -->
+</div>
+  
+  <div class="grid-container">
+    
+
+
+
+  </div>
+
+
+
+    
+
+<div
+   id="block-nist-www-content" class="nist-block"
+>
+  
+    
+      
+
+
+
+
+
+        
+<section
+       class="nist-page__content usa-section clearfix"
+    >
+
+  <a id="main-content" tabindex="-1"></a>
+
+        <div
+           class="nist-page__region nist-page__region--content-top-full"
+        >
+      
+<div
+   class="nist-block"
+>
+  
+    
+      
+  <div class="nist-section-header nist-section-header--341061 nist-section-header--interior">
+                        <div class="nist-section-header__main grid-container">
+                  <div class="nist-section-header__title">
+          <h2><a href="/pml">Physical Measurement Laboratory</a></h2>
+        </div>
+              </div>
+  </div>
+
+        
+  </div>
+
+    </div>
+    
+        <div class="grid-container margin-top-4">
+      <div
+               class="nist-page__region nist-page__region--content-top"
+            >
+        <div
+   class="nist-block nist-block--no-margin"
+>
+  
+    
+        
+<nav role="navigation" aria-labelledby="book-title-445651" class="nist-booknav nist-booknav--header nist-booknav--header-has-links">
+  <div>
+          <p id="book-title-445651" class="nist-booknav__title"><a class="unstyled-link" href="/pml/special-publication-811">Special Publication 811</a></p>
+      </div>
+      <ul>
+      <li class="nist-booknav__item nist-booknav__item--prev">
+                  <a href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors" rel="prev" title="Go to previous page" class="nist-booknav__link"><svg class="usa-icon " aria-hidden="true">
+  <use href="/libraries/nist-component-library/dist/img/sprite.svg?cache_bust=1784655668255#navigate_before"/>
+</svg>
+ <span>Previous</span></a>
+              </li>
+      <li class="nist-booknav__toggle">
+        <button
+          class="nist-sidenav__toggle usa-button"
+          aria-expanded="true"
+          data-target=".nist-sidenav--mobile-collapse"
+          type="button">
+          <svg class="usa-icon usa-icon--size-2" aria-hidden="true">
+  <use href="/libraries/nist-component-library/dist/img/sprite.svg?cache_bust=1784655668255#menu"/>
+</svg>
+          Menu
+        </button>
+      </li>
+      <li class="nist-booknav__item nist-booknav__item--next">
+                  <a href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b9" rel="next" title="Go to next page" class="nist-booknav__link"><span>Next</span> <svg class="usa-icon " aria-hidden="true">
+  <use href="/libraries/nist-component-library/dist/img/sprite.svg?cache_bust=1784655668255#navigate_next"/>
+</svg>
+</a>
+              </li>
+    </ul>
+  </nav>
+
+        
+  </div>
+
+      </div>
+    </div>
+    
+  <div class="grid-container margin-top-4">
+    <div class="grid-row grid-gap-4">
+
+                  <aside class="nist-page__region nist-page__region--sidebar-first tablet-lg:grid-col-4 desktop-lg:grid-col-3">
+        <div>
+          
+<div
+   class="nist-block"
+>
+  
+    
+      
+  
+  <nav>
+    <ul class="usa-sidenav usa-accordion font-sans-sm nist-sidenav--mobile-collapse">
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-preface" data-drupal-link-system-path="node/777671" hreflang="en">NIST Guide to the SI, Preface</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-check-list-reviewing-manuscripts" data-drupal-link-system-path="node/777726" hreflang="en">NIST Guide to the SI, Check List for Reviewing Manuscripts</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-1-introduction" data-drupal-link-system-path="node/777716" hreflang="en">NIST Guide to the SI, Chapter 1: Introduction</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-2-nist-policy-use-si" data-drupal-link-system-path="node/777721" hreflang="en">NIST Guide to the SI, Chapter 2: NIST Policy on the Use of the SI</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-3-other-sources-information-si" data-drupal-link-system-path="node/777706" hreflang="en">NIST Guide to the SI, Chapter 3: Other Sources of Information on the SI</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-4-two-classes-si-units-and-si-prefixes" data-drupal-link-system-path="node/777591" hreflang="en">NIST Guide to the SI, Chapter 4: The Two Classes of SI Units and the SI Prefixes</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-5-units-outside-si" data-drupal-link-system-path="node/777586" hreflang="en">NIST Guide to the SI, Chapter 5: Units Outside the SI</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-6-rules-and-style-conventions-printing-and-using" data-drupal-link-system-path="node/777711" hreflang="en">NIST Guide to the SI, Chapter 6: Rules and Style Conventions for Printing and Using Units</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-7-rules-and-style-conventions-expressing-values" data-drupal-link-system-path="node/777581" hreflang="en">NIST Guide to the SI, Chapter 7: Rules and Style Conventions for Expressing Values of Quantities</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-8" data-drupal-link-system-path="node/777701" hreflang="en">NIST Guide to the SI, Chapter 8</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-9-rules-and-style-conventions-spelling-unit-names" data-drupal-link-system-path="node/777696" hreflang="en">NIST Guide to the SI, Chapter 9: Rules and Style Conventions for Spelling Unit Names</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-chapter-10-more-printing-and-using-symbols-and-numbers" data-drupal-link-system-path="node/777666" hreflang="en">NIST Guide to the SI, Chapter 10: More on Printing and Using Symbols and Numbers in Scientific and Technical Documents</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-appendix-definitions-si-base-units" data-drupal-link-system-path="node/777691" hreflang="en">NIST Guide to the SI, Appendix A: Definitions of the SI Base Units</a>
+              </li>
+          <li class="usa-sidenav__item usa-sidenav__item--parent">
+        <a href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors" class="usa-current" data-drupal-link-system-path="node/777686" hreflang="en">NIST Guide to the SI, Appendix B: Conversion Factors</a>
+                            <button class="usa-accordion__button usa-sidenav__item-button" aria-expanded="true" aria-controls="-14"><span class="usa-sr-only">Expand or Collapse</span></button>
+          <ul id="-14" class="usa-sidenav__sublist usa-accordion">
+                      <li class="usa-sidenav__item">
+              <a href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8" class="usa-current is-active" data-drupal-link-system-path="node/777676" aria-current="page">NIST Guide to the SI, Appendix B.8: Factors for Units Listed Alphabetically</a>
+                          </li>
+                      <li class="usa-sidenav__item">
+              <a href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b9" data-drupal-link-system-path="node/777661" hreflang="en">NIST Guide to the SI, Appendix B.9: Factors for units listed by kind of quantity or field of science</a>
+                          </li>
+                    </ul>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-appendix-c-comments-references-appendix-d-bibliography" data-drupal-link-system-path="node/777641" hreflang="en">NIST Guide to the SI, Appendix C: Comments on the References of Appendix D - Bibliography</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-appendix-d-bibliography" data-drupal-link-system-path="node/777651" hreflang="en">NIST Guide to the SI, Appendix D: Bibliography</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-footnotes" data-drupal-link-system-path="node/777646" hreflang="en">NIST Guide to the SI, Footnotes</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/nist-guide-si-version-history" data-drupal-link-system-path="node/777606" hreflang="en">NIST Guide to the SI, Version History</a>
+              </li>
+          <li class="usa-sidenav__item">
+        <a href="/pml/special-publication-811/special-publication-811-extended-contents" data-drupal-link-system-path="node/445656" hreflang="en">Special Publication 811 (Extended Contents)</a>
+              </li>
+        </ul>
+  </nav>
+
+        
+  </div>
+
+        </div>
+      </aside>
+            
+      <div class="tablet-lg:grid-col-8 desktop-lg:grid-col-9">
+        <div class="grid-row grid-gap-4">
+
+                    <div
+                       class="nist-page__region nist-page__region--content-title grid-col-12"
+                    >
+            
+<div
+   class="nist-page__title nist-block"
+>
+  
+    
+      <h1>NIST Guide to the SI, Appendix B.8: Factors for Units Listed Alphabetically</h1>
+
+        
+  </div>
+
+          </div>
+          
+                    
+                    <div
+                       class="nist-page__region nist-page__region--content grid-col-12"
+                    >
+            
+<div
+   class="nist-block"
+>
+  
+    
+      <div class="text-with-summary">
+  
+  
+  
+      <p><a name="top"></a><strong>Caution</strong>: The units listed in column 1 are in general not to be used in NIST publications, with the exception of those few in italic type.<br>
+<a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#A">A</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#B">B</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#C">C</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#D">D</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#E">E</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#F">F</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#G">G</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#H">H</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#I">I</a> J <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#K">K</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#L">L</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#M">M</a> N <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#O">O</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#P">P</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#Q">Q</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#R">R</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#S">S</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#T">T</a> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#U">U</a> V <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#W">W</a> X <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-appendix-b8#Y">Y</a> Z<br>
+Factors in <strong>boldface</strong> are exact</p>
+
+<p><a name="A"></a></p>
+
+<table align="center">
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>A</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>abampere</td>
+			<td>ampere (A)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+01 </strong></td>
+		</tr>
+		<tr>
+			<td>abcoulomb</td>
+			<td>coulomb (C)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+01 </strong></td>
+		</tr>
+		<tr>
+			<td>abfarad</td>
+			<td>farad (F)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+09 </strong></td>
+		</tr>
+		<tr>
+			<td>abhenry</td>
+			<td>henry (H)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-09 </strong></td>
+		</tr>
+		<tr>
+			<td>abmho</td>
+			<td>siemens (S)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+09 </strong></td>
+		</tr>
+		<tr>
+			<td>abohm</td>
+			<td>ohm (Ω)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-09 </strong></td>
+		</tr>
+		<tr>
+			<td>abvolt</td>
+			<td>volt (V)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-08 </strong></td>
+		</tr>
+		<tr>
+			<td>acceleration of free fall, standard (<em>g</em><sub>n</sub>)</td>
+			<td>meter per second squared (m / s<sup>2</sup>)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>acre (based on U.S. survey foot)</td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td>4.046 873</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>acre foot (based on U.S. survey foot) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f07"><sup>7</sup></a></td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>1.233 489</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td><em>ampere hour</em> (A · h)</td>
+			<td>coulomb (C)</td>
+			<td><strong>3.6</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>ångström (Å)</td>
+			<td>meter (m)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-10 </strong></td>
+		</tr>
+		<tr>
+			<td>ångström (Å)</td>
+			<td>nanometer (nm)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td>are (a)</td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+02 </strong></td>
+		</tr>
+		<tr>
+			<td><em>astronomical unit</em> (au)</td>
+			<td>meter (m)</td>
+			<td>1.495 979</td>
+			<td>E+11</td>
+		</tr>
+		<tr>
+			<td>atmosphere, standard (atm)</td>
+			<td>pascal (Pa)</td>
+			<td><strong>1.013 25</strong></td>
+			<td><strong>E+05 </strong></td>
+		</tr>
+		<tr>
+			<td>atmosphere, standard (atm)</td>
+			<td>kilopascal (kPa)</td>
+			<td><strong>1.013 25</strong></td>
+			<td><strong>E+02 </strong></td>
+		</tr>
+		<tr>
+			<td>atmosphere, technical (at) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f08"><sup>8</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>atmosphere, technical (at) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f08"><sup>8</sup></a></td>
+			<td>kilopascal (kPa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="B"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+		</tr>
+		<tr>
+			<th colspan="4" scope="col"><strong>B</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td><em>bar</em> (bar)</td>
+			<td>pascal (Pa)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+05 </strong></td>
+		</tr>
+		<tr>
+			<td><em>bar</em> (bar)</td>
+			<td>kilopascal (kPa)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+02 </strong></td>
+		</tr>
+		<tr>
+			<td><em>barn</em> (b)</td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-28 </strong></td>
+		</tr>
+		<tr>
+			<td>barrel <nobr>[for petroleum, 42 gallons (U.S.)]</nobr> (bbl)</td>
+			<td>cubic meter <nobr>(m<sup>3</sup>)</nobr></td>
+			<td>1.589&nbsp;873&nbsp;</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>barrel <nobr>[for petroleum, 42 gallons (U.S.)]</nobr> (bbl)</td>
+			<td>liter (L)</td>
+			<td>1.589 873</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>biot (Bi)</td>
+			<td>ampere (A)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub><nobr>(Btu<sub>IT</sub>)</nobr><a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f09"><sup>9</sup></a></td>
+			<td>joule (J)</td>
+			<td>1.055 056</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub><nobr>(Btu<sub>th</sub></nobr>) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f09"><sup>9</sup></a></td>
+			<td>joule (J)</td>
+			<td>1.054 350</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit (mean) (Btu)</td>
+			<td>joule (J)</td>
+			<td>1.055 87</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit (39 °F) (Btu)</td>
+			<td>joule (J)</td>
+			<td>1.059 67</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit (59 °F) (Btu)</td>
+			<td>joule (J)</td>
+			<td>1.054 80</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit (60 °F) (Btu)</td>
+			<td>joule (J)</td>
+			<td>1.054 68</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> foot per&nbsp;hour square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>IT</sub> · ft/(h · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per meter kelvin <nobr>[W/(m · K)]</nobr></td>
+			<td>1.730 735</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> foot per&nbsp;hour square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>th</sub> · ft/(h · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per meter kelvin <nobr>[W/(m · K)]</nobr></td>
+			<td>1.729 577</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> inch per&nbsp;hour square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>IT</sub> · in/(h · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per meter kelvin <nobr>[W/(m · K)]</nobr></td>
+			<td>1.442 279</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> inch per&nbsp;hour square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>th</sub> · in/(h · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per meter kelvin <nobr>[W / (m · K)]</nobr></td>
+			<td>1.441 314</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> inch per&nbsp;second square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>IT</sub> · in /(s · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per meter kelvin <nobr>[W/(m · K)]</nobr></td>
+			<td>5.192 204</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> inch per&nbsp;second square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>th</sub> · in /(s · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per meter kelvin <nobr>[W/(m · K)]</nobr></td>
+			<td>5.188 732</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per cubic&nbsp;foot <nobr>(Btu<sub>IT</sub>/ft<sup>3</sup>)</nobr></td>
+			<td>joule per cubic meter <nobr>(J/m<sup>3</sup>)</nobr></td>
+			<td>3.725 895</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per cubic foot <nobr>(Btu<sub>th</sub>/ft<sup>3</sup>)</nobr></td>
+			<td>joule per cubic meter <nobr>(J/m<sup>3</sup>)</nobr></td>
+			<td>3.723 403</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per degree Fahrenheit <nobr>(Btu<sub>IT</sub>/°F)</nobr></td>
+			<td>joule per kelvin <nobr>(J/K)</nobr></td>
+			<td>1.899 101</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per degree Fahrenheit <nobr>(Btu<sub>th</sub>/°F)</nobr></td>
+			<td>joule per kelvin (J/K)</td>
+			<td>1.897 830</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per degree Rankine <nobr>(Btu<sub>IT</sub>/°R)</nobr></td>
+			<td>joule per kelvin (J/K)</td>
+			<td>1.899 101</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per degree Rankine <nobr>(Btu<sub>th</sub>/°R)</nobr></td>
+			<td>joule per kelvin (J/K)</td>
+			<td>1.897 830</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per&nbsp;hour <nobr>(Btu<sub>IT</sub>/h)</nobr></td>
+			<td>watt (W)</td>
+			<td>2.930 711</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per&nbsp;hour <nobr>(Btu<sub>th</sub>/h)</nobr></td>
+			<td>watt (W)</td>
+			<td>2.928 751</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per&nbsp;hour square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>IT</sub>/(h · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per square&nbsp;meter kelvin <nobr>[W/(m<sup>2</sup> · K)]</nobr></td>
+			<td>5.678 263</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per&nbsp;hour square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>th</sub>/(h · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per square meter kelvin <nobr>[W/(m<sup>2</sup> · K)]</nobr></td>
+			<td>5.674 466</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per minute <nobr>(Btu<sub>th</sub>/min)</nobr></td>
+			<td>watt (W)</td>
+			<td>1.757 250</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per pound <nobr>(Btu<sub>IT</sub>/lb)</nobr></td>
+			<td>joule per kilogram (J/kg)</td>
+			<td><strong>2.326</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per pound <nobr>(Btu<sub>th</sub>/lb)</nobr></td>
+			<td>joule per kilogram (J/kg)</td>
+			<td>2.324 444</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per pound degree Fahrenheit <nobr>[Btu<sub>IT</sub>/(lb · °F)]</nobr></td>
+			<td>joule per kilogram kelvin <nobr>[J/(kg · K)]</nobr></td>
+			<td><strong>4.1868</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per pound degree Fahrenheit <nobr>[Btu<sub>th</sub>/(lb · °F)]</nobr></td>
+			<td>joule per kilogram kelvin <nobr>[J/(kg · K)]</nobr></td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per pound degree Rankine <nobr>[Btu<sub>IT</sub>/(lb · °R)]</nobr></td>
+			<td>joule per kilogram kelvin <nobr>[J/(kg · K)]</nobr></td>
+			<td><strong>4.1868</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per pound degree Rankine <nobr>[Btu<sub>th</sub>/(lb · °R)]</nobr></td>
+			<td>joule per kilogram kelvin <nobr>[J/(kg · K)]</nobr></td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per second <nobr>(Btu<sub>IT</sub>/s)</nobr></td>
+			<td>watt (W)</td>
+			<td>1.055 056</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per second <nobr>(Btu<sub>th</sub>/s)</nobr></td>
+			<td>watt (W)</td>
+			<td>1.054 350</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per&nbsp;second square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>IT</sub>/(s · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per square&nbsp;meter kelvin <nobr>[W/(m<sup>2</sup> · K)]</nobr></td>
+			<td>2.044 175</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per&nbsp;second square&nbsp;foot degree&nbsp;Fahrenheit <nobr>[Btu<sub>th</sub>/(s · ft<sup>2</sup> · °F)]</nobr></td>
+			<td>watt per&nbsp;square meter kelvin <nobr>[W/(m<sup>2</sup> · K)]</nobr></td>
+			<td>2.042 808</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per square&nbsp;foot <nobr>(Btu<sub>IT</sub>/ft<sup>2</sup>)</nobr></td>
+			<td>joule per square&nbsp;meter <nobr>(J/m<sup>2</sup>)</nobr></td>
+			<td>1.135 653</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per square&nbsp;foot <nobr>(Btu<sub>th</sub>/ft<sup>2</sup>)</nobr></td>
+			<td>joule per square&nbsp;meter <nobr>(J/m<sup>2</sup>)</nobr></td>
+			<td>1.134 893</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per square&nbsp;foot hour <nobr>[Btu<sub>IT</sub>/(ft<sup>2</sup> · h)]</nobr></td>
+			<td>watt per square meter <nobr>(W/m<sup>2</sup>)</nobr></td>
+			<td>3.154 591</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per square&nbsp;foot hour <nobr>[Btu<sub>th</sub>/(ft<sup>2</sup> · h)]</nobr></td>
+			<td>watt per square meter <nobr>(W/m<sup>2</sup>)</nobr></td>
+			<td>3.152 481</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per square&nbsp;foot minute <nobr>[Btu<sub>th</sub>/(ft<sup>2</sup> · min)]</nobr></td>
+			<td>watt per square meter <nobr>(W/m<sup>2</sup>)</nobr></td>
+			<td>1.891 489</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>IT</sub> per square&nbsp;foot second <nobr>[Btu<sub>IT</sub>/(ft<sup>2</sup> · s)]</nobr></td>
+			<td>watt per square meter <nobr>(W/m<sup>2</sup>)</nobr></td>
+			<td>1.135 653</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per square foot second <nobr>[Btu<sub>th</sub>/(ft<sup>2</sup> · s)]</nobr></td>
+			<td>watt per square meter <nobr>(W/m<sup>2</sup>)</nobr></td>
+			<td>1.134 893</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>British thermal unit<sub>th</sub> per square inch second <nobr>[Btu<sub>th</sub>/(in<sup>2</sup> · s)]</nobr></td>
+			<td>watt per square meter <nobr>(W/m<sup>2</sup>)</nobr></td>
+			<td>1.634 246</td>
+			<td>E+06</td>
+		</tr>
+		<tr>
+			<td>bushel (U.S.) (bu)</td>
+			<td>cubic meter <nobr>(m<sup>3</sup>)</nobr></td>
+			<td>3.523 907</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>bushel (U.S.) (bu)</td>
+			<td>liter (L)</td>
+			<td>3.523 907</td>
+			<td>E+01</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="C"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>C</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>calorie<sub>IT</sub> (cal<sub>IT</sub>) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f10"><sup>10</sup></a></td>
+			<td>joule (J)</td>
+			<td><strong>4.1868</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> (cal<sub>th</sub>) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f10"><sup>10</sup></a></td>
+			<td>joule (J)</td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie (cal) (mean)</td>
+			<td>joule (J)</td>
+			<td>4.190 02</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>calorie (15 °C) (cal<sub>15</sub>)</td>
+			<td>joule (J)</td>
+			<td>4.185 80</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>calorie (20 °C) (cal<sub>20</sub>)</td>
+			<td>joule (J)</td>
+			<td>4.181 90</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>calorie<sub>IT</sub>, kilogram (nutrition) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f11"><sup>11</sup></a></td>
+			<td>joule (J)</td>
+			<td><strong>4.1868</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> , kilogram (nutrition) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f11"><sup>11</sup></a></td>
+			<td>joule (J)</td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie (mean), kilogram (nutrition) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f11"><sup>11</sup></a></td>
+			<td>joule (J)</td>
+			<td>4.190 02</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> per centimeter second degree Celsius <nobr>[cal<sub>th</sub>/(cm · s · °C)]</nobr></td>
+			<td>watt per meter kelvin <nobr>[W/(m · K)]</nobr></td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+02 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>IT</sub> per gram <nobr>(cal<sub>IT</sub>/g)</nobr></td>
+			<td>joule per kilogram (J/kg)</td>
+			<td><strong>4.1868</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> per gram <nobr>(cal<sub>th</sub>/g)</nobr></td>
+			<td>joule per kilogram (J/kg)</td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>IT</sub> per gram degree Celsius <nobr>[cal<sub>IT</sub>/(g · °C)]</nobr></td>
+			<td>joule per kilogram kelvin <nobr>[J/(kg · K)]</nobr></td>
+			<td><strong>4.1868</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> per gram degree Celsius <nobr>[cal<sub>th</sub>/(g · °C)]</nobr></td>
+			<td>joule per kilogram kelvin <nobr>[J/(kg · K)]</nobr></td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>IT</sub> per gram kelvin <nobr>[cal<sub>IT</sub>/(g · K)]</nobr></td>
+			<td>joule per kilogram kelvin <nobr>[J/(kg · K)]</nobr></td>
+			<td><strong>4.1868</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> per gram kelvin <nobr>[cal<sub>th</sub>/(g· K)]</nobr></td>
+			<td>joule per kilogram kelvin <nobr>[J/(kg · K)]</nobr></td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> per minute <nobr>(cal<sub>th</sub>/min)</nobr></td>
+			<td>watt (W)</td>
+			<td>6.973 333</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> per second <nobr>(cal<sub>th</sub>/s)</nobr></td>
+			<td>watt (W)</td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> per square centimeter <nobr>(cal<sub>th</sub>/cm<sup>2</sup>)</nobr></td>
+			<td>joule per square meter <nobr>(J/m<sup>2</sup>)</nobr></td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> per square centimeter minute <nobr>[cal<sub>th</sub>/(cm<sup>2</sup> · min)]</nobr></td>
+			<td>watt per square meter <nobr>(W/m<sup>2</sup>)</nobr></td>
+			<td>6.973 333</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>calorie<sub>th</sub> per square centimeter second <nobr>[cal<sub>th</sub>/(cm<sup>2</sup> · s)]</nobr></td>
+			<td>watt per square meter <nobr>(W/m<sup>2</sup>)</nobr></td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>candela per square inch <nobr>(cd/in<sup>2</sup>)</nobr></td>
+			<td>candela per square meter <nobr>(cd/m<sup>2</sup>)</nobr></td>
+			<td>1.550 003</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>carat, metric</td>
+			<td>kilogram (kg)</td>
+			<td><strong>2.0</strong></td>
+			<td><strong>E-04 </strong></td>
+		</tr>
+		<tr>
+			<td>carat, metric</td>
+			<td>gram (g)</td>
+			<td><strong>2.0</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td>centimeter of mercury (0 °C) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>1.333 22</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>centimeter of mercury (0 °C) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>kilopascal (kPa)</td>
+			<td>1.333 22</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>centimeter of mercury, conventional (cmHg) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>1.333 224</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>centimeter of mercury, conventional (cmHg) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>kilopascal (kPa)</td>
+			<td>1.333 224</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>centimeter of water (4 °C) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>9.806 38</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>centimeter of water, conventional <nobr>(cmH<sub>2</sub>O)</nobr><a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td>centipoise (cP)</td>
+			<td>pascal second (Pa · s)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-03 </strong></td>
+		</tr>
+		<tr>
+			<td>centistokes (cSt)</td>
+			<td>meter squared per second (m<sup>2</sup>/s)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-06 </strong></td>
+		</tr>
+		<tr>
+			<td>chain <nobr>(based on U.S. survey foot)</nobr> (ch) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f07"><sup>7</sup></a></td>
+			<td>meter (m)</td>
+			<td>2.011 684</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>circular mil</td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td>5.067 075</td>
+			<td>E-10</td>
+		</tr>
+		<tr>
+			<td>circular mil</td>
+			<td>square millimeter (mm<sup>2</sup>)</td>
+			<td>5.067 075</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>clo</td>
+			<td>square meter kelvin per watt <nobr>(m<sup>2</sup> · K/W)</nobr></td>
+			<td>1.55</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>cord <nobr>(128 ft<sup>3</sup>)</nobr></td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>3.624 556</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>cubic foot (ft<sup>3</sup>)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>2.831 685</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>cubic foot per minute (ft<sup>3</sup>/min)</td>
+			<td>cubic meter per second (m<sup>3</sup>/s)</td>
+			<td>4.719 474</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>cubic foot per minute <nobr>(ft<sup>3</sup>/min)</nobr></td>
+			<td>liter per second (L/s)</td>
+			<td>4.719 474</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>cubic foot per second (ft<sup>3</sup>/s)</td>
+			<td>cubic meter per second (m<sup>3</sup>/s)</td>
+			<td>2.831 685</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>cubic inch (in<sup>3</sup>) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f13"><sup>13</sup></a></td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>1.638 706</td>
+			<td>E-05</td>
+		</tr>
+		<tr>
+			<td>cubic inch per minute (in<sup>3</sup>/min)</td>
+			<td>cubic meter per second (m<sup>3</sup>/s)</td>
+			<td>2.731 177</td>
+			<td>E-07</td>
+		</tr>
+		<tr>
+			<td>cubic mile (mi<sup>3</sup>)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>4.168 182</td>
+			<td>E+09</td>
+		</tr>
+		<tr>
+			<td>cubic yard (yd<sup>3</sup>)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>7.645 549</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>cubic yard per minute (yd<sup>3</sup>/min)</td>
+			<td>cubic meter per second (m<sup>3</sup>/s)</td>
+			<td>1.274 258</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>cup (U.S.)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>2.365 882</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>cup (U.S.)</td>
+			<td>liter (L)</td>
+			<td>2.365 882</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>cup (U.S.)</td>
+			<td>milliliter (mL)</td>
+			<td>2.365 882</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td><em>curie</em> (Ci)</td>
+			<td>becquerel (Bq)</td>
+			<td><strong>3.7</strong></td>
+			<td><strong>E+10 </strong></td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a name="D"></a></p>
+
+<p><a href="#top">Return to top</a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>D</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>darcy <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f14"><sup>14</sup></a></td>
+			<td>meter squared (m<sup>2</sup>)</td>
+			<td>9.869 233</td>
+			<td>E-13</td>
+		</tr>
+		<tr>
+			<td><em>day</em> (d)</td>
+			<td>second (s)</td>
+			<td><strong>8.64</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>day (sidereal)</td>
+			<td>second (s)</td>
+			<td>8.616 409</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>debye (D)</td>
+			<td>coulomb meter (C · m)</td>
+			<td>3.335 641</td>
+			<td>E-30</td>
+		</tr>
+		<tr>
+			<td><em>degree</em> (angle) (°)</td>
+			<td>radian (rad)</td>
+			<td>1.745 329</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td><em>degree Celsius</em> (temperature) (°C)</td>
+			<td>kelvin (K)</td>
+			<td colspan="2"><em>T</em>/K = <em>t</em>/°C + <strong>273.15</strong></td>
+		</tr>
+		<tr>
+			<td><em>degree Celsius</em> (temperature interval) (°C)</td>
+			<td>kelvin (K)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>degree centigrade (temperature) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f15"><sup>15</sup></a></td>
+			<td>degree Celsius (°C)</td>
+			<td colspan="2"><em>t</em>/°C ≈ <em>t</em>/deg. cent.</td>
+		</tr>
+		<tr>
+			<td>degree centigrade (temperature interval) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f15"><sup>15</sup></a></td>
+			<td>degree Celsius (°C)</td>
+			<td>1.0</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit (temperature) (°F)</td>
+			<td>degree Celsius (°C)</td>
+			<td colspan="2"><em>t</em>/°C&nbsp;=&nbsp;(<em>t</em>/°F&nbsp;-&nbsp;<strong>32)/1.8</strong></td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit (temperature) (°F)</td>
+			<td>kelvin (K)</td>
+			<td colspan="2"><em>T</em>/K&nbsp;=&nbsp;(<em>t</em>/°F&nbsp;+&nbsp;<strong>459.67)</strong>/<strong>1.8</strong></td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit (temperature interval) (°F)</td>
+			<td>degree Celsius (°C)</td>
+			<td>5.555 556</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit (temperature interval) (°F)</td>
+			<td>kelvin (K)</td>
+			<td>5.555 556</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit hour per British thermal unit<sub>IT</sub><nobr>(°F · h/Btu<sub>IT</sub>)</nobr></td>
+			<td>kelvin per watt (K/W)</td>
+			<td>1.895 634</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit hour per British thermal unit<sub>th</sub><nobr>(°F · h/Btu<sub>th</sub>)</nobr></td>
+			<td>kelvin per watt (K/W)</td>
+			<td>1.896 903</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit hour square foot per British thermal unit<sub>IT</sub><nobr>(°F · h · ft<sup>2</sup>/Btu<sub>IT</sub>)</nobr></td>
+			<td>square meter kelvin per watt <nobr>(m<sup>2</sup> · K/W)</nobr></td>
+			<td>1.761 102</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit hour square foot per British thermal unit<sub>th</sub><nobr>(°F · h · ft<sup>2</sup>/Btu<sub>th</sub>)</nobr></td>
+			<td>square meter kelvin per watt <nobr>(m<sup>2</sup> · K/W)</nobr></td>
+			<td>1.762 280</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit hour square foot per British thermal unit<sub>IT</sub> inch <nobr>[°F · h · ft<sup>2</sup>/(Btu<sub>IT</sub> · in)]</nobr></td>
+			<td>meter kelvin per watt <nobr>(m · K/W)</nobr></td>
+			<td>6.933 472</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit hour square foot per British thermal unit<sub>th</sub> inch <nobr>[°F · h · ft<sup>2</sup>/(Btu<sub>th</sub> · in)]</nobr></td>
+			<td>meter kelvin per watt <nobr>(m · K/W)</nobr></td>
+			<td>6.938 112</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit second per British thermal unit<sub>IT</sub><nobr>(°F · s/Btu<sub>IT</sub>)</nobr></td>
+			<td>kelvin per watt (K/W)</td>
+			<td>5.265 651</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>degree Fahrenheit second per British thermal unit<sub>th</sub><nobr>(°F · s/Btu<sub>th</sub>)</nobr></td>
+			<td>kelvin per watt (K/W)</td>
+			<td>5.269 175</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>degree Rankine (°R)</td>
+			<td>kelvin (K)</td>
+			<td colspan="2"><nobr><em>T</em>/K = (<em>T</em>/°R)/<strong>1.8</strong></nobr></td>
+		</tr>
+		<tr>
+			<td>degree Rankine (temperature interval) (°R)</td>
+			<td>kelvin (K)</td>
+			<td>5.555 556</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>denier</td>
+			<td>kilogram per meter (kg/m)</td>
+			<td>1.111 111</td>
+			<td>E-07</td>
+		</tr>
+		<tr>
+			<td>denier</td>
+			<td>gram per meter (g/m)</td>
+			<td>1.111 111</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>dyne (dyn)</td>
+			<td>newton (N)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-05 </strong></td>
+		</tr>
+		<tr>
+			<td>dyne centimeter (dyn · cm)</td>
+			<td>newton meter (N · m)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-07 </strong></td>
+		</tr>
+		<tr>
+			<td>dyne per square centimeter (dyn/cm<sup>2</sup>)</td>
+			<td>pascal (Pa)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="E"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>E</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td><em>electronvolt</em> (eV)</td>
+			<td>joule (J)</td>
+			<td>1.602 177</td>
+			<td>E-19</td>
+		</tr>
+		<tr>
+			<td>EMU of capacitance (abfarad)</td>
+			<td>farad (F)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+09 </strong></td>
+		</tr>
+		<tr>
+			<td>EMU of current (abampere)</td>
+			<td>ampere (A)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td>EMU of electric potential (abvolt)</td>
+			<td>volt (V)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-08 </strong></td>
+		</tr>
+		<tr>
+			<td>EMU of inductance (abhenry)</td>
+			<td>henry (H)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-09 </strong></td>
+		</tr>
+		<tr>
+			<td>EMU of resistance (abohm)</td>
+			<td>ohm (Ω)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-09 </strong></td>
+		</tr>
+		<tr>
+			<td>erg (erg)</td>
+			<td>joule (J)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-07 </strong></td>
+		</tr>
+		<tr>
+			<td>erg per second (erg/s)</td>
+			<td>watt (W)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-07 </strong></td>
+		</tr>
+		<tr>
+			<td>erg per square centimeter second <nobr>[erg/(cm<sup>2</sup> · s)]</nobr></td>
+			<td>watt per square meter <nobr>(W/m<sup>2</sup>)</nobr></td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-03 </strong></td>
+		</tr>
+		<tr>
+			<td>ESU of capacitance (statfarad)</td>
+			<td>farad (F)</td>
+			<td>1.112 650</td>
+			<td>E-12</td>
+		</tr>
+		<tr>
+			<td>ESU of current (statampere)</td>
+			<td>ampere (A)</td>
+			<td>3.335 641</td>
+			<td>E-10</td>
+		</tr>
+		<tr>
+			<td>ESU of electric potential (statvolt)</td>
+			<td>volt (V)</td>
+			<td>2.997 925</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>ESU of inductance (stathenry)</td>
+			<td>henry (H)</td>
+			<td>8.987 552</td>
+			<td>E+11</td>
+		</tr>
+		<tr>
+			<td>ESU of resistance (statohm)</td>
+			<td>ohm (Ω)</td>
+			<td>8.987 552</td>
+			<td>E+11</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="F"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>F</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>faraday (based on carbon 12)</td>
+			<td>coulomb (C)</td>
+			<td>9.648 531</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>fathom (based on U.S. survey foot) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f07"><sup>7</sup></a></td>
+			<td>meter (m)</td>
+			<td>1.828 804</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>fermi</td>
+			<td>meter (m)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-15 </strong></td>
+		</tr>
+		<tr>
+			<td>fermi</td>
+			<td>femtometer (fm)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>fluid ounce (U.S.) (fl oz)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>2.957 353</td>
+			<td>E-05</td>
+		</tr>
+		<tr>
+			<td>fluid ounce (U.S.) (fl oz)</td>
+			<td>milliliter (mL)</td>
+			<td>2.957 353</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>foot (ft)</td>
+			<td>meter (m)</td>
+			<td><strong>3.048</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td>foot (U.S. survey) (ft) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f07"><sup>7</sup></a></td>
+			<td>meter (m)</td>
+			<td>3.048 006</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>footcandle</td>
+			<td>lux (lx)</td>
+			<td>1.076 391</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>footlambert</td>
+			<td>candela per square meter (cd/m<sup>2</sup>)</td>
+			<td>3.426 259</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>foot of mercury, conventional (ftHg) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>4.063 666</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>foot of mercury, conventional (ftHg) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>kilopascal (kPa)</td>
+			<td>4.063 666</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>foot of water (39.2 °F) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>2.988 98</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>foot of water (39.2 °F) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>kilopascal (kPa)</td>
+			<td>2.988 98</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>foot of water, conventional (ftH<sub>2</sub>O) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>2.989 067</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>foot of water, conventional (ftH<sub>2</sub>O) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>kilopascal (kPa)</td>
+			<td>2.989 067</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>foot per hour (ft/h)</td>
+			<td>meter per second (m/s)</td>
+			<td>8.466 667</td>
+			<td>E-05</td>
+		</tr>
+		<tr>
+			<td>foot per minute (ft/min)</td>
+			<td>meter per second (m/s)</td>
+			<td><strong>5.08</strong></td>
+			<td><strong>E-03 </strong></td>
+		</tr>
+		<tr>
+			<td>foot per second (ft/s)</td>
+			<td>meter per second (m/s)</td>
+			<td><strong>3.048</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td>foot per second squared (ft/s<sup>2</sup>)</td>
+			<td>meter per second squared (m/s<sup>2</sup>)</td>
+			<td><strong>3.048</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td>foot poundal</td>
+			<td>joule (J)</td>
+			<td>4.214 011</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>foot pound-force (ft · lbf)</td>
+			<td>joule (J)</td>
+			<td>1.355 818</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>foot pound-force per hour (ft · lbf/h)</td>
+			<td>watt (W)</td>
+			<td>3.766 161</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>foot pound-force per minute (ft · lbf/min)</td>
+			<td>watt (W)</td>
+			<td>2.259 697</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>foot pound-force per second (ft · lbf/s)</td>
+			<td>watt (W)</td>
+			<td>1.355 818</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>foot to the fourth power (ft<sup>4</sup>) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f16"><sup>16</sup></a></td>
+			<td>meter to the fourth power (m<sup>4</sup>)</td>
+			<td>8.630 975</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>franklin (Fr)</td>
+			<td>coulomb (C)</td>
+			<td>3.335 641</td>
+			<td>E-10</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="G"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>G</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>gal (Gal)</td>
+			<td>meter per second squared (m/s<sup>2</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>gallon <nobr>[Canadian and U.K. (Imperial)]</nobr> (gal)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td><strong>4.546 09</strong></td>
+			<td><strong>E-03 </strong></td>
+		</tr>
+		<tr>
+			<td>gallon <nobr>[Canadian and U.K. (Imperial)]</nobr> (gal)</td>
+			<td>liter (L)</td>
+			<td><strong>4.546 09</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>gallon (U.S.) (gal)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>3.785 412</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>gallon (U.S.) (gal)</td>
+			<td>liter (L)</td>
+			<td>3.785 412</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>gallon (U.S.) per day (gal/d)</td>
+			<td>cubic meter per second (m<sup>3</sup>/s)</td>
+			<td>4.381 264</td>
+			<td>E-08</td>
+		</tr>
+		<tr>
+			<td>gallon (U.S.) per day (gal/d)</td>
+			<td>liter per second (L/s)</td>
+			<td>4.381 264</td>
+			<td>E-05</td>
+		</tr>
+		<tr>
+			<td>gallon (U.S.) per horsepower hour <nobr>[gal/(hp · h)]</nobr></td>
+			<td>cubic meter per joule (m<sup>3</sup>/J)</td>
+			<td>1.410 089</td>
+			<td>E-09</td>
+		</tr>
+		<tr>
+			<td>gallon (U.S.) per horsepower hour <nobr>[gal/(hp · h)]</nobr></td>
+			<td>liter per joule (L/J)</td>
+			<td>1.410 089</td>
+			<td>E-06</td>
+		</tr>
+		<tr>
+			<td>gallon (U.S.) per minute (gpm) (gal/min)</td>
+			<td>cubic meter per second (m<sup>3</sup>/s)</td>
+			<td>6.309 020</td>
+			<td>E-05</td>
+		</tr>
+		<tr>
+			<td>gallon (U.S.) per minute (gpm) (gal/min)</td>
+			<td>liter per second (L/s)</td>
+			<td>6.309 020</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>gamma (γ)</td>
+			<td>tesla (T)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-09 </strong></td>
+		</tr>
+		<tr>
+			<td>gauss (Gs, G)</td>
+			<td>tesla (T)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-04 </strong></td>
+		</tr>
+		<tr>
+			<td>gilbert (Gi)</td>
+			<td>ampere (A)</td>
+			<td>7.957 747</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>gill <nobr>[Canadian and U.K. (Imperial)]</nobr> (gi)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>1.420 653</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>gill <nobr>[Canadian and U.K. (Imperial)]</nobr> (gi)</td>
+			<td>liter (L)</td>
+			<td>1.420 653</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>gill (U.S.) (gi)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>1.182 941</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>gill (U.S.) (gi)</td>
+			<td>liter (L)</td>
+			<td>1.182 941</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>gon (also called grade) (gon)</td>
+			<td>radian (rad)</td>
+			<td>1.570 796</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>gon (also called grade) (gon)</td>
+			<td>degree (angle) (°)</td>
+			<td><strong>9.0</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td>grain (gr)</td>
+			<td>kilogram (kg)</td>
+			<td><strong>6.479 891</strong></td>
+			<td><strong>E-05 </strong></td>
+		</tr>
+		<tr>
+			<td>grain (gr)</td>
+			<td>milligram (mg)</td>
+			<td><strong>6.479 891</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td>grain per gallon (U.S.) (gr/gal)</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>1.711 806</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>grain per gallon (U.S.) (gr/gal)</td>
+			<td>milligram per liter (mg/L)</td>
+			<td>1.711 806</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>gram-force per square centimeter (gf/cm<sup>2</sup>)</td>
+			<td>pascal (Pa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td><em>gram per cubic centimeter</em> (g/cm<sup>3</sup>)</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="H"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>H</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td><em>hectare</em> (ha)</td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>horsepower <nobr>(550 ft · lbf/s)</nobr> (hp)</td>
+			<td>watt (W)</td>
+			<td>7.456 999</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>horsepower (boiler)</td>
+			<td>watt (W)</td>
+			<td>9.809 50</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>horsepower (electric)</td>
+			<td>watt (W)</td>
+			<td><strong>7.46</strong></td>
+			<td><strong>E+02 </strong></td>
+		</tr>
+		<tr>
+			<td>horsepower (metric)</td>
+			<td>watt (W)</td>
+			<td>7.354 988</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>horsepower (U.K.)</td>
+			<td>watt (W)</td>
+			<td>7.4570</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>horsepower (water)</td>
+			<td>watt (W)</td>
+			<td>7.460 43</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td><em>hour</em> (h)</td>
+			<td>second (s)</td>
+			<td><strong>3.6</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>hour (sidereal)</td>
+			<td>second (s)</td>
+			<td>3.590 170</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>hundredweight (long, 112 lb)</td>
+			<td>kilogram (kg)</td>
+			<td>5.080 235</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>hundredweight (short, 100 lb)</td>
+			<td>kilogram (kg)</td>
+			<td>4.535 924</td>
+			<td>E+01</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="I"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>I</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>inch (in)</td>
+			<td>meter (m)</td>
+			<td><strong>2.54</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>inch (in)</td>
+			<td>centimeter (cm)</td>
+			<td><strong>2.54</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>inch of mercury (32 °F) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>3.386 38</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>inch of mercury (32 °F) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>kilopascal (kPa)</td>
+			<td>3.386 38</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>inch of mercury (60 °F) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>3.376 85</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>inch of mercury (60 °F) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>kilopascal (kPa)</td>
+			<td>3.376 85</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>inch of mercury, conventional (inHg) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>3.386 389</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>inch of mercury, conventional (inHg) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>kilopascal (kPa)</td>
+			<td>3.386 389</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>inch of water (39.2 °F) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>2.490 82</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>inch of water (60 °F) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>2.4884</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>inch of water, conventional (inH<sub>2</sub>O) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>2.490 889</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>inch per second (in/s)</td>
+			<td>meter per second (m/s)</td>
+			<td><strong>2.54</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>inch per second squared (in/s<sup>2</sup>)</td>
+			<td>meter per second squared (m/s<sup>2</sup>)</td>
+			<td><strong>2.54</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>inch to the fourth power (in<sup>4</sup>) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f16"><sup>16</sup></a></td>
+			<td>meter to the fourth power (m<sup>4</sup>)</td>
+			<td>4.162 314</td>
+			<td>E-07</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="K"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>K</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>kayser (K)</td>
+			<td>reciprocal meter (m<sup>-1</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+02 </strong></td>
+		</tr>
+		<tr>
+			<td><em>kelvin</em> (K)</td>
+			<td>degree Celsius (°C)</td>
+			<td colspan="2"><em>t</em>/°C&nbsp;=&nbsp;<em>T</em>/K&nbsp;-&nbsp;<strong>273.15</strong></td>
+		</tr>
+		<tr>
+			<td>kilocalorie<sub>IT</sub> (kcal<sub>IT</sub>)</td>
+			<td>joule (J)</td>
+			<td><strong>4.1868</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>kilocalorie<sub>th</sub> (kcal<sub>th</sub>)</td>
+			<td>joule (J)</td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>kilocalorie (mean) (kcal)</td>
+			<td>joule (J)</td>
+			<td>4.190 02</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>kilocalorie<sub>th</sub> per minute (kcal<sub>th</sub>/min)</td>
+			<td>watt (W)</td>
+			<td>6.973 333</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>kilocalorie<sub>th</sub> per second (kcal<sub>th</sub>/s)</td>
+			<td>watt (W)</td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>kilogram-force (kgf)</td>
+			<td>newton (N)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>kilogram-force meter (kgf · m)</td>
+			<td>newton meter (N · m)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>kilogram-force per square centimeter (kgf/cm<sup>2</sup>)</td>
+			<td>pascal (Pa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>kilogram-force per square centimeter (kgf/cm<sup>2</sup>)</td>
+			<td>kilopascal (kPa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td>kilogram-force per square meter (kgf/m<sup>2</sup>)</td>
+			<td>pascal (Pa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>kilogram-force per square millimeter (kgf/mm<sup>2</sup>)</td>
+			<td>pascal (Pa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+06 </strong></td>
+		</tr>
+		<tr>
+			<td>kilogram-force per square millimeter (kgf/mm<sup>2</sup>)</td>
+			<td>megapascal (MPa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>kilogram-force second squared per meter (kgf · s<sup>2</sup>/m)</td>
+			<td>kilogram (kg)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td><em>kilometer per hour</em> (km/h)</td>
+			<td>meter per second (m/s)</td>
+			<td>2.777 778</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>kilopond (kilogram-force) (kp)</td>
+			<td>newton (N)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td><em>kilowatt hour</em> (kW · h)</td>
+			<td>joule (J)</td>
+			<td><strong>3.6</strong></td>
+			<td><strong>E+06 </strong></td>
+		</tr>
+		<tr>
+			<td><em>kilowatt hour</em> (kW · h)</td>
+			<td>megajoule (MJ)</td>
+			<td><strong>3.6</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>kip (1 kip= 1000 lbf)</td>
+			<td>newton (N)</td>
+			<td>4.448 222</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>kip (1 kip= 1000 lbf)</td>
+			<td>kilonewton (kN)</td>
+			<td>4.448 222</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>kip per square inch (ksi) (kip/in<sup>2</sup>)</td>
+			<td>pascal (Pa)</td>
+			<td>6.894 757</td>
+			<td>E+06</td>
+		</tr>
+		<tr>
+			<td>kip per square inch (ksi) (kip/in<sup>2</sup>)</td>
+			<td>kilopascal (kPa)</td>
+			<td>6.894 757</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td><em>knot</em> (nautical mile per hour)</td>
+			<td>meter per second (m/s)</td>
+			<td>5.144 444</td>
+			<td>E-01</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="L"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>L</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>lambert <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f17"><sup>17</sup></a></td>
+			<td>candela per square meter (cd/m<sup>2</sup>)</td>
+			<td>3.183 099</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>langley (cal<sub>th</sub>/cm<sup>2</sup>)</td>
+			<td>joule per square meter (J/m<sup>2</sup>)</td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>light year (l.y.) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f18"><sup>18</sup></a></td>
+			<td>meter (m)</td>
+			<td>9.460 73</td>
+			<td>E+15</td>
+		</tr>
+		<tr>
+			<td><em>liter</em> (L) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f19"><sup>19</sup></a></td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-03 </strong></td>
+		</tr>
+		<tr>
+			<td>lumen per square foot (lm/ft<sup>2</sup>)</td>
+			<td>lux (lx)</td>
+			<td>1.076 391</td>
+			<td>E+01</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="M"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>M</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>maxwell (Mx)</td>
+			<td>weber (Wb)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-08 </strong></td>
+		</tr>
+		<tr>
+			<td>mho</td>
+			<td>siemens (S)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>microinch</td>
+			<td>meter (m)</td>
+			<td><strong>2.54</strong></td>
+			<td><strong>E-08 </strong></td>
+		</tr>
+		<tr>
+			<td>microinch</td>
+			<td>micrometer (μm)</td>
+			<td><strong>2.54</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>micron (μ)</td>
+			<td>meter (m)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-06 </strong></td>
+		</tr>
+		<tr>
+			<td>micron (μ)</td>
+			<td>micrometer (μm)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>mil (0.001 in)</td>
+			<td>meter (m)</td>
+			<td><strong>2.54</strong></td>
+			<td><strong>E-05 </strong></td>
+		</tr>
+		<tr>
+			<td>mil (0.001 in)</td>
+			<td>millimeter (mm)</td>
+			<td><strong>2.54</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>mil (angle)</td>
+			<td>radian (rad)</td>
+			<td>9.817 477</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>mil (angle)</td>
+			<td>degree (°)</td>
+			<td><strong>5.625</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>mile (mi)</td>
+			<td>meter (m)</td>
+			<td><strong>1.609 344</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>mile (mi)</td>
+			<td>kilometer (km)</td>
+			<td><strong>1.609 344</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>mile (based on U.S. survey foot) (mi) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f07"><sup>7</sup></a></td>
+			<td>meter (m)</td>
+			<td>1.609 347</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>mile (based on U.S. survey foot) (mi) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f07"><sup>7</sup></a></td>
+			<td>kilometer (km)</td>
+			<td>1.609 347</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td><em>mile, nautical</em> <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f20"><sup>20</sup></a></td>
+			<td>meter (m)</td>
+			<td><strong>1.852</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>mile per gallon (U.S.) (mpg) (mi/gal)</td>
+			<td>meter per cubic meter (m/m<sup>3</sup>)</td>
+			<td>4.251 437</td>
+			<td>E+05</td>
+		</tr>
+		<tr>
+			<td>mile per gallon (U.S.) (mpg) (mi/gal)</td>
+			<td>kilometer per liter (km/L)</td>
+			<td>4.251 437</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>mile per gallon (U.S.) (mpg) (mi/gal) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f21"><sup>21</sup></a></td>
+			<td>liter per 100&nbsp;kilometer (L/100&nbsp;km)</td>
+			<td colspan="2">divide&nbsp;235.215 by number of miles per&nbsp;gallon</td>
+		</tr>
+		<tr>
+			<td>mile per&nbsp;hour (mi/h)</td>
+			<td>meter per second (m/s)</td>
+			<td><strong>4.4704</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td>mile per hour (mi/h)</td>
+			<td>kilometer per hour (km/h)</td>
+			<td><strong>1.609 344</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>mile per minute (mi/min)</td>
+			<td>meter per second (m/s)</td>
+			<td><strong>2.682 24</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td>mile per second (mi/s)</td>
+			<td>meter per second (m/s)</td>
+			<td><strong>1.609 344</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>millibar (mbar)</td>
+			<td>pascal (Pa)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+02 </strong></td>
+		</tr>
+		<tr>
+			<td>millibar (mbar)</td>
+			<td>kilopascal (kPa)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td><em>millimeter of mercury</em>, conventional (mmHg) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td>1.333 224</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>millimeter of water, conventional (mm H<sub>2</sub>O) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f12"><sup>12</sup></a></td>
+			<td>pascal (Pa)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+00</strong></td>
+		</tr>
+		<tr>
+			<td><em>minute</em> (angle) (′)</td>
+			<td>radian (rad)</td>
+			<td>2.908 882</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td><em>minute</em> (min)</td>
+			<td>second (s)</td>
+			<td><strong>6.0</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td>minute (sidereal)</td>
+			<td>second (s)</td>
+			<td>5.983 617</td>
+			<td>E+01</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="O"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>O</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>oersted (Oe)</td>
+			<td>ampere per meter (A/m)</td>
+			<td>7.957 747</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td><em>ohm centimeter</em> (Ω · cm)</td>
+			<td>ohm meter (Ω · m)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>ohm circular-mil per foot</td>
+			<td>ohm meter (Ω · m)</td>
+			<td>1.662 426</td>
+			<td>E-09</td>
+		</tr>
+		<tr>
+			<td>ohm circular-mil per foot</td>
+			<td>ohm square millimeter per meter (Ω · mm<sup>2</sup>/m)</td>
+			<td>1.662 426</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) (oz)</td>
+			<td>kilogram (kg)</td>
+			<td>2.834 952</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) (oz)</td>
+			<td>gram (g)</td>
+			<td>2.834 952</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>ounce (troy or apothecary) (oz)</td>
+			<td>kilogram (kg)</td>
+			<td>3.110 348</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>ounce (troy or apothecary) (oz)</td>
+			<td>gram (g)</td>
+			<td>3.110 348</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>ounce <nobr>[Canadian and U.K. fluid (Imperial)]</nobr> (fl oz)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>2.841 306</td>
+			<td>E-05</td>
+		</tr>
+		<tr>
+			<td>ounce <nobr>[Canadian and U.K. fluid (Imperial)]</nobr> (fl oz)</td>
+			<td>milliliter (mL)</td>
+			<td>2.841 306</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>ounce (U.S. fluid) (fl oz)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>2.957 353</td>
+			<td>E-05</td>
+		</tr>
+		<tr>
+			<td>ounce (U.S. fluid) (fl oz)</td>
+			<td>milliliter (mL)</td>
+			<td>2.957 353</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois)-force (ozf)</td>
+			<td>newton (N)</td>
+			<td>2.780 139</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois)-force inch (ozf · in)</td>
+			<td>newton meter (N · m)</td>
+			<td>7.061 552</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois)-force inch (ozf · in)</td>
+			<td>millinewton meter (mN · m)</td>
+			<td>7.061 552</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) per cubic inch (oz/in<sup>3</sup>)</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>1.729 994</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) per gallon <nobr>[Canadian and U.K. (Imperial)]</nobr> (oz/gal)</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>6.236 023</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) per gallon <nobr>[Canadian and U.K. (Imperial)]</nobr> (oz/gal)</td>
+			<td>gram per liter (g/L)</td>
+			<td>6.236 023</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) per gallon (U.S.) (oz/gal)</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>7.489 152</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) per gallon (U.S.) (oz/gal)</td>
+			<td>gram per liter (g/L)</td>
+			<td>7.489 152</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) per square foot (oz/ft<sup>2</sup>)</td>
+			<td>kilogram per square meter (kg/m<sup>2</sup>)</td>
+			<td>3.051 517</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) per square inch (oz/in<sup>2</sup>)</td>
+			<td>kilogram per square meter (kg/m<sup>2</sup>)</td>
+			<td>4.394 185</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>ounce (avoirdupois) per square yard (oz/yd<sup>2</sup>)</td>
+			<td>kilogram per square meter (kg/m<sup>2</sup>)</td>
+			<td>3.390 575</td>
+			<td>E-02</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="P"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>P</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>parsec (pc)</td>
+			<td>meter (m)</td>
+			<td>3.085 678</td>
+			<td>E+16</td>
+		</tr>
+		<tr>
+			<td>peck (U.S.) (pk)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>8.809 768</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>peck (U.S.) (pk)</td>
+			<td>liter (L)</td>
+			<td>8.809 768</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pennyweight (dwt)</td>
+			<td>kilogram (kg)</td>
+			<td>1.555 174</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>pennyweight (dwt)</td>
+			<td>gram (g)</td>
+			<td>1.555 174</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>perm (0 °C)</td>
+			<td>kilogram per pascal second square meter <nobr>[kg/(Pa · s · m<sup>2</sup>)]</nobr></td>
+			<td>5.721 35</td>
+			<td>E-11</td>
+		</tr>
+		<tr>
+			<td>perm (23 °C)</td>
+			<td>kilogram per pascal second square meter <nobr>[kg/(Pa · s · m<sup>2</sup>)]</nobr></td>
+			<td>5.74525</td>
+			<td>E-11</td>
+		</tr>
+		<tr>
+			<td>perm inch (0 °C)</td>
+			<td>kilogram per pascal second meter <nobr>[kg/(Pa·s·m)]</nobr></td>
+			<td>1.45322</td>
+			<td>E-12</td>
+		</tr>
+		<tr>
+			<td>perm inch (23 °C)</td>
+			<td>kilogram per pascal second meter <nobr>[kg/(Pa·s·m)]</nobr></td>
+			<td>1.45929</td>
+			<td>E-12</td>
+		</tr>
+		<tr>
+			<td>phot (ph)</td>
+			<td>lux (lx)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>pica (computer) (1/6 in)</td>
+			<td>meter (m)</td>
+			<td>4.233 333</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>pica (computer) (1/6 in)</td>
+			<td>millimeter (mm)</td>
+			<td>4.233 333</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pica (printer's)</td>
+			<td>meter (m)</td>
+			<td>4.217 518</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>pica (printer's)</td>
+			<td>millimeter (mm)</td>
+			<td>4.217 518</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pint (U.S. dry) (dry pt)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>5.506 105</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>pint (U.S. dry) (dry pt)</td>
+			<td>liter (L)</td>
+			<td>5.506 105</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>pint (U.S. liquid) (liq pt)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>4.731 765</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>pint (U.S. liquid) (liq pt)</td>
+			<td>liter (L)</td>
+			<td>4.731 765</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>point (computer) (1/72 in)</td>
+			<td>meter (m)</td>
+			<td>3.527 778</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>point (computer) (1/72 in)</td>
+			<td>millimeter (mm)</td>
+			<td>3.527 778</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>point (printer's)</td>
+			<td>meter (m)</td>
+			<td>3.514 598</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>point (printer's)</td>
+			<td>millimeter (mm)</td>
+			<td>3.514 598</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>poise (P)</td>
+			<td>pascal second (Pa · s)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td>pound (avoirdupois) (lb)&nbsp;<a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f22"><sup>22</sup></a></td>
+			<td>kilogram (kg)</td>
+			<td>4.535 924</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>pound (troy or apothecary) (lb)</td>
+			<td>kilogram (kg)</td>
+			<td>3.732 417</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>poundal</td>
+			<td>newton (N)</td>
+			<td>1.382 550</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>poundal per square foot</td>
+			<td>pascal (Pa)</td>
+			<td>1.488 164</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>poundal second per square foot</td>
+			<td>pascal second (Pa · s)</td>
+			<td>1.488 164</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pound foot squared <nobr>(lb · ft<sup>2</sup>)</nobr></td>
+			<td>kilogram meter squared <nobr>(kg · m<sup>2</sup>)</nobr></td>
+			<td>4.214 011</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>pound-force (lbf)&nbsp;<a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f23"><sup>23</sup></a></td>
+			<td>newton (N)</td>
+			<td>4.448 222</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pound-force foot (lbf · ft)</td>
+			<td>newton meter (N · m)</td>
+			<td>1.355 818</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pound-force foot per inch (lbf · ft/in)</td>
+			<td>newton meter per meter (N · m/m)</td>
+			<td>5.337 866</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>pound-force inch (lbf · in)</td>
+			<td>newton meter (N · m)</td>
+			<td>1.129 848</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>pound-force inch per inch (lbf · in/in)</td>
+			<td>newton meter per meter (N · m/m)</td>
+			<td>4.448 222</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pound-force per foot (lbf/ft)</td>
+			<td>newton per meter (N/m)</td>
+			<td>1.459 390</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>pound-force per inch (lbf/in)</td>
+			<td>newton per meter (N/m)</td>
+			<td>1.751 268</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>pound-force per pound (lbf/lb) (thrust to mass ratio)</td>
+			<td>newton per kilogram (N/kg)</td>
+			<td><strong>9.806 65</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>pound-force per square foot <nobr>(lbf/ft<sup>2</sup>)</nobr></td>
+			<td>pascal (Pa)</td>
+			<td>4.788 026</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>pound-force per square inch (psi) <nobr>(lbf/in<sup>2</sup>)</nobr></td>
+			<td>pascal (Pa)</td>
+			<td>6.894 757</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>pound-force per square inch (psi) <nobr>(lbf/in<sup>2</sup>)</nobr></td>
+			<td>kilopascal (kPa)</td>
+			<td>6.894 757</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pound-force second per square foot <nobr>(lbf · s/ft<sup>2</sup>)</nobr></td>
+			<td>pascal second (Pa · s)</td>
+			<td>4.788 026</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>pound-force second per square inch <nobr>(lbf · s/in<sup>2</sup>)</nobr></td>
+			<td>pascal second (Pa · s)</td>
+			<td>6.894 757</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>pound inch squared <nobr>(lb · in<sup>2</sup>)</nobr></td>
+			<td>kilogram meter squared <nobr>(kg ·m<sup>2</sup>)</nobr></td>
+			<td>2.926 397</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>pound per cubic foot <nobr>(lb/ft<sup>3</sup>)</nobr></td>
+			<td>kilogram per cubic meter <nobr>(kg/m<sup>3</sup>)</nobr></td>
+			<td>1.601 846</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>pound per cubic inch (lb/in<sup>3</sup>)</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>2.767 990</td>
+			<td>E+04</td>
+		</tr>
+		<tr>
+			<td>pound per cubic yard (lb/yd<sup>3</sup>)</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>5.932 764</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>pound per foot (lb/ft)</td>
+			<td>kilogram per meter (kg/m)</td>
+			<td>1.488 164</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pound per foot hour <nobr>[lb/(ft · h)]</nobr></td>
+			<td>pascal second (Pa · s)</td>
+			<td>4.133 789</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>pound per foot second <nobr>[lb/(ft · s)]</nobr></td>
+			<td>pascal second (Pa · s)</td>
+			<td>1.488 164</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pound per gallon <nobr>[Canadian and U.K. (Imperial)]</nobr> (lb/gal)</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>9.977 637</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>pound per gallon <nobr>[Canadian and U.K. (Imperial)]</nobr> (lb/gal)</td>
+			<td>kilogram per liter (kg/L)</td>
+			<td>9.977 637</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>pound per gallon (U.S.) (lb/gal)</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>1.198 264</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>pound per gallon (U.S.) (lb/gal)</td>
+			<td>kilogram per liter (kg/L)</td>
+			<td>1.198 264</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>pound per horsepower hour <nobr>[lb/(hp · h)]</nobr></td>
+			<td>kilogram per joule (kg/J)</td>
+			<td>1.689 659</td>
+			<td>E-07</td>
+		</tr>
+		<tr>
+			<td>pound per hour (lb/h)</td>
+			<td>kilogram per second (kg/s)</td>
+			<td>1.259 979</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>pound per inch (lb/in)</td>
+			<td>kilogram per meter (kg/m)</td>
+			<td>1.785 797</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>pound per minute (lb/min)</td>
+			<td>kilogram per second (kg/s)</td>
+			<td>7.559 873</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>pound per second (lb/s)</td>
+			<td>kilogram per second (kg/s)</td>
+			<td>4.535 924</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>pound per square foot (lb/ft<sup>2</sup>)</td>
+			<td>kilogram per square meter (kg/m<sup>2</sup>)</td>
+			<td>4.882 428</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>pound per square inch (<em>not</em> pound-force) (lb/in<sup>2</sup>)</td>
+			<td>kilogram per square meter (kg/m<sup>2</sup>)</td>
+			<td>7.030 696</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>pound per yard (lb/yd)</td>
+			<td>kilogram per meter (kg/m)</td>
+			<td>4.960 546</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>psi (pound-force per square inch) (lbf/in<sup>2</sup>)</td>
+			<td>pascal (Pa)</td>
+			<td>6.894 757</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>psi (pound-force per square inch) (lbf/in<sup>2</sup>)</td>
+			<td>kilopascal (kPa)</td>
+			<td>6.894 757</td>
+			<td>E+00</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="Q"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>Q</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>quad (10<sup>15</sup> Btu<sub>IT</sub>)&nbsp;<a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f11"><sup>11</sup></a></td>
+			<td>joule (J)</td>
+			<td>1.055 056</td>
+			<td>E+18</td>
+		</tr>
+		<tr>
+			<td>quart (U.S. dry) (dry qt)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>1.101 221</td>
+			<td>E-03</td>
+		</tr>
+		<tr>
+			<td>quart (U.S. dry) (dry qt)</td>
+			<td>liter (L)</td>
+			<td>1.101 221</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>quart (U.S. liquid) (liq qt)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>9.463 529</td>
+			<td>E-04</td>
+		</tr>
+		<tr>
+			<td>quart (U.S. liquid) (liq qt)</td>
+			<td>liter (L)</td>
+			<td>9.463 529</td>
+			<td>E-01</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="R"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>R</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td><em>rad</em> (absorbed dose) (rad)</td>
+			<td>gray (Gy)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td><em>rem</em> (rem)</td>
+			<td>sievert (Sv)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>revolution (r)</td>
+			<td>radian (rad)</td>
+			<td>6.283 185</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>revolution per minute (rpm) (r/min)</td>
+			<td>radian per second (rad/s)</td>
+			<td>1.047 198</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>rhe</td>
+			<td>reciprocal pascal second <nobr>(Pa · s)<sup>-1</sup></nobr></td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td>rod (based on U.S. survey foot) (rd)&nbsp;<a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f07"><sup>7</sup></a></td>
+			<td>meter (m)</td>
+			<td>5.029 210</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td><em>roentgen</em> (R)</td>
+			<td>coulomb per kilogram (C/kg)</td>
+			<td><strong>2.58</strong></td>
+			<td><strong>E-04</strong></td>
+		</tr>
+		<tr>
+			<td>rpm (revolution per minute) (r/min)</td>
+			<td>radian per second (rad/s)</td>
+			<td>1.047 198</td>
+			<td>E-01</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="S"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>S</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td><em>second</em> (angle) (″)</td>
+			<td>radian (rad)</td>
+			<td>4.848 137</td>
+			<td>E-06</td>
+		</tr>
+		<tr>
+			<td>second (sidereal)</td>
+			<td>second (s)</td>
+			<td>9.972 696</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>shake</td>
+			<td>second (s)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-08 </strong></td>
+		</tr>
+		<tr>
+			<td>shake</td>
+			<td>nanosecond (ns)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+01</strong></td>
+		</tr>
+		<tr>
+			<td>slug (slug)</td>
+			<td>kilogram (kg)</td>
+			<td>1.459 390</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>slug per cubic foot <nobr>(slug/ft<sup>3</sup>)</nobr></td>
+			<td>kilogram per cubic meter <nobr>(kg/m<sup>3</sup>)</nobr></td>
+			<td>5.153 788</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>slug per foot second <nobr>[slug/(ft · s)]</nobr></td>
+			<td>pascal second <nobr>(Pa · s)</nobr></td>
+			<td>4.788 026</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>square foot (ft<sup>2</sup>)</td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td><strong>9.290 304</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>square foot per hour (ft<sup>2</sup>/h)</td>
+			<td>square meter per second (m<sup>2</sup>/s)</td>
+			<td><strong>2.580 64</strong></td>
+			<td><strong>E-05 </strong></td>
+		</tr>
+		<tr>
+			<td>square foot per second (ft<sup>2</sup>/s)</td>
+			<td>square meter per second (m<sup>2</sup>/s)</td>
+			<td><strong>9.290 304</strong></td>
+			<td><strong>E-02 </strong></td>
+		</tr>
+		<tr>
+			<td>square inch (in<sup>2</sup>)</td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td><strong>6.4516</strong></td>
+			<td><strong>E-04 </strong></td>
+		</tr>
+		<tr>
+			<td>square inch (in<sup>2</sup>)</td>
+			<td>square centimeter (cm<sup>2</sup>)</td>
+			<td><strong>6.4516</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>square mile (mi<sup>2</sup>)</td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td>2.589 988</td>
+			<td>E+06</td>
+		</tr>
+		<tr>
+			<td>square mile (mi<sup>2</sup>)</td>
+			<td>square kilometer (km<sup>2</sup>)</td>
+			<td>2.589 988</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>square mile (based on U.S. survey foot) (mi<sup>2</sup>)&nbsp;<a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f07"><sup>7</sup></a></td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td>2.589 998</td>
+			<td>E+06</td>
+		</tr>
+		<tr>
+			<td>square mile (based on U.S. survey foot) (mi<sup>2</sup>)&nbsp;<a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f07"><sup>7</sup></a></td>
+			<td>square kilometer (km<sup>2</sup>)</td>
+			<td>2.589 998</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>square yard (yd<sup>2</sup>)</td>
+			<td>square meter (m<sup>2</sup>)</td>
+			<td>8.361 274</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>statampere</td>
+			<td>ampere (A)</td>
+			<td>3.335 641</td>
+			<td>E-10</td>
+		</tr>
+		<tr>
+			<td>statcoulomb</td>
+			<td>coulomb (C)</td>
+			<td>3.335 641</td>
+			<td>E-10</td>
+		</tr>
+		<tr>
+			<td>statfarad</td>
+			<td>farad (F)</td>
+			<td>1.112 650</td>
+			<td>E-12</td>
+		</tr>
+		<tr>
+			<td>stathenry</td>
+			<td>henry (H)</td>
+			<td>8.987 552</td>
+			<td>E+11</td>
+		</tr>
+		<tr>
+			<td>statmho</td>
+			<td>siemens (S)</td>
+			<td>1.112 650</td>
+			<td>E-12</td>
+		</tr>
+		<tr>
+			<td>statohm</td>
+			<td>ohm (Ω)</td>
+			<td>8.987 552</td>
+			<td>E+11</td>
+		</tr>
+		<tr>
+			<td>statvolt</td>
+			<td>volt (V)</td>
+			<td>2.997 925</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>stere (st)</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+		<tr>
+			<td>stilb (sb)</td>
+			<td>candela per square meter (cd/m<sup>2</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>stokes (St)</td>
+			<td>meter squared per second (m<sup>2</sup>/s)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-04 </strong></td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="T"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>T</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>tablespoon</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>1.478 676</td>
+			<td>E-05</td>
+		</tr>
+		<tr>
+			<td>tablespoon</td>
+			<td>milliliter (mL)</td>
+			<td>1.478 676</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>teaspoon</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>4.928 922</td>
+			<td>E-06</td>
+		</tr>
+		<tr>
+			<td>teaspoon</td>
+			<td>milliliter (mL)</td>
+			<td>4.928 922</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>tex</td>
+			<td>kilogram per meter (kg/m)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E-06 </strong></td>
+		</tr>
+		<tr>
+			<td>therm (EC) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f24"><sup>24</sup></a></td>
+			<td>joule (J)</td>
+			<td><strong>1.055 06</strong></td>
+			<td><strong>E+08 </strong></td>
+		</tr>
+		<tr>
+			<td>therm (U.S.) <a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f24"><sup>24</sup></a></td>
+			<td>joule (J)</td>
+			<td><strong>1.054 804</strong></td>
+			<td><strong>E+08 </strong></td>
+		</tr>
+		<tr>
+			<td>ton, assay (AT)</td>
+			<td>kilogram (kg)</td>
+			<td>2.916 667</td>
+			<td>E-02</td>
+		</tr>
+		<tr>
+			<td>ton, assay (AT)</td>
+			<td>gram (g)</td>
+			<td>2.916 667</td>
+			<td>E+01</td>
+		</tr>
+		<tr>
+			<td>ton-force (2000 lbf)</td>
+			<td>newton (N)</td>
+			<td>8.896 443</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>ton-force (2000 lbf)</td>
+			<td>kilonewton (kN)</td>
+			<td>8.896 443</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>ton, long (2240 lb)</td>
+			<td>kilogram (kg)</td>
+			<td>1.016 047</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>ton, long, per cubic yard</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>1.328 939</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td><em>ton, metric</em> (t)</td>
+			<td>kilogram (kg)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>tonne (called "metric ton" in U.S.) (t)</td>
+			<td>kilogram (kg)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td>ton of refrigeration <nobr>(12 000 Btu<sub>IT</sub>/h)</nobr></td>
+			<td>watt (W)</td>
+			<td>3.516 853</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>ton of TNT (energy equivalent)&nbsp;<a href="https://www.nist.gov/physical-measurement-laboratory/nist-guide-si-footnotes#f25"><sup>25</sup></a></td>
+			<td>joule (J)</td>
+			<td><strong>4.184</strong></td>
+			<td><strong>E+09 </strong></td>
+		</tr>
+		<tr>
+			<td>ton, register</td>
+			<td>cubic meter (m<sup>3</sup>)</td>
+			<td>2.831 685</td>
+			<td>E+00</td>
+		</tr>
+		<tr>
+			<td>ton, short (2000 lb)</td>
+			<td>kilogram (kg)</td>
+			<td>9.071 847</td>
+			<td>E+02</td>
+		</tr>
+		<tr>
+			<td>ton, short, per cubic yard</td>
+			<td>kilogram per cubic meter (kg/m<sup>3</sup>)</td>
+			<td>1.186 553</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td>ton, short, per hour</td>
+			<td>kilogram per second (kg/s)</td>
+			<td>2.519 958</td>
+			<td>E-01</td>
+		</tr>
+		<tr>
+			<td>torr (Torr)</td>
+			<td>pascal (Pa)</td>
+			<td>1.333 224</td>
+			<td>E+02</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="U"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>U</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>unit pole</td>
+			<td>weber (Wb)</td>
+			<td>1.256 637</td>
+			<td>E-07</td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="W"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>W</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td><em>watt hour</em> (W · h)</td>
+			<td>joule (J)</td>
+			<td><strong>3.6</strong></td>
+			<td><strong>E+03 </strong></td>
+		</tr>
+		<tr>
+			<td><em>watt per square centimeter</em> (W/cm<sup>2</sup>)</td>
+			<td>watt per square meter (W/m<sup>2</sup>)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+04 </strong></td>
+		</tr>
+		<tr>
+			<td>watt per square inch (W/in<sup>2</sup>)</td>
+			<td>watt per square meter (W/m<sup>2</sup>)</td>
+			<td>1.550 003</td>
+			<td>E+03</td>
+		</tr>
+		<tr>
+			<td><em>watt second</em> (W · s)</td>
+			<td>joule (J)</td>
+			<td><strong>1.0</strong></td>
+			<td><strong>E+00 </strong></td>
+		</tr>
+	</tbody>
+</table>
+
+<p><a href="#top">Return to top</a></p>
+
+<p><a name="Y"></a></p>
+
+<table>
+	<tbody>
+		<tr>
+			<th colspan="4" scope="col"><strong>Y</strong></th>
+		</tr>
+		<tr>
+			<th>To convert from</th>
+			<th>to</th>
+			<th colspan="2">Multiply by</th>
+		</tr>
+		<tr>
+			<td>yard (yd)</td>
+			<td>meter (m)</td>
+			<td><strong>9.144</strong></td>
+			<td><strong>E-01 </strong></td>
+		</tr>
+		<tr>
+			<td><em>year</em> (365 days)</td>
+			<td>second (s)</td>
+			<td><strong>3.1536</strong></td>
+			<td><strong>E+07 </strong></td>
+		</tr>
+		<tr>
+			<td>year (sidereal)</td>
+			<td>second (s)</td>
+			<td>3.155 815</td>
+			<td>E+07</td>
+		</tr>
+		<tr>
+			<td>year (tropical)</td>
+			<td>second (s)</td>
+			<td>3.155 693</td>
+			<td>E+07</td>
+		</tr>
+	</tbody>
+</table>
+  
+  </div>
+        
+  </div>
+  <div
+   class="nist-block"
+>
+  
+    
+      <!-- nist-index-ignore-start -->
+<div data-elastic-exclude="" class="nist-tags">
+<a href="/topic-terms/metrology" hreflang="en">Metrology</a></div>
+<!-- nist-index-ignore-end -->
+
+        
+  </div>
+
+<div
+   class="nist-block"
+>
+  
+    
+      <div class="text-italic font-sans-2xs">
+  Created February 1, 2016, Updated August 18, 2025
+</div>
+        
+  </div>
+
+          </div>
+          
+                  </div>
+      </div>
+    </div>
+  </div>
+
+    
+    <div class="grid-container">
+
+          <div
+               class="nist-page__region nist-page__region--content-bottom"
+            >
+        
+<div
+   class="nist-block"
+>
+  
+    
+          <nav role="navigation" aria-label="Special Publication 811" class="nist-booknav">
+    <ul>
+          <li class="nist-booknav__item nist-booknav__item--prev">
+        <a href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors" rel="prev" title="Go to previous page" class="nist-booknav__link"><svg class="usa-icon " aria-hidden="true">
+  <use href="/libraries/nist-component-library/dist/img/sprite.svg?cache_bust=1784655668255#navigate_before"/>
+</svg>
+ <span>NIST Guide to the SI, Appendix B: Conversion Factors</span></a>
+      </li>
+              <li class="nist-booknav__item nist-booknav__item--next">
+        <a href="/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b9" rel="next" title="Go to next page" class="nist-booknav__link"><span>NIST Guide to the SI, Appendix B.9: Factors for units listed by kind of quantity or field of science</span> <svg class="usa-icon " aria-hidden="true">
+  <use href="/libraries/nist-component-library/dist/img/sprite.svg?cache_bust=1784655668255#navigate_next"/>
+</svg>
+</a>
+      </li>
+        </ul>
+  </nav>
+
+        
+  </div>
+
+      </div>
+    
+  </div>
+  
+</section>
+
+
+        
+  </div>
+
+
+  
+    
+<div class="nist-page-feedback__block">
+  <a
+    class="usa-button usa-button--outline webform-dialog webform-dialog-narrow nist-page-feedback__button"
+    href="/webform/page_feedback?page=https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8&page_title=NIST Guide to the SI, Appendix B.8: Factors for Units Listed Alphabetically&source_entity_type=node&source_entity_id=777676"
+    data-dialog-options="{&quot;dialogClass&quot;:&quot;no-titlebar page-feedback&quot;}" rel="nofollow"
+  >
+    Was this page helpful?
+  </a>
+</div>
+
+<div data-elastic-exclude>
+<!-- nist-index-ignore-start -->
+
+<footer class="nist-footer padding-bottom-4">
+
+  
+    <div class="grid-container nist-footer__info">
+      <div class="grid-row">
+        <div class="tablet:grid-col-6">
+          <div class="nist-footer__logo">
+            <a href="/" title="National Institute of Standards and Technology" rel="home">
+              <img class="nist-footer__logo-img" src="/libraries/nist-component-library/dist/img/logo/NIST-Logo-Brand-White.svg" alt="National Institute of Standards and Technology logo" width="300px" height="42px" />
+            </a>
+          </div>
+          <div class="nist-footer__contact">
+            <h3 class="nist-footer__contact-heading">HEADQUARTERS</h3>
+            <address>
+              100 Bureau Drive<br>
+              Gaithersburg, MD 20899<br>
+              <a href="tel:301-975-2000">301-975-2000</a>
+            </address>
+            <p>
+              <a href="/cdn-cgi/l/email-protection#50343f7d2735323d3123243522103e3923247e373f26">Webmaster</a> | <a href="https://www.nist.gov/contact">Contact Us</a> | <a href="https://www.nist.gov/visit">Our Other Offices</a>
+            </p>
+          </div>
+        </div>
+        <div class="tablet:grid-col-6">
+          <div class="nist-footer__social-links">
+            
+<a class="nist-social nist-social--x-white" href=" https://x.com/NIST">
+  <span>X.com</span>
+</a>
+            
+<a class="nist-social nist-social--facebook-white" href=" https://www.facebook.com/NIST">
+  <span>Facebook</span>
+</a>
+            
+<a class="nist-social nist-social--linkedin-white" href=" https://www.linkedin.com/company/nist">
+  <span>LinkedIn</span>
+</a>
+            
+<a class="nist-social nist-social--instagram-white" href=" https://www.instagram.com/nist/">
+  <span>Instagram</span>
+</a>
+            
+<a class="nist-social nist-social--youtube-white" href=" https://www.youtube.com/NIST">
+  <span>YouTube</span>
+</a>
+            
+<a class="nist-social nist-social--giphy-white" href=" https://giphy.com/nist">
+  <span>Giphy</span>
+</a>
+            
+<a class="nist-social nist-social--rss-white" href=" https://www.nist.gov/news-events/nist-rss-feeds">
+  <span>RSS Feed</span>
+</a>
+            
+<a class="nist-social nist-social--envelope-white" href=" https://public.govdelivery.com/accounts/USNIST/subscriber/new">
+  <span>Mailing List</span>
+</a>
+          </div>
+                              <div class="nist-footer__feedback">How are we doing?
+                        <a class="usa-button webform-dialog webform-dialog-narrow"
+               href="/webform/nist_gov_feedback?page=/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8"
+                title="Provide feedback" rel="nofollow" data-dialog-options="{&quot;dialogClass&quot;:&quot;no-titlebar page-feedback&quot;}">Feedback</a>
+          </div>
+                  </div>
+      </div>
+    </div>
+
+  
+  <div class="grid-container">
+    <div class="nist-footer__nav" role="navigation">
+      <ul>
+                              <li class="nist-footer__menu-item">
+              <a href="https://www.nist.gov/privacy-policy">Site Privacy</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.nist.gov/oism/accessibility">Accessibility</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.nist.gov/privacy">Privacy Program</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.nist.gov/copyrights-disclaimers">Copyright &amp; Disclaimers</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.commerce.gov/vulnerability-disclosure-policy">Vulnerability Disclosure</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.nist.gov/no-fear-act-policy">No Fear Act Policy</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.nist.gov/office-director/freedom-information-act">FOIA</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.nist.gov/environmental-policy-statement">Environmental Policy</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.nist.gov/summary-report-scientific-integrity">Scientific Integrity</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.nist.gov/nist-information-quality-standards">Information Quality Standards</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://www.commerce.gov/">Commerce.gov</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="http://www.science.gov/">Science.gov</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="http://www.usa.gov/">USA.gov</a>
+            </li>
+                      <li class="nist-footer__menu-item">
+              <a href="https://vote.gov/">Vote.gov</a>
+            </li>
+                        </ul>
+    </div>
+  </div>
+
+    
+</footer>
+<!-- nist-index-ignore-end -->
+</div>
+  
+  </div>
+
+    
+    
+  <script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script><script src="/sites/default/files/js/js_nGvzq2O4mm8APiUKBwO0vtZMaMPQIHz05Z4DyoahYDo.js?scope=footer&amp;delta=0&amp;language=en&amp;theme=nist_www&amp;include=eJxlj1ESwiAMRC9Uy5GYpUkpmpIOoHh8Y3Wcqj_A2yTLBtemHnlatFSHAwwB08UbN93c4e3PdeB7k5Qvjsp1g4xvHKJqFPYN0UU7fnnEGfdvcR1yqs1F0QA5mfOOC4O4fLAm4oybXzUkm5xUBFvlvejnp0TasyjIt2JBUzZrvMobIvuZmZ4buH_p1dUWXi2SqgQU-4ccpYpgzvtee0_v_ZCzc5i1rO59j5QgGh_cL4ID"></script>
+<script type="text/javascript">window.NREUM||(NREUM={});NREUM.info={"beacon":"bam.nr-data.net","licenseKey":"37b7ccb661","applicationID":"1089704227","transactionName":"YFxUN0sADEdYVkBaClkWdwBNCA1aFkVVVABoWlcAUQQ=","queueTime":12,"applicationTime":34,"atts":"TBtDQQMaHxgbVBYJHkpE","errorBeacon":"bam.nr-data.net","agent":""}</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a628a32a4f68c33f',t:'MTc5NjAyODk3MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a628a32a4f68c33f',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>

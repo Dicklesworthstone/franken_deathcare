@@ -1,0 +1,550 @@
+# Pinned CDC NNDSS MMWR Week oracle (2000-01-01..=2030-12-31; BD-030, OPEN-TIME-1, GATE-TIME-01).
+# Independently derived via python3 -I stdlib datetime + b3sum directly from CDC NNDSS
+# official business rules (`MMWR_Week_overview.pdf`, p. 2, archived verbatim in CAS).
+# Row canonical format hashed per calendar year & globally:
+#   "YYYY-MM-DD,<mmwr_year>,<mmwr_week>,<week_start_YYYY-MM-DD>,<week_end_YYYY-MM-DD>,<sun0_dow>\n"
+
+[meta]
+schema = "fdcare.mmwr_oracle/1"
+oracle_id = "CDC-MMWR-2000-2030"
+open_item = "OPEN-TIME-1"
+source_url = "https://ndc.services.cdc.gov/wp-content/uploads/MMWR_Week_overview.pdf"
+source_cas_path = "data/constants/cas/81c42488c173127fbc6bdd18421c9d5cf2803098262eed6bc5b5d63c951c11d1.bin"
+source_doc_blake3 = "81c42488c173127fbc6bdd18421c9d5cf2803098262eed6bc5b5d63c951c11d1"
+as_of = "2026-11-30"
+range = "2000-01-01..=2030-12-31"
+total_days = 11323
+global_blake3 = "ac51a6b87d51df71b4bbbf295ef1aad77a1bc9b1a93a4a44e8269d03202447c2"
+
+[[fixture]]
+date = "2000-01-01"
+mmwr_year = 1999
+mmwr_week = 52
+week_start = "1999-12-26"
+week_end = "2000-01-01"
+sun0_dow = 6
+
+[[fixture]]
+date = "2000-01-02"
+mmwr_year = 2000
+mmwr_week = 1
+week_start = "2000-01-02"
+week_end = "2000-01-08"
+sun0_dow = 0
+
+[[fixture]]
+date = "2003-12-28"
+mmwr_year = 2003
+mmwr_week = 53
+week_start = "2003-12-28"
+week_end = "2004-01-03"
+sun0_dow = 0
+
+[[fixture]]
+date = "2004-01-03"
+mmwr_year = 2003
+mmwr_week = 53
+week_start = "2003-12-28"
+week_end = "2004-01-03"
+sun0_dow = 6
+
+[[fixture]]
+date = "2008-12-28"
+mmwr_year = 2008
+mmwr_week = 53
+week_start = "2008-12-28"
+week_end = "2009-01-03"
+sun0_dow = 0
+
+[[fixture]]
+date = "2009-01-03"
+mmwr_year = 2008
+mmwr_week = 53
+week_start = "2008-12-28"
+week_end = "2009-01-03"
+sun0_dow = 6
+
+[[fixture]]
+date = "2014-12-28"
+mmwr_year = 2014
+mmwr_week = 53
+week_start = "2014-12-28"
+week_end = "2015-01-03"
+sun0_dow = 0
+
+[[fixture]]
+date = "2015-01-03"
+mmwr_year = 2014
+mmwr_week = 53
+week_start = "2014-12-28"
+week_end = "2015-01-03"
+sun0_dow = 6
+
+[[fixture]]
+date = "2020-12-27"
+mmwr_year = 2020
+mmwr_week = 53
+week_start = "2020-12-27"
+week_end = "2021-01-02"
+sun0_dow = 0
+
+[[fixture]]
+date = "2021-01-02"
+mmwr_year = 2020
+mmwr_week = 53
+week_start = "2020-12-27"
+week_end = "2021-01-02"
+sun0_dow = 6
+
+[[fixture]]
+date = "2024-12-28"
+mmwr_year = 2024
+mmwr_week = 52
+week_start = "2024-12-22"
+week_end = "2024-12-28"
+sun0_dow = 6
+
+[[fixture]]
+date = "2024-12-29"
+mmwr_year = 2025
+mmwr_week = 1
+week_start = "2024-12-29"
+week_end = "2025-01-04"
+sun0_dow = 0
+
+[[fixture]]
+date = "2025-01-01"
+mmwr_year = 2025
+mmwr_week = 1
+week_start = "2024-12-29"
+week_end = "2025-01-04"
+sun0_dow = 3
+
+[[fixture]]
+date = "2025-01-04"
+mmwr_year = 2025
+mmwr_week = 1
+week_start = "2024-12-29"
+week_end = "2025-01-04"
+sun0_dow = 6
+
+[[fixture]]
+date = "2025-12-28"
+mmwr_year = 2025
+mmwr_week = 53
+week_start = "2025-12-28"
+week_end = "2026-01-03"
+sun0_dow = 0
+
+[[fixture]]
+date = "2026-01-02"
+mmwr_year = 2025
+mmwr_week = 53
+week_start = "2025-12-28"
+week_end = "2026-01-03"
+sun0_dow = 5
+
+[[fixture]]
+date = "2026-01-03"
+mmwr_year = 2025
+mmwr_week = 53
+week_start = "2025-12-28"
+week_end = "2026-01-03"
+sun0_dow = 6
+
+[[fixture]]
+date = "2026-01-04"
+mmwr_year = 2026
+mmwr_week = 1
+week_start = "2026-01-04"
+week_end = "2026-01-10"
+sun0_dow = 0
+
+[[fixture]]
+date = "2026-12-31"
+mmwr_year = 2026
+mmwr_week = 52
+week_start = "2026-12-27"
+week_end = "2027-01-02"
+sun0_dow = 4
+
+[[fixture]]
+date = "2027-01-02"
+mmwr_year = 2026
+mmwr_week = 52
+week_start = "2026-12-27"
+week_end = "2027-01-02"
+sun0_dow = 6
+
+[[fixture]]
+date = "2027-01-03"
+mmwr_year = 2027
+mmwr_week = 1
+week_start = "2027-01-03"
+week_end = "2027-01-09"
+sun0_dow = 0
+
+[[fixture]]
+date = "2030-12-28"
+mmwr_year = 2030
+mmwr_week = 52
+week_start = "2030-12-22"
+week_end = "2030-12-28"
+sun0_dow = 6
+
+[[fixture]]
+date = "2030-12-29"
+mmwr_year = 2031
+mmwr_week = 1
+week_start = "2030-12-29"
+week_end = "2031-01-04"
+sun0_dow = 0
+
+[[fixture]]
+date = "2030-12-31"
+mmwr_year = 2031
+mmwr_week = 1
+week_start = "2030-12-29"
+week_end = "2031-01-04"
+sun0_dow = 2
+
+[[mmwr_year]]
+year = 2000
+week1_start = "2000-01-02"
+last_week_end = "2000-12-30"
+weeks = 52
+
+[[mmwr_year]]
+year = 2001
+week1_start = "2000-12-31"
+last_week_end = "2001-12-29"
+weeks = 52
+
+[[mmwr_year]]
+year = 2002
+week1_start = "2001-12-30"
+last_week_end = "2002-12-28"
+weeks = 52
+
+[[mmwr_year]]
+year = 2003
+week1_start = "2002-12-29"
+last_week_end = "2004-01-03"
+weeks = 53
+
+[[mmwr_year]]
+year = 2004
+week1_start = "2004-01-04"
+last_week_end = "2005-01-01"
+weeks = 52
+
+[[mmwr_year]]
+year = 2005
+week1_start = "2005-01-02"
+last_week_end = "2005-12-31"
+weeks = 52
+
+[[mmwr_year]]
+year = 2006
+week1_start = "2006-01-01"
+last_week_end = "2006-12-30"
+weeks = 52
+
+[[mmwr_year]]
+year = 2007
+week1_start = "2006-12-31"
+last_week_end = "2007-12-29"
+weeks = 52
+
+[[mmwr_year]]
+year = 2008
+week1_start = "2007-12-30"
+last_week_end = "2009-01-03"
+weeks = 53
+
+[[mmwr_year]]
+year = 2009
+week1_start = "2009-01-04"
+last_week_end = "2010-01-02"
+weeks = 52
+
+[[mmwr_year]]
+year = 2010
+week1_start = "2010-01-03"
+last_week_end = "2011-01-01"
+weeks = 52
+
+[[mmwr_year]]
+year = 2011
+week1_start = "2011-01-02"
+last_week_end = "2011-12-31"
+weeks = 52
+
+[[mmwr_year]]
+year = 2012
+week1_start = "2012-01-01"
+last_week_end = "2012-12-29"
+weeks = 52
+
+[[mmwr_year]]
+year = 2013
+week1_start = "2012-12-30"
+last_week_end = "2013-12-28"
+weeks = 52
+
+[[mmwr_year]]
+year = 2014
+week1_start = "2013-12-29"
+last_week_end = "2015-01-03"
+weeks = 53
+
+[[mmwr_year]]
+year = 2015
+week1_start = "2015-01-04"
+last_week_end = "2016-01-02"
+weeks = 52
+
+[[mmwr_year]]
+year = 2016
+week1_start = "2016-01-03"
+last_week_end = "2016-12-31"
+weeks = 52
+
+[[mmwr_year]]
+year = 2017
+week1_start = "2017-01-01"
+last_week_end = "2017-12-30"
+weeks = 52
+
+[[mmwr_year]]
+year = 2018
+week1_start = "2017-12-31"
+last_week_end = "2018-12-29"
+weeks = 52
+
+[[mmwr_year]]
+year = 2019
+week1_start = "2018-12-30"
+last_week_end = "2019-12-28"
+weeks = 52
+
+[[mmwr_year]]
+year = 2020
+week1_start = "2019-12-29"
+last_week_end = "2021-01-02"
+weeks = 53
+
+[[mmwr_year]]
+year = 2021
+week1_start = "2021-01-03"
+last_week_end = "2022-01-01"
+weeks = 52
+
+[[mmwr_year]]
+year = 2022
+week1_start = "2022-01-02"
+last_week_end = "2022-12-31"
+weeks = 52
+
+[[mmwr_year]]
+year = 2023
+week1_start = "2023-01-01"
+last_week_end = "2023-12-30"
+weeks = 52
+
+[[mmwr_year]]
+year = 2024
+week1_start = "2023-12-31"
+last_week_end = "2024-12-28"
+weeks = 52
+
+[[mmwr_year]]
+year = 2025
+week1_start = "2024-12-29"
+last_week_end = "2026-01-03"
+weeks = 53
+
+[[mmwr_year]]
+year = 2026
+week1_start = "2026-01-04"
+last_week_end = "2027-01-02"
+weeks = 52
+
+[[mmwr_year]]
+year = 2027
+week1_start = "2027-01-03"
+last_week_end = "2028-01-01"
+weeks = 52
+
+[[mmwr_year]]
+year = 2028
+week1_start = "2028-01-02"
+last_week_end = "2028-12-30"
+weeks = 52
+
+[[mmwr_year]]
+year = 2029
+week1_start = "2028-12-31"
+last_week_end = "2029-12-29"
+weeks = 52
+
+[[mmwr_year]]
+year = 2030
+week1_start = "2029-12-30"
+last_week_end = "2030-12-28"
+weeks = 52
+
+[[calendar_year_digest]]
+year = 2000
+days = 366
+blake3 = "e02a1441d52345142cce204acbc63f9fdcd4fa8154040ef1dc267ec137709450"
+
+[[calendar_year_digest]]
+year = 2001
+days = 365
+blake3 = "5ce515e41cd868b23d1fd79eab1690ad609edb9a68d5e2d7ad86f99f560331e3"
+
+[[calendar_year_digest]]
+year = 2002
+days = 365
+blake3 = "0c12e7a5255a8fd8db51ebc9862d7e5d303208ac6d2d1aa59978c9c8eff5b620"
+
+[[calendar_year_digest]]
+year = 2003
+days = 365
+blake3 = "952490a8170c3ce5a1afaf807bb21a61721779d08ee3591a66f95e57d5435e85"
+
+[[calendar_year_digest]]
+year = 2004
+days = 366
+blake3 = "179ba386c559a08d1bff640461e38a8773c405b9cafcc9e9d8f1950ebb09811e"
+
+[[calendar_year_digest]]
+year = 2005
+days = 365
+blake3 = "670da685b31890fbc65dbf845b563c9588da7a71941afc2ffa325467a10970c9"
+
+[[calendar_year_digest]]
+year = 2006
+days = 365
+blake3 = "46456efb4800b134926254c6b91033524a02b3f05872a640ea1705e86c788b2b"
+
+[[calendar_year_digest]]
+year = 2007
+days = 365
+blake3 = "61026966146408780b628a56587dbf904d5ca63b1918ea3610e5e00fabccb0c6"
+
+[[calendar_year_digest]]
+year = 2008
+days = 366
+blake3 = "d45a880b6278fcfe338db747f151593ca6651e2c174413d66ff855f60aa57a0c"
+
+[[calendar_year_digest]]
+year = 2009
+days = 365
+blake3 = "82af5fbee5c6df6a5c2461efb358b388d6671d3c8391467bc3babf43636039c5"
+
+[[calendar_year_digest]]
+year = 2010
+days = 365
+blake3 = "7937545e66c71ee9312f5114c9c9533e23301446fdbecfffc22cf53c6d358543"
+
+[[calendar_year_digest]]
+year = 2011
+days = 365
+blake3 = "a487e4d665df405b7da49aff1c8aaa758fca5a13c9699af3c0ac0f965ea87135"
+
+[[calendar_year_digest]]
+year = 2012
+days = 366
+blake3 = "1f0607dffc9e409df5999261c2c821ffa7f32aff612e64dcc77e49b16c31fc16"
+
+[[calendar_year_digest]]
+year = 2013
+days = 365
+blake3 = "c6c987d8ee34fad7afb3ef60a61bfe5071f983a9325be2131fe3470d6b36a85b"
+
+[[calendar_year_digest]]
+year = 2014
+days = 365
+blake3 = "e8670922b8c55ae0ac4757a5ce9b8bd0135ccc8ab61e7e0ce34891e56de3c4a3"
+
+[[calendar_year_digest]]
+year = 2015
+days = 365
+blake3 = "69cfc0f71744b1b29fb0dbc68f5acd2b98dc6656a5d5dacd3514d66866100cfe"
+
+[[calendar_year_digest]]
+year = 2016
+days = 366
+blake3 = "9611c37475f6fa719c7db1d47e0ed83a34cdfb51b6b2ac9f1dc3a8db48e4c57b"
+
+[[calendar_year_digest]]
+year = 2017
+days = 365
+blake3 = "5df54856e56e8f243696cc852236709a5e47875af2572c8aebd411a98bbb8408"
+
+[[calendar_year_digest]]
+year = 2018
+days = 365
+blake3 = "48422f333d9cea651bbdac58f53011c6a78a82cfed011e8aebaf2757e7b54128"
+
+[[calendar_year_digest]]
+year = 2019
+days = 365
+blake3 = "4425d26a0e5177a9340c383da09d97edb59bbd2d2dd71710d5d886c301167dad"
+
+[[calendar_year_digest]]
+year = 2020
+days = 366
+blake3 = "578da82bcb7cfc22e35f9eac6de89e8eee1e480d44b1a42954a1c17a0c9acd54"
+
+[[calendar_year_digest]]
+year = 2021
+days = 365
+blake3 = "c74c428c2d87071965c0965c82427d89522d85ffa85d6fc21f55ad1f7d2baeb4"
+
+[[calendar_year_digest]]
+year = 2022
+days = 365
+blake3 = "64c6643702732f091231dba9606a7217422f5345cfa2d53abd401b5161050b38"
+
+[[calendar_year_digest]]
+year = 2023
+days = 365
+blake3 = "0664ba86eaf2bb9af66af9026bae357c1e673129908725da1815978d40e46a2b"
+
+[[calendar_year_digest]]
+year = 2024
+days = 366
+blake3 = "73db2e95f2b971ccce0909d65ba4024fb300f2e3c96113b7cd522471b610b9c0"
+
+[[calendar_year_digest]]
+year = 2025
+days = 365
+blake3 = "2412f0b0fd237f6b7904aebfd095833a901add5587b4790a5d387a2b1358b5b5"
+
+[[calendar_year_digest]]
+year = 2026
+days = 365
+blake3 = "bfd814145f0cb073ef5301273c912a2fd43b00accfcb76f64010b3f92fe30d9f"
+
+[[calendar_year_digest]]
+year = 2027
+days = 365
+blake3 = "e6410697619c70c912681c408190305f388569dd06dddf127cdb508876229948"
+
+[[calendar_year_digest]]
+year = 2028
+days = 366
+blake3 = "2151505816b75173d24f4d7b35f3711fab0ba40246b3d8603bc7364bb2a8acea"
+
+[[calendar_year_digest]]
+year = 2029
+days = 365
+blake3 = "a43f0b8c53ba661fafb9c64bf61af1458b7522abbf5c8a167d9ef043e25fb914"
+
+[[calendar_year_digest]]
+year = 2030
+days = 365
+blake3 = "2516c07ea096a3d0522dab27eaaafbaaaf01ed528557d14330c5bc6204a6af81"

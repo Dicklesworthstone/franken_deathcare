@@ -89,9 +89,23 @@
       `Reading`, `CutoffComparator`, `EditionSemanticsStatus`, `Discharge`, `TimedTemperatureReading`, `PermitEvidence`,
       `EdrsEvidence`, `ClockEvidence`, `BoundDeadlines`, `DischargeStatus`, `IndeterminateReason`, `ClockOutcome`,
       `ClockEvaluation`, `evaluate_continuous_refrigeration`, TX audit presets (`tx_cremation_wait_48h`,
-      `tx_holding_limit_24h_unread_default`). (`MmwrWeek` is owned by `BD-030`, not here.)
+      `tx_holding_limit_24h_unread_default`).
+    - CDC MMWR epidemiological weeks (`BD-030`, `OPEN-TIME-1`, `GATE-TIME-01`, `fdcare-core::time::mmwr`):
+      `MmwrWeek { year: i16, week: u8 }` (Sunday–Saturday, week 1 has `>= 4` days in calendar year, pure civil
+      calendar with zero OS timezone), `MmwrWeekOrigin::{SourceLabelled, Computed}`, `LabelledMmwrWeek`,
+      `MmwrOraclePin::{Absent, Pinned}`, `MmwrOracleTable` pinned against `data/time/mmwr_oracle_2000_2030.toml`
+      (11,323 days `2000-01-01..=2030-12-31`, archived CDC `MMWR_Week_overview.pdf` CAS blob). When
+      `MmwrOraclePin::Absent`, computed weeks refuse `109 CalendarMismatch(MmwrOracleAbsent)` while source-labelled
+      weeks remain accepted. `MmwrWeek::aggregate_to_month` always refuses `102 SupportMismatch`.
     - Contract lifetime allocation (`§8.5`, `102`): `ContractLife`, `ContractEnd`, `RecognitionRule`, `AllocationMethod`,
       `PeriodAllocation` (refuses `102 SupportMismatch` without a registered `RecognitionRule`).
+  - `fdcare-core::units::constants` (`crates/fdcare-core/src/constants.rs`, BD-030; `ADR-UNIT-02`, `OPEN-UNIT-1`):
+    - Exact rational definitional constants only (`1 ft = 381/1250 m`, `1 lb = 45_359_237/100_000_000 kg`,
+      `degC = (degF - 32) * 5/9`, derived `40 degF = 40/9 degC`, `48 degF = 80/9 degC`, `K = degC + 5463/20`),
+      backed by curated `registries/constants.toml` (`FMT-CONST-1`) and archived NIST SP 811 CAS blobs under
+      `data/constants/cas/`. Zero float literals permitted in code (`scan_rust_source_for_constant_float_literals`).
+      `ConstantsRegistry`, `ConstantRow`, `ConstantLaw`, `ConstantReadStatus::{Read, Unread}`: any `Unread` constant
+      defaults to no conversion (`104 UnregisteredConversion`). Verified by `audit:constants` (`target/test-logs/constants.jsonl`).
   - `fdcare-core::acts` (BD-008; Determinism class: `Exact`, std-only, `#![forbid(unsafe_code)]`, stable `1.100`):
     - Shared act vocabulary (`§12.4`, `§27.4`, App. H.4, App. J): `ActId`, `HumanId`, `HumanRoleKey`, `RoleSlot`,
       `ActPhase`, `PhaseRecordKind`, phase-typed `ActRef<P>` (`AuthorizedActRef`, `PerformedActRef`, `HumanActRef`),
@@ -105,8 +119,8 @@
       excluded; authoritative row in `registries/lifts.toml`); `Digest32::blake3` delegates to `lift::hash::hash_bytes`.
 - **Remaining shell modules (populated by later M0 beads):** `rights` `SourceRights`, `LicenceLane`, `LineageNode`,
   `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009); `refusal` `RefusalCode`, exit
-  sub-families, `RecoveryClass` (§11.4, BD-028); `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7, BD-022);
-  `MmwrWeek` (`BD-030`). (`units` and `money` are implemented by BD-025.)
+  sub-families, `RecoveryClass` (§11.4, BD-028); `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7, BD-022).
+  (`units` and `money` are implemented by BD-025; `units::constants` and `MmwrWeek` by BD-030.)
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards
@@ -140,13 +154,17 @@
 
 - `FDCARE-REF-100` (`UnregisteredUnit`, exit 3): cross-basis, currency, or unregistered unit mismatch; fix:
   `fdcare units dialect show <src>`.
-- `FDCARE-REF-102` (`SupportMismatch`, exit 3): incompatible temporal supports or `ContractLife` allocated to calendar
-  periods without a registered `RecognitionRule`; fix: `fdcare support check …`.
+- `FDCARE-REF-102` (`SupportMismatch`, exit 3): incompatible temporal supports (`MmwrWeek -> Month` is Never) or
+  `ContractLife` allocated to calendar periods without a registered `RecognitionRule`; fix: `fdcare support check …`.
+- `FDCARE-REF-104` (`UnregisteredConversion`, exit 3): ad-hoc conversion factor, card outside its validity box, float
+  literal in `registries/constants.toml`, or `Unread` definitional constant (`OPEN-UNIT-1` default: no conversion);
+  fix: `fdcare units cards`.
 - `FDCARE-REF-108` (`AvailabilityLookahead`, exit 3): record with `available > t_dec` offered to an as-of decision cut;
   fix: `re-run --as-of`.
 - `FDCARE-REF-109` (`CalendarMismatch`, exit 3): nonexistent spring-gap local stamp, ambiguous fall-fold stamp without
   offset, unknown zone, invalid date/time/interval, non-divisor `YearFraction` denominator, holiday calendar mismatch,
-  or checked arithmetic overflow; fix: `fdcare calendar show --site S`.
+  computed MMWR week with absent or mismatched CDC oracle digest (`OPEN-TIME-1`), invalid MMWR week number, or checked
+  arithmetic overflow; fix: `fdcare calendar show --site S`.
 - `FDCARE-REF-241` (`DeterminismClassInsufficient`, exit 3): registered kernel determinism class weaker than required
   or `ThreadVariant`; fix: `re-run in the required class, or use stored outputs`.
 - `FDCARE-REF-242` (`KernelUnregistered`, exit 3): kernel id absent from `registries/kernels.toml` or cites an
@@ -176,12 +194,18 @@
   adequacy, consumer disclosure, legal requirement, inventory saleability, financial statement, or execution
   authorization (§S12).
 - Never converts a `Suppressed` count cell into a point estimate.
+- Never claims a displayed temperature proves a legal bound, never treats an unread constant as convertible
+  (`OPEN-UNIT-1`), never computes MMWR weeks without a pinned oracle digest (`OPEN-TIME-1`), and never aggregates
+  MMWR weeks into calendar months (`102`).
 
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31` and stable `1.100`).
 - **Consume rows:** None (zero external dependencies).
-- **Pinned data rows:** `FD-TZDATA-00` (IANA tzdata `2026f`, `data/time/tzdata_us_ca.toml`, 15 US/CA zones; zero OS tz lookup).
+- **Pinned data rows:**
+  - `FD-TZDATA-00` (IANA tzdata `2026f`, `data/time/tzdata_us_ca.toml`, 15 US/CA zones; zero OS tz lookup).
+  - `registries/constants.toml` (`FMT-CONST-1`, `OPEN-UNIT-1`: 4 exact rational definitional constants backed by NIST SP 811 CAS blobs under `data/constants/cas/`).
+  - `data/time/mmwr_oracle_2000_2030.toml` (`CDC-MMWR-2000-2030`, `OPEN-TIME-1`: 11,323 days `2000-01-01..=2030-12-31`, backed by archived CDC NNDSS `MMWR_Week_overview.pdf` CAS blob).
 - **Lifts (added in later M0 beads, never edited in place per INV-SCOPE-3):**
   - `L-01` (`FD-FSIM-LIFT`): `fs-blake3/src/lib.rs` -> `fdcare-core::lift::hash`
   - `L-02` (`FD-FSIM-LIFT`): `fs-math/src/{det,det/extended,dd,eft,payne}.rs` -> `fdcare-core::lift::det`
@@ -191,8 +215,9 @@
 ## Verbs and Gates
 
 - **Verbs:** None directly (library crate consumed by CLI verbs via higher layers).
-- **Gates:** `GATE-TOOLCHAIN-01` (nightly workspace check + stable `1.100` S0 check), `GATE-LAYER-01`,
-  `GATE-CONTRACT-01`, `GATE-UNIT-01`, `GATE-TIME-01`, `GATE-RESERVED-01`, `GATE-SCALAR-01`, `GATE-LIFT-01`.
+- **Gates & Audits:** `GATE-TOOLCHAIN-01` (nightly workspace check + stable `1.100` S0 check), `GATE-LAYER-01`,
+  `GATE-CONTRACT-01`, `GATE-UNIT-01`, `GATE-TIME-01` (incl. MMWR clause), `GATE-RESERVED-01`, `GATE-SCALAR-01`,
+  `GATE-LIFT-01`, `audit:constants` (`planning/audits/constants-2026-11-30.md`, `target/test-logs/constants.jsonl`).
 
 ## Split or Retirement Condition
 

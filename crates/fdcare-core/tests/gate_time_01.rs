@@ -87,8 +87,12 @@ fn anchor_cut(entries: &[(&str, u64)]) -> AnchorCut {
     let rows: Vec<AnchorEntry> = entries
         .iter()
         .map(|(cell, seq)| {
-            AnchorEntry::new(cell, *seq, Digest32::blake3(format!("{cell}:{seq}").as_bytes()))
-                .expect("anchor entry")
+            AnchorEntry::new(
+                cell,
+                *seq,
+                Digest32::blake3(format!("{cell}:{seq}").as_bytes()),
+            )
+            .expect("anchor entry")
         })
         .collect();
     AnchorCut::from_entries(&rows).expect("anchor cut")
@@ -143,12 +147,14 @@ impl SplitMix64 {
 #[test]
 fn e2e_time_clocks_gate_time_01() {
     let root = repo_root();
-    let log_path = root.join("target").join("test-logs").join("time-clocks.jsonl");
+    let log_path = root
+        .join("target")
+        .join("test-logs")
+        .join("time-clocks.jsonl");
     let log_display = log_path.display().to_string();
     if let Some(parent) = log_path.parent() {
-        fs::create_dir_all(parent).unwrap_or_else(|e| {
-            panic!("failed creating log parent {}: {e}", parent.display())
-        });
+        fs::create_dir_all(parent)
+            .unwrap_or_else(|e| panic!("failed creating log parent {}: {e}", parent.display()));
     }
 
     let tz_digest = pinned_tzdata_digest().to_hex();
@@ -163,8 +169,7 @@ fn e2e_time_clocks_gate_time_01() {
                          observed_bind_us: Option<i64>,
                          expected_outcome: String,
                          observed_outcome: String| {
-        let passed =
-            expected_bind_us == observed_bind_us && expected_outcome == observed_outcome;
+        let passed = expected_bind_us == observed_bind_us && expected_outcome == observed_outcome;
         logs.push(StepLog {
             step_index: idx,
             step,
@@ -239,7 +244,12 @@ fn e2e_time_clocks_gate_time_01() {
         None,
         None,
         "109:NonexistentGap:exit=3".to_string(),
-        format!("{}:{:?}:exit={}", gap_err.code(), CalendarMismatchKind::NonexistentGap, gap_err.exit_code()),
+        format!(
+            "{}:{:?}:exit={}",
+            gap_err.code(),
+            CalendarMismatchKind::NonexistentGap,
+            gap_err.exit_code()
+        ),
     );
 
     // 2. Fall fold (2027-11-06 22:00 CDT -> standard time resumes 2027-11-07 02:00):
@@ -303,8 +313,12 @@ fn e2e_time_clocks_gate_time_01() {
     // 3. ADR-TIME-03 plausible anchor window extremes.
     let mut spring_win = ClockEvidence::point(spring_start, spring_el_48);
     spring_win.anchor_window = Interval::new(
-        spring_start.try_sub_duration(Duration::from_hours(1).unwrap()).unwrap(),
-        spring_start.try_add_duration(Duration::from_hours(1).unwrap()).unwrap(),
+        spring_start
+            .try_sub_duration(Duration::from_hours(1).unwrap())
+            .unwrap(),
+        spring_start
+            .try_add_duration(Duration::from_hours(1).unwrap())
+            .unwrap(),
     )
     .unwrap();
     let d_lim_ext = limit_24.compute_deadlines(&spring_win).unwrap();
@@ -372,7 +386,11 @@ fn e2e_time_clocks_gate_time_01() {
         Some(5_001),
         Some(reg_us.as_micros()),
         "avail=5000;reg>avail=true".to_string(),
-        format!("avail={};reg>avail={}", avail_us.as_micros(), reg_us > avail_us),
+        format!(
+            "avail={};reg>avail={}",
+            avail_us.as_micros(),
+            reg_us > avail_us
+        ),
     );
 
     // 6. Continuous refrigeration discharge (`NL-16`) + single reading / gap / straddle / TX unread.
@@ -511,7 +529,11 @@ fn e2e_time_clocks_gate_time_01() {
     };
     let trust_cut = anchor_cut(&[("trust-cell", 5)]);
     let leaks_nov1 = as_of_decision(std::slice::from_ref(&oct_stmt), nov_1, &trust_cut).len();
-    let lookahead_code = oct_stmt.stamp.check_available_as_of(nov_1).unwrap_err().code();
+    let lookahead_code = oct_stmt
+        .stamp
+        .check_available_as_of(nov_1)
+        .unwrap_err()
+        .code();
     let period_hits = for_period(
         std::slice::from_ref(&oct_stmt),
         HalfOpen::new(oct_lo, nov_1).unwrap(),
@@ -609,22 +631,35 @@ fn e2e_time_clocks_gate_time_01() {
         ContractEnd::Fulfilled(cdt(2027, 1, 1, 0, 0, 0, &utc)),
     )
     .unwrap();
-    let p1 = HalfOpen::new(cdt(2026, 1, 1, 0, 0, 0, &utc), cdt(2026, 7, 1, 0, 0, 0, &utc)).unwrap();
-    let p2 = HalfOpen::new(cdt(2026, 7, 1, 0, 0, 0, &utc), cdt(2027, 1, 1, 0, 0, 0, &utc)).unwrap();
+    let p1 = HalfOpen::new(
+        cdt(2026, 1, 1, 0, 0, 0, &utc),
+        cdt(2026, 7, 1, 0, 0, 0, &utc),
+    )
+    .unwrap();
+    let p2 = HalfOpen::new(
+        cdt(2026, 7, 1, 0, 0, 0, &utc),
+        cdt(2027, 1, 1, 0, 0, 0, &utc),
+    )
+    .unwrap();
     let err_102 = life.allocate_to_periods(&[p1, p2], None).unwrap_err();
     let rule = RecognitionRule {
         rule_ref: RuleRef::mint("ASC-606-PRORATA").unwrap(),
         method: AllocationMethod::ProRataExactMicros,
     };
     let allocs = life.allocate_to_periods(&[p1, p2], Some(&rule)).unwrap();
-    let sum_one = allocs[0].share.checked_add(allocs[1].share).unwrap() == ExactRational::from_int(1);
+    let sum_one =
+        allocs[0].share.checked_add(allocs[1].share).unwrap() == ExactRational::from_int(1);
     push_step(
         "contract_life_102_without_rule_and_exact_with_rule",
         "UTC",
         None,
         None,
         "102:exit=3;sum_one=true".to_string(),
-        format!("{}:exit={};sum_one={sum_one}", err_102.code(), err_102.exit_code()),
+        format!(
+            "{}:exit={};sum_one={sum_one}",
+            err_102.code(),
+            err_102.exit_code()
+        ),
     );
 
     // 11. YearFraction L-divisibility property check.
@@ -674,8 +709,7 @@ fn e2e_time_clocks_gate_time_01() {
         if failed_count == 0 { "pass" } else { "fail" },
     ));
     let payload = format!("{}\n", lines.join("\n"));
-    fs::write(&log_path, &payload)
-        .unwrap_or_else(|e| panic!("failed writing {log_display}: {e}"));
+    fs::write(&log_path, &payload).unwrap_or_else(|e| panic!("failed writing {log_display}: {e}"));
 
     for step in &logs {
         assert!(
@@ -710,8 +744,14 @@ fn gate_time_01_po_time_1_oracle_and_stack_lock_tzdata_digest() {
         .find(|r| r.get("id").and_then(TomlValue::as_str) == Some("FD-TZDATA-00"))
         .expect("FD-TZDATA-00 row in franken-stack.lock");
 
-    assert_eq!(tz_row.get("status").and_then(TomlValue::as_str), Some("admitted"));
-    assert_eq!(tz_row.get("posture").and_then(TomlValue::as_str), Some("Data"));
+    assert_eq!(
+        tz_row.get("status").and_then(TomlValue::as_str),
+        Some("admitted")
+    );
+    assert_eq!(
+        tz_row.get("posture").and_then(TomlValue::as_str),
+        Some("Data")
+    );
     assert_eq!(
         tz_row.get("confined_to").and_then(TomlValue::as_str),
         Some("fdcare-core::time")
@@ -735,9 +775,8 @@ fn gate_time_01_po_time_1_oracle_and_stack_lock_tzdata_digest() {
     assert_eq!(pinned_tzdata_version(), lock_pin);
 
     // 2. Verify all 109,938 days (1900-01-01..=2200-12-31) + boundary days + 28 DST vectors.
-    let oracle_raw =
-        fs::read_to_string(root.join("data/time/po_time_1_oracle_1900_2200.toml"))
-            .expect("read PO-TIME-1 oracle");
+    let oracle_raw = fs::read_to_string(root.join("data/time/po_time_1_oracle_1900_2200.toml"))
+        .expect("read PO-TIME-1 oracle");
     let oracle = parse_toml(&oracle_raw).expect("parse PO-TIME-1 oracle");
     assert_eq!(
         oracle
@@ -828,11 +867,13 @@ fn gate_time_01_record_has_required_s34_3_fields() {
         Some("GATE-TIME-01")
     );
     assert_eq!(
-        doc.get_path(&["gate", "version"]).and_then(TomlValue::as_i128),
-        Some(1)
+        doc.get_path(&["gate", "version"])
+            .and_then(TomlValue::as_i128),
+        Some(2)
     );
     assert_eq!(
-        doc.get_path(&["gate", "milestone"]).and_then(TomlValue::as_str),
+        doc.get_path(&["gate", "milestone"])
+            .and_then(TomlValue::as_str),
         Some("M0")
     );
     assert_eq!(
@@ -841,18 +882,26 @@ fn gate_time_01_record_has_required_s34_3_fields() {
     );
     assert_eq!(
         doc.get_path(&["gate", "bead"]).and_then(TomlValue::as_str),
+        Some("fdc-program-upi.1.32")
+    );
+    assert_eq!(
+        doc.get_path(&["gate", "prior_bead"])
+            .and_then(TomlValue::as_str),
         Some("fdc-program-upi.1.27")
     );
     assert_eq!(
-        doc.get_path(&["gate", "effect"]).and_then(TomlValue::as_str),
+        doc.get_path(&["gate", "effect"])
+            .and_then(TomlValue::as_str),
         Some("Blocks")
     );
     assert_eq!(
-        doc.get_path(&["gate", "outcome"]).and_then(TomlValue::as_str),
+        doc.get_path(&["gate", "outcome"])
+            .and_then(TomlValue::as_str),
         Some("Passed")
     );
     assert_eq!(
-        doc.get_path(&["gate", "log_path"]).and_then(TomlValue::as_str),
+        doc.get_path(&["gate", "log_path"])
+            .and_then(TomlValue::as_str),
         Some("target/test-logs/time-clocks.jsonl")
     );
     assert!(
@@ -906,6 +955,108 @@ fn gate_time_01_s0_purity_no_chrono_no_os_clock_zero_deps() {
         fs::read_to_string(root.join("crates/fdcare-core/Cargo.toml")).expect("read Cargo.toml");
     let cargo_doc = parse_toml(&cargo_toml).expect("parse fdcare-core Cargo.toml");
     if let Some(deps) = cargo_doc.get("dependencies").and_then(TomlValue::as_table) {
-        assert!(deps.is_empty(), "S0 fdcare-core must have zero dependencies");
+        assert!(
+            deps.is_empty(),
+            "S0 fdcare-core must have zero dependencies"
+        );
     }
+}
+
+#[test]
+fn gate_time_01_mmwr_2000_2030_oracle_fixtures_and_open_time_1_refusals() {
+    use fdcare_core::time::{
+        MmwrOraclePin, MmwrWeek, MmwrWeekOrigin, Weekday, pinned_mmwr_oracle,
+        pinned_mmwr_oracle_file_digest,
+    };
+
+    let root = repo_root();
+    let oracle_bytes = fs::read(root.join("data/time/mmwr_oracle_2000_2030.toml"))
+        .expect("read data/time/mmwr_oracle_2000_2030.toml");
+    assert_eq!(
+        Digest32::blake3(&oracle_bytes),
+        pinned_mmwr_oracle_file_digest(),
+        "embedded MMWR oracle must equal on-disk data/time/mmwr_oracle_2000_2030.toml"
+    );
+
+    let oracle = pinned_mmwr_oracle().expect("parse embedded CDC MMWR oracle");
+    let cdc_pdf_bytes = fs::read(root.join(&oracle.source_cas_path))
+        .expect("read archived CDC MMWR_Week_overview.pdf CAS blob");
+    assert_eq!(
+        Digest32::blake3(&cdc_pdf_bytes),
+        oracle.source_doc_digest,
+        "CDC MMWR PDF CAS blob digest must match oracle meta"
+    );
+
+    // Core plan fixtures: 2024-12-29 opens MMWR 2025 (53 weeks); 2026-01-02 in 2025-W53; 2026 has 52.
+    assert_eq!(
+        MmwrWeek::from_civil_date_pinned(CivilDate::new(2024, 12, 29).unwrap()).unwrap(),
+        MmwrWeek::new(2025, 1).unwrap()
+    );
+    assert_eq!(MmwrWeek::weeks_in_year(2025).unwrap(), 53);
+    assert_eq!(
+        MmwrWeek::from_civil_date_pinned(CivilDate::new(2026, 1, 2).unwrap()).unwrap(),
+        MmwrWeek::new(2025, 53).unwrap()
+    );
+    assert_eq!(MmwrWeek::weeks_in_year(2026).unwrap(), 52);
+
+    // OPEN-TIME-1: absent oracle refuses 109 for computed week, accepts source-labelled week.
+    let err_absent = MmwrWeek::from_civil_date_checked(
+        CivilDate::new(2025, 1, 1).unwrap(),
+        &MmwrOraclePin::Absent,
+    )
+    .expect_err("absent MMWR oracle must refuse 109");
+    assert_eq!(err_absent.code(), 109);
+    assert_eq!(err_absent.exit_code(), 3);
+
+    let src = SourceId::mint("cdc-wonder-final").unwrap();
+    let labelled = MmwrWeek::from_source_label(2025, 53, src.clone()).unwrap();
+    assert_eq!(
+        labelled.origin,
+        MmwrWeekOrigin::SourceLabelled { source: src }
+    );
+
+    // MmwrWeek -> Month always refuses 102 SupportMismatch.
+    let err_month = MmwrWeek::new(2025, 1)
+        .unwrap()
+        .aggregate_to_month(2025, 1)
+        .expect_err("MmwrWeek -> Month must refuse 102");
+    assert_eq!(err_month.code(), 102);
+    assert_eq!(err_month.exit_code(), 3);
+
+    // Exhaustive 2000-01-01..=2030-12-31 (11,323 days) oracle parity.
+    let mut global_hasher = Blake3::new();
+    let mut days_checked = 0u32;
+    for row in &oracle.calendar_year_digests {
+        let mut yr_hasher = Blake3::new();
+        let mut d = CivilDate::new(row.year, 1, 1).unwrap();
+        let end = CivilDate::new(row.year, 12, 31).unwrap();
+        while d <= end {
+            let mw = MmwrWeek::from_civil_date_pinned(d).unwrap();
+            let ws = mw.start_date().unwrap();
+            let we = mw.end_date().unwrap();
+            assert_eq!(ws.weekday(), Weekday::Sunday);
+            assert_eq!(we.weekday(), Weekday::Saturday);
+            let line = format!(
+                "{d},{},{},{ws},{we},{}\n",
+                mw.year(),
+                mw.week(),
+                d.weekday().posix_number()
+            );
+            yr_hasher.update(line.as_bytes());
+            global_hasher.update(line.as_bytes());
+            days_checked += 1;
+            d = d.checked_add_days(1).unwrap();
+        }
+        assert_eq!(
+            Digest32::from_bytes(yr_hasher.finalize().0),
+            row.blake3,
+            "MMWR calendar year {} digest mismatch",
+            row.year
+        );
+    }
+    assert_eq!(days_checked, 11_323);
+    assert_eq!(
+        Digest32::from_bytes(global_hasher.finalize().0),
+        oracle.global_row_digest
+    );
 }

@@ -1,7 +1,8 @@
 //! Exact instants (`DcInstant`), proleptic Gregorian civil dates/times, pinned
 //! US/CA IANA time zones, exact `YearFraction`, quad-temporal `TemporalStamp`
-//! with anchor ordering, `LegalClock` evaluation (`ADR-TIME-03`, `NL-16`), and
-//! `ContractLife` period allocation (plan §8.5–§8.7; `BD-026`, `GATE-TIME-01`).
+//! with anchor ordering, `LegalClock` evaluation (`ADR-TIME-03`, `NL-16`),
+//! `ContractLife` period allocation, and CDC `MmwrWeek` (`OPEN-TIME-1`, `BD-030`)
+//! (plan §8.5–§8.7; `BD-026`, `BD-030`, `GATE-TIME-01`).
 //!
 //! # Layer law (S0)
 //!
@@ -9,9 +10,13 @@
 //! zero `chrono` types in any public API, zero OS timezone lookups, and checkable on
 //! both `nightly-2026-08-31` (`FD-RUST-00`) and stable `1.100`.
 //!
-//! # Note on `MmwrWeek`
+//! # `MmwrWeek` (`OPEN-TIME-1`, `BD-030`)
 //!
-//! `MmwrWeek` is owned by `BD-030` (`OPEN-TIME-1`) and intentionally omitted here.
+//! `MmwrWeek` lives in [`mmwr`] (and is re-exported at the module root). Computed weeks
+//! require a pinned CDC MMWR oracle table digest (`data/time/mmwr_oracle_2000_2030.toml`);
+//! when [`MmwrOraclePin::Absent`] is active, only source-labelled MMWR weeks are accepted
+//! and computed weeks refuse `109 CalendarMismatch`. `MmwrWeek -> Month` always refuses
+//! `102 SupportMismatch`.
 //!
 //! # Invariants enforced here
 //!
@@ -122,6 +127,12 @@ pub enum CalendarMismatchKind {
     InvalidDuration,
     /// Invalid cell identifier or anchor structure.
     InvalidRecordOrAnchor,
+    /// `OPEN-TIME-1`: computed MMWR week refused while the pinned CDC MMWR table digest is absent.
+    MmwrOracleAbsent,
+    /// Supplied CDC MMWR oracle digest does not match the pinned oracle table.
+    MmwrOracleDigestMismatch,
+    /// MMWR week number is outside `1..=weeks_in_year(year)`.
+    InvalidMmwrWeek,
 }
 
 /// Typed domain-law refusal emitted by `fdcare-core::time` (plan §8.6; guard `G-TIME`).
@@ -3486,6 +3497,903 @@ impl ContractLife {
         }
     }
 }
+
+// ============================================================================
+// CDC MMWR Epidemiological Weeks (`OPEN-TIME-1`, `BD-030`, `GATE-TIME-01`)
+// ============================================================================
+
+/// CDC MMWR epidemiological week calendar (`Sunday–Saturday`; week 1 has `>= 4` days
+/// in the calendar year; `OPEN-TIME-1`, `BD-030`, `GATE-TIME-01`).
+///
+/// - Computed weeks require a pinned CDC MMWR table digest (`data/time/mmwr_oracle_2000_2030.toml`).
+/// - When [`MmwrOraclePin::Absent`] is passed (simulating `OPEN-TIME-1` open), only
+///   source-labelled MMWR weeks (`MmwrWeek::from_source_label`) are accepted; any computed
+///   week refuses `FDCARE-REF-109` (`CalendarMismatch(MmwrOracleAbsent)`, exit `3`).
+/// - Weeks never aggregate to calendar months: [`MmwrWeek::aggregate_to_month`] always
+///   refuses `FDCARE-REF-102` (`SupportMismatch`, exit `3`).
+pub mod mmwr {
+    use std::fmt;
+    use std::sync::OnceLock;
+
+    use super::{CalendarMismatchKind, CivilDate, Interval, TimeRefusal};
+    use crate::ids::{Digest32, SourceId};
+    use crate::registry::{TomlValue, parse_toml};
+
+    /// Embedded independently-derived CDC MMWR week oracle (`2000-01-01..=2030-12-31`).
+    pub const PINNED_MMWR_ORACLE_TOML: &str =
+        include_str!("../../../data/time/mmwr_oracle_2000_2030.toml");
+
+    /// CDC MMWR epidemiological week (`year: i16`, `week: u8`, Sunday–Saturday; plan §8.5).
+    ///
+    /// Week 1 is the first Sunday–Saturday week with at least 4 days in the calendar year
+    /// (equivalently, the Sunday–Saturday week containing January 4 / the first Wednesday).
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+    pub struct MmwrWeek {
+        pub year: i16,
+        pub week: u8,
+    }
+
+    /// Provenance of an [`MmwrWeek`] under `OPEN-TIME-1`.
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    pub enum MmwrWeekOrigin {
+        /// Carried verbatim from an upstream source label (e.g. CDC WONDER); accepted
+        /// even while `OPEN-TIME-1` is open (`MmwrOraclePin::Absent`).
+        SourceLabelled { source: SourceId },
+        /// Computed from a [`CivilDate`] against a digest-verified CDC MMWR oracle pin.
+        Computed {
+            oracle_file_digest: Digest32,
+            global_row_digest: Digest32,
+        },
+    }
+
+    /// An [`MmwrWeek`] paired with its provenance (`SourceLabelled` or `Computed`).
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    pub struct LabelledMmwrWeek {
+        pub mmwr: MmwrWeek,
+        pub origin: MmwrWeekOrigin,
+    }
+
+    /// `OPEN-TIME-1` oracle pin governing whether computed MMWR weeks are admitted.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum MmwrOraclePin {
+        /// CDC MMWR table digest not recorded: only source-labelled MMWR weeks are
+        /// accepted; any computed week refuses `FDCARE-REF-109`.
+        Absent,
+        /// Pinned CDC MMWR table digest recorded and verified against the embedded oracle.
+        Pinned {
+            table_file_digest: Digest32,
+            global_row_digest: Digest32,
+            source_doc_digest: Digest32,
+            min_year: i16,
+            max_year: i16,
+        },
+    }
+
+    /// One explicit fixture row from `data/time/mmwr_oracle_2000_2030.toml`.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub struct MmwrFixtureRow {
+        pub date: CivilDate,
+        pub mmwr: MmwrWeek,
+        pub week_start: CivilDate,
+        pub week_end: CivilDate,
+        pub sun0_dow: u8,
+    }
+
+    /// One MMWR-year summary row from `data/time/mmwr_oracle_2000_2030.toml`.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub struct MmwrYearRow {
+        pub year: i16,
+        pub week1_start: CivilDate,
+        pub last_week_end: CivilDate,
+        pub weeks: u8,
+    }
+
+    /// Per-calendar-year canonical BLAKE3 digest row from `data/time/mmwr_oracle_2000_2030.toml`.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub struct MmwrCalendarYearDigest {
+        pub year: i16,
+        pub days: u16,
+        pub blake3: Digest32,
+    }
+
+    /// Parsed CDC MMWR oracle table (`data/time/mmwr_oracle_2000_2030.toml`).
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    pub struct MmwrOracleTable {
+        pub oracle_id: String,
+        pub source_url: String,
+        pub source_cas_path: String,
+        pub source_doc_digest: Digest32,
+        pub as_of: String,
+        pub total_days: u32,
+        pub global_row_digest: Digest32,
+        pub table_file_digest: Digest32,
+        pub fixtures: Vec<MmwrFixtureRow>,
+        pub mmwr_years: Vec<MmwrYearRow>,
+        pub calendar_year_digests: Vec<MmwrCalendarYearDigest>,
+    }
+
+    impl MmwrOracleTable {
+        /// Return the [`MmwrOraclePin::Pinned`] handle for this parsed oracle table.
+        #[must_use]
+        pub fn as_pin(&self) -> MmwrOraclePin {
+            let min_year = self.calendar_year_digests.first().map_or(2000, |r| r.year);
+            let max_year = self.calendar_year_digests.last().map_or(2030, |r| r.year);
+            MmwrOraclePin::Pinned {
+                table_file_digest: self.table_file_digest,
+                global_row_digest: self.global_row_digest,
+                source_doc_digest: self.source_doc_digest,
+                min_year,
+                max_year,
+            }
+        }
+    }
+
+    /// Return the BLAKE3 digest of the embedded `data/time/mmwr_oracle_2000_2030.toml` bytes.
+    #[must_use]
+    pub fn pinned_mmwr_oracle_file_digest() -> Digest32 {
+        Digest32::blake3(PINNED_MMWR_ORACLE_TOML.as_bytes())
+    }
+
+    /// Return the parsed embedded CDC MMWR oracle table (`data/time/mmwr_oracle_2000_2030.toml`).
+    pub fn pinned_mmwr_oracle() -> Result<&'static MmwrOracleTable, TimeRefusal> {
+        static ORACLE: OnceLock<Result<MmwrOracleTable, TimeRefusal>> = OnceLock::new();
+        ORACLE
+            .get_or_init(|| parse_mmwr_oracle_toml(PINNED_MMWR_ORACLE_TOML))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Return the active pinned [`MmwrOraclePin`] backed by `data/time/mmwr_oracle_2000_2030.toml`.
+    pub fn pinned_mmwr_oracle_pin() -> Result<MmwrOraclePin, TimeRefusal> {
+        Ok(pinned_mmwr_oracle()?.as_pin())
+    }
+
+    impl MmwrWeek {
+        /// Validate and construct an [`MmwrWeek`] (`1 <= week <= weeks_in_year(year)`).
+        ///
+        /// Refuses `FDCARE-REF-109` (`CalendarMismatch(InvalidMmwrWeek)`) if `week` is `0`
+        /// or exceeds the number of MMWR weeks (`52` or `53`) in `year`.
+        pub fn new(year: i16, week: u8) -> Result<Self, TimeRefusal> {
+            let max_w = Self::weeks_in_year(year)?;
+            if !(1..=max_w).contains(&week) {
+                return Err(TimeRefusal::CalendarMismatch {
+                    zone: "NONE".to_string(),
+                    local_stamp: format!("{year:04}-W{week:02}"),
+                    kind: CalendarMismatchKind::InvalidMmwrWeek,
+                    detail: format!(
+                        "MMWR week {week} outside valid range 1..={max_w} for year {year}"
+                    ),
+                });
+            }
+            Ok(Self { year, week })
+        }
+
+        /// MMWR epidemiological year (`i16`).
+        #[must_use]
+        pub const fn year(self) -> i16 {
+            self.year
+        }
+
+        /// MMWR week number within `self.year` (`1..=52` or `1..=53`).
+        #[must_use]
+        pub const fn week(self) -> u8 {
+            self.week
+        }
+
+        /// Sunday start date of MMWR week 1 of `mmwr_year` (pure civil calendar, zero OS tz).
+        ///
+        /// CDC rule: Week 1 is the first Sunday–Saturday week with `>= 4` days in the
+        /// calendar year (equivalently, if Jan 1 is Sun/Mon/Tue/Wed, that week's Sunday;
+        /// if Jan 1 is Thu/Fri/Sat, the following Sunday).
+        pub fn week1_start(mmwr_year: i16) -> Result<CivilDate, TimeRefusal> {
+            let jan1 = CivilDate::new(mmwr_year, 1, 1)?;
+            let sun0 = jan1.weekday().posix_number(); // Sun=0, Mon=1, Tue=2, Wed=3, Thu=4, Fri=5, Sat=6
+            let offset_days = if sun0 <= 3 {
+                -i64::from(sun0)
+            } else {
+                i64::from(7 - sun0)
+            };
+            jan1.checked_add_days(offset_days)
+        }
+
+        /// Number of MMWR weeks in `mmwr_year` (always `52` or `53`).
+        pub fn weeks_in_year(mmwr_year: i16) -> Result<u8, TimeRefusal> {
+            let next_year =
+                mmwr_year
+                    .checked_add(1)
+                    .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                        zone: "NONE".to_string(),
+                        local_stamp: format!("{mmwr_year}"),
+                        kind: CalendarMismatchKind::ArithmeticOverflow,
+                        detail: "MMWR year + 1 overflowed i16".to_string(),
+                    })?;
+            let start_curr = Self::week1_start(mmwr_year)?;
+            let start_next = Self::week1_start(next_year)?;
+            let days = start_next.days_since(start_curr);
+            let weeks = days / 7;
+            if days % 7 != 0 || (weeks != 52 && weeks != 53) {
+                return Err(TimeRefusal::CalendarMismatch {
+                    zone: "NONE".to_string(),
+                    local_stamp: format!("{mmwr_year}"),
+                    kind: CalendarMismatchKind::InvalidMmwrWeek,
+                    detail: format!("unexpected MMWR year length {days} days for year {mmwr_year}"),
+                });
+            }
+            u8::try_from(weeks).map_err(|_| TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: format!("{mmwr_year}"),
+                kind: CalendarMismatchKind::ArithmeticOverflow,
+                detail: "MMWR weeks_in_year conversion overflow".to_string(),
+            })
+        }
+
+        /// Sunday start date of this MMWR week (`self.start_date().weekday() == Weekday::Sunday`).
+        pub fn start_date(self) -> Result<CivilDate, TimeRefusal> {
+            let validated = Self::new(self.year, self.week)?;
+            let w1 = Self::week1_start(validated.year)?;
+            w1.checked_add_days(i64::from(validated.week - 1) * 7)
+        }
+
+        /// Saturday end date of this MMWR week (`self.end_date().weekday() == Weekday::Saturday`).
+        pub fn end_date(self) -> Result<CivilDate, TimeRefusal> {
+            self.start_date()?.checked_add_days(6)
+        }
+
+        /// Closed 7-day Sunday–Saturday [`Interval<CivilDate>`] spanned by this MMWR week.
+        pub fn date_range(self) -> Result<Interval<CivilDate>, TimeRefusal> {
+            let lo = self.start_date()?;
+            let hi = lo.checked_add_days(6)?;
+            Interval::new(lo, hi)
+        }
+
+        /// Accept a source-labelled MMWR week (e.g., from a CDC WONDER export).
+        ///
+        /// Admitted even when [`MmwrOraclePin::Absent`] is in force (`OPEN-TIME-1` default).
+        /// Still validates week range (`1..=52` or `1..=53`), refusing `109` on invalid week.
+        pub fn from_source_label(
+            year: i16,
+            week: u8,
+            source: SourceId,
+        ) -> Result<LabelledMmwrWeek, TimeRefusal> {
+            let mmwr = Self::new(year, week)?;
+            Ok(LabelledMmwrWeek {
+                mmwr,
+                origin: MmwrWeekOrigin::SourceLabelled { source },
+            })
+        }
+
+        /// Compute an [`MmwrWeek`] from a [`CivilDate`] gated by an [`MmwrOraclePin`] (`OPEN-TIME-1`).
+        ///
+        /// - Refuses `FDCARE-REF-109` (`CalendarMismatch(MmwrOracleAbsent)`, exit `3`) when
+        ///   `pin` is [`MmwrOraclePin::Absent`].
+        /// - Refuses `FDCARE-REF-109` (`CalendarMismatch(MmwrOracleDigestMismatch)`, exit `3`)
+        ///   when `pin` carries a digest that does not match the pinned CDC MMWR oracle table.
+        pub fn from_civil_date_checked(
+            date: CivilDate,
+            pin: &MmwrOraclePin,
+        ) -> Result<LabelledMmwrWeek, TimeRefusal> {
+            let (table_file_digest, global_row_digest, source_doc_digest) = match *pin {
+                MmwrOraclePin::Absent => {
+                    return Err(TimeRefusal::CalendarMismatch {
+                        zone: "NONE".to_string(),
+                        local_stamp: date.to_string(),
+                        kind: CalendarMismatchKind::MmwrOracleAbsent,
+                        detail: "MMWR oracle absent: computed weeks refuse 109 (OPEN-TIME-1; only source-labelled MMWR weeks are accepted until CDC table digest is recorded)"
+                            .to_string(),
+                    });
+                }
+                MmwrOraclePin::Pinned {
+                    table_file_digest,
+                    global_row_digest,
+                    source_doc_digest,
+                    ..
+                } => (table_file_digest, global_row_digest, source_doc_digest),
+            };
+
+            let oracle = pinned_mmwr_oracle()?;
+            if table_file_digest != oracle.table_file_digest
+                || global_row_digest != oracle.global_row_digest
+                || source_doc_digest != oracle.source_doc_digest
+            {
+                return Err(TimeRefusal::CalendarMismatch {
+                    zone: "NONE".to_string(),
+                    local_stamp: date.to_string(),
+                    kind: CalendarMismatchKind::MmwrOracleDigestMismatch,
+                    detail: format!(
+                        "MMWR oracle pin digest mismatch (expected file={}, global={}, doc={})",
+                        oracle.table_file_digest.to_hex(),
+                        oracle.global_row_digest.to_hex(),
+                        oracle.source_doc_digest.to_hex()
+                    ),
+                });
+            }
+
+            let mmwr = compute_mmwr_from_civil_date(date)?;
+            Ok(LabelledMmwrWeek {
+                mmwr,
+                origin: MmwrWeekOrigin::Computed {
+                    oracle_file_digest: table_file_digest,
+                    global_row_digest,
+                },
+            })
+        }
+
+        /// Compute an [`MmwrWeek`] from a [`CivilDate`] using the pinned CDC MMWR oracle table.
+        pub fn from_civil_date_pinned(date: CivilDate) -> Result<Self, TimeRefusal> {
+            let pin = pinned_mmwr_oracle_pin()?;
+            Ok(Self::from_civil_date_checked(date, &pin)?.mmwr)
+        }
+
+        /// Attempt to aggregate an [`MmwrWeek`] into a calendar month.
+        ///
+        /// **Always refuses `FDCARE-REF-102` (`SupportMismatch`, exit `3`)** because
+        /// `MmwrWeek -> Month` is `"Never"` in the support lattice (§8.5, §9.4).
+        pub fn aggregate_to_month(
+            self,
+            target_year: i16,
+            target_month: u8,
+        ) -> Result<Interval<CivilDate>, TimeRefusal> {
+            Err(TimeRefusal::SupportMismatch {
+                left: format!("MmwrWeek({self})"),
+                right: format!("CalendarMonth({target_year:04}-{target_month:02})"),
+                detail: "MMWR weeks never aggregate to calendar months; MmwrWeek -> Month is Never in the support lattice"
+                    .to_string(),
+            })
+        }
+    }
+
+    impl fmt::Display for MmwrWeek {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "{:04}-W{:02}", self.year, self.week)
+        }
+    }
+
+    /// Pure civil-calendar MMWR conversion (private: external callers must pass through
+    /// [`MmwrWeek::from_civil_date_checked`] or [`MmwrWeek::from_civil_date_pinned`] so
+    /// `OPEN-TIME-1` cannot be bypassed).
+    fn compute_mmwr_from_civil_date(date: CivilDate) -> Result<MmwrWeek, TimeRefusal> {
+        let cal_year = date.year();
+        let next_year = cal_year
+            .checked_add(1)
+            .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: date.to_string(),
+                kind: CalendarMismatchKind::ArithmeticOverflow,
+                detail: "MMWR next calendar year overflow".to_string(),
+            })?;
+        let prev_year = cal_year
+            .checked_sub(1)
+            .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: date.to_string(),
+                kind: CalendarMismatchKind::ArithmeticOverflow,
+                detail: "MMWR previous calendar year underflow".to_string(),
+            })?;
+
+        let w1_next = MmwrWeek::week1_start(next_year)?;
+        let w1_curr = MmwrWeek::week1_start(cal_year)?;
+
+        let (mmwr_year, w1) = if date >= w1_next {
+            (next_year, w1_next)
+        } else if date < w1_curr {
+            (prev_year, MmwrWeek::week1_start(prev_year)?)
+        } else {
+            (cal_year, w1_curr)
+        };
+
+        let delta_days = date.days_since(w1);
+        let week_num =
+            u8::try_from(delta_days / 7 + 1).map_err(|_| TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: date.to_string(),
+                kind: CalendarMismatchKind::InvalidMmwrWeek,
+                detail: format!("computed MMWR week out of u8 range for {date}"),
+            })?;
+        MmwrWeek::new(mmwr_year, week_num)
+    }
+
+    fn parse_iso_date(raw: &str) -> Result<CivilDate, TimeRefusal> {
+        let parts: Vec<&str> = raw.trim().split('-').collect();
+        if parts.len() != 3 {
+            return Err(TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: raw.to_string(),
+                kind: CalendarMismatchKind::InvalidDate,
+                detail: "expected YYYY-MM-DD in MMWR oracle".to_string(),
+            });
+        }
+        let y: i16 = parts[0]
+            .parse()
+            .map_err(|_| TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: raw.to_string(),
+                kind: CalendarMismatchKind::InvalidDate,
+                detail: "invalid year in MMWR oracle date".to_string(),
+            })?;
+        let m: u8 = parts[1]
+            .parse()
+            .map_err(|_| TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: raw.to_string(),
+                kind: CalendarMismatchKind::InvalidDate,
+                detail: "invalid month in MMWR oracle date".to_string(),
+            })?;
+        let d: u8 = parts[2]
+            .parse()
+            .map_err(|_| TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: raw.to_string(),
+                kind: CalendarMismatchKind::InvalidDate,
+                detail: "invalid day in MMWR oracle date".to_string(),
+            })?;
+        CivilDate::new(y, m, d)
+    }
+
+    /// Parse a pinned CDC MMWR oracle TOML table (`data/time/mmwr_oracle_2000_2030.toml`).
+    pub fn parse_mmwr_oracle_toml(raw: &str) -> Result<MmwrOracleTable, TimeRefusal> {
+        let table_file_digest = Digest32::blake3(raw.as_bytes());
+        let doc = parse_toml(raw).map_err(|e| TimeRefusal::CalendarMismatch {
+            zone: "NONE".to_string(),
+            local_stamp: "mmwr_oracle".to_string(),
+            kind: CalendarMismatchKind::MmwrOracleDigestMismatch,
+            detail: format!("failed to parse MMWR oracle TOML: {e}"),
+        })?;
+        let meta = doc
+            .get("meta")
+            .and_then(TomlValue::as_table)
+            .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: "mmwr_oracle".to_string(),
+                kind: CalendarMismatchKind::MmwrOracleDigestMismatch,
+                detail: "MMWR oracle missing [meta] table".to_string(),
+            })?;
+
+        let meta_str = |key: &str| -> Result<String, TimeRefusal> {
+            meta.get(key)
+                .and_then(TomlValue::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                    zone: "NONE".to_string(),
+                    local_stamp: key.to_string(),
+                    kind: CalendarMismatchKind::MmwrOracleDigestMismatch,
+                    detail: format!("MMWR oracle [meta] missing '{key}'"),
+                })
+        };
+
+        let oracle_id = meta_str("oracle_id")?;
+        let source_url = meta_str("source_url")?;
+        let source_cas_path = meta_str("source_cas_path")?;
+        let as_of = meta_str("as_of")?;
+        let source_doc_digest =
+            Digest32::from_hex(&meta_str("source_doc_blake3")?).map_err(|e| {
+                TimeRefusal::CalendarMismatch {
+                    zone: "NONE".to_string(),
+                    local_stamp: "source_doc_blake3".to_string(),
+                    kind: CalendarMismatchKind::MmwrOracleDigestMismatch,
+                    detail: format!("invalid source_doc_blake3: {e}"),
+                }
+            })?;
+        let global_row_digest = Digest32::from_hex(&meta_str("global_blake3")?).map_err(|e| {
+            TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: "global_blake3".to_string(),
+                kind: CalendarMismatchKind::MmwrOracleDigestMismatch,
+                detail: format!("invalid global_blake3: {e}"),
+            }
+        })?;
+        let total_days = meta
+            .get("total_days")
+            .and_then(TomlValue::as_i128)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                zone: "NONE".to_string(),
+                local_stamp: "total_days".to_string(),
+                kind: CalendarMismatchKind::MmwrOracleDigestMismatch,
+                detail: "MMWR oracle [meta] missing valid integer total_days".to_string(),
+            })?;
+
+        let mut fixtures = Vec::new();
+        if let Some(arr) = doc.get("fixture").and_then(TomlValue::as_array) {
+            for item in arr {
+                let Some(tbl) = item.as_table() else {
+                    continue;
+                };
+                let date_str = tbl.get("date").and_then(TomlValue::as_str).unwrap_or("");
+                let ws_str = tbl
+                    .get("week_start")
+                    .and_then(TomlValue::as_str)
+                    .unwrap_or("");
+                let we_str = tbl
+                    .get("week_end")
+                    .and_then(TomlValue::as_str)
+                    .unwrap_or("");
+                let my = tbl
+                    .get("mmwr_year")
+                    .and_then(TomlValue::as_i128)
+                    .and_then(|v| i16::try_from(v).ok())
+                    .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                        zone: "NONE".to_string(),
+                        local_stamp: date_str.to_string(),
+                        kind: CalendarMismatchKind::InvalidMmwrWeek,
+                        detail: "fixture missing mmwr_year".to_string(),
+                    })?;
+                let mw = tbl
+                    .get("mmwr_week")
+                    .and_then(TomlValue::as_i128)
+                    .and_then(|v| u8::try_from(v).ok())
+                    .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                        zone: "NONE".to_string(),
+                        local_stamp: date_str.to_string(),
+                        kind: CalendarMismatchKind::InvalidMmwrWeek,
+                        detail: "fixture missing mmwr_week".to_string(),
+                    })?;
+                let sun0_dow = tbl
+                    .get("sun0_dow")
+                    .and_then(TomlValue::as_i128)
+                    .and_then(|v| u8::try_from(v).ok())
+                    .unwrap_or(0);
+                fixtures.push(MmwrFixtureRow {
+                    date: parse_iso_date(date_str)?,
+                    mmwr: MmwrWeek::new(my, mw)?,
+                    week_start: parse_iso_date(ws_str)?,
+                    week_end: parse_iso_date(we_str)?,
+                    sun0_dow,
+                });
+            }
+        }
+
+        let mut mmwr_years = Vec::new();
+        if let Some(arr) = doc.get("mmwr_year").and_then(TomlValue::as_array) {
+            for item in arr {
+                let Some(tbl) = item.as_table() else {
+                    continue;
+                };
+                let year = tbl
+                    .get("year")
+                    .and_then(TomlValue::as_i128)
+                    .and_then(|v| i16::try_from(v).ok())
+                    .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                        zone: "NONE".to_string(),
+                        local_stamp: "mmwr_year".to_string(),
+                        kind: CalendarMismatchKind::InvalidMmwrWeek,
+                        detail: "mmwr_year missing year".to_string(),
+                    })?;
+                let w1_str = tbl
+                    .get("week1_start")
+                    .and_then(TomlValue::as_str)
+                    .unwrap_or("");
+                let end_str = tbl
+                    .get("last_week_end")
+                    .and_then(TomlValue::as_str)
+                    .unwrap_or("");
+                let weeks = tbl
+                    .get("weeks")
+                    .and_then(TomlValue::as_i128)
+                    .and_then(|v| u8::try_from(v).ok())
+                    .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                        zone: "NONE".to_string(),
+                        local_stamp: format!("{year}"),
+                        kind: CalendarMismatchKind::InvalidMmwrWeek,
+                        detail: "mmwr_year missing weeks".to_string(),
+                    })?;
+                mmwr_years.push(MmwrYearRow {
+                    year,
+                    week1_start: parse_iso_date(w1_str)?,
+                    last_week_end: parse_iso_date(end_str)?,
+                    weeks,
+                });
+            }
+        }
+
+        let mut calendar_year_digests = Vec::new();
+        if let Some(arr) = doc
+            .get("calendar_year_digest")
+            .and_then(TomlValue::as_array)
+        {
+            for item in arr {
+                let Some(tbl) = item.as_table() else {
+                    continue;
+                };
+                let year = tbl
+                    .get("year")
+                    .and_then(TomlValue::as_i128)
+                    .and_then(|v| i16::try_from(v).ok())
+                    .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                        zone: "NONE".to_string(),
+                        local_stamp: "calendar_year_digest".to_string(),
+                        kind: CalendarMismatchKind::InvalidMmwrWeek,
+                        detail: "calendar_year_digest missing year".to_string(),
+                    })?;
+                let days = tbl
+                    .get("days")
+                    .and_then(TomlValue::as_i128)
+                    .and_then(|v| u16::try_from(v).ok())
+                    .ok_or_else(|| TimeRefusal::CalendarMismatch {
+                        zone: "NONE".to_string(),
+                        local_stamp: format!("{year}"),
+                        kind: CalendarMismatchKind::InvalidMmwrWeek,
+                        detail: "calendar_year_digest missing days".to_string(),
+                    })?;
+                let b3_hex = tbl.get("blake3").and_then(TomlValue::as_str).unwrap_or("");
+                let blake3 =
+                    Digest32::from_hex(b3_hex).map_err(|e| TimeRefusal::CalendarMismatch {
+                        zone: "NONE".to_string(),
+                        local_stamp: format!("{year}"),
+                        kind: CalendarMismatchKind::MmwrOracleDigestMismatch,
+                        detail: format!("invalid blake3 for year {year}: {e}"),
+                    })?;
+                calendar_year_digests.push(MmwrCalendarYearDigest { year, days, blake3 });
+            }
+        }
+
+        Ok(MmwrOracleTable {
+            oracle_id,
+            source_url,
+            source_cas_path,
+            source_doc_digest,
+            as_of,
+            total_days,
+            global_row_digest,
+            table_file_digest,
+            fixtures,
+            mmwr_years,
+            calendar_year_digests,
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::Weekday;
+        use super::*;
+        use crate::lift::hash::Blake3;
+        use crate::units::{EntitySupport, SpatialSupport, SupportDescriptor, TemporalSupport};
+
+        #[test]
+        fn mmwr_plan_fixtures_2025_and_2026_exact() {
+            // 2024-12-29 opens MMWR 2025, which has 53 weeks.
+            assert_eq!(
+                MmwrWeek::week1_start(2025).expect("2025 week1"),
+                CivilDate::new(2024, 12, 29).expect("date")
+            );
+            assert_eq!(MmwrWeek::weeks_in_year(2025).expect("2025 weeks"), 53);
+            let w_open =
+                MmwrWeek::from_civil_date_pinned(CivilDate::new(2024, 12, 29).expect("date"))
+                    .expect("mmwr");
+            assert_eq!(w_open, MmwrWeek::new(2025, 1).expect("2025-W01"));
+            assert_eq!(
+                w_open.start_date().expect("start").weekday(),
+                Weekday::Sunday
+            );
+            assert_eq!(w_open.end_date().expect("end").weekday(), Weekday::Saturday);
+            assert_eq!(
+                w_open.end_date().expect("end"),
+                CivilDate::new(2025, 1, 4).expect("date")
+            );
+
+            // 2026-01-02 falls in 2025 week 53.
+            let w_jan2 =
+                MmwrWeek::from_civil_date_pinned(CivilDate::new(2026, 1, 2).expect("date"))
+                    .expect("mmwr");
+            assert_eq!(w_jan2, MmwrWeek::new(2025, 53).expect("2025-W53"));
+            assert_eq!(
+                w_jan2.start_date().expect("start"),
+                CivilDate::new(2025, 12, 28).expect("date")
+            );
+            assert_eq!(
+                w_jan2.end_date().expect("end"),
+                CivilDate::new(2026, 1, 3).expect("date")
+            );
+
+            // MMWR 2026 opens 2026-01-04 and has 52 weeks.
+            assert_eq!(
+                MmwrWeek::week1_start(2026).expect("2026 week1"),
+                CivilDate::new(2026, 1, 4).expect("date")
+            );
+            assert_eq!(MmwrWeek::weeks_in_year(2026).expect("2026 weeks"), 52);
+            assert!(MmwrWeek::new(2026, 53).is_err());
+            let w_2026 =
+                MmwrWeek::from_civil_date_pinned(CivilDate::new(2026, 1, 4).expect("date"))
+                    .expect("mmwr");
+            assert_eq!(w_2026, MmwrWeek::new(2026, 1).expect("2026-W01"));
+        }
+
+        #[test]
+        fn mmwr_computed_refuses_109_when_oracle_absent_and_source_label_accepted() {
+            let d = CivilDate::new(2025, 1, 1).expect("date");
+            // OPEN-TIME-1 open (oracle absent): computed week refuses 109.
+            let err = MmwrWeek::from_civil_date_checked(d, &MmwrOraclePin::Absent)
+                .expect_err("absent MMWR oracle must refuse 109");
+            assert_eq!(err.code(), 109);
+            assert_eq!(err.exit_code(), 3);
+            assert!(
+                matches!(
+                    err,
+                    TimeRefusal::CalendarMismatch {
+                        kind: CalendarMismatchKind::MmwrOracleAbsent,
+                        ..
+                    }
+                ),
+                "expected MmwrOracleAbsent, got {err:?}"
+            );
+
+            // Source-labelled MMWR week is STILL accepted without an oracle!
+            let src = SourceId::mint("cdc-wonder-provisional").expect("source");
+            let labelled =
+                MmwrWeek::from_source_label(2025, 53, src.clone()).expect("source-labelled");
+            assert_eq!(labelled.mmwr, MmwrWeek::new(2025, 53).expect("2025-W53"));
+            assert_eq!(
+                labelled.origin,
+                MmwrWeekOrigin::SourceLabelled { source: src }
+            );
+
+            // Tampered oracle digest refuses 109 (MmwrOracleDigestMismatch).
+            let bad_pin = MmwrOraclePin::Pinned {
+                table_file_digest: Digest32::blake3(b"tampered-mmwr-table"),
+                global_row_digest: Digest32::blake3(b"tampered-global"),
+                source_doc_digest: Digest32::blake3(b"tampered-doc"),
+                min_year: 2000,
+                max_year: 2030,
+            };
+            let err_bad = MmwrWeek::from_civil_date_checked(d, &bad_pin)
+                .expect_err("tampered oracle pin must refuse 109");
+            assert_eq!(err_bad.code(), 109);
+            assert!(matches!(
+                err_bad,
+                TimeRefusal::CalendarMismatch {
+                    kind: CalendarMismatchKind::MmwrOracleDigestMismatch,
+                    ..
+                }
+            ));
+        }
+
+        #[test]
+        fn mmwr_to_month_refuses_102_support_mismatch() {
+            let w = MmwrWeek::new(2025, 1).expect("2025-W01");
+            let err = w
+                .aggregate_to_month(2025, 1)
+                .expect_err("MmwrWeek -> Month must refuse 102");
+            assert_eq!(err.code(), 102);
+            assert_eq!(err.exit_code(), 3);
+            assert!(matches!(err, TimeRefusal::SupportMismatch { .. }));
+
+            // Also verify support descriptor lattice refuses 102.
+            let sup_w = SupportDescriptor {
+                spatial: SpatialSupport::State("TX".to_string()),
+                entity: EntitySupport::Company("US".to_string()),
+                temporal: TemporalSupport::MmwrWeek {
+                    year: w.year(),
+                    week: w.week(),
+                },
+            };
+            let sup_m = SupportDescriptor {
+                spatial: SpatialSupport::State("TX".to_string()),
+                entity: EntitySupport::Company("US".to_string()),
+                temporal: TemporalSupport::CalendarMonth {
+                    year: 2025,
+                    month: 1,
+                },
+            };
+            let u_err = sup_w
+                .check_compatible(&sup_m)
+                .expect_err("support lattice must refuse MmwrWeek -> Month");
+            assert_eq!(u_err.code(), 102);
+            assert_eq!(u_err.exit_code(), 3);
+        }
+
+        #[test]
+        fn mmwr_2000_through_2030_matches_pinned_cdc_oracle_all_11323_days() {
+            let oracle = pinned_mmwr_oracle().expect("parse pinned MMWR oracle");
+            assert_eq!(oracle.total_days, 11_323);
+            assert_eq!(oracle.mmwr_years.len(), 31);
+            assert_eq!(oracle.calendar_year_digests.len(), 31);
+
+            for fix in &oracle.fixtures {
+                let got = MmwrWeek::from_civil_date_pinned(fix.date).expect("pinned mmwr");
+                assert_eq!(got, fix.mmwr, "fixture mismatch on {}", fix.date);
+                assert_eq!(got.start_date().expect("start"), fix.week_start);
+                assert_eq!(got.end_date().expect("end"), fix.week_end);
+                assert_eq!(fix.date.weekday().posix_number(), fix.sun0_dow);
+            }
+
+            for yr in &oracle.mmwr_years {
+                assert_eq!(MmwrWeek::week1_start(yr.year).expect("w1"), yr.week1_start);
+                assert_eq!(MmwrWeek::weeks_in_year(yr.year).expect("wks"), yr.weeks);
+                let last_w = MmwrWeek::new(yr.year, yr.weeks).expect("last week");
+                assert_eq!(last_w.end_date().expect("end"), yr.last_week_end);
+            }
+
+            let mut global_hasher = Blake3::new();
+            let mut total_days = 0u32;
+            for cal_row in &oracle.calendar_year_digests {
+                let mut year_hasher = Blake3::new();
+                let mut d = CivilDate::new(cal_row.year, 1, 1).expect("jan 1");
+                let end = CivilDate::new(cal_row.year, 12, 31).expect("dec 31");
+                let mut day_count = 0u16;
+                while d <= end {
+                    let mw = MmwrWeek::from_civil_date_pinned(d).expect("mmwr");
+                    let ws = mw.start_date().expect("start");
+                    let we = mw.end_date().expect("end");
+                    let line = format!(
+                        "{d},{},{},{ws},{we},{}\n",
+                        mw.year(),
+                        mw.week(),
+                        d.weekday().posix_number()
+                    );
+                    year_hasher.update(line.as_bytes());
+                    global_hasher.update(line.as_bytes());
+                    day_count += 1;
+                    total_days += 1;
+                    d = d.checked_add_days(1).expect("next day");
+                }
+                assert_eq!(
+                    day_count, cal_row.days,
+                    "day count mismatch in {}",
+                    cal_row.year
+                );
+                let year_digest = Digest32::from_bytes(year_hasher.finalize().0);
+                assert_eq!(
+                    year_digest, cal_row.blake3,
+                    "MMWR oracle digest mismatch in calendar year {}",
+                    cal_row.year
+                );
+            }
+            assert_eq!(total_days, oracle.total_days);
+            let global_digest = Digest32::from_bytes(global_hasher.finalize().0);
+            assert_eq!(global_digest, oracle.global_row_digest);
+        }
+
+        #[test]
+        fn mmwr_year_boundary_and_sunday_saturday_properties() {
+            let mut d = CivilDate::new(2000, 1, 1).expect("start");
+            let end = CivilDate::new(2030, 12, 31).expect("end");
+            let mut prev = MmwrWeek::from_civil_date_pinned(d).expect("first");
+            let mut prev_dow = d.weekday().posix_number();
+
+            while d <= end {
+                let cur = MmwrWeek::from_civil_date_pinned(d).expect("mmwr");
+                let range = cur.date_range().expect("range");
+                assert_eq!(range.lo().weekday(), Weekday::Sunday);
+                assert_eq!(range.hi().weekday(), Weekday::Saturday);
+                assert_eq!(range.hi().days_since(*range.lo()), 6);
+                assert!(range.contains(&d));
+                assert_eq!(
+                    MmwrWeek::from_civil_date_pinned(*range.lo()).expect("lo"),
+                    cur
+                );
+                assert_eq!(
+                    MmwrWeek::from_civil_date_pinned(*range.hi()).expect("hi"),
+                    cur
+                );
+
+                let dow = d.weekday().posix_number();
+                if d > CivilDate::new(2000, 1, 1).expect("start") {
+                    if dow == 0 {
+                        // Sunday always advances to the exact next MMWR week (or next year week 1).
+                        assert_eq!(prev_dow, 6);
+                        let expected_next =
+                            if prev.week() < MmwrWeek::weeks_in_year(prev.year()).expect("wks") {
+                                MmwrWeek::new(prev.year(), prev.week() + 1).expect("next week")
+                            } else {
+                                MmwrWeek::new(prev.year() + 1, 1).expect("next year w1")
+                            };
+                        assert_eq!(cur, expected_next, "Sunday transition mismatch on {d}");
+                    } else {
+                        assert_eq!(cur, prev, "non-Sunday day {d} must stay in same MMWR week");
+                    }
+                }
+                prev = cur;
+                prev_dow = dow;
+                d = d.checked_add_days(1).expect("next day");
+            }
+        }
+    }
+}
+
+pub use mmwr::{
+    LabelledMmwrWeek, MmwrCalendarYearDigest, MmwrFixtureRow, MmwrOraclePin, MmwrOracleTable,
+    MmwrWeek, MmwrWeekOrigin, MmwrYearRow, PINNED_MMWR_ORACLE_TOML, parse_mmwr_oracle_toml,
+    pinned_mmwr_oracle, pinned_mmwr_oracle_file_digest, pinned_mmwr_oracle_pin,
+};
 
 // ============================================================================
 // Unit Tests (`unit:fdcare-core::time`)

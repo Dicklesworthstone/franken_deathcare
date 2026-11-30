@@ -1,0 +1,131 @@
+# Definitional physical constants registry (plan §8.3 ADR-UNIT-02, §8.7 OPEN-UNIT-1; BD-030).
+#
+# Curated registry: ONLY exact definitional constants appear here (ft->m, lb->kg, degF->degC, degC->K).
+# No float literals are permitted; every constant is stored as exact rational integers (num, den).
+# Any constant whose primary source is `Unread` defaults to "no conversion" (FDCARE-REF-104).
+# Any other conversion arrives ONLY with a registered ConversionCard inside its validity box (104).
+
+[meta]
+schema = "fdcare.constants/1"
+format = "FMT-CONST-1"
+owner = "§8.3"
+edit = "curated"
+milestone = "M0"
+digest = "3cb8fdedb497e55ef376522dd28f7e63297ae3f6fbbdceaf95d168411020c53f"
+
+[[constant]]
+id = "CONST-FT-TO-M"
+status = "active"
+milestone = "M0"
+read_status = "Read"
+kind = "Linear"
+from_unit = "ft"
+to_unit = "m"
+num = 381
+den = 1250
+exact_formula = "1 ft = 381/1250 m (exact)"
+standard_id = "NIST-SP-811-2008-AppB8-B6"
+source = "https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8"
+source_cas_path = "data/constants/cas/b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221.bin"
+source_digest = "b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221"
+supporting_cas_paths = [
+  "data/constants/cas/a964e5dc675cb6a9e27d6985a2d2d10f05a071b578750bd84f18a4ee9879fc96.bin",
+  "data/constants/cas/b3278137c5cf258f8121733d6bfae8f8026a7261bc0882aa2952779227df8749.bin",
+]
+as_of = "2026-11-30"
+anchors = [
+  "§8.3",
+  "§8.7",
+  "data/constants/cas/b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221.bin:1831",
+  "data/constants/cas/a964e5dc675cb6a9e27d6985a2d2d10f05a071b578750bd84f18a4ee9879fc96.bin:943",
+  "planning/audits/constants-2026-11-30.md",
+]
+fact = true
+
+[[constant]]
+id = "CONST-LB-TO-KG"
+status = "active"
+milestone = "M0"
+read_status = "Read"
+kind = "Linear"
+from_unit = "lb"
+to_unit = "kg"
+num = 45359237
+den = 100000000
+exact_formula = "1 lb (avoirdupois) = 45359237/100000000 kg (exact)"
+standard_id = "NIST-SP-811-2008-AppB8-Fn22"
+source = "https://www.nist.gov/pml/special-publication-811/nist-guide-si-footnotes"
+source_cas_path = "data/constants/cas/5dbb5b266eb9f75fbdb1021cd22de4e96baa02928e106a412a9de74a497a946b.bin"
+source_digest = "5dbb5b266eb9f75fbdb1021cd22de4e96baa02928e106a412a9de74a497a946b"
+supporting_cas_paths = [
+  "data/constants/cas/b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221.bin",
+  "data/constants/cas/b3278137c5cf258f8121733d6bfae8f8026a7261bc0882aa2952779227df8749.bin",
+]
+as_of = "2026-11-30"
+anchors = [
+  "§8.3",
+  "§8.7",
+  "data/constants/cas/5dbb5b266eb9f75fbdb1021cd22de4e96baa02928e106a412a9de74a497a946b.bin:769",
+  "data/constants/cas/b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221.bin:3021",
+  "planning/audits/constants-2026-11-30.md",
+]
+fact = true
+
+[[constant]]
+id = "CONST-DEG-F-TO-C"
+status = "active"
+milestone = "M0"
+read_status = "Read"
+kind = "Affine"
+from_unit = "degF"
+to_unit = "degC"
+num = 5
+den = 9
+offset_before_num = -32
+offset_before_den = 1
+offset_after_num = 0
+offset_after_den = 1
+exact_formula = "degC = (degF - 32) * 5/9 (exact; 40 degF = 40/9 degC; 48 degF = 80/9 degC)"
+standard_id = "NIST-SP-811-2008-AppB8-Temp"
+source = "https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8"
+source_cas_path = "data/constants/cas/b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221.bin"
+source_digest = "b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221"
+supporting_cas_paths = []
+as_of = "2026-11-30"
+anchors = [
+  "§8.3",
+  "§8.4",
+  "§8.7",
+  "data/constants/cas/b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221.bin:1566",
+  "planning/audits/constants-2026-11-30.md",
+]
+fact = true
+
+[[constant]]
+id = "CONST-DEG-C-TO-K"
+status = "active"
+milestone = "M0"
+read_status = "Read"
+kind = "Affine"
+from_unit = "degC"
+to_unit = "K"
+num = 1
+den = 1
+offset_before_num = 0
+offset_before_den = 1
+offset_after_num = 5463
+offset_after_den = 20
+exact_formula = "K = degC + 5463/20 (exact)"
+standard_id = "NIST-SP-811-2008-AppB8-Kelvin"
+source = "https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8"
+source_cas_path = "data/constants/cas/b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221.bin"
+source_digest = "b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221"
+supporting_cas_paths = []
+as_of = "2026-11-30"
+anchors = [
+  "§8.3",
+  "§8.7",
+  "data/constants/cas/b75507ea4d028d092f41a040acdc64fd28a4416656a9268795f6b7cf56644221.bin:2338",
+  "planning/audits/constants-2026-11-30.md",
+]
+fact = true
