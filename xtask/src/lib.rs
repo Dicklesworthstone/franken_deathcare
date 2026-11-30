@@ -20,6 +20,7 @@ pub mod scope;
 pub mod stack;
 pub mod tape;
 pub mod toml_lite;
+pub mod verifier_route;
 pub mod workspace;
 pub mod wp04;
 pub mod wp05;
@@ -118,6 +119,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         }
         "anchor" => run_captured_subcommand(execute_anchor_subcommand(&args[1..], repo_root)),
         "asks" => run_captured_subcommand(execute_asks_subcommand(&args[1..], repo_root)),
+        "check-verifier-route" => run_captured_subcommand(
+            verifier_route::execute_check_verifier_route_subcommand(&args[1..], repo_root),
+        ),
         "lab-run" => run_captured_subcommand(execute_lab_run_subcommand(&args[1..], repo_root)),
         "wp04-m0" => run_captured_subcommand(execute_wp04_subcommand(&args[1..], repo_root)),
         "wp05-m0" => run_captured_subcommand(execute_wp05_subcommand(&args[1..], repo_root)),
@@ -306,6 +310,7 @@ fn print_usage() {
            anchor <push|e2e-fixture>\n\
                                   BD-032 GATE-ANCHOR-01 local bare-repo anchor push and witness fixtures\n\
            asks [check|list]      FMT-ASK-1: check/list upstream asks, --needed-by Mk, and --planted checks\n\
+           check-verifier-route   GATE-LAW-VERIFIER-00: M0 evidence route vs registries/editions (ODR-06)\n\
            lab-run [flags]        Run never-shipped LabRuntime harness (fdcare-lab) with 12 fed oracles\n\
            wp04-m0 <step>         WP-04 M0 composed driver (single Cx -> features -> sec -> lab/a1/a2/b)\n\
            wp05-m0 <step>         WP-05 M0 composed driver (registries -> refusals/fdcare why -> no-claim lexicon)\n\

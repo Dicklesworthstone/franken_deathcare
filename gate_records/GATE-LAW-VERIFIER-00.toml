@@ -1,0 +1,40 @@
+# Gate record for GATE-LAW-VERIFIER-00 (plan §24.8, §34.3, §35.2, §39.2; ODR-06; BD-004).
+# Selects the M0 evidence route. Re-recorded, never edited, at verifier engagement (BD-309, due by M1 exit):
+# the new record supersedes this one by digest. Checked by `cargo run -p xtask -- check-verifier-route`.
+
+[gate]
+id = "GATE-LAW-VERIFIER-00"
+version = 1
+milestone = "M0"
+owner = "§24.8"
+bead = "fdc-program-upi.1.5"
+effect = "sel"
+outcome = "Selected"
+route = "SyntheticAssumed"
+verifier_engaged = false
+command = "cargo run -p xtask -- check-verifier-route"
+log_path = "target/test-logs/verifier-route.jsonl"
+arithmetic = "named_verifier=none; packs=1/1 registered editions listed, 1/1 Synthetic-or-Assumed (US-TX-PRENEED-2026-SYNTH=Synthetic), 0 Verified; lanes=1/1 Sim, 0 Shadow, 0 Real"
+ruler = "owner-delegate:FrostyBrook"
+ruled_on = "2026-11-30"
+basis = "No non-author human verifier is engaged at M0, so the route is Synthetic/Assumed and every lane Sim (ODR-06). Ruled under the owner's standing delegation of owner decisions (ODR-08); the agent names no verifier."
+
+[rerecord]
+bead = "BD-309"
+bead_id = "fdc-program-upi.2.99"
+due = "M1 exit"
+open_owner_law_1 = "open"
+
+[[pack]]
+edition_id = "US-TX-PRENEED-2026-SYNTH"
+jurisdiction = "US-TX"
+label = "Synthetic"
+
+[[lane]]
+jurisdiction = "US-TX"
+world = "Sim"
+
+[prepared]
+by = "FrostyBrook"
+status = "prepared"
+items = "route-record template; pack list and labels read from registries/editions; validator xtask::verifier_route"
