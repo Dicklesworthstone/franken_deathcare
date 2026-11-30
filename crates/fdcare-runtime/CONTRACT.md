@@ -11,21 +11,24 @@
   `fdcare-sealer`. `#![forbid(unsafe_code)]`.
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 shell; BD-011 pins `asupersync =0.7.0`, implements `regions`, `guards`, and `GATE-SUB-01`;
-  BD-013…BD-015 add the never-shipped lab harness in `fdcare-runtime/lab/`).
+  BD-023 implements `sec` capability, macaroon, plaintext-ATP, IO-denial, and `0.7.0` inheritance assertions for
+  `GATE-AS-SEC-01`; BD-013…BD-015 add the never-shipped lab harness in `fdcare-runtime/lab/`).
 
 ## Owns and Does Not Own
 
 - **Owns:** `regions` (region hierarchy, `CapSet` rows with zero `RANDOM`, explicit service-handle passing `INV-CX-5`,
   cancellation/quiescence protocol `INV-CX-6`, `KernelCtl` population `INV-CX-2`, FDC-digest episode ids `INV-CX-8`),
-  `guards` (`G-ONE-RUNTIME`, `G-CX`, `GATE-SUB-01`), `Store` implementations, airlock process execution, M2
-  column-mapping provider, recovery checkpoints.
+  `guards` (`G-ONE-RUNTIME`, `G-CX`, `GATE-SUB-01`), `sec` (`GATE-AS-SEC-01` R5 `INT-AS-SEC-001` (a)–(f), service-token
+  caveat policy `INV-CX-7` / `FDCARE-REF-519`, ATP off-loopback plaintext guard, ambient IO-denial verification), `Store`
+  implementations, airlock process execution, M2 column-mapping provider, recovery checkpoints.
 - **Does not own:** Pure domain kernels (`fdcare-core`, `fdcare-claim`, `fdcare-law`, `fdcare-world`, `fdcare-gym`),
-  sealed scorer truth or `HumanActModel` (`fdcare-sealer`), reserved-act minting (`fdcare-authd`, M2), or CLI surface
-  (`fdcare-cli`). `fdcared` is not created before M2.
+  sealed scorer truth or `HumanActModel` (`fdcare-sealer`), legal authority token semantics (plan §27; runtime macaroons
+  never model legal authority), reserved-act minting (`fdcare-authd`, M2), or CLI surface (`fdcare-cli`). `fdcared` is
+  not created before M2.
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Implemented E-layer modules (BD-011):**
+- **Implemented E-layer modules (BD-011, BD-023):**
   - `fdcare-runtime::regions`:
     - Capability type aliases (`CapSet<SPAWN, TIME, RANDOM, IO, REMOTE>`, all `RANDOM = false`): `ProcessCaps`,
       `AuthorityCaps`, `LedgerWriterCaps`, `ObjectStoreCaps`, `ComputeCaps`, `GymCaps`, `EpisodeCaps`, `BridgeCaps`,
@@ -37,11 +40,21 @@
     - Live & lab runtime control: `EpisodeId`, `CloseReceipt`, `close_runtime_root_checked`,
       `close_lab_region_checked`, `LabRegionTree`, `build_in_process_runtime`, `outcome_is_ok`.
   - `fdcare-runtime::guards`:
-    - `RuntimeRefusal` (`510`, `511`, `512`, `513`, `518`), `RuntimeTraceEvent`, `RuntimeTraceSink`,
+    - `RuntimeRefusal` (`510`, `511`, `512`, `513`, `518`, `519`), `RuntimeTraceEvent`, `RuntimeTraceSink`,
       `NoopRuntimeTraceSink`, `VecRuntimeTraceSink`.
     - `SubstrateLockReport`, `verify_stack_lock_and_cargo_lock` (`G-ONE-RUNTIME`), `check_source_for_stray_cx`
       (`G-CX`), `ClosureMetadataSummary`, `GateSub01Receipt`, `inspect_closure_metadata`,
       `extract_asupersync_package_ids_from_metadata_json`, `verify_workspace_gate_sub_01`.
+  - `fdcare-runtime::sec`:
+    - Constants & capability types: `EXPECTED_CHILD_SERVICE_INHERITANCE_AT_PIN` (`false` at `0.7.0`),
+      `CHILD_INHERITANCE_FLIP_COMMIT` (`bafdd9972`), `ScoringCaps` (`<0,1,0,0,0>`, zero `IO`, zero `RANDOM`).
+    - Suite verdicts & receipts: `SecAssertionId` (`A`..`F`), `SecAssertionVerdict`, `GateAsSec01Receipt`.
+    - Service-token caveat helpers (`INV-CX-7`): `ServiceCaveatSpec`, `MacaroonCheckError`, `mint_service_macaroon`,
+      `has_legacy_third_party_caveat`, `verify_service_macaroon`.
+    - ATP plaintext & IO-denial guards: `AtpDirection`, `AtpTransportSecurity`, `AtpPolicyError`,
+      `is_strict_loopback_ip`, `check_atp_transport_policy`, `extract_io_capability_denied`.
+    - Assertion drivers & monotonicity proofs: `assert_sec_a`..`assert_sec_f`, `run_gate_as_sec_01_suite`,
+      `verify_region_tree_cap_monotonicity`, `assert_monotone_child_cap`.
 - **Planned later M0/M2 types:** `LabRuntime` driver harness bin (BD-013, never shipped), `RecoveryCheckpoint`
   (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
@@ -59,6 +72,9 @@
 - **INV-CX-4:** Never names `franken_kernel::Cx`/`Budget`, `fs_exec::Cx`, or `fsqlite::Cx`.
 - **INV-CX-5:** Service handles pass explicitly into every owned child region (`ChildRegionContext::open_child`).
 - **INV-CX-6:** Close and hand-over records require `is_quiescent()` in addition to `drain_root_region` (`518`).
+- **INV-CX-7:** Runtime service macaroons use first-party caveats or the native protected third-party profile
+  (XChaCha20-Poly1305) only; legacy XOR third-party caveats are refused at mint and verification (`519`, exit `7`).
+  Legal authority is never modeled as a runtime macaroon.
 - **INV-CX-8:** Episode and close receipt identities are FDC BLAKE3 digests, never `trace_fingerprint`.
 - **INV-P3 / ODR-02:** Real deployment lane stays closed (Sim and Shadow only).
 
@@ -74,6 +90,8 @@
   `rebuild at the pin`.
 - `FDCARE-REF-518` (`CloseWithoutQuiescence`, exit 6): close/hand-over before `is_quiescent()`; fix:
   `retry after quiescence`.
+- `FDCARE-REF-519` (`LegacyCaveatRefused`, exit 7): legacy XOR third-party macaroon caveat rejected at mint or
+  verification (`INV-CX-7`); fix: `protected delegation`.
 
 ## No-Claims
 

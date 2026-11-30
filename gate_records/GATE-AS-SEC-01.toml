@@ -1,0 +1,25 @@
+# Gate record for GATE-AS-SEC-01 (R5 INT-AS-SEC-001 (a)-(f); plan §29.9, §34.3, §35.2, §39.2; BD-023).
+
+[gate]
+id = "GATE-AS-SEC-01"
+version = 1
+milestone = "M0"
+owner = "§29.9"
+bead = "fdc-program-upi.1.24"
+asupersync_pin = "=0.7.0"
+expected_child_service_inheritance = false
+flip_commit = "bafdd9972"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo test -p fdcare-runtime"
+log_path = "target/test-logs/as-sec.jsonl"
+assertions = [
+  "INT-AS-SEC-001(a): Cx<cap::None> cannot reach gated APIs through open_child_region (compile_fail doctest + live runtime positive/negative controls)",
+  "INT-AS-SEC-001(b): Macaroon zero-signature regression (MacaroonKeyRing retired=None + all-zero MacaroonToken rejected; valid token/active key passes)",
+  "INT-AS-SEC-001(c): Legacy third-party caveats refused at mint and verify with FDCARE-REF-519 exit 7 INV-CX-7 (first-party + XChaCha20-Poly1305 protected profile pass)",
+  "INT-AS-SEC-001(d): Plaintext ATP refused off loopback (transport guard + asupersync BondedTransfer fail-closed auth + AtpCache shared plaintext refusal; loopback/encrypted/local pass)",
+  "INT-AS-SEC-001(e): Kernel (ComputeRegion) and scoring (ScoringCaps) regions get IoCapabilityDenied [ASUP-E009] on File::open and TcpStream::connect (OperationsCaps IO-capable region passes)",
+  "INT-AS-SEC-001(f): Child-region service inheritance asserted ABSENT at asupersync 0.7.0 (macaroon, pressure, registry, evidence_sink dropped; explicit ServiceHandles INV-CX-5 pass; fails loudly on bafdd9972 flip)",
+]
+arithmetic = "asupersync_pin=0.7.0, assertions_passed=6/6 (a=true, b=true, c=true, d=true, e=true, f=true), expected_child_service_inheritance=false, legacy_caveat_refusal=519, io_denied_code=ASUP-E009, extra_r1_tests=2/2 (monotone_capset_zero_random, cancel_no_cap_bypass)"
+licenses = "ExactFixtures and live runtime assertions against pinned asupersync =0.7.0 (slim-runtime-profile, process) with positive and negative controls for (a)-(e), explicit guarded absence check for (f), compile_fail doctests for (a) and CapSet widening, and structured non-PII JSONL verdicts"

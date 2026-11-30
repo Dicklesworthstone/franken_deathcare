@@ -94,10 +94,13 @@ pub enum RuntimeRefusal {
     /// `FDCARE-REF-518` (`CloseWithoutQuiescence`, exit `6`): close or hand-over attempted
     /// before `is_quiescent()` holds (`INV-CX-6`).
     CloseWithoutQuiescence { region: String, detail: String },
+    /// `FDCARE-REF-519` (`LegacyCaveatRefused`, exit `7`): legacy third-party macaroon caveat
+    /// rejected at mint or verification (`INV-CX-7`; use first-party or protected delegation).
+    LegacyCaveatRefused { detail: String },
 }
 
 impl RuntimeRefusal {
-    /// Catalogue numeric refusal code (`510`, `511`, `512`, `513`, `518`).
+    /// Catalogue numeric refusal code (`510`, `511`, `512`, `513`, `518`, `519`).
     #[must_use]
     pub const fn code(&self) -> u16 {
         match self {
@@ -106,6 +109,7 @@ impl RuntimeRefusal {
             Self::BannedDependency { .. } => 512,
             Self::StackLockDrift { .. } => 513,
             Self::CloseWithoutQuiescence { .. } => 518,
+            Self::LegacyCaveatRefused { .. } => 519,
         }
     }
 
@@ -118,16 +122,18 @@ impl RuntimeRefusal {
             Self::BannedDependency { .. } => "BannedDependency",
             Self::StackLockDrift { .. } => "StackLockDrift",
             Self::CloseWithoutQuiescence { .. } => "CloseWithoutQuiescence",
+            Self::LegacyCaveatRefused { .. } => "LegacyCaveatRefused",
         }
     }
 
-    /// CLI exit code matching plan §29.8 (`8` or `6`).
+    /// CLI exit code matching plan §29.8 (`8`, `7`, or `6`).
     #[must_use]
     pub const fn exit_code(&self) -> u8 {
         match self {
             Self::RuntimeIdNotUnique { .. }
             | Self::CxOutsideRuntime { .. }
             | Self::BannedDependency { .. } => 8,
+            Self::LegacyCaveatRefused { .. } => 7,
             Self::StackLockDrift { .. } | Self::CloseWithoutQuiescence { .. } => 6,
         }
     }
@@ -141,6 +147,7 @@ impl RuntimeRefusal {
             Self::BannedDependency { .. } => "its airlock row",
             Self::StackLockDrift { .. } => "xtask stack drift",
             Self::CloseWithoutQuiescence { .. } => "retry after quiescence",
+            Self::LegacyCaveatRefused { .. } => "protected delegation",
         }
     }
 }
@@ -175,6 +182,11 @@ impl fmt::Display for RuntimeRefusal {
             Self::CloseWithoutQuiescence { region, detail } => write!(
                 f,
                 "FDCARE-REF-518 CloseWithoutQuiescence (exit 6): region '{region}': {detail}; fix={}",
+                self.fix()
+            ),
+            Self::LegacyCaveatRefused { detail } => write!(
+                f,
+                "FDCARE-REF-519 LegacyCaveatRefused (exit 7): {detail}; fix={}",
                 self.fix()
             ),
         }
@@ -268,7 +280,7 @@ impl RuntimeTraceSink for VecRuntimeTraceSink {
     }
 }
 
-fn push_json_escaped(out: &mut String, s: &str) {
+pub(crate) fn push_json_escaped(out: &mut String, s: &str) {
     for ch in s.chars() {
         match ch {
             '"' => out.push_str("\\\""),
