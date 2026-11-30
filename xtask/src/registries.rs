@@ -2827,7 +2827,7 @@ mod tests {
                 "kernel-law-preneed-tx",
             ]
         );
-        assert_eq!(compiled.verbs.len(), 11);
+        assert_eq!(compiled.verbs.len(), 12);
     }
 
     #[test]

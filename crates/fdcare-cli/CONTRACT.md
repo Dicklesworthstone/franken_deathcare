@@ -12,33 +12,46 @@
 - **Unlock:** `M0` (BD-002 shell; BD-028 populates `why <code>` / `refusal explain <code>` and `robot-docs
   refusals|exit-codes`; BD-032 populates `doctor --component anchor`; BD-054 populates `fdcare-cli::envelope`
   (`FMT-ENV-1` v `"1.0"` + N−1 `"0.9"`, real computed `EpistemicSummary`, `BatchStream`, `ProtectedContinuation`,
-  M0 seed-verb goldens, `fuzz:fmt-env-1`, and `GATE-ENV-DC-01`); BD-055 completes the remaining M0 CLI verbs and
-  full parity pipeline).
+  M0 seed-verb goldens, `fuzz:fmt-env-1`, and `GATE-ENV-DC-01`); BD-055 populates `fdcare-cli::verbs` (`FMT-VERBS-1`),
+  `fdcare-cli::robot_docs` (all 12 §28.5 topics), `completions` (`bash`/`zsh`/`fish`), deterministic MCP
+  tool-projection manifest (`mcp_projection.json`, zero `fdcare-mcp` crate at M0), `fuzz:fmt-verbs-1`, and
+  `GATE-PARITY-DC-01`).
 
 ## Owns and Does Not Own
 
 - **Owns:** `fdcare` binary, `fdcare-cli::envelope` library module (`FMT-ENV-1` codec/validator, real computed
   `EpistemicSummary`, `BatchStream`, `ProtectedContinuation`, M0 seed-verb golden corpus, and `fuzz:fmt-env-1`),
-  M0 refusal explanation (`why <code>`, alias `refusal explain <code>`), `robot-docs refusals|exit-codes` JSON
-  output hooks, `doctor --component anchor` threat-T9 write-credential isolation check, and non-PII structured CLI
-  dispatch tracing (`FDCARE_TRACE_LOG`).
+  `fdcare-cli::verbs` (`FMT-VERBS-1` single-source-of-truth registry loader, resolver, bash/zsh/fish completion
+  generator, `< 80`-line help renderer with 4-line `AGENT/AUTOMATION` footer, `mcp_projection.json` generator,
+  Damerau-Levenshtein edit-distance-1 diagnostics, and `fuzz:fmt-verbs-1`), `fdcare-cli::robot_docs` (all 12 §28.5
+  topics generated strictly from registries), sealed `FMT-ENV-1` JSON output for every CLI verb (`why` with aliases
+  `explain` / `refusal explain`, `robot-docs`, `completions`, `doctor --component anchor`), and non-PII structured
+  CLI dispatch tracing (`FDCARE_TRACE_LOG`).
 - **Does not own:** Domain kernels (`fdcare-law`, `fdcare-world`, `fdcare-gym`), runtime internals (`fdcare-runtime`),
-  sealed truth (`fdcare-sealer`), reserved human-act execution (`fdcare-authd`, M2), or MCP projection (`fdcare-mcp`,
-  M2).
+  sealed truth (`fdcare-sealer`), reserved human-act execution (`fdcare-authd`, M2), or MCP server crate
+  (`fdcare-mcp`, M2 — absent at M0 per `GATE-SCOPE-01`).
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Binary & M0 verbs (BD-028):**
-  - `fdcare why <code> [--json]` / `fdcare refusal explain <code> [--json]`: queries `fdcare_core::refusal::RefusalCatalog`
-    directly (no canned strings), emitting live registry metadata (`id`, `code`, `name`, `status`, `family`, `exit`,
-    `owner`, `raising_guard`, `basis`, `recovery`, X6-gated `fix_cmd` + `planned_fix_cmd`, `fix_hint`, `stage_pair`,
-    `superseded_by`, `example`, `docs`, `registry_digest`).
-  - `fdcare robot-docs refusals [--json]` (`schema = "fdcare.robot_docs.refusals/1"`) and
-    `fdcare robot-docs exit-codes [--json]` (`schema = "fdcare.robot_docs.exit_codes/1"`): deterministic JSON
-    consumed by `GATE-REG-01` and BD-055.
-  - `fdcare doctor --component anchor [--remote <url-or-path>] [--json]` (BD-032): verifies the threat-T9 precondition
-    that the agent account has zero filesystem write permission and zero push credentials to the anchor remote;
-    refuses with `FDCARE-REF-239` (exit `8`) on any write path or credential leak.
+- **Binary & M0 verbs (BD-028, BD-032, BD-054, BD-055):**
+  - `FMT-VERBS-1` (`fdcare.verbs/1`, N−1 `fdcare.verbs/0`, BD-055, `fdcare_cli::verbs`): `VerbRegistry`, `VerbRow`,
+    `VerbKind`, `LatencyClass`, `IdempotencyRule`, `DryRunMode`, `McpProjection`, `IdDiscoveryRule`, `Handle`,
+    `VerbResolution`, `FlagCheck`, `damerau_levenshtein`, `verify_help_budget_and_footer`,
+    `run_fmt_verbs_1_decoder_fuzz` (`fuzz:fmt-verbs-1`, registered in `registries/formats.toml`). Single source of
+    truth generating CLI dispatch, `bash`/`zsh`/`fish` completions, root and per-verb `--help`, `robot-docs`, and
+    `mcp_projection.json` with zero hand-kept verb list.
+  - `fdcare why <code|interlock> [--json]` (aliases `explain`, `refusal explain`, printing canonical verb `'why'` to
+    stderr): queries `RefusalCatalog` and `registries/interlocks.toml`, emitting sealed `FMT-ENV-1` envelopes under
+    `--json`.
+  - `fdcare robot-docs <topic> [<target>] [--limit <n>] [--cursor <n>] [--json]` (`fdcare_cli::robot_docs`, BD-055):
+    renders all 12 §28.5 topics (`guide` `< 80` lines + 4-line footer, `schema [<FMT|verb>]`, `exit-codes`,
+    `refusals` paginated `<= 32,768 B`, `lexicon`, `interlocks`, `flags`, `autonomy`, `reserved-acts` listing all 41
+    rows as `"agent prepares, human performs"`, `worlds`, `degraded`, `examples`) as sealed `FMT-ENV-1` envelopes.
+  - `fdcare completions <bash|zsh|fish> [--json]` (BD-055): generates deterministic shell completions from
+    `registries/verbs.toml` (sealed `FMT-ENV-1` under `--json`).
+  - `fdcare doctor --component anchor [--remote <url-or-path>] [--json]` (BD-032, sealed `FMT-ENV-1` in BD-055):
+    verifies the threat-T9 precondition that the agent account has zero filesystem write permission and zero push
+    credentials to the anchor remote; refuses with `FDCARE-REF-239` (exit `8`) on any write path or credential leak.
   - `FMT-ENV-1` (`v = "1.0"`, N−1 compatibility reader `v = "0.9"`, BD-054, `fdcare_cli::envelope`): `Envelope`,
     `EnvelopeBuilder`, `EpistemicSummary` (folded via `NL-1`, `NL-2`, `NL-5`, `NL-15` from real claims/coverage/evidence
     refs/Indeterminate counts; never caller-set), `EnvelopeClaim`, `EnvelopeWorld`, `EnvelopeAnchor`,
@@ -68,8 +81,13 @@
 - **INV-P3 / ODR-02:** Real deployment lane (`--world real*` / `prod*`) is closed (`FDCARE-REF-325`, exit `7`); Sim,
   Replay, and Shadow only.
 - **INV-P8:** Zero CLI verbs exist for reserved human acts; `prepare` verbs only assemble evidence packets.
-- **INV-SCOPE-1:** Every CLI leaf (`why`, alias `refusal explain`, `robot-docs`, `doctor`) matches an active M0 row in
-  `registries/verbs.toml`; unknown or post-M0 verbs refuse with `FDCARE-REF-524` (exit `8`).
+- **INV-SCOPE-1 / `GATE-PARITY-DC-01`:** Every CLI leaf matches an active M0 row in `registries/verbs.toml` with
+  zero hand-kept verb list; completions, all 12 `robot-docs` topics, help pages (`< 80` lines + 4-line
+  `AGENT/AUTOMATION` footer), and `mcp_projection.json` regenerate with zero drift. Unknown verb/flag/id/topic/shell
+  refuses `FDCARE-REF-346` (exit `2`) with edit-distance-1 non-mutating `fix_cmd` or `id_discovery`; verbs above the
+  active M0 allowlist (`proposed` or `milestone > M0`) refuse `FDCARE-REF-524` (exit `8`).
+- **INV-SURF-3 / INV-SURF-5:** Stdout emits only `InvocationOutput` (alias notices go to stderr); non-TTY never
+  prompts, pages, or emits ANSI color; honors `NO_COLOR`, `CI`, `TERM=dumb`, `LC_ALL=C`, and `SOURCE_DATE_EPOCH`.
 - **Exit-code law (§S10):** Exits use `0`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, or `9`; never exit `1`.
 
 ## Refusals with Exit and Fix
@@ -113,11 +131,13 @@
 
 ## Verbs and Gates
 
-- **Verbs (M0 active in `registries/verbs.toml`):** `why` (alias `refusal explain`), `robot-docs` (`refusals`,
-  `exit-codes`), `doctor` (`--component anchor`). Remaining M0 verbs unlock in BD-055 / BD-060.
+- **Verbs (M0 active in `registries/verbs.toml`):** 12 active M0 rows (`why` [aliases `explain`, `refusal explain`],
+  `robot-docs` [all 12 §28.5 topics], `completions` [`bash`/`zsh`/`fish`], `doctor` [`--component anchor`], plus 8
+  seed rows whose real handlers wire in BD-056/BD-057/BD-060/BD-061 and refuse `524` until wired); 111 `proposed`
+  M0–M3 rows declared for `GATE-REG-01` `fix_cmd` validation and refused `524`.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01` (`e2e:why`,
-  `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`e2e:anchor`, `target/test-logs/anchor.jsonl`), `GATE-PARITY-DC-01`,
-  `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`.
+  `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`e2e:anchor`, `target/test-logs/anchor.jsonl`), `GATE-PARITY-DC-01`
+  (`e2e:cli-parity`, `target/test-logs/cli-parity.jsonl`), `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`.
 
 ## Split or Retirement Condition
 

@@ -5,7 +5,7 @@ schema = "fdcare.formats_manifest/1"
 format = "golden:formats-m0"
 owner = "§12.4"
 milestone = "M0"
-digest = "21df2a0e8cf7f86d6f8fadd869356eb158c5a258607c73d5c7926977513dbdda"
+digest = "93b4520bfa2efef7b21073c80af5eb684e891e74cb95ad9237933d8073de0b1c"
 
 [[golden]]
 format_id = "FMT-LEDGER-1"
@@ -174,3 +174,11 @@ path = "goldens/formats/FMT-EDITION-1.golden.toml"
 blake3 = "dcf696c9d9f520bac674f2e8ff2f25374b5f53137acd7c5e888f5422412edc83"
 schema_digest = "54fd4a721919f0d2e11d44a60f96ba2434d6817bf43da81a32afa3850d893f32"
 source_digest = "9868062f7595a1d672dc20c33481d1bbeed8891f94a6356c14ed9f26c2a2237b"
+
+[[golden]]
+format_id = "FMT-VERBS-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-VERBS-1.golden.toml"
+blake3 = "c19914a1d326629b80fc4256869ace6f81c3d9dfc7b574316f1f4c89663175c5"
+schema_digest = "95de1bc68899b2c5a7f19c45bdcd686cdcaff469339663e2e686d4275a46c8c3"
+source_digest = "2d6c4708e7c517d83877601cb399258c0f1eb4c3ccd8a0b4c61d285faeb6f882"

@@ -1,0 +1,46 @@
+fdcare robot-docs examples (active_verbs=12 verbs_digest=c6a88a379001f3bfb9a9bdb5bc215bc567dd187e1c1bfebe7dc7080920aaeb1b)
+[doctor] Inspect substrate, anchor separation, and component health.
+  $ fdcare doctor --component anchor --json
+  $ fdcare doctor --component anchor --remote /path/to/anchors.git --json
+  avoid: passing agent-writable anchor remote causes FDCARE-REF-239 (exit 8)
+[capabilities] List active milestone verbs, limits, flags, exits, and reachable refusals.
+  $ fdcare capabilities --json
+  avoid: assuming post-M0 verbs are callable before milestone admission (524)
+[robot-docs] Render the 12 deterministic robot-docs topics generated from registries.
+  $ fdcare robot-docs guide --json
+  $ fdcare robot-docs refusals --json
+  $ fdcare robot-docs exit-codes --json
+  $ fdcare robot-docs reserved-acts --json
+  $ fdcare robot-docs schema FMT-VERBS-1 --json
+  avoid: inventing a topic outside the 12 §28.5 topics refuses 346
+[completions] Generate deterministic bash, zsh, or fish shell completions from verbs.toml.
+  $ fdcare completions bash
+  $ fdcare completions zsh --json
+  $ fdcare completions fish --json
+  avoid: passing an unsupported shell name refuses 346 with edit-distance suggestion
+[why] Explain a refusal code, interlock predicate, or claim provenance chain.
+  $ fdcare why 340 --json
+  $ fdcare why FDCARE-REF-490 --json
+  $ fdcare why objection --json
+  avoid: querying an unregistered code refuses 346 with nearest valid codes
+[world open] Open and bind a synthetic Sim, Replay, or Shadow world context.
+  $ fdcare world open sim-001 --json
+  avoid: attempting to open a Real world refuses 325 (Real closed through M4)
+[world list] List available synthetic Sim, Replay, and Shadow worlds.
+  $ fdcare world list --json
+  avoid: passing --world real-* refuses 325 even on discovery commands
+[scope status] Inspect active milestone allowlist, crate layer health, and verb ceiling.
+  $ fdcare scope status --json
+  avoid: treating proposed future-milestone rows as admitted capabilities
+[crate contract] Show a crate's nine-heading CONTRACT.md summary and layer obligations.
+  $ fdcare crate contract fdcare-cli --json
+  avoid: naming an unlisted crate outside allowlist.toml
+[stack show] Display franken-stack.lock pinned versions, digests, and postures.
+  $ fdcare stack show --json
+  avoid: editing franken-stack.lock without running GATE-PIN-BUMP
+[ledger head] Read current verified ledger cell heads and anchor digests.
+  $ fdcare ledger head --json
+  avoid: using a stale anchor head without refreshing (233)
+[key show] Inspect public verification key metadata and lifecycle status.
+  $ fdcare key show active --json
+  avoid: using a revoked or unknown key id (246)

@@ -1,0 +1,10 @@
+fdcare robot-docs degraded (verbs_digest=c6a88a379001f3bfb9a9bdb5bc215bc567dd187e1c1bfebe7dc7080920aaeb1b)
+DEGRADED & RECOVERY MODES:
+  exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
+  exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.
+  exit 8 (Verify/Isolation): Threat T9 agent write permission on anchor remote refuses FDCARE-REF-239.
+  exit 9 (UnknownEffect): External effect uncertain (506/516); MUST reconcile with occurrence_key, NEVER blindly retry.
+ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
+  doctor           Inspect substrate, anchor separation, and component health.
+  ledger head      Read current verified ledger cell heads and anchor digests.
+  key show         Inspect public verification key metadata and lifecycle status.

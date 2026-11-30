@@ -1,0 +1,29 @@
+fdcare robot-docs guide (milestone=M0 verbs=c6a88a379001 refusals=9b4184a6a9c3)
+
+HARD RULES:
+  - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
+  - Real deployment lane closed through M4 (Sim/Replay/Shadow only; 325).
+  - Every --json output is a sealed FMT-ENV-1 envelope (12 §S12 flags false).
+  - Never exit 1; non-TTY never prompts, pages, or emits ANSI color.
+
+ACTIVE VERBS (12, generated from registries/verbs.toml):
+  doctor           Inspect substrate, anchor separation, and component health.
+  capabilities     List active milestone verbs, limits, flags, exits, and reachable refusals.
+  robot-docs       Render the 12 deterministic robot-docs topics generated from registries.
+  completions      Generate deterministic bash, zsh, or fish shell completions from verbs.toml.
+  why              Explain a refusal code, interlock predicate, or claim provenance chain. [aliases: explain, refusal explain]
+  world open       Open and bind a synthetic Sim, Replay, or Shadow world context.
+  world list       List available synthetic Sim, Replay, and Shadow worlds.
+  scope status     Inspect active milestone allowlist, crate layer health, and verb ceiling.
+  crate contract   Show a crate's nine-heading CONTRACT.md summary and layer obligations.
+  stack show       Display franken-stack.lock pinned versions, digests, and postures.
+  ledger head      Read current verified ledger cell heads and anchor digests.
+  key show         Inspect public verification key metadata and lifecycle status.
+
+ROBOT-DOCS TOPICS (12): guide, schema, exit-codes, refusals, lexicon, interlocks, flags, autonomy, reserved-acts, worlds, degraded, examples
+EXIT CODES: 0 ok | 2 usage (346) | 3 input | 4 partial | 5 temp | 6 stale | 7 policy/safety | 8 verify/allowlist | 9 unknown-effect (reconcile)
+
+AGENT/AUTOMATION:
+  Always pass --json for sealed FMT-ENV-1 output (no TTY prompts, paging, or ANSI).
+  Check exit code (0 ok, 2 usage, 3..9 refusal families; never 1) & refusal.fix_cmd.
+  Discover surface via `fdcare robot-docs guide` and `fdcare why <code>`.

@@ -1,0 +1,9 @@
+fdcare robot-docs autonomy (active_milestone=M0 allowlist_digest=a9f59451326e9fdb7431d8bdbe36477b2b22ba53346ceccc0c2b83baad8715d1)
+BOUNDARY: Agents read, explain, plan, and prepare human packets; humans perform all 41 reserved acts (INV-P8).
+AUTONOMY LEVELS:
+  A0 Observe    : read-only / explain verbs in Sim, Replay, Shadow (active at M0).
+  A1 Prepare    : assemble non-binding human packets (`act packet`) for human review & signature.
+  A2 Delegated  : bounded internal non-reserved operations under explicit mandate & grant flags (post-M0).
+  A-FORBIDDEN   : custody acceptance, ID verification, consent, disposition/cremains release, trust movement, price-list publication, consumer disclosures (NEVER agent-executable; FDCARE-REF-340).
+SCOPE GATE: Any verb, bin, or crate above the active milestone allowlist refuses FDCARE-REF-524 (exit 8).
+ACTIVE VERB KINDS AT M0: explain, read

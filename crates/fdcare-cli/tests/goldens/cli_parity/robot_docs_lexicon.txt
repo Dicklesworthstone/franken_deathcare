@@ -1,0 +1,16 @@
+fdcare robot-docs lexicon (§11.5 G-NOCLAIM-DC; refusal=FDCARE-REF-490 exit=7 words=14 digest=2c81242e75e0f628fa40b06be740d95c6229032849dbdbb78c3b10f9ff8a543b)
+Replace every banned claim phrase with its permitted factual form:
+  [nc-01] banned="compliant" -> permitted: computed under edition `<id>` (`<section>`, verified `<date>`)
+  [nc-02] banned="in compliance" -> permitted: computed under edition `<id>` (`<section>`, verified `<date>`)
+  [nc-03] banned="fully funded" -> permitted: trust balance compared against edition `<id>` formula as of `<date>`
+  [nc-04] banned="adequately funded" -> permitted: trust balance compared against edition `<id>` formula as of `<date>`
+  [nc-05] banned="adequate" -> permitted: care-fund calculation recorded under edition `<id>`; adequacy is never asserted
+  [nc-06] banned="identity verified" -> permitted: IdentityVerified human act `<act_ref>` recorded by `<role>` on `<date>`
+  [nc-07] banned="verified identity" -> permitted: IdentityVerified human act `<act_ref>` recorded by `<role>` on `<date>`
+  [nc-08] banned="authorized" -> permitted: performed act `<act_ref>` recorded by `<role>` on `<date>`
+  [nc-09] banned="authorized for cremation" -> permitted: DispositionReleased human act `<act_ref>` recorded by licensed operator on `<date>`
+  [nc-10] banned="safe to sell" -> permitted: designated saleable by `<role>` on `<date>`
+  [nc-11] banned="required by law" -> permitted: listed as lawful in edition `<id>` (`<section>`, verified `<date>`)
+  [nc-12] banned="legal in" -> permitted: listed as lawful in edition `<id>` (`<section>`, verified `<date>`)
+  [nc-13] banned="audited" -> permitted: reconciled internally against ledger anchor `<digest>`; not an external audit
+  [nc-14] banned="GAAP-compliant" -> permitted: compiled under policy object `<id>` for review by controller

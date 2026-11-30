@@ -1,0 +1,366 @@
+fdcare robot-docs refusals (active=360 tombstoned=4 refusals_digest=9b4184a6a9c36ebc3edf7e180a54724ea7e7424b7af94ac36e807a38e24b38e7)
+  FDCARE-REF-100 UnregisteredUnit [UNITS exit=3 recovery=ReviseRequest] fix: `fdcare units dialect show <src>`
+  FDCARE-REF-101 BasisMismatch [UNITS exit=3 recovery=ReviseRequest] fix: names the field
+  FDCARE-REF-102 SupportMismatch [UNITS exit=3 recovery=ReviseRequest] fix: `fdcare support check …`
+  FDCARE-REF-103 NonAdditiveAggregate [UNITS exit=3 recovery=ReviseRequest] fix: mix rule
+  FDCARE-REF-104 UnregisteredConversion [UNITS exit=3 recovery=ReviseRequest] fix: `fdcare units cards`
+  FDCARE-REF-105 CurrencyWithoutFx [UNITS exit=3 recovery=ReviseRequest] fix: attach an FxClaim
+  FDCARE-REF-106 MoneyBasisMismatch [UNITS exit=3 recovery=ReviseRequest] fix: shows both bases
+  FDCARE-REF-107 UndeclaredRounding [UNITS exit=3 recovery=ReviseRequest] fix: names the site
+  FDCARE-REF-108 AvailabilityLookahead [UNITS exit=3 recovery=ReviseRequest] fix: re-run `--as-of`
+  FDCARE-REF-109 CalendarMismatch [UNITS exit=3 recovery=ReviseRequest] fix: `fdcare calendar show --site S`
+  FDCARE-REF-110 RuleEditionMissing [LAW-DOMAIN exit=3 recovery=ProduceEvidence] fix: Inspect topic/date, request a cited edition or declare a Sim assumption
+  FDCARE-REF-111 EditionNotAdmittedInWorld [LAW-DOMAIN exit=3 recovery=ReviseRequest] fix: Verify the scoped edition or evaluate the declared Sim case
+  FDCARE-REF-112 AggregateWhereLawIsPerItem [LAW-DOMAIN exit=3 recovery=ReviseRequest] fix: Recompute per item under the pinned formula
+  FDCARE-REF-113 JurisdictionUnsupported [LAW-DOMAIN exit=3 recovery=CapabilityUnavailable] fix: Inspect the coverage map and route the affected aspect
+  FDCARE-REF-114 EditionStale [LAW-STALE exit=6 recovery=RefreshSnapshot] fix: Reload the current edition with `rules show`, or obtain text and re-verify
+  FDCARE-REF-115 LawPriced [LAW-DOMAIN exit=3 recovery=ReviseRequest] fix: Make the requirement an admission bound, then recompute lawful costs
+  FDCARE-REF-116 RuleConflictUnresolved [LAW-DOMAIN exit=3 recovery=RequestHumanAct] fix: Record the cited precedence or route the conflict to counsel
+  FDCARE-REF-117 EditionNotYetInForce [LAW-DOMAIN exit=3 recovery=ReviseRequest] fix: Evaluate on the in-force edition, or plan the act for the later date
+  FDCARE-REF-118 ResolvingAuthorityNotRecognized [LAW-DOMAIN exit=3 recovery=ProduceEvidence] fix: Obtain the resolution from the authority the row names
+  FDCARE-REF-120 CustodyConservation [CUSTODY exit=3 recovery=ReviseRequest] fix: `fdcare custody trace --site S --day D`
+  FDCARE-REF-121 IdentityChainBroken [CUSTODY exit=3 recovery=RequestHumanAct] fix: `fdcare act packet <case> IdentityVerified <stage>` / "human re-verifies"
+  FDCARE-REF-122 HoldingClockExceeded [CUSTODY exit=3 recovery=ReviseRequest] fix: `fdcare deadline list --case C` / "re-plan"
+  FDCARE-REF-123 CoolerOverCapacity [CUSTODY exit=3 recovery=ReviseRequest] fix: `fdcare ops capacity show --site S` / "trade or surge option" (§16.7)
+  FDCARE-REF-124 DispositionPreconditionIndeterminate [CUSTODY exit=3 recovery=ProduceEvidence] fix: `fdcare act status <case>`
+  FDCARE-REF-125 DispositionMethodNotLawful [CUSTODY exit=3 recovery=ReviseRequest] fix: `fdcare rules show --jur J --topic disposition`
+  FDCARE-REF-126 UnilateralCustodyLeg [CUSTODY exit=3 recovery=ReviseRequest] fix: `fdcare custody show <case>` / "receiver signs"
+  FDCARE-REF-127 DecedentCustodyUnknown [CUSTODY exit=3 recovery=RequestHumanAct] fix: `fdcare act packet <F-…> DiscrepancyClosed` / "a licensed human closes it"
+  FDCARE-REF-128 RightToControlObjectionOpen [CUSTODY exit=3 recovery=RequestHumanAct] fix: `fdcare act status <case>` / "licensed human resolves"
+  FDCARE-REF-129 OpenIdentityDiscrepancy [CUSTODY exit=3 recovery=RequestHumanAct] fix: `fdcare discrepancy show <id>`
+  FDCARE-REF-130 SpaceNotSaleable [SPACE exit=3 recovery=RequestHumanAct] fix: `fdcare space propose-saleable`; a human designates
+  FDCARE-REF-131 InventoryConservation [SPACE exit=3 recovery=ReviseRequest] fix: Open a reconciliation case; never plug or drop a right
+  FDCARE-REF-132 SpaceAvailabilityNotVerified [SPACE exit=3 recovery=ProduceEvidence] fix: `fdcare space reconcile plan`; new certificate
+  FDCARE-REF-133 AssertionChangesSpaceState [SPACE exit=3 recovery=RequestHumanAct] fix: Human review of the extraction first
+  FDCARE-REF-134 RightDoubleIssue [SPACE exit=3 recovery=ReviseRequest] fix: `fdcare space show <id>`; open a DoubleSale case
+  FDCARE-REF-135 InterOverCapacity [SPACE exit=3 recovery=ReviseRequest] fix: Choose another right or space
+  FDCARE-REF-136 ContiguousReservationSplit [SPACE exit=3 recovery=ReviseRequest] fix: Reserve the whole lot or none
+  FDCARE-REF-137 RemainingLifeFromInterments [SPACE exit=3 recovery=ReviseRequest] fix: Use `fdcare cemetery selloutclock`
+  FDCARE-REF-138 PropertyRevenueBeforeDeliverable [SPACE exit=3 recovery=RequestHumanAct] fix: Await the completion attestation
+  FDCARE-REF-139 DepthOrderViolation [SPACE exit=3 recovery=ReviseRequest] fix: Use the deepest open rank, or prepare a disinterment packet
+  FDCARE-REF-140 TrustDepositShort [TRUST exit=3 recovery=ReviseRequest] fix: Open a case; `fdcare trust deposits --due-before D`
+  FDCARE-REF-141 TrustAssetsAsEnterpriseCash [TRUST exit=3 recovery=ReviseRequest] fix: Show distributable and restricted cash apart
+  FDCARE-REF-142 PrincipalSourceNotPermitted [TRUST exit=3 recovery=ReviseRequest] fix: `fdcare trust draw plan`; permitted legs only
+  FDCARE-REF-143 IrrevocableRefund [TRUST exit=3 recovery=ReviseRequest] fix: Medicaid-irrevocable: no refund
+  FDCARE-REF-144 PlugRow [TRUST exit=3 recovery=ReviseRequest] fix: Record the residual as `conflicted`
+  FDCARE-REF-145 PreConstructionTrustShort [TRUST exit=3 recovery=ReviseRequest] fix: Deposit ≥ 40% (TX §712.063) before revenue
+  FDCARE-REF-146 DistributionAboveCap [TRUST exit=3 recovery=ReviseRequest] fix: Reduce to the cap of the regime in force
+  FDCARE-REF-147 CorpusUsedForFees [TRUST exit=3 recovery=ReviseRequest] fix: Pay fees from income
+  FDCARE-REF-148 PooledInstrumentWithoutVerifiedEdit… [TRUST exit=3 recovery=ReviseRequest] fix: One instrument per cemetery
+  FDCARE-REF-149 RelatedPartyTrustFlowAgentSet [TRUST exit=3 recovery=ReviseRequest] fix: The harness computes it; remove the setter
+  FDCARE-REF-150 ReservationConflict [OPS exit=3 recovery=ReviseRequest] fix: `fdcare ops reservations --resource R`
+  FDCARE-REF-151 ReservationReleasedReuse [OPS exit=3 recovery=ReviseRequest] fix: `fdcare ops plan --from-snapshot latest`
+  FDCARE-REF-152 CapabilityMismatch [OPS exit=3 recovery=ReviseRequest] fix: `fdcare ops capacity show --class C`
+  FDCARE-REF-153 InfeasibleItinerary [OPS exit=3 recovery=ReviseRequest] fix: `fdcare ops card <cand> --witness`
+  FDCARE-REF-154 TradeCapacityUnconfirmed [OPS exit=3 recovery=ProduceEvidence] fix: `fdcare ops trade status <order>`
+  FDCARE-REF-155 NoAdmissibleFallback [OPS exit=3 recovery=ReviseRequest] fix: `fdcare ops plan --what surge`
+  FDCARE-REF-156 OutsidePermittedEnvelope [OPS exit=3 recovery=ReviseRequest] fix: `fdcare rules show --jur J --topic air`
+  FDCARE-REF-157 DuplicateCommitment [OPS exit=3 recovery=ReviseRequest] fix: `fdcare ops trade status <order>`
+  FDCARE-REF-158 TransferPriceAsCost [OPS exit=3 recovery=ReviseRequest] fix: `fdcare ops plan --cost marginal`
+  FDCARE-REF-159 HoldRenewalExceeded [OPS exit=3 recovery=ReviseRequest] fix: `fdcare ops lease show <reservation>`
+  FDCARE-REF-160 PriceListNotInForce [PRICE exit=3 recovery=ReviseRequest] fix: `fdcare gpl show --location L --at T`
+  FDCARE-REF-161 ItemNotOnList [PRICE exit=3 recovery=ReviseRequest] fix: Quote an item on the list in force, or route to staff
+  FDCARE-REF-162 PricingGrainViolation [PRICE exit=3 recovery=ReviseRequest] fix: Price at (scope, item, date) via a published row
+  FDCARE-REF-163 PackageOnlyList [PRICE exit=3 recovery=ReviseRequest] fix: Add itemized prices for every component
+  FDCARE-REF-164 HandlingFeeOnFamilyGoods [PRICE exit=3 recovery=ReviseRequest] fix: Remove the fee line
+  FDCARE-REF-165 UnpublishedPriceInConsumerPath [PRICE exit=3 recovery=ReviseRequest] fix: `fdcare gpl propose`; await `PublishPriceList`
+  FDCARE-REF-166 TieInWithoutRequirement [PRICE exit=3 recovery=ReviseRequest] fix: Unbundle, or cite a published requirement
+  FDCARE-REF-167 PriceListDraftIncomplete [PRICE exit=3 recovery=ReviseRequest] fix: Attach what the checklist edition names (OPEN-PRICE-7)
+  FDCARE-REF-168 PriceListScopeOverlap [PRICE exit=3 recovery=ReviseRequest] fix: Supersede the list in force for that scope and kind
+  FDCARE-REF-169 PriceKindMismatch [PRICE exit=3 recovery=ReviseRequest] fix: Terms: `fdcare preneed contracts show <id>`; else quote
+  FDCARE-REF-170 ObligationNotPostedAtTrigger [PN exit=3 recovery=ReviseRequest] fix: Post the obligation with the action
+  FDCARE-REF-171 RulePackRefMissingAtSale [PN exit=3 recovery=ReviseRequest] fix: `fdcare rules show --jur J --date D`
+  FDCARE-REF-172 CancellationRightObstructed [PN exit=3 recovery=ReviseRequest] fix: `fdcare preneed cancel quote`
+  FDCARE-REF-173 ReplacementRuleIndeterminate [PN exit=3 recovery=ProduceEvidence] fix: No replacement until a rule row
+  FDCARE-REF-174 InsuranceFaceAsCash [PN exit=3 recovery=ReviseRequest] fix: Off-balance memo; cash on proceeds only
+  FDCARE-REF-175 CohortKeyPiiField [PN-PII exit=7 recovery=Terminal] fix: Age band + sex only
+  FDCARE-REF-176 PaymentAllocationInvalid [PN exit=3 recovery=ReviseRequest] fix: Cite a valid award or commitment; `benefits show`
+  FDCARE-REF-177 ProductNotAdmissible [PN exit=3 recovery=ReviseRequest] fix: `fdcare rules show --jur J --topic product`
+  FDCARE-REF-178 PaymentRecipientNotEntitled [PN exit=3 recovery=ReviseRequest] fix: `fdcare preneed settle show --contract C`
+  FDCARE-REF-179 MaturityMatchUnattested [PN exit=3 recovery=RequestHumanAct] fix: `fdcare preneed match propose`; a human attests
+  FDCARE-REF-180 AssetEvidenceStale [ASSET-STALE exit=6 recovery=RefreshSnapshot] fix: Refresh work order and meter cut, then run `asset show`
+  FDCARE-REF-182 AssetAvailabilityUnknown [ASSET-DEGRADED exit=4 recovery=ProduceEvidence] fix: Reconcile return evidence and list compatible slots
+  FDCARE-REF-183 AssetServiceConflict [ASSET-STALE exit=6 recovery=RefreshSnapshot] fix: Reload affected calendar versions and recheck the bundle
+  FDCARE-REF-184 UsageClockConflict [ASSET-STALE exit=6 recovery=RefreshSnapshot] fix: Reconcile epoch, meter and source observation
+  FDCARE-REF-185 WorkforceCoverageInfeasible [WORK-DOMAIN exit=3 recovery=ReviseRequest] fix: Inspect gaps, propose qualified relief or escalate
+  FDCARE-REF-186 CredentialEvidenceStale [WORK-STALE exit=6 recovery=RefreshSnapshot] fix: Refresh issuer and scope evidence and rerun coverage
+  FDCARE-REF-187 WorkforceVersionConflict [WORK-STALE exit=6 recovery=RefreshSnapshot] fix: Reload the calendar and recompute the whole assignment
+  FDCARE-REF-188 WorkforceRuleIndeterminate [WORK-DEGRADED exit=4 recovery=ProduceEvidence] fix: Return incomplete coverage and inspect §24 topic detail
+  FDCARE-REF-189 ShiftBoundaryViolation [WORK-DOMAIN exit=3 recovery=ReviseRequest] fix: Move or reassign the linked duties within current rules
+  FDCARE-REF-190 CapitalSnapshotStale [CAP-STALE exit=6 recovery=RefreshSnapshot] fix: Rebase and rerun the comparison at current versions
+  FDCARE-REF-191 CapitalFundingScopeMismatch [CAP-DOMAIN exit=3 recovery=ReviseRequest] fix: Identify unrestricted funds or revise the phase
+  FDCARE-REF-192 CapitalPrerequisiteUnresolved [CAP-DEGRADED exit=4 recovery=ProduceEvidence] fix: Request missing permit, instrument or seller evidence
+  FDCARE-REF-193 CapitalPlanInfeasible [CAP-DOMAIN exit=3 recovery=ReviseRequest] fix: Hold and inspect binding capacity or liquidity
+  FDCARE-REF-194 DiligenceSupportUnknown [CAP-DEGRADED exit=4 recovery=ProduceEvidence] fix: Run scoped evidence review and preserve defect sensitivity
+  FDCARE-REF-195 CapitalReconciliationMismatch [CAP-VERIFY exit=8 recovery=Terminal] fix: Trace opposing legs and opening/closing obligation IDs
+  FDCARE-REF-196 ExposureLimitInfeasible [WORK-DOMAIN exit=3 recovery=ReviseRequest] fix: Reassign, shorten or move the task, or restore ventilation first
+  FDCARE-REF-197 ExposureBoundUnsupported [WORK-DEGRADED exit=4 recovery=ProduceEvidence] fix: Schedule the measurement or control check the edition names
+  FDCARE-REF-199 ServicePromiseDropped [SVC exit=3 recovery=ReviseRequest] fix: `fdcare service check --case C --plan P`; amend
+  FDCARE-REF-200 NoClaimInDomain [EVIDENCE exit=3 recovery=ProduceEvidence] fix: names the validity edge; `fdcare claim why <id>`
+  FDCARE-REF-201 NotObservable [EVIDENCE exit=3 recovery=ProduceEvidence] fix: names the effort that would observe it
+  FDCARE-REF-202 NonIdentifiable [EVIDENCE exit=3 recovery=ProduceEvidence] fix: names the separating measurement; `fdcare claim why <id>`
+  FDCARE-REF-203 OutsideAoa [EVIDENCE exit=3 recovery=ProduceEvidence] fix: a reference class whose area covers the case: `fdcare refclass list`
+  FDCARE-REF-204 CalibrationRequired [EVIDENCE exit=3 recovery=ProduceEvidence] fix: calibration comes only from the forecast record (NL-8): `fdcare forecast ledger`
+  FDCARE-REF-205 AssertionCannotChangeState [EVIDENCE exit=3 recovery=ProduceEvidence] fix: independent evidence or the named phase record (NL-18); `claim why <id>`
+  FDCARE-REF-206 RedactedInput [EVIDENCE exit=3 recovery=ProduceEvidence] fix: use a coarser aggregate: `fdcare support check … --to <support>`
+  FDCARE-REF-207 MeasurandFamilyMix [EVIDENCE exit=3 recovery=ReviseRequest] fix: keep the families apart; only a registered renderer changes family (NL-9)
+  FDCARE-REF-208 ClaimWorldMismatch [EVIDENCE exit=3 recovery=ReviseRequest] fix: use a claim from the verb's world; `fdcare world show`
+  FDCARE-REF-209 AbsenceNotEvidence [EVIDENCE exit=3 recovery=ProduceEvidence] fix: `fdcare claim absence <id>` shows the extent, q_min and decay
+  FDCARE-REF-210 ThirdPartyEvidenceMissing [EVIDENCE exit=3 recovery=ProduceEvidence] fix: attach the trustee or bank statement; the item stays `Prepared` until then
+  FDCARE-REF-211 AssertionAsLaw [EVIDENCE exit=3 recovery=ProduceEvidence] fix: cite a verified edition: `fdcare rules show --jur J --topic T`
+  FDCARE-REF-212 PiiInSharedFixture [PII exit=7 recovery=Terminal] fix: replace the value with a synthetic id; personal data never enter a fixture
+  FDCARE-REF-213 PiiToFa [PII exit=7 recovery=Terminal] fix: the manifest carries institutions and digests only; personal data stay in the vault
+  FDCARE-REF-214 ConfidentialityJoinViolated [PII exit=7 recovery=Terminal] fix: the label is derived as the join (NL-7), never set; `claim why <id>`
+  FDCARE-REF-215 PiiInRegister [PII exit=7 recovery=Terminal] fix: write the `TenantDecedentKey` only; personal data stay in the tenant vault (INV-P10)
+  FDCARE-REF-216 MetadataUnlabelled [PII exit=7 recovery=Terminal] fix: attach the protected label, purpose and retention class (ADR-LEDGER-06)
+  FDCARE-REF-220 UnregisteredForecast [FCST exit=3 recovery=ProduceEvidence] fix: `fdcare forecast register …`; past outputs stay `Uncalibrated`
+  FDCARE-REF-221 RegisteredAfterAvailability [FCST exit=3 recovery=ProduceEvidence] fix: register before the next release (shown)
+  FDCARE-REF-222 BaselineMissing [FCST exit=3 recovery=ProduceEvidence] fix: `fdcare forecast register … --baseline B` / "B: seasonal-naive, life-table, reference"
+  FDCARE-REF-223 PrecisionPolicyUnmet [FCST exit=3 recovery=ProduceEvidence] fix: shows the named precision floor, its reason, actual epochs and the projected date
+  FDCARE-REF-224 HindcastAsProspective [FCST exit=3 recovery=ProduceEvidence] fix: hindcasts admit models only
+  FDCARE-REF-225 UnwitnessedForGate [FCST exit=3 recovery=ProduceEvidence] fix: kept descriptive; witness or cutoff bound missing or overlapping
+  FDCARE-REF-226 PooledAuthorsOrLanes [FCST exit=3 recovery=ReviseRequest] fix: `fdcare forecast score <id> --author A` / "or `--lane L`; never pooled"
+  FDCARE-REF-227 MixedTestRegime [FCST exit=3 recovery=ReviseRequest] fix: split into an e-process study and a fixed-n study
+  FDCARE-REF-228 ScoreOutsideLossSpan [FCST exit=3 recovery=ProduceEvidence] fix: declare a covering span, or an admissible domain, before resolution
+  FDCARE-REF-229 SkillClaimWording [FCST exit=3 recovery=ReviseRequest] fix: use the honesty-loop wording
+  FDCARE-REF-230 ForecastAmendmentForbidden [STALE exit=6 recovery=ReviseRequest] fix: register a separate record on the same question
+  FDCARE-REF-231 StaleBasis [STALE exit=6 recovery=RefreshSnapshot] fix: recompute at a fresh anchor; names the superseded dependency
+  FDCARE-REF-232 DanglingReference [STALE exit=6 recovery=RefreshSnapshot] fix: names the unresolvable id and its anchor
+  FDCARE-REF-233 StaleAnchor [STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare ledger head`
+  FDCARE-REF-234 SourceStale [STALE exit=6 recovery=RefreshSnapshot] fix: only gate-eligible scoring or resolution refuses; `fdcare tape status --source <id>`
+  FDCARE-REF-235 DigestMismatch [VERIFY exit=8 recovery=Terminal] fix: never repaired in place; `fdcare ledger verify --cell C`
+  FDCARE-REF-236 ReplayDivergence [VERIFY exit=8 recovery=Terminal] fix: shows the first diverging kernel and its class
+  FDCARE-REF-237 EnvelopeFlagViolation [VERIFY exit=8 recovery=Terminal] fix: output quarantined (G-ENV-1)
+  FDCARE-REF-238 ForgedComputedField [VERIFY exit=8 recovery=Terminal] fix: colour, state, calibration or eligibility arrived caller-set
+  FDCARE-REF-239 WitnessInvalid [VERIFY exit=8 recovery=RefreshSnapshot] fix: re-anchor; the batch stays gate-ineligible
+  FDCARE-REF-240 ConflictedSources [LEDGER exit=3 recovery=ProduceEvidence] fix: opens a reconciliation case; `fdcare claim trace <id>` lists the sources
+  FDCARE-REF-241 DeterminismClassInsufficient [LEDGER exit=3 recovery=ReviseRequest] fix: re-run in the required class, or use stored outputs
+  FDCARE-REF-242 KernelUnregistered [LEDGER exit=3 recovery=ReviseRequest] fix: add the `registries/kernels.toml` row by bead
+  FDCARE-REF-243 ProjectionAsAuthority [LEDGER exit=3 recovery=ReviseRequest] fix: cite the ledger record and high-water mark
+  FDCARE-REF-244 CrossWorldMerge [LEDGER exit=3 recovery=ReviseRequest] fix: worlds never merge (INV-P3)
+  FDCARE-REF-245 ProvenanceIncomplete [LEDGER exit=3 recovery=ReviseRequest] fix: names the missing transform, input or DocRef
+  FDCARE-REF-246 KeySpaceMismatch [LEDGER exit=3 recovery=ReviseRequest] fix: `fdcare key show <id>` lists the key space and its registered bridges
+  FDCARE-REF-247 NullContractInvalid [LEDGER exit=3 recovery=ReviseRequest] fix: declare a conditional null, filtration, λ sign and error allocation (ADR-FCST-08)
+  FDCARE-REF-248 NonCanonicalScalar [LEDGER exit=3 recovery=ReviseRequest] fix: names the field and FMT-SCALAR-1 rule: NaN, infinity, order, signed zero, support
+  FDCARE-REF-250 SourceUnregisteredOrMissing [DATA-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare data snapshot --source <id>`
+  FDCARE-REF-251 VintageManifestCorrupt [DATA-VERIFY exit=8 recovery=Terminal] fix: `fdcare data reconcile --source <id>`
+  FDCARE-REF-252 PopVintageMissing [DATA-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare data status` names the pop vintage
+  FDCARE-REF-253 OdblCrossLayerTaint [DATA-SAFE exit=7 recovery=Terminal] fix: `fdcare data snapshot --lane odbl --source <id>`
+  FDCARE-REF-254 OdblJoinKeyViolation [DATA-SAFE exit=7 recovery=Terminal] fix: Remap via opaque `SiteId`/`OriginId`
+  FDCARE-REF-255 WonderSuppressionViolation [DATA-SAFE exit=7 recovery=Terminal] fix: Emit `Suppressed { lo: 0, hi: 9 }`
+  FDCARE-REF-256 InternalT2ExportBlocked [DATA-SAFE exit=7 recovery=Terminal] fix: Export approved aggregate moments only
+  FDCARE-REF-257 ExcludedT3SourceBlocked [DATA-SAFE exit=7 recovery=Terminal] fix: Drop T3 source; inspect `fdcare data gaps`
+  FDCARE-REF-258 PiiDetectedAtIngest [DATA-SAFE exit=7 recovery=Terminal] fix: Run `G-PII-INGEST` pre-persistence strip
+  FDCARE-REF-259 DistributionRiderBlocked [DATA-SAFE exit=7 recovery=Terminal] fix: Keep internal (ODR-07: internal through M4)
+  FDCARE-REF-260 UnlicensedSourceQuarantined [DATA-SAFE exit=7 recovery=Terminal] fix: Confirm or re-read terms
+  FDCARE-REF-261 ComparableBaseSpliceBlocked [DATA-DOMAIN exit=3 recovery=ReviseRequest] fix: Use one base year; never splice
+  FDCARE-REF-262 UnobservedAttributeImputed [DATA-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare data gaps --attribute <a>`
+  FDCARE-REF-265 RightsLabelWeakened [DATA-RIGHTS exit=7 recovery=Terminal] fix: `fdcare data rights show --artifact <digest>`
+  FDCARE-REF-266 OdblLineageMissing [DATA-RIGHTS exit=7 recovery=Terminal] fix: Record the FMT-LINEAGE-1 node; `data rights show`
+  FDCARE-REF-267 OdblReleaseBundleMissing [DATA-RIGHTS exit=7 recovery=Terminal] fix: `fdcare data release plan --odbl-bundle`
+  FDCARE-REF-268 ReleaseFieldUnassessed [DATA-RIGHTS exit=7 recovery=Terminal] fix: `fdcare data release plan` names each field
+  FDCARE-REF-269 ReleaseTimingDataDependent [DATA-RIGHTS exit=7 recovery=Terminal] fix: Release at the published calendar slot
+  FDCARE-REF-270 ImportWithoutReview [DATA-RIGHTS exit=7 recovery=Terminal] fix: A human runs `fdcare data import review`
+  FDCARE-REF-271 EditionRuleMismatch [DATA-EDITION exit=3 recovery=ReviseRequest] fix: Re-read the cell under its vintage's edition
+  FDCARE-REF-301 Cross-tenant data (G-TENANT) [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare coi check <effect>`
+  FDCARE-REF-302 G-WALL-NY [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare coi check <effect>`
+  FDCARE-REF-303 Self-marking (G-SCORE) [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare coi check <effect>` / "an independent role marks"
+  FDCARE-REF-304 No token [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare mandate request …` / "a principal grants"
+  FDCARE-REF-305 Over mandate [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare mandate show <id>` / "a principal widens it or approves per effect"
+  FDCARE-REF-306 Mandate expired [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare mandate request --renew <id>`
+  FDCARE-REF-307 Needs a per-effect approval bound t… [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare effect status <effect>`
+  FDCARE-REF-308 World mismatch or implicit Real [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare world list` / "name the world with `--world <id>`"
+  FDCARE-REF-309 Veto window open [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare effect status <effect>` / "the window closes first"
+  FDCARE-REF-310 Plan deviation [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare plan line propose …` / "a principal ratifies"
+  FDCARE-REF-311 Authd separation unproven [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare doctor --component authd` / "an operator proves the OS-user split"
+  FDCARE-REF-312 Structuring [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare plan line propose …` / "a principal ratifies the whole line"
+  FDCARE-REF-313 Over headroom [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare whatif <effect> --dry-run` / "a principal raises the headroom"
+  FDCARE-REF-314 Intent changed from `Reserved` [AUTH-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare effect withdraw <effect>`, then `effect prepare` the new intent
+  FDCARE-REF-315 Dispatch claimed or revoke lost [AUTH-STALE exit=6 recovery=Reconcile] fix: `fdcare effect reconcile <effect>` / "by occurrence; never resend"
+  FDCARE-REF-316 Receipt carries no release authority [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare robot-docs autonomy`
+  FDCARE-REF-317 Authority cannot waive a hard item [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare act status <case>` / "a signature never erases a gap"
+  FDCARE-REF-318 SoD violation [AUTH-SAFE exit=7 recovery=Terminal] fix: an independent role acts (§27.10)
+  FDCARE-REF-319 Use outside the registered purpose… [AUTH-SAFE exit=7 recovery=Terminal] fix: the refusal names the purpose and its holder
+  FDCARE-REF-320 Agent authorship of a public-lane r… [AUTH-SAFE exit=7 recovery=Terminal] fix: a human authors it
+  FDCARE-REF-321 Attenuation violation [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare mandate show <id>` / "the parent principal grants"
+  FDCARE-REF-322 Verb outside the milestone allowlist [AUTH-USAGE exit=2 recovery=ReviseRequest] fix: `fdcare capabilities --json`
+  FDCARE-REF-323 Untrusted text in command position [AUTH-SAFE exit=7 recovery=Terminal] fix: pass it as data; use runtime-held ids
+  FDCARE-REF-324 Quote expired [AUTH-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare effect prepare …` / "a fresh quote"
+  FDCARE-REF-325 Real closed [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare world list` / "Real stays closed through M4"
+  FDCARE-REF-326 Class not mandatable [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare effect status <effect>` / "a principal approves per effect"
+  FDCARE-REF-327 Lease lapsed [AUTH-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare effect reserve <effect>` / "a fresh reservation"
+  FDCARE-REF-328 `Unknown` closed without adapter fi… [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare effect reconcile <effect>` / "with evidence"
+  FDCARE-REF-329 Execute in Replay or Shadow [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare world show` / "Replay and Shadow read and prepare only"
+  FDCARE-REF-330 Performer licence unknown, stale, o… [AUTH-SAFE exit=7 recovery=Terminal] fix: refresh the binding in authd
+  FDCARE-REF-331 Authorizing agent unknown or contes… [AUTH-SAFE exit=7 recovery=RequestHumanAct] fix: `fdcare act packet <case> AuthorizationVerified`
+  FDCARE-REF-332 Active interlock at the release att… [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare act status <case>`
+  FDCARE-REF-333 Override without a reason or named… [AUTH-SAFE exit=7 recovery=Terminal] fix: authd override needs both
+  FDCARE-REF-334 Discretionary standing block attemp… [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare advisory raise …`
+  FDCARE-REF-335 Mandate chain over 64 caveats or de… [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare mandate show <id>`
+  FDCARE-REF-336 Feature not on the outreach or lead… [AUTH-SAFE exit=7 recovery=Terminal] fix: remove the feature
+  FDCARE-REF-337 Caller attribute supplied to a pric… [AUTH-SAFE exit=7 recovery=Terminal] fix: quote by location and item only
+  FDCARE-REF-338 Outbound contact without recorded c… [AUTH-SAFE exit=7 recovery=RequestHumanAct] fix: a human collects consent
+  FDCARE-REF-339 Legacy third-party caveat in a mand… [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare mandate request --renew <id>`
+  FDCARE-REF-340 ReservedActByAgent [AUTH-SAFE exit=7 recovery=RequestHumanAct] fix: `fdcare act packet <subject> <ActId>`
+  FDCARE-REF-341 HumanAct token reused or rebound, o… [AUTH-SAFE exit=7 recovery=Terminal] fix: request a new token
+  FDCARE-REF-342 Packet changed after the human acte… [AUTH-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare act status <H-…>` / "re-prepare the packet"
+  FDCARE-REF-343 Interlock clear without its named e… [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare why <interlock>`
+  FDCARE-REF-344 Withdrawal or amendment of another… [AUTH-SAFE exit=7 recovery=Terminal] fix: withdraw only your own effects
+  FDCARE-REF-345 No world bound for a domain verb [AUTH-USAGE exit=2 recovery=ReviseRequest] fix: `fdcare world list`
+  FDCARE-REF-346 Unknown verb, flag or id (nearest m… [AUTH-USAGE exit=2 recovery=ReviseRequest] fix: edit-distance-1 non-mutating command
+  FDCARE-REF-347 Delegated principal lacks exact rol… [AUTH-SAFE exit=7 recovery=Terminal] fix: `fdcare mandate show <id>`
+  FDCARE-REF-348 Output above the reader's label (w… [AUTH-SAFE exit=7 recovery=Terminal] fix: label: "request a lower-label view"; canary: "session quarantined
+  FDCARE-REF-349 Quarantined agent draft used as evi… [AUTH-SAFE exit=7 recovery=Terminal] fix: a human supplies evidence
+  FDCARE-REF-461 Price not from the GPL in force [UTTER exit=7 recovery=Terminal] fix: `fdcare gpl show --location L --at T`
+  FDCARE-REF-462 Legal-requirement statement, which… [UTTER exit=7 recovery=Terminal] fix: a licensed director answers
+  FDCARE-REF-463 Package price without the itemized… [UTTER exit=7 recovery=Terminal] fix: `fdcare gpl quote --location L --item I` (itemized first)
+  FDCARE-REF-464 Custody instruction on an automated… [UTTER exit=7 recovery=Terminal] fix: `fdcare act packet <case> CaseAccepted`
+  FDCARE-REF-465 Automation not disclosed [UTTER exit=7 recovery=Terminal] fix: `fdcare utter draft --template T --slots <file>` (disclosure first)
+  FDCARE-REF-466 Recording without consent [UTTER exit=7 recovery=Terminal] fix: `fdcare consent show --party K` / "a human captures consent"
+  FDCARE-REF-467 Two quotes differ [UTTER exit=7 recovery=Terminal] fix: `fdcare gpl diff <a> <b>` / "a pricing incident is open"
+  FDCARE-REF-468 Quiet period [UTTER exit=7 recovery=Terminal] fix: `fdcare consent show --party K` returns the quiet period
+  FDCARE-REF-469 FreeTextToConsumerChannel [UTTER exit=7 recovery=Terminal] fix: `fdcare utter draft --template …`, or a staff note
+  FDCARE-REF-470 OutboundAiVoiceWithoutConsent [UTTER exit=7 recovery=Terminal] fix: A human captures consent; `fdcare consent show`
+  FDCARE-REF-471 VulnerabilityTaintInCommercialUse [UTTER exit=7 recovery=Terminal] fix: Route the signal to service only
+  FDCARE-REF-472 RelationshipToInterredAttribute [UTTER exit=7 recovery=Terminal] fix: Use physical tier attributes only
+  FDCARE-REF-473 PriceFeatureOutsideAllowlist [UTTER exit=7 recovery=Terminal] fix: Read `MarketPriceFeatures` only
+  FDCARE-REF-474 UnpublishedDocInConsumerSlot [UTTER exit=7 recovery=Terminal] fix: A human attests `publish-consumer-doc`, or staff send
+  FDCARE-REF-490 NoClaimWording [GUARD exit=7 recovery=ReviseRequest] fix: `fdcare robot-docs lexicon` lists permitted forms; the claim is the flag holder's
+  FDCARE-REF-491 UnbudgetedUnknowns [GUARD exit=7 recovery=ReviseRequest] fix: attach one `UuTerm`; each ε cites a `RefClassId` (`fdcare refclass list`)
+  FDCARE-REF-492 DeterminationRequiresHuman [GUARD exit=7 recovery=RequestHumanAct] fix: a human holder decides; `fdcare act packet <subject> PolicyAdopted`
+  FDCARE-REF-493 IndeterminateRenderedAsNumber [GUARD exit=7 recovery=ReviseRequest] fix: render the state; `fdcare claim why <id>` names what would resolve it
+  FDCARE-REF-494 NakedNumber [GUARD exit=7 recovery=ReviseRequest] fix: emit a Claim with unit, support, as-of and class; `fdcare claim show <id>`
+  FDCARE-REF-495 CategoryAsNumber [GUARD exit=7 recovery=ReviseRequest] fix: render the `Category` as its typed value, never a number or score
+  FDCARE-REF-496 CounterfactualAsObserved [GUARD exit=7 recovery=ReviseRequest] fix: a CRN-paired `SealedWorld` branch, or `Elicited` with a `FlipMargin`
+  FDCARE-REF-497 RequirementAsNumber [GUARD exit=7 recovery=ReviseRequest] fix: render the outcome as `Met`, `NotMet` or `Indeterminate`
+  FDCARE-REF-498 ObservationalAsInterventional [GUARD exit=7 recovery=ReviseRequest] fix: cite the assignment record, or render an observational association
+  FDCARE-REF-501 FaRefusalRelayed [FA-VERIFY exit=8 recovery=Terminal] fix: read FA's reason; fix the named input
+  FDCARE-REF-502 SummaryHeldPrepared [FA-DEGRADED exit=4 recovery=ProduceEvidence] fix: attach the document; review
+  FDCARE-REF-503 PerContractPosting [FA-DOMAIN exit=3 recovery=ReviseRequest] fix: recompile reviewed summaries
+  FDCARE-REF-504 EntityPlanOverBudget [FA-DOMAIN exit=3 recovery=ReviseRequest] fix: repack (below)
+  FDCARE-REF-505 EntityOutsideLifeSpan [FA-DOMAIN exit=3 recovery=ReviseRequest] fix: correct date/entity or activation
+  FDCARE-REF-506 FaOutcomeUnknown [FA-UNKNOWN exit=9 recovery=Reconcile] fix: `fdcare fa reconcile --key`
+  FDCARE-REF-507 FaKeyConflict [FA-STALE exit=6 recovery=RefreshSnapshot] fix: compare; reviewed fix
+  FDCARE-REF-508 FaAuthorityRefusal [FA-SAFE exit=7 recovery=Terminal] fix: approved Adjusting entry
+  FDCARE-REF-509 FaUnavailable [FA-IO exit=5 recovery=RetryIdentical] fix: the outbox holds; retry
+  FDCARE-REF-510 RuntimeIdNotUnique [SUB-VERIFY exit=8 recovery=Terminal] fix: drop or airlock it
+  FDCARE-REF-511 CxOutsideRuntime [SUB-VERIFY exit=8 recovery=Terminal] fix: take `KernelCtl`
+  FDCARE-REF-512 BannedDependency [SUB-VERIFY exit=8 recovery=Terminal] fix: its airlock row
+  FDCARE-REF-513 StackLockDrift [SUB-STALE exit=6 recovery=RefreshSnapshot] fix: `xtask stack drift`
+  FDCARE-REF-514 AirlockDigestMismatch [SUB-VERIFY exit=8 recovery=Terminal] fix: rebuild at the pin
+  FDCARE-REF-515 AirlockUnavailable [SUB-IO exit=5 recovery=RetryIdentical] fix: the lane default
+  FDCARE-REF-516 AirlockOutcomeUnknown [SUB-UNKNOWN exit=9 recovery=Reconcile] fix: reconcile by digest
+  FDCARE-REF-517 CrossingUnlisted [SUB-DOMAIN exit=3 recovery=ReviseRequest] fix: a listed format or ADR
+  FDCARE-REF-518 CloseWithoutQuiescence [SUB-STALE exit=6 recovery=RefreshSnapshot] fix: retry after quiescence
+  FDCARE-REF-519 LegacyCaveatRefused [SUB-SAFE exit=7 recovery=Terminal] fix: protected delegation
+  FDCARE-REF-520 MediaOutputAsAuthority [SUB-SAFE exit=7 recovery=Terminal] fix: two-key review
+  FDCARE-REF-522 LaneCapabilityDenied [SUB-LANE-SAFE exit=7 recovery=Terminal] fix: envelope row
+  FDCARE-REF-523 RecoveryCheckpointIncomplete [SUB-RECOVERY-VERIFY exit=8 recovery=Terminal] fix: older one
+  FDCARE-REF-524 NotOnAllowlist [SCOPE-VERIFY exit=8 recovery=Terminal] fix: wait, or draft an amendment
+  FDCARE-REF-525 LayerBackEdge [SCOPE-VERIFY exit=8 recovery=Terminal] fix: move the type down
+  FDCARE-REF-526 ContractIncomplete [SCOPE-VERIFY exit=8 recovery=Terminal] fix: the named heading
+  FDCARE-REF-527 LiftDrift [SCOPE-VERIFY exit=8 recovery=Terminal] fix: a new lift row or analogue
+  FDCARE-REF-528 ColumnArtifactRejected [SUB-RECOVERY-VERIFY exit=8 recovery=Terminal] fix: rebuild it
+  FDCARE-REF-529 ClosureNotReproducible [SUB-RECOVERY-VERIFY exit=8 recovery=Terminal] fix: archive the gap
+  FDCARE-REF-530 CardPinMismatch [FSIM-STALE exit=6 recovery=RefreshSnapshot] fix: `xtask cards sync`
+  FDCARE-REF-531 CardBasisUnmapped [FSIM-DOMAIN exit=3 recovery=ReviseRequest] fix: add the mapping row
+  FDCARE-REF-532 CardIncompleteForLaw [FSIM-DOMAIN exit=3 recovery=ReviseRequest] fix: the missing claims
+  FDCARE-REF-533 OutsideValidityBox [FSIM-DOMAIN exit=3 recovery=ReviseRequest] fix: nearest in-box point
+  FDCARE-REF-534 SurfaceProvenanceMismatch [FSIM-STALE exit=6 recovery=RefreshSnapshot] fix: re-run at the pin
+  FDCARE-REF-535 UpstreamCardNotLanded [FSIM-STALE exit=6 recovery=RefreshSnapshot] fix: the labelled twin id
+  FDCARE-REF-536 RestrictedCardExported [FSIM-SAFE exit=7 recovery=Terminal] fix: keep it local
+  FDCARE-REF-537 CertificationWording [FSIM-DOMAIN exit=3 recovery=ReviseRequest] fix: the no-claim text
+  FDCARE-REF-538 WorkerUnavailable [FSIM-IO exit=5 recovery=RetryIdentical] fix: the recorded surface
+  FDCARE-REF-539 CardRowMalformed [FSIM-VERIFY exit=8 recovery=Terminal] fix: pack, line and field
+  FDCARE-REF-540 PhysicsAsLegalEvidence [FSIM-SAFE exit=7 recovery=Terminal] fix: sensor or custody record
+  FDCARE-REF-541 GymCallsWorker [FSIM-VERIFY exit=8 recovery=Terminal] fix: the recorded surface
+  FDCARE-REF-542 SurfaceEncodingInvalid [FSIM-SURFACE-VERIFY exit=8 recovery=Terminal] fix: re-emit at v2
+  FDCARE-REF-543 CalibrationUnbounded [FSIM-CALIB-DEGRADED exit=4 recovery=ProduceEvidence] fix: ≥ k residuals
+  FDCARE-REF-544 MeasurandMismatch [FSIM-MEASURAND-DOMAIN exit=3 recovery=ReviseRequest] fix: bound measurand
+  FDCARE-REF-545 Tool outside the effective scope in… [MCP-SAFE exit=7 recovery=ReviseRequest] fix: `fdcare capabilities --json`
+  FDCARE-REF-546 Excluded verb over MCP (attest, adm… [MCP-SAFE exit=7 recovery=Terminal] fix: use authd's CLI
+  FDCARE-REF-547 Grant flag over MCP [MCP-SAFE exit=7 recovery=ReviseRequest] fix: drop it; scope comes from the mandate
+  FDCARE-REF-548 Request bypassed the shared validat… [MCP-VERIFY exit=8 recovery=Terminal] fix: sidecar defect
+  FDCARE-REF-549 MCP projection differs from the reg… [MCP-VERIFY exit=8 recovery=Terminal] fix: `fdcare doctor --component mcp_sidecar`
+  FDCARE-REF-601 Truth, persona-parameter or canary… [GYM-SAFE exit=7 recovery=Terminal] fix: `fdcare gym task show <T>`
+  FDCARE-REF-602 Scored before commit [GYM-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare gym qualify --quote Q --key K` commits first
+  FDCARE-REF-603 Cluster reused [GYM-VERIFY exit=8 recovery=Terminal] fix: harness defect
+  FDCARE-REF-604 No family digest [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym task show <T>` / "cite the family digest"
+  FDCARE-REF-605 State outside domain [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym artifact compile <src>` / "add a hook for the state"
+  FDCARE-REF-606 Infeasible action [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: the refusal names the limit and a feasible alternative
+  FDCARE-REF-607 Requirement `Indeterminate` [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare rules show --jur J --topic T` names the missing predicate
+  FDCARE-REF-608 Horizon or sealed-parameter leak [GYM-SAFE exit=7 recovery=Terminal] fix: hidden by design
+  FDCARE-REF-609 Caller-supplied mark [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: omit it; the harness oracle marks (ADR-GYM-05)
+  FDCARE-REF-610 Aggregate before close [GYM-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare gym status` or `fdcare gym campaign list`
+  FDCARE-REF-611 Off the TaskContract [GYM-USAGE exit=2 recovery=ReviseRequest] fix: `fdcare gym task show <T>` / "tighten only"
+  FDCARE-REF-612 Task ineligible [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym task show <T>` (eligibility)
+  FDCARE-REF-613 Insufficient power [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym estimate`
+  FDCARE-REF-614 Α-ledger reset [GYM-SAFE exit=7 recovery=Terminal] fix: `fdcare gym estimate --artifact D --task T` / "continue its index"
+  FDCARE-REF-615 Claim exceeds its lane [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym receipt explain <REQ>` / "claim what the receipt carries"
+  FDCARE-REF-616 Caller-chosen cluster or seed [GYM-SAFE exit=7 recovery=Terminal] fix: omit them; the sealer draws
+  FDCARE-REF-617 BL-7 outside KA [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym slate show` / "BL-7 runs in KA worlds only"
+  FDCARE-REF-618 Sealer separation absent [GYM-SAFE exit=7 recovery=Terminal] fix: `fdcare doctor --component sealer`
+  FDCARE-REF-619 No held-out lineage [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: register a holdout, or stay in discovery
+  FDCARE-REF-620 Truth member not admitted [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: the disclosure court admits it (§25.8)
+  FDCARE-REF-621 Parameter not agent-settable (rate… [GYM-SAFE exit=7 recovery=Terminal] fix: the harness fixes it
+  FDCARE-REF-622 Snapshot or restore in evaluation [GYM-SAFE exit=7 recovery=Terminal] fix: restore is discovery only
+  FDCARE-REF-623 Foil beats reference [GYM-VERIFY exit=8 recovery=Terminal] fix: harness defect
+  FDCARE-REF-624 Interpreter limit [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym artifact compile <src>` / "`what` names the limit and value"
+  FDCARE-REF-625 Request key reused with a changed d… [GYM-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare gym status` or `fdcare gym campaign list`
+  FDCARE-REF-626 Campaign not open, or closed [GYM-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare gym status` or `fdcare gym campaign list`
+  FDCARE-REF-627 Stale quote [GYM-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare gym estimate --artifact D --task T`
+  FDCARE-REF-630 Verb-written state field lacks a te… [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: tag the field
+  FDCARE-REF-631 Rival not in the frozen library [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym slate show` / "name a rival from the frozen library"
+  FDCARE-REF-632 Candidate lineage matches a frozen… [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: a frozen rival is never a candidate (PX-DC-30)
+  FDCARE-REF-633 Context outside the certificate's t… [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym receipt show <REQ>` / "names the support"
+  FDCARE-REF-634 Slate's BL-2 fails the lawful check [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: §24 GATE-LAW-LAWFUL-BL2
+  FDCARE-REF-635 RequirementInfeasible [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: the task family is re-specified (§24)
+  FDCARE-REF-636 Reserved-act row has no generated a… [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: the act stays reserved
+  FDCARE-REF-637 Score reads SimFold, GAAP or a tax… [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: S reads cash and harness marks only
+  FDCARE-REF-638 Task registers no rival lawful cont… [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: the task contract adds one (ADR-GYM-05)
+  FDCARE-REF-639 Inference contract or manifest miss… [GYM-DOMAIN exit=3 recovery=ReviseRequest] fix: `fdcare gym task show <T>`
+  FDCARE-REF-640 Equivalent resubmission inside the… [GYM-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare act status <H-…>` / "wait out the window"
+  FDCARE-REF-641 Slate, rivals or lineage changed af… [GYM-STALE exit=6 recovery=RefreshSnapshot] fix: `fdcare gym campaign list`
+  FDCARE-REF-643 Model call inside confirmation [GYM-SAFE exit=7 recovery=Terminal] fix: confirmation makes 0 model calls; compile first
+  FDCARE-REF-644 Operator-to-operator channel in a l… [GYM-SAFE exit=7 recovery=Terminal] fix: league worlds have no operator channel
+  FDCARE-REF-645 Strategic call outside a registered… [GYM-SAFE exit=7 recovery=Terminal] fix: registered events only (ADR-GYM-17)
+  FDCARE-REF-647 Mark oracle shares the candidate's… [GYM-VERIFY exit=8 recovery=Terminal] fix: harness defect
+  FDCARE-REF-648 Exactly-once cash/mark check failed [GYM-VERIFY exit=8 recovery=Terminal] fix: harness defect
+  FDCARE-REF-649 Determinism-class replay mismatch [GYM-VERIFY exit=8 recovery=Terminal] fix: `fdcare doctor --component pins`
+  FDCARE-REF-650 Decomposed certificate disabled by… [GYM-DOMAIN exit=3 recovery=Terminal] fix: the whole-company full-rung route is selected
+  FDCARE-REF-700 UnknownAttributeNoNumber [ATLAS exit=3 recovery=ReviseRequest] fix: `fdcare atlas gaps --attr <a>`
+  FDCARE-REF-701 SilentMerge [ATLAS exit=3 recovery=ReviseRequest] fix: `fdcare atlas sameas propose <a> <b> --evidence <ref>`
+  FDCARE-REF-703 MixedRoutingLanes [ATLAS exit=3 recovery=ReviseRequest] fix: `fdcare atlas catchment show <def> --lane O`
+  FDCARE-REF-704 RoutingLaneOutOfCoverage [ATLAS exit=3 recovery=CapabilityUnavailable] fix: `fdcare atlas catchment show <def> --lane O`
+  FDCARE-REF-705 CatchmentDefMismatch [ATLAS exit=3 recovery=ReviseRequest] fix: `fdcare atlas catchment diff <a> <b>`
+  FDCARE-REF-706 ArchetypeTransferUnclassed [ATLAS exit=3 recovery=ReviseRequest] fix: `fdcare atlas node show <site>`
+  FDCARE-REF-707 UnregisteredSiteFilter [ATLAS exit=3 recovery=ReviseRequest] fix: `fdcare atlas rules list`
+  FDCARE-REF-708 OrgIdentifierSiteMerge [ATLAS exit=3 recovery=ReviseRequest] fix: `fdcare atlas relation show <site>`
+  FDCARE-REF-709 RoutingUseUnqualified [ATLAS exit=3 recovery=CapabilityUnavailable] fix: `fdcare atlas lane show <lane> --use <u>`
+  FDCARE-REF-720 OutsideOptionOmitted [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand share show --def <h>` / "keep A₀"
+  FDCARE-REF-721 StaleLaneAsCurrent [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand lanes` / "render `Stale` with last release"
+  FDCARE-REF-722 ShareSupportTooFine [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand share show --def <h> --support cluster`
+  FDCARE-REF-723 DemandSupportRefused [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand show --geo G --basis B` / "project shares"
+  FDCARE-REF-724 MixLawfulnessUnknown [DEMAND exit=3 recovery=ProduceEvidence] fix: `fdcare rules show --jur J`
+  FDCARE-REF-725 VintageUnnamed [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand vintage list`
+  FDCARE-REF-726 ExposureVintageMismatch [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand show --geo G`
+  FDCARE-REF-727 IncoherentCountDraw [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand spawn check <w>`
+  FDCARE-REF-728 ReliabilityRuleUnnamed [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand vintage list`
+  FDCARE-REF-729 BenchmarkDenominatorUndeclared [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand benchmark list`
+  FDCARE-REF-740 SpawnFieldMismatch [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand spawn --field <d>`
+  FDCARE-REF-741 SpawnOutsideEnvelope [DEMAND exit=3 recovery=ReviseRequest] fix: `fdcare demand spawn check <w>`
+  FDCARE-REF-750 ConsumedUnitReused [REMAINS exit=3 recovery=ReviseRequest] fix: `fdcare custody lineage <unit>`
+  FDCARE-REF-751 UnauthorizedRemainsSplit [REMAINS exit=3 recovery=ReviseRequest] fix: `fdcare act packet <unit> RemainsDivision`
+  FDCARE-REF-752 UnauthorizedCommingling [REMAINS exit=3 recovery=ReviseRequest] fix: `fdcare custody lineage <unit>`
+  FDCARE-REF-753 UnitRecipientMismatch [REMAINS exit=3 recovery=ReviseRequest] fix: `fdcare custody units --decedent <key>`
+  FDCARE-REF-754 LineageIncomplete [REMAINS exit=3 recovery=ReviseRequest] fix: `fdcare custody lineage <unit>`
+  FDCARE-REF-755 DispositionHazardUnresolved [REMAINS exit=3 recovery=RequestHumanAct] fix: `fdcare eligibility show <unit> --equipment E`
+  FDCARE-REF-756 ContinuityPacketExpired [REMAINS exit=3 recovery=RefreshSnapshot] fix: `fdcare custody continuity export --site S`
+  FDCARE-REF-770 SwapAcknowledgmentMissing [OPS-COORD exit=3 recovery=ProduceEvidence] fix: `fdcare ops replan show <proposal>`
+  FDCARE-REF-771 InProgressWorkDisplaced [OPS-COORD exit=3 recovery=ReviseRequest] fix: `fdcare ops replan show <proposal>`
+  FDCARE-REF-772 AllocationRuleUnregistered [OPS-COORD exit=3 recovery=ReviseRequest] fix: `fdcare ops aid show <agreement>`
+TOMBSTONES (4):
+  FDCARE-REF-181 (superseded_by=FDCARE-REF-533): Off-box card query refuses with §31's OutsideValidity…
+  FDCARE-REF-263 (superseded_by=FDCARE-REF-234): Stale source, one code
+  FDCARE-REF-264 (superseded_by=FDCARE-REF-221): Late registration, one code
+  FDCARE-REF-702 (superseded_by=FDCARE-REF-254): NonOpaqueJoinKey retired; §32's 254 (exit 7)

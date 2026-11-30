@@ -1,0 +1,43 @@
+fdcare robot-docs reserved-acts (unique_acts=41 total_rows=50 digest=db3f7adfaab088701ac0736ca15ff71826d0872819d5f4c8f547265318080bf7)
+HARD RULE (INV-P8 / FDCARE-REF-340): Every reserved act is `agent prepares, human performs`.
+  01. CaseAccepted — agent prepares, human performs | authorizer=[provider-caller] performer=[licensed-funeral-director-on,licensed-staff] observer=[none] prepare=[act packet] irreversible=false
+  02. IdentityVerified — agent prepares, human performs | authorizer=[none] performer=[licensed-staff] observer=[witness-staff] prepare=[act packet] irreversible=false
+  03. CustodyTransfer — agent prepares, human performs | authorizer=[none] performer=[licensed-giver] observer=[none] prepare=[act packet,custody show] irreversible=false
+  04. AuthorizationVerified — agent prepares, human performs | authorizer=[authorizing-agent] performer=[licensed-staff] observer=[none] prepare=[act packet] irreversible=false
+  05. EmbalmingAuthorization — agent prepares, human performs | authorizer=[authorizing-agent,family-authorized-person] performer=[licensed-embalmer] observer=[none] prepare=[act packet] irreversible=false
+  06. DispositionReleased — agent prepares, human performs | authorizer=[none] performer=[cemetery-authority,licensed-crematory-operator,licensed-disposition-operator] observer=[none] prepare=[act packet,act status,eligibility show] irreversible=true
+  07. CremainsReleased — agent prepares, human performs | authorizer=[none] performer=[licensed-staff] observer=[none] prepare=[act packet] irreversible=true
+  08. Disinterment — agent prepares, human performs | authorizer=[authorizing-party] performer=[licensed-staff] observer=[none] prepare=[act packet] irreversible=true
+  09. EdrsFiled — agent prepares, human performs | authorizer=[none] performer=[licensed-staff] observer=[none] prepare=[act packet] irreversible=false
+  10. PublishPriceList — agent prepares, human performs | authorizer=[none] performer=[owner-designated-human] observer=[none] prepare=[gpl propose] irreversible=false
+  11. PublishConsumerDoc — agent prepares, human performs | authorizer=[none] performer=[licensee,owner-designated-human] observer=[none] prepare=[act packet,utter lint] irreversible=false
+  12. ConsentCapture — agent prepares, human performs | authorizer=[consumer-party] performer=[staff-recorder] observer=[none] prepare=[act packet,consent show] irreversible=false
+  13. AtNeedRightSale — agent prepares, human performs | authorizer=[none] performer=[cemetery-seller] observer=[none] prepare=[act packet,space show] irreversible=false
+  14. TransferRight — agent prepares, human performs | authorizer=[right-holder] performer=[right-holder] observer=[none] prepare=[act packet,space show] irreversible=false
+  15. DesignateSaleable — agent prepares, human performs | authorizer=[none] performer=[cemetery-authority] observer=[none] prepare=[act packet,space propose-saleable] irreversible=false
+  16. Reclaim — agent prepares, human performs | authorizer=[none] performer=[cemetery-authority] observer=[none] prepare=[act packet,space reconcile plan] irreversible=true
+  17. PreneedContractExecution — agent prepares, human performs | authorizer=[none] performer=[licensed-preneed-seller] observer=[none] prepare=[act packet,preneed contracts show] irreversible=false
+  18. RefundApproved — agent prepares, human performs | authorizer=[purchaser-cancellation-right] performer=[trustee] observer=[none] prepare=[act packet,preneed cancel quote] irreversible=true
+  19. TrustWithdrawal — agent prepares, human performs | authorizer=[none] performer=[trustee] observer=[none] prepare=[act packet,trust withdrawal prepare] irreversible=true
+  20. TrustDistribution — agent prepares, human performs | authorizer=[none] performer=[trustee] observer=[none] prepare=[act packet,trust draw plan] irreversible=true
+  21. TrustPolicyAdopted — agent prepares, human performs | authorizer=[none] performer=[trustee] observer=[none] prepare=[act packet,trust policy propose] irreversible=false
+  22. PostingApproved — agent prepares, human performs | authorizer=[none] performer=[authorized-controller,trustee,trustee-documented-delegate] observer=[none] prepare=[fa slot list,fa submit] irreversible=false
+  23. PolicyAdopted — agent prepares, human performs | authorizer=[none] performer=[authorized-controller,tax-reviewer] observer=[none] prepare=[act packet,fa book-plan check] irreversible=false
+  24. RegulatorResponse — agent prepares, human performs | authorizer=[none] performer=[company-officer,licensee] observer=[none] prepare=[act packet] irreversible=false
+  25. Override — agent prepares, human performs | authorizer=[none] performer=[licensed-human] observer=[none] prepare=[act packet,why] irreversible=false
+  26. CapitalApproved — agent prepares, human performs | authorizer=[none] performer=[board-member,owner] observer=[none] prepare=[act packet,capital compare] irreversible=false
+  27. ObjectionResolved — agent prepares, human performs | authorizer=[none] performer=[licensed-human] observer=[none] prepare=[act packet,advisory raise] irreversible=false
+  28. DiscrepancyClosed — agent prepares, human performs | authorizer=[none] performer=[licensed-human] observer=[none] prepare=[act packet,discrepancy show] irreversible=false
+  29. EmbalmingPerformed — agent prepares, human performs | authorizer=[none] performer=[licensed-embalmer] observer=[none] prepare=[act packet] irreversible=true
+  30. RemainsDivision — agent prepares, human performs | authorizer=[none] performer=[licensed-staff] observer=[none] prepare=[act packet] irreversible=true
+  31. RemainsReunited — agent prepares, human performs | authorizer=[none] performer=[licensed-staff] observer=[none] prepare=[act packet,custody lineage] irreversible=true
+  32. ContainerAssigned — agent prepares, human performs | authorizer=[none] performer=[licensed-staff] observer=[none] prepare=[act packet,custody units] irreversible=false
+  33. ProcessOutputRecorded — agent prepares, human performs | authorizer=[none] performer=[licensed-operator] observer=[none] prepare=[act packet,custody lineage] irreversible=false
+  34. DeviceRemoved — agent prepares, human performs | authorizer=[none] performer=[licensed-device-role] observer=[none] prepare=[act packet,eligibility show] irreversible=true
+  35. HazardClearance — agent prepares, human performs | authorizer=[none] performer=[licensed-hazard-role,radiation-or-device-specialist] observer=[none] prepare=[act packet,eligibility show] irreversible=false
+  36. MaturityMatchAttested — agent prepares, human performs | authorizer=[none] performer=[licensed-staff] observer=[none] prepare=[act packet,preneed match propose] irreversible=false
+  37. BenefitClaimSubmitted — agent prepares, human performs | authorizer=[operator-authorizer] performer=[licensed-staff] observer=[none] prepare=[act packet,benefits claim prepare] irreversible=false
+  38. AssistanceAwarded — agent prepares, human performs | authorizer=[none] performer=[program-designated-awarder] observer=[none] prepare=[act packet,benefits show] irreversible=false
+  39. SubstituteRight — agent prepares, human performs | authorizer=[none] performer=[cemetery-authority] observer=[none] prepare=[act packet,cemetery estate plan] irreversible=false
+  40. ResolutionVerified — agent prepares, human performs | authorizer=[none] performer=[licensed-staff] observer=[none] prepare=[act packet] irreversible=false
+  41. RestoreReconciled — agent prepares, human performs | authorizer=[none] performer=[operations-human] observer=[none] prepare=[act packet,recovery status] irreversible=false

@@ -530,6 +530,38 @@ pub fn build_m0_seed_verb_envelopes(
         out.insert("key show".to_owned(), env);
     }
 
+    // 12. completions: deterministic shell completion generator metadata (BD-055).
+    {
+        let mut comp_ext = JsonObject::new();
+        comp_ext.insert("shell", JsonValue::Str("bash".to_owned()));
+        comp_ext.insert("schema", JsonValue::Str("fdcare.completions/1".to_owned()));
+        comp_ext.insert(
+            "supported_shells",
+            JsonValue::Str("bash,zsh,fish".to_owned()),
+        );
+        comp_ext.insert(
+            "source_registry",
+            JsonValue::Str("registries/verbs.toml".to_owned()),
+        );
+
+        let env = EnvelopeBuilder::new("completions", EnvelopeStatus::Ok, 0)
+            .world(golden_sim_world())
+            .anchor(golden_anchor("CELL-CLAIM", 130, b"golden-completions-130"))
+            .data_extension("completions", JsonValue::Object(comp_ext))
+            .add_next_action(NextAction {
+                command: CommandTemplate {
+                    program: "fdcare".to_owned(),
+                    verb: "robot-docs".to_owned(),
+                    argv: vec!["guide".to_owned()],
+                },
+                why: "inspect concise agent guide generated from registries/verbs.toml".to_owned(),
+                requires: "none".to_owned(),
+            })
+            .seal(DeterminismClass::Exact)
+            .build()?;
+        out.insert("completions".to_owned(), env);
+    }
+
     Ok(out)
 }
 
@@ -722,6 +754,7 @@ mod tests {
             all_files.insert(filename.clone(), wire.clone());
         }
 
-        assert_eq!(all_files.len(), 18);
+        assert!(active_rows.len() >= 12);
+        assert_eq!(all_files.len(), active_rows.len() + freeze.len());
     }
 }

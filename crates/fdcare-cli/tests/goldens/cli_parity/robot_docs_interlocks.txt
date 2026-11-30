@@ -1,0 +1,14 @@
+fdcare robot-docs interlocks (§27.8; count=12 digest=78b161de3a82cf84409b10965a127f3384f2a8517c4aa2e9b2a3400e8b8b2b65)
+All interlocks are non-overridable (overridable=false). D5 `objection` (G-OBJECTION) NEVER expires and clears only on performed ObjectionResolved backed by performed ResolutionVerified.
+  identity-token-mismatch (G-IDENTITY) refusal=FDCARE-REF-121 overridable=false clears_on=IdentityVerified blocks=[DispositionReleased, CremainsReleased]
+  authorization (G-AUTH) refusal=FDCARE-REF-331 overridable=false clears_on=AuthorizationVerified blocks=[EmbalmingPerformed, DispositionReleased]
+  open-custody-leg (G-CUSTODY-LEG) refusal=FDCARE-REF-126 overridable=false clears_on=CustodyTransfer blocks=[CustodyTransfer, DispositionReleased, CremainsReleased]
+  clock (G-CLOCK) refusal=FDCARE-REF-122 overridable=false clears_on=EmbalmingPerformed blocks=[CaseAccepted, DispositionReleased]
+  tag-digest-absent (G-TAG) refusal=FDCARE-REF-129 overridable=false clears_on=IdentityVerified blocks=[IdentityVerified, CustodyTransfer, ContainerAssigned]
+  objection (G-OBJECTION) refusal=FDCARE-REF-128 overridable=false clears_on=ObjectionResolved requires_performed_act=ResolutionVerified blocks=[DispositionReleased:retort, DispositionReleased:vessel, DispositionReleased:grave, Disinterment]
+  G-IRREV (G-IRREV) refusal=FDCARE-REF-332 overridable=false clears_on=AuthorizationVerified blocks=[DispositionReleased, CremainsReleased, Disinterment, Reclaim, RefundApproved, TrustWithdrawal, TrustDistribution, EmbalmingPerformed, RemainsDivision, RemainsReunited, DeviceRemoved]
+  trust-event-not-known (G-TRUST-EVENT) refusal=FDCARE-REF-142 overridable=false clears_on=TrustWithdrawal blocks=[RefundApproved, TrustWithdrawal, TrustDistribution, PostingApproved:trust]
+  edrs-permit (G-PERMIT) refusal=FDCARE-REF-124 overridable=false clears_on=EdrsFiled blocks=[DispositionReleased]
+  custody-unknown (G-CUSTODY-UNKNOWN) refusal=FDCARE-REF-127 overridable=false clears_on=DiscrepancyClosed blocks=[CustodyTransfer, DispositionReleased, CremainsReleased]
+  disposition-hazard (G-HAZARD) refusal=FDCARE-REF-755 overridable=false clears_on=HazardClearance blocks=[DispositionReleased]
+  restore-quarantine (G-QUARANTINE) refusal=FDCARE-REF-233 overridable=false clears_on=RestoreReconciled blocks=[all-non-restore-effects]

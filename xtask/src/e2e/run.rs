@@ -330,7 +330,10 @@ pub fn run_script(
     let needs_fdcare = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("fdcare")
             || (s.argv.first().map(String::as_str) == Some("xtask")
-                && matches!(s.argv.get(1).map(String::as_str), Some("wp03-m0" | "wp05-m0")))
+                && matches!(
+                    s.argv.get(1).map(String::as_str),
+                    Some("wp03-m0" | "wp05-m0" | "check-parity")
+                ))
     });
     let mut effective_opts = opts.clone();
     if needs_fdcare
@@ -1512,6 +1515,19 @@ fn run_xtask_inproc_fallback(
         "formats" => {
             let (exit_code, stdout, stderr) =
                 crate::formats::execute_formats_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "check-parity" => {
+            let (exit_code, stdout, stderr) =
+                crate::parity::execute_check_parity_subcommand_with_bin(
+                    &args[1..],
+                    repo_root,
+                    fdcare_bin,
+                );
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),

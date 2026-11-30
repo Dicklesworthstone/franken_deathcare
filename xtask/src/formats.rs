@@ -45,7 +45,8 @@ pub const FORMATS_GOLDENS_RELDIR: &str = "goldens/formats";
 /// Relative path to the `golden:formats-m0` manifest recording inputs and source digests.
 pub const FORMATS_MANIFEST_RELPATH: &str = "goldens/formats/manifest.toml";
 
-/// The 6 text/registry M0 formats frozen directly by `BD-034` (plus `FMT-ENV-1` frozen by `BD-054`).
+/// The 7 text/registry M0 formats frozen directly (`BD-034` + `FMT-VERBS-1` in `BD-055`; plus
+/// `FMT-ENV-1` frozen by `BD-054`).
 pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-STACK-1",
     "FMT-ALLOW-1",
@@ -53,6 +54,7 @@ pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-ASK-1",
     "FMT-RESACT-1",
     "FMT-EDITION-1",
+    "FMT-VERBS-1",
 ];
 
 /// Binary-format crates where `serde` is unconditionally forbidden (`ADR-LEDGER-03`).
@@ -782,6 +784,49 @@ pub fn validate_text_format_payload(
             }
             if doc.get("aspects").and_then(TomlValue::as_array).is_none() {
                 return Err("FMT-EDITION-1 missing [[aspects]] array".to_owned());
+            }
+        }
+        "FMT-VERBS-1" => {
+            if schema == "fdcare.verbs/0" && format == "FMT-VERBS-0" && allow_n_minus_1 {
+                used_n_minus_1 = true;
+            } else if schema != "fdcare.verbs/1" || format != "FMT-VERBS-1" {
+                return Err(format!("bad verbs meta schema={schema} format={format}"));
+            }
+            let verbs = doc
+                .get("verb")
+                .and_then(TomlValue::as_array)
+                .ok_or_else(|| "FMT-VERBS-1 requires [[verb]] array".to_owned())?;
+            if verbs.is_empty() {
+                return Err("FMT-VERBS-1 requires >= 1 [[verb]] row".to_owned());
+            }
+            for v in verbs {
+                let t = v.as_table().ok_or_else(|| "verb must be table".to_owned())?;
+                for key in [
+                    "id",
+                    "name",
+                    "cluster",
+                    "milestone",
+                    "kind",
+                    "action_class",
+                    "input_schema",
+                    "output_schema",
+                    "latency",
+                    "idempotency",
+                    "dry_run",
+                    "summary",
+                    "bead",
+                    "status",
+                ] {
+                    if t.get(key).and_then(TomlValue::as_str).is_none() {
+                        return Err(format!("FMT-VERBS-1 verb missing string '{key}'"));
+                    }
+                }
+                if t.get("mcp").and_then(TomlValue::as_table).is_none() {
+                    return Err("FMT-VERBS-1 verb missing `mcp` table".to_owned());
+                }
+                if t.get("worlds").and_then(TomlValue::as_array).is_none() {
+                    return Err("FMT-VERBS-1 verb missing `worlds` array".to_owned());
+                }
             }
         }
         other => return Err(format!("unsupported text format validator '{other}'")),
@@ -2059,6 +2104,7 @@ fn live_workspace_file_for_text_format(format_id: &str) -> Option<&'static str> 
         "FMT-ASK-1" => Some("registries/upstream_asks.toml"),
         "FMT-RESACT-1" => Some("registries/reserved_acts.toml"),
         "FMT-EDITION-1" => Some("registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml"),
+        "FMT-VERBS-1" => Some("registries/verbs.toml"),
         _ => None,
     }
 }
@@ -2522,7 +2568,7 @@ mod tests {
             .expect("live repository must pass xtask freeze-formats --check");
         assert_eq!(report.total_formats, APPENDIX_K_FORMAT_IDS.len());
         assert_eq!(report.frozen_binary_formats, 12);
-        assert_eq!(report.frozen_text_formats, 7);
+        assert_eq!(report.frozen_text_formats, 8);
         assert_eq!(report.binary_fuzz_targets_verified, 12);
         assert!(report.scalar_fixtures_verified);
         assert_eq!(report.serde_free_binary_crates, BINARY_FORMAT_CRATES.len());

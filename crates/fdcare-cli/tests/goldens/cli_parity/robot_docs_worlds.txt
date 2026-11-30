@@ -1,0 +1,7 @@
+fdcare robot-docs worlds (active_milestone=M0 allowlist_digest=a9f59451326e9fdb7431d8bdbe36477b2b22ba53346ceccc0c2b83baad8715d1)
+WORLD LANES:
+  sim     : Synthetic bottom-up simulation world (open at M0; never decision-grade for real operations).
+  replay  : Deterministic ledger/tape replay world (open at M0).
+  shadow  : Read-only shadow evaluation world (open at M0; zero external effects).
+  real    : CLOSED through M4 (INV-P3 / ODR-02). Any `--world real*` or `--world prod*` refuses FDCARE-REF-325 (exit 7; fix: `fdcare world list`).
+UNBOUND WORLD: Missing or unbound world identifier refuses FDCARE-REF-345 (exit 2).

@@ -1,0 +1,38 @@
+fdcare robot-docs schema (formats_total=63 active_verbs=12)
+Use `fdcare robot-docs schema <FMT-ID|verb>` for full details.
+
+FROZEN/KEY M0 FORMATS:
+  FMT-ENV-1          v=1.0 codec=text-json-strict freeze=frozen bead=BD-054
+  FMT-LEDGER-1       v=2 codec=binary-le-handwritten freeze=frozen bead=BD-012,BD-031
+  FMT-CAS-1          v=1 codec=binary-le-handwritten freeze=frozen bead=BD-031
+  FMT-ANCHOR-1       v=1 codec=binary-le-handwritten freeze=frozen bead=BD-012,BD-031
+  FMT-WITNESS-1      v=1 codec=binary-le-handwritten freeze=frozen bead=BD-032
+  FMT-CERT-1         v=1 codec=binary-le-handwritten freeze=frozen bead=BD-034
+  FMT-OPJ-1          v=1 codec=binary-le-handwritten freeze=frozen bead=BD-031
+  FMT-FCST-1         v=1 codec=binary-le-handwritten freeze=frozen bead=BD-033
+  FMT-TAPE-1         v=1 codec=binary-le-handwritten freeze=frozen bead=BD-033
+  FMT-SCALAR-1       v=1 codec=binary-le-handwritten freeze=frozen bead=BD-220
+  FMT-SEALER-1       v=1 codec=binary-le-handwritten freeze=frozen bead=BD-010
+  FMT-CLAIM-1        v=1 codec=binary-le-handwritten freeze=frozen bead=BD-027
+  FMT-SUPP-CELL-1    v=1 codec=binary-le-handwritten freeze=frozen bead=BD-305
+  FMT-STACK-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-021
+  FMT-ALLOW-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-007
+  FMT-LIFT-1         v=1 codec=text-toml-strict freeze=frozen bead=BD-007
+  FMT-ASK-1          v=1 codec=text-toml-strict freeze=frozen bead=BD-024
+  FMT-RESACT-1       v=1 codec=text-toml-strict freeze=frozen bead=BD-008
+  FMT-EDITION-1      v=1 codec=text-toml-strict freeze=frozen bead=BD-046
+  FMT-VERBS-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-055
+
+ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
+  doctor           in=fdcare.in.doctor/1 out=FMT-ENV-1 kind=read bead=BD-032
+  capabilities     in=fdcare.in.capabilities/1 out=FMT-ENV-1 kind=read bead=BD-056
+  robot-docs       in=fdcare.in.robot_docs/1 out=FMT-ENV-1 kind=explain bead=BD-055
+  completions      in=fdcare.in.completions/1 out=FMT-ENV-1 kind=explain bead=BD-055
+  why              in=fdcare.in.why/1 out=FMT-ENV-1 kind=explain bead=BD-055
+  world open       in=fdcare.in.world.open/1 out=FMT-ENV-1 kind=read bead=BD-057
+  world list       in=fdcare.in.world.list/1 out=FMT-ENV-1 kind=read bead=BD-057
+  scope status     in=fdcare.in.scope.status/1 out=FMT-ENV-1 kind=read bead=BD-060
+  crate contract   in=fdcare.in.crate.contract/1 out=FMT-ENV-1 kind=read bead=BD-060
+  stack show       in=fdcare.in.stack.show/1 out=FMT-ENV-1 kind=read bead=BD-060
+  ledger head      in=fdcare.in.ledger.head/1 out=FMT-ENV-1 kind=read bead=BD-061
+  key show         in=fdcare.in.key.show/1 out=FMT-ENV-1 kind=read bead=BD-061

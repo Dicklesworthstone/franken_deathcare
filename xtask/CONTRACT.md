@@ -90,6 +90,13 @@
     M0 verb rows in `registries/verbs.toml` against `FMT-ENV-1` / `INV-ENV-1..4`, verifies BD-034 freeze vectors and
     N−1 `"0.9"` reader digests against `registries/formats.toml`, exercises `R3-M22` streams / 81-pair exit precedence
     / >32 KiB `ProtectedContinuation` paging and bounded `fuzz:fmt-env-1`, and runs 9 isolated negative defect checks).
+  - `parity` (`xtask/src/parity.rs`, `GATE-PARITY-DC-01`, `e2e:cli-parity`, BD-055):
+    `PARITY_GOLDENS_RELDIR`, `DEFAULT_PARITY_LOG_RELPATH`, `ROBOT_DOCS_TOPICS`, `NEG_PARITY_CASES`,
+    `ParityFinding`, `GateParityReport`, `check_gate_parity_dc_01`, `emit_parity_goldens`,
+    `execute_check_parity_subcommand`, `execute_check_parity_subcommand_with_bin` (enforces zero drift across
+    `registries/verbs.toml`, `fdcare-cli/src/main.rs` CLI leaves, live `fdcare` completions/help/12 `robot-docs`
+    topics, and `mcp_projection.json` with zero `fdcare-mcp` crate at M0, plus 7 isolated negative checks; also
+    extends `refusals` with `fix_cmd`-vs-`verbs.toml` validation and `fix-cmd-not-in-verbs`).
   - `lifts` (`xtask/src/lifts.rs`, `GATE-LIFT-01`, BD-022): `LiftFailure`, `LiftOriginReceipt`, `ReceiptFileEntry`,
     `ReceiptGoldenEntry`, `LiftCheckReport`, `LiftCheckOptions`, `git_blob_sha1_hex`, `sha1_hex`,
     `parse_origin_receipt`, `split_e028_provenance_header`, `check_lifts`, `run_planted_lift_check`,
@@ -314,7 +321,8 @@
   `target/test-logs/scalar-goldens.jsonl`), `GATE-AS-RUN-01` (`check-features`, `e2e:check-features`,
   `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-ENV-DC-01`
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
-  `gate_records/GATE-ENV-DC-01.toml`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-14-m0`
+  `gate_records/GATE-ENV-DC-01.toml`), `GATE-PARITY-DC-01` (`check-parity`, `e2e:cli-parity`,
+  `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-14-m0`
   (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
 

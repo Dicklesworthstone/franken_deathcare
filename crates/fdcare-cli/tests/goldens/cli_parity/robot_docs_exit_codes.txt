@@ -1,0 +1,86 @@
+fdcare robot-docs exit-codes (families=71 families_digest=0f9636b06006785c8a49a116adab39f8ec42a138c8224ec67206e9f123424d68)
+NOTE: exit 1 is NEVER used; exit 0 = ok, exit 4 = partial/degraded, exits 2..=9 = refusal families.
+
+EXIT CLASSES:
+  exit 0 [ok]: Command completed with zero refusal.
+  exit 2 [AUTH-USAGE]: Usage, unknown flag/verb/topic/id (346) or unbound world (345).
+  exit 3 [INPUT/STATE]: Invalid input, missing precondition, or custody/domain state refusal.
+  exit 4 [PARTIAL/DEGRADED]: Partial or degraded result (e.g. non-fatal component warning or batch mix).
+  exit 5 [TRANSIENT/IO]: Temporary resource, lease, or transport failure (retryable).
+  exit 6 [STALE]: Stale snapshot, anchor, or edition (refresh snapshot and retry).
+  exit 7 [POLICY/SAFETY]: Hard program rule, Real closed (325), reserved act (340), no-claim (490), naked number (494).
+  exit 8 [VERIFY/ALLOWLIST]: Digest/witness/flag tamper (235/237/239), off-allowlist verb/crate (524), contract defect (526).
+  exit 9 [UNKNOWN-EFFECT]: Unknown external effect (506/516): MUST reconcile via occurrence_key, never blind retry.
+
+DECLARED REFUSAL SUB-FAMILIES (71):
+  ASSET-DEGRADED           exit=4 default_recovery=ProduceEvidence codes=1
+  ASSET-STALE              exit=6 default_recovery=RefreshSnapshot codes=3
+  ATLAS                    exit=3 default_recovery=ReviseRequest codes=9
+  AUTH-SAFE                exit=7 default_recovery=Terminal codes=41
+  AUTH-STALE               exit=6 default_recovery=RefreshSnapshot codes=5
+  AUTH-USAGE               exit=2 default_recovery=ReviseRequest codes=3
+  CAP-DEGRADED             exit=4 default_recovery=ProduceEvidence codes=2
+  CAP-DOMAIN               exit=3 default_recovery=ReviseRequest codes=2
+  CAP-STALE                exit=6 default_recovery=RefreshSnapshot codes=1
+  CAP-VERIFY               exit=8 default_recovery=Terminal codes=1
+  CUSTODY                  exit=3 default_recovery=ReviseRequest codes=10
+  DATA-DOMAIN              exit=3 default_recovery=ReviseRequest codes=4
+  DATA-EDITION             exit=3 default_recovery=ReviseRequest codes=1
+  DATA-RIGHTS              exit=7 default_recovery=Terminal codes=6
+  DATA-SAFE                exit=7 default_recovery=Terminal codes=8
+  DATA-VERIFY              exit=8 default_recovery=Terminal codes=1
+  DEMAND                   exit=3 default_recovery=ReviseRequest codes=12
+  EVIDENCE                 exit=3 default_recovery=ProduceEvidence codes=12
+  FA-DEGRADED              exit=4 default_recovery=ProduceEvidence codes=1
+  FA-DOMAIN                exit=3 default_recovery=ReviseRequest codes=3
+  FA-IO                    exit=5 default_recovery=RetryIdentical codes=1
+  FA-SAFE                  exit=7 default_recovery=Terminal codes=1
+  FA-STALE                 exit=6 default_recovery=RefreshSnapshot codes=1
+  FA-UNKNOWN               exit=9 default_recovery=Reconcile codes=1
+  FA-VERIFY                exit=8 default_recovery=Terminal codes=1
+  FCST                     exit=3 default_recovery=ProduceEvidence codes=10
+  FSIM-CALIB-DEGRADED      exit=4 default_recovery=ProduceEvidence codes=1
+  FSIM-DOMAIN              exit=3 default_recovery=ReviseRequest codes=4
+  FSIM-IO                  exit=5 default_recovery=RetryIdentical codes=1
+  FSIM-MEASURAND-DOMAIN    exit=3 default_recovery=ReviseRequest codes=1
+  FSIM-SAFE                exit=7 default_recovery=Terminal codes=2
+  FSIM-STALE               exit=6 default_recovery=RefreshSnapshot codes=3
+  FSIM-SURFACE-VERIFY      exit=8 default_recovery=Terminal codes=1
+  FSIM-VERIFY              exit=8 default_recovery=Terminal codes=2
+  GUARD                    exit=7 default_recovery=ReviseRequest codes=9
+  GYM-DOMAIN               exit=3 default_recovery=ReviseRequest codes=23
+  GYM-SAFE                 exit=7 default_recovery=Terminal codes=10
+  GYM-STALE                exit=6 default_recovery=RefreshSnapshot codes=7
+  GYM-USAGE                exit=2 default_recovery=ReviseRequest codes=1
+  GYM-VERIFY               exit=8 default_recovery=Terminal codes=5
+  LAW-DOMAIN               exit=3 default_recovery=ReviseRequest codes=8
+  LAW-STALE                exit=6 default_recovery=RefreshSnapshot codes=1
+  LEDGER                   exit=3 default_recovery=ReviseRequest codes=9
+  MCP-SAFE                 exit=7 default_recovery=Terminal codes=3
+  MCP-VERIFY               exit=8 default_recovery=Terminal codes=2
+  OPS                      exit=3 default_recovery=ReviseRequest codes=10
+  OPS-COORD                exit=3 default_recovery=ReviseRequest codes=20
+  PII                      exit=7 default_recovery=Terminal codes=5
+  PN                       exit=3 default_recovery=ReviseRequest codes=9
+  PN-PII                   exit=7 default_recovery=Terminal codes=1
+  PRICE                    exit=3 default_recovery=ReviseRequest codes=10
+  REMAINS                  exit=3 default_recovery=ReviseRequest codes=20
+  SCOPE-VERIFY             exit=8 default_recovery=Terminal codes=4
+  SPACE                    exit=3 default_recovery=ReviseRequest codes=10
+  STALE                    exit=6 default_recovery=RefreshSnapshot codes=5
+  SUB-DOMAIN               exit=3 default_recovery=ReviseRequest codes=1
+  SUB-IO                   exit=5 default_recovery=RetryIdentical codes=1
+  SUB-LANE-SAFE            exit=7 default_recovery=Terminal codes=1
+  SUB-RECOVERY-VERIFY      exit=8 default_recovery=Terminal codes=3
+  SUB-SAFE                 exit=7 default_recovery=Terminal codes=2
+  SUB-STALE                exit=6 default_recovery=RefreshSnapshot codes=2
+  SUB-UNKNOWN              exit=9 default_recovery=Reconcile codes=1
+  SUB-VERIFY               exit=8 default_recovery=Terminal codes=4
+  SVC                      exit=3 default_recovery=ReviseRequest codes=1
+  TRUST                    exit=3 default_recovery=ReviseRequest codes=10
+  UNITS                    exit=3 default_recovery=ReviseRequest codes=10
+  UTTER                    exit=7 default_recovery=Terminal codes=14
+  VERIFY                   exit=8 default_recovery=Terminal codes=5
+  WORK-DEGRADED            exit=4 default_recovery=ProduceEvidence codes=2
+  WORK-DOMAIN              exit=3 default_recovery=ReviseRequest codes=3
+  WORK-STALE               exit=6 default_recovery=RefreshSnapshot codes=2

@@ -13,7 +13,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdcare_core::refusal::{CommandTemplate, RefusalCatalog, STAGE_PAIRS};
-use fdcare_core::registry::Milestone;
+use fdcare_core::registry::{Milestone, TomlValue, parse_toml};
 
 use crate::e2e::log::{JsonValue, parse_json};
 
@@ -192,6 +192,10 @@ pub fn check_gate_reg_01(repo_root: &Path) -> Result<GateReg01Report, Vec<GateRe
     // 5. Scan every production Rust file in the workspace for refusal codes and exit families.
     let scan_stats = scan_workspace_refusals(repo_root, &catalog, &mut findings);
 
+    // 6. Verify every `fdcare ...` `fix_cmd` declared in `registries/refusals.toml` parses
+    //    against `registries/verbs.toml` (GATE-REG-01 / §11.5 / BD-055).
+    check_fix_cmds_against_verbs_toml(repo_root, &mut findings);
+
     if findings.is_empty() {
         Ok(GateReg01Report {
             active_codes: catalog.active_entries().len(),
@@ -216,6 +220,112 @@ pub fn check_gate_reg_01(repo_root: &Path) -> Result<GateReg01Report, Vec<GateRe
         })
     } else {
         Err(findings)
+    }
+}
+
+/// Verify that every `fdcare ...` `fix_cmd` declared in `registries/refusals.toml` parses against
+/// a declared verb name or alias in `registries/verbs.toml` (`GATE-REG-01`, §11.5, BD-055).
+fn check_fix_cmds_against_verbs_toml(repo_root: &Path, findings: &mut Vec<GateRegFinding>) {
+    let Ok(verbs_raw) = fs::read_to_string(repo_root.join("registries/verbs.toml")) else {
+        findings.push(GateRegFinding {
+            rule: "gate-reg-01.fix_cmd.verbs_read",
+            source: "registries/verbs.toml".to_owned(),
+            code: None,
+            refusal_code: "FDCARE-REF-526",
+            exit_code: 8,
+            fix: "ensure registries/verbs.toml exists and is readable UTF-8",
+            detail: "failed to read registries/verbs.toml for fix_cmd validation".to_owned(),
+        });
+        return;
+    };
+    let Ok(verbs_doc) = parse_toml(&verbs_raw) else {
+        findings.push(GateRegFinding {
+            rule: "gate-reg-01.fix_cmd.verbs_parse",
+            source: "registries/verbs.toml".to_owned(),
+            code: None,
+            refusal_code: "FDCARE-REF-526",
+            exit_code: 8,
+            fix: "fix TOML syntax in registries/verbs.toml",
+            detail: "failed to parse registries/verbs.toml for fix_cmd validation".to_owned(),
+        });
+        return;
+    };
+
+    let mut verb_token_seqs: Vec<Vec<String>> = Vec::new();
+    if let Some(arr) = verbs_doc.get("verb").and_then(TomlValue::as_array) {
+        for item in arr {
+            let Some(t) = item.as_table() else { continue };
+            if let Some(name) = t.get("name").and_then(TomlValue::as_str) {
+                let toks: Vec<String> = name.split_whitespace().map(str::to_owned).collect();
+                if !toks.is_empty() {
+                    verb_token_seqs.push(toks);
+                }
+            }
+            if let Some(aliases) = t.get("aliases").and_then(TomlValue::as_array) {
+                for a in aliases {
+                    if let Some(alias) = a.as_str() {
+                        let toks: Vec<String> =
+                            alias.split_whitespace().map(str::to_owned).collect();
+                        if !toks.is_empty() {
+                            verb_token_seqs.push(toks);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    verb_token_seqs.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+
+    let Ok(ref_raw) = fs::read_to_string(repo_root.join("registries/refusals.toml")) else {
+        return;
+    };
+    let Ok(ref_doc) = parse_toml(&ref_raw) else {
+        return;
+    };
+    let Some(ref_arr) = ref_doc.get("refusal").and_then(TomlValue::as_array) else {
+        return;
+    };
+
+    for item in ref_arr {
+        let Some(t) = item.as_table() else { continue };
+        let status = t.get("status").and_then(TomlValue::as_str).unwrap_or("active");
+        if status != "active" {
+            continue;
+        }
+        let code = t.get("code").and_then(TomlValue::as_u16);
+        let Some(fix_cmd) = t.get("fix_cmd").and_then(TomlValue::as_str) else {
+            continue;
+        };
+        let tokens: Vec<&str> = fix_cmd.split_whitespace().collect();
+        if tokens.first().copied() != Some("fdcare") {
+            continue;
+        }
+        let positional: Vec<&str> = tokens[1..]
+            .iter()
+            .copied()
+            .filter(|tok| !tok.starts_with('-'))
+            .collect();
+        let matched = verb_token_seqs.iter().any(|seq| {
+            positional.len() >= seq.len()
+                && positional[..seq.len()]
+                    .iter()
+                    .zip(seq.iter())
+                    .all(|(a, b)| *a == b.as_str())
+        });
+        if !matched {
+            findings.push(GateRegFinding {
+                rule: "gate-reg-01.fix_cmd_not_in_verbs",
+                source: "registries/refusals.toml".to_owned(),
+                code,
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                fix: "ensure every offered `fdcare` fix_cmd parses against registries/verbs.toml",
+                detail: format!(
+                    "refusal {:?} fix_cmd '{}' does not match any verb or alias in registries/verbs.toml",
+                    code, fix_cmd
+                ),
+            });
+        }
     }
 }
 
@@ -1890,6 +2000,7 @@ pub const PLANTED_CASES: &[&str] = &[
     "unregistered-code",
     "wrong-exit-enum",
     "wrong-exit-struct",
+    "fix-cmd-not-in-verbs",
 ];
 
 /// Execute `xtask check-refusals [--planted <case>] [--json]`, returning `(exit, stdout, stderr)`.
@@ -2146,6 +2257,16 @@ fn apply_planted_refusal_case(sandbox_root: &Path, case_name: &str) -> Result<()
             s.push_str("\npub struct Finding { refusal_code: &'static str, exit_code: i32 }\npub fn bad() -> Finding { Finding { refusal_code: \"FDCARE-REF-524\", exit_code: 7 } }\n");
             fs::write(&p, s).map_err(|e| e.to_string())
         }
+        "fix-cmd-not-in-verbs" => {
+            let p = sandbox_root.join("registries/refusals.toml");
+            let s = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+            let m = s.replacen(
+                "fix_cmd = \"fdcare world list\"",
+                "fix_cmd = \"fdcare nonexistent-verb --flag\"",
+                1,
+            );
+            fs::write(&p, m).map_err(|e| e.to_string())
+        }
         other => Err(format!(
             "unknown planted case '{other}'; expected one of {:?}",
             PLANTED_CASES
@@ -2395,11 +2516,20 @@ fn fdcare_binary_is_fresh(bin: &Path, repo_root: &Path) -> bool {
     };
     let inputs = [
         repo_root.join("crates/fdcare-cli/src/main.rs"),
+        repo_root.join("crates/fdcare-cli/src/lib.rs"),
+        repo_root.join("crates/fdcare-cli/src/verbs.rs"),
+        repo_root.join("crates/fdcare-cli/src/robot_docs.rs"),
+        repo_root.join("crates/fdcare-cli/src/envelope.rs"),
         repo_root.join("crates/fdcare-cli/Cargo.toml"),
         repo_root.join("crates/fdcare-core/src/refusal.rs"),
         repo_root.join("registries/refusals.toml"),
         repo_root.join("registries/refusal_families.toml"),
         repo_root.join("registries/verbs.toml"),
+        repo_root.join("registries/no_claim_words.toml"),
+        repo_root.join("registries/interlocks.toml"),
+        repo_root.join("registries/reserved_acts.toml"),
+        repo_root.join("registries/allowlist.toml"),
+        repo_root.join("registries/formats.toml"),
     ];
     for p in inputs {
         if let Ok(mtime) = fs::metadata(&p).and_then(|m| m.modified())

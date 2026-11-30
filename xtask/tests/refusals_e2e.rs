@@ -170,7 +170,23 @@ fn real_e2e_why_30_code_golden_and_deterministic_replay_and_gate_record() {
         );
         let parsed =
             parse_json(String::from_utf8_lossy(&out.stdout).trim()).expect("parse why json");
-        let obj = parsed.as_object().expect("why object");
+        let env_obj = parsed.as_object().expect("FMT-ENV-1 envelope object");
+        assert_eq!(env_obj.get("v").and_then(|v| v.as_str()), Some("1.0"));
+        assert_eq!(env_obj.get("verb").and_then(|v| v.as_str()), Some("why"));
+        assert_eq!(env_obj.get("status").and_then(|v| v.as_str()), Some("ok"));
+        assert_eq!(env_obj.get("exit").and_then(|v| v.as_i128()), Some(0));
+        let flags_obj = env_obj
+            .get("flags")
+            .and_then(|v| v.as_object())
+            .expect("12 §S12 flags");
+        assert_eq!(flags_obj.len(), 12);
+        assert!(flags_obj.values().all(|v| v.as_bool() == Some(false)));
+        let obj = env_obj
+            .get("data")
+            .and_then(|v| v.as_object())
+            .and_then(|d| d.get("why"))
+            .and_then(|v| v.as_object())
+            .expect("data.why object");
         let row = active_rows
             .get(&code)
             .expect("code in on-disk refusals.toml");
@@ -188,8 +204,8 @@ fn real_e2e_why_30_code_golden_and_deterministic_replay_and_gate_record() {
             Some(row.family.as_str())
         );
         assert_eq!(
-            obj.get("exit").and_then(|v| v.as_i128()),
-            Some(i128::from(expected_exit))
+            obj.get("exit").and_then(|v| v.as_str()),
+            Some(expected_exit.to_string().as_str())
         );
         assert_eq!(
             obj.get("fix_hint").and_then(|v| v.as_str()),

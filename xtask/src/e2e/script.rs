@@ -1724,18 +1724,25 @@ pub fn why_e2e_script() -> Script {
             .get_active(code)
             .expect("WHY_GOLDEN_30_CODES contains only active registry codes");
         let code_expect = Expect::ok()
-            .with_json_path("/id", JsonValue::str(&entry.id))
-            .and_then(|e| e.with_json_path("/code", JsonValue::Int(i128::from(code))))
-            .and_then(|e| e.with_json_path("/name", JsonValue::str(&entry.name)))
-            .and_then(|e| e.with_json_path("/family", JsonValue::str(&entry.family)))
-            .and_then(|e| e.with_json_path("/exit", JsonValue::Int(i128::from(entry.exit.as_u8()))))
+            .with_json_path("/v", JsonValue::str("1.0"))
+            .and_then(|e| e.with_json_path("/verb", JsonValue::str("why")))
+            .and_then(|e| e.with_json_path("/data/why/id", JsonValue::str(&entry.id)))
+            .and_then(|e| e.with_json_path("/data/why/code", JsonValue::str(code.to_string())))
+            .and_then(|e| e.with_json_path("/data/why/name", JsonValue::str(&entry.name)))
+            .and_then(|e| e.with_json_path("/data/why/family", JsonValue::str(&entry.family)))
             .and_then(|e| {
                 e.with_json_path(
-                    "/recovery/class",
+                    "/data/why/exit",
+                    JsonValue::str(entry.exit.as_u8().to_string()),
+                )
+            })
+            .and_then(|e| {
+                e.with_json_path(
+                    "/data/why/recovery_class",
                     JsonValue::str(entry.recovery.kind_name()),
                 )
             })
-            .and_then(|e| e.with_json_path("/fix_hint", JsonValue::str(&entry.fix_hint)))
+            .and_then(|e| e.with_json_path("/data/why/fix_hint", JsonValue::str(&entry.fix_hint)))
             .expect("why code expectation");
         steps.push(Step::new(
             format!("why-{code:03}"),
@@ -1752,10 +1759,11 @@ pub fn why_e2e_script() -> Script {
     // Alias parity: `fdcare refusal explain 340 --json`.
     let e340 = catalog.get_active(340).expect("340 active");
     let alias_expect = Expect::ok()
-        .with_json_path("/id", JsonValue::str("FDCARE-REF-340"))
-        .and_then(|e| e.with_json_path("/family", JsonValue::str("AUTH-SAFE")))
-        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(7)))
-        .and_then(|e| e.with_json_path("/fix_hint", JsonValue::str(&e340.fix_hint)))
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| e.with_json_path("/data/why/id", JsonValue::str("FDCARE-REF-340")))
+        .and_then(|e| e.with_json_path("/data/why/family", JsonValue::str("AUTH-SAFE")))
+        .and_then(|e| e.with_json_path("/data/why/exit", JsonValue::str("7")))
+        .and_then(|e| e.with_json_path("/data/why/fix_hint", JsonValue::str(&e340.fix_hint)))
         .expect("why alias expectation");
     steps.push(Step::new(
         "alias-refusal-explain-340",
@@ -1771,9 +1779,14 @@ pub fn why_e2e_script() -> Script {
 
     // Tombstone lookup: `fdcare why 181 --json` -> superseded_by 533.
     let tomb_expect = Expect::ok()
-        .with_json_path("/id", JsonValue::str("FDCARE-REF-181")) // refusal-scan: planted-negative
-        .and_then(|e| e.with_json_path("/status", JsonValue::str("tombstoned")))
-        .and_then(|e| e.with_json_path("/superseded_by", JsonValue::str("FDCARE-REF-533")))
+        .with_json_path("/data/why/id", JsonValue::str("FDCARE-REF-181")) // refusal-scan: planted-negative
+        .and_then(|e| e.with_json_path("/data/why/status", JsonValue::str("tombstoned")))
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/why/superseded_by",
+                JsonValue::str("FDCARE-REF-533"),
+            )
+        })
         .expect("why tombstone expectation");
     steps.push(Step::new(
         "why-tombstone-181",
@@ -1828,11 +1841,17 @@ pub fn why_e2e_script() -> Script {
         real_expect,
     ));
 
-    // Generated robot-docs hooks (spilled to CAS if > 4 KiB; json_paths still verified).
+    // Generated robot-docs hooks (sealed FMT-ENV-1 envelopes <= 32 KiB).
     let rd_ref_expect = Expect::ok()
-        .with_json_path("/schema", JsonValue::str("fdcare.robot_docs.refusals/1"))
-        .and_then(|e| e.with_json_path("/active_count", JsonValue::Int(360)))
-        .and_then(|e| e.with_json_path("/tombstoned_count", JsonValue::Int(4)))
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/robot_docs/schema",
+                JsonValue::str("fdcare.robot_docs.refusals/1"),
+            )
+        })
+        .and_then(|e| e.with_json_path("/data/robot_docs/active_count", JsonValue::str("360")))
+        .and_then(|e| e.with_json_path("/data/robot_docs/tombstoned_count", JsonValue::str("4")))
         .expect("robot-docs refusals expectation");
     steps.push(Step::new(
         "robot-docs-refusals",
@@ -1845,8 +1864,14 @@ pub fn why_e2e_script() -> Script {
         rd_ref_expect,
     ));
     let rd_ex_expect = Expect::ok()
-        .with_json_path("/schema", JsonValue::str("fdcare.robot_docs.exit_codes/1"))
-        .and_then(|e| e.with_json_path("/family_count", JsonValue::Int(71)))
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/robot_docs/schema",
+                JsonValue::str("fdcare.robot_docs.exit_codes/1"),
+            )
+        })
+        .and_then(|e| e.with_json_path("/data/robot_docs/family_count", JsonValue::str("71")))
         .expect("robot-docs exit-codes expectation");
     steps.push(Step::new(
         "robot-docs-exit-codes",
@@ -2426,7 +2451,7 @@ pub fn formats_freeze_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/command", JsonValue::str("freeze-formats")))
         .and_then(|e| e.with_json_path("/total_formats", JsonValue::Int(63)))
         .and_then(|e| e.with_json_path("/frozen_binary_formats", JsonValue::Int(12)))
-        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(8)))
         .and_then(|e| e.with_json_path("/binary_fuzz_targets_verified", JsonValue::Int(12)))
         .and_then(|e| e.with_json_path("/scalar_fixtures_verified", JsonValue::Bool(true)))
         .expect("formats-freeze clean expectation");
@@ -2618,15 +2643,18 @@ pub fn wp05_m0_e2e_script() -> Script {
         .expect("wp05-m0 noclaim handoff expectation");
 
     let live_why_490_expect = Expect::ok()
-        .with_json_path("/id", JsonValue::str("FDCARE-REF-490"))
-        .and_then(|e| e.with_json_path("/code", JsonValue::Int(490)))
-        .and_then(|e| e.with_json_path("/name", JsonValue::str("NoClaimWording")))
-        .and_then(|e| e.with_json_path("/family", JsonValue::str("GUARD")))
-        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(7)))
-        .and_then(|e| e.with_json_path("/recovery/class", JsonValue::str("ReviseRequest")))
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| e.with_json_path("/data/why/id", JsonValue::str("FDCARE-REF-490")))
+        .and_then(|e| e.with_json_path("/data/why/code", JsonValue::str("490")))
+        .and_then(|e| e.with_json_path("/data/why/name", JsonValue::str("NoClaimWording")))
+        .and_then(|e| e.with_json_path("/data/why/family", JsonValue::str("GUARD")))
+        .and_then(|e| e.with_json_path("/data/why/exit", JsonValue::str("7")))
+        .and_then(|e| {
+            e.with_json_path("/data/why/recovery_class", JsonValue::str("ReviseRequest"))
+        })
         .and_then(|e| {
             e.with_json_path(
-                "/fix_hint",
+                "/data/why/fix_hint",
                 JsonValue::str(
                     "`fdcare robot-docs lexicon` lists permitted forms; the claim is the flag holder's",
                 ),
@@ -3543,6 +3571,238 @@ pub fn wp03_m0_e2e_script() -> Script {
     }
 }
 
+/// Built-in `e2e:cli-parity` script (`BD-055`, `GATE-PARITY-DC-01`, `GATE-REG-01`, `FMT-VERBS-1`):
+/// verifies single-source-of-truth generation from `registries/verbs.toml` across CLI leaves,
+/// bash/zsh/fish completions, all 12 §28.5 `robot-docs` topics, root/per-verb `--help` (`< 80`
+/// lines + 4-line footer), `mcp_projection.json` (zero `fdcare-mcp` crate at M0), `FMT-ENV-1`
+/// sealed envelopes, aliases, `346` edit-distance-1 & `524` above-M0 refusals, and isolated
+/// negative parity / `fix_cmd` checks.
+#[must_use]
+pub fn cli_parity_e2e_script() -> Script {
+    let gate_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-PARITY-DC-01")))
+        .and_then(|e| e.with_json_path("/drift_count", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/dual_run_byte_identical", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/fdcare_mcp_crate_present", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/robot_docs_topics_checked", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/reserved_acts_listed", JsonValue::Int(41)))
+        .and_then(|e| e.with_json_path("/goldens_checked", JsonValue::Int(17)))
+        .expect("cli-parity gate expectation");
+
+    let guide_expect = Expect::ok()
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| e.with_json_path("/verb", JsonValue::str("robot-docs")))
+        .and_then(|e| e.with_json_path("/data/robot_docs/topic", JsonValue::str("guide")))
+        .expect("cli-parity guide expectation");
+
+    let res_acts_expect = Expect::ok()
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| {
+            e.with_json_path("/data/robot_docs/topic", JsonValue::str("reserved-acts"))
+        })
+        .and_then(|e| {
+            e.with_json_path("/data/robot_docs/unique_act_count", JsonValue::str("41"))
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/robot_docs/rule",
+                JsonValue::str("agent prepares, human performs"),
+            )
+        })
+        .expect("cli-parity reserved-acts expectation");
+
+    let schema_expect = Expect::ok()
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| e.with_json_path("/data/robot_docs/id", JsonValue::str("FMT-VERBS-1")))
+        .and_then(|e| {
+            e.with_json_path("/data/robot_docs/freeze_status", JsonValue::str("frozen"))
+        })
+        .expect("cli-parity schema FMT-VERBS-1 expectation");
+
+    let comp_expect = Expect::ok()
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| e.with_json_path("/verb", JsonValue::str("completions")))
+        .and_then(|e| e.with_json_path("/data/completions/shell", JsonValue::str("bash")))
+        .expect("cli-parity completions bash expectation");
+
+    let alias_expect = Expect::ok()
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| e.with_json_path("/verb", JsonValue::str("why")))
+        .and_then(|e| e.with_json_path("/data/why/id", JsonValue::str("FDCARE-REF-340")))
+        .expect("cli-parity alias explain expectation");
+
+    let bad_flag_expect = Expect::ok()
+        .with_exit(2)
+        .with_refusal(RefusalCode::from_u16(346))
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-346")))
+        .and_then(|e| e.with_json_path("/refusal/fix_cmd/verb", JsonValue::str("why")))
+        .expect("cli-parity bad flag 346 expectation");
+
+    let bad_verb_expect = Expect::ok()
+        .with_exit(2)
+        .with_refusal(RefusalCode::from_u16(346))
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-346")))
+        .and_then(|e| e.with_json_path("/refusal/fix_cmd/verb", JsonValue::str("why")))
+        .expect("cli-parity bad verb 346 expectation");
+
+    let above_m0_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(524))
+        .with_json_path("/v", JsonValue::str("1.0"))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-524")))
+        .expect("cli-parity above-m0 524 expectation");
+
+    let mut steps = vec![
+        Step::new(
+            "gate-parity-dc-01-check",
+            vec![
+                "xtask".to_owned(),
+                "check-parity".to_owned(),
+                "--json".to_owned(),
+            ],
+            gate_expect,
+        ),
+        Step::new(
+            "robot-docs-guide-envelope",
+            vec![
+                "fdcare".to_owned(),
+                "robot-docs".to_owned(),
+                "guide".to_owned(),
+                "--json".to_owned(),
+            ],
+            guide_expect,
+        ),
+        Step::new(
+            "robot-docs-reserved-acts-41",
+            vec![
+                "fdcare".to_owned(),
+                "robot-docs".to_owned(),
+                "reserved-acts".to_owned(),
+                "--json".to_owned(),
+            ],
+            res_acts_expect,
+        ),
+        Step::new(
+            "robot-docs-schema-fmt-verbs-1",
+            vec![
+                "fdcare".to_owned(),
+                "robot-docs".to_owned(),
+                "schema".to_owned(),
+                "FMT-VERBS-1".to_owned(),
+                "--json".to_owned(),
+            ],
+            schema_expect,
+        ),
+        Step::new(
+            "completions-bash-envelope",
+            vec![
+                "fdcare".to_owned(),
+                "completions".to_owned(),
+                "bash".to_owned(),
+                "--json".to_owned(),
+            ],
+            comp_expect,
+        ),
+        Step::new(
+            "alias-explain-340-envelope",
+            vec![
+                "fdcare".to_owned(),
+                "explain".to_owned(),
+                "340".to_owned(),
+                "--json".to_owned(),
+            ],
+            alias_expect,
+        ),
+        Step::new(
+            "refuse-346-unknown-flag-edit-dist-1",
+            vec![
+                "fdcare".to_owned(),
+                "why".to_owned(),
+                "340".to_owned(),
+                "--jsno".to_owned(),
+                "--json".to_owned(),
+            ],
+            bad_flag_expect,
+        ),
+        Step::new(
+            "refuse-346-unknown-verb-edit-dist-1",
+            vec!["fdcare".to_owned(), "whz".to_owned(), "--json".to_owned()],
+            bad_verb_expect,
+        ),
+        Step::new(
+            "refuse-524-above-m0-verb",
+            vec![
+                "fdcare".to_owned(),
+                "gym".to_owned(),
+                "status".to_owned(),
+                "--json".to_owned(),
+            ],
+            above_m0_expect,
+        ),
+    ];
+
+    for neg in [
+        "cli-leaf-without-verb-row",
+        "hand-edited-completion",
+        "hand-edited-mcp-manifest",
+        "unknown-robot-docs-topic",
+    ] {
+        let (exp_exit, exp_code) = if neg == "unknown-robot-docs-topic" {
+            (2, 346)
+        } else {
+            (8, 526)
+        };
+        let expect = Expect::ok()
+            .with_exit(exp_exit)
+            .with_refusal(RefusalCode::from_u16(exp_code))
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/planted", JsonValue::str(neg)))
+            .expect("cli-parity negative expectation");
+        steps.push(Step::new(
+            format!("neg-parity-{neg}"),
+            vec![
+                "xtask".to_owned(),
+                "check-parity".to_owned(),
+                "--planted".to_owned(),
+                neg.to_owned(),
+                "--json".to_owned(),
+            ],
+            expect,
+        ));
+    }
+
+    let fix_cmd_neg = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(526))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/planted", JsonValue::str("fix-cmd-not-in-verbs")))
+        .expect("gate-reg-01 fix-cmd negative expectation");
+    steps.push(Step::new(
+        "neg-gate-reg-01-fix-cmd-not-in-verbs",
+        vec![
+            "xtask".to_owned(),
+            "check-refusals".to_owned(),
+            "--planted".to_owned(),
+            "fix-cmd-not-in-verbs".to_owned(),
+            "--json".to_owned(),
+        ],
+        fix_cmd_neg,
+    ));
+
+    Script {
+        name: "cli-parity".to_owned(),
+        description: "BD-055 GATE-PARITY-DC-01 & GATE-REG-01: zero-drift verbs.toml generation (CLI, completions, 12 robot-docs, MCP projection), FMT-ENV-1 envelopes, and negative defect checks".to_owned(),
+        world_id: "sim-cli-parity-001".to_owned(),
+        seed: 55,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -3551,6 +3811,7 @@ pub fn registered_scripts() -> Vec<Script> {
         asks_e2e_script(),
         check_envelopes_e2e_script(),
         check_features_e2e_script(),
+        cli_parity_e2e_script(),
         formats_freeze_e2e_script(),
         harness_selftest_script(),
         lab_run_e2e_script(),

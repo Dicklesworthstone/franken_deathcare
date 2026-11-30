@@ -1,24 +1,28 @@
-//! Primary operator and agent CLI binary `fdcare` (U layer, plan §11.5, §28, §30.5; BD-028, BD-032).
+//! Primary operator and agent CLI binary `fdcare` (U layer, plan §11.4–§11.5, §28, §30.5;
+//! `BD-028`, `BD-032`, `BD-054`, `BD-055`).
 //!
-//! # Active M0 Surface (BD-028, BD-032; full M0 verb surface completes in BD-055)
+//! # Architecture (Zero Hand-Kept Verb List)
 //!
-//! Every admitted verb matches a row in `registries/verbs.toml` at M0:
-//! - `fdcare why <code> [--json]` (and registered alias `fdcare refusal explain <code> [--json]`)
-//! - `fdcare robot-docs refusals [--json]`
-//! - `fdcare robot-docs exit-codes [--json]`
-//! - `fdcare doctor --component anchor [--remote <url-or-path>] [--json]`
-//!
-//! # Hard program rules
-//!
-//! - `#![forbid(unsafe_code)]`, zero network, zero reserved human-act execution paths.
+//! - Every CLI command leaf, alias, flag set, help page, shell completion (`bash`/`zsh`/`fish`),
+//!   `robot-docs` topic, and MCP projection manifest is derived directly from `registries/verbs.toml`
+//!   via [`fdcare_cli::verbs::VerbRegistry`].
+//! - Every `--json` invocation (success AND refusal) emits a real sealed `FMT-ENV-1` (`v = "1.0"`)
+//!   envelope via [`fdcare_cli::envelope::EnvelopeBuilder`] (`<= 32,768 B`, zero bare numbers per
+//!   `G-NAKED`, real computed `epistemic`, all 12 hard-false §S12 `flags`, BLAKE3 `certificate`).
+//! - Never exits `1` (exit codes strictly in `{0, 2, 3, 4, 5, 6, 7, 8, 9}`).
+//! - Non-TTY never prompts, pages, or emits ANSI color (`INV-SURF-5`); respects `NO_COLOR`, `CI`,
+//!   `TERM=dumb`, `LC_ALL=C`, and `SOURCE_DATE_EPOCH`.
+//! - Aliases (`explain`, `refusal explain` -> `why`) execute their canonical verb and write a
+//!   canonical-verb note strictly to stderr (keeping stdout pure `InvocationOutput`, `INV-SURF-3`).
+//! - Unknown verb/flag/id/topic/shell refuses `FDCARE-REF-346` (exit `2`) with either a
+//!   Damerau-Levenshtein edit-distance-1 non-mutating `fix_cmd` (`--jsno` -> `--json`, `whz` ->
+//!   `why`) or an `id_discovery` command.
+//! - Any verb above the active M0 allowlist (`milestone > M0`, `proposed`, or not yet wired by its
+//!   owning downstream bead) refuses `FDCARE-REF-524` (`NotOnAllowlist`, exit `8`, fix
+//!   `wait, or draft an amendment`).
 //! - Real deployment lane (`--world real*` / `prod*`) is closed (`FDCARE-REF-325`, exit `7`).
-//! - Unknown or post-M0 verbs refuse with `FDCARE-REF-524` (`NotOnAllowlist`, exit `8`).
-//! - Unknown or malformed refusal codes refuse with `FDCARE-REF-346` (`AUTH-USAGE`, exit `2`)
-//!   naming the nearest valid codes from `registries/refusals.toml`.
-//! - Every explanation prints real text from the authoritative refusal catalog — never canned
-//!   strings.
-//! - `doctor --component anchor` fails closed with `FDCARE-REF-239` (exit `8`) whenever the
-//!   agent account holds write permissions or push credentials for the anchor remote (threat T9).
+//! - `doctor --component anchor` fails closed with `FDCARE-REF-239` (exit `8`) whenever the agent
+//!   account holds write permissions or push credentials for the anchor remote (threat T9).
 
 #![forbid(unsafe_code)]
 
@@ -28,14 +32,27 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode as ProcessExitCode;
 
-use fdcare_core::refusal::{
-    Locator, RaiseContext, RefusalBasis, RefusalCatalog, RefusalCode, UnknownCodeRefusal,
-    WhyExplanation,
+use fdcare_claim::envelope::{
+    AnchorFreshness, AnchorHead, EnvelopeAnchor, EnvelopeBuilder, EnvelopeRefusal, EnvelopeStatus,
+    EnvelopeWorld, JsonObject, JsonValue, NextAction,
 };
-use fdcare_core::registry::Milestone;
+use fdcare_cli::robot_docs::{RobotDocsQuery, RobotDocsSources, render_topic, resolve_topic};
+use fdcare_cli::verbs::{
+    FlagCheck, VerbRegistry, VerbResolution, VerbRow, fdcare_cmd, format_command_template,
+};
+use fdcare_core::ids::{Digest32, WorldKind};
+use fdcare_core::kernelctl::DeterminismClass;
+use fdcare_core::refusal::{
+    CommandTemplate, Locator, RaiseContext, Refusal, RefusalBasis, RefusalCatalog, RefusalCode,
+    UnknownCodeRefusal, WhyExplanation,
+};
+use fdcare_core::registry::{Milestone, TomlValue, parse_toml};
+
+/// Default deterministic UTC timestamp used when `SOURCE_DATE_EPOCH` is unset.
+const DEFAULT_AS_OF_UTC: &str = "2026-11-30T00:00:00Z";
 
 /// Environment variables checked by `fdcare doctor --component anchor` for agent push credentials.
 const ANCHOR_CREDENTIAL_ENV_VARS: &[&str] = &[
@@ -50,7 +67,7 @@ const ANCHOR_CREDENTIAL_ENV_VARS: &[&str] = &[
     "GITHUB_TOKEN",
 ];
 
-/// Structured CLI execution output used by both `main()` and unit tests.
+/// Structured CLI execution output used by both `main()` and tests.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct CliResult {
     exit_code: u8,
@@ -59,19 +76,26 @@ struct CliResult {
     trace_event: String,
 }
 
-/// Snapshot of environment variables inspected by `doctor --component anchor` (injectable for tests).
+/// Injectable environment snapshot (anchor credentials + determinism/hygiene env vars).
 #[derive(Clone, Default, Debug)]
-struct DoctorEnv {
+struct CliEnv {
     vars: BTreeMap<String, String>,
 }
 
-impl DoctorEnv {
+impl CliEnv {
     fn from_process_env() -> Self {
         let mut vars = BTreeMap::new();
         for key in ANCHOR_CREDENTIAL_ENV_VARS.iter().copied().chain([
             "FDCARE_ANCHOR_REMOTE",
+            "FDCARE_WORLD_ID",
+            "FDCARE_REGISTRIES_DIR",
             "SSH_AUTH_SOCK",
             "USER",
+            "NO_COLOR",
+            "CI",
+            "TERM",
+            "LC_ALL",
+            "SOURCE_DATE_EPOCH",
         ]) {
             if let Ok(val) = env::var(key)
                 && !val.trim().is_empty()
@@ -85,13 +109,52 @@ impl DoctorEnv {
     fn get(&self, key: &str) -> Option<&str> {
         self.vars.get(key).map(String::as_str)
     }
+
+    fn as_of_timestamp(&self) -> String {
+        if let Some(raw) = self.get("SOURCE_DATE_EPOCH")
+            && let Ok(secs) = raw.trim().parse::<i64>()
+        {
+            return format_unix_utc(secs);
+        }
+        DEFAULT_AS_OF_UTC.to_owned()
+    }
+}
+
+/// Active registry bundle loaded once at CLI startup.
+struct CliRegistries {
+    catalog: RefusalCatalog,
+    verbs: VerbRegistry,
+    docs_sources: RobotDocsSources,
+}
+
+impl CliRegistries {
+    fn load(reg_dir: Option<&Path>) -> Self {
+        let catalog = load_catalog_or_embedded(reg_dir);
+        let verbs = VerbRegistry::from_dir_or_embedded(reg_dir);
+        let docs_sources = RobotDocsSources::from_dir_or_embedded(reg_dir);
+        Self {
+            catalog,
+            verbs,
+            docs_sources,
+        }
+    }
+
+    #[cfg(test)]
+    fn embedded() -> Self {
+        Self {
+            catalog: RefusalCatalog::embedded_m0().clone(),
+            verbs: VerbRegistry::embedded_m0().clone(),
+            docs_sources: RobotDocsSources::embedded(),
+        }
+    }
 }
 
 fn main() -> ProcessExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let catalog = load_catalog_or_embedded();
-    let doctor_env = DoctorEnv::from_process_env();
-    let result = dispatch_with_env(&args, &catalog, &doctor_env);
+    let cli_env = CliEnv::from_process_env();
+    let reg_dir = cli_env.get("FDCARE_REGISTRIES_DIR").map(PathBuf::from);
+    let regs = CliRegistries::load(reg_dir.as_deref());
+    let result = dispatch_with_env(&args, &regs, &cli_env);
 
     if let Ok(trace_path) = env::var("FDCARE_TRACE_LOG")
         && !trace_path.trim().is_empty()
@@ -105,22 +168,21 @@ fn main() -> ProcessExitCode {
     if !result.stderr.is_empty() {
         eprint!("{}", result.stderr);
     }
+    // Hard program invariant (§28.11): NEVER exit 1.
+    debug_assert_ne!(result.exit_code, 1, "fdcare must never exit 1");
     ProcessExitCode::from(result.exit_code)
 }
 
-fn load_catalog_or_embedded() -> RefusalCatalog {
-    if let Ok(reg_dir) = env::var("FDCARE_REGISTRIES_DIR")
-        && !reg_dir.trim().is_empty()
-    {
-        let dir = Path::new(&reg_dir);
-        if let (Ok(r), Ok(f), Ok(v)) = (
+fn load_catalog_or_embedded(reg_dir: Option<&Path>) -> RefusalCatalog {
+    if let Some(dir) = reg_dir
+        && let (Ok(r), Ok(f), Ok(v)) = (
             fs::read_to_string(dir.join("refusals.toml")),
             fs::read_to_string(dir.join("refusal_families.toml")),
             fs::read_to_string(dir.join("verbs.toml")),
-        ) && let Ok(cat) = RefusalCatalog::from_toml(&r, &f, &v, Milestone::M0)
-        {
-            return cat;
-        }
+        )
+        && let Ok(cat) = RefusalCatalog::from_toml(&r, &f, &v, Milestone::M0)
+    {
+        return cat;
     }
     RefusalCatalog::embedded_m0().clone()
 }
@@ -133,132 +195,215 @@ fn append_trace_line(path: &Path, line: &str) -> std::io::Result<()> {
     writeln!(file, "{line}")
 }
 
-#[cfg(test)]
-fn dispatch(args: &[String], catalog: &RefusalCatalog) -> CliResult {
-    dispatch_with_env(args, catalog, &DoctorEnv::default())
+/// Parsed raw command-line arguments prior to verb-scoped flag validation.
+struct ParsedArgs {
+    json_mode: bool,
+    help_requested: bool,
+    world_id: String,
+    component: Option<String>,
+    remote: Option<String>,
+    limit: Option<String>,
+    cursor: Option<String>,
+    /// All flags passed on the command line (including unknown flags) for post-resolution audit.
+    passed_flags: Vec<String>,
+    /// Positional tokens (verb + arguments).
+    positional: Vec<String>,
+    /// Early flag-value error (e.g. `--world` without value).
+    missing_value_flag: Option<(&'static str, &'static str)>,
 }
 
-fn dispatch_with_env(
-    args: &[String],
-    catalog: &RefusalCatalog,
-    doctor_env: &DoctorEnv,
-) -> CliResult {
-    let mut json_mode = false;
-    let mut world_id = env::var("FDCARE_WORLD_ID").unwrap_or_else(|_| "sim-default-001".to_owned());
-    let mut component: Option<String> = None;
-    let mut remote: Option<String> = None;
-    let mut positional: Vec<String> = Vec::new();
+fn parse_raw_args(args: &[String], cli_env: &CliEnv) -> ParsedArgs {
+    let mut parsed = ParsedArgs {
+        json_mode: false,
+        help_requested: false,
+        world_id: cli_env
+            .get("FDCARE_WORLD_ID")
+            .unwrap_or("sim-default-001")
+            .to_owned(),
+        component: None,
+        remote: None,
+        limit: None,
+        cursor: None,
+        passed_flags: Vec::new(),
+        positional: Vec::new(),
+        missing_value_flag: None,
+    };
 
     let mut i = 0usize;
     while i < args.len() {
-        match args[i].as_str() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            for rest in &args[i + 1..] {
+                parsed.positional.push(rest.clone());
+            }
+            break;
+        }
+        match arg {
             "--json" => {
-                json_mode = true;
+                parsed.json_mode = true;
+                parsed.passed_flags.push("--json".to_owned());
+                i += 1;
+            }
+            "-h" | "--help" => {
+                parsed.help_requested = true;
+                parsed.passed_flags.push(arg.to_owned());
                 i += 1;
             }
             "--world" => {
+                parsed.passed_flags.push("--world".to_owned());
                 if i + 1 >= args.len() {
-                    return refuse_usage(
-                        catalog,
-                        "fdcare",
-                        &world_id,
+                    parsed.missing_value_flag = Some((
+                        "--world",
                         "--world requires a Sim/Replay/Shadow world identifier",
-                        json_mode,
-                    );
+                    ));
+                    break;
                 }
-                world_id = args[i + 1].clone();
+                parsed.world_id = args[i + 1].clone();
                 i += 2;
             }
             "--component" => {
+                parsed.passed_flags.push("--component".to_owned());
                 if i + 1 >= args.len() {
-                    return refuse_usage(
-                        catalog,
-                        "doctor",
-                        &world_id,
+                    parsed.missing_value_flag = Some((
+                        "--component",
                         "--component requires a component name (e.g. `anchor`)",
-                        json_mode,
-                    );
+                    ));
+                    break;
                 }
-                component = Some(args[i + 1].clone());
+                parsed.component = Some(args[i + 1].clone());
                 i += 2;
             }
             "--remote" => {
+                parsed.passed_flags.push("--remote".to_owned());
                 if i + 1 >= args.len() {
-                    return refuse_usage(
-                        catalog,
-                        "doctor",
-                        &world_id,
+                    parsed.missing_value_flag = Some((
+                        "--remote",
                         "--remote requires an anchor remote URL or local bare-repo path",
-                        json_mode,
-                    );
+                    ));
+                    break;
                 }
-                remote = Some(args[i + 1].clone());
+                parsed.remote = Some(args[i + 1].clone());
                 i += 2;
             }
-            "-h" | "--help" | "help" => {
-                let text = render_help(catalog);
-                let trace =
-                    format_trace("help", 0, None, None, &world_id, catalog.refusals_digest());
-                return CliResult {
-                    exit_code: 0,
-                    stdout: text,
-                    stderr: String::new(),
-                    trace_event: trace,
-                };
+            "--limit" => {
+                parsed.passed_flags.push("--limit".to_owned());
+                if i + 1 >= args.len() {
+                    parsed.missing_value_flag =
+                        Some(("--limit", "--limit requires a positive integer page size"));
+                    break;
+                }
+                parsed.limit = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--cursor" => {
+                parsed.passed_flags.push("--cursor".to_owned());
+                if i + 1 >= args.len() {
+                    parsed.missing_value_flag =
+                        Some(("--cursor", "--cursor requires a non-negative offset cursor"));
+                    break;
+                }
+                parsed.cursor = Some(args[i + 1].clone());
+                i += 2;
             }
             other if other.starts_with('-') => {
-                return refuse_usage(
-                    catalog,
-                    "fdcare",
-                    &world_id,
-                    &format!("unknown flag '{other}'"),
-                    json_mode,
-                );
+                // Split `--flag=value` into flag name for accurate edit-distance-1 diagnostics.
+                let flag_name = other.split('=').next().unwrap_or(other);
+                parsed.passed_flags.push(flag_name.to_owned());
+                i += 1;
             }
             other => {
-                positional.push(other.to_owned());
+                parsed.positional.push(other.to_owned());
                 i += 1;
             }
         }
     }
+    parsed
+}
+
+fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) -> CliResult {
+    let parsed = parse_raw_args(args, cli_env);
+    let as_of = cli_env.as_of_timestamp();
+
+    // Missing flag argument value -> FDCARE-REF-346 (exit 2).
+    if let Some((flag, msg)) = parsed.missing_value_flag {
+        return refuse_usage_with_cmd(
+            &regs.catalog,
+            "fdcare",
+            &parsed.world_id,
+            &as_of,
+            msg,
+            Some(fdcare_cmd("robot-docs", vec!["guide".to_owned()])),
+            &format!("supply a value for {flag}"),
+            parsed.json_mode,
+        );
+    }
 
     // INV-P3 / ODR-02: Real deployment lane is closed through M4 (`FDCARE-REF-325`, exit 7).
-    if is_real_world(&world_id) {
-        let refusal = catalog
+    if is_real_world(&parsed.world_id) {
+        let refusal = regs
+            .catalog
             .raise(
                 RefusalCode::new(325).expect("325 valid"),
                 RaiseContext::new(
-                    format!("world '{world_id}' targets Real lane, which is closed through M4"),
-                    Locator::resource("world", world_id.clone()),
+                    format!(
+                        "world '{}' targets Real lane, which is closed through M4",
+                        parsed.world_id
+                    ),
+                    Locator::resource("world", parsed.world_id.clone()),
                     RefusalBasis::EthicalPolicy,
                 ),
             )
             .expect("325 is active");
-        let trace = format_trace(
+        return build_refusal_cli_result(
+            &regs.catalog,
             "world-guard",
-            refusal.exit().as_u8(),
-            Some("FDCARE-REF-325"),
-            Some(refusal.family()),
-            &world_id,
-            catalog.refusals_digest(),
+            None,
+            &as_of,
+            &refusal,
+            None,
+            parsed.json_mode,
+            None,
         );
-        let stdout = if json_mode {
-            format!("{}\n", refusal.to_envelope_json("world-guard", &world_id))
-        } else {
-            String::new()
-        };
-        let stderr = format!("{refusal}\n");
-        return CliResult {
-            exit_code: refusal.exit().as_u8(),
-            stdout,
-            stderr,
-            trace_event: trace,
-        };
     }
 
-    if positional.is_empty() {
-        let text = render_help(catalog);
-        let trace = format_trace("help", 0, None, None, &world_id, catalog.refusals_digest());
+    // Root help (`fdcare`, `fdcare --help`, `fdcare -h`, `fdcare help`).
+    if parsed.positional.is_empty()
+        || (parsed.positional.len() == 1 && parsed.positional[0] == "help")
+    {
+        // Check for unknown flags even when no verb was supplied (e.g. `fdcare --jsno`).
+        if !parsed.help_requested {
+            for flag in &parsed.passed_flags {
+                if let FlagCheck::Unknown {
+                    flag: bad,
+                    suggestion,
+                    ..
+                } = regs.verbs.validate_flag(None, flag)
+                {
+                    let (fix_cmd, detail) = match suggestion {
+                        Some(s) => (
+                            fdcare_cmd("robot-docs", vec!["guide".to_owned(), s.clone()]),
+                            format!("unknown flag '{bad}'; did you mean `{s}`?"),
+                        ),
+                        None => (
+                            fdcare_cmd("robot-docs", vec!["guide".to_owned()]),
+                            format!("unknown flag '{bad}'; run `fdcare robot-docs guide`"),
+                        ),
+                    };
+                    return refuse_usage_with_cmd(
+                        &regs.catalog,
+                        "fdcare",
+                        &parsed.world_id,
+                        &as_of,
+                        &detail,
+                        Some(fix_cmd),
+                        "check valid flags via `fdcare --help`",
+                        parsed.json_mode,
+                    );
+                }
+            }
+        }
+        let text = regs.verbs.render_root_help();
+        let trace = format_trace("help", 0, None, None, &parsed.world_id, regs.verbs.digest());
         return CliResult {
             exit_code: 0,
             stdout: text,
@@ -267,98 +412,713 @@ fn dispatch_with_env(
         };
     }
 
-    let words: Vec<&str> = positional.iter().map(String::as_str).collect();
-    match words.as_slice() {
-        ["why", code_arg] => handle_why(catalog, "why", code_arg, &world_id, json_mode),
-        ["refusal", "explain", code_arg] => {
-            handle_why(catalog, "refusal explain", code_arg, &world_id, json_mode)
-        }
-        ["why"] | ["refusal", "explain"] => refuse_usage(
-            catalog,
-            "why",
-            &world_id,
-            "missing refusal code argument; usage: `fdcare why <code>`",
-            json_mode,
-        ),
-        ["why", ..] | ["refusal", "explain", ..] => refuse_usage(
-            catalog,
-            "why",
-            &world_id,
-            "unexpected extra arguments; usage: `fdcare why <code> [--json]`",
-            json_mode,
-        ),
-        ["robot-docs", "refusals"] => {
-            let body = format!("{}\n", catalog.render_robot_docs_refusals_json());
-            let trace = format_trace(
-                "robot-docs refusals",
-                0,
-                None,
-                None,
-                &world_id,
-                catalog.refusals_digest(),
-            );
-            CliResult {
-                exit_code: 0,
-                stdout: body,
-                stderr: String::new(),
-                trace_event: trace,
+    // Resolve positional words strictly through `VerbRegistry` (zero hand-kept verb list!).
+    match regs.verbs.resolve_invocation(&parsed.positional) {
+        VerbResolution::Active {
+            row,
+            matched_alias,
+            rest,
+        } => {
+            let alias_stderr = matched_alias
+                .as_ref()
+                .map(|alias| format!("note: alias '{}' -> canonical verb '{}'\n", alias, row.name));
+
+            // Per-verb `--help` / `-h` (< 80 lines + 4-line AGENT/AUTOMATION footer).
+            if parsed.help_requested {
+                let text = regs.verbs.render_verb_help(row);
+                let trace = format_trace(
+                    &row.name,
+                    0,
+                    None,
+                    None,
+                    &parsed.world_id,
+                    regs.verbs.digest(),
+                );
+                return CliResult {
+                    exit_code: 0,
+                    stdout: text,
+                    stderr: alias_stderr.unwrap_or_default(),
+                    trace_event: trace,
+                };
             }
-        }
-        ["robot-docs", "exit-codes"] => {
-            let body = format!("{}\n", catalog.render_robot_docs_exit_codes_json());
-            let trace = format_trace(
-                "robot-docs exit-codes",
-                0,
-                None,
-                None,
-                &world_id,
-                catalog.families_digest(),
-            );
-            CliResult {
-                exit_code: 0,
-                stdout: body,
-                stderr: String::new(),
-                trace_event: trace,
+
+            // Validate every passed flag against `row.all_valid_flags()` (edit-distance-1 346!).
+            for flag in &parsed.passed_flags {
+                if let FlagCheck::Unknown {
+                    flag: bad,
+                    suggestion,
+                    valid_flags,
+                } = regs.verbs.validate_flag(Some(row), flag)
+                {
+                    let mut fix_argv = rest.clone();
+                    let (fix_cmd, detail) = match suggestion {
+                        Some(s) => {
+                            fix_argv.push(s.clone());
+                            (
+                                fdcare_cmd(&row.name, fix_argv),
+                                format!(
+                                    "unknown flag '{bad}' for verb '{}'; did you mean `{s}`?",
+                                    row.name
+                                ),
+                            )
+                        }
+                        None => (
+                            fdcare_cmd("robot-docs", vec!["schema".to_owned(), row.name.clone()]),
+                            format!(
+                                "unknown flag '{bad}' for verb '{}'; valid flags: {}",
+                                row.name,
+                                valid_flags.join(", ")
+                            ),
+                        ),
+                    };
+                    let mut res = refuse_usage_with_cmd(
+                        &regs.catalog,
+                        &row.name,
+                        &parsed.world_id,
+                        &as_of,
+                        &detail,
+                        Some(fix_cmd),
+                        &format!("run `fdcare {} --help`", row.name),
+                        parsed.json_mode,
+                    );
+                    if let Some(note) = alias_stderr {
+                        res.stderr = format!("{note}{}", res.stderr);
+                    }
+                    return res;
+                }
             }
+
+            let mut res = dispatch_active_verb(row, &rest, &parsed, regs, cli_env, &as_of);
+            if let Some(note) = alias_stderr {
+                res.stderr = format!("{note}{}", res.stderr);
+            }
+            res
         }
-        ["robot-docs", topic] => refuse_not_on_allowlist(
-            catalog,
-            "robot-docs",
-            &world_id,
+        VerbResolution::AboveMilestone { row, .. } => refuse_not_on_allowlist(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            &as_of,
             &format!(
-                "robot-docs topic '{topic}' unlocks in BD-055; M0 BD-028 exposes `refusals` and `exit-codes`"
+                "verb '{}' belongs to milestone {} (owning bead {}), above active milestone {} allowlist",
+                row.name,
+                row.milestone.as_str(),
+                row.bead,
+                regs.verbs.active_milestone().as_str()
             ),
-            json_mode,
+            parsed.json_mode,
         ),
-        ["robot-docs"] => refuse_usage(
-            catalog,
-            "robot-docs",
-            &world_id,
-            "missing topic; supported M0 topics: `refusals`, `exit-codes`",
-            json_mode,
+        VerbResolution::ProposedNotActive { row, .. } => refuse_not_on_allowlist(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            &as_of,
+            &format!(
+                "verb '{}' is `proposed` in registries/verbs.toml until owning bead {} activates its handler",
+                row.name, row.bead
+            ),
+            parsed.json_mode,
         ),
-        ["doctor"] => handle_doctor(
-            catalog,
-            component.as_deref(),
-            remote.as_deref(),
-            &world_id,
-            json_mode,
-            doctor_env,
+        VerbResolution::Tombstoned { row, .. } => refuse_not_on_allowlist(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            &as_of,
+            &format!("verb '{}' is tombstoned in registries/verbs.toml", row.name),
+            parsed.json_mode,
         ),
-        ["doctor", ..] => refuse_usage(
-            catalog,
-            "doctor",
-            &world_id,
-            "unexpected positional argument; usage: `fdcare doctor --component anchor [--remote <url-or-path>] [--json]`",
-            json_mode,
+        VerbResolution::Unknown {
+            query,
+            suggestion_cmd,
+            id_discovery_cmd,
+        } => {
+            let (fix_cmd, detail) = match suggestion_cmd {
+                Some(cmd) => {
+                    let rendered = format_command_template(&cmd);
+                    (
+                        cmd,
+                        format!("unknown verb '{query}'; did you mean `{rendered}`?"),
+                    )
+                }
+                None => (
+                    id_discovery_cmd,
+                    format!(
+                        "unknown verb '{query}'; run `fdcare robot-docs guide` to list active verbs"
+                    ),
+                ),
+            };
+            refuse_usage_with_cmd(
+                &regs.catalog,
+                "fdcare",
+                &parsed.world_id,
+                &as_of,
+                &detail,
+                Some(fix_cmd),
+                "run `fdcare robot-docs guide` or `fdcare --help`",
+                parsed.json_mode,
+            )
+        }
+    }
+}
+
+/// Dispatch an admitted active verb row resolved from `registries/verbs.toml`.
+fn dispatch_active_verb(
+    row: &VerbRow,
+    rest: &[String],
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    cli_env: &CliEnv,
+    as_of: &str,
+) -> CliResult {
+    match row.id.as_str() {
+        "verb-why" => handle_why(row, rest, regs, &parsed.world_id, as_of, parsed.json_mode),
+        "verb-robot-docs" => handle_robot_docs(row, rest, parsed, regs, as_of),
+        "verb-completions" => {
+            handle_completions(row, rest, regs, &parsed.world_id, as_of, parsed.json_mode)
+        }
+        "verb-doctor" => handle_doctor(row, rest, parsed, regs, cli_env, as_of),
+        // Downstream M0 seed rows whose domain handlers land in BD-056/BD-057/BD-060/BD-061:
+        // Zero stub output — refuse honestly with 524 NotOnAllowlist naming the owning bead.
+        _ => refuse_not_on_allowlist(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            &format!(
+                "verb '{}' handler is owned by {} (not yet wired on M0 CLI; zero-stub policy)",
+                row.name, row.bead
+            ),
+            parsed.json_mode,
         ),
-        other => {
-            let verb_str = other.join(" ");
-            refuse_not_on_allowlist(
-                catalog,
-                &verb_str,
-                &world_id,
-                &format!("verb '{verb_str}' is not yet admitted on the M0 CLI dispatch surface"),
+    }
+}
+
+// ============================================================================
+// Wired M0 Verb Handlers (all emit sealed FMT-ENV-1 envelopes under `--json`)
+// ============================================================================
+
+fn handle_why(
+    row: &VerbRow,
+    rest: &[String],
+    regs: &CliRegistries,
+    world_id: &str,
+    as_of: &str,
+    json_mode: bool,
+) -> CliResult {
+    let [target] = rest else {
+        let msg = if rest.is_empty() {
+            "missing target argument; usage: `fdcare why <code>|<interlock>`"
+        } else {
+            "unexpected extra arguments; usage: `fdcare why <code> [--json]`"
+        };
+        return refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            world_id,
+            as_of,
+            msg,
+            Some(fdcare_cmd("robot-docs", vec!["refusals".to_owned()])),
+            "discover valid codes via `fdcare robot-docs refusals`",
+            json_mode,
+        );
+    };
+
+    // First try refusal code / FDCARE-REF-NNN lookup via authoritative RefusalCatalog.
+    match regs.catalog.explain(target) {
+        Ok(expl) => render_why_ok(&regs.catalog, &row.name, &expl, world_id, as_of, json_mode),
+        Err(unk) => {
+            // Also allow explaining interlock IDs declared in `registries/interlocks.toml`.
+            if let Some(res) = try_explain_interlock(target, row, regs, world_id, as_of, json_mode)
+            {
+                return res;
+            }
+            render_unknown_code(&regs.catalog, &row.name, &unk, world_id, as_of, json_mode)
+        }
+    }
+}
+
+fn try_explain_interlock(
+    target: &str,
+    row: &VerbRow,
+    regs: &CliRegistries,
+    world_id: &str,
+    as_of: &str,
+    json_mode: bool,
+) -> Option<CliResult> {
+    let doc = parse_toml(&regs.docs_sources.interlocks_toml).ok()?;
+    let arr = doc.get("interlock").and_then(TomlValue::as_array)?;
+    let found = arr.iter().find_map(|item| {
+        let t = item.as_table()?;
+        let id = t.get("id").and_then(TomlValue::as_str)?;
+        let guard = t.get("guard").and_then(TomlValue::as_str).unwrap_or("");
+        if id == target || guard == target {
+            Some(t)
+        } else {
+            None
+        }
+    })?;
+
+    let id = found
+        .get("id")
+        .and_then(TomlValue::as_str)
+        .unwrap_or(target);
+    let guard = found.get("guard").and_then(TomlValue::as_str).unwrap_or("");
+    let clears_on = found
+        .get("clears_on")
+        .and_then(TomlValue::as_str)
+        .unwrap_or("");
+    let req_act = found
+        .get("requires_performed_act")
+        .and_then(TomlValue::as_str);
+    let ref_code = found
+        .get("refusal_code")
+        .and_then(TomlValue::as_u16)
+        .map(|c| format!("FDCARE-REF-{c:03}"))
+        .unwrap_or_default();
+    let overridable = found
+        .get("overridable")
+        .and_then(TomlValue::as_bool)
+        .unwrap_or(false);
+
+    let stdout = if json_mode {
+        let mut obj = JsonObject::new();
+        obj.insert("kind", JsonValue::Str("interlock".to_owned()));
+        obj.insert("id", JsonValue::Str(id.to_owned()));
+        obj.insert("guard", JsonValue::Str(guard.to_owned()));
+        obj.insert("clears_on", JsonValue::Str(clears_on.to_owned()));
+        if let Some(a) = req_act {
+            obj.insert("requires_performed_act", JsonValue::Str(a.to_owned()));
+        }
+        obj.insert("refusal_code", JsonValue::Str(ref_code.clone()));
+        obj.insert("overridable", JsonValue::Bool(overridable));
+
+        let env = build_ok_envelope(
+            &row.name,
+            world_id,
+            as_of,
+            "CELL-REG",
+            regs.catalog.refusals_digest(),
+            "why",
+            JsonValue::Object(obj),
+            None,
+            vec![NextAction {
+                command: fdcare_cmd("robot-docs", vec!["interlocks".to_owned()]),
+                why: "view all §27.8 interlocks".to_owned(),
+                requires: "none".to_owned(),
+            }],
+        );
+        format!("{}\n", env.to_canonical_json())
+    } else {
+        format!(
+            "interlock {id} ({guard})\n\
+             refusal_code: {ref_code}\n\
+             overridable: {overridable}\n\
+             clears_on: {clears_on}\n"
+        )
+    };
+    let trace = format_trace(
+        &row.name,
+        0,
+        Some(&ref_code),
+        None,
+        world_id,
+        regs.catalog.refusals_digest(),
+    );
+    Some(CliResult {
+        exit_code: 0,
+        stdout,
+        stderr: String::new(),
+        trace_event: trace,
+    })
+}
+
+fn render_why_ok(
+    catalog: &RefusalCatalog,
+    verb: &str,
+    expl: &WhyExplanation,
+    world_id: &str,
+    as_of: &str,
+    json_mode: bool,
+) -> CliResult {
+    let stdout = if json_mode {
+        let mut why_obj = JsonObject::new();
+        why_obj.insert("id", JsonValue::Str(expl.id.clone()));
+        why_obj.insert("code", JsonValue::Str(expl.code.as_u16().to_string()));
+        why_obj.insert("status", JsonValue::Str(expl.status.as_str().to_owned()));
+        why_obj.insert("name", JsonValue::Str(expl.name.clone()));
+        if let Some(family) = &expl.family {
+            why_obj.insert("family", JsonValue::Str(family.clone()));
+        }
+        if let Some(exit) = expl.exit {
+            why_obj.insert("exit", JsonValue::Str(exit.as_u8().to_string()));
+        }
+        why_obj.insert("owner", JsonValue::Str(expl.owner.clone()));
+        if let Some(rec) = &expl.recovery {
+            why_obj.insert(
+                "recovery_class",
+                JsonValue::Str(rec.class().kind_name().to_owned()),
+            );
+            why_obj.insert("recovery_retryable", JsonValue::Bool(rec.retryable()));
+        }
+        why_obj.insert("fix_hint", JsonValue::Str(expl.fix_hint.clone()));
+        if let Some(cmd) = expl.live_fix_cmd.as_ref().or(expl.planned_fix_cmd.as_ref()) {
+            why_obj.insert("fix_cmd", JsonValue::Str(format_command_template(cmd)));
+        }
+        if let Some(sup) = expl.superseded_by {
+            why_obj.insert(
+                "superseded_by",
+                JsonValue::Str(format!("FDCARE-REF-{:03}", sup.as_u16())),
+            );
+        }
+        why_obj.insert(
+            "refusals_digest",
+            JsonValue::Str(catalog.refusals_digest().to_owned()),
+        );
+
+        let env = build_ok_envelope(
+            verb,
+            world_id,
+            as_of,
+            "CELL-REG",
+            catalog.refusals_digest(),
+            "why",
+            JsonValue::Object(why_obj),
+            None,
+            vec![NextAction {
+                command: fdcare_cmd("robot-docs", vec!["exit-codes".to_owned()]),
+                why: "view all exit families".to_owned(),
+                requires: "none".to_owned(),
+            }],
+        );
+        format!("{}\n", env.to_canonical_json())
+    } else {
+        expl.render_text()
+    };
+
+    let trace = format_trace(
+        verb,
+        0,
+        Some(&expl.id),
+        expl.family.as_deref(),
+        world_id,
+        catalog.refusals_digest(),
+    );
+    CliResult {
+        exit_code: 0,
+        stdout,
+        stderr: String::new(),
+        trace_event: trace,
+    }
+}
+
+fn render_unknown_code(
+    catalog: &RefusalCatalog,
+    verb: &str,
+    unk: &UnknownCodeRefusal,
+    world_id: &str,
+    as_of: &str,
+    json_mode: bool,
+) -> CliResult {
+    let mut extra_data = JsonObject::new();
+    let nearest_arr: Vec<JsonValue> = unk
+        .nearest
+        .iter()
+        .map(|n| {
+            let mut no = JsonObject::new();
+            no.insert(
+                "id",
+                JsonValue::Str(format!("FDCARE-REF-{:03}", n.code.as_u16())),
+            );
+            no.insert("code", JsonValue::Str(n.code.as_u16().to_string()));
+            no.insert("name", JsonValue::Str(n.name.clone()));
+            no.insert("family", JsonValue::Str(n.family.clone()));
+            no.insert("exit", JsonValue::Str(n.exit.as_u8().to_string()));
+            JsonValue::Object(no)
+        })
+        .collect();
+    extra_data.insert("nearest_codes", JsonValue::Array(nearest_arr));
+
+    let fix_cmd = unk.nearest.first().map_or_else(
+        || fdcare_cmd("robot-docs", vec!["refusals".to_owned()]),
+        |n| fdcare_cmd("why", vec![n.code.as_u16().to_string()]),
+    );
+
+    let mut res = build_refusal_cli_result(
+        catalog,
+        verb,
+        Some(world_id),
+        as_of,
+        &unk.refusal,
+        Some(fix_cmd),
+        json_mode,
+        Some(("why_lookup", JsonValue::Object(extra_data))),
+    );
+    res.stderr.push_str("nearest valid codes:\n");
+    for n in &unk.nearest {
+        res.stderr.push_str(&format!(
+            "  {} {} [{} exit={}]\n",
+            n.code,
+            n.name,
+            n.family,
+            n.exit.as_u8()
+        ));
+    }
+    res
+}
+
+fn handle_robot_docs(
+    row: &VerbRow,
+    rest: &[String],
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    as_of: &str,
+) -> CliResult {
+    let Some(topic_raw) = rest.first() else {
+        return refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            "missing robot-docs topic; run `fdcare robot-docs guide`",
+            Some(fdcare_cmd("robot-docs", vec!["guide".to_owned()])),
+            "discover all 12 topics via `fdcare robot-docs guide`",
+            parsed.json_mode,
+        );
+    };
+    if rest.len() > 2 && topic_raw != "schema" {
+        return refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            "unexpected extra arguments; usage: `fdcare robot-docs <topic> [<target>] [--json]`",
+            Some(fdcare_cmd("robot-docs", vec![topic_raw.clone()])),
+            "run `fdcare robot-docs --help`",
+            parsed.json_mode,
+        );
+    }
+
+    let topic = match resolve_topic(topic_raw) {
+        Ok(t) => t,
+        Err(err) => {
+            return refuse_usage_with_cmd(
+                &regs.catalog,
+                &row.name,
+                &parsed.world_id,
+                as_of,
+                &err.detail,
+                Some(err.fix_cmd),
+                "run `fdcare robot-docs guide` to list all 12 topics",
+                parsed.json_mode,
+            );
+        }
+    };
+
+    let limit = match &parsed.limit {
+        Some(raw) => match raw.parse::<usize>() {
+            Ok(n) if n >= 1 => Some(n),
+            _ => {
+                return refuse_usage_with_cmd(
+                    &regs.catalog,
+                    &row.name,
+                    &parsed.world_id,
+                    as_of,
+                    &format!("invalid --limit '{raw}'; expected positive integer"),
+                    Some(fdcare_cmd(
+                        "robot-docs",
+                        vec![
+                            topic.as_str().to_owned(),
+                            "--limit".to_owned(),
+                            "30".to_owned(),
+                        ],
+                    )),
+                    "pass a positive integer to --limit",
+                    parsed.json_mode,
+                );
+            }
+        },
+        None => None,
+    };
+
+    let cursor = match &parsed.cursor {
+        Some(raw) => match raw.parse::<usize>() {
+            Ok(n) => n,
+            Err(_) => {
+                return refuse_usage_with_cmd(
+                    &regs.catalog,
+                    &row.name,
+                    &parsed.world_id,
+                    as_of,
+                    &format!("invalid --cursor '{raw}'; expected non-negative integer offset"),
+                    Some(fdcare_cmd(
+                        "robot-docs",
+                        vec![
+                            topic.as_str().to_owned(),
+                            "--cursor".to_owned(),
+                            "0".to_owned(),
+                        ],
+                    )),
+                    "pass a non-negative integer offset to --cursor",
+                    parsed.json_mode,
+                );
+            }
+        },
+        None => 0,
+    };
+
+    // For `schema`, allow multi-word verb names like `fdcare robot-docs schema world list`.
+    let target = if rest.len() >= 2 {
+        Some(rest[1..].join(" "))
+    } else {
+        None
+    };
+
+    let query = RobotDocsQuery {
+        target,
+        cursor,
+        limit,
+    };
+
+    match render_topic(
+        topic,
+        &query,
+        &regs.verbs,
+        &regs.catalog,
+        &regs.docs_sources,
+    ) {
+        Ok(rendered) => {
+            let stdout = if parsed.json_mode {
+                let env = build_ok_envelope(
+                    &row.name,
+                    &parsed.world_id,
+                    as_of,
+                    "CELL-REG",
+                    &rendered.source_digest,
+                    "robot_docs",
+                    JsonValue::Object(rendered.data_object),
+                    rendered.list_page,
+                    rendered.next_actions,
+                );
+                format!("{}\n", env.to_canonical_json())
+            } else {
+                rendered.text
+            };
+            let trace = format_trace(
+                &format!("robot-docs {}", topic.as_str()),
+                0,
+                None,
+                None,
+                &parsed.world_id,
+                &rendered.source_digest,
+            );
+            CliResult {
+                exit_code: 0,
+                stdout,
+                stderr: String::new(),
+                trace_event: trace,
+            }
+        }
+        Err(err) => refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            &err.detail,
+            Some(err.fix_cmd),
+            "run `fdcare robot-docs schema` to list valid schema targets",
+            parsed.json_mode,
+        ),
+    }
+}
+
+fn handle_completions(
+    row: &VerbRow,
+    rest: &[String],
+    regs: &CliRegistries,
+    world_id: &str,
+    as_of: &str,
+    json_mode: bool,
+) -> CliResult {
+    let [shell] = rest else {
+        return refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            world_id,
+            as_of,
+            "missing or extra shell argument; usage: `fdcare completions <bash|zsh|fish> [--json]`",
+            Some(fdcare_cmd("completions", vec!["bash".to_owned()])),
+            "supported shells: bash, zsh, fish",
+            json_mode,
+        );
+    };
+
+    match regs.verbs.render_completions(shell) {
+        Ok(script) => {
+            let script_digest = Digest32::blake3(script.as_bytes()).to_hex();
+            let stdout = if json_mode {
+                let mut obj = JsonObject::new();
+                obj.insert("shell", JsonValue::Str(shell.clone()));
+                obj.insert("schema", JsonValue::Str("fdcare.completions/1".to_owned()));
+                obj.insert(
+                    "verbs_digest",
+                    JsonValue::Str(regs.verbs.digest().to_owned()),
+                );
+                obj.insert("script_digest", JsonValue::Str(script_digest.clone()));
+                obj.insert("script", JsonValue::Str(script));
+
+                let env = build_ok_envelope(
+                    &row.name,
+                    world_id,
+                    as_of,
+                    "CELL-REG",
+                    &script_digest,
+                    "completions",
+                    JsonValue::Object(obj),
+                    None,
+                    vec![NextAction {
+                        command: fdcare_cmd("robot-docs", vec!["guide".to_owned()]),
+                        why: "inspect concise agent guide".to_owned(),
+                        requires: "none".to_owned(),
+                    }],
+                );
+                format!("{}\n", env.to_canonical_json())
+            } else {
+                script
+            };
+            let trace = format_trace(
+                &format!("completions {shell}"),
+                0,
+                None,
+                None,
+                world_id,
+                regs.verbs.digest(),
+            );
+            CliResult {
+                exit_code: 0,
+                stdout,
+                stderr: String::new(),
+                trace_event: trace,
+            }
+        }
+        Err(err) => {
+            let detail = match &err.suggestion {
+                Some(s) => format!(
+                    "unknown completion shell '{}'; did you mean `{s}`?",
+                    err.shell
+                ),
+                None => format!(
+                    "unknown completion shell '{}'; supported shells: bash, zsh, fish",
+                    err.shell
+                ),
+            };
+            refuse_usage_with_cmd(
+                &regs.catalog,
+                &row.name,
+                world_id,
+                as_of,
+                &detail,
+                Some(err.fix_cmd),
+                "supported shells: bash, zsh, fish",
                 json_mode,
             )
         }
@@ -366,51 +1126,73 @@ fn dispatch_with_env(
 }
 
 fn handle_doctor(
-    catalog: &RefusalCatalog,
-    component: Option<&str>,
-    remote_arg: Option<&str>,
-    world_id: &str,
-    json_mode: bool,
-    doctor_env: &DoctorEnv,
+    row: &VerbRow,
+    rest: &[String],
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    cli_env: &CliEnv,
+    as_of: &str,
 ) -> CliResult {
-    let Some(comp) = component else {
-        return refuse_usage(
-            catalog,
-            "doctor",
-            world_id,
+    if !rest.is_empty() {
+        return refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            "unexpected positional argument; usage: `fdcare doctor --component anchor [--remote <url-or-path>] [--json]`",
+            Some(fdcare_cmd(
+                "doctor",
+                vec!["--component".to_owned(), "anchor".to_owned()],
+            )),
+            "run `fdcare doctor --help`",
+            parsed.json_mode,
+        );
+    }
+
+    let Some(comp) = parsed.component.as_deref() else {
+        return refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
             "missing `--component <name>`; usage: `fdcare doctor --component anchor [--remote <url-or-path>] [--json]`",
-            json_mode,
+            Some(fdcare_cmd(
+                "doctor",
+                vec!["--component".to_owned(), "anchor".to_owned()],
+            )),
+            "pass `--component anchor` or run `fdcare robot-docs degraded`",
+            parsed.json_mode,
         );
     };
 
     if comp != "anchor" {
         return refuse_not_on_allowlist(
-            catalog,
-            "doctor",
-            world_id,
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
             &format!(
                 "doctor component '{comp}' is not yet active on the M0 CLI surface (BD-032 implements `--component anchor`)"
             ),
-            json_mode,
+            parsed.json_mode,
         );
     }
 
-    let remote_str = remote_arg
-        .or_else(|| doctor_env.get("FDCARE_ANCHOR_REMOTE"))
+    let remote_str = parsed
+        .remote
+        .as_deref()
+        .or_else(|| cli_env.get("FDCARE_ANCHOR_REMOTE"))
         .unwrap_or("https://anchors.example.invalid/franken-deathcare/anchors.git");
 
     let mut failures: Vec<String> = Vec::new();
     let mut remote_writable = false;
     let mut env_leaks: Vec<&'static str> = Vec::new();
 
-    // 1. Embedded credentials in URL (e.g. `https://token@host/...`, `https://user:pass@host/...`).
     if url_has_embedded_credentials(remote_str) {
         failures.push("anchor remote URL contains embedded credentials".to_owned());
     }
-
-    // 2. Push/git credential environment variables exposed to the agent account.
     for &var in ANCHOR_CREDENTIAL_ENV_VARS {
-        if doctor_env.get(var).is_some() {
+        if cli_env.get(var).is_some() {
             env_leaks.push(var);
         }
     }
@@ -420,16 +1202,12 @@ fn handle_doctor(
             env_leaks.join(", ")
         ));
     }
-
-    // 3. SSH agent socket accessible when the anchor remote uses SSH transport.
-    if is_ssh_remote(remote_str) && doctor_env.get("SSH_AUTH_SOCK").is_some() {
+    if is_ssh_remote(remote_str) && cli_env.get("SSH_AUTH_SOCK").is_some() {
         failures.push(
             "SSH_AUTH_SOCK is accessible in the agent environment for an SSH anchor remote"
                 .to_owned(),
         );
     }
-
-    // 4. Local filesystem bare-repo path writability (agent must have zero write bits).
     if let Some(local_path) = resolve_local_remote_path(remote_str)
         && path_is_agent_writable(&local_path)
     {
@@ -442,7 +1220,8 @@ fn handle_doctor(
 
     if !failures.is_empty() {
         let detail = failures.join("; ");
-        let refusal = catalog
+        let refusal = regs
+            .catalog
             .raise(
                 RefusalCode::new(239).expect("239 valid"),
                 RaiseContext::new(
@@ -457,45 +1236,65 @@ fn handle_doctor(
                 ),
             )
             .expect("239 is active");
-        let trace = format_trace(
-            "doctor",
-            refusal.exit().as_u8(),
-            Some("FDCARE-REF-239"),
-            Some(refusal.family()),
-            world_id,
-            catalog.refusals_digest(),
+        let mut doc_obj = JsonObject::new();
+        doc_obj.insert("component", JsonValue::Str("anchor".to_owned()));
+        doc_obj.insert("remote", JsonValue::Str(remote_str.to_owned()));
+        doc_obj.insert("remote_writable", JsonValue::Bool(remote_writable));
+        return build_refusal_cli_result(
+            &regs.catalog,
+            &row.name,
+            Some(&parsed.world_id),
+            as_of,
+            &refusal,
+            None,
+            parsed.json_mode,
+            Some(("doctor", JsonValue::Object(doc_obj))),
         );
-        let stdout = if json_mode {
-            format!("{}\n", refusal.to_envelope_json("doctor", world_id))
-        } else {
-            String::new()
-        };
-        let stderr = format!("{refusal}\n");
-        return CliResult {
-            exit_code: refusal.exit().as_u8(),
-            stdout,
-            stderr,
-            trace_event: trace,
-        };
     }
 
-    let stdout = if json_mode {
-        format!(
-            "{{\"ok\":true,\"component\":\"anchor\",\"world_id\":\"{}\",\"remote\":\"{}\",\"agent_has_write_credential\":false,\"remote_writable\":{},\"checks_passed\":4,\"refusal\":null,\"no_claims\":{{\"execution_authorized\":false,\"regulatory_compliance_claim\":false,\"identity_verification_claim\":false,\"custody_attestation_claim\":false,\"disposition_authorization_claim\":false,\"remains_release_claim\":false,\"trust_funding_claim\":false,\"care_fund_adequacy_claim\":false,\"consumer_disclosure_claim\":false,\"legal_requirement_statement\":false,\"inventory_saleability_claim\":false,\"financial_statement_claim\":false}}}}\n",
-            escape_json(world_id),
-            escape_json(remote_str),
-            remote_writable,
-        )
+    let stdout = if parsed.json_mode {
+        let mut doc_obj = JsonObject::new();
+        doc_obj.insert("component", JsonValue::Str("anchor".to_owned()));
+        doc_obj.insert("status", JsonValue::Str("healthy".to_owned()));
+        doc_obj.insert("remote", JsonValue::Str(remote_str.to_owned()));
+        doc_obj.insert("agent_has_write_credential", JsonValue::Bool(false));
+        doc_obj.insert("remote_writable", JsonValue::Bool(remote_writable));
+        doc_obj.insert("checks_passed", JsonValue::Str("4".to_owned()));
+
+        let env = build_ok_envelope(
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            "CELL-ANCHOR",
+            regs.catalog.refusals_digest(),
+            "doctor",
+            JsonValue::Object(doc_obj),
+            None,
+            vec![NextAction {
+                command: fdcare_cmd("robot-docs", vec!["degraded".to_owned()]),
+                why: "inspect degraded-mode and anchor isolation diagnostics".to_owned(),
+                requires: "none".to_owned(),
+            }],
+        );
+        format!("{}\n", env.to_canonical_json())
     } else {
         format!(
-            "doctor component=anchor status=ok world={world_id}\n\
+            "doctor component=anchor status=ok world={}\n\
              remote: {remote_str}\n\
              agent_has_write_credential: false\n\
              remote_writable: {remote_writable}\n\
-             checks_passed: 4\n"
+             checks_passed: 4\n",
+            parsed.world_id
         )
     };
-    let trace = format_trace("doctor", 0, None, None, world_id, catalog.refusals_digest());
+    let trace = format_trace(
+        &row.name,
+        0,
+        None,
+        None,
+        &parsed.world_id,
+        regs.catalog.refusals_digest(),
+    );
     CliResult {
         exit_code: 0,
         stdout,
@@ -503,6 +1302,207 @@ fn handle_doctor(
         trace_event: trace,
     }
 }
+
+// ============================================================================
+// Sealed FMT-ENV-1 Envelope Builders (BD-054 / INV-SURF-3 / G-ENV-1)
+// ============================================================================
+
+fn parse_non_real_world(world_id: &str) -> EnvelopeWorld {
+    let lower = world_id.trim().to_ascii_lowercase();
+    let kind = if lower == "replay" || lower.starts_with("replay-") || lower.starts_with("replay_")
+    {
+        WorldKind::Replay
+    } else if lower == "shadow" || lower.starts_with("shadow-") || lower.starts_with("shadow_") {
+        WorldKind::Shadow
+    } else {
+        WorldKind::Sim
+    };
+    EnvelopeWorld {
+        kind,
+        instance: world_id.to_owned(),
+        tenant: Some("T-SIM-01".to_owned()),
+    }
+}
+
+fn make_anchor(cell: &str, digest_hex: &str, as_of: &str) -> EnvelopeAnchor {
+    let digest = Digest32::from_hex(digest_hex)
+        .unwrap_or_else(|_| Digest32::blake3(digest_hex.as_bytes()))
+        .to_hex();
+    EnvelopeAnchor {
+        heads: vec![AnchorHead {
+            cell: cell.to_owned(),
+            seq: 1,
+            digest,
+        }],
+        as_of: Some(as_of.to_owned()),
+        freshness: AnchorFreshness::Current,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_ok_envelope(
+    verb: &str,
+    world_id: &str,
+    as_of: &str,
+    cell: &str,
+    digest_hex: &str,
+    ext_key: &str,
+    ext_val: JsonValue,
+    list_page: Option<fdcare_claim::envelope::ListPage>,
+    next_actions: Vec<NextAction>,
+) -> fdcare_claim::envelope::Envelope {
+    let mut b = EnvelopeBuilder::new(verb, EnvelopeStatus::Ok, 0)
+        .world(parse_non_real_world(world_id))
+        .anchor(make_anchor(cell, digest_hex, as_of))
+        .data_extension(ext_key, ext_val)
+        .seal(DeterminismClass::Exact);
+    if let Some(lp) = list_page {
+        b = b.list_page(lp);
+    }
+    for action in next_actions {
+        b = b.add_next_action(action);
+    }
+    b.build()
+        .expect("CLI ok envelope must satisfy FMT-ENV-1 invariants")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_refusal_cli_result(
+    catalog: &RefusalCatalog,
+    verb: &str,
+    world_id: Option<&str>,
+    as_of: &str,
+    refusal: &Refusal,
+    override_fix_cmd: Option<CommandTemplate>,
+    json_mode: bool,
+    extra_data: Option<(&str, JsonValue)>,
+) -> CliResult {
+    let code_str = format!("FDCARE-REF-{:03}", refusal.code().as_u16());
+    let exit_u8 = refusal.exit().as_u8();
+    let trace_world = world_id.unwrap_or("real-closed");
+    let trace = format_trace(
+        verb,
+        exit_u8,
+        Some(&code_str),
+        Some(refusal.family()),
+        trace_world,
+        catalog.refusals_digest(),
+    );
+
+    let mut env_ref = EnvelopeRefusal::from_core_refusal(refusal);
+    if let Some(cmd) = override_fix_cmd {
+        env_ref.fix_cmd = Some(cmd);
+    }
+    let next_action = env_ref.fix_cmd.clone().map(|cmd| NextAction {
+        command: cmd,
+        why: env_ref.fix_hint.clone(),
+        requires: "none".to_owned(),
+    });
+
+    let stdout = if json_mode {
+        let mut b = EnvelopeBuilder::new(verb, EnvelopeStatus::Refused, exit_u8)
+            .anchor(make_anchor("CELL-REG", catalog.refusals_digest(), as_of))
+            .refusal(env_ref)
+            .seal(DeterminismClass::Exact);
+        if let Some(wid) = world_id
+            && !is_real_world(wid)
+        {
+            b = b.world(parse_non_real_world(wid));
+        }
+        if let Some((k, v)) = extra_data {
+            b = b.data_extension(k, v);
+        }
+        if let Some(na) = next_action {
+            b = b.add_next_action(na);
+        }
+        let env = b
+            .build()
+            .expect("CLI refusal envelope must satisfy FMT-ENV-1 invariants");
+        format!("{}\n", env.to_canonical_json())
+    } else {
+        String::new()
+    };
+
+    CliResult {
+        exit_code: exit_u8,
+        stdout,
+        stderr: format!("{refusal}\n"),
+        trace_event: trace,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn refuse_usage_with_cmd(
+    catalog: &RefusalCatalog,
+    verb: &str,
+    world_id: &str,
+    as_of: &str,
+    detail: &str,
+    fix_cmd: Option<CommandTemplate>,
+    hint: &str,
+    json_mode: bool,
+) -> CliResult {
+    let refusal = catalog
+        .raise(
+            RefusalCode::new(346).expect("346 valid"),
+            RaiseContext::new(
+                detail.to_owned(),
+                Locator::resource("cli", verb),
+                RefusalBasis::EpistemicRule {
+                    rule: "cli-usage".to_owned(),
+                },
+            )
+            .with_detail_hint(hint),
+        )
+        .expect("346 is active");
+    build_refusal_cli_result(
+        catalog,
+        verb,
+        Some(world_id),
+        as_of,
+        &refusal,
+        fix_cmd,
+        json_mode,
+        None,
+    )
+}
+
+fn refuse_not_on_allowlist(
+    catalog: &RefusalCatalog,
+    verb: &str,
+    world_id: &str,
+    as_of: &str,
+    detail: &str,
+    json_mode: bool,
+) -> CliResult {
+    let refusal = catalog
+        .raise(
+            RefusalCode::new(524).expect("524 valid"),
+            RaiseContext::new(
+                detail.to_owned(),
+                Locator::resource("verb", verb),
+                RefusalBasis::EpistemicRule {
+                    rule: "allowlist-m0".to_owned(),
+                },
+            )
+            .with_detail_hint("wait, or draft an amendment"),
+        )
+        .expect("524 is active");
+    build_refusal_cli_result(
+        catalog,
+        verb,
+        Some(world_id),
+        as_of,
+        &refusal,
+        None,
+        json_mode,
+        None,
+    )
+}
+
+// ============================================================================
+// Anchor Separation & Deterministic Time / Trace Helpers
+// ============================================================================
 
 fn url_has_embedded_credentials(url: &str) -> bool {
     let trimmed = url.trim();
@@ -538,15 +1538,15 @@ fn is_ssh_remote(remote: &str) -> bool {
             && trimmed.contains(':'))
 }
 
-fn resolve_local_remote_path(remote: &str) -> Option<std::path::PathBuf> {
+fn resolve_local_remote_path(remote: &str) -> Option<PathBuf> {
     let trimmed = remote.trim();
     if let Some(rest) = trimmed.strip_prefix("file://") {
-        return Some(std::path::PathBuf::from(rest));
+        return Some(PathBuf::from(rest));
     }
     if trimmed.contains("://") || is_ssh_remote(trimmed) {
         return None;
     }
-    Some(std::path::PathBuf::from(trimmed))
+    Some(PathBuf::from(trimmed))
 }
 
 fn path_is_agent_writable(root: &Path) -> bool {
@@ -571,167 +1571,6 @@ fn path_is_agent_writable(root: &Path) -> bool {
     false
 }
 
-fn handle_why(
-    catalog: &RefusalCatalog,
-    verb: &str,
-    code_arg: &str,
-    world_id: &str,
-    json_mode: bool,
-) -> CliResult {
-    match catalog.explain(code_arg) {
-        Ok(expl) => render_why_ok(catalog, verb, &expl, world_id, json_mode),
-        Err(unk) => render_unknown_code(catalog, verb, &unk, world_id, json_mode),
-    }
-}
-
-fn render_why_ok(
-    catalog: &RefusalCatalog,
-    verb: &str,
-    expl: &WhyExplanation,
-    world_id: &str,
-    json_mode: bool,
-) -> CliResult {
-    let stdout = if json_mode {
-        format!("{}\n", expl.to_json())
-    } else {
-        expl.render_text()
-    };
-    let trace = format_trace(
-        verb,
-        0,
-        Some(&expl.id),
-        expl.family.as_deref(),
-        world_id,
-        catalog.refusals_digest(),
-    );
-    CliResult {
-        exit_code: 0,
-        stdout,
-        stderr: String::new(),
-        trace_event: trace,
-    }
-}
-
-fn render_unknown_code(
-    catalog: &RefusalCatalog,
-    verb: &str,
-    unk: &UnknownCodeRefusal,
-    world_id: &str,
-    json_mode: bool,
-) -> CliResult {
-    let trace = format_trace(
-        verb,
-        unk.refusal.exit().as_u8(),
-        Some("FDCARE-REF-346"),
-        Some(unk.refusal.family()),
-        world_id,
-        catalog.refusals_digest(),
-    );
-    let stdout = if json_mode {
-        format!("{}\n", unk.refusal.to_envelope_json(verb, world_id))
-    } else {
-        String::new()
-    };
-    let mut stderr = format!("{}\n", unk.refusal);
-    stderr.push_str("nearest valid codes:\n");
-    for n in &unk.nearest {
-        stderr.push_str(&format!(
-            "  {} {} [{} exit={}]\n",
-            n.code,
-            n.name,
-            n.family,
-            n.exit.as_u8()
-        ));
-    }
-    CliResult {
-        exit_code: unk.refusal.exit().as_u8(),
-        stdout,
-        stderr,
-        trace_event: trace,
-    }
-}
-
-fn refuse_usage(
-    catalog: &RefusalCatalog,
-    verb: &str,
-    world_id: &str,
-    detail: &str,
-    json_mode: bool,
-) -> CliResult {
-    let refusal = catalog
-        .raise(
-            RefusalCode::new(346).expect("346 valid"),
-            RaiseContext::new(
-                detail.to_owned(),
-                Locator::resource("cli", verb),
-                RefusalBasis::EpistemicRule {
-                    rule: "cli-usage".to_owned(),
-                },
-            )
-            .with_detail_hint("run `fdcare --help` or `fdcare why 340`"),
-        )
-        .expect("346 is active");
-    let trace = format_trace(
-        verb,
-        refusal.exit().as_u8(),
-        Some("FDCARE-REF-346"),
-        Some(refusal.family()),
-        world_id,
-        catalog.refusals_digest(),
-    );
-    let stdout = if json_mode {
-        format!("{}\n", refusal.to_envelope_json(verb, world_id))
-    } else {
-        String::new()
-    };
-    CliResult {
-        exit_code: refusal.exit().as_u8(),
-        stdout,
-        stderr: format!("{refusal}\n"),
-        trace_event: trace,
-    }
-}
-
-fn refuse_not_on_allowlist(
-    catalog: &RefusalCatalog,
-    verb: &str,
-    world_id: &str,
-    detail: &str,
-    json_mode: bool,
-) -> CliResult {
-    let refusal = catalog
-        .raise(
-            RefusalCode::new(524).expect("524 valid"),
-            RaiseContext::new(
-                detail.to_owned(),
-                Locator::resource("verb", verb),
-                RefusalBasis::EpistemicRule {
-                    rule: "allowlist-m0".to_owned(),
-                },
-            ),
-        )
-        .expect("524 is active");
-    let trace = format_trace(
-        verb,
-        refusal.exit().as_u8(),
-        Some("FDCARE-REF-524"),
-        Some(refusal.family()),
-        world_id,
-        catalog.refusals_digest(),
-    );
-    let stdout = if json_mode {
-        format!("{}\n", refusal.to_envelope_json(verb, world_id))
-    } else {
-        String::new()
-    };
-    CliResult {
-        exit_code: refusal.exit().as_u8(),
-        stdout,
-        stderr: format!("{refusal}\n"),
-        trace_event: trace,
-    }
-}
-
 fn is_real_world(world_id: &str) -> bool {
     let lower = world_id.trim().to_ascii_lowercase();
     lower == "real"
@@ -742,23 +1581,25 @@ fn is_real_world(world_id: &str) -> bool {
         || lower.starts_with("prod_")
 }
 
-fn render_help(catalog: &RefusalCatalog) -> String {
-    format!(
-        "fdcare (M0 CLI surface; refusals_digest={})\n\n\
-         USAGE:\n  \
-           fdcare why <code> [--json]\n  \
-           fdcare refusal explain <code> [--json]\n  \
-           fdcare robot-docs refusals [--json]\n  \
-           fdcare robot-docs exit-codes [--json]\n  \
-           fdcare doctor --component anchor [--remote <url-or-path>] [--json]\n\n\
-         OPTIONS:\n  \
-           --json            Emit deterministic JSON output\n  \
-           --world <id>      Target Sim/Replay/Shadow world (Real refused with FDCARE-REF-325)\n  \
-           --component <c>   Component for `doctor` (`anchor`)\n  \
-           --remote <url>    Anchor remote URL or local bare-repo path for `doctor --component anchor`\n  \
-           -h, --help        Show this help\n",
-        catalog.refusals_digest()
-    )
+/// Howard Hinnant civil-from-days UTC formatter for deterministic `SOURCE_DATE_EPOCH` support.
+fn format_unix_utc(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 fn format_trace(
@@ -807,59 +1648,69 @@ fn escape_json(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fdcare_claim::envelope::{Envelope, VerifyOptions};
+    use fdcare_cli::robot_docs::ROBOT_DOCS_TOPICS;
+    use fdcare_cli::verbs::verify_help_budget_and_footer;
 
     fn run(args: &[&str]) -> CliResult {
         let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-        dispatch(&owned, RefusalCatalog::embedded_m0())
+        let regs = CliRegistries::embedded();
+        dispatch_with_env(&owned, &regs, &CliEnv::default())
+    }
+
+    fn verify_sealed_envelope(raw: &str) -> Envelope {
+        Envelope::decode_and_verify(
+            raw.trim(),
+            &VerifyOptions {
+                require_certificate: true,
+                ..VerifyOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("invalid FMT-ENV-1 envelope: {e}\nraw={raw}"))
     }
 
     #[test]
-    fn why_and_refusal_explain_alias_match_registry_byte_for_byte() {
+    fn why_and_aliases_emit_sealed_fmt_env_1_and_canonical_stderr_notice() {
         let a = run(&["why", "340"]);
         let b = run(&["refusal", "explain", "FDCARE-REF-340"]);
+        let c = run(&["explain", "340"]);
         assert_eq!(a.exit_code, 0);
         assert_eq!(b.exit_code, 0);
+        assert_eq!(c.exit_code, 0);
         assert_eq!(a.stdout, b.stdout);
+        assert_eq!(a.stdout, c.stdout);
+        assert!(a.stderr.is_empty());
+        assert!(b.stderr.contains("canonical verb 'why'"));
+        assert!(c.stderr.contains("canonical verb 'why'"));
         assert!(a.stdout.contains("FDCARE-REF-340 — ReservedActByAgent"));
-        assert!(a.stdout.contains("family: AUTH-SAFE"));
-        assert!(a.stdout.contains("exit: 7"));
-        assert!(a.stdout.contains("recovery: RequestHumanAct"));
-        assert!(
-            a.stdout
-                .contains("fix_hint: `fdcare act packet <subject> <ActId>`")
-        );
 
         let aj = run(&["why", "340", "--json"]);
         let bj = run(&["refusal", "explain", "340", "--json"]);
         assert_eq!(aj.exit_code, 0);
         assert_eq!(aj.stdout, bj.stdout);
+        let env = verify_sealed_envelope(&aj.stdout);
+        assert_eq!(env.verb(), "why");
+        assert_eq!(env.exit(), 0);
         assert!(aj.stdout.contains("\"id\":\"FDCARE-REF-340\""));
         assert!(aj.stdout.contains("\"family\":\"AUTH-SAFE\""));
-        assert!(aj.stdout.contains("\"exit\":7"));
+        assert!(aj.stdout.contains("\"exit\":\"7\""));
     }
 
     #[test]
     fn why_golden_30_codes_across_all_exit_families_2_through_9() {
-        // 30 active codes spanning all 8 refusal exit classes (2..=9) and major sub-families.
         let golden_30: [u16; 30] = [
-            // exit 2
-            322, 345, 346, // exit 3
-            100, 109, 110, 128, 152, 200, 220, 241, 248, 262, 503, 700, // exit 4
-            182, 502, // exit 5
-            509, 515, // exit 6
-            231, 233, 513, // exit 7
-            215, 257, 325, 332, 340, 490, // exit 8
-            524, // exit 9
-            506,
+            322, 345, 346, 100, 109, 110, 128, 152, 200, 220, 241, 248, 262, 503, 700, 182, 502,
+            509, 515, 231, 233, 513, 215, 257, 325, 332, 340, 490, 524, 506,
         ];
-        // Also verify 516 (second exit-9 code) and 235 (VERIFY exit 8).
         let catalog = RefusalCatalog::embedded_m0();
         let mut covered_exits = std::collections::BTreeSet::new();
         for code in golden_30.into_iter().chain([235, 516]) {
             let res = run(&["why", &code.to_string(), "--json"]);
             assert_eq!(res.exit_code, 0, "why {code} failed: {}", res.stderr);
+            let env = verify_sealed_envelope(&res.stdout);
+            assert_eq!(env.verb(), "why");
             let expected = catalog.explain(&code.to_string()).expect("active code");
-            assert_eq!(res.stdout, format!("{}\n", expected.to_json()));
+            assert!(res.stdout.contains(&format!("\"id\":\"{}\"", expected.id)));
             covered_exits.insert(expected.exit.unwrap().as_u8());
         }
         assert_eq!(
@@ -869,55 +1720,100 @@ mod tests {
     }
 
     #[test]
-    fn tombstones_unknown_codes_real_world_and_off_allowlist_verbs() {
-        // Tombstone 181 -> superseded_by 533
+    fn tombstones_unknown_flags_verbs_topics_above_m0_and_all_12_robot_docs() {
+        // Tombstone 181 -> superseded_by 533 inside sealed FMT-ENV-1 envelope.
         let t = run(&["why", "181", "--json"]);
         assert_eq!(t.exit_code, 0);
+        verify_sealed_envelope(&t.stdout);
         assert!(t.stdout.contains("\"status\":\"tombstoned\""));
         assert!(t.stdout.contains("\"superseded_by\":\"FDCARE-REF-533\""));
 
-        // Unknown code -> FDCARE-REF-346 exit 2 with nearest valid codes
+        // Unknown refusal code -> 346 exit 2 in sealed envelope with nearest valid codes.
         let u = run(&["why", "999", "--json"]);
         assert_eq!(u.exit_code, 2);
+        verify_sealed_envelope(&u.stdout);
         assert!(u.stdout.contains("\"code\":\"FDCARE-REF-346\""));
-        assert!(u.stdout.contains("FDCARE-REF-772"));
         assert!(u.stderr.contains("nearest valid codes:"));
 
-        // Real world -> FDCARE-REF-325 exit 7
-        let rw = run(&["--world", "real-prod-001", "why", "340", "--json"]);
-        assert_eq!(rw.exit_code, 7);
-        assert!(rw.stdout.contains("\"code\":\"FDCARE-REF-325\""));
-        assert!(
-            rw.stdout
-                .contains("\"fix_cmd\":{\"verb\":\"world list\",\"argv\":[]}")
+        // Unknown flag `--jsno` -> 346 exit 2 with edit-distance-1 `--json` fix_cmd!
+        let bad_flag = run(&["why", "340", "--jsno", "--json"]);
+        assert_eq!(bad_flag.exit_code, 2);
+        let bf_env = verify_sealed_envelope(&bad_flag.stdout);
+        assert_eq!(
+            bf_env
+                .refusal()
+                .and_then(|r| r.fix_cmd.as_ref())
+                .map(|c| c.argv.clone()),
+            Some(vec!["340".to_owned(), "--json".to_owned()])
         );
 
-        // Off-allowlist verb -> FDCARE-REF-524 exit 8
-        let bad = run(&["mint-human-act", "--json"]);
-        assert_eq!(bad.exit_code, 8);
-        assert!(bad.stdout.contains("\"code\":\"FDCARE-REF-524\""));
+        // Unknown verb `whz` -> 346 exit 2 with edit-distance-1 non-mutating `why` fix_cmd!
+        let bad_verb = run(&["whz", "--json"]);
+        assert_eq!(bad_verb.exit_code, 2);
+        let bv_env = verify_sealed_envelope(&bad_verb.stdout);
+        assert_eq!(
+            bv_env
+                .refusal()
+                .and_then(|r| r.fix_cmd.as_ref())
+                .map(|c| c.verb.as_str()),
+            Some("why")
+        );
 
-        // robot-docs hooks
-        let rd_ref = run(&["robot-docs", "refusals", "--json"]);
-        assert_eq!(rd_ref.exit_code, 0);
-        assert!(rd_ref.stdout.contains("\"active_count\":360"));
-        assert!(rd_ref.stdout.contains("\"tombstoned_count\":4"));
+        // Verb above M0 allowlist (`act attest`, `gym status`) -> 524 exit 8!
+        for above in [
+            &["act", "attest", "--json"][..],
+            &["gym", "status", "--json"][..],
+        ] {
+            let r = run(above);
+            assert_eq!(r.exit_code, 8);
+            verify_sealed_envelope(&r.stdout);
+            assert!(r.stdout.contains("\"code\":\"FDCARE-REF-524\""));
+        }
 
-        let rd_ex = run(&["robot-docs", "exit-codes", "--json"]);
-        assert_eq!(rd_ex.exit_code, 0);
-        assert!(rd_ex.stdout.contains("\"family_count\":71"));
+        // Real world -> 325 exit 7 in sealed envelope.
+        let rw = run(&["--world", "real-prod-001", "why", "340", "--json"]);
+        assert_eq!(rw.exit_code, 7);
+        verify_sealed_envelope(&rw.stdout);
+        assert!(rw.stdout.contains("\"code\":\"FDCARE-REF-325\""));
+        assert!(rw.stdout.contains("\"verb\":\"world list\""));
+
+        // All 12 robot-docs topics emit valid sealed FMT-ENV-1 envelopes (<= 32 KiB, 0 bare numbers).
+        for topic in ROBOT_DOCS_TOPICS {
+            let r = run(&["robot-docs", topic, "--json"]);
+            assert_eq!(r.exit_code, 0, "topic {topic} failed: {}", r.stderr);
+            verify_sealed_envelope(&r.stdout);
+            assert!(!r.stdout.contains('\x1b'), "ANSI forbidden in {topic}");
+        }
+
+        // Unknown robot-docs topic `guied` -> 346 with edit-distance-1 `guide` fix_cmd!
+        let bad_topic = run(&["robot-docs", "guied", "--json"]);
+        assert_eq!(bad_topic.exit_code, 2);
+        let bt_env = verify_sealed_envelope(&bad_topic.stdout);
+        assert_eq!(
+            bt_env
+                .refusal()
+                .and_then(|r| r.fix_cmd.as_ref())
+                .map(|c| c.argv.clone()),
+            Some(vec!["guide".to_owned()])
+        );
+
+        // Root help + every active verb `--help` < 80 lines with 4-line AGENT/AUTOMATION footer.
+        let root_h = run(&["--help"]);
+        assert_eq!(root_h.exit_code, 0);
+        verify_help_budget_and_footer("root --help", &root_h.stdout).expect("root help budget");
+        let guide = run(&["robot-docs", "guide"]);
+        verify_help_budget_and_footer("robot-docs guide", &guide.stdout).expect("guide budget");
     }
 
     #[test]
     fn doctor_component_anchor_enforces_no_agent_write_credentials_and_read_only_remote() {
-        let catalog = RefusalCatalog::embedded_m0();
-        let run_env = |args: &[&str], env: &DoctorEnv| {
+        let regs = CliRegistries::embedded();
+        let run_env = |args: &[&str], env: &CliEnv| {
             let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-            dispatch_with_env(&owned, catalog, env)
+            dispatch_with_env(&owned, &regs, env)
         };
 
-        // 1. Clean HTTPS remote with zero credentials in agent env -> exit 0.
-        let clean_env = DoctorEnv::default();
+        let clean_env = CliEnv::default();
         let ok = run_env(
             &[
                 "doctor",
@@ -930,12 +1826,13 @@ mod tests {
             &clean_env,
         );
         assert_eq!(ok.exit_code, 0, "stderr: {}", ok.stderr);
-        assert!(ok.stdout.contains("\"ok\":true"));
+        let env = verify_sealed_envelope(&ok.stdout);
+        assert_eq!(env.verb(), "doctor");
         assert!(ok.stdout.contains("\"component\":\"anchor\""));
         assert!(ok.stdout.contains("\"agent_has_write_credential\":false"));
         assert!(ok.stdout.contains("\"execution_authorized\":false"));
 
-        // 2. Embedded token in HTTPS URL -> FDCARE-REF-239 (exit 8).
+        // Embedded token -> 239 (exit 8) in sealed envelope.
         let cred_url = run_env(
             &[
                 "doctor",
@@ -948,10 +1845,11 @@ mod tests {
             &clean_env,
         );
         assert_eq!(cred_url.exit_code, 8);
+        verify_sealed_envelope(&cred_url.stdout);
         assert!(cred_url.stdout.contains("\"code\":\"FDCARE-REF-239\""));
 
-        // 3. Push credential env var leaked to agent -> FDCARE-REF-239 (exit 8).
-        let mut leak_env = DoctorEnv::default();
+        // Push credential env var -> 239 (exit 8).
+        let mut leak_env = CliEnv::default();
         leak_env.vars.insert(
             "FDCARE_ANCHOR_PUSH_KEY".to_owned(),
             "/etc/keys/operator.key".to_owned(),
@@ -968,10 +1866,11 @@ mod tests {
             &leak_env,
         );
         assert_eq!(env_fail.exit_code, 8);
+        verify_sealed_envelope(&env_fail.stdout);
         assert!(env_fail.stdout.contains("\"code\":\"FDCARE-REF-239\""));
 
-        // 4. SSH remote with SSH_AUTH_SOCK exposed -> FDCARE-REF-239 (exit 8).
-        let mut ssh_env = DoctorEnv::default();
+        // SSH remote with SSH_AUTH_SOCK -> 239 (exit 8).
+        let mut ssh_env = CliEnv::default();
         ssh_env.vars.insert(
             "SSH_AUTH_SOCK".to_owned(),
             "/var/run/ssh-agent.sock".to_owned(),
@@ -990,7 +1889,7 @@ mod tests {
         assert_eq!(ssh_fail.exit_code, 8);
         assert!(ssh_fail.stdout.contains("\"code\":\"FDCARE-REF-239\""));
 
-        // 5. Local bare-repo path writability: writable dir refuses 239; read-only (0555) passes 0.
+        // Local bare-repo writability check.
         #[cfg(unix)]
         {
             let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1015,6 +1914,7 @@ mod tests {
                 &clean_env,
             );
             assert_eq!(writable_res.exit_code, 8);
+            verify_sealed_envelope(&writable_res.stdout);
             assert!(writable_res.stdout.contains("\"code\":\"FDCARE-REF-239\""));
 
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).expect("chmod 0555");
@@ -1030,12 +1930,12 @@ mod tests {
                 &clean_env,
             );
             assert_eq!(ro_res.exit_code, 0, "stderr: {}", ro_res.stderr);
+            verify_sealed_envelope(&ro_res.stdout);
             assert!(ro_res.stdout.contains("\"remote_writable\":false"));
-            // Restore 0755 so future test runs under target/ can reuse it cleanly.
             let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
         }
 
-        // 6. Missing --component -> 346 (exit 2); unknown component -> 524 (exit 8); Real -> 325 (exit 7).
+        // Missing --component -> 346 (exit 2); unknown component -> 524 (exit 8); Real -> 325 (exit 7).
         assert_eq!(run_env(&["doctor", "--json"], &clean_env).exit_code, 2);
         assert_eq!(
             run_env(

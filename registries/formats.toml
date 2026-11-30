@@ -1,7 +1,8 @@
-# Persisted & wire format freeze registry (ADR-LEDGER-03, App. K.2, BD-034, BD-054).
-# Lists all 63 Appendix K.2 FMT-* formats: 12 frozen M0 binary formats, 7 frozen M0 text/registry
-# formats (incl. FMT-ENV-1 from BD-054), 12 pending M0 formats with owning beads (BD-064 exit must
-# find zero pending under `--strict-no-pending`), and 32 draft M1+ formats.
+# Persisted & wire format freeze registry (ADR-LEDGER-03, App. K.2, BD-034, BD-054, BD-055).
+# Lists all 63 Appendix K.2 FMT-* formats: 12 frozen M0 binary formats, 8 frozen M0 text/registry
+# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), 11 pending M0 formats with
+# owning beads (BD-064 exit must find zero pending under `--strict-no-pending`), and 32 draft M1+
+# formats.
 
 [meta]
 schema = "fdcare.formats/1"
@@ -9,7 +10,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "eef174442f9c13fe4d0219404e870ec6ad72e1248ca0bd180396048808587aad"
+digest = "73d3a081cd5bb1112f6b70bb1ab68dce0aacabf6b6ec3fde636b70c480de54a2"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -27,9 +28,10 @@ decoder_crate = "fdcare-cli"
 decoder_module = "fdcare_cli::envelope"
 fuzz_target = "fuzz:fmt-env-1"
 golden_dir = "crates/fdcare-cli/tests/goldens/envelopes"
-golden_manifest_digest = "fca9027f7cd18c29af94adda22c2dcab0416ddc2a69540f1db3c279b88eccc08"
+golden_manifest_digest = "89e025064ad56907ac75764a834b1a7a84ad576a61b44d900eafbca7c9225115"
 golden_digests = [
     "capabilities.golden.json:b2950af8457280b6645ffa990e78d8e0a987b1333a22944f77a9837bc1ca2c49",
+    "completions.golden.json:ec1880b80b380c0026544428875240e297a3bf54af201f643c26f9ce42cdfea9",
     "crate_contract.golden.json:a9f3d53ad7af28c410c418c7f59be2239b1a7d28f7b0a291d55b9b091c321ca1",
     "doctor.golden.json:864b975dca485ea585eb280a3c7e50b40e2ac122d7b4d8aa7ffc3337586614c4",
     "fmt_env_1_boundary_protected_page.golden.json:3eaf20815e89e80a91d5e0514e8c0a0dd7bb8b12005a74b74fbd96a04b7f8f77",
@@ -537,15 +539,20 @@ id = "FMT-VERBS-1"
 owner_section = "§28.4"
 owning_bead = "BD-055"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "0"
 codec = "text-toml-strict"
 serde_permitted = true
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
-decoder_crate = "xtask"
-decoder_module = "xtask::registries"
-fuzz_target = ""
+decoder_crate = "fdcare-cli"
+decoder_module = "fdcare_cli::verbs"
+fuzz_target = "fuzz:fmt-verbs-1"
+schema_digest = "95de1bc68899b2c5a7f19c45bdcd686cdcaff469339663e2e686d4275a46c8c3"
+golden_path = "goldens/formats/FMT-VERBS-1.golden.toml"
+golden_digests = [
+    "FMT-VERBS-1.golden.toml:c19914a1d326629b80fc4256869ace6f81c3d9dfc7b574316f1f4c89663175c5",
+]
 
 [[format]]
 id = "FMT-CLOSURE-1"

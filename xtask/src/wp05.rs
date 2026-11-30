@@ -705,9 +705,24 @@ fn step_refusals_handoff(
             );
         }
     };
-    let rd_ref_digest = read_json_object_field_str(&rd_ref_json, "refusals_digest").unwrap_or("");
-    let rd_ref_active = read_json_object_field_i128(&rd_ref_json, "active_count").unwrap_or(-1);
-    if rd_ref_digest != expected_refusals_digest
+    let rd_ref_data = rd_ref_json
+        .as_object()
+        .and_then(|o| o.get("data"))
+        .and_then(JsonValue::as_object)
+        .and_then(|d| d.get("robot_docs"));
+    let rd_ref_v_ok = read_json_object_field_str(&rd_ref_json, "v") == Some("1.0");
+    let rd_ref_digest = rd_ref_data
+        .and_then(|d| read_json_object_field_str(d, "refusals_digest"))
+        .unwrap_or("");
+    let rd_ref_active = rd_ref_data
+        .and_then(|d| {
+            read_json_object_field_str(d, "active_count")
+                .and_then(|s| s.parse::<i128>().ok())
+                .or_else(|| read_json_object_field_i128(d, "active_count"))
+        })
+        .unwrap_or(-1);
+    if !rd_ref_v_ok
+        || rd_ref_digest != expected_refusals_digest
         || rd_ref_active != i128::try_from(gate_report.active_codes).unwrap_or(-2)
     {
         return refusal_json_and_err(
@@ -716,7 +731,7 @@ fn step_refusals_handoff(
             8,
             "align `fdcare robot-docs refusals` with BD-007 registries/refusals.toml",
             "",
-            "live `fdcare robot-docs refusals` digest or active_count disagreed with BD-007 bundle",
+            "live `fdcare robot-docs refusals` FMT-ENV-1 digest or active_count disagreed with BD-007 bundle",
         );
     }
 
@@ -754,9 +769,24 @@ fn step_refusals_handoff(
             );
         }
     };
-    let rd_fam_digest = read_json_object_field_str(&rd_ex_json, "families_digest").unwrap_or("");
-    let rd_fam_count = read_json_object_field_i128(&rd_ex_json, "family_count").unwrap_or(-1);
-    if rd_fam_digest != expected_families_digest
+    let rd_ex_data = rd_ex_json
+        .as_object()
+        .and_then(|o| o.get("data"))
+        .and_then(JsonValue::as_object)
+        .and_then(|d| d.get("robot_docs"));
+    let rd_ex_v_ok = read_json_object_field_str(&rd_ex_json, "v") == Some("1.0");
+    let rd_fam_digest = rd_ex_data
+        .and_then(|d| read_json_object_field_str(d, "families_digest"))
+        .unwrap_or("");
+    let rd_fam_count = rd_ex_data
+        .and_then(|d| {
+            read_json_object_field_str(d, "family_count")
+                .and_then(|s| s.parse::<i128>().ok())
+                .or_else(|| read_json_object_field_i128(d, "family_count"))
+        })
+        .unwrap_or(-1);
+    if !rd_ex_v_ok
+        || rd_fam_digest != expected_families_digest
         || rd_fam_count != i128::try_from(gate_report.families).unwrap_or(-2)
     {
         return refusal_json_and_err(
@@ -765,7 +795,7 @@ fn step_refusals_handoff(
             8,
             "align `fdcare robot-docs exit-codes` with BD-007 registries/refusal_families.toml",
             "",
-            "live `fdcare robot-docs exit-codes` digest or family_count disagreed with BD-007 bundle",
+            "live `fdcare robot-docs exit-codes` FMT-ENV-1 digest or family_count disagreed with BD-007 bundle",
         );
     }
 
@@ -804,11 +834,24 @@ fn step_refusals_handoff(
             );
         }
     };
-    let code_490_exit = read_json_object_field_i128(&w490_json, "exit").unwrap_or(-1);
-    let code_490_fix = read_json_object_field_str(&w490_json, "fix_hint")
+    let w490_why = w490_json
+        .as_object()
+        .and_then(|o| o.get("data"))
+        .and_then(JsonValue::as_object)
+        .and_then(|d| d.get("why"));
+    let code_490_exit = w490_why
+        .and_then(|d| {
+            read_json_object_field_str(d, "exit")
+                .and_then(|s| s.parse::<i128>().ok())
+                .or_else(|| read_json_object_field_i128(d, "exit"))
+        })
+        .unwrap_or(-1);
+    let code_490_fix = w490_why
+        .and_then(|d| read_json_object_field_str(d, "fix_hint"))
         .unwrap_or("")
         .to_owned();
-    let code_490_family = read_json_object_field_str(&w490_json, "family")
+    let code_490_family = w490_why
+        .and_then(|d| read_json_object_field_str(d, "family"))
         .unwrap_or("")
         .to_owned();
 
@@ -845,11 +888,24 @@ fn step_refusals_handoff(
             );
         }
     };
-    let code_237_exit = read_json_object_field_i128(&w237_json, "exit").unwrap_or(-1);
-    let code_237_fix = read_json_object_field_str(&w237_json, "fix_hint")
+    let w237_why = w237_json
+        .as_object()
+        .and_then(|o| o.get("data"))
+        .and_then(JsonValue::as_object)
+        .and_then(|d| d.get("why"));
+    let code_237_exit = w237_why
+        .and_then(|d| {
+            read_json_object_field_str(d, "exit")
+                .and_then(|s| s.parse::<i128>().ok())
+                .or_else(|| read_json_object_field_i128(d, "exit"))
+        })
+        .unwrap_or(-1);
+    let code_237_fix = w237_why
+        .and_then(|d| read_json_object_field_str(d, "fix_hint"))
         .unwrap_or("")
         .to_owned();
-    let code_237_family = read_json_object_field_str(&w237_json, "family")
+    let code_237_family = w237_why
+        .and_then(|d| read_json_object_field_str(d, "family"))
         .unwrap_or("")
         .to_owned();
 
