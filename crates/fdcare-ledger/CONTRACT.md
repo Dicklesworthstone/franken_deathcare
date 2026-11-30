@@ -10,11 +10,11 @@
   exclusively through a `Store` trait implemented in layer E (`fdcare-runtime`). `#![forbid(unsafe_code)]`, zero
   `serde`, zero `asupersync`.
 - **Closure:** `main`.
-- **Unlock:** `M0` (BD-002 shell; populated by BD-012, BD-031, BD-032, BD-033, BD-034, BD-042, BD-219, BD-220).
+- **Unlock:** `M0` (BD-002 shell; populated by BD-012, BD-031, BD-032, BD-033, BD-034, BD-042, BD-220).
 
 ## Owns and Does Not Own
 
-- **Owns:** `cas`, `ledger`, `witness`, `replay`, `scalar`, `score`, `forecast`, `tape` (spine §S9).
+- **Owns:** `cas`, `cert`, `formats`, `ledger`, `witness`, `replay`, `scalar`, `score`, `forecast`, `tape` (spine §S9, §12.3–§12.4).
 - **Does not own:** Direct OS filesystem/socket I/O (`fdcare-runtime` implements `Store`), async runtime
   (`fdcare-runtime`), domain world rules (`fdcare-world`, `fdcare-law`), sealed truth (`fdcare-sealer`, `CELL-GYM`),
   or CLI verbs (`fdcare-cli`).
@@ -25,7 +25,7 @@
   little-endian codecs, zero `serde`, ADR-LEDGER-03):**
   - `fdcare-ledger::cas`:
     - `FMT-CAS-1` chunked content-addressed store: `CAS_CHUNK_SIZE = 4 MiB`, `CAS_MERKLE_FANOUT = 16`,
-      `FMT_CAS_MAGIC = b"FDCS"`, `FMT_CAS_VERSION = 1`, `CasObject { root: Digest32, chunks: Vec<Digest32> }`,
+      `FMT_CAS_MAGIC = b"FDCS"`, `FMT_CAS_VERSION = 1` (`N = 1`, `N - 1 = 0`), `CasObject { root: Digest32, chunks: Vec<Digest32> }`,
       `CasManifest` (root encoded and persisted strictly last), `compute_merkle_root`, `merkle_tree_height`,
       `put_cas_chunked`, `put_cas_chunked_with_size` (dedup by BLAKE3 digest), `read_cas_verified`,
       `verify_stored_cas_body` (streaming chunk-by-chunk + total-size verification; mismatch refuses `235`),
@@ -44,10 +44,11 @@
       `record_bytes_digest`, `SegmentHeader { magic: b"FDLG", version, cell, epoch }` (`N = 2`, `N - 1 = 1`),
       `Frame` (`len <= 16 MiB`, RFC 3720 CRC-32C framing only), `Tag`, `CellMacKey` (redacted `Debug`, kept
       outside segment files), `CommittedHead` (keyed BLAKE3 MAC), `EpochHandover` (keyed BLAKE3 MAC authorizing
-      new writer epoch and fencing stale epochs), `Anchor` (`FMT-ANCHOR-1`).
+      new writer epoch and fencing stale epochs), `Anchor` (`FMT-ANCHOR-1`, `FMT_ANCHOR_MAGIC = b"FDAN"`, `N = 1`,
+      `N - 1 = 0`, bounded `MAX_ANCHOR_ENTRIES = 64`).
     - Register-before-resolve payloads (`INV-P4`): `RegistrationPayload` (`b"FDRG"`) and `ResolutionPayload`
       (`b"FDRS"`), enforced directly on `LedgerWriter::append` and `append_supersede` (`220`, `221`, `230`).
-    - `FMT-OPJ-1` cross-cell operation journal & commit sequencer (`ADR-LEDGER-07`, `INV-LEDGER-7`):
+    - `FMT-OPJ-1` (`b"FDOP"`, `N = 1`, `N - 1 = 0`) cross-cell operation journal & commit sequencer (`ADR-LEDGER-07`, `INV-LEDGER-7`):
       `OperationId`, `InvariantScopeId`, `BudgetLeaseId`, `CommitDecision`, `OperationJournalEntry` in `CELL-OPJ`,
       `PlannedCellWrite`, `PlannedOpEnvelope`, `BudgetSequencer`, `CommitSequencer` (`snapshot_read_vector`,
       `submit`, `submit_with_crash_after_publishes`, `recover_and_republish`).
@@ -131,7 +132,22 @@
       `compute_randomized_pit_exact`, `evaluate_decision_value_ka_dc_50`, byte-identical
       `render_appendix_d16_markdown`, and selection/shared-void-mask audit (`audit_selection_cohort`,
       `validate_selection_skill_statement`, `evaluate_shared_void_mask_cohort`, enforcing `229 SkillClaimWording`).
-- **Planned later M0 modules (BD-034, BD-042):** frozen format goldens and witnessed SCI KPI-vector registration.
+  - `fdcare-ledger::cert` (`BD-034`, `FMT-CERT-1`, `ADR-LEDGER-03`, `INV-DET-1`, sans-I/O `Exact`):
+    - `FMT_CERT_MAGIC = b"FDCT"`, `FMT_CERT_VERSION = 1` (`N = 1`, `N - 1 = 0`), `MAX_CERT_KERNELS = 128`,
+      `MAX_CERT_STRING_BYTES = 1_024`, `Certificate { inputs, code_rev, toolchain, target, seed_plan, class,
+      kernels, output }`, `CertificateRefusal` (refuses `DeterminismClass::ThreadVariant` with `241
+      DeterminismClassInsufficient`, malformed/oversized frames with `235 DigestMismatch`),
+      `Certificate::encode_canonical`, `to_canonical_bytes`, `to_v0_bytes_for_compat_test`, `decode_canonical`
+      (bounded allocation verified before `Vec::with_capacity`, sorted unique kernels), `certificate_digest`.
+  - `fdcare-ledger::formats` (`BD-034`, `golden:formats-m0`, `ADR-LEDGER-03`, `ADR-LEDGER-09`, sans-I/O `Exact`):
+    - `FROZEN_M0_BINARY_FORMATS` (12 binary M0 formats and their 12 `fuzz:fmt-*-1` targets: `FMT-LEDGER-1`,
+      `FMT-CAS-1`, `FMT-ANCHOR-1`, `FMT-WITNESS-1`, `FMT-CERT-1`, `FMT-OPJ-1`, `FMT-FCST-1`, `FMT-TAPE-1`,
+      `FMT-SCALAR-1`, `FMT-SEALER-1`, `FMT-CLAIM-1`, `FMT-SUPP-CELL-1`), `FormatVector`, `FormatGoldenBundle`
+      (`render_golden_toml`, `source_digest`, `schema_digest`), `build_all_frozen_binary_bundles`,
+      `verify_pinned_golden_toml`, `verify_bd034_scalar_fixtures`, `FuzzReport`, `run_all_binary_fuzzers`
+      (Philox4x32-10 bounded zero-panic fuzzer per binary decoder), `FormatTraceEvent`, `FormatTraceSink`,
+      `VecFormatTraceSink`, `FormatVerifyError`.
+- **Planned later M0 modules (BD-042):** witnessed SCI KPI-vector registration.
 - **Determinism class:** `Exact` / `BitwisePortable` hash-chain, Merkle CAS, OPJ, and replay serialization using
   lifted BLAKE3 (`L-01`).
 
@@ -249,6 +265,8 @@
   cell and keeps bytes untouched; fix: `never repaired in place; fdcare ledger verify --cell <cell>`.
 - `FDCARE-REF-236` (`ReplayDivergence`, exit `8`): replay output digest diverged at the same anchor; fix:
   `shows the first diverging kernel and its class`.
+- `FDCARE-REF-241` (`DeterminismClassInsufficient`, exit `3`): `FMT-CERT-1` certificate constructed or decoded with
+  `DeterminismClass::ThreadVariant` (`INV-DET-1`); fix: `re-run in the required class, or use stored outputs`.
 - `FDCARE-REF-243` (`ProjectionAsAuthority`, exit `3`): rebuildable projection consulted directly as truth; fix:
   `cite the ledger record and high-water mark`.
 - `FDCARE-REF-244` (`CrossWorldMerge`, exit `3`): cross-world append or segment merge; fix:
@@ -293,6 +311,12 @@
 - `GATE-SCORE-01` (`BD-219`) certifies exact fixed-point/rational scoring domain admission (`228`), zero
   post-resolution clipping/saturation, byte-identical Appendix D.16 regeneration, and selection/shared-void-mask
   wording (`229`); it makes no claim about all-county forecasting skill where any cell is void/suppressed.
+- `golden:formats-m0` (`BD-034`, `ADR-LEDGER-03`) certifies byte-exact canonical encoding, N/N-1 decoding,
+  malformed-input refusal, bounded allocation, zero `serde` in binary-format crates, and zero-panic bounded Philox
+  fuzzing across the 12 frozen M0 binary formats (`FMT-LEDGER-1`, `FMT-CAS-1`, `FMT-ANCHOR-1`, `FMT-WITNESS-1`,
+  `FMT-CERT-1`, `FMT-OPJ-1`, `FMT-FCST-1`, `FMT-TAPE-1`, `FMT-SCALAR-1`, `FMT-SEALER-1`, `FMT-CLAIM-1`,
+  `FMT-SUPP-CELL-1`); it does not certify formats marked `pending` or `draft` in `registries/formats.toml` until
+  their owning beads register and freeze them.
 - Direct-identifier ingress scanning is a defense-in-depth register guard and does not certify statistical
   anonymization (which requires a recorded re-identification assessment per `ADR-LEDGER-06`).
 
@@ -308,7 +332,7 @@
 
 - **Verbs:** None directly (library crate; surfaced by `fdcare-cli` ledger/tape/replay verbs in BD-058).
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-LEDGER-01`, `GATE-ANCHOR-01`,
-  `GATE-TAPE-01`, `GATE-SCORE-01`, `GATE-SCALAR-01`, `GATE-AS-RUN-01(a)`.
+  `GATE-TAPE-01`, `GATE-SCORE-01`, `GATE-SCALAR-01`, `GATE-AS-RUN-01(a)`, `golden:formats-m0` (`xtask freeze-formats --check`).
 
 ## Split or Retirement Condition
 

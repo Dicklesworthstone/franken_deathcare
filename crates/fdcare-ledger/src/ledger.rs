@@ -53,8 +53,19 @@ pub const SEQ_EMPTY_CELL: u64 = u64::MAX;
 
 /// Magic bytes for `FMT-OPJ-1` operation journal entries in `CELL-OPJ` (ADR-LEDGER-07).
 pub const FMT_OPJ_MAGIC: [u8; 4] = *b"FDOP";
-/// Canonical version for `FMT-OPJ-1`.
+/// Canonical version for `FMT-OPJ-1` (`N = 1`).
 pub const FMT_OPJ_VERSION: u16 = 1;
+/// Previous canonical version `N - 1` accepted by the `FMT-OPJ-1` reader (ADR-LEDGER-03).
+pub const FMT_OPJ_VERSION_PREV: u16 = 0;
+
+/// Canonical magic bytes for `FMT-ANCHOR-1` (`Anchor`, plan §12.4).
+pub const FMT_ANCHOR_MAGIC: [u8; 4] = *b"FDAN";
+/// Canonical version for `FMT-ANCHOR-1` (`N = 1`).
+pub const FMT_ANCHOR_VERSION: u16 = 1;
+/// Previous canonical version `N - 1` accepted by the `FMT-ANCHOR-1` reader (ADR-LEDGER-03).
+pub const FMT_ANCHOR_VERSION_PREV: u16 = 0;
+/// Maximum cell entries in one `FMT-ANCHOR-1` anchor (bounded allocation, ADR-LEDGER-03).
+pub const MAX_ANCHOR_ENTRIES: usize = 64;
 
 /// Magic bytes for canonical `RecordKind::Registration` payloads (INV-P4).
 pub const FMT_REG_MAGIC: [u8; 4] = *b"FDRG";
@@ -1488,6 +1499,135 @@ impl Anchor {
             detail: format!("failed to encode FMT-ANCHOR-1: {e}"),
         })
     }
+
+    /// Append canonical `FMT-ANCHOR-1` little-endian binary bytes to `out`:
+    /// `b"FDAN" || version(u16 LE) || count(u32 LE) || (cell_tag(u8) || seq(u64 LE) || digest(32B))*`.
+    ///
+    /// Entries are validated to be strictly sorted by `CellId`, duplicate-free, bounded by
+    /// [`MAX_ANCHOR_ENTRIES`], and carrying non-zero digests.
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) -> Result<(), LedgerRefusal> {
+        if self.0.len() > MAX_ANCHOR_ENTRIES {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!(
+                    "FMT-ANCHOR-1 entry count {} exceeds max {MAX_ANCHOR_ENTRIES}",
+                    self.0.len()
+                ),
+            });
+        }
+        let mut prev_cell: Option<CellId> = None;
+        for &(cell, _, digest) in &self.0 {
+            if let Some(prev) = prev_cell
+                && cell <= prev
+            {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: format!(
+                        "FMT-ANCHOR-1 entries must be strictly sorted and unique by cell ({prev:?} >= {cell:?})"
+                    ),
+                });
+            }
+            if digest.as_bytes().iter().all(|&b| b == 0) {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: format!("FMT-ANCHOR-1 cell {cell:?} digest must be non-zero"),
+                });
+            }
+            prev_cell = Some(cell);
+        }
+        let count_u32 = u32::try_from(self.0.len()).map_err(|_| LedgerRefusal::InvalidInput {
+            detail: "FMT-ANCHOR-1 count exceeds u32::MAX".to_string(),
+        })?;
+        out.extend_from_slice(&FMT_ANCHOR_MAGIC);
+        out.extend_from_slice(&FMT_ANCHOR_VERSION.to_le_bytes());
+        encode_u32(count_u32, out);
+        for &(cell, seq, digest) in &self.0 {
+            out.push(cell.tag());
+            encode_u64(seq, out);
+            digest.encode_canonical(out);
+        }
+        Ok(())
+    }
+
+    /// Encode to standalone canonical `FMT-ANCHOR-1` bytes (`b"FDAN" || v1 || ...`).
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, LedgerRefusal> {
+        let mut out = Vec::with_capacity(10 + self.0.len() * 41);
+        self.encode_canonical(&mut out)?;
+        Ok(out)
+    }
+
+    /// Encode using version `N - 1` (`0`) solely for N/N-1 backwards-compatibility testing.
+    pub fn to_v0_bytes_for_compat_test(&self) -> Result<Vec<u8>, LedgerRefusal> {
+        let mut bytes = self.to_canonical_bytes()?;
+        bytes[4..6].copy_from_slice(&FMT_ANCHOR_VERSION_PREV.to_le_bytes());
+        Ok(bytes)
+    }
+
+    /// Decode canonical `FMT-ANCHOR-1` bytes (accepting `N = 1` and `N - 1 = 0`), enforcing
+    /// bounded allocation BEFORE allocating, strict ascending `CellId` order (rejecting
+    /// reordered or duplicate entries), non-zero digests, and zero trailing bytes.
+    pub fn decode_canonical(input: &[u8]) -> Result<Self, LedgerRefusal> {
+        if input.len() < 10 || input[0..4] != FMT_ANCHOR_MAGIC {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "invalid FMT-ANCHOR-1 magic (expected FDAN)".to_string(),
+            });
+        }
+        let (ver, rest) = decode_u16(&input[4..])?;
+        if ver != FMT_ANCHOR_VERSION && ver != FMT_ANCHOR_VERSION_PREV {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!(
+                    "unsupported FMT-ANCHOR-1 version {ver} (supported: {FMT_ANCHOR_VERSION_PREV}..={FMT_ANCHOR_VERSION})"
+                ),
+            });
+        }
+        let (count_u32, mut rest) = decode_u32(rest)?;
+        let count = usize::try_from(count_u32).map_err(|_| LedgerRefusal::InvalidInput {
+            detail: "FMT-ANCHOR-1 count overflows usize".to_string(),
+        })?;
+        if count > MAX_ANCHOR_ENTRIES {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!(
+                    "FMT-ANCHOR-1 entry count {count} exceeds bound {MAX_ANCHOR_ENTRIES}"
+                ),
+            });
+        }
+        let needed_bytes = count
+            .checked_mul(41)
+            .ok_or_else(|| LedgerRefusal::InvalidInput {
+                detail: "FMT-ANCHOR-1 byte size overflow".to_string(),
+            })?;
+        if rest.len() != needed_bytes {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!(
+                    "FMT-ANCHOR-1 payload length {} != expected {needed_bytes} for {count} entries",
+                    rest.len()
+                ),
+            });
+        }
+        let mut entries = Vec::with_capacity(count);
+        let mut prev_cell: Option<CellId> = None;
+        for _ in 0..count {
+            let (tag, next) = decode_u8(rest)?;
+            let cell = CellId::from_tag(tag)?;
+            if let Some(prev) = prev_cell
+                && cell <= prev
+            {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: format!(
+                        "FMT-ANCHOR-1 entries out of canonical order or duplicated ({prev:?} >= {cell:?})"
+                    ),
+                });
+            }
+            let (seq, next) = decode_u64(next)?;
+            let (digest, next) = decode_digest32(next)?;
+            if digest.as_bytes().iter().all(|&b| b == 0) {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: format!("FMT-ANCHOR-1 cell {cell:?} digest must be non-zero"),
+                });
+            }
+            entries.push((cell, seq, digest));
+            prev_cell = Some(cell);
+            rest = next;
+        }
+        Ok(Self(entries))
+    }
 }
 
 // ============================================================================
@@ -2141,7 +2281,14 @@ impl OperationJournalEntry {
         Ok(out)
     }
 
-    /// Decode from canonical `FMT-OPJ-1` bytes.
+    /// Encode using version `N - 1` (`0`) solely for N/N-1 backwards-compatibility testing.
+    pub fn to_v0_bytes_for_compat_test(&self) -> Result<Vec<u8>, LedgerRefusal> {
+        let mut bytes = self.to_canonical_bytes()?;
+        bytes[4..6].copy_from_slice(&FMT_OPJ_VERSION_PREV.to_le_bytes());
+        Ok(bytes)
+    }
+
+    /// Decode from canonical `FMT-OPJ-1` bytes (accepting `N = 1` and `N - 1 = 0`).
     pub fn decode_canonical(input: &[u8]) -> Result<Self, LedgerRefusal> {
         if input.len() < 6 || input[0..4] != FMT_OPJ_MAGIC {
             return Err(LedgerRefusal::InvalidInput {
@@ -2149,9 +2296,11 @@ impl OperationJournalEntry {
             });
         }
         let (ver, rest) = decode_u16(&input[4..])?;
-        if ver != FMT_OPJ_VERSION {
+        if ver != FMT_OPJ_VERSION && ver != FMT_OPJ_VERSION_PREV {
             return Err(LedgerRefusal::InvalidInput {
-                detail: format!("unsupported FMT-OPJ-1 version {ver}"),
+                detail: format!(
+                    "unsupported FMT-OPJ-1 version {ver} (supported: {FMT_OPJ_VERSION_PREV}..={FMT_OPJ_VERSION})"
+                ),
             });
         }
         let (op_d, rest) = decode_digest32(rest)?;

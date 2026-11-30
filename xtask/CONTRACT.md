@@ -44,7 +44,7 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp05`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp05`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -117,6 +117,17 @@
     §10.4 lanes, paused StatCan `Stale` read exit `4`, synthetic release resolution from first capture, bit-identical
     `CELL-FCST` + `CELL-TAPE` replay, and negative defect checks raising `221`, `226`, `228`, `230`, `234`, `238`,
     `247`).
+  - `formats` (`xtask/src/formats.rs`, `BD-034`, `ADR-LEDGER-03`, `golden:formats-m0`, `e2e:formats-freeze`):
+    `DEFAULT_FORMATS_LOG_RELPATH`, `FORMATS_REGISTRY_RELPATH`, `FORMATS_GOLDENS_RELDIR`,
+    `FORMATS_MANIFEST_RELPATH`, `FROZEN_M0_TEXT_FORMATS`, `BINARY_FORMAT_CRATES`, `PERSISTED_FORMAT_CRATES`,
+    `APPENDIX_K_FORMAT_IDS`, `NEGATIVE_FORMAT_DEFECT_CASES`, `FormatFreezeViolation`, `FormatRegistryRow`,
+    `FormatMigrationRow`, `FormatFreezeLogRecord`, `FreezeFormatsOptions`, `FreezeFormatsReport`,
+    `validate_text_format_payload`, `check_serde_absent_from_binary_crates`, `check_no_sibling_persisted_types`,
+    `check_frozen_formats`, `render_formats_table`, `execute_freeze_formats_subcommand`,
+    `execute_formats_subcommand` (verifies all 63 Appendix K `FMT-*` entries in `registries/formats.toml`, 12
+    frozen binary + 7 frozen text/registry goldens, `N+1` migration rules, exact binary-decoder <-> `fuzz:<format>`
+    list equality, bounded fuzzing, `FMT-SCALAR-1` fixtures, zero `serde` in binary crates, zero sibling persisted
+    types, `--strict-no-pending` for BD-064 M0 exit, and structured JSONL to `target/test-logs/formats-freeze.jsonl`).
   - `scalar` (`xtask/src/scalar.rs`, `BD-220`, `GATE-SCALAR-01`, `FMT-SCALAR-1`, `OPEN-DET-2`,
     `e2e:scalar-goldens`): `execute_check_scalar_subcommand` (executes the `fdcare-ledger::scalar` cross-decoder
     golden corpus on the live host, cross-checks real `aarch64-darwin` and `x86_64-linux` golden snapshots, verifies
@@ -279,7 +290,9 @@
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01`
   (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`anchor`, `e2e:anchor`,
   `target/test-logs/anchor.jsonl`), `GATE-TAPE-01` (`tape-register`, `e2e:tape-register`,
-  `target/test-logs/tape-register.jsonl`), `GATE-SCALAR-01` (`check-scalar`, `e2e:scalar-goldens`,
+  `target/test-logs/tape-register.jsonl`), `golden:formats-m0` (`freeze-formats --check`, `formats`,
+  `e2e:formats-freeze`, `goldens/formats/manifest.toml`, `target/test-logs/formats-freeze.jsonl`),
+  `GATE-SCALAR-01` (`check-scalar`, `e2e:scalar-goldens`,
   `target/test-logs/scalar-goldens.jsonl`), `GATE-AS-RUN-01` (`check-features`, `e2e:check-features`,
   `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-ENV-DC-01`
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,

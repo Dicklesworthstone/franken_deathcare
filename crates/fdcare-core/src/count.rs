@@ -41,6 +41,9 @@ pub const FMT_SUPP_CELL_MAGIC: [u8; 4] = *b"FDSC";
 /// Current canonical format version for `FMT-SUPP-CELL-1` (ADR-LEDGER-03).
 pub const FMT_SUPP_CELL_VERSION: u16 = 1;
 
+/// Previous canonical format version `N - 1` accepted by the `FMT-SUPP-CELL-1` reader (ADR-LEDGER-03).
+pub const FMT_SUPP_CELL_VERSION_PREV: u16 = 0;
+
 /// Project lower bound for WONDER sub-national suppressed cells (`INV-SUP-2`).
 ///
 /// The historical `[1, 9]` rule quoted by E321 is intentionally NOT used; the
@@ -321,6 +324,13 @@ impl CountCell {
         Ok(out)
     }
 
+    /// Encode using version `N - 1` (`0`) solely for N/N-1 backwards-compatibility testing.
+    pub fn to_v0_bytes_for_compat_test(&self) -> Result<Vec<u8>, CountError> {
+        let mut bytes = self.to_canonical_bytes()?;
+        bytes[4..6].copy_from_slice(&FMT_SUPP_CELL_VERSION_PREV.to_le_bytes());
+        Ok(bytes)
+    }
+
     /// Compute the BLAKE3 digest of this cell's canonical `FMT-SUPP-CELL-1` bytes.
     pub fn canonical_digest(&self) -> Result<Digest32, CountError> {
         let bytes = self.to_canonical_bytes()?;
@@ -347,10 +357,10 @@ impl CountCell {
             });
         }
         let version = u16::from_le_bytes([input[4], input[5]]);
-        if version != FMT_SUPP_CELL_VERSION {
+        if version != FMT_SUPP_CELL_VERSION && version != FMT_SUPP_CELL_VERSION_PREV {
             return Err(CountError::CanonicalDecode {
                 detail: format!(
-                    "unsupported FMT-SUPP-CELL-1 version {version} (expected {FMT_SUPP_CELL_VERSION})"
+                    "unsupported FMT-SUPP-CELL-1 version {version} (supported: {FMT_SUPP_CELL_VERSION_PREV}..={FMT_SUPP_CELL_VERSION})"
                 ),
             });
         }

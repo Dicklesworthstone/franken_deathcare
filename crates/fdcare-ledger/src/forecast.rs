@@ -183,8 +183,10 @@ use crate::tape::{
 
 /// Canonical magic bytes for `FMT-FCST-1` (`ForecastRecord`, plan §10.6, §12.4).
 pub const FMT_FCST_MAGIC: [u8; 4] = *b"FDFC";
-/// Canonical version for `FMT-FCST-1`.
+/// Canonical version for `FMT-FCST-1` (`N = 1`).
 pub const FMT_FCST_VERSION: u16 = 1;
+/// Previous canonical version `N - 1` accepted by the `FMT-FCST-1` reader (ADR-LEDGER-03).
+pub const FMT_FCST_VERSION_PREV: u16 = 0;
 
 /// Canonical magic bytes for `FMT-WITN-1` (`CommittedWitness` on `CELL-FCST`).
 pub const FMT_WITN_MAGIC: [u8; 4] = *b"FDWT";
@@ -2364,7 +2366,14 @@ impl ForecastRecord {
         Ok(out)
     }
 
-    /// Decode from canonical `FMT-FCST-1` little-endian bytes.
+    /// Encode using version `N - 1` (`0`) solely for N/N-1 backwards-compatibility testing.
+    pub fn to_v0_bytes_for_compat_test(&self) -> Result<Vec<u8>, ForecastRefusal> {
+        let mut bytes = self.to_canonical_bytes()?;
+        bytes[4..6].copy_from_slice(&FMT_FCST_VERSION_PREV.to_le_bytes());
+        Ok(bytes)
+    }
+
+    /// Decode from canonical `FMT-FCST-1` little-endian bytes (accepting `N = 1` and `N - 1 = 0`).
     pub fn decode_canonical(input: &[u8]) -> Result<Self, ForecastRefusal> {
         if input.len() < 6 || input[0..4] != FMT_FCST_MAGIC {
             return Err(ForecastRefusal::NonCanonicalScalar {
@@ -2374,10 +2383,12 @@ impl ForecastRecord {
         }
         let (ver, rest) =
             decode_u16_le(&input[4..], "fmt_fcst_version").map_err(map_tape_decode)?;
-        if ver != FMT_FCST_VERSION {
+        if ver != FMT_FCST_VERSION && ver != FMT_FCST_VERSION_PREV {
             return Err(ForecastRefusal::NonCanonicalScalar {
                 field: "fmt_fcst_version".to_string(),
-                detail: format!("unsupported FMT-FCST-1 version {ver}"),
+                detail: format!(
+                    "unsupported FMT-FCST-1 version {ver} (supported: {FMT_FCST_VERSION_PREV}..={FMT_FCST_VERSION})"
+                ),
             });
         }
         let (question, rest) = QuestionId::decode_canonical(rest).map_err(map_tape_decode)?;

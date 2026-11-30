@@ -44,13 +44,17 @@ use crate::replay::ReplayKernel;
 
 /// Canonical magic bytes for `FMT-TAPE-1` (`TapeEntry`, plan §10.6, §12.4).
 pub const FMT_TAPE_MAGIC: [u8; 4] = *b"FDTP";
-/// Canonical version for `FMT-TAPE-1`.
+/// Canonical version for `FMT-TAPE-1` (`N = 1`).
 pub const FMT_TAPE_VERSION: u16 = 1;
+/// Previous canonical version `N - 1` accepted by the `FMT-TAPE-1` reader (ADR-LEDGER-03).
+pub const FMT_TAPE_VERSION_PREV: u16 = 0;
 
 /// Canonical magic bytes for `FMT-RESL-1` (`Resolution`, plan §10.6).
 pub const FMT_RESL_MAGIC: [u8; 4] = *b"FDLR";
-/// Canonical version for `FMT-RESL-1`.
+/// Canonical version for `FMT-RESL-1` (`N = 1`).
 pub const FMT_RESL_VERSION: u16 = 1;
+/// Previous canonical version `N - 1` accepted by the `FMT-RESL-1` reader (ADR-LEDGER-03).
+pub const FMT_RESL_VERSION_PREV: u16 = 0;
 
 /// Non-refusal CLI exit code for reading a stale lane (`ADR-GUARD-03`, §10.7, `GATE-TAPE-01 (d)`).
 pub const STALE_READ_EXIT_CODE: u8 = 4;
@@ -921,7 +925,15 @@ impl TapeEntry {
         Ok(out)
     }
 
-    /// Decode from canonical `FMT-TAPE-1` little-endian bytes, rejecting malformed or trailing bytes.
+    /// Encode using version `N - 1` (`0`) solely for N/N-1 backwards-compatibility testing.
+    pub fn to_v0_bytes_for_compat_test(&self) -> Result<Vec<u8>, TapeRefusal> {
+        let mut bytes = self.to_canonical_bytes()?;
+        bytes[4..6].copy_from_slice(&FMT_TAPE_VERSION_PREV.to_le_bytes());
+        Ok(bytes)
+    }
+
+    /// Decode from canonical `FMT-TAPE-1` little-endian bytes (accepting `N = 1` and `N - 1 = 0`),
+    /// rejecting malformed or trailing bytes.
     pub fn decode_canonical(input: &[u8]) -> Result<Self, TapeRefusal> {
         if input.len() < 6 || input[0..4] != FMT_TAPE_MAGIC {
             return Err(TapeRefusal::InvalidTapeRecord {
@@ -930,10 +942,12 @@ impl TapeEntry {
             });
         }
         let (ver, rest) = decode_u16_le(&input[4..], "fmt_tape_version")?;
-        if ver != FMT_TAPE_VERSION {
+        if ver != FMT_TAPE_VERSION && ver != FMT_TAPE_VERSION_PREV {
             return Err(TapeRefusal::InvalidTapeRecord {
                 field: "fmt_tape_version".to_string(),
-                detail: format!("unsupported FMT-TAPE-1 version {ver}"),
+                detail: format!(
+                    "unsupported FMT-TAPE-1 version {ver} (supported: {FMT_TAPE_VERSION_PREV}..={FMT_TAPE_VERSION})"
+                ),
             });
         }
         let (src_s, rest) = decode_str_le(rest, "tape_entry.source", 256)?;
@@ -1142,10 +1156,12 @@ impl Resolution {
             });
         }
         let (ver, rest) = decode_u16_le(&input[4..], "fmt_resl_version")?;
-        if ver != FMT_RESL_VERSION {
+        if ver != FMT_RESL_VERSION && ver != FMT_RESL_VERSION_PREV {
             return Err(TapeRefusal::InvalidTapeRecord {
                 field: "fmt_resl_version".to_string(),
-                detail: format!("unsupported FMT-RESL-1 version {ver}"),
+                detail: format!(
+                    "unsupported FMT-RESL-1 version {ver} (supported: {FMT_RESL_VERSION_PREV}..={FMT_RESL_VERSION})"
+                ),
             });
         }
         let (question, rest) = QuestionId::decode_canonical(rest)?;

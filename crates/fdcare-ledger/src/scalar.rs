@@ -41,8 +41,10 @@ use crate::ledger::{CellId, LedgerTraceEvent, TraceSink};
 
 /// Canonical magic bytes for `FMT-SCALAR-1` binary payloads (`ADR-LEDGER-09`).
 pub const FMT_SCALAR_MAGIC: [u8; 4] = *b"FDSC";
-/// Canonical version for `FMT-SCALAR-1`.
+/// Canonical version for `FMT-SCALAR-1` (`N = 1`).
 pub const FMT_SCALAR_VERSION: u16 = 1;
+/// Previous canonical version `N - 1` accepted by the `FMT-SCALAR-1` reader (ADR-LEDGER-03).
+pub const FMT_SCALAR_VERSION_PREV: u16 = 0;
 
 /// Hard default allocation ceiling for bounded scalar decoders (`ADR-LEDGER-09`).
 pub const MAX_SCALAR_ALLOC_BYTES: usize = 65_536;
@@ -1163,6 +1165,13 @@ impl ScalarValue {
         Ok(out)
     }
 
+    /// Encode using version `N - 1` (`0`) solely for N/N-1 backwards-compatibility testing.
+    pub fn to_v0_binary_for_compat_test(&self) -> Result<Vec<u8>, ScalarRefusal> {
+        let mut bytes = self.to_canonical_binary()?;
+        bytes[4..6].copy_from_slice(&FMT_SCALAR_VERSION_PREV.to_le_bytes());
+        Ok(bytes)
+    }
+
     /// Encode to canonical `FMT-SCALAR-1` lossless text form (hex-float + exact i128 decimal).
     pub fn to_canonical_text(&self) -> Result<String, ScalarRefusal> {
         self.validate("scalar")?;
@@ -1231,11 +1240,13 @@ impl ScalarValue {
             ));
         }
         let ver = u16::from_le_bytes([input[4], input[5]]);
-        if ver != FMT_SCALAR_VERSION {
+        if ver != FMT_SCALAR_VERSION && ver != FMT_SCALAR_VERSION_PREV {
             return Err(ScalarRefusal::new(
                 field,
                 ScalarRule::WireFormat,
-                format!("unsupported FMT-SCALAR-1 version {ver}"),
+                format!(
+                    "unsupported FMT-SCALAR-1 version {ver} (supported: {FMT_SCALAR_VERSION_PREV}..={FMT_SCALAR_VERSION})"
+                ),
             ));
         }
         let tag = input[6];

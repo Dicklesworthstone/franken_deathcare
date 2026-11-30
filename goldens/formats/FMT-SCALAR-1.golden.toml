@@ -1,0 +1,152 @@
+# Frozen format golden fixture (`golden:formats-m0`, ADR-LEDGER-03, BD-034).
+# Generated from the real encoder. Never edit bytes in place; a wire change requires N+1 + migration.
+
+[format]
+id = "FMT-SCALAR-1"
+owner_section = "§12.3"
+owning_bead = "BD-220"
+version = 1
+n_minus_1_version = 0
+kind = "binary"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::scalar"
+fuzz_target = "fuzz:fmt-scalar-1"
+schema_signature = "ScalarValue(FDSC,v1/v0,tag:u8,finite_f64_le_bits_no_ftz|i128_le|bound|interval|ordered_quantiles|proper_categorical_sum1;text=hex-float+exact-i128-decimal)"
+schema_digest = "fc075cc2218359cdbb4176c13c41b48388a91d4c7d27946ba453e7ca896f2236"
+source_digest = "757aeecf0a96205817ef7359caf62e8653b313bafbfda872f82cb294ec743b43"
+vector_count = 15
+
+[[vector]]
+name = "minimal"
+kind = "minimal"
+expect_ok = true
+byte_len = 15
+blake3 = "03171d01d4318d4e02c23e62248d1e9701fda285ccd8bf1501825b9885e09613"
+hex = "464453430100000000000000000000"
+note = "canonical +0.0 (from -0.0 canonicalization)"
+
+[[vector]]
+name = "typical"
+kind = "typical"
+expect_ok = true
+byte_len = 41
+blake3 = "599a096e1446d8c780c4ca0f755fea94f80100fb22dc74a8a6abd3df344fb90f"
+hex = "4644534301000403000000e803000000000000f83f8813000000000000024028230000000000001340"
+note = "ordered proper quantiles (q10, q50, q90)"
+
+[[vector]]
+name = "boundary"
+kind = "boundary"
+expect_ok = true
+byte_len = 15
+blake3 = "3de602000e2eb080bbda18eaa862063a05d22da2765aa587a4c9ddbe9a7180a8"
+hex = "464453430100000100000000000000"
+note = "smallest positive subnormal 0x0000000000000001 preserved bit-exactly"
+
+[[vector]]
+name = "boundary_i128_min"
+kind = "boundary"
+expect_ok = true
+byte_len = 23
+blake3 = "9a706b9607d89629be3fcc79b4803348318280d056e4e7fcb668d6670f75fa50"
+hex = "4644534301000100000000000000000000000000000080"
+note = "i128::MIN exact binary scalar"
+
+[[vector]]
+name = "n_minus_1"
+kind = "n_minus_1"
+expect_ok = true
+byte_len = 41
+blake3 = "dadfb9eb59e8ebdf6208e1a59fad630f32e6bb6d9abbbb50841a6787e7e46852"
+hex = "4644534300000403000000e803000000000000f83f8813000000000000024028230000000000001340"
+note = "N-1 v0 ScalarValue compat"
+
+[[vector]]
+name = "malformed_bad_magic"
+kind = "malformed"
+expect_ok = false
+byte_len = 15
+blake3 = "090aa8e25c3a8b25b74a34a6429778a08430598d2e1467898950218f04f1cf6f"
+hex = "4e4f53430100000000000000000000"
+note = "bad FDSC magic"
+
+[[vector]]
+name = "malformed_unknown_version"
+kind = "malformed"
+expect_ok = false
+byte_len = 15
+blake3 = "d23b6d326c90f598dacae08c141d65ca3401cb4eb1edff17d5b0d8b8bb3834e4"
+hex = "464453430200000000000000000000"
+note = "unknown version N+1 (=2)"
+
+[[vector]]
+name = "malformed_nan"
+kind = "malformed"
+expect_ok = false
+byte_len = 15
+blake3 = "b27536b1a80d1d7eabe45663560130657faf527f9f0983fe8b8bb9885fe50400"
+hex = "46445343010000000000000000f87f"
+note = "NaN refused 248"
+
+[[vector]]
+name = "malformed_pos_inf"
+kind = "malformed"
+expect_ok = false
+byte_len = 15
+blake3 = "f89ec0f5ddd977d18e2507b3b1c4786f1db5efd6dfd27ea25011aaee21bfc397"
+hex = "46445343010000000000000000f07f"
+note = "+infinity refused 248"
+
+[[vector]]
+name = "malformed_neg_inf"
+kind = "malformed"
+expect_ok = false
+byte_len = 15
+blake3 = "3aa169a34bc3d4824e5047435708e99cc9e4c3adf56ba283b80764e6ef55045a"
+hex = "46445343010000000000000000f0ff"
+note = "-infinity refused 248"
+
+[[vector]]
+name = "malformed_neg_zero_reject"
+kind = "malformed"
+expect_ok = false
+byte_len = 15
+blake3 = "461711dedefb2986aac3e8ddd8c9b4fb144b60806ace18b736afcf258b447046"
+hex = "464453430100000000000000000080"
+note = "-0.0 refused 248 under SignedZeroPolicy::Reject"
+
+[[vector]]
+name = "malformed_unordered_quantiles"
+kind = "malformed"
+expect_ok = false
+byte_len = 31
+blake3 = "9e91abef7df909e36d86d238abff658337727a52251b6932d505cc409fa31581"
+hex = "464453430100040200000028230000000000001340e803000000000000f83f"
+note = "unordered quantiles refused 248"
+
+[[vector]]
+name = "malformed_prob_sum_1_01"
+kind = "malformed"
+expect_ok = false
+byte_len = 27
+blake3 = "af173003dd27810c6e258f957c18b57a447687885c1e1b529cd2c46bc76569f9"
+hex = "464453430100050200000052b81e85eb51e03f000000000000e03f"
+note = "probabilities summing to 1.01 refused 248"
+
+[[vector]]
+name = "malformed_oversized_length"
+kind = "malformed"
+expect_ok = false
+byte_len = 11
+blake3 = "ca22ecf05bab7175fd09ed457a0aeffdd595b6aa53a67573c7fe1fb67ba5c2af"
+hex = "46445343010004ffffffff"
+note = "u32::MAX length bomb refused 248 before allocation"
+
+[[vector]]
+name = "malformed_trailing_byte"
+kind = "malformed"
+expect_ok = false
+byte_len = 16
+blake3 = "d3c18e6dccf75dbbb3b31e3b889263bf1c1f21d808073aeafc432b81f4429232"
+hex = "46445343010000000000000000000000"
+note = "trailing byte refused 248"

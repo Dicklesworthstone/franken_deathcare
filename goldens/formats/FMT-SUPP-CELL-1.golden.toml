@@ -1,0 +1,107 @@
+# Frozen format golden fixture (`golden:formats-m0`, ADR-LEDGER-03, BD-034).
+# Generated from the real encoder. Never edit bytes in place; a wire change requires N+1 + migration.
+
+[format]
+id = "FMT-SUPP-CELL-1"
+owner_section = "§32.4"
+owning_bead = "BD-305"
+version = 1
+n_minus_1_version = 0
+kind = "binary"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::count"
+fuzz_target = "fuzz:fmt-supp-cell-1"
+schema_signature = "CountCell(FDSC,v1/v0,tag:u8,Exact(u64)|Suppressed(lo:u64<=hi:u64,wonder=[0,9])|MissingShutdown|Unavailable)"
+schema_digest = "17063d93f8617c0520715acc5edfb91ca6f801e6b5e9a960501a8709943f559a"
+source_digest = "aaeff6e85a67fc171e22b946a4f03f5da38c65308e5b983934fa3237d62ca55b"
+vector_count = 10
+
+[[vector]]
+name = "minimal"
+kind = "minimal"
+expect_ok = true
+byte_len = 7
+blake3 = "950741bf7f129d779c5f492f00d87a5e320ff9951e23debdfc5a799f630d1d4a"
+hex = "46445343010002"
+note = "CountCell::MissingShutdown"
+
+[[vector]]
+name = "typical"
+kind = "typical"
+expect_ok = true
+byte_len = 23
+blake3 = "6085275ab6770973ee1929ba2d9200e17e074e57be566d2a215a1feb39e7a95d"
+hex = "4644534301000100000000000000000900000000000000"
+note = "WONDER suppressed CountCell [0, 9]"
+
+[[vector]]
+name = "boundary"
+kind = "boundary"
+expect_ok = true
+byte_len = 15
+blake3 = "458f23003891b156f156fb0240782f6a7c082a328d2643dedc7059c9c42f548d"
+hex = "46445343010000ffffffffffffffff"
+note = "CountCell::Exact(u64::MAX)"
+
+[[vector]]
+name = "n_minus_1"
+kind = "n_minus_1"
+expect_ok = true
+byte_len = 23
+blake3 = "9ddb17a2c474fa00274f944a9bfb6e9cf9a38c06497bd7bb42ecc93bfb549614"
+hex = "4644534300000100000000000000000900000000000000"
+note = "N-1 v0 CountCell compat"
+
+[[vector]]
+name = "malformed_bad_magic"
+kind = "malformed"
+expect_ok = false
+byte_len = 23
+blake3 = "d5f927f5f06ceebd1ab5bd320cb23da1cc708b096a5c5d5c5d388d86d74764f2"
+hex = "4241442101000100000000000000000900000000000000"
+note = "bad FDSC magic"
+
+[[vector]]
+name = "malformed_unknown_version"
+kind = "malformed"
+expect_ok = false
+byte_len = 23
+blake3 = "17a91aa5e1545028673cf5a5cd64f36fd3a3364bd4ad439995c54d38ea56a5f2"
+hex = "4644534302000100000000000000000900000000000000"
+note = "unknown version N+1 (=2)"
+
+[[vector]]
+name = "malformed_truncated"
+kind = "malformed"
+expect_ok = false
+byte_len = 6
+blake3 = "b648f1bd32ef41857602eb232e6bcc8431f845ba231fb49505fd832b32374097"
+hex = "464453430100"
+note = "truncated cell"
+
+[[vector]]
+name = "malformed_trailing_byte"
+kind = "malformed"
+expect_ok = false
+byte_len = 24
+blake3 = "a53f827398c994afbc0dfdf32aa8ace053e190721026e7cd33ec1072961ac365"
+hex = "464453430100010000000000000000090000000000000000"
+note = "trailing byte"
+
+[[vector]]
+name = "malformed_single_byte_flip_tag"
+kind = "malformed"
+expect_ok = false
+byte_len = 7
+blake3 = "87724e3dac020ef4916ebb86dce131bb1521e00cd8085e83c9242877935f2db3"
+hex = "46445343010077"
+note = "unknown tag"
+
+[[vector]]
+name = "malformed_reordered_bounds"
+kind = "malformed"
+expect_ok = false
+byte_len = 23
+blake3 = "20dab4e8b01e8af6869dcae1207f651c4b970bdd206dcd926345a03d037c04ed"
+hex = "4644534301000109000000000000000000000000000000"
+note = "inverted suppressed bounds lo=9 > hi=0"

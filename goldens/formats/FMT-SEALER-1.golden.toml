@@ -1,0 +1,107 @@
+# Frozen format golden fixture (`golden:formats-m0`, ADR-LEDGER-03, BD-034).
+# Generated from the real encoder. Never edit bytes in place; a wire change requires N+1 + migration.
+
+[format]
+id = "FMT-SEALER-1"
+owner_section = "§26.4"
+owning_bead = "BD-010"
+version = 1
+n_minus_1_version = "none-initial-week1-freeze"
+kind = "binary"
+decoder_crate = "fdcare-sealer"
+decoder_module = "fdcare_sealer::frame"
+fuzz_target = "fuzz:fmt-sealer-1"
+schema_signature = "Frame(len:u32<=1MiB,magic=FDCR,version=1u16,hand_written_payload,crc32c:u32;refusal=618)"
+schema_digest = "e834366ea3508e163b948e7aded74da79d4f2f3ec05e2d47bf6b714951ee71c8"
+source_digest = "47f4643bd0b3f9fa90930afd0c1e4a734c16bc3effebb821a86ccfadf394ead0"
+vector_count = 10
+
+[[vector]]
+name = "minimal"
+kind = "minimal"
+expect_ok = true
+byte_len = 14
+blake3 = "b76f363d07a1015a9f7e647bdcfe9cadb31a50ca838e8ad1732dae86ab1a9bd2"
+hex = "060000004644435201003c85cdc5"
+note = "empty payload FMT-SEALER-1 v1 frame"
+
+[[vector]]
+name = "typical"
+kind = "typical"
+expect_ok = true
+byte_len = 42
+blake3 = "e836c56d72e739bc9136c2661f0c0b128704e61eaa41387ca63a03c8116f2f6d"
+hex = "22000000464443520100010501080000004b412d44432d30380900000073696d2d74782d6d30f050b4b8"
+note = "Episode::Open(KA-DC-08, sim-tx-m0) FMT-SEALER-1 v1 frame"
+
+[[vector]]
+name = "boundary"
+kind = "boundary"
+expect_ok = true
+byte_len = 1038
+blake3 = "96b42f687d8e9457128df21c23c31aa7c104baed1494f5394646a88d78907be2"
+hex = "060400004644435201005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a2735ec57"
+note = "1024-byte payload FMT-SEALER-1 v1 frame"
+
+[[vector]]
+name = "malformed_bad_magic"
+kind = "malformed"
+expect_ok = false
+byte_len = 42
+blake3 = "5bab3a946d8d9a97bf233d45edfb179a4dcfc7bb68ed727abfdbbdef131277e7"
+hex = "22000000585858580100010501080000004b412d44432d30380900000073696d2d74782d6d30f050b4b8"
+note = "bad FDCR magic refused 618"
+
+[[vector]]
+name = "malformed_version_0"
+kind = "malformed"
+expect_ok = false
+byte_len = 42
+blake3 = "1d062f47c30ee2fc9cbf5fd588a7bd02708f02e11cc97c3b11d20749b60b6bdc"
+hex = "22000000464443520000010501080000004b412d44432d30380900000073696d2d74782d6d30f9110fad"
+note = "version 0 refused 618 (initial week-1 freeze BD-010)"
+
+[[vector]]
+name = "malformed_unknown_version"
+kind = "malformed"
+expect_ok = false
+byte_len = 42
+blake3 = "3432381f099c400c8b4a92f58f9c943fc783e1bc212fb3c0839d58e523ca5ada"
+hex = "22000000464443520200010501080000004b412d44432d30380900000073696d2d74782d6d30eb937986"
+note = "version N+1 (=2) refused 618"
+
+[[vector]]
+name = "malformed_truncated"
+kind = "malformed"
+expect_ok = false
+byte_len = 12
+blake3 = "27e4119bf1ab9052c482a9bb8547378744d3c60da56471403c60a53c21108230"
+hex = "220000004644435201000105"
+note = "truncated frame refused 618"
+
+[[vector]]
+name = "malformed_trailing_byte"
+kind = "malformed"
+expect_ok = false
+byte_len = 43
+blake3 = "1549098832bc735b415d2e8a977b68960ae62aac4e72d46612f0027e0f6de5fa"
+hex = "22000000464443520100010501080000004b412d44432d30380900000073696d2d74782d6d30f050b4b800"
+note = "trailing byte refused 618"
+
+[[vector]]
+name = "malformed_single_byte_flip_crc"
+kind = "malformed"
+expect_ok = false
+byte_len = 42
+blake3 = "3d259134ede14a7db7abe9d3697c535bbf70a17ebb543519307d15538380acde"
+hex = "22000000464443520100000501080000004b412d44432d30380900000073696d2d74782d6d30f050b4b8"
+note = "single-byte flip CRC-32C mismatch refused 618"
+
+[[vector]]
+name = "malformed_oversize_1mib"
+kind = "malformed"
+expect_ok = false
+byte_len = 14
+blake3 = "88f249eabd2ffc51b971d3845ad5879abe3479bb411b9f392e2c87b7ca64e8e8"
+hex = "0100100046444352010000000000"
+note = "frame body > 1 MiB refused 618 before alloc"

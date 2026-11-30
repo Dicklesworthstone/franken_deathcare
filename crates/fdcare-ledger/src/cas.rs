@@ -36,8 +36,11 @@ pub const CAS_MERKLE_FANOUT: usize = 16;
 /// Canonical magic bytes for `FMT-CAS-1` persisted chunked object manifests.
 pub const FMT_CAS_MAGIC: [u8; 4] = *b"FDCS";
 
-/// Canonical format version for `FMT-CAS-1` manifests.
+/// Canonical format version for `FMT-CAS-1` manifests (`N = 1`).
 pub const FMT_CAS_VERSION: u16 = 1;
+
+/// Previous canonical format version `N - 1` accepted by the `FMT-CAS-1` reader (ADR-LEDGER-03).
+pub const FMT_CAS_VERSION_PREV: u16 = 0;
 
 /// Maximum chunk count decoded from one `FMT-CAS-1` manifest (allocation bound, ADR-LEDGER-03).
 pub const MAX_CAS_CHUNKS: usize = 65_536;
@@ -323,8 +326,15 @@ impl CasManifest {
         Ok(out)
     }
 
-    /// Decode canonical `FMT-CAS-1` manifest bytes, verifying magic, version, bounds,
-    /// zero trailing bytes, and recomputed fanout-16 Merkle root.
+    /// Encode using version `N - 1` (`0`) solely for N/N-1 backwards-compatibility testing.
+    pub fn to_v0_bytes_for_compat_test(&self) -> Result<Vec<u8>, CasError> {
+        let mut bytes = self.to_canonical_bytes()?;
+        bytes[4..6].copy_from_slice(&FMT_CAS_VERSION_PREV.to_le_bytes());
+        Ok(bytes)
+    }
+
+    /// Decode canonical `FMT-CAS-1` manifest bytes (accepting versions `N = 1` and `N - 1 = 0`),
+    /// verifying magic, version, bounds, zero trailing bytes, and recomputed fanout-16 Merkle root.
     pub fn decode_canonical(input: &[u8]) -> Result<Self, CasError> {
         // Header: 4 (magic) + 2 (version) + 8 (total_bytes) + 4 (chunk_count) + 32 (root) = 50 bytes min.
         if input.len() < 50 {
@@ -338,9 +348,11 @@ impl CasManifest {
             });
         }
         let version = u16::from_le_bytes([input[4], input[5]]);
-        if version != FMT_CAS_VERSION {
+        if version != FMT_CAS_VERSION && version != FMT_CAS_VERSION_PREV {
             return Err(CasError::MalformedManifest {
-                detail: format!("unsupported FMT-CAS-1 version {version}"),
+                detail: format!(
+                    "unsupported FMT-CAS-1 version {version} (supported: {FMT_CAS_VERSION_PREV}..={FMT_CAS_VERSION})"
+                ),
             });
         }
         let total_bytes = u64::from_le_bytes([

@@ -1,0 +1,125 @@
+# Frozen format golden fixture (`golden:formats-m0`, ADR-LEDGER-03, BD-034).
+# Generated from the real encoder. Never edit bytes in place; a wire change requires N+1 + migration.
+
+[format]
+id = "FMT-ANCHOR-1"
+owner_section = "§12.4"
+owning_bead = "BD-012,BD-031"
+version = 1
+n_minus_1_version = 0
+kind = "binary"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::ledger"
+fuzz_target = "fuzz:fmt-anchor-1"
+schema_signature = "Anchor(FDAN,v1/v0,count:u32<=64,sorted_unique[(cell:u8,seq:u64,digest:Digest32!=0)])"
+schema_digest = "03f200eb9bbb056f8a5a2ef93873f017a5392999658d9246a79049f615d8f1b8"
+source_digest = "2bcbbaac5da12284ebd9fcb4d15096b33a93f167df2ae319aa23fd9867cba085"
+vector_count = 12
+
+[[vector]]
+name = "minimal"
+kind = "minimal"
+expect_ok = true
+byte_len = 10
+blake3 = "001c7e6daee77a38ff76788f9b21b3a1c3fd391f556b38599d11b913c5d7d5fa"
+hex = "4644414e010000000000"
+note = "empty Anchor"
+
+[[vector]]
+name = "typical"
+kind = "typical"
+expect_ok = true
+byte_len = 92
+blake3 = "cdf8d1916b9d41890d9faf8a3c2d0c5a25dd7bd82ad4547f6d97f5e727f3566d"
+hex = "4644414e010002000000010500000000000000a17278c4f5ff50acbe945be39705dad80546331412b0cc109cc43e9917fe3f05020200000000000000f9ad6dccfb6db0346ef3d254ece50d4b10669ca35b15a07224188d5907816639"
+note = "2-cell dependency-closed Anchor"
+
+[[vector]]
+name = "boundary"
+kind = "boundary"
+expect_ok = true
+byte_len = 256
+blake3 = "5dc93c9e3f3a81969aa2ecd3c3043a9110b90be0a5b120f1be09a7ed0afb193a"
+hex = "4644414e010006000000010a000000000000001f3ba0ee18e79ad52a60d06011a2d60cab0fc9b1337837aec65efc177d94db45021400000000000000b024b3ee77dcd06f915babe8f2e5f5598fa43d8caac3f8eccc87daf83df5aa6e051e00000000000000fd915bd4e18146e3c2555e33d3b80a1093c723b8923ccf9866cd3727f490d16606280000000000000047ddb98d1ef186efcf5a20f715058bfe4f48d9819c008804712e368d973fe91f073200000000000000768e0d25639de05990d98d744d1886ed3435f3d5d0cd87fb34342ab971c8012d0f3c000000000000004e957648938532c9720bdc55eba013d6bb9b193ca3b15d93da8140a911e2a429"
+note = "6-cell full register Anchor"
+
+[[vector]]
+name = "n_minus_1"
+kind = "n_minus_1"
+expect_ok = true
+byte_len = 92
+blake3 = "7cfe590b68deb79696625b4671193b17a7aae523187f7aedba9aaa31bfa1c73a"
+hex = "4644414e000002000000010500000000000000a17278c4f5ff50acbe945be39705dad80546331412b0cc109cc43e9917fe3f05020200000000000000f9ad6dccfb6db0346ef3d254ece50d4b10669ca35b15a07224188d5907816639"
+note = "N-1 v0 Anchor compat"
+
+[[vector]]
+name = "malformed_bad_magic"
+kind = "malformed"
+expect_ok = false
+byte_len = 92
+blake3 = "32e9fe9557cc4d5de74c9543c247656954e0f981ae3f65355ed9a694f7cb4bfe"
+hex = "42414421010002000000010500000000000000a17278c4f5ff50acbe945be39705dad80546331412b0cc109cc43e9917fe3f05020200000000000000f9ad6dccfb6db0346ef3d254ece50d4b10669ca35b15a07224188d5907816639"
+note = "bad FDAN magic"
+
+[[vector]]
+name = "malformed_unknown_version"
+kind = "malformed"
+expect_ok = false
+byte_len = 92
+blake3 = "5a9e9079857d353dffbf1400c63ec31f6cc2160d57528e1cf16c244a0796ae05"
+hex = "4644414e020002000000010500000000000000a17278c4f5ff50acbe945be39705dad80546331412b0cc109cc43e9917fe3f05020200000000000000f9ad6dccfb6db0346ef3d254ece50d4b10669ca35b15a07224188d5907816639"
+note = "unknown version N+1 (=2)"
+
+[[vector]]
+name = "malformed_truncated"
+kind = "malformed"
+expect_ok = false
+byte_len = 18
+blake3 = "918223c0baaf82e6e3bfb6cd70285509434aa403cd8b97e2a8c35e2b00e6ae64"
+hex = "4644414e0100020000000105000000000000"
+note = "truncated anchor entry"
+
+[[vector]]
+name = "malformed_trailing_byte"
+kind = "malformed"
+expect_ok = false
+byte_len = 93
+blake3 = "8cf77748c3f9455d6b0fb1b471c5a7ee8c2986dc58a9cedfc45b329e3de3ac65"
+hex = "4644414e010002000000010500000000000000a17278c4f5ff50acbe945be39705dad80546331412b0cc109cc43e9917fe3f05020200000000000000f9ad6dccfb6db0346ef3d254ece50d4b10669ca35b15a07224188d590781663900"
+note = "trailing byte"
+
+[[vector]]
+name = "malformed_single_byte_flip_cell"
+kind = "malformed"
+expect_ok = false
+byte_len = 92
+blake3 = "8ce7ed5537782920ca24806646008b03cbfe78d9d8fb1536d2107c7728484bdb"
+hex = "4644414e010002000000fe0500000000000000a17278c4f5ff50acbe945be39705dad80546331412b0cc109cc43e9917fe3f05020200000000000000f9ad6dccfb6db0346ef3d254ece50d4b10669ca35b15a07224188d5907816639"
+note = "reserved CELL-GYM tag 0xFE"
+
+[[vector]]
+name = "malformed_reordered_entries"
+kind = "malformed"
+expect_ok = false
+byte_len = 92
+blake3 = "e0cd866a6bcddd5d70554a6f9d96c7d8857be4e7fbf09c56e8c482b6e9c829d9"
+hex = "4644414e010002000000020200000000000000f9ad6dccfb6db0346ef3d254ece50d4b10669ca35b15a07224188d5907816639010500000000000000a17278c4f5ff50acbe945be39705dad80546331412b0cc109cc43e9917fe3f05"
+note = "unsorted cell entries refused"
+
+[[vector]]
+name = "malformed_zero_digest"
+kind = "malformed"
+expect_ok = false
+byte_len = 92
+blake3 = "ee4b163431910cb60f7f69481c5dba0233e9266473b8b61e06358df6985f56e1"
+hex = "4644414e0100020000000105000000000000000000000000000000000000000000000000000000000000000000000000000000020200000000000000f9ad6dccfb6db0346ef3d254ece50d4b10669ca35b15a07224188d5907816639"
+note = "all-zero entry digest refused"
+
+[[vector]]
+name = "malformed_oversized_count"
+kind = "malformed"
+expect_ok = false
+byte_len = 10
+blake3 = "99896b5a1129f43be6f553531fa698a4f8a7460a69c36024bae76b2a2961acf4"
+hex = "4644414e0100ffffffff"
+note = "u32::MAX entry count refused before alloc"

@@ -1,0 +1,176 @@
+# `golden:formats-m0` manifest recording pinned golden files, inputs, and source digests (BD-034, ADR-LEDGER-03).
+
+[meta]
+schema = "fdcare.formats_manifest/1"
+format = "golden:formats-m0"
+owner = "§12.4"
+milestone = "M0"
+digest = "21df2a0e8cf7f86d6f8fadd869356eb158c5a258607c73d5c7926977513dbdda"
+
+[[golden]]
+format_id = "FMT-LEDGER-1"
+kind = "binary"
+path = "goldens/formats/FMT-LEDGER-1.golden.toml"
+blake3 = "edde6f9edc0b88dd0d7dfddc1f4cb74064441ef5b723b217dd3bfb8fff71759d"
+schema_digest = "1c0b260721e966fc8e96b91821994e6a5a3fe5424d6d6d8419b10040f8406ed5"
+source_digest = "d61d037800129d21486fdbb3071889fd12f2f0f4fbf8b4b654dea1100bf8b612"
+vector_count = 12
+fuzz_target = "fuzz:fmt-ledger-1"
+
+[[golden]]
+format_id = "FMT-CAS-1"
+kind = "binary"
+path = "goldens/formats/FMT-CAS-1.golden.toml"
+blake3 = "65fae19e48e79a2262b808270b89e79e687a8ef405f1963301a75334ef476a5c"
+schema_digest = "c10492580558d26dfe1b61b9930dc49d80c5f993be9fcfa8572af7e23a34c155"
+source_digest = "af078c33cd0e70d763ed5177a094413fa160514965d8943d4eb0a1c2b4791524"
+vector_count = 11
+fuzz_target = "fuzz:fmt-cas-1"
+
+[[golden]]
+format_id = "FMT-ANCHOR-1"
+kind = "binary"
+path = "goldens/formats/FMT-ANCHOR-1.golden.toml"
+blake3 = "57a19bd7859a40633c4b545cad5df521b6f62fe6bc348d387ee34a98ab43eb89"
+schema_digest = "03f200eb9bbb056f8a5a2ef93873f017a5392999658d9246a79049f615d8f1b8"
+source_digest = "2bcbbaac5da12284ebd9fcb4d15096b33a93f167df2ae319aa23fd9867cba085"
+vector_count = 12
+fuzz_target = "fuzz:fmt-anchor-1"
+
+[[golden]]
+format_id = "FMT-WITNESS-1"
+kind = "binary"
+path = "goldens/formats/FMT-WITNESS-1.golden.toml"
+blake3 = "57400ab96d8ded976c9aeedf9affb546e81f767d53352bbb2d6dd34d139e01d7"
+schema_digest = "6e5910bcab19a2d5e3ae8217b39eef854699c0682754f17d9b1dd085aaeea079"
+source_digest = "291c55f4b1aadb92991d67957ca665b159799df1efaf6d407faba128a56b73af"
+vector_count = 11
+fuzz_target = "fuzz:fmt-witness-1"
+
+[[golden]]
+format_id = "FMT-CERT-1"
+kind = "binary"
+path = "goldens/formats/FMT-CERT-1.golden.toml"
+blake3 = "e7ed7b98a33bcb5343ed3a07ee6ef5c20f1c282c6c805f4be8c9ce5575493b28"
+schema_digest = "257f86a47586ef9c3477eedc05ca753aa0cb4f513b9ab253c1ea36d966c66f6d"
+source_digest = "a8ac1e99a0501941de97b2e03f996360dfe3349b6dfcb29f0b5794075740ee30"
+vector_count = 11
+fuzz_target = "fuzz:fmt-cert-1"
+
+[[golden]]
+format_id = "FMT-OPJ-1"
+kind = "binary"
+path = "goldens/formats/FMT-OPJ-1.golden.toml"
+blake3 = "e991357f5773ab9e644da65228944e730251c380cb7598f46c9ca72c977ee9b2"
+schema_digest = "9604daa712416b3e15ade5fee0760e24b532d249db7ccbc65106f8747a6de2f2"
+source_digest = "9fdb6945674639d73c6a390ec3fc5e91ab49eab180fc6364a087bd6ef450929d"
+vector_count = 10
+fuzz_target = "fuzz:fmt-opj-1"
+
+[[golden]]
+format_id = "FMT-FCST-1"
+kind = "binary"
+path = "goldens/formats/FMT-FCST-1.golden.toml"
+blake3 = "339e47923f6fc2fc6e275f403d1a38fcf016ca2f91e517f72d25ec7efd6fc73c"
+schema_digest = "696d967da92eaa09dc768e26af22384fd8fee730836a0432cf3e612b546b2ada"
+source_digest = "d86a947316e155a5f5fb594d0df77cc33896cc33e42ca7255961c47f8c5ddcc4"
+vector_count = 10
+fuzz_target = "fuzz:fmt-fcst-1"
+
+[[golden]]
+format_id = "FMT-TAPE-1"
+kind = "binary"
+path = "goldens/formats/FMT-TAPE-1.golden.toml"
+blake3 = "7ec73861ae868e93abac6e6b400d5eee411510a13e65a7684b16a8f008bcc26a"
+schema_digest = "953a9a852fccc1f8e67942cce8e48430ea888918c6b948747d6d98748a57ea7a"
+source_digest = "33eb062bf93f310f1da09fca4821855d331eda32b25e2c85a585edc2495e169c"
+vector_count = 10
+fuzz_target = "fuzz:fmt-tape-1"
+
+[[golden]]
+format_id = "FMT-SCALAR-1"
+kind = "binary"
+path = "goldens/formats/FMT-SCALAR-1.golden.toml"
+blake3 = "856bd321c4eaa2731b6bebc493a89608d8f1ec4e55920c05d328277b08f6f0fc"
+schema_digest = "fc075cc2218359cdbb4176c13c41b48388a91d4c7d27946ba453e7ca896f2236"
+source_digest = "757aeecf0a96205817ef7359caf62e8653b313bafbfda872f82cb294ec743b43"
+vector_count = 15
+fuzz_target = "fuzz:fmt-scalar-1"
+
+[[golden]]
+format_id = "FMT-SEALER-1"
+kind = "binary"
+path = "goldens/formats/FMT-SEALER-1.golden.toml"
+blake3 = "6a3b1e2bffe2e9bd6f317eef834ea6383e0d80d1788aa2472b4ca979450f4b55"
+schema_digest = "e834366ea3508e163b948e7aded74da79d4f2f3ec05e2d47bf6b714951ee71c8"
+source_digest = "47f4643bd0b3f9fa90930afd0c1e4a734c16bc3effebb821a86ccfadf394ead0"
+vector_count = 10
+fuzz_target = "fuzz:fmt-sealer-1"
+
+[[golden]]
+format_id = "FMT-CLAIM-1"
+kind = "binary"
+path = "goldens/formats/FMT-CLAIM-1.golden.toml"
+blake3 = "e92c9a3d9fc532ae37047206d81ff7b2d97f07aa86616471608d2d2c9e12bbe7"
+schema_digest = "75535e4cf36d88b4eeae5a43ea07d26106dd50cc02b399c9bd92d7e2374ebe5a"
+source_digest = "406648ccaeba1d1c53fbf2a3a8b5807f70fca704ba105dc031eb167235546902"
+vector_count = 10
+fuzz_target = "fuzz:fmt-claim-1"
+
+[[golden]]
+format_id = "FMT-SUPP-CELL-1"
+kind = "binary"
+path = "goldens/formats/FMT-SUPP-CELL-1.golden.toml"
+blake3 = "01a80f73259bf8bf1cac9f5cf965a9d574378c4b6cf86e301f4ff3dd54526cd7"
+schema_digest = "17063d93f8617c0520715acc5edfb91ca6f801e6b5e9a960501a8709943f559a"
+source_digest = "aaeff6e85a67fc171e22b946a4f03f5da38c65308e5b983934fa3237d62ca55b"
+vector_count = 10
+fuzz_target = "fuzz:fmt-supp-cell-1"
+
+[[golden]]
+format_id = "FMT-STACK-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-STACK-1.golden.toml"
+blake3 = "6686ce5c4cc35f4023a589191b6210fa3f1e7e761e3df60a1417cc793499613e"
+schema_digest = "7bd1a1e912e32703b79b84b8ffe1ad0d538910799f04c4eddc7d8c4b24df2e2a"
+source_digest = "8d3646ec9dfe9eacf40ccda19108ef918ff742cbd6e08a9540a1b4a51f7036dd"
+
+[[golden]]
+format_id = "FMT-ALLOW-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-ALLOW-1.golden.toml"
+blake3 = "452e2d8cb0f0792c639e9e6e851ee1d84da337a647f775831652a7bfd0cab68b"
+schema_digest = "2b7655bbd306ba1cae817239a1002c5b274b7dd02765a7b0be0cdc1386d41b04"
+source_digest = "6595e6a55e74a64ea9f5b73f16a3346031c2c216a6641dcb287a154eeb3c4c13"
+
+[[golden]]
+format_id = "FMT-LIFT-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-LIFT-1.golden.toml"
+blake3 = "1344806613fbb5ef26e5561327fa3942c6e21a4b583457f700dc192b34030811"
+schema_digest = "550a3208d6195d14652f6e811cb8b9f4afc3ac4e130ea00bf385e9ccabffe9a1"
+source_digest = "dc1511234ff9fc147087dfa17a498af680418d087ee8e05e908a62bfc056545a"
+
+[[golden]]
+format_id = "FMT-ASK-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-ASK-1.golden.toml"
+blake3 = "c13f9c02872169bc6a768f113efafcce6369753be138a9d5bafa9bb7f3595564"
+schema_digest = "750ebdcc367e864de4f1c3543c801d2f544b80ef8e28aa7d4d0b8fedaa6e71b2"
+source_digest = "ca223b11acb18ad238763653b1eb5d844adbfa96235ee831fdc0a1c0cc650692"
+
+[[golden]]
+format_id = "FMT-RESACT-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-RESACT-1.golden.toml"
+blake3 = "bf350d5f4cac332b3ee3082393138a61c6a6187b7fed16bb456dd0f545a61110"
+schema_digest = "ab519ffffd76f657da34e9d3446e28adc953aafbbc43454d57ecbdf4d190781b"
+source_digest = "f441db83d45afcbd517efe36f8cd71d1dd31c57f02faaf8d072d4aca0087efbd"
+
+[[golden]]
+format_id = "FMT-EDITION-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-EDITION-1.golden.toml"
+blake3 = "dcf696c9d9f520bac674f2e8ff2f25374b5f53137acd7c5e888f5422412edc83"
+schema_digest = "54fd4a721919f0d2e11d44a60f96ba2434d6817bf43da81a32afa3850d893f32"
+source_digest = "9868062f7595a1d672dc20c33481d1bbeed8891f94a6356c14ed9f26c2a2237b"
