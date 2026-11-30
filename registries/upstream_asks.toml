@@ -1,4 +1,8 @@
-# Upstream-ask register (FMT-ASK-1, §31.6, §33.11; BD-007 seed rows, completed by BD-024).
+# Upstream-ask register (FMT-ASK-1, plan §31.6, §33.11; ADR-UA-01, INV-UA-1; BD-024).
+# Every ask carries a fail-closed local path (`fallback`), a `needed` milestone (`M0`..`M4`, `real`, or `none`),
+# a verified in-repo `citation` (`<repo-relative-file>:<1-based-line>`), and plan `anchors`.
+# Rows with `needed` in {`M0`, `M1`} carry `consumed_by_bead` naming the bead consuming the fallback.
+# Nothing is sent anywhere; sibling repositories are strictly read-only (INV-UA-1).
 
 [meta]
 schema = "fdcare.upstream_asks/1"
@@ -6,74 +10,761 @@ format = "FMT-ASK-1"
 owner = "§33.11"
 edit = "curated"
 milestone = "M0"
-digest = "2d1b6472630fa1188267c8ff7720d68e238859d1a2ab063d95ec1d821f0bfbfc"
+digest = "0cbeeee169d8e20d05445b351c290dcf635bd69f6b697078ff7bd4d1c863fe48"
+
+# ---------------------------------------------------------------------------
+# Suite, runtime, and closure asks (plan §33.11, §29)
+# ---------------------------------------------------------------------------
 
 [[ask]]
 id = "UA-AS-1"
 repo = "asupersync"
-what = "release a 0.7.x version containing service-handle inheritance fix bafdd9972"
+what = "0.7.x release with bafdd9972 and the wcc1f5 drain fix"
 priority = "P0"
-fallback = "explicit service-handle passing into every owned child region (INV-CX-5)"
-needed = "M1"
+fallback = "explicit service-handle passing and bounded drain (INV-CX-5, INV-CX-6)"
+needed = "none"
+citation = "crates/fdcare-runtime/src/sec.rs:109"
+anchors = ["§33.11", "§29.9", "INV-CX-5", "INV-CX-6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-AS-2"
+repo = "asupersync"
+what = "feed the 12 unfed LabRuntime oracles"
+priority = "P1"
+fallback = "count fed oracles only (12 fed oracles, E110)"
+needed = "none"
+citation = "crates/fdcare-runtime/src/lab.rs:68"
+anchors = ["§33.11", "§35.2", "E110"]
 status = "active"
 milestone = "M0"
 
 [[ask]]
 id = "UA-FSQL-1"
 repo = "frankensqlite"
-what = "release HEAD's asupersync 0.7.0 move (2fd94f0f7, currently untagged)"
+what = "a release of HEAD's asupersync 0.7.0 move (2fd94f0f7, no tag)"
 priority = "P1"
 fallback = "keep fsqlite =0.5.1 confined inside closures/ingest"
 needed = "M2"
+citation = "closures/ingest/Cargo.toml:4"
+anchors = ["§33.11", "§29.4", "FD-FSQL-00"]
 status = "active"
 milestone = "M0"
 
 [[ask]]
 id = "UA-FMCP-1"
 repo = "fastmcp_rust"
-what = "release on asupersync 0.7.x and suite toolchain"
+what = "release on asupersync 0.7.x and the suite toolchain"
 priority = "P2"
-fallback = "keep fdcare-mcp as isolated M2 satellite closure"
-needed = "M2"
+fallback = "keep fdcare-mcp inside isolated MCP satellite closure"
+needed = "none"
+citation = "franken-stack.lock:131"
+anchors = ["§33.11", "§29.4", "FD-FMCP-00"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FNX-1"
+repo = "fnx"
+what = "0.7.x (<0.8) release aligned with workspace asupersync"
+priority = "P2"
+fallback = "keep optional fnx features off until 0.7.x (<0.8)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1553"
+anchors = ["§33.11", "§29.4"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSRCH-1"
+repo = "fsfs"
+what = "0.7.x (<0.8; no default ort) release"
+priority = "P2"
+fallback = "keep default ort feature off; stay on deterministic lexical search"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1553"
+anchors = ["§33.11", "§29.4"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FMD-1"
+repo = "fmd"
+what = "0.7.x (<0.8; batch feature) release"
+priority = "P2"
+fallback = "keep batch feature off until 0.7.x (<0.8)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1553"
+anchors = ["§33.11", "§29.4"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FOCR-1"
+repo = "franken_ocr"
+what = "ship trocr; say whether historical cursive is in scope"
+priority = "P2"
+fallback = "human-in-the-loop review for historical cursive; printed OCR airlock only"
+needed = "none"
+citation = "franken-stack.lock:101"
+anchors = ["§33.11", "FD-OCR-00"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FW-1"
+repo = "franken_whisper"
+what = "publish 8 kHz telephony WER and DER"
+priority = "P2"
+fallback = "ASR off in Real; Sim airlock only until telephony WER and DER are published"
+needed = "none"
+citation = "franken-stack.lock:111"
+anchors = ["§33.11", "FD-ASR-00"]
 status = "active"
 milestone = "M0"
 
 [[ask]]
 id = "UA-SUITE-1"
 repo = "suite owners"
-what = "Cargo license metadata matching the OpenAI/Anthropic rider LICENSE"
+what = "Cargo license metadata that matches the rider LICENSE"
 priority = "P1"
-fallback = "pin [[licenses.clarify]] digests in deny.toml (ADR-SUB-07)"
+fallback = "clarify by digest via [[licenses.clarify]] in deny.toml (ADR-SUB-07)"
 needed = "M0"
+consumed_by_bead = "BD-020"
+citation = "deny.toml:44"
+anchors = ["§33.11", "ADR-SUB-07"]
 status = "active"
 milestone = "M0"
 
 [[ask]]
+id = "UA-SUITE-2"
+repo = "suite owners"
+what = "one toolchain (07-06 and 08-25 -> 2026-08-31)"
+priority = "P2"
+fallback = "a closure per toolchain until unified on nightly-2026-08-31"
+needed = "none"
+citation = "rust-toolchain.toml:4"
+anchors = ["§33.11", "FD-RUST-00"]
+status = "active"
+milestone = "M0"
+
+# ---------------------------------------------------------------------------
+# FrankenSim asks (plan §31.6; UA-FSIM-01..27 including 25a/25b)
+# ---------------------------------------------------------------------------
+
+[[ask]]
 id = "UA-FSIM-01"
 repo = "frankensim"
-what = "refractories cards: fireclay, high-alumina, IFB, castables via LayeredWall oracle"
+what = "refractories: fireclay, high-alumina, IFB, castables (oracle: LayeredWall; serves WS-PREHEAT)"
 priority = "P0"
-fallback = "downstream fdcare-world::cards::physics reduced cards"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/fdcare-refractories-v1 (INV-CARD-1)"
 needed = "M2"
+citation = "planning/plan_parts/P5A.md:884"
+anchors = ["§31.6", "INV-CARD-1", "WS-PREHEAT", "R3 §5.3"]
 status = "active"
 milestone = "M0"
 
 [[ask]]
 id = "UA-FSIM-02"
 repo = "frankensim"
-what = "human reference proximate cards via ChoiOkosTable::from_card oracle"
+what = "human reference proximate cards (owner first; oracle: ChoiOkosTable::from_card; serves WS-COOLER-DC)"
 priority = "P0"
-fallback = "downstream fdcare-world::cards::physics model"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/fdcare-human-proximate-v1 (INV-CARD-1, OPEN-FSIM-1)"
 needed = "M2"
+citation = "planning/plan_parts/P5A.md:885"
+anchors = ["§31.6", "INV-CARD-1", "OPEN-FSIM-1", "WS-COOLER-DC", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-03"
+repo = "frankensim"
+what = "tissue k, c_p, rho (licence OPEN; oracle: transient slab; serves WS-COOLER-DC)"
+priority = "P1"
+fallback = "format-identical downstream pack with permitted sources only until licence review (INV-CARD-1, OPEN-FSIM-2)"
+needed = "M2"
+citation = "planning/plan_parts/P5A.md:889"
+anchors = ["§31.6", "INV-CARD-1", "OPEN-FSIM-2", "WS-COOLER-DC", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-04"
+repo = "frankensim"
+what = "energetics (oracle: closure; serves none yet)"
+priority = "P1"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/ (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:891"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-05"
+repo = "frankensim"
+what = "hydroxyapatite (oracle: query or slab; serves none yet)"
+priority = "P2"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/ (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:892"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-06"
+repo = "frankensim"
+what = "Hg thermochemistry, Hg(g) species (oracle: gas-phase speciation; serves emissions)"
+priority = "P0"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/fdcare-hg-thermo-v1 (INV-CARD-1)"
+needed = "M3"
+citation = "planning/plan_parts/P5A.md:887"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-07"
+repo = "frankensim"
+what = "NO, NO2, N2O, HCl, Cl2, HCN, CH2O NASA-9 (oracle: Kp(T) vs JANAF; serves emissions)"
+priority = "P1"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/fdcare-flue-gas-v1 (INV-CARD-1)"
+needed = "M3"
+citation = "planning/plan_parts/P5A.md:888"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-08"
+repo = "frankensim"
+what = "non-kitchen stream basis (touches fs-ports v0; oracle: well-mixed box; serves WS-PREP)"
+priority = "prop."
+fallback = "downstream fdcare-* well-mixed box law using FDC stream basis (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:894"
+anchors = ["§31.6", "INV-CARD-1", "WS-PREP", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-09"
+repo = "frankensim"
+what = "embalming chemicals: Antoine, Henry, density (oracle: Antoine; Henry partition; serves WS-PREP)"
+priority = "P0"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/fdcare-embalming-chem-v1 (INV-CARD-1)"
+needed = "M3"
+citation = "planning/plan_parts/P5A.md:886"
+anchors = ["§31.6", "INV-CARD-1", "WS-PREP", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-10"
+repo = "frankensim"
+what = "KOH (oracle: closure; serves none yet)"
+priority = "P1"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/ (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:891"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-11"
+repo = "frankensim"
+what = "monument stone (oracle: beam; serves none yet)"
+priority = "P1"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/ (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:891"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-12"
+repo = "frankensim"
+what = "copper (oracle: query or slab; serves none yet)"
+priority = "P2"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/ (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:892"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-13"
+repo = "frankensim"
+what = "measured soil dielectric and conductivity (oracle: plane_wave reflection; serves WS-GPR)"
+priority = "P1"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/fdcare-soil-em-v1 (INV-CARD-1)"
+needed = "M3"
+citation = "planning/plan_parts/P5A.md:890"
+anchors = ["§31.6", "INV-CARD-1", "WS-GPR", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-14"
+repo = "frankensim"
+what = "implants (oracle: query or slab; serves none yet)"
+priority = "P2"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/ (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:892"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-15"
+repo = "frankensim"
+what = "Li (oracle: query or slab; serves none yet)"
+priority = "P2"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/ (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:892"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-16"
+repo = "frankensim"
+what = "board, char (oracle: char; serves none yet)"
+priority = "P1"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/ (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:891"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-17"
+repo = "frankensim"
+what = "steel (oracle: query or slab; serves none yet)"
+priority = "P2"
+fallback = "format-identical downstream pack in data/matdb/fdcare-v1/ (INV-CARD-1)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:892"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-18"
+repo = "frankensim"
+what = "oracle: body cooling on fs-conduction (oracle: measured curves; serves calibration)"
+priority = "P2"
+fallback = "downstream fdcare-* transient conduction calibration oracle in FDC harness (INV-CARD-1)"
+needed = "M3"
+citation = "planning/plan_parts/P5A.md:893"
+anchors = ["§31.6", "INV-CARD-1", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-19"
+repo = "frankensim"
+what = "schema: population variability (serves body comp)"
+priority = "P2"
+fallback = "encode population spread as a separate _sd claim (FSRI precedent, R3 §3.3)"
+needed = "M2"
+citation = "planning/plan_parts/P5A.md:895"
+anchors = ["§31.6", "R3 §3.3", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-20"
+repo = "frankensim"
+what = "schema: categorical claims (serves soil)"
+priority = "P2"
+fallback = "encode categories as downstream FDC enums until upstream schema lands"
+needed = "M3"
+citation = "planning/plan_parts/P5A.md:896"
+anchors = ["§31.6", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-21"
+repo = "frankensim"
+what = "restricted corpus (serves logs)"
+priority = "P1"
+fallback = "keep restricted operator logs and vendor reports in private tree, never compiled by stock tool and never exported (FDCARE-REF-536)"
+needed = "M3"
+citation = "planning/plan_parts/P5A.md:897"
+anchors = ["§31.6", "§31.5", "FDCARE-REF-536", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-22"
+repo = "frankensim"
+what = "matdb-catalog --root + prefixes (serves namespace)"
+priority = "P2"
+fallback = "FDC parses data/matdb/fdcare-v1 TSV directly with flat fdcare-<topic>-v<n> namespace (E165)"
+needed = "M3"
+citation = "planning/plan_parts/P5A.md:898"
+anchors = ["§31.6", "E165", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-23"
+repo = "frankensim"
+what = "deferred law: aerobic composting (serves NOR)"
+priority = "P3"
+fallback = "downstream fdcare-* NOR reduced model with Indeterminate/Estimated floor until law lands"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:899"
+anchors = ["§31.6", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-24"
+repo = "frankensim"
+what = "deferred law: plume screen (serves dispersion)"
+priority = "P3"
+fallback = "downstream fdcare-* dispersion screening model with Estimated floor until law lands"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:900"
+anchors = ["§31.6", "R3 §5.3"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-25a"
+repo = "frankensim"
+what = "archetype namespace FDCARE-[A-Z0-9-]+ (serves surrogates)"
+priority = "P1"
+fallback = "downstream FDC surrogate archetype registry without upstream namespace collision (ADJ-11)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:901"
+anchors = ["§31.6", "ADJ-11"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-25b"
+repo = "frankensim"
+what = "system-scene DOE driver (serves surrogates)"
+priority = "P2"
+fallback = "downstream FDC deterministic DOE driver over pinned airlock scenarios (ADJ-11)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:902"
+anchors = ["§31.6", "ADJ-11"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-26"
+repo = "frankensim"
+what = "reconvergence: registry asupersync, suite toolchain, L3 (serves graduation)"
+priority = "P3"
+fallback = "keep FrankenSim on Lift/Data/Airlock posture pinned in franken-stack.lock (ADR-SUB-08)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:903"
+anchors = ["§31.6", "ADR-SUB-08"]
 status = "active"
 milestone = "M0"
 
 [[ask]]
 id = "UA-FSIM-27"
 repo = "frankensim"
-what = "publish a fetchable tag or branch containing commit 09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+what = "a fetchable tag or branch containing 09fa00f3ff (R3-S01; serves closure archive)"
 priority = "P1"
-fallback = "archive source closure in FDC CAS and off-host replica (ADR-SUB-08)"
-needed = "M1"
+fallback = "archive source closure in FDC origin_archive CAS and off-host replica (ADR-SUB-08, P-9)"
+needed = "none"
+citation = "origin_archive/receipts/FD-FSIM-LIFT.toml:16"
+anchors = ["§31.6", "R3-S01", "ADR-SUB-08", "P-9"]
+status = "active"
+milestone = "M0"
+
+# ---------------------------------------------------------------------------
+# FrankenAccounting asks (plan §33.11; UA-FA-01..23)
+# ---------------------------------------------------------------------------
+
+[[ask]]
+id = "UA-FA-01"
+repo = "franken_accounting"
+what = "CLI external rows accept every registered dimension kind"
+priority = "P0"
+fallback = "PostEntry + dims + Workpaper"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1526"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-02"
+repo = "franken_accounting"
+what = "post-genesis entity lifecycle; cap well above 256"
+priority = "P0"
+fallback = "regional books, >= 64 spares each"
+needed = "M4"
+citation = "planning/plan_parts/P5A.md:1527"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-03"
+repo = "franken_accounting"
+what = "dimension kinds disposition, cohort, jurisdiction, funding"
+priority = "P0"
+fallback = "department = funding"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1528"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-04"
+repo = "franken_accounting"
+what = "O(1)/O(tail) posting at 10^5-10^6 entries (V34, V38)"
+priority = "P0"
+fallback = "monthly summaries; KILL-ACCT-1"
+needed = "M3"
+citation = "planning/plan_parts/P5A.md:1529"
+anchors = ["§33.11", "KILL-ACCT-1", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-05"
+repo = "franken_accounting"
+what = "authenticated SoD; no keyless --as"
+priority = "P0"
+fallback = "dual control via fdcare-authd"
+needed = "real"
+citation = "planning/plan_parts/P5A.md:1530"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-06"
+repo = "franken_accounting"
+what = "Canon max/min/comparison and constant tables"
+priority = "P1"
+fallback = "pack computes; Canon picks accounts"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1531"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-07"
+repo = "franken_accounting"
+what = "fair-value law with security-price Rate documents"
+priority = "P1"
+fallback = "trustee marks as ordinary entries"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1532"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-08"
+repo = "franken_accounting"
+what = "balanced count unit (SPACE) or single-sided lots"
+priority = "P1"
+fallback = "money-only relief; Statistical counts"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1533"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-09"
+repo = "franken_accounting"
+what = "VIE-aware consolidation reading CONTROLS"
+priority = "P1"
+fallback = "trusts as entities; edge documented"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1534"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-10"
+repo = "franken_accounting"
+what = "cross-book consolidation with translation and CTA"
+priority = "P1"
+fallback = "pack consolidation citing certificates"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1535"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-11"
+repo = "franken_accounting"
+what = "registry-driven book-to-book reason codes"
+priority = "P1"
+fallback = "closed enum + Workpaper sub-codes"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1536"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-12"
+repo = "franken_accounting"
+what = "TrusteeStatement, StateFiling kinds (no PII)"
+priority = "P2"
+fallback = "Confirmation/Other; renderers"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1537"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-13"
+repo = "franken_accounting"
+what = "forms for TrusteeStatement and StateFiling (no PII)"
+priority = "P2"
+fallback = "Confirmation/Other; renderers"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1537"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-14"
+repo = "franken_accounting"
+what = "principal falls only by a permitted principal-source draw (INV-TRUST-2)"
+priority = "P2"
+fallback = "control C4"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1538"
+anchors = ["§33.11", "INV-TRUST-2", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-15"
+repo = "franken_accounting"
+what = "schedule supersession, impairment"
+priority = "P2"
+fallback = "pack charges"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1539"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-16"
+repo = "franken_accounting"
+what = "PostBatch with external members"
+priority = "P2"
+fallback = "per-entry posting; 16-step close"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1540"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-17"
+repo = "franken_accounting"
+what = "CloseRun cap > 16"
+priority = "P2"
+fallback = "per-entry posting; 16-step close"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1540"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-18"
+repo = "franken_accounting"
+what = "subject-key lifecycle and ErasureCut (defensive)"
+priority = "P2"
+fallback = "PII never enters FA"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1541"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-19"
+repo = "franken_accounting"
+what = "REA kinds FirstCall, Interment, ..."
+priority = "P3"
+fallback = "PostEntry; books.toml naming"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1542"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-20"
+repo = "franken_accounting"
+what = "flag --gaap"
+priority = "P3"
+fallback = "PostEntry; books.toml naming"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1542"
+anchors = ["§33.11", "R4 §6"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-21"
+repo = "franken_accounting"
+what = "refuse legs outside an entity's formed/dissolved span"
+priority = "P2"
+fallback = "G-FA-SPAN, refusal 505"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1543"
+anchors = ["§33.11", "G-FA-SPAN", "FDCARE-REF-505"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-22"
+repo = "franken_accounting"
+what = "a read verb for an IntentOutcome by (book, principal scope, key)"
+priority = "P1"
+fallback = "entry show per member"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1544"
+anchors = ["§33.11", "R3-S10"]
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FA-23"
+repo = "franken_accounting"
+what = "a fetchable tag or branch containing the pinned revision"
+priority = "P1"
+fallback = "archived closure (ADR-SUB-08)"
+needed = "none"
+citation = "planning/plan_parts/P5A.md:1545"
+anchors = ["§33.11", "R3-S01", "ADR-SUB-08"]
 status = "active"
 milestone = "M0"

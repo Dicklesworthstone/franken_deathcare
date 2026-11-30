@@ -1414,6 +1414,15 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "asks" => {
+            let (exit_code, stdout, stderr) =
+                crate::asks::execute_asks_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "lab-run" => {
             let (exit_code, stdout, stderr) =
                 crate::lab::execute_lab_run_subcommand_with_net_denied(&args[1..], repo_root, true);

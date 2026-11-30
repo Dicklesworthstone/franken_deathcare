@@ -21,7 +21,8 @@
 - **Unlock:** `M0` (BD-002 workspace checks, BD-007 registries, `fdc-program-upi.1.2` shared e2e harness and frozen
   v1 JSONL test-log schema, BD-019 `xtask::scope` / `check-allowlist|layers|seals|contracts` / `e2e:scope-checks` /
   `GATE-SCOPE-01` / `GATE-LAYER-01` / `GATE-CONTRACT-01`, BD-020 stack lock / `stack drift` / `check-cx|closure` /
-  `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-013 `lab-run` /
+  `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-024 `xtask::asks` /
+  `asks` / `e2e:asks` (`FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`), BD-013 `lab-run` /
   `e2e:lab-run`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` / `e2e:wp-14-m0`; expanded by BD-225).
 
 ## Owns and Does Not Own
@@ -30,7 +31,8 @@
   `check-deps`, `check-cx`, `check-closure`, `check-lifts`, `check-toolchain`, `check-workspace`, `close-reason-lint`,
   `toolchain-01`), `FMT-STACK-1` lock parsing/canonical serialization/drift checks/pin-bump dry runs
   (`stack drift|show|pin-bump-dry-run`), App. H.1 registry checks and deterministic generator (`registries`,
-  `check-registry-owners`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
+  `check-registry-owners`), `FMT-ASK-1` upstream-ask register checks, `--needed-by` filtering, and planted defect
+  harnesses (`asks`, `e2e:asks`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
   invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-14 M0 driver (`wp14-m0`,
   `e2e:wp-14-m0`), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
   schema, future crossing/airlock checks (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
@@ -40,7 +42,7 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::lifts`, `xtask::lab`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -69,6 +71,12 @@
     `ReceiptGoldenEntry`, `LiftCheckReport`, `LiftCheckOptions`, `git_blob_sha1_hex`, `sha1_hex`,
     `parse_origin_receipt`, `split_e028_provenance_header`, `check_lifts`, `run_planted_lift_check`,
     `execute_check_lifts_subcommand`.
+  - `asks` (`xtask/src/asks.rs`, `FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`, BD-024): `UPSTREAM_ASKS_RELPATH`,
+    `KNOWN_TARGET_REPOS`, `VALID_PRIORITIES`, `REQUIRED_SEED_IDS`, `PLANTED_DEFECT_KINDS`, `NeededBy`,
+    `AskCitation`, `AskRow`, `AskFinding`, `AskTraceEvent`, `AsksCheckReport`, `AsksListReport`,
+    `is_unexpanded_multi_id`, `is_valid_ask_id`, `is_concrete_fallback`, `is_valid_bead_ref`,
+    `proposes_sibling_edit`, `extract_ask_id_refs`, `filter_asks_needed_by`, `parse_asks_file`, `parse_asks_str`,
+    `check_asks`, `list_asks`, `run_planted_asks_check`, `execute_asks_subcommand`, `asks_usage`.
   - `lab` (`xtask/src/lab.rs`, BD-013): `LAB_BIN_NAME`, `FED_ORACLE_NAMES`, `VALID_SUITES`, `lab_run_usage`,
     `resolve_or_build_fdcare_lab_bin`, `execute_lab_run_subcommand` (invokes never-shipped `fdcare-lab` from
     `fdcare-runtime` without linking `fdcare-runtime` into `xtask`, preserving `INV-CX-1`).
@@ -122,6 +130,12 @@
   zero allowed cells exist for `L-BAN`, `RiderBound`, `PII`, `L-SUP` raw, `L-INT` raw, M0 external distribution sinks
   (`ODR-07`), or `plan_gap = true` cells; canonical BLAKE3 digest and `golden:lane-sink-matrix` are pinned; protected
   by `.github/CODEOWNERS` and unchanged by any verb or generator.
+- **Upstream-ask register governance (`BD-024`, `FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`):** `registries/upstream_asks.toml`
+  holds only canonical plan-seeded asks (`UA-FSIM-01..27` including `25a`/`25b`, `UA-FA-01..23`, and §33.11 suite asks;
+  multi-id shorthands expanded one row per id) with unique non-reused ids, concrete non-empty `fallback`, valid `needed`
+  (`M0..M4 | real | none`), `consumed_by_bead` on `M0`/`M1` rows, verified in-repo `<file>:<line>` `citation`, plan
+  `anchors`, zero sibling-edit proposals (`INV-UA-1`; nothing is sent anywhere, sibling repos stay read-only), zero
+  dangling `UA-*` references, and canonical BLAKE3 digest stability.
 - **E2E harness isolation & determinism (§41.1, INV-P3, INV-P10):** argv-only execution (shell executables and
   shell-string commands rejected before spawn); network denied at spawn time (OS sandbox + proxy scrub + pre-spawn
   guard; socket attempts fail the run with `FDCARE-REF-522`); synthetic Sim worlds only (Real refused with

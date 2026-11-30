@@ -1582,10 +1582,109 @@ pub fn wp14_m0_e2e_script() -> Script {
     }
 }
 
+/// Offline `e2e:asks` script (`BD-024`, plan §31.6, §33.11, ADR-UA-01, INV-UA-1):
+/// verifies `registries/upstream_asks.toml` (`FMT-ASK-1`, 62 expanded rows), exact
+/// `--needed-by M2` filtering, and planted negative defects on isolated temp copies.
+#[must_use]
+pub fn asks_e2e_script() -> Script {
+    let clean_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/format", JsonValue::str("FMT-ASK-1")))
+        .and_then(|e| e.with_json_path("/total_asks", JsonValue::Int(62)))
+        .and_then(|e| e.with_json_path("/active_asks", JsonValue::Int(62)))
+        .and_then(|e| e.with_json_path("/verified_citations", JsonValue::Int(62)))
+        .expect("asks clean expectation is well-formed");
+
+    let expected_m2_ids = JsonValue::Array(vec![
+        JsonValue::str("UA-FSIM-01"),
+        JsonValue::str("UA-FSIM-02"),
+        JsonValue::str("UA-FSIM-03"),
+        JsonValue::str("UA-FSIM-19"),
+        JsonValue::str("UA-FSQL-1"),
+        JsonValue::str("UA-SUITE-1"),
+    ]);
+
+    let m2_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/filter_needed_by", JsonValue::str("M2")))
+        .and_then(|e| e.with_json_path("/total_matched", JsonValue::Int(6)))
+        .and_then(|e| e.with_json_path("/ids", expected_m2_ids))
+        .expect("asks --needed-by M2 expectation is well-formed");
+
+    let planted_cases: &[(&str, &str, &str)] = &[
+        ("missing-fallback", "ask.fallback.empty", "UA-FSIM-91"),
+        ("bad-milestone", "ask.needed.invalid", "UA-FSIM-92"),
+        ("duplicate-id", "ask.id.duplicate", "UA-AS-1"),
+        ("unexpanded-multi-id", "ask.id.unexpanded", "UA-FSIM-94/95"),
+        ("missing-citation", "ask.citation.missing", "UA-FSIM-93"),
+        ("unknown-repo", "ask.repo.unknown", "UA-SPEC-97"),
+        ("missing-m0-bead", "ask.needed_m0_m1.missing_bead", "UA-SUITE-98"),
+        ("sibling-edit", "ask.sibling_edit.forbidden", "UA-FSIM-99"),
+        ("dangling-ref", "ask.ref.dangling", "UA-FSIM-999"),
+    ];
+
+    let mut steps = Vec::with_capacity(2 + planted_cases.len());
+    steps.push(Step::new(
+        "asks-check-clean",
+        vec![
+            "xtask".to_owned(),
+            "asks".to_owned(),
+            "check".to_owned(),
+            "--json".to_owned(),
+        ],
+        clean_expect,
+    ));
+    steps.push(Step::new(
+        "asks-filter-needed-by-m2",
+        vec![
+            "xtask".to_owned(),
+            "asks".to_owned(),
+            "--needed-by".to_owned(),
+            "M2".to_owned(),
+            "--json".to_owned(),
+        ],
+        m2_expect,
+    ));
+
+    for &(kind, expected_rule, expected_row) in planted_cases {
+        let expect = Expect::ok()
+            .with_exit(8)
+            .with_refusal(RefusalCode::from_u16(526))
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/planted_kind", JsonValue::str(kind)))
+            .and_then(|e| e.with_json_path("/rule", JsonValue::str(expected_rule)))
+            .and_then(|e| e.with_json_path("/row_id", JsonValue::str(expected_row)))
+            .expect("asks planted expectation is well-formed");
+
+        steps.push(Step::new(
+            format!("asks-planted-{kind}"),
+            vec![
+                "xtask".to_owned(),
+                "asks".to_owned(),
+                "--planted".to_owned(),
+                kind.to_owned(),
+                "--json".to_owned(),
+            ],
+            expect,
+        ));
+    }
+
+    Script {
+        name: "asks".to_owned(),
+        description: "Verify FMT-ASK-1 upstream_asks.toml (62 rows), --needed-by M2 filter, and planted negative defects naming row and rule".to_owned(),
+        world_id: "sim-asks-001".to_owned(),
+        seed: 24,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
     let mut scripts = vec![
+        asks_e2e_script(),
         harness_selftest_script(),
         lab_run_e2e_script(),
         lift_check_e2e_script(),
