@@ -1,19 +1,52 @@
-//! Minimal S1 content-addressed object presence, digest verification, and direct-identifier
-//! ingress guard for `fdcare-ledger` (plan §12.3–§12.5, BD-012).
+//! Content-addressed object store (`FMT-CAS-1`, 4 MiB fanout-16 Merkle tree, root last),
+//! `DocRef` derived-lane construction, pinning/GC, digest verification, and direct-identifier
+//! ingress guard for `fdcare-ledger` (plan §12.3–§12.5, `BD-012`, `BD-031`).
 //!
-//! Full 4 MiB fanout-16 Merkle `FMT-CAS-1` chunking, pinning GC, and streaming verification
-//! belong to `BD-031`. At `BD-012`, this module provides:
-//! - Canonical BLAKE3 content addressing via `fdcare_core::ids::Digest32::blake3` (lifted `L-01`).
-//! - Byte-level CAS verification (`verify_cas_bytes`) for committed-prefix audit.
-//! - Direct-identifier ingress scanning (`scan_for_direct_identifiers`, `INV-LEDGER-5` / `INV-P10`,
-//!   refusal `215 PiiInRegister`).
-//! - Pseudonymous metadata contract checks (`ProtectionLabel`, `RetentionClass`, `MetadataContract`,
-//!   `validate_metadata_contract`, `INV-ID-4` / `ADR-LEDGER-06`, refusal `216 MetadataUnlabelled`).
+//! # Layer law (S1)
+//!
+//! Pure safe Rust (`#![forbid(unsafe_code)]`), zero `serde`, zero `asupersync`, zero direct
+//! OS I/O. All persistence flows through [`crate::ledger::Store`].
+//!
+//! # Derived lane compile-fail guard (`DocRef`, plan §12.4, §32.4)
+//!
+//! Writers cannot forge a [`DerivedLane`] directly; every `DocRef` lane is derived strictly
+//! through [`storage_lane`]:
+//!
+//! ```compile_fail,E0423
+//! use fdcare_core::rights::LicenceLane;
+//! use fdcare_ledger::cas::DerivedLane;
+//! let _forged = DerivedLane(LicenceLane::CoreT0T1);
+//! ```
 
-use fdcare_core::ids::{Digest32, ProtectedLabel};
+use std::fmt;
 
-/// Maximum single CAS body size accepted at BD-012 (matches 16 MiB frame ceiling).
+use fdcare_core::ids::{Digest32, ProtectedLabel, Sha256, TenantId};
+use fdcare_core::lift::hash::Blake3;
+use fdcare_core::rights::{LicenceLane, SourceRights};
+
+/// Maximum single raw CAS body size accepted at BD-012 (matches 16 MiB frame ceiling).
 pub const MAX_CAS_OBJECT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Normative `FMT-CAS-1` chunk size (4 MiB, plan §12.4).
+pub const CAS_CHUNK_SIZE: usize = 4 * 1024 * 1024;
+
+/// Normative `FMT-CAS-1` Merkle tree branching factor (fanout 16, plan §12.4).
+pub const CAS_MERKLE_FANOUT: usize = 16;
+
+/// Canonical magic bytes for `FMT-CAS-1` persisted chunked object manifests.
+pub const FMT_CAS_MAGIC: [u8; 4] = *b"FDCS";
+
+/// Canonical format version for `FMT-CAS-1` manifests.
+pub const FMT_CAS_VERSION: u16 = 1;
+
+/// Maximum chunk count decoded from one `FMT-CAS-1` manifest (allocation bound, ADR-LEDGER-03).
+pub const MAX_CAS_CHUNKS: usize = 65_536;
+
+/// Maximum byte length of a validated [`Url`] locator.
+pub const MAX_URL_LEN: usize = 2_048;
+
+const CAS_MERKLE_NODE_DOMAIN: &[u8] = b"FDCARE-FMT-CAS-1-NODE\0";
+const CAS_MERKLE_ROOT_DOMAIN: &[u8] = b"FDCARE-FMT-CAS-1-ROOT\0";
 
 /// Compute the canonical BLAKE3 content digest of a CAS payload using lifted `L-01`.
 #[must_use]
@@ -39,6 +72,875 @@ pub struct CasObjectMeta {
     pub digest: Digest32,
     pub byte_len: u64,
     pub durable: bool,
+}
+
+// ============================================================================
+// FMT-CAS-1: 4 MiB Chunks, Fanout-16 Merkle Tree, Root Last (plan §12.4, BD-031)
+// ============================================================================
+
+/// Error produced by pure `FMT-CAS-1` encoding, decoding, or `DocRef` lane derivation.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum CasError {
+    /// `FMT-CAS-1` manifest bytes are truncated, malformed, oversize, or fail root verification (`235`).
+    MalformedManifest { detail: String },
+    /// Invalid or control-character-bearing [`Url`] locator (`248`).
+    InvalidUrl { detail: String },
+    /// T3 / policy-excluded source rights cannot be assigned a storage lane (`257`).
+    ExcludedSourceLane { detail: String },
+}
+
+impl CasError {
+    /// Catalogue refusal code (`235`, `248`, `257`).
+    #[must_use]
+    pub const fn code(&self) -> u16 {
+        match self {
+            Self::MalformedManifest { .. } => 235,
+            Self::InvalidUrl { .. } => 248,
+            Self::ExcludedSourceLane { .. } => 257,
+        }
+    }
+
+    /// CLI exit code (`8`, `3`, `7`).
+    #[must_use]
+    pub const fn exit_code(&self) -> u8 {
+        match self {
+            Self::MalformedManifest { .. } => 8,
+            Self::InvalidUrl { .. } => 3,
+            Self::ExcludedSourceLane { .. } => 7,
+        }
+    }
+}
+
+impl fmt::Display for CasError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MalformedManifest { detail } => {
+                write!(f, "FDCARE-REF-235 DigestMismatch (FMT-CAS-1): {detail}")
+            }
+            Self::InvalidUrl { detail } => {
+                write!(f, "FDCARE-REF-248 invalid DocRef locator URL: {detail}")
+            }
+            Self::ExcludedSourceLane { detail } => {
+                write!(
+                    f,
+                    "FDCARE-REF-257 excluded T3 source cannot enter storage lane: {detail}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for CasError {}
+
+/// Content-addressed chunked object descriptor (`FMT-CAS-1`, plan §12.4).
+///
+/// Payloads are split into [`CAS_CHUNK_SIZE`] (4 MiB) chunks addressed by `L-01` BLAKE3,
+/// reduced by a fanout-16 Merkle tree ([`CAS_MERKLE_FANOUT`]), with `root` committed last.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CasObject {
+    pub root: Digest32,
+    pub chunks: Vec<Digest32>,
+}
+
+/// Persisted `FMT-CAS-1` manifest binding total byte length to a [`CasObject`] (root encoded last).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CasManifest {
+    pub total_bytes: u64,
+    pub object: CasObject,
+}
+
+/// Receipt returned when writing a chunked `FMT-CAS-1` object into a [`crate::ledger::Store`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CasPutReceipt {
+    pub manifest: CasManifest,
+    pub chunks_written: usize,
+    pub chunks_deduped: usize,
+    pub root_deduped: bool,
+}
+
+/// Summary of an unpinned CAS garbage-collection sweep.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CasGcReport {
+    pub pinned_objects: usize,
+    pub reclaimed_objects: usize,
+    pub reclaimed_bytes: u64,
+}
+
+/// Compute the height (number of fanout-16 internal reduction levels) for `chunk_count` leaves.
+///
+/// - `0` or `1` chunk -> height `0` (direct root commitment)
+/// - `2..=16` chunks -> height `1` (one fanout-16 internal node)
+/// - `17..=256` chunks -> height `2` (two levels, e.g. `17` chunks -> `[node(0..16), node(16..17)] -> root`)
+#[must_use]
+pub fn merkle_tree_height(chunk_count: usize) -> u8 {
+    if chunk_count <= 1 {
+        return 0;
+    }
+    let mut n = chunk_count;
+    let mut height = 0u8;
+    while n > 1 {
+        n = n.div_ceil(CAS_MERKLE_FANOUT);
+        height = height.saturating_add(1);
+    }
+    height
+}
+
+/// Compute the canonical `FMT-CAS-1` fanout-16 Merkle root over `chunks` and `total_bytes`
+/// using lifted `L-01` BLAKE3 (`fdcare_core::lift::hash::Blake3`).
+#[must_use]
+pub fn compute_merkle_root(chunks: &[Digest32], total_bytes: u64) -> Digest32 {
+    if chunks.is_empty() {
+        let mut h = Blake3::new();
+        h.update(CAS_MERKLE_ROOT_DOMAIN);
+        h.update(&0u64.to_le_bytes());
+        h.update(&total_bytes.to_le_bytes());
+        return Digest32::from_bytes(h.finalize().0);
+    }
+
+    let mut level: Vec<Digest32> = chunks.to_vec();
+    let mut level_idx: u8 = 1;
+    while level.len() > 1 {
+        let mut next_level = Vec::with_capacity(level.len().div_ceil(CAS_MERKLE_FANOUT));
+        for group in level.chunks(CAS_MERKLE_FANOUT) {
+            let mut h = Blake3::new();
+            h.update(CAS_MERKLE_NODE_DOMAIN);
+            h.update(&[level_idx, group.len() as u8]);
+            for child in group {
+                h.update(child.as_bytes());
+            }
+            next_level.push(Digest32::from_bytes(h.finalize().0));
+        }
+        level = next_level;
+        level_idx = level_idx.saturating_add(1);
+    }
+
+    let top = level[0];
+    let mut root_h = Blake3::new();
+    root_h.update(CAS_MERKLE_ROOT_DOMAIN);
+    root_h.update(&(chunks.len() as u64).to_le_bytes());
+    root_h.update(&total_bytes.to_le_bytes());
+    root_h.update(top.as_bytes());
+    Digest32::from_bytes(root_h.finalize().0)
+}
+
+impl CasObject {
+    /// Build a [`CasObject`] from ordered chunk digests and exact `total_bytes`.
+    #[must_use]
+    pub fn from_chunk_digests(chunks: Vec<Digest32>, total_bytes: u64) -> Self {
+        let root = compute_merkle_root(&chunks, total_bytes);
+        Self { root, chunks }
+    }
+
+    /// Build a [`CasObject`] from raw bytes using the normative 4 MiB [`CAS_CHUNK_SIZE`].
+    #[must_use]
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        Self::from_bytes_with_chunk_size(bytes, CAS_CHUNK_SIZE)
+    }
+
+    /// Build a [`CasObject`] from raw bytes using an explicit non-zero chunk size.
+    #[must_use]
+    pub fn from_bytes_with_chunk_size(bytes: &[u8], chunk_size: usize) -> Self {
+        let effective = chunk_size.max(1);
+        let chunks: Vec<Digest32> = if bytes.is_empty() {
+            Vec::new()
+        } else {
+            bytes.chunks(effective).map(compute_cas_digest).collect()
+        };
+        Self::from_chunk_digests(chunks, bytes.len() as u64)
+    }
+
+    /// Number of fanout-16 reduction levels in this object's Merkle tree.
+    #[must_use]
+    pub fn merkle_height(&self) -> u8 {
+        merkle_tree_height(self.chunks.len())
+    }
+}
+
+impl CasManifest {
+    /// Construct a manifest from raw bytes using [`CAS_CHUNK_SIZE`] (4 MiB).
+    #[must_use]
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        Self::from_bytes_with_chunk_size(bytes, CAS_CHUNK_SIZE)
+    }
+
+    /// Construct a manifest from raw bytes using an explicit non-zero chunk size.
+    #[must_use]
+    pub fn from_bytes_with_chunk_size(bytes: &[u8], chunk_size: usize) -> Self {
+        Self {
+            total_bytes: bytes.len() as u64,
+            object: CasObject::from_bytes_with_chunk_size(bytes, chunk_size),
+        }
+    }
+
+    /// Encode canonical `FMT-CAS-1` manifest bytes (little-endian, **root last**):
+    /// `b"FDCS" || version(u16 LE) || total_bytes(u64 LE) || chunk_count(u32 LE) || chunks[0..N] || root(32B)`.
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) -> Result<(), CasError> {
+        if self.object.chunks.len() > MAX_CAS_CHUNKS {
+            return Err(CasError::MalformedManifest {
+                detail: format!(
+                    "chunk count {} exceeds max {MAX_CAS_CHUNKS}",
+                    self.object.chunks.len()
+                ),
+            });
+        }
+        if self.object.chunks.is_empty() && self.total_bytes != 0 {
+            return Err(CasError::MalformedManifest {
+                detail: format!(
+                    "zero chunks cannot represent non-zero total_bytes={}",
+                    self.total_bytes
+                ),
+            });
+        }
+        let expected_root = compute_merkle_root(&self.object.chunks, self.total_bytes);
+        if expected_root != self.object.root {
+            return Err(CasError::MalformedManifest {
+                detail: format!(
+                    "CasObject root {} does not match recomputed fanout-16 Merkle root {expected_root}",
+                    self.object.root
+                ),
+            });
+        }
+        let count_u32 =
+            u32::try_from(self.object.chunks.len()).map_err(|_| CasError::MalformedManifest {
+                detail: "chunk count exceeds u32::MAX".to_string(),
+            })?;
+        out.extend_from_slice(&FMT_CAS_MAGIC);
+        out.extend_from_slice(&FMT_CAS_VERSION.to_le_bytes());
+        out.extend_from_slice(&self.total_bytes.to_le_bytes());
+        out.extend_from_slice(&count_u32.to_le_bytes());
+        for chunk in &self.object.chunks {
+            chunk.encode_canonical(out);
+        }
+        // Root encoded strictly last (FMT-CAS-1, plan §12.4).
+        self.object.root.encode_canonical(out);
+        Ok(())
+    }
+
+    /// Encode to a standalone canonical `FMT-CAS-1` byte vector.
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, CasError> {
+        let mut out = Vec::with_capacity(50 + self.object.chunks.len() * 32);
+        self.encode_canonical(&mut out)?;
+        Ok(out)
+    }
+
+    /// Decode canonical `FMT-CAS-1` manifest bytes, verifying magic, version, bounds,
+    /// zero trailing bytes, and recomputed fanout-16 Merkle root.
+    pub fn decode_canonical(input: &[u8]) -> Result<Self, CasError> {
+        // Header: 4 (magic) + 2 (version) + 8 (total_bytes) + 4 (chunk_count) + 32 (root) = 50 bytes min.
+        if input.len() < 50 {
+            return Err(CasError::MalformedManifest {
+                detail: format!("truncated FMT-CAS-1 manifest: {} bytes (< 50)", input.len()),
+            });
+        }
+        if input[0..4] != FMT_CAS_MAGIC {
+            return Err(CasError::MalformedManifest {
+                detail: "invalid FMT-CAS-1 magic bytes (expected FDCS)".to_string(),
+            });
+        }
+        let version = u16::from_le_bytes([input[4], input[5]]);
+        if version != FMT_CAS_VERSION {
+            return Err(CasError::MalformedManifest {
+                detail: format!("unsupported FMT-CAS-1 version {version}"),
+            });
+        }
+        let total_bytes = u64::from_le_bytes([
+            input[6], input[7], input[8], input[9], input[10], input[11], input[12], input[13],
+        ]);
+        let count_u32 = u32::from_le_bytes([input[14], input[15], input[16], input[17]]);
+        let chunk_count = usize::try_from(count_u32).map_err(|_| CasError::MalformedManifest {
+            detail: "chunk_count overflows usize".to_string(),
+        })?;
+        if chunk_count > MAX_CAS_CHUNKS {
+            return Err(CasError::MalformedManifest {
+                detail: format!("chunk_count {chunk_count} exceeds max {MAX_CAS_CHUNKS}"),
+            });
+        }
+        if chunk_count == 0 && total_bytes != 0 {
+            return Err(CasError::MalformedManifest {
+                detail: format!("zero chunks with non-zero total_bytes={total_bytes}"),
+            });
+        }
+        let expected_len = 18usize
+            .checked_add(chunk_count.checked_mul(32).ok_or_else(|| {
+                CasError::MalformedManifest {
+                    detail: "chunk_count * 32 overflow".to_string(),
+                }
+            })?)
+            .and_then(|n| n.checked_add(32))
+            .ok_or_else(|| CasError::MalformedManifest {
+                detail: "manifest length overflow".to_string(),
+            })?;
+        if input.len() != expected_len {
+            return Err(CasError::MalformedManifest {
+                detail: format!(
+                    "manifest byte length {} != expected {expected_len} for {chunk_count} chunk(s)",
+                    input.len()
+                ),
+            });
+        }
+
+        let mut chunks = Vec::with_capacity(chunk_count);
+        let mut cursor = 18usize;
+        for _ in 0..chunk_count {
+            let mut raw = [0u8; 32];
+            raw.copy_from_slice(&input[cursor..cursor + 32]);
+            chunks.push(Digest32::from_bytes(raw));
+            cursor += 32;
+        }
+        let mut root_raw = [0u8; 32];
+        root_raw.copy_from_slice(&input[cursor..cursor + 32]);
+        let root = Digest32::from_bytes(root_raw);
+
+        let recomputed = compute_merkle_root(&chunks, total_bytes);
+        if recomputed != root {
+            return Err(CasError::MalformedManifest {
+                detail: format!("manifest root mismatch: stored {root} != recomputed {recomputed}"),
+            });
+        }
+
+        Ok(Self {
+            total_bytes,
+            object: CasObject { root, chunks },
+        })
+    }
+}
+
+// ============================================================================
+// DocRef & Derived Storage Lane (plan §12.4, §32.4, ADR-LEDGER-06)
+// ============================================================================
+
+/// Validated non-empty locator URL carried by [`DocRef::Stored`] and [`DocRef::ReferenceOnly`].
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Url(String);
+
+impl Url {
+    /// Validate and wrap a locator URL (`1..=2048` bytes, scheme prefix, no whitespace/controls).
+    pub fn parse(raw: &str) -> Result<Self, CasError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_URL_LEN {
+            return Err(CasError::InvalidUrl {
+                detail: format!("URL length {} outside 1..={MAX_URL_LEN}", trimmed.len()),
+            });
+        }
+        if !trimmed.contains("://") {
+            return Err(CasError::InvalidUrl {
+                detail: "URL must include a scheme separator `://`".to_string(),
+            });
+        }
+        if trimmed
+            .bytes()
+            .any(|b| b <= 0x20 || b == 0x7F || b.is_ascii_whitespace())
+        {
+            return Err(CasError::InvalidUrl {
+                detail: "URL cannot contain whitespace or ASCII control characters".to_string(),
+            });
+        }
+        Ok(Self(trimmed.to_string()))
+    }
+
+    /// Borrow the canonical URL string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Append canonical length-prefixed encoding.
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        let len = u32::try_from(self.0.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(self.0.as_bytes());
+    }
+}
+
+impl fmt::Display for Url {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Structural shape of an ingested or referenced artifact used to derive its storage lane
+/// via [`storage_lane`] (plan §12.4, §32.4).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum DataShape {
+    /// Standard document, scan, manifest, or public table.
+    Document,
+    /// Sub-national or small-cell count table (subject to WONDER suppression rules).
+    CountTable,
+    /// Internal/partner T2 dataset or confidential operational document.
+    InternalRecord,
+}
+
+/// Opaque derived [`LicenceLane`] minted solely by [`storage_lane`].
+///
+/// Its inner field is private so no writer can set or forge a storage lane directly.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct DerivedLane(LicenceLane);
+
+impl DerivedLane {
+    /// Inspect the derived [`LicenceLane`].
+    #[must_use]
+    pub const fn lane(self) -> LicenceLane {
+        self.0
+    }
+}
+
+/// Derive a [`DerivedLane`] strictly from composite [`SourceRights`] and [`DataShape`]
+/// (plan §12.4, §32.4).
+///
+/// T3 / policy-excluded sources refuse with [`CasError::ExcludedSourceLane`] (`257`).
+pub fn storage_lane(rights: &SourceRights, shape: DataShape) -> Result<DerivedLane, CasError> {
+    let is_internal = matches!(shape, DataShape::InternalRecord);
+    let is_count_table = matches!(shape, DataShape::CountTable);
+    rights
+        .derived_lane(is_internal, is_count_table)
+        .map(DerivedLane)
+        .ok_or_else(|| CasError::ExcludedSourceLane {
+            detail: "source disposition is Excluded (T3 forbidden from all storage lanes)"
+                .to_string(),
+        })
+}
+
+/// Content-addressed document reference (`FMT-CAS-1` / §12.4):
+/// - `Stored`: bytes held in CAS under `cas: Digest32`, lane derived via [`storage_lane`].
+/// - `ReferenceOnly`: terms forbid a local copy; identified by external `sha256: Sha256`.
+/// - `TenantVault`: direct-identifier document stored encrypted in the erasable per-tenant vault
+///   (`ADR-LEDGER-06`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum DocRef {
+    Stored {
+        cas: Digest32,
+        locator: Url,
+        lane: DerivedLane,
+    },
+    ReferenceOnly {
+        sha256: Sha256,
+        locator: Url,
+        lane: DerivedLane,
+    },
+    TenantVault {
+        ciphertext: Digest32,
+        tenant: TenantId,
+    },
+}
+
+impl DocRef {
+    /// Construct a [`DocRef::Stored`] with its lane derived strictly via [`storage_lane`].
+    pub fn stored(
+        cas: Digest32,
+        locator: Url,
+        rights: &SourceRights,
+        shape: DataShape,
+    ) -> Result<Self, CasError> {
+        let lane = storage_lane(rights, shape)?;
+        Ok(Self::Stored { cas, locator, lane })
+    }
+
+    /// Construct a [`DocRef::ReferenceOnly`] (when terms forbid a local copy) with derived lane.
+    pub fn reference_only(
+        sha256: Sha256,
+        locator: Url,
+        rights: &SourceRights,
+        shape: DataShape,
+    ) -> Result<Self, CasError> {
+        let lane = storage_lane(rights, shape)?;
+        Ok(Self::ReferenceOnly {
+            sha256,
+            locator,
+            lane,
+        })
+    }
+
+    /// Construct a [`DocRef::TenantVault`] pointing to encrypted per-tenant vault bytes (`ADR-LEDGER-06`).
+    #[must_use]
+    pub fn tenant_vault(ciphertext: Digest32, tenant: TenantId) -> Self {
+        Self::TenantVault { ciphertext, tenant }
+    }
+
+    /// Return the derived [`LicenceLane`] for non-vault document references.
+    #[must_use]
+    pub const fn lane(&self) -> Option<LicenceLane> {
+        match self {
+            Self::Stored { lane, .. } | Self::ReferenceOnly { lane, .. } => Some(lane.lane()),
+            Self::TenantVault { .. } => None,
+        }
+    }
+
+    /// Encode canonical little-endian bytes for hashing inside ledger/provenance records.
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Stored { cas, locator, lane } => {
+                out.push(1);
+                cas.encode_canonical(out);
+                locator.encode_canonical(out);
+                out.push(lane.lane().tag());
+            }
+            Self::ReferenceOnly {
+                sha256,
+                locator,
+                lane,
+            } => {
+                out.push(2);
+                sha256.encode_canonical(out);
+                locator.encode_canonical(out);
+                out.push(lane.lane().tag());
+            }
+            Self::TenantVault { ciphertext, tenant } => {
+                out.push(3);
+                ciphertext.encode_canonical(out);
+                tenant.encode_canonical(out);
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Sans-I/O Chunked CAS Operations (put / dedup / read-verify / pinning GC)
+// ============================================================================
+
+/// Store `bytes` in `store` as a chunked `FMT-CAS-1` object using [`CAS_CHUNK_SIZE`] (4 MiB),
+/// deduplicating chunks by BLAKE3 digest and persisting the root manifest **last**.
+pub fn put_cas_chunked<S: crate::ledger::Store>(
+    store: &mut S,
+    world: fdcare_core::ids::WorldKind,
+    cell_for_errors: crate::ledger::CellId,
+    bytes: &[u8],
+) -> Result<CasPutReceipt, crate::ledger::LedgerRefusal> {
+    put_cas_chunked_with_size(store, world, cell_for_errors, bytes, CAS_CHUNK_SIZE)
+}
+
+/// Store `bytes` in `store` as a chunked `FMT-CAS-1` object with an explicit `chunk_size`,
+/// deduplicating durable chunks by digest and writing the root manifest strictly **last**.
+pub fn put_cas_chunked_with_size<S: crate::ledger::Store>(
+    store: &mut S,
+    world: fdcare_core::ids::WorldKind,
+    cell_for_errors: crate::ledger::CellId,
+    bytes: &[u8],
+    chunk_size: usize,
+) -> Result<CasPutReceipt, crate::ledger::LedgerRefusal> {
+    if chunk_size == 0 {
+        return Err(crate::ledger::LedgerRefusal::InvalidInput {
+            detail: "CAS chunk_size must be > 0".to_string(),
+        });
+    }
+
+    let mut chunk_digests = Vec::new();
+    let mut chunks_written = 0usize;
+    let mut chunks_deduped = 0usize;
+
+    if !bytes.is_empty() {
+        for chunk in bytes.chunks(chunk_size) {
+            let chunk_digest = compute_cas_digest(chunk);
+            if store.has_durable_cas_object(world, chunk_digest)? {
+                // Re-verify existing stored chunk before relying on deduplication.
+                let existing = store.read_cas_object(world, chunk_digest)?.ok_or_else(|| {
+                    crate::ledger::LedgerRefusal::DigestMismatch {
+                        cell: cell_for_errors,
+                        detail: format!(
+                            "CAS chunk {chunk_digest} reported durable but missing on read"
+                        ),
+                        quarantined: false,
+                    }
+                })?;
+                if existing.len() != chunk.len()
+                    || verify_cas_bytes(chunk_digest, &existing).is_err()
+                {
+                    return Err(crate::ledger::LedgerRefusal::DigestMismatch {
+                        cell: cell_for_errors,
+                        detail: format!(
+                            "corrupted existing CAS chunk {chunk_digest} during dedup check"
+                        ),
+                        quarantined: false,
+                    });
+                }
+                chunks_deduped += 1;
+            } else {
+                store.put_cas_object(world, chunk_digest, chunk)?;
+                store.fsync_cas(world, chunk_digest)?;
+                chunks_written += 1;
+            }
+            chunk_digests.push(chunk_digest);
+        }
+    }
+
+    let manifest = CasManifest {
+        total_bytes: bytes.len() as u64,
+        object: CasObject::from_chunk_digests(chunk_digests, bytes.len() as u64),
+    };
+    let root = manifest.object.root;
+    let manifest_bytes =
+        manifest
+            .to_canonical_bytes()
+            .map_err(|e| crate::ledger::LedgerRefusal::InvalidInput {
+                detail: e.to_string(),
+            })?;
+
+    // Write root manifest strictly last, after every chunk is durable.
+    let root_deduped = if store.has_durable_cas_object(world, root)? {
+        let existing = store.read_cas_object(world, root)?.ok_or_else(|| {
+            crate::ledger::LedgerRefusal::DigestMismatch {
+                cell: cell_for_errors,
+                detail: format!("CAS root {root} reported durable but missing on read"),
+                quarantined: false,
+            }
+        })?;
+        if existing != manifest_bytes {
+            return Err(crate::ledger::LedgerRefusal::DigestMismatch {
+                cell: cell_for_errors,
+                detail: format!("existing CAS root manifest {root} diverges from canonical bytes"),
+                quarantined: false,
+            });
+        }
+        true
+    } else {
+        store.put_cas_object(world, root, &manifest_bytes)?;
+        store.fsync_cas(world, root)?;
+        false
+    };
+
+    Ok(CasPutReceipt {
+        manifest,
+        chunks_written,
+        chunks_deduped,
+        root_deduped,
+    })
+}
+
+/// Read and re-verify a CAS object (either a single-blob raw object or a chunked `FMT-CAS-1`
+/// Merkle object), checking every chunk digest, total byte length, and Merkle root.
+///
+/// Any missing root, missing chunk, flipped byte, or size mismatch refuses `235 DigestMismatch`.
+pub fn read_cas_verified<S: crate::ledger::Store>(
+    store: &S,
+    world: fdcare_core::ids::WorldKind,
+    cell: crate::ledger::CellId,
+    expected_digest: Digest32,
+) -> Result<Vec<u8>, crate::ledger::LedgerRefusal> {
+    let raw = store
+        .read_cas_object(world, expected_digest)?
+        .ok_or_else(|| crate::ledger::LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!("missing CAS root/object {expected_digest}"),
+            quarantined: false,
+        })?;
+
+    // Fast path: raw single-blob CAS object (BD-012 compatibility).
+    if verify_cas_bytes(expected_digest, &raw).is_ok() {
+        return Ok(raw);
+    }
+
+    // Chunked FMT-CAS-1 manifest path: decode + re-verify every chunk digest + total size.
+    let manifest = CasManifest::decode_canonical(&raw).map_err(|e| {
+        crate::ledger::LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!(
+                "CAS object {expected_digest} failed both raw digest and FMT-CAS-1 manifest verify: {e}"
+            ),
+            quarantined: false,
+        }
+    })?;
+    if manifest.object.root != expected_digest {
+        return Err(crate::ledger::LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!(
+                "FMT-CAS-1 root mismatch: requested {expected_digest}, manifest root {}",
+                manifest.object.root
+            ),
+            quarantined: false,
+        });
+    }
+
+    let capacity = usize::try_from(manifest.total_bytes).map_err(|_| {
+        crate::ledger::LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!("CAS object size {} overflows usize", manifest.total_bytes),
+            quarantined: false,
+        }
+    })?;
+    let mut assembled = Vec::with_capacity(capacity);
+    for (idx, &chunk_digest) in manifest.object.chunks.iter().enumerate() {
+        let chunk_bytes = store.read_cas_object(world, chunk_digest)?.ok_or_else(|| {
+            crate::ledger::LedgerRefusal::DigestMismatch {
+                cell,
+                detail: format!(
+                    "missing CAS chunk[{idx}] {chunk_digest} for root {expected_digest}"
+                ),
+                quarantined: false,
+            }
+        })?;
+        if let Err(actual) = verify_cas_bytes(chunk_digest, &chunk_bytes) {
+            return Err(crate::ledger::LedgerRefusal::DigestMismatch {
+                cell,
+                detail: format!(
+                    "CAS chunk[{idx}] digest mismatch for root {expected_digest}: expected {chunk_digest}, actual {actual}"
+                ),
+                quarantined: false,
+            });
+        }
+        assembled.extend_from_slice(&chunk_bytes);
+    }
+
+    if assembled.len() as u64 != manifest.total_bytes {
+        return Err(crate::ledger::LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!(
+                "CAS total size mismatch for root {expected_digest}: manifest declared {} bytes, chunks summed to {} bytes",
+                manifest.total_bytes,
+                assembled.len()
+            ),
+            quarantined: false,
+        });
+    }
+
+    Ok(assembled)
+}
+
+/// Stream-verify a stored CAS object (raw or chunked `FMT-CAS-1`) without assembling the full
+/// payload in memory, returning the verified total byte length or `235 DigestMismatch`.
+pub fn verify_stored_cas_body<S: crate::ledger::Store>(
+    store: &S,
+    world: fdcare_core::ids::WorldKind,
+    cell: crate::ledger::CellId,
+    expected_digest: Digest32,
+) -> Result<u64, crate::ledger::LedgerRefusal> {
+    let raw = store
+        .read_cas_object(world, expected_digest)?
+        .ok_or_else(|| crate::ledger::LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!("missing CAS root/object {expected_digest}"),
+            quarantined: false,
+        })?;
+
+    if verify_cas_bytes(expected_digest, &raw).is_ok() {
+        return Ok(raw.len() as u64);
+    }
+
+    let manifest = CasManifest::decode_canonical(&raw).map_err(|e| {
+        crate::ledger::LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!(
+                "CAS object {expected_digest} failed raw digest and FMT-CAS-1 verify: {e}"
+            ),
+            quarantined: false,
+        }
+    })?;
+    if manifest.object.root != expected_digest {
+        return Err(crate::ledger::LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!(
+                "FMT-CAS-1 root mismatch: requested {expected_digest}, manifest root {}",
+                manifest.object.root
+            ),
+            quarantined: false,
+        });
+    }
+
+    let mut observed_bytes: u64 = 0;
+    for (idx, &chunk_digest) in manifest.object.chunks.iter().enumerate() {
+        let chunk_bytes = store.read_cas_object(world, chunk_digest)?.ok_or_else(|| {
+            crate::ledger::LedgerRefusal::DigestMismatch {
+                cell,
+                detail: format!(
+                    "missing CAS chunk[{idx}] {chunk_digest} for root {expected_digest}"
+                ),
+                quarantined: false,
+            }
+        })?;
+        if let Err(actual) = verify_cas_bytes(chunk_digest, &chunk_bytes) {
+            return Err(crate::ledger::LedgerRefusal::DigestMismatch {
+                cell,
+                detail: format!(
+                    "CAS chunk[{idx}] digest mismatch for root {expected_digest}: expected {chunk_digest}, actual {actual}"
+                ),
+                quarantined: false,
+            });
+        }
+        observed_bytes = observed_bytes
+            .checked_add(chunk_bytes.len() as u64)
+            .ok_or_else(|| crate::ledger::LedgerRefusal::DigestMismatch {
+                cell,
+                detail: format!("CAS byte length overflow for root {expected_digest}"),
+                quarantined: false,
+            })?;
+    }
+
+    if observed_bytes != manifest.total_bytes {
+        return Err(crate::ledger::LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!(
+                "CAS size mismatch for root {expected_digest}: declared {}, observed {observed_bytes}",
+                manifest.total_bytes
+            ),
+            quarantined: false,
+        });
+    }
+
+    Ok(observed_bytes)
+}
+
+/// Expand `roots` into the complete pinned CAS digest set (every root plus every chunk
+/// referenced by any `FMT-CAS-1` manifest).
+pub fn expand_pinned_cas_closure<S: crate::ledger::Store>(
+    store: &S,
+    world: fdcare_core::ids::WorldKind,
+    roots: &[Digest32],
+) -> Result<std::collections::BTreeSet<Digest32>, crate::ledger::LedgerRefusal> {
+    let mut pinned = std::collections::BTreeSet::new();
+    for &root in roots {
+        pinned.insert(root);
+        if let Some(raw) = store.read_cas_object(world, root)?
+            && verify_cas_bytes(root, &raw).is_err()
+            && let Ok(manifest) = CasManifest::decode_canonical(&raw)
+            && manifest.object.root == root
+        {
+            for &chunk in &manifest.object.chunks {
+                pinned.insert(chunk);
+            }
+        }
+    }
+    Ok(pinned)
+}
+
+/// Garbage-collect ONLY unpinned CAS objects in `world`, preserving every root and chunk
+/// reachable from committed heads across `committed_cells`.
+pub fn gc_unpinned_cas<S: crate::ledger::Store>(
+    store: &mut S,
+    world: fdcare_core::ids::WorldKind,
+    committed_cells: &[(crate::ledger::CellId, u64)],
+    sink: &mut dyn crate::ledger::TraceSink,
+) -> Result<CasGcReport, crate::ledger::LedgerRefusal> {
+    let mut roots = Vec::new();
+    let mut reader = crate::ledger::LedgerReader::new(world);
+    for &(cell, epoch) in committed_cells {
+        reader = reader.with_cell_epoch(cell, epoch);
+    }
+    for &(cell, _) in committed_cells {
+        let records = reader.read_committed_records(store, cell, sink)?;
+        for rec in records {
+            roots.push(rec.body);
+        }
+    }
+
+    let pinned = expand_pinned_cas_closure(store, world, &roots)?;
+    let all_digests = store.list_cas_digests(world)?;
+    let mut reclaimed_objects = 0usize;
+    let mut reclaimed_bytes = 0u64;
+
+    for digest in all_digests {
+        if !pinned.contains(&digest) {
+            if let Some(bytes) = store.read_cas_object(world, digest)? {
+                reclaimed_bytes = reclaimed_bytes.saturating_add(bytes.len() as u64);
+            }
+            if store.delete_cas_object(world, digest)? {
+                reclaimed_objects += 1;
+            }
+        }
+    }
+
+    Ok(CasGcReport {
+        pinned_objects: pinned.len(),
+        reclaimed_objects,
+        reclaimed_bytes,
+    })
 }
 
 /// Protection classification for operational metadata in ledger records and CAS bodies
@@ -540,5 +1442,403 @@ mod tests {
         let clean_bin = [0xFF, 0x00, 0xFE, 0x01, b'o', b'k'];
         assert_eq!(scan_for_direct_identifiers(&clean_bin), None);
         assert!(!body_carries_pseudonymous_markers(&clean_bin));
+    }
+
+    #[test]
+    fn cas_chunk_boundaries_0_1_4mib_4mib_plus_1_and_fanout_16_to_17_chunks() {
+        use crate::ledger::{CellId, InMemoryFaultStore};
+        use fdcare_core::ids::WorldKind;
+
+        let mut store = InMemoryFaultStore::new(b"cas-chunk-boundaries-v1");
+
+        // 0 bytes -> 0 chunks, height 0
+        let r0 =
+            put_cas_chunked(&mut store, WorldKind::Sim, CellId::Custody, b"").expect("put 0 bytes");
+        assert_eq!(r0.manifest.total_bytes, 0);
+        assert_eq!(r0.manifest.object.chunks.len(), 0);
+        assert_eq!(r0.manifest.object.merkle_height(), 0);
+        assert_eq!(r0.chunks_written, 0);
+        assert_eq!(
+            read_cas_verified(
+                &store,
+                WorldKind::Sim,
+                CellId::Custody,
+                r0.manifest.object.root
+            )
+            .expect("read 0 bytes"),
+            Vec::<u8>::new()
+        );
+
+        // 1 byte -> 1 chunk, height 0
+        let r1 =
+            put_cas_chunked(&mut store, WorldKind::Sim, CellId::Custody, b"x").expect("put 1 byte");
+        assert_eq!(r1.manifest.total_bytes, 1);
+        assert_eq!(r1.manifest.object.chunks.len(), 1);
+        assert_eq!(r1.manifest.object.merkle_height(), 0);
+        assert_eq!(
+            read_cas_verified(
+                &store,
+                WorldKind::Sim,
+                CellId::Custody,
+                r1.manifest.object.root
+            )
+            .expect("read 1 byte"),
+            b"x"
+        );
+
+        // Exact 4 MiB boundary (CAS_CHUNK_SIZE) -> 1 chunk, height 0
+        let mut exact_4mib = vec![0x42u8; CAS_CHUNK_SIZE];
+        exact_4mib[0] = 0x01;
+        exact_4mib[CAS_CHUNK_SIZE - 1] = 0xFE;
+        let r_4m = put_cas_chunked(&mut store, WorldKind::Sim, CellId::Custody, &exact_4mib)
+            .expect("put exact 4 MiB");
+        assert_eq!(r_4m.manifest.total_bytes, CAS_CHUNK_SIZE as u64);
+        assert_eq!(r_4m.manifest.object.chunks.len(), 1);
+        assert_eq!(r_4m.manifest.object.merkle_height(), 0);
+        assert_eq!(
+            verify_stored_cas_body(
+                &store,
+                WorldKind::Sim,
+                CellId::Custody,
+                r_4m.manifest.object.root
+            )
+            .expect("verify 4 MiB"),
+            CAS_CHUNK_SIZE as u64
+        );
+
+        // 4 MiB + 1 byte boundary -> 2 chunks (chunk 0 dedups with exact_4mib!), height 1
+        let mut plus_one = exact_4mib.clone();
+        plus_one.push(0x99);
+        let r_4m1 = put_cas_chunked(&mut store, WorldKind::Sim, CellId::Custody, &plus_one)
+            .expect("put 4 MiB + 1");
+        assert_eq!(r_4m1.manifest.total_bytes, (CAS_CHUNK_SIZE + 1) as u64);
+        assert_eq!(r_4m1.manifest.object.chunks.len(), 2);
+        assert_eq!(r_4m1.manifest.object.merkle_height(), 1);
+        assert_eq!(
+            r_4m1.chunks_deduped, 1,
+            "first 4 MiB chunk must deduplicate"
+        );
+        assert_eq!(
+            r_4m1.chunks_written, 1,
+            "only the 1-byte trailing chunk is new"
+        );
+        let back_4m1 = read_cas_verified(
+            &store,
+            WorldKind::Sim,
+            CellId::Custody,
+            r_4m1.manifest.object.root,
+        )
+        .expect("read 4 MiB + 1");
+        assert_eq!(back_4m1.len(), CAS_CHUNK_SIZE + 1);
+        assert_eq!(back_4m1[CAS_CHUNK_SIZE], 0x99);
+
+        // Fanout-16 Merkle tree height boundary: 16 chunks (height 1) vs 17 chunks (height 2)
+        let chunk_sz = 1024usize;
+        let payload_16: Vec<u8> = (0..(16 * chunk_sz))
+            .map(|i| ((i.wrapping_mul(31) ^ (i >> 8)) & 0xFF) as u8)
+            .collect();
+        let r16 = put_cas_chunked_with_size(
+            &mut store,
+            WorldKind::Sim,
+            CellId::Custody,
+            &payload_16,
+            chunk_sz,
+        )
+        .expect("put 16 chunks");
+        assert_eq!(r16.manifest.object.chunks.len(), 16);
+        assert_eq!(r16.manifest.object.merkle_height(), 1);
+        assert_eq!(merkle_tree_height(16), 1);
+
+        let mut payload_17 = payload_16.clone();
+        payload_17.extend((0..chunk_sz).map(|i| ((i + 77) & 0xFF) as u8));
+        let r17 = put_cas_chunked_with_size(
+            &mut store,
+            WorldKind::Sim,
+            CellId::Custody,
+            &payload_17,
+            chunk_sz,
+        )
+        .expect("put 17 chunks");
+        assert_eq!(r17.manifest.object.chunks.len(), 17);
+        assert_eq!(r17.manifest.object.merkle_height(), 2);
+        assert_eq!(merkle_tree_height(17), 2);
+        assert_eq!(r17.chunks_deduped, 16, "first 16 chunks must deduplicate");
+        assert_eq!(r17.chunks_written, 1, "only 17th chunk is written");
+        assert_ne!(r16.manifest.object.root, r17.manifest.object.root);
+        let back_17 = read_cas_verified(
+            &store,
+            WorldKind::Sim,
+            CellId::Custody,
+            r17.manifest.object.root,
+        )
+        .expect("read 17 chunks");
+        assert_eq!(back_17, payload_17);
+
+        // Verify manifest wire layout places root strictly in the final 32 bytes.
+        let encoded = r17.manifest.to_canonical_bytes().expect("encode manifest");
+        assert_eq!(
+            &encoded[encoded.len() - 32..],
+            r17.manifest.object.root.as_bytes()
+        );
+        assert_eq!(
+            CasManifest::decode_canonical(&encoded).expect("decode manifest"),
+            r17.manifest
+        );
+    }
+
+    #[test]
+    fn cas_flipped_chunk_byte_size_mismatch_and_missing_root_refuse_235_and_quarantine() {
+        use crate::ledger::{
+            AppendRequest, CellId, InMemoryFaultStore, LedgerWriter, NoopTraceSink, RecordKind,
+            RecordTime, Store, verify_cell,
+        };
+        use fdcare_core::ids::WorldKind;
+
+        let mut store = InMemoryFaultStore::new(b"cas-corrupt-v1");
+        let payload: Vec<u8> = (0..(17 * 256)).map(|i| (i % 251) as u8).collect();
+        let put =
+            put_cas_chunked_with_size(&mut store, WorldKind::Sim, CellId::Custody, &payload, 256)
+                .expect("put 17 chunks");
+        let root = put.manifest.object.root;
+        let chunk_7 = put.manifest.object.chunks[7];
+
+        // 1. Flipped byte inside chunk 7 -> 235 DigestMismatch (exit 8) on read and stream verify
+        {
+            let mut corrupted = store.clone();
+            assert!(corrupted.flip_cas_byte(WorldKind::Sim, chunk_7, 13, 0x01));
+            let err = read_cas_verified(&corrupted, WorldKind::Sim, CellId::Custody, root)
+                .expect_err("flipped chunk byte must refuse 235");
+            assert_eq!(err.code(), 235);
+            assert_eq!(err.exit_code(), 8);
+            let err_stream =
+                verify_stored_cas_body(&corrupted, WorldKind::Sim, CellId::Custody, root)
+                    .expect_err("stream verify must refuse 235 on flipped chunk");
+            assert_eq!(err_stream.code(), 235);
+        }
+
+        // 2. Size mismatch in stored chunk (even if manifest root existed) -> 235 DigestMismatch
+        {
+            let mut bad_size = store.clone();
+            let mut shorter = bad_size
+                .read_cas_object(WorldKind::Sim, chunk_7)
+                .expect("read")
+                .expect("chunk exists");
+            shorter.pop();
+            bad_size
+                .put_cas_object(WorldKind::Sim, chunk_7, &shorter)
+                .expect("overwrite shorter");
+            let err = read_cas_verified(&bad_size, WorldKind::Sim, CellId::Custody, root)
+                .expect_err("size mismatch must refuse 235");
+            assert_eq!(err.code(), 235);
+            assert_eq!(err.exit_code(), 8);
+        }
+
+        // 3. Missing CAS root at restart quarantines the cell (235, never recreates)
+        let mut sink = NoopTraceSink;
+        let mut writer =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+                .expect("open writer");
+        let committed = writer
+            .append_with_prestored_body(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::ClaimCommit,
+                    body_bytes: Vec::new(),
+                    deps: Vec::new(),
+                    recorded: RecordTime::new(1_700_000_000_000_000, "sim_virtual_clock", 0)
+                        .expect("time"),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: Some(0),
+                },
+                root,
+                &mut sink,
+            )
+            .expect("append chunked CAS body");
+        assert_eq!(committed.record.body, root);
+        writer.close(&mut store).expect("close");
+
+        assert!(
+            store
+                .delete_cas_object(WorldKind::Sim, root)
+                .expect("delete root")
+        );
+        store.simulate_restart();
+
+        let err = verify_cell(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+            .expect_err("missing CAS root at restart must quarantine with 235");
+        assert_eq!(err.code(), 235);
+        assert_eq!(err.exit_code(), 8);
+        assert!(
+            store
+                .quarantine_info(WorldKind::Sim, CellId::Custody)
+                .is_some()
+        );
+        assert!(
+            store
+                .read_cas_object(WorldKind::Sim, root)
+                .expect("read")
+                .is_none(),
+            "missing CAS root must NEVER be recreated on restart"
+        );
+    }
+
+    #[test]
+    fn cas_pinned_objects_survive_gc_and_unpinned_are_reclaimed() {
+        use crate::ledger::{
+            AppendRequest, CellId, InMemoryFaultStore, LedgerWriter, NoopTraceSink, RecordKind,
+            RecordTime, Store, verify_cell,
+        };
+        use fdcare_core::ids::WorldKind;
+
+        let mut store = InMemoryFaultStore::new(b"cas-pin-gc-v1");
+        let mut sink = NoopTraceSink;
+
+        // Store a chunked object (5 chunks) and pin it via a committed ledger record.
+        let pinned_payload: Vec<u8> = (0..(5 * 200)).map(|i| ((i * 7) & 0xFF) as u8).collect();
+        let pinned_put = put_cas_chunked_with_size(
+            &mut store,
+            WorldKind::Sim,
+            CellId::Custody,
+            &pinned_payload,
+            200,
+        )
+        .expect("put pinned");
+
+        let mut writer =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+                .expect("open");
+        writer
+            .append_with_prestored_body(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::ClaimCommit,
+                    body_bytes: Vec::new(),
+                    deps: Vec::new(),
+                    recorded: RecordTime::new(1_700_000_000_000_000, "sim_virtual_clock", 0)
+                        .expect("time"),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: Some(0),
+                },
+                pinned_put.manifest.object.root,
+                &mut sink,
+            )
+            .expect("commit pinned");
+        writer.close(&mut store).expect("close");
+
+        // Store an unpinned chunked orphan object (3 chunks + 1 root = 4 CAS entries).
+        let orphan_payload: Vec<u8> = (0..(3 * 200))
+            .map(|i| ((i * 13 + 5) & 0xFF) as u8)
+            .collect();
+        let orphan_put = put_cas_chunked_with_size(
+            &mut store,
+            WorldKind::Sim,
+            CellId::Custody,
+            &orphan_payload,
+            200,
+        )
+        .expect("put orphan");
+
+        let gc = gc_unpinned_cas(
+            &mut store,
+            WorldKind::Sim,
+            &[(CellId::Custody, 1)],
+            &mut sink,
+        )
+        .expect("gc");
+        assert_eq!(gc.pinned_objects, 6, "1 root + 5 chunks must stay pinned");
+        assert_eq!(
+            gc.reclaimed_objects, 4,
+            "1 orphan root + 3 orphan chunks reclaimed"
+        );
+        assert!(gc.reclaimed_bytes > 0);
+
+        // Orphan is gone; pinned object and all 5 chunks survive and verify clean!
+        assert!(
+            store
+                .read_cas_object(WorldKind::Sim, orphan_put.manifest.object.root)
+                .expect("read orphan")
+                .is_none()
+        );
+        assert_eq!(
+            read_cas_verified(
+                &store,
+                WorldKind::Sim,
+                CellId::Custody,
+                pinned_put.manifest.object.root
+            )
+            .expect("pinned object survives GC"),
+            pinned_payload
+        );
+        verify_cell(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+            .expect("committed cell verifies clean after GC");
+    }
+
+    #[test]
+    fn doc_ref_derives_storage_lane_from_rights_and_refuses_excluded_t3() {
+        let lin = Digest32::blake3(b"docref-lin");
+        let terms = Digest32::blake3(b"docref-terms");
+        let attr = Digest32::blake3(b"docref-odbl-attr");
+        let url = Url::parse("https://data.texas.gov/vital/stats-2026.csv").expect("valid url");
+        assert!(Url::parse("no-scheme-url").is_err());
+        assert!(Url::parse("https://example.com/bad space").is_err());
+
+        let core_rights = SourceRights::public_core(lin, terms);
+        let odbl_rights = SourceRights::odbl_t1_sa(lin, terms, attr);
+        let wonder_rights = SourceRights::wonder_suppressed(lin, terms, "NCHS-9");
+        let t3_rights = SourceRights::excluded_t3(lin, "T3 forbidden");
+
+        let stored_core = DocRef::stored(
+            Digest32::blake3(b"blob-core"),
+            url.clone(),
+            &core_rights,
+            DataShape::Document,
+        )
+        .expect("core doc");
+        assert_eq!(stored_core.lane(), Some(LicenceLane::CoreT0T1));
+
+        let stored_odbl = DocRef::stored(
+            Digest32::blake3(b"blob-odbl"),
+            url.clone(),
+            &odbl_rights,
+            DataShape::Document,
+        )
+        .expect("odbl doc");
+        assert_eq!(stored_odbl.lane(), Some(LicenceLane::OdblT1Sa));
+
+        let stored_wonder = DocRef::stored(
+            Digest32::blake3(b"blob-wonder"),
+            url.clone(),
+            &wonder_rights,
+            DataShape::CountTable,
+        )
+        .expect("wonder count table");
+        assert_eq!(stored_wonder.lane(), Some(LicenceLane::WonderSuppressed));
+
+        let ref_only_internal = DocRef::reference_only(
+            Sha256::from_bytes([0xABu8; 32]),
+            url.clone(),
+            &core_rights,
+            DataShape::InternalRecord,
+        )
+        .expect("internal reference-only");
+        assert_eq!(ref_only_internal.lane(), Some(LicenceLane::InternalT2));
+
+        let tenant_doc = DocRef::tenant_vault(
+            Digest32::blake3(b"vault-ct"),
+            TenantId::mint("tenant-tx-01").expect("tenant"),
+        );
+        assert_eq!(tenant_doc.lane(), None);
+
+        let t3_err = DocRef::stored(
+            Digest32::blake3(b"t3-blob"),
+            url,
+            &t3_rights,
+            DataShape::Document,
+        )
+        .expect_err("T3 excluded source must be refused");
+        assert_eq!(t3_err.code(), 257);
+        assert_eq!(t3_err.exit_code(), 7);
     }
 }

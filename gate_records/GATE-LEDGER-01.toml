@@ -1,0 +1,14 @@
+# Gate record for GATE-LEDGER-01 (plan §12.6, §34.3, §35.2, App. H.18, ADR-LEDGER-10; BD-031).
+
+[gate]
+id = "GATE-LEDGER-01"
+version = 1
+milestone = "M0"
+owner = "§12.6"
+bead = "fdc-program-upi.1.33"
+effect = "Blocks (M0 crash and cross-cell race clauses); Selects (KILL-LEDGER-1 append-only journal route if segment files fail by M1)"
+outcome = "Passed"
+command = "cargo clippy -j 1 -p fdcare-ledger --all-targets -- -D warnings && cargo test -j 1 -p fdcare-ledger"
+log_path = "target/test-logs/ledger-replay.jsonl"
+arithmetic = "crash_suite_seeds=1000 (0..=999), crash_boundaries_per_seed=8 (PutCas, FsyncCas, AppendSegment, PartialSegmentWrite, FsyncSegment, WriteHead, FsyncHead, FsyncDir across rotating segments), total_crash_cycles=8000, torn_records_published=0, duplicate_applies=0, chain_audits_passed=8000/8000 (100%), replays_bit_identical=8000/8000 (100%); real_fs_restarts=4/4 (acknowledged_tail_corruption=235_quarantined, missing_cas_root=235_quarantined_never_recreated, stale_fence_writer=231_refused, cross_cell_mid_publish=232_unclosed_then_exact_once_republish_closed_anchor); cross_cell_race_seeds=1000 (0..=999: same_cell_70_70_on_100=250, custody_vs_licence=250, resv_vs_budget=250, disposition_vs_licence=250, non_serializable_outcomes=0, sequencer_crash_exact_once_republishes>=50, high_water_witness_quarantine_kinds=5/5 refusing 233 until RestoreReconciled); e2e_ledger_replay=passed (220, 221, 230, 236, 243 planted negatives killed; two independent replays byte-identical)"
+licenses = "BoundedExhaustive over the 8 listed durability/publish crash boundaries and 4 real-filesystem cold-restart failure modes plus PropertyUnderGenerator over Philox4x32-10 (L-03) seeds 0..=999 for crash recovery and cross-cell commit-sequencer race schedules (ADR-LEDGER-10); arithmetic correctness and planted-defect sensitivity are reported separately and no claim kind implies coverage outside the listed boundaries and generator."

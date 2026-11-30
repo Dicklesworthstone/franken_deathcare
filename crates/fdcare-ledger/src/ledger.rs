@@ -28,19 +28,46 @@
 //!   untouched. Readers see only committed records at dependency-closed [`Anchor`]s
 //!   (`232 DanglingReference`, exit 6).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use fdcare_core::ids::{AnchorEntry, AnchorRef, Digest32, WorldKind};
+use fdcare_core::acts::{ActId, HumanRoleKey, ReservedActKind, RestoreReconciled};
+use fdcare_core::ids::{AnchorEntry, AnchorRef, Digest32, TenantId, WorldKind};
+use fdcare_core::kernelctl::DeterminismClass;
 use fdcare_core::lift::hash::Blake3;
 
 use crate::cas::{
     MAX_CAS_OBJECT_BYTES, MetadataContract, MetadataLabelFailure, compute_cas_digest,
-    scan_for_direct_identifiers, validate_metadata_contract, verify_cas_bytes,
+    scan_for_direct_identifiers, validate_metadata_contract, verify_stored_cas_body,
 };
 
 /// Magic bytes for `FMT-LEDGER-1` segment headers (plan §12.4).
 pub const SEGMENT_MAGIC: [u8; 4] = *b"FDLG";
+
+/// Default segment rotation byte threshold (64 MiB, plan §12.4, BD-031).
+pub const DEFAULT_SEGMENT_ROTATION_BYTES: usize = 64 * 1024 * 1024;
+
+/// Sentinel sequence number in `OperationJournalEntry.reads` representing an empty cell
+/// (no committed head yet at read time).
+pub const SEQ_EMPTY_CELL: u64 = u64::MAX;
+
+/// Magic bytes for `FMT-OPJ-1` operation journal entries in `CELL-OPJ` (ADR-LEDGER-07).
+pub const FMT_OPJ_MAGIC: [u8; 4] = *b"FDOP";
+/// Canonical version for `FMT-OPJ-1`.
+pub const FMT_OPJ_VERSION: u16 = 1;
+
+/// Magic bytes for canonical `RecordKind::Registration` payloads (INV-P4).
+pub const FMT_REG_MAGIC: [u8; 4] = *b"FDRG";
+/// Magic bytes for canonical `RecordKind::Resolution` payloads (INV-P4).
+pub const FMT_RES_MAGIC: [u8; 4] = *b"FDRS";
+/// Magic bytes for durable staged `PlannedOpEnvelope` CAS payloads.
+const FMT_PLANNED_OP_MAGIC: [u8; 4] = *b"FDPE";
+
+/// Domain tag for keyed BLAKE3 [`EpochHandover`] authentication MACs.
+const EPOCH_HANDOVER_MAC_DOMAIN: &[u8] = b"FDCARE-FMT-LEDGER-1-HANDOVER-MAC\0";
+/// Domain tag for deterministic [`OperationId`] and [`BudgetLeaseId`] derivations.
+const OPERATION_ID_DOMAIN: &[u8] = b"FDCARE-FMT-OPJ-1-OP-ID\0";
+const BUDGET_LEASE_DOMAIN: &[u8] = b"FDCARE-FMT-OPJ-1-BUDGET-LEASE\0";
 
 /// Current `FMT-LEDGER-1` segment format version `N`.
 ///
@@ -306,6 +333,42 @@ pub enum LedgerRefusal {
         cell: CellId,
         reason: MetadataLabelFailure,
     },
+    /// `FDCARE-REF-220` (`UnregisteredForecast`, exit `3`): resolution attempted for a question
+    /// with no committed prior `Registration` record (`INV-P4`).
+    UnregisteredForecast { question_id: String },
+    /// `FDCARE-REF-221` (`RegisteredAfterAvailability`, exit `3`): registration timestamp does
+    /// not strictly precede the resolution's availability cutoff lower bound (`INV-P4`).
+    RegisteredAfterAvailability {
+        question_id: String,
+        registered_upper_us: i64,
+        cutoff_lower_us: i64,
+    },
+    /// `FDCARE-REF-230` (`ForecastAmendmentForbidden`, exit `6`): attempted to edit, amend, or
+    /// supersede an already-registered forecast (`INV-P4`; register a separate record instead).
+    ForecastAmendmentForbidden {
+        question_id: String,
+        forecast_id: String,
+    },
+    /// `FDCARE-REF-231` (`StaleBasis`, exit `6`): read-version vector or dependency superseded
+    /// before commit, or stale epoch fence (`ADR-LEDGER-07`, `INV-LEDGER-7`).
+    StaleBasis { cell: CellId, detail: String },
+    /// `FDCARE-REF-233` (`StaleAnchor`, exit `6`): anchor stale or store restored below a
+    /// [`HighWaterWitness`] (recovery quarantine until performed `RestoreReconciled`, `INV-LEDGER-8`).
+    StaleAnchor { detail: String },
+    /// `FDCARE-REF-236` (`ReplayDivergence`, exit `8`): deterministic replay output digest
+    /// diverged from expected digest (`INV-DET-1`), naming the first diverging kernel and class.
+    ReplayDivergence {
+        kernel_id: String,
+        class: DeterminismClass,
+        expected: Digest32,
+        actual: Digest32,
+    },
+    /// `FDCARE-REF-243` (`ProjectionAsAuthority`, exit `3`): rebuildable projection consulted
+    /// directly as truth instead of citing a committed ledger record and high-water mark (`INV-LEDGER-2`).
+    ProjectionAsAuthority {
+        projection_name: String,
+        detail: String,
+    },
     /// Competing or fenced writer attempted to write a cell epoch already held by another
     /// active writer (`INV-LEDGER-1`).
     WriterConflict {
@@ -336,18 +399,27 @@ pub enum LedgerRefusal {
 }
 
 impl LedgerRefusal {
-    /// Catalogue numeric refusal code (`215`, `216`, `231`, `232`, `235`, `244`, `248`, `618`).
+    /// Catalogue numeric refusal code (`215`, `216`, `220`, `221`, `230`, `231`, `232`, `233`,
+    /// `235`, `236`, `243`, `244`, `248`, `618`).
     #[must_use]
     pub const fn code(&self) -> u16 {
         match self {
+            Self::UnregisteredForecast { .. } => 220,
+            Self::RegisteredAfterAvailability { .. } => 221,
+            Self::ForecastAmendmentForbidden { .. } => 230,
+            Self::StaleBasis { .. }
+            | Self::WriterConflict { .. }
+            | Self::SequenceViolation { .. } => 231,
+            Self::DanglingReference { .. } => 232,
+            Self::StaleAnchor { .. } => 233,
             Self::DigestMismatch { .. }
             | Self::UnsupportedSegmentVersion { .. }
             | Self::StoreIo { .. } => 235,
-            Self::DanglingReference { .. } => 232,
+            Self::ReplayDivergence { .. } => 236,
+            Self::ProjectionAsAuthority { .. } => 243,
             Self::CrossWorldMerge { .. } => 244,
             Self::PiiInRegister { .. } => 215,
             Self::MetadataUnlabelled { .. } => 216,
-            Self::WriterConflict { .. } | Self::SequenceViolation { .. } => 231,
             Self::OversizeFrame { .. } | Self::InvalidInput { .. } => 248,
             Self::SealedCellForbidden { .. } => 618,
         }
@@ -357,7 +429,14 @@ impl LedgerRefusal {
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
+            Self::UnregisteredForecast { .. } => "UnregisteredForecast",
+            Self::RegisteredAfterAvailability { .. } => "RegisteredAfterAvailability",
+            Self::ForecastAmendmentForbidden { .. } => "ForecastAmendmentForbidden",
+            Self::StaleBasis { .. } => "StaleBasis",
+            Self::StaleAnchor { .. } => "StaleAnchor",
             Self::DigestMismatch { .. } => "DigestMismatch",
+            Self::ReplayDivergence { .. } => "ReplayDivergence",
+            Self::ProjectionAsAuthority { .. } => "ProjectionAsAuthority",
             Self::DanglingReference { .. } => "DanglingReference",
             Self::CrossWorldMerge { .. } => "CrossWorldMerge",
             Self::PiiInRegister { .. } => "PiiInRegister",
@@ -377,13 +456,20 @@ impl LedgerRefusal {
     pub const fn exit_code(&self) -> u8 {
         match self {
             Self::DigestMismatch { .. }
+            | Self::ReplayDivergence { .. }
             | Self::UnsupportedSegmentVersion { .. }
             | Self::SealedCellForbidden { .. }
             | Self::StoreIo { .. } => 8,
-            Self::DanglingReference { .. }
+            Self::ForecastAmendmentForbidden { .. }
+            | Self::StaleBasis { .. }
+            | Self::DanglingReference { .. }
+            | Self::StaleAnchor { .. }
             | Self::WriterConflict { .. }
             | Self::SequenceViolation { .. } => 6,
-            Self::CrossWorldMerge { .. }
+            Self::UnregisteredForecast { .. }
+            | Self::RegisteredAfterAvailability { .. }
+            | Self::ProjectionAsAuthority { .. }
+            | Self::CrossWorldMerge { .. }
             | Self::OversizeFrame { .. }
             | Self::InvalidInput { .. } => 3,
             Self::PiiInRegister { .. } | Self::MetadataUnlabelled { .. } => 7,
@@ -394,8 +480,47 @@ impl LedgerRefusal {
     #[must_use]
     pub fn fix(&self) -> String {
         match self {
+            Self::UnregisteredForecast { question_id } => format!(
+                "`fdcare forecast register …`; past outputs stay `Uncalibrated` (question={question_id})"
+            ),
+            Self::RegisteredAfterAvailability {
+                question_id,
+                registered_upper_us,
+                cutoff_lower_us,
+            } => format!(
+                "register before the next release (shown: question={question_id}, registered_upper_us={registered_upper_us} >= cutoff_lower_us={cutoff_lower_us})"
+            ),
+            Self::ForecastAmendmentForbidden {
+                question_id,
+                forecast_id,
+            } => format!(
+                "register a separate record on the same question (question={question_id}, forecast={forecast_id})"
+            ),
+            Self::StaleBasis { cell, detail } => format!(
+                "recompute at a fresh anchor; superseded dependency {}: {detail}",
+                cell.canonical_id()
+            ),
+            Self::StaleAnchor { detail } => {
+                format!("`fdcare ledger head` ({detail})")
+            }
+            Self::ReplayDivergence {
+                kernel_id,
+                class,
+                expected,
+                actual,
+            } => format!(
+                "first diverging kernel '{kernel_id}' (class {class}); expected {expected} actual {actual}"
+            ),
+            Self::ProjectionAsAuthority {
+                projection_name, ..
+            } => {
+                format!("cite the ledger record and high-water mark (projection={projection_name})")
+            }
             Self::DigestMismatch { cell, .. } => {
-                format!("never repaired in place; fdcare ledger verify --cell {}", cell.cli_slug())
+                format!(
+                    "never repaired in place; fdcare ledger verify --cell {}",
+                    cell.cli_slug()
+                )
             }
             Self::DanglingReference {
                 cell,
@@ -863,10 +988,9 @@ impl LedgerRecord {
         let (kind_tag, rest) = decode_u8(rest)?;
         let kind = RecordKind::from_tag(kind_tag)?;
         let (deps_len_u32, mut rest) = decode_u32(rest)?;
-        let deps_len =
-            usize::try_from(deps_len_u32).map_err(|_| LedgerRefusal::InvalidInput {
-                detail: "deps length overflows usize".to_string(),
-            })?;
+        let deps_len = usize::try_from(deps_len_u32).map_err(|_| LedgerRefusal::InvalidInput {
+            detail: "deps length overflows usize".to_string(),
+        })?;
         if deps_len > MAX_DEPS_PER_RECORD {
             return Err(LedgerRefusal::InvalidInput {
                 detail: format!("deps length {deps_len} exceeds max {MAX_DEPS_PER_RECORD}"),
@@ -887,7 +1011,9 @@ impl LedgerRecord {
         })?;
         if src_len == 0 || src_len > MAX_TIME_SOURCE_LEN {
             return Err(LedgerRefusal::InvalidInput {
-                detail: format!("TimeEvidence.source length {src_len} outside 1..={MAX_TIME_SOURCE_LEN}"),
+                detail: format!(
+                    "TimeEvidence.source length {src_len} outside 1..={MAX_TIME_SOURCE_LEN}"
+                ),
             });
         }
         if rest.len() < src_len {
@@ -1140,12 +1266,10 @@ impl Frame {
             len,
             max: MAX_FRAME_RECORD_LEN,
         })?;
-        let needed_after_len = len_usize
-            .checked_add(4)
-            .ok_or(FrameDecodeError::Oversize {
-                len,
-                max: MAX_FRAME_RECORD_LEN,
-            })?;
+        let needed_after_len = len_usize.checked_add(4).ok_or(FrameDecodeError::Oversize {
+            len,
+            max: MAX_FRAME_RECORD_LEN,
+        })?;
         let remaining = &input[4..];
         if remaining.len() < needed_after_len {
             return Err(FrameDecodeError::TruncatedPayload {
@@ -1291,8 +1415,7 @@ impl CommittedHead {
     /// Verify this head's MAC in constant time under `key` and `world`.
     #[must_use]
     pub fn verify_mac(&self, key: &CellMacKey, world: WorldKind) -> bool {
-        let expected =
-            Self::compute_mac(key, world, self.cell, self.epoch, self.seq, self.digest);
+        let expected = Self::compute_mac(key, world, self.cell, self.epoch, self.seq, self.digest);
         ct_eq_32(self.mac.as_bytes(), expected.as_bytes())
     }
 
@@ -1363,6 +1486,966 @@ impl Anchor {
         AnchorRef::from_anchor_entries(&entries).map_err(|e| LedgerRefusal::InvalidInput {
             detail: format!("failed to encode FMT-ANCHOR-1: {e}"),
         })
+    }
+}
+
+// ============================================================================
+// Epoch Handover, High-Water Witnesses, Register-Before-Resolve & OPJ Formats
+// ============================================================================
+
+/// Fixed canonical byte length of an encoded [`EpochHandover`] (`1+8+8+1+8+32+32 = 90`).
+pub const EPOCH_HANDOVER_LEN: usize = 90;
+
+/// Recorded, MAC-authenticated handover authorizing a new writer epoch (`INV-LEDGER-1`).
+///
+/// A new epoch may start only after a recorded handover; any writer holding an older
+/// epoch is fenced and refused (`231`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct EpochHandover {
+    pub cell: CellId,
+    pub from_epoch: u64,
+    pub to_epoch: u64,
+    pub handover_seq: Option<u64>,
+    pub handover_digest: Digest32,
+    pub mac: Tag,
+}
+
+impl EpochHandover {
+    /// Compute keyed BLAKE3 MAC over `(world, cell, from_epoch, to_epoch, handover_seq, handover_digest)`.
+    #[must_use]
+    pub fn compute_mac(
+        key: &CellMacKey,
+        world: WorldKind,
+        cell: CellId,
+        from_epoch: u64,
+        to_epoch: u64,
+        handover_seq: Option<u64>,
+        handover_digest: Digest32,
+    ) -> Tag {
+        let mut msg = Vec::with_capacity(EPOCH_HANDOVER_MAC_DOMAIN.len() + 64);
+        msg.extend_from_slice(EPOCH_HANDOVER_MAC_DOMAIN);
+        msg.push(world_kind_tag(world));
+        msg.push(cell.tag());
+        encode_u64(from_epoch, &mut msg);
+        encode_u64(to_epoch, &mut msg);
+        match handover_seq {
+            Some(seq) => {
+                msg.push(1);
+                encode_u64(seq, &mut msg);
+            }
+            None => {
+                msg.push(0);
+                encode_u64(0, &mut msg);
+            }
+        }
+        handover_digest.encode_canonical(&mut msg);
+        Tag::from_bytes(Digest32::blake3_keyed(key.as_bytes(), &msg).into_bytes())
+    }
+
+    /// Construct a freshly MAC-authenticated [`EpochHandover`].
+    #[must_use]
+    pub fn new_authenticated(
+        key: &CellMacKey,
+        world: WorldKind,
+        cell: CellId,
+        from_epoch: u64,
+        to_epoch: u64,
+        handover_seq: Option<u64>,
+        handover_digest: Digest32,
+    ) -> Self {
+        let mac = Self::compute_mac(
+            key,
+            world,
+            cell,
+            from_epoch,
+            to_epoch,
+            handover_seq,
+            handover_digest,
+        );
+        Self {
+            cell,
+            from_epoch,
+            to_epoch,
+            handover_seq,
+            handover_digest,
+            mac,
+        }
+    }
+
+    /// Constant-time MAC verification under `key` and `world`.
+    #[must_use]
+    pub fn verify_mac(&self, key: &CellMacKey, world: WorldKind) -> bool {
+        let expected = Self::compute_mac(
+            key,
+            world,
+            self.cell,
+            self.from_epoch,
+            self.to_epoch,
+            self.handover_seq,
+            self.handover_digest,
+        );
+        ct_eq_32(self.mac.as_bytes(), expected.as_bytes())
+    }
+
+    /// Encode to canonical 90-byte little-endian bytes.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> [u8; EPOCH_HANDOVER_LEN] {
+        let mut buf = [0u8; EPOCH_HANDOVER_LEN];
+        buf[0] = self.cell.tag();
+        buf[1..9].copy_from_slice(&self.from_epoch.to_le_bytes());
+        buf[9..17].copy_from_slice(&self.to_epoch.to_le_bytes());
+        match self.handover_seq {
+            Some(seq) => {
+                buf[17] = 1;
+                buf[18..26].copy_from_slice(&seq.to_le_bytes());
+            }
+            None => {
+                buf[17] = 0;
+            }
+        }
+        buf[26..58].copy_from_slice(self.handover_digest.as_bytes());
+        buf[58..90].copy_from_slice(self.mac.as_bytes());
+        buf
+    }
+
+    /// Decode from canonical 90-byte little-endian bytes.
+    pub fn decode_canonical(input: &[u8]) -> Result<Self, LedgerRefusal> {
+        if input.len() != EPOCH_HANDOVER_LEN {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!(
+                    "EpochHandover length {} != expected {EPOCH_HANDOVER_LEN}",
+                    input.len()
+                ),
+            });
+        }
+        let cell = CellId::from_tag(input[0])?;
+        let (from_epoch, rest) = decode_u64(&input[1..])?;
+        let (to_epoch, rest) = decode_u64(rest)?;
+        let (has_seq, rest) = decode_u8(rest)?;
+        let (raw_seq, rest) = decode_u64(rest)?;
+        let handover_seq = match has_seq {
+            0 => None,
+            1 => Some(raw_seq),
+            other => {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: format!("invalid EpochHandover has_seq flag {other}"),
+                });
+            }
+        };
+        let (handover_digest, rest) = decode_digest32(rest)?;
+        let (mac_d, _) = decode_digest32(rest)?;
+        Ok(Self {
+            cell,
+            from_epoch,
+            to_epoch,
+            handover_seq,
+            handover_digest,
+            mac: Tag::from_bytes(mac_d.into_bytes()),
+        })
+    }
+}
+
+/// High-water witnessed monotonic state category (`ADR-LEDGER-08`, `INV-LEDGER-8`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[repr(u8)]
+pub enum WitnessedState {
+    SpentAuthority = 1,
+    CampaignAlpha = 2,
+    HumanActNonce = 3,
+    EffectDedup = 4,
+    ErasureTombstone = 5,
+}
+
+impl WitnessedState {
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_tag(tag: u8) -> Result<Self, LedgerRefusal> {
+        match tag {
+            1 => Ok(Self::SpentAuthority),
+            2 => Ok(Self::CampaignAlpha),
+            3 => Ok(Self::HumanActNonce),
+            4 => Ok(Self::EffectDedup),
+            5 => Ok(Self::ErasureTombstone),
+            other => Err(LedgerRefusal::InvalidInput {
+                detail: format!("unknown WitnessedState tag {other}"),
+            }),
+        }
+    }
+}
+
+/// Fixed canonical byte length of an encoded [`HighWaterWitness`] (`1+1+8+32+32 = 74`).
+pub const HIGH_WATER_WITNESS_LEN: usize = 74;
+
+/// External high-water witness persisted outside the restorable store (`ADR-LEDGER-08`, §12.4).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct HighWaterWitness {
+    pub cell: CellId,
+    pub kind: WitnessedState,
+    pub seq: u64,
+    pub digest: Digest32,
+    pub receipt: Digest32,
+}
+
+impl HighWaterWitness {
+    /// Encode to canonical 74-byte little-endian representation.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> [u8; HIGH_WATER_WITNESS_LEN] {
+        let mut buf = [0u8; HIGH_WATER_WITNESS_LEN];
+        buf[0] = self.cell.tag();
+        buf[1] = self.kind.tag();
+        buf[2..10].copy_from_slice(&self.seq.to_le_bytes());
+        buf[10..42].copy_from_slice(self.digest.as_bytes());
+        buf[42..74].copy_from_slice(self.receipt.as_bytes());
+        buf
+    }
+
+    /// Decode from canonical 74-byte little-endian representation.
+    pub fn decode_canonical(input: &[u8]) -> Result<Self, LedgerRefusal> {
+        if input.len() != HIGH_WATER_WITNESS_LEN {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!(
+                    "HighWaterWitness length {} != expected {HIGH_WATER_WITNESS_LEN}",
+                    input.len()
+                ),
+            });
+        }
+        let cell = CellId::from_tag(input[0])?;
+        let kind = WitnessedState::from_tag(input[1])?;
+        let (seq, rest) = decode_u64(&input[2..])?;
+        let (digest, rest) = decode_digest32(rest)?;
+        let (receipt, _) = decode_digest32(rest)?;
+        Ok(Self {
+            cell,
+            kind,
+            seq,
+            digest,
+            receipt,
+        })
+    }
+}
+
+/// Recorded human reconciliation (`RestoreReconciled`, Appendix J row 41) lifting recovery
+/// quarantine imposed by [`HighWaterWitness`] (`ADR-LEDGER-08`, `INV-LEDGER-8`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RestoreReconciliation {
+    pub act_id: ActId,
+    pub performer: HumanRoleKey,
+    pub act_digest: Digest32,
+    pub reconciled_witnesses: Vec<HighWaterWitness>,
+}
+
+impl RestoreReconciliation {
+    /// Build a validated reconciliation bound strictly to the Appendix J row 41 `RestoreReconciled`
+    /// reserved act and an enrolled [`HumanRoleKey`] (agents have no `HumanId`, `INV-P8`).
+    pub fn from_performed_restore_act(
+        performer: HumanRoleKey,
+        act_digest: Digest32,
+        reconciled_witnesses: Vec<HighWaterWitness>,
+    ) -> Result<Self, LedgerRefusal> {
+        if reconciled_witnesses.is_empty() {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "RestoreReconciliation must cite at least one HighWaterWitness".to_string(),
+            });
+        }
+        let act_id =
+            ActId::mint(RestoreReconciled::ACT_ID).map_err(|e| LedgerRefusal::InvalidInput {
+                detail: format!("failed to mint RestoreReconciled ActId: {e}"),
+            })?;
+        Ok(Self {
+            act_id,
+            performer,
+            act_digest,
+            reconciled_witnesses,
+        })
+    }
+}
+
+/// Summary of an active recovery quarantine where one or more [`HighWaterWitness`] entries
+/// lie above the restored store's committed heads (`ADR-LEDGER-08`, `INV-LEDGER-8`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RecoveryQuarantineReport {
+    pub world: WorldKind,
+    pub unmet_witnesses: Vec<(HighWaterWitness, Option<(u64, Digest32)>)>,
+}
+
+fn encode_len_str(s: &str, out: &mut Vec<u8>) -> Result<(), LedgerRefusal> {
+    let len = u32::try_from(s.len()).map_err(|_| LedgerRefusal::InvalidInput {
+        detail: "string length exceeds u32::MAX".to_string(),
+    })?;
+    encode_u32(len, out);
+    out.extend_from_slice(s.as_bytes());
+    Ok(())
+}
+
+fn decode_len_str(input: &[u8], max_len: usize) -> Result<(String, &[u8]), LedgerRefusal> {
+    let (len_u32, rest) = decode_u32(input)?;
+    let len = usize::try_from(len_u32).map_err(|_| LedgerRefusal::InvalidInput {
+        detail: "string length overflows usize".to_string(),
+    })?;
+    if len > max_len {
+        return Err(LedgerRefusal::InvalidInput {
+            detail: format!("string length {len} exceeds max {max_len}"),
+        });
+    }
+    if rest.len() < len {
+        return Err(LedgerRefusal::InvalidInput {
+            detail: "unexpected EOF reading length-prefixed string".to_string(),
+        });
+    }
+    let s = std::str::from_utf8(&rest[..len])
+        .map_err(|_| LedgerRefusal::InvalidInput {
+            detail: "invalid UTF-8 in canonical string".to_string(),
+        })?
+        .to_string();
+    Ok((s, &rest[len..]))
+}
+
+/// Canonical `RecordKind::Registration` payload enforcing register-before-resolve (`INV-P4`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RegistrationPayload {
+    pub forecast_id: String,
+    pub question_id: String,
+    pub author_principal: String,
+    pub registered_at_us: i64,
+    pub availability_cutoff_lo_us: i64,
+    pub prediction_digest: Digest32,
+    /// Must remain `None`; setting `Some(...)` is refused as `230 ForecastAmendmentForbidden`.
+    pub amends_forecast_id: Option<String>,
+}
+
+impl RegistrationPayload {
+    /// Encode to canonical little-endian bytes (`b"FDRG" || v1 || ...`).
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, LedgerRefusal> {
+        if self.forecast_id.trim().is_empty() || self.question_id.trim().is_empty() {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "RegistrationPayload requires non-empty forecast_id and question_id"
+                    .to_string(),
+            });
+        }
+        let mut out = Vec::with_capacity(128);
+        out.extend_from_slice(&FMT_REG_MAGIC);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        encode_len_str(&self.forecast_id, &mut out)?;
+        encode_len_str(&self.question_id, &mut out)?;
+        encode_len_str(&self.author_principal, &mut out)?;
+        encode_i64(self.registered_at_us, &mut out);
+        encode_i64(self.availability_cutoff_lo_us, &mut out);
+        self.prediction_digest.encode_canonical(&mut out);
+        match &self.amends_forecast_id {
+            Some(prev_id) => {
+                out.push(1);
+                encode_len_str(prev_id, &mut out)?;
+            }
+            None => out.push(0),
+        }
+        Ok(out)
+    }
+
+    /// Decode from canonical `FDRG` bytes.
+    pub fn decode_canonical(input: &[u8]) -> Result<Self, LedgerRefusal> {
+        if input.len() < 6 || input[0..4] != FMT_REG_MAGIC {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "invalid RegistrationPayload magic (expected FDRG)".to_string(),
+            });
+        }
+        let (ver, rest) = decode_u16(&input[4..])?;
+        if ver != 1 {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("unsupported RegistrationPayload version {ver}"),
+            });
+        }
+        let (forecast_id, rest) = decode_len_str(rest, 256)?;
+        let (question_id, rest) = decode_len_str(rest, 256)?;
+        let (author_principal, rest) = decode_len_str(rest, 256)?;
+        let (registered_at_us, rest) = decode_i64(rest)?;
+        let (availability_cutoff_lo_us, rest) = decode_i64(rest)?;
+        let (prediction_digest, rest) = decode_digest32(rest)?;
+        let (has_amend, rest) = decode_u8(rest)?;
+        let (amends_forecast_id, rest) = match has_amend {
+            0 => (None, rest),
+            1 => {
+                let (s, next) = decode_len_str(rest, 256)?;
+                (Some(s), next)
+            }
+            other => {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: format!("invalid amends_forecast_id flag {other}"),
+                });
+            }
+        };
+        if !rest.is_empty() {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("{} trailing byte(s) in RegistrationPayload", rest.len()),
+            });
+        }
+        Ok(Self {
+            forecast_id,
+            question_id,
+            author_principal,
+            registered_at_us,
+            availability_cutoff_lo_us,
+            prediction_digest,
+            amends_forecast_id,
+        })
+    }
+}
+
+/// Canonical `RecordKind::Resolution` payload checked against prior committed registrations
+/// on the ledger append path (`INV-P4`, refusals `220`, `221`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ResolutionPayload {
+    pub question_id: String,
+    pub forecast_id: Option<String>,
+    pub availability_cutoff_lo_us: i64,
+    pub outcome_digest: Digest32,
+    pub resolution_anchor: Anchor,
+}
+
+impl ResolutionPayload {
+    /// Encode to canonical little-endian bytes (`b"FDRS" || v1 || ...`).
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, LedgerRefusal> {
+        if self.question_id.trim().is_empty() {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "ResolutionPayload requires non-empty question_id".to_string(),
+            });
+        }
+        let mut out = Vec::with_capacity(128 + self.resolution_anchor.0.len() * 41);
+        out.extend_from_slice(&FMT_RES_MAGIC);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        encode_len_str(&self.question_id, &mut out)?;
+        match &self.forecast_id {
+            Some(fid) => {
+                out.push(1);
+                encode_len_str(fid, &mut out)?;
+            }
+            None => out.push(0),
+        }
+        encode_i64(self.availability_cutoff_lo_us, &mut out);
+        self.outcome_digest.encode_canonical(&mut out);
+        let anchor_len = u32::try_from(self.resolution_anchor.0.len()).map_err(|_| {
+            LedgerRefusal::InvalidInput {
+                detail: "resolution_anchor length exceeds u32::MAX".to_string(),
+            }
+        })?;
+        encode_u32(anchor_len, &mut out);
+        for &(cell, seq, digest) in &self.resolution_anchor.0 {
+            out.push(cell.tag());
+            encode_u64(seq, &mut out);
+            digest.encode_canonical(&mut out);
+        }
+        Ok(out)
+    }
+
+    /// Decode from canonical `FDRS` bytes.
+    pub fn decode_canonical(input: &[u8]) -> Result<Self, LedgerRefusal> {
+        if input.len() < 6 || input[0..4] != FMT_RES_MAGIC {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "invalid ResolutionPayload magic (expected FDRS)".to_string(),
+            });
+        }
+        let (ver, rest) = decode_u16(&input[4..])?;
+        if ver != 1 {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("unsupported ResolutionPayload version {ver}"),
+            });
+        }
+        let (question_id, rest) = decode_len_str(rest, 256)?;
+        let (has_fid, rest) = decode_u8(rest)?;
+        let (forecast_id, rest) = match has_fid {
+            0 => (None, rest),
+            1 => {
+                let (s, next) = decode_len_str(rest, 256)?;
+                (Some(s), next)
+            }
+            other => {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: format!("invalid ResolutionPayload forecast_id flag {other}"),
+                });
+            }
+        };
+        let (availability_cutoff_lo_us, rest) = decode_i64(rest)?;
+        let (outcome_digest, rest) = decode_digest32(rest)?;
+        let (anchor_len_u32, mut rest) = decode_u32(rest)?;
+        let anchor_len =
+            usize::try_from(anchor_len_u32).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "resolution_anchor length overflows usize".to_string(),
+            })?;
+        if anchor_len > MAX_DEPS_PER_RECORD {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("resolution_anchor length {anchor_len} exceeds max"),
+            });
+        }
+        let mut entries = Vec::with_capacity(anchor_len);
+        for _ in 0..anchor_len {
+            let (tag, next) = decode_u8(rest)?;
+            let cell = CellId::from_tag(tag)?;
+            let (seq, next) = decode_u64(next)?;
+            let (digest, next) = decode_digest32(next)?;
+            entries.push((cell, seq, digest));
+            rest = next;
+        }
+        if !rest.is_empty() {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("{} trailing byte(s) in ResolutionPayload", rest.len()),
+            });
+        }
+        Ok(Self {
+            question_id,
+            forecast_id,
+            availability_cutoff_lo_us,
+            outcome_digest,
+            resolution_anchor: Anchor(entries),
+        })
+    }
+}
+
+/// Content-addressed cross-cell operation identifier (`FMT-OPJ-1`, plan §12.4).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct OperationId(pub Digest32);
+
+impl OperationId {
+    /// Derive a deterministic `OperationId` from an opaque label via lifted `L-01` BLAKE3.
+    #[must_use]
+    pub fn from_label(label: &str) -> Self {
+        let mut h = Blake3::new();
+        h.update(OPERATION_ID_DOMAIN);
+        h.update(label.as_bytes());
+        Self(Digest32::from_bytes(h.finalize().0))
+    }
+
+    /// Derive a deterministic `OperationId` from a numeric seed + sequence pair.
+    #[must_use]
+    pub fn from_seed_and_step(seed: u64, step: u64) -> Self {
+        let mut h = Blake3::new();
+        h.update(OPERATION_ID_DOMAIN);
+        h.update(&seed.to_le_bytes());
+        h.update(&step.to_le_bytes());
+        Self(Digest32::from_bytes(h.finalize().0))
+    }
+}
+
+/// Cross-cell invariant scope checked atomically at commit by [`CommitSequencer`] (§12.4).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct InvariantScopeId(pub String);
+
+impl InvariantScopeId {
+    pub fn new(raw: impl Into<String>) -> Result<Self, LedgerRefusal> {
+        let s = raw.into();
+        if s.trim().is_empty() || s.len() > 256 {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "InvariantScopeId length must be in 1..=256".to_string(),
+            });
+        }
+        Ok(Self(s))
+    }
+}
+
+/// Cross-tenant or corporate budget lease acquired from [`BudgetSequencer`] BEFORE submitting
+/// to the tenant [`CommitSequencer`] (canonical deadlock-free order, `ADR-LEDGER-07`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct BudgetLeaseId(pub Digest32);
+
+impl BudgetLeaseId {
+    /// Derive a deterministic lease digest for `(account, amount, nonce)`.
+    #[must_use]
+    pub fn derive(account: &str, amount: i64, nonce: u64) -> Self {
+        let mut h = Blake3::new();
+        h.update(BUDGET_LEASE_DOMAIN);
+        h.update(account.as_bytes());
+        h.update(&amount.to_le_bytes());
+        h.update(&nonce.to_le_bytes());
+        Self(Digest32::from_bytes(h.finalize().0))
+    }
+}
+
+/// Linearization decision recorded in `CELL-OPJ` (`FMT-OPJ-1`, plan §12.4).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CommitDecision {
+    Committed,
+    Refused(u16),
+}
+
+/// Operation journal entry persisted in `CELL-OPJ` (`FMT-OPJ-1`, plan §12.4, `ADR-LEDGER-07`).
+///
+/// One sequencer per `(world, tenant)` validates the whole `reads` vector against current
+/// heads, checks `scopes`, and appends one `OperationJournalEntry` before any cell publishes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OperationJournalEntry {
+    pub op: OperationId,
+    pub seq: u64,
+    pub reads: Vec<(CellId, u64, Digest32)>,
+    pub scopes: Vec<InvariantScopeId>,
+    pub writes: Vec<(CellId, Digest32)>,
+    pub lease: Option<BudgetLeaseId>,
+    pub decision: CommitDecision,
+}
+
+impl OperationJournalEntry {
+    /// Encode to canonical `FMT-OPJ-1` little-endian bytes (`b"FDOP" || v1 || ...`).
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, LedgerRefusal> {
+        let mut out = Vec::with_capacity(128);
+        out.extend_from_slice(&FMT_OPJ_MAGIC);
+        out.extend_from_slice(&FMT_OPJ_VERSION.to_le_bytes());
+        self.op.0.encode_canonical(&mut out);
+        encode_u64(self.seq, &mut out);
+
+        let reads_len =
+            u32::try_from(self.reads.len()).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "OPJ reads len overflow".to_string(),
+            })?;
+        encode_u32(reads_len, &mut out);
+        for &(cell, seq, digest) in &self.reads {
+            out.push(cell.tag());
+            encode_u64(seq, &mut out);
+            digest.encode_canonical(&mut out);
+        }
+
+        let scopes_len =
+            u32::try_from(self.scopes.len()).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "OPJ scopes len overflow".to_string(),
+            })?;
+        encode_u32(scopes_len, &mut out);
+        for scope in &self.scopes {
+            encode_len_str(&scope.0, &mut out)?;
+        }
+
+        let writes_len =
+            u32::try_from(self.writes.len()).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "OPJ writes len overflow".to_string(),
+            })?;
+        encode_u32(writes_len, &mut out);
+        for &(cell, digest) in &self.writes {
+            out.push(cell.tag());
+            digest.encode_canonical(&mut out);
+        }
+
+        match self.lease {
+            Some(l) => {
+                out.push(1);
+                l.0.encode_canonical(&mut out);
+            }
+            None => out.push(0),
+        }
+
+        match self.decision {
+            CommitDecision::Committed => out.push(1),
+            CommitDecision::Refused(code) => {
+                out.push(2);
+                out.extend_from_slice(&code.to_le_bytes());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Decode from canonical `FMT-OPJ-1` bytes.
+    pub fn decode_canonical(input: &[u8]) -> Result<Self, LedgerRefusal> {
+        if input.len() < 6 || input[0..4] != FMT_OPJ_MAGIC {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "invalid OperationJournalEntry magic (expected FDOP)".to_string(),
+            });
+        }
+        let (ver, rest) = decode_u16(&input[4..])?;
+        if ver != FMT_OPJ_VERSION {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("unsupported FMT-OPJ-1 version {ver}"),
+            });
+        }
+        let (op_d, rest) = decode_digest32(rest)?;
+        let (seq, rest) = decode_u64(rest)?;
+
+        let (reads_len_u32, mut rest) = decode_u32(rest)?;
+        let reads_len =
+            usize::try_from(reads_len_u32).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "OPJ reads len overflows usize".to_string(),
+            })?;
+        if reads_len > MAX_DEPS_PER_RECORD {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "OPJ reads len exceeds bound".to_string(),
+            });
+        }
+        let mut reads = Vec::with_capacity(reads_len);
+        for _ in 0..reads_len {
+            let (tag, next) = decode_u8(rest)?;
+            let cell = CellId::from_tag(tag)?;
+            let (rseq, next) = decode_u64(next)?;
+            let (rdig, next) = decode_digest32(next)?;
+            reads.push((cell, rseq, rdig));
+            rest = next;
+        }
+
+        let (scopes_len_u32, mut rest) = decode_u32(rest)?;
+        let scopes_len =
+            usize::try_from(scopes_len_u32).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "OPJ scopes len overflows usize".to_string(),
+            })?;
+        if scopes_len > MAX_DEPS_PER_RECORD {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "OPJ scopes len exceeds bound".to_string(),
+            });
+        }
+        let mut scopes = Vec::with_capacity(scopes_len);
+        for _ in 0..scopes_len {
+            let (s, next) = decode_len_str(rest, 256)?;
+            scopes.push(InvariantScopeId(s));
+            rest = next;
+        }
+
+        let (writes_len_u32, mut rest) = decode_u32(rest)?;
+        let writes_len =
+            usize::try_from(writes_len_u32).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "OPJ writes len overflows usize".to_string(),
+            })?;
+        if writes_len > MAX_DEPS_PER_RECORD {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "OPJ writes len exceeds bound".to_string(),
+            });
+        }
+        let mut writes = Vec::with_capacity(writes_len);
+        for _ in 0..writes_len {
+            let (tag, next) = decode_u8(rest)?;
+            let cell = CellId::from_tag(tag)?;
+            let (wdig, next) = decode_digest32(next)?;
+            writes.push((cell, wdig));
+            rest = next;
+        }
+
+        let (has_lease, rest) = decode_u8(rest)?;
+        let (lease, rest) = match has_lease {
+            0 => (None, rest),
+            1 => {
+                let (d, next) = decode_digest32(rest)?;
+                (Some(BudgetLeaseId(d)), next)
+            }
+            other => {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: format!("invalid OPJ lease flag {other}"),
+                });
+            }
+        };
+
+        let (dec_tag, rest) = decode_u8(rest)?;
+        let (decision, rest) = match dec_tag {
+            1 => (CommitDecision::Committed, rest),
+            2 => {
+                let (code, next) = decode_u16(rest)?;
+                (CommitDecision::Refused(code), next)
+            }
+            other => {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: format!("invalid OPJ decision tag {other}"),
+                });
+            }
+        };
+        if !rest.is_empty() {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("{} trailing byte(s) in OperationJournalEntry", rest.len()),
+            });
+        }
+        Ok(Self {
+            op: OperationId(op_d),
+            seq,
+            reads,
+            scopes,
+            writes,
+            lease,
+            decision,
+        })
+    }
+}
+
+/// One planned cell write submitted to [`CommitSequencer`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedCellWrite {
+    pub cell: CellId,
+    pub kind: RecordKind,
+    pub body_bytes: Vec<u8>,
+    pub extra_deps: Vec<(CellId, u64)>,
+    pub recorded: RecordTime,
+    pub metadata: MetadataContract,
+}
+
+/// Durable CAS envelope linking an [`OperationJournalEntry`] to the exact planned writes
+/// required for idempotent crash republishing (`ADR-LEDGER-07`, `INV-LEDGER-7`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedOpEnvelope {
+    pub entry: OperationJournalEntry,
+    pub write_specs: Vec<PlannedWriteMeta>,
+}
+
+/// Per-write durable metadata (body bytes stored separately in CAS by digest).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedWriteMeta {
+    pub cell: CellId,
+    pub kind: RecordKind,
+    pub body_digest: Digest32,
+    pub extra_deps: Vec<(CellId, u64)>,
+    pub recorded: RecordTime,
+    pub metadata: MetadataContract,
+}
+
+impl PlannedOpEnvelope {
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, LedgerRefusal> {
+        let entry_bytes = self.entry.to_canonical_bytes()?;
+        let mut out = Vec::with_capacity(entry_bytes.len() + 128);
+        out.extend_from_slice(&FMT_PLANNED_OP_MAGIC);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        encode_u32(
+            u32::try_from(entry_bytes.len()).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "entry bytes len overflow".to_string(),
+            })?,
+            &mut out,
+        );
+        out.extend_from_slice(&entry_bytes);
+        encode_u32(
+            u32::try_from(self.write_specs.len()).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "write_specs len overflow".to_string(),
+            })?,
+            &mut out,
+        );
+        for spec in &self.write_specs {
+            out.push(spec.cell.tag());
+            out.push(spec.kind.tag());
+            spec.body_digest.encode_canonical(&mut out);
+            encode_u32(
+                u32::try_from(spec.extra_deps.len()).map_err(|_| LedgerRefusal::InvalidInput {
+                    detail: "extra_deps len overflow".to_string(),
+                })?,
+                &mut out,
+            );
+            for &(dc, ds) in &spec.extra_deps {
+                out.push(dc.tag());
+                encode_u64(ds, &mut out);
+            }
+            encode_i64(spec.recorded.instant_us, &mut out);
+            encode_len_str(&spec.recorded.evidence.source, &mut out)?;
+            encode_u64(spec.recorded.evidence.offset_bound_us, &mut out);
+            out.push(spec.metadata.label as u8);
+            encode_len_str(&spec.metadata.purpose, &mut out)?;
+            match spec.metadata.retention {
+                Some(r) => out.push(r as u8),
+                None => out.push(0),
+            }
+            out.push(u8::from(spec.metadata.carries_pseudonymous_keys));
+        }
+        Ok(out)
+    }
+
+    pub fn decode_canonical(input: &[u8]) -> Result<Self, LedgerRefusal> {
+        if input.len() < 6 || input[0..4] != FMT_PLANNED_OP_MAGIC {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "invalid PlannedOpEnvelope magic (expected FDPE)".to_string(),
+            });
+        }
+        let (ver, rest) = decode_u16(&input[4..])?;
+        if ver != 1 {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("unsupported PlannedOpEnvelope version {ver}"),
+            });
+        }
+        let (entry_len_u32, rest) = decode_u32(rest)?;
+        let entry_len =
+            usize::try_from(entry_len_u32).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "entry len overflows usize".to_string(),
+            })?;
+        if rest.len() < entry_len {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "truncated PlannedOpEnvelope entry".to_string(),
+            });
+        }
+        let entry = OperationJournalEntry::decode_canonical(&rest[..entry_len])?;
+        let (spec_count_u32, mut rest) = decode_u32(&rest[entry_len..])?;
+        let spec_count =
+            usize::try_from(spec_count_u32).map_err(|_| LedgerRefusal::InvalidInput {
+                detail: "write_specs len overflows usize".to_string(),
+            })?;
+        if spec_count > MAX_DEPS_PER_RECORD {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "write_specs len exceeds bound".to_string(),
+            });
+        }
+        let mut write_specs = Vec::with_capacity(spec_count);
+        for _ in 0..spec_count {
+            let (cell_tag, next) = decode_u8(rest)?;
+            let cell = CellId::from_tag(cell_tag)?;
+            let (kind_tag, next) = decode_u8(next)?;
+            let kind = RecordKind::from_tag(kind_tag)?;
+            let (body_digest, next) = decode_digest32(next)?;
+            let (deps_len_u32, mut next) = decode_u32(next)?;
+            let deps_len =
+                usize::try_from(deps_len_u32).map_err(|_| LedgerRefusal::InvalidInput {
+                    detail: "extra_deps len overflows usize".to_string(),
+                })?;
+            if deps_len > MAX_DEPS_PER_RECORD {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: "extra_deps len exceeds bound".to_string(),
+                });
+            }
+            let mut extra_deps = Vec::with_capacity(deps_len);
+            for _ in 0..deps_len {
+                let (dc_tag, n2) = decode_u8(next)?;
+                let dc = CellId::from_tag(dc_tag)?;
+                let (ds, n2) = decode_u64(n2)?;
+                extra_deps.push((dc, ds));
+                next = n2;
+            }
+            let (instant_us, next) = decode_i64(next)?;
+            let (source, next) = decode_len_str(next, MAX_TIME_SOURCE_LEN)?;
+            let (offset_bound_us, next) = decode_u64(next)?;
+            let (label_tag, next) = decode_u8(next)?;
+            let label = match label_tag {
+                1 => crate::cas::ProtectionLabel::NonPersonal,
+                2 => crate::cas::ProtectionLabel::ProtectedPseudonymous,
+                other => {
+                    return Err(LedgerRefusal::InvalidInput {
+                        detail: format!("invalid ProtectionLabel tag {other}"),
+                    });
+                }
+            };
+            let (purpose, next) = decode_len_str(next, 256)?;
+            let (ret_tag, next) = decode_u8(next)?;
+            let retention = match ret_tag {
+                0 => None,
+                1 => Some(crate::cas::RetentionClass::StatutoryCustody),
+                2 => Some(crate::cas::RetentionClass::ContractObligation),
+                3 => Some(crate::cas::RetentionClass::RegulatoryAudit),
+                4 => Some(crate::cas::RetentionClass::EphemeralOperational),
+                other => {
+                    return Err(LedgerRefusal::InvalidInput {
+                        detail: format!("invalid RetentionClass tag {other}"),
+                    });
+                }
+            };
+            let (carries_flag, next) = decode_u8(next)?;
+            write_specs.push(PlannedWriteMeta {
+                cell,
+                kind,
+                body_digest,
+                extra_deps,
+                recorded: RecordTime {
+                    instant_us,
+                    evidence: TimeEvidence {
+                        source,
+                        offset_bound_us,
+                    },
+                },
+                metadata: MetadataContract {
+                    label,
+                    purpose,
+                    retention,
+                    carries_pseudonymous_keys: carries_flag != 0,
+                },
+            });
+            rest = next;
+        }
+        if !rest.is_empty() {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("{} trailing byte(s) in PlannedOpEnvelope", rest.len()),
+            });
+        }
+        Ok(Self { entry, write_specs })
     }
 }
 
@@ -1477,6 +2560,167 @@ pub trait Store {
     fn quarantine_info(&self, world: WorldKind, cell: CellId) -> Option<QuarantineInfo>;
 
     fn cell_mac_key(&self, world: WorldKind, cell: CellId) -> Option<CellMacKey>;
+
+    // --- BD-031 multi-segment, handover, CAS GC, and HighWaterWitness extensions ---
+
+    /// List sorted segment indices existing for `(world, cell, epoch)`.
+    fn list_segment_indices(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+    ) -> Result<Vec<u64>, LedgerRefusal> {
+        if self.read_segment_bytes(world, cell, epoch)?.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Ok(vec![0])
+        }
+    }
+
+    /// Append bytes to an explicit segment index `segment_index` (`0` = primary segment).
+    fn append_segment_part_bytes(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+        bytes: &[u8],
+    ) -> Result<(), LedgerRefusal> {
+        if segment_index == 0 {
+            self.append_segment_bytes(world, cell, epoch, bytes)
+        } else {
+            Err(LedgerRefusal::StoreIo {
+                op: "append_segment_part_bytes",
+                detail: format!("store does not implement rotated segment_index={segment_index}"),
+            })
+        }
+    }
+
+    /// Fsync an explicit segment index `segment_index`.
+    fn fsync_segment_part(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+    ) -> Result<(), LedgerRefusal> {
+        if segment_index == 0 {
+            self.fsync_segment(world, cell, epoch)
+        } else {
+            Err(LedgerRefusal::StoreIo {
+                op: "fsync_segment_part",
+                detail: format!("store does not implement rotated segment_index={segment_index}"),
+            })
+        }
+    }
+
+    /// Read raw bytes of an explicit segment index `segment_index`.
+    fn read_segment_part_bytes(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+    ) -> Result<Vec<u8>, LedgerRefusal> {
+        if segment_index == 0 {
+            self.read_segment_bytes(world, cell, epoch)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    /// Truncate an explicit segment index `segment_index` to `new_len` bytes.
+    fn truncate_segment_part(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+        new_len: usize,
+    ) -> Result<(), LedgerRefusal> {
+        if segment_index == 0 {
+            self.truncate_segment(world, cell, epoch, new_len)
+        } else {
+            Err(LedgerRefusal::StoreIo {
+                op: "truncate_segment_part",
+                detail: format!("store does not implement rotated segment_index={segment_index}"),
+            })
+        }
+    }
+
+    /// Return the highest active fenced epoch for `(world, cell)`, if any handover or write occurred.
+    fn active_epoch(&self, world: WorldKind, cell: CellId) -> Result<Option<u64>, LedgerRefusal> {
+        Ok(self.read_committed_head(world, cell)?.map(|h| h.epoch))
+    }
+
+    /// Record a MAC-authenticated [`EpochHandover`] advancing the cell's fenced epoch.
+    fn record_epoch_handover(
+        &mut self,
+        _world: WorldKind,
+        _handover: EpochHandover,
+    ) -> Result<(), LedgerRefusal> {
+        Err(LedgerRefusal::StoreIo {
+            op: "record_epoch_handover",
+            detail: "store does not implement epoch handovers".to_string(),
+        })
+    }
+
+    /// Read all recorded [`EpochHandover`]s for `(world, cell)` sorted by `from_epoch`.
+    fn read_epoch_handovers(
+        &self,
+        _world: WorldKind,
+        _cell: CellId,
+    ) -> Result<Vec<EpochHandover>, LedgerRefusal> {
+        Ok(Vec::new())
+    }
+
+    /// List all CAS digests currently stored in `world` (sorted deterministically for GC).
+    fn list_cas_digests(&self, _world: WorldKind) -> Result<Vec<Digest32>, LedgerRefusal> {
+        Ok(Vec::new())
+    }
+
+    /// Delete one unpinned CAS object from `world`, returning `true` if present and removed.
+    fn delete_cas_object(
+        &mut self,
+        _world: WorldKind,
+        _digest: Digest32,
+    ) -> Result<bool, LedgerRefusal> {
+        Ok(false)
+    }
+
+    /// Persist a [`HighWaterWitness`] outside the restorable cell store (`ADR-LEDGER-08`).
+    fn put_high_water_witness(
+        &mut self,
+        _world: WorldKind,
+        _witness: HighWaterWitness,
+    ) -> Result<(), LedgerRefusal> {
+        Ok(())
+    }
+
+    /// Read all persisted [`HighWaterWitness`] entries for `world`.
+    fn read_high_water_witnesses(
+        &self,
+        _world: WorldKind,
+    ) -> Result<Vec<HighWaterWitness>, LedgerRefusal> {
+        Ok(Vec::new())
+    }
+
+    /// Record a performed `RestoreReconciled` reconciliation clearing witness quarantine.
+    fn record_restore_reconciliation(
+        &mut self,
+        _world: WorldKind,
+        _rec: RestoreReconciliation,
+    ) -> Result<(), LedgerRefusal> {
+        Ok(())
+    }
+
+    /// Read all recorded [`RestoreReconciliation`]s for `world`.
+    fn read_restore_reconciliations(
+        &self,
+        _world: WorldKind,
+    ) -> Result<Vec<RestoreReconciliation>, LedgerRefusal> {
+        Ok(Vec::new())
+    }
 }
 
 /// Named durability/persistence operation recorded by [`InMemoryFaultStore`] for verifying
@@ -1517,11 +2761,15 @@ struct CasEntry {
 #[derive(Clone, Debug)]
 pub struct InMemoryFaultStore {
     cas: BTreeMap<(WorldKind, Digest32), CasEntry>,
-    segments: BTreeMap<(WorldKind, CellId, u64), Vec<u8>>,
+    segments: BTreeMap<(WorldKind, CellId, u64, u64), Vec<u8>>,
     heads: BTreeMap<(WorldKind, CellId), CommittedHead>,
     mac_keys: BTreeMap<(WorldKind, CellId), CellMacKey>,
     leases: BTreeMap<(WorldKind, CellId, u64), u64>,
+    active_epochs: BTreeMap<(WorldKind, CellId), u64>,
+    handovers: BTreeMap<(WorldKind, CellId), Vec<EpochHandover>>,
     quarantines: BTreeMap<(WorldKind, CellId), QuarantineInfo>,
+    high_water_witnesses: BTreeMap<WorldKind, Vec<HighWaterWitness>>,
+    restore_reconciliations: BTreeMap<WorldKind, Vec<RestoreReconciliation>>,
     next_lease_token: u64,
     key_seed: Vec<u8>,
     op_log: Vec<StoreOp>,
@@ -1545,7 +2793,11 @@ impl InMemoryFaultStore {
             heads: BTreeMap::new(),
             mac_keys: BTreeMap::new(),
             leases: BTreeMap::new(),
+            active_epochs: BTreeMap::new(),
+            handovers: BTreeMap::new(),
             quarantines: BTreeMap::new(),
+            high_water_witnesses: BTreeMap::new(),
+            restore_reconciliations: BTreeMap::new(),
             next_lease_token: 1,
             key_seed: key_seed.to_vec(),
             op_log: Vec::new(),
@@ -1576,16 +2828,28 @@ impl InMemoryFaultStore {
         self.op_log.clear();
     }
 
-    /// Inspect raw segment bytes without triggering verification or modification.
+    /// Inspect raw segment bytes (segment index 0) without triggering verification or modification.
     #[must_use]
     pub fn raw_segment_bytes(&self, world: WorldKind, cell: CellId, epoch: u64) -> Vec<u8> {
+        self.raw_segment_part_bytes(world, cell, epoch, 0)
+    }
+
+    /// Inspect raw bytes for an explicit rotated `segment_index`.
+    #[must_use]
+    pub fn raw_segment_part_bytes(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+    ) -> Vec<u8> {
         self.segments
-            .get(&(world, cell, epoch))
+            .get(&(world, cell, epoch, segment_index))
             .cloned()
             .unwrap_or_default()
     }
 
-    /// Replace raw segment bytes directly (for planting format/version/tail/corruption fixtures).
+    /// Replace raw segment bytes directly (segment index 0).
     pub fn set_raw_segment_bytes(
         &mut self,
         world: WorldKind,
@@ -1593,10 +2857,10 @@ impl InMemoryFaultStore {
         epoch: u64,
         bytes: Vec<u8>,
     ) {
-        self.segments.insert((world, cell, epoch), bytes);
+        self.segments.insert((world, cell, epoch, 0), bytes);
     }
 
-    /// Flip one bit at `byte_offset` in a segment (planted corruption test helper).
+    /// Flip one bit at `byte_offset` in segment 0 (planted corruption test helper).
     pub fn flip_segment_byte(
         &mut self,
         world: WorldKind,
@@ -1605,7 +2869,20 @@ impl InMemoryFaultStore {
         byte_offset: usize,
         xor_mask: u8,
     ) -> bool {
-        if let Some(seg) = self.segments.get_mut(&(world, cell, epoch))
+        self.flip_segment_part_byte(world, cell, epoch, 0, byte_offset, xor_mask)
+    }
+
+    /// Flip one bit at `byte_offset` in an explicit rotated segment `segment_index`.
+    pub fn flip_segment_part_byte(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+        byte_offset: usize,
+        xor_mask: u8,
+    ) -> bool {
+        if let Some(seg) = self.segments.get_mut(&(world, cell, epoch, segment_index))
             && byte_offset < seg.len()
         {
             seg[byte_offset] ^= xor_mask;
@@ -1614,21 +2891,15 @@ impl InMemoryFaultStore {
         false
     }
 
-    /// Append arbitrary raw tail bytes directly (for torn-tail recovery tests).
-    pub fn append_raw_tail(
-        &mut self,
-        world: WorldKind,
-        cell: CellId,
-        epoch: u64,
-        tail: &[u8],
-    ) {
+    /// Append arbitrary raw tail bytes directly to segment 0 (for torn-tail recovery tests).
+    pub fn append_raw_tail(&mut self, world: WorldKind, cell: CellId, epoch: u64, tail: &[u8]) {
         self.segments
-            .entry((world, cell, epoch))
+            .entry((world, cell, epoch, 0))
             .or_default()
             .extend_from_slice(tail);
     }
 
-    /// Truncate raw segment bytes directly (simulating storage truncation/crash).
+    /// Truncate raw segment bytes directly on segment 0 (simulating storage truncation/crash).
     pub fn truncate_segment_raw(
         &mut self,
         world: WorldKind,
@@ -1636,7 +2907,7 @@ impl InMemoryFaultStore {
         epoch: u64,
         new_len: usize,
     ) {
-        if let Some(seg) = self.segments.get_mut(&(world, cell, epoch))
+        if let Some(seg) = self.segments.get_mut(&(world, cell, epoch, 0))
             && new_len < seg.len()
         {
             seg.truncate(new_len);
@@ -1665,9 +2936,24 @@ impl InMemoryFaultStore {
         self.heads.insert((world, head.cell), head);
     }
 
-    /// Clear active leases (simulating process restart after crash).
+    /// Restore cell segments/heads/CAS from an older backup snapshot while keeping the
+    /// external [`HighWaterWitness`] log intact (`ADR-LEDGER-08`).
+    pub fn restore_from_backup_keeping_witnesses(&mut self, older_backup: &Self) {
+        self.cas = older_backup.cas.clone();
+        self.segments = older_backup.segments.clone();
+        self.heads = older_backup.heads.clone();
+        self.active_epochs = older_backup.active_epochs.clone();
+        self.handovers = older_backup.handovers.clone();
+        self.quarantines = older_backup.quarantines.clone();
+        self.leases.clear();
+        self.fault = None;
+        self.op_hits.clear();
+    }
+
+    /// Clear active leases and drop non-durable CAS entries (simulating process restart after crash).
     pub fn simulate_restart(&mut self) {
         self.leases.clear();
+        self.cas.retain(|_, entry| entry.durable);
         self.fault = None;
         self.op_hits.clear();
     }
@@ -1754,10 +3040,7 @@ impl Store for InMemoryFaultStore {
         world: WorldKind,
         digest: Digest32,
     ) -> Result<bool, LedgerRefusal> {
-        Ok(self
-            .cas
-            .get(&(world, digest))
-            .is_some_and(|e| e.durable))
+        Ok(self.cas.get(&(world, digest)).is_some_and(|e| e.durable))
     }
 
     fn append_segment_bytes(
@@ -1767,12 +3050,71 @@ impl Store for InMemoryFaultStore {
         epoch: u64,
         bytes: &[u8],
     ) -> Result<(), LedgerRefusal> {
+        self.append_segment_part_bytes(world, cell, epoch, 0, bytes)
+    }
+
+    fn fsync_segment(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+    ) -> Result<(), LedgerRefusal> {
+        self.fsync_segment_part(world, cell, epoch, 0)
+    }
+
+    fn read_segment_bytes(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+    ) -> Result<Vec<u8>, LedgerRefusal> {
+        self.read_segment_part_bytes(world, cell, epoch, 0)
+    }
+
+    fn truncate_segment(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        new_len: usize,
+    ) -> Result<(), LedgerRefusal> {
+        self.truncate_segment_part(world, cell, epoch, 0, new_len)
+    }
+
+    fn list_segment_indices(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+    ) -> Result<Vec<u64>, LedgerRefusal> {
+        let indices: Vec<u64> = self
+            .segments
+            .iter()
+            .filter_map(|(&(w, c, e, seg_idx), buf)| {
+                if w == world && c == cell && e == epoch && !buf.is_empty() {
+                    Some(seg_idx)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        Ok(indices)
+    }
+
+    fn append_segment_part_bytes(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+        bytes: &[u8],
+    ) -> Result<(), LedgerRefusal> {
         if let Some(StoreFault::PartialSegmentWrite { max_bytes }) = self.fault {
             self.fault = None;
             self.op_log.push(StoreOp::AppendSegment);
             let take = max_bytes.min(bytes.len());
             self.segments
-                .entry((world, cell, epoch))
+                .entry((world, cell, epoch, segment_index))
                 .or_default()
                 .extend_from_slice(&bytes[..take]);
             return Err(LedgerRefusal::StoreIo {
@@ -1783,46 +3125,49 @@ impl Store for InMemoryFaultStore {
         self.check_fault(StoreOp::AppendSegment)?;
         self.op_log.push(StoreOp::AppendSegment);
         self.segments
-            .entry((world, cell, epoch))
+            .entry((world, cell, epoch, segment_index))
             .or_default()
             .extend_from_slice(bytes);
         Ok(())
     }
 
-    fn fsync_segment(
+    fn fsync_segment_part(
         &mut self,
         _world: WorldKind,
         _cell: CellId,
         _epoch: u64,
+        _segment_index: u64,
     ) -> Result<(), LedgerRefusal> {
         self.check_fault(StoreOp::FsyncSegment)?;
         self.op_log.push(StoreOp::FsyncSegment);
         Ok(())
     }
 
-    fn read_segment_bytes(
+    fn read_segment_part_bytes(
         &self,
         world: WorldKind,
         cell: CellId,
         epoch: u64,
+        segment_index: u64,
     ) -> Result<Vec<u8>, LedgerRefusal> {
         Ok(self
             .segments
-            .get(&(world, cell, epoch))
+            .get(&(world, cell, epoch, segment_index))
             .cloned()
             .unwrap_or_default())
     }
 
-    fn truncate_segment(
+    fn truncate_segment_part(
         &mut self,
         world: WorldKind,
         cell: CellId,
         epoch: u64,
+        segment_index: u64,
         new_len: usize,
     ) -> Result<(), LedgerRefusal> {
         self.check_fault(StoreOp::TruncateSegment)?;
         self.op_log.push(StoreOp::TruncateSegment);
-        if let Some(seg) = self.segments.get_mut(&(world, cell, epoch))
+        if let Some(seg) = self.segments.get_mut(&(world, cell, epoch, segment_index))
             && new_len < seg.len()
         {
             seg.truncate(new_len);
@@ -1838,6 +3183,14 @@ impl Store for InMemoryFaultStore {
         self.check_fault(StoreOp::WriteHead)?;
         self.op_log.push(StoreOp::WriteHead);
         self.heads.insert((world, head.cell), head);
+        self.active_epochs
+            .entry((world, head.cell))
+            .and_modify(|e| {
+                if head.epoch > *e {
+                    *e = head.epoch;
+                }
+            })
+            .or_insert(head.epoch);
         Ok(())
     }
 
@@ -1867,6 +3220,15 @@ impl Store for InMemoryFaultStore {
         cell: CellId,
         epoch: u64,
     ) -> Result<WriterLease, LedgerRefusal> {
+        if let Some(&active) = self.active_epochs.get(&(world, cell))
+            && epoch < active
+        {
+            return Err(LedgerRefusal::WriterConflict {
+                cell,
+                epoch,
+                detail: format!("stale epoch {epoch} fenced by active epoch {active}"),
+            });
+        }
         let key = (world, cell, epoch);
         if self.leases.contains_key(&key) {
             return Err(LedgerRefusal::WriterConflict {
@@ -1879,6 +3241,14 @@ impl Store for InMemoryFaultStore {
         let token = self.next_lease_token;
         self.next_lease_token = self.next_lease_token.saturating_add(1);
         self.leases.insert(key, token);
+        self.active_epochs
+            .entry((world, cell))
+            .and_modify(|e| {
+                if epoch > *e {
+                    *e = epoch;
+                }
+            })
+            .or_insert(epoch);
         Ok(WriterLease {
             world,
             cell,
@@ -1902,10 +3272,116 @@ impl Store for InMemoryFaultStore {
     }
 
     fn is_writer_lease_active(&self, lease: WriterLease) -> bool {
+        if let Some(&active) = self.active_epochs.get(&(lease.world, lease.cell))
+            && lease.epoch < active
+        {
+            return false;
+        }
         self.leases
             .get(&(lease.world, lease.cell, lease.epoch))
             .copied()
             == Some(lease.token)
+    }
+
+    fn active_epoch(&self, world: WorldKind, cell: CellId) -> Result<Option<u64>, LedgerRefusal> {
+        Ok(self
+            .active_epochs
+            .get(&(world, cell))
+            .copied()
+            .or_else(|| self.heads.get(&(world, cell)).map(|h| h.epoch)))
+    }
+
+    fn record_epoch_handover(
+        &mut self,
+        world: WorldKind,
+        handover: EpochHandover,
+    ) -> Result<(), LedgerRefusal> {
+        let cell = handover.cell;
+        // Fence any lease at or below from_epoch.
+        self.leases
+            .retain(|&(w, c, e), _| !(w == world && c == cell && e <= handover.from_epoch));
+        self.active_epochs.insert((world, cell), handover.to_epoch);
+        let list = self.handovers.entry((world, cell)).or_default();
+        if !list.contains(&handover) {
+            list.push(handover);
+            list.sort_by_key(|h| (h.from_epoch, h.to_epoch));
+        }
+        Ok(())
+    }
+
+    fn read_epoch_handovers(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+    ) -> Result<Vec<EpochHandover>, LedgerRefusal> {
+        Ok(self
+            .handovers
+            .get(&(world, cell))
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn list_cas_digests(&self, world: WorldKind) -> Result<Vec<Digest32>, LedgerRefusal> {
+        Ok(self
+            .cas
+            .keys()
+            .filter_map(|&(w, d)| if w == world { Some(d) } else { None })
+            .collect())
+    }
+
+    fn delete_cas_object(
+        &mut self,
+        world: WorldKind,
+        digest: Digest32,
+    ) -> Result<bool, LedgerRefusal> {
+        Ok(self.cas.remove(&(world, digest)).is_some())
+    }
+
+    fn put_high_water_witness(
+        &mut self,
+        world: WorldKind,
+        witness: HighWaterWitness,
+    ) -> Result<(), LedgerRefusal> {
+        let list = self.high_water_witnesses.entry(world).or_default();
+        if !list.contains(&witness) {
+            list.push(witness);
+            list.sort();
+        }
+        Ok(())
+    }
+
+    fn read_high_water_witnesses(
+        &self,
+        world: WorldKind,
+    ) -> Result<Vec<HighWaterWitness>, LedgerRefusal> {
+        Ok(self
+            .high_water_witnesses
+            .get(&world)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn record_restore_reconciliation(
+        &mut self,
+        world: WorldKind,
+        rec: RestoreReconciliation,
+    ) -> Result<(), LedgerRefusal> {
+        self.restore_reconciliations
+            .entry(world)
+            .or_default()
+            .push(rec);
+        Ok(())
+    }
+
+    fn read_restore_reconciliations(
+        &self,
+        world: WorldKind,
+    ) -> Result<Vec<RestoreReconciliation>, LedgerRefusal> {
+        Ok(self
+            .restore_reconciliations
+            .get(&world)
+            .cloned()
+            .unwrap_or_default())
     }
 
     fn quarantine_cell(&mut self, info: QuarantineInfo) {
@@ -1930,7 +3406,7 @@ impl Store for InMemoryFaultStore {
 }
 
 // ============================================================================
-// Verification & Recovery (INV-LEDGER-6: quarantine prefix, abandon only tail)
+// Verification & Recovery (INV-LEDGER-6: multi-segment, handovers, quarantine)
 // ============================================================================
 
 /// Read-only verification summary returned by [`verify_cell`].
@@ -1941,6 +3417,10 @@ pub struct VerifyReport {
     pub committed_end_offset: usize,
     pub uncommitted_tail_bytes: usize,
     pub segment_version: Option<u16>,
+    /// Index of the segment holding the final committed record (`0` when unrotated).
+    pub last_committed_segment_index: u64,
+    /// Total segments holding committed records across verified epochs.
+    pub segment_count: usize,
 }
 
 /// Recovery summary returned by [`recover_cell`].
@@ -1951,6 +3431,10 @@ pub struct RecoveryReport {
     pub committed_end_offset: usize,
     pub abandoned_tail_bytes: usize,
     pub segment_version: Option<u16>,
+    /// Index of the segment holding the final committed record (`0` when unrotated).
+    pub last_committed_segment_index: u64,
+    /// Total segments holding committed records across verified epochs.
+    pub segment_count: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -1993,7 +3477,76 @@ fn quarantine_and_err<S: Store>(
     }
 }
 
-/// Internal prefix verifier that returns both the verified report and decoded committed records.
+/// Trace a verified handover chain ending at `end_epoch`, returning `(epochs_ascending, handovers_ascending)`.
+///
+/// Every handover in the returned chain has its keyed BLAKE3 MAC verified under `mac_key`.
+fn resolve_verified_handover_chain(
+    handovers: &[EpochHandover],
+    mac_key: &CellMacKey,
+    world: WorldKind,
+    cell: CellId,
+    end_epoch: u64,
+) -> Result<(Vec<u64>, Vec<EpochHandover>), String> {
+    let mut chain_handovers = Vec::new();
+    let mut epochs = vec![end_epoch];
+    let mut cursor = end_epoch;
+    let mut visited = BTreeSet::new();
+    visited.insert(cursor);
+
+    while let Some(ho) = handovers
+        .iter()
+        .find(|h| h.cell == cell && h.to_epoch == cursor)
+    {
+        if !ho.verify_mac(mac_key, world) {
+            return Err(format!(
+                "forged EpochHandover MAC for transition {} -> {}",
+                ho.from_epoch, ho.to_epoch
+            ));
+        }
+        if ho.from_epoch >= ho.to_epoch {
+            return Err(format!(
+                "non-monotonic EpochHandover {} -> {}",
+                ho.from_epoch, ho.to_epoch
+            ));
+        }
+        if !visited.insert(ho.from_epoch) {
+            return Err(format!("cyclic EpochHandover at epoch {}", ho.from_epoch));
+        }
+        chain_handovers.push(*ho);
+        epochs.push(ho.from_epoch);
+        cursor = ho.from_epoch;
+    }
+
+    epochs.reverse();
+    chain_handovers.reverse();
+    Ok((epochs, chain_handovers))
+}
+
+/// Verify whether a valid MAC-authenticated handover chain leads from `from_epoch` to `to_epoch`.
+fn has_valid_handover_path(
+    handovers: &[EpochHandover],
+    mac_key: &CellMacKey,
+    world: WorldKind,
+    cell: CellId,
+    from_epoch: u64,
+    to_epoch: u64,
+) -> Result<Option<Vec<EpochHandover>>, String> {
+    if from_epoch == to_epoch {
+        return Ok(Some(Vec::new()));
+    }
+    if to_epoch < from_epoch {
+        return Ok(None);
+    }
+    let (epochs, chain) =
+        resolve_verified_handover_chain(handovers, mac_key, world, cell, to_epoch)?;
+    if let Some(pos) = epochs.iter().position(|&e| e == from_epoch) {
+        Ok(Some(chain[pos..].to_vec()))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Internal multi-segment / multi-epoch prefix verifier returning both report and decoded records.
 fn verify_committed_prefix_internal<S: Store>(
     store: &mut S,
     world: WorldKind,
@@ -2011,17 +3564,27 @@ fn verify_committed_prefix_internal<S: Store>(
     }
 
     let head_opt = store.read_committed_head(world, cell)?;
-    let segment = store.read_segment_bytes(world, cell, epoch)?;
 
     let Some(head) = head_opt else {
-        // No durable CommittedHead exists yet; any bytes present in the segment are
-        // uncommitted tail (offset 0 is the committed boundary).
+        // No durable CommittedHead exists yet; any bytes present across any segment of `epoch`
+        // are uncommitted tail bytes beyond offset 0.
+        let seg_indices = store.list_segment_indices(world, cell, epoch)?;
+        let mut tail_total = 0usize;
+        for seg_idx in seg_indices {
+            tail_total = tail_total.saturating_add(
+                store
+                    .read_segment_part_bytes(world, cell, epoch, seg_idx)?
+                    .len(),
+            );
+        }
         let report = VerifyReport {
             head: None,
             record_count: 0,
             committed_end_offset: 0,
-            uncommitted_tail_bytes: segment.len(),
+            uncommitted_tail_bytes: tail_total,
             segment_version: None,
+            last_committed_segment_index: 0,
+            segment_count: 0,
         };
         sink.emit(LedgerTraceEvent {
             event: "verify_ok",
@@ -2033,13 +3596,12 @@ fn verify_committed_prefix_internal<S: Store>(
             body: None,
             refusal_code: None,
             exit_code: None,
-            detail: format!(
-                "empty committed prefix; uncommitted_tail_bytes={}",
-                segment.len()
-            ),
+            detail: format!("empty committed prefix; uncommitted_tail_bytes={tail_total}"),
         });
         return Ok((report, Vec::new()));
     };
+
+    let seg0_len_for_diag = store.read_segment_part_bytes(world, cell, epoch, 0)?.len();
 
     // 1. Independently verify CommittedHead MAC under the per-cell key kept outside every segment.
     let Some(mac_key) = store.cell_mac_key(world, cell) else {
@@ -2047,7 +3609,7 @@ fn verify_committed_prefix_internal<S: Store>(
             store,
             coord,
             Some(head.seq),
-            segment.len(),
+            seg0_len_for_diag,
             "missing per-cell MAC key for CommittedHead verification".to_string(),
             sink,
         ));
@@ -2057,179 +3619,353 @@ fn verify_committed_prefix_internal<S: Store>(
             store,
             coord,
             Some(head.seq),
-            segment.len(),
+            seg0_len_for_diag,
             "CommittedHead MAC verification failed (forged or corrupted head)".to_string(),
             sink,
         ));
     }
-    if head.cell != cell || head.epoch != epoch {
+    if head.cell != cell {
         return Err(quarantine_and_err(
             store,
             coord,
             Some(head.seq),
-            segment.len(),
+            seg0_len_for_diag,
             format!(
-                "CommittedHead cell/epoch mismatch: head=({}, {}) expected=({cell}, {epoch})",
+                "CommittedHead cell mismatch: head=({}, {}) expected=({cell}, {epoch})",
                 head.cell, head.epoch
             ),
             sink,
         ));
     }
 
-    // 2. Verify SegmentHeader (N and N-1 accepted; N+1 or < N-1 refused without false repair).
-    let (header, mut rest) = match SegmentHeader::decode_canonical(&segment) {
-        Ok(parsed) => parsed,
-        Err(err @ LedgerRefusal::UnsupportedSegmentVersion { .. }) => {
-            sink.emit(LedgerTraceEvent {
-                event: "verify_refused",
-                world,
-                cell,
-                epoch,
-                seq: Some(head.seq),
-                digest: Some(head.digest),
-                body: None,
-                refusal_code: Some(err.code()),
-                exit_code: Some(err.exit_code()),
-                detail: err.fix(),
-            });
-            return Err(err);
-        }
-        Err(other) => {
+    let handovers = store.read_epoch_handovers(world, cell)?;
+
+    // If `epoch > head.epoch`, a MAC-verified handover path must connect `head.epoch` -> `epoch`
+    // and every handover along that post-head suffix must pin `(Some(head.seq), head.digest)`.
+    let mut post_head_epochs: Vec<u64> = Vec::new();
+    if head.epoch != epoch {
+        let valid_post = has_valid_handover_path(
+            &handovers, &mac_key, world, cell, head.epoch, epoch,
+        )
+        .map_err(|detail| {
+            quarantine_and_err(
+                store,
+                coord,
+                Some(head.seq),
+                seg0_len_for_diag,
+                detail,
+                sink,
+            )
+        })?;
+        let Some(post_chain) = valid_post else {
             return Err(quarantine_and_err(
                 store,
                 coord,
                 Some(head.seq),
-                segment.len(),
-                format!("corrupt SegmentHeader inside committed prefix: {other}"),
+                seg0_len_for_diag,
+                format!(
+                    "CommittedHead cell/epoch mismatch: head=({}, {}) expected=({cell}, {epoch})",
+                    head.cell, head.epoch
+                ),
                 sink,
             ));
+        };
+        for ho in &post_chain {
+            if ho.handover_seq != Some(head.seq) || ho.handover_digest != head.digest {
+                return Err(quarantine_and_err(
+                    store,
+                    coord,
+                    Some(head.seq),
+                    seg0_len_for_diag,
+                    format!(
+                        "EpochHandover {} -> {} does not match CommittedHead seq {} digest {}",
+                        ho.from_epoch, ho.to_epoch, head.seq, head.digest
+                    ),
+                    sink,
+                ));
+            }
+            post_head_epochs.push(ho.to_epoch);
         }
-    };
-    if header.cell != cell || header.epoch != epoch {
-        return Err(quarantine_and_err(
+    }
+
+    // 2. Resolve the full epoch chain ending at `head.epoch`.
+    let (epoch_chain, handover_chain) = resolve_verified_handover_chain(
+        &handovers, &mac_key, world, cell, head.epoch,
+    )
+    .map_err(|detail| {
+        quarantine_and_err(
             store,
             coord,
             Some(head.seq),
-            segment.len(),
-            format!(
-                "SegmentHeader cell/epoch mismatch: header=({}, {}) expected=({cell}, {epoch})",
-                header.cell, header.epoch
-            ),
+            seg0_len_for_diag,
+            detail,
             sink,
-        ));
-    }
+        )
+    })?;
 
-    // 3. Walk every committed frame 0..=head.seq and verify length, CRC-32C, record decode,
-    //    contiguous seq, prev hash chain, and CAS body digest.
+    // 3. Walk every epoch and rotated segment in ascending order, verifying header (N / N-1),
+    //    frame CRC-32C, record decode, contiguous seq, continuous `prev` hash chain across
+    //    both rotated segments and epoch handovers, and CAS body/chunk digests.
     let mut expected_prev = GENESIS_PREV;
-    let mut committed_end_offset = SEGMENT_HEADER_LEN;
-    let mut records = Vec::new();
+    let mut expected_seq: u64 = 0;
+    let mut records: Vec<(LedgerRecord, Digest32)> = Vec::new();
+    let mut last_segment_version: Option<u16> = None;
+    let mut committed_end_offset: usize = 0;
+    let mut last_committed_segment_index: u64 = 0;
+    let mut committed_segment_count: usize = 0;
+    let mut uncommitted_tail_bytes: usize = 0;
 
-    for expected_seq in 0..=head.seq {
-        let (frame, consumed, next_rest) = match Frame::decode_next(rest) {
-            Ok(parsed) => parsed,
-            Err(frame_err) => {
+    for (ep_idx, &ep) in epoch_chain.iter().enumerate() {
+        let is_final_epoch = ep_idx + 1 == epoch_chain.len();
+        let target_end_seq: Option<u64> = if is_final_epoch {
+            Some(head.seq)
+        } else {
+            handover_chain[ep_idx].handover_seq
+        };
+        let target_end_digest: Option<Digest32> = if is_final_epoch {
+            Some(head.digest)
+        } else {
+            Some(handover_chain[ep_idx].handover_digest)
+        };
+
+        let Some(end_seq_inclusive) = target_end_seq else {
+            // Prior epoch committed 0 records before handing over.
+            if let Some(d) = target_end_digest
+                && d != expected_prev
+            {
                 return Err(quarantine_and_err(
                     store,
                     coord,
-                    Some(expected_seq),
-                    segment.len(),
-                    format!("frame failure inside committed prefix at seq {expected_seq}: {frame_err}"),
+                    None,
+                    seg0_len_for_diag,
+                    format!("empty epoch {ep} handover digest mismatch"),
                     sink,
                 ));
             }
+            continue;
         };
 
-        let record = match LedgerRecord::decode_canonical(&frame.record) {
-            Ok(rec) => rec,
-            Err(err) => {
+        // If an earlier handover already brought `expected_seq > end_seq_inclusive`, this epoch
+        // committed zero new records before handing over again.
+        if expected_seq > end_seq_inclusive {
+            if let Some(d) = target_end_digest
+                && d != expected_prev
+            {
                 return Err(quarantine_and_err(
                     store,
                     coord,
-                    Some(expected_seq),
-                    segment.len(),
-                    format!("record decode failure inside committed prefix at seq {expected_seq}: {err}"),
+                    Some(end_seq_inclusive),
+                    seg0_len_for_diag,
+                    format!("zero-record epoch {ep} handover digest mismatch"),
                     sink,
                 ));
             }
-        };
+            continue;
+        }
 
-        if record.cell != cell || record.epoch != epoch || record.seq != expected_seq {
+        let seg_indices = store.list_segment_indices(world, cell, ep)?;
+        if seg_indices.is_empty() {
             return Err(quarantine_and_err(
                 store,
                 coord,
                 Some(expected_seq),
-                segment.len(),
+                0,
+                format!("missing segment bytes for epoch {ep} while expecting seq {expected_seq}"),
+                sink,
+            ));
+        }
+
+        let mut reached_epoch_end = false;
+        for &seg_idx in &seg_indices {
+            let segment = store.read_segment_part_bytes(world, cell, ep, seg_idx)?;
+            if reached_epoch_end {
+                // Segments strictly after the segment holding `head.seq` in the final epoch are
+                // uncommitted rotated tail bytes.
+                if is_final_epoch {
+                    uncommitted_tail_bytes = uncommitted_tail_bytes.saturating_add(segment.len());
+                }
+                continue;
+            }
+
+            let (header, mut rest) = match SegmentHeader::decode_canonical(&segment) {
+                Ok(parsed) => parsed,
+                Err(err @ LedgerRefusal::UnsupportedSegmentVersion { .. }) => {
+                    sink.emit(LedgerTraceEvent {
+                        event: "verify_refused",
+                        world,
+                        cell,
+                        epoch: ep,
+                        seq: Some(head.seq),
+                        digest: Some(head.digest),
+                        body: None,
+                        refusal_code: Some(err.code()),
+                        exit_code: Some(err.exit_code()),
+                        detail: err.fix(),
+                    });
+                    return Err(err);
+                }
+                Err(other) => {
+                    return Err(quarantine_and_err(
+                        store,
+                        coord,
+                        Some(expected_seq),
+                        segment.len(),
+                        format!(
+                            "corrupt SegmentHeader inside committed prefix (epoch {ep}, seg {seg_idx}): {other}"
+                        ),
+                        sink,
+                    ));
+                }
+            };
+            if header.cell != cell || header.epoch != ep {
+                return Err(quarantine_and_err(
+                    store,
+                    coord,
+                    Some(expected_seq),
+                    segment.len(),
+                    format!(
+                        "SegmentHeader cell/epoch mismatch: header=({}, {}) expected=({cell}, {ep})",
+                        header.cell, header.epoch
+                    ),
+                    sink,
+                ));
+            }
+            last_segment_version = Some(header.version);
+            committed_segment_count += 1;
+            let mut seg_offset = SEGMENT_HEADER_LEN;
+
+            while !rest.is_empty() && expected_seq <= end_seq_inclusive {
+                let (frame, consumed, next_rest) = match Frame::decode_next(rest) {
+                    Ok(parsed) => parsed,
+                    Err(frame_err) => {
+                        return Err(quarantine_and_err(
+                            store,
+                            coord,
+                            Some(expected_seq),
+                            segment.len(),
+                            format!(
+                                "frame failure inside committed prefix at seq {expected_seq}: {frame_err}"
+                            ),
+                            sink,
+                        ));
+                    }
+                };
+
+                let record = match LedgerRecord::decode_canonical(&frame.record) {
+                    Ok(rec) => rec,
+                    Err(err) => {
+                        return Err(quarantine_and_err(
+                            store,
+                            coord,
+                            Some(expected_seq),
+                            segment.len(),
+                            format!(
+                                "record decode failure inside committed prefix at seq {expected_seq}: {err}"
+                            ),
+                            sink,
+                        ));
+                    }
+                };
+
+                if record.cell != cell || record.epoch != ep || record.seq != expected_seq {
+                    return Err(quarantine_and_err(
+                        store,
+                        coord,
+                        Some(expected_seq),
+                        segment.len(),
+                        format!(
+                            "record coordinate mismatch at seq {expected_seq}: got ({}, epoch {}, seq {})",
+                            record.cell, record.epoch, record.seq
+                        ),
+                        sink,
+                    ));
+                }
+
+                if record.prev != expected_prev {
+                    return Err(quarantine_and_err(
+                        store,
+                        coord,
+                        Some(expected_seq),
+                        segment.len(),
+                        format!("hash chain prev mismatch at seq {expected_seq}"),
+                        sink,
+                    ));
+                }
+
+                // Verify referenced CAS body (raw BD-012 blob OR FMT-CAS-1 chunked Merkle tree).
+                if let Err(cas_err) = verify_stored_cas_body(store, world, cell, record.body) {
+                    return Err(quarantine_and_err(
+                        store,
+                        coord,
+                        Some(expected_seq),
+                        segment.len(),
+                        format!(
+                            "CAS verification failed at seq {expected_seq} ({}): {cas_err}",
+                            record.body
+                        ),
+                        sink,
+                    ));
+                }
+
+                let rec_digest = record_bytes_digest(&frame.record);
+                expected_prev = rec_digest;
+                seg_offset += consumed;
+                rest = next_rest;
+                records.push((record, rec_digest));
+                expected_seq = expected_seq.saturating_add(1);
+            }
+
+            if expected_seq > end_seq_inclusive {
+                reached_epoch_end = true;
+                if is_final_epoch {
+                    committed_end_offset = seg_offset;
+                    last_committed_segment_index = seg_idx;
+                    uncommitted_tail_bytes = uncommitted_tail_bytes
+                        .saturating_add(segment.len().saturating_sub(seg_offset));
+                }
+            }
+        }
+
+        if !reached_epoch_end {
+            return Err(quarantine_and_err(
+                store,
+                coord,
+                Some(expected_seq),
+                seg0_len_for_diag,
                 format!(
-                    "record coordinate mismatch at seq {expected_seq}: got ({}, epoch {}, seq {})",
-                    record.cell, record.epoch, record.seq
+                    "truncated committed prefix in epoch {ep}: stopped before seq {end_seq_inclusive} (at seq {expected_seq})"
                 ),
                 sink,
             ));
         }
 
-        if record.prev != expected_prev {
+        if let Some(want_digest) = target_end_digest
+            && expected_prev != want_digest
+        {
             return Err(quarantine_and_err(
                 store,
                 coord,
-                Some(expected_seq),
-                segment.len(),
-                format!("hash chain prev mismatch at seq {expected_seq}"),
-                sink,
-            ));
-        }
-
-        // Verify referenced CAS body exists and hashes byte-exact to `record.body`.
-        let cas_bytes = match store.read_cas_object(world, record.body)? {
-            Some(bytes) => bytes,
-            None => {
-                return Err(quarantine_and_err(
-                    store,
-                    coord,
-                    Some(expected_seq),
-                    segment.len(),
-                    format!("missing CAS body {} at seq {expected_seq}", record.body),
-                    sink,
-                ));
-            }
-        };
-        if let Err(actual_body) = verify_cas_bytes(record.body, &cas_bytes) {
-            return Err(quarantine_and_err(
-                store,
-                coord,
-                Some(expected_seq),
-                segment.len(),
+                Some(end_seq_inclusive),
+                seg0_len_for_diag,
                 format!(
-                    "CAS body digest mismatch at seq {expected_seq}: expected {} actual {actual_body}",
-                    record.body
+                    "CommittedHead/handover digest mismatch at seq {end_seq_inclusive}: expected {want_digest} computed {expected_prev}"
                 ),
                 sink,
             ));
         }
-
-        let rec_digest = record_bytes_digest(&frame.record);
-        expected_prev = rec_digest;
-        committed_end_offset += consumed;
-        rest = next_rest;
-        records.push((record, rec_digest));
     }
 
-    // 4. Final chain tip must equal the authenticated CommittedHead digest.
-    if expected_prev != head.digest {
-        return Err(quarantine_and_err(
-            store,
-            coord,
-            Some(head.seq),
-            segment.len(),
-            format!(
-                "CommittedHead digest mismatch at seq {}: expected {} computed {expected_prev}",
-                head.seq, head.digest
-            ),
-            sink,
-        ));
+    // Any bytes written into post-head handed-over epochs are uncommitted tail bytes.
+    for &post_ep in &post_head_epochs {
+        for seg_idx in store.list_segment_indices(world, cell, post_ep)? {
+            uncommitted_tail_bytes = uncommitted_tail_bytes.saturating_add(
+                store
+                    .read_segment_part_bytes(world, cell, post_ep, seg_idx)?
+                    .len(),
+            );
+        }
     }
 
-    let uncommitted_tail_bytes = segment.len().saturating_sub(committed_end_offset);
     let record_count = head.seq.saturating_add(1);
     sink.emit(LedgerTraceEvent {
         event: "verify_ok",
@@ -2242,8 +3978,8 @@ fn verify_committed_prefix_internal<S: Store>(
         refusal_code: None,
         exit_code: None,
         detail: format!(
-            "verified {record_count} record(s), header v{}, tail={uncommitted_tail_bytes}B",
-            header.version
+            "verified {record_count} record(s) across {committed_segment_count} segment(s), header v{}, tail={uncommitted_tail_bytes}B",
+            last_segment_version.unwrap_or(SEGMENT_VERSION_CURRENT)
         ),
     });
 
@@ -2253,7 +3989,9 @@ fn verify_committed_prefix_internal<S: Store>(
             record_count,
             committed_end_offset,
             uncommitted_tail_bytes,
-            segment_version: Some(header.version),
+            segment_version: last_segment_version,
+            last_committed_segment_index,
+            segment_count: committed_segment_count,
         },
         records,
     ))
@@ -2261,9 +3999,9 @@ fn verify_committed_prefix_internal<S: Store>(
 
 /// Verify a cell's committed prefix without modifying or repairing any bytes in place.
 ///
-/// Any length, CRC-32C, hash-chain, CAS body, or `CommittedHead` MAC mismatch inside the
-/// committed prefix quarantines the cell (`235 DigestMismatch`, exit `8`) while keeping
-/// raw bytes intact for diagnosis.
+/// Any length, CRC-32C, hash-chain, CAS body/chunk, handover MAC, or `CommittedHead` MAC
+/// mismatch inside the committed prefix quarantines the cell (`235 DigestMismatch`, exit `8`)
+/// while keeping raw bytes intact for diagnosis.
 pub fn verify_cell<S: Store>(
     store: &mut S,
     world: WorldKind,
@@ -2277,10 +4015,10 @@ pub fn verify_cell<S: Store>(
 
 /// Recover a cell on restart (`INV-LEDGER-6`).
 ///
-/// Only bytes strictly beyond the independently verified [`CommittedHead`] may be
-/// abandoned as an incomplete tail. Any corruption or truncation inside the committed
-/// prefix quarantines the cell (`235 DigestMismatch`, exit `8`) and preserves all bytes
-/// untouched.
+/// Only bytes strictly beyond the independently verified [`CommittedHead`] (including any
+/// uncommitted rotated segments or uncommitted tail in a newly handed-over epoch) may be
+/// abandoned. Any corruption or truncation inside the committed prefix quarantines the cell
+/// (`235 DigestMismatch`, exit `8`) and preserves all bytes untouched.
 pub fn recover_cell<S: Store>(
     store: &mut S,
     world: WorldKind,
@@ -2290,9 +4028,68 @@ pub fn recover_cell<S: Store>(
 ) -> Result<RecoveryReport, LedgerRefusal> {
     let report = verify_cell(store, world, cell, epoch, sink)?;
     if report.uncommitted_tail_bytes > 0 {
-        store.truncate_segment(world, cell, epoch, report.committed_end_offset)?;
-        store.fsync_segment(world, cell, epoch)?;
-        store.fsync_dir(world, cell)?;
+        match report.head {
+            None => {
+                let seg_indices = store.list_segment_indices(world, cell, epoch)?;
+                for seg_idx in seg_indices {
+                    if seg_idx == 0 {
+                        store.truncate_segment(world, cell, epoch, 0)?;
+                        store.fsync_segment(world, cell, epoch)?;
+                    } else {
+                        store.truncate_segment_part(world, cell, epoch, seg_idx, 0)?;
+                        store.fsync_segment_part(world, cell, epoch, seg_idx)?;
+                    }
+                }
+                store.fsync_dir(world, cell)?;
+            }
+            Some(head) => {
+                // Truncate trailing bytes in `last_committed_segment_index` of `head.epoch`.
+                let last_seg = report.last_committed_segment_index;
+                let last_len = store
+                    .read_segment_part_bytes(world, cell, head.epoch, last_seg)?
+                    .len();
+                if last_len > report.committed_end_offset {
+                    if last_seg == 0 {
+                        store.truncate_segment(
+                            world,
+                            cell,
+                            head.epoch,
+                            report.committed_end_offset,
+                        )?;
+                        store.fsync_segment(world, cell, head.epoch)?;
+                    } else {
+                        store.truncate_segment_part(
+                            world,
+                            cell,
+                            head.epoch,
+                            last_seg,
+                            report.committed_end_offset,
+                        )?;
+                        store.fsync_segment_part(world, cell, head.epoch, last_seg)?;
+                    }
+                }
+                // Abandon any rotated segment strictly after `last_seg` in `head.epoch`.
+                for seg_idx in store.list_segment_indices(world, cell, head.epoch)? {
+                    if seg_idx > last_seg {
+                        store.truncate_segment_part(world, cell, head.epoch, seg_idx, 0)?;
+                        store.fsync_segment_part(world, cell, head.epoch, seg_idx)?;
+                    }
+                }
+                // Abandon any uncommitted bytes in a newly handed-over epoch > head.epoch.
+                if epoch > head.epoch {
+                    for seg_idx in store.list_segment_indices(world, cell, epoch)? {
+                        if seg_idx == 0 {
+                            store.truncate_segment(world, cell, epoch, 0)?;
+                            store.fsync_segment(world, cell, epoch)?;
+                        } else {
+                            store.truncate_segment_part(world, cell, epoch, seg_idx, 0)?;
+                            store.fsync_segment_part(world, cell, epoch, seg_idx)?;
+                        }
+                    }
+                }
+                store.fsync_dir(world, cell)?;
+            }
+        }
         sink.emit(LedgerTraceEvent {
             event: "recover_truncated_tail",
             world,
@@ -2304,8 +4101,10 @@ pub fn recover_cell<S: Store>(
             refusal_code: None,
             exit_code: None,
             detail: format!(
-                "abandoned {} uncommitted tail byte(s) beyond offset {}",
-                report.uncommitted_tail_bytes, report.committed_end_offset
+                "abandoned {} uncommitted tail byte(s) beyond seg {} offset {}",
+                report.uncommitted_tail_bytes,
+                report.last_committed_segment_index,
+                report.committed_end_offset
             ),
         });
     }
@@ -2315,11 +4114,210 @@ pub fn recover_cell<S: Store>(
         committed_end_offset: report.committed_end_offset,
         abandoned_tail_bytes: report.uncommitted_tail_bytes,
         segment_version: report.segment_version,
+        last_committed_segment_index: report.last_committed_segment_index,
+        segment_count: report.segment_count,
     })
 }
 
+/// Record a MAC-authenticated [`EpochHandover`] advancing `(world, cell)` from `from_epoch`
+/// to `to_epoch`, fencing any stale writer holding `<= from_epoch` (`INV-LEDGER-1`).
+pub fn handover_cell_epoch<S: Store>(
+    store: &mut S,
+    world: WorldKind,
+    cell: CellId,
+    from_epoch: u64,
+    to_epoch: u64,
+    sink: &mut dyn TraceSink,
+) -> Result<EpochHandover, LedgerRefusal> {
+    if to_epoch <= from_epoch {
+        return Err(LedgerRefusal::WriterConflict {
+            cell,
+            epoch: to_epoch,
+            detail: format!("handover target epoch {to_epoch} must exceed from_epoch {from_epoch}"),
+        });
+    }
+    if let Some(q) = store.quarantine_info(world, cell) {
+        return Err(LedgerRefusal::DigestMismatch {
+            cell,
+            detail: format!("cannot hand over quarantined cell: {}", q.detail),
+            quarantined: true,
+        });
+    }
+    if let Some(active) = store.active_epoch(world, cell)?
+        && active > from_epoch
+    {
+        return Err(LedgerRefusal::WriterConflict {
+            cell,
+            epoch: from_epoch,
+            detail: format!(
+                "stale handover source epoch {from_epoch} behind active epoch {active}"
+            ),
+        });
+    }
+
+    let report = recover_cell(store, world, cell, from_epoch, sink)?;
+    let (handover_seq, handover_digest) = match report.recovered_head {
+        Some(h) => (Some(h.seq), h.digest),
+        None => (None, GENESIS_PREV),
+    };
+    let Some(mac_key) = store.cell_mac_key(world, cell) else {
+        return Err(LedgerRefusal::StoreIo {
+            op: "cell_mac_key",
+            detail: "missing per-cell MAC key for EpochHandover".to_string(),
+        });
+    };
+    let handover = EpochHandover::new_authenticated(
+        &mac_key,
+        world,
+        cell,
+        from_epoch,
+        to_epoch,
+        handover_seq,
+        handover_digest,
+    );
+    store.record_epoch_handover(world, handover)?;
+    store.fsync_dir(world, cell)?;
+
+    sink.emit(LedgerTraceEvent {
+        event: "epoch_handover",
+        world,
+        cell,
+        epoch: to_epoch,
+        seq: handover_seq,
+        digest: Some(handover_digest),
+        body: None,
+        refusal_code: None,
+        exit_code: None,
+        detail: format!("handover {from_epoch} -> {to_epoch}"),
+    });
+    Ok(handover)
+}
+
 // ============================================================================
-// Single-Writer LedgerWriter (INV-LEDGER-1, INV-LEDGER-4, INV-LEDGER-5, INV-LEDGER-6)
+// High-Water Witness Recovery Quarantine (ADR-LEDGER-08, INV-LEDGER-8, 233)
+// ============================================================================
+
+/// Inspect whether `world` lies below any recorded external [`HighWaterWitness`] without
+/// a subsequent performed `RestoreReconciled` reconciliation (`ADR-LEDGER-08`, `INV-LEDGER-8`).
+///
+/// Returns `Ok(Some(report))` when recovery quarantine is active (reads work, every action
+/// verb must refuse `233 StaleAnchor`), or `Ok(None)` when all witnesses are satisfied.
+pub fn check_recovery_quarantine<S: Store>(
+    store: &S,
+    world: WorldKind,
+) -> Result<Option<RecoveryQuarantineReport>, LedgerRefusal> {
+    let witnesses = store.read_high_water_witnesses(world)?;
+    if witnesses.is_empty() {
+        return Ok(None);
+    }
+    let reconciliations = store.read_restore_reconciliations(world)?;
+    let mut reconciled = BTreeSet::new();
+    for rec in &reconciliations {
+        if rec.act_id.as_str() == RestoreReconciled::ACT_ID {
+            for &w in &rec.reconciled_witnesses {
+                reconciled.insert(w);
+            }
+        }
+    }
+
+    let mut unmet = Vec::new();
+    for w in witnesses {
+        if reconciled.contains(&w) {
+            continue;
+        }
+        let head = store.read_committed_head(world, w.cell)?;
+        let satisfied = match head {
+            Some(h) if h.seq > w.seq => true,
+            Some(h) if h.seq == w.seq && h.digest == w.digest => true,
+            _ => false,
+        };
+        if !satisfied {
+            unmet.push((w, head.map(|h| (h.seq, h.digest))));
+        }
+    }
+
+    if unmet.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(RecoveryQuarantineReport {
+            world,
+            unmet_witnesses: unmet,
+        }))
+    }
+}
+
+/// Action-verb authority guard (`INV-LEDGER-8`, `ADR-LEDGER-08`): refuses `233 StaleAnchor`
+/// (exit `6`) whenever the restored store lies below any unreconciled [`HighWaterWitness`].
+pub fn guard_action_authority<S: Store>(
+    store: &S,
+    world: WorldKind,
+    cell_for_trace: CellId,
+    sink: &mut dyn TraceSink,
+) -> Result<(), LedgerRefusal> {
+    if let Some(report) = check_recovery_quarantine(store, world)? {
+        let first = report.unmet_witnesses[0].0;
+        let detail = format!(
+            "recovery quarantine active: {} ({:?}) head below HighWaterWitness seq {} ({}); perform RestoreReconciled",
+            first.cell.canonical_id(),
+            first.kind,
+            first.seq,
+            first.digest
+        );
+        let err = LedgerRefusal::StaleAnchor { detail };
+        sink.emit(LedgerTraceEvent {
+            event: "recovery_quarantine_refused",
+            world,
+            cell: cell_for_trace,
+            epoch: 0,
+            seq: Some(first.seq),
+            digest: Some(first.digest),
+            body: None,
+            refusal_code: Some(err.code()),
+            exit_code: Some(err.exit_code()),
+            detail: err.fix(),
+        });
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Record a performed `RestoreReconciled` human reconciliation act (`ADR-LEDGER-08`) to lift
+/// recovery quarantine once external effects and physical facts have been reconciled.
+pub fn reconcile_restore<S: Store>(
+    store: &mut S,
+    world: WorldKind,
+    reconciliation: RestoreReconciliation,
+    sink: &mut dyn TraceSink,
+) -> Result<(), LedgerRefusal> {
+    if reconciliation.act_id.as_str() != RestoreReconciled::ACT_ID {
+        return Err(LedgerRefusal::InvalidInput {
+            detail: format!(
+                "only performed {} clears recovery quarantine (got {})",
+                RestoreReconciled::ACT_ID,
+                reconciliation.act_id
+            ),
+        });
+    }
+    let count = reconciliation.reconciled_witnesses.len();
+    let act_digest = reconciliation.act_digest;
+    store.record_restore_reconciliation(world, reconciliation)?;
+    sink.emit(LedgerTraceEvent {
+        event: "restore_reconciled",
+        world,
+        cell: CellId::Quarantine,
+        epoch: 0,
+        seq: None,
+        digest: Some(act_digest),
+        body: None,
+        refusal_code: None,
+        exit_code: None,
+        detail: format!("reconciled {count} HighWaterWitness entry(ies) via RestoreReconciled"),
+    });
+    Ok(())
+}
+
+// ============================================================================
+// Single-Writer LedgerWriter (INV-LEDGER-1, INV-LEDGER-4..6, INV-LEDGER-8, INV-P4)
 // ============================================================================
 
 /// Parameters for appending one record through [`LedgerWriter`].
@@ -2354,19 +4352,43 @@ pub struct LedgerWriter {
     next_seq: u64,
     last_digest: Digest32,
     header_written: bool,
+    active_segment_index: u64,
+    active_segment_bytes: usize,
+    rotation_threshold_bytes: usize,
     head: Option<CommittedHead>,
 }
 
 impl LedgerWriter {
-    /// Open an exclusive writer for `(world, cell, epoch)`.
+    /// Open an exclusive writer for `(world, cell, epoch)` with the default 64 MiB segment
+    /// rotation threshold ([`DEFAULT_SEGMENT_ROTATION_BYTES`]).
     ///
-    /// Acquires the writer lease (refusing a competing second writer), then recovers any
-    /// uncommitted tail strictly beyond the independently verified `CommittedHead`.
+    /// Refuses competing or stale-fence writers (`231`), refuses opening a new epoch without
+    /// a recorded [`EpochHandover`] (`231`), and recovers any uncommitted tail strictly beyond
+    /// the independently verified `CommittedHead`.
     pub fn open<S: Store>(
         store: &mut S,
         world: WorldKind,
         cell: CellId,
         epoch: u64,
+        sink: &mut dyn TraceSink,
+    ) -> Result<Self, LedgerRefusal> {
+        Self::open_with_rotation_bytes(
+            store,
+            world,
+            cell,
+            epoch,
+            DEFAULT_SEGMENT_ROTATION_BYTES,
+            sink,
+        )
+    }
+
+    /// Open an exclusive writer with an explicit segment rotation threshold in bytes.
+    pub fn open_with_rotation_bytes<S: Store>(
+        store: &mut S,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        rotation_threshold_bytes: usize,
         sink: &mut dyn TraceSink,
     ) -> Result<Self, LedgerRefusal> {
         if let Some(q) = store.quarantine_info(world, cell) {
@@ -2376,6 +4398,59 @@ impl LedgerWriter {
                 quarantined: true,
             });
         }
+
+        // Enforce stale-fence epoch guard and mandatory recorded EpochHandover BEFORE acquiring
+        // lease or mutating cell state (never quarantines a healthy cell on stale-epoch open).
+        if let Some(active) = store.active_epoch(world, cell)?
+            && epoch < active
+        {
+            return Err(LedgerRefusal::WriterConflict {
+                cell,
+                epoch,
+                detail: format!(
+                    "stale-fence competing writer epoch {epoch} refused (active epoch is {active})"
+                ),
+            });
+        }
+        if let Some(head) = store.read_committed_head(world, cell)? {
+            if epoch < head.epoch {
+                return Err(LedgerRefusal::WriterConflict {
+                    cell,
+                    epoch,
+                    detail: format!(
+                        "stale-fence writer epoch {epoch} behind committed head epoch {}",
+                        head.epoch
+                    ),
+                });
+            }
+            if epoch > head.epoch {
+                let handovers = store.read_epoch_handovers(world, cell)?;
+                let Some(mac_key) = store.cell_mac_key(world, cell) else {
+                    return Err(LedgerRefusal::StoreIo {
+                        op: "cell_mac_key",
+                        detail: "missing per-cell MAC key".to_string(),
+                    });
+                };
+                let valid_path =
+                    has_valid_handover_path(&handovers, &mac_key, world, cell, head.epoch, epoch)
+                        .map_err(|detail| LedgerRefusal::DigestMismatch {
+                        cell,
+                        detail,
+                        quarantined: false,
+                    })?;
+                if valid_path.is_none() {
+                    return Err(LedgerRefusal::WriterConflict {
+                        cell,
+                        epoch,
+                        detail: format!(
+                            "cannot start new epoch {epoch} from epoch {} without a recorded EpochHandover",
+                            head.epoch
+                        ),
+                    });
+                }
+            }
+        }
+
         let lease = store.acquire_writer_lease(world, cell, epoch)?;
         let recovery = match recover_cell(store, world, cell, epoch, sink) {
             Ok(rec) => rec,
@@ -2385,10 +4460,18 @@ impl LedgerWriter {
             }
         };
 
-        let (next_seq, last_digest, header_written) = match recovery.recovered_head {
-            Some(head) => (head.seq.saturating_add(1), head.digest, true),
-            None => (0, GENESIS_PREV, false),
-        };
+        let (next_seq, last_digest, header_written, active_segment_index, active_segment_bytes) =
+            match recovery.recovered_head {
+                Some(head) if head.epoch == epoch => (
+                    head.seq.saturating_add(1),
+                    head.digest,
+                    true,
+                    recovery.last_committed_segment_index,
+                    recovery.committed_end_offset,
+                ),
+                Some(head) => (head.seq.saturating_add(1), head.digest, false, 0, 0),
+                None => (0, GENESIS_PREV, false, 0, 0),
+            };
 
         sink.emit(LedgerTraceEvent {
             event: "writer_opened",
@@ -2400,7 +4483,9 @@ impl LedgerWriter {
             body: None,
             refusal_code: None,
             exit_code: None,
-            detail: format!("next_seq={next_seq}"),
+            detail: format!(
+                "next_seq={next_seq} active_seg={active_segment_index} rotation_bytes={rotation_threshold_bytes}"
+            ),
         });
 
         Ok(Self {
@@ -2411,8 +4496,18 @@ impl LedgerWriter {
             next_seq,
             last_digest,
             header_written,
+            active_segment_index,
+            active_segment_bytes,
+            rotation_threshold_bytes: rotation_threshold_bytes.max(SEGMENT_HEADER_LEN + 1),
             head: recovery.recovered_head,
         })
+    }
+
+    /// Override segment rotation threshold in bytes (useful for bounded rotation tests).
+    #[must_use]
+    pub fn with_rotation_threshold(mut self, bytes: usize) -> Self {
+        self.rotation_threshold_bytes = bytes.max(SEGMENT_HEADER_LEN + 1);
+        self
     }
 
     #[must_use]
@@ -2440,9 +4535,20 @@ impl LedgerWriter {
         self.head
     }
 
-    /// Append one record enforcing all ledger invariants and strict durability publish order:
+    #[must_use]
+    pub const fn active_segment_index(&self) -> u64 {
+        self.active_segment_index
+    }
+
+    #[must_use]
+    pub const fn active_segment_bytes(&self) -> usize {
+        self.active_segment_bytes
+    }
+
+    /// Append one record enforcing all ledger invariants, register-before-resolve (`INV-P4`),
+    /// recovery quarantine (`INV-LEDGER-8`), segment rotation, and strict durability order:
     /// 1. CAS object durable (`put_cas_object` + `fsync_cas`)
-    /// 2. Segment header (if first record) + frame bytes durable (`append_segment_bytes` + `fsync_segment`)
+    /// 2. Segment header (if first record or rotated segment) + frame bytes durable
     /// 3. Authenticated `CommittedHead` durable (`write_committed_head` + `fsync_head`)
     /// 4. Directory entries fsynced (`fsync_dir`)
     pub fn append<S: Store>(
@@ -2451,13 +4557,51 @@ impl LedgerWriter {
         req: AppendRequest,
         sink: &mut dyn TraceSink,
     ) -> Result<CommittedRecord, LedgerRefusal> {
-        // 1. Writer lease and quarantine checks.
+        self.append_internal(store, req, None, sink)
+    }
+
+    /// Append one record whose body has already been stored durably in CAS (e.g., a chunked
+    /// `FMT-CAS-1` Merkle object created via [`crate::cas::put_cas_chunked`]).
+    pub fn append_with_prestored_body<S: Store>(
+        &mut self,
+        store: &mut S,
+        req: AppendRequest,
+        prestored_body_digest: Digest32,
+        sink: &mut dyn TraceSink,
+    ) -> Result<CommittedRecord, LedgerRefusal> {
+        self.append_internal(store, req, Some(prestored_body_digest), sink)
+    }
+
+    fn append_internal<S: Store>(
+        &mut self,
+        store: &mut S,
+        req: AppendRequest,
+        prestored_body_digest: Option<Digest32>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<CommittedRecord, LedgerRefusal> {
+        // 1. Writer lease, stale-fence epoch, corruption quarantine, and recovery quarantine checks.
         if !store.is_writer_lease_active(self.lease) {
-            return Err(LedgerRefusal::WriterConflict {
+            let err = LedgerRefusal::WriterConflict {
                 cell: self.cell,
                 epoch: self.epoch,
                 detail: "writer lease is no longer active (fenced)".to_string(),
-            });
+            };
+            self.emit_refusal(sink, Some(self.next_seq), &err);
+            return Err(err);
+        }
+        if let Some(active) = store.active_epoch(self.world, self.cell)?
+            && active > self.epoch
+        {
+            let err = LedgerRefusal::WriterConflict {
+                cell: self.cell,
+                epoch: self.epoch,
+                detail: format!(
+                    "stale-fence writer epoch {} superseded by active epoch {active}",
+                    self.epoch
+                ),
+            };
+            self.emit_refusal(sink, Some(self.next_seq), &err);
+            return Err(err);
         }
         if let Some(q) = store.quarantine_info(self.world, self.cell) {
             return Err(LedgerRefusal::DigestMismatch {
@@ -2466,6 +4610,8 @@ impl LedgerWriter {
                 quarantined: true,
             });
         }
+        // HighWaterWitness recovery quarantine check (INV-LEDGER-8, refusal 233 StaleAnchor).
+        guard_action_authority(store, self.world, self.cell, sink)?;
 
         // 2. World isolation check (INV-LEDGER-4, refusal 244 CrossWorldMerge).
         if req.world != self.world {
@@ -2510,16 +4656,25 @@ impl LedgerWriter {
             return Err(err);
         }
 
-        // 6. CAS body size bound.
-        if req.body_bytes.len() > MAX_CAS_OBJECT_BYTES {
-            let len = u32::try_from(req.body_bytes.len()).unwrap_or(u32::MAX);
-            let err = LedgerRefusal::OversizeFrame {
-                len,
-                max: MAX_FRAME_RECORD_LEN,
-            };
-            self.emit_refusal(sink, Some(self.next_seq), &err);
-            return Err(err);
-        }
+        // 6. CAS body size bound (for inline raw bodies) or pre-stored CAS verification.
+        let body_digest = match prestored_body_digest {
+            None => {
+                if req.body_bytes.len() > MAX_CAS_OBJECT_BYTES {
+                    let len = u32::try_from(req.body_bytes.len()).unwrap_or(u32::MAX);
+                    let err = LedgerRefusal::OversizeFrame {
+                        len,
+                        max: MAX_FRAME_RECORD_LEN,
+                    };
+                    self.emit_refusal(sink, Some(self.next_seq), &err);
+                    return Err(err);
+                }
+                compute_cas_digest(&req.body_bytes)
+            }
+            Some(digest) => {
+                verify_stored_cas_body(store, self.world, self.cell, digest)?;
+                digest
+            }
+        };
 
         // 7. Dependency closure pre-check (every dependency must already be committed in this world).
         for &(dep_cell, dep_seq) in &req.deps {
@@ -2552,8 +4707,17 @@ impl LedgerWriter {
             }
         }
 
-        // 8. Build canonical LedgerRecord, Frame, and authenticated CommittedHead before I/O.
-        let body_digest = compute_cas_digest(&req.body_bytes);
+        // 8. Register-before-resolve and forecast immutability enforcement (INV-P4: 220, 221, 230).
+        if matches!(
+            req.kind,
+            RecordKind::Registration | RecordKind::Resolution | RecordKind::Supersede
+        ) && let Err(err) = self.validate_forecast_rules(store, &req, prestored_body_digest)
+        {
+            self.emit_refusal(sink, Some(self.next_seq), &err);
+            return Err(err);
+        }
+
+        // 9. Build canonical LedgerRecord, Frame, and authenticated CommittedHead before I/O.
         let record = LedgerRecord {
             cell: self.cell,
             epoch: self.epoch,
@@ -2584,31 +4748,68 @@ impl LedgerWriter {
             record_digest,
         );
 
-        // 9. Strict durability publish order (plan §12.4):
-        //    (a) CAS object durable
-        store.put_cas_object(self.world, body_digest, &req.body_bytes)?;
-        store.fsync_cas(self.world, body_digest)?;
+        // 10. Strict durability publish order (plan §12.4):
+        //     (a) CAS object durable (if not already prestored as chunked FMT-CAS-1 object)
+        if prestored_body_digest.is_none() {
+            store.put_cas_object(self.world, body_digest, &req.body_bytes)?;
+            store.fsync_cas(self.world, body_digest)?;
+        }
 
-        //    (b) Segment header (if first append in epoch) + frame bytes durable
-        let mut segment_chunk = Vec::with_capacity(
-            frame_wire.len() + if self.header_written { 0 } else { SEGMENT_HEADER_LEN },
-        );
-        if !self.header_written {
+        //     (b) Segment header (if first append in epoch or rotating to new segment) + frame durable
+        let should_rotate = self.header_written
+            && self.active_segment_bytes > SEGMENT_HEADER_LEN
+            && self.active_segment_bytes.saturating_add(frame_wire.len())
+                > self.rotation_threshold_bytes;
+
+        let (target_seg_idx, need_header, next_seg_bytes) = if should_rotate {
+            let next_idx = self.active_segment_index.saturating_add(1);
+            (
+                next_idx,
+                true,
+                SEGMENT_HEADER_LEN.saturating_add(frame_wire.len()),
+            )
+        } else {
+            let need_hdr = !self.header_written;
+            let added = frame_wire.len() + if need_hdr { SEGMENT_HEADER_LEN } else { 0 };
+            (
+                self.active_segment_index,
+                need_hdr,
+                self.active_segment_bytes.saturating_add(added),
+            )
+        };
+
+        let mut segment_chunk =
+            Vec::with_capacity(frame_wire.len() + if need_header { SEGMENT_HEADER_LEN } else { 0 });
+        if need_header {
             SegmentHeader::new(self.cell, self.epoch).encode_canonical(&mut segment_chunk);
         }
         segment_chunk.extend_from_slice(&frame_wire);
-        store.append_segment_bytes(self.world, self.cell, self.epoch, &segment_chunk)?;
-        store.fsync_segment(self.world, self.cell, self.epoch)?;
 
-        //    (c) Authenticated CommittedHead durable
+        if target_seg_idx == 0 {
+            store.append_segment_bytes(self.world, self.cell, self.epoch, &segment_chunk)?;
+            store.fsync_segment(self.world, self.cell, self.epoch)?;
+        } else {
+            store.append_segment_part_bytes(
+                self.world,
+                self.cell,
+                self.epoch,
+                target_seg_idx,
+                &segment_chunk,
+            )?;
+            store.fsync_segment_part(self.world, self.cell, self.epoch, target_seg_idx)?;
+        }
+
+        //     (c) Authenticated CommittedHead durable
         store.write_committed_head(self.world, new_head)?;
         store.fsync_head(self.world, self.cell)?;
 
-        //    (d) Directory entries fsynced
+        //     (d) Directory entries fsynced
         store.fsync_dir(self.world, self.cell)?;
 
-        // 10. Advance in-memory writer state only after all durability barriers succeed.
+        // 11. Advance in-memory writer state only after all durability barriers succeed.
         self.header_written = true;
+        self.active_segment_index = target_seg_idx;
+        self.active_segment_bytes = next_seg_bytes;
         self.next_seq = record.seq.saturating_add(1);
         self.last_digest = record_digest;
         self.head = Some(new_head);
@@ -2623,7 +4824,12 @@ impl LedgerWriter {
             body: Some(body_digest),
             refusal_code: None,
             exit_code: None,
-            detail: format!("kind={:?} deps={}", record.kind, record.deps.len()),
+            detail: format!(
+                "kind={:?} deps={} seg={target_seg_idx}{}",
+                record.kind,
+                record.deps.len(),
+                if should_rotate { " rotated=true" } else { "" }
+            ),
         });
 
         Ok(CommittedRecord {
@@ -2633,9 +4839,173 @@ impl LedgerWriter {
         })
     }
 
+    fn validate_forecast_rules<S: Store>(
+        &self,
+        store: &mut S,
+        req: &AppendRequest,
+        prestored_body_digest: Option<Digest32>,
+    ) -> Result<(), LedgerRefusal> {
+        let mut quiet = NoopTraceSink;
+        let (_, existing) =
+            verify_committed_prefix_internal(store, self.world, self.cell, self.epoch, &mut quiet)?;
+
+        let payload_bytes_owned;
+        let payload_slice: &[u8] = if let Some(d) = prestored_body_digest {
+            payload_bytes_owned = crate::cas::read_cas_verified(store, self.world, self.cell, d)?;
+            &payload_bytes_owned
+        } else {
+            &req.body_bytes
+        };
+
+        match req.kind {
+            RecordKind::Supersede => {
+                // Registered forecasts may NEVER be edited or superseded (`230`).
+                for &(dep_cell, dep_seq) in &req.deps {
+                    if dep_cell == self.cell
+                        && let Some((target_rec, _)) = existing.get(dep_seq as usize)
+                        && target_rec.kind == RecordKind::Registration
+                    {
+                        let (q_id, f_id) = match crate::cas::read_cas_verified(
+                            store,
+                            self.world,
+                            self.cell,
+                            target_rec.body,
+                        )
+                        .and_then(|b| RegistrationPayload::decode_canonical(&b))
+                        {
+                            Ok(reg) => (reg.question_id, reg.forecast_id),
+                            Err(_) => (format!("seq:{dep_seq}"), format!("seq:{dep_seq}")),
+                        };
+                        return Err(LedgerRefusal::ForecastAmendmentForbidden {
+                            question_id: q_id,
+                            forecast_id: f_id,
+                        });
+                    }
+                }
+                Ok(())
+            }
+            RecordKind::Registration => {
+                let reg = RegistrationPayload::decode_canonical(payload_slice)?;
+                if let Some(prev_fid) = &reg.amends_forecast_id {
+                    return Err(LedgerRefusal::ForecastAmendmentForbidden {
+                        question_id: reg.question_id,
+                        forecast_id: prev_fid.clone(),
+                    });
+                }
+                // Reject duplicate forecast_id (editing/replacing an existing registered forecast -> 230).
+                for (rec, _) in &existing {
+                    if rec.kind == RecordKind::Registration {
+                        let body =
+                            crate::cas::read_cas_verified(store, self.world, self.cell, rec.body)?;
+                        if let Ok(prior) = RegistrationPayload::decode_canonical(&body)
+                            && prior.forecast_id == reg.forecast_id
+                        {
+                            return Err(LedgerRefusal::ForecastAmendmentForbidden {
+                                question_id: reg.question_id,
+                                forecast_id: reg.forecast_id,
+                            });
+                        }
+                    }
+                }
+                Ok(())
+            }
+            RecordKind::Resolution => {
+                let res = ResolutionPayload::decode_canonical(payload_slice)?;
+                let mut found_any_for_question = false;
+                let mut earliest_registered_upper: Option<i64> = None;
+                let mut found_pre_cutoff_reg: Option<(u64, Digest32)> = None;
+
+                for (rec, rec_digest) in &existing {
+                    if rec.kind != RecordKind::Registration {
+                        continue;
+                    }
+                    let body =
+                        crate::cas::read_cas_verified(store, self.world, self.cell, rec.body)?;
+                    let Ok(reg) = RegistrationPayload::decode_canonical(&body) else {
+                        continue;
+                    };
+                    if reg.question_id != res.question_id {
+                        continue;
+                    }
+                    if let Some(want_fid) = &res.forecast_id
+                        && reg.forecast_id != *want_fid
+                    {
+                        continue;
+                    }
+                    found_any_for_question = true;
+                    // Conservative upper bound on when the registration was durably recorded:
+                    // max(reg.registered_at_us, rec.recorded.instant_us + offset_bound_us).
+                    let rec_upper = rec.recorded.instant_us.saturating_add(
+                        i64::try_from(rec.recorded.evidence.offset_bound_us).unwrap_or(i64::MAX),
+                    );
+                    let effective_upper = rec_upper.max(reg.registered_at_us);
+                    earliest_registered_upper = Some(match earliest_registered_upper {
+                        Some(prev) => prev.min(effective_upper),
+                        None => effective_upper,
+                    });
+                    if effective_upper < res.availability_cutoff_lo_us {
+                        found_pre_cutoff_reg = Some((rec.seq, *rec_digest));
+                        break;
+                    }
+                }
+
+                if !found_any_for_question {
+                    return Err(LedgerRefusal::UnregisteredForecast {
+                        question_id: res.question_id,
+                    });
+                }
+
+                let Some((reg_seq, _)) = found_pre_cutoff_reg else {
+                    return Err(LedgerRefusal::RegisteredAfterAvailability {
+                        question_id: res.question_id,
+                        registered_upper_us: earliest_registered_upper.unwrap_or(i64::MAX),
+                        cutoff_lower_us: res.availability_cutoff_lo_us,
+                    });
+                };
+
+                // Check resolution_anchor cites a committed head covering `reg_seq`.
+                let Some((anchor_seq, anchor_digest)) = res.resolution_anchor.hwm(self.cell) else {
+                    return Err(LedgerRefusal::StaleAnchor {
+                        detail: format!(
+                            "resolution_anchor omits {} needed for pre-cutoff registration seq {reg_seq}",
+                            self.cell.canonical_id()
+                        ),
+                    });
+                };
+                if anchor_seq < reg_seq {
+                    return Err(LedgerRefusal::StaleAnchor {
+                        detail: format!(
+                            "resolution_anchor seq {anchor_seq} precedes registration seq {reg_seq}"
+                        ),
+                    });
+                }
+                let Some((_, chain_digest)) = existing.get(anchor_seq as usize) else {
+                    return Err(LedgerRefusal::DanglingReference {
+                        cell: self.cell,
+                        seq: anchor_seq,
+                        anchor_ref: res
+                            .resolution_anchor
+                            .to_anchor_ref()
+                            .map(|r| r.to_string())
+                            .unwrap_or_else(|_| "invalid".to_string()),
+                        detail: "resolution_anchor seq exceeds committed head".to_string(),
+                    });
+                };
+                if *chain_digest != anchor_digest {
+                    return Err(LedgerRefusal::StaleAnchor {
+                        detail: format!("resolution_anchor digest mismatch at seq {anchor_seq}"),
+                    });
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Append a [`RecordKind::Supersede`] record referencing an earlier committed `superseded_seq`.
     ///
-    /// Historic records are never modified or removed (`INV-LEDGER-1`).
+    /// Historic records are never modified or removed (`INV-LEDGER-1`). Attempting to supersede
+    /// a `RecordKind::Registration` refuses `230 ForecastAmendmentForbidden`.
     pub fn append_supersede<S: Store>(
         &mut self,
         store: &mut S,
@@ -2662,6 +5032,21 @@ impl LedgerWriter {
         }
         req.kind = RecordKind::Supersede;
         self.append(store, req, sink)
+    }
+
+    /// Perform a clean epoch handover from `self.epoch` to `next_epoch`, releasing this writer's
+    /// lease and recording a MAC-authenticated [`EpochHandover`] fencing `self.epoch`.
+    pub fn handover_to_next_epoch<S: Store>(
+        self,
+        store: &mut S,
+        next_epoch: u64,
+        sink: &mut dyn TraceSink,
+    ) -> Result<EpochHandover, LedgerRefusal> {
+        let world = self.world;
+        let cell = self.cell;
+        let from_epoch = self.epoch;
+        self.close(store)?;
+        handover_cell_epoch(store, world, cell, from_epoch, next_epoch, sink)
     }
 
     /// Guard against merging a segment originating from another world lane (`INV-LEDGER-4`).
@@ -2706,6 +5091,571 @@ impl LedgerWriter {
 }
 
 // ============================================================================
+// Cross-Cell Commit Sequencer & Operation Journal (ADR-LEDGER-07, INV-LEDGER-7)
+// ============================================================================
+
+/// Cross-tenant / corporate budget sequencer leased BEFORE submitting to a tenant
+/// [`CommitSequencer`] (canonical deadlock-free lock order, `ADR-LEDGER-07`).
+#[derive(Clone, Debug)]
+pub struct BudgetSequencer {
+    limits: BTreeMap<String, i64>,
+    leased: BTreeMap<String, i64>,
+    active_leases: BTreeMap<BudgetLeaseId, (String, i64)>,
+    next_nonce: u64,
+}
+
+impl Default for BudgetSequencer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BudgetSequencer {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            limits: BTreeMap::new(),
+            leased: BTreeMap::new(),
+            active_leases: BTreeMap::new(),
+            next_nonce: 1,
+        }
+    }
+
+    /// Configure a hard ceiling for `account`.
+    pub fn set_limit(&mut self, account: impl Into<String>, limit: i64) {
+        self.limits.insert(account.into(), limit);
+    }
+
+    /// Acquire a budget lease for `amount` against `account` before calling [`CommitSequencer`].
+    pub fn acquire_lease(
+        &mut self,
+        account: &str,
+        amount: i64,
+    ) -> Result<BudgetLeaseId, LedgerRefusal> {
+        if amount < 0 {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: format!("negative budget lease amount {amount}"),
+            });
+        }
+        let limit =
+            self.limits
+                .get(account)
+                .copied()
+                .ok_or_else(|| LedgerRefusal::InvalidInput {
+                    detail: format!("unknown budget account `{account}`"),
+                })?;
+        let used = self.leased.get(account).copied().unwrap_or(0);
+        let next_used = used
+            .checked_add(amount)
+            .ok_or_else(|| LedgerRefusal::StaleBasis {
+                cell: CellId::Trust,
+                detail: format!("budget overflow for account `{account}`"),
+            })?;
+        if next_used > limit {
+            return Err(LedgerRefusal::StaleBasis {
+                cell: CellId::Trust,
+                detail: format!(
+                    "budget lease refused for `{account}`: used={used} + requested={amount} > limit={limit}"
+                ),
+            });
+        }
+        let nonce = self.next_nonce;
+        self.next_nonce = self.next_nonce.saturating_add(1);
+        let lease_id = BudgetLeaseId::derive(account, amount, nonce);
+        self.leased.insert(account.to_string(), next_used);
+        self.active_leases
+            .insert(lease_id, (account.to_string(), amount));
+        Ok(lease_id)
+    }
+
+    /// Release an unused or rolled-back budget lease.
+    pub fn release_lease(&mut self, lease_id: BudgetLeaseId) {
+        if let Some((account, amount)) = self.active_leases.remove(&lease_id)
+            && let Some(used) = self.leased.get_mut(&account)
+        {
+            *used = used.saturating_sub(amount);
+        }
+    }
+
+    #[must_use]
+    pub fn leased_amount(&self, account: &str) -> i64 {
+        self.leased.get(account).copied().unwrap_or(0)
+    }
+}
+
+/// Request submitted to a per-`(world, tenant)` [`CommitSequencer`] (`ADR-LEDGER-07`).
+#[derive(Clone, Debug)]
+pub struct SequencedOperationRequest {
+    pub op: OperationId,
+    /// Whole read-version vector `(cell, seq_or_SEQ_EMPTY_CELL, digest)` validated against current heads.
+    pub reads: Vec<(CellId, u64, Digest32)>,
+    pub scopes: Vec<InvariantScopeId>,
+    pub writes: Vec<PlannedCellWrite>,
+    pub lease: Option<BudgetLeaseId>,
+    pub recorded: RecordTime,
+}
+
+/// Receipt returned when [`CommitSequencer`] linearizes and publishes a cross-cell operation.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SequencedCommitReceipt {
+    pub journal_entry: OperationJournalEntry,
+    pub opj_record: CommittedRecord,
+    pub published_records: Vec<CommittedRecord>,
+    pub closed_anchor: Anchor,
+}
+
+/// Summary returned by [`CommitSequencer::recover_and_republish`] after a crash between
+/// sequencer decision (`CELL-OPJ` commit) and target cell publication.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OpjRecoveryReport {
+    pub committed_entries: usize,
+    pub republished_writes: usize,
+    pub already_published_writes: usize,
+    pub closed_anchor: Anchor,
+}
+
+/// One commit sequencer per `(world, tenant)` linearizing cross-cell operations through
+/// `CELL-OPJ` (`FMT-OPJ-1`, `ADR-LEDGER-07`, `INV-LEDGER-7`).
+#[derive(Clone, Debug)]
+pub struct CommitSequencer {
+    world: WorldKind,
+    tenant: TenantId,
+    opj_epoch: u64,
+    cell_epochs: BTreeMap<CellId, u64>,
+}
+
+impl CommitSequencer {
+    /// Construct a commit sequencer for `(world, tenant)`.
+    #[must_use]
+    pub fn new(world: WorldKind, tenant: TenantId, opj_epoch: u64) -> Self {
+        Self {
+            world,
+            tenant,
+            opj_epoch,
+            cell_epochs: BTreeMap::new(),
+        }
+    }
+
+    /// Pin the active epoch for a target cell (falls back to `store.active_epoch` or `1` if unset).
+    #[must_use]
+    pub fn with_cell_epoch(mut self, cell: CellId, epoch: u64) -> Self {
+        self.cell_epochs.insert(cell, epoch);
+        self
+    }
+
+    #[must_use]
+    pub const fn world(&self) -> WorldKind {
+        self.world
+    }
+
+    #[must_use]
+    pub fn tenant(&self) -> &TenantId {
+        &self.tenant
+    }
+
+    fn resolve_cell_epoch<S: Store>(&self, store: &S, cell: CellId) -> Result<u64, LedgerRefusal> {
+        if let Some(&ep) = self.cell_epochs.get(&cell) {
+            return Ok(ep);
+        }
+        Ok(store.active_epoch(self.world, cell)?.unwrap_or(1))
+    }
+
+    /// Snapshot the current verified read-version vector for `cells` (using `SEQ_EMPTY_CELL`
+    /// and `GENESIS_PREV` for cells with no committed head yet).
+    pub fn snapshot_read_vector<S: Store>(
+        &self,
+        store: &mut S,
+        cells: &[CellId],
+        sink: &mut dyn TraceSink,
+    ) -> Result<Vec<(CellId, u64, Digest32)>, LedgerRefusal> {
+        let mut out = Vec::with_capacity(cells.len());
+        for &cell in cells {
+            let ep = self.resolve_cell_epoch(store, cell)?;
+            let rep = verify_cell(store, self.world, cell, ep, sink)?;
+            match rep.head {
+                Some(h) => out.push((cell, h.seq, h.digest)),
+                None => out.push((cell, SEQ_EMPTY_CELL, GENESIS_PREV)),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Linearize and publish one operation atomically via `CELL-OPJ`.
+    ///
+    /// Validates the entire read-version vector against current heads, runs `invariant_check`,
+    /// commits `OperationJournalEntry` to `CELL-OPJ`, and publishes every write to its target
+    /// cell citing `(CellId::OperationJournal, opj_seq)`.
+    pub fn submit<S, F>(
+        &mut self,
+        store: &mut S,
+        req: SequencedOperationRequest,
+        invariant_check: F,
+        sink: &mut dyn TraceSink,
+    ) -> Result<SequencedCommitReceipt, LedgerRefusal>
+    where
+        S: Store,
+        F: FnMut(&S, WorldKind) -> Result<(), u16>,
+    {
+        self.submit_with_crash_after_publishes(store, req, invariant_check, None, sink)
+    }
+
+    /// Same as [`Self::submit`], with an optional deterministic crash injector that aborts with
+    /// `StoreIo` after publishing `limit` target cells (after `CELL-OPJ` has already durably
+    /// committed) so crash-recovery suites can verify idempotent exactly-once republishing.
+    pub fn submit_with_crash_after_publishes<S, F>(
+        &mut self,
+        store: &mut S,
+        req: SequencedOperationRequest,
+        mut invariant_check: F,
+        max_cell_publishes_before_crash: Option<usize>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<SequencedCommitReceipt, LedgerRefusal>
+    where
+        S: Store,
+        F: FnMut(&S, WorldKind) -> Result<(), u16>,
+    {
+        // 1. Recovery quarantine gate (INV-LEDGER-8, refusal 233).
+        guard_action_authority(store, self.world, CellId::OperationJournal, sink)?;
+
+        if req.writes.is_empty() {
+            return Err(LedgerRefusal::InvalidInput {
+                detail: "SequencedOperationRequest requires at least one planned write".to_string(),
+            });
+        }
+
+        // 2. Pre-validate every write for PII/metadata/quarantine before linearizing.
+        for w in &req.writes {
+            if w.cell == CellId::OperationJournal {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: "planned write cannot directly target CELL-OPJ".to_string(),
+                });
+            }
+            if let Some(q) = store.quarantine_info(self.world, w.cell) {
+                return Err(LedgerRefusal::DigestMismatch {
+                    cell: w.cell,
+                    detail: format!("target cell quarantined: {}", q.detail),
+                    quarantined: true,
+                });
+            }
+            if let Some(detector) = scan_for_direct_identifiers(&w.body_bytes) {
+                return Err(LedgerRefusal::PiiInRegister {
+                    cell: w.cell,
+                    detector,
+                });
+            }
+            if let Err(reason) = validate_metadata_contract(&w.metadata, &w.body_bytes) {
+                return Err(LedgerRefusal::MetadataUnlabelled {
+                    cell: w.cell,
+                    reason,
+                });
+            }
+        }
+
+        // 3. Validate the WHOLE read-version vector against current committed heads.
+        for &(read_cell, expected_seq, expected_digest) in &req.reads {
+            let current = store.read_committed_head(self.world, read_cell)?;
+            let matches = match (expected_seq, current) {
+                (SEQ_EMPTY_CELL, None) => expected_digest == GENESIS_PREV,
+                (SEQ_EMPTY_CELL, Some(_)) => false,
+                (_, None) => false,
+                (seq, Some(head)) => {
+                    let key_ok = store
+                        .cell_mac_key(self.world, read_cell)
+                        .is_some_and(|k| head.verify_mac(&k, self.world));
+                    key_ok && head.seq == seq && head.digest == expected_digest
+                }
+            };
+            if !matches {
+                let err = LedgerRefusal::StaleBasis {
+                    cell: read_cell,
+                    detail: format!(
+                        "read-version vector stale on {} (expected seq={expected_seq}, current={:?})",
+                        read_cell.canonical_id(),
+                        current.map(|h| h.seq)
+                    ),
+                };
+                sink.emit(LedgerTraceEvent {
+                    event: "sequencer_stale_read",
+                    world: self.world,
+                    cell: read_cell,
+                    epoch: self.opj_epoch,
+                    seq: current.map(|h| h.seq),
+                    digest: current.map(|h| h.digest),
+                    body: None,
+                    refusal_code: Some(err.code()),
+                    exit_code: Some(err.exit_code()),
+                    detail: err.fix(),
+                });
+                return Err(err);
+            }
+        }
+
+        // 4. Check cross-cell invariant scopes at the validated cut.
+        let mut opj_writer = LedgerWriter::open(
+            store,
+            self.world,
+            CellId::OperationJournal,
+            self.opj_epoch,
+            sink,
+        )?;
+        let opj_seq = opj_writer.next_seq();
+
+        let planned_write_digests: Vec<(CellId, Digest32)> = req
+            .writes
+            .iter()
+            .map(|w| (w.cell, compute_cas_digest(&w.body_bytes)))
+            .collect();
+
+        if let Err(refusal_code) = invariant_check(store, self.world) {
+            let refused_entry = OperationJournalEntry {
+                op: req.op,
+                seq: opj_seq,
+                reads: req.reads,
+                scopes: req.scopes,
+                writes: planned_write_digests,
+                lease: req.lease,
+                decision: CommitDecision::Refused(refusal_code),
+            };
+            let envelope = PlannedOpEnvelope {
+                entry: refused_entry,
+                write_specs: Vec::new(),
+            };
+            let env_bytes = envelope.to_canonical_bytes()?;
+            let _ = opj_writer.append(
+                store,
+                AppendRequest {
+                    world: self.world,
+                    kind: RecordKind::ClaimCommit,
+                    body_bytes: env_bytes,
+                    deps: Vec::new(),
+                    recorded: req.recorded,
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: Some(opj_seq),
+                },
+                sink,
+            )?;
+            opj_writer.close(store)?;
+            return Err(LedgerRefusal::StaleBasis {
+                cell: CellId::OperationJournal,
+                detail: format!(
+                    "cross-cell invariant scope refused operation (refusal_code={refusal_code})"
+                ),
+            });
+        }
+
+        // 5. Stage every planned write's CAS payload durably BEFORE committing CELL-OPJ.
+        let mut write_specs = Vec::with_capacity(req.writes.len());
+        for (w, &(_, body_digest)) in req.writes.iter().zip(planned_write_digests.iter()) {
+            store.put_cas_object(self.world, body_digest, &w.body_bytes)?;
+            store.fsync_cas(self.world, body_digest)?;
+            write_specs.push(PlannedWriteMeta {
+                cell: w.cell,
+                kind: w.kind,
+                body_digest,
+                extra_deps: w.extra_deps.clone(),
+                recorded: w.recorded.clone(),
+                metadata: w.metadata.clone(),
+            });
+        }
+
+        // 6. Linearize by committing `OperationJournalEntry { decision: Committed }` to `CELL-OPJ`.
+        let journal_entry = OperationJournalEntry {
+            op: req.op,
+            seq: opj_seq,
+            reads: req.reads,
+            scopes: req.scopes,
+            writes: planned_write_digests,
+            lease: req.lease,
+            decision: CommitDecision::Committed,
+        };
+        let envelope = PlannedOpEnvelope {
+            entry: journal_entry.clone(),
+            write_specs: write_specs.clone(),
+        };
+        let env_bytes = envelope.to_canonical_bytes()?;
+        let opj_record = opj_writer.append(
+            store,
+            AppendRequest {
+                world: self.world,
+                kind: RecordKind::ClaimCommit,
+                body_bytes: env_bytes,
+                deps: Vec::new(),
+                recorded: req.recorded,
+                metadata: MetadataContract::non_personal(),
+                expected_seq: Some(opj_seq),
+            },
+            sink,
+        )?;
+        opj_writer.close(store)?;
+
+        // 7. Publish journal-committed writes to every target cell (citing CELL-OPJ seq).
+        let mut published_records = Vec::with_capacity(write_specs.len());
+        let mut touched_cells = BTreeSet::new();
+        touched_cells.insert(CellId::OperationJournal);
+
+        for (idx, (w, spec)) in req.writes.iter().zip(write_specs.iter()).enumerate() {
+            if let Some(limit) = max_cell_publishes_before_crash
+                && idx >= limit
+            {
+                return Err(LedgerRefusal::StoreIo {
+                    op: "sequencer_publish_cell",
+                    detail: format!(
+                        "simulated crash after {idx}/{} cell publication(s) post-CELL-OPJ seq {opj_seq}",
+                        write_specs.len()
+                    ),
+                });
+            }
+            let target_epoch = self.resolve_cell_epoch(store, w.cell)?;
+            let mut cell_writer =
+                LedgerWriter::open(store, self.world, w.cell, target_epoch, sink)?;
+            let mut deps = spec.extra_deps.clone();
+            if !deps.contains(&(CellId::OperationJournal, opj_seq)) {
+                deps.push((CellId::OperationJournal, opj_seq));
+            }
+            let committed = cell_writer.append(
+                store,
+                AppendRequest {
+                    world: self.world,
+                    kind: w.kind,
+                    body_bytes: w.body_bytes.clone(),
+                    deps,
+                    recorded: w.recorded.clone(),
+                    metadata: w.metadata.clone(),
+                    expected_seq: None,
+                },
+                sink,
+            )?;
+            cell_writer.close(store)?;
+            touched_cells.insert(w.cell);
+            published_records.push(committed);
+        }
+
+        // Build dependency-closed anchor over CELL-OPJ and all touched cells.
+        let mut reader =
+            LedgerReader::new(self.world).with_cell_epoch(CellId::OperationJournal, self.opj_epoch);
+        for (&c, &ep) in &self.cell_epochs {
+            reader = reader.with_cell_epoch(c, ep);
+        }
+        let cell_list: Vec<CellId> = touched_cells.into_iter().collect();
+        let closed_anchor = reader.snapshot_anchor(store, &cell_list, sink)?;
+
+        Ok(SequencedCommitReceipt {
+            journal_entry,
+            opj_record,
+            published_records,
+            closed_anchor,
+        })
+    }
+
+    /// Recover after a crash between sequencer decision (`CELL-OPJ` commit) and target cell
+    /// publication, republishing every committed operation **exactly once** (idempotent skip
+    /// for already-published cells, zero duplicate applies, zero uncommitted leak).
+    pub fn recover_and_republish<S: Store>(
+        &mut self,
+        store: &mut S,
+        sink: &mut dyn TraceSink,
+    ) -> Result<OpjRecoveryReport, LedgerRefusal> {
+        let _ = recover_cell(
+            store,
+            self.world,
+            CellId::OperationJournal,
+            self.opj_epoch,
+            sink,
+        )?;
+        let (_, opj_records) = verify_committed_prefix_internal(
+            store,
+            self.world,
+            CellId::OperationJournal,
+            self.opj_epoch,
+            sink,
+        )?;
+
+        let mut committed_entries = 0usize;
+        let mut republished_writes = 0usize;
+        let mut already_published_writes = 0usize;
+        let mut touched_cells = BTreeSet::new();
+        if !opj_records.is_empty() {
+            touched_cells.insert(CellId::OperationJournal);
+        }
+
+        for (opj_rec, _) in &opj_records {
+            let env_bytes = crate::cas::read_cas_verified(
+                store,
+                self.world,
+                CellId::OperationJournal,
+                opj_rec.body,
+            )?;
+            let envelope = PlannedOpEnvelope::decode_canonical(&env_bytes)?;
+            if envelope.entry.decision != CommitDecision::Committed {
+                continue;
+            }
+            committed_entries += 1;
+
+            for spec in &envelope.write_specs {
+                touched_cells.insert(spec.cell);
+                let target_epoch = self.resolve_cell_epoch(store, spec.cell)?;
+                let _ = recover_cell(store, self.world, spec.cell, target_epoch, sink)?;
+                let (_, existing) = verify_committed_prefix_internal(
+                    store,
+                    self.world,
+                    spec.cell,
+                    target_epoch,
+                    sink,
+                )?;
+                let already_present = existing.iter().any(|(rec, _)| {
+                    rec.body == spec.body_digest
+                        && rec.deps.contains(&(CellId::OperationJournal, opj_rec.seq))
+                });
+                if already_present {
+                    already_published_writes += 1;
+                    continue;
+                }
+
+                // Republish idempotently from durable CAS body.
+                let body_bytes =
+                    crate::cas::read_cas_verified(store, self.world, spec.cell, spec.body_digest)?;
+                let mut cell_writer =
+                    LedgerWriter::open(store, self.world, spec.cell, target_epoch, sink)?;
+                let mut deps = spec.extra_deps.clone();
+                if !deps.contains(&(CellId::OperationJournal, opj_rec.seq)) {
+                    deps.push((CellId::OperationJournal, opj_rec.seq));
+                }
+                cell_writer.append(
+                    store,
+                    AppendRequest {
+                        world: self.world,
+                        kind: spec.kind,
+                        body_bytes,
+                        deps,
+                        recorded: spec.recorded.clone(),
+                        metadata: spec.metadata.clone(),
+                        expected_seq: None,
+                    },
+                    sink,
+                )?;
+                cell_writer.close(store)?;
+                republished_writes += 1;
+            }
+        }
+
+        let mut reader =
+            LedgerReader::new(self.world).with_cell_epoch(CellId::OperationJournal, self.opj_epoch);
+        for (&c, &ep) in &self.cell_epochs {
+            reader = reader.with_cell_epoch(c, ep);
+        }
+        let cell_list: Vec<CellId> = touched_cells.into_iter().collect();
+        let closed_anchor = reader.snapshot_anchor(store, &cell_list, sink)?;
+
+        Ok(OpjRecoveryReport {
+            committed_entries,
+            republished_writes,
+            already_published_writes,
+            closed_anchor,
+        })
+    }
+}
+
+// ============================================================================
 // Dependency-Closed LedgerReader (INV-LEDGER-6, refusal 232 DanglingReference)
 // ============================================================================
 
@@ -2726,14 +5676,17 @@ impl LedgerReader {
         }
     }
 
-    /// Register the active epoch to inspect for `cell` (defaults to epoch `0` if unset).
+    /// Register the active epoch to inspect for `cell` (defaults to `store.active_epoch` or `0`).
     pub fn with_cell_epoch(mut self, cell: CellId, epoch: u64) -> Self {
         self.cell_epochs.insert(cell, epoch);
         self
     }
 
-    fn epoch_of(&self, cell: CellId) -> u64 {
-        self.cell_epochs.get(&cell).copied().unwrap_or(0)
+    fn resolve_epoch<S: Store>(&self, store: &S, cell: CellId) -> Result<u64, LedgerRefusal> {
+        if let Some(&ep) = self.cell_epochs.get(&cell) {
+            return Ok(ep);
+        }
+        Ok(store.active_epoch(self.world, cell)?.unwrap_or(0))
     }
 
     /// Snapshot current verified committed heads for `cells` into a canonical [`Anchor`].
@@ -2745,7 +5698,8 @@ impl LedgerReader {
     ) -> Result<Anchor, LedgerRefusal> {
         let mut entries = Vec::with_capacity(cells.len());
         for &cell in cells {
-            let report = verify_cell(store, self.world, cell, self.epoch_of(cell), sink)?;
+            let ep = self.resolve_epoch(store, cell)?;
+            let report = verify_cell(store, self.world, cell, ep, sink)?;
             if let Some(head) = report.head {
                 entries.push((cell, head.seq, head.digest));
             }
@@ -2760,13 +5714,8 @@ impl LedgerReader {
         cell: CellId,
         sink: &mut dyn TraceSink,
     ) -> Result<Vec<LedgerRecord>, LedgerRefusal> {
-        let (_, records) = verify_committed_prefix_internal(
-            store,
-            self.world,
-            cell,
-            self.epoch_of(cell),
-            sink,
-        )?;
+        let ep = self.resolve_epoch(store, cell)?;
+        let (_, records) = verify_committed_prefix_internal(store, self.world, cell, ep, sink)?;
         Ok(records.into_iter().map(|(rec, _)| rec).collect())
     }
 
@@ -2795,13 +5744,9 @@ impl LedgerReader {
             });
         };
 
-        let (_, all_records) = verify_committed_prefix_internal(
-            store,
-            self.world,
-            cell,
-            self.epoch_of(cell),
-            sink,
-        )?;
+        let cell_epoch = self.resolve_epoch(store, cell)?;
+        let (_, all_records) =
+            verify_committed_prefix_internal(store, self.world, cell, cell_epoch, sink)?;
 
         let target_idx =
             usize::try_from(target_seq).map_err(|_| LedgerRefusal::DanglingReference {
@@ -2857,12 +5802,9 @@ impl LedgerReader {
                 if let std::collections::btree_map::Entry::Vacant(slot) =
                     verified_dep_heads.entry(dep_cell)
                 {
+                    let dep_epoch = self.resolve_epoch(store, dep_cell)?;
                     let (_, dep_records) = verify_committed_prefix_internal(
-                        store,
-                        self.world,
-                        dep_cell,
-                        self.epoch_of(dep_cell),
-                        sink,
+                        store, self.world, dep_cell, dep_epoch, sink,
                     )?;
                     let dep_hwm_idx = usize::try_from(anchor_dep_seq).map_err(|_| {
                         LedgerRefusal::DanglingReference {
@@ -2877,8 +5819,9 @@ impl LedgerReader {
                             cell: dep_cell,
                             seq: dep_seq,
                             anchor_ref: anchor_ref_str,
-                            detail: "dependency cell has not committed up to anchor high-water mark"
-                                .to_string(),
+                            detail:
+                                "dependency cell has not committed up to anchor high-water mark"
+                                    .to_string(),
                         });
                     };
                     if *dep_actual_digest != anchor_dep_digest {
@@ -2899,7 +5842,7 @@ impl LedgerReader {
             event: "read_at_anchor",
             world: self.world,
             cell,
-            epoch: self.epoch_of(cell),
+            epoch: cell_epoch,
             seq: Some(target_seq),
             digest: Some(target_digest),
             body: None,
@@ -2953,16 +5896,21 @@ mod tests {
 
     #[test]
     fn cell_id_parse_and_wire_refuse_cell_gym_inv_ledger_3() {
-        assert_eq!(CellId::parse("CELL-CUST").expect("custody"), CellId::Custody);
+        assert_eq!(
+            CellId::parse("CELL-CUST").expect("custody"),
+            CellId::Custody
+        );
         assert_eq!(CellId::parse("custody").expect("slug"), CellId::Custody);
         let err = CellId::parse("CELL-GYM").expect_err("CELL-GYM must be refused");
         assert!(matches!(err, LedgerRefusal::SealedCellForbidden { .. }));
         assert_eq!(err.exit_code(), 8);
         assert!(err.fix().contains("INV-LEDGER-3"));
 
-        let wire_err =
-            CellId::from_tag(SEALED_GYM_CELL_TAG).expect_err("sealed gym tag must fail");
-        assert!(matches!(wire_err, LedgerRefusal::SealedCellForbidden { .. }));
+        let wire_err = CellId::from_tag(SEALED_GYM_CELL_TAG).expect_err("sealed gym tag must fail");
+        assert!(matches!(
+            wire_err,
+            LedgerRefusal::SealedCellForbidden { .. }
+        ));
     }
 
     #[test]
@@ -3014,7 +5962,11 @@ mod tests {
         assert_eq!(report.uncommitted_tail_bytes, 0);
         assert_eq!(report.segment_version, Some(SEGMENT_VERSION_CURRENT));
         assert_eq!(report.head, Some(c2.head));
-        assert!(store.quarantine_info(WorldKind::Sim, CellId::Custody).is_none());
+        assert!(
+            store
+                .quarantine_info(WorldKind::Sim, CellId::Custody)
+                .is_none()
+        );
     }
 
     #[test]
@@ -3053,7 +6005,10 @@ mod tests {
             assert!(err.fix().contains("never repaired in place"));
             assert!(err.fix().contains("fdcare ledger verify --cell custody"));
             assert!(s.quarantine_info(WorldKind::Sim, CellId::Custody).is_some());
-            assert_eq!(s.raw_segment_bytes(WorldKind::Sim, CellId::Custody, 1), before);
+            assert_eq!(
+                s.raw_segment_bytes(WorldKind::Sim, CellId::Custody, 1),
+                before
+            );
         }
 
         // 2. Flip byte in `prev` (with CRC recomputed to prove hash-chain check catches it even
@@ -3084,7 +6039,10 @@ mod tests {
             assert_eq!(err.code(), 235);
             assert_eq!(err.exit_code(), 8);
             assert!(s.quarantine_info(WorldKind::Sim, CellId::Custody).is_some());
-            assert_eq!(s.raw_segment_bytes(WorldKind::Sim, CellId::Custody, 1), before);
+            assert_eq!(
+                s.raw_segment_bytes(WorldKind::Sim, CellId::Custody, 1),
+                before
+            );
         }
 
         // 4. Flip byte in frame `len`
@@ -3097,7 +6055,10 @@ mod tests {
             assert_eq!(err.code(), 235);
             assert_eq!(err.exit_code(), 8);
             assert!(s.quarantine_info(WorldKind::Sim, CellId::Custody).is_some());
-            assert_eq!(s.raw_segment_bytes(WorldKind::Sim, CellId::Custody, 1), before);
+            assert_eq!(
+                s.raw_segment_bytes(WorldKind::Sim, CellId::Custody, 1),
+                before
+            );
         }
     }
 
@@ -3209,25 +6170,27 @@ mod tests {
             .expect_err("forged MAC must refuse 235");
         assert_eq!(err.code(), 235);
         assert_eq!(err.exit_code(), 8);
-        assert!(store.quarantine_info(WorldKind::Sim, CellId::Custody).is_some());
+        assert!(
+            store
+                .quarantine_info(WorldKind::Sim, CellId::Custody)
+                .is_some()
+        );
     }
 
     #[test]
     fn second_writer_on_same_cell_epoch_is_refused() {
         let mut store = InMemoryFaultStore::default();
         let mut sink = NoopTraceSink;
-        let writer1 =
-            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
-                .expect("first writer succeeds");
+        let writer1 = LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+            .expect("first writer succeeds");
         let err = LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
             .expect_err("second writer on same cell/epoch must be refused");
         assert!(matches!(err, LedgerRefusal::WriterConflict { .. }));
         assert_eq!(err.exit_code(), 6);
 
         writer1.close(&mut store).expect("close first writer");
-        let writer2 =
-            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
-                .expect("writer opens cleanly after first closes");
+        let writer2 = LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+            .expect("writer opens cleanly after first closes");
         writer2.close(&mut store).expect("close second writer");
     }
 
@@ -3322,9 +6285,8 @@ mod tests {
         let mut sink = NoopTraceSink;
 
         // Commit seq 0 in CELL-CASE, then seq 0 in CELL-CUST depending on (CELL-CASE, 0).
-        let mut case_w =
-            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Case, 1, &mut sink)
-                .expect("open case");
+        let mut case_w = LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Case, 1, &mut sink)
+            .expect("open case");
         let case0 = case_w
             .append(&mut store, custody_req(b"case_intake_0"), &mut sink)
             .expect("case 0");
@@ -3553,7 +6515,10 @@ mod tests {
         let rec_bytes = rec.to_canonical_bytes().expect("encode record");
         let rec_back = LedgerRecord::decode_canonical(&rec_bytes).expect("decode record");
         assert_eq!(rec_back, rec);
-        assert_eq!(rec.digest().expect("digest"), record_bytes_digest(&rec_bytes));
+        assert_eq!(
+            rec.digest().expect("digest"),
+            record_bytes_digest(&rec_bytes)
+        );
 
         let mut trailing = rec_bytes.clone();
         trailing.push(0x00);
@@ -3741,7 +6706,11 @@ mod tests {
                 body.extend_from_slice(b"ev:");
                 while body.len() < body_len {
                     let nib = (rng.next_u64() & 0x0F) as u8;
-                    body.push(if nib < 10 { b'0' + nib } else { b'a' + (nib - 10) });
+                    body.push(if nib < 10 {
+                        b'0' + nib
+                    } else {
+                        b'a' + (nib - 10)
+                    });
                 }
                 let committed = writer
                     .append(
@@ -3852,14 +6821,9 @@ mod tests {
                             1,
                             tail_crash.raw_segment_bytes(WorldKind::Sim, CellId::Custody, 1),
                         );
-                        let rec = recover_cell(
-                            &mut fresh,
-                            WorldKind::Sim,
-                            CellId::Custody,
-                            1,
-                            &mut sink,
-                        )
-                        .expect("uncommitted pre-genesis tail must recover to empty");
+                        let rec =
+                            recover_cell(&mut fresh, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+                                .expect("uncommitted pre-genesis tail must recover to empty");
                         assert_eq!(rec.recovered_head, None);
                         assert_eq!(rec.abandoned_tail_bytes, cut);
                     }
@@ -3892,6 +6856,726 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn segment_rotation_preserves_chain_continuity_and_recovers_mid_rotation_crash() {
+        let mut store = InMemoryFaultStore::new(b"segment-rotation-v1");
+        let mut sink = VecTraceSink::new();
+        // Force rotation every ~180 bytes so 6 records span multiple segments.
+        let mut writer = LedgerWriter::open_with_rotation_bytes(
+            &mut store,
+            WorldKind::Sim,
+            CellId::Custody,
+            1,
+            180,
+            &mut sink,
+        )
+        .expect("open rotated writer");
+
+        let mut prev_digest = GENESIS_PREV;
+        for seq in 0u64..6 {
+            let committed = writer
+                .append(
+                    &mut store,
+                    custody_req(format!("rotated_event_seq={seq}").as_bytes()),
+                    &mut sink,
+                )
+                .expect("append rotated");
+            assert_eq!(committed.record.seq, seq);
+            assert_eq!(committed.record.prev, prev_digest);
+            prev_digest = committed.digest;
+        }
+        assert!(
+            writer.active_segment_index() >= 2,
+            "expected at least 3 segments (0, 1, 2+), got {}",
+            writer.active_segment_index()
+        );
+        let head_before_crash = writer.committed_head().expect("head");
+
+        // Crash right after writing a rotated next segment (before CommittedHead advances).
+        store.set_fault(Some(StoreFault::FailOn {
+            op: StoreOp::WriteHead,
+            after_hits: 0,
+        }));
+        let err = writer
+            .append(
+                &mut store,
+                custody_req(b"uncommitted_post_rotation"),
+                &mut sink,
+            )
+            .expect_err("crash on WriteHead during rotation");
+        assert!(matches!(err, LedgerRefusal::StoreIo { .. }));
+
+        store.simulate_restart();
+        let rec = recover_cell(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+            .expect("recover after mid-rotation crash");
+        assert_eq!(rec.recovered_head, Some(head_before_crash));
+        assert_eq!(rec.record_count, 6);
+        assert!(rec.abandoned_tail_bytes > 0);
+        assert!(rec.segment_count >= 3);
+
+        let verify = verify_cell(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+            .expect("verify clean post-recovery");
+        assert_eq!(verify.uncommitted_tail_bytes, 0);
+        assert_eq!(verify.record_count, 6);
+        assert_eq!(verify.head, Some(head_before_crash));
+
+        // Flip a byte in rotated segment 1 -> must quarantine with 235!
+        let mut bad_store = store.clone();
+        assert!(bad_store.flip_segment_part_byte(
+            WorldKind::Sim,
+            CellId::Custody,
+            1,
+            1,
+            SEGMENT_HEADER_LEN + 10,
+            0x01
+        ));
+        let corrupt = verify_cell(
+            &mut bad_store,
+            WorldKind::Sim,
+            CellId::Custody,
+            1,
+            &mut sink,
+        )
+        .expect_err("corrupted rotated segment 1 must refuse 235");
+        assert_eq!(corrupt.code(), 235);
+        assert_eq!(corrupt.exit_code(), 8);
+        assert!(
+            bad_store
+                .quarantine_info(WorldKind::Sim, CellId::Custody)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn epoch_handover_is_required_and_stale_fence_writer_is_refused_231() {
+        let mut store = InMemoryFaultStore::new(b"epoch-handover-v1");
+        let mut sink = VecTraceSink::new();
+
+        let mut w1 = LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+            .expect("open epoch 1");
+        let c0 = w1
+            .append(&mut store, custody_req(b"epoch1_seq0"), &mut sink)
+            .expect("append epoch 1 seq 0");
+
+        // Attempting to open epoch 2 WITHOUT a recorded handover must refuse 231 (and not quarantine).
+        let no_ho_err =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 2, &mut sink)
+                .expect_err("epoch 2 without handover must fail");
+        assert_eq!(no_ho_err.code(), 231);
+        assert_eq!(no_ho_err.exit_code(), 6);
+        assert!(
+            store
+                .quarantine_info(WorldKind::Sim, CellId::Custody)
+                .is_none()
+        );
+
+        // Perform a valid MAC-authenticated handover 1 -> 2 (fencing stale epoch 1!).
+        let ho = handover_cell_epoch(&mut store, WorldKind::Sim, CellId::Custody, 1, 2, &mut sink)
+            .expect("handover 1 -> 2");
+        assert_eq!(ho.from_epoch, 1);
+        assert_eq!(ho.to_epoch, 2);
+        assert_eq!(ho.handover_seq, Some(0));
+        assert_eq!(ho.handover_digest, c0.digest);
+
+        // Stale-fence competing writer `w1` (holding epoch 1) MUST be refused (231) and publish nothing!
+        let stale_err = w1
+            .append(&mut store, custody_req(b"stale_epoch1_write"), &mut sink)
+            .expect_err("stale epoch 1 writer must be refused");
+        assert_eq!(stale_err.code(), 231);
+        assert_eq!(stale_err.exit_code(), 6);
+
+        // Re-opening stale epoch 1 also refuses 231.
+        let reopen_stale =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink)
+                .expect_err("reopen stale epoch 1 must be refused");
+        assert_eq!(reopen_stale.code(), 231);
+
+        // Opening epoch 2 AFTER handover succeeds and chains `prev == c0.digest` across epochs!
+        let mut w2 = LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 2, &mut sink)
+            .expect("open epoch 2 after handover");
+        assert_eq!(w2.next_seq(), 1);
+        let c1 = w2
+            .append(&mut store, custody_req(b"epoch2_seq1"), &mut sink)
+            .expect("append epoch 2 seq 1");
+        assert_eq!(c1.record.epoch, 2);
+        assert_eq!(c1.record.seq, 1);
+        assert_eq!(c1.record.prev, c0.digest);
+        w2.close(&mut store).expect("close w2");
+
+        let report = verify_cell(&mut store, WorldKind::Sim, CellId::Custody, 2, &mut sink)
+            .expect("verify across epoch 1 -> epoch 2 handover");
+        assert_eq!(report.record_count, 2);
+        assert_eq!(report.head, Some(c1.head));
+        assert_eq!(report.segment_count, 2);
+    }
+
+    #[test]
+    fn register_before_resolve_enforces_220_221_230_and_allows_valid_flow() {
+        let mut store = InMemoryFaultStore::new(b"register-before-resolve-v1");
+        let mut sink = VecTraceSink::new();
+        let mut writer =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Forecast, 1, &mut sink)
+                .expect("open forecast writer");
+
+        // 1. Planted negative: Resolution with NO prior Registration -> 220 UnregisteredForecast (exit 3)
+        let early_res = ResolutionPayload {
+            question_id: "tx.cremation_share.2026Q4".to_string(),
+            forecast_id: None,
+            availability_cutoff_lo_us: 5_000_000,
+            outcome_digest: Digest32::blake3(b"outcome-q4"),
+            resolution_anchor: Anchor(Vec::new()),
+        };
+        let err_220 = writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::Resolution,
+                    body_bytes: early_res.to_canonical_bytes().expect("encode"),
+                    deps: Vec::new(),
+                    recorded: test_time(6_000_000),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: None,
+                },
+                &mut sink,
+            )
+            .expect_err("resolution before registration must refuse 220");
+        assert_eq!(err_220.code(), 220);
+        assert_eq!(err_220.name(), "UnregisteredForecast");
+        assert_eq!(err_220.exit_code(), 3);
+        assert!(err_220.fix().contains("fdcare forecast register"));
+
+        // 2. Register strictly before cutoff (t = 1_000_000 < cutoff 5_000_000) -> commits!
+        let reg1 = RegistrationPayload {
+            forecast_id: "fcst-tx-001".to_string(),
+            question_id: "tx.cremation_share.2026Q4".to_string(),
+            author_principal: "model:demand-v1".to_string(),
+            registered_at_us: 1_000_000,
+            availability_cutoff_lo_us: 5_000_000,
+            prediction_digest: Digest32::blake3(b"pred-0.62"),
+            amends_forecast_id: None,
+        };
+        let c_reg = writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::Registration,
+                    body_bytes: reg1.to_canonical_bytes().expect("encode reg1"),
+                    deps: Vec::new(),
+                    recorded: test_time(1_000_000),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: Some(0),
+                },
+                &mut sink,
+            )
+            .expect("commit registration");
+
+        // 3. Planted negative: Supersede / amend a registered forecast -> 230 ForecastAmendmentForbidden (exit 6)
+        let err_230_sup = writer
+            .append_supersede(
+                &mut store,
+                0,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::Supersede,
+                    body_bytes: b"attempt_to_edit_forecast".to_vec(),
+                    deps: Vec::new(),
+                    recorded: test_time(1_500_000),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: None,
+                },
+                &mut sink,
+            )
+            .expect_err("superseding Registration must refuse 230");
+        assert_eq!(err_230_sup.code(), 230);
+        assert_eq!(err_230_sup.name(), "ForecastAmendmentForbidden");
+        assert_eq!(err_230_sup.exit_code(), 6);
+        assert!(err_230_sup.fix().contains("register a separate record"));
+
+        // Duplicate forecast_id or explicit amends_forecast_id -> also 230!
+        let mut amend_reg = reg1.clone();
+        amend_reg.forecast_id = "fcst-tx-001-edit".to_string();
+        amend_reg.amends_forecast_id = Some("fcst-tx-001".to_string());
+        let err_230_amend = writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::Registration,
+                    body_bytes: amend_reg.to_canonical_bytes().expect("encode"),
+                    deps: Vec::new(),
+                    recorded: test_time(1_600_000),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: None,
+                },
+                &mut sink,
+            )
+            .expect_err("amending forecast must refuse 230");
+        assert_eq!(err_230_amend.code(), 230);
+
+        // Separate record on the SAME question succeeds cleanly!
+        let reg1_v2 = RegistrationPayload {
+            forecast_id: "fcst-tx-002".to_string(),
+            question_id: "tx.cremation_share.2026Q4".to_string(),
+            author_principal: "model:demand-v2".to_string(),
+            registered_at_us: 2_000_000,
+            availability_cutoff_lo_us: 5_000_000,
+            prediction_digest: Digest32::blake3(b"pred-0.63"),
+            amends_forecast_id: None,
+        };
+        let _c_reg2 = writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::Registration,
+                    body_bytes: reg1_v2.to_canonical_bytes().expect("encode reg2"),
+                    deps: Vec::new(),
+                    recorded: test_time(2_000_000),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: Some(1),
+                },
+                &mut sink,
+            )
+            .expect("separate registration on same question succeeds");
+
+        // 4. Planted negative: Registration AFTER availability cutoff -> 221 RegisteredAfterAvailability (exit 3)
+        let late_reg = RegistrationPayload {
+            forecast_id: "fcst-late-001".to_string(),
+            question_id: "tx.burials.2026Q4".to_string(),
+            author_principal: "model:late".to_string(),
+            registered_at_us: 7_000_000,
+            availability_cutoff_lo_us: 5_000_000,
+            prediction_digest: Digest32::blake3(b"pred-late"),
+            amends_forecast_id: None,
+        };
+        let c_late = writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::Registration,
+                    body_bytes: late_reg.to_canonical_bytes().expect("encode late"),
+                    deps: Vec::new(),
+                    recorded: test_time(7_000_000),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: Some(2),
+                },
+                &mut sink,
+            )
+            .expect("late registration record itself appends");
+        let late_res = ResolutionPayload {
+            question_id: "tx.burials.2026Q4".to_string(),
+            forecast_id: Some("fcst-late-001".to_string()),
+            availability_cutoff_lo_us: 5_000_000,
+            outcome_digest: Digest32::blake3(b"outcome-burials"),
+            resolution_anchor: Anchor(vec![(CellId::Forecast, c_late.record.seq, c_late.digest)]),
+        };
+        let err_221 = writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::Resolution,
+                    body_bytes: late_res.to_canonical_bytes().expect("encode late res"),
+                    deps: vec![(CellId::Forecast, c_late.record.seq)],
+                    recorded: test_time(8_000_000),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: None,
+                },
+                &mut sink,
+            )
+            .expect_err("resolution of post-cutoff registration must refuse 221");
+        assert_eq!(err_221.code(), 221);
+        assert_eq!(err_221.name(), "RegisteredAfterAvailability");
+        assert_eq!(err_221.exit_code(), 3);
+        assert!(err_221.fix().contains("register before the next release"));
+
+        // 5. Valid Resolution citing pre-cutoff Registration anchor -> commits!
+        let valid_res = ResolutionPayload {
+            question_id: "tx.cremation_share.2026Q4".to_string(),
+            forecast_id: Some("fcst-tx-001".to_string()),
+            availability_cutoff_lo_us: 5_000_000,
+            outcome_digest: Digest32::blake3(b"outcome-cremation-0.625"),
+            resolution_anchor: Anchor(vec![(CellId::Forecast, c_reg.record.seq, c_reg.digest)]),
+        };
+        let c_res = writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::Resolution,
+                    body_bytes: valid_res.to_canonical_bytes().expect("encode valid res"),
+                    deps: vec![(CellId::Forecast, c_reg.record.seq)],
+                    recorded: test_time(9_000_000),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: Some(3),
+                },
+                &mut sink,
+            )
+            .expect("valid pre-cutoff resolution must commit");
+        assert_eq!(c_res.record.kind, RecordKind::Resolution);
+        writer.close(&mut store).expect("close");
+    }
+
+    #[test]
+    fn restore_below_high_water_witness_refuses_action_verbs_233_until_reconciled() {
+        use fdcare_core::acts::HumanId;
+        use fdcare_core::ids::RoleId;
+
+        let mut store = InMemoryFaultStore::new(b"hww-quarantine-v1");
+        let mut sink = VecTraceSink::new();
+        let mut writer =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Effect, 1, &mut sink)
+                .expect("open effect");
+        let _c0 = writer
+            .append(&mut store, custody_req(b"effect_0"), &mut sink)
+            .expect("seq 0");
+        writer.close(&mut store).expect("close");
+
+        // Take backup at seq 0 before advancing to seq 1.
+        let backup_at_0 = store.clone();
+
+        let mut writer2 =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Effect, 1, &mut sink)
+                .expect("reopen");
+        let c1 = writer2
+            .append(&mut store, custody_req(b"effect_1_witnessed"), &mut sink)
+            .expect("seq 1");
+        writer2.close(&mut store).expect("close");
+
+        let witness = HighWaterWitness {
+            cell: CellId::Effect,
+            kind: WitnessedState::EffectDedup,
+            seq: c1.record.seq,
+            digest: c1.digest,
+            receipt: Digest32::blake3(b"witness-receipt-effect-1"),
+        };
+        // Round-trip canonical codec check
+        assert_eq!(
+            HighWaterWitness::decode_canonical(&witness.to_canonical_bytes()).expect("decode hww"),
+            witness
+        );
+        store
+            .put_high_water_witness(WorldKind::Sim, witness)
+            .expect("persist witness outside restorable store");
+
+        // Restore older backup (head seq 0 < witness seq 1) while keeping external witness log!
+        store.restore_from_backup_keeping_witnesses(&backup_at_0);
+
+        // Recovery quarantine MUST be active.
+        let q = check_recovery_quarantine(&store, WorldKind::Sim)
+            .expect("check")
+            .expect("recovery quarantine active");
+        assert_eq!(q.unmet_witnesses.len(), 1);
+
+        // Reads MUST still work under recovery quarantine (ADR-LEDGER-08).
+        let reader = LedgerReader::new(WorldKind::Sim).with_cell_epoch(CellId::Effect, 1);
+        let recs = reader
+            .read_committed_records(&mut store, CellId::Effect, &mut sink)
+            .expect("reads must work under recovery quarantine");
+        assert_eq!(recs.len(), 1);
+
+        // Every action verb / write / sequencer submit MUST refuse 233 StaleAnchor (exit 6)!
+        let guard_err = guard_action_authority(&store, WorldKind::Sim, CellId::Effect, &mut sink)
+            .expect_err("action verb must refuse 233");
+        assert_eq!(guard_err.code(), 233);
+        assert_eq!(guard_err.exit_code(), 6);
+        assert!(guard_err.fix().contains("fdcare ledger head"));
+
+        let mut w_quar =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Effect, 1, &mut sink)
+                .expect("open writer");
+        let write_err = w_quar
+            .append(&mut store, custody_req(b"blocked_action"), &mut sink)
+            .expect_err("write under recovery quarantine must refuse 233");
+        assert_eq!(write_err.code(), 233);
+        assert_eq!(write_err.exit_code(), 6);
+        w_quar.close(&mut store).expect("close");
+
+        // Performed `RestoreReconciled` act by an enrolled human lifts recovery quarantine!
+        let rec = RestoreReconciliation::from_performed_restore_act(
+            HumanRoleKey {
+                human: HumanId::mint(7001),
+                role: RoleId::mint("ops-director").expect("role"),
+                tenant: TenantId::mint("tenant-tx-01").expect("tenant"),
+            },
+            Digest32::blake3(b"performed-restore-reconciled-act"),
+            vec![witness],
+        )
+        .expect("reconciliation");
+        reconcile_restore(&mut store, WorldKind::Sim, rec, &mut sink).expect("reconcile");
+        assert!(
+            check_recovery_quarantine(&store, WorldKind::Sim)
+                .expect("check post-reconcile")
+                .is_none()
+        );
+
+        let mut w_ok = LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Effect, 1, &mut sink)
+            .expect("reopen");
+        let after = w_ok
+            .append(
+                &mut store,
+                custody_req(b"effect_after_reconcile"),
+                &mut sink,
+            )
+            .expect("action succeeds after RestoreReconciled");
+        assert_eq!(after.record.seq, 1);
+        w_ok.close(&mut store).expect("close");
+    }
+
+    #[test]
+    fn operation_journal_sequencer_republishes_exactly_once_after_crash_and_enforces_serializability()
+     {
+        let mut store = InMemoryFaultStore::new(b"opj-sequencer-v1");
+        let mut sink = VecTraceSink::new();
+        let tenant = TenantId::mint("tenant-tx-01").expect("tenant");
+        let mut seq = CommitSequencer::new(WorldKind::Sim, tenant, 1)
+            .with_cell_epoch(CellId::Reservation, 1)
+            .with_cell_epoch(CellId::Trust, 1);
+
+        // 1. Canonical deadlock-free budget lease acquired BEFORE tenant sequencer submission.
+        let mut budget_seq = BudgetSequencer::new();
+        budget_seq.set_limit("acct-ops", 100);
+        let lease_70 = budget_seq
+            .acquire_lease("acct-ops", 70)
+            .expect("lease 70 <= 100");
+        assert!(
+            budget_seq.acquire_lease("acct-ops", 70).is_err(),
+            "second 70-unit lease on 100 must refuse"
+        );
+
+        // Snapshot read-version vector for both Reservation and Trust (both empty at genesis).
+        let read_vec = seq
+            .snapshot_read_vector(&mut store, &[CellId::Reservation, CellId::Trust], &mut sink)
+            .expect("snapshot read vec");
+
+        // 2. Crash right after CELL-OPJ commits and after ONLY 1 of 2 cells publishes!
+        let req = SequencedOperationRequest {
+            op: OperationId::from_label("op-resv-and-debit-70"),
+            reads: read_vec.clone(),
+            scopes: vec![InvariantScopeId::new("budget:acct-ops").expect("scope")],
+            writes: vec![
+                PlannedCellWrite {
+                    cell: CellId::Reservation,
+                    kind: RecordKind::ClaimCommit,
+                    body_bytes: b"reserve:units=70".to_vec(),
+                    extra_deps: Vec::new(),
+                    recorded: test_time(1_700_000_000_000_000),
+                    metadata: MetadataContract::non_personal(),
+                },
+                PlannedCellWrite {
+                    cell: CellId::Trust,
+                    kind: RecordKind::ClaimCommit,
+                    body_bytes: b"debit:units=70".to_vec(),
+                    extra_deps: Vec::new(),
+                    recorded: test_time(1_700_000_000_000_000),
+                    metadata: MetadataContract::non_personal(),
+                },
+            ],
+            lease: Some(lease_70),
+            recorded: test_time(1_700_000_000_000_000),
+        };
+        let crash_err = seq
+            .submit_with_crash_after_publishes(&mut store, req, |_, _| Ok(()), Some(1), &mut sink)
+            .expect_err("simulated crash after 1/2 cell publishes");
+        assert!(matches!(crash_err, LedgerRefusal::StoreIo { .. }));
+
+        // Restart & recover -> Reservation already published (skip!), Trust republished ONCE!
+        store.simulate_restart();
+        let rec = seq
+            .recover_and_republish(&mut store, &mut sink)
+            .expect("recover_and_republish");
+        assert_eq!(rec.committed_entries, 1);
+        assert_eq!(rec.already_published_writes, 1);
+        assert_eq!(rec.republished_writes, 1);
+
+        // Calling recover_and_republish a second time is strictly idempotent (0 duplicates!).
+        let rec2 = seq
+            .recover_and_republish(&mut store, &mut sink)
+            .expect("idempotent second recover");
+        assert_eq!(rec2.already_published_writes, 2);
+        assert_eq!(rec2.republished_writes, 0);
+
+        let reader = LedgerReader::new(WorldKind::Sim);
+        assert_eq!(
+            reader
+                .read_committed_records(&mut store, CellId::Reservation, &mut sink)
+                .expect("read resv")
+                .len(),
+            1
+        );
+        assert_eq!(
+            reader
+                .read_committed_records(&mut store, CellId::Trust, &mut sink)
+                .expect("read trust")
+                .len(),
+            1
+        );
+
+        // 3. Stale read-version vector (`read_vec` from before commit) MUST refuse 231 StaleBasis!
+        let stale_req = SequencedOperationRequest {
+            op: OperationId::from_label("op-stale-second-70"),
+            reads: read_vec,
+            scopes: vec![InvariantScopeId::new("budget:acct-ops").expect("scope")],
+            writes: vec![PlannedCellWrite {
+                cell: CellId::Reservation,
+                kind: RecordKind::ClaimCommit,
+                body_bytes: b"reserve:units=70:second".to_vec(),
+                extra_deps: Vec::new(),
+                recorded: test_time(1_700_000_000_001_000),
+                metadata: MetadataContract::non_personal(),
+            }],
+            lease: None,
+            recorded: test_time(1_700_000_000_001_000),
+        };
+        let stale_err = seq
+            .submit(&mut store, stale_req, |_, _| Ok(()), &mut sink)
+            .expect_err("stale read-version vector must refuse 231");
+        assert_eq!(stale_err.code(), 231);
+        assert_eq!(stale_err.exit_code(), 6);
+    }
+
+    #[test]
+    fn proptest_philox_random_interleavings_two_cells_spanning_invariant_serializable_only() {
+        use fdcare_core::lift::philox::philox4x32_10;
+
+        let mut sink = NoopTraceSink;
+        let tenant = TenantId::mint("tenant-prop-01").expect("tenant");
+
+        // Test 128 deterministic Philox4x32-10 interleavings of two operations whose writes
+        // land in DIFFERENT cells (CELL-RESV and CELL-TRUST) with spanning invariant:
+        // `sum(CELL-RESV units) + sum(CELL-TRUST units) <= 100`.
+        for seed in 0u32..128 {
+            let mut store = InMemoryFaultStore::new(&seed.to_le_bytes());
+            let mut seq = CommitSequencer::new(WorldKind::Sim, tenant.clone(), 1)
+                .with_cell_epoch(CellId::Reservation, 1)
+                .with_cell_epoch(CellId::Trust, 1);
+
+            let blk = philox4x32_10([seed, 0x5241_4345, 0, 0], [0xFDC0_0031, seed]);
+            let a_cost: i64 = 55 + i64::from(blk[0] % 35); // 55..=89
+            let b_cost: i64 = 55 + i64::from(blk[1] % 35); // 55..=89 (a_cost + b_cost > 100 always!)
+            let a_first = (blk[2] & 1) == 0;
+            let retry_loser = (blk[3] & 1) == 0;
+
+            // Both operations read the SAME initial cut (0 spent in both cells).
+            let shared_cut = seq
+                .snapshot_read_vector(&mut store, &[CellId::Reservation, CellId::Trust], &mut sink)
+                .expect("shared cut");
+
+            let sum_spent = |s: &InMemoryFaultStore, w: WorldKind| -> i64 {
+                let mut total = 0i64;
+                for cell in [CellId::Reservation, CellId::Trust] {
+                    let mut tmp = s.clone();
+                    let reader = LedgerReader::new(w).with_cell_epoch(cell, 1);
+                    if let Ok(recs) =
+                        reader.read_committed_records(&mut tmp, cell, &mut NoopTraceSink)
+                    {
+                        for rec in recs {
+                            if let Ok(body) = crate::cas::read_cas_verified(s, w, cell, rec.body)
+                                && let Ok(text) = std::str::from_utf8(&body)
+                                && let Some(v) = text.strip_prefix("spend:")
+                                && let Ok(n) = v.parse::<i64>()
+                            {
+                                total += n;
+                            }
+                        }
+                    }
+                }
+                total
+            };
+
+            let make_op =
+                |label: &str, cell: CellId, cost: i64, reads: Vec<(CellId, u64, Digest32)>| {
+                    SequencedOperationRequest {
+                        op: OperationId::from_label(label),
+                        reads,
+                        scopes: vec![InvariantScopeId::new("budget:spanning-100").expect("scope")],
+                        writes: vec![PlannedCellWrite {
+                            cell,
+                            kind: RecordKind::ClaimCommit,
+                            body_bytes: format!("spend:{cost}").into_bytes(),
+                            extra_deps: Vec::new(),
+                            recorded: test_time(1_700_000_000_000_000 + i64::from(seed)),
+                            metadata: MetadataContract::non_personal(),
+                        }],
+                        lease: None,
+                        recorded: test_time(1_700_000_000_000_000 + i64::from(seed)),
+                    }
+                };
+
+            let (first_cell, first_cost, second_cell, second_cost) = if a_first {
+                (CellId::Reservation, a_cost, CellId::Trust, b_cost)
+            } else {
+                (CellId::Trust, b_cost, CellId::Reservation, a_cost)
+            };
+
+            let r1 = seq.submit(
+                &mut store,
+                make_op("op-first", first_cell, first_cost, shared_cut.clone()),
+                |s, w| {
+                    if sum_spent(s, w) + first_cost <= 100 {
+                        Ok(())
+                    } else {
+                        Err(191)
+                    }
+                },
+                &mut sink,
+            );
+            assert!(r1.is_ok(), "first op seed={seed} must commit");
+
+            // Second op using stale shared cut MUST refuse 231 StaleBasis!
+            let r2 = seq.submit(
+                &mut store,
+                make_op("op-second-stale", second_cell, second_cost, shared_cut),
+                |s, w| {
+                    if sum_spent(s, w) + second_cost <= 100 {
+                        Ok(())
+                    } else {
+                        Err(191)
+                    }
+                },
+                &mut sink,
+            );
+            let err2 = r2.expect_err("second op at stale cut must refuse 231");
+            assert_eq!(err2.code(), 231);
+
+            // Even if second op retries at fresh anchor, spanning invariant MUST refuse it!
+            if retry_loser {
+                let fresh_cut = seq
+                    .snapshot_read_vector(
+                        &mut store,
+                        &[CellId::Reservation, CellId::Trust],
+                        &mut sink,
+                    )
+                    .expect("fresh cut");
+                let r2_retry = seq.submit(
+                    &mut store,
+                    make_op("op-second-retry", second_cell, second_cost, fresh_cut),
+                    |s, w| {
+                        if sum_spent(s, w) + second_cost <= 100 {
+                            Ok(())
+                        } else {
+                            Err(191)
+                        }
+                    },
+                    &mut sink,
+                );
+                assert!(
+                    r2_retry.is_err(),
+                    "retried second op exceeding spanning limit 100 must refuse"
+                );
+            }
+
+            let final_spent = sum_spent(&store, WorldKind::Sim);
+            assert!(
+                final_spent <= 100 && final_spent == first_cost,
+                "seed={seed}: spanning invariant violated! spent={final_spent}, expected={first_cost}"
+            );
         }
     }
 }

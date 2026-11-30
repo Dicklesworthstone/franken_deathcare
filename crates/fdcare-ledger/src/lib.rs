@@ -8,10 +8,15 @@
 //! - `BD-012`: `cas` (minimal object-presence/digest/PII guard) and `ledger` (`LedgerWriter`,
 //!   hash chain, CRC-32C framing, authenticated `CommittedHead`, sans-I/O `Store`, recovery,
 //!   quarantine, dependency-closed anchors).
-//! - `BD-031`, `BD-033`, `BD-034`, `BD-042`: full 4 MiB fanout-16 Merkle CAS, segment rotation,
-//!   replay, forecast registry, and vintage tape.
+//! - `BD-031`: full 4 MiB fanout-16 Merkle CAS (`FMT-CAS-1`, `DocRef` derived lanes, pinning/GC),
+//!   segment rotation, epoch handovers & stale-fence refusal, register-before-resolve (`220`/`221`/`230`),
+//!   cross-cell `CELL-OPJ` commit sequencer (`FMT-OPJ-1`), `HighWaterWitness` recovery quarantine (`233`),
+//!   and deterministic `replay` (`236`/`243`).
+//! - `BD-032`, `BD-033`, `BD-034`, `BD-042`: witness receipts, forecast registry, vintage tape,
+//!   and frozen format goldens.
 
 #![forbid(unsafe_code)]
 
 pub mod cas;
 pub mod ledger;
+pub mod replay;
