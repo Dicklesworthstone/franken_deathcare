@@ -419,9 +419,7 @@ pub enum IdError {
         detail: String,
     },
     /// Invalid `TransferReceipt` or `UnitHandoff` (`INV-ID-2`).
-    TransferReceiptInvalid {
-        reason: TransferReceiptError,
-    },
+    TransferReceiptInvalid { reason: TransferReceiptError },
     /// Malformed identifier input (empty, over-length, control chars, or invalid hex).
     InvalidIdentifier {
         type_name: &'static str,
@@ -464,7 +462,9 @@ impl IdError {
                 "supply a SubjectId and member list matching the reserved-act row's SubjectSpec"
             }
             Self::InvalidIdentifier { .. } => "supply a valid canonical opaque identifier",
-            Self::CanonicalDecode { .. } => "provide valid canonical bytes matching the format version",
+            Self::CanonicalDecode { .. } => {
+                "provide valid canonical bytes matching the format version"
+            }
         }
     }
 }
@@ -481,7 +481,10 @@ impl fmt::Display for IdError {
                 "FDCARE-REF-246 KeySpaceMismatch ({left:?} vs {right:?}): {reason}"
             ),
             Self::SubjectSpecViolation { kind, detail } => {
-                write!(f, "FDCARE-REF-341 SubjectSpecViolation ({kind:?}): {detail}")
+                write!(
+                    f,
+                    "FDCARE-REF-341 SubjectSpecViolation ({kind:?}): {detail}"
+                )
             }
             Self::TransferReceiptInvalid { reason } => {
                 write!(f, "invalid TransferReceipt/UnitHandoff: {reason:?}")
@@ -515,10 +518,12 @@ fn encode_u64(v: u64, out: &mut Vec<u8>) {
 }
 
 fn decode_u8<'a>(input: &'a [u8], type_name: &'static str) -> Result<(u8, &'a [u8]), IdError> {
-    let (&first, rest) = input.split_first().ok_or_else(|| IdError::CanonicalDecode {
-        type_name,
-        detail: "unexpected EOF reading u8".to_string(),
-    })?;
+    let (&first, rest) = input
+        .split_first()
+        .ok_or_else(|| IdError::CanonicalDecode {
+            type_name,
+            detail: "unexpected EOF reading u8".to_string(),
+        })?;
     Ok((first, rest))
 }
 
@@ -582,7 +587,10 @@ fn validate_opaque_slug(raw: &str, type_name: &'static str) -> Result<(), IdErro
     if raw.len() > MAX_ID_STR_LEN {
         return Err(IdError::InvalidIdentifier {
             type_name,
-            detail: format!("identifier length {} exceeds max {MAX_ID_STR_LEN}", raw.len()),
+            detail: format!(
+                "identifier length {} exceeds max {MAX_ID_STR_LEN}",
+                raw.len()
+            ),
         });
     }
     if raw.bytes().any(|b| b < 0x20 || b == 0x7F) {
@@ -1138,60 +1146,114 @@ impl AnchorRef {
 // §7.4 Opaque Identifiers (complete list from plan §7.4)
 // ============================================================================
 
-define_digest_id!(/// Content-addressed BLAKE3 claim identifier (`FMT-CLAIM-1`, §7.4).
-    ClaimId);
-define_slug_id!(/// Registered measurand identifier (§7.4).
-    MeasurandId);
-define_slug_id!(/// Scenario overlay identifier (§7.4, §13.4).
-    ScenarioId);
-define_slug_id!(/// Experimental trial design identifier (§7.4, §27.9).
-    TrialDesignId);
-define_slug_id!(/// Ledger reference to a causal assignment record (§7.4).
-    AssignmentRecordRef);
-define_slug_id!(/// Law pack edition identifier (`FMT-EDITION-1`, §7.4, §24).
-    EditionId);
-define_slug_id!(/// Statutory or contract rule reference (§7.4, §24).
-    RuleRef);
-define_slug_id!(/// Forecast registry identifier (`FMT-FCST-1`, §7.4, §10).
-    ForecastId);
-define_slug_id!(/// Policy identifier (§7.4, §27).
-    PolicyRef);
-define_slug_id!(/// Model family identifier (§7.4, §10).
-    ModelFamilyId);
-define_slug_id!(/// Vintage snapshot reference (`FMT-VINTAGE-1`, §7.4, §32).
-    VintageRef);
-define_slug_id!(/// Public or internal source catalog identifier (§7.4, §32).
-    SourceId);
-define_slug_id!(/// Agent or operator session identifier (§7.4, §12.4).
-    SessionId);
-define_slug_id!(/// Licensed human role identifier (§7.4, §12.4, §27).
-    RoleId);
-define_slug_id!(/// Calibration assessment record identifier (§7.4, §10.6).
-    CalibRecordId);
-define_slug_id!(/// Registered causal estimator reference (§7.4).
-    EstimatorRef);
-define_slug_id!(/// Computing module reference for `Authority::Computed` (§7.4).
-    ModuleRef);
-define_slug_id!(/// Projection policy identifier for `Representation::Projected` (§7.4).
-    ProjectionPolicyId);
-define_slug_id!(/// Elicitation protocol identifier for `Authority::Elicited` (§7.4).
-    ProtocolId);
-define_slug_id!(/// Realization space identifier for `Representation::Ensemble` (§7.4).
-    RealizationSpaceId);
-define_slug_id!(/// Register reference for `Producer::Register` (§7.4).
-    RegisterRef);
-define_slug_id!(/// Physical sensor identifier for `Producer::Instrument` (§7.4).
-    SensorId);
-define_slug_id!(/// Extraction tool reference for `Producer::Extraction` (§7.4).
-    ToolRef);
-define_slug_id!(/// Vintage hindcast split identifier for `CalibrationFlag::HindcastOnly` (§7.4).
-    VintageSplitId);
-define_slug_id!(/// World instance identifier (`W-…` for Sim episodes or tenant key, §7.4).
-    WorldInstance);
-define_slug_id!(/// Tenant identifier (§7.4, §12.4).
-    TenantId);
-define_slug_id!(/// Corporate legal entity identifier (`SubjectScope::Corporate`, §9.4).
-    EntityId);
+define_digest_id!(
+    /// Content-addressed BLAKE3 claim identifier (`FMT-CLAIM-1`, §7.4).
+    ClaimId
+);
+define_slug_id!(
+    /// Registered measurand identifier (§7.4).
+    MeasurandId
+);
+define_slug_id!(
+    /// Scenario overlay identifier (§7.4, §13.4).
+    ScenarioId
+);
+define_slug_id!(
+    /// Experimental trial design identifier (§7.4, §27.9).
+    TrialDesignId
+);
+define_slug_id!(
+    /// Ledger reference to a causal assignment record (§7.4).
+    AssignmentRecordRef
+);
+define_slug_id!(
+    /// Law pack edition identifier (`FMT-EDITION-1`, §7.4, §24).
+    EditionId
+);
+define_slug_id!(
+    /// Statutory or contract rule reference (§7.4, §24).
+    RuleRef
+);
+define_slug_id!(
+    /// Forecast registry identifier (`FMT-FCST-1`, §7.4, §10).
+    ForecastId
+);
+define_slug_id!(
+    /// Policy identifier (§7.4, §27).
+    PolicyRef
+);
+define_slug_id!(
+    /// Model family identifier (§7.4, §10).
+    ModelFamilyId
+);
+define_slug_id!(
+    /// Vintage snapshot reference (`FMT-VINTAGE-1`, §7.4, §32).
+    VintageRef
+);
+define_slug_id!(
+    /// Public or internal source catalog identifier (§7.4, §32).
+    SourceId
+);
+define_slug_id!(
+    /// Agent or operator session identifier (§7.4, §12.4).
+    SessionId
+);
+define_slug_id!(
+    /// Licensed human role identifier (§7.4, §12.4, §27).
+    RoleId
+);
+define_slug_id!(
+    /// Calibration assessment record identifier (§7.4, §10.6).
+    CalibRecordId
+);
+define_slug_id!(
+    /// Registered causal estimator reference (§7.4).
+    EstimatorRef
+);
+define_slug_id!(
+    /// Computing module reference for `Authority::Computed` (§7.4).
+    ModuleRef
+);
+define_slug_id!(
+    /// Projection policy identifier for `Representation::Projected` (§7.4).
+    ProjectionPolicyId
+);
+define_slug_id!(
+    /// Elicitation protocol identifier for `Authority::Elicited` (§7.4).
+    ProtocolId
+);
+define_slug_id!(
+    /// Realization space identifier for `Representation::Ensemble` (§7.4).
+    RealizationSpaceId
+);
+define_slug_id!(
+    /// Register reference for `Producer::Register` (§7.4).
+    RegisterRef
+);
+define_slug_id!(
+    /// Physical sensor identifier for `Producer::Instrument` (§7.4).
+    SensorId
+);
+define_slug_id!(
+    /// Extraction tool reference for `Producer::Extraction` (§7.4).
+    ToolRef
+);
+define_slug_id!(
+    /// Vintage hindcast split identifier for `CalibrationFlag::HindcastOnly` (§7.4).
+    VintageSplitId
+);
+define_slug_id!(
+    /// World instance identifier (`W-…` for Sim episodes or tenant key, §7.4).
+    WorldInstance
+);
+define_slug_id!(
+    /// Tenant identifier (§7.4, §12.4).
+    TenantId
+);
+define_slug_id!(
+    /// Corporate legal entity identifier (`SubjectScope::Corporate`, §9.4).
+    EntityId
+);
 
 /// Execution world lane (plan §7.4, §27; `INV-P3` closes `Real`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -1224,7 +1286,7 @@ impl WorldKind {
                 return Err(IdError::CanonicalDecode {
                     type_name: "WorldKind",
                     detail: format!("unknown WorldKind tag {other}"),
-                })
+                });
             }
         };
         Ok((kind, rest))
@@ -1279,86 +1341,164 @@ impl WorldRef {
 // §9.4 Domain, Register, Atlas & Support Identifiers (zero `osm_id`, INV-ID-3)
 // ============================================================================
 
-define_u64_id!(/// Opaque site identifier minted by the national atlas (`INV-ID-3`, §9.4).
-    SiteId);
-define_u64_id!(/// Opaque demand-origin identifier minted by the atlas (`INV-ID-3`, §9.4).
-    OriginId);
-define_u64_id!(/// Cemetery section identifier (§9.4, §18).
-    SectionId);
-define_u64_id!(/// Opaque tenant-scoped physical remains unit identifier (`INV-ID-4`, §9.4).
-    RemainsUnitId);
-define_u64_id!(/// Opaque case episode identifier (`INV-ID-4`, §9.4).
-    CaseId);
-define_u64_id!(/// Preneed or at-need contract identifier (§9.4, §19).
-    ContractId);
-define_u64_id!(/// Trust account identifier (§9.4, §20).
-    TrustId);
-define_u64_id!(/// Interment right identifier (§9.4, §18).
-    RightId);
-define_u64_id!(/// Right-to-control objection identifier (§9.4, §15).
-    ObjectionId);
-define_u64_id!(/// Identity, custody, space, or trust discrepancy identifier (§9.4).
-    DiscrepancyId);
-define_u64_id!(/// Safety interlock identifier (§9.4, §27.8).
-    InterlockId);
-define_u64_id!(/// Cross-operator transfer identifier (§9.4).
-    TransferId);
-define_u64_id!(/// Idempotent occurrence identifier (§9.4, §12.4).
-    OccurrenceId);
-define_u64_id!(/// Custody leg identifier (`FMT-CUSTODY-1`, §9.4, §15.4).
-    CustodyLegId);
-define_u64_id!(/// Deathcare operator identifier (§9.4).
-    OperatorId);
-define_u64_id!(/// Physical resource identifier (cooler, retort, vehicle, §9.4).
-    ResourceId);
-define_u64_id!(/// Market/site cluster identifier (§9.4).
-    ClusterId);
-define_u64_id!(/// Capital decision card identifier (§9.4, §23).
-    DecisionCardId);
-define_u64_id!(/// Preneed benefit claim identifier (§9.4, §19.4).
-    BenefitClaimId);
-define_u64_id!(/// Simulation replicate draw identifier (§9.4).
-    DrawId);
+define_u64_id!(
+    /// Opaque site identifier minted by the national atlas (`INV-ID-3`, §9.4).
+    SiteId
+);
+define_u64_id!(
+    /// Opaque demand-origin identifier minted by the atlas (`INV-ID-3`, §9.4).
+    OriginId
+);
+define_u64_id!(
+    /// Cemetery section identifier (§9.4, §18).
+    SectionId
+);
+define_u64_id!(
+    /// Opaque tenant-scoped physical remains unit identifier (`INV-ID-4`, §9.4).
+    RemainsUnitId
+);
+define_u64_id!(
+    /// Opaque case episode identifier (`INV-ID-4`, §9.4).
+    CaseId
+);
+define_u64_id!(
+    /// Preneed or at-need contract identifier (§9.4, §19).
+    ContractId
+);
+define_u64_id!(
+    /// Trust account identifier (§9.4, §20).
+    TrustId
+);
+define_u64_id!(
+    /// Interment right identifier (§9.4, §18).
+    RightId
+);
+define_u64_id!(
+    /// Right-to-control objection identifier (§9.4, §15).
+    ObjectionId
+);
+define_u64_id!(
+    /// Identity, custody, space, or trust discrepancy identifier (§9.4).
+    DiscrepancyId
+);
+define_u64_id!(
+    /// Safety interlock identifier (§9.4, §27.8).
+    InterlockId
+);
+define_u64_id!(
+    /// Cross-operator transfer identifier (§9.4).
+    TransferId
+);
+define_u64_id!(
+    /// Idempotent occurrence identifier (§9.4, §12.4).
+    OccurrenceId
+);
+define_u64_id!(
+    /// Custody leg identifier (`FMT-CUSTODY-1`, §9.4, §15.4).
+    CustodyLegId
+);
+define_u64_id!(
+    /// Deathcare operator identifier (§9.4).
+    OperatorId
+);
+define_u64_id!(
+    /// Physical resource identifier (cooler, retort, vehicle, §9.4).
+    ResourceId
+);
+define_u64_id!(
+    /// Market/site cluster identifier (§9.4).
+    ClusterId
+);
+define_u64_id!(
+    /// Capital decision card identifier (§9.4, §23).
+    DecisionCardId
+);
+define_u64_id!(
+    /// Preneed benefit claim identifier (§9.4, §19.4).
+    BenefitClaimId
+);
+define_u64_id!(
+    /// Simulation replicate draw identifier (§9.4).
+    DrawId
+);
 
-define_digest_id!(/// Digest of a physical tag read — never the tag text (`INV-ID-4`, §9.4).
-    TagDigest);
-define_digest_id!(/// Sealed world family digest (§9.4, §12.4).
-    FamilyDigest);
-define_digest_id!(/// Content digest of a published price list (`GPL`/`CPL`/`OBCPL`, §9.4, §17).
-    PriceListDigest);
-define_digest_id!(/// Catchment definition digest (§9.4, §13).
-    CatchmentDefId);
-define_digest_id!(/// Market definition digest (§9.4, §13).
-    MarketDefId);
-define_digest_id!(/// Published consumer document digest (§9.4, §17).
-    PublishedDocId);
+define_digest_id!(
+    /// Digest of a physical tag read — never the tag text (`INV-ID-4`, §9.4).
+    TagDigest
+);
+define_digest_id!(
+    /// Sealed world family digest (§9.4, §12.4).
+    FamilyDigest
+);
+define_digest_id!(
+    /// Content digest of a published price list (`GPL`/`CPL`/`OBCPL`, §9.4, §17).
+    PriceListDigest
+);
+define_digest_id!(
+    /// Catchment definition digest (§9.4, §13).
+    CatchmentDefId
+);
+define_digest_id!(
+    /// Market definition digest (§9.4, §13).
+    MarketDefId
+);
+define_digest_id!(
+    /// Published consumer document digest (§9.4, §17).
+    PublishedDocId
+);
 
-define_slug_id!(/// US Census Block Group identifier (§9.4).
-    BgId);
-define_slug_id!(/// Statistics Canada Dissemination Area identifier (§9.4).
-    DaId);
-define_slug_id!(/// US County FIPS code (§9.4).
-    Fips);
-define_slug_id!(/// Statistics Canada Census Division UID (§9.4).
-    CdUid);
-define_slug_id!(/// US Core-Based Statistical Area identifier (§9.4).
-    CbsaId);
-define_slug_id!(/// Statistics Canada Census Metropolitan Area identifier (§9.4).
-    CmaId);
-define_slug_id!(/// US state code (e.g. `US-TX`, §9.4).
-    StateCode);
-define_slug_id!(/// Canadian province code (e.g. `CA-ON`, §9.4).
-    ProvCode);
-define_slug_id!(/// Site legal/operating calendar identifier (§9.4).
-    SiteCalendarId);
-define_slug_id!(/// Public issuer identifier (e.g. SCI CIK, §9.4, §32).
-    IssuerId);
-define_slug_id!(/// Fiscal reporting period identifier (§9.4).
-    PeriodId);
-define_slug_id!(/// Preneed/contract cohort key (§9.4).
-    CohortKey);
-define_slug_id!(/// Non-additive mix rule identifier (§9.4).
-    MixRuleId);
+define_slug_id!(
+    /// US Census Block Group identifier (§9.4).
+    BgId
+);
+define_slug_id!(
+    /// Statistics Canada Dissemination Area identifier (§9.4).
+    DaId
+);
+define_slug_id!(
+    /// US County FIPS code (§9.4).
+    Fips
+);
+define_slug_id!(
+    /// Statistics Canada Census Division UID (§9.4).
+    CdUid
+);
+define_slug_id!(
+    /// US Core-Based Statistical Area identifier (§9.4).
+    CbsaId
+);
+define_slug_id!(
+    /// Statistics Canada Census Metropolitan Area identifier (§9.4).
+    CmaId
+);
+define_slug_id!(
+    /// US state code (e.g. `US-TX`, §9.4).
+    StateCode
+);
+define_slug_id!(
+    /// Canadian province code (e.g. `CA-ON`, §9.4).
+    ProvCode
+);
+define_slug_id!(
+    /// Site legal/operating calendar identifier (§9.4).
+    SiteCalendarId
+);
+define_slug_id!(
+    /// Public issuer identifier (e.g. SCI CIK, §9.4, §32).
+    IssuerId
+);
+define_slug_id!(
+    /// Fiscal reporting period identifier (§9.4).
+    PeriodId
+);
+define_slug_id!(
+    /// Preneed/contract cohort key (§9.4).
+    CohortKey
+);
+define_slug_id!(
+    /// Non-additive mix rule identifier (§9.4).
+    MixRuleId
+);
 
 /// Country restricted to US and Canada (plan §0.1, §9.4).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -1433,7 +1573,14 @@ impl SpaceId {
         let (site, rest) = SiteId::decode_canonical(input)?;
         let (section, rest) = SectionId::decode_canonical(rest)?;
         let (local, rest) = decode_u32(rest, "SpaceId")?;
-        Ok((Self { site, section, local }, rest))
+        Ok((
+            Self {
+                site,
+                section,
+                local,
+            },
+            rest,
+        ))
     }
 
     pub fn from_canonical_bytes(input: &[u8]) -> Result<Self, IdError> {
@@ -2131,7 +2278,10 @@ pub enum SubjectKind {
 impl SubjectKind {
     /// Returns `true` for set-valued subject kinds whose digest is BLAKE3 over sorted members.
     pub const fn is_set_valued(&self) -> bool {
-        matches!(self, Self::Units | Self::Batch | Self::Spaces | Self::Manifest)
+        matches!(
+            self,
+            Self::Units | Self::Batch | Self::Spaces | Self::Manifest
+        )
     }
 
     pub const fn tag(&self) -> u8 {
@@ -2604,21 +2754,23 @@ impl SubjectSpec {
                 if subject.kind().is_set_valued() || members.is_some() {
                     return Err(IdError::SubjectSpecViolation {
                         kind: SubjectViolationKind::CardinalityMismatch,
-                        detail: "SubjectCardinality::One rejects set-valued subjects or member lists"
-                            .to_string(),
+                        detail:
+                            "SubjectCardinality::One rejects set-valued subjects or member lists"
+                                .to_string(),
                     });
                 }
             }
             SubjectCardinality::ExactSet { max } => {
-                let expected_digest = subject.set_digest().ok_or_else(|| {
-                    IdError::SubjectSpecViolation {
-                        kind: SubjectViolationKind::CardinalityMismatch,
-                        detail: format!(
-                            "ExactSet requires a set-valued SubjectId, got {:?}",
-                            subject.kind()
-                        ),
-                    }
-                })?;
+                let expected_digest =
+                    subject
+                        .set_digest()
+                        .ok_or_else(|| IdError::SubjectSpecViolation {
+                            kind: SubjectViolationKind::CardinalityMismatch,
+                            detail: format!(
+                                "ExactSet requires a set-valued SubjectId, got {:?}",
+                                subject.kind()
+                            ),
+                        })?;
                 let member_list = members.ok_or_else(|| IdError::SubjectSpecViolation {
                     kind: SubjectViolationKind::CardinalityMismatch,
                     detail: "ExactSet requires the explicit member list for digest verification"
@@ -2718,7 +2870,11 @@ mod tests {
         for &(len, expected_hex) in vectors {
             let input: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
             let digest = Digest32::blake3(&input);
-            assert_eq!(digest.to_hex(), expected_hex, "BLAKE3 mismatch at len={len}");
+            assert_eq!(
+                digest.to_hex(),
+                expected_hex,
+                "BLAKE3 mismatch at len={len}"
+            );
         }
     }
 
@@ -2849,15 +3005,17 @@ mod tests {
         let members = SubjectMembers::Manifest(vec![m2, m1]);
 
         // Valid manifest passes.
-        assert!(manifest_spec
-            .validate(
-                &subj,
-                Some(&members),
-                &SubjectScope::Corporate {
-                    entity: entity.clone()
-                }
-            )
-            .is_ok());
+        assert!(
+            manifest_spec
+                .validate(
+                    &subj,
+                    Some(&members),
+                    &SubjectScope::Corporate {
+                        entity: entity.clone()
+                    }
+                )
+                .is_ok()
+        );
 
         // 1. Wrong kind -> 341.
         let err = manifest_spec
@@ -2958,13 +3116,15 @@ mod tests {
             scope: SubjectScope::Tenant,
             binding,
         };
-        assert!(unit_spec
-            .validate(
-                &SubjectId::Unit(RemainsUnitId::mint(7)),
-                None,
-                &SubjectScope::Tenant
-            )
-            .is_ok());
+        assert!(
+            unit_spec
+                .validate(
+                    &SubjectId::Unit(RemainsUnitId::mint(7)),
+                    None,
+                    &SubjectScope::Tenant
+                )
+                .is_ok()
+        );
         let err = unit_spec
             .validate(
                 &SubjectId::Unit(RemainsUnitId::mint(7)),
@@ -3089,7 +3249,8 @@ mod tests {
         let k3 = TenantDecedentKey::derive_from_salt_and_nonce(&[3u8; 32], &[33u8; 32]);
 
         // Cross-tenant decedent join without TransferReceipt -> 246 exit 3.
-        let err = validate_decedent_key_bridge(&t1, k1, &t2, k2, None).expect_err("missing receipt");
+        let err =
+            validate_decedent_key_bridge(&t1, k1, &t2, k2, None).expect_err("missing receipt");
         assert_eq!(err.refusal_code(), Some(246));
         assert_eq!(err.exit_code(), Some(3));
         assert!(err.fix_hint().contains("fdcare key show"));
@@ -3147,12 +3308,10 @@ mod tests {
             assert!(!v.key_space_kind().is_empty());
         }
         assert_protected(&TenantDecedentKey::derive_from_salt_and_nonce(
-            &[1u8; 32],
-            &[2u8; 32],
+            &[1u8; 32], &[2u8; 32],
         ));
         assert_protected(&TenantPartyKey::derive_from_salt_and_nonce(
-            &[1u8; 32],
-            &[2u8; 32],
+            &[1u8; 32], &[2u8; 32],
         ));
         assert_protected(&RemainsUnitId::mint(42));
         assert_protected(&TagDigest::from_digest(Digest32::blake3(b"tag")));
