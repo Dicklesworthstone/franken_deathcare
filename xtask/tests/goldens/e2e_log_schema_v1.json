@@ -1,0 +1,67 @@
+{
+  "cas_inline_threshold_bytes": 4096,
+  "cas_ref_prefix": "cas:blake3:",
+  "format": "FMT-E2E-LOG-1",
+  "log_digest_algorithm": "blake3",
+  "log_digest_scope": "timing_zeroed_step_records_jsonl",
+  "records": {
+    "index": {
+      "optional": [],
+      "required": [
+        ["schema_version", "u32(1)"],
+        ["record", "literal(index)"],
+        ["name", "string"],
+        ["test", "string"],
+        ["world_id", "string"],
+        ["seed", "u64"],
+        ["steps", "usize"],
+        ["passed", "usize"],
+        ["failed", "usize"],
+        ["log_path", "string"],
+        ["log_digest", "blake3_hex64"]
+      ]
+    },
+    "step": {
+      "optional": [
+        ["refusal_code", "string(FDCARE-REF-NNN)"],
+        ["refusal_fix", "string(non_empty_when_refusal_present)"]
+      ],
+      "required": [
+        ["schema_version", "u32(1)"],
+        ["record", "literal(step)"],
+        ["ts", "rfc3339_utc"],
+        ["step_index", "usize(monotonic_0_based)"],
+        ["test", "string"],
+        ["step", "string"],
+        ["command", "array<string>(argv_only)"],
+        ["world_id", "string(synthetic_sim)"],
+        ["seed", "u64"],
+        ["envelope_digest", "blake3_hex64"],
+        ["exit_code", "i32"],
+        ["duration_ms", "u64"],
+        ["evidence_paths", "array<string>"],
+        ["assertions", "array<{expect,observed,ok}>"],
+        ["result", "enum(pass|fail)"]
+      ]
+    },
+    "summary": {
+      "optional": [],
+      "required": [
+        ["schema_version", "u32(1)"],
+        ["record", "literal(summary)"],
+        ["test", "string"],
+        ["world_id", "string"],
+        ["seed", "u64"],
+        ["steps", "usize"],
+        ["passed", "usize"],
+        ["failed", "usize"],
+        ["failed_assertions", "array<{step_index,step,expect,observed}>"],
+        ["log_digest", "blake3_hex64"],
+        ["replay_command", "array<string>(argv_only)"]
+      ]
+    }
+  },
+  "schema_version": 1,
+  "timing_fields": ["ts", "duration_ms"],
+  "zero_ts": "1970-01-01T00:00:00Z"
+}

@@ -4,12 +4,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod e2e;
 pub mod registries;
 pub mod toml_lite;
 pub mod workspace;
 
 use std::path::{Path, PathBuf};
 
+use crate::e2e::{run_e2e_cli, run_e2e_probe};
 use crate::registries::{
     RegistryLintFinding, check_registries, check_registry_owners, digest_registries,
     generate_registries, run_e2e_registries,
@@ -110,6 +112,8 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
             );
         })),
         "registries" => run_registries_cli(&args[1..], repo_root),
+        "e2e" => run_e2e_cli(&args[1..], repo_root),
+        "e2e-probe" => run_e2e_probe(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             0
@@ -229,6 +233,8 @@ fn print_usage() {
            check-toolchain        Verify FD-RUST-00 channel pin in root and ingest closures\n\
            check-registry-owners  Verify CODEOWNERS human owners for all protected registries\n\
            registries <subcmd>    Registry generator and H.1 lints (check|generate|digest|e2e)\n\
+           e2e <name|--all|--replay <name>|--list>\n\
+                                  Shared deterministic e2e harness (writes target/test-logs/<name>.jsonl)\n\
            close-reason-lint      Lint a bead close reason for a gate record or test-log path\n\
            toolchain-01           Run GATE-TOOLCHAIN-01 commands and write target/test-logs/toolchain-01.jsonl"
     );
