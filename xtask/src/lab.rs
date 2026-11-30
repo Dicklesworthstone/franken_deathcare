@@ -182,15 +182,48 @@ fn inferred_target_dir_from_current_exe() -> Option<PathBuf> {
     None
 }
 
+/// Dedicated sub-build target directory used when compiling `fdcare-lab` from inside a
+/// running `cargo test` process so the nested `cargo build` never deadlocks on the outer
+/// `cargo test`'s `.cargo-lock` in `CARGO_TARGET_DIR`.
+#[must_use]
+pub fn lab_subbuild_target_dir(repo_root: &Path) -> PathBuf {
+    let env_td = std::env::var_os("CARGO_TARGET_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let inferred = inferred_target_dir_from_current_exe();
+    resolve_lab_subbuild_target_dir(repo_root, env_td.as_deref(), inferred.as_deref())
+}
+
+fn resolve_lab_subbuild_target_dir(
+    repo_root: &Path,
+    env_target_dir: Option<&Path>,
+    inferred_outer_target_dir: Option<&Path>,
+) -> PathBuf {
+    let repo_target = repo_root.join("target");
+    if let Some(outer) = env_target_dir.or(inferred_outer_target_dir) {
+        if outer == repo_target {
+            return repo_target.join("fdcare-lab-subbuild");
+        }
+        if let Some(name) = outer.file_name().and_then(|s| s.to_str())
+            && !name.is_empty()
+        {
+            return outer.with_file_name(format!("{name}-lab-subbuild"));
+        }
+        return outer.join("fdcare-lab-subbuild");
+    }
+    repo_target.join("fdcare-lab-subbuild")
+}
+
 fn build_fdcare_lab_bin(repo_root: &Path, offline: bool) -> Result<(), String> {
+    let subbuild_dir = lab_subbuild_target_dir(repo_root);
     let mut cmd = Command::new("cargo");
-    cmd.arg("build");
+    cmd.env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .arg("build");
     if offline {
         cmd.arg("--offline");
     }
-    if let Some(td) = inferred_target_dir_from_current_exe() {
-        cmd.arg("--target-dir").arg(td);
-    }
+    cmd.arg("--target-dir").arg(&subbuild_dir);
     cmd.args([
         "--locked",
         "-j",
@@ -228,6 +261,10 @@ fn build_fdcare_lab_bin(repo_root: &Path, offline: bool) -> Result<(), String> {
 fn candidate_lab_bin_paths(repo_root: &Path) -> Vec<PathBuf> {
     let exe_name = bin_filename(LAB_BIN_NAME);
     let mut out = Vec::new();
+
+    let subbuild_dir = lab_subbuild_target_dir(repo_root);
+    out.push(subbuild_dir.join("debug").join(&exe_name));
+    out.push(subbuild_dir.join("release").join(&exe_name));
 
     if let Ok(cur) = std::env::current_exe() {
         for ancestor in cur.ancestors().skip(1) {
@@ -359,5 +396,63 @@ mod tests {
         let existing = root.join("Cargo.toml");
         let chosen = find_existing_candidate(&[missing, existing.clone()]);
         assert_eq!(chosen, Some(existing));
+    }
+
+    #[test]
+    fn nested_lab_build_target_dir_is_disjoint_from_outer_target_dir() {
+        let root = repo_root();
+
+        // Explicit CARGO_TARGET_DIR case (e.g. rch worker pool target dir or $BUILD_SSD).
+        let outer_env = PathBuf::from("/data/projects/franken_deathcare/.rch-target-worker-1");
+        let sub_env = resolve_lab_subbuild_target_dir(&root, Some(&outer_env), None);
+        assert_ne!(
+            sub_env, outer_env,
+            "nested lab build target dir must never equal outer CARGO_TARGET_DIR"
+        );
+        assert_eq!(
+            sub_env,
+            PathBuf::from("/data/projects/franken_deathcare/.rch-target-worker-1-lab-subbuild")
+        );
+
+        // Inferred outer target dir case (non-repo-local).
+        let inferred = PathBuf::from("/tmp/cargo-outer-target");
+        let sub_inf = resolve_lab_subbuild_target_dir(&root, None, Some(&inferred));
+        assert_ne!(
+            sub_inf, inferred,
+            "nested lab build target dir must never equal inferred outer target dir"
+        );
+
+        // Repo-local target dir case (`<repo_root>/target`) stays gitignored and disjoint.
+        let repo_target = root.join("target");
+        let sub_repo = resolve_lab_subbuild_target_dir(&root, Some(&repo_target), None);
+        assert_ne!(sub_repo, repo_target);
+        assert_eq!(sub_repo, repo_target.join("fdcare-lab-subbuild"));
+
+        let sub_default = resolve_lab_subbuild_target_dir(&root, None, None);
+        assert_ne!(sub_default, repo_target);
+        assert_eq!(sub_default, repo_target.join("fdcare-lab-subbuild"));
+
+        // Live environment: nested build target dir must differ from outer target dir and appear
+        // in candidate_lab_bin_paths so freshly built binaries are resolved immediately.
+        let live_sub = lab_subbuild_target_dir(&root);
+        if let Some(env_td) = std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()) {
+            assert_ne!(
+                live_sub,
+                PathBuf::from(env_td),
+                "live nested lab build target dir must differ from CARGO_TARGET_DIR"
+            );
+        }
+        if let Some(inf_td) = inferred_target_dir_from_current_exe() {
+            assert_ne!(
+                live_sub, inf_td,
+                "live nested lab build target dir must differ from inferred outer target dir"
+            );
+        }
+        assert_ne!(live_sub, repo_target);
+        let candidates = candidate_lab_bin_paths(&root);
+        assert!(
+            candidates.contains(&live_sub.join("debug").join(bin_filename(LAB_BIN_NAME))),
+            "candidate_lab_bin_paths must check disjoint subbuild dir: {candidates:?}"
+        );
     }
 }

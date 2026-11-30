@@ -78,8 +78,9 @@
     `proposes_sibling_edit`, `extract_ask_id_refs`, `filter_asks_needed_by`, `parse_asks_file`, `parse_asks_str`,
     `check_asks`, `list_asks`, `run_planted_asks_check`, `execute_asks_subcommand`, `asks_usage`.
   - `lab` (`xtask/src/lab.rs`, BD-013): `LAB_BIN_NAME`, `FED_ORACLE_NAMES`, `VALID_SUITES`, `lab_run_usage`,
-    `resolve_or_build_fdcare_lab_bin`, `execute_lab_run_subcommand` (invokes never-shipped `fdcare-lab` from
-    `fdcare-runtime` without linking `fdcare-runtime` into `xtask`, preserving `INV-CX-1`).
+    `lab_subbuild_target_dir`, `resolve_or_build_fdcare_lab_bin`, `execute_lab_run_subcommand` (invokes never-shipped
+    `fdcare-lab` from `fdcare-runtime` without linking `fdcare-runtime` into `xtask`, preserving `INV-CX-1`, using a
+    disjoint sub-build target dir so nested builds never deadlock on the outer `CARGO_TARGET_DIR` `.cargo-lock`).
   - `wp14` (`xtask/src/wp14.rs`, `fdc-program-upi.1.92`, `e2e:wp-14-m0`): `SEALER_BIN_NAME`,
     `DecodedSyntheticDecedent`, `decode_syndec_batch`, `resolve_or_build_fdcare_sealer_bin`,
     `execute_wp14_subcommand`, `execute_wp14_subcommand_in_sandbox` (composes out-of-process `fdcare-sealer`
