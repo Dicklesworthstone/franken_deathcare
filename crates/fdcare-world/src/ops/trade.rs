@@ -128,9 +128,7 @@ pub fn solve_trade_routing_exact(
     cases: &[TradeCase],
     capacity: TradeCapacity,
 ) -> Result<TradeOutcome, OpsError> {
-    let total_cap = capacity
-        .internal_slots
-        .saturating_add(capacity.trade_slots);
+    let total_cap = capacity.internal_slots.saturating_add(capacity.trade_slots);
     if cases.len() > total_cap {
         let deficit = cases.len() - total_cap;
         let witness = InfeasibilityWitness {
@@ -178,7 +176,7 @@ pub fn solve_trade_routing_exact(
     let max_internal = capacity.internal_slots.min(cases.len());
 
     let mut chosen_internal = min_internal;
-    for &( _, regret) in ranked.iter().take(max_internal).skip(min_internal) {
+    for &(_, regret) in ranked.iter().take(max_internal).skip(min_internal) {
         if regret > 0 {
             chosen_internal += 1;
         }
@@ -225,9 +223,21 @@ pub fn evaluate_trade_fifo_order(
             "arrival_order length must match cases length",
         ));
     }
-    let total_cap = capacity.internal_slots.saturating_add(capacity.trade_slots);
-    if cases.len() > total_cap {
-        return solve_trade_routing_exact(cases, capacity);
+    let mut seen = vec![false; cases.len()];
+    for &idx in arrival_order {
+        let Some(slot) = seen.get_mut(idx) else {
+            return Err(OpsError::invalid_input(
+                "arrival_order",
+                "case index out of bounds",
+            ));
+        };
+        if *slot {
+            return Err(OpsError::invalid_input(
+                "arrival_order",
+                format!("duplicate case index {idx} in arrival_order"),
+            ));
+        }
+        *slot = true;
     }
     let Some(first) = cases.first() else {
         return Ok(TradeOutcome::Feasible(TradeAllocation {
@@ -238,15 +248,21 @@ pub fn evaluate_trade_fifo_order(
         }));
     };
     let unit = first.internal_cost.unit().clone();
+    for c in cases {
+        let _ = c.internal_cost.checked_add(&Money::zero(unit.clone()))?;
+        let _ = c.trade_cost.checked_add(&Money::zero(unit.clone()))?;
+    }
+    let total_cap = capacity.internal_slots.saturating_add(capacity.trade_slots);
+    if cases.len() > total_cap {
+        return solve_trade_routing_exact(cases, capacity);
+    }
     let mut rem_internal = capacity.internal_slots;
     let mut rem_trade = capacity.trade_slots;
     let mut assigned = vec![TradeRoute::Trade; cases.len()];
     let mut total_cost = Money::zero(unit);
 
     for &idx in arrival_order {
-        let c = cases
-            .get(idx)
-            .ok_or_else(|| OpsError::invalid_input("arrival_order", "case index out of bounds"))?;
+        let c = &cases[idx];
         let prefer_internal = c.internal_cost.mantissa() <= c.trade_cost.mantissa();
         let route = if prefer_internal && rem_internal > 0 {
             rem_internal -= 1;
@@ -586,5 +602,38 @@ mod tests {
         assert_eq!(d3_cmp.per_item_deposit, usd(6_600));
         assert_eq!(d3_cmp.pooled_aggregate_deposit, usd(6_520));
         assert_eq!(d3_cmp.per_contract_delta, usd(80));
+    }
+
+    #[test]
+    fn trade_fifo_rejects_duplicate_indices_and_cross_currency_literals() {
+        let cases = [
+            TradeCase::new("A", usd(25), usd(55)).unwrap(),
+            TradeCase::new("B", usd(25), usd(70)).unwrap(),
+        ];
+        let cap = TradeCapacity {
+            internal_slots: 1,
+            trade_slots: 1,
+        };
+
+        // Duplicate index in arrival_order must be rejected instead of double-charging A and
+        // leaving B unrouted.
+        assert!(evaluate_trade_fifo_order(&cases, &[0, 0], cap).is_err());
+
+        // Even when capacity is insufficient, malformed arrival_order must still return Err.
+        let tight = TradeCapacity {
+            internal_slots: 0,
+            trade_slots: 1,
+        };
+        assert!(evaluate_trade_fifo_order(&cases, &[0, 0], tight).is_err());
+
+        // Struct literal with USD internal_cost and CAD trade_cost must fail currency check
+        // even when Internal is cheaper and would be chosen.
+        let mixed = [TradeCase {
+            case_id: "MIXED".to_string(),
+            internal_cost: Money::from_minor(FaUnitRef::usd(), 2_500),
+            trade_cost: Money::from_minor(FaUnitRef::cad(), 5_500),
+        }];
+        let err = evaluate_trade_fifo_order(&mixed, &[0], cap).unwrap_err();
+        assert_eq!(err.code(), 105);
     }
 }
