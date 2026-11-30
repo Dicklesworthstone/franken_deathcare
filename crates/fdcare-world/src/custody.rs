@@ -153,6 +153,12 @@ pub const MICROS_PER_HOUR: i64 = 3_600_000_000;
 /// `OpenIdentityDiscrepancy`).
 pub const NON_OVERRIDABLE_CUSTODY_CODES: [u16; 6] = [121, 125, 126, 127, 128, 129];
 
+/// Canonical BLAKE3 domain separator for signed Give custody legs (`FMT-CUSTODY-1`, v1).
+pub const GIVE_LEG_DIGEST_DOMAIN: &[u8] = b"fdcare.custody.give-leg/v1\0";
+
+/// Canonical BLAKE3 domain separator for signed Receive custody legs (`FMT-CUSTODY-1`, v1).
+pub const RECEIVE_LEG_DIGEST_DOMAIN: &[u8] = b"fdcare.custody.receive-leg/v1\0";
+
 // ============================================================================
 // Structured Non-PII Trace Sink (INV-P10)
 // ============================================================================
@@ -284,6 +290,15 @@ pub enum CustodyRefusal {
     RightToControlObjectionOpen { detail: String },
     /// `FDCARE-REF-129` (`OpenIdentityDiscrepancy`, exit `3`).
     OpenIdentityDiscrepancy { unit: RemainsUnitId, detail: String },
+    /// `FDCARE-REF-342` (`PacketChangedAfterHumanAct`, family `AUTH-STALE`, exit `6`, §27.17):
+    /// custody leg content was modified after signing/digesting (stored `leg_digest` does not
+    /// match the canonical domain-separated BLAKE3 digest over all leg fields).
+    PacketChangedAfterHumanAct {
+        unit: RemainsUnitId,
+        expected_digest: Digest32,
+        actual_digest: Digest32,
+        detail: String,
+    },
     /// `FDCARE-REF-750` (`ConsumedUnitReused`, exit `3`).
     ConsumedUnitReused {
         unit: RemainsUnitId,
@@ -307,6 +322,7 @@ impl CustodyRefusal {
             Self::DecedentCustodyUnknown { .. } => 127,
             Self::RightToControlObjectionOpen { .. } => 128,
             Self::OpenIdentityDiscrepancy { .. } => 129,
+            Self::PacketChangedAfterHumanAct { .. } => 342,
             Self::ConsumedUnitReused { .. } => 750,
             Self::LineageIncomplete { .. } => 754,
         }
@@ -314,7 +330,10 @@ impl CustodyRefusal {
 
     #[must_use]
     pub const fn exit_code(&self) -> u8 {
-        3
+        match self {
+            Self::PacketChangedAfterHumanAct { .. } => 6,
+            _ => 3,
+        }
     }
 
     /// Resolve the canonical catalog [`Refusal`] backed by `RefusalCatalog::embedded_m0()`.
@@ -325,7 +344,8 @@ impl CustodyRefusal {
             Self::DecedentCustodyUnknown { .. }
             | Self::RightToControlObjectionOpen { .. }
             | Self::OpenIdentityDiscrepancy { .. }
-            | Self::DispositionMethodNotLawful { .. } => RefusalBasis::LicensedAct {
+            | Self::DispositionMethodNotLawful { .. }
+            | Self::PacketChangedAfterHumanAct { .. } => RefusalBasis::LicensedAct {
                 class: "ReservedHumanAct".to_owned(),
             },
             _ => RefusalBasis::EpistemicRule {
@@ -384,6 +404,17 @@ impl fmt::Display for CustodyRefusal {
             Self::OpenIdentityDiscrepancy { unit, detail } => {
                 write!(f, "OpenIdentityDiscrepancy on {unit}: {detail}")
             }
+            Self::PacketChangedAfterHumanAct {
+                unit,
+                expected_digest,
+                actual_digest,
+                detail,
+            } => write!(
+                f,
+                "PacketChangedAfterHumanAct on {unit} (expected={}, actual={}): {detail}",
+                expected_digest.to_hex(),
+                actual_digest.to_hex()
+            ),
             Self::ConsumedUnitReused { unit, consumed_by } => {
                 write!(f, "ConsumedUnitReused: {unit} already consumed by {consumed_by}")
             }
@@ -839,6 +870,26 @@ impl SignedGiveLeg {
     pub fn performed_act(&self) -> &KindedPerformedActRef<CustodyTransfer> {
         &self.act
     }
+
+    /// Canonical domain-separated BLAKE3 digest over every field of this sealed Give leg,
+    /// including the performed `CustodyTransfer` act digest.
+    #[must_use]
+    pub fn canonical_digest(&self) -> Digest32 {
+        let mut buf = Vec::with_capacity(224);
+        buf.extend_from_slice(GIVE_LEG_DIGEST_DOMAIN);
+        buf.extend_from_slice(&self.unit.as_u64().to_le_bytes());
+        buf.extend_from_slice(&self.occurrence.as_u64().to_le_bytes());
+        encode_len_prefixed_str(&mut buf, self.from_role.as_str());
+        encode_len_prefixed_str(&mut buf, self.to_role.as_str());
+        buf.extend_from_slice(self.tag.as_digest().as_bytes());
+        buf.extend_from_slice(&self.from_location.site.as_u64().to_le_bytes());
+        buf.extend_from_slice(&self.from_location.bay.as_u64().to_le_bytes());
+        buf.push(u8::from(self.from_location.refrigerated));
+        buf.extend_from_slice(&self.signed_at.as_micros().to_le_bytes());
+        buf.extend_from_slice(&self.countersign_by.as_micros().to_le_bytes());
+        buf.extend_from_slice(self.act.digest().as_bytes());
+        Digest32::blake3(&buf)
+    }
 }
 
 /// Sealed, signed **Receive** leg backed by a performed `CustodyTransfer` act (`INV-CUST-2`).
@@ -926,6 +977,25 @@ impl SignedReceiveLeg {
     #[must_use]
     pub fn performed_act(&self) -> &KindedPerformedActRef<CustodyTransfer> {
         &self.act
+    }
+
+    /// Canonical domain-separated BLAKE3 digest over every field of this sealed Receive leg,
+    /// including the performed `CustodyTransfer` act digest.
+    #[must_use]
+    pub fn canonical_digest(&self) -> Digest32 {
+        let mut buf = Vec::with_capacity(224);
+        buf.extend_from_slice(RECEIVE_LEG_DIGEST_DOMAIN);
+        buf.extend_from_slice(&self.unit.as_u64().to_le_bytes());
+        buf.extend_from_slice(&self.occurrence.as_u64().to_le_bytes());
+        encode_len_prefixed_str(&mut buf, self.from_role.as_str());
+        encode_len_prefixed_str(&mut buf, self.to_role.as_str());
+        buf.extend_from_slice(self.tag.as_digest().as_bytes());
+        buf.extend_from_slice(&self.to_location.site.as_u64().to_le_bytes());
+        buf.extend_from_slice(&self.to_location.bay.as_u64().to_le_bytes());
+        buf.push(u8::from(self.to_location.refrigerated));
+        buf.extend_from_slice(&self.signed_at.as_micros().to_le_bytes());
+        buf.extend_from_slice(self.act.digest().as_bytes());
+        Digest32::blake3(&buf)
     }
 }
 
@@ -1755,6 +1825,10 @@ pub enum BilateralCustodyState {
 }
 
 /// Ledger-recorded Give leg evidence (`FMT-CUSTODY-1`, Leg 1 of 2).
+///
+/// `leg_digest` MUST equal [`Self::canonical_digest`] (domain-separated BLAKE3 over every leg
+/// field except `leg_digest` itself). Any post-signing field alteration is refused with
+/// `FDCARE-REF-342` (`PacketChangedAfterHumanAct`, exit `6`, §27.17).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct GiveLegEvidence {
     pub unit: RemainsUnitId,
@@ -1768,7 +1842,75 @@ pub struct GiveLegEvidence {
     pub leg_digest: Digest32,
 }
 
+impl GiveLegEvidence {
+    /// Construct a canonically digested Give leg binding every leg field into `leg_digest`.
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn new_signed(
+        unit: RemainsUnitId,
+        occurrence: OccurrenceId,
+        from_role: RoleId,
+        to_role: RoleId,
+        tag: TagDigest,
+        from_location: CustodyLocation,
+        signed_at: DcInstant,
+        countersign_by: DcInstant,
+    ) -> Self {
+        let mut leg = Self {
+            unit,
+            occurrence,
+            from_role,
+            to_role,
+            tag,
+            from_location,
+            signed_at,
+            countersign_by,
+            leg_digest: Digest32::from_bytes([0u8; 32]),
+        };
+        leg.leg_digest = leg.canonical_digest();
+        leg
+    }
+
+    /// Compute the canonical domain-separated BLAKE3 digest over every Give leg field except
+    /// `leg_digest` itself.
+    #[must_use]
+    pub fn canonical_digest(&self) -> Digest32 {
+        let mut buf = Vec::with_capacity(192);
+        buf.extend_from_slice(GIVE_LEG_DIGEST_DOMAIN);
+        buf.extend_from_slice(&self.unit.as_u64().to_le_bytes());
+        buf.extend_from_slice(&self.occurrence.as_u64().to_le_bytes());
+        encode_len_prefixed_str(&mut buf, self.from_role.as_str());
+        encode_len_prefixed_str(&mut buf, self.to_role.as_str());
+        buf.extend_from_slice(self.tag.as_digest().as_bytes());
+        buf.extend_from_slice(&self.from_location.site.as_u64().to_le_bytes());
+        buf.extend_from_slice(&self.from_location.bay.as_u64().to_le_bytes());
+        buf.push(u8::from(self.from_location.refrigerated));
+        buf.extend_from_slice(&self.signed_at.as_micros().to_le_bytes());
+        buf.extend_from_slice(&self.countersign_by.as_micros().to_le_bytes());
+        Digest32::blake3(&buf)
+    }
+
+    /// Verify that `self.leg_digest` matches [`Self::canonical_digest`]; refuses
+    /// `FDCARE-REF-342` (`PacketChangedAfterHumanAct`, exit `6`) on any content alteration.
+    pub fn verify_digest(&self) -> Result<(), CustodyRefusal> {
+        let recomputed = self.canonical_digest();
+        if self.leg_digest != recomputed {
+            return Err(CustodyRefusal::PacketChangedAfterHumanAct {
+                unit: self.unit,
+                expected_digest: recomputed,
+                actual_digest: self.leg_digest,
+                detail: "Give leg digest does not match canonical digest of leg fields".to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
 /// Ledger-recorded Receive leg evidence (`FMT-CUSTODY-1`, Leg 2 of 2).
+///
+/// `leg_digest` MUST equal [`Self::canonical_digest`] (domain-separated BLAKE3 over every leg
+/// field except `leg_digest` itself, including `give_leg_digest`). Any post-signing field
+/// alteration is refused with `FDCARE-REF-342` (`PacketChangedAfterHumanAct`, exit `6`, §27.17).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ReceiveLegEvidence {
     pub unit: RemainsUnitId,
@@ -1782,6 +1924,78 @@ pub struct ReceiveLegEvidence {
     pub leg_digest: Digest32,
 }
 
+impl ReceiveLegEvidence {
+    /// Construct a canonically digested Receive leg binding every leg field (including
+    /// `give_leg_digest`) into `leg_digest`.
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn new_signed(
+        unit: RemainsUnitId,
+        occurrence: OccurrenceId,
+        from_role: RoleId,
+        to_role: RoleId,
+        tag: TagDigest,
+        to_location: CustodyLocation,
+        signed_at: DcInstant,
+        give_leg_digest: Digest32,
+    ) -> Self {
+        let mut leg = Self {
+            unit,
+            occurrence,
+            from_role,
+            to_role,
+            tag,
+            to_location,
+            signed_at,
+            give_leg_digest,
+            leg_digest: Digest32::from_bytes([0u8; 32]),
+        };
+        leg.leg_digest = leg.canonical_digest();
+        leg
+    }
+
+    /// Compute the canonical domain-separated BLAKE3 digest over every Receive leg field except
+    /// `leg_digest` itself.
+    #[must_use]
+    pub fn canonical_digest(&self) -> Digest32 {
+        let mut buf = Vec::with_capacity(224);
+        buf.extend_from_slice(RECEIVE_LEG_DIGEST_DOMAIN);
+        buf.extend_from_slice(&self.unit.as_u64().to_le_bytes());
+        buf.extend_from_slice(&self.occurrence.as_u64().to_le_bytes());
+        encode_len_prefixed_str(&mut buf, self.from_role.as_str());
+        encode_len_prefixed_str(&mut buf, self.to_role.as_str());
+        buf.extend_from_slice(self.tag.as_digest().as_bytes());
+        buf.extend_from_slice(&self.to_location.site.as_u64().to_le_bytes());
+        buf.extend_from_slice(&self.to_location.bay.as_u64().to_le_bytes());
+        buf.push(u8::from(self.to_location.refrigerated));
+        buf.extend_from_slice(&self.signed_at.as_micros().to_le_bytes());
+        buf.extend_from_slice(self.give_leg_digest.as_bytes());
+        Digest32::blake3(&buf)
+    }
+
+    /// Verify that `self.leg_digest` matches [`Self::canonical_digest`]; refuses
+    /// `FDCARE-REF-342` (`PacketChangedAfterHumanAct`, exit `6`) on any content alteration.
+    pub fn verify_digest(&self) -> Result<(), CustodyRefusal> {
+        let recomputed = self.canonical_digest();
+        if self.leg_digest != recomputed {
+            return Err(CustodyRefusal::PacketChangedAfterHumanAct {
+                unit: self.unit,
+                expected_digest: recomputed,
+                actual_digest: self.leg_digest,
+                detail: "Receive leg digest does not match canonical digest of leg fields"
+                    .to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+fn encode_len_prefixed_str(out: &mut Vec<u8>, s: &str) {
+    let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(s.as_bytes());
+}
+
 /// Validated two-leg transfer bundle combining matching Give + Receive leg evidence.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BilateralLegPair {
@@ -1790,9 +2004,12 @@ pub struct BilateralLegPair {
 }
 
 impl BilateralLegPair {
-    /// Pair and validate both legs; refuses single-leg, out-of-order, mismatched counterparty,
-    /// expired countersign window (`126`), or dual tag mismatch (`121`).
+    /// Pair and validate both legs; refuses tampered leg digests (`342`), single-leg,
+    /// out-of-order, mismatched counterparty, expired countersign window (`126`), or dual tag
+    /// mismatch (`121`).
     pub fn pair(give: GiveLegEvidence, receive: ReceiveLegEvidence) -> Result<Self, CustodyRefusal> {
+        give.verify_digest()?;
+        receive.verify_digest()?;
         if give.unit != receive.unit {
             return Err(CustodyRefusal::UnilateralCustodyLeg {
                 unit: give.unit,
@@ -1980,6 +2197,16 @@ impl BilateralCustodyLedger {
         give: GiveLegEvidence,
         sink: &mut dyn CustodyTraceSink,
     ) -> Result<(), CustodyRefusal> {
+        if let Err(err) = give.verify_digest() {
+            sink.emit(CustodyTraceEvent {
+                event: "custody_give_tamper_refused",
+                subject: give.unit.to_string(),
+                digest: give.leg_digest,
+                refusal_code: Some(err.code()),
+                detail: err.to_string(),
+            });
+            return Err(err);
+        }
         if give.from_role == give.to_role {
             return Err(CustodyRefusal::UnilateralCustodyLeg {
                 unit: give.unit,
@@ -2100,6 +2327,16 @@ impl BilateralCustodyLedger {
         receive: ReceiveLegEvidence,
         sink: &mut dyn CustodyTraceSink,
     ) -> Result<(), CustodyRefusal> {
+        if let Err(err) = receive.verify_digest() {
+            sink.emit(CustodyTraceEvent {
+                event: "custody_receive_tamper_refused",
+                subject: receive.unit.to_string(),
+                digest: receive.leg_digest,
+                refusal_code: Some(err.code()),
+                detail: err.to_string(),
+            });
+            return Err(err);
+        }
         let next_disc = self.next_discrepancy_id;
         let Some(rec) = self.units.get_mut(&receive.unit) else {
             return Err(CustodyRefusal::LineageIncomplete {
@@ -3219,8 +3456,6 @@ mod tests {
         let t2 = DcInstant::from_micros(t1.as_micros() + MICROS_PER_HOUR);
         let t_win = DcInstant::from_micros(t1.as_micros() + 4 * MICROS_PER_HOUR);
         let occ = OccurrenceId::mint(9001);
-        let give_dig = Digest32::blake3(b"give-leg-1");
-        let recv_dig = Digest32::blake3(b"recv-leg-1");
 
         ledger
             .intake_unit(
@@ -3236,18 +3471,29 @@ mod tests {
             )
             .expect("intake");
 
-        // Negative 1 (legs out of order): Receive submitted before any Give leg -> refuses 126.
-        let early_recv = ReceiveLegEvidence {
+        let give_leg = GiveLegEvidence::new_signed(
             unit,
-            occurrence: occ,
-            from_role: giver.clone(),
-            to_role: receiver.clone(),
-            tag: sample_tag(1),
-            to_location: loc_b,
-            signed_at: t2,
-            give_leg_digest: give_dig,
-            leg_digest: recv_dig,
-        };
+            occ,
+            giver.clone(),
+            receiver.clone(),
+            sample_tag(1),
+            loc_a,
+            t1,
+            t_win,
+        );
+        let give_dig = give_leg.leg_digest;
+
+        // Negative 1 (legs out of order): canonically signed Receive submitted before any Give leg -> refuses 126.
+        let early_recv = ReceiveLegEvidence::new_signed(
+            unit,
+            occ,
+            giver.clone(),
+            receiver.clone(),
+            sample_tag(1),
+            loc_b,
+            t2,
+            give_dig,
+        );
         let err_oob = ledger
             .record_receive_leg(early_recv, &mut sink)
             .expect_err("Receive without Give must refuse 126");
@@ -3255,17 +3501,6 @@ mod tests {
 
         // Open Give leg (Leg 1 of 2): per F-DC-1, custody does NOT transfer yet —
         // giver stays accountable, loc_a stays occupied, clock stays running, conservation holds!
-        let give_leg = GiveLegEvidence {
-            unit,
-            occurrence: occ,
-            from_role: giver.clone(),
-            to_role: receiver.clone(),
-            tag: sample_tag(1),
-            from_location: loc_a,
-            signed_at: t1,
-            countersign_by: t_win,
-            leg_digest: give_dig,
-        };
         ledger
             .record_give_leg(give_leg.clone(), &mut sink)
             .expect("open Give leg");
@@ -3283,17 +3518,16 @@ mod tests {
         }
 
         // Negative 2 (mismatched counterparty): Receive from wrong receiver -> refuses 126.
-        let bad_counterparty = ReceiveLegEvidence {
+        let bad_counterparty = ReceiveLegEvidence::new_signed(
             unit,
-            occurrence: occ,
-            from_role: giver.clone(),
-            to_role: intruder,
-            tag: sample_tag(1),
-            to_location: loc_b,
-            signed_at: t2,
-            give_leg_digest: give_dig,
-            leg_digest: Digest32::blake3(b"recv-bad-cp"),
-        };
+            occ,
+            giver.clone(),
+            intruder,
+            sample_tag(1),
+            loc_b,
+            t2,
+            give_dig,
+        );
         assert_eq!(
             ledger
                 .record_receive_leg(bad_counterparty, &mut sink)
@@ -3303,17 +3537,16 @@ mod tests {
         );
 
         // Negative 3 (legs out of order in time): Receive timestamp < Give timestamp -> refuses 126.
-        let inverted_time = ReceiveLegEvidence {
+        let inverted_time = ReceiveLegEvidence::new_signed(
             unit,
-            occurrence: occ,
-            from_role: giver.clone(),
-            to_role: receiver.clone(),
-            tag: sample_tag(1),
-            to_location: loc_b,
-            signed_at: t0,
-            give_leg_digest: give_dig,
-            leg_digest: Digest32::blake3(b"recv-inverted-time"),
-        };
+            occ,
+            giver.clone(),
+            receiver.clone(),
+            sample_tag(1),
+            loc_b,
+            t0,
+            give_dig,
+        );
         assert_eq!(
             ledger
                 .record_receive_leg(inverted_time, &mut sink)
@@ -3322,18 +3555,17 @@ mod tests {
             126
         );
 
-        // Negative 4 (single-leg pair rejected at constructor, and mismatched tag rejected 121):
-        let bad_tag_recv = ReceiveLegEvidence {
+        // Negative 4 (dual TagDigest mismatch -> refuses 121):
+        let bad_tag_recv = ReceiveLegEvidence::new_signed(
             unit,
-            occurrence: occ,
-            from_role: giver.clone(),
-            to_role: receiver.clone(),
-            tag: sample_tag(99),
-            to_location: loc_b,
-            signed_at: t2,
-            give_leg_digest: give_dig,
-            leg_digest: Digest32::blake3(b"recv-bad-tag"),
-        };
+            occ,
+            giver.clone(),
+            receiver.clone(),
+            sample_tag(99),
+            loc_b,
+            t2,
+            give_dig,
+        );
         assert_eq!(
             BilateralLegPair::pair(give_leg, bad_tag_recv)
                 .expect_err("dual TagDigest mismatch must refuse 121")
@@ -3341,24 +3573,269 @@ mod tests {
             121
         );
 
-        // Positive: matching Receive leg completes the bilateral two-leg transfer!
-        let ok_recv = ReceiveLegEvidence {
+        // Positive: matching canonically signed Receive leg completes the bilateral two-leg transfer!
+        let ok_recv = ReceiveLegEvidence::new_signed(
             unit,
-            occurrence: occ,
-            from_role: giver,
-            to_role: receiver.clone(),
-            tag: sample_tag(1),
-            to_location: loc_b,
-            signed_at: t2,
-            give_leg_digest: give_dig,
-            leg_digest: recv_dig,
-        };
+            occ,
+            giver,
+            receiver.clone(),
+            sample_tag(1),
+            loc_b,
+            t2,
+            give_dig,
+        );
         ledger
             .record_receive_leg(ok_recv, &mut sink)
             .expect("matching Receive leg completes transfer");
         let tracked = ledger.units.get(&unit).expect("unit present");
         assert_eq!(
             tracked.state,
+            BilateralCustodyState::InCustody {
+                holder: receiver,
+                location: loc_b,
+            }
+        );
+    }
+
+    #[test]
+    fn tampered_give_and_receive_leg_fields_all_refuse_342() {
+        let mut ledger = BilateralCustodyLedger::new();
+        let mut sink = VecCustodyTraceSink::new();
+        let unit = RemainsUnitId::mint(555);
+        let case_id = ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(555));
+        let giver = sample_role("licensed_director");
+        let receiver = sample_role("crematory_operator");
+        let alt_role = sample_role("alternate_operator");
+        let loc_a = sample_loc(10, 1, true);
+        let loc_b = sample_loc(10, 2, true);
+        let t0 = DcInstant::from_micros(1_700_000_000_000_000);
+        let t1 = DcInstant::from_micros(t0.as_micros() + MICROS_PER_HOUR);
+        let t2 = DcInstant::from_micros(t1.as_micros() + MICROS_PER_HOUR);
+        let t_win = DcInstant::from_micros(t1.as_micros() + 4 * MICROS_PER_HOUR);
+        let occ = OccurrenceId::mint(9555);
+
+        ledger
+            .intake_unit(
+                unit,
+                sample_decedent(55),
+                case_id,
+                RemainsForm::Body,
+                sample_tag(55),
+                giver.clone(),
+                loc_a,
+                t0,
+                &mut sink,
+            )
+            .expect("intake");
+
+        let valid_give = GiveLegEvidence::new_signed(
+            unit,
+            occ,
+            giver.clone(),
+            receiver.clone(),
+            sample_tag(55),
+            loc_a,
+            t1,
+            t_win,
+        );
+        let valid_recv = ReceiveLegEvidence::new_signed(
+            unit,
+            occ,
+            giver.clone(),
+            receiver.clone(),
+            sample_tag(55),
+            loc_b,
+            t2,
+            valid_give.leg_digest,
+        );
+
+        // Positive control: canonical digests pass verify_digest and BilateralLegPair::pair.
+        assert!(valid_give.verify_digest().is_ok());
+        assert!(valid_recv.verify_digest().is_ok());
+        assert!(BilateralLegPair::pair(valid_give.clone(), valid_recv.clone()).is_ok());
+
+        // Mutate EVERY field of GiveLegEvidence after digesting (keeping old leg_digest):
+        let give_mutations: [(&str, GiveLegEvidence); 11] = [
+            ("give.unit", {
+                let mut g = valid_give.clone();
+                g.unit = RemainsUnitId::mint(999);
+                g
+            }),
+            ("give.occurrence", {
+                let mut g = valid_give.clone();
+                g.occurrence = OccurrenceId::mint(9999);
+                g
+            }),
+            ("give.from_role", {
+                let mut g = valid_give.clone();
+                g.from_role = alt_role.clone();
+                g
+            }),
+            ("give.to_role", {
+                let mut g = valid_give.clone();
+                g.to_role = alt_role.clone();
+                g
+            }),
+            ("give.tag", {
+                let mut g = valid_give.clone();
+                g.tag = sample_tag(99);
+                g
+            }),
+            ("give.from_location.site", {
+                let mut g = valid_give.clone();
+                g.from_location.site = SiteId::mint(99);
+                g
+            }),
+            ("give.from_location.bay", {
+                let mut g = valid_give.clone();
+                g.from_location.bay = ResourceId::mint(99);
+                g
+            }),
+            ("give.from_location.refrigerated", {
+                let mut g = valid_give.clone();
+                g.from_location.refrigerated = !g.from_location.refrigerated;
+                g
+            }),
+            ("give.signed_at", {
+                let mut g = valid_give.clone();
+                g.signed_at = DcInstant::from_micros(g.signed_at.as_micros() + 1);
+                g
+            }),
+            ("give.countersign_by", {
+                let mut g = valid_give.clone();
+                g.countersign_by = DcInstant::from_micros(g.countersign_by.as_micros() + 1);
+                g
+            }),
+            ("give.leg_digest_forged", {
+                let mut g = valid_give.clone();
+                g.leg_digest = Digest32::blake3(b"caller-supplied-forged-give-digest");
+                g
+            }),
+        ];
+
+        for (label, tampered_give) in give_mutations {
+            let err_v = tampered_give
+                .verify_digest()
+                .expect_err("tampered Give must fail verify_digest");
+            assert_eq!(err_v.code(), 342, "{label}: verify_digest must refuse 342");
+            assert_eq!(err_v.exit_code(), 6, "{label}: exit code must be 6");
+            let cat = err_v.to_catalog_refusal().expect("catalog refusal for 342");
+            assert_eq!(cat.code().as_u16(), 342);
+            assert_eq!(cat.exit().as_u8(), 6);
+
+            let err_p = BilateralLegPair::pair(tampered_give.clone(), valid_recv.clone())
+                .expect_err("tampered Give must fail BilateralLegPair::pair");
+            assert_eq!(err_p.code(), 342, "{label}: pair must refuse 342");
+
+            let err_l = ledger
+                .record_give_leg(tampered_give, &mut sink)
+                .expect_err("tampered Give must fail record_give_leg");
+            assert_eq!(err_l.code(), 342, "{label}: record_give_leg must refuse 342");
+        }
+        // Ledger state MUST remain untouched InCustody at giver/loc_a after all 11 tamper attempts!
+        assert_eq!(
+            ledger.units.get(&unit).expect("unit").state,
+            BilateralCustodyState::InCustody {
+                holder: giver.clone(),
+                location: loc_a,
+            }
+        );
+
+        // Now record the valid Give leg cleanly, then tamper EVERY field of ReceiveLegEvidence!
+        ledger
+            .record_give_leg(valid_give.clone(), &mut sink)
+            .expect("valid Give leg opens InTransfer");
+
+        let recv_mutations: [(&str, ReceiveLegEvidence); 11] = [
+            ("recv.unit", {
+                let mut r = valid_recv.clone();
+                r.unit = RemainsUnitId::mint(999);
+                r
+            }),
+            ("recv.occurrence", {
+                let mut r = valid_recv.clone();
+                r.occurrence = OccurrenceId::mint(9999);
+                r
+            }),
+            ("recv.from_role", {
+                let mut r = valid_recv.clone();
+                r.from_role = alt_role.clone();
+                r
+            }),
+            ("recv.to_role", {
+                let mut r = valid_recv.clone();
+                r.to_role = alt_role;
+                r
+            }),
+            ("recv.tag", {
+                let mut r = valid_recv.clone();
+                r.tag = sample_tag(99);
+                r
+            }),
+            ("recv.to_location.site", {
+                let mut r = valid_recv.clone();
+                r.to_location.site = SiteId::mint(99);
+                r
+            }),
+            ("recv.to_location.bay", {
+                let mut r = valid_recv.clone();
+                r.to_location.bay = ResourceId::mint(99);
+                r
+            }),
+            ("recv.to_location.refrigerated", {
+                let mut r = valid_recv.clone();
+                r.to_location.refrigerated = !r.to_location.refrigerated;
+                r
+            }),
+            ("recv.signed_at", {
+                let mut r = valid_recv.clone();
+                r.signed_at = DcInstant::from_micros(r.signed_at.as_micros() + 1);
+                r
+            }),
+            ("recv.give_leg_digest", {
+                let mut r = valid_recv.clone();
+                r.give_leg_digest = Digest32::blake3(b"different-give-digest");
+                r
+            }),
+            ("recv.leg_digest_forged", {
+                let mut r = valid_recv.clone();
+                r.leg_digest = Digest32::blake3(b"caller-supplied-forged-recv-digest");
+                r
+            }),
+        ];
+
+        for (label, tampered_recv) in recv_mutations {
+            let err_v = tampered_recv
+                .verify_digest()
+                .expect_err("tampered Receive must fail verify_digest");
+            assert_eq!(err_v.code(), 342, "{label}: verify_digest must refuse 342");
+            assert_eq!(err_v.exit_code(), 6, "{label}: exit code must be 6");
+
+            let err_p = BilateralLegPair::pair(valid_give.clone(), tampered_recv.clone())
+                .expect_err("tampered Receive must fail BilateralLegPair::pair");
+            assert_eq!(err_p.code(), 342, "{label}: pair must refuse 342");
+
+            let err_l = ledger
+                .record_receive_leg(tampered_recv, &mut sink)
+                .expect_err("tampered Receive must fail record_receive_leg");
+            assert_eq!(err_l.code(), 342, "{label}: record_receive_leg must refuse 342");
+        }
+        // Unit MUST still be in InTransfer (giver still accountable) after all 11 Receive tamper attempts!
+        assert!(matches!(
+            ledger.units.get(&unit).expect("unit").state,
+            BilateralCustodyState::InTransfer { .. }
+        ));
+        assert_eq!(
+            ledger.units.get(&unit).expect("unit").accountable_holder(),
+            Some(&giver)
+        );
+
+        // Positive completion: valid canonically digested Receive leg moves custody to receiver/loc_b!
+        ledger
+            .record_receive_leg(valid_recv, &mut sink)
+            .expect("valid Receive leg completes transfer");
+        assert_eq!(
+            ledger.units.get(&unit).expect("unit").state,
             BilateralCustodyState::InCustody {
                 holder: receiver,
                 location: loc_b,
@@ -3398,17 +3875,16 @@ mod tests {
         // Open Give leg (awaiting Receive): F-DC-1 keeps accountable holder, occupancy=1, clock running.
         ledger
             .record_give_leg(
-                GiveLegEvidence {
+                GiveLegEvidence::new_signed(
                     unit,
-                    occurrence: OccurrenceId::mint(9002),
-                    from_role: giver.clone(),
-                    to_role: receiver,
-                    tag: sample_tag(2),
-                    from_location: loc_a,
-                    signed_at: t1,
-                    countersign_by: t_win,
-                    leg_digest: Digest32::blake3(b"open-give-601"),
-                },
+                    OccurrenceId::mint(9002),
+                    giver.clone(),
+                    receiver,
+                    sample_tag(2),
+                    loc_a,
+                    t1,
+                    t_win,
+                ),
                 &mut sink,
             )
             .expect("open give");
@@ -3444,17 +3920,16 @@ mod tests {
         ));
         let err_127 = ledger
             .record_give_leg(
-                GiveLegEvidence {
+                GiveLegEvidence::new_signed(
                     unit,
-                    occurrence: OccurrenceId::mint(9003),
-                    from_role: giver,
-                    to_role: sample_role("next_role"),
-                    tag: sample_tag(2),
-                    from_location: loc_a,
-                    signed_at: t_past,
-                    countersign_by: DcInstant::from_micros(t_past.as_micros() + MICROS_PER_HOUR),
-                    leg_digest: Digest32::blake3(b"blocked-after-unknown"),
-                },
+                    OccurrenceId::mint(9003),
+                    giver,
+                    sample_role("next_role"),
+                    sample_tag(2),
+                    loc_a,
+                    t_past,
+                    DcInstant::from_micros(t_past.as_micros() + MICROS_PER_HOUR),
+                ),
                 &mut sink,
             )
             .expect_err("CustodyUnknown must refuse 127");

@@ -319,37 +319,35 @@ fn gate_custody_00_e2e_s0_s1_s2_kats_two_leg_and_ka_dc_8() {
     assert_eq!(r_init.active_units, 3);
     assert_eq!(r_init.residual, 0);
 
-    // Negative controls on BilateralLegPair & ledger:
+    // Negative controls on BilateralLegPair & ledger (canonically digested for 126/121 tests,
+    // plus post-digest tamper checks refusing 342 PacketChangedAfterHumanAct exit 6):
     let t1 = DcInstant::from_micros(t0.as_micros() + MICROS_PER_HOUR);
     let t2 = DcInstant::from_micros(t1.as_micros() + MICROS_PER_HOUR);
     let t_win = DcInstant::from_micros(t1.as_micros() + 3 * MICROS_PER_HOUR);
     let t_late = DcInstant::from_micros(t_win.as_micros() + MICROS_PER_HOUR);
     let occ1 = OccurrenceId::mint(7101);
-    let give1_dig = Digest32::blake3(b"gate-give-1");
-    let recv1_dig = Digest32::blake3(b"gate-recv-1");
 
-    let give1 = GiveLegEvidence {
-        unit: u1,
-        occurrence: occ1,
-        from_role: giver.clone(),
-        to_role: receiver.clone(),
-        tag: tag(1),
-        from_location: loc_a,
-        signed_at: t1,
-        countersign_by: t_win,
-        leg_digest: give1_dig,
-    };
-    let recv1 = ReceiveLegEvidence {
-        unit: u1,
-        occurrence: occ1,
-        from_role: giver.clone(),
-        to_role: receiver.clone(),
-        tag: tag(1),
-        to_location: loc_b,
-        signed_at: t2,
-        give_leg_digest: give1_dig,
-        leg_digest: recv1_dig,
-    };
+    let give1 = GiveLegEvidence::new_signed(
+        u1,
+        occ1,
+        giver.clone(),
+        receiver.clone(),
+        tag(1),
+        loc_a,
+        t1,
+        t_win,
+    );
+    let give1_dig = give1.leg_digest;
+    let recv1 = ReceiveLegEvidence::new_signed(
+        u1,
+        occ1,
+        giver.clone(),
+        receiver.clone(),
+        tag(1),
+        loc_b,
+        t2,
+        give1_dig,
+    );
 
     // 4a. Receive before Give -> 126.
     assert_eq!(
@@ -357,43 +355,110 @@ fn gate_custody_00_e2e_s0_s1_s2_kats_two_leg_and_ka_dc_8() {
         126
     );
     // 4b. Self-transfer -> 126.
-    let mut self_give = give1.clone();
-    self_give.to_role = giver.clone();
+    let self_give = GiveLegEvidence::new_signed(
+        u1,
+        occ1,
+        giver.clone(),
+        giver.clone(),
+        tag(1),
+        loc_a,
+        t1,
+        t_win,
+    );
     assert_eq!(
         ledger.record_give_leg(self_give, &mut sink).expect_err("self-transfer").code(),
         126
     );
     // 4c. Inverted timestamp -> 126.
-    let mut early_recv = recv1.clone();
-    early_recv.signed_at = t0;
+    let early_recv = ReceiveLegEvidence::new_signed(
+        u1,
+        occ1,
+        giver.clone(),
+        receiver.clone(),
+        tag(1),
+        loc_b,
+        t0,
+        give1_dig,
+    );
     assert_eq!(
         BilateralLegPair::pair(give1.clone(), early_recv).expect_err("inverted time").code(),
         126
     );
     // 4d. Past countersign_by -> 126.
-    let mut late_recv = recv1.clone();
-    late_recv.signed_at = t_late;
+    let late_recv = ReceiveLegEvidence::new_signed(
+        u1,
+        occ1,
+        giver.clone(),
+        receiver.clone(),
+        tag(1),
+        loc_b,
+        t_late,
+        give1_dig,
+    );
     assert_eq!(
         BilateralLegPair::pair(give1.clone(), late_recv).expect_err("late recv").code(),
         126
     );
     // 4e. Mismatched counterparty -> 126.
-    let mut wrong_cp = recv1.clone();
-    wrong_cp.to_role = stranger;
+    let wrong_cp = ReceiveLegEvidence::new_signed(
+        u1,
+        occ1,
+        giver.clone(),
+        stranger.clone(),
+        tag(1),
+        loc_b,
+        t2,
+        give1_dig,
+    );
     assert_eq!(
         BilateralLegPair::pair(give1.clone(), wrong_cp).expect_err("wrong cp").code(),
         126
     );
     // 4f. Dual TagDigest mismatch -> 121.
-    let mut bad_tag = recv1.clone();
-    bad_tag.tag = tag(99);
+    let bad_tag = ReceiveLegEvidence::new_signed(
+        u1,
+        occ1,
+        giver.clone(),
+        receiver.clone(),
+        tag(99),
+        loc_b,
+        t2,
+        give1_dig,
+    );
     assert_eq!(
         BilateralLegPair::pair(give1.clone(), bad_tag).expect_err("tag mismatch").code(),
         121
     );
 
+    // 4f-bis. Post-digest field tamper checks across EVERY mutable field of Give (11) & Receive (11):
+    // every mutation keeping the prior leg_digest MUST refuse 342 (PacketChangedAfterHumanAct, exit 6).
+    let tampered_gives: [(&str, GiveLegEvidence); 11] = [
+        ("give.unit", { let mut g = give1.clone(); g.unit = u2; g }),
+        ("give.occurrence", { let mut g = give1.clone(); g.occurrence = OccurrenceId::mint(9991); g }),
+        ("give.from_role", { let mut g = give1.clone(); g.from_role = stranger.clone(); g }),
+        ("give.to_role", { let mut g = give1.clone(); g.to_role = stranger.clone(); g }),
+        ("give.tag", { let mut g = give1.clone(); g.tag = tag(88); g }),
+        ("give.from_location.site", { let mut g = give1.clone(); g.from_location.site = SiteId::mint(88); g }),
+        ("give.from_location.bay", { let mut g = give1.clone(); g.from_location.bay = ResourceId::mint(88); g }),
+        ("give.from_location.refrigerated", { let mut g = give1.clone(); g.from_location.refrigerated = !g.from_location.refrigerated; g }),
+        ("give.signed_at", { let mut g = give1.clone(); g.signed_at = t2; g }),
+        ("give.countersign_by", { let mut g = give1.clone(); g.countersign_by = t_late; g }),
+        ("give.leg_digest", { let mut g = give1.clone(); g.leg_digest = Digest32::blake3(b"tampered-give"); g }),
+    ];
+    for (label, tg) in tampered_gives {
+        let err = ledger
+            .record_give_leg(tg.clone(), &mut sink)
+            .expect_err("tampered Give must refuse 342");
+        assert_eq!(err.code(), 342, "{label} must refuse 342 (log: {log_display})");
+        assert_eq!(err.exit_code(), 6, "{label} must exit 6 (log: {log_display})");
+        assert_eq!(
+            BilateralLegPair::pair(tg, recv1.clone()).expect_err("pair tamper").code(),
+            342
+        );
+    }
+
     // 4g. Open Give leg keeps holder=giver, occupancy=3, open_legs_accounted=1, and blocks release (126).
-    ledger.record_give_leg(give1, &mut sink).expect("open give1");
+    ledger.record_give_leg(give1.clone(), &mut sink).expect("open give1");
     assert_eq!(ledger.units.get(&u1).unwrap().accountable_holder(), Some(&giver));
     assert_eq!(ledger.site_occupancy(site), 3);
     let r_open = ledger.audit_conservation(site, None, &mut sink).expect("open leg conserves");
@@ -406,6 +471,39 @@ fn gate_custody_00_e2e_s0_s1_s2_kats_two_leg_and_ka_dc_8() {
             .code(),
         126
     );
+
+    // 4g-bis. Tamper EVERY mutable field of Receive while Give is open -> all 11 refuse 342, state stays InTransfer.
+    let tampered_recvs: [(&str, ReceiveLegEvidence); 11] = [
+        ("recv.unit", { let mut r = recv1.clone(); r.unit = u2; r }),
+        ("recv.occurrence", { let mut r = recv1.clone(); r.occurrence = OccurrenceId::mint(9992); r }),
+        ("recv.from_role", { let mut r = recv1.clone(); r.from_role = stranger.clone(); r }),
+        ("recv.to_role", { let mut r = recv1.clone(); r.to_role = stranger; r }),
+        ("recv.tag", { let mut r = recv1.clone(); r.tag = tag(88); r }),
+        ("recv.to_location.site", { let mut r = recv1.clone(); r.to_location.site = SiteId::mint(88); r }),
+        ("recv.to_location.bay", { let mut r = recv1.clone(); r.to_location.bay = ResourceId::mint(88); r }),
+        ("recv.to_location.refrigerated", { let mut r = recv1.clone(); r.to_location.refrigerated = !r.to_location.refrigerated; r }),
+        ("recv.signed_at", { let mut r = recv1.clone(); r.signed_at = t_win; r }),
+        ("recv.give_leg_digest", { let mut r = recv1.clone(); r.give_leg_digest = Digest32::blake3(b"wrong-give"); r }),
+        ("recv.leg_digest", { let mut r = recv1.clone(); r.leg_digest = Digest32::blake3(b"tampered-recv"); r }),
+    ];
+    for (label, tr) in tampered_recvs {
+        let err = ledger
+            .record_receive_leg(tr.clone(), &mut sink)
+            .expect_err("tampered Receive must refuse 342");
+        assert_eq!(err.code(), 342, "{label} must refuse 342 (log: {log_display})");
+        assert_eq!(err.exit_code(), 6, "{label} must exit 6 (log: {log_display})");
+        let cat = err.to_catalog_refusal().expect("catalog refusal 342");
+        assert_eq!(cat.code().as_u16(), 342);
+        assert_eq!(cat.exit().as_u8(), 6);
+        assert_eq!(
+            BilateralLegPair::pair(give1.clone(), tr).expect_err("pair tamper").code(),
+            342
+        );
+    }
+    assert!(matches!(
+        ledger.units.get(&u1).unwrap().state,
+        BilateralCustodyState::InTransfer { .. }
+    ));
 
     // 4h. Matching Receive completes transfer, then release u1 -> active=2, released=1, residual=0.
     ledger.record_receive_leg(recv1, &mut sink).expect("complete recv1");
@@ -440,17 +538,16 @@ fn gate_custody_00_e2e_s0_s1_s2_kats_two_leg_and_ka_dc_8() {
     // 4j. Open Give leg on u3 expiring past countersign_by -> CustodyUnknown (127), blocks downstream.
     ledger
         .record_give_leg(
-            GiveLegEvidence {
-                unit: u3,
-                occurrence: OccurrenceId::mint(7103),
-                from_role: giver,
-                to_role: receiver.clone(),
-                tag: tag(3),
-                from_location: loc_c,
-                signed_at: t1,
-                countersign_by: t_win,
-                leg_digest: Digest32::blake3(b"gate-give-3"),
-            },
+            GiveLegEvidence::new_signed(
+                u3,
+                OccurrenceId::mint(7103),
+                giver,
+                receiver.clone(),
+                tag(3),
+                loc_c,
+                t1,
+                t_win,
+            ),
             &mut sink,
         )
         .expect("open give3");
@@ -497,7 +594,7 @@ fn gate_custody_00_e2e_s0_s1_s2_kats_two_leg_and_ka_dc_8() {
     // 6. Write non-PII structured JSONL trace log to target/test-logs/custody-00.jsonl.
     let mut lines: Vec<String> = sink.events.iter().map(|e| e.to_jsonl()).collect();
     lines.push(format!(
-        "{{\"event\":\"gate_custody_00_summary\",\"subject\":\"GATE-CUSTODY-00\",\"digest\":\"{}\",\"refusal_code\":null,\"detail\":\"clauses=10 registry_rows={} s1_ex1=30 s2_code=121 ka_dc_8_faults=3 margin=0 result=pass\"}}",
+        "{{\"event\":\"gate_custody_00_summary\",\"subject\":\"GATE-CUSTODY-00\",\"digest\":\"{}\",\"refusal_code\":null,\"detail\":\"clauses=10 tamper_342=22/22 registry_rows={} s1_ex1=30 s2_code=121 ka_dc_8_faults=3 margin=0 result=pass\"}}",
         Digest32::blake3(b"GATE-CUSTODY-00:BD-050:pass").to_hex(),
         checked_rows,
     ));
@@ -569,4 +666,5 @@ fn gate_custody_00_source_hygiene_and_gate_record() {
     assert!(arithmetic.contains("KA-DC-8"));
     assert!(arithmetic.contains("30"));
     assert!(arithmetic.contains("50/50"));
+    assert!(arithmetic.contains("leg_digest_tamper_342=22/22"));
 }

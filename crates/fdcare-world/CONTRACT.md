@@ -81,10 +81,12 @@
     `evaluate_holding_clock_status`, `CUSTODY_HARM_MARGIN == 0`): `4.4 °C` straddling `40 °F` leaves clock running
     fail-closed + raises advisory; setpoint without reading discharges nothing (`E299`).
   - Runtime bilateral custody state machine (`BilateralCustodyLedger`, `BilateralCustodyState`, `GiveLegEvidence`,
-    `ReceiveLegEvidence`, `BilateralLegPair`, `ConservationReceipt`, `StudyFault`) enforcing `F-DC-1` and `KA-DC-8`
-    zero-margin conservation, plus `S0`/`S1`/`S2` checker vs. count-only control (`evaluate_count_only_control`,
-    `check_custody_schedule`, `evaluate_s0_s1_s2_fixture`) and exhaustive `registries/reserved_acts.toml` audit
-    (`verify_no_agent_action_class_for_any_registry_row`).
+    `ReceiveLegEvidence`, `BilateralLegPair`, `ConservationReceipt`, `StudyFault`) enforcing `F-DC-1`, `KA-DC-8`
+    zero-margin conservation, and domain-separated canonical BLAKE3 leg-digest binding (`GIVE_LEG_DIGEST_DOMAIN`,
+    `RECEIVE_LEG_DIGEST_DOMAIN`, `canonical_digest`, `verify_digest`; any post-signing field alteration refuses
+    `FDCARE-REF-342` `PacketChangedAfterHumanAct`, exit `6`), plus `S0`/`S1`/`S2` checker vs. count-only control
+    (`evaluate_count_only_control`, `check_custody_schedule`, `evaluate_s0_s1_s2_fixture`) and exhaustive
+    `registries/reserved_acts.toml` audit (`verify_no_agent_action_class_for_any_registry_row`).
   - All 10 named `GATE-CUSTODY-00` compile-fail clauses pinned by exact `rustc` error codes in
     `fdcare_world::custody::gate_custody_00_proofs` (verified by `cargo test -p fdcare-world --doc`).
 - **Planned public types & formats (later M0–M2 beads):** Full bilateral dual-TagDigest CLI verbs (`BD-088`–`BD-094`),
@@ -164,6 +166,8 @@
 - `FDCARE-REF-301` (`Cross-tenant data`, exit 7): cross-tenant boundary violated; fix: `fdcare coi check <effect>`.
 - `FDCARE-REF-340` (`ReservedActByAgent`, exit 7): agent attempted reserved human act; fix:
   `fdcare act packet <subject> <ActId>`.
+- `FDCARE-REF-342` (`PacketChangedAfterHumanAct`, family `AUTH-STALE`, exit 6): custody leg content altered after
+  canonical BLAKE3 digesting (`leg_digest != canonical_digest()`); fix: `fdcare act status <H-…>` / re-prepare packet.
 - `FDCARE-REF-469` (`FreeTextToConsumerChannel`, exit 7): non-template free text aimed at consumer channel; fix:
   `fdcare utter draft --template …`.
 - `FDCARE-REF-525` (`LayerBackEdge`, exit 8): forbidden upward or cross-boundary import; fix: `move the type down`.
