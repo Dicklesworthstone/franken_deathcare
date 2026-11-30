@@ -32,7 +32,6 @@ use asupersync::net::TcpStream;
 use asupersync::types::Budget;
 
 use fdcare_core::ids::{Digest32, WorldKind};
-use fdcare_core::kernelctl::PhiloxKey;
 use fdcare_core::registry::{TomlValue, parse_toml};
 use fdcare_ledger::ledger::{
     CellId, CellMacKey, CommittedHead, InMemoryFaultStore, LedgerRefusal, QuarantineInfo, Store,
@@ -46,9 +45,8 @@ use crate::guards::{
 };
 use crate::lab_a1::{A1SeedLogMeta, push_oracles_json, push_point_json, run_a1_seed};
 use crate::lab_a2::{A2SeedLogMeta, run_a2_seed};
-use crate::regions::{
-    ComputeCaps, EpisodeId, LabRegionTree, OperationsCaps, ProcessCaps, build_in_process_runtime,
-};
+use crate::lab_b::{BSeedLogMeta, run_b_seed};
+use crate::regions::{ComputeCaps, OperationsCaps, ProcessCaps, build_in_process_runtime};
 use crate::sec::{
     ScoringCaps, assert_sec_a, assert_sec_b, assert_sec_c, assert_sec_d, assert_sec_f,
     extract_io_capability_denied, run_gate_as_sec_01_suite,
@@ -630,6 +628,7 @@ pub struct SeedRunRecord {
     pub skipped: Vec<&'static str>,
     pub a1_meta: Option<A1SeedLogMeta>,
     pub a2_meta: Option<A2SeedLogMeta>,
+    pub b_meta: Option<BSeedLogMeta>,
     pub replay_cmd: String,
     pub failure_reason: Option<String>,
     pub detail: String,
@@ -745,6 +744,38 @@ impl SeedRunRecord {
             out.push_str(",\"store_image_digest\":\"");
             out.push_str(&meta.store_image_digest.to_hex());
             out.push_str("\",\"oracle_verdicts\":");
+            push_oracles_json(&mut out, &self.oracles);
+            out.push_str(",\"failure_reason\":");
+        } else if let Some(ref meta) = self.b_meta {
+            out.push_str("\",\"scenario\":\"");
+            out.push_str(meta.scenario.as_str());
+            out.push_str("\",\"spawn_count\":");
+            out.push_str(&meta.spawn_count.to_string());
+            out.push_str(",\"batch_spawn_count\":");
+            out.push_str(&meta.batch_spawn_count.to_string());
+            out.push_str(",\"identity_digest\":\"");
+            out.push_str(&meta.identity_digest.to_hex());
+            out.push_str("\",\"scoreable_output\":");
+            out.push_str(if meta.scoreable_output {
+                "true"
+            } else {
+                "false"
+            });
+            out.push_str(",\"attempt_log_count\":");
+            out.push_str(&meta.attempt_log_count.to_string());
+            out.push_str(",\"premature_close_refused_518\":");
+            out.push_str(if meta.premature_close_refused_518 {
+                "true"
+            } else {
+                "false"
+            });
+            out.push_str(",\"explicit_handles_verified\":");
+            out.push_str(if meta.explicit_handles_verified {
+                "true"
+            } else {
+                "false"
+            });
+            out.push_str(",\"oracle_verdicts\":");
             push_oracles_json(&mut out, &self.oracles);
             out.push_str(",\"failure_reason\":");
         } else {
@@ -1239,6 +1270,7 @@ pub fn run_seed_planted_leak(
         skipped: Vec::new(),
         a1_meta: None,
         a2_meta: None,
+        b_meta: None,
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1289,6 +1321,7 @@ fn run_suite_a1_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
             panic_recovered_count: a1.panic_run.recovered_count,
         }),
         a2_meta: None,
+        b_meta: None,
         replay_cmd: a1.replay_cmd,
         failure_reason: a1.failure_reason,
         detail,
@@ -1332,6 +1365,7 @@ fn run_suite_a2_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
             final_count: a2.final_count,
             store_image_digest: a2.final_image.image_digest,
         }),
+        b_meta: None,
         replay_cmd: a2.replay_cmd,
         failure_reason: a2.failure_reason,
         detail,
@@ -1339,76 +1373,45 @@ fn run_suite_a2_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
 }
 
 fn run_suite_b_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
-    let mut tree = LabRegionTree::build(seed)?;
-    let mut seed_bytes = [0u8; 32];
-    seed_bytes[..8].copy_from_slice(&seed.to_le_bytes());
-    seed_bytes[8..16].copy_from_slice(b"FDC-EP-B");
-    let ep_id = EpisodeId::derive(
-        "sim-lab-001",
-        &format!("ep-{seed:06}"),
-        &PhiloxKey::from_sealer_bytes(seed_bytes),
+    let mut inner_sink = NoopRuntimeTraceSink;
+    let b = run_b_seed(seed, &mut inner_sink)?;
+    let close_hex = b.close_receipt.as_ref().map_or_else(
+        || "none".to_owned(),
+        |r| r.receipt_digest.to_hex(),
     );
-    let ep_region = tree.open_episode_region(ep_id, 1_000 + (seed % 500))?;
-
-    // One task per EpisodeRegion (INV-CX-3).
-    let (task_id, _handle) = tree
-        .lab
-        .state
-        .create_task(ep_region, Budget::INFINITE, async move {
-            YieldOnce::new().await;
-            YieldOnce::new().await;
-        })
-        .map_err(|e| {
-            LabHarnessError::Runtime(RuntimeRefusal::RuntimeIdNotUnique {
-                detail: format!("b create EpisodeRegion task failed: {e:?}"),
-            })
-        })?;
-    tree.lab.scheduler.lock().schedule(task_id, 0);
-
-    let report = tree.lab.run_until_quiescent_with_report();
-    let oracles = extract_12_fed_oracles(&report)?;
-
-    let mut close_sink = VecRuntimeTraceSink::new();
-    let close_receipt = tree.close_episode_checked(ep_id, true, &mut close_sink)?;
-    let trace_digest = compute_fdc_trace_digest(
-        LabSuite::B,
-        seed,
-        &tree.lab,
-        close_receipt.receipt_digest.as_bytes(),
+    let detail = format!(
+        "scenario={} episode_id={} spawn_count={} batch_spawn_count={} attempt_log={} close_digest={close_hex}",
+        b.scenario.as_str(),
+        b.identity_digest.to_hex(),
+        b.spawn_count,
+        b.batch_spawn_count,
+        b.attempt_log.len()
     );
-
-    let all_oracles_ok = oracles.iter().all(|o| o.ok);
-    let passed = report.quiescent && close_receipt.quiescent_verified && all_oracles_ok;
-    let replay_cmd = format!("xtask lab-run --suite b --seed {seed}");
-    let failure_reason = if passed {
-        None
-    } else {
-        Some(format!(
-            "b EpisodeRegion failed at seed {seed}: quiescent={}; replay: {replay_cmd}",
-            report.quiescent
-        ))
-    };
-
     Ok(SeedRunRecord {
         suite: LabSuite::B,
         seed,
-        trace_digest,
-        oracles,
-        quiescent: report.quiescent,
-        faults_injected: 0,
-        passed,
+        trace_digest: b.trace_digest,
+        oracles: b.oracles,
+        quiescent: b.quiescent,
+        faults_injected: usize::from(b.scenario.is_interrupted()),
+        passed: b.passed,
         sec_variant: None,
         skipped: Vec::new(),
         a1_meta: None,
         a2_meta: None,
-        replay_cmd,
-        failure_reason,
-        detail: format!(
-            "episode_id={} close_digest={} steps={}",
-            ep_id.as_digest().to_hex(),
-            close_receipt.receipt_digest.to_hex(),
-            report.steps_total
-        ),
+        b_meta: Some(BSeedLogMeta {
+            scenario: b.scenario,
+            spawn_count: b.spawn_count,
+            batch_spawn_count: b.batch_spawn_count,
+            identity_digest: b.identity_digest,
+            scoreable_output: b.scoreable_output.is_some(),
+            attempt_log_count: b.attempt_log.len(),
+            premature_close_refused_518: b.premature_close_refused_518,
+            explicit_handles_verified: b.explicit_handles_verified,
+        }),
+        replay_cmd: b.replay_cmd,
+        failure_reason: b.failure_reason,
+        detail,
     })
 }
 
@@ -1615,6 +1618,7 @@ pub fn run_suite_sec_seed_with_mode(
         skipped,
         a1_meta: None,
         a2_meta: None,
+        b_meta: None,
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1970,7 +1974,13 @@ pub fn verify_harness_adr_sub_02_features(repo_root: &Path) -> Result<(), LabHar
 
     // Verify `#[lab_test]` attribute / `asupersync::lab_test` is never used in executable code
     // of the lab harness sources (comments and string literals excluded).
-    for rel_src in [LAB_HARNESS_BIN_PATH, "src/lab.rs", "src/lab_a1.rs", "src/lab_a2.rs"] {
+    for rel_src in [
+        LAB_HARNESS_BIN_PATH,
+        "src/lab.rs",
+        "src/lab_a1.rs",
+        "src/lab_a2.rs",
+        "src/lab_b.rs",
+    ] {
         let src_path = repo_root
             .join("crates")
             .join("fdcare-runtime")

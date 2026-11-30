@@ -11,5 +11,6 @@ pub mod guards;
 pub mod lab;
 pub mod lab_a1;
 pub mod lab_a2;
+pub mod lab_b;
 pub mod regions;
 pub mod sec;

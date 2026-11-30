@@ -16,7 +16,10 @@
   `crates/fdcare-runtime/lab/main.rs` run by `xtask lab-run`; BD-014 implements `lab_a1` for `GATE-AS-RUN-01 (a1)`
   cancel and panic injection at every named custody-append await point across `seeds 0..=999`; BD-015 implements
   `lab_a2` for `GATE-AS-RUN-01 (a2)` Philox4x32-10-seeded process kills across 1,000 byte offsets with a
-  fault-injecting `Store` covering torn write, fsync error, and ENOSPC).
+  fault-injecting `Store` covering torn write, fsync error, and ENOSPC; BD-016 implements `lab_b` for
+  `GATE-AS-RUN-01 (b)` `EpisodeRegion` lifecycle verification across `seeds 0..=999` covering normal completion,
+  cancel during run, native task panic during run, cancel during close, outliving child drain, `FMT-SEALER-1`
+  episode framing, quiescence-checked close refusing `518`, explicit service handles, and single-task discipline).
 
 ## Owns and Does Not Own
 
@@ -30,7 +33,13 @@
   `leaked-guard` / `double-append`), `lab_a2` (`GATE-AS-RUN-01 (a2)` seeded process-kill + fault-injecting `Store`
   recovery engine over `N = 64` custody events, 1,000 distinct Philox4x32-10 byte offsets spanning `header`/`len`/`body`/
   `crc`/`head`/`dir_fsync`, `torn_write`/`fsync_error`/`enospc`, committed-prefix `235` quarantine verification,
-  byte-identical `Store` image determinism, and planted-bug negative fixtures), `Store` implementations, airlock process
+  byte-identical `Store` image determinism, and planted-bug negative fixtures), `lab_b` (`GATE-AS-RUN-01 (b)`
+  `EpisodeRegion` lifecycle verification: six-state `EpisodeLifecycleFsm`, byte-compatible `FMT-SEALER-1`
+  `Episode::Open`/`Episode::Close` framing boundary `SealerEpisodeBoundary` with opaque handles and `618`
+  double-close refusal, five mandatory lifecycle scenarios across `seeds 0..=999`, single-task episode and
+  replicate/ingest batch checks `INV-CX-3`, explicit `ServiceHandles` isolation `INV-CX-5`, quiescence-checked
+  close refusing `518` `INV-CX-6`, FDC-owned `EpisodeId` identity golden `INV-CX-8`, attempt-log records with
+  zero scoreable output on cancel/panic, and five planted-bug negative fixtures), `Store` implementations, airlock process
   execution, M2 column-mapping provider, recovery checkpoints.
 - **Does not own:** Pure domain kernels (`fdcare-core`, `fdcare-claim`, `fdcare-law`, `fdcare-world`, `fdcare-gym`),
   sealed scorer truth or `HumanActModel` (`fdcare-sealer`), legal authority token semantics (plan §27; runtime macaroons
@@ -95,6 +104,20 @@
     - Drivers & generators: `build_a2_custody_sequence`, `compute_a2_stream_layout`, `seed_to_a2_kill_target`,
       `compute_a2_offset_histogram`, `run_a2_seed`, `run_a2_seed_internal`, `run_a2_seed_with_defect`,
       `run_a2_batch`, `build_clean_reference_a2_store_image`.
+  - `fdcare-runtime::lab_b` (`GATE-AS-RUN-01 (b)`, BD-016):
+    - Constants & `FMT-SEALER-1` episode framing: `B_DES_EVENTS_PER_EPISODE` (`16`), `B_BATCH_ITEMS_PER_TASK` (`8`),
+      `FMT_SEALER_MAGIC` (`FDCR`), `FMT_SEALER_VERSION` (`1`), `FMT_SEALER_MAX_FRAME_LEN` (`1 MiB`),
+      `GOLDEN_IDENTITY_SEED` (`42`), `GOLDEN_IDENTITY_DIGEST_SEED_42`, `SealerEpisodeHandle`,
+      `SealerEpisodeRequest`, `SealerEpisodeReply`, `SealerEpisodeBoundary`, `encode_sealer_episode_request_frame`,
+      `decode_sealer_episode_request_frame`, `encode_sealer_episode_reply_frame`, `decode_sealer_episode_reply_frame`.
+    - Lifecycle FSM, scenarios, bugs & reports: `EpisodeLifecycleState` (`Open`, `Running`, `Cancelling`, `Draining`,
+      `Quiescent`, `Closed`), `EpisodeLifecycleFsm`, `LabBScenario` (`NormalCompletion`, `CancelDuringRun`,
+      `PanicDuringRun`, `CancelDuringClose`, `OutlivingChildTask`), `SingleTaskBatchKind` (`Replicate`, `Ingest`),
+      `LabBPlantedBug` (`DrainOnlyClose`, `StrayChildOutsideRegion`, `EarlyCloseReturn`, `TraceFingerprintIdentity`,
+      `TaskPerEventSpawning`), `AttemptLogEntry`, `LabBAssertionFailure`, `BSeedLogMeta`, `LabBSeedReport`,
+      `LabBBatchReport`.
+    - Drivers: `derive_canonical_episode_id`, `run_single_task_batch_check`, `run_b_seed`, `run_b_seed_with_bug`,
+      `run_b_scenario`, `run_b_batch`.
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).
