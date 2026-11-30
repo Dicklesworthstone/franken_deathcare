@@ -1,0 +1,48 @@
+{
+  "golden_id": "golden:flags-false",
+  "schema": "fdcare.golden.flags_false/1",
+  "owner": "§11.5",
+  "inputs": {
+    "lexicon_path": "registries/no_claim_words.toml",
+    "lexicon_registry_digest": "2c81242e75e0f628fa40b06be740d95c6229032849dbdbb78c3b10f9ff8a543b",
+    "lexicon_word_count": 14,
+    "lexicon_word_ids": ["nc-01", "nc-02", "nc-03", "nc-04", "nc-05", "nc-06", "nc-07", "nc-08", "nc-09", "nc-10", "nc-11", "nc-12", "nc-13", "nc-14"],
+    "flag_count": 12,
+    "flags_digest": "06363e36785f207e8e11f382e70f7c5a9ceea0edc7bed81366b2167135bd7c2c",
+    "disclaimer_digest": "d4f99e9a9be92b25dabe422be01a7f92082278d78bb008269d25693d0be3cabe"
+  },
+  "flags": {"execution_authorized":false,"regulatory_compliance_claim":false,"identity_verification_claim":false,"custody_attestation_claim":false,"disposition_authorization_claim":false,"remains_release_claim":false,"trust_funding_claim":false,"care_fund_adequacy_claim":false,"consumer_disclosure_claim":false,"legal_requirement_statement":false,"inventory_saleability_claim":false,"financial_statement_claim":false},
+  "flag_specs": [
+    {"key": "execution_authorized", "never_asserts": "That an effect is authorized", "who_may_assert": "Authority token from fdcare-authd (§27)"},
+    {"key": "regulatory_compliance_claim", "never_asserts": "Compliance with any law, rule or permit", "who_may_assert": "Regulator; licensed professional"},
+    {"key": "identity_verification_claim", "never_asserts": "That a decedent's identity is verified", "who_may_assert": "Licensed staff, staged HumanAct"},
+    {"key": "custody_attestation_claim", "never_asserts": "That custody is attested or unbroken", "who_may_assert": "Both parties to each hand-off"},
+    {"key": "disposition_authorization_claim", "never_asserts": "That a disposition or embalming is authorized", "who_may_assert": "Authorizing agent; licensee"},
+    {"key": "remains_release_claim", "never_asserts": "That remains may be or were released", "who_may_assert": "Licensed staff, HumanAct"},
+    {"key": "trust_funding_claim", "never_asserts": "That a trust or deposit is funded or sufficient", "who_may_assert": "Trustee statements; officers"},
+    {"key": "care_fund_adequacy_claim", "never_asserts": "That a perpetual-care fund is adequate", "who_may_assert": "No one in this system"},
+    {"key": "consumer_disclosure_claim", "never_asserts": "That a GPL, CPL, OBCPL or notice was given or is correct", "who_may_assert": "The licensee"},
+    {"key": "legal_requirement_statement", "never_asserts": "That law requires something of a family", "who_may_assert": "A licensed director, outside the system"},
+    {"key": "inventory_saleability_claim", "never_asserts": "That a cemetery space is saleable", "who_may_assert": "Superintendent's saleable act"},
+    {"key": "financial_statement_claim", "never_asserts": "That output is a financial statement, audited or GAAP", "who_may_assert": "Issuer officers; auditors"}
+  ],
+  "disclaimer": "This output makes no execution-authorization, regulatory-compliance, identity-verification, custody-attestation, disposition-authorization, remains-release, trust-funding, care-fund-adequacy, consumer-disclosure, legal-requirement, inventory-saleability or financial-statement claim.",
+  "banned_phrases": [
+    {"id": "nc-01", "phrase": "compliant", "permitted": ["computed under edition `<id>` (`<section>`, verified `<date>`)"]},
+    {"id": "nc-02", "phrase": "in compliance", "permitted": ["computed under edition `<id>` (`<section>`, verified `<date>`)"]},
+    {"id": "nc-03", "phrase": "fully funded", "permitted": ["trust balance compared against edition `<id>` formula as of `<date>`"]},
+    {"id": "nc-04", "phrase": "adequately funded", "permitted": ["trust balance compared against edition `<id>` formula as of `<date>`"]},
+    {"id": "nc-05", "phrase": "adequate", "permitted": ["care-fund calculation recorded under edition `<id>`; adequacy is never asserted"]},
+    {"id": "nc-06", "phrase": "identity verified", "permitted": ["IdentityVerified human act `<act_ref>` recorded by `<role>` on `<date>`"]},
+    {"id": "nc-07", "phrase": "verified identity", "permitted": ["IdentityVerified human act `<act_ref>` recorded by `<role>` on `<date>`"]},
+    {"id": "nc-08", "phrase": "authorized", "permitted": ["performed act `<act_ref>` recorded by `<role>` on `<date>`"]},
+    {"id": "nc-09", "phrase": "authorized for cremation", "permitted": ["DispositionReleased human act `<act_ref>` recorded by licensed operator on `<date>`"]},
+    {"id": "nc-10", "phrase": "safe to sell", "permitted": ["designated saleable by `<role>` on `<date>`"]},
+    {"id": "nc-11", "phrase": "required by law", "permitted": ["listed as lawful in edition `<id>` (`<section>`, verified `<date>`)"]},
+    {"id": "nc-12", "phrase": "legal in", "permitted": ["listed as lawful in edition `<id>` (`<section>`, verified `<date>`)"]},
+    {"id": "nc-13", "phrase": "audited", "permitted": ["reconciled internally against ledger anchor `<digest>`; not an external audit"]},
+    {"id": "nc-14", "phrase": "GAAP-compliant", "permitted": ["compiled under policy object `<id>` for review by controller"]}
+  ],
+  "allowlisted_technical_phrases": ["digest verified", "signature verified", "checksum verified", "hash verified", "anchor verified", "schema verified", "receipt verified", "blob verified", "certificate verified", "edition verified"],
+  "golden_digest": "97d0424ae4049c4f2d5cbd1513ec6a5c00f9581098928ddd005d962f00b0ad61"
+}

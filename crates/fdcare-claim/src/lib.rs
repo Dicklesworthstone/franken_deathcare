@@ -11,6 +11,7 @@ pub mod claim;
 pub mod guards;
 pub mod lift;
 pub mod measurand;
+pub mod noclaim;
 pub mod refusal;
 pub mod support;
 pub mod uu;
@@ -31,6 +32,14 @@ pub use measurand::{
     FamilyKind, IdentAssumption, Identification, IndetReason, InterferenceMap, IntervalKind,
     InterventionalEstimand, MeasurandFamily, PROBABILITY_SUM_TOLERANCE, PotentialOutcomeTarget,
     RegisteredRenderer, Representation, ReqView, Tri,
+};
+pub use noclaim::{
+    ALLOWLISTED_TECHNICAL_PHRASES, CANONICAL_DISCLAIMER, ExemptClass, ExemptHit,
+    FLAGS_FALSE_GOLDEN_SCHEMA, FlagSpec, FlagViolationReason, FlagsFalseGolden,
+    LexiconCheckReceipt, LexiconViolation, NO_CLAIM_FLAG_COUNT, NO_CLAIM_FLAG_KEYS,
+    NO_CLAIM_FLAG_SPECS, NoClaimError, NoClaimFlags, NoClaimLexicon, TextSegment,
+    canonical_disclaimer_digest, generate_flags_false_golden, render_flags_false_golden_json,
+    verify_envelope_flags_json, verify_flags_false_golden, verify_flags_json,
 };
 pub use refusal::{ClaimRefusal, ClaimRefusalCode};
 pub use support::{Additivity, ExtBy, QtySpec, Support, SupportUnit, TemporalSupport, WeightKind};
