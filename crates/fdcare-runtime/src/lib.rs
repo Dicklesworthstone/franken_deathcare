@@ -14,3 +14,4 @@ pub mod lab_a2;
 pub mod lab_b;
 pub mod regions;
 pub mod sec;
+pub mod wp04_composed;

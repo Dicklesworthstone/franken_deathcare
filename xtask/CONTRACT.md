@@ -24,6 +24,7 @@
   `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-021 `xtask::features` / `check-features` / `e2e:check-features` /
   `GATE-AS-RUN-01` feature-parity clause, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-024
   `xtask::asks` / `asks` / `e2e:asks` (`FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`), BD-013 `lab-run` / `e2e:lab-run`,
+  `fdc-program-upi.1.82` `xtask::wp04` / `wp04-m0` / `e2e:wp-04-m0`,
   `fdc-program-upi.1.83` `xtask::wp05` / `wp05-m0` / `e2e:wp-05-m0`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` /
   `e2e:wp-14-m0`; expanded by BD-225).
 
@@ -35,7 +36,8 @@
   runs (`stack drift|show|pin-bump-dry-run`), App. H.1 registry checks and deterministic generator (`registries`,
   `check-registry-owners`), `FMT-ASK-1` upstream-ask register checks, `--needed-by` filtering, and planted defect
   harnesses (`asks`, `e2e:asks`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
-  invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-05 M0 driver (`wp05-m0`,
+  invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-04 M0 driver (`wp04-m0`,
+  `e2e:wp-04-m0`), the composed WP-05 M0 driver (`wp05-m0`,
   `e2e:wp-05-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
   schema, future crossing/airlock checks (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
   `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-AS-RUN-01` feature-parity clause).
@@ -44,7 +46,7 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp05`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp04`, `xtask::wp05`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -102,6 +104,11 @@
     `lab_subbuild_target_dir`, `resolve_or_build_fdcare_lab_bin`, `execute_lab_run_subcommand` (invokes never-shipped
     `fdcare-lab` from `fdcare-runtime` without linking `fdcare-runtime` into `xtask`, preserving `INV-CX-1`, using a
     disjoint sub-build target dir so nested builds never deadlock on the outer `CARGO_TARGET_DIR` `.cargo-lock`).
+  - `wp04` (`xtask/src/wp04.rs`, `fdc-program-upi.1.82`, `e2e:wp-04-m0`): `resolve_or_build_fdcare_lab_bin_for_wp04`,
+    `execute_wp04_subcommand`, `execute_wp04_subcommand_in_sandbox` (composes BD-011 single-`Cx`/`KernelCtl` -> BD-021
+    `check-features` -> BD-023 `GATE-AS-SEC-01` -> BD-013 `fdcare-lab` 12 fed oracles -> BD-014 `a1` -> BD-015 `a2` ->
+    BD-016 unified single-`Cx` composed flow + cross-component & per-refusal negatives `510`/`511`/`512`/`513`/`518`/
+    `519`/`235`/`340`/`325`).
   - `wp05` (`xtask/src/wp05.rs`, `fdc-program-upi.1.83`, `e2e:wp-05-m0`): `FLAGS_FALSE_GOLDEN_RELPATH`,
     `WP05_REGISTRIES_BUNDLE_RELPATH`, `WP05_STAGED_REPO_RELPATH`, `WP05_STAGED_REGISTRIES_RELPATH`,
     `WP05_REFUSALS_HANDOFF_RELPATH`, `WP05_LIVE_ENVELOPE_RELPATH`, `WP05_NOCLAIM_HANDOFF_RELPATH`,
@@ -239,6 +246,7 @@
 - `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): `plan_gap = true` cell defaulted to allowed or label lacks
   required purpose/export form; fix: `` `fdcare data rights show --artifact <digest>` ``.
 - `FDCARE-REF-325` (`RealClosed`, exit 7): e2e script targets a Real/production world; fix: `use a synthetic Sim world id`.
+- `FDCARE-REF-340` (`ReservedActByAgent`, exit 7): agent attempts a reserved act (`INV-P8`); fix: `fdcare act packet <subject> <ActId>`.
 - `FDCARE-REF-346` (`UnknownScript`, exit 2): `xtask e2e <name>` names an unregistered script; fix lists every
   registered script name.
 - `FDCARE-REF-490` (`NoClaimWording`, exit 7): banned claim wording detected by `G-NOCLAIM-DC` before consumer-facing
@@ -258,6 +266,10 @@
 - `FDCARE-REF-513` (`StackLockDrift`, exit 6): `franken-stack.lock` parse/P-1/P-9 violation (e.g. short git commit id),
   checksum, toolchain channel, lift blob id, data digest, or airlock/oracle binary digest drift, or `GATE-PIN-BUMP`
   budget/coupling failure; fix: `xtask stack drift`.
+- `FDCARE-REF-518` (`CloseWithoutQuiescence`, exit 6): region or episode close attempted before quiescence (`INV-CX-6`);
+  fix: `retry after quiescence`.
+- `FDCARE-REF-519` (`LegacyCaveatRefused`, exit 7): legacy XOR third-party macaroon caveat rejected (`INV-CX-7`); fix:
+  `protected delegation`.
 - `FDCARE-REF-522` (`LaneCapabilityDenied`, exit 7): e2e step attempts network access or invokes a network client/URL;
   fix: `remove network access; e2e harness runs offline with network denied`.
 - `FDCARE-REF-524` (`NotOnAllowlist`, exit 8): member, crate dir, or bin outside active allowlist or > 12 main crates;
@@ -296,7 +308,7 @@
   `target/test-logs/scalar-goldens.jsonl`), `GATE-AS-RUN-01` (`check-features`, `e2e:check-features`,
   `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-ENV-DC-01`
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
-  `gate_records/GATE-ENV-DC-01.toml`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-14-m0`
+  `gate_records/GATE-ENV-DC-01.toml`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-14-m0`
   (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
 

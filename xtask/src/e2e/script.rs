@@ -2858,6 +2858,443 @@ pub fn wp05_m0_e2e_script() -> Script {
     }
 }
 
+/// Composed WP-04 M0 end-to-end script (`fdc-program-upi.1.82`, `e2e:wp-04-m0`):
+///
+/// Drives all seven WP-04 M0 beads (`BD-011`, `BD-021`, `BD-023`, `BD-013`, `BD-014`, `BD-015`,
+/// `BD-016`) through the real compiled never-shipped `fdcare-lab` binary and `xtask` gate runners
+/// inside one isolated Sim sandbox (`sim-wp04-m0-001`, seed `4`, zero mocks, zero network),
+/// chaining on-disk JSON handoff artifacts under `wp04/` and culminating in ONE unified
+/// single-`Cx` composed flow (`sec` + `KernelCtl` + `a1` + `a2` + `b` + 12 fed oracles under ONE
+/// `LabRuntime` and ONE root `ProcessRegion(fdcare)` `Cx`), followed by cross-component and
+/// per-refusal negatives (`510`, `511`, `512`, `513`, `518`, `519`, `235`, `lab-run` oracle leak)
+/// and program hard-rule probes (`340` reserved act by agent, `325` Real lane closed).
+#[must_use]
+pub fn wp04_m0_e2e_script() -> Script {
+    let expected_feats = JsonValue::Array(vec![
+        JsonValue::str("process"),
+        JsonValue::str("slim-runtime-profile"),
+    ]);
+    let expected_offline_skipped =
+        JsonValue::Array(vec![JsonValue::str("sec_e_loopback_positive_control")]);
+
+    let bd011_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-011")))
+        .and_then(|e| e.with_json_path("/asupersync_version", JsonValue::str("0.7.0")))
+        .and_then(|e| e.with_json_path("/resolved_asupersync_ids", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/active_cx_roots", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/zero_random_caps", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/cap_monotone_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/kernel_ctl_cancel_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/explicit_handles_isolated", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/gate_sub_01_ok", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp04/bd011-single-cx.json".to_owned())))
+        .expect("wp04-m0 bd011 expectation is well-formed");
+
+    let bd021_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-021")))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-AS-RUN-01")))
+        .and_then(|e| e.with_json_path("/all_three_equal", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/default_features", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/production_features", expected_feats.clone()))
+        .and_then(|e| e.with_json_path("/lab_features", expected_feats.clone()))
+        .and_then(|e| e.with_json_path("/cargo_test_features", expected_feats))
+        .and_then(|e| e.with_json_path("/ingest_closure_isolated", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/all_features_hits", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/matches_bd011_pin", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp04/bd021-features.json".to_owned())))
+        .expect("wp04-m0 bd021 expectation is well-formed");
+
+    let bd023_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-023")))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-AS-SEC-01")))
+        .and_then(|e| e.with_json_path("/assertions_passed", JsonValue::Int(6)))
+        .and_then(|e| e.with_json_path("/expected_child_inheritance", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/cap_monotone_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/gate_sec_01_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/sec_variant", JsonValue::str("offline_net_denied")))
+        .and_then(|e| e.with_json_path("/skipped", expected_offline_skipped))
+        .and_then(|e| e.with_json_path("/fed_oracle_count", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/all_oracles_ok", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp04/bd023-sec.json".to_owned())))
+        .expect("wp04-m0 bd023 expectation is well-formed");
+
+    let bd013_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-013")))
+        .and_then(|e| e.with_json_path("/fed_oracle_count", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/zero_lab_test_macro", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/never_shipped_verified", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/suites_passed", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/all_oracles_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/sec_variant", JsonValue::str("offline_net_denied")))
+        .map(|e| e.with_evidence(PathPat::Exact("wp04/bd013-lab.json".to_owned())))
+        .expect("wp04-m0 bd013 expectation is well-formed");
+
+    let bd014_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-014")))
+        .and_then(|e| e.with_json_path("/suite", JsonValue::str("a1")))
+        .and_then(|e| e.with_json_path("/total_await_points", JsonValue::Int(384)))
+        .and_then(|e| e.with_json_path("/seeds_passed", JsonValue::Int(5)))
+        .and_then(|e| e.with_json_path("/zero_catch_unwind", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/all_oracles_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/gate_record_a1_passed_seeds", JsonValue::Int(1000)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp04/bd014-a1.json".to_owned())))
+        .expect("wp04-m0 bd014 expectation is well-formed");
+
+    let bd015_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-015")))
+        .and_then(|e| e.with_json_path("/suite", JsonValue::str("a2")))
+        .and_then(|e| e.with_json_path("/seeds_passed", JsonValue::Int(6)))
+        .and_then(|e| e.with_json_path("/all_fault_kinds_covered", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/prefix_quarantine_235_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/all_oracles_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/gate_record_a2_passed_seeds", JsonValue::Int(1000)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp04/bd015-a2.json".to_owned())))
+        .expect("wp04-m0 bd015 expectation is well-formed");
+
+    let bd016_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-016")))
+        .and_then(|e| e.with_json_path("/suite", JsonValue::str("b")))
+        .and_then(|e| e.with_json_path("/single_cx_composed", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/active_cx_roots", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/sec_variant", JsonValue::str("offline_net_denied")))
+        .and_then(|e| e.with_json_path("/sec_assertions_passed", JsonValue::Int(6)))
+        .and_then(|e| e.with_json_path("/a1_cancel_recovered", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/a2_fault_recovered", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/b_premature_close_518", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/b_spawn_count", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/b_five_scenarios_passed", JsonValue::Int(5)))
+        .and_then(|e| e.with_json_path("/quiescent", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/fed_oracle_count", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/all_oracles_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/gate_record_b_passed_seeds", JsonValue::Int(1000)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp04/bd016-composed.json".to_owned())))
+        .expect("wp04-m0 bd016 expectation is well-formed");
+
+    let neg_510_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(510))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("drop or airlock it")))
+        .and_then(|e| e.with_json_path("/active_cx_roots", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/second_cx_refused", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/duplicate_lock_refused", JsonValue::Bool(true)))
+        .expect("wp04-m0 510 expectation is well-formed");
+
+    let neg_511_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(511))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("take KernelCtl")))
+        .expect("wp04-m0 511 expectation is well-formed");
+
+    let neg_512_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(512))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-AS-RUN-01")))
+        .and_then(|e| e.with_json_path("/planted", JsonValue::str("lab-extra-feature")))
+        .expect("wp04-m0 512 expectation is well-formed");
+
+    let neg_513_expect = Expect::ok()
+        .with_exit(6)
+        .with_refusal(RefusalCode::from_u16(513))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("xtask stack drift")))
+        .expect("wp04-m0 513 expectation is well-formed");
+
+    let neg_518_expect = Expect::ok()
+        .with_exit(6)
+        .with_refusal(RefusalCode::from_u16(518))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("retry after quiescence")))
+        .and_then(|e| e.with_json_path("/quiescent", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/outliving_child_detected", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/failed_oracles/0", JsonValue::str("task_leak")))
+        .and_then(|e| e.with_json_path("/failed_oracles/1", JsonValue::str("quiescence")))
+        .expect("wp04-m0 518 expectation is well-formed");
+
+    let neg_519_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(519))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("protected delegation")))
+        .and_then(|e| e.with_json_path("/mint_refused_519", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/verify_refused_519", JsonValue::Bool(true)))
+        .expect("wp04-m0 519 expectation is well-formed");
+
+    let neg_235_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(235))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str("never repaired in place; fdcare ledger verify --cell custody"),
+            )
+        })
+        .and_then(|e| e.with_json_path("/raw_bytes_preserved", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/cell_quarantined", JsonValue::Bool(true)))
+        .expect("wp04-m0 235 expectation is well-formed");
+
+    let neg_lab_leak_expect = Expect::ok()
+        .with_exit(8)
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/planted_leak", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/fed_oracle_count", JsonValue::Int(12)))
+        .and_then(|e| {
+            e.with_json_path(
+                "/first_failure/failed_oracles/0",
+                JsonValue::str("task_leak"),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/first_failure/failed_oracles/1",
+                JsonValue::str("quiescence"),
+            )
+        })
+        .and_then(|e| e.with_json_path("/records/0/quiescent", JsonValue::Bool(false)))
+        .expect("wp04-m0 lab leak expectation is well-formed");
+
+    let hard_340_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(340))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/act_id", JsonValue::str("DispositionReleased")))
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str("fdcare act packet Unit DispositionReleased"),
+            )
+        })
+        .expect("wp04-m0 340 expectation is well-formed");
+
+    let hard_325_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(325))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("fdcare world list")))
+        .expect("wp04-m0 325 expectation is well-formed");
+
+    Script {
+        name: "wp-04-m0".to_owned(),
+        description: "WP-04 M0 composed e2e: BD-011 single Cx/KernelCtl -> BD-021 feature parity -> BD-023 GATE-AS-SEC-01 -> BD-013 fdcare-lab 12 oracles -> BD-014 a1 -> BD-015 a2 -> BD-016 unified single-Cx flow + 510/511/512/513/518/519/235/leak/340/325 negatives".to_owned(),
+        world_id: "sim-wp04-m0-001".to_owned(),
+        seed: 4,
+        steps: vec![
+            Step::new(
+                "bd011-single-cx-regions-kernelctl",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "bd011-single-cx".to_owned(),
+                    "--out".to_owned(),
+                    "wp04/bd011-single-cx.json".to_owned(),
+                ],
+                bd011_expect,
+            ),
+            Step::new(
+                "bd021-feature-parity",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "bd021-features".to_owned(),
+                    "--single-cx".to_owned(),
+                    "wp04/bd011-single-cx.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp04/bd021-features.json".to_owned(),
+                ],
+                bd021_expect,
+            ),
+            Step::new(
+                "bd023-sec-capabilities-macaroons-io",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "bd023-sec".to_owned(),
+                    "--single-cx".to_owned(),
+                    "wp04/bd011-single-cx.json".to_owned(),
+                    "--features".to_owned(),
+                    "wp04/bd021-features.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp04/bd023-sec.json".to_owned(),
+                ],
+                bd023_expect,
+            ),
+            Step::new(
+                "bd013-lab-harness-oracles",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "bd013-lab".to_owned(),
+                    "--sec".to_owned(),
+                    "wp04/bd023-sec.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp04/bd013-lab.json".to_owned(),
+                ],
+                bd013_expect,
+            ),
+            Step::new(
+                "bd014-suite-a1-cancel-panic",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "bd014-a1".to_owned(),
+                    "--lab".to_owned(),
+                    "wp04/bd013-lab.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp04/bd014-a1.json".to_owned(),
+                ],
+                bd014_expect,
+            ),
+            Step::new(
+                "bd015-suite-a2-seeded-kills",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "bd015-a2".to_owned(),
+                    "--a1".to_owned(),
+                    "wp04/bd014-a1.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp04/bd015-a2.json".to_owned(),
+                ],
+                bd015_expect,
+            ),
+            Step::new(
+                "bd016-single-cx-composed-episode",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "bd016-composed".to_owned(),
+                    "--single-cx".to_owned(),
+                    "wp04/bd011-single-cx.json".to_owned(),
+                    "--features".to_owned(),
+                    "wp04/bd021-features.json".to_owned(),
+                    "--sec".to_owned(),
+                    "wp04/bd023-sec.json".to_owned(),
+                    "--lab".to_owned(),
+                    "wp04/bd013-lab.json".to_owned(),
+                    "--a1".to_owned(),
+                    "wp04/bd014-a1.json".to_owned(),
+                    "--a2".to_owned(),
+                    "wp04/bd015-a2.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp04/bd016-composed.json".to_owned(),
+                ],
+                bd016_expect,
+            ),
+            Step::new(
+                "neg-cross-second-cx-runtime-510",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "neg-second-cx".to_owned(),
+                    "--single-cx".to_owned(),
+                    "wp04/bd011-single-cx.json".to_owned(),
+                ],
+                neg_510_expect,
+            ),
+            Step::new(
+                "neg-bd011-stray-cx-outside-runtime-511",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "neg-cx-outside-runtime".to_owned(),
+                ],
+                neg_511_expect,
+            ),
+            Step::new(
+                "neg-bd021-feature-parity-drift-512",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "neg-feature-drift-512".to_owned(),
+                ],
+                neg_512_expect,
+            ),
+            Step::new(
+                "neg-bd011-stack-lock-drift-513",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "neg-stack-lock-drift".to_owned(),
+                ],
+                neg_513_expect,
+            ),
+            Step::new(
+                "neg-cross-region-outlives-episode-518",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "neg-region-outlives-episode".to_owned(),
+                    "--composed".to_owned(),
+                    "wp04/bd016-composed.json".to_owned(),
+                ],
+                neg_518_expect,
+            ),
+            Step::new(
+                "neg-bd023-legacy-macaroon-caveat-519",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "neg-legacy-caveat".to_owned(),
+                ],
+                neg_519_expect,
+            ),
+            Step::new(
+                "neg-bd015-prefix-corrupt-quarantine-235",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "neg-prefix-corrupt-235".to_owned(),
+                ],
+                neg_235_expect,
+            ),
+            Step::new(
+                "neg-bd013-lab-oracle-task-leak",
+                vec![
+                    "xtask".to_owned(),
+                    "lab-run".to_owned(),
+                    "--suite".to_owned(),
+                    "a1".to_owned(),
+                    "--seed".to_owned(),
+                    "4".to_owned(),
+                    "--planted-leak".to_owned(),
+                    "--json".to_owned(),
+                ],
+                neg_lab_leak_expect,
+            ),
+            Step::new(
+                "hard-rule-reserved-act-by-agent-340",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "refuse-340".to_owned(),
+                ],
+                hard_340_expect,
+            ),
+            Step::new(
+                "hard-rule-real-lane-closed-325",
+                vec![
+                    "xtask".to_owned(),
+                    "wp04-m0".to_owned(),
+                    "refuse-325".to_owned(),
+                ],
+                hard_325_expect,
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -2877,6 +3314,7 @@ pub fn registered_scripts() -> Vec<Script> {
         tape_register_e2e_script(),
         why_e2e_script(),
         workspace_checks_e2e_script(),
+        wp04_m0_e2e_script(),
         wp05_m0_e2e_script(),
         wp14_m0_e2e_script(),
     ];

@@ -118,6 +118,14 @@
       `LabBBatchReport`.
     - Drivers: `derive_canonical_episode_id`, `run_single_task_batch_check`, `run_b_seed`, `run_b_seed_with_bug`,
       `run_b_scenario`, `run_b_batch`.
+  - `fdcare-runtime::wp04_composed` (`e2e:wp-04-m0`, `fdc-program-upi.1.82`):
+    - Single-`Cx` root uniqueness guard: `ActiveRootCx`, `SingleCxRegistry` (refuses second independent root `Cx` with
+      `FDCARE-REF-510`, exit `8`, fix `"drop or airlock it"`).
+    - Unified single-`Cx` composition driver: `SingleCxComposedReport`, `run_single_cx_composed_flow` (drives
+      `sec` + `KernelCtl` + `a1` + `a2` + `b` + all 12 fed oracles inside ONE `LabRuntime` and ONE root
+      `ProcessRegion(fdcare)` `Cx<ProcessCaps>` with explicit `sec_variant` `"full"` / `"offline_net_denied"`).
+    - `fdcare-lab` WP-04 composed step & cross-component negative CLI driver: `run_wp04_lab_cli` (`--wp04-step`,
+      `--wp04-neg` covering `510`, `511`, `513`, `518`, `519`, `235`, and `325`).
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).

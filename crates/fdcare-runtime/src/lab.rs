@@ -1858,9 +1858,23 @@ pub fn run_lab_batch(
 
 /// CLI entrypoint for the never-shipped `fdcare-lab` binary (`crates/fdcare-runtime/lab/main.rs`).
 pub fn run_lab_cli(args: &[String]) -> i32 {
+    if args
+        .iter()
+        .any(|a| a == "--wp04-step" || a == "--wp04-neg")
+    {
+        let (code, stdout, stderr) = crate::wp04_composed::run_wp04_lab_cli(args);
+        if !stdout.is_empty() {
+            print!("{stdout}");
+        }
+        if !stderr.is_empty() {
+            eprint!("{stderr}");
+        }
+        return code;
+    }
+
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "Usage: fdcare-lab [--suite a1|a2|b|sec|all] [--seeds 0..9 | --seed N | --nightly] [--planted-leak] [--log-file <path>] [--json]"
+            "Usage: fdcare-lab [--suite a1|a2|b|sec|all] [--seeds 0..9 | --seed N | --nightly] [--planted-leak] [--log-file <path>] [--json] | [--wp04-step <step> | --wp04-neg <kind>]"
         );
         return 0;
     }
@@ -1980,6 +1994,7 @@ pub fn verify_harness_adr_sub_02_features(repo_root: &Path) -> Result<(), LabHar
         "src/lab_a1.rs",
         "src/lab_a2.rs",
         "src/lab_b.rs",
+        "src/wp04_composed.rs",
     ] {
         let src_path = repo_root
             .join("crates")

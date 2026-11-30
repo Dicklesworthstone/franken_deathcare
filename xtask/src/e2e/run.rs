@@ -318,6 +318,15 @@ pub fn run_script(
     } else {
         None
     };
+    let needs_lab = script.steps.iter().any(|s| {
+        s.argv.first().map(String::as_str) == Some("xtask")
+            && matches!(s.argv.get(1).map(String::as_str), Some("lab-run" | "wp04-m0"))
+    });
+    let lab_bin = if needs_lab {
+        crate::wp04::resolve_or_build_fdcare_lab_bin_for_wp04(repo_root).ok()
+    } else {
+        None
+    };
     let needs_fdcare = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("fdcare")
             || (s.argv.first().map(String::as_str) == Some("xtask")
@@ -340,6 +349,7 @@ pub fn run_script(
         seed,
         opts: &effective_opts,
         sealer_bin: sealer_bin.as_deref(),
+        lab_bin: lab_bin.as_deref(),
     };
     let mut step_records = Vec::with_capacity(script.steps.len());
 
@@ -476,6 +486,14 @@ struct StepContext<'a> {
     seed: u64,
     opts: &'a RunOptions,
     sealer_bin: Option<&'a Path>,
+    lab_bin: Option<&'a Path>,
+}
+
+#[derive(Clone, Copy)]
+struct ResolvedBins<'a> {
+    sealer: Option<&'a Path>,
+    fdcare: Option<&'a Path>,
+    lab: Option<&'a Path>,
 }
 
 fn execute_single_step(
@@ -560,7 +578,11 @@ fn execute_single_step(
         &step.argv,
         step.stdin.as_deref(),
         opts,
-        ctx.sealer_bin,
+        ResolvedBins {
+            sealer: ctx.sealer_bin,
+            fdcare: opts.fdcare_bin.as_deref(),
+            lab: ctx.lab_bin,
+        },
     )?;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
@@ -990,58 +1012,34 @@ fn run_isolated_command(
     argv: &[String],
     stdin: Option<&[u8]>,
     opts: &RunOptions,
-    sealer_bin: Option<&Path>,
+    bins: ResolvedBins<'_>,
 ) -> Result<ExecOutput, HarnessError> {
     match argv[0].as_str() {
         "xtask" => {
             if let Some(bin) = resolve_xtask_binary(opts) {
-                return spawn_os_process(
-                    repo_root,
-                    sandbox,
-                    &bin,
-                    &argv[1..],
-                    stdin,
-                    sealer_bin,
-                    opts.fdcare_bin.as_deref(),
-                );
+                return spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, bins);
             }
             Ok(run_xtask_inproc_fallback(
                 repo_root,
                 sandbox,
                 &argv[1..],
                 stdin,
-                opts.fdcare_bin.as_deref(),
+                bins.fdcare,
             ))
         }
         "fdcare" => {
             let bin = resolve_fdcare_binary(repo_root, opts);
-            spawn_os_process(
-                repo_root,
-                sandbox,
-                &bin,
-                &argv[1..],
-                stdin,
-                sealer_bin,
-                opts.fdcare_bin.as_deref(),
-            )
+            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, bins)
         }
         "fdcare-sealer" | "fdcare-ingest" => {
             let bin = if argv[0] == "fdcare-sealer"
-                && let Some(p) = sealer_bin
+                && let Some(p) = bins.sealer
             {
                 p.to_path_buf()
             } else {
                 resolve_workspace_binary(repo_root, &argv[0])
             };
-            spawn_os_process(
-                repo_root,
-                sandbox,
-                &bin,
-                &argv[1..],
-                stdin,
-                sealer_bin,
-                opts.fdcare_bin.as_deref(),
-            )
+            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, bins)
         }
         other => Err(HarnessError::Violation(ScriptViolation {
             refusal_code: "FDCARE-REF-524",
@@ -1131,8 +1129,7 @@ fn spawn_os_process(
     allowlisted_bin: &Path,
     args: &[String],
     stdin: Option<&[u8]>,
-    sealer_bin: Option<&Path>,
-    fdcare_bin: Option<&Path>,
+    bins: ResolvedBins<'_>,
 ) -> Result<ExecOutput, HarnessError> {
     let mut cmd = build_sandboxed_command(allowlisted_bin, args, &sandbox.sealed_dir);
     cmd.current_dir(repo_root)
@@ -1166,11 +1163,14 @@ fn spawn_os_process(
         .env("FDCARE_SEED", sandbox.seed.to_string())
         .env("FDCARE_WORLD_DIR", &sandbox.public_dir)
         .env("FDCARE_SEALER_SCORES", &sandbox.sealer_scores_path);
-    if let Some(sealer_path) = sealer_bin {
+    if let Some(sealer_path) = bins.sealer {
         cmd.env("FDCARE_SEALER_BIN", sealer_path);
     }
-    if let Some(fdcare_path) = fdcare_bin {
+    if let Some(fdcare_path) = bins.fdcare {
         cmd.env("FDCARE_BIN", fdcare_path);
+    }
+    if let Some(lab_path) = bins.lab {
+        cmd.env("FDCARE_LAB_BIN", lab_path);
     }
 
     let mut child = cmd.spawn().map_err(|e| HarnessError::Io {
@@ -1533,6 +1533,21 @@ fn run_xtask_inproc_fallback(
         "lab-run" => {
             let (exit_code, stdout, stderr) =
                 crate::lab::execute_lab_run_subcommand_with_net_denied(&args[1..], repo_root, true);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "wp04-m0" => {
+            let (exit_code, stdout, stderr) = crate::wp04::execute_wp04_subcommand_in_sandbox(
+                &args[1..],
+                repo_root,
+                &sandbox.public_dir,
+                &sandbox.world_id,
+                sandbox.seed,
+                true,
+            );
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),
