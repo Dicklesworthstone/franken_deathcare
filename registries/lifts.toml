@@ -7,7 +7,7 @@ format = "FMT-LIFT-1"
 owner = "§30.7"
 edit = "curated"
 milestone = "M0"
-digest = "751f8e4fa8d31d7d6f668eb1a99a69dd8caabeea07447e70045de94461580b4a"
+digest = "f9d3ad37499618350d24512d4710b1e670eeb34a5426517103078c4a4514c3d9"
 
 [[lift]]
 id = "L-01"
@@ -15,10 +15,12 @@ pin = "FD-FSIM-LIFT"
 origin = "frankensim"
 rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
 paths = ["crates/fs-blake3/src/lib.rs"]
+blob_ids = ["5cf0614a86d6ec7cf17a43b0e345ef74a6575a50"]
+excluded = ["crates/fs-blake3/src/identity.rs"]
 lines = 806
 target = "fdcare-core::lift::hash"
 closure_fact = "no deps"
-golden = "BLAKE3 KATs"
+golden = "golden:l-01-blake3"
 fact = true
 anchors = ["§30.7", "E028"]
 status = "active"

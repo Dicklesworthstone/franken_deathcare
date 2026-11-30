@@ -8,8 +8,9 @@
 //!    streaming `DomainHasher`.
 //! 3. Lifted file `crates/fdcare-core/src/lift/hash.rs` carries its E028 provenance
 //!    header (origin repo, path, 40-char rev, git blob id, stack row, rider licence).
-//! 4. Staged `FMT-LIFT-1` (App. H.16) `L-01` row metadata matches `L01_META`, and if
-//!    `registries/lifts.toml` is present on disk, verifies it declares `L-01`.
+//! 4. `registries/lifts.toml` (`FMT-LIFT-1`, App. H.16) carries the authoritative `L-01`
+//!    row matching `L01_META` (`rev`, `paths`, `blob_ids`, `excluded`, `lines`, `target`,
+//!    `golden`).
 //! 5. `crates/fs-blake3/src/identity.rs` (6,498 lines) is NOT lifted and no active
 //!    `pub mod identity;` declaration exists in `hash.rs`.
 
@@ -17,7 +18,8 @@ use std::path::Path;
 
 use fdcare_core::ids::Digest32;
 use fdcare_core::lift::hash::{Blake3, ContentHash, DomainHasher, hash_bytes, hash_domain};
-use fdcare_core::lift::{L01_LIFT_ROW_TOML, L01_META, L01_SOURCE_TEXT};
+use fdcare_core::lift::{L01_META, L01_SOURCE_TEXT};
+use fdcare_core::registry::{Milestone, TomlValue, load_lifts, parse_toml};
 
 fn official_pattern(len: usize) -> Vec<u8> {
     (0..len).map(|i| (i % 251) as u8).collect()
@@ -170,7 +172,7 @@ fn golden_l01_provenance_header_and_lifts_row_and_identity_excluded() {
         "missing Left out note for identity.rs in E028 header"
     );
 
-    // 2. Lift metadata & H.16 FMT-LIFT-1 staged TOML row
+    // 2. Lift metadata & authoritative `registries/lifts.toml` `[[lift]]` L-01 row
     assert_eq!(L01_META.id, "L-01");
     assert_eq!(L01_META.origin, "frankensim");
     assert_eq!(L01_META.rev.len(), 40);
@@ -181,39 +183,57 @@ fn golden_l01_provenance_header_and_lifts_row_and_identity_excluded() {
         &["5cf0614a86d6ec7cf17a43b0e345ef74a6575a50"]
     );
     assert_eq!(L01_META.target, "fdcare-core::lift::hash");
-    assert_eq!(L01_META.excluded_paths, &["crates/fs-blake3/src/identity.rs"]);
+    assert_eq!(
+        L01_META.excluded_paths,
+        &["crates/fs-blake3/src/identity.rs"]
+    );
 
-    for needle in [
-        "[[lift]]",
-        "id = \"L-01\"",
-        "origin = \"frankensim\"",
-        "rev = \"09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23\"",
-        "paths = [\"crates/fs-blake3/src/lib.rs\"]",
-        "blob_ids = [\"5cf0614a86d6ec7cf17a43b0e345ef74a6575a50\"]",
-        "lines = 806",
-        "target = \"fdcare-core::lift::hash\"",
-    ] {
-        assert!(
-            L01_LIFT_ROW_TOML.contains(needle),
-            "L01_LIFT_ROW_TOML missing {needle}"
-        );
-    }
-
-    // If registries/lifts.toml has already been landed by BD-007, check that L-01 is registered.
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let lifts_toml_path = manifest_dir
         .join("..")
         .join("..")
         .join("registries")
         .join("lifts.toml");
-    if lifts_toml_path.exists() {
-        let body = std::fs::read_to_string(&lifts_toml_path)
-            .expect("registries/lifts.toml should be readable when present");
-        assert!(
-            body.contains("L-01") && body.contains("09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"),
-            "registries/lifts.toml exists but is missing L-01 row"
-        );
-    }
+    let body = std::fs::read_to_string(&lifts_toml_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", lifts_toml_path.display()));
+    let doc = parse_toml(&body).expect("registries/lifts.toml must parse cleanly");
+    let (lifts, _) = load_lifts(&doc, Milestone::M0).expect("load_lifts M0 must succeed");
+    let l01 = lifts
+        .iter()
+        .find(|row| row.id == "L-01")
+        .expect("registries/lifts.toml must contain L-01 row");
+    assert_eq!(l01.origin, L01_META.origin);
+    assert_eq!(l01.rev, L01_META.rev);
+    assert_eq!(l01.paths, vec!["crates/fs-blake3/src/lib.rs".to_string()]);
+    assert_eq!(l01.lines, L01_META.lines);
+    assert_eq!(l01.target, L01_META.target);
+    assert_eq!(l01.golden, L01_META.golden);
+
+    let raw_l01_tbl = doc
+        .get("lift")
+        .and_then(TomlValue::as_array)
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(TomlValue::as_table)
+                .find(|t| t.get("id").and_then(TomlValue::as_str) == Some("L-01"))
+        })
+        .expect("raw L-01 [[lift]] table must exist");
+    let blob_ids: Vec<&str> = raw_l01_tbl
+        .get("blob_ids")
+        .and_then(TomlValue::as_array)
+        .expect("L-01 must declare blob_ids")
+        .iter()
+        .filter_map(TomlValue::as_str)
+        .collect();
+    assert_eq!(blob_ids, L01_META.blob_ids);
+    let excluded: Vec<&str> = raw_l01_tbl
+        .get("excluded")
+        .and_then(TomlValue::as_array)
+        .expect("L-01 must declare excluded identity.rs")
+        .iter()
+        .filter_map(TomlValue::as_str)
+        .collect();
+    assert_eq!(excluded, L01_META.excluded_paths);
 
     // 3. `identity.rs` (6,498 lines) MUST NOT be lifted
     assert!(
