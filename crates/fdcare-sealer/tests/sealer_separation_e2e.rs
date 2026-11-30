@@ -443,28 +443,154 @@ fn e2e_sealer_separation_live_sockets_and_jsonl_log() {
     );
 }
 
-#[test]
-fn crate_depends_on_std_and_s0_only() {
-    let cargo_toml_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let raw = fs::read_to_string(&cargo_toml_path).expect("read fdcare-sealer/Cargo.toml");
+fn split_toml_key_segments(input: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+
+    for ch in input.chars() {
+        if let Some(q) = quote {
+            if escaped {
+                current.push(ch);
+                escaped = false;
+            } else if q == '"' && ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            '.' => {
+                let seg = current.trim().to_string();
+                if !seg.is_empty() {
+                    segments.push(seg);
+                }
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    let tail = current.trim().to_string();
+    if !tail.is_empty() {
+        segments.push(tail);
+    }
+    segments
+}
+
+fn is_dep_section_name(seg: &str) -> bool {
+    matches!(
+        seg,
+        "dependencies" | "dev-dependencies" | "build-dependencies"
+    )
+}
+
+fn extract_cargo_dependencies(raw: &str) -> Vec<String> {
+    use std::collections::BTreeSet;
+
+    let mut deps = BTreeSet::new();
     let mut in_deps = false;
-    let mut deps = Vec::new();
+
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if trimmed.starts_with('[') {
-            in_deps = trimmed == "[dependencies]" || trimmed == "[dev-dependencies]";
+        if let Some(rest) = trimmed.strip_prefix('[') {
+            in_deps = false;
+            // Ignore array-of-tables `[[bin]]` etc.
+            if rest.starts_with('[') {
+                continue;
+            }
+            let Some((header, _)) = rest.split_once(']') else {
+                continue;
+            };
+            let segs = split_toml_key_segments(header.trim());
+            match segs.as_slice() {
+                [sec] if is_dep_section_name(sec) => {
+                    in_deps = true;
+                }
+                [sec, pkg, ..] if is_dep_section_name(sec) => {
+                    deps.insert(pkg.clone());
+                }
+                [t, _cfg, sec] if t == "target" && is_dep_section_name(sec) => {
+                    in_deps = true;
+                }
+                [t, _cfg, sec, pkg, ..] if t == "target" && is_dep_section_name(sec) => {
+                    deps.insert(pkg.clone());
+                }
+                _ => {}
+            }
             continue;
         }
-        if in_deps && let Some((name, _)) = trimmed.split_once('=') {
-            deps.push(name.trim().to_string());
+        if in_deps && let Some((lhs, _)) = trimmed.split_once('=') {
+            let segs = split_toml_key_segments(lhs.trim());
+            if let Some(pkg) = segs.first() {
+                deps.insert(pkg.clone());
+            }
         }
     }
-    assert_eq!(
-        deps,
-        vec!["fdcare-core".to_string()],
-        "fdcare-sealer must stay std-only (linking only S0 fdcare-core, which has zero external deps), found {deps:?}"
-    );
+    deps.into_iter().collect()
+}
+
+fn verify_sealer_deps_std_and_s0_only(raw: &str) -> Result<Vec<String>, String> {
+    let deps = extract_cargo_dependencies(raw);
+    if deps == vec!["fdcare-core".to_string()] {
+        Ok(deps)
+    } else {
+        Err(format!(
+            "fdcare-sealer must depend only on S0 fdcare-core (std-only), found {deps:?}"
+        ))
+    }
+}
+
+#[test]
+fn crate_depends_on_std_and_s0_only() {
+    let cargo_toml_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let raw = fs::read_to_string(&cargo_toml_path).expect("read fdcare-sealer/Cargo.toml");
+    let verified = verify_sealer_deps_std_and_s0_only(&raw).expect("real Cargo.toml must pass");
+    assert_eq!(verified, vec!["fdcare-core".to_string()]);
+
+    // Planted negatives: any extra dependency in [dependencies], [dependencies.<x>],
+    // [dev-dependencies], [build-dependencies], or [target.<cfg>.dependencies] must fail.
+    let planted_negatives = [
+        (
+            "inline_second_dep",
+            format!("{raw}\nserde = \"1.0\"\n"),
+        ),
+        (
+            "dotted_table_dep",
+            format!("{raw}\n[dependencies.tokio]\nversion = \"1\"\n"),
+        ),
+        (
+            "target_cfg_dep",
+            format!("{raw}\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n"),
+        ),
+        (
+            "target_cfg_subtable_dev_dep",
+            format!(
+                "{raw}\n[target.'cfg(target_os = \"linux\")'.dev-dependencies.nix]\nversion = \"0.29\"\n"
+            ),
+        ),
+        (
+            "build_dep",
+            format!("{raw}\n[build-dependencies]\ncc = \"1.0\"\n"),
+        ),
+    ];
+
+    let neg_dir = short_socket_dir("neg-toml");
+    fs::create_dir_all(&neg_dir).expect("create temp dir for planted Cargo.toml negatives");
+    for (case_name, bad_manifest) in planted_negatives {
+        let tmp_toml = neg_dir.join(format!("{case_name}.toml"));
+        fs::write(&tmp_toml, &bad_manifest).expect("write planted Cargo.toml");
+        let loaded = fs::read_to_string(&tmp_toml).expect("read planted Cargo.toml");
+        assert!(
+            verify_sealer_deps_std_and_s0_only(&loaded).is_err(),
+            "planted negative '{case_name}' unexpectedly passed std/S0-only dependency check"
+        );
+    }
 }
