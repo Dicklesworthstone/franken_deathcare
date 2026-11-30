@@ -82,6 +82,19 @@ fn real_xtask_asks_check_and_needed_by_m2_filter_are_exact() {
         obj.get("verified_citations").and_then(|v| v.as_i128()),
         Some(62)
     );
+    assert!(
+        matches!(
+            obj.get("bead_catalog_source").and_then(|v| v.as_str()),
+            Some("beads_jsonl" | "plan_p7_lead")
+        ),
+        "asks check json must explicitly label bead_catalog_source: {stdout}"
+    );
+    assert!(
+        obj.get("bead_catalog_count")
+            .and_then(|v| v.as_i128())
+            .is_some_and(|n| n >= 324),
+        "asks check json must report loaded bead_catalog_count >= 324: {stdout}"
+    );
 
     let (code_m2, stdout_m2, stderr_m2) = run_xtask(&["asks", "--needed-by", "M2", "--json"]);
     assert_eq!(
@@ -129,6 +142,11 @@ fn real_xtask_asks_planted_defects_all_fail_with_row_and_rule() {
         ("sibling-edit", "ask.sibling_edit.forbidden", "UA-FSIM-99"),
         ("dangling-ref", "ask.ref.dangling", "UA-FSIM-999"),
         ("tombstone-reused", "ask.id.tombstone_reused", "UA-FSIM-90"),
+        (
+            "missing-beads-catalog",
+            "ask.beads_catalog.unavailable",
+            "<beads>",
+        ),
     ];
     assert_eq!(expected.len(), PLANTED_DEFECT_KINDS.len());
 

@@ -124,7 +124,16 @@ pub const PLANTED_DEFECT_KINDS: &[&str] = &[
     "sibling-edit",
     "dangling-ref",
     "tombstone-reused",
+    "missing-beads-catalog",
 ];
+
+/// Options controlling how `check_asks_with_options` resolves the bead catalog.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AsksCheckOptions {
+    /// When `true`, require `.beads/issues.jsonl` directly and refuse fallback to
+    /// `planning/plan_parts/P7_lead.md` (`ask.beads_catalog.unavailable`, exit `8`).
+    pub require_beads_jsonl: bool,
+}
 
 static SANDBOX_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -374,6 +383,10 @@ pub struct AsksCheckReport {
     pub active_asks: usize,
     pub tombstoned_asks: usize,
     pub verified_citations: usize,
+    pub bead_catalog_source: String,
+    pub bead_catalog_count: usize,
+    pub code_external_refs: usize,
+    pub bead_external_refs: usize,
     pub verified_external_refs: usize,
     pub needed_counts: BTreeMap<String, usize>,
     pub trace: Vec<AskTraceEvent>,
@@ -398,6 +411,14 @@ impl AsksCheckReport {
         out.push_str(&self.tombstoned_asks.to_string());
         out.push_str(",\"verified_citations\":");
         out.push_str(&self.verified_citations.to_string());
+        out.push_str(",\"bead_catalog_source\":\"");
+        push_json_escaped(&mut out, &self.bead_catalog_source);
+        out.push_str("\",\"bead_catalog_count\":");
+        out.push_str(&self.bead_catalog_count.to_string());
+        out.push_str(",\"code_external_refs\":");
+        out.push_str(&self.code_external_refs.to_string());
+        out.push_str(",\"bead_external_refs\":");
+        out.push_str(&self.bead_external_refs.to_string());
         out.push_str(",\"verified_external_refs\":");
         out.push_str(&self.verified_external_refs.to_string());
         out.push_str(",\"needed_counts\":{");
@@ -829,8 +850,25 @@ pub fn parse_asks_str(raw: &str) -> Result<(TomlDocument, Vec<AskRow>), Vec<AskF
     Ok((doc, rows))
 }
 
-/// Run every `FMT-ASK-1` / `ADR-UA-01` / `INV-UA-1` check against `repo_root`.
+/// Run every `FMT-ASK-1` / `ADR-UA-01` / `INV-UA-1` check against `repo_root`
+/// using default [`AsksCheckOptions`] (fail-closed if no bead catalog is available).
 pub fn check_asks(repo_root: &Path) -> Result<AsksCheckReport, Vec<AskFinding>> {
+    check_asks_with_options(repo_root, &AsksCheckOptions::default())
+}
+
+/// Run every `FMT-ASK-1` / `ADR-UA-01` / `INV-UA-1` check against `repo_root`
+/// with explicit [`AsksCheckOptions`].
+///
+/// Bead verification never fails open: `.beads/issues.jsonl` is read when present
+/// (failing closed if empty or unreadable); when `.beads/issues.jsonl` is absent and
+/// `options.require_beads_jsonl` is `false`, the canonical §41 bead table in
+/// `planning/plan_parts/P7_lead.md` is verified and explicitly labeled in
+/// `bead_catalog_source`; if neither catalog is available (or if `require_beads_jsonl`
+/// is `true` and `.beads/issues.jsonl` is absent), returns `ask.beads_catalog.unavailable`.
+pub fn check_asks_with_options(
+    repo_root: &Path,
+    options: &AsksCheckOptions,
+) -> Result<AsksCheckReport, Vec<AskFinding>> {
     let asks_path = repo_root.join(UPSTREAM_ASKS_RELPATH);
     let (doc, rows) = parse_asks_file(&asks_path)?;
     let computed_digest = canonical_digest(&doc).to_hex();
@@ -908,8 +946,15 @@ pub fn check_asks(repo_root: &Path) -> Result<AsksCheckReport, Vec<AskFinding>> 
         detail: format!("parsed {} ask rows", rows.len()),
     });
 
-    // Optional bead catalog from `.beads/issues.jsonl` for bead-ref resolution and dangling UA refs.
-    let beads_scan = scan_beads_jsonl(&repo_root.join(".beads/issues.jsonl"));
+    // Fail-closed bead catalog resolution (`.beads/issues.jsonl` or `planning/plan_parts/P7_lead.md`).
+    // Never silently skip `consumed_by_bead` or bead `UA-*` reference checks when no catalog exists.
+    let beads_scan = match load_bead_catalog(repo_root, options.require_beads_jsonl) {
+        Ok(scan) => Some(scan),
+        Err(finding) => {
+            findings.push(finding);
+            None
+        }
+    };
 
     // 2. Per-row validation (unique/non-tombstoned ids, expanded multi-id, repo allowlist,
     //    priority, fallback, needed, M0/M1 consumed_by_bead, citation file:line, anchors,
@@ -1120,17 +1165,16 @@ pub fn check_asks(repo_root: &Path) -> Result<AsksCheckReport, Vec<AskFinding>> 
                         }
                         Some(bead_ref) => {
                             if let Some(ref scan) = beads_scan
-                                && !scan.bead_ids.is_empty()
                                 && !scan.bead_ids.contains(bead_ref)
                             {
                                 findings.push(AskFinding::contract(
                                     "ask.needed_m0_m1.missing_bead",
                                     row_label.clone(),
                                     format!(
-                                        "row '{}' cites consumed_by_bead='{}' which does not exist in .beads/issues.jsonl",
-                                        row_label, bead_ref
+                                        "row '{}' cites consumed_by_bead='{}' which does not exist in {} ({})",
+                                        row_label, bead_ref, scan.path_label, scan.source
                                     ),
-                                    "set consumed_by_bead to an existing bead id from .beads/issues.jsonl",
+                                    "set consumed_by_bead to an existing bead id from the bead catalog",
                                 ));
                             }
                         }
@@ -1237,9 +1281,9 @@ pub fn check_asks(repo_root: &Path) -> Result<AsksCheckReport, Vec<AskFinding>> 
     }
 
     // 4. Cross-repo dangling UA-* reference check (registries, stack lock, receipts, crates, closures, beads).
-    let external_refs = collect_repo_ask_references(repo_root, beads_scan.as_ref());
-    let mut verified_external_refs = 0usize;
-    for (ask_ref, source_loc) in &external_refs {
+    let code_refs = collect_code_ask_references(repo_root);
+    let mut code_external_refs = 0usize;
+    for (ask_ref, source_loc) in &code_refs {
         if !all_valid_ids.contains(ask_ref) {
             findings.push(AskFinding::contract(
                 "ask.ref.dangling",
@@ -1250,19 +1294,46 @@ pub fn check_asks(repo_root: &Path) -> Result<AsksCheckReport, Vec<AskFinding>> 
                 "register the referenced ask in registries/upstream_asks.toml or fix the typo",
             ));
         } else {
-            verified_external_refs += 1;
+            code_external_refs += 1;
         }
     }
+
+    let mut bead_external_refs = 0usize;
+    if let Some(ref scan) = beads_scan {
+        for (ask_ref, source_loc) in &scan.ask_refs {
+            if !all_valid_ids.contains(ask_ref) {
+                findings.push(AskFinding::contract(
+                    "ask.ref.dangling",
+                    ask_ref.clone(),
+                    format!(
+                        "dangling upstream-ask reference '{ask_ref}' in '{source_loc}' has no row in registries/upstream_asks.toml"
+                    ),
+                    "register the referenced ask in registries/upstream_asks.toml or fix the typo",
+                ));
+            } else {
+                bead_external_refs += 1;
+            }
+        }
+    }
+    let verified_external_refs = code_external_refs + bead_external_refs;
+
+    let (bead_catalog_source, bead_catalog_count) = match &beads_scan {
+        Some(scan) => (scan.source.to_owned(), scan.bead_ids.len()),
+        None => ("unavailable".to_owned(), 0),
+    };
 
     trace.push(AskTraceEvent {
         stage: "verify_complete".to_owned(),
         ask_id: "FMT-ASK-1".to_owned(),
         digest: computed_digest.clone(),
         detail: format!(
-            "active={} citations={} external_refs={} findings={}",
+            "active={} citations={} bead_catalog={}({}) code_refs={} bead_refs={} findings={}",
             active_ids.len(),
             verified_citations,
-            verified_external_refs,
+            bead_catalog_source,
+            bead_catalog_count,
+            code_external_refs,
+            bead_external_refs,
             findings.len()
         ),
     });
@@ -1279,6 +1350,10 @@ pub fn check_asks(repo_root: &Path) -> Result<AsksCheckReport, Vec<AskFinding>> 
         active_asks: active_ids.len(),
         tombstoned_asks: tombstoned_ids.len(),
         verified_citations,
+        bead_catalog_source,
+        bead_catalog_count,
+        code_external_refs,
+        bead_external_refs,
         verified_external_refs,
         needed_counts,
         trace,
@@ -1554,6 +1629,11 @@ fn plant_defect_in_sandbox(sandbox_root: &Path, raw: &str, kind: &str) -> Result
                  milestone = \"M0\"\n",
             );
         }
+        "missing-beads-catalog" => {
+            // Remove staged bead catalogs so fail-closed ask.beads_catalog.unavailable fires.
+            let _ = fs::remove_file(sandbox_root.join(".beads/issues.jsonl"));
+            let _ = fs::remove_file(sandbox_root.join("planning/plan_parts/P7_lead.md"));
+        }
         other => return Err(format!("unsupported planted kind '{other}'")),
     }
     Ok(out)
@@ -1609,6 +1689,19 @@ fn stage_asks_sandbox(repo_root: &Path, sandbox_root: &Path) -> Result<(), Strin
             copy_rel_file(repo_root, sandbox_root, &cit.file)?;
         }
     }
+
+    // Stage a minimal deterministic bead catalog containing the M0/M1 fallback-consuming beads
+    // so planted-defect sandboxes exercise the real fail-closed bead catalog path cleanly.
+    let beads_dir = sandbox_root.join(".beads");
+    fs::create_dir_all(&beads_dir)
+        .map_err(|e| format!("create dir '{}': {e}", beads_dir.display()))?;
+    let planted_beads = concat!(
+        "{\"id\":\"fdc-program-upi.1.21\",\"external_ref\":\"BD-020\",\"title\":\"BD-020: Stack lock and closures\",\"description\":\"Consumes UA-SUITE-1 fallback\"}\n",
+        "{\"id\":\"fdc-program-upi.1.25\",\"external_ref\":\"BD-024\",\"title\":\"BD-024: Upstream-ask register\",\"description\":\"Registers UA-AS-1 and UA-FSIM-01\"}\n",
+    );
+    fs::write(beads_dir.join("issues.jsonl"), planted_beads)
+        .map_err(|e| format!("write sandbox .beads/issues.jsonl: {e}"))?;
+
     Ok(())
 }
 
@@ -1628,12 +1721,13 @@ fn copy_rel_file(repo_root: &Path, sandbox_root: &Path, rel: &str) -> Result<(),
 // CLI entry point (`xtask asks ...`)
 // ---------------------------------------------------------------------------
 
-/// Execute `xtask asks [check|list] [--needed-by <Mk|real|none>] [--planted <kind>] [--json]`.
+/// Execute `xtask asks [check|list] [--needed-by <Mk|real|none>] [--planted <kind>] [--require-beads-jsonl] [--json]`.
 ///
 /// Returns `(exit_code, stdout, stderr)` for uniform CLI and in-process e2e execution.
 pub fn execute_asks_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
     let mut mode = "check";
     let mut json_output = false;
+    let mut require_beads_jsonl = false;
     let mut needed_by_arg: Option<String> = None;
     let mut planted_arg: Option<String> = None;
 
@@ -1662,6 +1756,10 @@ pub fn execute_asks_subcommand(args: &[String], repo_root: &Path) -> (i32, Strin
             }
             "--json" => {
                 json_output = true;
+                i += 1;
+            }
+            "--require-beads-jsonl" => {
+                require_beads_jsonl = true;
                 i += 1;
             }
             "--needed-by" => {
@@ -1709,8 +1807,12 @@ pub fn execute_asks_subcommand(args: &[String], repo_root: &Path) -> (i32, Strin
         return (code, String::new(), stderr);
     }
 
+    let check_opts = AsksCheckOptions {
+        require_beads_jsonl,
+    };
+
     match mode {
-        "check" => match check_asks(repo_root) {
+        "check" => match check_asks_with_options(repo_root, &check_opts) {
             Ok(report) => {
                 if json_output {
                     (0, format!("{}\n", report.to_json()), String::new())
@@ -1718,11 +1820,14 @@ pub fn execute_asks_subcommand(args: &[String], repo_root: &Path) -> (i32, Strin
                     (
                         0,
                         format!(
-                            "ok: asks check (format={}, active={}, citations={}, external_refs={}, digest={})\n",
+                            "ok: asks check (format={}, active={}, citations={}, bead_catalog={}({}), code_refs={}, bead_refs={}, digest={})\n",
                             report.format,
                             report.active_asks,
                             report.verified_citations,
-                            report.verified_external_refs,
+                            report.bead_catalog_source,
+                            report.bead_catalog_count,
+                            report.code_external_refs,
+                            report.bead_external_refs,
                             report.digest
                         ),
                         String::new(),
@@ -1818,11 +1923,12 @@ pub fn execute_asks_subcommand(args: &[String], repo_root: &Path) -> (i32, Strin
 /// CLI usage help for `xtask asks`.
 #[must_use]
 pub fn asks_usage() -> &'static str {
-    "Usage: xtask asks [check|list] [--needed-by <M0..M4|real|none>] [--planted <kind>] [--json]\n\
+    "Usage: xtask asks [check|list] [--needed-by <M0..M4|real|none>] [--planted <kind>] [--require-beads-jsonl] [--json]\n\
      Subcommands:\n\
        check                   Validate registries/upstream_asks.toml (FMT-ASK-1, ADR-UA-01, INV-UA-1)\n\
        list                    List active upstream asks (sorted by id; optional --needed-by filter)\n\
        --needed-by <horizon>   Shorthand for `list --needed-by <M0..M4|real|none>`\n\
+       --require-beads-jsonl   Require .beads/issues.jsonl directly (refuse plan §41 fallback)\n\
        --planted <kind>        Run planted negative defect check on an isolated temp copy"
 }
 
@@ -1856,12 +1962,55 @@ fn count_file_lines(path: &Path) -> Option<usize> {
 }
 
 struct BeadsScan {
+    source: &'static str,
+    path_label: &'static str,
     bead_ids: BTreeSet<String>,
     ask_refs: Vec<(String, String)>,
 }
 
-fn scan_beads_jsonl(path: &Path) -> Option<BeadsScan> {
-    let content = fs::read_to_string(path).ok()?;
+/// Load a non-empty bead catalog fail-closed.
+///
+/// 1. When `.beads/issues.jsonl` exists on disk, parse it; if unreadable or empty, fail closed
+///    (`ask.beads_catalog.unavailable`) rather than silently falling back.
+/// 2. When `.beads/issues.jsonl` does not exist and `require_beads_jsonl` is `false`, load the
+///    canonical §41 bead catalog from `planning/plan_parts/P7_lead.md` (which is synced to `rch`
+///    remote workers where `.beads/` is excluded from rsync) and label the source `"plan_p7_lead"`.
+/// 3. If neither catalog exists (or if `require_beads_jsonl` is `true` and `.beads/issues.jsonl`
+///    is absent), fail closed with `ask.beads_catalog.unavailable`.
+fn load_bead_catalog(repo_root: &Path, require_beads_jsonl: bool) -> Result<BeadsScan, AskFinding> {
+    let beads_path = repo_root.join(".beads/issues.jsonl");
+    if beads_path.exists() {
+        return scan_beads_jsonl(&beads_path);
+    }
+    if require_beads_jsonl {
+        return Err(AskFinding::contract(
+            "ask.beads_catalog.unavailable",
+            "<beads>",
+            "bead catalog '.beads/issues.jsonl' is absent and --require-beads-jsonl was set; bead_refs cannot be verified fail-closed",
+            "ensure .beads/issues.jsonl is present and readable before running `xtask asks check --require-beads-jsonl`",
+        ));
+    }
+    let plan_beads_path = repo_root.join("planning/plan_parts/P7_lead.md");
+    if plan_beads_path.is_file() {
+        return scan_plan_p7_lead(&plan_beads_path);
+    }
+    Err(AskFinding::contract(
+        "ask.beads_catalog.unavailable",
+        "<beads>",
+        "bead catalog unavailable: neither '.beads/issues.jsonl' nor 'planning/plan_parts/P7_lead.md' exists; consumed_by_bead and bead UA-* references cannot be verified",
+        "restore .beads/issues.jsonl (or planning/plan_parts/P7_lead.md) so bead references are verified fail-closed",
+    ))
+}
+
+fn scan_beads_jsonl(path: &Path) -> Result<BeadsScan, AskFinding> {
+    let content = fs::read_to_string(path).map_err(|e| {
+        AskFinding::contract(
+            "ask.beads_catalog.unavailable",
+            "<beads>",
+            format!("cannot read '.beads/issues.jsonl': {e}"),
+            "ensure .beads/issues.jsonl is readable UTF-8",
+        )
+    })?;
     let mut bead_ids = BTreeSet::new();
     let mut ask_refs = Vec::new();
     for (idx, line) in content.lines().enumerate() {
@@ -1885,7 +2034,87 @@ fn scan_beads_jsonl(path: &Path) -> Option<BeadsScan> {
             }
         }
     }
-    Some(BeadsScan { bead_ids, ask_refs })
+    if bead_ids.is_empty() {
+        return Err(AskFinding::contract(
+            "ask.beads_catalog.unavailable",
+            "<beads>",
+            "'.beads/issues.jsonl' parsed 0 bead ids; cannot verify consumed_by_bead fail-closed",
+            "populate .beads/issues.jsonl with valid bead JSONL records",
+        ));
+    }
+    Ok(BeadsScan {
+        source: "beads_jsonl",
+        path_label: ".beads/issues.jsonl",
+        bead_ids,
+        ask_refs,
+    })
+}
+
+fn scan_plan_p7_lead(path: &Path) -> Result<BeadsScan, AskFinding> {
+    let content = fs::read_to_string(path).map_err(|e| {
+        AskFinding::contract(
+            "ask.beads_catalog.unavailable",
+            "<beads>",
+            format!("cannot read 'planning/plan_parts/P7_lead.md': {e}"),
+            "ensure planning/plan_parts/P7_lead.md or .beads/issues.jsonl is readable",
+        )
+    })?;
+    let mut bead_ids = BTreeSet::new();
+    let mut ask_refs = Vec::new();
+    for (idx, line) in content.lines().enumerate() {
+        for bd_id in extract_bd_bead_ids(line) {
+            bead_ids.insert(bd_id);
+        }
+        for ask_id in extract_ask_id_refs(line) {
+            ask_refs.push((ask_id, format!("planning/plan_parts/P7_lead.md:{}", idx + 1)));
+        }
+    }
+    if bead_ids.is_empty() {
+        return Err(AskFinding::contract(
+            "ask.beads_catalog.unavailable",
+            "<beads>",
+            "'planning/plan_parts/P7_lead.md' contained 0 BD-NNN bead ids; cannot verify consumed_by_bead fail-closed",
+            "restore .beads/issues.jsonl or planning/plan_parts/P7_lead.md §41 bead table",
+        ));
+    }
+    Ok(BeadsScan {
+        source: "plan_p7_lead",
+        path_label: "planning/plan_parts/P7_lead.md",
+        bead_ids,
+        ask_refs,
+    })
+}
+
+fn extract_bd_bead_ids(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= bytes.len() {
+        if bytes[i] == b'B' && bytes[i + 1] == b'D' && bytes[i + 2] == b'-' {
+            let left_ok = i == 0
+                || !(bytes[i - 1].is_ascii_alphanumeric()
+                    || bytes[i - 1] == b'-'
+                    || bytes[i - 1] == b'_');
+            if left_ok {
+                let mut j = i + 3;
+                let dig_start = j;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > dig_start {
+                    let right_ok = j == bytes.len()
+                        || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_');
+                    if right_ok {
+                        out.push(text[i..j].to_owned());
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Fast zero-dependency extractor for a top-level string field inside a single-line JSON object.
@@ -1950,10 +2179,7 @@ fn extract_json_string_field(line: &str, key: &str) -> Option<String> {
     None
 }
 
-fn collect_repo_ask_references(
-    repo_root: &Path,
-    beads_scan: Option<&BeadsScan>,
-) -> Vec<(String, String)> {
+fn collect_code_ask_references(repo_root: &Path) -> Vec<(String, String)> {
     let mut refs = Vec::new();
     let mut files_to_scan: Vec<PathBuf> = Vec::new();
 
@@ -2005,11 +2231,6 @@ fn collect_repo_ask_references(
                 refs.push((ask_id, format!("{rel}:{}", idx + 1)));
             }
         }
-    }
-
-    // 4. Bead specifications from `.beads/issues.jsonl` (when present).
-    if let Some(scan) = beads_scan {
-        refs.extend(scan.ask_refs.iter().cloned());
     }
 
     refs
@@ -2139,9 +2360,31 @@ mod tests {
         assert_eq!(report.tombstoned_asks, 0);
         assert_eq!(report.verified_citations, 62);
         assert!(
-            report.verified_external_refs >= 7,
-            "expected >= 7 verified cross-repo UA-* references (sec.rs, ingest CONTRACT.md, FD-FSIM-LIFT.toml), got {}",
-            report.verified_external_refs
+            report.bead_catalog_count >= 324,
+            "expected >= 324 bead ids in live catalog ({}), got {}",
+            report.bead_catalog_source,
+            report.bead_catalog_count
+        );
+        assert!(
+            report.code_external_refs >= 7,
+            "expected >= 7 verified code/contract/receipt UA-* refs, got {}",
+            report.code_external_refs
+        );
+        match report.bead_catalog_source.as_str() {
+            "beads_jsonl" => assert!(
+                report.bead_external_refs >= 19,
+                "expected >= 19 bead UA-* refs from .beads/issues.jsonl, got {}",
+                report.bead_external_refs
+            ),
+            "plan_p7_lead" => assert_eq!(
+                report.bead_external_refs, 7,
+                "expected exact 7 UA-* ref occurrences in planning/plan_parts/P7_lead.md"
+            ),
+            other => panic!("unexpected bead_catalog_source '{other}'"),
+        }
+        assert_eq!(
+            report.verified_external_refs,
+            report.code_external_refs + report.bead_external_refs
         );
         assert_eq!(report.digest.len(), 64);
         assert!(!report.trace.is_empty());
@@ -2149,6 +2392,128 @@ mod tests {
         let json = report.to_json();
         assert!(json.contains("\"ok\":true"));
         assert!(json.contains("\"total_asks\":62"));
+        assert!(json.contains("\"bead_catalog_source\":"));
+    }
+
+    #[test]
+    fn temp_repo_fixture_verifies_exact_code_and_bead_ref_counts() {
+        let repo = default_repo_root();
+        let sandbox = TempSandbox::new("exact-counts").expect("sandbox");
+        stage_asks_sandbox(&repo, sandbox.path()).expect("stage");
+        copy_rel_file(&repo, sandbox.path(), "closures/ingest/CONTRACT.md")
+            .expect("copy ingest CONTRACT.md");
+
+        // Plant a self-contained `.beads/issues.jsonl` completely independent of what rch syncs:
+        // 3 beads (6 ids: id + external_ref) referencing exactly 5 UA-* occurrences across specs.
+        let planted_beads = concat!(
+            "{\"id\":\"fdc-fix-1\",\"external_ref\":\"BD-020\",\"title\":\"Stack lock\",\"description\":\"Consumes UA-SUITE-1 and tracks UA-AS-1\"}\n",
+            "{\"id\":\"fdc-fix-2\",\"external_ref\":\"BD-024\",\"title\":\"Upstream asks\",\"description\":\"Seeds UA-FSIM-01\"}\n",
+            "{\"id\":\"fdc-fix-3\",\"external_ref\":\"BD-050\",\"title\":\"Accounting\",\"acceptance_criteria\":\"Covers UA-FA-04 and UA-FSQL-1\"}\n",
+        );
+        fs::write(sandbox.path().join(".beads/issues.jsonl"), planted_beads)
+            .expect("write planted issues.jsonl");
+
+        let report = check_asks_with_options(
+            sandbox.path(),
+            &AsksCheckOptions {
+                require_beads_jsonl: true,
+            },
+        )
+        .expect("self-contained fixture must pass");
+
+        assert_eq!(report.total_asks, 62);
+        assert_eq!(report.active_asks, 62);
+        assert_eq!(report.verified_citations, 62);
+        assert_eq!(report.bead_catalog_source, "beads_jsonl");
+        assert_eq!(report.bead_catalog_count, 6);
+        assert_eq!(
+            report.code_external_refs, 7,
+            "4 in sec.rs + 1 in closures/ingest/CONTRACT.md + 2 in FD-FSIM-LIFT.toml"
+        );
+        assert_eq!(report.bead_external_refs, 5);
+        assert_eq!(report.verified_external_refs, 12);
+    }
+
+    #[test]
+    fn missing_or_empty_beads_catalog_fails_closed() {
+        let repo = default_repo_root();
+        let sandbox = TempSandbox::new("missing-beads").expect("sandbox");
+        stage_asks_sandbox(&repo, sandbox.path()).expect("stage");
+
+        // 1. Neither `.beads/issues.jsonl` nor `planning/plan_parts/P7_lead.md` exists -> fail closed!
+        let _ = fs::remove_file(sandbox.path().join(".beads/issues.jsonl"));
+        let errs = check_asks(sandbox.path())
+            .expect_err("absent bead catalog must fail closed, never pass silently");
+        assert!(
+            errs.iter().any(|f| {
+                f.rule == "ask.beads_catalog.unavailable"
+                    && f.row_id == "<beads>"
+                    && f.refusal_code == "FDCARE-REF-526"
+                    && f.exit_code == 8
+            }),
+            "expected ask.beads_catalog.unavailable, got {errs:?}"
+        );
+
+        let (code, stdout, _) = execute_asks_subcommand(
+            &["check".to_owned(), "--json".to_owned()],
+            sandbox.path(),
+        );
+        assert_eq!(code, 8);
+        assert!(stdout.contains("\"ok\":false"));
+        assert!(stdout.contains("\"rule\":\"ask.beads_catalog.unavailable\""));
+
+        // 2. Empty `.beads/issues.jsonl` fails closed even when `planning/plan_parts/P7_lead.md` exists.
+        copy_rel_file(&repo, sandbox.path(), "planning/plan_parts/P7_lead.md")
+            .expect("copy P7_lead.md");
+        fs::write(sandbox.path().join(".beads/issues.jsonl"), "").expect("write empty issues");
+        let errs_empty = check_asks(sandbox.path())
+            .expect_err("empty .beads/issues.jsonl must fail closed without falling back");
+        assert!(
+            errs_empty
+                .iter()
+                .any(|f| f.rule == "ask.beads_catalog.unavailable"),
+            "expected ask.beads_catalog.unavailable for empty issues.jsonl, got {errs_empty:?}"
+        );
+
+        // 3. With `.beads/issues.jsonl` absent and `P7_lead.md` present:
+        //    - default check uses explicit `plan_p7_lead` catalog (exact 324 BD ids, 7 UA refs)
+        //      and STILL rejects a nonexistent M0 `consumed_by_bead` (`BD-999`);
+        //    - `--require-beads-jsonl` fails closed with `ask.beads_catalog.unavailable`.
+        let _ = fs::remove_file(sandbox.path().join(".beads/issues.jsonl"));
+        let p7_report = check_asks(sandbox.path()).expect("plan_p7_lead catalog check passes");
+        assert_eq!(p7_report.bead_catalog_source, "plan_p7_lead");
+        assert_eq!(p7_report.bead_catalog_count, 324);
+        assert_eq!(p7_report.code_external_refs, 6);
+        assert_eq!(p7_report.bead_external_refs, 7);
+        assert_eq!(p7_report.verified_external_refs, 13);
+
+        let (strict_code, strict_out, _) = execute_asks_subcommand(
+            &[
+                "check".to_owned(),
+                "--require-beads-jsonl".to_owned(),
+                "--json".to_owned(),
+            ],
+            sandbox.path(),
+        );
+        assert_eq!(strict_code, 8);
+        assert!(strict_out.contains("\"rule\":\"ask.beads_catalog.unavailable\""));
+
+        let asks_path = sandbox.path().join(UPSTREAM_ASKS_RELPATH);
+        let orig = fs::read_to_string(&asks_path).expect("read asks");
+        let bad_bead = orig.replacen(
+            "consumed_by_bead = \"BD-020\"",
+            "consumed_by_bead = \"BD-999\"",
+            1,
+        );
+        write_with_restamped_digest(&asks_path, &bad_bead).expect("restamp");
+        let errs_bad_bead = check_asks(sandbox.path())
+            .expect_err("nonexistent BD-999 must fail closed under plan_p7_lead too");
+        assert!(
+            errs_bad_bead
+                .iter()
+                .any(|f| f.rule == "ask.needed_m0_m1.missing_bead" && f.row_id == "UA-SUITE-1"),
+            "expected missing_bead for BD-999 under plan_p7_lead, got {errs_bad_bead:?}"
+        );
     }
 
     #[test]
@@ -2323,6 +2688,11 @@ id = "UA-AS-1"
             ("sibling-edit", "ask.sibling_edit.forbidden", "UA-FSIM-99"),
             ("dangling-ref", "ask.ref.dangling", "UA-FSIM-999"),
             ("tombstone-reused", "ask.id.tombstone_reused", "UA-FSIM-90"),
+            (
+                "missing-beads-catalog",
+                "ask.beads_catalog.unavailable",
+                "<beads>",
+            ),
         ];
 
         assert_eq!(expected.len(), PLANTED_DEFECT_KINDS.len());
@@ -2403,11 +2773,28 @@ id = "UA-AS-1"
         let line = r#"{"id":"fdc-test-1","external_ref":"BD-020","title":"Test","description":"Needs UA-FA-99","comments":"planted UA-FAKE-777"}"#;
         fs::write(beads_dir.join("issues.jsonl"), format!("{line}\n")).expect("write issues");
 
-        let errs = check_asks(sandbox.path()).expect_err("expected dangling ref from bead spec");
+        // Also mutate UA-SUITE-1 to cite nonexistent BD-999 so both dangling bead UA ref
+        // and nonexistent consumed_by_bead are verified fail-closed in one fixture.
+        let asks_path = sandbox.path().join(UPSTREAM_ASKS_RELPATH);
+        let orig = fs::read_to_string(&asks_path).expect("read asks");
+        let mutated = orig.replacen(
+            "consumed_by_bead = \"BD-020\"",
+            "consumed_by_bead = \"BD-999\"",
+            1,
+        );
+        write_with_restamped_digest(&asks_path, &mutated).expect("restamp");
+
+        let errs = check_asks(sandbox.path())
+            .expect_err("expected dangling ref and nonexistent M0 bead from bead catalog");
         assert!(
             errs.iter()
                 .any(|f| f.rule == "ask.ref.dangling" && f.row_id == "UA-FA-99"),
             "expected UA-FA-99 dangling ref, got {errs:?}"
+        );
+        assert!(
+            errs.iter()
+                .any(|f| f.rule == "ask.needed_m0_m1.missing_bead" && f.row_id == "UA-SUITE-1"),
+            "expected missing_bead for nonexistent BD-999 on UA-SUITE-1, got {errs:?}"
         );
         assert!(
             !errs.iter().any(|f| f.row_id == "UA-FAKE-777"),
