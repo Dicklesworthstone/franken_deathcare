@@ -4288,6 +4288,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn commit_tape_snap(
         store: &mut InMemoryFaultStore,
         tape_writer: &mut LedgerWriter,
@@ -4946,7 +4947,7 @@ mod tests {
             err_220, err_221, err_222, err_223, err_224, err_225, err_226, err_227, err_228_lo,
             err_229, err_230, err_234, err_238, err_247_a,
         ] {
-            let raised = err.to_refusal(&cat).expect("must raise in RefusalCatalog");
+            let raised = err.to_refusal(cat).expect("must raise in RefusalCatalog");
             assert_eq!(raised.code().as_u16(), err.code());
             assert_eq!(raised.exit().as_u8(), err.exit_code());
         }
