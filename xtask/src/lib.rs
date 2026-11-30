@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod anchor;
 pub mod asks;
 pub mod e2e;
 pub mod lab;
@@ -20,6 +21,7 @@ pub mod wp14;
 
 use std::path::{Path, PathBuf};
 
+use crate::anchor::execute_anchor_subcommand;
 use crate::asks::execute_asks_subcommand;
 use crate::e2e::{run_e2e_cli, run_e2e_probe};
 use crate::lab::execute_lab_run_subcommand;
@@ -89,6 +91,7 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "check-refusals" => {
             run_captured_subcommand(execute_check_refusals_subcommand(&args[1..], repo_root))
         }
+        "anchor" => run_captured_subcommand(execute_anchor_subcommand(&args[1..], repo_root)),
         "asks" => run_captured_subcommand(execute_asks_subcommand(&args[1..], repo_root)),
         "lab-run" => run_captured_subcommand(execute_lab_run_subcommand(&args[1..], repo_root)),
         "wp14-m0" => run_captured_subcommand(execute_wp14_subcommand(&args[1..], repo_root)),
@@ -268,6 +271,8 @@ fn print_usage() {
            check-lifts            GATE-LIFT-01: verify L-01..L-04 blobs, P-9 receipt, and goldens (527/513)\n\
            check-refusals         GATE-REG-01: verify refusals.toml, robot-docs, App I, plan tables & workspace\n\
            tape-register          GATE-TAPE-01: exercise forecast registry, vintage tape & ledger replay\n\
+           anchor <push|e2e-fixture>\n\
+                                  BD-032 GATE-ANCHOR-01 local bare-repo anchor push and witness fixtures\n\
            asks [check|list]      FMT-ASK-1: check/list upstream asks, --needed-by Mk, and --planted checks\n\
            lab-run [flags]        Run never-shipped LabRuntime harness (fdcare-lab) with 12 fed oracles\n\
            stack <drift|show|pin-bump-dry-run>\n\

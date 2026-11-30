@@ -90,6 +90,12 @@
     §10.4 lanes, paused StatCan `Stale` read exit `4`, synthetic release resolution from first capture, bit-identical
     `CELL-FCST` + `CELL-TAPE` replay, and negative defect checks raising `221`, `226`, `228`, `230`, `234`, `238`,
     `247`).
+  - `anchor` (`xtask/src/anchor.rs`, `BD-032`, `GATE-ANCHOR-01`, `e2e:anchor`): `SIM_STANDIN_REMOTE_URI`,
+    `ANCHOR_GIT_REF`, `LocalAnchorPushResult`, `sim_shim_verifier_key`, `build_real_ledger_for_batch`,
+    `reject_network_remote_url`, `init_local_bare_repo`, `push_anchor_to_local_bare_standin`,
+    `execute_anchor_subcommand`, `execute_anchor_subcommand_in_sandbox`, `anchor_usage` (refuses network remotes in
+    M0 tests, pushes real BD-031 `snapshot_anchor` payloads to isolated local bare repositories with a `SimWitness`
+    shim, drives all `GATE-ANCHOR-01` fixtures, planted negatives, and `fdcare doctor --component anchor`).
   - `e2e` (`xtask/src/e2e/{log,script,run,mod}.rs`, `fdcare-cli`-independent): `Step`, `Expect`, `Script`, `PathPat`,
     `RefusalCode`, `Bytes`, `JsonPtr`, `JsonValue`, `StepResult`, `AssertionResult`, `FailedAssertionRef`,
     `StepRecord`, `SummaryRecord`, `IndexRecord`, `LogRecord`, `RunOptions`, `RunOutcome`, `AllRunOutcome`,
@@ -155,6 +161,15 @@
   step output; fix: `replace the value with a synthetic id; personal data never enter a fixture`.
 - `FDCARE-REF-213` (`PiiToFa`, exit 7): personal data targeting `fa_outbox`; fix:
   `the manifest carries institutions and digests only; personal data stay in the vault`.
+- `FDCARE-REF-225` (`UnwitnessedForGate`, exit 3): non-Sim batch lacks a pre-cutoff witness or overlaps cutoff; fix:
+  `kept descriptive; witness or cutoff bound missing or overlapping`.
+- `FDCARE-REF-233` (`StaleAnchor`, exit 6): anchored head sits behind live ledger head or `HighWaterWitness`; fix:
+  `` `fdcare ledger head` ``.
+- `FDCARE-REF-235` (`DigestMismatch`, exit 8): anchored head digest disagrees with live BD-031 ledger record; fix:
+  `never repaired in place; fdcare ledger verify --cell <cell>`.
+- `FDCARE-REF-239` (`WitnessInvalid`, exit 8): network remote rejected in M0 stand-in push, tampered witness token or
+  receipt, host-date-only witness, or agent-writable anchor remote detected by doctor; fix:
+  `re-anchor; the batch stays gate-ineligible`.
 - `FDCARE-REF-253` (`OdblCrossLayerTaint`, exit 7): ODbL cross-layer taint into `L-CORE`, fixtures, or untagged sinks;
   fix: `` `fdcare data snapshot --lane odbl --source <id>` ``.
 - `FDCARE-REF-254` (`OdblJoinKeyViolation`, exit 7): raw `osm_id`/ODbL key crossing out of `AssetbaseOdbl`; fix:
@@ -218,9 +233,10 @@
 
 - **Verbs:** Builder commands only (`cargo run -p xtask -- <subcommand>`), not user-facing `fdcare` verbs.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01`
-  (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-TAPE-01` (`tape-register`,
-  `e2e:tape-register`, `target/test-logs/tape-register.jsonl`), `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`,
-  `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
+  (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`anchor`, `e2e:anchor`,
+  `target/test-logs/anchor.jsonl`), `GATE-TAPE-01` (`tape-register`, `e2e:tape-register`,
+  `target/test-logs/tape-register.jsonl`), `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A
+  (`golden:lane-sink-matrix`).
 
 ## Split or Retirement Condition
 

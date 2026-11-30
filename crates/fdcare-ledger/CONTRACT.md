@@ -88,8 +88,21 @@
       `Eligibility`, five-field `LaneEvidence` and `CalibrationAssessment` (`ADR-FCST-09`), `Monitor`,
       `validate_skill_claim_wording` (`229`, `ADR-FCST-10`), `evaluate_eligibility`, `ForecastRegistry`
       persisted to `CELL-FCST` + `CELL-TAPE`, `ForecastRegistryProjectionKernel` (`Exact`), `ForecastRefusal`.
-- **Planned later M0 modules (BD-032, BD-034, BD-042):** `witness` (git/remote anchor receipts) and frozen
-  format goldens.
+  - `fdcare-ledger::witness` (`BD-032`, `GATE-ANCHOR-01`, `FMT-WITNESS-1`, `FMT-ANCHOR-1`, sans-I/O `Exact`):
+    - `FMT-WITNESS-1` (`b"FDWT"`, version `N = 1`, N/N-1 reader accepting `0..=1`) `WitnessReceipt { body, head,
+      witness, token, accepted }`, `WitnessReceiptId`, `WitnessKind` (`GitAnchor` at M0; `Rfc3161` deferred to
+      `OPEN-LEDGER-1` M2), `AcceptedTimeSource` (`RemoteReceiveEvent | SignedPushCert | SimShimReceiveEvent |
+      HostCommitDateOnly`), `WitnessVerifierKey` (redacted `Debug`, constant-time MAC), `GitAnchorToken` (`b"FDGT"`
+      v1, recording commit author/committer dates for audit only and never using them for eligibility),
+      `RegistrationBatchCommitment` (`ADR-FCST-07`), `canonicalize_anchor`, `encode_anchor_canonical`,
+      `decode_anchor_canonical`, `AnchorFreshness`, `verify_anchor_dependency_closure`,
+      `verify_anchor_against_ledger`, `verify_witness_receipt`, `verify_witness_receipt_against_ledger`,
+      `CutoffSpec`, `is_witness_strictly_before_cutoff`, `DescriptiveReason`, `BatchEligibility`,
+      `BatchWitnessAssessment`, `assess_batch_eligibility`, `GateAnchor01Outcome`, `evaluate_gate_anchor_01`,
+      `AnchorDoctorSnapshot`, `AnchorDoctorReport`, `url_has_embedded_credentials`,
+      `check_anchor_doctor_precondition`, `high_water_witness_for_receipt`, `WitnessTraceEvent`,
+      `WitnessTraceSink`, `WitnessRefusal`.
+- **Planned later M0 modules (BD-034, BD-042):** frozen format goldens and witnessed SCI KPI-vector registration.
 - **Determinism class:** `Exact` / `BitwisePortable` hash-chain, Merkle CAS, OPJ, and replay serialization using
   lifted BLAKE3 (`L-01`).
 
@@ -174,6 +187,11 @@
 - `FDCARE-REF-238` (`ForgedComputedField`, exit `8`): wire `ForecastAssessment` computed field (`eligible`,
   `calibration`, `lane_evidence`) disagreed with ledger recomputation; fix:
   `colour, state, calibration or eligibility arrived caller-set`.
+- `FDCARE-REF-239` (`WitnessInvalid`, exit `8`): tampered witness token/receipt, host-date-only witness,
+  unsupported witness version/kind, or agent-writable anchor remote/leaked push credentials detected by doctor
+  (threat T9); fix: `re-anchor; the batch stays gate-ineligible`.
+- `FDCARE-REF-325` (`Real closed`, exit `7`): witness/batch assessment targeting Real lane (closed through M4,
+  `INV-P3`/`ODR-02`); fix: `` `fdcare world list` ``.
 - `FDCARE-REF-247` (`NullContractInvalid`, exit `3`): marginal-mean-only filtration, wrong `lambda` sign, or invalid
   update block/allocation (`ADR-FCST-08`); fix:
   `declare a conditional null, filtration, λ sign and error allocation (ADR-FCST-08)`.
@@ -215,6 +233,12 @@
   zero eligible registrations after or overlapping cutoff under Philox4x32-10 (`L-03`) seeds `0..3000`, and
   bit-identical `CELL-FCST`/`CELL-TAPE` replay (`ADR-LEDGER-10`); it makes no claim about live public-source
   forecasting skill or statistical accuracy on future external releases.
+- `GATE-ANCHOR-01` (`BD-032`) certifies strict pre-cutoff ordering (`accepted.hi() < cutoff_lower`), non-eligibility
+  of the four descriptive fixtures (`early-release`, `delayed-pull`, `tampered-token`, `overlapping-interval`),
+  host-date-only refusal (`239`), byte-level token tamper detection (`239`), real BD-031 anchor head / stale /
+  dependency-closure verification (`232`/`233`/`235`), and agent write-credential isolation (`doctor --component
+  anchor`); automated `e2e:anchor` runs strictly against a local bare-repo stand-in labeled `SimWitness` and makes
+  no claim about an operator's external git host until operator remote verification is recorded (`OPEN-LEDGER-1`).
 - Direct-identifier ingress scanning is a defense-in-depth register guard and does not certify statistical
   anonymization (which requires a recorded re-identification assessment per `ADR-LEDGER-06`).
 

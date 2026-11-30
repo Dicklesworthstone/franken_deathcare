@@ -1238,7 +1238,10 @@ pub fn lab_run_e2e_script() -> Script {
             .and_then(|e| e.with_json_path("/records/3/verdict", JsonValue::str("pass")))
             .and_then(|e| e.with_json_path("/records/3/oracle_count", JsonValue::Int(12)))
             .and_then(|e| {
-                e.with_json_path("/records/3/sec_variant", JsonValue::str("offline_net_denied"))
+                e.with_json_path(
+                    "/records/3/sec_variant",
+                    JsonValue::str("offline_net_denied"),
+                )
             })
             .and_then(|e| e.with_json_path("/records/3/skipped", expected_offline_skipped.clone()))
             .expect("lab-run per-seed expectation is well-formed");
@@ -1618,7 +1621,11 @@ pub fn asks_e2e_script() -> Script {
         ("unexpanded-multi-id", "ask.id.unexpanded", "UA-FSIM-94/95"),
         ("missing-citation", "ask.citation.missing", "UA-FSIM-93"),
         ("unknown-repo", "ask.repo.unknown", "UA-SPEC-97"),
-        ("missing-m0-bead", "ask.needed_m0_m1.missing_bead", "UA-SUITE-98"),
+        (
+            "missing-m0-bead",
+            "ask.needed_m0_m1.missing_bead",
+            "UA-SUITE-98",
+        ),
         ("sibling-edit", "ask.sibling_edit.forbidden", "UA-FSIM-99"),
         ("dangling-ref", "ask.ref.dangling", "UA-FSIM-999"),
     ];
@@ -1721,9 +1728,7 @@ pub fn why_e2e_script() -> Script {
             .and_then(|e| e.with_json_path("/code", JsonValue::Int(i128::from(code))))
             .and_then(|e| e.with_json_path("/name", JsonValue::str(&entry.name)))
             .and_then(|e| e.with_json_path("/family", JsonValue::str(&entry.family)))
-            .and_then(|e| {
-                e.with_json_path("/exit", JsonValue::Int(i128::from(entry.exit.as_u8())))
-            })
+            .and_then(|e| e.with_json_path("/exit", JsonValue::Int(i128::from(entry.exit.as_u8()))))
             .and_then(|e| {
                 e.with_json_path(
                     "/recovery/class",
@@ -1981,10 +1986,273 @@ pub fn tape_register_e2e_script() -> Script {
     }
 }
 
+/// Canonical `e2e:anchor` acceptance script (`BD-032`, `GATE-ANCHOR-01`, plan §12.4–§12.6).
+///
+/// Exercises:
+/// - Real BD-031 `snapshot_anchor` pushed to an isolated local bare-repo stand-in with an
+///   independent receipt-time shim (explicitly labeled `SimWitness`);
+/// - The four required descriptive fixtures (`early-release`, `delayed-pull`, `tampered-token`,
+///   `overlapping-interval`), verifying none is ever eligible;
+/// - `host-date-only` (`239`) and planted negatives (`tampered-receipt` `239`, `stale-anchor`
+///   `233` both live-head & HWW, `wrong-head` `235`);
+/// - Real `fdcare doctor --component anchor` checks (read-only local bare repo passes `0`;
+///   agent-writable local bare repo refuses `239` exit `8`);
+/// - Complete `GATE-ANCHOR-01` audit including planted 1-late-forced-eligible failure check.
+#[must_use]
+pub fn anchor_e2e_script() -> Script {
+    let mut steps = Vec::new();
+
+    // 1. Eligible non-Sim push bound to real BD-031 anchor heads (SimWitness stand-in).
+    let elig_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/eligible", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/witness_mode", JsonValue::str("SimWitness")))
+        .and_then(|e| e.with_json_path("/accepted_lo_us", JsonValue::Int(4_000_000)))
+        .and_then(|e| e.with_json_path("/accepted_hi_us", JsonValue::Int(4_500_000)))
+        .and_then(|e| e.with_json_path("/cutoff_lower_us", JsonValue::Int(5_000_000)))
+        .expect("anchor eligible-push expectation");
+    steps.push(Step::new(
+        "anchor-eligible-push",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "eligible-push".to_owned(),
+        ],
+        elig_expect,
+    ));
+
+    // 2. Fixture: early-release -> Descriptive (225, exit 3).
+    let early_expect = Expect::ok()
+        .with_exit(3)
+        .with_refusal(RefusalCode::from_u16(225))
+        .with_json_path("/eligible", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/descriptive_reason", JsonValue::str("early_release")))
+        .and_then(|e| e.with_json_path("/accepted_hi_us", JsonValue::Int(4_500_000)))
+        .and_then(|e| e.with_json_path("/cutoff_lower_us", JsonValue::Int(4_200_000)))
+        .expect("anchor early-release expectation");
+    steps.push(Step::new(
+        "fixture-early-release",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "early-release".to_owned(),
+        ],
+        early_expect,
+    ));
+
+    // 3. Fixture: delayed-pull -> Descriptive (225, exit 3).
+    let delayed_expect = Expect::ok()
+        .with_exit(3)
+        .with_refusal(RefusalCode::from_u16(225))
+        .with_json_path("/eligible", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/descriptive_reason", JsonValue::str("delayed_pull")))
+        .and_then(|e| e.with_json_path("/accepted_lo_us", JsonValue::Int(5_100_000)))
+        .and_then(|e| e.with_json_path("/cutoff_lower_us", JsonValue::Int(5_000_000)))
+        .expect("anchor delayed-pull expectation");
+    steps.push(Step::new(
+        "fixture-delayed-pull",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "delayed-pull".to_owned(),
+        ],
+        delayed_expect,
+    ));
+
+    // 4. Fixture: tampered-token -> WitnessInvalid (239, exit 8), never eligible.
+    let tampered_tok_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(239))
+        .with_json_path("/eligible", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/descriptive_reason", JsonValue::str("witness_invalid")))
+        .expect("anchor tampered-token expectation");
+    steps.push(Step::new(
+        "fixture-tampered-token",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "tampered-token".to_owned(),
+        ],
+        tampered_tok_expect,
+    ));
+
+    // 5. Fixture: overlapping-interval -> Descriptive (225, exit 3).
+    let overlap_expect = Expect::ok()
+        .with_exit(3)
+        .with_refusal(RefusalCode::from_u16(225))
+        .with_json_path("/eligible", JsonValue::Bool(false))
+        .and_then(|e| {
+            e.with_json_path(
+                "/descriptive_reason",
+                JsonValue::str("overlapping_interval"),
+            )
+        })
+        .and_then(|e| e.with_json_path("/accepted_lo_us", JsonValue::Int(4_500_000)))
+        .and_then(|e| e.with_json_path("/accepted_hi_us", JsonValue::Int(5_500_000)))
+        .and_then(|e| e.with_json_path("/cutoff_lower_us", JsonValue::Int(5_000_000)))
+        .expect("anchor overlapping-interval expectation");
+    steps.push(Step::new(
+        "fixture-overlapping-interval",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "overlapping-interval".to_owned(),
+        ],
+        overlap_expect,
+    ));
+
+    // 6. Planted negative: host-date-only receipt refused (239, exit 8).
+    let host_date_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(239))
+        .with_json_path("/eligible", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/descriptive_reason", JsonValue::str("witness_invalid")))
+        .expect("anchor host-date-only expectation");
+    steps.push(Step::new(
+        "planted-host-date-only",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "host-date-only".to_owned(),
+        ],
+        host_date_expect,
+    ));
+
+    // 7. Planted negative: tampered receipt fields refused (239, exit 8).
+    let tampered_rec_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(239))
+        .with_json_path("/eligible", JsonValue::Bool(false))
+        .expect("anchor tampered-receipt expectation");
+    steps.push(Step::new(
+        "planted-tampered-receipt",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "tampered-receipt".to_owned(),
+        ],
+        tampered_rec_expect,
+    ));
+
+    // 8. Planted negative: stale anchor (advanced live BD-031 head & HWW) refused (233, exit 6).
+    let stale_expect = Expect::ok()
+        .with_exit(6)
+        .with_refusal(RefusalCode::from_u16(233))
+        .with_json_path("/eligible", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/hww_refusal_code", JsonValue::str("FDCARE-REF-233")))
+        .expect("anchor stale-anchor expectation");
+    steps.push(Step::new(
+        "planted-stale-anchor",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "stale-anchor".to_owned(),
+        ],
+        stale_expect,
+    ));
+
+    // 9. Planted negative: wrong head digest against live BD-031 ledger refused (235, exit 8).
+    let wrong_head_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(235))
+        .with_json_path("/eligible", JsonValue::Bool(false))
+        .expect("anchor wrong-head expectation");
+    steps.push(Step::new(
+        "planted-wrong-head",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "wrong-head".to_owned(),
+        ],
+        wrong_head_expect,
+    ));
+
+    // 10. Real `fdcare doctor --component anchor`: read-only local bare repo passes (exit 0).
+    let doc_clean_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/component", JsonValue::str("anchor")))
+        .and_then(|e| e.with_json_path("/agent_has_write_credential", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/remote_writable", JsonValue::Bool(false)))
+        .expect("doctor-clean expectation");
+    steps.push(Step::new(
+        "doctor-anchor-clean",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "doctor-clean".to_owned(),
+        ],
+        doc_clean_expect,
+    ));
+
+    // 11. Real `fdcare doctor --component anchor`: agent-writable local bare repo refuses 239 (exit 8).
+    let doc_rw_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(239))
+        .with_json_path("/component", JsonValue::str("anchor"))
+        .and_then(|e| e.with_json_path("/agent_writable_detected", JsonValue::Bool(true)))
+        .expect("doctor-writable expectation");
+    steps.push(Step::new(
+        "doctor-anchor-writable-refused-239",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "doctor-writable".to_owned(),
+        ],
+        doc_rw_expect,
+    ));
+
+    // 12. Full GATE-ANCHOR-01 audit including planted 1-late-forced-eligible failure check.
+    let gate_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-ANCHOR-01")))
+        .and_then(|e| e.with_json_path("/outcome", JsonValue::str("Passed")))
+        .and_then(|e| e.with_json_path("/witness_mode", JsonValue::str("SimWitness")))
+        .and_then(|e| e.with_json_path("/eligible_batches", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/descriptive_225_batches", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/invalid_239_batches", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/violations", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/planted_one_late_fails_gate", JsonValue::Bool(true)))
+        .expect("gate-audit expectation");
+    steps.push(Step::new(
+        "gate-anchor-01-audit",
+        vec![
+            "xtask".to_owned(),
+            "anchor".to_owned(),
+            "e2e-fixture".to_owned(),
+            "gate-audit".to_owned(),
+        ],
+        gate_expect,
+    ));
+
+    Script {
+        name: "anchor".to_owned(),
+        description:
+            "BD-032 GATE-ANCHOR-01: real BD-031 anchor push to local bare stand-in (SimWitness), four descriptive fixtures, tampered/stale/wrong-head planted negatives, and fdcare doctor --component anchor"
+                .to_owned(),
+        world_id: "sim-anchor-001".to_owned(),
+        seed: 32,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
     let mut scripts = vec![
+        anchor_e2e_script(),
         asks_e2e_script(),
         harness_selftest_script(),
         lab_run_e2e_script(),

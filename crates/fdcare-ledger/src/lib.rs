@@ -23,3 +23,4 @@ pub mod ledger;
 pub mod registers;
 pub mod replay;
 pub mod tape;
+pub mod witness;

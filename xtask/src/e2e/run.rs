@@ -1443,6 +1443,18 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "anchor" => {
+            let (exit_code, stdout, stderr) = crate::anchor::execute_anchor_subcommand_in_sandbox(
+                &args[1..],
+                repo_root,
+                &sandbox.public_dir,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "asks" => {
             let (exit_code, stdout, stderr) =
                 crate::asks::execute_asks_subcommand(&args[1..], repo_root);

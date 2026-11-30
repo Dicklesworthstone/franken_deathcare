@@ -9,13 +9,14 @@
   (`fdcare-sealer`, `fdcare-authd`) or layer T (`xtask`); carries no direct authority path. `#![forbid(unsafe_code)]`.
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 shell; BD-028 populates `why <code>` / `refusal explain <code>` and `robot-docs
-  refusals|exit-codes`; BD-055 completes the remaining M0 CLI verbs and full envelope pipeline).
+  refusals|exit-codes`; BD-032 populates `doctor --component anchor`; BD-055 completes the remaining M0 CLI verbs and
+  full envelope pipeline).
 
 ## Owns and Does Not Own
 
 - **Owns:** `fdcare` binary, M0 refusal explanation (`why <code>`, alias `refusal explain <code>`), `robot-docs
-  refusals|exit-codes` JSON output hooks, `FMT-ENV-1` refusal envelope emission, and non-PII structured CLI dispatch
-  tracing (`FDCARE_TRACE_LOG`).
+  refusals|exit-codes` JSON output hooks, `doctor --component anchor` threat-T9 write-credential isolation check,
+  `FMT-ENV-1` refusal envelope emission, and non-PII structured CLI dispatch tracing (`FDCARE_TRACE_LOG`).
 - **Does not own:** Domain kernels (`fdcare-law`, `fdcare-world`, `fdcare-gym`), runtime internals (`fdcare-runtime`),
   sealed truth (`fdcare-sealer`), reserved human-act execution (`fdcare-authd`, M2), or MCP projection (`fdcare-mcp`,
   M2).
@@ -30,6 +31,9 @@
   - `fdcare robot-docs refusals [--json]` (`schema = "fdcare.robot_docs.refusals/1"`) and
     `fdcare robot-docs exit-codes [--json]` (`schema = "fdcare.robot_docs.exit_codes/1"`): deterministic JSON
     consumed by `GATE-REG-01` and BD-055.
+  - `fdcare doctor --component anchor [--remote <url-or-path>] [--json]` (BD-032): verifies the threat-T9 precondition
+    that the agent account has zero filesystem write permission and zero push credentials to the anchor remote;
+    refuses with `FDCARE-REF-239` (exit `8`) on any write path or credential leak.
   - `FMT-ENV-1` (`v = "1.0"`) refusal envelope carrying all 21 §11.4 keys in order and all twelve constant-`false`
     §S12 no-claim flags (`Refusal::to_envelope_json`).
 - **Determinism class:** `Exact` deterministic serialization for identical invocation outputs and envelope digests.
@@ -43,12 +47,14 @@
   `remains_release_claim`, `trust_funding_claim`, `care_fund_adequacy_claim`, `consumer_disclosure_claim`,
   `legal_requirement_statement`, `inventory_saleability_claim`, `financial_statement_claim`) remain constant `false`.
 - **INV-P8:** Zero CLI verbs exist for reserved human acts; `prepare` verbs only assemble evidence packets.
-- **INV-SCOPE-1:** Every CLI leaf (`why`, alias `refusal explain`, `robot-docs`) matches an active M0 row in
+- **INV-SCOPE-1:** Every CLI leaf (`why`, alias `refusal explain`, `robot-docs`, `doctor`) matches an active M0 row in
   `registries/verbs.toml`; unknown or post-M0 verbs refuse with `FDCARE-REF-524` (exit `8`).
 - **Exit-code law (§S10):** Exits use `0`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, or `9`; never exit `1`.
 
 ## Refusals with Exit and Fix
 
+- `FDCARE-REF-239` (`WitnessInvalid`, exit 8): anchor doctor detected agent write permission or push credentials to
+  the anchor remote (threat T9); fix: `re-anchor; the batch stays gate-ineligible`.
 - `FDCARE-REF-346` (`Unknown verb, flag or id`, exit 2): unknown/malformed refusal code or invalid CLI arguments;
   fix: `edit-distance-1 non-mutating command` (prints up to 5 nearest valid codes from the registry).
 - `FDCARE-REF-325` (`Real closed`, exit 7): command targets Real lane; fix: `fdcare world list`.
@@ -73,9 +79,10 @@
 ## Verbs and Gates
 
 - **Verbs (M0 active in `registries/verbs.toml`):** `why` (alias `refusal explain`), `robot-docs` (`refusals`,
-  `exit-codes`). Remaining M0 verbs unlock in BD-055 / BD-060.
+  `exit-codes`), `doctor` (`--component anchor`). Remaining M0 verbs unlock in BD-055 / BD-060.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01` (`e2e:why`,
-  `target/test-logs/why.jsonl`), `GATE-PARITY-DC-01`, `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`.
+  `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`e2e:anchor`, `target/test-logs/anchor.jsonl`), `GATE-PARITY-DC-01`,
+  `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`.
 
 ## Split or Retirement Condition
 
