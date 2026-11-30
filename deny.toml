@@ -5,6 +5,10 @@
 # because crates.io SPDX metadata says "MIT" over the OpenAI/Anthropic rider (ADR-SUB-07).
 
 [graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+]
 all-features = false
 no-default-features = false
 
@@ -12,9 +16,11 @@ no-default-features = false
 ignore = []
 
 [licenses]
+unused-allowed-license = "allow"
 allow = [
     "MIT",
     "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
@@ -26,33 +32,70 @@ allow = [
 confidence-threshold = 0.9
 
 # Workspace crates are `publish = false` and carry the repo's MIT-with-Rider `LICENSE` (ODR-07/ODR-08).
-# External crates.io rider-licensed dependencies added in later beads (e.g. asupersync =0.7.0 in BD-011)
-# are non-private and must declare pinned [[licenses.clarify]] hashes (ADR-SUB-07).
+# External crates.io rider-licensed dependencies (FD-AS-00: asupersync =0.7.0 and its transitive
+# franken-{kernel,evidence,decision} =0.7.0 crates) are pinned by exact [[licenses.clarify]] digests
+# under ADR-SUB-07 (internal use only per ODR-07, licensor-owned per ODR-08).
 [licenses.private]
 ignore = true
 
-# ADR-SUB-07: pinned LICENSE digest for rider-licensed registry Consume rows (FD-AS-00).
+# ADR-SUB-07: pinned LICENSE / manifest FNV-1a digests for rider-licensed registry Consume rows (FD-AS-00).
 # Internal-only use (ODR-07) by the licensor (ODR-08).
+# asupersync =0.7.0 LICENSE SHA-256: 32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509
 [[licenses.clarify]]
-name = "asupersync"
-version = "=0.7.0"
+crate = "asupersync@0.7.0"
 expression = "MIT"
 license-files = [
-    { path = "LICENSE", hash = 0x32a82e0a },
+    { path = "LICENSE", hash = 0x3e2e0c66 },
+]
+
+[[licenses.clarify]]
+crate = "franken-decision@0.7.0"
+expression = "MIT"
+license-files = [
+    { path = "Cargo.toml", hash = 0x754849d8 },
+]
+
+[[licenses.clarify]]
+crate = "franken-evidence@0.7.0"
+expression = "MIT"
+license-files = [
+    { path = "Cargo.toml", hash = 0x419893cc },
+]
+
+[[licenses.clarify]]
+crate = "franken-kernel@0.7.0"
+expression = "MIT"
+license-files = [
+    { path = "Cargo.toml", hash = 0xe2d9be45 },
 ]
 
 [bans]
-# Pin policy P-2: one runtime id per closure (no duplicate major/minor copies in main).
+# Pin policy P-2: one runtime id per closure (no duplicate asupersync versions in main, dev included).
 multiple-versions = "deny"
+multiple-versions-include-dev = true
 # Pin policy P-1: exact pins only, never wildcards on external crates; internal workspace path deps allowed.
 wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
 
+# Transitive non-runtime duplicates inside asupersync =0.7.0's own crypto/macro dependency tree.
+# `asupersync` is NEVER skipped here (P-2 / GATE-SUB-01).
+skip = [
+    { crate = "block-buffer@0.10.4" },
+    { crate = "const-oid@0.9.6" },
+    { crate = "cpufeatures@0.2.17" },
+    { crate = "crypto-common@0.1.7" },
+    { crate = "digest@0.10.7" },
+    { crate = "getrandom@0.2.17" },
+    { crate = "rand_core@0.6.4" },
+    { crate = "sha2@0.10.9" },
+    { crate = "syn@2.0.119" },
+]
+
 # §29.4 banned crates for the main closure (FDCARE-REF-512 BannedDependency, exit 8).
 deny = [
-    # Alternate async runtime: banned in main (wasm-only edge requires an explicit ADR exemption).
-    { name = "tokio", reason = "Banned in main (§29.4); asupersync via fdcare-runtime is the sole runtime (INV-P7)." },
+    # Alternate async runtime: banned in main (§29.4; wasm-bindgen-futures wasm32 edge excluded via [graph].targets).
+    { name = "tokio", reason = "Banned in main (§29.4); asupersync via fdcare-runtime is the sole runtime (INV-P7); wasm edge only." },
     # Direct SQLite bindings: banned in main (BET-SUB-2).
     { name = "rusqlite", reason = "Banned in main (§29.4); no SQLite projection DB in main." },
     { name = "libsqlite3-sys", reason = "Banned in main (§29.4); no SQLite C library in main." },
@@ -117,9 +160,10 @@ deny = [
     { name = "fa-ledger", reason = "Banned in main (§29.4, ADR-SUB-05); FA crate." },
     { name = "fa-cli", reason = "Banned in main (§29.4, ADR-SUB-05); FA crate." },
     # franken-kernel / franken-evidence / franken-mining: Pattern/Lift only through M1 (ADR-SUB-05, INV-CX-4).
-    { name = "franken-kernel", reason = "Banned in main (§29.4, INV-CX-4); franken_kernel::Cx never named." },
+    # Internal transitive edges inside asupersync =0.7.0 are wrapped; no FDC crate may depend on them directly.
+    { name = "franken-kernel", wrappers = ["asupersync", "franken-decision"], reason = "Banned in main (§29.4, INV-CX-4); franken_kernel::Cx never named." },
     { name = "franken_kernel", reason = "Banned in main (§29.4, INV-CX-4); franken_kernel::Cx never named." },
-    { name = "franken-evidence", reason = "Banned in main (§29.4, ADR-SUB-05); Pattern through M1." },
+    { name = "franken-evidence", wrappers = ["asupersync", "franken-decision"], reason = "Banned in main (§29.4, ADR-SUB-05); Pattern through M1." },
     { name = "franken_evidence", reason = "Banned in main (§29.4, ADR-SUB-05); Pattern through M1." },
     { name = "franken-mining", reason = "Banned in main (§29.4, ADR-LIFT-02); Lift L-05 / Pattern only." },
     { name = "franken_mining", reason = "Banned in main (§29.4, ADR-LIFT-02); Lift L-05 / Pattern only." },
@@ -127,6 +171,14 @@ deny = [
     { name = "franken-markdown", reason = "Banned in main (§29.4); franken_markdown batch forbidden." },
     { name = "franken_markdown", reason = "Banned in main (§29.4); franken_markdown batch forbidden." },
 ]
+
+# Pin policy P-3 (ADR-SUB-02, E104): forbid forbidden asupersync features everywhere including dev/test.
+[[bans.features]]
+crate = "asupersync"
+allow = ["slim-runtime-profile", "process"]
+deny = ["sqlite", "kafka", "benchmark-adapters", "proc-macros", "test-internals"]
+exact = false
+reason = "Pin policy P-3 (ADR-SUB-02, E104): only slim-runtime-profile and process; forbidden features never enabled."
 
 [sources]
 unknown-registry = "deny"

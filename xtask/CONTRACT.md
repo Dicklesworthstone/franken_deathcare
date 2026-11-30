@@ -2,37 +2,49 @@
 
 ## Purpose, Layer, Closure and Unlock
 
-- **Purpose:** Repository-level build, governance, registry, and e2e verification tool implementing workspace scope
-  checks (`check-allowlist`), layer-law checks (`check-layers`), nine-heading contract verification (`check-contracts`),
-  banned/rider dependency enforcement (`check-deps`), runtime-type isolation (`check-cx`), toolchain pin verification
+- **Purpose:** Repository-level build, governance, registry, stack-lock, closure, and e2e verification tool
+  implementing workspace scope checks (`check-allowlist`), layer-law checks (`check-layers`), nine-heading contract
+  verification (`check-contracts`), banned/rider dependency enforcement (`check-deps`), runtime-type isolation
+  (`check-cx`), per-closure `cargo metadata` & lock verification (`check-closure`), `FMT-STACK-1` lock parsing, drift
+  detection, and `GATE-PIN-BUMP` dry runs (`stack drift|show|pin-bump-dry-run`), toolchain pin verification
   (`check-toolchain`), App. H.1 registry lints/generator (`registries`, `check-registry-owners`), the shared
   deterministic e2e harness (`e2e`), close-reason linting (`close-reason-lint`), and `GATE-TOOLCHAIN-01` receipt
-  recording (plan §29.8, §30.4, §30.6, §34.3, §41.1).
+  recording (plan §29.4–§29.9, §30.4, §30.6, §34.3, §41.1).
 - **Layer:** `T` (tooling; plan §30.5). May inspect or depend on any workspace crate; never a production dependency
   of any other crate. `#![forbid(unsafe_code)]`; depends only on S0 `fdcare-core` (zero external crates).
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 workspace checks, BD-007 registries, `fdc-program-upi.1.2` shared e2e harness and frozen
-  v1 JSONL test-log schema; expanded by BD-019, BD-020, BD-225).
+  v1 JSONL test-log schema, BD-020 stack lock / `stack drift` / `check-cx|closure` / `GATE-SUB-01` / `GATE-PIN-BUMP`;
+  expanded by BD-019, BD-225).
 
 ## Owns and Does Not Own
 
 - **Owns:** Workspace governance checks (`check-allowlist`, `check-layers`, `check-contracts`, `check-deps`,
-  `check-cx`, `check-toolchain`, `check-workspace`, `close-reason-lint`, `toolchain-01`), App. H.1 registry checks
-  and deterministic generator (`registries`, `check-registry-owners`), the shared `xtask e2e` harness and frozen
-  `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log schema, future lift/stack/closure checks (BD-019/BD-020/BD-225),
-  and gate records.
+  `check-cx`, `check-closure`, `check-toolchain`, `check-workspace`, `close-reason-lint`, `toolchain-01`),
+  `FMT-STACK-1` lock parsing/canonical serialization/drift checks/pin-bump dry runs (`stack drift|show|pin-bump-dry-run`),
+  App. H.1 registry checks and deterministic generator (`registries`, `check-registry-owners`), the shared `xtask e2e`
+  harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log schema, future lift/airlock checks
+  (BD-019/BD-225), and gate records (`GATE-SUB-01`, `GATE-PIN-BUMP`).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
   (`fdcare-sealer`), or user-facing CLI verbs (`fdcare-cli`).
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::registries`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::registries`, `xtask::stack`, `xtask::e2e`, `xtask::toml_lite`):**
   - `workspace`: `CheckFailure` (`code`, `name`, `exit_code`, `fix`, `detail`), `WorkspaceSummary`, `ToolchainReceipt`,
     `check_allowlist`, `check_contracts`, `check_layers`, `check_deps`, `check_cx`, `check_toolchain`,
     `check_workspace`, `close_reason_lint`.
   - `registries`: `RegistryLintFinding`, `RegistryCheckReport`, `OwnersReport`, `GenerateReport`, `CompiledRegistries`,
     `check_registries`, `check_registry_owners`, `generate_registries`, `digest_registries`,
     `compile_active_registries`, `run_e2e_registries`.
+  - `stack` (`xtask/src/stack.rs`, `FMT-STACK-1`, BD-020): `Posture`, `RowStatus`, `StackMeta`, `StackRow`,
+    `StackLock` (`parse`, `to_canonical_toml`, `canonical_digest`, `row`, `row_mut`), `StackFailure`,
+    `StackTraceEvent`, `StackDriftReport`, `CxCheckReport`, `MetadataClosureReport`, `ClosureCheckReport`,
+    `PinBumpDryRunPlan`, `PinBumpDryRunReport`, `validate_row_pin_policy`, `check_stack_drift`, `check_cx_strict`,
+    `check_metadata_json`, `check_cargo_lock_closure`, `check_manifests_and_ci`, `check_ci_script_for_all_features`,
+    `check_closure`, `compute_ingest_closure_digest`, `execute_pin_bump_dry_run`, `run_repo_pin_bump_dry_run`,
+    `run_planted_stack_drift`, `run_planted_stray_cx`, `run_stack_cli`, `execute_stack_subcommand`,
+    `execute_check_closure_subcommand`, `execute_check_cx_subcommand`.
   - `e2e` (`xtask/src/e2e/{log,script,run,mod}.rs`, `fdcare-cli`-independent): `Step`, `Expect`, `Script`, `PathPat`,
     `RefusalCode`, `Bytes`, `JsonPtr`, `JsonValue`, `StepResult`, `AssertionResult`, `FailedAssertionRef`,
     `StepRecord`, `SummaryRecord`, `IndexRecord`, `LogRecord`, `RunOptions`, `RunOutcome`, `AllRunOutcome`,
@@ -54,9 +66,10 @@
     step JSONL lines), `replay_command` (argv-only `["xtask", "e2e", "<name>", "--world", "<world_id>", "--seed", "<seed>"]`).
   - `index` record (`record: "index"`, written to `target/test-logs/INDEX.jsonl` by `xtask e2e --all`):
     `schema_version` (`1`), `name`, `test`, `world_id`, `seed`, `steps`, `passed`, `failed`, `log_path`, `log_digest`.
-- **Formats read/emitted:** App. H.1–H.17 `registries/*.toml` (`FMT-ALLOW-1`, `FMT-VERBS-1`, `FMT-RESACT-1`,
-  `FMT-LIFT-1`, `FMT-ASK-1`), `FMT-E2E-LOG-1` (`target/test-logs/<name>.jsonl`, `target/test-logs/INDEX.jsonl`),
-  `.github/CODEOWNERS`, `rust-toolchain.toml`, `Cargo.toml`, `deny.toml`, `CONTRACT.md`.
+- **Formats read/emitted:** `franken-stack.lock` (`FMT-STACK-1`), App. H.1–H.17 `registries/*.toml` (`FMT-ALLOW-1`,
+  `FMT-VERBS-1`, `FMT-RESACT-1`, `FMT-LIFT-1`, `FMT-ASK-1`), `FMT-E2E-LOG-1` (`target/test-logs/<name>.jsonl`,
+  `target/test-logs/INDEX.jsonl`), `gate_records/GATE-{SUB-01,PIN-BUMP}.toml`, `.github/CODEOWNERS`,
+  `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `deny.toml`, `CONTRACT.md`.
 - **Determinism class:** Deterministic static verification, canonical BLAKE3 registry generation, and timing-zeroed
   byte-identical e2e logs (`ts` and `duration_ms` are the sole non-deterministic fields; re-runs with the same
   `(world_id, seed)` yield byte-identical logs after `zero_timing_fields` and identical `summary.log_digest`).
@@ -86,11 +99,18 @@
 - `FDCARE-REF-325` (`RealClosed`, exit 7): e2e script targets a Real/production world; fix: `use a synthetic Sim world id`.
 - `FDCARE-REF-346` (`UnknownScript`, exit 2): `xtask e2e <name>` names an unregistered script; fix lists every
   registered script name.
-- `FDCARE-REF-511` (`CxOutsideRuntime`, exit 8): non-runtime crate names a runtime `Cx` type; fix: `take KernelCtl`.
-- `FDCARE-REF-512` (`BannedDependency`, exit 8): banned or unadmitted rider crate in any `Cargo.toml`, or any dep in
-  S0 `fdcare-core`; fix: `its airlock row`.
-- `FDCARE-REF-513` (`StackLockDrift`, exit 6): `rust-toolchain.toml` channel differs from `FD-RUST-00`; fix:
-  `xtask stack drift`.
+- `FDCARE-REF-510` (`RuntimeIdNotUnique`, exit 8): main closure resolves `!= 1` `asupersync` package id or a
+  version/checksum mismatch against `FD-AS-00`, or ingest closure resolves `> 1` `asupersync` id; fix:
+  `drop or airlock it`.
+- `FDCARE-REF-511` (`CxOutsideRuntime`, exit 8): non-runtime crate names `asupersync::{Cx,Scope,Budget,Outcome}`, or
+  any crate names `franken_kernel::Cx|Budget`, `fs_exec::Cx`, or `fsqlite::Cx`; fix: `take KernelCtl`.
+- `FDCARE-REF-512` (`BannedDependency`, exit 8): banned or unadmitted rider crate in any `Cargo.toml` (including
+  `[dev-dependencies]`), forbidden `asupersync` feature (`sqlite`, `kafka`, `benchmark-adapters`, `proc-macros`,
+  `test-internals`), `--all-features` in a CI script, `#![feature(...)]` (P-5), or any dep in S0 `fdcare-core`; fix:
+  `its airlock row`.
+- `FDCARE-REF-513` (`StackLockDrift`, exit 6): `franken-stack.lock` parse/P-1/P-9 violation (e.g. short git commit id),
+  checksum, toolchain channel, lift blob id, data digest, or airlock/oracle binary digest drift, or `GATE-PIN-BUMP`
+  budget/coupling failure; fix: `xtask stack drift`.
 - `FDCARE-REF-522` (`LaneCapabilityDenied`, exit 7): e2e step attempts network access or invokes a network client/URL;
   fix: `remove network access; e2e harness runs offline with network denied`.
 - `FDCARE-REF-524` (`NotOnAllowlist`, exit 8): member, crate dir, or bin outside active allowlist or > 12 main crates;
@@ -117,7 +137,8 @@
 ## Verbs and Gates
 
 - **Verbs:** Builder commands only (`cargo run -p xtask -- <subcommand>`), not user-facing `fdcare` verbs.
-- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`.
+- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`,
+  `GATE-PIN-BUMP`.
 
 ## Split or Retirement Condition
 

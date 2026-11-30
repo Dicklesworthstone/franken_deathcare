@@ -1,14 +1,15 @@
-# Gate record for GATE-SUB-01 (plan §29.9, §34.3, App. H.18; BD-011).
+# Gate record for GATE-SUB-01 (plan §29.9, §34.3, App. H.18; BD-011 + BD-020).
 
 [gate]
 id = "GATE-SUB-01"
 version = 1
 milestone = "M0"
 owner = "§29.9"
-bead = "fdc-program-upi.1.12"
+bead = "fdc-program-upi.1.21"
 effect = "Blocks"
 outcome = "Passed"
-command = "cargo test -p fdcare-runtime --test gate_sub_01"
+command = "cargo run -p xtask -- check-closure && cargo-deny --offline check bans licenses sources"
 log_path = "target/test-logs/sub-01.jsonl"
-arithmetic = "main_asupersync_ids=1 (asupersync@0.7.0, checksum=dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2), ingest_asupersync_ids=0 (<=1), banned_edges=0, stray_cx_hits=0, planted_negatives_killed=3/3 (2x 510, 1x 511)"
-licenses = "BoundedExhaustive over workspace Cargo.toml manifests, franken-stack.lock, Cargo.lock, cargo metadata per closure (main, ingest), and every non-xtask crate src/**/*.rs file; ExactFixtures over planted 510/511 negatives"
+e2e_log_path = "target/test-logs/stack-drift.jsonl"
+arithmetic = "main_asupersync_ids=1 (version=0.7.0, checksum=dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2), ingest_asupersync_ids=0, banned_crates=0, stray_cx=0, manifests=12, ci_files=2, cargo_deny_bans_licenses_sources=ok, e2e_stack_drift_log=target/test-logs/stack-drift.jsonl, ingest_closure_blake3=a13b2c69dad6d55b2c0881fb2e677e23760ad13bd7058e030729772ff5fd565b, lock_blake3=ae9e747894db408f8b1925339045818815126c1c020ed031f435d71ce765b2d8"
+licenses = "Deterministic cargo-metadata and Cargo.lock closure audit across main and closures/ingest; cargo-deny P-2/P-3/ADR-SUB-07 verification (bans ok, licenses ok, sources ok); exact P-1/P-9 stack lock drift verification (5 drift kinds -> FDCARE-REF-513 exit 6); INV-CX-1/INV-CX-4/P-5 source scan across workspace (stray Cx -> FDCARE-REF-511 exit 8)."

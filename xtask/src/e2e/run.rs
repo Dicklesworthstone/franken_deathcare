@@ -1340,10 +1340,33 @@ fn run_xtask_inproc_fallback(
             crate::workspace::check_deps(repo_root)
                 .map(|r| format!("ok: check-deps (banned={})\n", r.deny_bans_verified)),
         ),
-        "check-cx" => map_workspace_check(
-            crate::workspace::check_cx(repo_root)
-                .map(|r| format!("ok: check-cx (files={})\n", r.checked_files)),
-        ),
+        "check-cx" => {
+            let (exit_code, stdout, stderr) =
+                crate::stack::execute_check_cx_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "check-closure" => {
+            let (exit_code, stdout, stderr) =
+                crate::stack::execute_check_closure_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "stack" => {
+            let (exit_code, stdout, stderr) =
+                crate::stack::execute_stack_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         other => ExecOutput {
             exit_code: 2,
             stdout: Vec::new(),

@@ -772,12 +772,132 @@ pub fn workspace_checks_e2e_script() -> Script {
     }
 }
 
+/// Offline `e2e:stack-drift` script (`BD-020`, `GATE-SUB-01`, `GATE-PIN-BUMP`):
+/// verifies clean `xtask stack drift` exit 0, planted drift (checksum & P-9 short git id) exit 6
+/// with `FDCARE-REF-513` naming the offending row, clean & planted stray-Cx `xtask check-cx` exit 8
+/// with `FDCARE-REF-511`, `xtask check-closure` (`GATE-SUB-01`), and `GATE-PIN-BUMP` dry run.
+#[must_use]
+pub fn stack_drift_e2e_script() -> Script {
+    let clean_drift_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .expect("stack-drift expectation is well-formed");
+
+    let planted_checksum_expect = Expect::ok()
+        .with_exit(6)
+        .with_refusal(RefusalCode::from_u16(513))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/row_id", JsonValue::str("FD-AS-00")))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("xtask stack drift")))
+        .expect("stack-drift expectation is well-formed");
+
+    let planted_short_git_expect = Expect::ok()
+        .with_exit(6)
+        .with_refusal(RefusalCode::from_u16(513))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/row_id", JsonValue::str("FD-FSIM-LIFT")))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("xtask stack drift")))
+        .expect("stack-drift expectation is well-formed");
+
+    let clean_cx_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/stray_cx", JsonValue::Int(0)))
+        .expect("stack-drift expectation is well-formed");
+
+    let planted_cx_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(511))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("take KernelCtl")))
+        .expect("stack-drift expectation is well-formed");
+
+    let closure_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/main_asupersync_ids", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/banned_crates", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/stray_cx", JsonValue::Int(0)))
+        .expect("stack-drift expectation is well-formed");
+
+    let pin_bump_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/touched_crates", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/max_crates", JsonValue::Int(8)))
+        .expect("stack-drift expectation is well-formed");
+
+    Script {
+        name: "stack-drift".to_owned(),
+        description: "Verify stack lock drift (513), Cx isolation (511), GATE-SUB-01 closure check, and GATE-PIN-BUMP dry run".to_owned(),
+        world_id: "sim-stack-drift-001".to_owned(),
+        seed: 20,
+        steps: vec![
+            Step::new(
+                "stack-drift-clean",
+                vec!["xtask".to_owned(), "stack".to_owned(), "drift".to_owned()],
+                clean_drift_expect,
+            ),
+            Step::new(
+                "stack-drift-planted-checksum-513",
+                vec![
+                    "xtask".to_owned(),
+                    "stack".to_owned(),
+                    "drift".to_owned(),
+                    "--planted".to_owned(),
+                    "checksum".to_owned(),
+                ],
+                planted_checksum_expect,
+            ),
+            Step::new(
+                "stack-drift-planted-short-git-513",
+                vec![
+                    "xtask".to_owned(),
+                    "stack".to_owned(),
+                    "drift".to_owned(),
+                    "--planted".to_owned(),
+                    "short-git-id".to_owned(),
+                ],
+                planted_short_git_expect,
+            ),
+            Step::new(
+                "check-cx-clean",
+                vec!["xtask".to_owned(), "check-cx".to_owned()],
+                clean_cx_expect,
+            ),
+            Step::new(
+                "check-cx-planted-stray-cx-511",
+                vec![
+                    "xtask".to_owned(),
+                    "check-cx".to_owned(),
+                    "--planted".to_owned(),
+                    "stray-cx".to_owned(),
+                ],
+                planted_cx_expect,
+            ),
+            Step::new(
+                "check-closure-gate-sub-01",
+                vec!["xtask".to_owned(), "check-closure".to_owned()],
+                closure_expect,
+            ),
+            Step::new(
+                "pin-bump-dry-run-gate",
+                vec![
+                    "xtask".to_owned(),
+                    "stack".to_owned(),
+                    "pin-bump-dry-run".to_owned(),
+                ],
+                pin_bump_expect,
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
     let mut scripts = vec![
         harness_selftest_script(),
         registries_e2e_script(),
+        stack_drift_e2e_script(),
         workspace_checks_e2e_script(),
     ];
     scripts.sort_by(|a, b| a.name.cmp(&b.name));

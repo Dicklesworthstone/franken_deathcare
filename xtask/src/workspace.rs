@@ -946,6 +946,9 @@ pub fn check_deps(repo_root: &Path) -> Result<DepsReport, Vec<CheckFailure>> {
                         declared_bans.insert(name.to_owned());
                     } else if let Some(name) = entry.get("name").and_then(Value::as_str) {
                         declared_bans.insert(name.to_owned());
+                    } else if let Some(crate_spec) = entry.get("crate").and_then(Value::as_str) {
+                        let base = crate_spec.split('@').next().unwrap_or(crate_spec);
+                        declared_bans.insert(base.to_owned());
                     }
                 }
             }
@@ -1169,7 +1172,12 @@ pub fn check_cx(repo_root: &Path) -> Result<CxReport, Vec<CheckFailure>> {
                     rs_file.display()
                 )));
             }
-            for forbidden in ["franken_kernel::Cx", "fs_exec::Cx", "fsqlite::Cx"] {
+            for forbidden in [
+                "franken_kernel::Cx",
+                "franken_kernel::Budget",
+                "fs_exec::Cx",
+                "fsqlite::Cx",
+            ] {
                 if code.contains(forbidden) {
                     failures.push(CheckFailure::cx_outside_runtime(format!(
                         "{} names forbidden foreign runtime type '{forbidden}' (INV-CX-4)",

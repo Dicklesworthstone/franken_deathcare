@@ -6,6 +6,7 @@
 
 pub mod e2e;
 pub mod registries;
+pub mod stack;
 pub mod toml_lite;
 pub mod workspace;
 
@@ -16,9 +17,10 @@ use crate::registries::{
     RegistryLintFinding, check_registries, check_registry_owners, digest_registries,
     generate_registries, run_e2e_registries,
 };
+use crate::stack::{execute_check_closure_subcommand, execute_check_cx_subcommand, run_stack_cli};
 use crate::workspace::{
-    CheckFailure, check_allowlist, check_contracts, check_cx, check_deps, check_layers,
-    check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
+    CheckFailure, check_allowlist, check_contracts, check_deps, check_layers, check_toolchain,
+    check_workspace, close_reason_lint, run_toolchain_01,
 };
 
 /// Execute an `xtask` CLI invocation and return its process exit code (never 1; plan §S10).
@@ -70,9 +72,11 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
                 r.checked_manifests, r.deny_bans_verified
             );
         })),
-        "check-cx" => report_result(check_cx(repo_root).map(|r| {
-            println!("ok: check-cx (files={})", r.checked_files);
-        })),
+        "check-cx" => run_captured_subcommand(execute_check_cx_subcommand(&args[1..], repo_root)),
+        "check-closure" => {
+            run_captured_subcommand(execute_check_closure_subcommand(&args[1..], repo_root))
+        }
+        "stack" => run_stack_cli(&args[1..], repo_root),
         "check-toolchain" => report_result(check_toolchain(repo_root).map(|r| {
             println!(
                 "ok: check-toolchain (root={}, ingest={})",
@@ -220,6 +224,16 @@ fn report_result(res: Result<(), Vec<CheckFailure>>) -> i32 {
     }
 }
 
+fn run_captured_subcommand((code, stdout, stderr): (i32, String, String)) -> i32 {
+    if !stdout.is_empty() {
+        print!("{stdout}");
+    }
+    if !stderr.is_empty() {
+        eprint!("{stderr}");
+    }
+    code
+}
+
 fn print_usage() {
     eprintln!(
         "Usage: xtask <subcommand>\n\
@@ -229,7 +243,10 @@ fn print_usage() {
            check-contracts        GATE-CONTRACT-01: verify 9-heading CONTRACT.md in every crate\n\
            check-layers           GATE-LAYER-01: verify §30.5 layer table and S0 zero-dep rule\n\
            check-deps             GATE-SUB-01: verify deny.toml and zero banned/rider crates\n\
-           check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types\n\
+           check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types (511)\n\
+           check-closure          GATE-SUB-01: verify main & ingest closures (510/511/512/513)\n\
+           stack <drift|show|pin-bump-dry-run>\n\
+                                  FMT-STACK-1 lock inspection, drift check (513), and GATE-PIN-BUMP dry run\n\
            check-toolchain        Verify FD-RUST-00 channel pin in root and ingest closures\n\
            check-registry-owners  Verify CODEOWNERS human owners for all protected registries\n\
            registries <subcmd>    Registry generator and H.1 lints (check|generate|digest|e2e)\n\

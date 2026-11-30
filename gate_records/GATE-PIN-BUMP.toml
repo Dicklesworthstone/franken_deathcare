@@ -1,0 +1,14 @@
+# Gate record for GATE-PIN-BUMP dry run (plan §29.9, §34.3, App. H.18; BD-020).
+
+[gate]
+id = "GATE-PIN-BUMP"
+version = 1
+milestone = "M0"
+owner = "§29.9"
+bead = "fdc-program-upi.1.21"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo run -p xtask -- stack pin-bump-dry-run"
+log_path = "target/test-logs/stack-drift.jsonl"
+arithmetic = "mode=dry_run (fixture lock, live lock untouched), trigger=UA-AS-1 (bafdd9972), row=FD-AS-00, version==0.7.0->=0.7.1, touched_crates=1/8 (<=8), effort=0.4 agent-days (<=1.0), coupled_rows_consistent=true, lab_seeds_rerun=1000, goldens_rerun=true, original_lock_blake3=ae9e747894db408f8b1925339045818815126c1c020ed031f435d71ce765b2d8, bumped_lock_blake3=a533b4fda3b570a223e8fa37a827cd0b704d7e3fdccaf44842ea16d2fee77349"
+licenses = "ExactFixtures dry run rehearsing P-6 coupled pin bump on an isolated fixture lock (verified pass at <=8 crates and fail at 9 crates, fail on uncoupled Cargo.lock/manifest/deny updates, fail on missing lab seeds or goldens re-run, and zero mutation of live franken-stack.lock)."
