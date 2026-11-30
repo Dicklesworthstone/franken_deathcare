@@ -82,6 +82,8 @@ pub struct GateReg01Report {
     pub workspace_code_literals_checked: usize,
     pub workspace_constants_checked: usize,
     pub workspace_enum_variants_checked: usize,
+    pub skipped_planted_lines: usize,
+    pub skipped_planted_fns: usize,
     pub refusals_digest: String,
     pub families_digest: String,
     pub verbs_digest: String,
@@ -91,7 +93,7 @@ impl GateReg01Report {
     #[must_use]
     pub fn to_json(&self) -> String {
         format!(
-            "{{\"ok\":true,\"gate\":\"GATE-REG-01\",\"active_codes\":{},\"tombstoned_codes\":{},\"families\":{},\"robot_docs_refusals_checked\":{},\"robot_docs_families_checked\":{},\"appendix_i_rows_checked\":{},\"appendix_i_retired_checked\":{},\"appendix_i_stage_pairs_checked\":{},\"plan_table_codes_checked\":{},\"plan_table_occurrences_checked\":{},\"workspace_files_scanned\":{},\"workspace_code_literals_checked\":{},\"workspace_constants_checked\":{},\"workspace_enum_variants_checked\":{},\"mismatches\":0,\"refusals_digest\":\"{}\",\"families_digest\":\"{}\",\"verbs_digest\":\"{}\"}}",
+            "{{\"ok\":true,\"gate\":\"GATE-REG-01\",\"active_codes\":{},\"tombstoned_codes\":{},\"families\":{},\"robot_docs_refusals_checked\":{},\"robot_docs_families_checked\":{},\"appendix_i_rows_checked\":{},\"appendix_i_retired_checked\":{},\"appendix_i_stage_pairs_checked\":{},\"plan_table_codes_checked\":{},\"plan_table_occurrences_checked\":{},\"workspace_files_scanned\":{},\"workspace_code_literals_checked\":{},\"workspace_constants_checked\":{},\"workspace_enum_variants_checked\":{},\"skipped_planted_lines\":{},\"skipped_planted_fns\":{},\"mismatches\":0,\"refusals_digest\":\"{}\",\"families_digest\":\"{}\",\"verbs_digest\":\"{}\"}}",
             self.active_codes,
             self.tombstoned_codes,
             self.families,
@@ -106,6 +108,8 @@ impl GateReg01Report {
             self.workspace_code_literals_checked,
             self.workspace_constants_checked,
             self.workspace_enum_variants_checked,
+            self.skipped_planted_lines,
+            self.skipped_planted_fns,
             self.refusals_digest,
             self.families_digest,
             self.verbs_digest,
@@ -120,6 +124,8 @@ pub struct WorkspaceScanStats {
     pub code_literals_checked: usize,
     pub constants_checked: usize,
     pub enum_variants_checked: usize,
+    pub skipped_planted_lines: usize,
+    pub skipped_planted_fns: usize,
 }
 
 /// One row parsed from Appendix I (`PA_appendices_HIJ.md` `<!-- GEN:catalog -->`).
@@ -202,6 +208,8 @@ pub fn check_gate_reg_01(repo_root: &Path) -> Result<GateReg01Report, Vec<GateRe
             workspace_code_literals_checked: scan_stats.code_literals_checked,
             workspace_constants_checked: scan_stats.constants_checked,
             workspace_enum_variants_checked: scan_stats.enum_variants_checked,
+            skipped_planted_lines: scan_stats.skipped_planted_lines,
+            skipped_planted_fns: scan_stats.skipped_planted_fns,
             refusals_digest: catalog.refusals_digest().to_owned(),
             families_digest: catalog.families_digest().to_owned(),
             verbs_digest: catalog.verbs_digest().to_owned(),
@@ -1106,7 +1114,7 @@ pub fn scan_workspace_refusals(
         };
         stats.files_scanned += 1;
         let is_xtask = rel.starts_with("xtask/src/");
-        let prod = extract_production_code(&raw, is_xtask);
+        let prod = extract_production_code(&raw, is_xtask, &mut stats);
 
         scan_file_refusal_literals(&rel, &prod, catalog, &mut stats, findings);
         let (const_map, exit_const_map) =
@@ -1145,15 +1153,15 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Remove `#[cfg(test)]` modules (and planted-negative mutation builders in `xtask/src/` only)
 /// and strip `//` comments so only real production code is scanned.
-fn extract_production_code(raw: &str, is_xtask: bool) -> String {
-    // 1. Truncate at `#[cfg(test)]` module if present (standard Rust convention across workspace).
+fn extract_production_code(raw: &str, is_xtask: bool, stats: &mut WorkspaceScanStats) -> String {
+    // 1. Remove `#[cfg(test)]` modules when `#[cfg(test)]` is a real attribute line (never comments).
     let without_tests = strip_cfg_test_blocks(raw);
 
     // 2. For `xtask/src/` only, exclude planted-negative fixture builder functions
-    //    (`apply_planted_*`, `run_planted_*`, `plant_*`) that intentionally write invalid
-    //    codes (`263`, `999`, etc.) into isolated temp directories to verify gates fail.
+    //    (`apply_planted_*`, `run_planted_*`, `plant_*`) and explicit marker lines, recording
+    //    every exemption in `stats` so zero exemptions are ever silent.
     let without_planted = if is_xtask {
-        strip_xtask_planted_functions(&without_tests)
+        filter_xtask_exemptions(&without_tests, stats)
     } else {
         without_tests
     };
@@ -1164,34 +1172,74 @@ fn extract_production_code(raw: &str, is_xtask: bool) -> String {
 
 fn strip_cfg_test_blocks(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(pos) = rest.find("#[cfg(test)]") {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos + "#[cfg(test)]".len()..];
-        if let Some(skip) = find_following_item_end(after) {
-            rest = &after[skip..];
-        } else {
-            return out;
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        if lines[idx].trim() == "#[cfg(test)]" {
+            // Skip the attribute and the entire following item (module or fn).
+            let mut offset = 0usize;
+            for line in &lines[..=idx] {
+                offset += line.len() + 1;
+            }
+            if offset >= raw.len() {
+                break;
+            }
+            if let Some(skip_bytes) = find_following_item_end(&raw[offset..]) {
+                let end_byte = offset + skip_bytes;
+                let mut cur = offset;
+                idx += 1;
+                while idx < lines.len() && cur < end_byte {
+                    cur += lines[idx].len() + 1;
+                    idx += 1;
+                }
+                continue;
+            }
+            break;
         }
+        out.push_str(lines[idx]);
+        out.push('\n');
+        idx += 1;
     }
-    out.push_str(rest);
     out
 }
 
-fn strip_xtask_planted_functions(raw: &str) -> String {
+fn extract_fn_ident(trimmed: &str) -> Option<&str> {
+    let after_vis = if let Some(s) = trimmed.strip_prefix("pub ") {
+        s
+    } else if let Some(s) = trimmed.strip_prefix("pub(") {
+        s.split_once(") ")?.1
+    } else {
+        trimmed
+    };
+    let after_fn = after_vis.strip_prefix("fn ")?;
+    let end = after_fn
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(after_fn.len());
+    if end == 0 {
+        None
+    } else {
+        Some(&after_fn[..end])
+    }
+}
+
+const PLANTED_LINE_MARKER: &str = concat!("// ", "refusal-scan: planted-negative");
+
+fn filter_xtask_exemptions(raw: &str, stats: &mut WorkspaceScanStats) -> String {
     let mut out = String::with_capacity(raw.len());
     let lines: Vec<&str> = raw.lines().collect();
     let mut idx = 0usize;
     while idx < lines.len() {
         let trimmed = lines[idx].trim();
-        // Explicit single-line planted-negative fixture annotation (honored strictly inside xtask/src/).
-        if trimmed.contains("refusal-scan: planted-negative") {
+        // Explicit single-line trailing comment marker (honored strictly inside xtask/src/).
+        if !trimmed.starts_with("//") && trimmed.contains(PLANTED_LINE_MARKER) {
+            stats.skipped_planted_lines += 1;
             idx += 1;
             continue;
         }
-        let is_planted_fn = (trimmed.starts_with("fn ") || trimmed.starts_with("pub fn "))
-            && (trimmed.contains("planted") || trimmed.contains("plant_"));
+        let is_planted_fn = extract_fn_ident(trimmed)
+            .is_some_and(|name| name.contains("planted") || name.contains("plant_"));
         if is_planted_fn {
+            stats.skipped_planted_fns += 1;
             // Skip until matching closing brace of this function body.
             let mut depth: i32 = 0;
             let mut saw_open = false;
@@ -1893,7 +1941,7 @@ pub fn execute_check_refusals_subcommand(
                 format!("{}\n", report.to_json())
             } else {
                 format!(
-                    "GATE-REG-01 PASS: active={} tombstones={} families={} app_i={} plan_codes={} workspace_files={} literals={} consts={} variants={} mismatches=0\n",
+                    "GATE-REG-01 PASS: active={} tombstones={} families={} app_i={} plan_codes={} workspace_files={} literals={} consts={} variants={} skipped_planted_lines={} skipped_planted_fns={} mismatches=0\n",
                     report.active_codes,
                     report.tombstoned_codes,
                     report.families,
@@ -1903,6 +1951,8 @@ pub fn execute_check_refusals_subcommand(
                     report.workspace_code_literals_checked,
                     report.workspace_constants_checked,
                     report.workspace_enum_variants_checked,
+                    report.skipped_planted_lines,
+                    report.skipped_planted_fns,
                 )
             };
             (0, stdout, String::new())
@@ -2431,6 +2481,38 @@ mod tests {
         assert!(report.workspace_files_scanned >= 20);
         assert!(report.workspace_code_literals_checked >= 50);
         assert!(report.workspace_enum_variants_checked >= 40);
+        assert_eq!(report.skipped_planted_lines, 2);
+        assert_eq!(report.skipped_planted_fns, 13);
+    }
+
+    #[test]
+    fn scanner_reports_exact_exemption_counts_in_text_and_json() {
+        let root = repo_root();
+        let (code_txt, out_txt, err_txt) = execute_check_refusals_subcommand(&[], &root);
+        assert_eq!(
+            code_txt, 0,
+            "check-refusals text failed: out={out_txt} err={err_txt}"
+        );
+        assert!(
+            out_txt.contains("skipped_planted_lines=2 skipped_planted_fns=13"),
+            "check-refusals text output must print exact exemption counts; got: {out_txt}"
+        );
+
+        let (code_json, out_json, err_json) =
+            execute_check_refusals_subcommand(&["--json".to_owned()], &root);
+        assert_eq!(
+            code_json, 0,
+            "check-refusals --json failed: out={out_json} err={err_json}"
+        );
+        let parsed = parse_json(out_json.trim()).expect("parse check-refusals json");
+        assert_eq!(
+            json_field(&parsed, "skipped_planted_lines").and_then(JsonValue::as_i128),
+            Some(2)
+        );
+        assert_eq!(
+            json_field(&parsed, "skipped_planted_fns").and_then(JsonValue::as_i128),
+            Some(13)
+        );
     }
 
     #[test]
