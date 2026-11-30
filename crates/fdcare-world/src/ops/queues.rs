@@ -589,10 +589,15 @@ mod tests {
 
     #[test]
     fn ka_dc_1() {
-        // App. D.6 & §26.12: B(10, 18) = 0.00714 (rounded 0.0071; E387).
+        // App. D.6 & §26.12: B(10, 18) = 122_070_312_500 / 17_090_846_263_049 = 0.007142438158...
+        // (rounded 0.00714 / 0.0071; E387).
         let load10 = OfferedLoad::new(10.0).unwrap();
         let b_10_18 = erlang_b(load10, 18).value();
-        assert!((b_10_18 - 0.007_140_58).abs() < 1e-5, "B(10, 18)={b_10_18}");
+        let exact_b_10_18 = 122_070_312_500.0 / 17_090_846_263_049.0;
+        assert!(
+            (b_10_18 - exact_b_10_18).abs() < 1e-12,
+            "B(10, 18)={b_10_18} exact={exact_b_10_18}"
+        );
         assert!((b_10_18 - 0.0071).abs() < 5e-5);
 
         // Truncated Poisson identity (App. D.6 line 1019): B(a, c) = P(N = c) / P(N <= c).
@@ -633,6 +638,11 @@ mod tests {
     fn ka_dc_30() {
         // §16.7 & App. D.6 (IW-07): 2 x 9 bays at load 5 block 3.75%; pooled 18 at load 10 block 0.71%;
         // holding <= 1% separately needs 11 bays each (B(5, 11) = 0.83%), 22 bays vs 18 pooled.
+        //
+        // Independent exact rational derivation from B(a, c) = (a^c / c!) / sum_{k=0..=c} (a^k / k!):
+        // - B(5, 9)   = 390_625 / 10_428_406              = 0.037457785974... (rounds to 3.75%)
+        // - B(10, 18) = 122_070_312_500 / 17_090_846_263_049 = 0.007142438158... (rounds to 0.71%)
+        // - B(5, 11)  = 1_953_125 / 235_674_932           = 0.008287368467... (rounds to 0.83%)
         let summary = compare_cooler_pooling(
             2,
             9,
@@ -640,15 +650,30 @@ mod tests {
             Probability::new(0.01).unwrap(),
         )
         .unwrap();
-        assert!((summary.separate_blocking.value() - 0.037_457_8).abs() < 1e-5);
-        assert!((summary.pooled_blocking.value() - 0.007_140_58).abs() < 1e-5);
+        let exact_b_5_9 = 390_625.0 / 10_428_406.0;
+        let exact_b_10_18 = 122_070_312_500.0 / 17_090_846_263_049.0;
+        let exact_b_5_11 = 1_953_125.0 / 235_674_932.0;
+
+        assert!(
+            (summary.separate_blocking.value() - exact_b_5_9).abs() < 1e-12,
+            "B(5, 9)={} exact={exact_b_5_9}",
+            summary.separate_blocking.value()
+        );
+        assert!(
+            (summary.pooled_blocking.value() - exact_b_10_18).abs() < 1e-12,
+            "B(10, 18)={} exact={exact_b_10_18}",
+            summary.pooled_blocking.value()
+        );
         assert_eq!(summary.separate_slots_for_target, 22);
         assert_eq!(summary.pooled_slots_for_target, 18);
         assert_eq!(summary.bays_saved_at_target, 4);
 
         let b_5_11 = erlang_b(OfferedLoad::new(5.0).unwrap(), 11).value();
         let b_5_10 = erlang_b(OfferedLoad::new(5.0).unwrap(), 10).value();
-        assert!((b_5_11 - 0.008_297_5).abs() < 1e-5);
+        assert!(
+            (b_5_11 - exact_b_5_11).abs() < 1e-12,
+            "B(5, 11)={b_5_11} exact={exact_b_5_11}"
+        );
         assert!(b_5_11 <= 0.01);
         assert!(b_5_10 > 0.01);
     }
@@ -724,10 +749,22 @@ mod tests {
         assert!((tail_stat.value() - 0.007_186_5).abs() < 1e-5);
 
         // 2. Nonstationary sinusoidal λ(t) using §16.7–§16.8 parameters
-        //    (wedge λ_0 = 4.44 cases/day, seasonal α = 0.114, T = 365 d, E[S] = 5 d):
-        //    closed form matches independent Simpson quadrature to < 1e-10 for both
-        //    Deterministic and Exponential stay distributions, and peak occupancy lags
-        //    peak arrival rate (phase lag = d/2 for deterministic, atan(ω/μ)/ω for exponential).
+        //    (wedge λ_0 = 8 * 202.4 / 365 cases/day, seasonal α = 0.114, T = 365 d, E[S] = 5 d).
+        //
+        //    Independent analytical derivation (Eick-Massey-Whitt 1993):
+        //    - Deterministic S = d:
+        //        m(t) = ∫_0^d λ_0 (1 + α sin(ω(t - u))) du
+        //             = λ_0 d + (λ_0 α / ω) [cos(ω(t - d)) - cos(ω t)]
+        //        peaks at t = T/4 + d/2 = 93.75 d.
+        //    - Exponential S ~ Exp(μ), μ = 1 / mean:
+        //        m(t) = ∫_0^∞ λ_0 (1 + α (sin(ω t) cos(ω u) - cos(ω t) sin(ω u))) e^{-μ u} du
+        //             = (λ_0 / μ) [1 + (α μ / (μ² + ω²)) (μ sin(ω t) - ω cos(ω t))]
+        //        peaks at t = T/4 + atan(ω / μ) / ω ≈ 96.24 d.
+        //
+        //    Composite Simpson quadrature error bound on [0, 40 * mean] = [0, 200]:
+        //    error ≈ ((h / mean)^4 / 180) * λ_0 * mean. With N = 20_000 (h = 0.01 d),
+        //    (h / mean)^4 = (0.002)^4 = 1.6e-11, yielding quadrature error ≈ 1.8e-12 < 1e-10
+        //    (whereas N = 2_000 gave h = 0.1 d and discretization error ≈ 2.2e-8).
         let seasonal = SinusoidalArrivalSpec::new(8.0 * 202.4 / 365.0, 0.114, 365.0).unwrap();
         for stay in [
             StayDistribution::deterministic(5.0).unwrap(),
@@ -735,7 +772,8 @@ mod tests {
         ] {
             for t in [0.0_f64, 45.0, 91.25, 182.5, 273.75] {
                 let closed = mt_g_inf_integrated_load(seasonal, stay, t).unwrap();
-                let numeric = mt_g_inf_integrated_load_quadrature(seasonal, stay, t, 2000).unwrap();
+                let numeric =
+                    mt_g_inf_integrated_load_quadrature(seasonal, stay, t, 20_000).unwrap();
                 assert!(
                     (closed.erlangs() - numeric.erlangs()).abs() < 1e-10,
                     "stay={stay:?} t={t}: closed={} numeric={}",
@@ -749,6 +787,43 @@ mod tests {
                 assert!((tail33.value() + cdf32 - 1.0).abs() < 1e-12);
             }
         }
+
+        // Verify Eick-Massey-Whitt phase lag: occupancy peaks AFTER arrival peak (t = T/4 = 91.25 d).
+        let t_peak_arr = 365.0 / 4.0;
+        let det_at_arr_peak = mt_g_inf_integrated_load(
+            seasonal,
+            StayDistribution::deterministic(5.0).unwrap(),
+            t_peak_arr,
+        )
+        .unwrap()
+        .erlangs();
+        let det_at_occ_peak = mt_g_inf_integrated_load(
+            seasonal,
+            StayDistribution::deterministic(5.0).unwrap(),
+            t_peak_arr + 2.5,
+        )
+        .unwrap()
+        .erlangs();
+        assert!(det_at_occ_peak > det_at_arr_peak);
+
+        let w = seasonal.omega();
+        let mu = 1.0 / 5.0;
+        let exp_lag = (w / mu).atan() / w;
+        let exp_at_arr_peak = mt_g_inf_integrated_load(
+            seasonal,
+            StayDistribution::exponential(5.0).unwrap(),
+            t_peak_arr,
+        )
+        .unwrap()
+        .erlangs();
+        let exp_at_occ_peak = mt_g_inf_integrated_load(
+            seasonal,
+            StayDistribution::exponential(5.0).unwrap(),
+            t_peak_arr + exp_lag,
+        )
+        .unwrap()
+        .erlangs();
+        assert!(exp_at_occ_peak > exp_at_arr_peak);
     }
 
     #[test]

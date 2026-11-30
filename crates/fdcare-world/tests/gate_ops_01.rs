@@ -88,15 +88,16 @@ fn gate_ops_01_full_known_answers_and_gate_record_jsonl() {
     let command = "cargo test -p fdcare-world --test gate_ops_01";
     let mut records: Vec<(String, String, String, bool)> = Vec::new();
 
-    // 1. KA-DC-1: Erlang-B B(10, 18) = 0.00714058... (0.0071)
+    // 1. KA-DC-1: Erlang-B B(10, 18) = 122_070_312_500 / 17_090_846_263_049 = 0.007142438... (0.00714)
     let b_10_18_a = erlang_b(OfferedLoad::new(10.0).unwrap(), 18).value();
     let b_10_18_b = erlang_b(OfferedLoad::new(10.0).unwrap(), 18).value();
     assert_eq!(b_10_18_a.to_bits(), b_10_18_b.to_bits());
-    let ka1_ok = (b_10_18_a - 0.007_140_58).abs() < 1e-5;
+    let exact_b_10_18 = 122_070_312_500.0 / 17_090_846_263_049.0;
+    let ka1_ok = (b_10_18_a - exact_b_10_18).abs() < 1e-12;
     assert!(ka1_ok, "KA-DC-1 failed: {b_10_18_a} (log: {})", log_path.display());
     records.push((
         "KA-DC-1".to_string(),
-        "B(10,18)=0.00714058 (tol 1e-5)".to_string(),
+        "B(10,18)=0.00714244 (exact rational, tol 1e-12)".to_string(),
         format!("B(10,18)={b_10_18_a:.8}"),
         ka1_ok,
     ));
@@ -109,14 +110,15 @@ fn gate_ops_01_full_known_answers_and_gate_record_jsonl() {
         Probability::new(0.01).unwrap(),
     )
     .unwrap();
-    let ka30_ok = (pool.separate_blocking.value() - 0.037_457_8).abs() < 1e-5
-        && (pool.pooled_blocking.value() - 0.007_140_58).abs() < 1e-5
+    let exact_b_5_9 = 390_625.0 / 10_428_406.0;
+    let ka30_ok = (pool.separate_blocking.value() - exact_b_5_9).abs() < 1e-12
+        && (pool.pooled_blocking.value() - exact_b_10_18).abs() < 1e-12
         && pool.separate_slots_for_target == 22
         && pool.pooled_slots_for_target == 18;
     assert!(ka30_ok, "KA-DC-30 failed: {pool:?} (log: {})", log_path.display());
     records.push((
         "KA-DC-30".to_string(),
-        "B(5,9)=0.037458,B(10,18)=0.007141,min_bays=22_vs_18".to_string(),
+        "B(5,9)=0.037458,B(10,18)=0.007142,min_bays=22_vs_18".to_string(),
         format!(
             "B(5,9)={:.6},B(10,18)={:.6},min_bays={}_vs_{}",
             pool.separate_blocking.value(),
