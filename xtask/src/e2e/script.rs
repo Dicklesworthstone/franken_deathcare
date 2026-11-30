@@ -1680,6 +1680,214 @@ pub fn asks_e2e_script() -> Script {
     }
 }
 
+/// Offline `e2e:why` script (`BD-028`, `GATE-REG-01`, plan §11.4–§11.5, App. H.3, App. I):
+/// runs `xtask check-refusals --json` (both-ways comparison across `registries/refusals.toml`,
+/// `robot-docs`, Appendix I, plan tables via `refusal_catalog.py`, and workspace source scanner),
+/// executes `fdcare why <code> --json` across 30 codes spanning all eight exit families (`2..=9`)
+/// verifying exit, family, recovery, and verbatim fix text against the registry, tests the
+/// `refusal explain` alias, tombstone `181`, unknown code `999` (`FDCARE-REF-346`), Real-lane
+/// refusal (`FDCARE-REF-325`), `robot-docs refusals|exit-codes`, and planted negatives.
+#[must_use]
+pub fn why_e2e_script() -> Script {
+    let catalog = fdcare_core::refusal::RefusalCatalog::embedded_m0();
+    let mut steps = Vec::new();
+
+    // Step 0: GATE-REG-01 both-ways check + workspace refusal scanner.
+    let gate_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-REG-01")))
+        .and_then(|e| e.with_json_path("/active_codes", JsonValue::Int(360)))
+        .and_then(|e| e.with_json_path("/tombstoned_codes", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/families", JsonValue::Int(71)))
+        .and_then(|e| e.with_json_path("/mismatches", JsonValue::Int(0)))
+        .expect("why gate-reg-01 expectation");
+    steps.push(Step::new(
+        "gate-reg-01-check-refusals",
+        vec![
+            "xtask".to_owned(),
+            "check-refusals".to_owned(),
+            "--json".to_owned(),
+        ],
+        gate_expect,
+    ));
+
+    // Steps 1..=30: `fdcare why <code> --json` for 30 codes across all exit families (2..=9).
+    for code in crate::refusals::WHY_GOLDEN_30_CODES {
+        let entry = catalog
+            .get_active(code)
+            .expect("WHY_GOLDEN_30_CODES contains only active registry codes");
+        let code_expect = Expect::ok()
+            .with_json_path("/id", JsonValue::str(&entry.id))
+            .and_then(|e| e.with_json_path("/code", JsonValue::Int(i128::from(code))))
+            .and_then(|e| e.with_json_path("/name", JsonValue::str(&entry.name)))
+            .and_then(|e| e.with_json_path("/family", JsonValue::str(&entry.family)))
+            .and_then(|e| {
+                e.with_json_path("/exit", JsonValue::Int(i128::from(entry.exit.as_u8())))
+            })
+            .and_then(|e| {
+                e.with_json_path(
+                    "/recovery/class",
+                    JsonValue::str(entry.recovery.kind_name()),
+                )
+            })
+            .and_then(|e| e.with_json_path("/fix_hint", JsonValue::str(&entry.fix_hint)))
+            .expect("why code expectation");
+        steps.push(Step::new(
+            format!("why-{code:03}"),
+            vec![
+                "fdcare".to_owned(),
+                "why".to_owned(),
+                code.to_string(),
+                "--json".to_owned(),
+            ],
+            code_expect,
+        ));
+    }
+
+    // Alias parity: `fdcare refusal explain 340 --json`.
+    let e340 = catalog.get_active(340).expect("340 active");
+    let alias_expect = Expect::ok()
+        .with_json_path("/id", JsonValue::str("FDCARE-REF-340"))
+        .and_then(|e| e.with_json_path("/family", JsonValue::str("AUTH-SAFE")))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/fix_hint", JsonValue::str(&e340.fix_hint)))
+        .expect("why alias expectation");
+    steps.push(Step::new(
+        "alias-refusal-explain-340",
+        vec![
+            "fdcare".to_owned(),
+            "refusal".to_owned(),
+            "explain".to_owned(),
+            "FDCARE-REF-340".to_owned(),
+            "--json".to_owned(),
+        ],
+        alias_expect,
+    ));
+
+    // Tombstone lookup: `fdcare why 181 --json` -> superseded_by 533.
+    let tomb_expect = Expect::ok()
+        .with_json_path("/id", JsonValue::str("FDCARE-REF-181")) // refusal-scan: planted-negative
+        .and_then(|e| e.with_json_path("/status", JsonValue::str("tombstoned")))
+        .and_then(|e| e.with_json_path("/superseded_by", JsonValue::str("FDCARE-REF-533")))
+        .expect("why tombstone expectation");
+    steps.push(Step::new(
+        "why-tombstone-181",
+        vec![
+            "fdcare".to_owned(),
+            "why".to_owned(),
+            "181".to_owned(),
+            "--json".to_owned(),
+        ],
+        tomb_expect,
+    ));
+
+    // Unknown code: `fdcare why 999 --json` -> FDCARE-REF-346 (exit 2) with nearest codes.
+    let unk_expect = Expect::ok()
+        .with_exit(2)
+        .with_refusal(RefusalCode::from_u16(346))
+        .with_json_path("/status", JsonValue::str("refused"))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(2)))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-346")))
+        .and_then(|e| e.with_json_path("/refusal/family", JsonValue::str("AUTH-USAGE")))
+        .expect("why unknown code expectation");
+    steps.push(Step::new(
+        "why-unknown-999-refused-346",
+        vec![
+            "fdcare".to_owned(),
+            "why".to_owned(),
+            "999".to_owned(),
+            "--json".to_owned(),
+        ],
+        unk_expect,
+    ));
+
+    // Real-world guard: `fdcare --world real-prod-001 why 340 --json` -> FDCARE-REF-325 (exit 7).
+    let real_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(325))
+        .with_json_path("/status", JsonValue::str("refused"))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-325")))
+        .and_then(|e| e.with_json_path("/refusal/fix_cmd/verb", JsonValue::str("world list")))
+        .expect("why real world expectation");
+    steps.push(Step::new(
+        "why-real-world-refused-325",
+        vec![
+            "fdcare".to_owned(),
+            "--world".to_owned(),
+            "real-prod-001".to_owned(),
+            "why".to_owned(),
+            "340".to_owned(),
+            "--json".to_owned(),
+        ],
+        real_expect,
+    ));
+
+    // Generated robot-docs hooks (spilled to CAS if > 4 KiB; json_paths still verified).
+    let rd_ref_expect = Expect::ok()
+        .with_json_path("/schema", JsonValue::str("fdcare.robot_docs.refusals/1"))
+        .and_then(|e| e.with_json_path("/active_count", JsonValue::Int(360)))
+        .and_then(|e| e.with_json_path("/tombstoned_count", JsonValue::Int(4)))
+        .expect("robot-docs refusals expectation");
+    steps.push(Step::new(
+        "robot-docs-refusals",
+        vec![
+            "fdcare".to_owned(),
+            "robot-docs".to_owned(),
+            "refusals".to_owned(),
+            "--json".to_owned(),
+        ],
+        rd_ref_expect,
+    ));
+    let rd_ex_expect = Expect::ok()
+        .with_json_path("/schema", JsonValue::str("fdcare.robot_docs.exit_codes/1"))
+        .and_then(|e| e.with_json_path("/family_count", JsonValue::Int(71)))
+        .expect("robot-docs exit-codes expectation");
+    steps.push(Step::new(
+        "robot-docs-exit-codes",
+        vec![
+            "fdcare".to_owned(),
+            "robot-docs".to_owned(),
+            "exit-codes".to_owned(),
+            "--json".to_owned(),
+        ],
+        rd_ex_expect,
+    ));
+
+    // Planted negatives via `xtask check-refusals --planted <case> --json` (isolated temp copies).
+    for planted in ["row-with-exit", "unregistered-code", "wrong-exit-enum"] {
+        let planted_expect = Expect::ok()
+            .with_exit(8)
+            .with_refusal(RefusalCode::from_u16(526))
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/planted", JsonValue::str(planted)))
+            .expect("planted check-refusals expectation");
+        steps.push(Step::new(
+            format!("planted-{planted}"),
+            vec![
+                "xtask".to_owned(),
+                "check-refusals".to_owned(),
+                "--planted".to_owned(),
+                planted.to_owned(),
+                "--json".to_owned(),
+            ],
+            planted_expect,
+        ));
+    }
+
+    Script {
+        name: "why".to_owned(),
+        description:
+            "BD-028 GATE-REG-01 both-ways check, workspace refusal scanner, and 30-code fdcare why golden across exits 2..=9"
+                .to_owned(),
+        world_id: "sim-why-001".to_owned(),
+        seed: 28,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -1691,6 +1899,7 @@ pub fn registered_scripts() -> Vec<Script> {
         registries_e2e_script(),
         scope_checks_e2e_script(),
         stack_drift_e2e_script(),
+        why_e2e_script(),
         workspace_checks_e2e_script(),
         wp14_m0_e2e_script(),
     ];

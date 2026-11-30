@@ -8,6 +8,7 @@ pub mod asks;
 pub mod e2e;
 pub mod lab;
 pub mod lifts;
+pub mod refusals;
 pub mod registries;
 pub mod reserved_acts;
 pub mod scope;
@@ -22,6 +23,7 @@ use crate::asks::execute_asks_subcommand;
 use crate::e2e::{run_e2e_cli, run_e2e_probe};
 use crate::lab::execute_lab_run_subcommand;
 use crate::lifts::execute_check_lifts_subcommand;
+use crate::refusals::execute_check_refusals_subcommand;
 use crate::registries::{
     RegistryLintFinding, check_registries, check_registry_owners, digest_registries,
     generate_registries, run_e2e_registries,
@@ -81,6 +83,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         }
         "check-lifts" => {
             run_captured_subcommand(execute_check_lifts_subcommand(&args[1..], repo_root))
+        }
+        "check-refusals" => {
+            run_captured_subcommand(execute_check_refusals_subcommand(&args[1..], repo_root))
         }
         "asks" => run_captured_subcommand(execute_asks_subcommand(&args[1..], repo_root)),
         "lab-run" => run_captured_subcommand(execute_lab_run_subcommand(&args[1..], repo_root)),
@@ -256,6 +261,7 @@ fn print_usage() {
            check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types (511)\n\
            check-closure          GATE-SUB-01: verify main & ingest closures (510/511/512/513)\n\
            check-lifts            GATE-LIFT-01: verify L-01..L-04 blobs, P-9 receipt, and goldens (527/513)\n\
+           check-refusals         GATE-REG-01: verify refusals.toml, robot-docs, App I, plan tables & workspace\n\
            asks [check|list]      FMT-ASK-1: check/list upstream asks, --needed-by Mk, and --planted checks\n\
            lab-run [flags]        Run never-shipped LabRuntime harness (fdcare-lab) with 12 fed oracles\n\
            stack <drift|show|pin-bump-dry-run>\n\

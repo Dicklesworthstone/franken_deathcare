@@ -310,6 +310,44 @@ impl ClaimRefusal {
         out.extend_from_slice(&(self.detail.len() as u64).to_le_bytes());
         out.extend_from_slice(self.detail.as_bytes());
     }
+
+    /// Convert this claim refusal into an authoritative registry-backed
+    /// [`fdcare_core::refusal::Refusal`] (BD-028 migration).
+    #[must_use]
+    pub fn to_refusal(
+        &self,
+        catalog: &fdcare_core::refusal::RefusalCatalog,
+    ) -> fdcare_core::refusal::Refusal {
+        use fdcare_core::refusal::{Locator, RaiseContext, RefusalBasis, RefusalCode};
+
+        let code = RefusalCode::new(self.code()).expect("ClaimRefusalCode values are valid");
+        let locator = match &self.field {
+            Some(f) => Locator::field("claim", self.guard(), f.clone()),
+            None => Locator::resource("claim", self.guard()),
+        };
+        let basis = match self.code {
+            ClaimRefusalCode::ExcludedSourceT3 => RefusalBasis::EthicalPolicy,
+            _ => RefusalBasis::EpistemicRule {
+                rule: format!("{}:{}", self.guard(), self.name()),
+            },
+        };
+        let ctx = RaiseContext::new(self.detail.clone(), locator, basis);
+        catalog
+            .raise(code, ctx)
+            .expect("all ClaimRefusalCode values are active in RefusalCatalog")
+    }
+
+    /// Convert this claim refusal using [`fdcare_core::refusal::RefusalCatalog::embedded_m0`].
+    #[must_use]
+    pub fn into_refusal(self) -> fdcare_core::refusal::Refusal {
+        self.to_refusal(fdcare_core::refusal::RefusalCatalog::embedded_m0())
+    }
+}
+
+impl From<ClaimRefusal> for fdcare_core::refusal::Refusal {
+    fn from(value: ClaimRefusal) -> Self {
+        value.into_refusal()
+    }
 }
 
 impl fmt::Display for ClaimRefusal {
@@ -341,3 +379,51 @@ impl fmt::Display for ClaimRefusal {
 }
 
 impl Error for ClaimRefusal {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_23_claim_refusal_codes_match_core_refusal_catalog() {
+        let catalog = fdcare_core::refusal::RefusalCatalog::embedded_m0();
+        let all_codes = [
+            ClaimRefusalCode::NoClaimInDomain,
+            ClaimRefusalCode::NotObservable,
+            ClaimRefusalCode::NonIdentifiable,
+            ClaimRefusalCode::OutsideAoa,
+            ClaimRefusalCode::CalibrationRequired,
+            ClaimRefusalCode::AssertionCannotChangeState,
+            ClaimRefusalCode::RedactedInput,
+            ClaimRefusalCode::MeasurandFamilyMix,
+            ClaimRefusalCode::ClaimWorldMismatch,
+            ClaimRefusalCode::AbsenceNotEvidence,
+            ClaimRefusalCode::ForgedComputedField,
+            ClaimRefusalCode::ConflictedSources,
+            ClaimRefusalCode::CrossWorldMerge,
+            ClaimRefusalCode::NonCanonicalScalar,
+            ClaimRefusalCode::ExcludedSourceT3,
+            ClaimRefusalCode::NoClaimWording,
+            ClaimRefusalCode::UnbudgetedUnknowns,
+            ClaimRefusalCode::IndeterminateRenderedAsNumber,
+            ClaimRefusalCode::NakedNumber,
+            ClaimRefusalCode::CategoryAsNumber,
+            ClaimRefusalCode::CounterfactualAsObserved,
+            ClaimRefusalCode::RequirementAsNumber,
+            ClaimRefusalCode::ObservationalAsInterventional,
+        ];
+
+        for c in all_codes {
+            let local = ClaimRefusal::with_field(c, "value", "claim guard fired");
+            let core: fdcare_core::refusal::Refusal = local.clone().into();
+            assert_eq!(core.code().as_u16(), c.code());
+            assert_eq!(
+                core.exit().as_u8(),
+                c.exit_code(),
+                "exit mismatch on ClaimRefusalCode::{c:?}"
+            );
+            assert_eq!(local.to_refusal(catalog), core);
+            assert!(!core.fix_hint().trim().is_empty());
+        }
+    }
+}

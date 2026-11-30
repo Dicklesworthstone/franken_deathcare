@@ -318,6 +318,17 @@ pub fn run_script(
     } else {
         None
     };
+    let needs_fdcare = script
+        .steps
+        .iter()
+        .any(|s| s.argv.first().map(String::as_str) == Some("fdcare"));
+    let mut effective_opts = opts.clone();
+    if needs_fdcare
+        && effective_opts.fdcare_bin.is_none()
+        && let Ok(built) = crate::refusals::resolve_or_build_fdcare_bin(repo_root)
+    {
+        effective_opts.fdcare_bin = Some(built);
+    }
     let test_id = script.test_id();
     let ctx = StepContext {
         repo_root,
@@ -326,7 +337,7 @@ pub fn run_script(
         test_id: &test_id,
         world_id: &world_id,
         seed,
-        opts,
+        opts: &effective_opts,
         sealer_bin: sealer_bin.as_deref(),
     };
     let mut step_records = Vec::with_capacity(script.steps.len());
@@ -1408,6 +1419,15 @@ fn run_xtask_inproc_fallback(
         "check-lifts" => {
             let (exit_code, stdout, stderr) =
                 crate::lifts::execute_check_lifts_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "check-refusals" => {
+            let (exit_code, stdout, stderr) =
+                crate::refusals::execute_check_refusals_subcommand(&args[1..], repo_root);
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),

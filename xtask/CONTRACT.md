@@ -212,8 +212,9 @@
 ## Verbs and Gates
 
 - **Verbs:** Builder commands only (`cargo run -p xtask -- <subcommand>`), not user-facing `fdcare` verbs.
-- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`,
-  `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
+- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01`
+  (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`,
+  `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
 
 ## Split or Retirement Condition
 

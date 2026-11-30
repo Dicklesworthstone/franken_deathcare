@@ -458,7 +458,6 @@ impl LedgerRefusal {
             Self::DigestMismatch { .. }
             | Self::ReplayDivergence { .. }
             | Self::UnsupportedSegmentVersion { .. }
-            | Self::SealedCellForbidden { .. }
             | Self::StoreIo { .. } => 8,
             Self::ForecastAmendmentForbidden { .. }
             | Self::StaleBasis { .. }
@@ -472,7 +471,9 @@ impl LedgerRefusal {
             | Self::CrossWorldMerge { .. }
             | Self::OversizeFrame { .. }
             | Self::InvalidInput { .. } => 3,
-            Self::PiiInRegister { .. } | Self::MetadataUnlabelled { .. } => 7,
+            Self::PiiInRegister { .. }
+            | Self::MetadataUnlabelled { .. }
+            | Self::SealedCellForbidden { .. } => 7,
         }
     }
 
@@ -5903,7 +5904,7 @@ mod tests {
         assert_eq!(CellId::parse("custody").expect("slug"), CellId::Custody);
         let err = CellId::parse("CELL-GYM").expect_err("CELL-GYM must be refused");
         assert!(matches!(err, LedgerRefusal::SealedCellForbidden { .. }));
-        assert_eq!(err.exit_code(), 8);
+        assert_eq!(err.exit_code(), 7);
         assert!(err.fix().contains("INV-LEDGER-3"));
 
         let wire_err = CellId::from_tag(SEALED_GYM_CELL_TAG).expect_err("sealed gym tag must fail");

@@ -172,6 +172,59 @@ impl UnitRefusal {
             }
         }
     }
+
+    /// Convert this unit/money refusal into an authoritative registry-backed
+    /// [`crate::refusal::Refusal`] (BD-028 migration).
+    #[must_use]
+    pub fn to_refusal(&self, catalog: &crate::refusal::RefusalCatalog) -> crate::refusal::Refusal {
+        use crate::refusal::{Locator, RaiseContext, RefusalBasis, RefusalCode};
+
+        let code = RefusalCode::new(self.code()).expect("UnitRefusal codes 100..=107 are valid");
+        let locator = match self {
+            Self::UnregisteredUnit {
+                source,
+                column,
+                missing_field,
+            } => Locator::field("unit_source", format!("{source}:{column}"), *missing_field),
+            Self::BasisMismatch { field, .. } => Locator::field("quantity", "basis", *field),
+            Self::SupportMismatch { left, right, .. } => {
+                Locator::resource("support", format!("{left} vs {right}"))
+            }
+            Self::NonAdditiveAggregate { kind, .. } => Locator::resource("quantity_kind", kind),
+            Self::UnregisteredConversion {
+                from_unit, to_unit, ..
+            } => Locator::resource("conversion", format!("{from_unit}->{to_unit}")),
+            Self::CurrencyWithoutFx {
+                left_currency,
+                right_currency,
+            } => Locator::resource("currency_pair", format!("{left_currency}/{right_currency}")),
+            Self::MoneyBasisMismatch { field, .. } => Locator::field("money", "basis", *field),
+            Self::UndeclaredRounding { site, .. } => Locator::resource("rounding_site", site),
+        };
+        let ctx = RaiseContext::new(
+            self.to_string(),
+            locator,
+            RefusalBasis::EpistemicRule {
+                rule: format!("{}:{}", self.guard(), self.name()),
+            },
+        )
+        .with_detail_hint(self.fix());
+        catalog
+            .raise(code, ctx)
+            .expect("UnitRefusal codes 100..=107 are active in RefusalCatalog")
+    }
+
+    /// Convert this refusal using [`crate::refusal::RefusalCatalog::embedded_m0`].
+    #[must_use]
+    pub fn into_refusal(self) -> crate::refusal::Refusal {
+        self.to_refusal(crate::refusal::RefusalCatalog::embedded_m0())
+    }
+}
+
+impl From<UnitRefusal> for crate::refusal::Refusal {
+    fn from(value: UnitRefusal) -> Self {
+        value.into_refusal()
+    }
 }
 
 impl fmt::Display for UnitRefusal {
@@ -2925,6 +2978,60 @@ mod tests {
             let (m_merged, mw_merged) = weighted_mean_exact(&[(m_l, mw_l), (m_r, mw_r)]).unwrap();
             assert_eq!(m_whole, m_merged);
             assert_eq!(mw_whole, mw_merged);
+        }
+    }
+
+    #[test]
+    fn unit_refusal_migrates_all_eight_codes_onto_core_refusal_catalog() {
+        let catalog = crate::refusal::RefusalCatalog::embedded_m0();
+        let samples = [
+            UnitRefusal::UnregisteredUnit {
+                source: "src-a".to_owned(),
+                column: "mass".to_owned(),
+                missing_field: "unit",
+            },
+            UnitRefusal::BasisMismatch {
+                field: "basis",
+                left: "gross".to_owned(),
+                right: "net".to_owned(),
+            },
+            UnitRefusal::SupportMismatch {
+                left: "MmwrWeek".to_owned(),
+                right: "Month".to_owned(),
+                detail: "never".to_owned(),
+            },
+            UnitRefusal::NonAdditiveAggregate {
+                kind: "Ratio".to_owned(),
+                mix_rule_hint: "weighted_mean_ratio",
+            },
+            UnitRefusal::UnregisteredConversion {
+                from_unit: "kg".to_owned(),
+                to_unit: "gal".to_owned(),
+                reason: "no card".to_owned(),
+            },
+            UnitRefusal::CurrencyWithoutFx {
+                left_currency: "USD".to_owned(),
+                right_currency: "CAD".to_owned(),
+            },
+            UnitRefusal::MoneyBasisMismatch {
+                field: "tax",
+                left_basis: "excl".to_owned(),
+                right_basis: "incl".to_owned(),
+            },
+            UnitRefusal::UndeclaredRounding {
+                site: "preneed".to_owned(),
+                reason: "missing Rounding".to_owned(),
+            },
+        ];
+
+        for sample in samples {
+            let core_refusal: crate::refusal::Refusal = sample.clone().into();
+            assert_eq!(core_refusal.code().as_u16(), sample.code());
+            assert_eq!(core_refusal.name(), sample.name());
+            assert_eq!(core_refusal.exit().as_u8(), sample.exit_code());
+            assert_eq!(core_refusal.family(), "UNITS");
+            assert_eq!(core_refusal.recovery().class().kind_name(), "ReviseRequest");
+            assert_eq!(sample.to_refusal(catalog), core_refusal);
         }
     }
 }

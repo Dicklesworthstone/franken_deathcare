@@ -143,7 +143,7 @@
 - `FDCARE-REF-518` (`CloseWithoutQuiescence`, exit `6`): hand-over or close recorded before quiescence; fix:
   `retry after quiescence`.
 - `FDCARE-REF-525` (`LayerBackEdge`, exit `8`): dependency on E, U, B, or T; fix: `move the type down`.
-- `FDCARE-REF-618` (`SealedCellForbidden`, exit `8`): attempt to access `CELL-GYM` from agent-side ledger code; fix:
+- `FDCARE-REF-618` (`SealedCellForbidden`, exit `7`): attempt to access `CELL-GYM` from agent-side ledger code; fix:
   `CELL-GYM is sealer-only and unreachable from the agent account (INV-LEDGER-3)`.
 
 ## No-Claims

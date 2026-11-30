@@ -117,6 +117,20 @@
       `AgentActionClass` (omitting `U2` and `Reserved`) + `AgentEffect`, `APPENDIX_J_ACT_SPECS`, `ReservedActRow`,
       `InterlockRow`, `ReservedActRegistry`, `ActResolution::{Reserved, Indeterminate}` (deleted/missing row resolves
       `Indeterminate => reserved`, `ADJ-2`), and `ActsRefusal` (`118`, `317`, `318`, `332`, `340`, `341`, `526`, `636`).
+  - `fdcare-core::refusal` (BD-028; Determinism class: `Exact`, std-only, `#![forbid(unsafe_code)]`, stable `1.100`):
+    - Authoritative typed refusal protocol (`§11.3–§11.5`, App. H.3, App. I, `ADR-GUARD-01`, `ADR-GUARD-02`,
+      `ADR-GUARD-05`, `ADJ-14`, X6): `RefusalCode` (`FDCARE-REF-nnn`, zero-panic `parse_canonical`/`parse_flexible`),
+      `ExitCode` (`2..=9`, never `0`/`1`), `Locator`, `RegistryRef`, `DocAnchor`, `RefusalBasis` (all eight §11.3
+      variants with `From<acts::RefusalBasis>`), `CommandTemplate` (`{program, verb, argv}`; rejects shell metachars
+      and prose), `RecoveryClass` (all nine §11.4 variants), `Recovery` (private fields, no public constructor/setter),
+      `RaiseContext`, `Refusal` (all fields private, compile-fail proved `E0616`/`E0451`/`E0599`, minted solely via
+      `RefusalCatalog::raise`; renders deterministic `FMT-ENV-1` JSON with 21 ordered keys and twelve constant-false
+      §S12 flags), `RefusalCatalog` (`embedded_m0()` + `from_toml`, validating 360 active rows, 4 tombstones, 71
+      families, zero `exit` fields on rows, non-empty non-`"none"` `fix_hint`, `Terminal` non-rule-changing commands,
+      exit-9 `Reconcile`-only, mutual stage pairs `128`/`332` and `262`/`700`, single §33.8 `501..=509` block, X6
+      milestone verb gating), `WhyExplanation`, `UnknownCodeRefusal` (`FDCARE-REF-346` exit `2` with nearest valid
+      codes), and `render_robot_docs_refusals_json` / `render_robot_docs_exit_codes_json`.
+    - `UnitRefusal` (`units`, codes `100..=107`) migrates onto `Refusal` via `to_refusal` / `From<UnitRefusal>`.
   - `fdcare-core::lift::hash` (BD-012; Lift `L-01`, `FD-FSIM-LIFT`, `BitwisePortable`):
     - Lifted `frankensim` `crates/fs-blake3/src/lib.rs` at `09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23` (`identity.rs`
       excluded; authoritative row in `registries/lifts.toml`); `Digest32::blake3` delegates to `lift::hash::hash_bytes`.
@@ -125,10 +139,9 @@
       `TermsStatus`, `ExclusionGround`, `SourceDisposition`, `SourceRights` (componentwise `join` + `dominates` +
       `derived_lane`, NL-7/NL-14: suppression and share-alike tags never declassify, T3 excluded never upgrades),
       and `DocRef`.
-- **Remaining shell modules (populated by later M0 beads):** `refusal` `RefusalCode`, exit sub-families,
-  `RecoveryClass` (§11.4, BD-028); `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7, BD-022); full lane-crossing &
-  manifest checks in `rights` (BD-009, BD-036). (`units` and `money` are implemented by BD-025; `units::constants` and
-  `MmwrWeek` by BD-030.)
+- **Remaining shell modules (populated by later M0 beads):** `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7,
+  BD-022); full lane-crossing & manifest checks in `rights` (BD-009, BD-036). (`units` and `money` are implemented by
+  BD-025; `refusal` by BD-028; `units::constants` and `MmwrWeek` by BD-030.)
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards
@@ -201,6 +214,8 @@
   `Confirm or re-read terms`.
 - `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): flow lacking label purpose/export form or missing matrix cell;
   fix: `` `fdcare data rights show --artifact <digest>` ``.
+- `FDCARE-REF-346` (`Unknown verb, flag or id`, exit 2): unknown or malformed refusal code passed to `why`; fix:
+  `edit-distance-1 non-mutating command` (names nearest valid codes).
 - `FDCARE-REF-341` (`SubjectSpec` mismatch, exit 7): wrong subject kind, cardinality, max, scope, duplicate/empty
   members, or mismatched sorted member digest; fix: supply a `SubjectId` and member list matching the row's
   `SubjectSpec`.
@@ -244,9 +259,10 @@
 
 - **Verbs:** None directly (library crate consumed by CLI verbs via higher layers).
 - **Gates & Audits:** `GATE-TOOLCHAIN-01` (nightly workspace check + stable `1.100` S0 check), `GATE-LAYER-01`,
-  `GATE-CONTRACT-01`, `GATE-UNIT-01`, `GATE-TIME-01` (incl. MMWR clause), `GATE-RESERVED-01`, `GATE-SCALAR-01`,
-  `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`), `audit:constants`
-  (`planning/audits/constants-2026-11-30.md`, `target/test-logs/constants.jsonl`).
+  `GATE-CONTRACT-01`, `GATE-REG-01` (`refusals.toml` / `robot-docs` / App. I / plan tables both ways), `GATE-UNIT-01`,
+  `GATE-TIME-01` (incl. MMWR clause), `GATE-RESERVED-01`, `GATE-SCALAR-01`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A
+  (`golden:lane-sink-matrix`), `audit:constants` (`planning/audits/constants-2026-11-30.md`,
+  `target/test-logs/constants.jsonl`).
 
 ## Split or Retirement Condition
 

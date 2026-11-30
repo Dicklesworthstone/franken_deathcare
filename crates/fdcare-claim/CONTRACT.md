@@ -46,6 +46,9 @@
   `g_act`, `g_exec`, `g_scn`), `enforce_consumer_sink_barrier` (`INV-CLAIM-5`), `evaluate_temperature_bound_nl16`,
   and `guard_register_state_transition` (NL-18).
 - **L-05 lifted algebra (`lift`):** `label`, `refclass`, `repr`, `cone` (with `replay`), `evidence_origin`, `epistemic`.
+- **Refusal migration (`refusal`, BD-028):** `ClaimRefusal` (`23` variants across exits `3`, `7`, `8`) converts
+  losslessly onto `fdcare_core::refusal::Refusal` via `to_refusal` / `into_refusal` / `From<ClaimRefusal>`, inheriting
+  its family, exit, and `Recovery` strictly from `RefusalCatalog`.
 - **Determinism class:** `BitwisePortable` pure kernel functions (INV-P5).
 
 ## Invariants and Guards

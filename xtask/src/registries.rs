@@ -440,7 +440,7 @@ pub fn generate_registries(
             row_id: target_name.to_owned(),
             rule: "h1.protected.generate_refused",
             refusal_code: "FDCARE-REF-524",
-            exit_code: 7,
+            exit_code: 8,
             fix: "protected registries require a human-owner-approved diff (--approve-protected)",
             detail: format!(
                 "refusing to write protected registry 'registries/{target_name}' without explicit human approval"
@@ -2492,7 +2492,7 @@ pub fn run_e2e_registries(repo_root: &Path) -> Result<E2eRegistryReport, String>
             mutate: |tmp| {
                 let p = tmp.join("registries/refusals.toml");
                 let mut s = fs::read_to_string(&p).map_err(|e| e.to_string())?;
-                s.push_str("\n[[refusal]]\nid = \"FDCARE-REF-263-reused\"\ncode = 263\nname = \"ReusedCode\"\nfamily = \"DATA-SAFE\"\nowner = \"§32.7\"\nfix_hint = \"do not reuse\"\nrecovery = \"Terminal\"\nstatus = \"active\"\nmilestone = \"M0\"\n");
+                s.push_str("\n[[refusal]]\nid = \"FDCARE-REF-263-reused\"\ncode = 263\nname = \"ReusedCode\"\nfamily = \"DATA-SAFE\"\nowner = \"§32.7\"\nfix_hint = \"do not reuse\"\nrecovery = \"Terminal\"\nstatus = \"active\"\nmilestone = \"M0\"\n"); // refusal-scan: planted-negative
                 let doc = parse_toml(&s).map_err(|e| e.to_string())?;
                 let stamped = stamp_meta_digest(&s, &canonical_digest(&doc).to_hex());
                 fs::write(&p, stamped).map_err(|e| e.to_string())
@@ -3062,7 +3062,7 @@ mod tests {
         assert!(
             refused
                 .iter()
-                .any(|e| e.rule == "h1.protected.generate_refused" && e.exit_code == 7),
+                .any(|e| e.rule == "h1.protected.generate_refused" && e.exit_code == 8),
             "expected h1.protected.generate_refused, got {refused:?}"
         );
 
