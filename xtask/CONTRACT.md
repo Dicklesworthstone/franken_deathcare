@@ -46,7 +46,7 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp04`, `xtask::wp05`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp03`, `xtask::wp04`, `xtask::wp05`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -104,6 +104,12 @@
     `lab_subbuild_target_dir`, `resolve_or_build_fdcare_lab_bin`, `execute_lab_run_subcommand` (invokes never-shipped
     `fdcare-lab` from `fdcare-runtime` without linking `fdcare-runtime` into `xtask`, preserving `INV-CX-1`, using a
     disjoint sub-build target dir so nested builds never deadlock on the outer `CARGO_TARGET_DIR` `.cargo-lock`).
+  - `wp03` (`xtask/src/wp03.rs`, `fdc-program-upi.1.81`, `e2e:wp-03-m0`): `WP03_LIFTS_HANDOFF_RELPATH`,
+    `WP03_STAGED_REPO_RELPATH`, `WP03_ASKS_HANDOFF_RELPATH`, `FD_FSIM_LIFT_RECEIPT_RELPATH`,
+    `LIFTS_REGISTRY_RELPATH`, `LOCAL_ONLY_REPLICA_SKIP_REASON`, `cached_fdcare_bin`, `wp03_usage`,
+    `execute_wp03_subcommand`, `execute_wp03_subcommand_in_sandbox`, `extract_lift_id_refs` (composes BD-022
+    `GATE-LIFT-01` & P-9 receipt with honest skipped local-only replica leg -> BD-024 `FMT-ASK-1` cross-references ->
+    compiled `fdcare why 527/513` + `527`/`513`/`526`/`524`/`325` refusals).
   - `wp04` (`xtask/src/wp04.rs`, `fdc-program-upi.1.82`, `e2e:wp-04-m0`): `resolve_or_build_fdcare_lab_bin_for_wp04`,
     `execute_wp04_subcommand`, `execute_wp04_subcommand_in_sandbox` (composes BD-011 single-`Cx`/`KernelCtl` -> BD-021
     `check-features` -> BD-023 `GATE-AS-SEC-01` -> BD-013 `fdcare-lab` 12 fed oracles -> BD-014 `a1` -> BD-015 `a2` ->
@@ -308,7 +314,7 @@
   `target/test-logs/scalar-goldens.jsonl`), `GATE-AS-RUN-01` (`check-features`, `e2e:check-features`,
   `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-ENV-DC-01`
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
-  `gate_records/GATE-ENV-DC-01.toml`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-14-m0`
+  `gate_records/GATE-ENV-DC-01.toml`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-14-m0`
   (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
 

@@ -330,7 +330,7 @@ pub fn run_script(
     let needs_fdcare = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("fdcare")
             || (s.argv.first().map(String::as_str) == Some("xtask")
-                && s.argv.get(1).map(String::as_str) == Some("wp05-m0"))
+                && matches!(s.argv.get(1).map(String::as_str), Some("wp03-m0" | "wp05-m0")))
     });
     let mut effective_opts = opts.clone();
     if needs_fdcare
@@ -847,7 +847,7 @@ fn extract_refusal_metadata(
             .or_else(|| {
                 map.get("refusal")
                     .and_then(JsonValue::as_object)
-                    .and_then(|r| r.get("fix"))
+                    .and_then(|r| r.get("fix").or_else(|| r.get("fix_hint")))
                     .and_then(JsonValue::as_str)
                     .map(ToOwned::to_owned)
             });
@@ -1565,6 +1565,21 @@ fn run_xtask_inproc_fallback(
                 &sandbox.world_id,
                 sandbox.seed,
                 true,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "wp03-m0" => {
+            let (exit_code, stdout, stderr) = crate::wp03::execute_wp03_subcommand_in_sandbox(
+                &args[1..],
+                repo_root,
+                &sandbox.public_dir,
+                &sandbox.world_id,
+                sandbox.seed,
+                fdcare_bin,
             );
             ExecOutput {
                 exit_code,

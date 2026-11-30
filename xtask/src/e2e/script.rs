@@ -3295,6 +3295,254 @@ pub fn wp04_m0_e2e_script() -> Script {
     }
 }
 
+/// Composed WP-03 M0 end-to-end script (`fdc-program-upi.1.81`, `e2e:wp-03-m0`):
+///
+/// Drives BD-022 (`GATE-LIFT-01`, `L-01..L-05` blobs/goldens, P-9 receipt with honest skipped
+/// local-only replica leg -> `wp03/lifts-handoff.json`) -> BD-024 (`FMT-ASK-1` upstream-ask
+/// register consuming BD-022's on-disk handoff, verifying `UA-FSIM-27` links to receipt line 16
+/// and all lift references resolve -> `wp03/asks-handoff.json`) -> compiled `fdcare why 527` and
+/// `fdcare why 513` -> cross-component negatives (`527` lifted byte drift, `513` stack lock rev
+/// drift, `526` ask citing nonexistent lift `L-99`, `526` missing fallback, `526` sibling edit)
+/// -> live `fdcare` hard-rule probes (`524` reserved act unrepresentable, `325` Real lane closed).
+#[must_use]
+pub fn wp03_m0_e2e_script() -> Script {
+    let lifts_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-022")))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-LIFT-01")))
+        .and_then(|e| e.with_json_path("/verified_lift_count", JsonValue::Int(5)))
+        .and_then(|e| e.with_json_path("/verified_files", JsonValue::Int(17)))
+        .and_then(|e| e.with_json_path("/verified_goldens", JsonValue::Int(5)))
+        .and_then(|e| e.with_json_path("/remote_fetchable", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/replica_status", JsonValue::str("LocalOnlyPendingReplica")))
+        .and_then(|e| e.with_json_path("/replica_leg_status", JsonValue::str("skipped")))
+        .map(|e| e.with_evidence(PathPat::Exact("wp03/lifts-handoff.json".to_owned())))
+        .expect("wp03-m0 lifts handoff expectation");
+
+    let asks_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-024")))
+        .and_then(|e| e.with_json_path("/format", JsonValue::str("FMT-ASK-1")))
+        .and_then(|e| e.with_json_path("/ua_fsim_27_links_bd022_receipt", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/replica_leg_status", JsonValue::str("skipped")))
+        .map(|e| e.with_evidence(PathPat::Exact("wp03/asks-handoff.json".to_owned())))
+        .expect("wp03-m0 asks handoff expectation");
+
+    let live_why_527_expect = Expect::ok()
+        .with_json_path("/id", JsonValue::str("FDCARE-REF-527"))
+        .and_then(|e| e.with_json_path("/code", JsonValue::Int(527)))
+        .and_then(|e| e.with_json_path("/name", JsonValue::str("LiftDrift")))
+        .and_then(|e| e.with_json_path("/family", JsonValue::str("SCOPE-VERIFY")))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(8)))
+        .and_then(|e| e.with_json_path("/fix_hint", JsonValue::str("a new lift row or analogue")))
+        .expect("wp03-m0 live fdcare why 527 expectation");
+
+    let live_why_513_expect = Expect::ok()
+        .with_json_path("/id", JsonValue::str("FDCARE-REF-513"))
+        .and_then(|e| e.with_json_path("/code", JsonValue::Int(513)))
+        .and_then(|e| e.with_json_path("/name", JsonValue::str("StackLockDrift")))
+        .and_then(|e| e.with_json_path("/family", JsonValue::str("SUB-STALE")))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(6)))
+        .and_then(|e| e.with_json_path("/fix_hint", JsonValue::str("`xtask stack drift`")))
+        .expect("wp03-m0 live fdcare why 513 expectation");
+
+    let neg_lift_drift_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(527))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_code", JsonValue::str("FDCARE-REF-527")))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("a new lift row or analogue")))
+        .expect("wp03-m0 lift byte drift 527 expectation");
+
+    let neg_stack_rev_expect = Expect::ok()
+        .with_exit(6)
+        .with_refusal(RefusalCode::from_u16(513))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_code", JsonValue::str("FDCARE-REF-513")))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("xtask stack drift")))
+        .expect("wp03-m0 stack rev drift 513 expectation");
+
+    let neg_ask_lift_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(526))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/rule", JsonValue::str("wp03.ask.unknown_lift_ref")))
+        .and_then(|e| e.with_json_path("/row_id", JsonValue::str("UA-FSIM-99")))
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str("cite only verified lift rows from registries/lifts.toml"),
+            )
+        })
+        .expect("wp03-m0 ask nonexistent lift 526 expectation");
+
+    let neg_ask_fallback_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(526))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/rule", JsonValue::str("ask.fallback.empty")))
+        .and_then(|e| e.with_json_path("/row_id", JsonValue::str("UA-FSIM-91")))
+        .expect("wp03-m0 ask missing fallback 526 expectation");
+
+    let neg_ask_sibling_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(526))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/rule", JsonValue::str("ask.sibling_edit.forbidden")))
+        .expect("wp03-m0 ask sibling edit 526 expectation");
+
+    let hard_reserved_act_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(524))
+        .with_json_path("/status", JsonValue::str("refused"))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(8)))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-524")))
+        .and_then(|e| e.with_json_path("/refusal/family", JsonValue::str("SCOPE-VERIFY")))
+        .expect("wp03-m0 reserved act unrepresentable expectation");
+
+    let hard_real_closed_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(325))
+        .with_json_path("/status", JsonValue::str("refused"))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-325")))
+        .and_then(|e| e.with_json_path("/refusal/fix_cmd/verb", JsonValue::str("world list")))
+        .expect("wp03-m0 real lane closed 325 expectation");
+
+    Script {
+        name: "wp-03-m0".to_owned(),
+        description: "WP-03 M0 composed e2e: BD-022 lifts/P-9 receipt (honest skipped local-only replica) -> BD-024 FMT-ASK-1 cross-reference -> live fdcare why 527/513 + 527/513/526/524/325 refusals".to_owned(),
+        world_id: "sim-wp03-m0-001".to_owned(),
+        seed: 3,
+        steps: vec![
+            Step::new(
+                "bd022-lifts-archive-receipt",
+                vec![
+                    "xtask".to_owned(),
+                    "wp03-m0".to_owned(),
+                    "lifts-handoff".to_owned(),
+                    "--out".to_owned(),
+                    "wp03/lifts-handoff.json".to_owned(),
+                ],
+                lifts_expect,
+            ),
+            Step::new(
+                "bd024-upstream-asks-composed",
+                vec![
+                    "xtask".to_owned(),
+                    "wp03-m0".to_owned(),
+                    "asks-handoff".to_owned(),
+                    "--lifts".to_owned(),
+                    "wp03/lifts-handoff.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp03/asks-handoff.json".to_owned(),
+                ],
+                asks_expect,
+            ),
+            Step::new(
+                "fdcare-live-why-527",
+                vec![
+                    "xtask".to_owned(),
+                    "wp03-m0".to_owned(),
+                    "fdcare-why".to_owned(),
+                    "--code".to_owned(),
+                    "527".to_owned(),
+                ],
+                live_why_527_expect,
+            ),
+            Step::new(
+                "fdcare-live-why-513",
+                vec![
+                    "xtask".to_owned(),
+                    "wp03-m0".to_owned(),
+                    "fdcare-why".to_owned(),
+                    "--code".to_owned(),
+                    "513".to_owned(),
+                ],
+                live_why_513_expect,
+            ),
+            Step::new(
+                "neg-cross-lift-byte-drift-527",
+                vec![
+                    "xtask".to_owned(),
+                    "wp03-m0".to_owned(),
+                    "neg-lift-byte-drift".to_owned(),
+                    "--lifts".to_owned(),
+                    "wp03/lifts-handoff.json".to_owned(),
+                ],
+                neg_lift_drift_expect,
+            ),
+            Step::new(
+                "neg-bd022-stack-rev-drift-513",
+                vec![
+                    "xtask".to_owned(),
+                    "wp03-m0".to_owned(),
+                    "neg-stack-rev-drift".to_owned(),
+                    "--lifts".to_owned(),
+                    "wp03/lifts-handoff.json".to_owned(),
+                ],
+                neg_stack_rev_expect,
+            ),
+            Step::new(
+                "neg-cross-ask-nonexistent-lift-526",
+                vec![
+                    "xtask".to_owned(),
+                    "wp03-m0".to_owned(),
+                    "neg-ask-nonexistent-lift".to_owned(),
+                    "--lifts".to_owned(),
+                    "wp03/lifts-handoff.json".to_owned(),
+                ],
+                neg_ask_lift_expect,
+            ),
+            Step::new(
+                "neg-bd024-ask-missing-fallback-526",
+                vec![
+                    "xtask".to_owned(),
+                    "wp03-m0".to_owned(),
+                    "neg-ask-missing-fallback".to_owned(),
+                ],
+                neg_ask_fallback_expect,
+            ),
+            Step::new(
+                "neg-bd024-ask-sibling-edit-526",
+                vec![
+                    "xtask".to_owned(),
+                    "wp03-m0".to_owned(),
+                    "neg-ask-sibling-edit".to_owned(),
+                ],
+                neg_ask_sibling_expect,
+            ),
+            Step::new(
+                "hard-rule-no-agent-reserved-act-524",
+                vec![
+                    "fdcare".to_owned(),
+                    "--world".to_owned(),
+                    "sim-wp03-m0-001".to_owned(),
+                    "act".to_owned(),
+                    "attest".to_owned(),
+                    "DispositionReleased".to_owned(),
+                    "--json".to_owned(),
+                ],
+                hard_reserved_act_expect,
+            ),
+            Step::new(
+                "hard-rule-real-lane-closed-325",
+                vec![
+                    "fdcare".to_owned(),
+                    "--world".to_owned(),
+                    "real-prod-001".to_owned(),
+                    "why".to_owned(),
+                    "527".to_owned(),
+                    "--json".to_owned(),
+                ],
+                hard_real_closed_expect,
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -3314,6 +3562,7 @@ pub fn registered_scripts() -> Vec<Script> {
         tape_register_e2e_script(),
         why_e2e_script(),
         workspace_checks_e2e_script(),
+        wp03_m0_e2e_script(),
         wp04_m0_e2e_script(),
         wp05_m0_e2e_script(),
         wp14_m0_e2e_script(),
