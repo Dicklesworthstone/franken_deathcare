@@ -1,0 +1,138 @@
+# Lift and analogue registry (App. H.16, FMT-LIFT-1, §30.7; GATE-LIFT-01, INV-SCOPE-3).
+# Full 40-character commits per pin policy P-9. Never edit a lifted file in place (527 LiftDrift).
+
+[meta]
+schema = "fdcare.lifts/1"
+format = "FMT-LIFT-1"
+owner = "§30.7"
+edit = "curated"
+milestone = "M0"
+digest = "751f8e4fa8d31d7d6f668eb1a99a69dd8caabeea07447e70045de94461580b4a"
+
+[[lift]]
+id = "L-01"
+pin = "FD-FSIM-LIFT"
+origin = "frankensim"
+rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+paths = ["crates/fs-blake3/src/lib.rs"]
+lines = 806
+target = "fdcare-core::lift::hash"
+closure_fact = "no deps"
+golden = "BLAKE3 KATs"
+fact = true
+anchors = ["§30.7", "E028"]
+status = "active"
+milestone = "M0"
+
+[[lift]]
+id = "L-02"
+pin = "FD-FSIM-LIFT"
+origin = "frankensim"
+rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+paths = [
+    "crates/fs-math/src/det.rs",
+    "crates/fs-math/src/det/extended.rs",
+    "crates/fs-math/src/dd.rs",
+    "crates/fs-math/src/eft.rs",
+    "crates/fs-math/src/payne.rs",
+]
+lines = 1702
+target = "fdcare-core::lift::det"
+closure_fact = "payne, eft"
+golden = "10^4 args"
+fact = true
+anchors = ["§30.7", "E028"]
+status = "active"
+milestone = "M0"
+
+[[lift]]
+id = "L-03"
+pin = "FD-FSIM-LIFT"
+origin = "frankensim"
+rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+paths = ["crates/fs-rand/src/philox.rs"]
+lines = 171
+target = "fdcare-core::lift::philox"
+closure_fact = "self-contained"
+golden = "10^4 draws x 16 keys"
+fact = true
+anchors = ["§30.7", "E028"]
+status = "active"
+milestone = "M0"
+
+[[lift]]
+id = "L-04"
+pin = "FD-FSIM-LIFT"
+origin = "frankensim"
+rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+paths = [
+    "crates/fs-eproc/src/lib.rs",
+    "crates/fs-eproc/src/bernoulli.rs",
+    "crates/fs-eproc/src/hardening.rs",
+]
+lines = 1399
+target = "fdcare-core::lift::eproc"
+closure_fact = "L-02 (lib.rs:32)"
+golden = "e-paths"
+fact = true
+anchors = ["§30.7", "E028"]
+status = "active"
+milestone = "M0"
+
+[[lift]]
+id = "L-05"
+pin = "FD-MINE-00"
+origin = "franken_mining"
+rev = "0647adfd258ee9e36b2fdb3eae538a5edd8bbd53"
+paths = [
+    "crates/fmine-claim/src/label.rs",
+    "crates/fmine-claim/src/refclass.rs",
+    "crates/fmine-claim/src/representation.rs",
+    "crates/fmine-claim/src/dag.rs",
+    "crates/fmine-claim/src/dag/replay.rs",
+    "crates/fmine-claim/src/origin.rs",
+    "crates/fmine-evidence/src/epistemic.rs",
+]
+lines = 5573
+target = "fdcare-claim"
+closure_fact = "§7.3 claim algebra"
+golden = "NL-1..NL-20 property set"
+fact = true
+anchors = ["§30.7"]
+status = "active"
+milestone = "M0"
+
+[[analogue]]
+id = "A-01"
+origin = "frankensim:crates/fs-evidence"
+target = "fdcare-claim"
+status = "active"
+milestone = "M0"
+
+[[analogue]]
+id = "A-02"
+origin = "frankensim:crates/fs-voi+fs-robust"
+target = "fdcare-world::decide"
+status = "active"
+milestone = "M0"
+
+[[analogue]]
+id = "A-03"
+origin = "frankensim:crates/fs-scenario"
+target = "fdcare-core::refusal"
+status = "active"
+milestone = "M0"
+
+[[analogue]]
+id = "A-04"
+origin = "frankensim:crates/fs-g1-train"
+target = "fdcare-gym"
+status = "active"
+milestone = "M0"
+
+[[analogue]]
+id = "A-05"
+origin = "franken_mining:crates/fmine-gen/src/seal.rs"
+target = "fdcare-sealer"
+status = "active"
+milestone = "M0"

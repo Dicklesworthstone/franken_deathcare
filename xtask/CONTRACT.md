@@ -23,13 +23,18 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::toml_lite`):** `CheckFailure` (`refusal_code`, `name`, `exit_code`,
-  `fix`, `detail`), `WorkspaceSummary`, `ToolchainReceipt`, `check_allowlist`, `check_contracts`, `check_layers`,
-  `check_deps`, `check_cx`, `check_toolchain`, `check_workspace`, `close_reason_lint`.
-- **Formats read/emitted:** `FMT-ALLOW-1` (`registries/allowlist.toml`), `rust-toolchain.toml`, `Cargo.toml`,
-  `deny.toml`, `CONTRACT.md`, and JSONL step logs (`target/test-logs/toolchain-01.jsonl`).
-- **Determinism class:** Deterministic static verification over repository bytes (identical inputs produce identical
-  ordered findings; timing fields are isolated to execution logs).
+- **Public Rust API (`xtask::workspace`, `xtask::registries`, `xtask::toml_lite`):** `CheckFailure` (`code`, `name`,
+  `exit_code`, `fix`, `detail`), `WorkspaceSummary`, `ToolchainReceipt`, `check_allowlist`, `check_contracts`,
+  `check_layers`, `check_deps`, `check_cx`, `check_toolchain`, `check_workspace`, `close_reason_lint`;
+  `RegistryLintFinding`, `RegistryCheckReport`, `OwnersReport`, `GenerateReport`, `CompiledRegistries`,
+  `check_registries`, `check_registry_owners`, `generate_registries`, `digest_registries`,
+  `compile_active_registries`, `run_e2e_registries`.
+- **Formats read/emitted:** App. H.1–H.17 `registries/*.toml` (`FMT-ALLOW-1`, `FMT-VERBS-1`, `FMT-RESACT-1`,
+  `FMT-LIFT-1`, `FMT-ASK-1`), `.github/CODEOWNERS`, `rust-toolchain.toml`, `Cargo.toml`, `deny.toml`, `CONTRACT.md`,
+  and JSONL step logs (`target/test-logs/toolchain-01.jsonl`, `target/test-logs/registries.jsonl`).
+- **Determinism class:** Deterministic static verification and canonical BLAKE3 registry generation over repository
+  bytes (identical inputs produce identical ordered findings and byte-identical generated registries; timing fields
+  are isolated to execution logs).
 
 ## Invariants and Guards
 

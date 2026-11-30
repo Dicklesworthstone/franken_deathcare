@@ -1,0 +1,10 @@
+# External distribution targets (App. H.8, §32.8, ODR-07).
+# Protected registry (App. H.1): CODEOWNERS human approval required.
+# MUST STAY EMPTY through M4 under ODR-07 (internal use only; any target row refuses FDCARE-REF-259, exit 7).
+
+[meta]
+schema = "fdcare.distribution_targets/1"
+owner = "§32.8"
+edit = "curated"
+milestone = "M0"
+digest = "f4b2a6de627bc0b6c4326a5899e0ac49f2b00598d1ab854b77c886b25f8d8131"

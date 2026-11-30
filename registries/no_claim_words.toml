@@ -1,0 +1,135 @@
+# No-claim banned wording lexicon (App. H.3, §11.5 G-NOCLAIM-DC; refusal FDCARE-REF-490).
+# Protected registry (App. H.1): CODEOWNERS human approval required for edits.
+
+[meta]
+schema = "fdcare.no_claim_words/1"
+owner = "§11"
+edit = "curated"
+milestone = "M0"
+digest = "2c81242e75e0f628fa40b06be740d95c6229032849dbdbb78c3b10f9ff8a543b"
+
+[[word]]
+id = "nc-01"
+phrase = "compliant"
+permitted = ["computed under edition `<id>` (`<section>`, verified `<date>`)"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-02"
+phrase = "in compliance"
+permitted = ["computed under edition `<id>` (`<section>`, verified `<date>`)"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-03"
+phrase = "fully funded"
+permitted = ["trust balance compared against edition `<id>` formula as of `<date>`"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-04"
+phrase = "adequately funded"
+permitted = ["trust balance compared against edition `<id>` formula as of `<date>`"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-05"
+phrase = "adequate"
+permitted = ["care-fund calculation recorded under edition `<id>`; adequacy is never asserted"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-06"
+phrase = "identity verified"
+permitted = ["IdentityVerified human act `<act_ref>` recorded by `<role>` on `<date>`"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-07"
+phrase = "verified identity"
+permitted = ["IdentityVerified human act `<act_ref>` recorded by `<role>` on `<date>`"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-08"
+phrase = "authorized"
+permitted = ["performed act `<act_ref>` recorded by `<role>` on `<date>`"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-09"
+phrase = "authorized for cremation"
+permitted = ["DispositionReleased human act `<act_ref>` recorded by licensed operator on `<date>`"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-10"
+phrase = "safe to sell"
+permitted = ["designated saleable by `<role>` on `<date>`"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-11"
+phrase = "required by law"
+permitted = ["listed as lawful in edition `<id>` (`<section>`, verified `<date>`)"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-12"
+phrase = "legal in"
+permitted = ["listed as lawful in edition `<id>` (`<section>`, verified `<date>`)"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-13"
+phrase = "audited"
+permitted = ["reconciled internally against ledger anchor `<digest>`; not an external audit"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"
+
+[[word]]
+id = "nc-14"
+phrase = "GAAP-compliant"
+permitted = ["compiled under policy object `<id>` for review by controller"]
+fact = true
+anchors = ["§11.5"]
+status = "active"
+milestone = "M0"

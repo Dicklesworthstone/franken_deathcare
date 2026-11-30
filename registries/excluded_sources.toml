@@ -1,0 +1,120 @@
+# GENERATED FILE — DO NOT HAND-EDIT (App. H.1, H.7, App. F.3; INV-DATA-6).
+# Generated deterministically from `registries/sources.toml` by `xtask registries generate`.
+# Any fetch or reference matching a row here refuses FDCARE-REF-257 (exit 7).
+
+[meta]
+schema = "fdcare.excluded_sources/1"
+owner = "§32.6"
+edit = "generated"
+milestone = "M0"
+digest = "d981c262ff4fecc05783d89ab11671323e2fc6bde8706875ae51de8d8c125595"
+
+[[excluded]]
+id = "excl-1.12"
+source_id = "1.12"
+name = "IPUMS NHGIS"
+ground = "LicenceRequired"
+basis = "Licence forbids redistribution without written permission (App. F.3, E363)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[excluded]]
+id = "excl-4.12"
+source_id = "4.12"
+name = "Veterans Affairs Canada CVWM / Last Post Fund"
+ground = "PolicyForbidden"
+basis = "Restrictive VAC terms; manual benefits context only (App. F.3, E367)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[excluded]]
+id = "excl-4.13"
+source_id = "4.13"
+name = "Commonwealth War Graves Commission"
+ground = "LicenceRequired"
+basis = "Non-commercial use restriction (App. F.3, E367)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[excluded]]
+id = "excl-5.08"
+source_id = "5.08"
+name = "Regrid parcels"
+ground = "LicenceRequired"
+basis = "Commercial terms forbid redistribution and AI training (App. F.3, E368)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[excluded]]
+id = "excl-7.07"
+source_id = "7.07"
+name = "SEDAR+"
+ground = "PolicyForbidden"
+basis = "Restrictive CSA terms prohibit automated scraping (App. F.3, E368)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[excluded]]
+id = "excl-9.05"
+source_id = "9.05"
+name = "Find a Grave"
+ground = "PolicyForbidden"
+basis = "ToS prohibits bots; robots.txt blocks AI (ai-train=no) (App. F.3, E356)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[excluded]]
+id = "excl-9.06"
+source_id = "9.06"
+name = "BillionGraves"
+ground = "PolicyForbidden"
+basis = "Restrictive ToS (HTTP 403); memorial-scrape prohibition (App. F.3, E356)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[excluded]]
+id = "excl-9.07"
+source_id = "9.07"
+name = "FamilySearch"
+ground = "PolicyForbidden"
+basis = "Personal-use-only terms; no bulk download or scraping (App. F.3, E356)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[excluded]]
+id = "excl-9.08"
+source_id = "9.08"
+name = "NTIS Limited Access Death Master File"
+ground = "PolicyForbidden"
+basis = "Decedent records; certification under 15 CFR 1110 (App. F.3, E356)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[excluded]]
+id = "excl-9.12"
+source_id = "9.12"
+name = "Association member directories (NFDA, ICCFA, SIFH, CANA, FSAC)"
+ground = "LicenceRequired"
+basis = "Copyrighted association directories (NFDA/ICCFA/CANA/FSAC); spot only (App. F.3, E368)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"

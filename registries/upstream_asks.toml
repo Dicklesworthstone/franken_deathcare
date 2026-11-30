@@ -1,0 +1,79 @@
+# Upstream-ask register (FMT-ASK-1, §31.6, §33.11; BD-007 seed rows, completed by BD-024).
+
+[meta]
+schema = "fdcare.upstream_asks/1"
+format = "FMT-ASK-1"
+owner = "§33.11"
+edit = "curated"
+milestone = "M0"
+digest = "2d1b6472630fa1188267c8ff7720d68e238859d1a2ab063d95ec1d821f0bfbfc"
+
+[[ask]]
+id = "UA-AS-1"
+repo = "asupersync"
+what = "release a 0.7.x version containing service-handle inheritance fix bafdd9972"
+priority = "P0"
+fallback = "explicit service-handle passing into every owned child region (INV-CX-5)"
+needed = "M1"
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSQL-1"
+repo = "frankensqlite"
+what = "release HEAD's asupersync 0.7.0 move (2fd94f0f7, currently untagged)"
+priority = "P1"
+fallback = "keep fsqlite =0.5.1 confined inside closures/ingest"
+needed = "M2"
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FMCP-1"
+repo = "fastmcp_rust"
+what = "release on asupersync 0.7.x and suite toolchain"
+priority = "P2"
+fallback = "keep fdcare-mcp as isolated M2 satellite closure"
+needed = "M2"
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-SUITE-1"
+repo = "suite owners"
+what = "Cargo license metadata matching the OpenAI/Anthropic rider LICENSE"
+priority = "P1"
+fallback = "pin [[licenses.clarify]] digests in deny.toml (ADR-SUB-07)"
+needed = "M0"
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-01"
+repo = "frankensim"
+what = "refractories cards: fireclay, high-alumina, IFB, castables via LayeredWall oracle"
+priority = "P0"
+fallback = "downstream fdcare-world::cards::physics reduced cards"
+needed = "M2"
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-02"
+repo = "frankensim"
+what = "human reference proximate cards via ChoiOkosTable::from_card oracle"
+priority = "P0"
+fallback = "downstream fdcare-world::cards::physics model"
+needed = "M2"
+status = "active"
+milestone = "M0"
+
+[[ask]]
+id = "UA-FSIM-27"
+repo = "frankensim"
+what = "publish a fetchable tag or branch containing commit 09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+priority = "P1"
+fallback = "archive source closure in FDC CAS and off-host replica (ADR-SUB-08)"
+needed = "M1"
+status = "active"
+milestone = "M0"

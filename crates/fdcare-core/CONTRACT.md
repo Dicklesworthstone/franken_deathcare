@@ -55,12 +55,20 @@
     - `CountCell = Observed(u64) | Suppressed { lo: u64, hi: u64 } | MissingShutdown`, `CountLane { General, Wonder }`,
       `CountError`, checked interval addition (`checked_add`, `checked_sum`; `MissingShutdown` poisons; overflow
       refuses), WONDER `[0, 9]` enforcement (`WONDER_SUPPRESSED_LO = 0`, `WONDER_SUPPRESSED_HI = 9`, `INV-SUP-2`).
+  - `fdcare-core::registry` (BD-007; Determinism class: `Exact`, std-only, zero serde, stable-1.100 compatible):
+    - Std-only TOML subset parser (`TomlDocument`, `TomlValue` with `i128` integers and explicit `Float` preservation,
+      `parse_toml`), canonical TOML renderer (`canonicalize_toml`), domain-separated BLAKE3 digester
+      (`REGISTRY_DIGEST_DOMAIN`, `canonical_bytes`, `canonical_digest`, `canonical_digest_str` delegating to
+      `Digest32::blake3`), H.1 metadata & value types (`RegistryMeta`, `EditMode`, `RowStatus`, `Milestone`,
+      `CurrencyCode`, `MoneyLiteral`, `RegistryError`, `is_valid_schema_id`, `row_is_compiled`), and typed compiled
+      loaders (`load_meta`, `load_refusal_families`, `load_refusals`, `load_no_claim_words`, `load_verbs`,
+      `load_kernels`, `load_lifts`, `load_upstream_asks`, `load_sources`, `load_excluded_sources`,
+      `load_distribution_targets`).
 - **Remaining shell modules (populated by later M0 beads):** `units` `Qty` and bases, `money` `i128` minor-unit money
   (§8, BD-025); `time` `CivilDate`, `DcInstant`, legal clocks, MMWR weeks (§8, BD-026); `rights` `SourceRights`,
   `LicenceLane`, `LineageNode`, `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009);
   `acts` shared act vocabulary (§12.4); `refusal` `RefusalCode`, exit sub-families, `RecoveryClass` (§11.4, BD-028);
-  `registry` TOML loaders (BD-007); `kernelctl` `KernelCtl` (§12.4, BD-011); `lift` L-01…L-04 (`hash`, `det`,
-  `philox`, `eproc`, §30.7).
+  `kernelctl` `KernelCtl` (§12.4, BD-011); `lift` L-01…L-04 (`hash`, `det`, `philox`, `eproc`, §30.7).
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards

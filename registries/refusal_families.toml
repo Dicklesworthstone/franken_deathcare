@@ -1,0 +1,719 @@
+# Declared refusal sub-families (App. H.3, App. I.4; ADR-GUARD-02).
+# Each sub-family carries exactly one exit code (2..=9, never 1) and one default RecoveryClass.
+
+[meta]
+schema = "fdcare.refusal_families/1"
+owner = "§11"
+edit = "curated"
+milestone = "M0"
+digest = "0f9636b06006785c8a49a116adab39f8ec42a138c8224ec67206e9f123424d68"
+
+[[family]]
+id = "ASSET-DEGRADED"
+exit = 4
+codes = [182]
+spares = []
+recovery = "ProduceEvidence"
+declared_by = "§21.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "ASSET-STALE"
+exit = 6
+codes = [180, 183, 184]
+spares = []
+recovery = "RefreshSnapshot"
+declared_by = "§21.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "ATLAS"
+exit = 3
+codes = [700, 701, 703, 704, 705, 706, 707, 708, 709]
+spares = [710, 711, 712, 713, 714, 715, 716, 717, 718, 719]
+recovery = "ReviseRequest"
+declared_by = "§13.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "AUTH-SAFE"
+exit = 7
+codes = [301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 316, 317, 318, 319, 320, 321, 323, 325, 326, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 343, 344, 347, 348, 349]
+spares = []
+recovery = "Terminal"
+declared_by = "§27.17"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "AUTH-STALE"
+exit = 6
+codes = [314, 315, 324, 327, 342]
+spares = []
+recovery = "RefreshSnapshot"
+declared_by = "§27.17"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "AUTH-USAGE"
+exit = 2
+codes = [322, 345, 346]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§27.17"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "CAP-DEGRADED"
+exit = 4
+codes = [192, 194]
+spares = []
+recovery = "ProduceEvidence"
+declared_by = "§23.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "CAP-DOMAIN"
+exit = 3
+codes = [191, 193]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§23.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "CAP-STALE"
+exit = 6
+codes = [190]
+spares = []
+recovery = "RefreshSnapshot"
+declared_by = "§23.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "CAP-VERIFY"
+exit = 8
+codes = [195]
+spares = []
+recovery = "Terminal"
+declared_by = "§23.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "CUSTODY"
+exit = 3
+codes = [120, 121, 122, 123, 124, 125, 126, 127, 128, 129]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§15.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "DATA-DOMAIN"
+exit = 3
+codes = [250, 252, 261, 262]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§32.7"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "DATA-EDITION"
+exit = 3
+codes = [271]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§32.7"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "DATA-RIGHTS"
+exit = 7
+codes = [265, 266, 267, 268, 269, 270]
+spares = []
+recovery = "Terminal"
+declared_by = "§32.7"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "DATA-SAFE"
+exit = 7
+codes = [253, 254, 255, 256, 257, 258, 259, 260]
+spares = []
+recovery = "Terminal"
+declared_by = "§32.7"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "DATA-VERIFY"
+exit = 8
+codes = [251]
+spares = []
+recovery = "Terminal"
+declared_by = "§32.7"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "DEMAND"
+exit = 3
+codes = [720, 721, 722, 723, 724, 725, 726, 727, 728, 729, 740, 741]
+spares = [730, 731, 732, 733, 734, 735, 736, 737, 738, 739, 742, 743, 744, 745, 746, 747, 748, 749]
+recovery = "ReviseRequest"
+declared_by = "§14.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "EVIDENCE"
+exit = 3
+codes = [200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211]
+spares = []
+recovery = "ProduceEvidence"
+declared_by = "§11.4"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FA-DEGRADED"
+exit = 4
+codes = [502]
+spares = []
+recovery = "ProduceEvidence"
+declared_by = "§33.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FA-DOMAIN"
+exit = 3
+codes = [503, 504, 505]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§33.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FA-IO"
+exit = 5
+codes = [509]
+spares = []
+recovery = "RetryIdentical"
+declared_by = "§33.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FA-SAFE"
+exit = 7
+codes = [508]
+spares = []
+recovery = "Terminal"
+declared_by = "§33.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FA-STALE"
+exit = 6
+codes = [507]
+spares = []
+recovery = "RefreshSnapshot"
+declared_by = "§33.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FA-UNKNOWN"
+exit = 9
+codes = [506]
+spares = []
+recovery = "Reconcile"
+declared_by = "§33.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FA-VERIFY"
+exit = 8
+codes = [501]
+spares = []
+recovery = "Terminal"
+declared_by = "§33.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FCST"
+exit = 3
+codes = [220, 221, 222, 223, 224, 225, 226, 227, 228, 229]
+spares = []
+recovery = "ProduceEvidence"
+declared_by = "§11.4"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FSIM-CALIB-DEGRADED"
+exit = 4
+codes = [543]
+spares = []
+recovery = "ProduceEvidence"
+declared_by = "§31.10"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FSIM-DOMAIN"
+exit = 3
+codes = [531, 532, 533, 537]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§31.10"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FSIM-IO"
+exit = 5
+codes = [538]
+spares = []
+recovery = "RetryIdentical"
+declared_by = "§31.10"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FSIM-MEASURAND-DOMAIN"
+exit = 3
+codes = [544]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§31.10"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FSIM-SAFE"
+exit = 7
+codes = [536, 540]
+spares = []
+recovery = "Terminal"
+declared_by = "§31.10"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FSIM-STALE"
+exit = 6
+codes = [530, 534, 535]
+spares = []
+recovery = "RefreshSnapshot"
+declared_by = "§31.10"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FSIM-SURFACE-VERIFY"
+exit = 8
+codes = [542]
+spares = []
+recovery = "Terminal"
+declared_by = "§31.10"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "FSIM-VERIFY"
+exit = 8
+codes = [539, 541]
+spares = []
+recovery = "Terminal"
+declared_by = "§31.10"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "GUARD"
+exit = 7
+codes = [490, 491, 492, 493, 494, 495, 496, 497, 498]
+spares = [499]
+recovery = "ReviseRequest"
+declared_by = "§11.4"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "GYM-DOMAIN"
+exit = 3
+codes = [604, 605, 606, 607, 609, 612, 613, 615, 617, 619, 620, 624, 630, 631, 632, 633, 634, 635, 636, 637, 638, 639, 650]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§26.16"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "GYM-SAFE"
+exit = 7
+codes = [601, 608, 614, 616, 618, 621, 622, 643, 644, 645]
+spares = [646]
+recovery = "Terminal"
+declared_by = "§26.16"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "GYM-STALE"
+exit = 6
+codes = [602, 610, 625, 626, 627, 640, 641]
+spares = [628, 629, 642]
+recovery = "RefreshSnapshot"
+declared_by = "§26.16"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "GYM-USAGE"
+exit = 2
+codes = [611]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§26.16"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "GYM-VERIFY"
+exit = 8
+codes = [603, 623, 647, 648, 649]
+spares = []
+recovery = "Terminal"
+declared_by = "§26.16"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "LAW-DOMAIN"
+exit = 3
+codes = [110, 111, 112, 113, 115, 116, 117, 118]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§24.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "LAW-STALE"
+exit = 6
+codes = [114]
+spares = []
+recovery = "RefreshSnapshot"
+declared_by = "§24.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "LEDGER"
+exit = 3
+codes = [240, 241, 242, 243, 244, 245, 246, 247, 248]
+spares = [249]
+recovery = "ReviseRequest"
+declared_by = "§11.4"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "MCP-SAFE"
+exit = 7
+codes = [545, 546, 547]
+spares = []
+recovery = "Terminal"
+declared_by = "§28.11"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "MCP-VERIFY"
+exit = 8
+codes = [548, 549]
+spares = []
+recovery = "Terminal"
+declared_by = "§28.11"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "OPS"
+exit = 3
+codes = [150, 151, 152, 153, 154, 155, 156, 157, 158, 159]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§16.11"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "OPS-COORD"
+exit = 3
+codes = [770, 771, 772, 773, 774, 775, 776, 777, 778, 779, 780, 781, 782, 783, 784, 785, 786, 787, 788, 789]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§16.11"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "PII"
+exit = 7
+codes = [212, 213, 214, 215, 216]
+spares = [217, 218, 219]
+recovery = "Terminal"
+declared_by = "§11.4"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "PN"
+exit = 3
+codes = [170, 171, 172, 173, 174, 176, 177, 178, 179]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§19.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "PN-PII"
+exit = 7
+codes = [175]
+spares = []
+recovery = "Terminal"
+declared_by = "§19.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "PRICE"
+exit = 3
+codes = [160, 161, 162, 163, 164, 165, 166, 167, 168, 169]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§17.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "REMAINS"
+exit = 3
+codes = [750, 751, 752, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766, 767, 768, 769]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§15.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SCOPE-VERIFY"
+exit = 8
+codes = [524, 525, 526, 527]
+spares = []
+recovery = "Terminal"
+declared_by = "§30.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SPACE"
+exit = 3
+codes = [130, 131, 132, 133, 134, 135, 136, 137, 138, 139]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§18.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "STALE"
+exit = 6
+codes = [230, 231, 232, 233, 234]
+spares = []
+recovery = "RefreshSnapshot"
+declared_by = "§11.4"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SUB-DOMAIN"
+exit = 3
+codes = [517]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§29.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SUB-IO"
+exit = 5
+codes = [515]
+spares = []
+recovery = "RetryIdentical"
+declared_by = "§29.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SUB-LANE-SAFE"
+exit = 7
+codes = [522]
+spares = []
+recovery = "Terminal"
+declared_by = "§29.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SUB-RECOVERY-VERIFY"
+exit = 8
+codes = [523, 528, 529]
+spares = []
+recovery = "Terminal"
+declared_by = "§29.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SUB-SAFE"
+exit = 7
+codes = [519, 520]
+spares = []
+recovery = "Terminal"
+declared_by = "§29.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SUB-STALE"
+exit = 6
+codes = [513, 518]
+spares = []
+recovery = "RefreshSnapshot"
+declared_by = "§29.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SUB-UNKNOWN"
+exit = 9
+codes = [516]
+spares = []
+recovery = "Reconcile"
+declared_by = "§29.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SUB-VERIFY"
+exit = 8
+codes = [510, 511, 512, 514]
+spares = []
+recovery = "Terminal"
+declared_by = "§29.8"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "SVC"
+exit = 3
+codes = [199]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§17.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "TRUST"
+exit = 3
+codes = [140, 141, 142, 143, 144, 145, 146, 147, 148, 149]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§20.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "UNITS"
+exit = 3
+codes = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§11.4"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "UTTER"
+exit = 7
+codes = [461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474]
+spares = []
+recovery = "Terminal"
+declared_by = "§17.6, §27.17"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "VERIFY"
+exit = 8
+codes = [235, 236, 237, 238, 239]
+spares = []
+recovery = "Terminal"
+declared_by = "§11.4"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "WORK-DEGRADED"
+exit = 4
+codes = [188, 197]
+spares = []
+recovery = "ProduceEvidence"
+declared_by = "§22.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "WORK-DOMAIN"
+exit = 3
+codes = [185, 189, 196]
+spares = []
+recovery = "ReviseRequest"
+declared_by = "§22.6"
+status = "active"
+milestone = "M0"
+
+[[family]]
+id = "WORK-STALE"
+exit = 6
+codes = [186, 187]
+spares = []
+recovery = "RefreshSnapshot"
+declared_by = "§22.6"
+status = "active"
+milestone = "M0"

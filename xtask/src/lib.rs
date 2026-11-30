@@ -4,11 +4,16 @@
 
 #![forbid(unsafe_code)]
 
+pub mod registries;
 pub mod toml_lite;
 pub mod workspace;
 
 use std::path::{Path, PathBuf};
 
+use crate::registries::{
+    RegistryLintFinding, check_registries, check_registry_owners, digest_registries,
+    generate_registries, run_e2e_registries,
+};
 use crate::workspace::{
     CheckFailure, check_allowlist, check_contracts, check_cx, check_deps, check_layers,
     check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
@@ -98,6 +103,13 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
                 5
             }
         },
+        "check-registry-owners" => report_registry_result(check_registry_owners(repo_root).map(|r| {
+            println!(
+                "ok: check-registry-owners (codeowners={}, protected_verified={})",
+                r.codeowners_path, r.protected_entries_verified
+            );
+        })),
+        "registries" => run_registries_cli(&args[1..], repo_root),
         "-h" | "--help" | "help" => {
             print_usage();
             0
@@ -123,6 +135,75 @@ pub fn default_repo_root() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+fn run_registries_cli(args: &[String], repo_root: &Path) -> i32 {
+    let Some(sub) = args.first().map(String::as_str) else {
+        eprintln!(
+            "Usage: xtask registries <check|generate [--approve-protected]|digest [file]|e2e>"
+        );
+        return 2;
+    };
+    match sub {
+        "check" => report_registry_result(check_registries(repo_root).map(|r| {
+            println!(
+                "ok: registries check (milestone={}, files={}, rows={}, protected_owners={})",
+                r.active_milestone.as_str(),
+                r.files_checked,
+                r.rows_checked,
+                r.protected_owners_verified
+            );
+        })),
+        "generate" => {
+            let approve_protected = args[1..].iter().any(|a| a == "--approve-protected");
+            report_registry_result(generate_registries(repo_root, approve_protected).map(|r| {
+                for f in &r.generated_files {
+                    let digest = r.digests.get(f).map(String::as_str).unwrap_or("");
+                    println!("generated: registries/{f} digest={digest}");
+                }
+            }))
+        }
+        "digest" => {
+            let single = args.get(1).map(String::as_str);
+            report_registry_result(digest_registries(repo_root, single).map(|map| {
+                for (file, digest) in map {
+                    println!("{digest}  registries/{file}");
+                }
+            }))
+        }
+        "e2e" => match run_e2e_registries(repo_root) {
+            Ok(report) => {
+                println!(
+                    "e2e:registries passed={}/{} log={} digest={}",
+                    report.passed,
+                    report.steps.len(),
+                    report.log_path,
+                    report.log_digest
+                );
+                if report.failed == 0 { 0 } else { 8 }
+            }
+            Err(err) => {
+                eprintln!("e2e:registries runner error: {err}");
+                5
+            }
+        },
+        other => {
+            eprintln!("unknown `xtask registries` subcommand '{other}'");
+            2
+        }
+    }
+}
+
+fn report_registry_result(res: Result<(), Vec<RegistryLintFinding>>) -> i32 {
+    match res {
+        Ok(()) => 0,
+        Err(findings) => {
+            for f in &findings {
+                eprintln!("{f}");
+            }
+            findings.iter().map(|f| f.exit_code).max().unwrap_or(8)
+        }
+    }
+}
+
 fn report_result(res: Result<(), Vec<CheckFailure>>) -> i32 {
     match res {
         Ok(()) => 0,
@@ -139,14 +220,16 @@ fn print_usage() {
     eprintln!(
         "Usage: xtask <subcommand>\n\
          Subcommands:\n\
-           check-workspace     Run allowlist, contract, layer, deps, cx, and toolchain checks\n\
-           check-allowlist     GATE-SCOPE-01: verify members, crates/*, bins, ingest closure\n\
-           check-contracts     GATE-CONTRACT-01: verify 9-heading CONTRACT.md in every crate\n\
-           check-layers        GATE-LAYER-01: verify §30.5 layer table and S0 zero-dep rule\n\
-           check-deps          GATE-SUB-01: verify deny.toml and zero banned/rider crates\n\
-           check-cx            GATE-SUB-01: verify no stray asupersync or foreign Cx types\n\
-           check-toolchain     Verify FD-RUST-00 channel pin in root and ingest closures\n\
-           close-reason-lint   Lint a bead close reason for a gate record or test-log path\n\
-           toolchain-01        Run GATE-TOOLCHAIN-01 commands and write target/test-logs/toolchain-01.jsonl"
+           check-workspace        Run allowlist, contract, layer, deps, cx, and toolchain checks\n\
+           check-allowlist        GATE-SCOPE-01: verify members, crates/*, bins, ingest closure\n\
+           check-contracts        GATE-CONTRACT-01: verify 9-heading CONTRACT.md in every crate\n\
+           check-layers           GATE-LAYER-01: verify §30.5 layer table and S0 zero-dep rule\n\
+           check-deps             GATE-SUB-01: verify deny.toml and zero banned/rider crates\n\
+           check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types\n\
+           check-toolchain        Verify FD-RUST-00 channel pin in root and ingest closures\n\
+           check-registry-owners  Verify CODEOWNERS human owners for all protected registries\n\
+           registries <subcmd>    Registry generator and H.1 lints (check|generate|digest|e2e)\n\
+           close-reason-lint      Lint a bead close reason for a gate record or test-log path\n\
+           toolchain-01           Run GATE-TOOLCHAIN-01 commands and write target/test-logs/toolchain-01.jsonl"
     );
 }

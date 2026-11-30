@@ -1,0 +1,142 @@
+# CLI verb registry (App. H.2, FMT-VERBS-1, §28.4).
+# BD-007 seed rows only; BD-055 completes the full M0 CLI verb surface and robot-docs parity.
+
+[meta]
+schema = "fdcare.verbs/1"
+format = "FMT-VERBS-1"
+owner = "§28"
+edit = "curated"
+milestone = "M0"
+digest = "df3107d5352ee2a98b7e9f38f5f57ec052ddb62b72aa0c202dc04156fb605d34"
+
+[[verb]]
+id = "verb-doctor"
+name = "doctor"
+aliases = []
+cluster = "ops"
+kind = "read"
+worlds = ["sim", "replay", "shadow"]
+refusals = [510, 513, 618]
+exits = [0, 4]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-capabilities"
+name = "capabilities"
+aliases = []
+cluster = "surface"
+kind = "read"
+worlds = ["sim", "replay", "shadow"]
+refusals = [524]
+exits = [0]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-robot-docs"
+name = "robot-docs"
+aliases = []
+cluster = "surface"
+kind = "explain"
+worlds = ["sim", "replay", "shadow"]
+refusals = [524]
+exits = [0]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-why"
+name = "why"
+aliases = ["refusal explain"]
+cluster = "surface"
+kind = "explain"
+worlds = ["sim", "replay", "shadow"]
+refusals = [524]
+exits = [0]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-world-open"
+name = "world open"
+aliases = []
+cluster = "world"
+kind = "read"
+worlds = ["sim", "replay", "shadow"]
+refusals = [325]
+exits = [0]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-world-list"
+name = "world list"
+aliases = []
+cluster = "world"
+kind = "read"
+worlds = ["sim", "replay", "shadow"]
+refusals = [325]
+exits = [0]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-scope-status"
+name = "scope status"
+aliases = []
+cluster = "scope"
+kind = "read"
+worlds = ["sim", "replay", "shadow"]
+refusals = [524, 525, 526]
+exits = [0]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-crate-contract"
+name = "crate contract"
+aliases = []
+cluster = "scope"
+kind = "read"
+worlds = ["sim", "replay", "shadow"]
+refusals = [526]
+exits = [0]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-stack-show"
+name = "stack show"
+aliases = []
+cluster = "substrate"
+kind = "read"
+worlds = ["sim", "replay", "shadow"]
+refusals = [513]
+exits = [0]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-ledger-head"
+name = "ledger head"
+aliases = []
+cluster = "ledger"
+kind = "read"
+worlds = ["sim", "replay", "shadow"]
+refusals = [233]
+exits = [0]
+status = "active"
+milestone = "M0"
+
+[[verb]]
+id = "verb-key-show"
+name = "key show"
+aliases = []
+cluster = "ledger"
+kind = "read"
+worlds = ["sim", "replay", "shadow"]
+refusals = [246]
+exits = [0]
+status = "active"
+milestone = "M0"

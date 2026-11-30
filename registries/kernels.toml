@@ -1,0 +1,35 @@
+# Registered deterministic kernel closures and ISA list (App. H.15, §12.4, §29.5; OPEN-DET-1/2).
+# Unregistered kernels refuse FDCARE-REF-242 (KernelUnregistered, exit 3).
+
+[meta]
+schema = "fdcare.kernels/1"
+owner = "§12.4"
+edit = "curated"
+milestone = "M0"
+digest = "1b1a8476c269fe2b0b07f99961e4eeb9f7e0a190705c5bac101aef24e294beff"
+
+[host]
+# M0 week-1 build-host ISA recorded here; OPEN-DET-2 adds a second-ISA host (e.g. x86_64-linux).
+isas = ["aarch64-darwin"]
+
+[[kernel]]
+id = "kernel-core-exact"
+class = "Exact"
+target = "BitwisePortable"
+closure = ["L-01"]
+simd = "scalar"
+reduction = "fixed-order-chunks"
+isas = ["aarch64-darwin"]
+status = "active"
+milestone = "M0"
+
+[[kernel]]
+id = "kernel-det-l02"
+class = "DeterministicPerIsa"
+target = "BitwisePortable"
+closure = ["L-02"]
+simd = "scalar"
+reduction = "fixed-order-chunks"
+isas = ["aarch64-darwin"]
+status = "active"
+milestone = "M0"

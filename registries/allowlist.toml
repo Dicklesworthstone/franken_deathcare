@@ -9,6 +9,7 @@ owner = "§30.6"
 edit = "curated"
 milestone = "M0"
 active_milestone = "M0"
+digest = "c23a8ab49fa6104f7b31a7cd69834d751c336c641c80c375050ed4efa51294e5"
 
 [[milestone]]
 id = "allow-M0"

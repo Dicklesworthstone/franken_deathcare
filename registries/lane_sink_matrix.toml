@@ -1,0 +1,10 @@
+# Lane x sink firewall matrix (App. H.9, §32.9; GATE-DATA-01 Arm A: 224 labelled cells).
+# Protected registry (App. H.1): agents may read and must never modify (§32.8).
+# BD-007 creates the [meta] header; BD-035 populates all 224 cells (7 classes x 8 sinks x 2 encodings x 2 paths).
+
+[meta]
+schema = "fdcare.lane_sink_matrix/1"
+owner = "§32.9"
+edit = "curated"
+milestone = "M0"
+digest = "7bd0c23368c7324ac826efac0d9ae32604bf56078dd8a5e07f67c980c0e0316d"

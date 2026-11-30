@@ -1,0 +1,16 @@
+# Protected registries (plan App. H.1, BD-007; checked by `xtask check-registry-owners`).
+# No agent verb may write these files; diffs merge only with human-owner review.
+
+/registries/excluded_sources.toml     @Dicklesworthstone
+/registries/lane_sink_matrix.toml     @Dicklesworthstone
+/registries/distribution_targets.toml @Dicklesworthstone
+/registries/reserved_acts.toml        @Dicklesworthstone
+/registries/action_classes.toml       @Dicklesworthstone
+/registries/interlocks.toml           @Dicklesworthstone
+/registries/coi_walls.toml            @Dicklesworthstone
+/registries/channels.toml             @Dicklesworthstone
+/registries/allowlist.toml            @Dicklesworthstone
+/registries/fa_verbs.toml             @Dicklesworthstone
+/registries/utterance_templates.toml  @Dicklesworthstone
+/registries/feature_allowlist.toml    @Dicklesworthstone
+/registries/no_claim_words.toml       @Dicklesworthstone

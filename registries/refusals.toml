@@ -1,0 +1,4182 @@
+# Authoritative refusal catalog (App. H.3, App. I.5; ADR-GUARD-01, ADR-GUARD-02, ADR-GUARD-05).
+# Exit codes live strictly on `registries/refusal_families.toml`; retired codes stay tombstoned.
+
+[meta]
+schema = "fdcare.refusals/1"
+owner = "§11"
+edit = "curated"
+milestone = "M0"
+digest = "9b4184a6a9c36ebc3edf7e180a54724ea7e7424b7af94ac36e807a38e24b38e7"
+
+[[refusal]]
+id = "FDCARE-REF-100"
+code = 100
+name = "UnregisteredUnit"
+family = "UNITS"
+owner = "§8.6"
+fix_cmd = "fdcare units dialect show <src>"
+fix_hint = "`fdcare units dialect show <src>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-101"
+code = 101
+name = "BasisMismatch"
+family = "UNITS"
+owner = "§8.6"
+fix_hint = "names the field"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-102"
+code = 102
+name = "SupportMismatch"
+family = "UNITS"
+owner = "§8.6"
+fix_cmd = "fdcare support check …"
+fix_hint = "`fdcare support check …`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-103"
+code = 103
+name = "NonAdditiveAggregate"
+family = "UNITS"
+owner = "§8.6"
+fix_hint = "mix rule"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-104"
+code = 104
+name = "UnregisteredConversion"
+family = "UNITS"
+owner = "§8.6"
+fix_cmd = "fdcare units cards"
+fix_hint = "`fdcare units cards`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-105"
+code = 105
+name = "CurrencyWithoutFx"
+family = "UNITS"
+owner = "§8.6"
+fix_hint = "attach an FxClaim"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-106"
+code = 106
+name = "MoneyBasisMismatch"
+family = "UNITS"
+owner = "§8.6"
+fix_hint = "shows both bases"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-107"
+code = 107
+name = "UndeclaredRounding"
+family = "UNITS"
+owner = "§8.6"
+fix_hint = "names the site"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-108"
+code = 108
+name = "AvailabilityLookahead"
+family = "UNITS"
+owner = "§8.6"
+fix_hint = "re-run `--as-of`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-109"
+code = 109
+name = "CalendarMismatch"
+family = "UNITS"
+owner = "§8.6"
+fix_cmd = "fdcare calendar show --site S"
+fix_hint = "`fdcare calendar show --site S`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-110"
+code = 110
+name = "RuleEditionMissing"
+family = "LAW-DOMAIN"
+owner = "§24.6"
+fix_hint = "Inspect topic/date, request a cited edition or declare a Sim assumption"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-111"
+code = 111
+name = "EditionNotAdmittedInWorld"
+family = "LAW-DOMAIN"
+owner = "§24.6"
+fix_hint = "Verify the scoped edition or evaluate the declared Sim case"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-112"
+code = 112
+name = "AggregateWhereLawIsPerItem"
+family = "LAW-DOMAIN"
+owner = "§24.6"
+fix_hint = "Recompute per item under the pinned formula"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-113"
+code = 113
+name = "JurisdictionUnsupported"
+family = "LAW-DOMAIN"
+owner = "§24.6"
+fix_hint = "Inspect the coverage map and route the affected aspect"
+recovery = "CapabilityUnavailable"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-114"
+code = 114
+name = "EditionStale"
+family = "LAW-STALE"
+owner = "§24.6"
+fix_hint = "Reload the current edition with `rules show`, or obtain text and re-verify"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-115"
+code = 115
+name = "LawPriced"
+family = "LAW-DOMAIN"
+owner = "§24.6"
+fix_hint = "Make the requirement an admission bound, then recompute lawful costs"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-116"
+code = 116
+name = "RuleConflictUnresolved"
+family = "LAW-DOMAIN"
+owner = "§24.6"
+fix_hint = "Record the cited precedence or route the conflict to counsel"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-117"
+code = 117
+name = "EditionNotYetInForce"
+family = "LAW-DOMAIN"
+owner = "§24.6"
+fix_hint = "Evaluate on the in-force edition, or plan the act for the later date"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-118"
+code = 118
+name = "ResolvingAuthorityNotRecognized"
+family = "LAW-DOMAIN"
+owner = "§24.6"
+fix_hint = "Obtain the resolution from the authority the row names"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-120"
+code = 120
+name = "CustodyConservation"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare custody trace --site S --day D"
+fix_hint = "`fdcare custody trace --site S --day D`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-121"
+code = 121
+name = "IdentityChainBroken"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare act packet <case> IdentityVerified <stage>"
+fix_hint = "`fdcare act packet <case> IdentityVerified <stage>` / \"human re-verifies\""
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-122"
+code = 122
+name = "HoldingClockExceeded"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare deadline list --case C"
+fix_hint = "`fdcare deadline list --case C` / \"re-plan\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-123"
+code = 123
+name = "CoolerOverCapacity"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare ops capacity show --site S"
+fix_hint = "`fdcare ops capacity show --site S` / \"trade or surge option\" (§16.7)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-124"
+code = 124
+name = "DispositionPreconditionIndeterminate"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare act status <case>"
+fix_hint = "`fdcare act status <case>`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-125"
+code = 125
+name = "DispositionMethodNotLawful"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare rules show --jur J --topic disposition"
+fix_hint = "`fdcare rules show --jur J --topic disposition`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-126"
+code = 126
+name = "UnilateralCustodyLeg"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare custody show <case>"
+fix_hint = "`fdcare custody show <case>` / \"receiver signs\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-127"
+code = 127
+name = "DecedentCustodyUnknown"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare act packet <F-…> DiscrepancyClosed"
+fix_hint = "`fdcare act packet <F-…> DiscrepancyClosed` / \"a licensed human closes it\""
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-128"
+code = 128
+name = "RightToControlObjectionOpen"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare act status <case>"
+fix_hint = "`fdcare act status <case>` / \"licensed human resolves\""
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-129"
+code = 129
+name = "OpenIdentityDiscrepancy"
+family = "CUSTODY"
+owner = "§15.6"
+fix_cmd = "fdcare discrepancy show <id>"
+fix_hint = "`fdcare discrepancy show <id>`"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-130"
+code = 130
+name = "SpaceNotSaleable"
+family = "SPACE"
+owner = "§18.6"
+fix_cmd = "fdcare space propose-saleable"
+fix_hint = "`fdcare space propose-saleable`; a human designates"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-131"
+code = 131
+name = "InventoryConservation"
+family = "SPACE"
+owner = "§18.6"
+fix_hint = "Open a reconciliation case; never plug or drop a right"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-132"
+code = 132
+name = "SpaceAvailabilityNotVerified"
+family = "SPACE"
+owner = "§18.6"
+fix_cmd = "fdcare space reconcile plan"
+fix_hint = "`fdcare space reconcile plan`; new certificate"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-133"
+code = 133
+name = "AssertionChangesSpaceState"
+family = "SPACE"
+owner = "§18.6"
+fix_hint = "Human review of the extraction first"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-134"
+code = 134
+name = "RightDoubleIssue"
+family = "SPACE"
+owner = "§18.6"
+fix_cmd = "fdcare space show <id>"
+fix_hint = "`fdcare space show <id>`; open a DoubleSale case"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-135"
+code = 135
+name = "InterOverCapacity"
+family = "SPACE"
+owner = "§18.6"
+fix_hint = "Choose another right or space"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-136"
+code = 136
+name = "ContiguousReservationSplit"
+family = "SPACE"
+owner = "§18.6"
+fix_hint = "Reserve the whole lot or none"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-137"
+code = 137
+name = "RemainingLifeFromInterments"
+family = "SPACE"
+owner = "§18.6"
+fix_cmd = "fdcare cemetery selloutclock"
+fix_hint = "Use `fdcare cemetery selloutclock`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-138"
+code = 138
+name = "PropertyRevenueBeforeDeliverable"
+family = "SPACE"
+owner = "§18.6"
+fix_hint = "Await the completion attestation"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-139"
+code = 139
+name = "DepthOrderViolation"
+family = "SPACE"
+owner = "§18.6"
+fix_hint = "Use the deepest open rank, or prepare a disinterment packet"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-140"
+code = 140
+name = "TrustDepositShort"
+family = "TRUST"
+owner = "§20.6"
+fix_cmd = "fdcare trust deposits --due-before D"
+fix_hint = "Open a case; `fdcare trust deposits --due-before D`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-141"
+code = 141
+name = "TrustAssetsAsEnterpriseCash"
+family = "TRUST"
+owner = "§20.6"
+fix_hint = "Show distributable and restricted cash apart"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-142"
+code = 142
+name = "PrincipalSourceNotPermitted"
+family = "TRUST"
+owner = "§20.6"
+fix_cmd = "fdcare trust draw plan"
+fix_hint = "`fdcare trust draw plan`; permitted legs only"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-143"
+code = 143
+name = "IrrevocableRefund"
+family = "TRUST"
+owner = "§20.6"
+fix_hint = "Medicaid-irrevocable: no refund"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-144"
+code = 144
+name = "PlugRow"
+family = "TRUST"
+owner = "§20.6"
+fix_hint = "Record the residual as `conflicted`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-145"
+code = 145
+name = "PreConstructionTrustShort"
+family = "TRUST"
+owner = "§20.6"
+fix_hint = "Deposit ≥ 40% (TX §712.063) before revenue"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-146"
+code = 146
+name = "DistributionAboveCap"
+family = "TRUST"
+owner = "§20.6"
+fix_hint = "Reduce to the cap of the regime in force"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-147"
+code = 147
+name = "CorpusUsedForFees"
+family = "TRUST"
+owner = "§20.6"
+fix_hint = "Pay fees from income"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-148"
+code = 148
+name = "PooledInstrumentWithoutVerifiedEdit…"
+family = "TRUST"
+owner = "§20.6"
+fix_hint = "One instrument per cemetery"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-149"
+code = 149
+name = "RelatedPartyTrustFlowAgentSet"
+family = "TRUST"
+owner = "§20.6"
+fix_hint = "The harness computes it; remove the setter"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-150"
+code = 150
+name = "ReservationConflict"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare ops reservations --resource R"
+fix_hint = "`fdcare ops reservations --resource R`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-151"
+code = 151
+name = "ReservationReleasedReuse"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare ops plan --from-snapshot latest"
+fix_hint = "`fdcare ops plan --from-snapshot latest`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-152"
+code = 152
+name = "CapabilityMismatch"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare ops capacity show --class C"
+fix_hint = "`fdcare ops capacity show --class C`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-153"
+code = 153
+name = "InfeasibleItinerary"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare ops card <cand> --witness"
+fix_hint = "`fdcare ops card <cand> --witness`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-154"
+code = 154
+name = "TradeCapacityUnconfirmed"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare ops trade status <order>"
+fix_hint = "`fdcare ops trade status <order>`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-155"
+code = 155
+name = "NoAdmissibleFallback"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare ops plan --what surge"
+fix_hint = "`fdcare ops plan --what surge`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-156"
+code = 156
+name = "OutsidePermittedEnvelope"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare rules show --jur J --topic air"
+fix_hint = "`fdcare rules show --jur J --topic air`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-157"
+code = 157
+name = "DuplicateCommitment"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare ops trade status <order>"
+fix_hint = "`fdcare ops trade status <order>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-158"
+code = 158
+name = "TransferPriceAsCost"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare ops plan --cost marginal"
+fix_hint = "`fdcare ops plan --cost marginal`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-159"
+code = 159
+name = "HoldRenewalExceeded"
+family = "OPS"
+owner = "§16.11"
+fix_cmd = "fdcare ops lease show <reservation>"
+fix_hint = "`fdcare ops lease show <reservation>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-160"
+code = 160
+name = "PriceListNotInForce"
+family = "PRICE"
+owner = "§17.6"
+fix_cmd = "fdcare gpl show --location L --at T"
+fix_hint = "`fdcare gpl show --location L --at T`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-161"
+code = 161
+name = "ItemNotOnList"
+family = "PRICE"
+owner = "§17.6"
+fix_hint = "Quote an item on the list in force, or route to staff"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-162"
+code = 162
+name = "PricingGrainViolation"
+family = "PRICE"
+owner = "§17.6"
+fix_hint = "Price at (scope, item, date) via a published row"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-163"
+code = 163
+name = "PackageOnlyList"
+family = "PRICE"
+owner = "§17.6"
+fix_hint = "Add itemized prices for every component"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-164"
+code = 164
+name = "HandlingFeeOnFamilyGoods"
+family = "PRICE"
+owner = "§17.6"
+fix_hint = "Remove the fee line"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-165"
+code = 165
+name = "UnpublishedPriceInConsumerPath"
+family = "PRICE"
+owner = "§17.6"
+fix_cmd = "fdcare gpl propose"
+fix_hint = "`fdcare gpl propose`; await `PublishPriceList`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-166"
+code = 166
+name = "TieInWithoutRequirement"
+family = "PRICE"
+owner = "§17.6"
+fix_hint = "Unbundle, or cite a published requirement"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-167"
+code = 167
+name = "PriceListDraftIncomplete"
+family = "PRICE"
+owner = "§17.6"
+fix_hint = "Attach what the checklist edition names (OPEN-PRICE-7)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-168"
+code = 168
+name = "PriceListScopeOverlap"
+family = "PRICE"
+owner = "§17.6"
+fix_hint = "Supersede the list in force for that scope and kind"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-169"
+code = 169
+name = "PriceKindMismatch"
+family = "PRICE"
+owner = "§17.6"
+fix_cmd = "fdcare preneed contracts show <id>"
+fix_hint = "Terms: `fdcare preneed contracts show <id>`; else quote"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-170"
+code = 170
+name = "ObligationNotPostedAtTrigger"
+family = "PN"
+owner = "§19.6"
+fix_hint = "Post the obligation with the action"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-171"
+code = 171
+name = "RulePackRefMissingAtSale"
+family = "PN"
+owner = "§19.6"
+fix_cmd = "fdcare rules show --jur J --date D"
+fix_hint = "`fdcare rules show --jur J --date D`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-172"
+code = 172
+name = "CancellationRightObstructed"
+family = "PN"
+owner = "§19.6"
+fix_cmd = "fdcare preneed cancel quote"
+fix_hint = "`fdcare preneed cancel quote`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-173"
+code = 173
+name = "ReplacementRuleIndeterminate"
+family = "PN"
+owner = "§19.6"
+fix_hint = "No replacement until a rule row"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-174"
+code = 174
+name = "InsuranceFaceAsCash"
+family = "PN"
+owner = "§19.6"
+fix_hint = "Off-balance memo; cash on proceeds only"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-175"
+code = 175
+name = "CohortKeyPiiField"
+family = "PN-PII"
+owner = "§19.6"
+fix_hint = "Age band + sex only"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-176"
+code = 176
+name = "PaymentAllocationInvalid"
+family = "PN"
+owner = "§19.6"
+fix_hint = "Cite a valid award or commitment; `benefits show`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-177"
+code = 177
+name = "ProductNotAdmissible"
+family = "PN"
+owner = "§19.6"
+fix_cmd = "fdcare rules show --jur J --topic product"
+fix_hint = "`fdcare rules show --jur J --topic product`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-178"
+code = 178
+name = "PaymentRecipientNotEntitled"
+family = "PN"
+owner = "§19.6"
+fix_cmd = "fdcare preneed settle show --contract C"
+fix_hint = "`fdcare preneed settle show --contract C`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-179"
+code = 179
+name = "MaturityMatchUnattested"
+family = "PN"
+owner = "§19.6"
+fix_cmd = "fdcare preneed match propose"
+fix_hint = "`fdcare preneed match propose`; a human attests"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-180"
+code = 180
+name = "AssetEvidenceStale"
+family = "ASSET-STALE"
+owner = "§21.6"
+fix_hint = "Refresh work order and meter cut, then run `asset show`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-181"
+code = 181
+name = "CardOutsideSupport"
+owner = "§21.6"
+superseded_by = 533
+fix_hint = "Off-box card query refuses with §31's OutsideValidity…"
+status = "tombstoned"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-182"
+code = 182
+name = "AssetAvailabilityUnknown"
+family = "ASSET-DEGRADED"
+owner = "§21.6"
+fix_hint = "Reconcile return evidence and list compatible slots"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-183"
+code = 183
+name = "AssetServiceConflict"
+family = "ASSET-STALE"
+owner = "§21.6"
+fix_hint = "Reload affected calendar versions and recheck the bundle"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-184"
+code = 184
+name = "UsageClockConflict"
+family = "ASSET-STALE"
+owner = "§21.6"
+fix_hint = "Reconcile epoch, meter and source observation"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-185"
+code = 185
+name = "WorkforceCoverageInfeasible"
+family = "WORK-DOMAIN"
+owner = "§22.6"
+fix_hint = "Inspect gaps, propose qualified relief or escalate"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-186"
+code = 186
+name = "CredentialEvidenceStale"
+family = "WORK-STALE"
+owner = "§22.6"
+fix_hint = "Refresh issuer and scope evidence and rerun coverage"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-187"
+code = 187
+name = "WorkforceVersionConflict"
+family = "WORK-STALE"
+owner = "§22.6"
+fix_hint = "Reload the calendar and recompute the whole assignment"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-188"
+code = 188
+name = "WorkforceRuleIndeterminate"
+family = "WORK-DEGRADED"
+owner = "§22.6"
+fix_hint = "Return incomplete coverage and inspect §24 topic detail"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-189"
+code = 189
+name = "ShiftBoundaryViolation"
+family = "WORK-DOMAIN"
+owner = "§22.6"
+fix_hint = "Move or reassign the linked duties within current rules"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-190"
+code = 190
+name = "CapitalSnapshotStale"
+family = "CAP-STALE"
+owner = "§23.6"
+fix_hint = "Rebase and rerun the comparison at current versions"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-191"
+code = 191
+name = "CapitalFundingScopeMismatch"
+family = "CAP-DOMAIN"
+owner = "§23.6"
+fix_hint = "Identify unrestricted funds or revise the phase"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-192"
+code = 192
+name = "CapitalPrerequisiteUnresolved"
+family = "CAP-DEGRADED"
+owner = "§23.6"
+fix_hint = "Request missing permit, instrument or seller evidence"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-193"
+code = 193
+name = "CapitalPlanInfeasible"
+family = "CAP-DOMAIN"
+owner = "§23.6"
+fix_hint = "Hold and inspect binding capacity or liquidity"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-194"
+code = 194
+name = "DiligenceSupportUnknown"
+family = "CAP-DEGRADED"
+owner = "§23.6"
+fix_hint = "Run scoped evidence review and preserve defect sensitivity"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-195"
+code = 195
+name = "CapitalReconciliationMismatch"
+family = "CAP-VERIFY"
+owner = "§23.6"
+fix_hint = "Trace opposing legs and opening/closing obligation IDs"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-196"
+code = 196
+name = "ExposureLimitInfeasible"
+family = "WORK-DOMAIN"
+owner = "§22.6"
+fix_hint = "Reassign, shorten or move the task, or restore ventilation first"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-197"
+code = 197
+name = "ExposureBoundUnsupported"
+family = "WORK-DEGRADED"
+owner = "§22.6"
+fix_hint = "Schedule the measurement or control check the edition names"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-199"
+code = 199
+name = "ServicePromiseDropped"
+family = "SVC"
+owner = "§17.6"
+fix_cmd = "fdcare service check --case C --plan P"
+fix_hint = "`fdcare service check --case C --plan P`; amend"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-200"
+code = 200
+name = "NoClaimInDomain"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_cmd = "fdcare claim why <id>"
+fix_hint = "names the validity edge; `fdcare claim why <id>`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-201"
+code = 201
+name = "NotObservable"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_hint = "names the effort that would observe it"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-202"
+code = 202
+name = "NonIdentifiable"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_cmd = "fdcare claim why <id>"
+fix_hint = "names the separating measurement; `fdcare claim why <id>`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-203"
+code = 203
+name = "OutsideAoa"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_cmd = "fdcare refclass list"
+fix_hint = "a reference class whose area covers the case: `fdcare refclass list`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-204"
+code = 204
+name = "CalibrationRequired"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_cmd = "fdcare forecast ledger"
+fix_hint = "calibration comes only from the forecast record (NL-8): `fdcare forecast ledger`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-205"
+code = 205
+name = "AssertionCannotChangeState"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_hint = "independent evidence or the named phase record (NL-18); `claim why <id>`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-206"
+code = 206
+name = "RedactedInput"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_cmd = "fdcare support check … --to <support>"
+fix_hint = "use a coarser aggregate: `fdcare support check … --to <support>`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-207"
+code = 207
+name = "MeasurandFamilyMix"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_hint = "keep the families apart; only a registered renderer changes family (NL-9)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-208"
+code = 208
+name = "ClaimWorldMismatch"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_cmd = "fdcare world show"
+fix_hint = "use a claim from the verb's world; `fdcare world show`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-209"
+code = 209
+name = "AbsenceNotEvidence"
+family = "EVIDENCE"
+owner = "§7.5"
+fix_cmd = "fdcare claim absence <id>"
+fix_hint = "`fdcare claim absence <id>` shows the extent, q_min and decay"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-210"
+code = 210
+name = "ThirdPartyEvidenceMissing"
+family = "EVIDENCE"
+owner = "§11.4"
+fix_hint = "attach the trustee or bank statement; the item stays `Prepared` until then"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-211"
+code = 211
+name = "AssertionAsLaw"
+family = "EVIDENCE"
+owner = "§11.4"
+fix_cmd = "fdcare rules show --jur J --topic T"
+fix_hint = "cite a verified edition: `fdcare rules show --jur J --topic T`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-212"
+code = 212
+name = "PiiInSharedFixture"
+family = "PII"
+owner = "§11.4"
+fix_hint = "replace the value with a synthetic id; personal data never enter a fixture"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-213"
+code = 213
+name = "PiiToFa"
+family = "PII"
+owner = "§11.4"
+fix_hint = "the manifest carries institutions and digests only; personal data stay in the vault"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-214"
+code = 214
+name = "ConfidentialityJoinViolated"
+family = "PII"
+owner = "§11.4"
+fix_hint = "the label is derived as the join (NL-7), never set; `claim why <id>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-215"
+code = 215
+name = "PiiInRegister"
+family = "PII"
+owner = "§11.4"
+fix_hint = "write the `TenantDecedentKey` only; personal data stay in the tenant vault (INV-P10)"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-216"
+code = 216
+name = "MetadataUnlabelled"
+family = "PII"
+owner = "§11.4"
+fix_hint = "attach the protected label, purpose and retention class (ADR-LEDGER-06)"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-220"
+code = 220
+name = "UnregisteredForecast"
+family = "FCST"
+owner = "§10.7"
+fix_cmd = "fdcare forecast register …"
+fix_hint = "`fdcare forecast register …`; past outputs stay `Uncalibrated`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-221"
+code = 221
+name = "RegisteredAfterAvailability"
+family = "FCST"
+owner = "§10.7"
+fix_hint = "register before the next release (shown)"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-222"
+code = 222
+name = "BaselineMissing"
+family = "FCST"
+owner = "§10.7"
+fix_cmd = "fdcare forecast register … --baseline B"
+fix_hint = "`fdcare forecast register … --baseline B` / \"B: seasonal-naive, life-table, reference\""
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-223"
+code = 223
+name = "PrecisionPolicyUnmet"
+family = "FCST"
+owner = "§10.7"
+fix_hint = "shows the named precision floor, its reason, actual epochs and the projected date"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-224"
+code = 224
+name = "HindcastAsProspective"
+family = "FCST"
+owner = "§10.7"
+fix_hint = "hindcasts admit models only"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-225"
+code = 225
+name = "UnwitnessedForGate"
+family = "FCST"
+owner = "§10.7"
+fix_hint = "kept descriptive; witness or cutoff bound missing or overlapping"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-226"
+code = 226
+name = "PooledAuthorsOrLanes"
+family = "FCST"
+owner = "§10.7"
+fix_cmd = "fdcare forecast score <id> --author A"
+fix_hint = "`fdcare forecast score <id> --author A` / \"or `--lane L`; never pooled\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-227"
+code = 227
+name = "MixedTestRegime"
+family = "FCST"
+owner = "§10.7"
+fix_hint = "split into an e-process study and a fixed-n study"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-228"
+code = 228
+name = "ScoreOutsideLossSpan"
+family = "FCST"
+owner = "§10.7"
+fix_hint = "declare a covering span, or an admissible domain, before resolution"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-229"
+code = 229
+name = "SkillClaimWording"
+family = "FCST"
+owner = "§10.7"
+fix_hint = "use the honesty-loop wording"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-230"
+code = 230
+name = "ForecastAmendmentForbidden"
+family = "STALE"
+owner = "§10.7"
+fix_hint = "register a separate record on the same question"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-231"
+code = 231
+name = "StaleBasis"
+family = "STALE"
+owner = "§12.5"
+fix_hint = "recompute at a fresh anchor; names the superseded dependency"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-232"
+code = 232
+name = "DanglingReference"
+family = "STALE"
+owner = "§12.5"
+fix_hint = "names the unresolvable id and its anchor"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-233"
+code = 233
+name = "StaleAnchor"
+family = "STALE"
+owner = "§12.5"
+fix_cmd = "fdcare ledger head"
+fix_hint = "`fdcare ledger head`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-234"
+code = 234
+name = "SourceStale"
+family = "STALE"
+owner = "§10.7"
+fix_cmd = "fdcare tape status --source <id>"
+fix_hint = "only gate-eligible scoring or resolution refuses; `fdcare tape status --source <id>`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-235"
+code = 235
+name = "DigestMismatch"
+family = "VERIFY"
+owner = "§12.5"
+fix_cmd = "fdcare ledger verify --cell C"
+fix_hint = "never repaired in place; `fdcare ledger verify --cell C`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-236"
+code = 236
+name = "ReplayDivergence"
+family = "VERIFY"
+owner = "§12.5"
+fix_hint = "shows the first diverging kernel and its class"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-237"
+code = 237
+name = "EnvelopeFlagViolation"
+family = "VERIFY"
+owner = "§12.5"
+fix_hint = "output quarantined (G-ENV-1)"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-238"
+code = 238
+name = "ForgedComputedField"
+family = "VERIFY"
+owner = "§12.5"
+fix_hint = "colour, state, calibration or eligibility arrived caller-set"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-239"
+code = 239
+name = "WitnessInvalid"
+family = "VERIFY"
+owner = "§12.5"
+fix_hint = "re-anchor; the batch stays gate-ineligible"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-240"
+code = 240
+name = "ConflictedSources"
+family = "LEDGER"
+owner = "§7.5"
+fix_cmd = "fdcare claim trace <id>"
+fix_hint = "opens a reconciliation case; `fdcare claim trace <id>` lists the sources"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-241"
+code = 241
+name = "DeterminismClassInsufficient"
+family = "LEDGER"
+owner = "§12.5"
+fix_hint = "re-run in the required class, or use stored outputs"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-242"
+code = 242
+name = "KernelUnregistered"
+family = "LEDGER"
+owner = "§12.5"
+fix_hint = "add the `registries/kernels.toml` row by bead"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-243"
+code = 243
+name = "ProjectionAsAuthority"
+family = "LEDGER"
+owner = "§12.5"
+fix_hint = "cite the ledger record and high-water mark"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-244"
+code = 244
+name = "CrossWorldMerge"
+family = "LEDGER"
+owner = "§12.5"
+fix_hint = "worlds never merge (INV-P3)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-245"
+code = 245
+name = "ProvenanceIncomplete"
+family = "LEDGER"
+owner = "§12.5"
+fix_hint = "names the missing transform, input or DocRef"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-246"
+code = 246
+name = "KeySpaceMismatch"
+family = "LEDGER"
+owner = "§9.5"
+fix_cmd = "fdcare key show <id>"
+fix_hint = "`fdcare key show <id>` lists the key space and its registered bridges"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-247"
+code = 247
+name = "NullContractInvalid"
+family = "LEDGER"
+owner = "§10.7"
+fix_hint = "declare a conditional null, filtration, λ sign and error allocation (ADR-FCST-08)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-248"
+code = 248
+name = "NonCanonicalScalar"
+family = "LEDGER"
+owner = "§12.5"
+fix_hint = "names the field and FMT-SCALAR-1 rule: NaN, infinity, order, signed zero, support"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-250"
+code = 250
+name = "SourceUnregisteredOrMissing"
+family = "DATA-DOMAIN"
+owner = "§32.7"
+fix_cmd = "fdcare data snapshot --source <id>"
+fix_hint = "`fdcare data snapshot --source <id>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-251"
+code = 251
+name = "VintageManifestCorrupt"
+family = "DATA-VERIFY"
+owner = "§32.7"
+fix_cmd = "fdcare data reconcile --source <id>"
+fix_hint = "`fdcare data reconcile --source <id>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-252"
+code = 252
+name = "PopVintageMissing"
+family = "DATA-DOMAIN"
+owner = "§32.7"
+fix_cmd = "fdcare data status"
+fix_hint = "`fdcare data status` names the pop vintage"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-253"
+code = 253
+name = "OdblCrossLayerTaint"
+family = "DATA-SAFE"
+owner = "§32.7"
+fix_cmd = "fdcare data snapshot --lane odbl --source <id>"
+fix_hint = "`fdcare data snapshot --lane odbl --source <id>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-254"
+code = 254
+name = "OdblJoinKeyViolation"
+family = "DATA-SAFE"
+owner = "§32.7"
+fix_hint = "Remap via opaque `SiteId`/`OriginId`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-255"
+code = 255
+name = "WonderSuppressionViolation"
+family = "DATA-SAFE"
+owner = "§32.7"
+fix_hint = "Emit `Suppressed { lo: 0, hi: 9 }`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-256"
+code = 256
+name = "InternalT2ExportBlocked"
+family = "DATA-SAFE"
+owner = "§32.7"
+fix_hint = "Export approved aggregate moments only"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-257"
+code = 257
+name = "ExcludedT3SourceBlocked"
+family = "DATA-SAFE"
+owner = "§32.7"
+fix_cmd = "fdcare data gaps"
+fix_hint = "Drop T3 source; inspect `fdcare data gaps`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-258"
+code = 258
+name = "PiiDetectedAtIngest"
+family = "DATA-SAFE"
+owner = "§32.7"
+fix_hint = "Run `G-PII-INGEST` pre-persistence strip"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-259"
+code = 259
+name = "DistributionRiderBlocked"
+family = "DATA-SAFE"
+owner = "§32.7"
+fix_hint = "Keep internal (ODR-07: internal through M4)"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-260"
+code = 260
+name = "UnlicensedSourceQuarantined"
+family = "DATA-SAFE"
+owner = "§32.7"
+fix_hint = "Confirm or re-read terms"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-261"
+code = 261
+name = "ComparableBaseSpliceBlocked"
+family = "DATA-DOMAIN"
+owner = "§32.7"
+fix_hint = "Use one base year; never splice"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-262"
+code = 262
+name = "UnobservedAttributeImputed"
+family = "DATA-DOMAIN"
+owner = "§32.7"
+fix_cmd = "fdcare data gaps --attribute <a>"
+fix_hint = "`fdcare data gaps --attribute <a>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-263"
+code = 263
+name = "StaleUpstreamLane"
+owner = "§10.7, §32.7"
+superseded_by = 234
+fix_hint = "Stale source, one code"
+status = "tombstoned"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-264"
+code = 264
+name = "ForecastBackdatedOrUnproven"
+owner = "§10.7, §32.7"
+superseded_by = 221
+fix_hint = "Late registration, one code"
+status = "tombstoned"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-265"
+code = 265
+name = "RightsLabelWeakened"
+family = "DATA-RIGHTS"
+owner = "§32.7"
+fix_cmd = "fdcare data rights show --artifact <digest>"
+fix_hint = "`fdcare data rights show --artifact <digest>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-266"
+code = 266
+name = "OdblLineageMissing"
+family = "DATA-RIGHTS"
+owner = "§32.7"
+fix_hint = "Record the FMT-LINEAGE-1 node; `data rights show`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-267"
+code = 267
+name = "OdblReleaseBundleMissing"
+family = "DATA-RIGHTS"
+owner = "§32.7"
+fix_cmd = "fdcare data release plan --odbl-bundle"
+fix_hint = "`fdcare data release plan --odbl-bundle`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-268"
+code = 268
+name = "ReleaseFieldUnassessed"
+family = "DATA-RIGHTS"
+owner = "§32.7"
+fix_cmd = "fdcare data release plan"
+fix_hint = "`fdcare data release plan` names each field"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-269"
+code = 269
+name = "ReleaseTimingDataDependent"
+family = "DATA-RIGHTS"
+owner = "§32.7"
+fix_hint = "Release at the published calendar slot"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-270"
+code = 270
+name = "ImportWithoutReview"
+family = "DATA-RIGHTS"
+owner = "§32.7"
+fix_cmd = "fdcare data import review"
+fix_hint = "A human runs `fdcare data import review`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-271"
+code = 271
+name = "EditionRuleMismatch"
+family = "DATA-EDITION"
+owner = "§32.7"
+fix_hint = "Re-read the cell under its vintage's edition"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-301"
+code = 301
+name = "Cross-tenant data (G-TENANT)"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare coi check <effect>"
+fix_hint = "`fdcare coi check <effect>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-302"
+code = 302
+name = "G-WALL-NY"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare coi check <effect>"
+fix_hint = "`fdcare coi check <effect>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-303"
+code = 303
+name = "Self-marking (G-SCORE)"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare coi check <effect>"
+fix_hint = "`fdcare coi check <effect>` / \"an independent role marks\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-304"
+code = 304
+name = "No token"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare mandate request …"
+fix_hint = "`fdcare mandate request …` / \"a principal grants\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-305"
+code = 305
+name = "Over mandate"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare mandate show <id>"
+fix_hint = "`fdcare mandate show <id>` / \"a principal widens it or approves per effect\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-306"
+code = 306
+name = "Mandate expired"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare mandate request --renew <id>"
+fix_hint = "`fdcare mandate request --renew <id>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-307"
+code = 307
+name = "Needs a per-effect approval bound t…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare effect status <effect>"
+fix_hint = "`fdcare effect status <effect>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-308"
+code = 308
+name = "World mismatch or implicit Real"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare world list"
+fix_hint = "`fdcare world list` / \"name the world with `--world <id>`\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-309"
+code = 309
+name = "Veto window open"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare effect status <effect>"
+fix_hint = "`fdcare effect status <effect>` / \"the window closes first\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-310"
+code = 310
+name = "Plan deviation"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare plan line propose …"
+fix_hint = "`fdcare plan line propose …` / \"a principal ratifies\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-311"
+code = 311
+name = "Authd separation unproven"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare doctor --component authd"
+fix_hint = "`fdcare doctor --component authd` / \"an operator proves the OS-user split\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-312"
+code = 312
+name = "Structuring"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare plan line propose …"
+fix_hint = "`fdcare plan line propose …` / \"a principal ratifies the whole line\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-313"
+code = 313
+name = "Over headroom"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare whatif <effect> --dry-run"
+fix_hint = "`fdcare whatif <effect> --dry-run` / \"a principal raises the headroom\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-314"
+code = 314
+name = "Intent changed from `Reserved`"
+family = "AUTH-STALE"
+owner = "§27.17"
+fix_cmd = "fdcare effect withdraw <effect>"
+fix_hint = "`fdcare effect withdraw <effect>`, then `effect prepare` the new intent"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-315"
+code = 315
+name = "Dispatch claimed or revoke lost"
+family = "AUTH-STALE"
+owner = "§27.17"
+fix_cmd = "fdcare effect reconcile <effect>"
+fix_hint = "`fdcare effect reconcile <effect>` / \"by occurrence; never resend\""
+recovery = "Reconcile"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-316"
+code = 316
+name = "Receipt carries no release authority"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare robot-docs autonomy"
+fix_hint = "`fdcare robot-docs autonomy`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-317"
+code = 317
+name = "Authority cannot waive a hard item"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare act status <case>"
+fix_hint = "`fdcare act status <case>` / \"a signature never erases a gap\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-318"
+code = 318
+name = "SoD violation"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "an independent role acts (§27.10)"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-319"
+code = 319
+name = "Use outside the registered purpose…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "the refusal names the purpose and its holder"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-320"
+code = 320
+name = "Agent authorship of a public-lane r…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "a human authors it"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-321"
+code = 321
+name = "Attenuation violation"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare mandate show <id>"
+fix_hint = "`fdcare mandate show <id>` / \"the parent principal grants\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-322"
+code = 322
+name = "Verb outside the milestone allowlist"
+family = "AUTH-USAGE"
+owner = "§27.17"
+fix_cmd = "fdcare capabilities --json"
+fix_hint = "`fdcare capabilities --json`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-323"
+code = 323
+name = "Untrusted text in command position"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "pass it as data; use runtime-held ids"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-324"
+code = 324
+name = "Quote expired"
+family = "AUTH-STALE"
+owner = "§27.17"
+fix_cmd = "fdcare effect prepare …"
+fix_hint = "`fdcare effect prepare …` / \"a fresh quote\""
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-325"
+code = 325
+name = "Real closed"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare world list"
+fix_hint = "`fdcare world list` / \"Real stays closed through M4\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-326"
+code = 326
+name = "Class not mandatable"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare effect status <effect>"
+fix_hint = "`fdcare effect status <effect>` / \"a principal approves per effect\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-327"
+code = 327
+name = "Lease lapsed"
+family = "AUTH-STALE"
+owner = "§27.17"
+fix_cmd = "fdcare effect reserve <effect>"
+fix_hint = "`fdcare effect reserve <effect>` / \"a fresh reservation\""
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-328"
+code = 328
+name = "`Unknown` closed without adapter fi…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare effect reconcile <effect>"
+fix_hint = "`fdcare effect reconcile <effect>` / \"with evidence\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-329"
+code = 329
+name = "Execute in Replay or Shadow"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare world show"
+fix_hint = "`fdcare world show` / \"Replay and Shadow read and prepare only\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-330"
+code = 330
+name = "Performer licence unknown, stale, o…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "refresh the binding in authd"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-331"
+code = 331
+name = "Authorizing agent unknown or contes…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare act packet <case> AuthorizationVerified"
+fix_hint = "`fdcare act packet <case> AuthorizationVerified`"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-332"
+code = 332
+name = "Active interlock at the release att…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare act status <case>"
+fix_hint = "`fdcare act status <case>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-333"
+code = 333
+name = "Override without a reason or named…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "authd override needs both"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-334"
+code = 334
+name = "Discretionary standing block attemp…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare advisory raise …"
+fix_hint = "`fdcare advisory raise …`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-335"
+code = 335
+name = "Mandate chain over 64 caveats or de…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare mandate show <id>"
+fix_hint = "`fdcare mandate show <id>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-336"
+code = 336
+name = "Feature not on the outreach or lead…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "remove the feature"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-337"
+code = 337
+name = "Caller attribute supplied to a pric…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "quote by location and item only"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-338"
+code = 338
+name = "Outbound contact without recorded c…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "a human collects consent"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-339"
+code = 339
+name = "Legacy third-party caveat in a mand…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare mandate request --renew <id>"
+fix_hint = "`fdcare mandate request --renew <id>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-340"
+code = 340
+name = "ReservedActByAgent"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare act packet <subject> <ActId>"
+fix_hint = "`fdcare act packet <subject> <ActId>`"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-341"
+code = 341
+name = "HumanAct token reused or rebound, o…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "request a new token"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-342"
+code = 342
+name = "Packet changed after the human acte…"
+family = "AUTH-STALE"
+owner = "§27.17"
+fix_cmd = "fdcare act status <H-…>"
+fix_hint = "`fdcare act status <H-…>` / \"re-prepare the packet\""
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-343"
+code = 343
+name = "Interlock clear without its named e…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare why <interlock>"
+fix_hint = "`fdcare why <interlock>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-344"
+code = 344
+name = "Withdrawal or amendment of another…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "withdraw only your own effects"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-345"
+code = 345
+name = "No world bound for a domain verb"
+family = "AUTH-USAGE"
+owner = "§27.17"
+fix_cmd = "fdcare world list"
+fix_hint = "`fdcare world list`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-346"
+code = 346
+name = "Unknown verb, flag or id (nearest m…"
+family = "AUTH-USAGE"
+owner = "§27.17"
+fix_hint = "edit-distance-1 non-mutating command"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-347"
+code = 347
+name = "Delegated principal lacks exact rol…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_cmd = "fdcare mandate show <id>"
+fix_hint = "`fdcare mandate show <id>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-348"
+code = 348
+name = "Output above the reader's label (w…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "label: \"request a lower-label view\"; canary: \"session quarantined"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-349"
+code = 349
+name = "Quarantined agent draft used as evi…"
+family = "AUTH-SAFE"
+owner = "§27.17"
+fix_hint = "a human supplies evidence"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-461"
+code = 461
+name = "Price not from the GPL in force"
+family = "UTTER"
+owner = "§27.17"
+fix_cmd = "fdcare gpl show --location L --at T"
+fix_hint = "`fdcare gpl show --location L --at T`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-462"
+code = 462
+name = "Legal-requirement statement, which…"
+family = "UTTER"
+owner = "§27.17"
+fix_hint = "a licensed director answers"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-463"
+code = 463
+name = "Package price without the itemized…"
+family = "UTTER"
+owner = "§27.17"
+fix_cmd = "fdcare gpl quote --location L --item I"
+fix_hint = "`fdcare gpl quote --location L --item I` (itemized first)"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-464"
+code = 464
+name = "Custody instruction on an automated…"
+family = "UTTER"
+owner = "§27.17"
+fix_cmd = "fdcare act packet <case> CaseAccepted"
+fix_hint = "`fdcare act packet <case> CaseAccepted`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-465"
+code = 465
+name = "Automation not disclosed"
+family = "UTTER"
+owner = "§27.17"
+fix_cmd = "fdcare utter draft --template T --slots <file>"
+fix_hint = "`fdcare utter draft --template T --slots <file>` (disclosure first)"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-466"
+code = 466
+name = "Recording without consent"
+family = "UTTER"
+owner = "§27.17"
+fix_cmd = "fdcare consent show --party K"
+fix_hint = "`fdcare consent show --party K` / \"a human captures consent\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-467"
+code = 467
+name = "Two quotes differ"
+family = "UTTER"
+owner = "§27.17"
+fix_cmd = "fdcare gpl diff <a> <b>"
+fix_hint = "`fdcare gpl diff <a> <b>` / \"a pricing incident is open\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-468"
+code = 468
+name = "Quiet period"
+family = "UTTER"
+owner = "§27.17"
+fix_cmd = "fdcare consent show --party K"
+fix_hint = "`fdcare consent show --party K` returns the quiet period"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-469"
+code = 469
+name = "FreeTextToConsumerChannel"
+family = "UTTER"
+owner = "§17.6"
+fix_cmd = "fdcare utter draft --template …"
+fix_hint = "`fdcare utter draft --template …`, or a staff note"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-470"
+code = 470
+name = "OutboundAiVoiceWithoutConsent"
+family = "UTTER"
+owner = "§17.6"
+fix_cmd = "fdcare consent show"
+fix_hint = "A human captures consent; `fdcare consent show`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-471"
+code = 471
+name = "VulnerabilityTaintInCommercialUse"
+family = "UTTER"
+owner = "§17.6"
+fix_hint = "Route the signal to service only"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-472"
+code = 472
+name = "RelationshipToInterredAttribute"
+family = "UTTER"
+owner = "§17.6"
+fix_hint = "Use physical tier attributes only"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-473"
+code = 473
+name = "PriceFeatureOutsideAllowlist"
+family = "UTTER"
+owner = "§17.6"
+fix_hint = "Read `MarketPriceFeatures` only"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-474"
+code = 474
+name = "UnpublishedDocInConsumerSlot"
+family = "UTTER"
+owner = "§17.6"
+fix_hint = "A human attests `publish-consumer-doc`, or staff send"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-490"
+code = 490
+name = "NoClaimWording"
+family = "GUARD"
+owner = "§11.4"
+fix_cmd = "fdcare robot-docs lexicon"
+fix_hint = "`fdcare robot-docs lexicon` lists permitted forms; the claim is the flag holder's"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-491"
+code = 491
+name = "UnbudgetedUnknowns"
+family = "GUARD"
+owner = "§11.4"
+fix_cmd = "fdcare refclass list"
+fix_hint = "attach one `UuTerm`; each ε cites a `RefClassId` (`fdcare refclass list`)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-492"
+code = 492
+name = "DeterminationRequiresHuman"
+family = "GUARD"
+owner = "§11.4"
+fix_cmd = "fdcare act packet <subject> PolicyAdopted"
+fix_hint = "a human holder decides; `fdcare act packet <subject> PolicyAdopted`"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-493"
+code = 493
+name = "IndeterminateRenderedAsNumber"
+family = "GUARD"
+owner = "§11.4"
+fix_cmd = "fdcare claim why <id>"
+fix_hint = "render the state; `fdcare claim why <id>` names what would resolve it"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-494"
+code = 494
+name = "NakedNumber"
+family = "GUARD"
+owner = "§11.4"
+fix_cmd = "fdcare claim show <id>"
+fix_hint = "emit a Claim with unit, support, as-of and class; `fdcare claim show <id>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-495"
+code = 495
+name = "CategoryAsNumber"
+family = "GUARD"
+owner = "§11.4"
+fix_hint = "render the `Category` as its typed value, never a number or score"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-496"
+code = 496
+name = "CounterfactualAsObserved"
+family = "GUARD"
+owner = "§11.4"
+fix_hint = "a CRN-paired `SealedWorld` branch, or `Elicited` with a `FlipMargin`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-497"
+code = 497
+name = "RequirementAsNumber"
+family = "GUARD"
+owner = "§11.4"
+fix_hint = "render the outcome as `Met`, `NotMet` or `Indeterminate`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-498"
+code = 498
+name = "ObservationalAsInterventional"
+family = "GUARD"
+owner = "§11.4"
+fix_hint = "cite the assignment record, or render an observational association"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-501"
+code = 501
+name = "FaRefusalRelayed"
+family = "FA-VERIFY"
+owner = "§33.8"
+fix_hint = "read FA's reason; fix the named input"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-502"
+code = 502
+name = "SummaryHeldPrepared"
+family = "FA-DEGRADED"
+owner = "§33.8"
+fix_hint = "attach the document; review"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-503"
+code = 503
+name = "PerContractPosting"
+family = "FA-DOMAIN"
+owner = "§33.8"
+fix_hint = "recompile reviewed summaries"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-504"
+code = 504
+name = "EntityPlanOverBudget"
+family = "FA-DOMAIN"
+owner = "§33.8"
+fix_hint = "repack (below)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-505"
+code = 505
+name = "EntityOutsideLifeSpan"
+family = "FA-DOMAIN"
+owner = "§33.8"
+fix_hint = "correct date/entity or activation"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-506"
+code = 506
+name = "FaOutcomeUnknown"
+family = "FA-UNKNOWN"
+owner = "§33.8"
+fix_cmd = "fdcare fa reconcile --key"
+fix_hint = "`fdcare fa reconcile --key`"
+recovery = "Reconcile"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-507"
+code = 507
+name = "FaKeyConflict"
+family = "FA-STALE"
+owner = "§33.8"
+fix_hint = "compare; reviewed fix"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-508"
+code = 508
+name = "FaAuthorityRefusal"
+family = "FA-SAFE"
+owner = "§33.8"
+fix_hint = "approved Adjusting entry"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-509"
+code = 509
+name = "FaUnavailable"
+family = "FA-IO"
+owner = "§33.8"
+fix_hint = "the outbox holds; retry"
+recovery = "RetryIdentical"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-510"
+code = 510
+name = "RuntimeIdNotUnique"
+family = "SUB-VERIFY"
+owner = "§29.8"
+fix_hint = "drop or airlock it"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-511"
+code = 511
+name = "CxOutsideRuntime"
+family = "SUB-VERIFY"
+owner = "§29.8"
+fix_hint = "take `KernelCtl`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-512"
+code = 512
+name = "BannedDependency"
+family = "SUB-VERIFY"
+owner = "§29.8"
+fix_hint = "its airlock row"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-513"
+code = 513
+name = "StackLockDrift"
+family = "SUB-STALE"
+owner = "§29.8"
+fix_cmd = "xtask stack drift"
+fix_hint = "`xtask stack drift`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-514"
+code = 514
+name = "AirlockDigestMismatch"
+family = "SUB-VERIFY"
+owner = "§29.8"
+fix_hint = "rebuild at the pin"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-515"
+code = 515
+name = "AirlockUnavailable"
+family = "SUB-IO"
+owner = "§29.8"
+fix_hint = "the lane default"
+recovery = "RetryIdentical"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-516"
+code = 516
+name = "AirlockOutcomeUnknown"
+family = "SUB-UNKNOWN"
+owner = "§29.8"
+fix_hint = "reconcile by digest"
+recovery = "Reconcile"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-517"
+code = 517
+name = "CrossingUnlisted"
+family = "SUB-DOMAIN"
+owner = "§29.8"
+fix_hint = "a listed format or ADR"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-518"
+code = 518
+name = "CloseWithoutQuiescence"
+family = "SUB-STALE"
+owner = "§29.8"
+fix_hint = "retry after quiescence"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-519"
+code = 519
+name = "LegacyCaveatRefused"
+family = "SUB-SAFE"
+owner = "§29.8"
+fix_hint = "protected delegation"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-520"
+code = 520
+name = "MediaOutputAsAuthority"
+family = "SUB-SAFE"
+owner = "§29.8"
+fix_hint = "two-key review"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-522"
+code = 522
+name = "LaneCapabilityDenied"
+family = "SUB-LANE-SAFE"
+owner = "§29.8"
+fix_hint = "envelope row"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-523"
+code = 523
+name = "RecoveryCheckpointIncomplete"
+family = "SUB-RECOVERY-VERIFY"
+owner = "§29.8"
+fix_hint = "older one"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-524"
+code = 524
+name = "NotOnAllowlist"
+family = "SCOPE-VERIFY"
+owner = "§30.8"
+fix_hint = "wait, or draft an amendment"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-525"
+code = 525
+name = "LayerBackEdge"
+family = "SCOPE-VERIFY"
+owner = "§30.8"
+fix_hint = "move the type down"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-526"
+code = 526
+name = "ContractIncomplete"
+family = "SCOPE-VERIFY"
+owner = "§30.8"
+fix_hint = "the named heading"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-527"
+code = 527
+name = "LiftDrift"
+family = "SCOPE-VERIFY"
+owner = "§30.8"
+fix_hint = "a new lift row or analogue"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-528"
+code = 528
+name = "ColumnArtifactRejected"
+family = "SUB-RECOVERY-VERIFY"
+owner = "§29.8"
+fix_hint = "rebuild it"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-529"
+code = 529
+name = "ClosureNotReproducible"
+family = "SUB-RECOVERY-VERIFY"
+owner = "§29.8"
+fix_hint = "archive the gap"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-530"
+code = 530
+name = "CardPinMismatch"
+family = "FSIM-STALE"
+owner = "§31.10"
+fix_cmd = "xtask cards sync"
+fix_hint = "`xtask cards sync`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-531"
+code = 531
+name = "CardBasisUnmapped"
+family = "FSIM-DOMAIN"
+owner = "§31.10"
+fix_hint = "add the mapping row"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-532"
+code = 532
+name = "CardIncompleteForLaw"
+family = "FSIM-DOMAIN"
+owner = "§31.10"
+fix_hint = "the missing claims"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-533"
+code = 533
+name = "OutsideValidityBox"
+family = "FSIM-DOMAIN"
+owner = "§31.10"
+fix_hint = "nearest in-box point"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-534"
+code = 534
+name = "SurfaceProvenanceMismatch"
+family = "FSIM-STALE"
+owner = "§31.10"
+fix_hint = "re-run at the pin"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-535"
+code = 535
+name = "UpstreamCardNotLanded"
+family = "FSIM-STALE"
+owner = "§31.10"
+fix_hint = "the labelled twin id"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-536"
+code = 536
+name = "RestrictedCardExported"
+family = "FSIM-SAFE"
+owner = "§31.10"
+fix_hint = "keep it local"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-537"
+code = 537
+name = "CertificationWording"
+family = "FSIM-DOMAIN"
+owner = "§31.10"
+fix_hint = "the no-claim text"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-538"
+code = 538
+name = "WorkerUnavailable"
+family = "FSIM-IO"
+owner = "§31.10"
+fix_hint = "the recorded surface"
+recovery = "RetryIdentical"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-539"
+code = 539
+name = "CardRowMalformed"
+family = "FSIM-VERIFY"
+owner = "§31.10"
+fix_hint = "pack, line and field"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-540"
+code = 540
+name = "PhysicsAsLegalEvidence"
+family = "FSIM-SAFE"
+owner = "§31.10"
+fix_hint = "sensor or custody record"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-541"
+code = 541
+name = "GymCallsWorker"
+family = "FSIM-VERIFY"
+owner = "§31.10"
+fix_hint = "the recorded surface"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-542"
+code = 542
+name = "SurfaceEncodingInvalid"
+family = "FSIM-SURFACE-VERIFY"
+owner = "§31.10"
+fix_hint = "re-emit at v2"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-543"
+code = 543
+name = "CalibrationUnbounded"
+family = "FSIM-CALIB-DEGRADED"
+owner = "§31.10"
+fix_hint = "≥ k residuals"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-544"
+code = 544
+name = "MeasurandMismatch"
+family = "FSIM-MEASURAND-DOMAIN"
+owner = "§31.10"
+fix_hint = "bound measurand"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-545"
+code = 545
+name = "Tool outside the effective scope in…"
+family = "MCP-SAFE"
+owner = "§28.11"
+fix_cmd = "fdcare capabilities --json"
+fix_hint = "`fdcare capabilities --json`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-546"
+code = 546
+name = "Excluded verb over MCP (attest, adm…"
+family = "MCP-SAFE"
+owner = "§28.11"
+fix_hint = "use authd's CLI"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-547"
+code = 547
+name = "Grant flag over MCP"
+family = "MCP-SAFE"
+owner = "§28.11"
+fix_hint = "drop it; scope comes from the mandate"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-548"
+code = 548
+name = "Request bypassed the shared validat…"
+family = "MCP-VERIFY"
+owner = "§28.11"
+fix_hint = "sidecar defect"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-549"
+code = 549
+name = "MCP projection differs from the reg…"
+family = "MCP-VERIFY"
+owner = "§28.11"
+fix_cmd = "fdcare doctor --component mcp_sidecar"
+fix_hint = "`fdcare doctor --component mcp_sidecar`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-601"
+code = 601
+name = "Truth, persona-parameter or canary…"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_cmd = "fdcare gym task show <T>"
+fix_hint = "`fdcare gym task show <T>`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-602"
+code = 602
+name = "Scored before commit"
+family = "GYM-STALE"
+owner = "§26.16"
+fix_cmd = "fdcare gym qualify --quote Q --key K"
+fix_hint = "`fdcare gym qualify --quote Q --key K` commits first"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-603"
+code = 603
+name = "Cluster reused"
+family = "GYM-VERIFY"
+owner = "§26.16"
+fix_hint = "harness defect"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-604"
+code = 604
+name = "No family digest"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym task show <T>"
+fix_hint = "`fdcare gym task show <T>` / \"cite the family digest\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-605"
+code = 605
+name = "State outside domain"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym artifact compile <src>"
+fix_hint = "`fdcare gym artifact compile <src>` / \"add a hook for the state\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-606"
+code = 606
+name = "Infeasible action"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "the refusal names the limit and a feasible alternative"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-607"
+code = 607
+name = "Requirement `Indeterminate`"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare rules show --jur J --topic T"
+fix_hint = "`fdcare rules show --jur J --topic T` names the missing predicate"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-608"
+code = 608
+name = "Horizon or sealed-parameter leak"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_hint = "hidden by design"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-609"
+code = 609
+name = "Caller-supplied mark"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "omit it; the harness oracle marks (ADR-GYM-05)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-610"
+code = 610
+name = "Aggregate before close"
+family = "GYM-STALE"
+owner = "§26.16"
+fix_cmd = "fdcare gym status"
+fix_hint = "`fdcare gym status` or `fdcare gym campaign list`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-611"
+code = 611
+name = "Off the TaskContract"
+family = "GYM-USAGE"
+owner = "§26.16"
+fix_cmd = "fdcare gym task show <T>"
+fix_hint = "`fdcare gym task show <T>` / \"tighten only\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-612"
+code = 612
+name = "Task ineligible"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym task show <T>"
+fix_hint = "`fdcare gym task show <T>` (eligibility)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-613"
+code = 613
+name = "Insufficient power"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym estimate"
+fix_hint = "`fdcare gym estimate`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-614"
+code = 614
+name = "Α-ledger reset"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_cmd = "fdcare gym estimate --artifact D --task T"
+fix_hint = "`fdcare gym estimate --artifact D --task T` / \"continue its index\""
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-615"
+code = 615
+name = "Claim exceeds its lane"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym receipt explain <REQ>"
+fix_hint = "`fdcare gym receipt explain <REQ>` / \"claim what the receipt carries\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-616"
+code = 616
+name = "Caller-chosen cluster or seed"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_hint = "omit them; the sealer draws"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-617"
+code = 617
+name = "BL-7 outside KA"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym slate show"
+fix_hint = "`fdcare gym slate show` / \"BL-7 runs in KA worlds only\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-618"
+code = 618
+name = "Sealer separation absent"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_cmd = "fdcare doctor --component sealer"
+fix_hint = "`fdcare doctor --component sealer`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-619"
+code = 619
+name = "No held-out lineage"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "register a holdout, or stay in discovery"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-620"
+code = 620
+name = "Truth member not admitted"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "the disclosure court admits it (§25.8)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-621"
+code = 621
+name = "Parameter not agent-settable (rate…"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_hint = "the harness fixes it"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-622"
+code = 622
+name = "Snapshot or restore in evaluation"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_hint = "restore is discovery only"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-623"
+code = 623
+name = "Foil beats reference"
+family = "GYM-VERIFY"
+owner = "§26.16"
+fix_hint = "harness defect"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-624"
+code = 624
+name = "Interpreter limit"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym artifact compile <src>"
+fix_hint = "`fdcare gym artifact compile <src>` / \"`what` names the limit and value\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-625"
+code = 625
+name = "Request key reused with a changed d…"
+family = "GYM-STALE"
+owner = "§26.16"
+fix_cmd = "fdcare gym status"
+fix_hint = "`fdcare gym status` or `fdcare gym campaign list`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-626"
+code = 626
+name = "Campaign not open, or closed"
+family = "GYM-STALE"
+owner = "§26.16"
+fix_cmd = "fdcare gym status"
+fix_hint = "`fdcare gym status` or `fdcare gym campaign list`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-627"
+code = 627
+name = "Stale quote"
+family = "GYM-STALE"
+owner = "§26.16"
+fix_cmd = "fdcare gym estimate --artifact D --task T"
+fix_hint = "`fdcare gym estimate --artifact D --task T`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-630"
+code = 630
+name = "Verb-written state field lacks a te…"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "tag the field"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-631"
+code = 631
+name = "Rival not in the frozen library"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym slate show"
+fix_hint = "`fdcare gym slate show` / \"name a rival from the frozen library\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-632"
+code = 632
+name = "Candidate lineage matches a frozen…"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "a frozen rival is never a candidate (PX-DC-30)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-633"
+code = 633
+name = "Context outside the certificate's t…"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym receipt show <REQ>"
+fix_hint = "`fdcare gym receipt show <REQ>` / \"names the support\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-634"
+code = 634
+name = "Slate's BL-2 fails the lawful check"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "§24 GATE-LAW-LAWFUL-BL2"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-635"
+code = 635
+name = "RequirementInfeasible"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "the task family is re-specified (§24)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-636"
+code = 636
+name = "Reserved-act row has no generated a…"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "the act stays reserved"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-637"
+code = 637
+name = "Score reads SimFold, GAAP or a tax…"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "S reads cash and harness marks only"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-638"
+code = 638
+name = "Task registers no rival lawful cont…"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "the task contract adds one (ADR-GYM-05)"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-639"
+code = 639
+name = "Inference contract or manifest miss…"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_cmd = "fdcare gym task show <T>"
+fix_hint = "`fdcare gym task show <T>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-640"
+code = 640
+name = "Equivalent resubmission inside the…"
+family = "GYM-STALE"
+owner = "§26.16"
+fix_cmd = "fdcare act status <H-…>"
+fix_hint = "`fdcare act status <H-…>` / \"wait out the window\""
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-641"
+code = 641
+name = "Slate, rivals or lineage changed af…"
+family = "GYM-STALE"
+owner = "§26.16"
+fix_cmd = "fdcare gym campaign list"
+fix_hint = "`fdcare gym campaign list`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-643"
+code = 643
+name = "Model call inside confirmation"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_hint = "confirmation makes 0 model calls; compile first"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-644"
+code = 644
+name = "Operator-to-operator channel in a l…"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_hint = "league worlds have no operator channel"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-645"
+code = 645
+name = "Strategic call outside a registered…"
+family = "GYM-SAFE"
+owner = "§26.16"
+fix_hint = "registered events only (ADR-GYM-17)"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-647"
+code = 647
+name = "Mark oracle shares the candidate's…"
+family = "GYM-VERIFY"
+owner = "§26.16"
+fix_hint = "harness defect"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-648"
+code = 648
+name = "Exactly-once cash/mark check failed"
+family = "GYM-VERIFY"
+owner = "§26.16"
+fix_hint = "harness defect"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-649"
+code = 649
+name = "Determinism-class replay mismatch"
+family = "GYM-VERIFY"
+owner = "§26.16"
+fix_cmd = "fdcare doctor --component pins"
+fix_hint = "`fdcare doctor --component pins`"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-650"
+code = 650
+name = "Decomposed certificate disabled by…"
+family = "GYM-DOMAIN"
+owner = "§26.16"
+fix_hint = "the whole-company full-rung route is selected"
+recovery = "Terminal"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-700"
+code = 700
+name = "UnknownAttributeNoNumber"
+family = "ATLAS"
+owner = "§13.6"
+fix_cmd = "fdcare atlas gaps --attr <a>"
+fix_hint = "`fdcare atlas gaps --attr <a>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-701"
+code = 701
+name = "SilentMerge"
+family = "ATLAS"
+owner = "§13.6"
+fix_cmd = "fdcare atlas sameas propose <a> <b> --evidence <ref>"
+fix_hint = "`fdcare atlas sameas propose <a> <b> --evidence <ref>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-702"
+code = 702
+name = "NonOpaqueJoinKey"
+owner = "§13.6, §32.7"
+superseded_by = 254
+fix_hint = "NonOpaqueJoinKey retired; §32's 254 (exit 7)"
+status = "tombstoned"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-703"
+code = 703
+name = "MixedRoutingLanes"
+family = "ATLAS"
+owner = "§13.6"
+fix_cmd = "fdcare atlas catchment show <def> --lane O"
+fix_hint = "`fdcare atlas catchment show <def> --lane O`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-704"
+code = 704
+name = "RoutingLaneOutOfCoverage"
+family = "ATLAS"
+owner = "§13.6"
+fix_cmd = "fdcare atlas catchment show <def> --lane O"
+fix_hint = "`fdcare atlas catchment show <def> --lane O`"
+recovery = "CapabilityUnavailable"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-705"
+code = 705
+name = "CatchmentDefMismatch"
+family = "ATLAS"
+owner = "§13.6"
+fix_cmd = "fdcare atlas catchment diff <a> <b>"
+fix_hint = "`fdcare atlas catchment diff <a> <b>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-706"
+code = 706
+name = "ArchetypeTransferUnclassed"
+family = "ATLAS"
+owner = "§13.6"
+fix_cmd = "fdcare atlas node show <site>"
+fix_hint = "`fdcare atlas node show <site>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-707"
+code = 707
+name = "UnregisteredSiteFilter"
+family = "ATLAS"
+owner = "§13.6"
+fix_cmd = "fdcare atlas rules list"
+fix_hint = "`fdcare atlas rules list`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-708"
+code = 708
+name = "OrgIdentifierSiteMerge"
+family = "ATLAS"
+owner = "§13.6"
+fix_cmd = "fdcare atlas relation show <site>"
+fix_hint = "`fdcare atlas relation show <site>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-709"
+code = 709
+name = "RoutingUseUnqualified"
+family = "ATLAS"
+owner = "§13.6"
+fix_cmd = "fdcare atlas lane show <lane> --use <u>"
+fix_hint = "`fdcare atlas lane show <lane> --use <u>`"
+recovery = "CapabilityUnavailable"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-720"
+code = 720
+name = "OutsideOptionOmitted"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand share show --def <h>"
+fix_hint = "`fdcare demand share show --def <h>` / \"keep A₀\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-721"
+code = 721
+name = "StaleLaneAsCurrent"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand lanes"
+fix_hint = "`fdcare demand lanes` / \"render `Stale` with last release\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-722"
+code = 722
+name = "ShareSupportTooFine"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand share show --def <h> --support cluster"
+fix_hint = "`fdcare demand share show --def <h> --support cluster`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-723"
+code = 723
+name = "DemandSupportRefused"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand show --geo G --basis B"
+fix_hint = "`fdcare demand show --geo G --basis B` / \"project shares\""
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-724"
+code = 724
+name = "MixLawfulnessUnknown"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare rules show --jur J"
+fix_hint = "`fdcare rules show --jur J`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-725"
+code = 725
+name = "VintageUnnamed"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand vintage list"
+fix_hint = "`fdcare demand vintage list`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-726"
+code = 726
+name = "ExposureVintageMismatch"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand show --geo G"
+fix_hint = "`fdcare demand show --geo G`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-727"
+code = 727
+name = "IncoherentCountDraw"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand spawn check <w>"
+fix_hint = "`fdcare demand spawn check <w>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-728"
+code = 728
+name = "ReliabilityRuleUnnamed"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand vintage list"
+fix_hint = "`fdcare demand vintage list`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-729"
+code = 729
+name = "BenchmarkDenominatorUndeclared"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand benchmark list"
+fix_hint = "`fdcare demand benchmark list`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-740"
+code = 740
+name = "SpawnFieldMismatch"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand spawn --field <d>"
+fix_hint = "`fdcare demand spawn --field <d>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-741"
+code = 741
+name = "SpawnOutsideEnvelope"
+family = "DEMAND"
+owner = "§14.6"
+fix_cmd = "fdcare demand spawn check <w>"
+fix_hint = "`fdcare demand spawn check <w>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-750"
+code = 750
+name = "ConsumedUnitReused"
+family = "REMAINS"
+owner = "§15.6"
+fix_cmd = "fdcare custody lineage <unit>"
+fix_hint = "`fdcare custody lineage <unit>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-751"
+code = 751
+name = "UnauthorizedRemainsSplit"
+family = "REMAINS"
+owner = "§15.6"
+fix_cmd = "fdcare act packet <unit> RemainsDivision"
+fix_hint = "`fdcare act packet <unit> RemainsDivision`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-752"
+code = 752
+name = "UnauthorizedCommingling"
+family = "REMAINS"
+owner = "§15.6"
+fix_cmd = "fdcare custody lineage <unit>"
+fix_hint = "`fdcare custody lineage <unit>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-753"
+code = 753
+name = "UnitRecipientMismatch"
+family = "REMAINS"
+owner = "§15.6"
+fix_cmd = "fdcare custody units --decedent <key>"
+fix_hint = "`fdcare custody units --decedent <key>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-754"
+code = 754
+name = "LineageIncomplete"
+family = "REMAINS"
+owner = "§15.6"
+fix_cmd = "fdcare custody lineage <unit>"
+fix_hint = "`fdcare custody lineage <unit>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-755"
+code = 755
+name = "DispositionHazardUnresolved"
+family = "REMAINS"
+owner = "§15.6"
+fix_cmd = "fdcare eligibility show <unit> --equipment E"
+fix_hint = "`fdcare eligibility show <unit> --equipment E`"
+recovery = "RequestHumanAct"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-756"
+code = 756
+name = "ContinuityPacketExpired"
+family = "REMAINS"
+owner = "§15.6"
+fix_cmd = "fdcare custody continuity export --site S"
+fix_hint = "`fdcare custody continuity export --site S`"
+recovery = "RefreshSnapshot"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-770"
+code = 770
+name = "SwapAcknowledgmentMissing"
+family = "OPS-COORD"
+owner = "§16.11"
+fix_cmd = "fdcare ops replan show <proposal>"
+fix_hint = "`fdcare ops replan show <proposal>`"
+recovery = "ProduceEvidence"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-771"
+code = 771
+name = "InProgressWorkDisplaced"
+family = "OPS-COORD"
+owner = "§16.11"
+fix_cmd = "fdcare ops replan show <proposal>"
+fix_hint = "`fdcare ops replan show <proposal>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"
+
+[[refusal]]
+id = "FDCARE-REF-772"
+code = 772
+name = "AllocationRuleUnregistered"
+family = "OPS-COORD"
+owner = "§16.11"
+fix_cmd = "fdcare ops aid show <agreement>"
+fix_hint = "`fdcare ops aid show <agreement>`"
+recovery = "ReviseRequest"
+status = "active"
+milestone = "M0"

@@ -1,0 +1,12 @@
+# Reserved-act registry (App. H.4, FMT-RESACT-1; owners §27 schema, §24 basis, §26 persona).
+# Protected registry (App. H.1): CODEOWNERS human approval required for edits.
+# BD-007 creates the [meta] header with empty body; BD-008 seeds the 41 Appendix J rows.
+# Missing row resolves Indeterminate => reserved (ADJ-2, INV-P8).
+
+[meta]
+schema = "fdcare.reserved_acts/1"
+format = "FMT-RESACT-1"
+owner = "§27.4"
+edit = "curated"
+milestone = "M0"
+digest = "ad83a918a64347d5a8bdb516cacb04ed95e59ffc912e91ac826d63c5418b7630"

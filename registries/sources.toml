@@ -1,0 +1,1888 @@
+# Public-data source registry (App. H.7, §32.3; mirrors R6_public_data_catalog.csv, E370).
+# T3 / Excluded rows deterministically generate `registries/excluded_sources.toml` (FDCARE-REF-257).
+
+[meta]
+schema = "fdcare.sources/1"
+owner = "§32.3"
+edit = "curated"
+milestone = "M0"
+digest = "37380e5f4f5da40a63fa924299f48e7512b40841184d83f9e4f530cf566f8b60"
+
+[[source]]
+id = "1.01"
+name = "CDC WONDER Underlying/Multiple Cause final"
+publisher = "CDC NCHS"
+tier = "T1"
+disposition = "Admitted"
+access = "web query; API national only"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.02"
+name = "CDC WONDER Provisional Mortality"
+publisher = "CDC NCHS"
+tier = "T1"
+disposition = "Admitted"
+access = "web query"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.03"
+name = "NCHS VSRR quarterly provisional (archived 2026-11-18) + data.cdc.gov 489q-934x, y5bj-9g5w, muzy-jte6, 9dzk-mvmi"
+publisher = "CDC NCHS"
+tier = "T0"
+disposition = "Admitted"
+access = "Socrata"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.04"
+name = "ViSER Vital Statistics Early Release"
+publisher = "CDC NCHS"
+tier = "T0"
+disposition = "Admitted"
+access = "dashboard"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.05"
+name = "NCHS Data Brief 548 / VSRR 44 headline deaths"
+publisher = "CDC NCHS"
+tier = "T0"
+disposition = "Admitted"
+access = "PDF/HTML"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.06"
+name = "US Life Tables 2024 (NVSR 75-5)"
+publisher = "CDC NCHS"
+tier = "T0"
+disposition = "Admitted"
+access = "download"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.07"
+name = "NCHS public-use mortality microdata"
+publisher = "CDC NCHS"
+tier = "T1"
+disposition = "Admitted"
+access = "download; restricted geo via DUA"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.08"
+name = "CDC WONDER Natality/Fetal deaths"
+publisher = "CDC NCHS"
+tier = "T1"
+disposition = "Admitted"
+access = "web query"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.09"
+name = "Census PEP Vintage 2025 county characteristics (cc-est2025)"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.10"
+name = "Census 2023 National Population Projections"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.11"
+name = "American Community Survey 2025 1-yr / 5-yr"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "API (key) / bulk"
+verification = "V/P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.12"
+name = "IPUMS NHGIS"
+publisher = "IPUMS / Univ. of Minnesota"
+tier = "T3"
+disposition = "Excluded"
+access = "registration; API"
+verification = "V"
+exclusion_ground = "LicenceRequired"
+exclusion_basis = "Licence forbids redistribution without written permission (App. F.3, E363)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.13"
+name = "SSA OACT period/cohort life tables; Trustees Report"
+publisher = "SSA"
+tier = "T0"
+disposition = "Admitted"
+access = "download (403 to bots)"
+verification = "U"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.14"
+name = "SOA Quarterly Mortality Monitoring Report"
+publisher = "Society of Actuaries"
+tier = "T2"
+disposition = "Admitted"
+access = "PDF"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.20"
+name = "StatCan 13-10-0708-01 Deaths by month"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS API / CSV"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.21"
+name = "StatCan 13-10-0710-01 Mortality rates by age group"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.22"
+name = "StatCan 13-10-0768-01 Provisional weekly deaths"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.23"
+name = "StatCan 13-10-0707/0715/0711 place of death etc."
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.24"
+name = "StatCan 17-10-0005-01 Population estimates July 1"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.25"
+name = "StatCan 17-10-0152/0155/0148 CD/CSD/CMA population"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.26"
+name = "StatCan 17-10-0057-01 Projections 2025-2075"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.27"
+name = "StatCan 17-10-0162-01 CD/CSD projections 2025-2050"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.28"
+name = "StatCan 13-10-0837 complete life tables"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.29"
+name = "StatCan 13-10-0386/0387 coroner-investigated deaths"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.30"
+name = "US Religion Census 2020"
+publisher = "ASARB"
+tier = "T2"
+disposition = "Admitted"
+access = "download"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "1.31"
+name = "ARDA RCMSCY20 county file"
+publisher = "ARDA"
+tier = "T2"
+disposition = "Admitted"
+access = "download"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.01"
+name = "County Business Patterns 2023 (+ZIP detail)"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.02"
+name = "QCEW"
+publisher = "BLS"
+tier = "T0"
+disposition = "Admitted"
+access = "CSV API"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.03"
+name = "OEWS May 2025 (SOC 11-9171, 39-4031, 39-4011, 39-4012, 39-4021)"
+publisher = "BLS"
+tier = "T0"
+disposition = "Admitted"
+access = "API"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.04"
+name = "CPI Funeral expenses CUUR0000SEGD02"
+publisher = "BLS"
+tier = "T0"
+disposition = "Admitted"
+access = "API"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.05"
+name = "PPI burial caskets PCU339995339995 / WPU159101; burial vaults PCU32739032739013"
+publisher = "BLS"
+tier = "T0"
+disposition = "Admitted"
+access = "API"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.06"
+name = "Nonemployer Statistics 2024"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.07"
+name = "SUSB 2022"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.08"
+name = "Economic Census 2022 (NAICS 8122 product lines)"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "data.census.gov/API"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.09"
+name = "Annual Integrated Economic Survey 2024"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "data.census.gov"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.10"
+name = "BEA PCE Funeral and burial services (NIPA 2.4.5U)"
+publisher = "BEA"
+tier = "T0"
+disposition = "Admitted"
+access = "iTable/API key"
+verification = "U"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.11"
+name = "Canadian Business Counts June 2026 (33-10-1174/1175)"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "2.12"
+name = "StatCan personal services survey 21-10-0108/0109"
+publisher = "Statistics Canada"
+tier = "T1"
+disposition = "Admitted"
+access = "WDS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.01"
+name = "NY DOS Public Cemetery Corporations / Locations"
+publisher = "NY Department of State"
+tier = "T1"
+disposition = "Admitted"
+access = "Socrata"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.02"
+name = "NY DOH registered mortuary facilities"
+publisher = "NY Department of Health"
+tier = "T2"
+disposition = "Admitted"
+access = "ArcGIS REST"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.03"
+name = "TX TFSC annual crematory report list"
+publisher = "Texas Funeral Service Commission"
+tier = "T2"
+disposition = "Admitted"
+access = "PDF"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.04"
+name = "TX TFSC licence lookup + $35 mailing list"
+publisher = "Texas Funeral Service Commission"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup; paid spreadsheet"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.05"
+name = "TX DOB Prepaid Funeral Contract Sellers (p576-5udu)"
+publisher = "Texas Department of Banking"
+tier = "T2"
+disposition = "Admitted"
+access = "Socrata / lookup"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.06"
+name = "IL IDFPR Professional Licensing (pzzh-kp68)"
+publisher = "Illinois IDFPR"
+tier = "T1-SA"
+disposition = "Admitted"
+access = "Socrata"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.07"
+name = "IL Comptroller PLACE licensee search"
+publisher = "Illinois Comptroller"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.08"
+name = "CT State Licenses and Credentials (ngch-56tr)"
+publisher = "CT DCP/DPH"
+tier = "T0"
+disposition = "Admitted"
+access = "Socrata"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.09"
+name = "CO DORA Professional and Occupational Licenses (7s5z-vewr)"
+publisher = "Colorado DORA"
+tier = "T0"
+disposition = "Admitted"
+access = "Socrata"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.10"
+name = "CA DCA Licensee Lists + search (Cemetery and Funeral Bureau)"
+publisher = "California DCA"
+tier = "T2"
+disposition = "Admitted"
+access = "bulk lists / lookup"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.11"
+name = "FL DFS Division of Funeral, Cemetery and Consumer Services search"
+publisher = "Florida DFS"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup; lists on request"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.12"
+name = "PA State Board of Funeral Directors (PALS)"
+publisher = "Pennsylvania DOS"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.13"
+name = "OH Board of Embalmers and Funeral Directors (eLicense)"
+publisher = "Ohio"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.14"
+name = "GA Secretary of State Cemeteries Division / Board of Funeral Service"
+publisher = "Georgia SOS"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.15"
+name = "NC Board of Funeral Service licensee lookup; cremation portal"
+publisher = "NCBFS"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup; records request"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.16"
+name = "MI LARA mortuary science / cemetery"
+publisher = "Michigan LARA"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup (MiCLEAR)"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.17"
+name = "NJ Cemetery Board / Mortuary Science"
+publisher = "NJ Division of Consumer Affairs"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.18"
+name = "WA DOL Funeral and Cemetery Board"
+publisher = "Washington DOL"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup; county counts a2n7-rij5"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.19"
+name = "AZ ADHS funeral licensing; AZ Dept of Real Estate public database"
+publisher = "Arizona ADHS / ADRE"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup"
+verification = "V/P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.20"
+name = "MO Office of Endowed Care Cemeteries / Embalmers board (downloads)"
+publisher = "Missouri Division of Professional Registration"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup + downloads"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.21"
+name = "OR Mortuary and Cemetery Board licensing actions"
+publisher = "Oregon MCB"
+tier = "T2"
+disposition = "Admitted"
+access = "PDF"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.22"
+name = "MN MDH Mortuary Science roster"
+publisher = "Minnesota MDH"
+tier = "T1"
+disposition = "Admitted"
+access = "roster search"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.30"
+name = "Bereavement Authority of Ontario public register + annual report"
+publisher = "BAO"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup; PDF report"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.31"
+name = "Consumer Protection BC licence search"
+publisher = "Consumer Protection BC"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup (CAPTCHA)"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.32"
+name = "Saskatchewan FCSCS directory; FCAA411"
+publisher = "FCSCS / FCAA"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.33"
+name = "Alberta Funeral Services Regulatory Board"
+publisher = "AFSRB"
+tier = "T2"
+disposition = "Admitted"
+access = "lookup (403)"
+verification = "U"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "3.34"
+name = "Quebec MSSS funeral permits"
+publisher = "MSSS Quebec"
+tier = "T2"
+disposition = "Admitted"
+access = "not found"
+verification = "U"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.01"
+name = "USGS GNIS 2021 archive (Cemetery class)"
+publisher = "USGS/BGN"
+tier = "T0"
+disposition = "Admitted"
+access = "S3 bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.02"
+name = "USGS National Structures Dataset - Cemeteries"
+publisher = "USGS TNM"
+tier = "T0"
+disposition = "Admitted"
+access = "REST / S3"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.03"
+name = "OpenStreetMap landuse=cemetery / grave_yard / funeral_directors / crematorium"
+publisher = "OSM contributors via Geofabrik/Overpass"
+tier = "T1-SA"
+disposition = "Admitted"
+access = "bulk PBF; Overpass"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.04"
+name = "HIFLD Open (retired Aug 2025; DataLumos archive)"
+publisher = "DHS CISA / Data Rescue Project"
+tier = "T0"
+disposition = "Admitted"
+access = "archive"
+verification = "V/U"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.05"
+name = "VA NCA facts and grants"
+publisher = "VA NCA"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.06"
+name = "VA NCA Gravesite Locator dataset (3u66-fxug)"
+publisher = "VA"
+tier = "T0"
+disposition = "Admitted"
+access = "Socrata"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.07"
+name = "VA cemeteries address/burial space (53xn-r2pz)"
+publisher = "VA"
+tier = "T0"
+disposition = "Admitted"
+access = "Socrata"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.08"
+name = "NPS national cemeteries"
+publisher = "NPS"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.09"
+name = "ABMC burial database"
+publisher = "ABMC"
+tier = "T0"
+disposition = "Admitted"
+access = "lookup"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.10"
+name = "Canadian Geographical Names Database"
+publisher = "NRCan"
+tier = "T1"
+disposition = "Admitted"
+access = "bulk/API"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.11"
+name = "NRCan CanVec Manmade Features (cemeteries)"
+publisher = "NRCan"
+tier = "T1"
+disposition = "Admitted"
+access = "FTP / WMS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.12"
+name = "Veterans Affairs Canada CVWM / Last Post Fund"
+publisher = "VAC / LPF"
+tier = "T3"
+disposition = "Excluded"
+access = "lookup"
+verification = "P"
+exclusion_ground = "PolicyForbidden"
+exclusion_basis = "Restrictive VAC terms; manual benefits context only (App. F.3, E367)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.13"
+name = "Commonwealth War Graves Commission"
+publisher = "CWGC"
+tier = "T3"
+disposition = "Excluded"
+access = "lookup"
+verification = "V"
+exclusion_ground = "LicenceRequired"
+exclusion_basis = "Non-commercial use restriction (App. F.3, E367)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.14"
+name = "Texas Historical Commission Atlas Cemeteries"
+publisher = "THC"
+tier = "T1"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.15"
+name = "Florida FGDL GC_CEMETERY/GC_CEMETERYBND DEC24"
+publisher = "UF GeoPlan / FGDL"
+tier = "T2"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.16"
+name = "Overture Maps places"
+publisher = "Overture Maps Foundation"
+tier = "T1"
+disposition = "Admitted"
+access = "S3/Azure GeoParquet"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.17"
+name = "TIGER/Line 2026 roads"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.18"
+name = "OSRM / Valhalla / openrouteservice / GraphHopper"
+publisher = "open-source projects"
+tier = "T0"
+disposition = "Admitted"
+access = "self-host"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "4.19"
+name = "Census 2020 centers of population; Census Geocoder"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk / API"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.01"
+name = "FEMA NFHL"
+publisher = "FEMA"
+tier = "T0"
+disposition = "Admitted"
+access = "MSC download / WMS / REST"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.02"
+name = "NRCS SSURGO via Soil Data Access"
+publisher = "USDA NRCS"
+tier = "T0"
+disposition = "Admitted"
+access = "SQL REST"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.03"
+name = "gSSURGO"
+publisher = "USDA NRCS"
+tier = "T0"
+disposition = "Admitted"
+access = "download"
+verification = "U"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.04"
+name = "USGS Water Data OGC API (groundwater)"
+publisher = "USGS"
+tier = "T0"
+disposition = "Admitted"
+access = "OGC API"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.05"
+name = "NOAA 1991-2020 Climate Normals"
+publisher = "NOAA NCEI"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.06"
+name = "GHCN-Daily frozen-ground elements"
+publisher = "NOAA NCEI"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.07"
+name = "USGS 3DEP lidar / S1M"
+publisher = "USGS"
+tier = "T0"
+disposition = "Admitted"
+access = "TNM/S3"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.08"
+name = "Regrid parcels"
+publisher = "Regrid (commercial)"
+tier = "T3"
+disposition = "Excluded"
+access = "licensed"
+verification = "V"
+exclusion_ground = "LicenceRequired"
+exclusion_basis = "Commercial terms forbid redistribution and AI training (App. F.3, E368)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.09"
+name = "Wisconsin Statewide Parcel Map V12 (example free statewide parcels)"
+publisher = "WI SCO / DOA"
+tier = "T1"
+disposition = "Admitted"
+access = "bulk/REST"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.10"
+name = "NRCan HRDEM (CanElevation)"
+publisher = "NRCan"
+tier = "T1"
+disposition = "Admitted"
+access = "STAC/COG"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.11"
+name = "Soil Landscapes of Canada v3.2"
+publisher = "AAFC"
+tier = "T1"
+disposition = "Admitted"
+access = "download"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.12"
+name = "Canada Flood Map Inventory"
+publisher = "NRCan"
+tier = "T1"
+disposition = "Admitted"
+access = "FTP"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "5.13"
+name = "ParcelMap BC Parcel Fabric"
+publisher = "BC LTSA / DataBC"
+tier = "T1"
+disposition = "Admitted"
+access = "bulk/WMS/WFS"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.01"
+name = "EPA ECHO (REST, Exporter, ICIS-Air)"
+publisher = "US EPA"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk/REST"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.02"
+name = "EPA FRS"
+publisher = "US EPA"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V/P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.03"
+name = "AP-42 (no crematory section; legacy ch13/s06 folder)"
+publisher = "US EPA"
+tier = "T0"
+disposition = "Admitted"
+access = "FTP"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.04"
+name = "EPA 2020 NEI TSD Section 29 Cremation"
+publisher = "US EPA"
+tier = "T0"
+disposition = "Admitted"
+access = "PDF"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.05"
+name = "OSWI 40 CFR 60 Subpart EEEE"
+publisher = "US EPA"
+tier = "T0"
+disposition = "Admitted"
+access = "eCFR"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.06"
+name = "TCEQ PBR 106.494 crematories"
+publisher = "TCEQ"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.07"
+name = "NY DEC 6 NYCRR Subpart 219-4 crematories"
+publisher = "NY DEC"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML/PDF"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.08"
+name = "SCAQMD FIND / PA DEP eFACTS / SDAPCD / Ohio GP 23.1 / CT DEEP"
+publisher = "air agencies"
+tier = "T1"
+disposition = "Admitted"
+access = "lookup/PDF"
+verification = "V/P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.09"
+name = "OSHA establishment search"
+publisher = "OSHA"
+tier = "T0"
+disposition = "Admitted"
+access = "lookup"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.10"
+name = "DOL Open Data Portal API v4 (OSHA tables)"
+publisher = "US DOL"
+tier = "T0"
+disposition = "Admitted"
+access = "API (free key)"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.11"
+name = "Canada NPRI"
+publisher = "ECCC"
+tier = "T1"
+disposition = "Admitted"
+access = "bulk"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "6.12"
+name = "Ontario ERO crematorium ECA notices"
+publisher = "Ontario MECP"
+tier = "T1"
+disposition = "Admitted"
+access = "HTML"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.01"
+name = "SEC EDGAR APIs + full-text search"
+publisher = "US SEC"
+tier = "T0"
+disposition = "Admitted"
+access = "API (10 req/s, declared UA)"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.02"
+name = "Service Corporation International 10-Q/8-K"
+publisher = "SCI (CIK 89089)"
+tier = "T0"
+disposition = "Admitted"
+access = "EDGAR"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.03"
+name = "Carriage Services 10-Q/8-K"
+publisher = "Carriage (CIK 1016281)"
+tier = "T0"
+disposition = "Admitted"
+access = "EDGAR"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.04"
+name = "Matthews International"
+publisher = "Matthews (CIK 63296)"
+tier = "T0"
+disposition = "Admitted"
+access = "EDGAR"
+verification = "V/P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.05"
+name = "Security National Financial"
+publisher = "SNFCA (CIK 318673)"
+tier = "T0"
+disposition = "Admitted"
+access = "EDGAR"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.06"
+name = "StoneMor (historical, deregistered 2022)"
+publisher = "StoneMor (CIK 1753886)"
+tier = "T0"
+disposition = "Admitted"
+access = "EDGAR"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.07"
+name = "SEDAR+"
+publisher = "CSA"
+tier = "T3"
+disposition = "Excluded"
+access = "web (no scraping)"
+verification = "V/P"
+exclusion_ground = "PolicyForbidden"
+exclusion_basis = "Restrictive CSA terms prohibit automated scraping (App. F.3, E368)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.08"
+name = "IRS Form 990 e-file XML"
+publisher = "IRS"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.09"
+name = "IRS EO BMF extract"
+publisher = "IRS"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.10"
+name = "IRS Data Book Table 2-6 FY2025"
+publisher = "IRS SOI"
+tier = "T0"
+disposition = "Admitted"
+access = "XLSX"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.11"
+name = "ProPublica Nonprofit Explorer API v2"
+publisher = "ProPublica"
+tier = "T2"
+disposition = "Admitted"
+access = "API"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.12"
+name = "CRA List of Charities / T3010 open data"
+publisher = "CRA"
+tier = "T1"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "7.13"
+name = "Census of Governments 2022 special districts"
+publisher = "US Census Bureau"
+tier = "T0"
+disposition = "Admitted"
+access = "bulk"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "8.01"
+name = "FTC Funeral Rule page; ANPR 2022; PRA notices 2026"
+publisher = "FTC"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML/FR"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "8.02"
+name = "FTC undercover phone sweep report (2024)"
+publisher = "FTC"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "8.03"
+name = "California B&P Code 7685 online GPL"
+publisher = "California Legislature"
+tier = "T2"
+disposition = "Admitted"
+access = "statute; manual sample"
+verification = "V/P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "8.04"
+name = "Funeral Consumers Alliance affiliate price surveys"
+publisher = "FCA affiliates"
+tier = "T2"
+disposition = "Admitted"
+access = "PDF/HTML"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "8.05"
+name = "Consumer Federation of America funeral reports"
+publisher = "CFA"
+tier = "T2"
+disposition = "Admitted"
+access = "PDF"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "8.06"
+name = "VA burial allowance rates"
+publisher = "VA"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "8.07"
+name = "VA NCA burial and memorial benefits"
+publisher = "VA NCA"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML"
+verification = "V/P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "8.08"
+name = "SSA lump-sum death payment (CRS R43637; SSA Supplement 6.D9)"
+publisher = "CRS / SSA"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML/PDF"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "8.09"
+name = "POMS SI 01130.410 burial funds exclusion"
+publisher = "SSA"
+tier = "T0"
+disposition = "Admitted"
+access = "HTML"
+verification = "V/P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.01"
+name = "NFDA statistics and Cremation & Burial Report"
+publisher = "NFDA"
+tier = "T2"
+disposition = "Admitted"
+access = "HTML; report $175 non-members"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.02"
+name = "CANA industry statistics"
+publisher = "CANA"
+tier = "T2"
+disposition = "Admitted"
+access = "HTML; full report members"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.03"
+name = "NOR legal-status tracker"
+publisher = "Earth Funeral (commercial)"
+tier = "T2"
+disposition = "Admitted"
+access = "HTML"
+verification = "P"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.04"
+name = "Alkaline Hydrolysis Regulation by State (10/14/24)"
+publisher = "NFDA"
+tier = "T2"
+disposition = "Admitted"
+access = "PDF"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.05"
+name = "Find a Grave"
+publisher = "Ancestry"
+tier = "T3"
+disposition = "Excluded"
+access = "no automated access"
+verification = "V"
+exclusion_ground = "PolicyForbidden"
+exclusion_basis = "ToS prohibits bots; robots.txt blocks AI (ai-train=no) (App. F.3, E356)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.06"
+name = "BillionGraves"
+publisher = "BillionGraves"
+tier = "T3"
+disposition = "Excluded"
+access = "-"
+verification = "U"
+exclusion_ground = "PolicyForbidden"
+exclusion_basis = "Restrictive ToS (HTTP 403); memorial-scrape prohibition (App. F.3, E356)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.07"
+name = "FamilySearch"
+publisher = "FamilySearch"
+tier = "T3"
+disposition = "Excluded"
+access = "personal use only"
+verification = "V"
+exclusion_ground = "PolicyForbidden"
+exclusion_basis = "Personal-use-only terms; no bulk download or scraping (App. F.3, E356)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.08"
+name = "NTIS Limited Access Death Master File"
+publisher = "NTIS / SSA"
+tier = "T3"
+disposition = "Excluded"
+access = "certified subscription"
+verification = "V"
+exclusion_ground = "PolicyForbidden"
+exclusion_basis = "Decedent records; certification under 15 CFR 1110 (App. F.3, E356)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.09"
+name = "Google Trends API (alpha) / pytrends (archived)"
+publisher = "Google"
+tier = "T2"
+disposition = "Admitted"
+access = "alpha pilot"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.10"
+name = "NHTSA vPIC VIN decoder"
+publisher = "NHTSA"
+tier = "T0"
+disposition = "Admitted"
+access = "API; DB download"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.11"
+name = "NY DMV Vehicle Registrations (w4pv-hbkt)"
+publisher = "NY DMV"
+tier = "T1"
+disposition = "Admitted"
+access = "Socrata"
+verification = "V"
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "9.12"
+name = "Association member directories (NFDA, ICCFA, SIFH, CANA, FSAC)"
+publisher = "associations"
+tier = "T3"
+disposition = "Excluded"
+access = "web"
+verification = "U"
+exclusion_ground = "LicenceRequired"
+exclusion_basis = "Copyrighted association directories (NFDA/ICCFA/CANA/FSAC); spot only (App. F.3, E368)."
+fact = true
+anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
