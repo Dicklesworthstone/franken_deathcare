@@ -1500,6 +1500,24 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "freeze-formats" => {
+            let (exit_code, stdout, stderr) =
+                crate::formats::execute_freeze_formats_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "formats" => {
+            let (exit_code, stdout, stderr) =
+                crate::formats::execute_formats_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "tape-register" => {
             let (exit_code, stdout, stderr) =
                 crate::tape::execute_tape_register_subcommand(&args[1..], repo_root);

@@ -1544,6 +1544,27 @@ pub fn check_frozen_formats(
     let mut ledger_sink = VecFormatTraceSink::new();
 
     for row in &rows {
+        let expected_h1_status = match row.freeze_status.as_str() {
+            "frozen" => Some("active"),
+            "pending" | "draft" => Some("proposed"),
+            _ => None,
+        };
+        if let Some(exp_status) = expected_h1_status
+            && row.status != exp_status
+        {
+            return Err(finish_err(
+                &mut logs,
+                FormatFreezeViolation::new(
+                    &row.id,
+                    "formats.registry.h1_status",
+                    8,
+                    format!(
+                        "App. H.1 status mismatch on '{}' (freeze_status='{}'): got status='{}', expected '{exp_status}' (active|proposed|tombstoned)",
+                        row.id, row.freeze_status, row.status
+                    ),
+                ),
+            ));
+        }
         match row.freeze_status.as_str() {
             "frozen" => {
                 if let Err(err) = check_migration_requirement(row, &migrations) {
@@ -2673,5 +2694,29 @@ mod tests {
     #[test]
     fn unit_xtask_formats_scalar_fixtures_pass() {
         verify_bd034_scalar_fixtures().expect("all BD-034 FMT-SCALAR-1 fixtures must pass");
+    }
+
+    #[test]
+    fn unit_xtask_formats_non_h1_row_status_fails_check() {
+        let sb = clone_repo_for_format_check("bad-h1-status");
+        let rpath = sb.join(FORMATS_REGISTRY_RELPATH);
+        let rraw = fs::read_to_string(&rpath).expect("read formats.toml");
+        let mutated = rraw.replacen(
+            "freeze_status = \"pending\"\nstatus = \"proposed\"",
+            "freeze_status = \"pending\"\nstatus = \"pending\"",
+            1,
+        );
+        assert_ne!(mutated, rraw, "must mutate one pending row status");
+        let recomputed = recompute_registry_digest(&mutated);
+        fs::write(&rpath, recomputed).expect("write mutated formats.toml");
+
+        let opts = FreezeFormatsOptions {
+            run_fuzzers: false,
+            ..Default::default()
+        };
+        let err = check_frozen_formats(&sb, &opts)
+            .expect_err("non-H.1 status = \"pending\" must fail freeze-formats check");
+        assert_eq!(err.rule, "formats.registry.h1_status");
+        let _ = fs::remove_dir_all(&sb);
     }
 }
