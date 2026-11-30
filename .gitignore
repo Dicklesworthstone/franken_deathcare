@@ -53,3 +53,6 @@ credentials*.json
 
 # Empty git dir left by the Brenner bootstrap script (renamed so its files are tracked here)
 planning/brenner/.git.brenner-bootstrap/
+
+# bv (beads viewer) local config and caches
+.bv/

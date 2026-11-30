@@ -1,0 +1,11 @@
+fdc-program-upi.1.1	BD-002: Workspace: 10 M0 shells incl. xtask; ingest shell; toolchain
+fdc-program-upi.1.13	BD-012: Custody-cell LedgerWriter, hash chain, L-01
+fdc-program-upi.1.23	BD-022: Lifts L-02…L-04; origin archive, receipt
+fdc-program-upi.1.29	BD-027: Claim algebra NL-1…NL-20; L-05 lift
+fdc-program-upi.1.31	BD-029: Lexicon; 12 golden flags without setters
+fdc-program-upi.1.56	BD-054: Envelope FMT-ENV-1 with epistemic summary
+fdc-program-upi.1.57	BD-055: CLI, completions, robot-docs from `verbs.toml`
+fdc-program-upi.1.58	BD-056: Orientation: triage, next, capabilities, doctor
+fdc-program-upi.1.76	BD-308: M0 reads, §24: law and rules
+fdc-program-upi.1.77	BD-228: Access gaps, revisions, data rights, rule topics
+fdc-program-upi.1.96	BD-064: [H] M0 exit record; allowlist
