@@ -1751,16 +1751,12 @@ pub fn sha256_hex(data: &[u8]) -> String {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in msg.chunks_exact(64) {
+    let (blocks, _) = msg.as_chunks::<64>();
+    for block in blocks {
         let mut w = [0u32; 64];
-        for (idx, word) in w.iter_mut().take(16).enumerate() {
-            let base = idx * 4;
-            *word = u32::from_be_bytes([
-                chunk[base],
-                chunk[base + 1],
-                chunk[base + 2],
-                chunk[base + 3],
-            ]);
+        let (words, _) = block.as_chunks::<4>();
+        for (slot, bytes) in w.iter_mut().zip(words) {
+            *slot = u32::from_be_bytes(*bytes);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
