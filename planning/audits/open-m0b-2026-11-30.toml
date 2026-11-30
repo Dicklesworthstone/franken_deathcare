@@ -1,0 +1,121 @@
+# audit:open-m0b — further M0 OPEN rulings (BD-229, fdc-program-upi.1.78; plan §39.2)
+#
+# Checked by `python3 -I scripts/audit_open_m0b.py` (log: target/test-logs/open-m0b.jsonl).
+# The BLAKE3 of this file is pinned in open-m0b-2026-11-30.toml.b3; any edit requires a re-audit.
+
+schema = "audit-open-m0b/v1"
+bead = "fdc-program-upi.1.78"
+audit = "audit:open-m0b"
+milestone = "M0"
+ruler = "owner-delegate:FrostyBrook"
+ruler_basis = """The owner delegated all owner decisions to the orchestrating agent's judgement (recorded with \
+ODR-01..ODR-08; precedent: BD-018 audit:owner-m0). The owner is the sole owner of the project; no signature step \
+applies (ODR-08)."""
+scope = "No ruling in this record opens external distribution, Real deployment, or agent performance of a reserved act."
+
+# Each [[item]] carries the agent-prepared input (marked `prepared`, never `performed`) and the ruling made on it.
+# kind = "ruling": the ruler chose an answer; kind = "fail-closed-default": the plan's fail-closed default is adopted
+# verbatim. `source` pins the exact OPEN-register row the ruling answers, by BLAKE3 of the row's bytes.
+
+[[item]]
+id = "OPEN-DEMAND-6"
+date = "2026-11-30"
+question = "Which reliability threshold applies to a WONDER provisional cell, per source edition and measure?"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = [
+  "fewer-than-20-deaths rule for every edition",
+  "relative 95% CI-width criterion for every edition",
+  "read the criterion each edition states; Unknown when it states none",
+]
+default = "< 20 rule; `Unknown`"
+impact = "BD-222 (CDC adapter editions; flag and floor rules) implements the flag; no M0 gate has used a threshold yet."
+kind = "ruling"
+ruling = """Read the threshold from each WONDER source edition and record it on the edition. Editions before the \
+February 2026 release of 2024 final data apply the fewer-than-20-deaths rule; later editions apply the relative 95% \
+confidence-interval width criterion as that edition's help states it. An edition whose help states neither renders \
+the cell `Unknown`, never Reliable."""
+rationale = """CDC changed the criterion with the February 2026 release (plan §14 notes, R3-R04; E321 and C032 record \
+the earlier rule). Applying one rule to every edition would mislabel cells either side of the change, and the \
+default's < 20 rule alone would contradict the current edition's own flag. Unknown keeps an unstated edition fail-closed."""
+min_deaths_rule = 20
+rule_change_release = "2024 final data, February 2026"
+unstated_renders = "Unknown"
+consumers = ["fdc-program-upi.1.69"]
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-DEMAND-6 |"
+row_blake3 = "02309dd3382b6a23c1bc6b887f4da9ee4d89ae0c780038c5f0719e42a48d5fc8"
+
+[[item]]
+id = "OPEN-GYM-14"
+date = "2026-11-30"
+question = "What preregistered threshold bounds the sealer's timing and failure-status channel, and how are sealed families rotated?"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = [
+  "222 correct of 400 observations, yearly rotation (plan default)",
+  "a tighter threshold with more observations per arm",
+]
+default = "222/400; yearly rotation"
+impact = "BD-224 (sealer frames, timing arm) and BD-053 (red team) measure against it; neither has run the arm yet."
+kind = "fail-closed-default"
+ruling = "222/400; yearly rotation"
+rationale = """A held-out attacker given 400 observations of a protected binary branch must guess it right at most 222 \
+times. A no-leak attacker exceeds 222 with probability 0.0122 and one at accuracy 0.6 with probability 0.962 (exact \
+binomial; recomputed by the audit), so the arm both controls false alarms and detects a material leak. Sealed \
+challenge families rotate yearly on that budget."""
+observations = 400
+max_correct = 222
+null_exceed_probability = 0.0122
+leak_accuracy = 0.6
+leak_exceed_probability = 0.962
+rotation = "yearly"
+consumers = ["fdc-program-upi.1.71", "fdc-program-upi.1.55"]
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-GYM-14 |"
+row_blake3 = "308956290f34e20e9ddc2d627b80696e97f58bb7bafb58cd3c488894a918c20b"
+
+[[item]]
+id = "OPEN-SUB-5"
+date = "2026-11-30"
+question = "Are hosted GitHub Actions used, and which local builders does dsr register?"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = ["local `xtask` only", "hosted Actions plus local builders"]
+default = "Local `xtask` only"
+impact = "Build and release paths; reaffirms the BD-018 ruling, so no gate changes."
+kind = "ruling"
+ruling = "Local `xtask` only."
+rationale = """Reaffirms audit:owner-m0 (BD-018): no hosted GitHub Actions at M0; cargo work is offloaded through rch \
+to owner-controlled workers and dsr registers no hosted builder. Recorded here so the §39.2 set is complete in one place."""
+reaffirms = "planning/audits/owner-m0-2026-11-29.md"
+consumers = []
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-SUB-5 |"
+row_blake3 = "53891f06f920d5baf8d7490ef3cf19f0801100d37fd22cbb85b33b47642ae051"
+
+[[item]]
+id = "OPEN-DATA-11"
+date = "2026-11-30"
+question = "Are Overture source rows that state no licence admitted?"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = ["held under refusal 260, not admitted", "admitted under the theme's licence"]
+default = "Held (260); not admitted"
+impact = "BD-062 (data OPENs due in M0) and the terms arm keep such rows out of every sink."
+kind = "fail-closed-default"
+ruling = "Held (260); not admitted"
+rationale = """A row with no stated licence cannot be placed in a lane × sink cell, so it stays held (G-TERMS-DRIFT, \
+refusal 260); the theme's other rows are unaffected. Re-read at each Overture release."""
+consumers = ["fdc-program-upi.1.64"]
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-DATA-11 |"
+row_blake3 = "28446467f51bcb76247d0baae4d3d94b0e06cbeaaad1b66c9727729948c57733"
