@@ -35,9 +35,7 @@
 
 use std::fmt;
 
-use fdcare_core::acts::{
-    ActResolution, ActsRefusal, AgentEffect, ReservedActRegistry,
-};
+use fdcare_core::acts::{ActResolution, ActsRefusal, AgentEffect, ReservedActRegistry};
 use fdcare_core::ids::{Digest32, SubjectId, WorldKind, WorldRef};
 use fdcare_core::lift::hash::Blake3;
 
@@ -382,7 +380,10 @@ impl AuthzEngine {
                 "Reserved",
                 format!(
                     "row {} ({}) is reserved under basis {:?} (persona '{}'); agents may only prepare packets",
-                    row.id, row.jurisdiction.as_str(), row.basis, row.persona.as_str()
+                    row.id,
+                    row.jurisdiction.as_str(),
+                    row.basis,
+                    row.persona.as_str()
                 ),
             ),
             ActResolution::Indeterminate { reason, .. } => ("Indeterminate", reason),
@@ -421,7 +422,8 @@ impl AuthzEngine {
         input: &ObjectionCheckInput<'_>,
         sink: &mut dyn AuthzTraceSink,
     ) -> Result<(), ActsRefusal> {
-        let target_key = match input.stage {
+        let stage = input.stage.filter(|st| !st.is_empty());
+        let target_key = match stage {
             Some(st) => format!("{}:{st}", input.act_id),
             None => input.act_id.to_string(),
         };
@@ -471,32 +473,79 @@ impl AuthzEngine {
             return Ok(());
         }
 
-        if input.objection_open
-            && let Some(obj_row) = self.registry.objection_interlock()
-            && obj_row
-                .blocks
-                .iter()
-                .any(|b| b == &target_key || b == input.act_id)
-        {
-            let refusal = ActsRefusal::ActiveInterlock {
-                interlock_id: obj_row.id.clone(),
-                act_id: target_key,
-                detail: "D5 open right-to-control objection (G-OBJECTION) never expires on a clock; clears only on ObjectionResolved".to_string(),
+        if input.objection_open {
+            let block_decision = match self.registry.objection_interlock() {
+                Some(obj_row) => {
+                    let stage_prefix = format!("{}:", input.act_id);
+                    let listed_in_interlock = obj_row.blocks.iter().any(|b| {
+                        b == &target_key
+                            || b == input.act_id
+                            || (stage.is_none() && b.starts_with(&stage_prefix))
+                    });
+                    if listed_in_interlock {
+                        Some((
+                            obj_row.id.clone(),
+                            "Reserved",
+                            "D5 open right-to-control objection (G-OBJECTION) never expires on a clock; clears only on ObjectionResolved".to_string(),
+                        ))
+                    } else {
+                        match self
+                            .registry
+                            .resolve(input.act_id, input.jurisdiction, stage)
+                        {
+                            ActResolution::Reserved(row) => {
+                                if row.interlocks.iter().any(|il| il == &obj_row.id) {
+                                    Some((
+                                        obj_row.id.clone(),
+                                        "Reserved",
+                                        format!(
+                                            "D5 open right-to-control objection (G-OBJECTION) blocks reserved row {} (interlock '{}'); clears only on ObjectionResolved",
+                                            row.key(),
+                                            obj_row.id
+                                        ),
+                                    ))
+                                } else {
+                                    None
+                                }
+                            }
+                            ActResolution::Indeterminate { reason, .. } => Some((
+                                obj_row.id.clone(),
+                                "Indeterminate",
+                                format!(
+                                    "D5 open right-to-control objection fails closed on Indeterminate act resolution (ADJ-2): {reason}"
+                                ),
+                            )),
+                        }
+                    }
+                }
+                None => Some((
+                    "objection".to_string(),
+                    "Indeterminate",
+                    "G-OBJECTION interlock row missing from registry while objection is open; failing closed (ADJ-2)".to_string(),
+                )),
             };
-            sink.record(AuthzTraceEvent {
-                event: "check_objection_interlock",
-                world: format_world_id(input.world),
-                act_id: input.act_id.to_string(),
-                jurisdiction: input.jurisdiction.to_string(),
-                stage: input.stage.map(str::to_string),
-                subject_kind: format!("{:?}", input.subject.kind()),
-                digest: Digest32::blake3(&input.subject.to_canonical_bytes()),
-                resolution: "Reserved",
-                refusal_code: Some(refusal.code()),
-                exit_code: Some(refusal.exit_code()),
-                fix: Some(refusal.fix()),
-            });
-            return Err(refusal);
+
+            if let Some((interlock_id, resolution, detail)) = block_decision {
+                let refusal = ActsRefusal::ActiveInterlock {
+                    interlock_id,
+                    act_id: target_key,
+                    detail,
+                };
+                sink.record(AuthzTraceEvent {
+                    event: "check_objection_interlock",
+                    world: format_world_id(input.world),
+                    act_id: input.act_id.to_string(),
+                    jurisdiction: input.jurisdiction.to_string(),
+                    stage: input.stage.map(str::to_string),
+                    subject_kind: format!("{:?}", input.subject.kind()),
+                    digest: Digest32::blake3(&input.subject.to_canonical_bytes()),
+                    resolution,
+                    refusal_code: Some(refusal.code()),
+                    exit_code: Some(refusal.exit_code()),
+                    fix: Some(refusal.fix()),
+                });
+                return Err(refusal);
+            }
         }
 
         Ok(())
@@ -590,7 +639,8 @@ mod tests {
     }
 
     #[test]
-    fn d5_objection_blocks_disposition_and_clears_only_with_resolution_verified_and_recognized_resolver() {
+    fn d5_objection_blocks_disposition_and_clears_only_with_resolution_verified_and_recognized_resolver()
+     {
         let engine = load_engine();
         let mut sink = VecAuthzTraceSink::new();
         let w = sim_world();
@@ -706,5 +756,132 @@ mod tests {
             .expect_err("Case subject for Unit row must refuse 341");
         assert_eq!(bad.code(), 341);
         assert_eq!(bad.exit_code(), 7);
+    }
+
+    #[test]
+    fn d5_objection_fails_closed_on_unstaged_row_interlock_stages_and_missing_rows() {
+        let engine = load_engine();
+        let mut sink = VecAuthzTraceSink::new();
+        let w = sim_world();
+        let unit = SubjectId::Unit(RemainsUnitId::mint(42));
+        let case = SubjectId::Case(CaseId::mint(42));
+
+        // 1. Unstaged DispositionReleased (stage = None and Some("")) must refuse 332, never bypass.
+        for stage in [None, Some("")] {
+            let err = engine
+                .check_objection_interlock(
+                    &ObjectionCheckInput {
+                        world: &w,
+                        act_id: "DispositionReleased",
+                        jurisdiction: "US-TX",
+                        stage,
+                        subject: unit,
+                        objection_open: true,
+                        resolution_verified_performed: false,
+                        resolver_recognized: false,
+                    },
+                    &mut sink,
+                )
+                .expect_err("unstaged DispositionReleased under open objection must refuse 332");
+            assert_eq!(err.code(), 332);
+            assert_eq!(err.exit_code(), 7);
+        }
+
+        // 2. Stages declared with `interlocks = [..., "objection"]` in reserved_acts.toml
+        //    (crypt, niche, scattering) and EmbalmingPerformed/CremainsReleased must refuse 332.
+        for (act_id, stage) in [
+            ("DispositionReleased", Some("crypt")),
+            ("DispositionReleased", Some("niche")),
+            ("DispositionReleased", Some("scattering")),
+            ("EmbalmingPerformed", None),
+            ("CremainsReleased", None),
+        ] {
+            let err = engine
+                .check_objection_interlock(
+                    &ObjectionCheckInput {
+                        world: &w,
+                        act_id,
+                        jurisdiction: "US-TX",
+                        stage,
+                        subject: unit,
+                        objection_open: true,
+                        resolution_verified_performed: false,
+                        resolver_recognized: false,
+                    },
+                    &mut sink,
+                )
+                .expect_err("act declaring objection interlock must refuse 332");
+            assert_eq!(err.code(), 332, "expected 332 for {act_id}:{stage:?}");
+            assert_eq!(err.exit_code(), 7);
+        }
+
+        // 3. Valid reserved act that does NOT carry the objection interlock (CaseAccepted)
+        //    is still allowed while an objection is open.
+        assert!(
+            engine
+                .check_objection_interlock(
+                    &ObjectionCheckInput {
+                        world: &w,
+                        act_id: "CaseAccepted",
+                        jurisdiction: "US-TX",
+                        stage: None,
+                        subject: case,
+                        objection_open: true,
+                        resolution_verified_performed: false,
+                        resolver_recognized: false,
+                    },
+                    &mut sink,
+                )
+                .is_ok()
+        );
+
+        // 4. Missing G-OBJECTION interlock row in an unchecked registry must fail closed (332),
+        //    and deleted/unknown acts resolving Indeterminate must also fail closed (332).
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let acts = std::fs::read_to_string(root.join("registries/reserved_acts.toml"))
+            .expect("read reserved_acts.toml");
+        let interlocks_without_obj =
+            std::fs::read_to_string(root.join("registries/interlocks.toml"))
+                .expect("read interlocks.toml")
+                .replace("id = \"objection\"", "id = \"objection-removed\"");
+        let reg_no_obj = ReservedActRegistry::from_toml(&acts, &interlocks_without_obj)
+            .expect("parse registry without objection interlock");
+        assert!(reg_no_obj.objection_interlock().is_none());
+        let engine_no_obj = AuthzEngine::from_registry_unchecked(reg_no_obj);
+
+        let err_missing_il = engine_no_obj
+            .check_objection_interlock(
+                &ObjectionCheckInput {
+                    world: &w,
+                    act_id: "DispositionReleased",
+                    jurisdiction: "US-TX",
+                    stage: Some("retort"),
+                    subject: unit,
+                    objection_open: true,
+                    resolution_verified_performed: false,
+                    resolver_recognized: false,
+                },
+                &mut sink,
+            )
+            .expect_err("missing G-OBJECTION interlock row must fail closed with 332");
+        assert_eq!(err_missing_il.code(), 332);
+        assert_eq!(err_missing_il.exit_code(), 7);
+
+        let err_indet = engine
+            .check_objection_interlock(
+                &ObjectionCheckInput {
+                    world: &w,
+                    act_id: "DispositionReleased",
+                    jurisdiction: "US-TX",
+                    stage: Some("unrecognized_stage"),
+                    subject: unit,
+                    objection_open: true,
+                    resolution_verified_performed: false,
+                    resolver_recognized: false,
+                },
+                &mut sink,
+            )
+            .expect_err("Indeterminate stage under open objection must fail closed with 332");
+        assert_eq!(err_indet.code(), 332);
     }
 }
