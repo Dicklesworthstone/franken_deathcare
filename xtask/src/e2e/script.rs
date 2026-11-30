@@ -2248,6 +2248,101 @@ pub fn anchor_e2e_script() -> Script {
     }
 }
 
+/// Built-in e2e script `scalar-goldens` (`BD-220`, `GATE-SCALAR-01`, `FMT-SCALAR-1`, `OPEN-DET-2`):
+///
+/// Exercises the live host `FMT-SCALAR-1` cross-decoder corpus, verifies real two-ISA golden
+/// equality (`aarch64-darwin` + `x86_64-linux` -> `BitwisePortable`), checks 1-ISA `OPEN-DET-2`
+/// selection (`DeterministicPerIsa` while other clauses still block), runs bounded-allocation
+/// Philox fuzzing and `nan_bound_never_reaches_met`, and triggers all 9 negative `248` refusal
+/// paths (exit `3`).
+#[must_use]
+pub fn scalar_goldens_e2e_script() -> Script {
+    let mut steps = Vec::new();
+
+    let full_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/live_matches_own_golden", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/two_isa_equal", JsonValue::Bool(true)))
+        .and_then(|e| {
+            e.with_json_path("/one_isa_selected", JsonValue::str("DeterministicPerIsa"))
+        })
+        .and_then(|e| e.with_json_path("/two_isa_selected", JsonValue::str("BitwisePortable")))
+        .and_then(|e| e.with_json_path("/nan_bound_safe", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/fuzz_cap_breaches", JsonValue::Int(0)))
+        .expect("check-scalar full expectation");
+    steps.push(Step::new(
+        "scalar-gate-two-isa-and-fuzz",
+        vec![
+            "xtask".to_owned(),
+            "check-scalar".to_owned(),
+            "--json".to_owned(),
+        ],
+        full_expect,
+    ));
+
+    let one_isa_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/listed_isas", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/cross_isa_absent_recorded", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/selected_class", JsonValue::str("DeterministicPerIsa")))
+        .and_then(|e| e.with_json_path("/other_clauses_still_block", JsonValue::Bool(true)))
+        .expect("check-scalar one-isa-config expectation");
+    steps.push(Step::new(
+        "scalar-open-det-2-single-isa",
+        vec![
+            "xtask".to_owned(),
+            "check-scalar".to_owned(),
+            "--case".to_owned(),
+            "one-isa-config".to_owned(),
+            "--json".to_owned(),
+        ],
+        one_isa_expect,
+    ));
+
+    let negative_cases: &[&str] = &[
+        "nan-bound",
+        "infinity",
+        "neg-zero-strict",
+        "unordered-quantiles",
+        "improper-probs",
+        "i128-overflow",
+        "support-violation",
+        "alloc-bomb",
+        "cross-isa-divergence",
+    ];
+    for &case_name in negative_cases {
+        let neg_expect = Expect::ok()
+            .with_exit(3)
+            .with_refusal(RefusalCode::from_u16(248))
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/case", JsonValue::str(case_name)))
+            .expect("check-scalar negative expectation");
+        steps.push(Step::new(
+            format!("negative-{case_name}"),
+            vec![
+                "xtask".to_owned(),
+                "check-scalar".to_owned(),
+                "--case".to_owned(),
+                case_name.to_owned(),
+                "--json".to_owned(),
+            ],
+            neg_expect,
+        ));
+    }
+
+    Script {
+        name: "scalar-goldens".to_owned(),
+        description:
+            "BD-220 GATE-SCALAR-01: FMT-SCALAR-1 two-ISA (aarch64-darwin + x86_64-linux) goldens, OPEN-DET-2 1-ISA mode, nan_bound_never_reaches_met, bounded-allocation fuzz, and refusal 248 negatives"
+                .to_owned(),
+        world_id: "sim-scalar-001".to_owned(),
+        seed: 220,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -2258,6 +2353,7 @@ pub fn registered_scripts() -> Vec<Script> {
         lab_run_e2e_script(),
         lift_check_e2e_script(),
         registries_e2e_script(),
+        scalar_goldens_e2e_script(),
         scope_checks_e2e_script(),
         stack_drift_e2e_script(),
         tape_register_e2e_script(),

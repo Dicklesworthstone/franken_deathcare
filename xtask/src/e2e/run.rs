@@ -1434,6 +1434,15 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "check-scalar" => {
+            let (exit_code, stdout, stderr) =
+                crate::scalar::execute_check_scalar_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "tape-register" => {
             let (exit_code, stdout, stderr) =
                 crate::tape::execute_tape_register_subcommand(&args[1..], repo_root);

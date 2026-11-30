@@ -10,11 +10,11 @@
   exclusively through a `Store` trait implemented in layer E (`fdcare-runtime`). `#![forbid(unsafe_code)]`, zero
   `serde`, zero `asupersync`.
 - **Closure:** `main`.
-- **Unlock:** `M0` (BD-002 shell; populated by BD-012, BD-031, BD-032, BD-033, BD-034, BD-042).
+- **Unlock:** `M0` (BD-002 shell; populated by BD-012, BD-031, BD-032, BD-033, BD-034, BD-042, BD-220).
 
 ## Owns and Does Not Own
 
-- **Owns:** `cas`, `ledger`, `witness`, `replay`, `forecast`, `tape` (spine §S9).
+- **Owns:** `cas`, `ledger`, `witness`, `replay`, `scalar`, `forecast`, `tape` (spine §S9).
 - **Does not own:** Direct OS filesystem/socket I/O (`fdcare-runtime` implements `Store`), async runtime
   (`fdcare-runtime`), domain world rules (`fdcare-world`, `fdcare-law`), sealed truth (`fdcare-sealer`, `CELL-GYM`),
   or CLI verbs (`fdcare-cli`).
@@ -102,6 +102,22 @@
       `AnchorDoctorSnapshot`, `AnchorDoctorReport`, `url_has_embedded_credentials`,
       `check_anchor_doctor_precondition`, `high_water_witness_for_receipt`, `WitnessTraceEvent`,
       `WitnessTraceSink`, `WitnessRefusal`.
+  - `fdcare-ledger::scalar` (`BD-220`, `FMT-SCALAR-1`, `ADR-LEDGER-09`, `INV-LEDGER-9`, `G-SCALAR`,
+    `GATE-SCALAR-01`, `OPEN-DET-2`, `BitwisePortable` across two real ISAs):
+    - `FMT_SCALAR_MAGIC = b"FDSC"`, `FMT_SCALAR_VERSION = 1`, `MAX_SCALAR_ALLOC_BYTES = 65_536`,
+      `MAX_SCALAR_VEC_LEN = 4_096`, `ScalarRule` (`NaN | Infinity | SignedZero | Order |
+      ImproperDistribution | Support | I128Format | WireFormat | AllocationLimit`), `ScalarRefusal`
+      (`248 NonCanonicalScalar`, exit `3`, guard `G-SCALAR`), `SignedZeroPolicy`
+      (`CanonicalizeToPlusZero | RejectNegativeZero`), `SupportBounds`, `CanonicalF64` (finite IEEE 754
+      `binary64` preserving all 52 subnormal bits with zero FTZ/DAZ), pure-Rust exact IEEE 754 hex-float
+      formatter/parser (`format_canonical_hex_f64`, `parse_text_f64`), exact `i128` decimal string codec
+      (`parse_i128_decimal_str`, `format_i128_decimal_str`), `CanonicalBound` (`Finite | Unbounded`),
+      `ScalarValue` (`F64 | I128 | Bound | Interval | Quantiles | Categorical`) with
+      `to_canonical_binary`, `to_canonical_text`, `canonical_digest`, `decode_binary_bounded`,
+      `decode_text_bounded` (`AllocationStats` verified before allocating), NaN-safe bound evaluators
+      (`evaluate_upper_bound`, `evaluate_interval_bound`, `BoundCheckOutcome`), `ScalarIsaSnapshot`,
+      `execute_golden_scalar_corpus`, `run_scalar_decoder_fuzz`, `CrossIsaStatus`, `GateScalar01Report`,
+      `evaluate_gate_scalar_01`, `parse_kernels_toml_host_isas`, `current_host_isa`.
 - **Planned later M0 modules (BD-034, BD-042):** frozen format goldens and witnessed SCI KPI-vector registration.
 - **Determinism class:** `Exact` / `BitwisePortable` hash-chain, Merkle CAS, OPJ, and replay serialization using
   lifted BLAKE3 (`L-01`).
@@ -152,6 +168,14 @@
   void/suppressed slots preserve denominators and require `"on eligible public cells"` wording (`229`).
 - **INV-DET-1:** Replay at the same anchor reproduces bit-identical output digests; any divergence refuses `236
   ReplayDivergence` (exit `8`), naming the first diverging kernel and its `DeterminismClass`.
+- **INV-LEDGER-9 / G-SCALAR (`FMT-SCALAR-1`, `GATE-SCALAR-01`, `ADR-LEDGER-09`, `OPEN-DET-2`):** Every persisted
+  or hashed `f64` is finite; `NaN` (quiet/signaling/negative/payload) and `±infinity` always refuse `248` (exit `3`);
+  open interval sides use typed `CanonicalBound::Unbounded`; `-0.0` canonicalizes to `+0.0` where equal or refuses
+  `248` where sign carries meaning; subnormals preserve all 52 significand bits with zero FTZ/DAZ; text emits exact
+  round-trip hex floats and exact `i128` decimal strings; decoders enforce `max_alloc_bytes` and `MAX_SCALAR_VEC_LEN`
+  BEFORE allocating; malformed/NaN bounds refuse `248` before any comparison and never reach `Met`. Under `OPEN-DET-2`,
+  listing 1 ISA records cross-ISA absence and selects `DeterministicPerIsa` while every other clause still blocks;
+  listing 2 ISAs requires bit-identical fixture digests across both real ISA executions to select `BitwisePortable`.
 - **Layer invariant (§30.5):** Zero direct `asupersync` imports; I/O only through `Store`.
 
 ## Refusals with Exit and Fix
@@ -211,8 +235,11 @@
   `cite the ledger record and high-water mark`.
 - `FDCARE-REF-244` (`CrossWorldMerge`, exit `3`): cross-world append or segment merge; fix:
   `worlds never merge (INV-P3)`.
-- `FDCARE-REF-248` (`OversizeFrame` / `InvalidInput`, exit `3`): frame record outside `1..=16 MiB` or malformed
-  canonical bytes; fix: supply valid canonical `FMT-LEDGER-1` / `FMT-CAS-1` / `FMT-OPJ-1` fields.
+- `FDCARE-REF-248` (`NonCanonicalScalar`, exit `3`): non-canonical `FMT-SCALAR-1` scalar (`NaN` payload,
+  `±infinity`, policy-rejected `-0.0`, unordered/duplicate/non-monotonic quantiles, improper categorical sum or
+  negative probability, out-of-support quantity, invalid/overflowing `i128` decimal string, oversized frame outside
+  `1..=16 MiB`, or allocation-limit/wire violation); fix: names the field and `FMT-SCALAR-1` rule (`NaN`,
+  `infinity`, `order`, `signed zero`, `support`, `distribution`, `i128 decimal string`, `allocation bound`).
 - `FDCARE-REF-511` (`CxOutsideRuntime`, exit `8`): runtime type named in S1; fix: `take KernelCtl`.
 - `FDCARE-REF-518` (`CloseWithoutQuiescence`, exit `6`): hand-over or close recorded before quiescence; fix:
   `retry after quiescence`.
@@ -239,6 +266,12 @@
   dependency-closure verification (`232`/`233`/`235`), and agent write-credential isolation (`doctor --component
   anchor`); automated `e2e:anchor` runs strictly against a local bare-repo stand-in labeled `SimWitness` and makes
   no claim about an operator's external git host until operator remote verification is recorded (`OPEN-LEDGER-1`).
+- `GATE-SCALAR-01` (`BD-220`) certifies bit-identical `FMT-SCALAR-1` cross-decoder canonicalization and `248`
+  refusal behavior across the 39 golden fixtures executed independently on two real ISAs (`x86_64-linux` and
+  `aarch64-darwin`), `nan_bound_never_reaches_met`, bounded-allocation enforcement and cross-decoder round-trip
+  invariance under Philox4x32-10 (`L-03`) seeds, and both 1-ISA (`OPEN-DET-2` `DeterministicPerIsa`) and 2-ISA
+  (`BitwisePortable`) gate configurations (`ADR-LEDGER-10`); it makes no claim about unlisted third architectures
+  until their real-ISA golden snapshot is executed and verified.
 - Direct-identifier ingress scanning is a defense-in-depth register guard and does not certify statistical
   anonymization (which requires a recorded re-identification assessment per `ADR-LEDGER-06`).
 
@@ -254,7 +287,7 @@
 
 - **Verbs:** None directly (library crate; surfaced by `fdcare-cli` ledger/tape/replay verbs in BD-058).
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-LEDGER-01`, `GATE-ANCHOR-01`,
-  `GATE-TAPE-01`, `GATE-AS-RUN-01(a)`.
+  `GATE-TAPE-01`, `GATE-SCALAR-01`, `GATE-AS-RUN-01(a)`.
 
 ## Split or Retirement Condition
 

@@ -90,6 +90,11 @@
     §10.4 lanes, paused StatCan `Stale` read exit `4`, synthetic release resolution from first capture, bit-identical
     `CELL-FCST` + `CELL-TAPE` replay, and negative defect checks raising `221`, `226`, `228`, `230`, `234`, `238`,
     `247`).
+  - `scalar` (`xtask/src/scalar.rs`, `BD-220`, `GATE-SCALAR-01`, `FMT-SCALAR-1`, `OPEN-DET-2`,
+    `e2e:scalar-goldens`): `execute_check_scalar_subcommand` (executes the `fdcare-ledger::scalar` cross-decoder
+    golden corpus on the live host, cross-checks real `aarch64-darwin` and `x86_64-linux` golden snapshots, verifies
+    `OPEN-DET-2` 1-ISA `DeterministicPerIsa` and 2-ISA `BitwisePortable` selection, runs `nan_bound_never_reaches_met`
+    and bounded-allocation Philox fuzzing, and exercises 9 negative `248 NonCanonicalScalar` refusal paths).
   - `anchor` (`xtask/src/anchor.rs`, `BD-032`, `GATE-ANCHOR-01`, `e2e:anchor`): `SIM_STANDIN_REMOTE_URI`,
     `ANCHOR_GIT_REF`, `LocalAnchorPushResult`, `sim_shim_verifier_key`, `build_real_ledger_for_batch`,
     `reject_network_remote_url`, `init_local_bare_repo`, `push_anchor_to_local_bare_standin`,
@@ -170,6 +175,9 @@
 - `FDCARE-REF-239` (`WitnessInvalid`, exit 8): network remote rejected in M0 stand-in push, tampered witness token or
   receipt, host-date-only witness, or agent-writable anchor remote detected by doctor; fix:
   `re-anchor; the batch stays gate-ineligible`.
+- `FDCARE-REF-248` (`NonCanonicalScalar`, exit 3): non-canonical `FMT-SCALAR-1` scalar (`NaN` payload, `±infinity`,
+  policy-rejected `-0.0`, unordered quantiles, improper probabilities, `i128` overflow, support violation, allocation
+  bomb, or cross-ISA divergence); fix: names the field and `FMT-SCALAR-1` rule.
 - `FDCARE-REF-253` (`OdblCrossLayerTaint`, exit 7): ODbL cross-layer taint into `L-CORE`, fixtures, or untagged sinks;
   fix: `` `fdcare data snapshot --lane odbl --source <id>` ``.
 - `FDCARE-REF-254` (`OdblJoinKeyViolation`, exit 7): raw `osm_id`/ODbL key crossing out of `AssetbaseOdbl`; fix:
@@ -235,7 +243,8 @@
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01`
   (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`anchor`, `e2e:anchor`,
   `target/test-logs/anchor.jsonl`), `GATE-TAPE-01` (`tape-register`, `e2e:tape-register`,
-  `target/test-logs/tape-register.jsonl`), `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A
+  `target/test-logs/tape-register.jsonl`), `GATE-SCALAR-01` (`check-scalar`, `e2e:scalar-goldens`,
+  `target/test-logs/scalar-goldens.jsonl`), `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A
   (`golden:lane-sink-matrix`).
 
 ## Split or Retirement Condition

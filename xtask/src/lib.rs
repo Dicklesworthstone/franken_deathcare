@@ -12,6 +12,7 @@ pub mod lifts;
 pub mod refusals;
 pub mod registries;
 pub mod reserved_acts;
+pub mod scalar;
 pub mod scope;
 pub mod stack;
 pub mod tape;
@@ -31,6 +32,7 @@ use crate::registries::{
     RegistryLintFinding, check_registries, check_registry_owners, digest_registries,
     generate_registries, run_e2e_registries,
 };
+use crate::scalar::execute_check_scalar_subcommand;
 use crate::scope::{
     execute_check_allowlist_subcommand, execute_check_contracts_subcommand,
     execute_check_layers_subcommand, execute_check_seals_subcommand,
@@ -90,6 +92,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         }
         "check-refusals" => {
             run_captured_subcommand(execute_check_refusals_subcommand(&args[1..], repo_root))
+        }
+        "check-scalar" => {
+            run_captured_subcommand(execute_check_scalar_subcommand(&args[1..], repo_root))
         }
         "anchor" => run_captured_subcommand(execute_anchor_subcommand(&args[1..], repo_root)),
         "asks" => run_captured_subcommand(execute_asks_subcommand(&args[1..], repo_root)),
@@ -270,6 +275,7 @@ fn print_usage() {
            check-closure          GATE-SUB-01: verify main & ingest closures (510/511/512/513)\n\
            check-lifts            GATE-LIFT-01: verify L-01..L-04 blobs, P-9 receipt, and goldens (527/513)\n\
            check-refusals         GATE-REG-01: verify refusals.toml, robot-docs, App I, plan tables & workspace\n\
+           check-scalar           GATE-SCALAR-01: verify FMT-SCALAR-1 two-ISA goldens, nan_bound & bounded fuzz\n\
            tape-register          GATE-TAPE-01: exercise forecast registry, vintage tape & ledger replay\n\
            anchor <push|e2e-fixture>\n\
                                   BD-032 GATE-ANCHOR-01 local bare-repo anchor push and witness fixtures\n\

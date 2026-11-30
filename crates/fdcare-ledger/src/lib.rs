@@ -12,8 +12,8 @@
 //!   segment rotation, epoch handovers & stale-fence refusal, register-before-resolve (`220`/`221`/`230`),
 //!   cross-cell `CELL-OPJ` commit sequencer (`FMT-OPJ-1`), `HighWaterWitness` recovery quarantine (`233`),
 //!   and deterministic `replay` (`236`/`243`).
-//! - `BD-032`, `BD-033`, `BD-034`, `BD-042`: witness receipts, forecast registry, vintage tape,
-//!   and frozen format goldens.
+//! - `BD-032`, `BD-033`, `BD-034`, `BD-042`, `BD-220`: witness receipts, forecast registry,
+//!   vintage tape, frozen format goldens, and `FMT-SCALAR-1` cross-ISA scalar goldens.
 
 #![forbid(unsafe_code)]
 
@@ -22,5 +22,6 @@ pub mod forecast;
 pub mod ledger;
 pub mod registers;
 pub mod replay;
+pub mod scalar;
 pub mod tape;
 pub mod witness;
