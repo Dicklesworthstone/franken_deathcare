@@ -2482,7 +2482,7 @@ mod tests {
         assert!(report.workspace_code_literals_checked >= 50);
         assert!(report.workspace_enum_variants_checked >= 40);
         assert_eq!(report.skipped_planted_lines, 2);
-        assert_eq!(report.skipped_planted_fns, 13);
+        assert_eq!(report.skipped_planted_fns, 14);
     }
 
     #[test]
@@ -2494,7 +2494,7 @@ mod tests {
             "check-refusals text failed: out={out_txt} err={err_txt}"
         );
         assert!(
-            out_txt.contains("skipped_planted_lines=2 skipped_planted_fns=13"),
+            out_txt.contains("skipped_planted_lines=2 skipped_planted_fns=14"),
             "check-refusals text output must print exact exemption counts; got: {out_txt}"
         );
 
@@ -2511,7 +2511,7 @@ mod tests {
         );
         assert_eq!(
             json_field(&parsed, "skipped_planted_fns").and_then(JsonValue::as_i128),
-            Some(13)
+            Some(14)
         );
     }
 

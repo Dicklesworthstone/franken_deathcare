@@ -2263,9 +2263,7 @@ pub fn scalar_goldens_e2e_script() -> Script {
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/live_matches_own_golden", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/two_isa_equal", JsonValue::Bool(true)))
-        .and_then(|e| {
-            e.with_json_path("/one_isa_selected", JsonValue::str("DeterministicPerIsa"))
-        })
+        .and_then(|e| e.with_json_path("/one_isa_selected", JsonValue::str("DeterministicPerIsa")))
         .and_then(|e| e.with_json_path("/two_isa_selected", JsonValue::str("BitwisePortable")))
         .and_then(|e| e.with_json_path("/nan_bound_safe", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/fuzz_cap_breaches", JsonValue::Int(0)))
@@ -2343,12 +2341,85 @@ pub fn scalar_goldens_e2e_script() -> Script {
     }
 }
 
+/// Built-in BD-021 `e2e:check-features` script (`GATE-AS-RUN-01` feature-parity clause).
+///
+/// Runs `xtask check-features --json` on the live repository (asserting all three resolved
+/// `asupersync` feature sets — production `fdcare`, lab harness `fdcare-lab`, and `cargo test`
+/// across every workspace member — equal exactly `["process", "slim-runtime-profile"]` with
+/// `default-features = false`, isolated `closures/ingest`, and zero `--all-features` hits),
+/// then runs all 6 planted-divergence checks on isolated manifest copies (`dev-dep-test-internals`,
+/// `transitive-proc-macros`, `lab-extra-feature`, `prod-missing-process`, `all-features-script`,
+/// `default-features-enabled`), asserting exit `8` and `FDCARE-REF-512` (`BannedDependency`) with
+/// actionable fix text and per-profile diffs.
+#[must_use]
+pub fn check_features_e2e_script() -> Script {
+    let expected_feats = JsonValue::Array(vec![
+        JsonValue::str("process"),
+        JsonValue::str("slim-runtime-profile"),
+    ]);
+
+    let clean_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-AS-RUN-01")))
+        .and_then(|e| e.with_json_path("/clause", JsonValue::str("check-features")))
+        .and_then(|e| e.with_json_path("/all_three_equal", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/default_features", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/profiles/production/features", expected_feats.clone()))
+        .and_then(|e| e.with_json_path("/profiles/lab/features", expected_feats.clone()))
+        .and_then(|e| e.with_json_path("/profiles/cargo_test/features", expected_feats))
+        .and_then(|e| e.with_json_path("/ingest_closure_isolated", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/all_features_hits", JsonValue::Int(0)))
+        .expect("check-features clean expectation");
+
+    let mut steps = vec![Step::new(
+        "live-repo-feature-parity",
+        vec![
+            "xtask".to_owned(),
+            "check-features".to_owned(),
+            "--json".to_owned(),
+        ],
+        clean_expect,
+    )];
+
+    for &case in crate::features::PLANTED_FEATURE_CASES {
+        let planted_expect = Expect::ok()
+            .with_exit(8)
+            .with_refusal(RefusalCode::from_u16(512))
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-AS-RUN-01")))
+            .and_then(|e| e.with_json_path("/planted", JsonValue::str(case)))
+            .expect("check-features planted expectation");
+        steps.push(Step::new(
+            format!("planted-{case}"),
+            vec![
+                "xtask".to_owned(),
+                "check-features".to_owned(),
+                "--planted".to_owned(),
+                case.to_owned(),
+                "--json".to_owned(),
+            ],
+            planted_expect,
+        ));
+    }
+
+    Script {
+        name: "check-features".to_owned(),
+        description: "BD-021 GATE-AS-RUN-01 feature parity: production == lab == cargo test (slim-runtime-profile + process) and 6 planted divergences -> 512".to_owned(),
+        world_id: "sim-features-001".to_owned(),
+        seed: 21,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
     let mut scripts = vec![
         anchor_e2e_script(),
         asks_e2e_script(),
+        check_features_e2e_script(),
         harness_selftest_script(),
         lab_run_e2e_script(),
         lift_check_e2e_script(),

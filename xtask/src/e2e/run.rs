@@ -1443,6 +1443,19 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "check-features" => {
+            let (exit_code, stdout, stderr) =
+                crate::features::execute_check_features_subcommand_in_sandbox(
+                    &args[1..],
+                    repo_root,
+                    &sandbox.public_dir,
+                );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "tape-register" => {
             let (exit_code, stdout, stderr) =
                 crate::tape::execute_tape_register_subcommand(&args[1..], repo_root);

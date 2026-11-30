@@ -1,0 +1,49 @@
+# Gate record for GATE-AS-RUN-01 feature-parity clause (plan §29.4, §29.6, §29.8–§29.9, §34.3, ADR-SUB-02, P-3, E104; BD-021).
+# Paired with gate_records/GATE-AS-RUN-01.toml (suites a1/a2/b) so each workstream owns its gate evidence cleanly without lock contention.
+
+[gate]
+id = "GATE-AS-RUN-01"
+version = 1
+milestone = "M0"
+owner = "§29.9"
+bead = "fdc-program-upi.1.22"
+clause = "check-features"
+toolchain = "nightly-2026-08-31"
+asupersync_pin = "=0.7.0"
+asupersync_checksum = "dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2"
+asupersync_features = ["process", "slim-runtime-profile"]
+default_features = false
+effect = "Blocks"
+outcome = "Passed"
+command = "xtask check-features --json && xtask e2e check-features && xtask e2e --replay check-features"
+log_path = "target/test-logs/check-features.jsonl"
+arithmetic = "profiles_checked=3 (production=fdcare-cli/fdcare, lab=fdcare-runtime/fdcare-lab, cargo_test=all_workspace_members_with_dev_and_transitive_unification), all_three_equal=true, resolved_features=[process, slim-runtime-profile], default_features=false, forbidden_features_found=0 (sqlite, kafka, benchmark-adapters, proc-macros, test-internals), ingest_closure_isolated=true (closures/ingest excluded from root workspace and never names asupersync), ci_scripts_checked=3, all_features_hits=0, planted_divergences_killed=6/6 (dev-dep-test-internals=512, transitive-proc-macros=512, lab-extra-feature=512, prod-missing-process=512, all-features-script=512, default-features-enabled=512; all exit 8 with per-profile diff and canonical airlock fix text), unit_xtask_features_passed=9/9, e2e_check_features_steps=7/7 (timing-zeroed replay byte-identical), unified_feature_set_digest=fdc883e07464da21366586b70209323b3484427c299babf2523a3900a3b214a9, receipt_digest=2ae648340044271afe59088cb929cb54bd791e5efbc1e70420bbd8d308cdcf33"
+licenses = "Deterministic cargo metadata feature-graph resolution (full offline locked metadata with resolve.nodes + internal-closure audit, and byte-identical --no-deps + Cargo.lock fallback) verifying ADR-SUB-02 / P-3 / E104 single-feature-set parity across production fdcare, never-shipped fdcare-lab, and workspace cargo test; separate closures/ingest isolation check; CI/script --all-features scan; 9/9 unit:xtask::features fixture and live-repo tests; and 7/7 e2e:check-features steps with timing-zeroed byte-identical replay."
+
+[check_features]
+schema = "fdcare.feature_parity_receipt/1"
+bead = "fdc-program-upi.1.22"
+command = "xtask check-features"
+toolchain = "nightly-2026-08-31"
+asupersync_version = "0.7.0"
+asupersync_checksum = "dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2"
+expected_features = ["process", "slim-runtime-profile"]
+production_features = ["process", "slim-runtime-profile"]
+lab_features = ["process", "slim-runtime-profile"]
+cargo_test_features = ["process", "slim-runtime-profile"]
+default_features_enabled = false
+all_three_equal = true
+unified_feature_set_digest = "fdc883e07464da21366586b70209323b3484427c299babf2523a3900a3b214a9"
+receipt_digest = "2ae648340044271afe59088cb929cb54bd791e5efbc1e70420bbd8d308cdcf33"
+ingest_closure_isolated = true
+all_features_hits = 0
+planted_divergences = [
+  "dev-dep-test-internals",
+  "transitive-proc-macros",
+  "lab-extra-feature",
+  "prod-missing-process",
+  "all-features-script",
+  "default-features-enabled",
+]
+log_path = "target/test-logs/check-features.jsonl"
+outcome = "Passed"

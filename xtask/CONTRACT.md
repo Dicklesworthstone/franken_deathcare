@@ -21,28 +21,29 @@
 - **Unlock:** `M0` (BD-002 workspace checks, BD-007 registries, `fdc-program-upi.1.2` shared e2e harness and frozen
   v1 JSONL test-log schema, BD-019 `xtask::scope` / `check-allowlist|layers|seals|contracts` / `e2e:scope-checks` /
   `GATE-SCOPE-01` / `GATE-LAYER-01` / `GATE-CONTRACT-01`, BD-020 stack lock / `stack drift` / `check-cx|closure` /
-  `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-024 `xtask::asks` /
-  `asks` / `e2e:asks` (`FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`), BD-013 `lab-run` /
-  `e2e:lab-run`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` / `e2e:wp-14-m0`; expanded by BD-225).
+  `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-021 `xtask::features` / `check-features` / `e2e:check-features` /
+  `GATE-AS-RUN-01` feature-parity clause, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-024
+  `xtask::asks` / `asks` / `e2e:asks` (`FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`), BD-013 `lab-run` / `e2e:lab-run`,
+  `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` / `e2e:wp-14-m0`; expanded by BD-225).
 
 ## Owns and Does Not Own
 
 - **Owns:** Workspace governance checks (`check-allowlist`, `check-layers`, `check-seals`, `check-contracts`,
-  `check-deps`, `check-cx`, `check-closure`, `check-lifts`, `check-toolchain`, `check-workspace`, `close-reason-lint`,
-  `toolchain-01`), `FMT-STACK-1` lock parsing/canonical serialization/drift checks/pin-bump dry runs
-  (`stack drift|show|pin-bump-dry-run`), App. H.1 registry checks and deterministic generator (`registries`,
+  `check-deps`, `check-cx`, `check-closure`, `check-features`, `check-lifts`, `check-toolchain`, `check-workspace`,
+  `close-reason-lint`, `toolchain-01`), `FMT-STACK-1` lock parsing/canonical serialization/drift checks/pin-bump dry
+  runs (`stack drift|show|pin-bump-dry-run`), App. H.1 registry checks and deterministic generator (`registries`,
   `check-registry-owners`), `FMT-ASK-1` upstream-ask register checks, `--needed-by` filtering, and planted defect
   harnesses (`asks`, `e2e:asks`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
   invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-14 M0 driver (`wp14-m0`,
   `e2e:wp-14-m0`), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
   schema, future crossing/airlock checks (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
-  `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`).
+  `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-AS-RUN-01` feature-parity clause).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
   (`fdcare-sealer`), or user-facing CLI verbs (`fdcare-cli`).
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -67,6 +68,18 @@
     `check_closure`, `compute_ingest_closure_digest`, `execute_pin_bump_dry_run`, `run_repo_pin_bump_dry_run`,
     `run_planted_stack_drift`, `run_planted_stray_cx`, `run_stack_cli`, `execute_stack_subcommand`,
     `execute_check_closure_subcommand`, `execute_check_cx_subcommand`.
+  - `features` (`xtask/src/features.rs`, `GATE-AS-RUN-01` feature-parity clause, `e2e:check-features`, BD-021):
+    `FEATURE_PARITY_RECEIPT_SCHEMA`, `PLANTED_FEATURE_CASES`, `BuildProfile`, `DepKind`, `MetadataDep`,
+    `MetadataTarget`, `MetadataPackage`, `MetadataFeatureGraph`, `ProfileFeatureSet`, `ProfileFeatureDiff`,
+    `FeatureParityFailure`, `FeatureTraceEvent`, `FeatureParityReceipt`, `FeatureCheckContext`,
+    `compute_feature_set_digest`, `expected_adr_sub_02_features`, `parse_cargo_metadata_json`,
+    `resolve_asupersync_features_for_profile`, `evaluate_feature_parity`, `check_features`,
+    `run_planted_feature_check`, `execute_check_features_subcommand`,
+    `execute_check_features_subcommand_in_sandbox` (resolves the real `cargo metadata` feature graph across
+    production `fdcare`, lab harness `fdcare-lab`, and `cargo test` for all workspace members; asserts all three
+    resolved `asupersync` feature sets equal exactly `slim-runtime-profile + process` with `default-features = false`,
+    zero forbidden features, isolated `closures/ingest`, and zero `--all-features` in scripts/CI; emits a
+    deterministic BLAKE3 receipt or `FDCARE-REF-512` exit `8` with per-profile diffs).
   - `lifts` (`xtask/src/lifts.rs`, `GATE-LIFT-01`, BD-022): `LiftFailure`, `LiftOriginReceipt`, `ReceiptFileEntry`,
     `ReceiptGoldenEntry`, `LiftCheckReport`, `LiftCheckOptions`, `git_blob_sha1_hex`, `sha1_hex`,
     `parse_origin_receipt`, `split_e028_provenance_header`, `check_lifts`, `run_planted_lift_check`,
@@ -206,8 +219,9 @@
   any crate names `franken_kernel::Cx|Budget`, `fs_exec::Cx`, or `fsqlite::Cx`; fix: `take KernelCtl`.
 - `FDCARE-REF-512` (`BannedDependency`, exit 8): banned or unadmitted rider crate in any `Cargo.toml` (including
   `[dev-dependencies]`), forbidden `asupersync` feature (`sqlite`, `kafka`, `benchmark-adapters`, `proc-macros`,
-  `test-internals`), `--all-features` in a CI script, `#![feature(...)]` (P-5), or any dep in S0 `fdcare-core`; fix:
-  `its airlock row`.
+  `test-internals`), test/lab != production `asupersync` feature parity drift or `default-features = true` or missing
+  ADR-SUB-02 feature (`xtask check-features`, `GATE-AS-RUN-01`), `--all-features` in a CI script, `#![feature(...)]`
+  (P-5), or any dep in S0 `fdcare-core`; fix: `its airlock row`.
 - `FDCARE-REF-513` (`StackLockDrift`, exit 6): `franken-stack.lock` parse/P-1/P-9 violation (e.g. short git commit id),
   checksum, toolchain channel, lift blob id, data digest, or airlock/oracle binary digest drift, or `GATE-PIN-BUMP`
   budget/coupling failure; fix: `xtask stack drift`.
@@ -244,8 +258,9 @@
   (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`anchor`, `e2e:anchor`,
   `target/test-logs/anchor.jsonl`), `GATE-TAPE-01` (`tape-register`, `e2e:tape-register`,
   `target/test-logs/tape-register.jsonl`), `GATE-SCALAR-01` (`check-scalar`, `e2e:scalar-goldens`,
-  `target/test-logs/scalar-goldens.jsonl`), `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A
-  (`golden:lane-sink-matrix`).
+  `target/test-logs/scalar-goldens.jsonl`), `GATE-AS-RUN-01` (`check-features`, `e2e:check-features`,
+  `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-SUB-01`,
+  `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`).
 
 ## Split or Retirement Condition
 
