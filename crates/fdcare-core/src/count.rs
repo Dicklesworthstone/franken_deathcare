@@ -224,7 +224,7 @@ impl CountCell {
     /// must satisfy `lo <= hi <= 9`, and raw `Observed(1..=9)` refuses `255`.
     pub fn validate_wonder_release(&self) -> Result<(), CountError> {
         match *self {
-            Self::Observed(n) if n >= 1 && n <= WONDER_SUPPRESSED_HI => {
+            Self::Observed(n) if (1..=WONDER_SUPPRESSED_HI).contains(&n) => {
                 Err(CountError::WonderSuppressionViolation {
                     lo: n,
                     hi: n,
