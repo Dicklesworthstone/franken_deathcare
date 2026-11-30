@@ -19,20 +19,65 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Shell state (BD-002):** Empty module shells only; no domain logic yet.
-- **Planned public types & frozen formats:** `ids` opaque newtypes and `AnchorRef` (§9.4, BD-305); `units` `Qty` and
-  bases, `money` `i128` minor-unit money (§8, BD-025); `time` `CivilDate`, `DcInstant`, legal clocks, MMWR weeks
-  (§8, BD-026); `count` `CountCell` (`FMT-SUPP-CELL-1`, BD-305); `rights` `SourceRights`, `LicenceLane`, `LineageNode`,
-  `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009); `acts` shared act vocabulary
-  (§12.4); `refusal` `RefusalCode`, exit sub-families, `RecoveryClass` (§11.4, BD-028); `registry` TOML loaders
-  (BD-007); `kernelctl` `KernelCtl` (§12.4, BD-011); `lift` L-01…L-04 (`hash`, `det`, `philox`, `eproc`, §30.7).
-- **Determinism class:** `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
+- **Implemented S0 modules (BD-305):**
+  - `fdcare-core::ids` (Determinism class: `Exact`, hand-written little-endian canonical codecs, zero serde):
+    - Digests: `Digest32` (BLAKE3), `Sha256` (external-bytes SHA-256 newtype). *Swap note:* until `BD-012` lands
+      the lifted `fs-blake3` implementation in `fdcare-core::lift::hash`, `Digest32::blake3` and
+      `Digest32::blake3_keyed` use an in-module pure-Rust `#![forbid(unsafe_code)]` spec-exact BLAKE3
+      implementation verified against official `b3sum` vectors; once `BD-012` lands, they delegate to
+      `crate::lift::hash` with zero digest drift.
+    - Anchor: `AnchorEntry`, `AnchorRef(Digest32)` (BLAKE3 digest of canonical `FMT-ANCHOR-1` bytes, magic `b"FDAN"`,
+      v1) replacing `fdcare-ledger::Anchor` inside K-layer `ClaimView`.
+    - Complete §7.4 opaque identifier list (27 types; private fields, no `From<u64>` / `From<&str>` / `From<String>`):
+      `ClaimId`, `AnchorRef`, `MeasurandId`, `ScenarioId`, `TrialDesignId`, `AssignmentRecordRef`, `EditionId`,
+      `RuleRef`, `ForecastId`, `PolicyRef`, `ModelFamilyId`, `VintageRef`, `SourceId`, `SessionId`, `RoleId`,
+      `CalibRecordId`, `EstimatorRef`, `ModuleRef`, `ProjectionPolicyId`, `ProtocolId`, `RealizationSpaceId`,
+      `RegisterRef`, `SensorId`, `ToolRef`, `VintageSplitId`, `WorldInstance` (with `WorldKind`, `WorldRef`),
+      `TenantId`, `EntityId`.
+    - §9.4 domain/atlas/support opaque identifiers (zero `osm_id`, `INV-ID-3`): `SiteId`, `OriginId`, `SectionId`,
+      `SpaceId { site, section, local }`, `RemainsUnitId`, `CaseId`, `ContractId`, `TrustId`, `RightId`,
+      `ObjectionId`, `DiscrepancyId`, `InterlockId`, `TransferId`, `OccurrenceId`, `CustodyLegId`, `OperatorId`,
+      `ResourceId`, `ClusterId`, `DecisionCardId`, `BenefitClaimId`, `DrawId`, `TagDigest`, `FamilyDigest`,
+      `PriceListDigest`, `CatchmentDefId`, `MarketDefId`, `PublishedDocId`, `BgId`, `DaId`, `Fips`, `CdUid`,
+      `CbsaId`, `CmaId`, `StateCode`, `ProvCode`, `Country`, `SiteCalendarId`, `IssuerId`, `PeriodId`, `CohortKey`,
+      `MixRuleId`.
+    - Pseudonymous keys & bridges (`INV-ID-1`, `INV-ID-2`, `INV-ID-4`): `ProtectedLabel` marker trait (implemented
+      for `TenantDecedentKey`, `TenantPartyKey`, `RemainsUnitId`, `TagDigest`, `CaseId`), `TenantDecedentKey`
+      (keyed BLAKE3 over tenant salt + intake nonce), `TenantPartyKey` (crosses no tenant), `WorldDecedentKey`
+      (sealer-only; intentionally implements none of `Display`, `Debug`, `Ord`, `PartialOrd`, or `Hash`),
+      `UnitHandoff` (non-optional release/receipt `TagDigest`s, distinct `give`/`receive` legs), `TransferReceipt`
+      (non-empty units, distinct operators/keys, no partial constructor), `KeySpace`, `validate_key_space_join`,
+      `validate_decedent_key_bridge`.
+    - Subject algebra (`INV-ID-5`): `SubjectId` (all 21 §9.4 variants; alias `SubjectRef`), `SubjectKind`,
+      `SubjectMembers`, `SubjectCardinality`, `SubjectScope`, `BindTarget`, `PhaseBinding`, `SubjectSpec::validate`
+      (order-independent sorted BLAKE3 set digests; duplicate/empty sets refuse `341`).
+  - `fdcare-core::count` (Determinism class: `Exact`, `FMT-SUPP-CELL-1` v1 magic `b"FDSC"`, hand-written LE codec):
+    - `CountCell = Observed(u64) | Suppressed { lo: u64, hi: u64 } | MissingShutdown`, `CountLane { General, Wonder }`,
+      `CountError`, checked interval addition (`checked_add`, `checked_sum`; `MissingShutdown` poisons; overflow
+      refuses), WONDER `[0, 9]` enforcement (`WONDER_SUPPRESSED_LO = 0`, `WONDER_SUPPRESSED_HI = 9`, `INV-SUP-2`).
+- **Remaining shell modules (populated by later M0 beads):** `units` `Qty` and bases, `money` `i128` minor-unit money
+  (§8, BD-025); `time` `CivilDate`, `DcInstant`, legal clocks, MMWR weeks (§8, BD-026); `rights` `SourceRights`,
+  `LicenceLane`, `LineageNode`, `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009);
+  `acts` shared act vocabulary (§12.4); `refusal` `RefusalCode`, exit sub-families, `RecoveryClass` (§11.4, BD-028);
+  `registry` TOML loaders (BD-007); `kernelctl` `KernelCtl` (§12.4, BD-011); `lift` L-01…L-04 (`hash`, `det`,
+  `philox`, `eproc`, §30.7).
+- **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards
 
 - **INV-P2:** No numeric quantity without units, support, as-of time, and evidence class.
 - **INV-P5 / INV-CX-2:** Pure functions only; zero I/O, zero ambient clock, zero `asupersync` dependency.
 - **INV-P10 / INV-ID-1:** No identifier derived from decedent or family names, addresses, or day-precision birth dates.
+- **INV-ID-2:** Cross-tenant `TenantDecedentKey` joins require a complete `TransferReceipt` (non-empty `UnitHandoff`s,
+  both tag digests non-optional, distinct opposite-sided custody legs); `TenantPartyKey` crosses no tenant (`246`);
+  `WorldDecedentKey` is sealer-only and never printable or indexable outside the sealer.
+- **INV-ID-3:** ODbL-lane joins use opaque `SiteId` / `OriginId` only; no `osm_id` field exists in S0.
+- **INV-ID-4:** Persistent pseudonymous keys (`TenantDecedentKey`, `TenantPartyKey`, `RemainsUnitId`, `TagDigest`,
+  `CaseId`) carry `ProtectedLabel` and require a protected label, purpose, and retention in the ledger.
+- **INV-ID-5:** Every subject validates against its row's `SubjectSpec` (kind, cardinality, max, scope, sorted BLAKE3
+  member digest) before any phase is minted (`341`).
+- **INV-SUP-2:** WONDER suppressed cells are stored as `Suppressed { lo: 0, hi: 9 }` and aggregate strictly as
+  intervals; `MissingShutdown` poisons sums; no point conversion exists in S0.
 - **Layer invariant (§30.5):** `fdcare-core` has zero Cargo dependencies (`unit:xtask::workspace`, GATE-LAYER-01).
 - **Pin policy P-5:** No `#![feature(...)]` attributes.
 
@@ -42,6 +87,11 @@
   `fdcare units dialect show <src>`.
 - `FDCARE-REF-246` (`KeySpaceMismatch`, exit 3): cross-key-space join without `TransferReceipt`; fix:
   `fdcare key show <id>`.
+- `FDCARE-REF-255` (`WonderSuppressionViolation`, exit 7): WONDER suppressed cell with `lo > hi` or `hi > 9`, or raw
+  `Observed(1..=9)` on release check; fix: `Emit Suppressed { lo: 0, hi: 9 }`.
+- `FDCARE-REF-341` (`SubjectSpec` mismatch, exit 7): wrong subject kind, cardinality, max, scope, duplicate/empty
+  members, or mismatched sorted member digest; fix: supply a `SubjectId` and member list matching the row's
+  `SubjectSpec`.
 - `FDCARE-REF-512` (`BannedDependency`, exit 8): any external or rider dependency added to S0; fix: `its airlock row`.
 - `FDCARE-REF-525` (`LayerBackEdge`, exit 8): any dependency from S0 to a higher layer; fix: `move the type down`.
 - `FDCARE-REF-527` (`LiftDrift`, exit 8): any in-place edit to a lifted file under `lift`; fix:
