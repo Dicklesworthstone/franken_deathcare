@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod e2e;
+pub mod lifts;
 pub mod registries;
 pub mod stack;
 pub mod toml_lite;
@@ -13,6 +14,7 @@ pub mod workspace;
 use std::path::{Path, PathBuf};
 
 use crate::e2e::{run_e2e_cli, run_e2e_probe};
+use crate::lifts::execute_check_lifts_subcommand;
 use crate::registries::{
     RegistryLintFinding, check_registries, check_registry_owners, digest_registries,
     generate_registries, run_e2e_registries,
@@ -75,6 +77,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "check-cx" => run_captured_subcommand(execute_check_cx_subcommand(&args[1..], repo_root)),
         "check-closure" => {
             run_captured_subcommand(execute_check_closure_subcommand(&args[1..], repo_root))
+        }
+        "check-lifts" => {
+            run_captured_subcommand(execute_check_lifts_subcommand(&args[1..], repo_root))
         }
         "stack" => run_stack_cli(&args[1..], repo_root),
         "check-toolchain" => report_result(check_toolchain(repo_root).map(|r| {
@@ -245,6 +250,7 @@ fn print_usage() {
            check-deps             GATE-SUB-01: verify deny.toml and zero banned/rider crates\n\
            check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types (511)\n\
            check-closure          GATE-SUB-01: verify main & ingest closures (510/511/512/513)\n\
+           check-lifts            GATE-LIFT-01: verify L-01..L-04 blobs, P-9 receipt, and goldens (527/513)\n\
            stack <drift|show|pin-bump-dry-run>\n\
                                   FMT-STACK-1 lock inspection, drift check (513), and GATE-PIN-BUMP dry run\n\
            check-toolchain        Verify FD-RUST-00 channel pin in root and ingest closures\n\

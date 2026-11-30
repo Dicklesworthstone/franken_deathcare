@@ -1,0 +1,85 @@
+# Origin-generated bit-exact golden vectors for L-02 (`fs-math` det/extended/dd/eft/payne @ 09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23).
+
+[meta]
+lift_id = "L-02"
+rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+arg_count = 10000
+args_digest = "bea3364c60a0fe16a00a8f909bf3a08ce25f8bd43b3e1921b1af1980bec8323d"
+global_digest = "359031ce15f08cf51fd26c805155b6c7ab3a4656e6ef962e387321faf1ee7874"
+
+[[function]]
+name = "exp"
+blake3 = "db79a193785aca4b4f4fc474b968f3e6d3ee529042ca9d0e33bbf66591e44205"
+
+[[function]]
+name = "expm1"
+blake3 = "e36aab079a5e31cc825bce11cff0d0767e0168f1b67d29aac572297c4cfb4ae7"
+
+[[function]]
+name = "ln"
+blake3 = "118c091a4facdc6ce2f69839da5582e5d2d66c7943e8454bd0a3d13d19ff72d5"
+
+[[function]]
+name = "sin"
+blake3 = "7a733b2813adcf0698f90921c5d19e4ce998aee5ae90d0544a09e77f67be9f54"
+
+[[function]]
+name = "cos"
+blake3 = "d5d51c8570e523989e17c1691546abf5c52759366a7856f9ba28cd29603cbb61"
+
+[[function]]
+name = "tanh"
+blake3 = "d3d3a4db992cfd556647563979b76c90f48eb712a52a5f7a132b7770dc2ab7f7"
+
+[[function]]
+name = "sqrt"
+blake3 = "0f460b90055347e85545c7d7f3319dd01df95fc76175020aebeb945da0c30cc0"
+
+[[function]]
+name = "tan"
+blake3 = "fd7e08c4db68fdf0c022f08778246ad0b0e25558275410947ebbd8ba30f56553"
+
+[[function]]
+name = "atan"
+blake3 = "01a198cba72642c04a89e73dd19d0fa4d61c5ef8d62b03d98d6a4dd253f8f9ae"
+
+[[function]]
+name = "asin"
+blake3 = "f65b61256344937954489348abf9b4d0319a4eb0c5f27baae1dc6bd48a1a2420"
+
+[[function]]
+name = "acos"
+blake3 = "3e49e1ba292ed552e683c3ee67d573919580fbb43c7035b280073dd09c1da003"
+
+[[function]]
+name = "erf"
+blake3 = "708e618112ae7fb0884c7e8501a11ac5641c265ad4f0432cd2266d8187c19b93"
+
+[[function]]
+name = "erfc"
+blake3 = "1e1346c3ea63f4cfe6ea36f0ef7f8a1207443d07114bd2da437236a1edbb7323"
+
+[[function]]
+name = "sin_cos"
+blake3 = "e9a9d2bdaa3cac8ea5c5f88914bb169a4e53520c4df978edb67675c4c1689eb9"
+
+[[function]]
+name = "sin_cos_dd"
+blake3 = "f39d2c94e40a1d324e26849b01c234fa4928a49e05bdff15da57d53ea892b8f6"
+
+[[function]]
+name = "hypot"
+blake3 = "da6f45e081e51e5c0900ecee6f927e265d8ec1bff386577592fdcb6328fbd7b9"
+
+[[function]]
+name = "atan2"
+blake3 = "ead6a2371c8047dd9a607e0bcdfeced7e4cd82d4c39458e7ea42ebe0069a549b"
+
+[[function]]
+name = "pow"
+blake3 = "89be38616b013955d39839586e6562a47ff71637950b61f519814fe31887d2c2"
+
+[[function]]
+name = "powi"
+blake3 = "1aaab0dd417fd1c599e8da6a41e64b94ccdd4b76f73829756271d02b47e61ac1"
+

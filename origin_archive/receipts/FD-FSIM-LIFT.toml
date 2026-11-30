@@ -1,0 +1,147 @@
+# P-9 Source-Availability Receipt and Origin Archive Manifest for FD-FSIM-LIFT (plan §29.5, §30.7; BD-022).
+# Origin bytes were retrieved strictly via `git show <40-char-rev>:<path>` and `git archive --format=tar` (P-8).
+# Off-host replication is honestly recorded as `LocalOnlyPendingReplica` in this offline agent session until
+# an operator replicates `origin_archive/cas/blake3/` off-host or UA-FSIM-27 lands.
+
+[receipt]
+schema = "fdcare.lift_origin_receipt/1"
+stack_row = "FD-FSIM-LIFT"
+origin = "frankensim"
+rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+retrieval_method = "git-show-and-git-archive"
+retrieval_path = "git -C /Users/jemanuel/projects/frankensim show 09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23:<path>"
+retrieved_by = "PlumBass (BD-022)"
+retrieved_at = "2026-11-30T08:15:45Z"
+remote_fetchable = false
+replica_status = "LocalOnlyPendingReplica"
+replica_note = "Offline agent session: local BLAKE3-keyed CAS origin archive verified; off-host replica pending operator sync or UA-FSIM-27."
+cas_root = "origin_archive/cas/blake3"
+tree_archive_blake3 = "90759d8692f56b1beee8117e2bc390ef882c5051d64768dd949b61378a4c199b"
+tree_archive_bytes = 174080
+origin_license_path = "LICENSE"
+origin_license_blob = "3d414da6ff83defe084707be6030866e8a7fb794"
+origin_license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+
+[[file]]
+lift_id = "L-01"
+origin_path = "crates/fs-blake3/src/lib.rs"
+target_path = "crates/fdcare-core/src/lift/hash.rs"
+git_blob_sha1 = "5cf0614a86d6ec7cf17a43b0e345ef74a6575a50"
+origin_blake3 = "9c323f2c77f811047181b73afbb276be2f5b8c2d5d2ad6f0e090976a123ef232"
+lifted_blake3 = "492737c5d5ea27d9eb1df1e168ff0eb180e1b456de990d883427614dfdaa9bb8"
+lines = 806
+adaptation = "l01_comment_identity"
+
+[[file]]
+lift_id = "L-02"
+origin_path = "crates/fs-math/src/det.rs"
+target_path = "crates/fdcare-core/src/lift/det.rs"
+git_blob_sha1 = "ce83aeb66d3402b14f0c6ec810b4ff37b5621609"
+origin_blake3 = "6db45f929fc2d88d63ee08b7be6a1cb75c550c5243d47e914c19183b368d4e06"
+lifted_blake3 = "dd59ecf35621e084b8539b6f5df27293aa5f42bc25e3133c8da5a6fbed4e90b6"
+lines = 844
+adaptation = "verbatim"
+
+[[file]]
+lift_id = "L-02"
+origin_path = "crates/fs-math/src/det/extended.rs"
+target_path = "crates/fdcare-core/src/lift/det/extended.rs"
+git_blob_sha1 = "dff073dc98fb5df9205cc4e3b44363c5ba560e65"
+origin_blake3 = "3ddf6623321a8d64c23b1a55d794c07c229d894dffcc3840d0f1ca6552d87f48"
+lifted_blake3 = "af3a16c6de22866e81845f5102226dd8f53c242b3ccf80fd1fc548a6258d5e86"
+lines = 110
+adaptation = "verbatim"
+
+[[file]]
+lift_id = "L-02"
+origin_path = "crates/fs-math/src/dd.rs"
+target_path = "crates/fdcare-core/src/lift/dd.rs"
+git_blob_sha1 = "641afff00e01a304311c39b9fc26379c61f39b04"
+origin_blake3 = "64e3dbd43bada0346cab4a3b52a8fcedf6e5ed79c24568e0537b3b9ed8bdfd10"
+lifted_blake3 = "015d657320f66fd54f77d6aa58bf13120c9d3582714593bd36563a177acab5e0"
+lines = 269
+adaptation = "verbatim"
+
+[[file]]
+lift_id = "L-02"
+origin_path = "crates/fs-math/src/eft.rs"
+target_path = "crates/fdcare-core/src/lift/eft.rs"
+git_blob_sha1 = "0f537e784003ecbb73c8f0b33f610f34434ea27f"
+origin_blake3 = "fe7c786fe7920f08e9448993817fc817ebf3ed053c8e98fcc9a27dcab52166b6"
+lifted_blake3 = "e0dd3a35cec2587b36d3231bbe4c22335a41ff790b9389994e8acfe201d964ab"
+lines = 137
+adaptation = "verbatim"
+
+[[file]]
+lift_id = "L-02"
+origin_path = "crates/fs-math/src/payne.rs"
+target_path = "crates/fdcare-core/src/lift/payne.rs"
+git_blob_sha1 = "4773254f5c49dcdb4f2a2d2aaf120b647664e3f5"
+origin_blake3 = "f2159eb9dc68f344cf3e9d66d9d736e06c60819e9ab336bab3e34cc48397a5d8"
+lifted_blake3 = "bca2d966f3f118bebdc9d299c885a6890d11a822ba4e983ef51f39587cc801c3"
+lines = 342
+adaptation = "verbatim"
+
+[[file]]
+lift_id = "L-03"
+origin_path = "crates/fs-rand/src/philox.rs"
+target_path = "crates/fdcare-core/src/lift/philox.rs"
+git_blob_sha1 = "bff6d92486d892cf35346bdbeb8404bcc4dfb853"
+origin_blake3 = "782718d9648e2b944f0b7f8e7808ead5cffe69da61664e71e349178709959ce8"
+lifted_blake3 = "8aeac74642b96d09981648590037364359f80866cf09c607897cd4bae0ffbfc5"
+lines = 171
+adaptation = "verbatim"
+
+[[file]]
+lift_id = "L-04"
+origin_path = "crates/fs-eproc/src/lib.rs"
+target_path = "crates/fdcare-core/src/lift/eproc.rs"
+git_blob_sha1 = "05a630024cd72edc8518f0e1ae3fbf572be6dbff"
+origin_blake3 = "9dd123ee9e20fb11d8a02fa8d44386e840a62eb70cf8cba03e55b2ea57855b3a"
+lifted_blake3 = "9f7b53f37eb52b6a55076714d21418d49cb16bea9d64a5cf64f8950fd1d1ad10"
+lines = 842
+adaptation = "l04_eproc_lib"
+
+[[file]]
+lift_id = "L-04"
+origin_path = "crates/fs-eproc/src/bernoulli.rs"
+target_path = "crates/fdcare-core/src/lift/eproc/bernoulli.rs"
+git_blob_sha1 = "8d30fec41cbd572f3dcd17802b7cfc8ab660494b"
+origin_blake3 = "f720d1291d2250fbbfc49f76a81fc6b606472ee2a980fef75be11f09602ca7f3"
+lifted_blake3 = "123cb9927eb98b40b50dbe034bf5c29f7cc07c4397f019de279a280584e25d40"
+lines = 176
+adaptation = "l04_eproc_bernoulli"
+
+[[file]]
+lift_id = "L-04"
+origin_path = "crates/fs-eproc/src/hardening.rs"
+target_path = "crates/fdcare-core/src/lift/eproc/hardening.rs"
+git_blob_sha1 = "fc50a17d49d8c539261206ecf4694c2e1816855c"
+origin_blake3 = "01a5f9be445a8b2419eb33dea87fd2908821e83a61ce00ab80ce61062ccbb21f"
+lifted_blake3 = "7d13fd98abdd92b34365e743efaf36789b03cf96f3d54860d7a6a713d805144a"
+lines = 381
+adaptation = "l04_eproc_hardening"
+
+[[golden]]
+lift_id = "L-01"
+golden_id = "golden:l-01-blake3"
+path = "origin_archive/goldens/l01_blake3.toml"
+blake3 = "28cfb27312289a2dce05c2008b2c56be7f088879ce49828f153acfec1e77d000"
+
+[[golden]]
+lift_id = "L-02"
+golden_id = "golden:l-02-det-10k"
+path = "origin_archive/goldens/l02_det_10k.toml"
+blake3 = "f22f4778da052a32836c4d9686e0565d50d053aca108e9797779e7eca1435cc9"
+
+[[golden]]
+lift_id = "L-03"
+golden_id = "golden:l-03-philox-10k-x16"
+path = "origin_archive/goldens/l03_philox_10k_x16.toml"
+blake3 = "dfca3856a71dfef613b18b9594b04edddc599a098ee42943555fa21e20a31848"
+
+[[golden]]
+lift_id = "L-04"
+golden_id = "golden:l-04-eproc-paths"
+path = "origin_archive/goldens/l04_eproc_paths.toml"
+blake3 = "3e5f395c83078420def153fbf2960b70b33e4502cb14bf60209cf4f9cd3adbba"

@@ -7,7 +7,7 @@ format = "FMT-LIFT-1"
 owner = "§30.7"
 edit = "curated"
 milestone = "M0"
-digest = "f9d3ad37499618350d24512d4710b1e670eeb34a5426517103078c4a4514c3d9"
+digest = "020f756466ef9db38ad06b2a2c06ea9e014359fa845921bcc63ca684b576b1bf"
 
 [[lift]]
 id = "L-01"
@@ -16,11 +16,13 @@ origin = "frankensim"
 rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
 paths = ["crates/fs-blake3/src/lib.rs"]
 blob_ids = ["5cf0614a86d6ec7cf17a43b0e345ef74a6575a50"]
+target_files = ["crates/fdcare-core/src/lift/hash.rs"]
 excluded = ["crates/fs-blake3/src/identity.rs"]
 lines = 806
 target = "fdcare-core::lift::hash"
 closure_fact = "no deps"
 golden = "golden:l-01-blake3"
+receipt = "origin_archive/receipts/FD-FSIM-LIFT.toml"
 fact = true
 anchors = ["§30.7", "E028"]
 status = "active"
@@ -38,10 +40,25 @@ paths = [
     "crates/fs-math/src/eft.rs",
     "crates/fs-math/src/payne.rs",
 ]
+blob_ids = [
+    "ce83aeb66d3402b14f0c6ec810b4ff37b5621609",
+    "dff073dc98fb5df9205cc4e3b44363c5ba560e65",
+    "641afff00e01a304311c39b9fc26379c61f39b04",
+    "0f537e784003ecbb73c8f0b33f610f34434ea27f",
+    "4773254f5c49dcdb4f2a2d2aaf120b647664e3f5",
+]
+target_files = [
+    "crates/fdcare-core/src/lift/det.rs",
+    "crates/fdcare-core/src/lift/det/extended.rs",
+    "crates/fdcare-core/src/lift/dd.rs",
+    "crates/fdcare-core/src/lift/eft.rs",
+    "crates/fdcare-core/src/lift/payne.rs",
+]
 lines = 1702
 target = "fdcare-core::lift::det"
 closure_fact = "payne, eft"
-golden = "10^4 args"
+golden = "golden:l-02-det-10k"
+receipt = "origin_archive/receipts/FD-FSIM-LIFT.toml"
 fact = true
 anchors = ["§30.7", "E028"]
 status = "active"
@@ -53,10 +70,13 @@ pin = "FD-FSIM-LIFT"
 origin = "frankensim"
 rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
 paths = ["crates/fs-rand/src/philox.rs"]
+blob_ids = ["bff6d92486d892cf35346bdbeb8404bcc4dfb853"]
+target_files = ["crates/fdcare-core/src/lift/philox.rs"]
 lines = 171
 target = "fdcare-core::lift::philox"
 closure_fact = "self-contained"
-golden = "10^4 draws x 16 keys"
+golden = "golden:l-03-philox-10k-x16"
+receipt = "origin_archive/receipts/FD-FSIM-LIFT.toml"
 fact = true
 anchors = ["§30.7", "E028"]
 status = "active"
@@ -72,10 +92,25 @@ paths = [
     "crates/fs-eproc/src/bernoulli.rs",
     "crates/fs-eproc/src/hardening.rs",
 ]
+blob_ids = [
+    "05a630024cd72edc8518f0e1ae3fbf572be6dbff",
+    "8d30fec41cbd572f3dcd17802b7cfc8ab660494b",
+    "fc50a17d49d8c539261206ecf4694c2e1816855c",
+]
+target_files = [
+    "crates/fdcare-core/src/lift/eproc.rs",
+    "crates/fdcare-core/src/lift/eproc/bernoulli.rs",
+    "crates/fdcare-core/src/lift/eproc/hardening.rs",
+]
+excluded = [
+    "crates/fs-eproc/src/lib.rs#cfg(test)[fs_obs]",
+    "crates/fs-eproc/Cargo.toml#dev-dependencies[fs-obs,fs-surrogate]",
+]
 lines = 1399
 target = "fdcare-core::lift::eproc"
 closure_fact = "L-02 (lib.rs:32)"
-golden = "e-paths"
+golden = "golden:l-04-eproc-paths"
+receipt = "origin_archive/receipts/FD-FSIM-LIFT.toml"
 fact = true
 anchors = ["§30.7", "E028"]
 status = "active"

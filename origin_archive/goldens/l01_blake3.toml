@@ -1,0 +1,46 @@
+# Origin-generated golden vectors for L-01 (`fs-blake3/src/lib.rs` @ 09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23).
+
+[meta]
+lift_id = "L-01"
+rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+
+[[vector]]
+len = 0
+hash = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+derive_key = "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d"
+
+[[vector]]
+len = 1
+hash = "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213"
+derive_key = "b3e2e340a117a499c6cf2398a19ee0d29cca2bb7404c73063382693bf66cb06c"
+
+[[vector]]
+len = 64
+hash = "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98"
+derive_key = "a5c4a7053fa86b64746d4bb688d06ad1f02a18fce9afd3e818fefaa7126bf73e"
+
+[[vector]]
+len = 1023
+hash = "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11"
+derive_key = "74a16c1c3d44368a86e1ca6df64be6a2f64cce8f09220787450722d85725dea5"
+
+[[vector]]
+len = 1024
+hash = "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7"
+derive_key = "7356cd7720d5b66b6d0697eb3177d9f8d73a4a5c5e968896eb6a689684302706"
+
+[[vector]]
+len = 1025
+hash = "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444"
+derive_key = "effaa245f065fbf82ac186839a249707c3bddf6d3fdda22d1b95a3c970379bcb"
+
+[[vector]]
+len = 2048
+hash = "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a"
+derive_key = "7b2945cb4fef70885cc5d78a87bf6f6207dd901ff239201351ffac04e1088a23"
+
+[[vector]]
+len = 4097
+hash = "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995"
+derive_key = "aca51029626b55fda7117b42a7c211f8c6e9ba4fe5b7a8ca922f34299500ead8"
+

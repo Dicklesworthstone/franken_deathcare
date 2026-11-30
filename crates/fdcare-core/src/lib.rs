@@ -18,3 +18,7 @@ pub mod registry;
 pub mod rights;
 pub mod time;
 pub mod units;
+
+// Private crate-root aliases so verbatim L-02 (`fs-math`) lifted files resolve `crate::{dd,eft,payne}`
+// with zero in-body edits (`INV-SCOPE-3`, `GATE-LIFT-01`).
+use crate::lift::{dd, eft, payne};

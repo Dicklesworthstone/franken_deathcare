@@ -887,11 +887,99 @@ pub fn stack_drift_e2e_script() -> Script {
     }
 }
 
+/// Offline `e2e:lift-check` script (`BD-022`, `GATE-LIFT-01`):
+/// verifies clean `xtask check-lifts` exit 0 across L-01..L-04 (10 files, 4 origin goldens, P-9
+/// receipt), planted 1-byte lifted-file edit / stale golden / missing receipt -> exit 8 with
+/// `FDCARE-REF-527` (`fix: "a new lift row or analogue"`), and planted P-9 short git id -> exit 6
+/// with `FDCARE-REF-513`.
+#[must_use]
+pub fn lift_check_e2e_script() -> Script {
+    let clean_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/verified_lifts", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/verified_files", JsonValue::Int(10)))
+        .and_then(|e| e.with_json_path("/verified_goldens", JsonValue::Int(4)))
+        .expect("lift-check expectation is well-formed");
+
+    let lift_drift_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(527))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| {
+            e.with_json_path("/refusal_fix", JsonValue::str("a new lift row or analogue"))
+        })
+        .expect("lift-check expectation is well-formed");
+
+    let short_git_expect = Expect::ok()
+        .with_exit(6)
+        .with_refusal(RefusalCode::from_u16(513))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("xtask stack drift")))
+        .expect("lift-check expectation is well-formed");
+
+    Script {
+        name: "lift-check".to_owned(),
+        description: "Verify GATE-LIFT-01 (L-01..L-04 blobs, provenance, P-9 receipt, bit-exact goldens) and planted 527/513 refusals".to_owned(),
+        world_id: "sim-lift-check-001".to_owned(),
+        seed: 22,
+        steps: vec![
+            Step::new(
+                "check-lifts-clean",
+                vec!["xtask".to_owned(), "check-lifts".to_owned()],
+                clean_expect,
+            ),
+            Step::new(
+                "check-lifts-planted-one-byte-edit-527",
+                vec![
+                    "xtask".to_owned(),
+                    "check-lifts".to_owned(),
+                    "--planted".to_owned(),
+                    "one-byte-edit".to_owned(),
+                ],
+                lift_drift_expect.clone(),
+            ),
+            Step::new(
+                "check-lifts-planted-stale-golden-527",
+                vec![
+                    "xtask".to_owned(),
+                    "check-lifts".to_owned(),
+                    "--planted".to_owned(),
+                    "stale-golden".to_owned(),
+                ],
+                lift_drift_expect.clone(),
+            ),
+            Step::new(
+                "check-lifts-planted-missing-receipt-527",
+                vec![
+                    "xtask".to_owned(),
+                    "check-lifts".to_owned(),
+                    "--planted".to_owned(),
+                    "missing-receipt".to_owned(),
+                ],
+                lift_drift_expect,
+            ),
+            Step::new(
+                "check-lifts-planted-short-git-id-513",
+                vec![
+                    "xtask".to_owned(),
+                    "check-lifts".to_owned(),
+                    "--planted".to_owned(),
+                    "short-git-id".to_owned(),
+                ],
+                short_git_expect,
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
     let mut scripts = vec![
         harness_selftest_script(),
+        lift_check_e2e_script(),
         registries_e2e_script(),
         stack_drift_e2e_script(),
         workspace_checks_e2e_script(),

@@ -2,35 +2,36 @@
 
 ## Purpose, Layer, Closure and Unlock
 
-- **Purpose:** Repository-level build, governance, registry, stack-lock, closure, and e2e verification tool
+- **Purpose:** Repository-level build, governance, registry, stack-lock, closure, lift, and e2e verification tool
   implementing workspace scope checks (`check-allowlist`), layer-law checks (`check-layers`), nine-heading contract
   verification (`check-contracts`), banned/rider dependency enforcement (`check-deps`), runtime-type isolation
-  (`check-cx`), per-closure `cargo metadata` & lock verification (`check-closure`), `FMT-STACK-1` lock parsing, drift
+  (`check-cx`), per-closure `cargo metadata` & lock verification (`check-closure`), `GATE-LIFT-01` origin-archive /
+  P-9 receipt / provenance / golden verification (`check-lifts`), `FMT-STACK-1` lock parsing, drift
   detection, and `GATE-PIN-BUMP` dry runs (`stack drift|show|pin-bump-dry-run`), toolchain pin verification
   (`check-toolchain`), App. H.1 registry lints/generator (`registries`, `check-registry-owners`), the shared
   deterministic e2e harness (`e2e`), close-reason linting (`close-reason-lint`), and `GATE-TOOLCHAIN-01` receipt
-  recording (plan §29.4–§29.9, §30.4, §30.6, §34.3, §41.1).
+  recording (plan §29.4–§29.9, §30.4, §30.6–§30.9, §34.3, §41.1).
 - **Layer:** `T` (tooling; plan §30.5). May inspect or depend on any workspace crate; never a production dependency
   of any other crate. `#![forbid(unsafe_code)]`; depends only on S0 `fdcare-core` (zero external crates).
 - **Closure:** `main`.
 - **Unlock:** `M0` (BD-002 workspace checks, BD-007 registries, `fdc-program-upi.1.2` shared e2e harness and frozen
-  v1 JSONL test-log schema, BD-020 stack lock / `stack drift` / `check-cx|closure` / `GATE-SUB-01` / `GATE-PIN-BUMP`;
-  expanded by BD-019, BD-225).
+  v1 JSONL test-log schema, BD-020 stack lock / `stack drift` / `check-cx|closure` / `GATE-SUB-01` / `GATE-PIN-BUMP`,
+  BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`; expanded by BD-019, BD-225).
 
 ## Owns and Does Not Own
 
 - **Owns:** Workspace governance checks (`check-allowlist`, `check-layers`, `check-contracts`, `check-deps`,
-  `check-cx`, `check-closure`, `check-toolchain`, `check-workspace`, `close-reason-lint`, `toolchain-01`),
+  `check-cx`, `check-closure`, `check-lifts`, `check-toolchain`, `check-workspace`, `close-reason-lint`, `toolchain-01`),
   `FMT-STACK-1` lock parsing/canonical serialization/drift checks/pin-bump dry runs (`stack drift|show|pin-bump-dry-run`),
   App. H.1 registry checks and deterministic generator (`registries`, `check-registry-owners`), the shared `xtask e2e`
-  harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log schema, future lift/airlock checks
-  (BD-019/BD-225), and gate records (`GATE-SUB-01`, `GATE-PIN-BUMP`).
+  harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log schema, future crossing/airlock checks
+  (BD-019/BD-225), and gate records (`GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
   (`fdcare-sealer`), or user-facing CLI verbs (`fdcare-cli`).
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::registries`, `xtask::stack`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::registries`, `xtask::stack`, `xtask::lifts`, `xtask::e2e`, `xtask::toml_lite`):**
   - `workspace`: `CheckFailure` (`code`, `name`, `exit_code`, `fix`, `detail`), `WorkspaceSummary`, `ToolchainReceipt`,
     `check_allowlist`, `check_contracts`, `check_layers`, `check_deps`, `check_cx`, `check_toolchain`,
     `check_workspace`, `close_reason_lint`.
@@ -45,6 +46,10 @@
     `check_closure`, `compute_ingest_closure_digest`, `execute_pin_bump_dry_run`, `run_repo_pin_bump_dry_run`,
     `run_planted_stack_drift`, `run_planted_stray_cx`, `run_stack_cli`, `execute_stack_subcommand`,
     `execute_check_closure_subcommand`, `execute_check_cx_subcommand`.
+  - `lifts` (`xtask/src/lifts.rs`, `GATE-LIFT-01`, BD-022): `LiftFailure`, `LiftOriginReceipt`, `ReceiptFileEntry`,
+    `ReceiptGoldenEntry`, `LiftCheckReport`, `LiftCheckOptions`, `git_blob_sha1_hex`, `sha1_hex`,
+    `parse_origin_receipt`, `split_e028_provenance_header`, `check_lifts`, `run_planted_lift_check`,
+    `execute_check_lifts_subcommand`.
   - `e2e` (`xtask/src/e2e/{log,script,run,mod}.rs`, `fdcare-cli`-independent): `Step`, `Expect`, `Script`, `PathPat`,
     `RefusalCode`, `Bytes`, `JsonPtr`, `JsonValue`, `StepResult`, `AssertionResult`, `FailedAssertionRef`,
     `StepRecord`, `SummaryRecord`, `IndexRecord`, `LogRecord`, `RunOptions`, `RunOutcome`, `AllRunOutcome`,
@@ -119,6 +124,9 @@
   `move the type down`.
 - `FDCARE-REF-526` (`ContractIncomplete`, exit 8): `CONTRACT.md` missing/incomplete, H.1 registry lint violation,
   shell-string argv, or e2e log schema/golden violation; fix: names the offending heading, rule, or argv constraint.
+- `FDCARE-REF-527` (`LiftDrift`, exit 8): lifted file edited in place (differs from archived origin blob or BLAKE3),
+  missing/corrupted origin archive or P-9 source-availability receipt, stale golden vector, or excluded `fs_obs` /
+  `fs_surrogate` reference in L-04; fix: `a new lift row or analogue`.
 - `FDCARE-REF-601` (`TruthAccessDenied`, exit 7): e2e step attempts direct sealed-truth access or leaks sealed truth
   canary; fix: `ask the sealer for scores; e2e tests never read sealed truth directly`.
 
@@ -138,7 +146,7 @@
 
 - **Verbs:** Builder commands only (`cargo run -p xtask -- <subcommand>`), not user-facing `fdcare` verbs.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`,
-  `GATE-PIN-BUMP`.
+  `GATE-PIN-BUMP`, `GATE-LIFT-01`.
 
 ## Split or Retirement Condition
 

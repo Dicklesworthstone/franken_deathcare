@@ -1325,8 +1325,18 @@ fn verify_lift_row_drift(
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
-        for (p, b) in paths.iter().zip(blobs.iter()) {
-            registry_blobs.insert((*p).to_owned(), ((*b).to_owned(), target.to_owned()));
+        let target_files: Vec<&str> = lift
+            .get("target_files")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        for (idx, (p, b)) in paths.iter().zip(blobs.iter()).enumerate() {
+            let rel_target = target_files
+                .get(idx)
+                .map(|s| (*s).to_owned())
+                .or_else(|| target_module_to_rel_file(target))
+                .unwrap_or_default();
+            registry_blobs.insert((*p).to_owned(), ((*b).to_owned(), rel_target));
         }
     }
 
@@ -1344,7 +1354,7 @@ fn verify_lift_row_drift(
     // Check inline `blob_ids` on the stack row against `registries/lifts.toml` and on-disk provenance headers.
     for (origin_path, lock_blob) in &row.blob_ids {
         match registry_blobs.get(origin_path) {
-            Some((reg_blob, target)) => {
+            Some((reg_blob, target_file)) => {
                 if reg_blob != lock_blob {
                     failures.push(StackFailure::stack_lock_drift(
                         Some(row.id.clone()),
@@ -1356,7 +1366,7 @@ fn verify_lift_row_drift(
                 verify_lifted_file_provenance(
                     repo_root,
                     row,
-                    target,
+                    target_file,
                     origin_path,
                     lock_blob,
                     failures,
@@ -1376,9 +1386,16 @@ fn verify_lift_row_drift(
 
     // Even when `franken-stack.lock` does not duplicate `blob_ids` inline, verify every
     // recorded `blob_ids` entry in `registries/lifts.toml` against the lifted file on disk.
-    for (origin_path, (reg_blob, target)) in &registry_blobs {
+    for (origin_path, (reg_blob, target_file)) in &registry_blobs {
         if !row.blob_ids.contains_key(origin_path) {
-            verify_lifted_file_provenance(repo_root, row, target, origin_path, reg_blob, failures);
+            verify_lifted_file_provenance(
+                repo_root,
+                row,
+                target_file,
+                origin_path,
+                reg_blob,
+                failures,
+            );
         }
     }
 }
@@ -1386,17 +1403,17 @@ fn verify_lift_row_drift(
 fn verify_lifted_file_provenance(
     repo_root: &Path,
     row: &StackRow,
-    target_mod: &str,
+    rel_file: &str,
     origin_path: &str,
     expected_blob: &str,
     failures: &mut Vec<StackFailure>,
 ) {
-    let Some(rel_file) = target_module_to_rel_file(target_mod) else {
+    if rel_file.is_empty() {
         return;
-    };
-    let full_path = repo_root.join(&rel_file);
+    }
+    let full_path = repo_root.join(rel_file);
     let Ok(text) = fs::read_to_string(&full_path) else {
-        // Target file not landed yet (e.g., L-02..L-04 land in BD-022).
+        // Target file not landed yet (e.g., L-05 lands in BD-027).
         return;
     };
     let header: String = text.lines().take(20).collect::<Vec<_>>().join("\n");

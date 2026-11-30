@@ -1,0 +1,35 @@
+# Origin-generated bit-exact golden vectors for L-04 (`fs-eproc` lib/bernoulli/hardening @ 09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23).
+
+[meta]
+lift_id = "L-04"
+rev = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+global_digest = "b6ed10ba0e422ea6399079ff78509915eac0413239737a29ce738da50a2ff78e"
+
+[[path]]
+name = "betting_null_200"
+blake3 = "94f561e46e6fad6529ae1f0a3d8db06e5c0bcc276de086cf632168346aedad2a"
+
+[[path]]
+name = "betting_alt_200"
+blake3 = "5f7dab83df98405adb1ae56775b615c0cdfa8a85aa810c75fee3bcfec0a637dc"
+
+[[path]]
+name = "pairwise_race_150"
+blake3 = "42d5d1a26456794a8de68515b5116b2064cf58f39e57d1ebcbe4b6737eb54b96"
+
+[[path]]
+name = "gaussian_mixture_cs_200"
+blake3 = "77959c4acf68726bb553f2e65d770e626717c5637488feac77f5bc0a96beed3f"
+
+[[path]]
+name = "combiners_and_ebh"
+blake3 = "424975c66392639bcec5d6c87a0d75751cdbec6412857bf3106654a65b3235e6"
+
+[[path]]
+name = "bernoulli_mixture_cs_200"
+blake3 = "d7c74a51892164ec81cc873bcdd9d80dc519e1dc42091f8997024a3a91745dda"
+
+[[path]]
+name = "hardening_mondrian_drift_fcr"
+blake3 = "a7bb8b69f46a082a8ea4aa09e8a258c2a39741576626d588c4f397d579daf28b"
+
