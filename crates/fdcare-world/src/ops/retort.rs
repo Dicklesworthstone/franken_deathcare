@@ -143,9 +143,31 @@ pub fn evaluate_single_retort(
     let mut hot_loaded_cycles: usize = 0;
     let mut cold_starts: usize = 0;
     let mut timeline = Vec::with_capacity(order.len());
+    let mut seen = vec![false; jobs.len()];
 
     for &job_idx in order {
-        let job = &jobs[job_idx];
+        let job = jobs.get(job_idx).ok_or_else(|| {
+            OpsError::invalid_input(
+                "order",
+                format!("job index {job_idx} out of bounds for {} jobs", jobs.len()),
+            )
+        })?;
+        if seen[job_idx] {
+            return Err(OpsError::invalid_input(
+                "order",
+                format!(
+                    "duplicate job index {job_idx} ('{}') in retort order",
+                    job.job_id
+                ),
+            ));
+        }
+        seen[job_idx] = true;
+        if job.duration_min == 0 {
+            return Err(OpsError::invalid_input(
+                "duration_min",
+                format!("job '{}' must have duration_min > 0", job.job_id),
+            ));
+        }
         if job.requires_bariatric && !retort.bariatric_capable {
             return Err(OpsError::infeasible_retort(format!(
                 "job '{}' requires bariatric capability absent on retort {retort_index}",
@@ -153,10 +175,19 @@ pub fn evaluate_single_retort(
             )));
         }
 
-        // Determine if an already-warm retort cooled off while waiting for `job.ready_at_min`.
+        // Determine if an already-warm retort cooled off between cycles (including mandatory
+        // hot-load turnaround time before the next load can enter the chamber).
         if let Some(prev_end) = last_end {
-            let earliest_after_turnaround = prev_end.saturating_add(retort.hot_load_turnaround_min);
-            let idle_gap = job.ready_at_min.saturating_sub(prev_end);
+            let earliest_after_turnaround = prev_end
+                .checked_add(retort.hot_load_turnaround_min)
+                .ok_or_else(|| {
+                    OpsError::invalid_input(
+                        "hot_load_turnaround_min",
+                        "retort turnaround time overflowed u32 minutes",
+                    )
+                })?;
+            let earliest_start = earliest_after_turnaround.max(job.ready_at_min);
+            let idle_gap = earliest_start.saturating_sub(prev_end);
             if idle_gap > retort.warm_hold_window_min {
                 state = ThermalState::Cold;
             }
@@ -171,9 +202,16 @@ pub fn evaluate_single_retort(
             }
             ThermalState::Cold => {
                 // Preheat may begin immediately once the retort is free so it is hot by ready_at_min.
-                let preheat_begin = clock_min
-                    .max(job.ready_at_min.saturating_sub(retort.cold_preheat_min));
-                let preheat_done = preheat_begin.saturating_add(retort.cold_preheat_min);
+                let preheat_begin =
+                    clock_min.max(job.ready_at_min.saturating_sub(retort.cold_preheat_min));
+                let preheat_done = preheat_begin
+                    .checked_add(retort.cold_preheat_min)
+                    .ok_or_else(|| {
+                        OpsError::invalid_input(
+                            "cold_preheat_min",
+                            "retort preheat completion overflowed u32 minutes",
+                        )
+                    })?;
                 let start = preheat_done.max(job.ready_at_min);
                 cold_starts += 1;
                 (
@@ -185,11 +223,18 @@ pub fn evaluate_single_retort(
             }
         };
 
-        let cycle_end = cycle_start.saturating_add(job.duration_min);
+        let cycle_end = cycle_start.checked_add(job.duration_min).ok_or_else(|| {
+            OpsError::invalid_input(
+                "duration_min",
+                "retort cycle completion overflowed u32 minutes",
+            )
+        })?;
         clock_min = cycle_end;
         last_end = Some(cycle_end);
         state = ThermalState::Warm;
-        total_therms = total_therms.saturating_add(therms);
+        total_therms = total_therms.checked_add(therms).ok_or_else(|| {
+            OpsError::invalid_input("total_therms", "retort total therms overflowed u32")
+        })?;
 
         timeline.push(ScheduledCycle {
             retort_index,
@@ -204,7 +249,13 @@ pub fn evaluate_single_retort(
     }
 
     let makespan = last_end.unwrap_or(0);
-    Ok((makespan, total_therms, hot_loaded_cycles, cold_starts, timeline))
+    Ok((
+        makespan,
+        total_therms,
+        hot_loaded_cycles,
+        cold_starts,
+        timeline,
+    ))
 }
 
 /// Exact enumerative two-retort hot-loading optimizer (`KA-DC-28`, §16.8, `R8:451`).
@@ -232,7 +283,8 @@ pub fn solve_two_retort_hot_loading(
                 format!("job '{}' must have duration_min > 0", job.job_id),
             ));
         }
-        if job.requires_bariatric && !retorts[0].bariatric_capable && !retorts[1].bariatric_capable {
+        if job.requires_bariatric && !retorts[0].bariatric_capable && !retorts[1].bariatric_capable
+        {
             return Err(OpsError::infeasible_retort(format!(
                 "job '{}' requires bariatric retort but neither retort is bariatric-capable",
                 job.job_id
@@ -278,36 +330,40 @@ pub fn solve_two_retort_hot_loading(
             continue;
         }
 
-        // Find optimal ordering independently on each retort for this partition:
-        // since the two retorts do not share a chamber, makespan = max(C_max(R0), C_max(R1))
-        // and total therms = therms(R0) + therms(R1).
-        let (best_r0, eval0) = best_single_retort_order(0, retorts[0], jobs, &r0_jobs)?;
-        let (best_r1, eval1) = best_single_retort_order(1, retorts[1], jobs, &r1_jobs)?;
+        // Keep the full `(makespan, therms)` Pareto frontier per retort: a slightly slower
+        // hot-loaded ordering on the non-bottleneck retort can save a cold start (21 therms)
+        // without changing the two-retort makespan `max(C_max(R0), C_max(R1))`.
+        let (front_r0, eval0) = pareto_single_retort_orders(0, retorts[0], jobs, &r0_jobs)?;
+        let (front_r1, eval1) = pareto_single_retort_orders(1, retorts[1], jobs, &r1_jobs)?;
         evaluated = evaluated.saturating_add(eval0.saturating_mul(eval1.max(1)));
 
-        let makespan = best_r0.0.max(best_r1.0);
-        let total_therms = best_r0.1.saturating_add(best_r1.1);
-        let hot_loaded = best_r0.2 + best_r1.2;
-        let cold_starts = best_r0.3 + best_r1.3;
+        for cand0 in &front_r0 {
+            for cand1 in &front_r1 {
+                let makespan = cand0.0.max(cand1.0);
+                let total_therms = cand0.1.checked_add(cand1.1).ok_or_else(|| {
+                    OpsError::invalid_input("total_therms", "combined therms overflowed u32")
+                })?;
+                let hot_loaded = cand0.2 + cand1.2;
+                let cold_starts = cand0.3 + cand1.3;
 
-        let is_better = match &best {
-            None => true,
-            Some(curr) => {
-                (makespan, total_therms) < (curr.makespan_min, curr.total_therms)
+                let is_better = match &best {
+                    None => true,
+                    Some(curr) => (makespan, total_therms) < (curr.makespan_min, curr.total_therms),
+                };
+                if is_better {
+                    let mut schedule = cand0.4.clone();
+                    schedule.extend(cand1.4.iter().cloned());
+                    schedule.sort_by_key(|c| (c.cycle_start_min, c.retort_index, c.job_index));
+                    best = Some(TwoRetortSolution {
+                        makespan_min: makespan,
+                        total_therms,
+                        hot_loaded_cycles: hot_loaded,
+                        cold_starts,
+                        schedule,
+                        schedules_evaluated: evaluated,
+                    });
+                }
             }
-        };
-        if is_better {
-            let mut schedule = best_r0.4;
-            schedule.extend(best_r1.4);
-            schedule.sort_by_key(|c| (c.cycle_start_min, c.retort_index, c.job_index));
-            best = Some(TwoRetortSolution {
-                makespan_min: makespan,
-                total_therms,
-                hot_loaded_cycles: hot_loaded,
-                cold_starts,
-                schedule,
-                schedules_evaluated: evaluated,
-            });
         }
     }
 
@@ -320,40 +376,42 @@ pub fn solve_two_retort_hot_loading(
 
 type SingleRetortEval = (u32, u32, usize, usize, Vec<ScheduledCycle>);
 
-fn best_single_retort_order(
+/// Return the non-dominated `(makespan, total_therms)` Pareto frontier over all permutations
+/// of `subset` on a single retort, sorted by `(makespan, total_therms)` for determinism.
+fn pareto_single_retort_orders(
     retort_index: usize,
     retort: RetortConfig,
     jobs: &[CremationJob],
     subset: &[usize],
-) -> Result<(SingleRetortEval, u64), OpsError> {
+) -> Result<(Vec<SingleRetortEval>, u64), OpsError> {
     if subset.is_empty() {
-        return Ok(((0, 0, 0, 0, Vec::new()), 1));
+        return Ok((vec![(0, 0, 0, 0, Vec::new())], 1));
     }
     let mut perm = subset.to_vec();
     perm.sort_unstable();
-    let mut best: Option<SingleRetortEval> = None;
+    let mut frontier: Vec<SingleRetortEval> = Vec::new();
     let mut count: u64 = 0;
 
     loop {
         let eval = evaluate_single_retort(retort_index, retort, jobs, &perm)?;
         count += 1;
-        let better = match &best {
-            None => true,
-            Some(curr) => (eval.0, eval.1) < (curr.0, curr.1),
-        };
-        if better {
-            best = Some(eval);
+        // Skip if any earlier/existing point weakly dominates `eval` on both makespan and therms.
+        let dominated = frontier.iter().any(|f| f.0 <= eval.0 && f.1 <= eval.1);
+        if !dominated {
+            frontier.retain(|f| !(eval.0 <= f.0 && eval.1 <= f.1));
+            frontier.push(eval);
         }
         if !next_permutation(&mut perm) {
             break;
         }
     }
-    match best {
-        Some(sol) => Ok((sol, count)),
-        None => Err(OpsError::infeasible_retort(
+    frontier.sort_by_key(|f| (f.0, f.1));
+    if frontier.is_empty() {
+        return Err(OpsError::infeasible_retort(
             "failed to evaluate retort permutations",
-        )),
+        ));
     }
+    Ok((frontier, count))
 }
 
 fn next_permutation(slice: &mut [usize]) -> bool {
@@ -409,7 +467,10 @@ mod tests {
         assert_eq!(sol.makespan_min, 405);
         assert_eq!(sol.cold_starts, 2);
         assert_eq!(sol.hot_loaded_cycles, 3);
-        assert_eq!(sol.total_therms, 2 * (COLD_PREHEAT_THERMS + COLD_CYCLE_THERMS) + 3 * WARM_CYCLE_THERMS);
+        assert_eq!(
+            sol.total_therms,
+            2 * (COLD_PREHEAT_THERMS + COLD_CYCLE_THERMS) + 3 * WARM_CYCLE_THERMS
+        );
         assert_eq!(sol.total_therms, 102);
         assert_eq!(sol.schedule.len(), 5);
 
@@ -460,7 +521,10 @@ mod tests {
         assert_eq!(sol_mix.makespan_min, 240);
         assert_eq!(sol_mix.hot_loaded_cycles, 2);
         assert_eq!(sol_mix.cold_starts, 1);
-        assert_eq!(sol_mix.total_therms, 2 * WARM_CYCLE_THERMS + COLD_PREHEAT_THERMS + COLD_CYCLE_THERMS);
+        assert_eq!(
+            sol_mix.total_therms,
+            2 * WARM_CYCLE_THERMS + COLD_PREHEAT_THERMS + COLD_CYCLE_THERMS
+        );
 
         // Infeasible capability instance refuses cleanly with code 152 (CapabilityMismatch).
         let no_bariatric = [
@@ -469,5 +533,89 @@ mod tests {
         ];
         let err = solve_two_retort_hot_loading(no_bariatric, &jobs).unwrap_err();
         assert_eq!(err.code(), 152);
+    }
+
+    #[test]
+    fn two_retort_solver_preserves_pareto_frontier_for_therm_tie_break() {
+        // R0 is bottlenecked at makespan 545 min (45 preheat + 500 bariatric cycle = 33 therms).
+        // On R1 with {J1(ready=0, dur=120), J2(ready=250, dur=120)}:
+        // - Order [J1, J2] finishes faster (370 min) but cools during the 85 min gap (> 60 min) -> 66 therms.
+        // - Order [J2, J1] finishes at 490 min <= 545 min and hot-loads J1 -> 45 therms (saves 21 therms).
+        // Global optimum must achieve (545 min, 78 therms), NOT (545 min, 99 therms).
+        let retorts = [
+            RetortConfig::default_cold(true),
+            RetortConfig::default_cold(false),
+        ];
+        let jobs = [
+            CremationJob {
+                job_id: "BAR-LONG".to_string(),
+                duration_min: 500,
+                ready_at_min: 0,
+                requires_bariatric: true,
+            },
+            CremationJob::standard("STD-EARLY", 0),
+            CremationJob::standard("STD-LATE", 250),
+        ];
+        let sol = solve_two_retort_hot_loading(retorts, &jobs).unwrap();
+        assert_eq!(sol.makespan_min, 545);
+        assert_eq!(sol.cold_starts, 2);
+        assert_eq!(sol.hot_loaded_cycles, 1);
+        assert_eq!(sol.total_therms, 78);
+    }
+
+    #[test]
+    fn evaluate_single_retort_rejects_bad_order_zero_duration_and_overflow_without_panicking() {
+        let retort = RetortConfig::default_cold(true);
+        let jobs = [
+            CremationJob::standard("J0", 0),
+            CremationJob::standard("J1", 0),
+        ];
+
+        // Out-of-bounds index returns Err instead of panicking.
+        assert!(evaluate_single_retort(0, retort, &jobs, &[0, 5]).is_err());
+
+        // Duplicate job index returns Err instead of double-scheduling.
+        assert!(evaluate_single_retort(0, retort, &jobs, &[0, 0]).is_err());
+
+        // Zero-duration job returns Err even on direct evaluate_single_retort calls.
+        let zero_job = [CremationJob {
+            job_id: "ZERO".to_string(),
+            duration_min: 0,
+            ready_at_min: 0,
+            requires_bariatric: false,
+        }];
+        assert!(evaluate_single_retort(0, retort, &zero_job, &[0]).is_err());
+
+        // Minute overflow returns Err instead of saturating to u32::MAX.
+        let overflow_job = [CremationJob {
+            job_id: "LATE".to_string(),
+            duration_min: 120,
+            ready_at_min: u32::MAX - 10,
+            requires_bariatric: false,
+        }];
+        assert!(evaluate_single_retort(0, retort, &overflow_job, &[0]).is_err());
+    }
+
+    #[test]
+    fn evaluate_single_retort_cools_when_turnaround_exceeds_warm_hold_window() {
+        let retort = RetortConfig {
+            hot_load_turnaround_min: 90,
+            warm_hold_window_min: 60,
+            ..RetortConfig::default_cold(true)
+        };
+        let jobs = [
+            CremationJob::standard("J0", 0),
+            CremationJob::standard("J1", 0),
+        ];
+        let (makespan, therms, hot_loaded, cold_starts, timeline) =
+            evaluate_single_retort(0, retort, &jobs, &[0, 1]).unwrap();
+        assert_eq!(cold_starts, 2);
+        assert_eq!(hot_loaded, 0);
+        assert_eq!(therms, 2 * (COLD_PREHEAT_THERMS + COLD_CYCLE_THERMS));
+        assert!(!timeline[1].hot_loaded);
+        // J0: preheat [0..45], cycle [45..165]; turnaround to 255; cold preheat [255..300]; J1 [300..420].
+        assert_eq!(timeline[1].preheat_start_min, Some(255));
+        assert_eq!(timeline[1].cycle_start_min, 300);
+        assert_eq!(makespan, 420);
     }
 }
