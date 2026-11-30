@@ -9,7 +9,8 @@
 - **Layer:** `K` (rank 2; plan §30.5). Depends only on `fdcare-core` (S0), `fdcare-claim` (K rank 0), and
   `fdcare-law` (K rank 1); Cx-free and `#![forbid(unsafe_code)]`.
 - **Closure:** `main`.
-- **Unlock:** `M0` (BD-002 shell; populated across M0–M1; mechanical splits at M2).
+- **Unlock:** `M0` (BD-002 shell; BD-051 populates `fdcare-world::ops` known-answer kernels for `GATE-OPS-01`;
+  further modules populate across M0–M1; mechanical splits at M2).
 
 ## Owns and Does Not Own
 
@@ -22,15 +23,36 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Shell state (BD-002):** Empty crate shell only; no domain logic yet.
-- **Planned public types & formats:** Append-only register events and projections (§13–§23), `Discrepancy`,
-  `ConsumerDelivery` (`FMT-UTTER-1`), `CardPin` (`FMT-CARDPIN-1`), surface readers (`FMT-SURF-1`), `DecisionCard`,
-  effect FSM types.
-- **Determinism class:** `BitwisePortable` pure kernel transitions driven strictly by `(inputs, KernelCtl)` (INV-P5).
+- **Implemented M0 module (`fdcare-world::ops`, BD-051):**
+  - `ops::queues`: `OfferedLoad`, `Probability`, `erlang_b` (bitwise-portable `M/G/c/c` recursion, `KA-DC-1`,
+    `KA-DC-30`, FS-1 cooler sizing), `min_slots_for_blocking`, `CoolerPoolingSummary`, `compare_cooler_pooling`,
+    `ErlangAParams`, `ErlangAResult`, `erlang_a` (`M/M/n+M` Garnett-Mandelbaum-Reiman birth-death chain),
+    `SinusoidalArrivalSpec`, `StayDistribution`, `mt_g_inf_integrated_load`, `mt_g_inf_integrated_load_quadrature`,
+    `poisson_pmf`, `poisson_cdf`, `poisson_upper_tail`, `mt_g_inf_occupancy_tail` (`KA-DC-27`).
+  - `ops::retort`: `ThermalState`, `RetortConfig`, `CremationJob`, `ScheduledCycle`, `TwoRetortSolution`,
+    `evaluate_single_retort`, `solve_two_retort_hot_loading` (`KA-DC-28`, §16.8 `E283` integer minutes & therms).
+  - `ops::trade`: `TradeRoute`, `TradeCase`, `TradeCapacity`, `TradeAllocation`, `InfeasibilityWitness`,
+    `TradeOutcome::{Feasible, Infeasible}`, `local_uncoordinated_routes`, `solve_trade_routing_exact`,
+    `evaluate_trade_fifo_order` (`KA-DC-31`, exact `i128` `Money`), `FlPreneedMerchandiseItem`, `FlPreneedContract`,
+    `FlTrustComparison`, `fl_preneed_deposit_per_item`, `fl_preneed_deposit_pooled_aggregate`,
+    `compare_fl_trust_paths` (B4 `$4,350` vs `$4,160` per contract, `$38,000` on 200 contracts, exact `i128` `Money`).
+  - `ops::{OpsRefusal, OpsError}`: typed operations refusals (`FDCARE-REF-152`, `FDCARE-REF-153`, exit `3`).
+- **Planned public types & formats (later M0–M2 beads):** Append-only register events and projections (§13–§23),
+  `FMT-RESERVATION-1`, `FMT-OPS-SWAP-1`, `Discrepancy`, `ConsumerDelivery` (`FMT-UTTER-1`), `CardPin`
+  (`FMT-CARDPIN-1`), surface readers (`FMT-SURF-1`), `DecisionCard`, effect FSM types.
+- **Determinism class:** `Exact` for integer retort scheduling (`KA-DC-28`), `i128` trade routing (`KA-DC-31`), and
+  Florida trust arithmetic; `BitwisePortable` for basic-arithmetic Erlang-B/Erlang-A recursions; `<= 1e-5`
+  tolerance verified for `M_t/G/∞` sinusoidal occupancy tails (`KA-DC-27`). Driven strictly by pure inputs (INV-P5).
 
 ## Invariants and Guards
 
 - **INV-P5 / INV-CX-2:** Cx-free pure kernel; zero I/O, zero ambient clock, zero `asupersync` dependency.
+- **INV-UNIT-1 / INV-MONEY-1:** All monetary arithmetic in `ops::trade` uses `fdcare_core::money::Money` (`i128`
+  minor units, zero floating point); queue/physical scalars pass through validated domain types (`OfferedLoad`,
+  `Probability`, `ErlangAParams`, `SinusoidalArrivalSpec`, `StayDistribution`).
+- **INV-OPS-1 / INV-OPS-3 / INV-OPS-4:** No overlapping retort cycles on a single chamber; trade routing uses
+  marginal consolidated costs; infeasible trade instances return an explicit `InfeasibilityWitness` (`FDCARE-REF-153`)
+  rather than a synthetic cost number.
 - **INV-P8:** Reserved human acts are unrepresentable as agent actions.
 - **INV-P9 / ADJ-10:** Every consumer-facing byte comes exclusively from `utter` template + typed-slot rendering over
   a published GPL; no per-family price discrimination, grief targeting, or voice cloning.
@@ -43,6 +65,11 @@
 
 - `FDCARE-REF-120` (`CustodyConservation`, exit 3): custody conservation residual detected; fix:
   `fdcare custody trace --site S --day D`.
+- `FDCARE-REF-152` (`CapabilityMismatch`, exit 3): retort/equipment capability mismatch (e.g., bariatric case with
+  no bariatric-capable retort); fix: `fdcare ops capacity show --class C`.
+- `FDCARE-REF-153` (`InfeasibleItinerary`, exit 3): demand exceeds available internal + trade capacity; returns
+  `InfeasibilityWitness` naming demand, capacity, deficit, and affected cases; fix:
+  `fdcare ops card <cand> --witness`.
 - `FDCARE-REF-301` (`Cross-tenant data`, exit 7): cross-tenant boundary violated; fix: `fdcare coi check <effect>`.
 - `FDCARE-REF-340` (`ReservedActByAgent`, exit 7): agent attempted reserved human act; fix:
   `fdcare act packet <subject> <ActId>`.
@@ -57,11 +84,14 @@
 - Never asserts regulatory compliance, identity verification, custody attestation, disposition authorization, remains
   release, trust funding, care-fund adequacy, consumer disclosure, legal requirement, inventory saleability, financial
   statement, or execution authorization (§S12). Physics cards/surfaces carry `NoRegulatoryCertification` (ADR-FSIM-06).
+  The B4 Florida trust-arithmetic fixture is a synthetic preneed deposit verification case (not a statutory filing or
+  legal opinion).
 
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`).
-- **Consume rows:** None at BD-002 (later `FD-FSCI-00` only if admitted on named modules; never FrankenSim or FA deps).
+- **Consume rows:** None at BD-002 / BD-051 (later `FD-FSCI-00` only if admitted on named modules; never FrankenSim
+  or FA deps).
 - **Data / Pattern rows (later milestones):** `FD-FSIM-DATA` (Data posture for `cards::physics` at M1); `A-02`
   (Pattern analogue for `decide`).
 

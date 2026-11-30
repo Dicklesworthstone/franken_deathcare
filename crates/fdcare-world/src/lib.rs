@@ -6,3 +6,5 @@
 //! Created as a shell by BD-002; populated by WP-09..WP-16 beads.
 
 #![forbid(unsafe_code)]
+
+pub mod ops;
