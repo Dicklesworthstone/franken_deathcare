@@ -1838,35 +1838,68 @@ impl YearFraction {
         Self::new(self.num / g_i128, den)
     }
 
-    /// Exact rational addition over `L`; refuses on `i128` overflow.
+    fn align_for_binary_op(
+        self,
+        other: Self,
+        site: &'static str,
+    ) -> Result<(i128, i128, NonZeroU64), TimeRefusal> {
+        let try_pair = |lhs: Self, rhs: Self| -> Option<(i128, i128, NonZeroU64)> {
+            let d1 = lhs.den.get();
+            let d2 = rhs.den.get();
+            let g = gcd_u128(u128::from(d1), u128::from(d2)) as u64;
+            let scale_a = d2 / g;
+            let scale_b = d1 / g;
+            let lcm = (d1 / g).checked_mul(d2).and_then(NonZeroU64::new)?;
+            let a = lhs.num.checked_mul(i128::from(scale_a))?;
+            let b = rhs.num.checked_mul(i128::from(scale_b))?;
+            Some((a, b, lcm))
+        };
+        if let Some(aligned) = try_pair(self, other) {
+            return Ok(aligned);
+        }
+        let lhs = self.reduced()?;
+        let rhs = other.reduced()?;
+        try_pair(lhs, rhs).ok_or_else(|| overflow_err(site))
+    }
+
+    /// Exact rational addition over the pairwise LCM denominator (strictly dividing `L`);
+    /// refuses on `i128` overflow.
     pub fn try_add(self, other: Self) -> Result<Self, TimeRefusal> {
-        let a = self.to_common_numerator()?;
-        let b = other.to_common_numerator()?;
+        let (a, b, den) = self.align_for_binary_op(other, "YearFraction::try_add")?;
         let sum = a
             .checked_add(b)
             .ok_or_else(|| overflow_err("YearFraction::try_add"))?;
-        let den = NonZeroU64::new(YEAR_FRACTION_COMMON_DENOM)
-            .ok_or_else(|| overflow_err("YearFraction::L"))?;
         Self::new(sum, den)?.reduced()
     }
 
-    /// Exact rational subtraction over `L`; refuses on `i128` overflow.
+    /// Exact rational subtraction over the pairwise LCM denominator (strictly dividing `L`);
+    /// refuses on `i128` overflow.
     pub fn try_sub(self, other: Self) -> Result<Self, TimeRefusal> {
-        let a = self.to_common_numerator()?;
-        let b = other.to_common_numerator()?;
+        let (a, b, den) = self.align_for_binary_op(other, "YearFraction::try_sub")?;
         let diff = a
             .checked_sub(b)
             .ok_or_else(|| overflow_err("YearFraction::try_sub"))?;
-        let den = NonZeroU64::new(YEAR_FRACTION_COMMON_DENOM)
-            .ok_or_else(|| overflow_err("YearFraction::L"))?;
         Self::new(diff, den)?.reduced()
     }
 
-    /// Exact rational comparison via `L`.
+    /// Exact rational comparison via Euclidean quotient and `u128` remainder cross-multiplication
+    /// (never spuriously overflows `i128` when scaling by `L`).
     pub fn exact_cmp(self, other: Self) -> Result<Ordering, TimeRefusal> {
-        Ok(self
-            .to_common_numerator()?
-            .cmp(&other.to_common_numerator()?))
+        let d1 = i128::from(self.den.get());
+        let d2 = i128::from(other.den.get());
+        let q1 = self.num.div_euclid(d1);
+        let q2 = other.num.div_euclid(d2);
+        match q1.cmp(&q2) {
+            Ordering::Equal => {
+                // Both remainders satisfy 0 <= r < d <= L < 2^64, so r * d < 2^128 cannot overflow.
+                let r1 = self.num.rem_euclid(d1) as u128;
+                let r2 = other.num.rem_euclid(d2) as u128;
+                let lhs = r1 * u128::from(other.den.get());
+                let rhs = r2 * u128::from(self.den.get());
+                Ok(lhs.cmp(&rhs))
+            }
+            ord => Ok(ord),
+        }
     }
 
     /// Exact rational equality (`180/360 == 1/2`).
@@ -2783,7 +2816,10 @@ pub fn evaluate_continuous_refrigeration(
     relevant.sort_by_key(|r| r.at);
 
     // Check every reading against the exact statutory temperature bound (NL-16).
+    // Scan the entire series before returning MissingEvidence so an earlier missing reading
+    // can never mask a proven warm violation (`BoundEval::Violated`) later in the series.
     let mut saw_straddle = false;
+    let mut saw_missing = false;
     for sample in &relevant {
         let eval = sample
             .reading
@@ -2808,9 +2844,13 @@ pub fn evaluate_continuous_refrigeration(
                 saw_straddle = true;
             }
             BoundEval::Indeterminate(BoundIndeterminate::MissingEvidence) => {
-                return Ok(DischargeStatus::Indeterminate(IndeterminateReason::Missing));
+                saw_missing = true;
             }
         }
+    }
+
+    if saw_missing {
+        return Ok(DischargeStatus::Indeterminate(IndeterminateReason::Missing));
     }
 
     // Check full continuity coverage across [interval_start, interval_end].
@@ -3177,7 +3217,9 @@ impl LegalClock {
                     scale,
                     max_reading_gap,
                 } => {
-                    if !evidence.discharge.temperature_readings.is_empty() {
+                    if !evidence.discharge.temperature_readings.is_empty()
+                        && evidence.eval_at >= deadlines.anchor_used
+                    {
                         let status = evaluate_continuous_refrigeration(
                             &evidence.discharge.temperature_readings,
                             deadlines.anchor_used,
@@ -3436,6 +3478,17 @@ impl ContractLife {
                     .to_string(),
             });
         };
+
+        if let Some(end_at) = self.to.terminal_instant()
+            && end_at < self.from
+        {
+            return Err(TimeRefusal::CalendarMismatch {
+                zone: "UTC".to_string(),
+                local_stamp: format!("{}..{end_at}", self.from),
+                kind: CalendarMismatchKind::InvalidInterval,
+                detail: "ContractLife terminal instant precedes contract start".to_string(),
+            });
+        }
 
         let mut out = Vec::with_capacity(periods.len());
         match rule.method {
@@ -5536,5 +5589,90 @@ mod tests {
             poll.poll_at.try_diff(t).unwrap(),
             Duration::from_days(60).unwrap()
         );
+    }
+
+    #[test]
+    fn year_fraction_binary_ops_use_pairwise_lcm_and_exact_cmp_never_overflows() {
+        // Previously, scaling unconditionally to L = 138_506_112_000_000_000 overflowed i128
+        // on 10^24 / 365 + 1 / 365 even though pairwise lcm(365, 365) = 365 fits easily.
+        let big = YearFraction::from_raw(10_i128.pow(24), 365).unwrap();
+        let one = YearFraction::from_raw(1, 365).unwrap();
+        let sum = big.try_add(one).unwrap();
+        assert_eq!(sum.numerator(), 10_i128.pow(24) + 1);
+        assert_eq!(sum.denominator().get(), 365);
+
+        let diff = sum.try_sub(one).unwrap();
+        assert!(diff.exact_eq(big).unwrap());
+
+        // Cross-denominator comparison near i128::MAX and i128::MIN never overflows.
+        let k = 10_i128.pow(30);
+        let a = YearFraction::from_raw(365 * k + 1, 365).unwrap();
+        let b = YearFraction::from_raw(366 * k + 1, 366).unwrap();
+        assert_eq!(a.exact_cmp(b).unwrap(), Ordering::Greater);
+
+        let neg_half = YearFraction::from_raw(-1, 2).unwrap();
+        let neg_third = YearFraction::from_raw(-1, 3).unwrap();
+        assert_eq!(neg_half.exact_cmp(neg_third).unwrap(), Ordering::Less);
+
+        let min_whole = YearFraction::from_raw(i128::MIN, 1).unwrap();
+        let min_half = YearFraction::from_raw(i128::MIN, 2).unwrap();
+        assert_eq!(min_whole.exact_cmp(min_half).unwrap(), Ordering::Less);
+    }
+
+    #[test]
+    fn legal_clock_before_anchor_with_temperature_readings_does_not_error() {
+        let z = ZoneRef::utc();
+        let anchor = cdt(2027, 6, 1, 12, 0, 0, &z);
+        let before_anchor = cdt(2027, 6, 1, 11, 0, 0, &z);
+        let clock = LegalClock::new(
+            ClockRule::Limit {
+                from: EventKind::CustodyAccepted,
+                max: Duration::from_hours(24).unwrap(),
+                discharged_by: vec![Discharge::Refrigeration {
+                    max_temp: ExactRational::from_int(40),
+                    scale: TempScale::Fahrenheit,
+                    max_reading_gap: Duration::from_hours(1).unwrap(),
+                }],
+            },
+            ed("US-FL-2027"),
+            z,
+            None,
+        )
+        .with_cutoff(CutoffComparator::LessOrEqual);
+
+        let mut ev = ClockEvidence::point(anchor, before_anchor);
+        ev.discharge.temperature_readings = vec![TimedTemperatureReading {
+            at: before_anchor,
+            reading: TemperatureReading::from_displayed_celsius_tenths(43).unwrap(),
+        }];
+
+        // Previously errored with CalendarMismatch(InvalidInterval) when readings were present
+        // and eval_at < anchor_used, even though empty readings returned Ok(Satisfied).
+        let res = clock.evaluate(&ev).unwrap();
+        assert_eq!(res.outcome, ClockOutcome::Satisfied);
+        assert_eq!(res.discharge_status, DischargeStatus::NotClaimed);
+    }
+
+    #[test]
+    fn contract_life_point_in_time_allocation_rejects_terminal_before_start() {
+        let z = ZoneRef::utc();
+        let start = cdt(2026, 7, 1, 0, 0, 0, &z);
+        let earlier = cdt(2026, 1, 15, 0, 0, 0, &z);
+        let p1 = HalfOpen::new(cdt(2026, 1, 1, 0, 0, 0, &z), start).unwrap();
+
+        // Struct literal bypassing ContractLife::new with Fulfilled(earlier < from).
+        let invalid_life = ContractLife {
+            contract: ContractId::mint(77),
+            from: start,
+            to: ContractEnd::Fulfilled(earlier),
+        };
+        let rule = RecognitionRule {
+            rule_ref: RuleRef::mint("ASC-606-PIT").unwrap(),
+            method: AllocationMethod::PointInTimeAtFulfillment,
+        };
+        let err = invalid_life
+            .allocate_to_periods(&[p1], Some(&rule))
+            .expect_err("PointInTimeAtFulfillment must refuse terminal < start");
+        assert_eq!(err.code(), 109);
     }
 }
