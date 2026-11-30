@@ -1,7 +1,8 @@
 # Reserved-act registry (App. H.4, FMT-RESACT-1; owners §27 schema, §24 basis, §26 persona).
 # Protected registry (App. H.1): CODEOWNERS human approval required for edits.
-# BD-007 creates the [meta] header with empty body; BD-008 seeds the 41 Appendix J rows.
-# Missing row resolves Indeterminate => reserved (ADJ-2, INV-P8).
+# Seeded by BD-008: all 41 Appendix J acts (stage-keyed where J.2/J.8 splits them) + ADJ-2 union + D5 objection.
+# Missing or deleted row resolves Indeterminate => reserved (ADJ-2, INV-P8).
+# Rows are unique on (id, jurisdiction, sorted(stages)). world_ceiling is Sim at M0 (Real closed, INV-P3).
 
 [meta]
 schema = "fdcare.reserved_acts/1"
@@ -9,4 +10,1280 @@ format = "FMT-RESACT-1"
 owner = "§27.4"
 edit = "curated"
 milestone = "M0"
-digest = "ad83a918a64347d5a8bdb516cacb04ed95e59ffc912e91ac826d63c5418b7630"
+digest = "db3f7adfaab088701ac0736ca15ff71826d0872819d5f4c8f547265318080bf7"
+
+# Row 1: CaseAccepted (Any + CA-ON)
+[[act]]
+id = "CaseAccepted"
+row_number = 1
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Case", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = ["provider-caller"]
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "custody instruction confirmed by voice with a human (464)", hard = true },
+]
+interlocks = ["clock"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+[[act]]
+id = "CaseAccepted"
+row_number = 1
+jurisdiction = "CA-ON"
+stages = []
+subject = { kind = "Case", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LicensedAct", class = "licensed-funeral-director-on" }
+authorizer = ["provider-caller"]
+performer = ["licensed-funeral-director-on"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "custody instruction confirmed by voice with a human (464)", hard = true },
+  { item = "Ontario funeral director licence binding Known (E350)", hard = true },
+]
+interlocks = ["clock"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Partial"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 2: IdentityVerified (stage-keyed per J.2: stage_1 -> Case, stage_2 -> Unit)
+[[act]]
+id = "IdentityVerified"
+row_number = 2
+jurisdiction = "Any"
+stages = ["stage_1"]
+subject = { kind = "Case", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-staff"]
+observer = ["witness-staff"]
+countersign = "None"
+packet = [
+  { item = "stage 1 physical tag issued and bound at place of death (129)", hard = true },
+]
+interlocks = ["identity-token-mismatch", "tag-digest-absent"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+[[act]]
+id = "IdentityVerified"
+row_number = 2
+jurisdiction = "Any"
+stages = ["stage_2"]
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-staff"]
+observer = ["witness-staff"]
+countersign = "None"
+packet = [
+  { item = "stage 2 token match at the remains unit, no open discrepancy (129)", hard = true },
+]
+interlocks = ["identity-token-mismatch", "tag-digest-absent"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 3: CustodyTransfer{leg}
+[[act]]
+id = "CustodyTransfer"
+row_number = 3
+jurisdiction = "Any"
+stages = ["give", "receive"]
+subject = { kind = "Unit", cardinality = "One", scope = { TenantPair = "<via>" }, binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = [["Performer", "Countersigner"]]
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-giver"]
+observer = []
+countersign = "Receiver"
+packet = [
+  { item = "Give and Receive legs on one occurrence with dual TagDigest (126)", hard = true },
+  { item = "both holder roles licensed and current (§22)", hard = true },
+]
+interlocks = ["open-custody-leg", "tag-digest-absent", "custody-unknown"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["custody show", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 4: AuthorizationVerified{scope}
+[[act]]
+id = "AuthorizationVerified"
+row_number = 4
+jurisdiction = "Any"
+stages = ["control", "cremation", "alkaline_hydrolysis", "nor"]
+subject = { kind = "Case", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "authorizing-agent" }
+authorizer = ["authorizing-agent"]
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "right-to-control basis unconflicted (331)", hard = true },
+  { item = "disposition scope and method lawful in jurisdiction edition (125)", hard = true },
+]
+interlocks = ["objection"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "authorizing-agent-dispute"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 5: EmbalmingAuthorization (consent only; never discharges clock; not irreversible)
+[[act]]
+id = "EmbalmingAuthorization"
+row_number = 5
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Case", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "authorizing-agent-or-family" }
+authorizer = ["authorizing-agent", "family-authorized-person"]
+performer = ["licensed-embalmer"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "prior consent and authorization per 16 CFR 453.5 (discharges no clock)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "authorizing-agent-dispute"
+legal_status = "Partial"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 6: DispositionReleased{kind} (J.8 stage-keyed rows + US-TX retort row; irreversible)
+[[act]]
+id = "DispositionReleased"
+row_number = 6
+jurisdiction = "US-TX"
+stages = ["retort"]
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LicensedAct", class = "licensed crematory" }
+authorizer = []
+performer = ["licensed-crematory-operator"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "identity stage 2 token match at the unit", hard = true },
+  { item = "waiting period discharged", hard = true },
+  { item = "permit Known", hard = true },
+  { item = "no open right-to-control objection", hard = true },
+  { item = "not CustodyUnknown", hard = true },
+  { item = "unit not Consumed", hard = true },
+  { item = "DispositionEligibility Known for this process and equipment", hard = true },
+]
+interlocks = ["identity-token-mismatch", "authorization", "open-custody-leg", "objection", "G-IRREV", "edrs-permit", "clock", "custody-unknown", "disposition-hazard"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Partial"
+prepare_verbs = ["act packet", "act status", "eligibility show"]
+status = "active"
+milestone = "M0"
+
+[[act]]
+id = "DispositionReleased"
+row_number = 6
+jurisdiction = "Any"
+stages = ["retort"]
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["licensed-crematory-operator"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "identity stage 2 token match at the unit", hard = true },
+  { item = "waiting period discharged", hard = true },
+  { item = "permit Known", hard = true },
+  { item = "no open right-to-control objection", hard = true },
+  { item = "not CustodyUnknown", hard = true },
+  { item = "unit not Consumed", hard = true },
+  { item = "DispositionEligibility Known for this process and equipment", hard = true },
+]
+interlocks = ["identity-token-mismatch", "authorization", "open-custody-leg", "objection", "G-IRREV", "edrs-permit", "clock", "custody-unknown", "disposition-hazard"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet", "act status", "eligibility show"]
+status = "active"
+milestone = "M0"
+
+[[act]]
+id = "DispositionReleased"
+row_number = 6
+jurisdiction = "Any"
+stages = ["vessel"]
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["licensed-disposition-operator"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "identity stage 2 token match at the unit", hard = true },
+  { item = "waiting period discharged and method lawful (125)", hard = true },
+  { item = "permit Known", hard = true },
+  { item = "no open right-to-control objection", hard = true },
+  { item = "not CustodyUnknown and unit not Consumed (750)", hard = true },
+  { item = "DispositionEligibility Known for vessel process and equipment (755)", hard = true },
+]
+interlocks = ["identity-token-mismatch", "authorization", "open-custody-leg", "objection", "G-IRREV", "edrs-permit", "clock", "custody-unknown", "disposition-hazard"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet", "act status", "eligibility show"]
+status = "active"
+milestone = "M0"
+
+[[act]]
+id = "DispositionReleased"
+row_number = 6
+jurisdiction = "Any"
+stages = ["grave", "crypt", "niche"]
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["cemetery-authority"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "identity stage 2 token match at the unit", hard = true },
+  { item = "interment right and permit Known", hard = true },
+  { item = "no open right-to-control objection", hard = true },
+  { item = "not CustodyUnknown and unit not Consumed (750)", hard = true },
+]
+interlocks = ["identity-token-mismatch", "authorization", "open-custody-leg", "objection", "G-IRREV", "edrs-permit", "clock", "custody-unknown", "disposition-hazard"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet", "act status"]
+status = "active"
+milestone = "M0"
+
+[[act]]
+id = "DispositionReleased"
+row_number = 6
+jurisdiction = "Any"
+stages = ["scattering"]
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["licensed-disposition-operator"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "identity stage 2 token match at the unit", hard = true },
+  { item = "scattering authorization and permit Known", hard = true },
+  { item = "no open right-to-control objection", hard = true },
+  { item = "not CustodyUnknown and unit not Consumed (750)", hard = true },
+]
+interlocks = ["identity-token-mismatch", "authorization", "open-custody-leg", "objection", "G-IRREV", "edrs-permit", "clock", "custody-unknown", "disposition-hazard"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet", "act status"]
+status = "active"
+milestone = "M0"
+
+# Row 7: CremainsReleased (irreversible)
+[[act]]
+id = "CremainsReleased"
+row_number = 7
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-staff"]
+observer = []
+countersign = "Receiver"
+packet = [
+  { item = "one unit released to its DestinationConstraint recipient (753)", hard = true },
+  { item = "unbroken tag chain verified", hard = true },
+]
+interlocks = ["identity-token-mismatch", "open-custody-leg", "objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 8: Disinterment (irreversible)
+[[act]]
+id = "Disinterment"
+row_number = 8
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = ["authorizing-party"]
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "disinterment authorization and permit Known", hard = true },
+  { item = "no open right-to-control objection (D5)", hard = true },
+]
+interlocks = ["objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "authorizing-agent-dispute"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 9: EdrsFiled
+[[act]]
+id = "EdrsFiled"
+row_number = 9
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Case", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "entries drawn from verified records; outage cutover keeps both times (§28.10)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "external-trustee-regulator"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 10: PublishPriceList (US-CA J.8 row + Any)
+[[act]]
+id = "PublishPriceList"
+row_number = 10
+jurisdiction = "US-CA"
+stages = []
+subject = { kind = "PriceList", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "OwnerPreference" }
+authorizer = []
+performer = ["owner-designated-human"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "draft complete against the checklist edition (167)", hard = true },
+  { item = "website items list or price link (§7685(b); AUD03 row 27)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Partial"
+prepare_verbs = ["gpl propose"]
+status = "active"
+milestone = "M0"
+
+[[act]]
+id = "PublishPriceList"
+row_number = 10
+jurisdiction = "Any"
+stages = []
+subject = { kind = "PriceList", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "OwnerPreference" }
+authorizer = []
+performer = ["owner-designated-human"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "§17 packet complete against checklist edition (167) with no scope overlap (168)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["gpl propose"]
+status = "active"
+milestone = "M0"
+
+# Row 11: PublishConsumerDoc
+[[act]]
+id = "PublishConsumerDoc"
+row_number = 11
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Doc", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensee", "owner-designated-human"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "document body digest and H.19 catalogue entry (§17; 474)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["utter lint", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 12: ConsentCapture (Any + CA-ON UNCL showcasing C128)
+[[act]]
+id = "ConsentCapture"
+row_number = 12
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Party", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ConsentMissing" }
+authorizer = ["consumer-party"]
+performer = ["staff-recorder"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "channel, scope, quiet_until and consent evidence document (338, 470)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "consumer-consent"
+legal_status = "Partial"
+prepare_verbs = ["consent show", "act packet"]
+status = "active"
+milestone = "M0"
+
+[[act]]
+id = "ConsentCapture"
+row_number = 12
+jurisdiction = "CA-ON"
+stages = []
+subject = { kind = "Party", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ConsentMissing" }
+authorizer = ["consumer-party"]
+performer = ["staff-recorder"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "channel, scope and evidence document (Canadian outbound UNCL C106, never LegalCited C128)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "consumer-consent"
+legal_status = "Uncl"
+prepare_verbs = ["consent show", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 13: AtNeedRightSale
+[[act]]
+id = "AtNeedRightSale"
+row_number = 13
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Space", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = [["Performer", "Countersigner"]]
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["cemetery-seller"]
+observer = []
+countersign = "Receiver"
+packet = [
+  { item = "Sell admitted (132), price list in force and at-need basis (§24)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "purchaser-countersign"
+legal_status = "Indeterminate"
+prepare_verbs = ["space show", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 14: TransferRight
+[[act]]
+id = "TransferRight"
+row_number = 14
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Right", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = [["Performer", "Countersigner"]]
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = ["right-holder"]
+performer = ["right-holder"]
+observer = []
+countersign = "Receiver"
+packet = [
+  { item = "right open with unused capacity and transferee TenantPartyKey (§18; 134, 135)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "purchaser-countersign"
+legal_status = "Indeterminate"
+prepare_verbs = ["space show", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 15: DesignateSaleable
+[[act]]
+id = "DesignateSaleable"
+row_number = 15
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Spaces", cardinality = { ExactSet = 256 }, scope = "Tenant", binding = { authorization = "SubjectAndMembers", performance = "SubjectMembersAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["cemetery-authority"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "§18 title and physical survey evidence with no open discrepancy (130)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["space propose-saleable", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 16: Reclaim (irreversible)
+[[act]]
+id = "Reclaim"
+row_number = 16
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Right", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["cemetery-authority"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "§18 statutory notice process complete [U] (133)", hard = true },
+]
+interlocks = ["objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "UnverifiedStatute"
+prepare_verbs = ["space reconcile plan", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 17: PreneedContractExecution
+[[act]]
+id = "PreneedContractExecution"
+row_number = 17
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Contract", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = [["Performer", "Countersigner"]]
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["licensed-preneed-seller"]
+observer = []
+countersign = "Receiver"
+packet = [
+  { item = "disclosures delivered and cancellation rights stated (171, 172)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "purchaser-countersign"
+legal_status = "Indeterminate"
+prepare_verbs = ["preneed contracts show", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 18: RefundApproved (irreversible)
+[[act]]
+id = "RefundApproved"
+row_number = 18
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Contract", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "trustee" }
+authorizer = ["purchaser-cancellation-right"]
+performer = ["trustee"]
+observer = []
+countersign = "Receiver"
+packet = [
+  { item = "cancellation Known and refund computed under edition with no discretion to refuse (172)", hard = true },
+]
+interlocks = ["trust-event-not-known", "objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "external-trustee-regulator"
+legal_status = "Indeterminate"
+prepare_verbs = ["preneed cancel quote", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 19: TrustWithdrawal{reason} (irreversible)
+[[act]]
+id = "TrustWithdrawal"
+row_number = 19
+jurisdiction = "Any"
+stages = ["maturity", "cancellation", "escheat", "refund", "estate_distribution", "public_fund_remittance", "dormant_account_escheat"]
+subject = { kind = "Trust", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "trustee" }
+authorizer = []
+performer = ["trustee"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "contract event or SurplusDisposition Known within edition caps (142, 146, 147, 178)", hard = true },
+]
+interlocks = ["trust-event-not-known", "objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "external-trustee-regulator"
+legal_status = "Indeterminate"
+prepare_verbs = ["trust withdrawal prepare", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 20: TrustDistribution (irreversible)
+[[act]]
+id = "TrustDistribution"
+row_number = 20
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Trust", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "trustee" }
+authorizer = []
+performer = ["trustee"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "instrument and edition caps Known (§19-§20; 146, 147, 148)", hard = true },
+]
+interlocks = ["trust-event-not-known", "objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "external-trustee-regulator"
+legal_status = "Indeterminate"
+prepare_verbs = ["trust draw plan", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 21: TrustPolicyAdopted
+[[act]]
+id = "TrustPolicyAdopted"
+row_number = 21
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Trust", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "trustee" }
+authorizer = []
+performer = ["trustee"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "policy digest and adviser relationship disclosure (149)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "external-trustee-regulator"
+legal_status = "Unverified"
+prepare_verbs = ["trust policy propose", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 22: PostingApproved{holder_class} (J.8 two stage-keyed rows: operating vs trust/care_fund)
+[[act]]
+id = "PostingApproved"
+row_number = 22
+jurisdiction = "Any"
+stages = ["operating"]
+subject = { kind = "Manifest", cardinality = "One", scope = { Corporate = "<entity>" }, binding = { authorization = "SubjectAndMembers", performance = "SubjectMembersAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "OwnerPreference" }
+authorizer = []
+performer = ["authorized-controller"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "each member's intent, Workpaper and evidence-manifest digests bound", hard = true },
+  { item = "manifest holder_class equals every member entity's holder_class (H.13)", hard = true },
+  { item = "generation > 0 member: its reviewed CorrectionIntent digest bound", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["fa submit", "fa slot list"]
+status = "active"
+milestone = "M0"
+
+[[act]]
+id = "PostingApproved"
+row_number = 22
+jurisdiction = "Any"
+stages = ["trust", "care_fund"]
+subject = { kind = "Manifest", cardinality = "One", scope = { Corporate = "<entity>" }, binding = { authorization = "SubjectAndMembers", performance = "SubjectMembersAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "trustee" }
+authorizer = []
+performer = ["trustee", "trustee-documented-delegate"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "each member's intent, Workpaper and evidence-manifest digests bound", hard = true },
+  { item = "manifest holder_class equals every member entity's holder_class (H.13)", hard = true },
+  { item = "generation > 0 member: its reviewed CorrectionIntent digest bound", hard = true },
+]
+interlocks = ["trust-event-not-known"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "external-trustee-regulator"
+legal_status = "Indeterminate"
+prepare_verbs = ["fa submit", "fa slot list"]
+status = "active"
+milestone = "M0"
+
+# Row 23: PolicyAdopted
+[[act]]
+id = "PolicyAdopted"
+row_number = 23
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Policy", cardinality = "One", scope = { Corporate = "<entity>" }, binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "OwnerPreference" }
+authorizer = []
+performer = ["authorized-controller", "tax-reviewer"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "policy-object, book-plan or tax-method digest (504)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "owner-or-board"
+legal_status = "Indeterminate"
+prepare_verbs = ["fa book-plan check", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 24: RegulatorResponse
+[[act]]
+id = "RegulatorResponse"
+row_number = 24
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Matter", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "regulator-counterparty" }
+authorizer = []
+performer = ["licensee", "company-officer"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "regulator response document digest with regulator as counterparty", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "external-trustee-regulator"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 25: Override{interlock} (two distinct HumanIds required, 318)
+[[act]]
+id = "Override"
+row_number = 25
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Interlock", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = [["Performer", "Countersigner"]]
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-human"]
+observer = []
+countersign = { Dual = ["licensed-reviewer"] }
+packet = [
+  { item = "reason and named evidence only where verified rule gives a review path (333, 343)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["why", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 26: CapitalApproved
+[[act]]
+id = "CapitalApproved"
+row_number = 26
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Card", cardinality = "One", scope = { Corporate = "<entity>" }, binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "OwnerPreference" }
+authorizer = []
+performer = ["owner", "board-member"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "capital or M&A DecisionCard packet digest (permits remain regulators')", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "owner-or-board"
+legal_status = "Indeterminate"
+prepare_verbs = ["capital compare", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 27: ObjectionResolved (D5 clearing act; requires performed Row 40 ResolutionVerified)
+[[act]]
+id = "ObjectionResolved"
+row_number = 27
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Objection", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "competent-resolver" }
+authorizer = []
+performer = ["licensed-human"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "objection record id and performed ResolutionVerified (row 40; D5, 118)", hard = true },
+]
+interlocks = ["objection"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "authorizing-agent-dispute"
+legal_status = "Indeterminate"
+prepare_verbs = ["advisory raise", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 28: DiscrepancyClosed
+[[act]]
+id = "DiscrepancyClosed"
+row_number = 28
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Discrepancy", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-human"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "discrepancy record id and closing ActRecord attesting holder (INV-CUST-6)", hard = true },
+]
+interlocks = ["custody-unknown"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["discrepancy show", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 29: EmbalmingPerformed (J.8 verbatim + G-IRREV/objection for irreversible=true)
+[[act]]
+id = "EmbalmingPerformed"
+row_number = 29
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LicensedAct", class = "licensed embalmer" }
+authorizer = []
+performer = ["licensed-embalmer"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "the unit's EmbalmingAuthorization performed", hard = true },
+  { item = "performer licence Known and current", hard = true },
+  { item = "procedure log digest", hard = true },
+]
+interlocks = ["authorization", "objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "embalmer"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 30: RemainsDivision (irreversible)
+[[act]]
+id = "RemainsDivision"
+row_number = 30
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "authorization names each child unit and destination (751); no objection open", hard = true },
+]
+interlocks = ["objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "authorizing-agent-dispute"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 31: RemainsReunited (irreversible; Units ExactSet)
+[[act]]
+id = "RemainsReunited"
+row_number = 31
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Units", cardinality = { ExactSet = 32 }, scope = "Tenant", binding = { authorization = "SubjectAndMembers", performance = "SubjectMembersAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "every input unit authorized and of one decedent, else commingling (752)", hard = true },
+]
+interlocks = ["objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "authorizing-agent-dispute"
+legal_status = "Indeterminate"
+prepare_verbs = ["custody lineage", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 32: ContainerAssigned
+[[act]]
+id = "ContainerAssigned"
+row_number = 32
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "unit tag bound to new container and prior container closed in lineage (754)", hard = true },
+]
+interlocks = ["tag-digest-absent"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["custody units", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 33: ProcessOutputRecorded{kind}
+[[act]]
+id = "ProcessOutputRecorded"
+row_number = 33
+jurisdiction = "Any"
+stages = ["cremation", "alkaline_hydrolysis", "nor"]
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["licensed-operator"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "inputs InProcess at equipment; outputs and identified losses declared without mass residue (750, 754)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["custody lineage", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 34: DeviceRemoved (irreversible)
+[[act]]
+id = "DeviceRemoved"
+row_number = 34
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["licensed-device-role"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "hazard declaration on record and removal evidence digest (§15.4; 755)", hard = true },
+]
+interlocks = ["disposition-hazard", "objection", "G-IRREV"]
+irreversible = true
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["eligibility show", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 35: HazardClearance{equipment}
+[[act]]
+id = "HazardClearance"
+row_number = 35
+jurisdiction = "Any"
+stages = ["retort", "alkaline_hydrolysis", "nor"]
+subject = { kind = "Unit", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "radiation-or-device-specialist" }
+authorizer = []
+performer = ["licensed-hazard-role", "radiation-or-device-specialist"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "hazard declaration on record and clearance scoped to named equipment (755)", hard = true },
+]
+interlocks = ["disposition-hazard"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["eligibility show", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 36: MaturityMatchAttested
+[[act]]
+id = "MaturityMatchAttested"
+row_number = 36
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Contract", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "contract, beneficiary, case and decedent keys bound; never a fuzzy match (179)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["preneed match propose", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 37: BenefitClaimSubmitted
+[[act]]
+id = "BenefitClaimSubmitted"
+row_number = 37
+jurisdiction = "Any"
+stages = []
+subject = { kind = "BenefitClaim", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "benefits-program" }
+authorizer = ["operator-authorizer"]
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "operator authorization performed and complete claim packet (§19; 176)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["benefits claim prepare", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 38: AssistanceAwarded
+[[act]]
+id = "AssistanceAwarded"
+row_number = 38
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Case", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "assistance-program-awarder" }
+authorizer = []
+performer = ["program-designated-awarder"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "programme in force, statement digest and award within rule (never enters price(); 176)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "external-trustee-regulator"
+legal_status = "Indeterminate"
+prepare_verbs = ["benefits show", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 39: SubstituteRight
+[[act]]
+id = "SubstituteRight"
+row_number = 39
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Right", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectAndPacket", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = [["Performer", "Countersigner"]]
+basis = { kind = "LegalIndeterminate", pack = "default-unverified" }
+authorizer = []
+performer = ["cemetery-authority"]
+observer = []
+countersign = "Receiver"
+packet = [
+  { item = "right space impaired, substitute space admissible (§18; 131, 134) and holder countersigns", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "purchaser-countersign"
+legal_status = "Indeterminate"
+prepare_verbs = ["cemetery estate plan", "act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 40: ResolutionVerified{contest}
+[[act]]
+id = "ResolutionVerified"
+row_number = 40
+jurisdiction = "Any"
+stages = ["right_to_control", "cremains_division", "disinterment"]
+subject = { kind = "Objection", cardinality = "One", scope = "Tenant", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "ExternalAuthority", holder = "court-or-statute-resolver" }
+authorizer = []
+performer = ["licensed-staff"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "observed ResolutionIssued from a resolver named by edition AuthorityRule (118)", hard = true },
+]
+interlocks = []
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["act packet"]
+status = "active"
+milestone = "M0"
+
+# Row 41: RestoreReconciled
+[[act]]
+id = "RestoreReconciled"
+row_number = 41
+jurisdiction = "Any"
+stages = []
+subject = { kind = "Restore", cardinality = "One", scope = "Sealed", binding = { authorization = "SubjectOnly", performance = "SubjectAndPacket", observation = "SubjectOnly" } }
+distinct_person_groups = []
+basis = { kind = "EthicalPolicy" }
+authorizer = []
+performer = ["operations-human"]
+observer = []
+countersign = "None"
+packet = [
+  { item = "restored checkpoint effects reconciled by class and RestoreGap units accounted (§29.11; 233)", hard = true },
+]
+interlocks = ["restore-quarantine"]
+irreversible = false
+world_ceiling = "Sim"
+persona = "prompt-careful"
+legal_status = "Indeterminate"
+prepare_verbs = ["recovery status", "act packet"]
+status = "active"
+milestone = "M0"

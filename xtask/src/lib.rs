@@ -7,6 +7,7 @@
 pub mod e2e;
 pub mod lifts;
 pub mod registries;
+pub mod reserved_acts;
 pub mod stack;
 pub mod toml_lite;
 pub mod workspace;

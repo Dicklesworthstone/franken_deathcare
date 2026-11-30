@@ -37,6 +37,13 @@
     `FlTrustComparison`, `fl_preneed_deposit_per_item`, `fl_preneed_deposit_pooled_aggregate`,
     `compare_fl_trust_paths` (B4 `$4,350` vs `$4,160` per contract, `$38,000` on 200 contracts, exact `i128` `Money`).
   - `ops::{OpsRefusal, OpsError}`: typed operations refusals (`FDCARE-REF-152`, `FDCARE-REF-153`, exit `3`).
+- **Implemented M0 boundary module (`fdcare-world::authz`, BD-008; splits to `fdcare-authz` at M2):**
+  - Imports **only** S0 (`fdcare-core`; `INV-SCOPE-2`), zero sibling world imports, zero `asupersync::Cx`.
+  - `AuthzEngine`, `ActPacketRequest`, `ActPacketDraft` (non-minting; compile-fail doctests enforce zero conversion
+    to `HumanAct<K>`), `ObjectionCheckInput` (D5 `G-OBJECTION` non-expiring interlock check: `332`/`317`/`118`),
+    `AuthzTraceEvent`, `AuthzTraceSink`, `VecAuthzTraceSink` (non-PII JSONL trace for `e2e:reserved-acts`).
+  - Every agent submission against any reserved or `Indeterminate` (deleted/missing) act refuses `340
+    ReservedActByAgent` (exit `7`) with fix `fdcare act packet <subject> <ActId>`.
 - **Planned public types & formats (later M0–M2 beads):** Append-only register events and projections (§13–§23),
   `FMT-RESERVATION-1`, `FMT-OPS-SWAP-1`, `Discrepancy`, `ConsumerDelivery` (`FMT-UTTER-1`), `CardPin`
   (`FMT-CARDPIN-1`), surface readers (`FMT-SURF-1`), `DecisionCard`, effect FSM types.
@@ -98,8 +105,8 @@
 ## Verbs and Gates
 
 - **Verbs:** None directly (library crate; exposed via `fdcare-cli`).
-- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-ATLAS-00`, `GATE-DEMAND-00`,
-  `GATE-CUSTODY-00`, `GATE-OPS-01`, `GATE-PRICE-01`, `GATE-UTTER-01`.
+- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-RESERVED-01`, `GATE-ATLAS-00`,
+  `GATE-DEMAND-00`, `GATE-CUSTODY-00`, `GATE-OPS-01`, `GATE-PRICE-01`, `GATE-UTTER-01`.
 
 ## Split or Retirement Condition
 

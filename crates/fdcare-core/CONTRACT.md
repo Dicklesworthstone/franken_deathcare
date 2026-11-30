@@ -92,13 +92,21 @@
       `tx_holding_limit_24h_unread_default`). (`MmwrWeek` is owned by `BD-030`, not here.)
     - Contract lifetime allocation (`§8.5`, `102`): `ContractLife`, `ContractEnd`, `RecognitionRule`, `AllocationMethod`,
       `PeriodAllocation` (refuses `102 SupportMismatch` without a registered `RecognitionRule`).
+  - `fdcare-core::acts` (BD-008; Determinism class: `Exact`, std-only, `#![forbid(unsafe_code)]`, stable `1.100`):
+    - Shared act vocabulary (`§12.4`, `§27.4`, App. H.4, App. J): `ActId`, `HumanId`, `HumanRoleKey`, `RoleSlot`,
+      `ActPhase`, `PhaseRecordKind`, phase-typed `ActRef<P>` (`AuthorizedActRef`, `PerformedActRef`, `HumanActRef`),
+      sealed `ReservedActKind` trait and all 41 Appendix J zero-sized act marker structs (each with a per-row
+      `compile_fail` doctest proving `HumanAct<K>` has no agent-reachable constructor, `INV-P8`), disjoint
+      `AgentActionClass` (omitting `U2` and `Reserved`) + `AgentEffect`, `APPENDIX_J_ACT_SPECS`, `ReservedActRow`,
+      `InterlockRow`, `ReservedActRegistry`, `ActResolution::{Reserved, Indeterminate}` (deleted/missing row resolves
+      `Indeterminate => reserved`, `ADJ-2`), and `ActsRefusal` (`118`, `317`, `318`, `332`, `340`, `341`, `526`, `636`).
   - `fdcare-core::lift::hash` (BD-012; Lift `L-01`, `FD-FSIM-LIFT`, `BitwisePortable`):
     - Lifted `frankensim` `crates/fs-blake3/src/lib.rs` at `09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23` (`identity.rs`
       excluded; authoritative row in `registries/lifts.toml`); `Digest32::blake3` delegates to `lift::hash::hash_bytes`.
 - **Remaining shell modules (populated by later M0 beads):** `rights` `SourceRights`, `LicenceLane`, `LineageNode`,
-  `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009); `acts` shared act vocabulary
-  (§12.4); `refusal` `RefusalCode`, exit sub-families, `RecoveryClass` (§11.4, BD-028); `lift` L-02…L-04 (`det`,
-  `philox`, `eproc`, §30.7, BD-022); `MmwrWeek` (`BD-030`). (`units` and `money` are implemented by BD-025.)
+  `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009); `refusal` `RefusalCode`, exit
+  sub-families, `RecoveryClass` (§11.4, BD-028); `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7, BD-022);
+  `MmwrWeek` (`BD-030`). (`units` and `money` are implemented by BD-025.)
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards
@@ -150,6 +158,12 @@
 - `FDCARE-REF-341` (`SubjectSpec` mismatch, exit 7): wrong subject kind, cardinality, max, scope, duplicate/empty
   members, or mismatched sorted member digest; fix: supply a `SubjectId` and member list matching the row's
   `SubjectSpec`.
+- `FDCARE-REF-340` (`ReservedActByAgent`, exit 7): agent attempted to perform a reserved or indeterminate human act;
+  fix: `fdcare act packet <subject> <ActId>`.
+- `FDCARE-REF-318` (`SoD violation`, exit 7): same `HumanId` assigned to separated `distinct_person_groups` slots;
+  fix: `an independent role acts (§27.10)`.
+- `FDCARE-REF-636` (`MissingPersonaAdapter`, exit 3): reserved-act row lacks a declared persona class; fix:
+  `the act stays reserved`.
 - `FDCARE-REF-512` (`BannedDependency`, exit 8): any external or rider dependency added to S0; fix: `its airlock row`.
 - `FDCARE-REF-525` (`LayerBackEdge`, exit 8): any dependency from S0 to a higher layer; fix: `move the type down`.
 - `FDCARE-REF-527` (`LiftDrift`, exit 8): any in-place edit to a lifted file under `lift`; fix:
@@ -178,7 +192,7 @@
 
 - **Verbs:** None directly (library crate consumed by CLI verbs via higher layers).
 - **Gates:** `GATE-TOOLCHAIN-01` (nightly workspace check + stable `1.100` S0 check), `GATE-LAYER-01`,
-  `GATE-CONTRACT-01`, `GATE-UNIT-01`, `GATE-TIME-01`, `GATE-SCALAR-01`, `GATE-LIFT-01`.
+  `GATE-CONTRACT-01`, `GATE-UNIT-01`, `GATE-TIME-01`, `GATE-RESERVED-01`, `GATE-SCALAR-01`, `GATE-LIFT-01`.
 
 ## Split or Retirement Condition
 

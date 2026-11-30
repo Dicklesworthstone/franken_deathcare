@@ -7,4 +7,5 @@
 
 #![forbid(unsafe_code)]
 
+pub mod authz;
 pub mod ops;

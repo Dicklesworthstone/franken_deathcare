@@ -1,0 +1,133 @@
+# Interlock registry (§27.8, App. H.28, ADJ-3, D5; BD-008).
+# Protected registry (App. H.1): CODEOWNERS human approval required for edits.
+# D5's open right-to-control objection interlock (`objection`, G-OBJECTION) NEVER carries an `expires` field
+# and clears ONLY on a performed `ObjectionResolved` backed by a performed `ResolutionVerified` (118).
+
+[meta]
+schema = "fdcare.interlocks/1"
+format = "FMT-INTERLOCK-1"
+owner = "§27.8"
+edit = "curated"
+milestone = "M0"
+digest = "78b161de3a82cf84409b10965a127f3384f2a8517c4aa2e9b2a3400e8b8b2b65"
+
+[[interlock]]
+id = "identity-token-mismatch"
+guard = "G-IDENTITY"
+blocks = ["DispositionReleased", "CremainsReleased"]
+clears_on = "IdentityVerified"
+overridable = false
+refusal_code = 121
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "authorization"
+guard = "G-AUTH"
+blocks = ["EmbalmingPerformed", "DispositionReleased"]
+clears_on = "AuthorizationVerified"
+overridable = false
+refusal_code = 331
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "open-custody-leg"
+guard = "G-CUSTODY-LEG"
+blocks = ["CustodyTransfer", "DispositionReleased", "CremainsReleased"]
+clears_on = "CustodyTransfer"
+overridable = false
+refusal_code = 126
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "clock"
+guard = "G-CLOCK"
+blocks = ["CaseAccepted", "DispositionReleased"]
+clears_on = "EmbalmingPerformed"
+overridable = false
+refusal_code = 122
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "tag-digest-absent"
+guard = "G-TAG"
+blocks = ["IdentityVerified", "CustodyTransfer", "ContainerAssigned"]
+clears_on = "IdentityVerified"
+overridable = false
+refusal_code = 129
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "objection"
+guard = "G-OBJECTION"
+blocks = ["DispositionReleased:retort", "DispositionReleased:vessel", "DispositionReleased:grave", "Disinterment"]
+clears_on = "ObjectionResolved"
+requires_performed_act = "ResolutionVerified"
+overridable = false
+refusal_code = 128
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "G-IRREV"
+guard = "G-IRREV"
+blocks = ["DispositionReleased", "CremainsReleased", "Disinterment", "Reclaim", "RefundApproved", "TrustWithdrawal", "TrustDistribution", "EmbalmingPerformed", "RemainsDivision", "RemainsReunited", "DeviceRemoved"]
+clears_on = "AuthorizationVerified"
+overridable = false
+refusal_code = 332
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "trust-event-not-known"
+guard = "G-TRUST-EVENT"
+blocks = ["RefundApproved", "TrustWithdrawal", "TrustDistribution", "PostingApproved:trust"]
+clears_on = "TrustWithdrawal"
+overridable = false
+refusal_code = 142
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "edrs-permit"
+guard = "G-PERMIT"
+blocks = ["DispositionReleased"]
+clears_on = "EdrsFiled"
+overridable = false
+refusal_code = 124
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "custody-unknown"
+guard = "G-CUSTODY-UNKNOWN"
+blocks = ["CustodyTransfer", "DispositionReleased", "CremainsReleased"]
+clears_on = "DiscrepancyClosed"
+overridable = false
+refusal_code = 127
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "disposition-hazard"
+guard = "G-HAZARD"
+blocks = ["DispositionReleased"]
+clears_on = "HazardClearance"
+overridable = false
+refusal_code = 755
+status = "active"
+milestone = "M0"
+
+[[interlock]]
+id = "restore-quarantine"
+guard = "G-QUARANTINE"
+blocks = ["all-non-restore-effects"]
+clears_on = "RestoreReconciled"
+overridable = false
+refusal_code = 233
+status = "active"
+milestone = "M0"

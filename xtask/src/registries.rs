@@ -678,6 +678,13 @@ pub fn check_registries(repo_root: &Path) -> Result<RegistryCheckReport, Vec<Reg
     // 6. Cross-registry referential integrity (`h1.xref.resolve`).
     lint_cross_references(&docs, active_milestone, &mut findings);
 
+    // 7. Reserved-act registry M0 invariants (App. H.4, App. J.2, C128, D5; GATE-RESERVED-01).
+    if let (Some(acts_doc), Some(il_doc)) =
+        (docs.get("reserved_acts.toml"), docs.get("interlocks.toml"))
+    {
+        crate::reserved_acts::lint_reserved_acts_docs(acts_doc, il_doc, &mut findings);
+    }
+
     if findings.is_empty() {
         Ok(RegistryCheckReport {
             active_milestone,
@@ -887,30 +894,48 @@ fn lint_document_rows(
             };
 
             // Check duplicate ID & tombstoned ID reuse.
-            if let Some(prev_status) = seen_ids.get(&id) {
+            // Per App. H.4 (`FMT-RESACT-1`), `reserved_acts.toml` `[[act]]` rows are unique on
+            // composite key `(id, jurisdiction, sorted_stages)`.
+            let dedup_key = if file == "reserved_acts.toml" && section == "act" {
+                let jur = tbl
+                    .get("jurisdiction")
+                    .and_then(TomlValue::as_str)
+                    .unwrap_or("Any");
+                let mut stages: Vec<&str> = tbl
+                    .get("stages")
+                    .and_then(TomlValue::as_array)
+                    .map(|a| a.iter().filter_map(TomlValue::as_str).collect())
+                    .unwrap_or_default();
+                stages.sort_unstable();
+                format!("{id}@{jur}[{}]", stages.join(","))
+            } else {
+                id.clone()
+            };
+
+            if let Some(prev_status) = seen_ids.get(&dedup_key) {
                 if *prev_status == RowStatus::Tombstoned || status == RowStatus::Tombstoned {
                     findings.push(RegistryLintFinding {
                         file: format!("registries/{file}"),
-                        row_id: id.clone(),
+                        row_id: dedup_key.clone(),
                         rule: "h1.id.tombstone_reused",
                         refusal_code: "FDCARE-REF-526",
                         exit_code: 8,
                         fix: "never reuse a tombstoned row id; allocate a fresh id",
-                        detail: format!("tombstoned row id '{id}' is reused in registries/{file}"),
+                        detail: format!("tombstoned row id '{dedup_key}' is reused in registries/{file}"),
                     });
                 } else {
                     findings.push(RegistryLintFinding {
                         file: format!("registries/{file}"),
-                        row_id: id.clone(),
+                        row_id: dedup_key.clone(),
                         rule: "h1.id.unique",
                         refusal_code: "FDCARE-REF-526",
                         exit_code: 8,
                         fix: "give every row in the registry a unique id",
-                        detail: format!("duplicate row id '{id}' in registries/{file}"),
+                        detail: format!("duplicate row id '{dedup_key}' in registries/{file}"),
                     });
                 }
             } else {
-                seen_ids.insert(id.clone(), status);
+                seen_ids.insert(dedup_key, status);
             }
 
             // Tombstone rule: must carry `superseded_by`.
