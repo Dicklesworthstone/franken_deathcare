@@ -64,11 +64,19 @@
       loaders (`load_meta`, `load_refusal_families`, `load_refusals`, `load_no_claim_words`, `load_verbs`,
       `load_kernels`, `load_lifts`, `load_upstream_asks`, `load_sources`, `load_excluded_sources`,
       `load_distribution_targets`).
+  - `fdcare-core::kernelctl` (BD-011; Determinism class: `Exact`, `ADR-DET-03`, `INV-CX-2`, std-only, stable `1.100`):
+    - Normative `KernelCtl<'a> { kernel: RegisteredKernel, seed: PhiloxKey, now: DcInstant, budget: WorkBudget,
+      cancel: &'a dyn CancelProbe }`, `RegisteredKernel` (private fields, no setter; minted solely by
+      `KernelRegistry::lookup` against `registries/kernels.toml` + `registries/lifts.toml`, refusing `242` if absent),
+      `DeterminismClass`, `KernelId`, `NeverCancelProbe`, `AtomicCancelProbe`, `KernelCtlRefusal` (`241`, `242`).
+  - `fdcare-core::lift::hash` (BD-012; Lift `L-01`, `FD-FSIM-LIFT`, `BitwisePortable`):
+    - Lifted `frankensim` `crates/fs-blake3/src/lib.rs` at `09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23` (`identity.rs`
+      excluded; authoritative row in `registries/lifts.toml`); `Digest32::blake3` delegates to `lift::hash::hash_bytes`.
 - **Remaining shell modules (populated by later M0 beads):** `units` `Qty` and bases, `money` `i128` minor-unit money
-  (§8, BD-025); `time` `CivilDate`, `DcInstant`, legal clocks, MMWR weeks (§8, BD-026); `rights` `SourceRights`,
+  (§8, BD-025); `time` `CivilDate`, legal clocks, MMWR weeks (§8, BD-026); `rights` `SourceRights`,
   `LicenceLane`, `LineageNode`, `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009);
   `acts` shared act vocabulary (§12.4); `refusal` `RefusalCode`, exit sub-families, `RecoveryClass` (§11.4, BD-028);
-  `kernelctl` `KernelCtl` (§12.4, BD-011); `lift` L-01…L-04 (`hash`, `det`, `philox`, `eproc`, §30.7).
+  `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7, BD-022).
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards
@@ -93,6 +101,10 @@
 
 - `FDCARE-REF-100` (`UnregisteredUnit`, exit 3): cross-basis, currency, or unregistered unit mismatch; fix:
   `fdcare units dialect show <src>`.
+- `FDCARE-REF-241` (`DeterminismClassInsufficient`, exit 3): registered kernel determinism class weaker than required
+  or `ThreadVariant`; fix: `re-run in the required class, or use stored outputs`.
+- `FDCARE-REF-242` (`KernelUnregistered`, exit 3): kernel id absent from `registries/kernels.toml` or cites an
+  unregistered lift closure; fix: `add the registries/kernels.toml row by bead`.
 - `FDCARE-REF-246` (`KeySpaceMismatch`, exit 3): cross-key-space join without `TransferReceipt`; fix:
   `fdcare key show <id>`.
 - `FDCARE-REF-255` (`WonderSuppressionViolation`, exit 7): WONDER suppressed cell with `lo > hi` or `hi > 9`, or raw

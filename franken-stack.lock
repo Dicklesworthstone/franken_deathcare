@@ -1,0 +1,146 @@
+# FrankenDeathcare stack lock (FMT-STACK-1, plan §29.5, App. H.17; pin policy P-1..P-9).
+# Every foundation row starts `candidate` until its exact pin and checksum/digest are locked,
+# then becomes `admitted`. Consume rows pin exact versions with crates.io SHA-256 checksums;
+# Lift and Airlock rows pin full 40-character git commits (P-9).
+
+[meta]
+schema = "fdcare.stack_lock/1"
+format = "FMT-STACK-1"
+owner = "§29.5"
+milestone = "M0"
+
+[[row]]
+id = "FD-RUST-00"
+posture = "Toolchain"
+pin = "nightly-2026-08-31"
+stable_s0 = "1.100"
+confined_to = "workspace"
+admitted = "M0"
+status = "admitted"
+notes = "Workspace toolchain nightly-2026-08-31; S0 fdcare-core also checks on stable 1.100."
+
+[[row]]
+id = "FD-AS-00"
+posture = "Consume"
+crate = "asupersync"
+pin = "=0.7.0"
+version = "=0.7.0"
+checksum = "dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+default_features = false
+features = ["slim-runtime-profile", "process"]
+forbidden_features = ["sqlite", "kafka", "benchmark-adapters", "proc-macros", "test-internals"]
+confined_to = "fdcare-runtime"
+admitted = "M0"
+status = "admitted"
+notes = "Sole runtime in main closure (INV-P7, ADR-SUB-02, P-2, P-3); ODR-08 licensor-owned."
+
+[[row]]
+id = "FD-FSIM-LIFT"
+posture = "Lift"
+origin = "frankensim"
+pin = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+confined_to = "fdcare-core::lift"
+admitted = "M0"
+status = "admitted"
+notes = "Audited std-only lifts L-01..L-04; extracted via git show only (P-8, P-9)."
+
+[[row]]
+id = "FD-MINE-00"
+posture = "Lift"
+origin = "franken_mining"
+pin = "0647adfd258ee9e36b2fdb3eae538a5edd8bbd53"
+confined_to = "fdcare-claim"
+admitted = "M0"
+status = "candidate"
+notes = "Claim algebra lift L-05 (ADR-CLAIM-01); admitted when L-05 lands."
+
+[[row]]
+id = "FD-FSCI-00"
+posture = "Consume"
+crate = "fsci-stats"
+pin = "=0.5.1"
+confined_to = "fdcare-world"
+admitted = "M1"
+status = "candidate"
+notes = "Admitted on first use with registry checksum (no asupersync edge)."
+
+[[row]]
+id = "FD-FSIM-DATA"
+posture = "Data"
+origin = "frankensim"
+pin = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+confined_to = "fdcare-world::cards"
+admitted = "M1"
+status = "candidate"
+notes = "Material database rows via git show <rev>:data/matdb/..."
+
+[[row]]
+id = "FD-FSIM-BIN"
+posture = "Airlock"
+origin = "frankensim"
+pin = "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23"
+confined_to = "fdcare-bridge::frankensim"
+admitted = "M2"
+status = "candidate"
+notes = "Airlock binary rebuilt from git archive (ADR-SUB-08)."
+
+[[row]]
+id = "FD-FA-00"
+posture = "Airlock"
+origin = "franken_accounting"
+pin = "a9b50b3e8103141204a0dae0b9a08e32b66553ce"
+confined_to = "fdcare-bridge::fa"
+admitted = "M2"
+status = "candidate"
+notes = "FA subprocess airlock (`fa --json`) with pinned binary and exit-table digests."
+
+[[row]]
+id = "FD-OCR-00"
+posture = "Airlock"
+origin = "franken_ocr"
+pin = "0.10.0"
+confined_to = "fdcare-bridge::focr"
+admitted = "M2"
+status = "candidate"
+notes = "Printed OCR airlock worker; binary and weight digests pinned at admission."
+
+[[row]]
+id = "FD-ASR-00"
+posture = "Airlock"
+origin = "franken_whisper"
+pin = "0.12.1"
+confined_to = "fdcare-bridge::fw"
+admitted = "M2"
+status = "candidate"
+notes = "Phone ASR airlock worker (Sim only until M2 gate)."
+
+[[row]]
+id = "FD-FSQL-00"
+posture = "Consume"
+crate = "fsqlite"
+pin = "=0.5.1"
+confined_to = "fdcare-ingest"
+admitted = "M0"
+status = "candidate"
+notes = "Read-only inside ingest satellite closure only; never in main (KILL-SUB-2)."
+
+[[row]]
+id = "FD-FMCP-00"
+posture = "Consume"
+crate = "fastmcp-rust"
+pin = "=0.14.0"
+confined_to = "fdcare-mcp"
+admitted = "M2"
+status = "candidate"
+notes = "Confined to MCP satellite closure at M2."
+
+[[row]]
+id = "FD-DSR-00"
+posture = "Oracle"
+origin = "dsr"
+pin = "e8c45e1f9868736cc862c7914b4105d62b09e773"
+confined_to = "xtask"
+admitted = "M1"
+status = "candidate"
+notes = "Clean-builder oracle for GATE-BUILD-01 (ADR-SUB-09)."

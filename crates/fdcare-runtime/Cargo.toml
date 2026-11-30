@@ -9,8 +9,9 @@ publish.workspace = true
 workspace = true
 
 # E layer (plan §29.6, §30.5): may depend on S0, K, and S1 below it.
-# Sole main-closure crate permitted to name `asupersync` (added in BD-011; NO rider crate in BD-002).
+# Sole main-closure crate permitted to name `asupersync` (FD-AS-00, ADR-SUB-02, P-2, P-3).
 [dependencies]
+asupersync = { version = "=0.7.0", default-features = false, features = ["slim-runtime-profile", "process"] }
 fdcare-core.workspace = true
 fdcare-claim.workspace = true
 fdcare-law.workspace = true

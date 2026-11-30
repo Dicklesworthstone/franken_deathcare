@@ -1,7 +1,11 @@
-//! Execution runtime, region tree, budgets, cancellation, `KernelCtl` population, and `Store` I/O
-//! implementation (plan §29.6, §30.4–§30.5).
+//! Execution runtime, region tree, budgets, cancellation, `KernelCtl` population, and
+//! substrate guards (`G-ONE-RUNTIME`, `G-CX`, `GATE-SUB-01`) (plan §29.5–§29.9, §30.4–§30.5).
 //!
-//! Layer `E`: the sole crate in the main closure permitted to depend on `asupersync` (added at BD-011).
-//! Created as a shell by BD-002 with zero rider dependencies.
+//! Layer `E`: the sole crate in the main closure permitted to depend on `asupersync`
+//! (`=0.7.0`, `FD-AS-00`, `default-features = false`, `["slim-runtime-profile", "process"]`).
+//! `#![forbid(unsafe_code)]`; kernels stay completely `Cx`-free via `fdcare-core::kernelctl`.
 
 #![forbid(unsafe_code)]
+
+pub mod guards;
+pub mod regions;

@@ -31,6 +31,16 @@ confidence-threshold = 0.9
 [licenses.private]
 ignore = true
 
+# ADR-SUB-07: pinned LICENSE digest for rider-licensed registry Consume rows (FD-AS-00).
+# Internal-only use (ODR-07) by the licensor (ODR-08).
+[[licenses.clarify]]
+name = "asupersync"
+version = "=0.7.0"
+expression = "MIT"
+license-files = [
+    { path = "LICENSE", hash = 0x32a82e0a },
+]
+
 [bans]
 # Pin policy P-2: one runtime id per closure (no duplicate major/minor copies in main).
 multiple-versions = "deny"

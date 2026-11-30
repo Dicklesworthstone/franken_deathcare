@@ -1,0 +1,14 @@
+# Gate record for GATE-SUB-01 (plan §29.9, §34.3, App. H.18; BD-011).
+
+[gate]
+id = "GATE-SUB-01"
+version = 1
+milestone = "M0"
+owner = "§29.9"
+bead = "fdc-program-upi.1.12"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo test -p fdcare-runtime --test gate_sub_01"
+log_path = "target/test-logs/sub-01.jsonl"
+arithmetic = "main_asupersync_ids=1 (asupersync@0.7.0, checksum=dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2), ingest_asupersync_ids=0 (<=1), banned_edges=0, stray_cx_hits=0, planted_negatives_killed=3/3 (2x 510, 1x 511)"
+licenses = "BoundedExhaustive over workspace Cargo.toml manifests, franken-stack.lock, Cargo.lock, cargo metadata per closure (main, ingest), and every non-xtask crate src/**/*.rs file; ExactFixtures over planted 510/511 negatives"
