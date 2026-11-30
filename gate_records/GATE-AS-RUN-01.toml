@@ -1,0 +1,51 @@
+# Gate record for GATE-AS-RUN-01 (plan §29.1, §29.9, §34.3, App. H.18; BD-014 a1).
+# Suite a1 (cancel & panic per await on custody append path) passed 1000/1000 seeds (0..=999).
+# Suites a2 (BD-015) and b (BD-016) will extend this gate record with their own sections.
+
+[gate]
+id = "GATE-AS-RUN-01"
+version = 1
+milestone = "M0"
+owner = "§29.9"
+bead = "fdc-program-upi.1.15"
+suite = "a1"
+toolchain = "nightly-2026-08-31"
+asupersync_pin = "=0.7.0"
+asupersync_checksum = "dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2"
+asupersync_features = ["slim-runtime-profile", "process"]
+effect = "Blocks"
+outcome = "Passed"
+command = "xtask lab-run --suite a1 --seeds 0..999"
+log_path = "target/test-logs/lab-a1.jsonl"
+fed_oracles = [
+  "task_leak",
+  "obligation_leak",
+  "quiescence",
+  "loser_drain",
+  "finalizer",
+  "region_tree",
+  "deadline_monotone",
+  "cancellation_protocol",
+  "cancel_correctness",
+  "down_order",
+  "supervision",
+  "reply_linearity",
+]
+arithmetic = "suite=a1, seeds=0..=999 (1000/1000 passed, 0 failed), lab_runtimes=2000 (1000 cancel + 1000 panic), scripted_custody_events=64 (56 ClaimCommit + 8 Supersede with multi-edge deps), await_points_per_event=6 (obtain_cx, cas_put, segment_write, fsync, head_publish, ack), total_enumerated_await_points=384, distinct_cancel_points_hit=384/384, distinct_panic_points_hit=384/384, cancel_stage_hits={obtain_cx=167, cas_put=167, segment_write=166, fsync=166, head_publish=167, ack=167}, panic_stage_hits={obtain_cx=166, cas_put=166, segment_write=167, fsync=167, head_publish=167, ack=167}, fed_oracles_clean=12/12, assertions_clean=6/6 (prefix_closed, no_dup_no_lost_ack, unacked_at_most_once, quiescent_inv_cx_6_518, zero_catch_unwind_around_asupersync, 12_fed_oracles), planted_negatives_caught=3/3 (ack-before-publish=235, leaked-guard=518+task_leak+quiescence, double-append=235), batch_digest=67910fce1c376090f76591c5ef7f69787f3c131ff130eb635d0a8963c05067c0"
+licenses = "BoundedExhaustive over all 384 enumerated await points (64 scripted custody events x 6 named stages: obtain_cx, cas_put, segment_write, fsync, head_publish, ack) for both LabRuntime cancellation and native task panic across deterministic seeds 0..=999 with exact 12 fed oracles (E110), ADR-SUB-02 feature parity (default-features=false, slim-runtime-profile, process; zero #[lab_test]), zero user catch_unwind around asupersync values, FDC BLAKE3 trace digests (INV-CX-8), and 3/3 planted-bug sensitivity checks."
+
+[a1]
+bead = "fdc-program-upi.1.15"
+seeds = "0..999"
+passed_seeds = 1000
+failed_seeds = 0
+scripted_events = 64
+supersede_events = 8
+await_stages = ["obtain_cx", "cas_put", "segment_write", "fsync", "head_publish", "ack"]
+total_await_points = 384
+distinct_cancel_points_hit = 384
+distinct_panic_points_hit = 384
+planted_negatives = ["ack-before-publish", "leaked-guard", "double-append"]
+batch_digest = "67910fce1c376090f76591c5ef7f69787f3c131ff130eb635d0a8963c05067c0"
+log_path = "target/test-logs/lab-a1.jsonl"
+outcome = "Passed"

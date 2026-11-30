@@ -43,9 +43,11 @@ use fdcare_ledger::ledger::{
 };
 
 use crate::guards::{
-    FORBIDDEN_ASUPERSYNC_FEATURES, PINNED_ASUPERSYNC_VERSION, REQUIRED_ASUPERSYNC_FEATURES,
-    RuntimeRefusal, RuntimeTraceEvent, RuntimeTraceSink, VecRuntimeTraceSink, push_json_escaped,
+    FORBIDDEN_ASUPERSYNC_FEATURES, NoopRuntimeTraceSink, PINNED_ASUPERSYNC_VERSION,
+    REQUIRED_ASUPERSYNC_FEATURES, RuntimeRefusal, RuntimeTraceEvent, RuntimeTraceSink,
+    VecRuntimeTraceSink, push_json_escaped,
 };
+use crate::lab_a1::{A1SeedLogMeta, push_oracles_json, push_point_json, run_a1_seed};
 use crate::regions::{
     ComputeCaps, EpisodeId, LabRegionTree, OperationsCaps, ProcessCaps, build_in_process_runtime,
 };
@@ -620,6 +622,7 @@ pub struct SeedRunRecord {
     pub passed: bool,
     pub sec_variant: Option<SecVariant>,
     pub skipped: Vec<&'static str>,
+    pub a1_meta: Option<A1SeedLogMeta>,
     pub replay_cmd: String,
     pub failure_reason: Option<String>,
     pub detail: String,
@@ -690,7 +693,31 @@ impl SeedRunRecord {
         }
         out.push_str("],\"replay_cmd\":\"");
         push_json_escaped(&mut out, &self.replay_cmd);
-        out.push_str("\",\"failure_reason\":");
+        if let Some(ref meta) = self.a1_meta {
+            out.push_str("\",\"cancel_point\":");
+            push_point_json(&mut out, &meta.cancel_point);
+            out.push_str(",\"panic_point\":");
+            push_point_json(&mut out, &meta.panic_point);
+            out.push_str(",\"recovered_seq\":{\"cancel\":");
+            match meta.cancel_recovered_seq {
+                Some(s) => out.push_str(&s.to_string()),
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"panic\":");
+            match meta.panic_recovered_seq {
+                Some(s) => out.push_str(&s.to_string()),
+                None => out.push_str("null"),
+            }
+            out.push_str("},\"recovered_count\":{\"cancel\":");
+            out.push_str(&meta.cancel_recovered_count.to_string());
+            out.push_str(",\"panic\":");
+            out.push_str(&meta.panic_recovered_count.to_string());
+            out.push_str("},\"oracle_verdicts\":");
+            push_oracles_json(&mut out, &self.oracles);
+            out.push_str(",\"failure_reason\":");
+        } else {
+            out.push_str("\",\"failure_reason\":");
+        }
         match &self.failure_reason {
             Some(reason) => {
                 out.push('"');
@@ -920,7 +947,7 @@ impl Future for YieldOnce {
     }
 }
 
-fn compute_fdc_trace_digest(
+pub(crate) fn compute_fdc_trace_digest(
     suite: LabSuite,
     seed: u64,
     lab: &LabRuntime,
@@ -952,7 +979,7 @@ fn is_task_leak_violation(msg: &str) -> bool {
     low.contains("tasks leaked") || low.contains("task leak") || low.contains("task_leak")
 }
 
-fn extract_12_fed_oracles(report: &LabRunReport) -> Result<Vec<OracleVerdict>, LabHarnessError> {
+pub(crate) fn extract_12_fed_oracles(report: &LabRunReport) -> Result<Vec<OracleVerdict>, LabHarnessError> {
     verify_fed_oracle_roster()?;
 
     let has_runtime_task_leak = report
@@ -1173,6 +1200,7 @@ pub fn run_seed_planted_leak(
         passed,
         sec_variant: None,
         skipped: Vec::new(),
+        a1_meta: None,
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1186,173 +1214,45 @@ pub fn run_seed_planted_leak(
 }
 
 fn run_suite_a1_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
-    let mut lab = LabRuntime::new(LabConfig::new(seed));
-    let root = lab.state.create_root_region(Budget::INFINITE);
-    let authority = lab
-        .state
-        .create_child_region(root, Budget::INFINITE)
-        .map_err(|e| {
-            LabHarnessError::Runtime(RuntimeRefusal::RuntimeIdNotUnique {
-                detail: format!("a1 create AuthorityRegion failed: {e:?}"),
-            })
-        })?;
-    let custody_region = lab
-        .state
-        .create_child_region(authority, Budget::INFINITE)
-        .map_err(|e| {
-            LabHarnessError::Runtime(RuntimeRefusal::RuntimeIdNotUnique {
-                detail: format!("a1 create LedgerWriter{{custody}} region failed: {e:?}"),
-            })
-        })?;
-
-    let store = Arc::new(Mutex::new(FaultInjectingStore::new(seed)));
-    let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-
-    let store_w = Arc::clone(&store);
-    let err_w = Arc::clone(&err_slot);
-    let (writer_task, _wh) = lab
-        .state
-        .create_task(custody_region, Budget::INFINITE, async move {
-            let mut ledger_sink = NoopTraceSink;
-            // Yield before opening and between appends so LabRuntime exercises await-point
-            // scheduling deterministically across seeds.
-            YieldOnce::new().await;
-            let open_res = {
-                let mut guard = store_w
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                LedgerWriter::open(&mut *guard, WorldKind::Sim, CellId::Custody, 0, &mut ledger_sink)
-            };
-            let mut writer = match open_res {
-                Ok(w) => w,
-                Err(e) => {
-                    *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(format!("a1 writer open failed: {e}"));
-                    return;
-                }
-            };
-
-            for seq in 0..3_u64 {
-                YieldOnce::new().await;
-                let req = match custody_append_request(seed, seq, "a1-commit") {
-                    Ok(r) => r,
-                    Err(e) => {
-                        *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                            Some(e.to_string());
-                        let mut guard = store_w
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let _ = writer.close(&mut *guard);
-                        return;
-                    }
-                };
-                let append_res = {
-                    let mut guard = store_w
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    writer.append(&mut *guard, req, &mut ledger_sink)
-                };
-                if let Err(e) = append_res {
-                    *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(format!("a1 append seq {seq} failed: {e}"));
-                    let mut guard = store_w
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let _ = writer.close(&mut *guard);
-                    return;
-                }
-            }
-
-            YieldOnce::new().await;
-            let mut guard = store_w
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Err(e) = writer.close(&mut *guard) {
-                *err_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                    Some(format!("a1 writer close failed: {e}"));
-            }
-        })
-        .map_err(|e| {
-            LabHarnessError::Runtime(RuntimeRefusal::RuntimeIdNotUnique {
-                detail: format!("a1 create writer task failed: {e:?}"),
-            })
-        })?;
-    lab.scheduler.lock().schedule(writer_task, 0);
-
-    // Sibling task exercising a deterministic multi-await lifecycle under the same LabRuntime seed.
-    let (probe_task, _ph) = lab
-        .state
-        .create_task(authority, Budget::INFINITE, async move {
-            YieldOnce::new().await;
-            YieldOnce::new().await;
-        })
-        .map_err(|e| {
-            LabHarnessError::Runtime(RuntimeRefusal::RuntimeIdNotUnique {
-                detail: format!("a1 create probe task failed: {e:?}"),
-            })
-        })?;
-    lab.scheduler.lock().schedule(probe_task, 0);
-
-    let report = lab.run_until_quiescent_with_report();
-    let oracles = extract_12_fed_oracles(&report)?;
-
-    if let Some(msg) = err_slot
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-    {
-        return Err(LabHarnessError::Ledger(msg));
-    }
-
-    // Verify recovered custody cell has exact prefix-closed 3-record hash chain.
-    let mut ledger_sink = NoopTraceSink;
-    let mut store_guard = store
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let recovery = recover_cell(&mut *store_guard, WorldKind::Sim, CellId::Custody, 0, &mut ledger_sink)
-        .map_err(|e| LabHarnessError::Ledger(e.to_string()))?;
-    let records = LedgerReader::new(WorldKind::Sim)
-        .read_committed_records(&mut *store_guard, CellId::Custody, &mut ledger_sink)
-        .map_err(|e| LabHarnessError::Ledger(e.to_string()))?;
-
-    let chain_ok = recovery.record_count == 3
-        && records.len() == 3
-        && records.iter().enumerate().all(|(i, r)| r.seq == i as u64);
-    let head_bytes = recovery
-        .recovered_head
-        .map_or([0u8; 32], |h| *h.digest.as_bytes());
-    let trace_digest = compute_fdc_trace_digest(LabSuite::A1, seed, &lab, &head_bytes);
-
-    let all_oracles_ok = oracles.iter().all(|o| o.ok);
-    let passed = report.quiescent && all_oracles_ok && chain_ok;
-    let replay_cmd = format!("xtask lab-run --suite a1 --seed {seed}");
-    let failure_reason = if passed {
-        None
-    } else {
-        Some(format!(
-            "a1 failed at seed {seed}: quiescent={} chain_ok={chain_ok}; replay: {replay_cmd}",
-            report.quiescent
-        ))
-    };
-
+    let mut inner_sink = NoopRuntimeTraceSink;
+    let a1 = run_a1_seed(seed, &mut inner_sink)?;
+    let quiescent = a1.cancel_run.quiescent && a1.panic_run.quiescent;
+    let cancel_seq_label = a1
+        .cancel_run
+        .recovered_seq
+        .map_or_else(|| "none".to_owned(), |s| s.to_string());
+    let panic_seq_label = a1
+        .panic_run
+        .recovered_seq
+        .map_or_else(|| "none".to_owned(), |s| s.to_string());
+    let detail = format!(
+        "cancel={} (recovered_seq={cancel_seq_label}, count={}) panic={} (recovered_seq={panic_seq_label}, count={})",
+        a1.plan.cancel_point.name,
+        a1.cancel_run.recovered_count,
+        a1.plan.panic_point.name,
+        a1.panic_run.recovered_count
+    );
     Ok(SeedRunRecord {
         suite: LabSuite::A1,
         seed,
-        trace_digest,
-        oracles,
-        quiescent: report.quiescent,
-        faults_injected: store_guard.injected_faults().len(),
-        passed,
+        trace_digest: a1.combined_trace_digest,
+        oracles: a1.combined_oracles,
+        quiescent,
+        faults_injected: 2,
+        passed: a1.passed,
         sec_variant: None,
         skipped: Vec::new(),
-        replay_cmd,
-        failure_reason,
-        detail: format!(
-            "custody_records={} steps={} head_seq={}",
-            records.len(),
-            report.steps_total,
-            recovery.recovered_head.map_or(0, |h| h.seq)
-        ),
+        a1_meta: Some(A1SeedLogMeta {
+            cancel_point: a1.plan.cancel_point,
+            panic_point: a1.plan.panic_point,
+            cancel_recovered_seq: a1.cancel_run.recovered_seq,
+            panic_recovered_seq: a1.panic_run.recovered_seq,
+            cancel_recovered_count: a1.cancel_run.recovered_count,
+            panic_recovered_count: a1.panic_run.recovered_count,
+        }),
+        replay_cmd: a1.replay_cmd,
+        failure_reason: a1.failure_reason,
+        detail,
     })
 }
 
@@ -1567,6 +1467,7 @@ fn run_suite_a2_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
         passed,
         sec_variant: None,
         skipped: Vec::new(),
+        a1_meta: None,
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1638,6 +1539,7 @@ fn run_suite_b_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
         passed,
         sec_variant: None,
         skipped: Vec::new(),
+        a1_meta: None,
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1850,6 +1752,7 @@ pub fn run_suite_sec_seed_with_mode(
         passed,
         sec_variant: Some(sec_variant),
         skipped,
+        a1_meta: None,
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -2205,7 +2108,7 @@ pub fn verify_harness_adr_sub_02_features(repo_root: &Path) -> Result<(), LabHar
 
     // Verify `#[lab_test]` attribute / `asupersync::lab_test` is never used in executable code
     // of the lab harness sources (comments and string literals excluded).
-    for rel_src in [LAB_HARNESS_BIN_PATH, "src/lab.rs"] {
+    for rel_src in [LAB_HARNESS_BIN_PATH, "src/lab.rs", "src/lab_a1.rs"] {
         let src_path = repo_root
             .join("crates")
             .join("fdcare-runtime")
@@ -2224,7 +2127,7 @@ pub fn verify_harness_adr_sub_02_features(repo_root: &Path) -> Result<(), LabHar
     Ok(())
 }
 
-fn strip_comments_and_strings(src: &str) -> String {
+pub(crate) fn strip_comments_and_strings(src: &str) -> String {
     let bytes = src.as_bytes();
     let mut out = String::with_capacity(src.len());
     let mut i = 0;

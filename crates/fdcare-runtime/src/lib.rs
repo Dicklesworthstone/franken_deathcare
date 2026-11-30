@@ -9,5 +9,6 @@
 
 pub mod guards;
 pub mod lab;
+pub mod lab_a1;
 pub mod regions;
 pub mod sec;

@@ -13,7 +13,8 @@
 - **Unlock:** `M0` (BD-002 shell; BD-011 pins `asupersync =0.7.0`, implements `regions`, `guards`, and `GATE-SUB-01`;
   BD-023 implements `sec` capability, macaroon, plaintext-ATP, IO-denial, and `0.7.0` inheritance assertions for
   `GATE-AS-SEC-01`; BD-013 implements `lab` and the never-shipped `fdcare-lab` harness bin at
-  `crates/fdcare-runtime/lab/main.rs` run by `xtask lab-run`).
+  `crates/fdcare-runtime/lab/main.rs` run by `xtask lab-run`; BD-014 implements `lab_a1` for `GATE-AS-RUN-01 (a1)`
+  cancel and panic injection at every named custody-append await point across `seeds 0..=999`).
 
 ## Owns and Does Not Own
 
@@ -22,8 +23,10 @@
   `guards` (`G-ONE-RUNTIME`, `G-CX`, `GATE-SUB-01`), `sec` (`GATE-AS-SEC-01` R5 `INT-AS-SEC-001` (a)–(f), service-token
   caveat policy `INV-CX-7` / `FDCARE-REF-519`, ATP off-loopback plaintext guard, ambient IO-denial verification), `lab`
   (never-shipped `fdcare-lab` deterministic `LabRuntime` harness, 12 fed oracles `E110`, `FaultInjectingStore`, suites
-  `a1`/`a2`/`b`/`sec`/`all`), `Store` implementations, airlock process execution, M2 column-mapping provider, recovery
-  checkpoints.
+  `a1`/`a2`/`b`/`sec`/`all`), `lab_a1` (`GATE-AS-RUN-01 (a1)` cancel/panic-per-await engine over `N = 64` custody
+  events, 6 named await stages, 384 golden await points, planted-bug negative fixtures `ack-before-publish` /
+  `leaked-guard` / `double-append`), `Store` implementations, airlock process execution, M2 column-mapping provider,
+  recovery checkpoints.
 - **Does not own:** Pure domain kernels (`fdcare-core`, `fdcare-claim`, `fdcare-law`, `fdcare-world`, `fdcare-gym`),
   sealed scorer truth or `HumanActModel` (`fdcare-sealer`), legal authority token semantics (plan §27; runtime macaroons
   never model legal authority), reserved-act minting (`fdcare-authd`, M2), or CLI surface (`fdcare-cli`). `fdcared` is
@@ -68,6 +71,15 @@
     - Release-exclusion & feature-parity checks: `LAB_HARNESS_BIN_NAME`, `LAB_HARNESS_BIN_PATH`,
       `LabReleaseExclusionReport`, `verify_harness_adr_sub_02_features`,
       `verify_lab_bin_excluded_from_release_artifacts`.
+  - `fdcare-runtime::lab_a1` (`GATE-AS-RUN-01 (a1)`, BD-014):
+    - Golden await-point constants & types: `A1_SCRIPTED_EVENT_COUNT` (`64`), `A1_AWAIT_POINTS_PER_EVENT` (`6`),
+      `A1_TOTAL_AWAIT_POINTS` (`384`), `A1_AWAIT_POINT_NAMES` (`obtain_cx`, `cas_put`, `segment_write`, `fsync`,
+      `head_publish`, `ack`), `A1AwaitPoint`, `EnumeratedAwaitPoint`, `A1InjectionKind`, `A1PlantedBug`,
+      `A1InjectionPlan`, `A1AssertionFailure`, `A1EnumerationReport`, `A1SingleRunReport`, `A1SeedReport`,
+      `A1SeedLogMeta`, `A1BatchReport`.
+    - Drivers & audits: `golden_a1_await_points`, `build_scripted_custody_sequence`, `enumerate_a1_await_points`,
+      `seed_to_injection_plan`, `run_a1_single_injection`, `run_a1_seed`, `run_a1_seed_with_planted_bug`,
+      `run_a1_batch`, `verify_no_catch_unwind_around_asupersync`.
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).
