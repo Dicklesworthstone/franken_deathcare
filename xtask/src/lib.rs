@@ -26,6 +26,7 @@ pub mod workspace;
 pub mod wp03;
 pub mod wp04;
 pub mod wp05;
+pub mod wp13;
 pub mod wp14;
 
 use std::path::{Path, PathBuf};
@@ -57,6 +58,7 @@ use crate::workspace::{
 use crate::wp03::execute_wp03_subcommand;
 use crate::wp04::execute_wp04_subcommand;
 use crate::wp05::execute_wp05_subcommand;
+use crate::wp13::execute_wp13_subcommand;
 use crate::wp14::execute_wp14_subcommand;
 
 /// Execute an `xtask` CLI invocation and return its process exit code (never 1; plan §S10).
@@ -133,6 +135,7 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "wp03-m0" => run_captured_subcommand(execute_wp03_subcommand(&args[1..], repo_root)),
         "wp04-m0" => run_captured_subcommand(execute_wp04_subcommand(&args[1..], repo_root)),
         "wp05-m0" => run_captured_subcommand(execute_wp05_subcommand(&args[1..], repo_root)),
+        "wp13-m0" => run_captured_subcommand(execute_wp13_subcommand(&args[1..], repo_root)),
         "wp14-m0" => run_captured_subcommand(execute_wp14_subcommand(&args[1..], repo_root)),
         "tape-register" => {
             run_captured_subcommand(execute_tape_register_subcommand(&args[1..], repo_root))
@@ -324,6 +327,7 @@ fn print_usage() {
            wp03-m0 <step>         WP-03 M0 composed driver (BD-022 lifts/P-9 receipt -> BD-024 FMT-ASK-1)\n\
            wp04-m0 <step>         WP-04 M0 composed driver (single Cx -> features -> sec -> lab/a1/a2/b)\n\
            wp05-m0 <step>         WP-05 M0 composed driver (registries -> refusals/fdcare why -> no-claim lexicon)\n\
+           wp13-m0 <step>         WP-13 M0 composed driver (5 register cells -> two-leg custody, clocks & interlocks)\n\
            wp14-m0 <step>         WP-14 M0 composed driver (sealer -> ops -> authz -> ledger cold replay)\n\
            stack <drift|show|pin-bump-dry-run>\n\
                                   FMT-STACK-1 lock inspection, drift check (513), and GATE-PIN-BUMP dry run\n\

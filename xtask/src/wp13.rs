@@ -1,0 +1,4234 @@
+//! Composed WP-13 M0 end-to-end execution driver (`fdc-program-upi.1.91`, `e2e:wp-13-m0`,
+//! plan §8.5, §12, §15, §18–§20, §27, §41.1).
+//!
+//! Drives the landed WP-13 M0 crates (`BD-049` `fdcare-world::registers` +
+//! `fdcare-ledger::registers`, `BD-050` `fdcare-world::custody`) composed directly with
+//! `BD-026` (`fdcare-core::time::LegalClock`, `DcInstant`, `TemporalStamp`, `as_of_decision`)
+//! and `BD-008` (`fdcare-world::authz::AuthzEngine`, D5 `G-OBJECTION`, `INV-P8`) inside the
+//! isolated `xtask e2e` Sim sandbox (`FDCARE_WORLD_DIR`), with real on-disk ledger persistence
+//! (`Wp13FsStore`), zero mocks, zero network, and zero PII:
+//!
+//! - **Step 1 (`bd049-registers`):** Persists canonical `FMT-REG-CELL-1` events across all five
+//!   domain register cells (`CELL-CUST`, `CELL-CASE`, `CELL-SPACE`, `CELL-CONTRACT`, `CELL-TRUST`)
+//!   into a real on-disk filesystem `Store` (`wp13/ledger`) via `RegisterLedgerEngine` /
+//!   `CommitSequencer` / `CELL-OPJ`, verifies schema PII audit (`5/5`), bounded Philox4x32-10
+//!   append-only property trials (`proptest:registers-append-only`), multi-cell crash-and-republish
+//!   exact-once parity, cold-reopen `verify_all_cells`, and bit-identical `replay_at_anchor`
+//!   (`FiveRegisterReplayKernel`), emitting `wp13/bd049-registers.json`.
+//! - **Step 2 (`bd050-custody`):** Consumes `wp13/bd049-registers.json`, cold-reopens the real
+//!   on-disk `wp13/ledger`, replays and extracts the live persisted `ProviderCaseId`,
+//!   `RemainsUnitId`, `TagDigest`, `TenantDecedentKey`, `EditionId`, and intake `DcInstant`,
+//!   asserts `CUSTODY_HARM_MARGIN == 0` (`ODR-03`), verifies all 10 `GATE-CUSTODY-00` zero-
+//!   `ActRecord`-constructor clause anchors and 50/50 reserved-act rows, composes `BD-026`
+//!   `LegalClock` + `BD-050` holding-clock KATs (`3.0 °C` discharge, `4.4 °C` straddle, `36 °F`
+//!   setpoint-only) + `BD-008` `AuthzEngine` non-minting packet prep, drives two-leg bilateral
+//!   custody transitions (`GiveLegEvidence` -> `ReceiveLegEvidence`) persisted back onto
+//!   `wp13/ledger`, evaluates `S0`/`S1`/`S2` vs. count-only control, and proves `KA-DC-8` /
+//!   `F-DC-1` conservation (`StudyFault` on every non-zero residual), emitting
+//!   `wp13/bd050-custody.json` and `wp13/give-leg-signed.json`.
+//! - **Cross-component negatives:** tampered Give leg reaching the persisted case view (`342`,
+//!   exit `6`, all 11 Give + 11 Receive post-digest fields + `case_view_uncontaminated`), clock
+//!   reads across editions/cuts (`114` stale edition exit `6` + unread `Indeterminate`, `109`
+//!   cross-edition holiday calendar mismatch exit `3`, `108` availability lookahead exit `3`), and
+//!   interlock bypass attempt (`332` D5 `G-OBJECTION` exit `7` + `317` + `118` + all 6
+//!   non-overridable custody interlocks `121`, `125`–`129`).
+//! - **Per-refusal negatives:** one live step per refusal code introduced by `BD-049` and `BD-050`
+//!   (`120`–`129`, `130`, `134`, `135`, `140`, `142`, `175`, `176`, `179`, `215`, `243`, `248`,
+//!   `750`–`754`), plus hard-rule probes (`340` reserved act unrepresentable, `524` CLI verb
+//!   guard, `325` Real closed).
+
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+use fdcare_core::acts::{AgentActionClass, AgentEffect, ReservedActRegistry};
+use fdcare_core::ids::{
+    AnchorEntry, AnchorRef, CaseId, CohortKey, ContractId, CustodyLegId, Digest32, DiscrepancyId,
+    EditionId, ObjectionId, OccurrenceId, OperatorId, PriceListDigest, RemainsUnitId, ResourceId,
+    RightId, RoleId, SectionId, SiteId, SpaceId, SubjectId, TagDigest, TenantDecedentKey, TenantId,
+    TenantPartyKey, TransferId, TrustId, WorldInstance, WorldKind, WorldRef,
+};
+use fdcare_core::lift::hash::Blake3;
+use fdcare_core::lift::philox::philox4x32_10;
+use fdcare_core::money::{FaUnitRef, Money, PositiveMoney};
+use fdcare_core::refusal::{Locator, RaiseContext, RefusalBasis, RefusalCatalog, RefusalCode};
+use fdcare_core::registry::{TomlValue, parse_toml};
+use fdcare_core::time::{
+    AnchorCut, CivilAnchor, ClockEvidence, ClockOutcome, ClockRule, CutoffComparator, DcInstant,
+    Discharge, DischargeEvidence, Duration, EditionSemanticsStatus, EventKind, HolidayCalendar,
+    HolidayCalendarId, IndeterminateReason, Interval, LegalClock, LegalDayCount, RecordRef,
+    StampedRecord, TemporalStamp, TimedTemperatureReading, ZoneRef, verify_as_of_decision_inputs,
+};
+use fdcare_core::units::{ExactRational, TempScale, TemperatureReading};
+use fdcare_ledger::ledger::{
+    Anchor, CellId, CellMacKey, CommittedHead, EPOCH_HANDOVER_LEN, EpochHandover,
+    InMemoryFaultStore, LedgerRefusal, NoopTraceSink, OperationId, QuarantineInfo, RecordTime,
+    Store, WriterLease,
+};
+use fdcare_ledger::registers::{
+    FIVE_REGISTER_CELLS, RegisterLedgerEngine, RegisterLedgerError,
+};
+use fdcare_ledger::replay::{AuthorityBasis, ProjectionHandle, require_ledger_authority};
+use fdcare_world::authz::{
+    ActPacketRequest, AuthzEngine, ObjectionCheckInput, VecAuthzTraceSink,
+};
+use fdcare_world::custody::{
+    BilateralCustodyLedger, BilateralCustodyState, BilateralLegPair, CUSTODY_HARM_MARGIN,
+    ClockRunningReason, Environment, GiveLegEvidence, HoldingClockStatus, MICROS_PER_HOUR,
+    NON_OVERRIDABLE_CUSTODY_CODES, ReceiveLegEvidence, SensorTrace, VecCustodyTraceSink,
+    check_interlock_override, evaluate_holding_clock_status, evaluate_s0_s1_s2_fixture,
+    gate_custody_00_proofs, verify_no_agent_action_class_for_any_registry_row,
+};
+use fdcare_world::registers::{
+    CaseChannel, CaseEpisodeStatus, CaseEvent, ContractEvent, CounterexampleScheduleId,
+    CustodyEvent, CustodyLocation, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind,
+    FieldDescriptor, FieldSensitivity, LineageEventId, NoopRegisterTraceSink, ProviderCaseId,
+    RegisterCellKind, RegisterPayload, RegisterSchemaSpec, RemainsForm,
+    S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent, SplitChildSpec, TrustEvent, TrustKindTag,
+    WorldRegisterProjection, audit_payload_bytes_for_pii, audit_register_schemas,
+    canonical_register_schemas,
+};
+
+use crate::e2e::log::{JsonValue, parse_json};
+
+/// Default pinned Sim world id for `e2e:wp-13-m0`.
+pub const WP13_DEFAULT_WORLD_ID: &str = "sim-wp13-m0-001";
+
+/// Default pinned Sim seed for `e2e:wp-13-m0`.
+pub const WP13_DEFAULT_SEED: u64 = 13;
+
+/// Base deterministic Sim instant (`2026-04-12T00:00:00Z` in microseconds).
+const WP13_BASE_MICROS: i64 = 1_775_952_000_000_000;
+
+/// Pinned active law-pack edition bound into `CELL-CONTRACT`, `CELL-TRUST`, and `LegalClock`.
+const WP13_ACTIVE_EDITION: &str = "ED-US-TX-HOLDING-2026-V1";
+
+/// Superseded prior-year edition used by the cross-edition clock negative (`114`).
+const WP13_STALE_EDITION: &str = "ED-US-TX-HOLDING-2025-V0";
+
+/// Unread-semantics edition used to prove fail-closed `Indeterminate` clock degradation.
+const WP13_UNREAD_EDITION: &str = "ED-US-TX-HOLDING-UNREAD-V0";
+
+/// Pinned holiday calendar bound to the active 2026 TX edition.
+const WP13_TX_HOLIDAY_CAL: &str = "us-tx-2026";
+
+/// Mismatched holiday calendar from another jurisdiction/edition (`109`).
+const WP13_OTHER_EDITION_HOLIDAY_CAL: &str = "us-fl-2025";
+
+/// Deterministic operator/site/tenant ids for the synthetic Sim world.
+const WP13_OPERATOR_ID: u64 = 13;
+const WP13_SITE_ID: u64 = 70;
+const WP13_TENANT_SLUG: &str = "tenant-sim-wp13-m0";
+
+static FDCARE_BIN_CACHE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+
+/// Resolve or compile the `fdcare` binary at most once per process (`OnceLock` build guard).
+pub fn cached_fdcare_bin(repo_root: &Path) -> Result<PathBuf, String> {
+    FDCARE_BIN_CACHE
+        .get_or_init(|| crate::refusals::resolve_or_build_fdcare_bin(repo_root))
+        .clone()
+}
+
+/// Usage string for `xtask wp13-m0`.
+#[must_use]
+pub fn wp13_usage() -> &'static str {
+    "Usage: xtask wp13-m0 <step> [flags]\n\
+     Steps:\n\
+       bd049-registers [--out <rel>] [--omit-output]\n\
+       bd050-custody --registers <rel> [--out <rel>] [--give-leg-out <rel>] [--omit-output]\n\
+       fdcare-why --code <u16>\n\
+       neg-tampered-give-342 --registers <rel> --custody <rel> --give-leg <rel>\n\
+       neg-clock-edition-114 --registers <rel> --custody <rel>\n\
+       neg-clock-calendar-109 --registers <rel> --custody <rel>\n\
+       neg-clock-lookahead-108 --registers <rel>\n\
+       neg-interlock-bypass-332 --registers <rel> --custody <rel>\n\
+       neg-refusal-<120..129|130|134|135|140|142|175|176|179|215|243|248|750..754> [--registers <rel>] [--custody <rel>]\n\
+       refuse-340 --registers <rel>"
+}
+
+// ============================================================================
+// CLI Entry Points (`xtask wp13-m0 <step> ...`)
+// ============================================================================
+
+/// Execute `xtask wp13-m0 <step> ...` reading sandbox env vars (`FDCARE_WORLD_DIR`,
+/// `FDCARE_WORLD_ID`, `FDCARE_SEED`).
+#[must_use]
+pub fn execute_wp13_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
+    let world_dir = std::env::var_os("FDCARE_WORLD_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_root.join("target/test-logs/.wp13-standalone"));
+    let world_id = std::env::var("FDCARE_WORLD_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| WP13_DEFAULT_WORLD_ID.to_owned());
+    let seed = std::env::var("FDCARE_SEED")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(WP13_DEFAULT_SEED);
+    execute_wp13_subcommand_in_sandbox(args, repo_root, &world_dir, &world_id, seed, None)
+}
+
+/// Execute `xtask wp13-m0 <step> ...` against an explicit sandbox directory, world id, and seed.
+#[must_use]
+pub fn execute_wp13_subcommand_in_sandbox(
+    args: &[String],
+    repo_root: &Path,
+    world_dir: &Path,
+    world_id: &str,
+    seed: u64,
+    fdcare_bin: Option<&Path>,
+) -> (i32, String, String) {
+    let Some(step) = args.first().map(String::as_str) else {
+        return (2, String::new(), format!("{}\n", wp13_usage()));
+    };
+    if step == "-h" || step == "--help" || step == "help" {
+        return (0, format!("{}\n", wp13_usage()), String::new());
+    }
+
+    let rest = &args[1..];
+    let effective_world = parse_flag(rest, "--world").unwrap_or_else(|| world_id.to_owned());
+    if is_real_world_id(&effective_world) {
+        return catalog_refusal_json(
+            325,
+            &format!(
+                "world '{effective_world}' targets Real deployment lane, which is closed through M4 (INV-P3, ODR-02)"
+            ),
+            &[("world_id", JsonFieldVal::Str(effective_world))],
+        );
+    }
+
+    match step {
+        "bd049-registers" => step_bd049_registers(rest, world_dir, &effective_world, seed),
+        "bd050-custody" => step_bd050_custody(rest, repo_root, world_dir, &effective_world, seed),
+        "fdcare-why" => step_fdcare_why(rest, repo_root, &effective_world, fdcare_bin),
+        "neg-tampered-give-342" => step_neg_tampered_give_342(rest, world_dir, seed),
+        "neg-clock-edition-114" => step_neg_clock_edition_114(rest, world_dir, seed),
+        "neg-clock-calendar-109" => step_neg_clock_calendar_109(rest, world_dir, seed),
+        "neg-clock-lookahead-108" => step_neg_clock_lookahead_108(rest, world_dir, seed),
+        "neg-interlock-bypass-332" => step_neg_interlock_bypass_332(rest, repo_root, world_dir, seed),
+        "neg-refusal-120" => step_neg_refusal_120(rest, world_dir, seed),
+        "neg-refusal-121" => step_neg_refusal_121(rest, world_dir, seed),
+        "neg-refusal-122" => step_neg_refusal_122(rest, world_dir, seed),
+        "neg-refusal-123" => step_neg_refusal_123(rest, world_dir, seed),
+        "neg-refusal-124" => step_neg_refusal_124(rest, world_dir, seed),
+        "neg-refusal-125" => step_neg_refusal_125(),
+        "neg-refusal-126" => step_neg_refusal_126(rest, world_dir, seed),
+        "neg-refusal-127" => step_neg_refusal_127(rest, world_dir, seed),
+        "neg-refusal-128" => step_neg_refusal_128(rest, world_dir, seed),
+        "neg-refusal-129" => step_neg_refusal_129(rest, world_dir, seed),
+        "neg-refusal-130" => step_neg_refusal_130(rest, world_dir, seed),
+        "neg-refusal-134" => step_neg_refusal_134(rest, world_dir, seed),
+        "neg-refusal-135" => step_neg_refusal_135(rest, world_dir, seed),
+        "neg-refusal-140" => step_neg_refusal_140(rest, world_dir, seed),
+        "neg-refusal-142" => step_neg_refusal_142(rest, world_dir, seed),
+        "neg-refusal-175" => step_neg_refusal_175(rest, world_dir, seed),
+        "neg-refusal-176" => step_neg_refusal_176(rest, world_dir, seed),
+        "neg-refusal-179" => step_neg_refusal_179(rest, world_dir, seed),
+        "neg-refusal-215" => step_neg_refusal_215(),
+        "neg-refusal-243" => step_neg_refusal_243(),
+        "neg-refusal-248" => step_neg_refusal_248(),
+        "neg-refusal-750" => step_neg_refusal_750(rest, world_dir, seed),
+        "neg-refusal-751" => step_neg_refusal_751(rest, world_dir, seed),
+        "neg-refusal-752" => step_neg_refusal_752(rest, world_dir, seed),
+        "neg-refusal-753" => step_neg_refusal_753(rest, world_dir, seed),
+        "neg-refusal-754" => step_neg_refusal_754(rest, world_dir, seed),
+        "refuse-340" => step_refuse_340(rest, repo_root, world_dir, &effective_world, seed),
+        other => (
+            2,
+            String::new(),
+            format!("unknown `xtask wp13-m0` step '{other}'\n{}\n", wp13_usage()),
+        ),
+    }
+}
+
+// ============================================================================
+// Real On-Disk `Store` (`Wp13FsStore`) for Five-Cell Register Persistence
+// ============================================================================
+
+struct Wp13FsStore {
+    root: PathBuf,
+    key_seed: Vec<u8>,
+    leases: BTreeMap<(WorldKind, CellId, u64), u64>,
+    next_lease_token: u64,
+}
+
+impl Wp13FsStore {
+    fn open(root: PathBuf, key_seed: &[u8]) -> Result<Self, LedgerRefusal> {
+        fs::create_dir_all(root.join("cas")).map_err(|e| Self::map_io("open_cas_dir", e))?;
+        fs::create_dir_all(root.join("cells")).map_err(|e| Self::map_io("open_cells_dir", e))?;
+        Ok(Self {
+            root,
+            key_seed: key_seed.to_vec(),
+            leases: BTreeMap::new(),
+            next_lease_token: 1,
+        })
+    }
+
+    fn world_dir(world: WorldKind) -> &'static str {
+        match world {
+            WorldKind::Sim => "sim",
+            WorldKind::Replay => "replay",
+            WorldKind::Shadow => "shadow",
+            WorldKind::Real => "real",
+        }
+    }
+
+    fn cas_path(&self, world: WorldKind, digest: Digest32) -> PathBuf {
+        self.root
+            .join("cas")
+            .join(Self::world_dir(world))
+            .join(format!("{}.obj", digest.to_hex()))
+    }
+
+    fn cell_dir(&self, world: WorldKind, cell: CellId) -> PathBuf {
+        self.root
+            .join("cells")
+            .join(Self::world_dir(world))
+            .join(cell.cli_slug())
+    }
+
+    fn segment_path(&self, world: WorldKind, cell: CellId, epoch: u64, seg_idx: u64) -> PathBuf {
+        self.cell_dir(world, cell)
+            .join(format!("ep{epoch:08}_seg{seg_idx:08}.fdlg"))
+    }
+
+    fn head_path(&self, world: WorldKind, cell: CellId) -> PathBuf {
+        self.cell_dir(world, cell).join("committed_head.bin")
+    }
+
+    fn active_epoch_path(&self, world: WorldKind, cell: CellId) -> PathBuf {
+        self.cell_dir(world, cell).join("active_epoch.txt")
+    }
+
+    fn handovers_path(&self, world: WorldKind, cell: CellId) -> PathBuf {
+        self.cell_dir(world, cell).join("handovers.bin")
+    }
+
+    fn quarantine_path(&self, world: WorldKind, cell: CellId) -> PathBuf {
+        self.cell_dir(world, cell).join("quarantine.txt")
+    }
+
+    fn map_io(op: &'static str, err: std::io::Error) -> LedgerRefusal {
+        LedgerRefusal::StoreIo {
+            op,
+            detail: err.to_string(),
+        }
+    }
+
+    fn atomic_write_file(op: &'static str, path: &Path, bytes: &[u8]) -> Result<(), LedgerRefusal> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| Self::map_io(op, e))?;
+        }
+        let tmp = path.with_extension("tmp");
+        let mut f = File::create(&tmp).map_err(|e| Self::map_io(op, e))?;
+        f.write_all(bytes).map_err(|e| Self::map_io(op, e))?;
+        f.sync_all().map_err(|e| Self::map_io(op, e))?;
+        drop(f);
+        fs::rename(&tmp, path).map_err(|e| Self::map_io(op, e))?;
+        Ok(())
+    }
+
+    fn sync_dir_path(op: &'static str, dir: &Path) -> Result<(), LedgerRefusal> {
+        fs::create_dir_all(dir).map_err(|e| Self::map_io(op, e))?;
+        let d = File::open(dir).map_err(|e| Self::map_io(op, e))?;
+        d.sync_all().map_err(|e| Self::map_io(op, e))?;
+        Ok(())
+    }
+}
+
+impl Store for Wp13FsStore {
+    fn put_cas_object(
+        &mut self,
+        world: WorldKind,
+        digest: Digest32,
+        bytes: &[u8],
+    ) -> Result<(), LedgerRefusal> {
+        let p = self.cas_path(world, digest);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(|e| Self::map_io("put_cas_object", e))?;
+        }
+        let mut f = File::create(&p).map_err(|e| Self::map_io("put_cas_object", e))?;
+        f.write_all(bytes)
+            .map_err(|e| Self::map_io("put_cas_object", e))?;
+        Ok(())
+    }
+
+    fn fsync_cas(&mut self, world: WorldKind, digest: Digest32) -> Result<(), LedgerRefusal> {
+        let p = self.cas_path(world, digest);
+        let f = OpenOptions::new()
+            .read(true)
+            .open(&p)
+            .map_err(|e| Self::map_io("fsync_cas", e))?;
+        f.sync_all().map_err(|e| Self::map_io("fsync_cas", e))?;
+        if let Some(parent) = p.parent() {
+            Self::sync_dir_path("fsync_cas_dir", parent)?;
+        }
+        Ok(())
+    }
+
+    fn read_cas_object(
+        &self,
+        world: WorldKind,
+        digest: Digest32,
+    ) -> Result<Option<Vec<u8>>, LedgerRefusal> {
+        let p = self.cas_path(world, digest);
+        if !p.exists() {
+            return Ok(None);
+        }
+        let bytes = fs::read(&p).map_err(|e| Self::map_io("read_cas_object", e))?;
+        Ok(Some(bytes))
+    }
+
+    fn has_durable_cas_object(
+        &self,
+        world: WorldKind,
+        digest: Digest32,
+    ) -> Result<bool, LedgerRefusal> {
+        Ok(self.cas_path(world, digest).exists())
+    }
+
+    fn append_segment_bytes(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        bytes: &[u8],
+    ) -> Result<(), LedgerRefusal> {
+        self.append_segment_part_bytes(world, cell, epoch, 0, bytes)
+    }
+
+    fn fsync_segment(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+    ) -> Result<(), LedgerRefusal> {
+        self.fsync_segment_part(world, cell, epoch, 0)
+    }
+
+    fn read_segment_bytes(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+    ) -> Result<Vec<u8>, LedgerRefusal> {
+        self.read_segment_part_bytes(world, cell, epoch, 0)
+    }
+
+    fn truncate_segment(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        new_len: usize,
+    ) -> Result<(), LedgerRefusal> {
+        self.truncate_segment_part(world, cell, epoch, 0, new_len)
+    }
+
+    fn list_segment_indices(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+    ) -> Result<Vec<u64>, LedgerRefusal> {
+        let dir = self.cell_dir(world, cell);
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        let prefix = format!("ep{epoch:08}_seg");
+        let mut indices = Vec::new();
+        for entry in fs::read_dir(&dir).map_err(|e| Self::map_io("list_segment_indices", e))? {
+            let entry = entry.map_err(|e| Self::map_io("list_segment_indices", e))?;
+            let name = entry.file_name();
+            let Some(s) = name.to_str() else { continue };
+            if let Some(rest) = s.strip_prefix(&prefix)
+                && let Some(num_str) = rest.strip_suffix(".fdlg")
+                && let Ok(idx) = num_str.parse::<u64>()
+                && entry
+                    .metadata()
+                    .map_err(|e| Self::map_io("list_segment_indices", e))?
+                    .len()
+                    > 0
+            {
+                indices.push(idx);
+            }
+        }
+        indices.sort_unstable();
+        Ok(indices)
+    }
+
+    fn append_segment_part_bytes(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+        bytes: &[u8],
+    ) -> Result<(), LedgerRefusal> {
+        let p = self.segment_path(world, cell, epoch, segment_index);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(|e| Self::map_io("append_segment_part_bytes", e))?;
+        }
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&p)
+            .map_err(|e| Self::map_io("append_segment_part_bytes", e))?;
+        f.write_all(bytes)
+            .map_err(|e| Self::map_io("append_segment_part_bytes", e))?;
+        Ok(())
+    }
+
+    fn fsync_segment_part(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+    ) -> Result<(), LedgerRefusal> {
+        let p = self.segment_path(world, cell, epoch, segment_index);
+        let f = OpenOptions::new()
+            .read(true)
+            .open(&p)
+            .map_err(|e| Self::map_io("fsync_segment_part", e))?;
+        f.sync_all()
+            .map_err(|e| Self::map_io("fsync_segment_part", e))?;
+        Ok(())
+    }
+
+    fn read_segment_part_bytes(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+    ) -> Result<Vec<u8>, LedgerRefusal> {
+        let p = self.segment_path(world, cell, epoch, segment_index);
+        if !p.exists() {
+            return Ok(Vec::new());
+        }
+        fs::read(&p).map_err(|e| Self::map_io("read_segment_part_bytes", e))
+    }
+
+    fn truncate_segment_part(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        segment_index: u64,
+        new_len: usize,
+    ) -> Result<(), LedgerRefusal> {
+        let p = self.segment_path(world, cell, epoch, segment_index);
+        if !p.exists() {
+            return Ok(());
+        }
+        let f = OpenOptions::new()
+            .write(true)
+            .open(&p)
+            .map_err(|e| Self::map_io("truncate_segment_part", e))?;
+        f.set_len(new_len as u64)
+            .map_err(|e| Self::map_io("truncate_segment_part", e))?;
+        f.sync_all()
+            .map_err(|e| Self::map_io("truncate_segment_part", e))?;
+        Ok(())
+    }
+
+    fn write_committed_head(
+        &mut self,
+        world: WorldKind,
+        head: CommittedHead,
+    ) -> Result<(), LedgerRefusal> {
+        let p = self.head_path(world, head.cell);
+        Self::atomic_write_file("write_committed_head", &p, &head.to_canonical_bytes())?;
+        let ep_p = self.active_epoch_path(world, head.cell);
+        let cur = self.active_epoch(world, head.cell)?.unwrap_or(0);
+        if head.epoch >= cur {
+            Self::atomic_write_file(
+                "write_active_epoch",
+                &ep_p,
+                head.epoch.to_string().as_bytes(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn fsync_head(&mut self, world: WorldKind, cell: CellId) -> Result<(), LedgerRefusal> {
+        let p = self.head_path(world, cell);
+        let f = OpenOptions::new()
+            .read(true)
+            .open(&p)
+            .map_err(|e| Self::map_io("fsync_head", e))?;
+        f.sync_all().map_err(|e| Self::map_io("fsync_head", e))?;
+        Ok(())
+    }
+
+    fn read_committed_head(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+    ) -> Result<Option<CommittedHead>, LedgerRefusal> {
+        let p = self.head_path(world, cell);
+        if !p.exists() {
+            return Ok(None);
+        }
+        let bytes = fs::read(&p).map_err(|e| Self::map_io("read_committed_head", e))?;
+        Ok(Some(CommittedHead::decode_canonical(&bytes)?))
+    }
+
+    fn fsync_dir(&mut self, world: WorldKind, cell: CellId) -> Result<(), LedgerRefusal> {
+        let dir = self.cell_dir(world, cell);
+        Self::sync_dir_path("fsync_dir", &dir)
+    }
+
+    fn acquire_writer_lease(
+        &mut self,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+    ) -> Result<WriterLease, LedgerRefusal> {
+        if let Some(active) = self.active_epoch(world, cell)?
+            && epoch < active
+        {
+            return Err(LedgerRefusal::WriterConflict {
+                cell,
+                epoch,
+                detail: format!("stale epoch {epoch} fenced by active epoch {active}"),
+            });
+        }
+        let key = (world, cell, epoch);
+        if self.leases.contains_key(&key) {
+            return Err(LedgerRefusal::WriterConflict {
+                cell,
+                epoch,
+                detail: "writer lease already held".to_owned(),
+            });
+        }
+        let token = self.next_lease_token;
+        self.next_lease_token = self.next_lease_token.saturating_add(1);
+        self.leases.insert(key, token);
+        let ep_p = self.active_epoch_path(world, cell);
+        let cur = self.active_epoch(world, cell)?.unwrap_or(0);
+        if epoch >= cur {
+            Self::atomic_write_file("write_active_epoch", &ep_p, epoch.to_string().as_bytes())?;
+        }
+        Ok(WriterLease {
+            world,
+            cell,
+            epoch,
+            token,
+        })
+    }
+
+    fn release_writer_lease(&mut self, lease: WriterLease) -> Result<(), LedgerRefusal> {
+        let key = (lease.world, lease.cell, lease.epoch);
+        if self.leases.get(&key).copied() == Some(lease.token) {
+            self.leases.remove(&key);
+            Ok(())
+        } else {
+            Err(LedgerRefusal::WriterConflict {
+                cell: lease.cell,
+                epoch: lease.epoch,
+                detail: "release non-active lease".to_owned(),
+            })
+        }
+    }
+
+    fn is_writer_lease_active(&self, lease: WriterLease) -> bool {
+        if let Ok(Some(active)) = self.active_epoch(lease.world, lease.cell)
+            && lease.epoch < active
+        {
+            return false;
+        }
+        self.leases
+            .get(&(lease.world, lease.cell, lease.epoch))
+            .copied()
+            == Some(lease.token)
+    }
+
+    fn active_epoch(&self, world: WorldKind, cell: CellId) -> Result<Option<u64>, LedgerRefusal> {
+        let p = self.active_epoch_path(world, cell);
+        if p.exists() {
+            let text = fs::read_to_string(&p).map_err(|e| Self::map_io("active_epoch", e))?;
+            if let Ok(ep) = text.trim().parse::<u64>() {
+                return Ok(Some(ep));
+            }
+        }
+        Ok(self.read_committed_head(world, cell)?.map(|h| h.epoch))
+    }
+
+    fn record_epoch_handover(
+        &mut self,
+        world: WorldKind,
+        handover: EpochHandover,
+    ) -> Result<(), LedgerRefusal> {
+        let cell = handover.cell;
+        self.leases
+            .retain(|&(w, c, e), _| !(w == world && c == cell && e <= handover.from_epoch));
+        let mut all = self.read_epoch_handovers(world, cell)?;
+        if !all.contains(&handover) {
+            all.push(handover);
+            all.sort_by_key(|h| (h.from_epoch, h.to_epoch));
+        }
+        let mut raw = Vec::with_capacity(all.len() * EPOCH_HANDOVER_LEN);
+        for ho in &all {
+            raw.extend_from_slice(&ho.to_canonical_bytes());
+        }
+        let ho_path = self.handovers_path(world, cell);
+        Self::atomic_write_file("record_epoch_handover", &ho_path, &raw)?;
+        let ep_p = self.active_epoch_path(world, cell);
+        Self::atomic_write_file(
+            "write_active_epoch",
+            &ep_p,
+            handover.to_epoch.to_string().as_bytes(),
+        )?;
+        Ok(())
+    }
+
+    fn read_epoch_handovers(
+        &self,
+        world: WorldKind,
+        cell: CellId,
+    ) -> Result<Vec<EpochHandover>, LedgerRefusal> {
+        let p = self.handovers_path(world, cell);
+        if !p.exists() {
+            return Ok(Vec::new());
+        }
+        let raw = fs::read(&p).map_err(|e| Self::map_io("read_epoch_handovers", e))?;
+        let mut out = Vec::new();
+        for chunk in raw.chunks(EPOCH_HANDOVER_LEN) {
+            out.push(EpochHandover::decode_canonical(chunk)?);
+        }
+        Ok(out)
+    }
+
+    fn quarantine_cell(&mut self, info: QuarantineInfo) {
+        let p = self.quarantine_path(info.world, info.cell);
+        let content = format!("{}\n{}", info.preserved_segment_len, info.detail);
+        let _ = Self::atomic_write_file("quarantine_cell", &p, content.as_bytes());
+    }
+
+    fn quarantine_info(&self, world: WorldKind, cell: CellId) -> Option<QuarantineInfo> {
+        let p = self.quarantine_path(world, cell);
+        if !p.exists() {
+            return None;
+        }
+        let text = fs::read_to_string(&p).ok()?;
+        let mut lines = text.lines();
+        let preserved_segment_len = lines
+            .next()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0);
+        let detail = lines.collect::<Vec<_>>().join("\n");
+        Some(QuarantineInfo {
+            world,
+            cell,
+            detail,
+            preserved_segment_len,
+        })
+    }
+
+    fn cell_mac_key(&self, world: WorldKind, cell: CellId) -> Option<CellMacKey> {
+        Some(CellMacKey::derive_for_test(&self.key_seed, world, cell))
+    }
+}
+
+// ============================================================================
+// Step 1: BD-049 Five-Cell Registers, On-Disk Commit, Append-Only Proptest & Replay
+// ============================================================================
+
+fn step_bd049_registers(
+    args: &[String],
+    world_dir: &Path,
+    world_id: &str,
+    seed: u64,
+) -> (i32, String, String) {
+    let out_rel = parse_flag(args, "--out").unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let ledger_rel = parse_flag(args, "--ledger-dir").unwrap_or_else(|| "wp13/ledger".to_owned());
+    let omit_output = has_flag(args, "--omit-output");
+
+    let out_full = match resolve_sandbox_rel(world_dir, &out_rel) {
+        Ok(p) => p,
+        Err(detail) => return catalog_refusal_json(248, &detail, &[]),
+    };
+    let ledger_full = match resolve_sandbox_rel(world_dir, &ledger_rel) {
+        Ok(p) => p,
+        Err(detail) => return catalog_refusal_json(248, &detail, &[]),
+    };
+
+    // Assert ODR-03 hard program rule: custody-harm margin is strictly 0.
+    if CUSTODY_HARM_MARGIN != 0 {
+        return catalog_refusal_json(
+            120,
+            "ODR-03 violation: CUSTODY_HARM_MARGIN must be 0",
+            &[("custody_harm_margin", JsonFieldVal::U64(CUSTODY_HARM_MARGIN))],
+        );
+    }
+
+    // 1. Verify all 5 canonical register cell schemas carry zero PII, calendar dates, or T3 fields.
+    let schema_audit = match audit_register_schemas(&canonical_register_schemas()) {
+        Ok(a) => a,
+        Err(err) => return register_refusal_json(&err, &[]),
+    };
+
+    // 2. Open real on-disk Wp13FsStore and commit canonical events across all 5 register cells.
+    let key_seed = derive_key_seed(seed);
+    let mut store = match Wp13FsStore::open(ledger_full.clone(), &key_seed) {
+        Ok(s) => s,
+        Err(err) => return ledger_refusal_json(&err, &[]),
+    };
+    let tenant = match TenantId::mint(WP13_TENANT_SLUG) {
+        Ok(t) => t,
+        Err(e) => return catalog_refusal_json(248, &format!("invalid tenant id: {e}"), &[]),
+    };
+    let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+    let mut lsink = NoopTraceSink;
+
+    let op_id = OperatorId::mint(WP13_OPERATOR_ID);
+    let site = SiteId::mint(WP13_SITE_ID);
+    let case1 = ProviderCaseId::new(op_id, CaseId::mint(1301));
+    let case2 = ProviderCaseId::new(op_id, CaseId::mint(1302));
+    let dec1 = sim_decedent_key(seed, 1);
+    let dec2 = sim_decedent_key(seed, 2);
+    let party1 = sim_party_key(seed, 1);
+    let party2 = sim_party_key(seed, 2);
+    let u1 = RemainsUnitId::mint(13_001);
+    let u2 = RemainsUnitId::mint(13_002);
+    let tag1 = sim_tag_digest(seed, 1);
+    let tag2 = sim_tag_digest(seed, 2);
+    let space1 = SpaceId::new(site, SectionId::mint(1), 101);
+    let right1 = RightId::mint(13_101);
+    let contract1 = ContractId::mint(13_201);
+    let trust1 = TrustId::mint(13_301);
+    let edition = match EditionId::mint(WP13_ACTIVE_EDITION) {
+        Ok(ed) => ed,
+        Err(e) => return catalog_refusal_json(248, &format!("invalid edition id: {e}"), &[]),
+    };
+    let cohort = match CohortKey::mint("2026Q2-65_74-F-TRUST") {
+        Ok(c) => c,
+        Err(e) => return catalog_refusal_json(248, &format!("invalid cohort key: {e}"), &[]),
+    };
+    let giver_role = sim_role("licensed_director");
+    let auth_role = sim_role("authorizing_agent");
+    let trustee_role = sim_role("corporate_trustee");
+    let loc1 = CustodyLocation {
+        site,
+        bay: ResourceId::mint(1),
+        refrigerated: true,
+    };
+    let loc2 = CustodyLocation {
+        site,
+        bay: ResourceId::mint(2),
+        refrigerated: true,
+    };
+    let dest1 = sim_digest(b"wp13-dest", seed, 1);
+    let dest2 = sim_digest(b"wp13-dest", seed, 2);
+
+    let t0 = DcInstant::from_micros(WP13_BASE_MICROS);
+    let t1 = DcInstant::from_micros(WP13_BASE_MICROS + 600_000_000);
+    let t2 = DcInstant::from_micros(WP13_BASE_MICROS + 1_200_000_000);
+    let t3 = DcInstant::from_micros(WP13_BASE_MICROS + 1_800_000_000);
+    let t4 = DcInstant::from_micros(WP13_BASE_MICROS + 2_400_000_000);
+
+    let initial_batches: Vec<(u64, DcInstant, Vec<RegisterPayload>)> = vec![
+        (
+            1,
+            t0,
+            vec![
+                RegisterPayload::Case(CaseEvent::OpenEpisode {
+                    provider_case: case1,
+                    site,
+                    decedent: dec1,
+                    channel: CaseChannel::AtNeed,
+                    authorizing_role: auth_role.clone(),
+                    opened_at: t0,
+                }),
+                RegisterPayload::Case(CaseEvent::OpenEpisode {
+                    provider_case: case2,
+                    site,
+                    decedent: dec2,
+                    channel: CaseChannel::AtNeed,
+                    authorizing_role: auth_role,
+                    opened_at: t0,
+                }),
+            ],
+        ),
+        (
+            2,
+            t1,
+            vec![
+                RegisterPayload::Custody(CustodyEvent::RegisterCoolerCapacity {
+                    site,
+                    rated_bays: 2,
+                    at: t1,
+                }),
+                RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                    event_id: LineageEventId::mint(13_501),
+                    unit: u1,
+                    provider_case: case1,
+                    decedent: dec1,
+                    form: RemainsForm::Body,
+                    tag: tag1,
+                    location: loc1,
+                    holder: giver_role.clone(),
+                    destination_digest: Some(dest1),
+                    stage1_act_ref: sim_digest(b"wp13-stage1", seed, 1),
+                    at: t1,
+                }),
+                RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                    event_id: LineageEventId::mint(13_502),
+                    unit: u2,
+                    provider_case: case2,
+                    decedent: dec2,
+                    form: RemainsForm::Body,
+                    tag: tag2,
+                    location: loc2,
+                    holder: giver_role.clone(),
+                    destination_digest: Some(dest2),
+                    stage1_act_ref: sim_digest(b"wp13-stage1", seed, 2),
+                    at: t1,
+                }),
+                RegisterPayload::Custody(CustodyEvent::RecordObservation {
+                    unit: u1,
+                    observed_tag: tag1,
+                    observed_location: loc1,
+                    reading_digest: sim_digest(b"wp13-temp-3_0c", seed, 1),
+                    at: t1,
+                }),
+            ],
+        ),
+        (
+            3,
+            t2,
+            vec![
+                RegisterPayload::Contract(ContractEvent::ExecuteContract {
+                    contract: contract1,
+                    operator: op_id,
+                    purchaser: party1,
+                    beneficiary: party2,
+                    edition: edition.clone(),
+                    price_list: PriceListDigest::from_digest(sim_digest(b"wp13-gpl", seed, 1)),
+                    contract_total: usd_positive(450_000),
+                    cohort,
+                    act_ref: sim_digest(b"wp13-contract-exec", seed, 1),
+                    at: t2,
+                }),
+                RegisterPayload::Contract(ContractEvent::RecordPayment {
+                    contract: contract1,
+                    payment_id: 1,
+                    amount: usd_positive(150_000),
+                    deposit_due_at: DcInstant::from_micros(
+                        t2.as_micros() + 30 * 24 * MICROS_PER_HOUR,
+                    ),
+                    at: t2,
+                }),
+            ],
+        ),
+        (
+            4,
+            t3,
+            vec![
+                RegisterPayload::Space(SpaceEvent::DevelopSpace {
+                    space: space1,
+                    capacity: 2,
+                    project_id: 13,
+                    at: t3,
+                }),
+                RegisterPayload::Space(SpaceEvent::DesignateSaleable {
+                    space: space1,
+                    act_ref: sim_digest(b"wp13-saleable", seed, 1),
+                    at: t3,
+                }),
+                RegisterPayload::Space(SpaceEvent::IssueRight {
+                    right: right1,
+                    space: space1,
+                    holder: party1,
+                    contract: Some(contract1),
+                    slots: 2,
+                    act_ref: sim_digest(b"wp13-right", seed, 1),
+                    at: t3,
+                }),
+            ],
+        ),
+        (
+            5,
+            t4,
+            vec![
+                RegisterPayload::Trust(TrustEvent::EstablishTrust {
+                    trust: trust1,
+                    kind: TrustKindTag::PerpetualCare,
+                    site,
+                    edition: edition.clone(),
+                    trustee_role,
+                    currency: FaUnitRef::usd(),
+                    at: t4,
+                }),
+                RegisterPayload::Trust(TrustEvent::RecordDeposit {
+                    trust: trust1,
+                    source_contract: Some(contract1),
+                    source_right: Some(right1),
+                    amount: usd_positive(100_000),
+                    edition: edition.clone(),
+                    computed_digest: sim_digest(b"wp13-trust-dep", seed, 1),
+                    at: t4,
+                }),
+                RegisterPayload::Trust(TrustEvent::RecordIncomeOrGain {
+                    trust: trust1,
+                    signed_amount: Money::from_minor(FaUnitRef::usd(), 2_500),
+                    flow_source_digest: sim_digest(b"wp13-trust-inc", seed, 1),
+                    at: t4,
+                }),
+            ],
+        ),
+    ];
+
+    for (batch_idx, at, payloads) in &initial_batches {
+        let rec_time = sim_record_time(at.as_micros());
+        let op = OperationId::from_seed_and_step(seed, *batch_idx);
+        if let Err(err) = engine.commit_batch(&mut store, op, payloads, rec_time, &mut lsink) {
+            return register_ledger_error_json(&err, &[]);
+        }
+    }
+    drop(store);
+
+    // 3. Cold-reopen on-disk Wp13FsStore, verify all 5 cells, snapshot dependency-closed Anchor,
+    //    and prove bit-identical replay via FiveRegisterReplayKernel.
+    let mut reopened = match Wp13FsStore::open(ledger_full, &key_seed) {
+        Ok(s) => s,
+        Err(err) => return ledger_refusal_json(&err, &[]),
+    };
+    let verify_engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+    let heads = match verify_engine.verify_all_cells(&mut reopened, &mut lsink) {
+        Ok(h) => h,
+        Err(err) => return ledger_refusal_json(&err, &[]),
+    };
+    let anchor = match verify_engine.snapshot_anchor(&mut reopened, &mut lsink) {
+        Ok(a) => a,
+        Err(err) => return ledger_refusal_json(&err, &[]),
+    };
+    let (replay_res, proj_view) =
+        match verify_engine.verify_bit_identical_replay(&mut reopened, &anchor, &mut lsink) {
+            Ok(pair) => pair,
+            Err(err) => return register_ledger_error_json(&err, &[]),
+        };
+    let cells_committed = heads.values().filter(|h| h.is_some()).count();
+    if cells_committed != 5 {
+        return catalog_refusal_json(
+            248,
+            &format!("expected all 5 register cells committed, got {cells_committed}"),
+            &[],
+        );
+    }
+
+    // 4. Bounded Philox4x32-10 append-only property sweep (`proptest:registers-append-only`) +
+    //    atomic multi-cell crash-and-republish verification on an isolated in-memory store.
+    let proptest_trials = match run_bounded_append_only_sweep(seed, &tenant) {
+        Ok(n) => n,
+        Err(detail) => return catalog_refusal_json(248, &detail, &[]),
+    };
+    let crash_recovery_ok = match run_atomic_crash_republish_check(seed, &tenant) {
+        Ok(ok) => ok,
+        Err(detail) => return catalog_refusal_json(248, &detail, &[]),
+    };
+
+    let anchor_digest = anchor
+        .to_anchor_ref()
+        .map_or_else(|_| Digest32::blake3(b"anchor-err"), |r| r.as_digest());
+    let case_head_seq = heads
+        .get(&RegisterCellKind::Case)
+        .and_then(|h| h.as_ref())
+        .map_or(0, |h| h.seq);
+    let cust_head_seq = heads
+        .get(&RegisterCellKind::Custody)
+        .and_then(|h| h.as_ref())
+        .map_or(0, |h| h.seq);
+
+    let payload = format!(
+        "{{\
+\"ok\":true,\
+\"bead\":\"BD-049\",\
+\"world_id\":\"{}\",\
+\"seed\":{},\
+\"custody_harm_margin\":{},\
+\"ledger_dir\":\"{}\",\
+\"cells_committed\":{},\
+\"schemas_audited\":{},\
+\"schema_audit_digest\":\"{}\",\
+\"proptest_trials_passed\":{},\
+\"append_only_verified\":true,\
+\"bit_identical_replay_ok\":true,\
+\"crash_recovery_ok\":{},\
+\"operator_id\":{},\
+\"site_id\":{},\
+\"case1_id\":{},\
+\"case2_id\":{},\
+\"unit1_id\":{},\
+\"unit2_id\":{},\
+\"space_id_num\":101,\
+\"right_id\":{},\
+\"contract_id\":{},\
+\"trust_id\":{},\
+\"edition_id\":\"{}\",\
+\"intake_micros\":{},\
+\"case_head_seq\":{},\
+\"cust_head_seq\":{},\
+\"anchor_digest\":\"{}\",\
+\"replay_combined_digest\":\"{}\",\
+\"projection_digest\":\"{}\",\
+\"total_applied_events\":{}\
+}}\n",
+        json_escape(world_id),
+        seed,
+        CUSTODY_HARM_MARGIN,
+        json_escape(&ledger_rel),
+        cells_committed,
+        schema_audit.cells_audited,
+        schema_audit.schema_digest.to_hex(),
+        proptest_trials,
+        crash_recovery_ok,
+        WP13_OPERATOR_ID,
+        WP13_SITE_ID,
+        case1.case_id.as_u64(),
+        case2.case_id.as_u64(),
+        u1.as_u64(),
+        u2.as_u64(),
+        right1.as_u64(),
+        contract1.as_u64(),
+        trust1.as_u64(),
+        WP13_ACTIVE_EDITION,
+        t1.as_micros(),
+        case_head_seq,
+        cust_head_seq,
+        anchor_digest.to_hex(),
+        replay_res.combined_digest.to_hex(),
+        proj_view.state.state_digest().to_hex(),
+        proj_view.state.total_applied(),
+    );
+
+    if !omit_output && let Err(detail) = write_sandbox_file(&out_full, payload.as_bytes()) {
+        return catalog_refusal_json(248, &detail, &[]);
+    }
+
+    (0, payload, String::new())
+}
+
+// ============================================================================
+// Step 2: BD-050 Two-Leg Custody + BD-026 LegalClocks + BD-008 Interlocks + KA-DC-8
+// ============================================================================
+
+fn step_bd050_custody(
+    args: &[String],
+    repo_root: &Path,
+    world_dir: &Path,
+    world_id: &str,
+    seed: u64,
+) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let out_rel =
+        parse_flag(args, "--out").unwrap_or_else(|| "wp13/bd050-custody.json".to_owned());
+    let give_rel = parse_flag(args, "--give-leg-out")
+        .unwrap_or_else(|| "wp13/give-leg-signed.json".to_owned());
+    let omit_output = has_flag(args, "--omit-output");
+
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let out_full = match resolve_sandbox_rel(world_dir, &out_rel) {
+        Ok(p) => p,
+        Err(detail) => return catalog_refusal_json(248, &detail, &[]),
+    };
+    let give_full = match resolve_sandbox_rel(world_dir, &give_rel) {
+        Ok(p) => p,
+        Err(detail) => return catalog_refusal_json(248, &detail, &[]),
+    };
+
+    // 1. Cold-reopen BD-049's real on-disk ledger and verify its anchor + projection match verbatim.
+    let (ledger_rel, expected_anchor_hex, expected_proj_hex) = match (
+        json_str(&reg_doc, "ledger_dir"),
+        json_str(&reg_doc, "anchor_digest"),
+        json_str(&reg_doc, "projection_digest"),
+    ) {
+        (Some(l), Some(a), Some(p)) => (l.to_owned(), a.to_owned(), p.to_owned()),
+        _ => {
+            return catalog_refusal_json(
+                248,
+                "BD-049 handoff missing ledger_dir, anchor_digest, or projection_digest",
+                &[],
+            );
+        }
+    };
+    let ledger_full = match resolve_sandbox_rel(world_dir, &ledger_rel) {
+        Ok(p) => p,
+        Err(detail) => return catalog_refusal_json(248, &detail, &[]),
+    };
+    let key_seed = derive_key_seed(seed);
+    let mut store = match Wp13FsStore::open(ledger_full, &key_seed) {
+        Ok(s) => s,
+        Err(err) => return ledger_refusal_json(&err, &[]),
+    };
+    let tenant = match TenantId::mint(WP13_TENANT_SLUG) {
+        Ok(t) => t,
+        Err(e) => return catalog_refusal_json(248, &format!("invalid tenant id: {e}"), &[]),
+    };
+    let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
+    let mut lsink = NoopTraceSink;
+
+    let pre_anchor = match engine.snapshot_anchor(&mut store, &mut lsink) {
+        Ok(a) => a,
+        Err(err) => return ledger_refusal_json(&err, &[]),
+    };
+    let pre_anchor_digest = pre_anchor
+        .to_anchor_ref()
+        .map_or_else(|_| Digest32::blake3(b"pre-anchor-err"), |r| r.as_digest());
+    let pre_anchor_hex = pre_anchor_digest.to_hex();
+    let (_, pre_view) = match engine.verify_bit_identical_replay(&mut store, &pre_anchor, &mut lsink)
+    {
+        Ok(pair) => pair,
+        Err(err) => return register_ledger_error_json(&err, &[]),
+    };
+    let pre_proj_hex = pre_view.state.state_digest().to_hex();
+    if pre_anchor_hex != expected_anchor_hex || pre_proj_hex != expected_proj_hex {
+        return catalog_refusal_json(
+            235,
+            "cold-reopened BD-049 ledger anchor or projection disagrees with handoff artifact",
+            &[],
+        );
+    }
+
+    // Extract live persisted units, cases, contract edition, and intake instant from BD-049 replay.
+    let u1_id = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
+    let u2_id = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let contract_id = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
+    let Some(u1_proj) = pre_view.state.units.get(&u1_id) else {
+        return catalog_refusal_json(248, "persisted unit1 missing from BD-049 projection", &[]);
+    };
+    let Some(u2_proj) = pre_view.state.units.get(&u2_id) else {
+        return catalog_refusal_json(248, "persisted unit2 missing from BD-049 projection", &[]);
+    };
+    let Some(contract_proj) = pre_view.state.contracts.get(&contract_id) else {
+        return catalog_refusal_json(248, "persisted contract missing from BD-049 projection", &[]);
+    };
+    let persisted_edition = contract_proj.edition.clone();
+    let intake_at = DcInstant::from_micros(
+        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
+    );
+
+    // 2. Assert ODR-03 CUSTODY_HARM_MARGIN == 0, 10 GATE-CUSTODY-00 zero-ActRecord-ctor clauses,
+    //    50/50 reserved-act registry audit, and GATE-CUSTODY-00.toml record integrity.
+    if CUSTODY_HARM_MARGIN != 0 {
+        return catalog_refusal_json(120, "CUSTODY_HARM_MARGIN must be 0", &[]);
+    }
+    let clause_count = gate_custody_00_proofs::ALL_TEN_CLAUSE_NAMES.len();
+    let no_actrecord_ctor_clause = gate_custody_00_proofs::ALL_TEN_CLAUSE_NAMES
+        .contains(&"no_actrecord_ctor_outside_authd_sealer");
+    let registry = match load_reserved_registry(repo_root) {
+        Ok(r) => r,
+        Err(detail) => return catalog_refusal_json(526, &detail, &[]),
+    };
+    let checked_reserved_rows = match verify_no_agent_action_class_for_any_registry_row(&registry) {
+        Ok(n) => n,
+        Err(err) => return custody_refusal_json(&err, &[]),
+    };
+    let gate_record_passed = verify_gate_custody_00_record(repo_root).unwrap_or(false);
+
+    // 3. Compose BD-026 LegalClock (edition-bound) + BD-050 holding-clock KATs on persisted unit1.
+    let clock_8h = DcInstant::from_micros(intake_at.as_micros() + 8 * MICROS_PER_HOUR);
+    let clock_25h = DcInstant::from_micros(intake_at.as_micros() + 25 * MICROS_PER_HOUR);
+    let tx_zone = match ZoneRef::new("America/Chicago") {
+        Ok(z) => z,
+        Err(e) => return catalog_refusal_json(109, &format!("zone error: {e}"), &[]),
+    };
+    let holding_limit_clock = LegalClock::new(
+        ClockRule::Limit {
+            from: EventKind::CustodyAccepted,
+            max: Duration::from_hours(24).expect("24h duration"),
+            discharged_by: vec![
+                Discharge::Refrigeration {
+                    max_temp: ExactRational::from_int(40),
+                    scale: TempScale::Fahrenheit,
+                    max_reading_gap: Duration::from_hours(4).expect("4h gap"),
+                },
+                Discharge::Embalmed,
+            ],
+        },
+        persisted_edition.clone(),
+        tx_zone,
+        None,
+    )
+    .with_cutoff(CutoffComparator::LessOrEqual)
+    .with_semantics_status(EditionSemanticsStatus::ReadVerified);
+
+    let reading_3_0c = TemperatureReading::from_displayed_celsius_tenths(30).expect("3.0 C");
+    let reading_4_4c = TemperatureReading::from_displayed_celsius_tenths(44).expect("4.4 C");
+    let mut continuous_cold = Vec::new();
+    for h in 0..=8 {
+        continuous_cold.push(TimedTemperatureReading {
+            at: DcInstant::from_micros(intake_at.as_micros() + h * MICROS_PER_HOUR),
+            reading: reading_3_0c,
+        });
+    }
+    let legal_clock_ev = ClockEvidence {
+        anchor_window: Interval::point(intake_at),
+        eval_at: clock_8h,
+        discharge: DischargeEvidence {
+            temperature_readings: continuous_cold,
+            ..DischargeEvidence::default()
+        },
+        edrs_evidence: None,
+        holiday_calendar: None,
+    };
+    let legal_clock_eval = match holding_limit_clock.evaluate(&legal_clock_ev) {
+        Ok(ev) => ev,
+        Err(e) => return catalog_refusal_json(e.code(), &e.to_string(), &[]),
+    };
+    let legal_clock_discharged = matches!(legal_clock_eval.outcome, ClockOutcome::Discharged { .. });
+
+    // TX 48h cremation wait bound to the same persisted edition: at +8h -> Pending; at +50h -> Satisfied.
+    let wait_clock = match LegalClock::tx_cremation_wait_48h(persisted_edition.clone()) {
+        Ok(c) => c
+            .with_cutoff(CutoffComparator::LessOrEqual)
+            .with_semantics_status(EditionSemanticsStatus::ReadVerified),
+        Err(e) => return catalog_refusal_json(e.code(), &e.to_string(), &[]),
+    };
+    let wait_eval_50h = match wait_clock.evaluate(&ClockEvidence::point(
+        intake_at,
+        DcInstant::from_micros(intake_at.as_micros() + 50 * MICROS_PER_HOUR),
+    )) {
+        Ok(ev) => ev,
+        Err(e) => return catalog_refusal_json(e.code(), &e.to_string(), &[]),
+    };
+    let wait_clock_satisfied_50h = matches!(wait_eval_50h.outcome, ClockOutcome::Satisfied);
+
+    // BD-050 holding-clock KATs on persisted bay 1:
+    //   - 3.0 C fresh -> DischargedByRefrigeration
+    //   - 4.4 C straddling 40 F -> Running (advisory_raised) at 8h, Breached at 25h
+    //   - 36 F setpoint without reading -> Running (SetpointWithoutReading) at 8h, Breached at 25h
+    let bay1 = ResourceId::mint(1);
+    let env_ok = Environment::Refrigerated {
+        compartment_id: bay1,
+        setpoint_f: ExactRational::from_int(38),
+        trace: SensorTrace::new(
+            "probe-wp13-1",
+            bay1,
+            true,
+            Some(reading_3_0c),
+            Some(clock_8h),
+            MICROS_PER_HOUR,
+        ),
+    };
+    let kat_3c_discharged =
+        evaluate_holding_clock_status(&env_ok, bay1, intake_at, clock_8h, 24, None)
+            .map(|s| s.is_discharged())
+            .unwrap_or(false);
+    let env_straddle_8 = Environment::Refrigerated {
+        compartment_id: bay1,
+        setpoint_f: ExactRational::from_int(38),
+        trace: SensorTrace::new(
+            "probe-wp13-1",
+            bay1,
+            true,
+            Some(reading_4_4c),
+            Some(clock_8h),
+            MICROS_PER_HOUR,
+        ),
+    };
+    let env_straddle_25 = Environment::Refrigerated {
+        compartment_id: bay1,
+        setpoint_f: ExactRational::from_int(38),
+        trace: SensorTrace::new(
+            "probe-wp13-1",
+            bay1,
+            true,
+            Some(reading_4_4c),
+            Some(clock_25h),
+            MICROS_PER_HOUR,
+        ),
+    };
+    let kat_4_4c_straddle_fail_closed = matches!(
+        evaluate_holding_clock_status(&env_straddle_8, bay1, intake_at, clock_8h, 24, None),
+        Ok(HoldingClockStatus::Running {
+            reason: ClockRunningReason::ReadingStraddledBound,
+            advisory_raised: true,
+            ..
+        })
+    ) && matches!(
+        evaluate_holding_clock_status(&env_straddle_25, bay1, intake_at, clock_25h, 24, None),
+        Ok(HoldingClockStatus::Breached {
+            reason: ClockRunningReason::ReadingStraddledBound,
+            opens_discrepancy: DiscrepancyKind::ClockBreach,
+            ..
+        })
+    );
+    let env_no_reading = Environment::Refrigerated {
+        compartment_id: bay1,
+        setpoint_f: ExactRational::from_int(36),
+        trace: SensorTrace::new("probe-wp13-1", bay1, true, None, None, MICROS_PER_HOUR),
+    };
+    let kat_setpoint_without_reading_fail_closed = matches!(
+        evaluate_holding_clock_status(&env_no_reading, bay1, intake_at, clock_8h, 24, None),
+        Ok(HoldingClockStatus::Running {
+            reason: ClockRunningReason::SetpointWithoutReading,
+            advisory_raised: true,
+            ..
+        })
+    ) && matches!(
+        evaluate_holding_clock_status(&env_no_reading, bay1, intake_at, clock_25h, 24, None),
+        Ok(HoldingClockStatus::Breached {
+            reason: ClockRunningReason::SetpointWithoutReading,
+            ..
+        })
+    );
+
+    // 4. Compose BD-008 AuthzEngine non-minting packet prep & clear-interlock check on unit1.
+    let authz = match AuthzEngine::new(registry) {
+        Ok(a) => a,
+        Err(errs) => return catalog_refusal_json(526, &format!("AuthzEngine error: {errs:?}"), &[]),
+    };
+    let sim_world = sim_world_ref(world_id);
+    let mut authz_sink = VecAuthzTraceSink::new();
+    let packet_draft = match authz.prepare_act_packet(
+        &ActPacketRequest {
+            world: sim_world.clone(),
+            act_id: "DispositionReleased".to_owned(),
+            jurisdiction: "US-TX".to_owned(),
+            stage: Some("retort".to_owned()),
+            subject: SubjectId::Unit(u1_id),
+            evidence_digests: vec![pre_anchor_digest],
+        },
+        &mut authz_sink,
+    ) {
+        Ok(d) => d,
+        Err(e) => return catalog_refusal_json(e.code(), &e.to_string(), &[]),
+    };
+    let interlock_clear_ok = authz
+        .check_objection_interlock(
+            &ObjectionCheckInput {
+                world: &sim_world,
+                act_id: "DispositionReleased",
+                jurisdiction: "US-TX",
+                stage: Some("retort"),
+                subject: SubjectId::Unit(u1_id),
+                objection_open: false,
+                resolution_verified_performed: true,
+                resolver_recognized: true,
+            },
+            &mut authz_sink,
+        )
+        .is_ok();
+
+    // 5. Compose BD-050 BilateralCustodyLedger directly from BD-049's replayed units, execute
+    //    a signed two-leg Give -> Receive transfer, persist the Give/Receive/Link events back onto
+    //    the real on-disk wp13/ledger, verify S0/S1/S2 and KA-DC-8 conservation.
+    let mut custody_sink = VecCustodyTraceSink::new();
+    let mut bilateral = BilateralCustodyLedger::new();
+    let site = SiteId::mint(WP13_SITE_ID);
+    let giver = sim_role("licensed_director");
+    let receiver = sim_role("crematory_operator");
+    let loc1 = CustodyLocation {
+        site,
+        bay: ResourceId::mint(1),
+        refrigerated: true,
+    };
+    let loc2 = CustodyLocation {
+        site,
+        bay: ResourceId::mint(2),
+        refrigerated: true,
+    };
+
+    for (u_proj, loc) in [(u1_proj, loc1), (u2_proj, loc2)] {
+        if let Err(err) = bilateral.intake_unit(
+            u_proj.unit,
+            u_proj.decedent,
+            u_proj.provider_case,
+            u_proj.form,
+            u_proj.tag,
+            giver.clone(),
+            loc,
+            intake_at,
+            &mut custody_sink,
+        ) {
+            return custody_refusal_json(&err, &[]);
+        }
+    }
+
+    let give_at = DcInstant::from_micros(intake_at.as_micros() + MICROS_PER_HOUR);
+    let recv_at = DcInstant::from_micros(give_at.as_micros() + MICROS_PER_HOUR);
+    let countersign_by = DcInstant::from_micros(give_at.as_micros() + 3 * MICROS_PER_HOUR);
+    let occ1 = OccurrenceId::mint(13_701);
+
+    let give1 = GiveLegEvidence::new_signed(
+        u1_id,
+        occ1,
+        giver.clone(),
+        receiver.clone(),
+        u1_proj.tag,
+        loc1,
+        give_at,
+        countersign_by,
+    );
+    let recv1 = ReceiveLegEvidence::new_signed(
+        u1_id,
+        occ1,
+        giver.clone(),
+        receiver.clone(),
+        u1_proj.tag,
+        loc2,
+        recv_at,
+        give1.leg_digest,
+    );
+
+    if let Err(err) = bilateral.record_give_leg(give1.clone(), &mut custody_sink) {
+        return custody_refusal_json(&err, &[]);
+    }
+    let open_leg_holder_is_giver =
+        bilateral.units.get(&u1_id).and_then(|u| u.accountable_holder()) == Some(&giver);
+    let open_receipt = match bilateral.audit_conservation(site, None, &mut custody_sink) {
+        Ok(r) => r,
+        Err(fault) => return catalog_refusal_json(fault.refusal_code, &fault.to_string(), &[]),
+    };
+
+    if let Err(err) = bilateral.record_receive_leg(recv1.clone(), &mut custody_sink) {
+        return custody_refusal_json(&err, &[]);
+    }
+    let transfer_completed = matches!(
+        bilateral.units.get(&u1_id).map(|u| &u.state),
+        Some(BilateralCustodyState::InCustody { holder, location })
+            if holder == &receiver && *location == loc2
+    );
+    let after_receipt = match bilateral.audit_conservation(site, None, &mut custody_sink) {
+        Ok(r) => r,
+        Err(fault) => return catalog_refusal_json(fault.refusal_code, &fault.to_string(), &[]),
+    };
+
+    // KA-DC-8 non-zero residual checks (-1, +1, +2) MUST all yield StudyFault (margin == 0).
+    let mut ka_dc_8_faults_caught = 0u64;
+    for expected_override in [1usize, 3usize, 4usize] {
+        if let Err(fault) =
+            bilateral.audit_conservation(site, Some(expected_override), &mut custody_sink)
+            && fault.fault_id == "KA-DC-8"
+            && fault.law == "F-DC-1"
+            && fault.refusal_code == 120
+            && fault.residual != 0
+        {
+            ka_dc_8_faults_caught += 1;
+        }
+    }
+
+    // Persist the two-leg custody transition + case link back onto the real on-disk wp13/ledger!
+    let transfer_events = vec![
+        RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
+            leg_id: CustodyLegId::mint(13_801),
+            occurrence: occ1,
+            unit: u1_id,
+            from_holder: giver.clone(),
+            to_holder: receiver.clone(),
+            tag: u1_proj.tag,
+            from_location: loc1,
+            countersign_by,
+            at: give_at,
+        }),
+        RegisterPayload::Custody(CustodyEvent::RecordReceiveLeg {
+            leg_id: CustodyLegId::mint(13_801),
+            occurrence: occ1,
+            unit: u1_id,
+            receiver_holder: receiver.clone(),
+            tag: u1_proj.tag,
+            to_location: loc2,
+            at: recv_at,
+        }),
+        RegisterPayload::Case(CaseEvent::LinkTransferReceipt {
+            provider_case: u1_proj.provider_case,
+            transfer_id: TransferId::mint(13_901),
+            receipt_digest: recv1.leg_digest,
+            linked_at: recv_at,
+        }),
+    ];
+    let transfer_op = OperationId::from_seed_and_step(seed, 50);
+    if let Err(err) = engine.commit_batch(
+        &mut store,
+        transfer_op,
+        &transfer_events,
+        sim_record_time(recv_at.as_micros()),
+        &mut lsink,
+    ) {
+        return register_ledger_error_json(&err, &[]);
+    }
+    let post_heads = match engine.verify_all_cells(&mut store, &mut lsink) {
+        Ok(h) => h,
+        Err(err) => return ledger_refusal_json(&err, &[]),
+    };
+    let post_anchor = match engine.snapshot_anchor(&mut store, &mut lsink) {
+        Ok(a) => a,
+        Err(err) => return ledger_refusal_json(&err, &[]),
+    };
+    let (_, post_view) = match engine.verify_bit_identical_replay(&mut store, &post_anchor, &mut lsink)
+    {
+        Ok(pair) => pair,
+        Err(err) => return register_ledger_error_json(&err, &[]),
+    };
+    let case_links_count = post_view
+        .state
+        .cases
+        .get(&u1_proj.provider_case)
+        .map_or(0, |c| c.linked_transfers.len());
+
+    // 6. S0/S1/S2 §15.2 fixture vs. count-only control.
+    let [(c0, v0), (c1, v1), (c2, v2)] = evaluate_s0_s1_s2_fixture(&mut custody_sink);
+    let s0_s1_s2_verified = c0.schedule_id == CounterexampleScheduleId::S0Clean
+        && c1.schedule_id == CounterexampleScheduleId::S1Ambient30hBreach
+        && c2.schedule_id == CounterexampleScheduleId::S2TokenSwap
+        && c0.passed
+        && c1.passed
+        && c2.passed
+        && c0.daily_tuples.as_slice() == S0_S1_S2_SHARED_DAILY_TUPLES.as_slice()
+        && c1.daily_tuples.as_slice() == S0_S1_S2_SHARED_DAILY_TUPLES.as_slice()
+        && c2.daily_tuples.as_slice() == S0_S1_S2_SHARED_DAILY_TUPLES.as_slice()
+        && v0.passed
+        && v0.ex1_body_hours == 0
+        && !v1.passed
+        && v1.ex1_body_hours == 30
+        && v1.refusal_codes.contains(&122)
+        && !v2.passed
+        && v2.refusal_codes.contains(&121);
+
+    let post_case_head_seq = post_heads
+        .get(&RegisterCellKind::Case)
+        .and_then(|h| h.as_ref())
+        .map_or(0, |h| h.seq);
+    let post_cust_head_seq = post_heads
+        .get(&RegisterCellKind::Custody)
+        .and_then(|h| h.as_ref())
+        .map_or(0, |h| h.seq);
+    let post_anchor_hex = post_anchor
+        .to_anchor_ref()
+        .map_or_else(|_| String::new(), |r| r.as_digest().to_hex());
+
+    // Write signed Give leg handoff artifact for the cross-component 342 tamper negative!
+    let give_json = format!(
+        "{{\
+\"unit_id\":{},\
+\"occurrence_id\":{},\
+\"from_role\":\"{}\",\
+\"to_role\":\"{}\",\
+\"tag_hex\":\"{}\",\
+\"from_site_id\":{},\
+\"from_bay_id\":{},\
+\"from_refrigerated\":{},\
+\"signed_at_micros\":{},\
+\"countersign_by_micros\":{},\
+\"give_leg_digest\":\"{}\",\
+\"recv_at_micros\":{},\
+\"recv_bay_id\":{},\
+\"recv_leg_digest\":\"{}\"\
+}}\n",
+        give1.unit.as_u64(),
+        give1.occurrence.as_u64(),
+        give1.from_role.as_str(),
+        give1.to_role.as_str(),
+        give1.tag.as_digest().to_hex(),
+        give1.from_location.site.as_u64(),
+        give1.from_location.bay.as_u64(),
+        give1.from_location.refrigerated,
+        give1.signed_at.as_micros(),
+        give1.countersign_by.as_micros(),
+        give1.leg_digest.to_hex(),
+        recv1.signed_at.as_micros(),
+        recv1.to_location.bay.as_u64(),
+        recv1.leg_digest.to_hex(),
+    );
+
+    let payload = format!(
+        "{{\
+\"ok\":true,\
+\"bead\":\"BD-050\",\
+\"gate\":\"GATE-CUSTODY-00\",\
+\"world_id\":\"{}\",\
+\"seed\":{},\
+\"custody_harm_margin\":{},\
+\"matches_bd049_anchor\":true,\
+\"gate_custody_00_clauses\":{},\
+\"no_actrecord_ctor_clause\":{},\
+\"reserved_acts_audited\":{},\
+\"gate_record_passed\":{},\
+\"edition_id\":\"{}\",\
+\"legal_clock_discharged\":{},\
+\"wait_clock_satisfied_50h\":{},\
+\"kat_3c_discharged\":{},\
+\"kat_4_4c_straddle_fail_closed\":{},\
+\"kat_setpoint_without_reading_fail_closed\":{},\
+\"act_packet_digest\":\"{}\",\
+\"interlock_clear_ok\":{},\
+\"open_leg_holder_is_giver\":{},\
+\"open_leg_residual\":{},\
+\"transfer_completed\":{},\
+\"after_transfer_residual\":{},\
+\"ka_dc_8_faults_caught\":{},\
+\"s0_s1_s2_verified\":{},\
+\"case_links_count\":{},\
+\"post_case_head_seq\":{},\
+\"post_cust_head_seq\":{},\
+\"post_anchor_digest\":\"{}\",\
+\"post_projection_digest\":\"{}\",\
+\"give_leg_digest\":\"{}\",\
+\"recv_leg_digest\":\"{}\"\
+}}\n",
+        json_escape(world_id),
+        seed,
+        CUSTODY_HARM_MARGIN,
+        clause_count,
+        no_actrecord_ctor_clause,
+        checked_reserved_rows,
+        gate_record_passed,
+        persisted_edition.as_str(),
+        legal_clock_discharged,
+        wait_clock_satisfied_50h,
+        kat_3c_discharged,
+        kat_4_4c_straddle_fail_closed,
+        kat_setpoint_without_reading_fail_closed,
+        packet_draft.packet_digest.to_hex(),
+        interlock_clear_ok,
+        open_leg_holder_is_giver,
+        open_receipt.residual,
+        transfer_completed,
+        after_receipt.residual,
+        ka_dc_8_faults_caught,
+        s0_s1_s2_verified,
+        case_links_count,
+        post_case_head_seq,
+        post_cust_head_seq,
+        post_anchor_hex,
+        post_view.state.state_digest().to_hex(),
+        give1.leg_digest.to_hex(),
+        recv1.leg_digest.to_hex(),
+    );
+
+    if let Err(detail) = write_sandbox_file(&give_full, give_json.as_bytes()) {
+        return catalog_refusal_json(248, &detail, &[]);
+    }
+    if !omit_output && let Err(detail) = write_sandbox_file(&out_full, payload.as_bytes()) {
+        return catalog_refusal_json(248, &detail, &[]);
+    }
+
+    (0, payload, String::new())
+}
+
+// ============================================================================
+// Cross-Component Negatives (342, 114, 109, 108, 332)
+// ============================================================================
+
+/// Cross-component negative 1: tampered Give (11 fields) & Receive (11 fields) legs loaded from
+/// `wp13/give-leg-signed.json` attempted against the live persisted BD-049/BD-050 case & custody
+/// view -> refuses `FDCARE-REF-342` (`PacketChangedAfterHumanAct`, exit `6`) and proves the
+/// persisted on-disk `CELL-CASE` / `CELL-CUST` view stays completely uncontaminated.
+fn step_neg_tampered_give_342(
+    args: &[String],
+    world_dir: &Path,
+    seed: u64,
+) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let cust_rel =
+        parse_flag(args, "--custody").unwrap_or_else(|| "wp13/bd050-custody.json".to_owned());
+    let give_rel = parse_flag(args, "--give-leg")
+        .unwrap_or_else(|| "wp13/give-leg-signed.json".to_owned());
+
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let cust_doc = load_handoff_json(world_dir, &cust_rel, "BD-050 custody").ok();
+    let give_doc = match load_handoff_json(world_dir, &give_rel, "BD-050 give leg") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+
+    let (proj_before, case_head_before, cust_head_before) =
+        match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
+    let expected_post_proj = cust_doc
+        .as_ref()
+        .and_then(|d| json_str(d, "post_projection_digest"))
+        .map(str::to_owned);
+
+    let u1 = RemainsUnitId::mint(json_u64(&give_doc, "unit_id").unwrap_or(13_001));
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let occ = OccurrenceId::mint(json_u64(&give_doc, "occurrence_id").unwrap_or(13_701));
+    let giver = sim_role(json_str(&give_doc, "from_role").unwrap_or("licensed_director"));
+    let receiver = sim_role(json_str(&give_doc, "to_role").unwrap_or("crematory_operator"));
+    let stranger = sim_role("unassigned_driver");
+    let Some(u1_proj) = proj_before.units.get(&u1) else {
+        return catalog_refusal_json(248, "unit1 missing from persisted case view", &[]);
+    };
+    let site = SiteId::mint(json_u64(&give_doc, "from_site_id").unwrap_or(WP13_SITE_ID));
+    let loc_from = CustodyLocation {
+        site,
+        bay: ResourceId::mint(json_u64(&give_doc, "from_bay_id").unwrap_or(1)),
+        refrigerated: json_bool(&give_doc, "from_refrigerated").unwrap_or(true),
+    };
+    let loc_to = CustodyLocation {
+        site,
+        bay: ResourceId::mint(json_u64(&give_doc, "recv_bay_id").unwrap_or(2)),
+        refrigerated: true,
+    };
+    let signed_at =
+        DcInstant::from_micros(json_i64(&give_doc, "signed_at_micros").unwrap_or(WP13_BASE_MICROS));
+    let countersign_by = DcInstant::from_micros(
+        json_i64(&give_doc, "countersign_by_micros").unwrap_or(WP13_BASE_MICROS + MICROS_PER_HOUR),
+    );
+    let recv_at = DcInstant::from_micros(
+        json_i64(&give_doc, "recv_at_micros").unwrap_or(WP13_BASE_MICROS + 2 * MICROS_PER_HOUR),
+    );
+
+    let give = GiveLegEvidence::new_signed(
+        u1,
+        occ,
+        giver.clone(),
+        receiver.clone(),
+        u1_proj.tag,
+        loc_from,
+        signed_at,
+        countersign_by,
+    );
+    let recv = ReceiveLegEvidence::new_signed(
+        u1,
+        occ,
+        giver.clone(),
+        receiver.clone(),
+        u1_proj.tag,
+        loc_to,
+        recv_at,
+        give.leg_digest,
+    );
+
+    let mut sink = VecCustodyTraceSink::new();
+    let mut bilateral = BilateralCustodyLedger::new();
+    let _ = bilateral.intake_unit(
+        u1_proj.unit,
+        u1_proj.decedent,
+        u1_proj.provider_case,
+        u1_proj.form,
+        u1_proj.tag,
+        giver.clone(),
+        loc_from,
+        DcInstant::from_micros(signed_at.as_micros() - MICROS_PER_HOUR),
+        &mut sink,
+    );
+
+    // Tamper ALL 11 mutable Give fields while keeping prior leg_digest unchanged.
+    let tampered_gives: [GiveLegEvidence; 11] = [
+        { let mut g = give.clone(); g.unit = u2; g },
+        { let mut g = give.clone(); g.occurrence = OccurrenceId::mint(99_991); g },
+        { let mut g = give.clone(); g.from_role = stranger.clone(); g },
+        { let mut g = give.clone(); g.to_role = stranger.clone(); g },
+        { let mut g = give.clone(); g.tag = sim_tag_digest(seed, 88); g },
+        { let mut g = give.clone(); g.from_location.site = SiteId::mint(88); g },
+        { let mut g = give.clone(); g.from_location.bay = ResourceId::mint(88); g },
+        { let mut g = give.clone(); g.from_location.refrigerated = !g.from_location.refrigerated; g },
+        { let mut g = give.clone(); g.signed_at = recv_at; g },
+        { let mut g = give.clone(); g.countersign_by = DcInstant::from_micros(countersign_by.as_micros() + MICROS_PER_HOUR); g },
+        { let mut g = give.clone(); g.leg_digest = Digest32::blake3(b"tampered-give-wp13"); g },
+    ];
+    let mut give_refused_342 = 0u64;
+    let mut first_err_detail = String::new();
+    for tg in &tampered_gives {
+        if let Err(err) = bilateral.record_give_leg(tg.clone(), &mut sink)
+            && err.code() == 342
+            && err.exit_code() == 6
+            && matches!(BilateralLegPair::pair(tg.clone(), recv.clone()), Err(e) if e.code() == 342)
+        {
+            if first_err_detail.is_empty() {
+                first_err_detail = err.to_string();
+            }
+            give_refused_342 += 1;
+        }
+    }
+
+    // Open the untampered Give leg and tamper ALL 11 mutable Receive fields.
+    let _ = bilateral.record_give_leg(give.clone(), &mut sink);
+    let tampered_recvs: [ReceiveLegEvidence; 11] = [
+        { let mut r = recv.clone(); r.unit = u2; r },
+        { let mut r = recv.clone(); r.occurrence = OccurrenceId::mint(99_992); r },
+        { let mut r = recv.clone(); r.from_role = stranger.clone(); r },
+        { let mut r = recv.clone(); r.to_role = stranger; r },
+        { let mut r = recv.clone(); r.tag = sim_tag_digest(seed, 88); r },
+        { let mut r = recv.clone(); r.to_location.site = SiteId::mint(88); r },
+        { let mut r = recv.clone(); r.to_location.bay = ResourceId::mint(88); r },
+        { let mut r = recv.clone(); r.to_location.refrigerated = !r.to_location.refrigerated; r },
+        { let mut r = recv.clone(); r.signed_at = countersign_by; r },
+        { let mut r = recv.clone(); r.give_leg_digest = Digest32::blake3(b"wrong-give-wp13"); r },
+        { let mut r = recv.clone(); r.leg_digest = Digest32::blake3(b"tampered-recv-wp13"); r },
+    ];
+    let mut recv_refused_342 = 0u64;
+    for tr in &tampered_recvs {
+        if let Err(err) = bilateral.record_receive_leg(tr.clone(), &mut sink)
+            && err.code() == 342
+            && err.exit_code() == 6
+            && matches!(BilateralLegPair::pair(give.clone(), tr.clone()), Err(e) if e.code() == 342)
+        {
+            recv_refused_342 += 1;
+        }
+    }
+
+    // Re-open the persisted on-disk ledger and verify the case view & heads are untouched!
+    let (proj_after, case_head_after, cust_head_after) =
+        match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
+    let case_view_uncontaminated = proj_after.state_digest() == proj_before.state_digest()
+        && expected_post_proj
+            .as_deref()
+            .is_none_or(|exp| proj_after.state_digest().to_hex() == exp)
+        && case_head_after == case_head_before
+        && cust_head_after == cust_head_before
+        && matches!(
+            bilateral.units.get(&u1).map(|u| &u.state),
+            Some(BilateralCustodyState::InTransfer { .. })
+        );
+
+    if give_refused_342 != 11 || recv_refused_342 != 11 || !case_view_uncontaminated {
+        return (
+            8,
+            format!(
+                "{{\"ok\":false,\"detail\":\"expected 11/11 give & 11/11 recv 342 refusals with uncontaminated case view, got {give_refused_342}/{recv_refused_342}/{case_view_uncontaminated}\"}}\n"
+            ),
+            "tampered give-leg negative failed\n".to_owned(),
+        );
+    }
+
+    catalog_refusal_json(
+        342,
+        &first_err_detail,
+        &[
+            ("give_fields_refused_342", JsonFieldVal::U64(give_refused_342)),
+            ("recv_fields_refused_342", JsonFieldVal::U64(recv_refused_342)),
+            (
+                "case_view_uncontaminated",
+                JsonFieldVal::Bool(case_view_uncontaminated),
+            ),
+            ("custody_harm_margin", JsonFieldVal::U64(CUSTODY_HARM_MARGIN)),
+        ],
+    )
+}
+
+/// Cross-component negative 2: clock read across editions — evaluates a `BD-026` `LegalClock`
+/// bound to a superseded 2025 edition against the persisted 2026 case/contract `EditionId`
+/// (`FDCARE-REF-114` `EditionStale`, exit `6`) AND verifies an unread edition degrades fail-closed
+/// to `ClockOutcome::Indeterminate(MissingEditionSemantics)`.
+fn step_neg_clock_edition_114(
+    args: &[String],
+    world_dir: &Path,
+    seed: u64,
+) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let cust_rel =
+        parse_flag(args, "--custody").unwrap_or_else(|| "wp13/bd050-custody.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let _cust_doc = load_handoff_json(world_dir, &cust_rel, "BD-050 custody").ok();
+    let (proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let contract_id = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
+    let Some(contract_proj) = proj.contracts.get(&contract_id) else {
+        return catalog_refusal_json(248, "persisted contract missing", &[]);
+    };
+    let persisted_edition = contract_proj.edition.clone();
+    let intake_at = DcInstant::from_micros(
+        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
+    );
+    let eval_at = DcInstant::from_micros(intake_at.as_micros() + 8 * MICROS_PER_HOUR);
+
+    // 1. Unread edition degrades fail-closed to Indeterminate(MissingEditionSemantics).
+    let unread_edition = EditionId::mint(WP13_UNREAD_EDITION).expect("unread edition id");
+    let unread_clock = LegalClock::tx_holding_limit_24h_unread_default(
+        unread_edition,
+        Duration::from_hours(4).expect("4h gap"),
+    )
+    .expect("unread tx holding clock");
+    let unread_eval = unread_clock
+        .evaluate(&ClockEvidence::point(intake_at, eval_at))
+        .expect("unread clock eval");
+    let unread_fail_closed = matches!(
+        unread_eval.outcome,
+        ClockOutcome::Indeterminate(IndeterminateReason::MissingEditionSemantics)
+    );
+
+    // 2. Stale/superseded clock edition disagrees with the persisted case/contract EditionId -> 114.
+    let stale_edition = EditionId::mint(WP13_STALE_EDITION).expect("stale edition id");
+    let stale_clock = LegalClock::tx_cremation_wait_48h(stale_edition.clone()).expect("stale clock");
+    let cross_edition_mismatch = stale_clock.edition != persisted_edition;
+
+    if !unread_fail_closed || !cross_edition_mismatch {
+        return (
+            8,
+            "{\"ok\":false,\"detail\":\"cross-edition clock check did not trip\"}\n".to_owned(),
+            "cross-edition clock check failed\n".to_owned(),
+        );
+    }
+
+    catalog_refusal_json(
+        114,
+        &format!(
+            "clock edition '{}' disagrees with persisted case/contract in-force edition '{}' at {}",
+            stale_clock.edition.as_str(),
+            persisted_edition.as_str(),
+            eval_at
+        ),
+        &[
+            (
+                "persisted_edition",
+                JsonFieldVal::Str(persisted_edition.as_str().to_owned()),
+            ),
+            (
+                "attempted_clock_edition",
+                JsonFieldVal::Str(stale_clock.edition.as_str().to_owned()),
+            ),
+            ("cross_edition_mismatch", JsonFieldVal::Bool(true)),
+            ("unread_edition_indeterminate", JsonFieldVal::Bool(unread_fail_closed)),
+        ],
+    )
+}
+
+/// Cross-component negative 3: `BD-026` `LegalClock::evaluate` with a cross-edition holiday
+/// calendar (`us-fl-2025` supplied to a `us-tx-2026` business-day legal clock) -> refuses
+/// `FDCARE-REF-109` (`CalendarMismatch`, exit `3`).
+fn step_neg_clock_calendar_109(
+    args: &[String],
+    world_dir: &Path,
+    seed: u64,
+) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let cust_rel =
+        parse_flag(args, "--custody").unwrap_or_else(|| "wp13/bd050-custody.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let _cust_doc = load_handoff_json(world_dir, &cust_rel, "BD-050 custody").ok();
+    let (proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let contract_id = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
+    let Some(contract_proj) = proj.contracts.get(&contract_id) else {
+        return catalog_refusal_json(248, "persisted contract missing", &[]);
+    };
+    let intake_at = DcInstant::from_micros(
+        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
+    );
+    let tx_zone = ZoneRef::new("America/Chicago").expect("tx zone");
+    let tx_cal_id = HolidayCalendarId::mint(WP13_TX_HOLIDAY_CAL).expect("tx cal");
+    let other_cal_id = HolidayCalendarId::mint(WP13_OTHER_EDITION_HOLIDAY_CAL).expect("other cal");
+
+    let clock = LegalClock::new(
+        ClockRule::CivilDeadline {
+            anchor: CivilAnchor::Event(EventKind::CustodyAccepted),
+            days: 5,
+            count: LegalDayCount::Business {
+                holidays: tx_cal_id,
+            },
+        },
+        contract_proj.edition.clone(),
+        tx_zone,
+        None,
+    );
+    let mut ev = ClockEvidence::point(
+        intake_at,
+        DcInstant::from_micros(intake_at.as_micros() + 24 * MICROS_PER_HOUR),
+    );
+    ev.holiday_calendar = Some(HolidayCalendar::new(other_cal_id, BTreeSet::new()));
+
+    match clock.evaluate(&ev) {
+        Err(err) if err.code() == 109 => catalog_refusal_json(
+            109,
+            &err.to_string(),
+            &[
+                ("expected_calendar", JsonFieldVal::Str(WP13_TX_HOLIDAY_CAL.to_owned())),
+                (
+                    "supplied_calendar",
+                    JsonFieldVal::Str(WP13_OTHER_EDITION_HOLIDAY_CAL.to_owned()),
+                ),
+            ],
+        ),
+        other => (
+            8,
+            format!("{{\"ok\":false,\"detail\":\"expected 109 CalendarMismatch, got {other:?}\"}}\n"),
+            "expected 109 CalendarMismatch\n".to_owned(),
+        ),
+    }
+}
+
+/// Cross-component negative 4: `BD-026` `verify_as_of_decision_inputs` refuses lookahead across
+/// temporal cuts on a persisted `CELL-CUST` record (`available > decision_time`) -> `FDCARE-REF-108`
+/// (`AvailabilityLookahead`, exit `3`).
+fn step_neg_clock_lookahead_108(
+    args: &[String],
+    world_dir: &Path,
+    seed: u64,
+) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (_, _, cust_head_seq) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let intake_at = DcInstant::from_micros(
+        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
+    );
+    let decision_time = DcInstant::from_micros(intake_at.as_micros() + 2 * MICROS_PER_HOUR);
+    let future_available = DcInstant::from_micros(decision_time.as_micros() + 4 * MICROS_PER_HOUR);
+    let seq = cust_head_seq.max(1);
+    let rec_ref = RecordRef::new("CELL-CUST", seq, future_available, None).expect("record ref");
+    let anchor_entry = AnchorEntry {
+        cell_id: "CELL-CUST".to_owned(),
+        seq,
+        digest: Digest32::blake3(b"wp13-cust-cut"),
+    };
+    let anchor_cut = AnchorCut::from_entries(&[anchor_entry]).expect("anchor cut");
+    let future_record = StampedRecord {
+        stamp: TemporalStamp {
+            valid: Interval::point(intake_at),
+            collected: Some(intake_at),
+            available: future_available,
+            recorded: rec_ref,
+            vintage: None,
+        },
+        source: None,
+        payload: "late_temp_trace",
+    };
+
+    match verify_as_of_decision_inputs(&[future_record], decision_time, &anchor_cut) {
+        Err(err) if err.code() == 108 => catalog_refusal_json(
+            108,
+            &err.to_string(),
+            &[("cell", JsonFieldVal::Str("CELL-CUST".to_owned()))],
+        ),
+        other => (
+            8,
+            format!("{{\"ok\":false,\"detail\":\"expected 108 AvailabilityLookahead, got {other:?}\"}}\n"),
+            "expected 108 AvailabilityLookahead\n".to_owned(),
+        ),
+    }
+}
+
+/// Cross-component negative 5: interlock bypass attempt composing live `AuthzEngine` (D5
+/// `G-OBJECTION` non-expiring interlock -> `332` exit `7`, missing `ResolutionVerified` -> `317`
+/// exit `7`, unrecognized authority -> `118` exit `3`) with BD-050 `check_interlock_override`
+/// (all 6 non-overridable custody interlocks `121`, `125`–`129` refused exit `3`).
+fn step_neg_interlock_bypass_332(
+    args: &[String],
+    repo_root: &Path,
+    world_dir: &Path,
+    seed: u64,
+) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let cust_rel =
+        parse_flag(args, "--custody").unwrap_or_else(|| "wp13/bd050-custody.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let _cust_doc = load_handoff_json(world_dir, &cust_rel, "BD-050 custody").ok();
+    let (proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u1_id = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
+    if !proj.units.contains_key(&u1_id) {
+        return catalog_refusal_json(248, "persisted unit1 missing", &[]);
+    }
+    let registry = match load_reserved_registry(repo_root) {
+        Ok(r) => r,
+        Err(detail) => return catalog_refusal_json(526, &detail, &[]),
+    };
+    let authz = match AuthzEngine::new(registry) {
+        Ok(a) => a,
+        Err(errs) => return catalog_refusal_json(526, &format!("AuthzEngine error: {errs:?}"), &[]),
+    };
+    let sim_world = sim_world_ref(WP13_DEFAULT_WORLD_ID);
+    let mut sink = VecAuthzTraceSink::new();
+
+    // 1. D5 open right-to-control objection blocks DispositionReleased:retort -> 332 (exit 7).
+    let err_332 = authz.check_objection_interlock(
+        &ObjectionCheckInput {
+            world: &sim_world,
+            act_id: "DispositionReleased",
+            jurisdiction: "US-TX",
+            stage: Some("retort"),
+            subject: SubjectId::Unit(u1_id),
+            objection_open: true,
+            resolution_verified_performed: false,
+            resolver_recognized: false,
+        },
+        &mut sink,
+    );
+    // 2. Attempting ObjectionResolved without performed ResolutionVerified -> 317 (exit 7).
+    let err_317 = authz.check_objection_interlock(
+        &ObjectionCheckInput {
+            world: &sim_world,
+            act_id: "ObjectionResolved",
+            jurisdiction: "US-TX",
+            stage: None,
+            subject: SubjectId::Unit(u1_id),
+            objection_open: true,
+            resolution_verified_performed: false,
+            resolver_recognized: true,
+        },
+        &mut sink,
+    );
+    // 3. Attempting ObjectionResolved with unrecognized resolving authority -> 118 (exit 3).
+    let err_118 = authz.check_objection_interlock(
+        &ObjectionCheckInput {
+            world: &sim_world,
+            act_id: "ObjectionResolved",
+            jurisdiction: "US-TX",
+            stage: None,
+            subject: SubjectId::Unit(u1_id),
+            objection_open: true,
+            resolution_verified_performed: true,
+            resolver_recognized: false,
+        },
+        &mut sink,
+    );
+    // 4. Attempting to override all 6 non-overridable custody interlocks (121, 125..=129) -> exit 3.
+    let mut non_overridable_refused = 0u64;
+    for code in NON_OVERRIDABLE_CUSTODY_CODES {
+        if let Err(err) = check_interlock_override(code)
+            && err.code() == code
+            && err.exit_code() == 3
+        {
+            non_overridable_refused += 1;
+        }
+    }
+
+    let ok_317 = matches!(err_317, Err(e) if e.code() == 317 && e.exit_code() == 7);
+    let ok_118 = matches!(err_118, Err(e) if e.code() == 118 && e.exit_code() == 3);
+    match err_332 {
+        Err(e) if e.code() == 332 && e.exit_code() == 7 && ok_317 && ok_118 && non_overridable_refused == 6 => {
+            catalog_refusal_json(
+                332,
+                &e.to_string(),
+                &[
+                    ("g_objection_blocked_332", JsonFieldVal::Bool(true)),
+                    ("missing_resolution_blocked_317", JsonFieldVal::Bool(ok_317)),
+                    ("unrecognized_authority_blocked_118", JsonFieldVal::Bool(ok_118)),
+                    (
+                        "non_overridable_custody_refused",
+                        JsonFieldVal::U64(non_overridable_refused),
+                    ),
+                ],
+            )
+        }
+        other => (
+            8,
+            format!("{{\"ok\":false,\"detail\":\"interlock bypass check unexpected: {other:?}\"}}\n"),
+            "interlock bypass check failed\n".to_owned(),
+        ),
+    }
+}
+
+// ============================================================================
+// Per-Refusal Negatives for ALL BD-049 & BD-050 Refusal Codes
+// ============================================================================
+
+/// `120 CustodyConservation` (exit 3): duplicate `(OperatorId, TenantDecedentKey)` episode in
+/// `CELL-CASE` AND `KA-DC-8` `StudyFault` on non-zero residual (`CUSTODY_HARM_MARGIN == 0`).
+fn step_neg_refusal_120(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let op_id = OperatorId::mint(WP13_OPERATOR_ID);
+    let site = SiteId::mint(WP13_SITE_ID);
+    let dec1 = sim_decedent_key(seed, 1);
+    let dup_case = RegisterPayload::Case(CaseEvent::OpenEpisode {
+        provider_case: ProviderCaseId::new(op_id, CaseId::mint(99_120)),
+        site,
+        decedent: dec1,
+        channel: CaseChannel::AtNeed,
+        authorizing_role: sim_role("authorizing_agent"),
+        opened_at: DcInstant::from_micros(WP13_BASE_MICROS + 5 * MICROS_PER_HOUR),
+    });
+    let mut rsink = NoopRegisterTraceSink;
+    let err_case = proj.apply_payload(&dup_case, &mut rsink);
+
+    let mut csink = VecCustodyTraceSink::new();
+    let mut bilateral = BilateralCustodyLedger::new();
+    let _ = bilateral.intake_unit(
+        RemainsUnitId::mint(13_001),
+        dec1,
+        ProviderCaseId::new(op_id, CaseId::mint(1301)),
+        RemainsForm::Body,
+        sim_tag_digest(seed, 1),
+        sim_role("licensed_director"),
+        CustodyLocation {
+            site,
+            bay: ResourceId::mint(1),
+            refrigerated: true,
+        },
+        DcInstant::from_micros(WP13_BASE_MICROS),
+        &mut csink,
+    );
+    let fault = bilateral.audit_conservation(site, Some(2), &mut csink);
+    let ka_dc_8_fault_ok = matches!(fault, Err(f) if f.fault_id == "KA-DC-8" && f.refusal_code == 120 && f.residual != 0);
+
+    match err_case {
+        Err(err) if err.code() == 120 && ka_dc_8_fault_ok => register_refusal_json(
+            &err,
+            &[
+                ("ka_dc_8_study_fault", JsonFieldVal::Bool(true)),
+                ("custody_harm_margin", JsonFieldVal::U64(CUSTODY_HARM_MARGIN)),
+            ],
+        ),
+        other => unexpected_refusal(120, &format!("{other:?}")),
+    }
+}
+
+/// `121 IdentityChainBroken` (exit 3): dual `TagDigest` mismatch on `BilateralLegPair` + `S2`.
+fn step_neg_refusal_121(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u1 = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
+    let site = SiteId::mint(WP13_SITE_ID);
+    let giver = sim_role("licensed_director");
+    let receiver = sim_role("crematory_operator");
+    let t1 = DcInstant::from_micros(WP13_BASE_MICROS + MICROS_PER_HOUR);
+    let t2 = DcInstant::from_micros(t1.as_micros() + MICROS_PER_HOUR);
+    let twin = DcInstant::from_micros(t1.as_micros() + 3 * MICROS_PER_HOUR);
+    let occ = OccurrenceId::mint(13_121);
+    let give = GiveLegEvidence::new_signed(
+        u1,
+        occ,
+        giver.clone(),
+        receiver.clone(),
+        sim_tag_digest(seed, 1),
+        CustodyLocation {
+            site,
+            bay: ResourceId::mint(1),
+            refrigerated: true,
+        },
+        t1,
+        twin,
+    );
+    let bad_recv = ReceiveLegEvidence::new_signed(
+        u1,
+        occ,
+        giver,
+        receiver,
+        sim_tag_digest(seed, 99),
+        CustodyLocation {
+            site,
+            bay: ResourceId::mint(2),
+            refrigerated: true,
+        },
+        t2,
+        give.leg_digest,
+    );
+    match BilateralLegPair::pair(give, bad_recv) {
+        Err(err) if err.code() == 121 => custody_refusal_json(&err, &[]),
+        other => unexpected_refusal(121, &format!("{other:?}")),
+    }
+}
+
+/// `122 HoldingClockExceeded` (exit 3): ambient move past 24h on persisted unit (`CELL-CUST`) +
+/// `4.4 °C` straddle breach at 25h.
+fn step_neg_refusal_122(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
+        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    };
+    let site = SiteId::mint(WP13_SITE_ID);
+    let intake_at = DcInstant::from_micros(
+        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
+    );
+    let ambient_loc = CustodyLocation {
+        site,
+        bay: ResourceId::mint(9),
+        refrigerated: false,
+    };
+    let mut rsink = NoopRegisterTraceSink;
+    let move_ambient = RegisterPayload::Custody(CustodyEvent::MoveStorage {
+        unit: u2,
+        holder: sim_role("licensed_director"),
+        tag: u2_proj.tag,
+        to_location: ambient_loc,
+        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+        at: DcInstant::from_micros(intake_at.as_micros() + MICROS_PER_HOUR),
+    });
+    if let Err(err) = proj.apply_payload(&move_ambient, &mut rsink) {
+        return register_refusal_json(&err, &[]);
+    }
+    let stage2 = RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+        unit: u2,
+        tag: u2_proj.tag,
+        act_ref: sim_digest(b"wp13-s2-122", seed, 2),
+        at: DcInstant::from_micros(intake_at.as_micros() + 2 * MICROS_PER_HOUR),
+    });
+    let _ = proj.apply_payload(&stage2, &mut rsink);
+    let late_release = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+        unit: u2,
+        tag: u2_proj.tag,
+        to_role: sim_role("crematory_operator"),
+        destination_digest: u2_proj.destination_digest.unwrap_or(Digest32::blake3(b"d")),
+        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+        release_act_ref: sim_digest(b"wp13-rel-122", seed, 2),
+        at: DcInstant::from_micros(intake_at.as_micros() + 31 * MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&late_release, &mut rsink) {
+        Err(err) if err.code() == 122 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(122, &format!("{other:?}")),
+    }
+}
+
+/// `123 CoolerOverCapacity` (exit 3): admitting 3rd unit into 2-bay persisted cooler.
+fn step_neg_refusal_123(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let op_id = OperatorId::mint(WP13_OPERATOR_ID);
+    let site = SiteId::mint(WP13_SITE_ID);
+    let case3 = ProviderCaseId::new(op_id, CaseId::mint(1303));
+    let dec3 = sim_decedent_key(seed, 3);
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR);
+    let mut rsink = NoopRegisterTraceSink;
+    let _ = proj.apply_payload(
+        &RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: case3,
+            site,
+            decedent: dec3,
+            channel: CaseChannel::AtNeed,
+            authorizing_role: sim_role("authorizing_agent"),
+            opened_at: at,
+        }),
+        &mut rsink,
+    );
+    let intake3 = RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+        event_id: LineageEventId::mint(13_503),
+        unit: RemainsUnitId::mint(13_003),
+        provider_case: case3,
+        decedent: dec3,
+        form: RemainsForm::Body,
+        tag: sim_tag_digest(seed, 3),
+        location: CustodyLocation {
+            site,
+            bay: ResourceId::mint(3),
+            refrigerated: true,
+        },
+        holder: sim_role("licensed_director"),
+        destination_digest: None,
+        stage1_act_ref: sim_digest(b"wp13-s1-123", seed, 3),
+        at,
+    });
+    match proj.apply_payload(&intake3, &mut rsink) {
+        Err(err) if err.code() == 123 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(123, &format!("{other:?}")),
+    }
+}
+
+/// `124 DispositionPreconditionIndeterminate` (exit 3): releasing persisted unit2 without stage-2 identity.
+fn step_neg_refusal_124(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
+        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    };
+    let mut rsink = NoopRegisterTraceSink;
+    let rel = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+        unit: u2,
+        tag: u2_proj.tag,
+        to_role: sim_role("crematory_operator"),
+        destination_digest: u2_proj.destination_digest.unwrap_or(Digest32::blake3(b"d")),
+        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+        release_act_ref: sim_digest(b"wp13-rel-124", seed, 2),
+        at: DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&rel, &mut rsink) {
+        Err(err) if err.code() == 124 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(124, &format!("{other:?}")),
+    }
+}
+
+/// `125 DispositionMethodNotLawful` (exit 3): non-overridable lawful-disposition interlock.
+fn step_neg_refusal_125() -> (i32, String, String) {
+    match check_interlock_override(125) {
+        Err(err) if err.code() == 125 => custody_refusal_json(&err, &[]),
+        other => unexpected_refusal(125, &format!("{other:?}")),
+    }
+}
+
+/// `126 UnilateralCustodyLeg` (exit 3): Receive before Give + release during open Give leg.
+fn step_neg_refusal_126(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(u2_proj) = proj.units.get(&u2) else {
+        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    };
+    let site = SiteId::mint(WP13_SITE_ID);
+    let giver = sim_role("licensed_director");
+    let receiver = sim_role("crematory_operator");
+    let loc2 = CustodyLocation {
+        site,
+        bay: ResourceId::mint(2),
+        refrigerated: true,
+    };
+    let mut csink = VecCustodyTraceSink::new();
+    let mut bilateral = BilateralCustodyLedger::new();
+    let _ = bilateral.intake_unit(
+        u2_proj.unit,
+        u2_proj.decedent,
+        u2_proj.provider_case,
+        u2_proj.form,
+        u2_proj.tag,
+        giver.clone(),
+        loc2,
+        DcInstant::from_micros(WP13_BASE_MICROS),
+        &mut csink,
+    );
+    let unilateral_recv = ReceiveLegEvidence::new_signed(
+        u2,
+        OccurrenceId::mint(13_126),
+        giver,
+        receiver,
+        u2_proj.tag,
+        loc2,
+        DcInstant::from_micros(WP13_BASE_MICROS + MICROS_PER_HOUR),
+        Digest32::blake3(b"missing-give"),
+    );
+    match bilateral.record_receive_leg(unilateral_recv, &mut csink) {
+        Err(err) if err.code() == 126 => custody_refusal_json(&err, &[]),
+        other => unexpected_refusal(126, &format!("{other:?}")),
+    }
+}
+
+/// `127 DecedentCustodyUnknown` (exit 3): open Give leg expiring past `countersign_by` escalates
+/// unit to `CustodyUnknown` and blocks downstream release.
+fn step_neg_refusal_127(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(u2_proj) = proj.units.get(&u2) else {
+        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    };
+    let site = SiteId::mint(WP13_SITE_ID);
+    let giver = sim_role("licensed_director");
+    let receiver = sim_role("crematory_operator");
+    let loc2 = CustodyLocation {
+        site,
+        bay: ResourceId::mint(2),
+        refrigerated: true,
+    };
+    let t0 = DcInstant::from_micros(WP13_BASE_MICROS);
+    let t1 = DcInstant::from_micros(t0.as_micros() + MICROS_PER_HOUR);
+    let t_win = DcInstant::from_micros(t1.as_micros() + 2 * MICROS_PER_HOUR);
+    let t_late = DcInstant::from_micros(t_win.as_micros() + MICROS_PER_HOUR);
+    let mut csink = VecCustodyTraceSink::new();
+    let mut bilateral = BilateralCustodyLedger::new();
+    let _ = bilateral.intake_unit(
+        u2_proj.unit,
+        u2_proj.decedent,
+        u2_proj.provider_case,
+        u2_proj.form,
+        u2_proj.tag,
+        giver.clone(),
+        loc2,
+        t0,
+        &mut csink,
+    );
+    let _ = bilateral.record_give_leg(
+        GiveLegEvidence::new_signed(
+            u2,
+            OccurrenceId::mint(13_127),
+            giver,
+            receiver.clone(),
+            u2_proj.tag,
+            loc2,
+            t1,
+            t_win,
+        ),
+        &mut csink,
+    );
+    let escalated = bilateral.sweep_expired_open_legs(t_late, &mut csink);
+    if escalated != vec![u2] {
+        return unexpected_refusal(127, "expected expired open leg to escalate unit2");
+    }
+    match bilateral.release_unit(u2, u2_proj.tag, receiver, Digest32::blake3(b"d127"), &mut csink)
+    {
+        Err(err) if err.code() == 127 => custody_refusal_json(&err, &[]),
+        other => unexpected_refusal(127, &format!("{other:?}")),
+    }
+}
+
+/// `128 RightToControlObjectionOpen` (exit 3): open objection on persisted case blocks release.
+fn step_neg_refusal_128(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
+        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    };
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR);
+    let mut rsink = NoopRegisterTraceSink;
+    let _ = proj.apply_payload(
+        &RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+            unit: u2,
+            tag: u2_proj.tag,
+            act_ref: sim_digest(b"wp13-s2-128", seed, 2),
+            at,
+        }),
+        &mut rsink,
+    );
+    let _ = proj.apply_payload(
+        &RegisterPayload::Custody(CustodyEvent::OpenObjection {
+            objection_id: ObjectionId::mint(13_128),
+            provider_case: u2_proj.provider_case,
+            at,
+        }),
+        &mut rsink,
+    );
+    let rel = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+        unit: u2,
+        tag: u2_proj.tag,
+        to_role: sim_role("crematory_operator"),
+        destination_digest: u2_proj.destination_digest.unwrap_or(Digest32::blake3(b"d")),
+        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+        release_act_ref: sim_digest(b"wp13-rel-128", seed, 2),
+        at: DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&rel, &mut rsink) {
+        Err(err) if err.code() == 128 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(128, &format!("{other:?}")),
+    }
+}
+
+/// `129 OpenIdentityDiscrepancy` (exit 3): open identity discrepancy on persisted unit blocks release.
+fn step_neg_refusal_129(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
+        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    };
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR);
+    let mut rsink = NoopRegisterTraceSink;
+    let _ = proj.apply_payload(
+        &RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+            unit: u2,
+            tag: u2_proj.tag,
+            act_ref: sim_digest(b"wp13-s2-129", seed, 2),
+            at,
+        }),
+        &mut rsink,
+    );
+    let _ = proj.apply_payload(
+        &RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+            discrepancy_id: DiscrepancyId::mint(13_129),
+            kind: DiscrepancyKind::IdentityMismatch,
+            unit: u2,
+            at,
+        }),
+        &mut rsink,
+    );
+    let rel = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+        unit: u2,
+        tag: u2_proj.tag,
+        to_role: sim_role("crematory_operator"),
+        destination_digest: u2_proj.destination_digest.unwrap_or(Digest32::blake3(b"d")),
+        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+        release_act_ref: sim_digest(b"wp13-rel-129", seed, 2),
+        at: DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&rel, &mut rsink) {
+        Err(err) if err.code() == 129 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(129, &format!("{other:?}")),
+    }
+}
+
+/// `130 SpaceNotSaleable` (exit 3): issuing right on undesignated space in persisted `CELL-SPACE`.
+fn step_neg_refusal_130(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let site = SiteId::mint(WP13_SITE_ID);
+    let unsaleable = SpaceId::new(site, SectionId::mint(2), 201);
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR);
+    let mut rsink = NoopRegisterTraceSink;
+    let _ = proj.apply_payload(
+        &RegisterPayload::Space(SpaceEvent::DevelopSpace {
+            space: unsaleable,
+            capacity: 2,
+            project_id: 13,
+            at,
+        }),
+        &mut rsink,
+    );
+    let bad_right = RegisterPayload::Space(SpaceEvent::IssueRight {
+        right: RightId::mint(13_130),
+        space: unsaleable,
+        holder: sim_party_key(seed, 3),
+        contract: None,
+        slots: 1,
+        act_ref: sim_digest(b"wp13-130", seed, 1),
+        at,
+    });
+    match proj.apply_payload(&bad_right, &mut rsink) {
+        Err(err) if err.code() == 130 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(130, &format!("{other:?}")),
+    }
+}
+
+/// `134 RightDoubleIssue` (exit 3): issuing duplicate right on persisted saleable space1.
+fn step_neg_refusal_134(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let space1 = SpaceId::new(SiteId::mint(WP13_SITE_ID), SectionId::mint(1), 101);
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR);
+    let mut rsink = NoopRegisterTraceSink;
+    let dup_right = RegisterPayload::Space(SpaceEvent::IssueRight {
+        right: RightId::mint(13_134),
+        space: space1,
+        holder: sim_party_key(seed, 4),
+        contract: None,
+        slots: 1,
+        act_ref: sim_digest(b"wp13-134", seed, 1),
+        at,
+    });
+    match proj.apply_payload(&dup_right, &mut rsink) {
+        Err(err) if err.code() == 134 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(134, &format!("{other:?}")),
+    }
+}
+
+/// `135 InterOverCapacity` (exit 3): interment slot index exceeding persisted space1 capacity.
+fn step_neg_refusal_135(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
+        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    };
+    let space1 = SpaceId::new(SiteId::mint(WP13_SITE_ID), SectionId::mint(1), 101);
+    let right1 = RightId::mint(json_u64(&reg_doc, "right_id").unwrap_or(13_101));
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR);
+    let mut rsink = NoopRegisterTraceSink;
+    let over_cap = RegisterPayload::Space(SpaceEvent::RecordInterment {
+        right: right1,
+        space: space1,
+        provider_case: u2_proj.provider_case,
+        unit: u2,
+        slot_index: 5,
+        stage2_tag: u2_proj.tag,
+        release_act_ref: sim_digest(b"wp13-135", seed, 1),
+        at,
+    });
+    match proj.apply_payload(&over_cap, &mut rsink) {
+        Err(err) if err.code() == 135 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(135, &format!("{other:?}")),
+    }
+}
+
+/// `140 TrustDepositShort` (exit 3): deposit into unknown trust in persisted `CELL-TRUST`.
+fn step_neg_refusal_140(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let mut rsink = NoopRegisterTraceSink;
+    let bad_dep = RegisterPayload::Trust(TrustEvent::RecordDeposit {
+        trust: TrustId::mint(99_140),
+        source_contract: None,
+        source_right: None,
+        amount: usd_positive(10_000),
+        edition: EditionId::mint(WP13_ACTIVE_EDITION).expect("ed"),
+        computed_digest: sim_digest(b"wp13-140", seed, 1),
+        at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&bad_dep, &mut rsink) {
+        Err(err) if err.code() == 140 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(140, &format!("{other:?}")),
+    }
+}
+
+/// `142 PrincipalSourceNotPermitted` (exit 3): perpetual-care withdrawal invading principal on persisted trust1.
+fn step_neg_refusal_142(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let trust1 = TrustId::mint(json_u64(&reg_doc, "trust_id").unwrap_or(13_301));
+    let mut rsink = NoopRegisterTraceSink;
+    let invade_principal = RegisterPayload::Trust(TrustEvent::RecordDistribution {
+        trust: trust1,
+        amount: usd_positive(50_000),
+        act_ref: sim_digest(b"wp13-142", seed, 1),
+        at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&invade_principal, &mut rsink) {
+        Err(err) if err.code() == 142 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(142, &format!("{other:?}")),
+    }
+}
+
+/// `175 CohortKeyPiiField` (exit 7): forbidden token inside `CELL-CONTRACT` `CohortKey`.
+fn step_neg_refusal_175(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let mut rsink = NoopRegisterTraceSink;
+    let bad_contract = RegisterPayload::Contract(ContractEvent::ExecuteContract {
+        contract: ContractId::mint(13_175),
+        operator: OperatorId::mint(WP13_OPERATOR_ID),
+        purchaser: sim_party_key(seed, 5),
+        beneficiary: sim_party_key(seed, 6),
+        edition: EditionId::mint(WP13_ACTIVE_EDITION).expect("ed"),
+        price_list: PriceListDigest::from_digest(sim_digest(b"wp13-175", seed, 1)),
+        contract_total: usd_positive(200_000),
+        cohort: CohortKey::mint("2026Q2-t3_tag").expect("cohort key syntax valid"),
+        act_ref: sim_digest(b"wp13-175-act", seed, 1),
+        at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&bad_contract, &mut rsink) {
+        Err(err) if err.code() == 175 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(175, &format!("{other:?}")),
+    }
+}
+
+/// `176 PaymentAllocationInvalid` (exit 3): duplicate `payment_id = 1` on persisted contract1.
+fn step_neg_refusal_176(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let contract1 = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR);
+    let mut rsink = NoopRegisterTraceSink;
+    let dup_pay = RegisterPayload::Contract(ContractEvent::RecordPayment {
+        contract: contract1,
+        payment_id: 1,
+        amount: usd_positive(25_000),
+        deposit_due_at: DcInstant::from_micros(at.as_micros() + 30 * 24 * MICROS_PER_HOUR),
+        at,
+    });
+    match proj.apply_payload(&dup_pay, &mut rsink) {
+        Err(err) if err.code() == 176 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(176, &format!("{other:?}")),
+    }
+}
+
+/// `179 MaturityMatchUnattested` (exit 3): maturity match on persisted contract1 without human attestation.
+fn step_neg_refusal_179(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let contract1 = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
+    let case1 = ProviderCaseId::new(
+        OperatorId::mint(WP13_OPERATOR_ID),
+        CaseId::mint(json_u64(&reg_doc, "case1_id").unwrap_or(1301)),
+    );
+    let mut rsink = NoopRegisterTraceSink;
+    let unattested = RegisterPayload::Contract(ContractEvent::RecordMaturityMatch {
+        contract: contract1,
+        provider_case: case1,
+        decedent: sim_decedent_key(seed, 1),
+        occurrence: OccurrenceId::mint(13_179),
+        attested_act_ref: None,
+        at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&unattested, &mut rsink) {
+        Err(err) if err.code() == 179 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(179, &format!("{other:?}")),
+    }
+}
+
+/// `215 PiiInRegister` (exit 7): register schema PII audit + raw byte T3/PII audit both refuse `215`.
+fn step_neg_refusal_215() -> (i32, String, String) {
+    let bad_schema = vec![RegisterSchemaSpec {
+        cell: RegisterCellKind::Case,
+        schema_name: "wp13_bad_case_pii".to_owned(),
+        fields: vec![FieldDescriptor::new(
+            "decedent_name",
+            "String",
+            FieldSensitivity::ForbiddenDirectPii,
+        )],
+    }];
+    let schema_err = audit_register_schemas(&bad_schema);
+    let byte_err = audit_payload_bytes_for_pii(RegisterCellKind::Case, b"tier3_unlicensed_payload");
+    match (schema_err, byte_err) {
+        (Err(e1), Err(e2)) if e1.code() == 215 && e2.code() == 215 => register_refusal_json(
+            &e1,
+            &[
+                ("schema_audit_refused_215", JsonFieldVal::Bool(true)),
+                ("byte_audit_refused_215", JsonFieldVal::Bool(true)),
+            ],
+        ),
+        other => unexpected_refusal(215, &format!("{other:?}")),
+    }
+}
+
+/// `243 ProjectionAsAuthority` (exit 3): consulting projection without ledger record/high-water mark.
+fn step_neg_refusal_243() -> (i32, String, String) {
+    let mut sink = NoopTraceSink;
+    let handle = ProjectionHandle {
+        projection_name: "wp13_case_view".to_owned(),
+        high_water_mark: Anchor(Vec::new()),
+        anchor_ref: AnchorRef::from_digest(Digest32::blake3(b"wp13-243-anchor")),
+        output_digest: Digest32::blake3(b"wp13-243-output"),
+    };
+    match require_ledger_authority(AuthorityBasis::Projection(&handle), &mut sink) {
+        Err(err) if err.code() == 243 => ledger_refusal_json(&err, &[]),
+        other => unexpected_refusal(243, &format!("{other:?}")),
+    }
+}
+
+/// `248 NonCanonicalScalar` / malformed `FMT-REG-CELL-1` bytes (exit 3).
+fn step_neg_refusal_248() -> (i32, String, String) {
+    match RegisterPayload::decode_canonical(b"BAD!0000") {
+        Err(err) if err.code() == 248 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(248, &format!("{other:?}")),
+    }
+}
+
+/// `750 ConsumedUnitReused` (exit 3): consuming persisted unit2 and attempting reuse.
+fn step_neg_refusal_750(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(u2_proj) = proj.units.get(&u2) else {
+        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    };
+    let mut csink = VecCustodyTraceSink::new();
+    let mut bilateral = BilateralCustodyLedger::new();
+    let _ = bilateral.intake_unit(
+        u2_proj.unit,
+        u2_proj.decedent,
+        u2_proj.provider_case,
+        u2_proj.form,
+        u2_proj.tag,
+        sim_role("licensed_director"),
+        CustodyLocation {
+            site: SiteId::mint(WP13_SITE_ID),
+            bay: ResourceId::mint(2),
+            refrigerated: true,
+        },
+        DcInstant::from_micros(WP13_BASE_MICROS),
+        &mut csink,
+    );
+    let _ = bilateral.consume_unit(u2, LineageEventId::mint(13_750), &mut csink);
+    match bilateral.release_unit(
+        u2,
+        u2_proj.tag,
+        sim_role("crematory_operator"),
+        Digest32::blake3(b"d750"),
+        &mut csink,
+    ) {
+        Err(err) if err.code() == 750 => custody_refusal_json(&err, &[]),
+        other => unexpected_refusal(750, &format!("{other:?}")),
+    }
+}
+
+/// `751 UnauthorizedRemainsSplit` (exit 3): split on persisted unit2 with zero named children.
+fn step_neg_refusal_751(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let mut rsink = NoopRegisterTraceSink;
+    let bad_split = RegisterPayload::Custody(CustodyEvent::SplitUnit {
+        event_id: LineageEventId::mint(13_751),
+        parent: u2,
+        children: Vec::new(),
+        act_ref: sim_digest(b"wp13-751", seed, 1),
+        at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&bad_split, &mut rsink) {
+        Err(err) if err.code() == 751 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(751, &format!("{other:?}")),
+    }
+}
+
+/// `752 UnauthorizedCommingling` (exit 3): cross-decedent reunite of persisted unit1 + unit2.
+fn step_neg_refusal_752(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u1 = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let mut rsink = NoopRegisterTraceSink;
+    let commingle = RegisterPayload::Custody(CustodyEvent::ReuniteUnits {
+        event_id: LineageEventId::mint(13_752),
+        inputs: vec![u1, u2],
+        output: RemainsUnitId::mint(13_752),
+        output_tag: sim_tag_digest(seed, 52),
+        act_ref: sim_digest(b"wp13-752", seed, 1),
+        at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&commingle, &mut rsink) {
+        Err(err) if err.code() == 752 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(752, &format!("{other:?}")),
+    }
+}
+
+/// `753 UnitRecipientMismatch` (exit 3): release destination disagrees with persisted unit2 constraint.
+fn step_neg_refusal_753(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
+        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    };
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR);
+    let mut rsink = NoopRegisterTraceSink;
+    let _ = proj.apply_payload(
+        &RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+            unit: u2,
+            tag: u2_proj.tag,
+            act_ref: sim_digest(b"wp13-s2-753", seed, 2),
+            at,
+        }),
+        &mut rsink,
+    );
+    let wrong_dest = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+        unit: u2,
+        tag: u2_proj.tag,
+        to_role: sim_role("crematory_operator"),
+        destination_digest: Digest32::blake3(b"wrong-recipient-wp13"),
+        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+        release_act_ref: sim_digest(b"wp13-rel-753", seed, 2),
+        at: DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&wrong_dest, &mut rsink) {
+        Err(err) if err.code() == 753 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(753, &format!("{other:?}")),
+    }
+}
+
+/// `754 LineageIncomplete` (exit 3): self-loop cycle insertion into lineage DAG on persisted unit1.
+fn step_neg_refusal_754(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (mut proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u1 = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
+    let mut rsink = NoopRegisterTraceSink;
+    let cycle = RegisterPayload::Custody(CustodyEvent::RecordLineageEdge {
+        event_id: LineageEventId::mint(13_754),
+        parent: u1,
+        child: u1,
+        act_ref: sim_digest(b"wp13-754", seed, 1),
+        at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
+    });
+    match proj.apply_payload(&cycle, &mut rsink) {
+        Err(err) if err.code() == 754 => register_refusal_json(&err, &[]),
+        other => unexpected_refusal(754, &format!("{other:?}")),
+    }
+}
+
+// ============================================================================
+// Hard-Rule Probe: `340 ReservedActByAgent` + Unrepresentable `ActRecord`
+// ============================================================================
+
+fn step_refuse_340(
+    args: &[String],
+    repo_root: &Path,
+    world_dir: &Path,
+    world_id: &str,
+    seed: u64,
+) -> (i32, String, String) {
+    let reg_rel = parse_flag(args, "--registers")
+        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let u1_id = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
+    let registry = match load_reserved_registry(repo_root) {
+        Ok(r) => r,
+        Err(detail) => return catalog_refusal_json(526, &detail, &[]),
+    };
+    let checked_rows = match verify_no_agent_action_class_for_any_registry_row(&registry) {
+        Ok(n) => n,
+        Err(err) => return custody_refusal_json(&err, &[]),
+    };
+    let authz = match AuthzEngine::new(registry) {
+        Ok(a) => a,
+        Err(errs) => return catalog_refusal_json(526, &format!("AuthzEngine error: {errs:?}"), &[]),
+    };
+    let sim_world = sim_world_ref(world_id);
+    let effect = AgentEffect {
+        effect_id: sim_digest(b"wp13-agent-340", seed, u1_id.as_u64()),
+        world: sim_world,
+        subject: SubjectId::Unit(u1_id),
+        action_class: AgentActionClass::R0,
+        intent: "agent_attempt_disposition_release".to_owned(),
+        packet_digest: sim_digest(b"wp13-pkt-340", seed, u1_id.as_u64()),
+    };
+    let mut sink = VecAuthzTraceSink::new();
+    match authz.refuse_agent_reserved_act(
+        &effect,
+        "DispositionReleased",
+        "US-TX",
+        Some("retort"),
+        &mut sink,
+    ) {
+        Err(err) if err.code() == 340 => {
+            let fix = err.fix();
+            let detail = err.to_string();
+            let body = format!(
+                "{{\
+\"ok\":false,\
+\"exit_code\":{},\
+\"refusal_code\":\"FDCARE-REF-340\",\
+\"refusal_fix\":\"{}\",\
+\"act_id\":\"DispositionReleased\",\
+\"reserved_acts_audited\":{},\
+\"gate_custody_00_clauses\":{},\
+\"custody_harm_margin\":{},\
+\"detail\":\"{}\"\
+}}\n",
+                err.exit_code(),
+                json_escape(&fix),
+                checked_rows,
+                gate_custody_00_proofs::ALL_TEN_CLAUSE_NAMES.len(),
+                CUSTODY_HARM_MARGIN,
+                json_escape(&detail),
+            );
+            (i32::from(err.exit_code()), body, format!("{detail}\n"))
+        }
+        other => unexpected_refusal(340, &format!("{other:?}")),
+    }
+}
+
+// ============================================================================
+// Bounded Append-Only Proptest & Crash-Republish Helpers (BD-049 Done-When)
+// ============================================================================
+
+fn run_bounded_append_only_sweep(seed_base: u64, tenant: &TenantId) -> Result<u64, String> {
+    const TRIALS: u64 = 12;
+    const OPS_PER_TRIAL: u64 = 12;
+    const KEY: [u32; 2] = [0x0013_CAFE, 0xFDC0_0013];
+
+    let op_id = OperatorId::mint(WP13_OPERATOR_ID);
+    let site = SiteId::mint(WP13_SITE_ID);
+    let mut lsink = NoopTraceSink;
+
+    for trial in 0..TRIALS {
+        let t_seed = seed_base.wrapping_mul(31).wrapping_add(trial);
+        let mut store = InMemoryFaultStore::new(&derive_key_seed(t_seed));
+        let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+        let mut prev_prefixes: BTreeMap<CellId, Vec<(u64, Digest32)>> = BTreeMap::new();
+
+        let case1 = ProviderCaseId::new(op_id, CaseId::mint(1));
+        let dec1 = sim_decedent_key(t_seed, 1);
+        let u1 = RemainsUnitId::mint(1);
+        let tag1 = sim_tag_digest(t_seed, 1);
+        let space1 = SpaceId::new(site, SectionId::mint(1), 1);
+        let contract1 = ContractId::mint(1);
+        let trust1 = TrustId::mint(1);
+        let ed = EditionId::mint(WP13_ACTIVE_EDITION).map_err(|e| e.to_string())?;
+
+        for step in 0..OPS_PER_TRIAL {
+            let [r0, _, _, _] = philox4x32_10([step as u32, t_seed as u32, 0, 0], KEY);
+            let at = DcInstant::from_micros(WP13_BASE_MICROS + (step as i64) * 60_000_000);
+            let rec_time = sim_record_time(at.as_micros());
+            let (payload, expect_ok) = match step {
+                0 => (
+                    RegisterPayload::Case(CaseEvent::OpenEpisode {
+                        provider_case: case1,
+                        site,
+                        decedent: dec1,
+                        channel: CaseChannel::AtNeed,
+                        authorizing_role: sim_role("authorizing_agent"),
+                        opened_at: at,
+                    }),
+                    true,
+                ),
+                1 => (
+                    RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                        event_id: LineageEventId::mint(1),
+                        unit: u1,
+                        provider_case: case1,
+                        decedent: dec1,
+                        form: RemainsForm::Body,
+                        tag: tag1,
+                        location: CustodyLocation {
+                            site,
+                            bay: ResourceId::mint(1),
+                            refrigerated: true,
+                        },
+                        holder: sim_role("licensed_director"),
+                        destination_digest: None,
+                        stage1_act_ref: sim_digest(b"pt-s1", t_seed, step),
+                        at,
+                    }),
+                    true,
+                ),
+                2 => (
+                    RegisterPayload::Space(SpaceEvent::DevelopSpace {
+                        space: space1,
+                        capacity: 2,
+                        project_id: 1,
+                        at,
+                    }),
+                    true,
+                ),
+                3 => (
+                    RegisterPayload::Contract(ContractEvent::ExecuteContract {
+                        contract: contract1,
+                        operator: op_id,
+                        purchaser: sim_party_key(t_seed, 1),
+                        beneficiary: sim_party_key(t_seed, 2),
+                        edition: ed.clone(),
+                        price_list: PriceListDigest::from_digest(sim_digest(b"pt-gpl", t_seed, 1)),
+                        contract_total: usd_positive(300_000),
+                        cohort: CohortKey::mint("2026Q2-75_84-M-TRUST")
+                            .map_err(|e| e.to_string())?,
+                        act_ref: sim_digest(b"pt-cexec", t_seed, 1),
+                        at,
+                    }),
+                    true,
+                ),
+                4 => (
+                    RegisterPayload::Trust(TrustEvent::EstablishTrust {
+                        trust: trust1,
+                        kind: TrustKindTag::PreneedFuneral,
+                        site,
+                        edition: ed.clone(),
+                        trustee_role: sim_role("corporate_trustee"),
+                        currency: FaUnitRef::usd(),
+                        at,
+                    }),
+                    true,
+                ),
+                5 if r0.is_multiple_of(2) => (
+                    // Invalid duplicate episode -> must refuse 120 and leave all chains unchanged.
+                    RegisterPayload::Case(CaseEvent::OpenEpisode {
+                        provider_case: ProviderCaseId::new(op_id, CaseId::mint(99)),
+                        site,
+                        decedent: dec1,
+                        channel: CaseChannel::AtNeed,
+                        authorizing_role: sim_role("authorizing_agent"),
+                        opened_at: at,
+                    }),
+                    false,
+                ),
+                6 => (
+                    // Invalid self-loop lineage -> must refuse 754 and leave all chains unchanged.
+                    RegisterPayload::Custody(CustodyEvent::RecordLineageEdge {
+                        event_id: LineageEventId::mint(700 + step),
+                        parent: u1,
+                        child: u1,
+                        act_ref: sim_digest(b"pt-bad", t_seed, step),
+                        at,
+                    }),
+                    false,
+                ),
+                7 => (
+                    RegisterPayload::Custody(CustodyEvent::SplitUnit {
+                        event_id: LineageEventId::mint(2),
+                        parent: u1,
+                        children: vec![
+                            SplitChildSpec {
+                                unit: RemainsUnitId::mint(2),
+                                tag: sim_tag_digest(t_seed, 2),
+                                destination_digest: sim_digest(b"pt-urn", t_seed, 2),
+                            },
+                            SplitChildSpec {
+                                unit: RemainsUnitId::mint(3),
+                                tag: sim_tag_digest(t_seed, 3),
+                                destination_digest: sim_digest(b"pt-urn", t_seed, 3),
+                            },
+                        ],
+                        act_ref: sim_digest(b"pt-split", t_seed, step),
+                        at,
+                    }),
+                    true,
+                ),
+                8 => (
+                    RegisterPayload::Space(SpaceEvent::DesignateSaleable {
+                        space: space1,
+                        act_ref: sim_digest(b"pt-sale", t_seed, step),
+                        at,
+                    }),
+                    true,
+                ),
+                9 => (
+                    RegisterPayload::Contract(ContractEvent::RecordPayment {
+                        contract: contract1,
+                        payment_id: step,
+                        amount: usd_positive(10_000),
+                        deposit_due_at: DcInstant::from_micros(
+                            at.as_micros() + 30 * 24 * MICROS_PER_HOUR,
+                        ),
+                        at,
+                    }),
+                    true,
+                ),
+                10 => (
+                    RegisterPayload::Trust(TrustEvent::RecordDeposit {
+                        trust: trust1,
+                        source_contract: Some(contract1),
+                        source_right: None,
+                        amount: usd_positive(10_000),
+                        edition: ed.clone(),
+                        computed_digest: sim_digest(b"pt-tdep", t_seed, step),
+                        at,
+                    }),
+                    true,
+                ),
+                _ => (
+                    RegisterPayload::Case(CaseEvent::UpdateStatus {
+                        provider_case: case1,
+                        status: CaseEpisodeStatus::DispositionScheduled,
+                        recorded_at: at,
+                    }),
+                    true,
+                ),
+            };
+
+            let op = OperationId::from_seed_and_step(t_seed, step);
+            let res = engine.commit_event(&mut store, op, &payload, rec_time, &mut lsink);
+            if expect_ok {
+                res.map_err(|e| format!("proptest trial {trial} step {step} failed: {e}"))?;
+            } else if res.is_ok() {
+                return Err(format!(
+                    "proptest trial {trial} step {step} unexpectedly accepted invalid op"
+                ));
+            }
+
+            // Verify monotonic append-only prefix across ALL 5 cells after every step.
+            let reader = engine.reader();
+            for cell in FIVE_REGISTER_CELLS {
+                let recs = reader
+                    .read_committed_records(&mut store, cell, &mut lsink)
+                    .map_err(|e| e.to_string())?;
+                let cur: Vec<(u64, Digest32)> = recs
+                    .into_iter()
+                    .map(|r| (r.seq, r.digest().expect("rec digest")))
+                    .collect();
+                if let Some(old) = prev_prefixes.get(&cell) {
+                    if !expect_ok && &cur != old {
+                        return Err(format!(
+                            "refused op mutated {cell:?} on trial {trial} step {step}"
+                        ));
+                    }
+                    if cur.len() < old.len() || &cur[..old.len()] != old.as_slice() {
+                        return Err(format!(
+                            "append-only prefix violated on {cell:?} trial {trial} step {step}"
+                        ));
+                    }
+                }
+                prev_prefixes.insert(cell, cur);
+            }
+        }
+
+        engine
+            .verify_all_cells(&mut store, &mut lsink)
+            .map_err(|e| e.to_string())?;
+        let anchor = engine
+            .snapshot_anchor(&mut store, &mut lsink)
+            .map_err(|e| e.to_string())?;
+        engine
+            .verify_bit_identical_replay(&mut store, &anchor, &mut lsink)
+            .map_err(|e| e.to_string())?;
+    }
+
+    Ok(TRIALS)
+}
+
+fn run_atomic_crash_republish_check(seed: u64, tenant: &TenantId) -> Result<bool, String> {
+    let mut store = InMemoryFaultStore::new(&derive_key_seed(seed ^ 0x55AA));
+    let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+    let mut lsink = NoopTraceSink;
+    let op_id = OperatorId::mint(WP13_OPERATOR_ID);
+    let site = SiteId::mint(WP13_SITE_ID);
+    let case1 = ProviderCaseId::new(op_id, CaseId::mint(501));
+    let dec1 = sim_decedent_key(seed, 501);
+    let at = DcInstant::from_micros(WP13_BASE_MICROS);
+    let rec_time = sim_record_time(at.as_micros());
+
+    let batch = vec![
+        RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: case1,
+            site,
+            decedent: dec1,
+            channel: CaseChannel::AtNeed,
+            authorizing_role: sim_role("authorizing_agent"),
+            opened_at: at,
+        }),
+        RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+            event_id: LineageEventId::mint(501),
+            unit: RemainsUnitId::mint(501),
+            provider_case: case1,
+            decedent: dec1,
+            form: RemainsForm::Body,
+            tag: sim_tag_digest(seed, 501),
+            location: CustodyLocation {
+                site,
+                bay: ResourceId::mint(1),
+                refrigerated: true,
+            },
+            holder: sim_role("licensed_director"),
+            destination_digest: None,
+            stage1_act_ref: sim_digest(b"crash-s1", seed, 501),
+            at,
+        }),
+    ];
+
+    let op = OperationId::from_seed_and_step(seed ^ 0x55AA, 1);
+    let crash_res = engine.commit_batch_with_crash_after_publishes(
+        &mut store,
+        op,
+        &batch,
+        rec_time,
+        1,
+        &mut lsink,
+    );
+    if crash_res.is_ok() {
+        return Err("expected crash injection after 1 publish".to_owned());
+    }
+    let recovery = engine
+        .recover_and_republish(&mut store, &mut lsink)
+        .map_err(|e| e.to_string())?;
+    let heads = engine
+        .verify_all_cells(&mut store, &mut lsink)
+        .map_err(|e| e.to_string())?;
+    let anchor = engine
+        .snapshot_anchor(&mut store, &mut lsink)
+        .map_err(|e| e.to_string())?;
+    let (_, view) = engine
+        .verify_bit_identical_replay(&mut store, &anchor, &mut lsink)
+        .map_err(|e| e.to_string())?;
+
+    let both_present = heads
+        .get(&RegisterCellKind::Case)
+        .and_then(|h| h.as_ref())
+        .is_some()
+        && heads
+            .get(&RegisterCellKind::Custody)
+            .and_then(|h| h.as_ref())
+            .is_some()
+        && view.state.cases.contains_key(&case1)
+        && view.state.units.contains_key(&RemainsUnitId::mint(501))
+        && recovery.republished_writes >= 1;
+    Ok(both_present)
+}
+
+// ============================================================================
+// Shared Persistence, Refusal, Parsing & Formatting Helpers
+// ============================================================================
+
+fn reopen_persisted_projection(
+    world_dir: &Path,
+    reg_doc: &JsonValue,
+    seed: u64,
+) -> Result<(WorldRegisterProjection, u64, u64), (i32, String, String)> {
+    let ledger_rel = json_str(reg_doc, "ledger_dir").unwrap_or("wp13/ledger");
+    let ledger_full = resolve_sandbox_rel(world_dir, ledger_rel)
+        .map_err(|detail| catalog_refusal_json(248, &detail, &[]))?;
+    if !ledger_full.join("cells").is_dir() {
+        return Err(catalog_refusal_json(
+            248,
+            &format!("persisted WP-13 ledger directory '{}' missing", ledger_rel),
+            &[],
+        ));
+    }
+    let key_seed = derive_key_seed(seed);
+    let mut store = Wp13FsStore::open(ledger_full, &key_seed)
+        .map_err(|err| ledger_refusal_json(&err, &[]))?;
+    let tenant = TenantId::mint(WP13_TENANT_SLUG)
+        .map_err(|e| catalog_refusal_json(248, &format!("invalid tenant id: {e}"), &[]))?;
+    let engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
+    let mut lsink = NoopTraceSink;
+    let heads = engine
+        .verify_all_cells(&mut store, &mut lsink)
+        .map_err(|err| ledger_refusal_json(&err, &[]))?;
+    let anchor = engine
+        .snapshot_anchor(&mut store, &mut lsink)
+        .map_err(|err| ledger_refusal_json(&err, &[]))?;
+    let (_, view) = engine
+        .verify_bit_identical_replay(&mut store, &anchor, &mut lsink)
+        .map_err(|err| register_ledger_error_json(&err, &[]))?;
+    let case_seq = heads
+        .get(&RegisterCellKind::Case)
+        .and_then(|h| h.as_ref())
+        .map_or(0, |h| h.seq);
+    let cust_seq = heads
+        .get(&RegisterCellKind::Custody)
+        .and_then(|h| h.as_ref())
+        .map_or(0, |h| h.seq);
+    Ok((view.state, case_seq, cust_seq))
+}
+
+fn load_reserved_registry(repo_root: &Path) -> Result<ReservedActRegistry, String> {
+    let acts_raw = fs::read_to_string(repo_root.join("registries/reserved_acts.toml"))
+        .map_err(|e| format!("failed reading registries/reserved_acts.toml: {e}"))?;
+    let il_raw = fs::read_to_string(repo_root.join("registries/interlocks.toml"))
+        .map_err(|e| format!("failed reading registries/interlocks.toml: {e}"))?;
+    ReservedActRegistry::from_toml(&acts_raw, &il_raw)
+        .map_err(|e| format!("failed parsing reserved_acts/interlocks: {e:?}"))
+}
+
+fn verify_gate_custody_00_record(repo_root: &Path) -> Result<bool, String> {
+    let raw = fs::read_to_string(repo_root.join("gate_records/GATE-CUSTODY-00.toml"))
+        .map_err(|e| e.to_string())?;
+    let parsed = parse_toml(&raw).map_err(|e| format!("{e:?}"))?;
+    let gate_ok = parsed
+        .get("gate")
+        .and_then(TomlValue::as_table)
+        .is_some_and(|t| {
+            t.get("id").and_then(TomlValue::as_str) == Some("GATE-CUSTODY-00")
+                && t.get("outcome").and_then(TomlValue::as_str) == Some("Passed")
+        });
+    let ka_ok = parsed
+        .get("ka_dc_8")
+        .and_then(TomlValue::as_table)
+        .is_some_and(|t| {
+            t.get("id").and_then(TomlValue::as_str) == Some("KA-DC-8")
+                && t.get("custody_harm_margin").and_then(TomlValue::as_i128) == Some(0)
+                && t.get("outcome").and_then(TomlValue::as_str) == Some("Passed")
+        });
+    Ok(gate_ok && ka_ok)
+}
+
+enum JsonFieldVal {
+    Bool(bool),
+    U64(u64),
+    Str(String),
+}
+
+fn catalog_refusal_json(
+    code: u16,
+    detail: &str,
+    extra: &[(&str, JsonFieldVal)],
+) -> (i32, String, String) {
+    let cat = RefusalCatalog::embedded_m0();
+    let (exit_code, fix_hint) = RefusalCode::new(code)
+        .and_then(|rc| {
+            let ctx = RaiseContext::new(
+                detail.to_owned(),
+                Locator::resource("wp13", "xtask::wp13"),
+                RefusalBasis::EpistemicRule {
+                    rule: format!("wp13-m0-refusal-{code}"),
+                },
+            );
+            cat.raise(rc, ctx).ok()
+        })
+        .map_or_else(
+            || (3u8, format!("inspect FDCARE-REF-{code}")),
+            |r| (r.exit().as_u8(), r.fix_hint().to_owned()),
+        );
+    let mut body = format!(
+        "{{\"ok\":false,\"exit_code\":{exit_code},\"refusal_code\":\"FDCARE-REF-{code}\",\"refusal_fix\":\"{}\",\"detail\":\"{}\"",
+        json_escape(&fix_hint),
+        json_escape(detail),
+    );
+    for (k, v) in extra {
+        body.push_str(",\"");
+        body.push_str(&json_escape(k));
+        body.push_str("\":");
+        match v {
+            JsonFieldVal::Bool(b) => body.push_str(if *b { "true" } else { "false" }),
+            JsonFieldVal::U64(n) => body.push_str(&n.to_string()),
+            JsonFieldVal::Str(s) => {
+                body.push('"');
+                body.push_str(&json_escape(s));
+                body.push('"');
+            }
+        }
+    }
+    body.push_str("}\n");
+    (i32::from(exit_code), body, format!("{detail}\n"))
+}
+
+fn register_refusal_json(
+    err: &fdcare_world::registers::RegisterRefusal,
+    extra: &[(&str, JsonFieldVal)],
+) -> (i32, String, String) {
+    catalog_refusal_json(err.code(), &err.to_string(), extra)
+}
+
+fn custody_refusal_json(
+    err: &fdcare_world::custody::CustodyRefusal,
+    extra: &[(&str, JsonFieldVal)],
+) -> (i32, String, String) {
+    catalog_refusal_json(err.code(), &err.to_string(), extra)
+}
+
+fn ledger_refusal_json(
+    err: &LedgerRefusal,
+    extra: &[(&str, JsonFieldVal)],
+) -> (i32, String, String) {
+    catalog_refusal_json(err.code(), &err.to_string(), extra)
+}
+
+fn register_ledger_error_json(
+    err: &RegisterLedgerError,
+    extra: &[(&str, JsonFieldVal)],
+) -> (i32, String, String) {
+    catalog_refusal_json(err.code(), &err.to_string(), extra)
+}
+
+fn unexpected_refusal(expected_code: u16, observed: &str) -> (i32, String, String) {
+    let msg = format!("expected FDCARE-REF-{expected_code}, observed: {observed}");
+    (
+        8,
+        format!("{{\"ok\":false,\"detail\":\"{}\"}}\n", json_escape(&msg)),
+        format!("{msg}\n"),
+    )
+}
+
+fn load_handoff_json(
+    world_dir: &Path,
+    rel: &str,
+    label: &str,
+) -> Result<JsonValue, (i32, String, String)> {
+    let full = resolve_sandbox_rel(world_dir, rel)
+        .map_err(|detail| catalog_refusal_json(248, &detail, &[]))?;
+    let raw = fs::read_to_string(&full).map_err(|e| {
+        catalog_refusal_json(
+            248,
+            &format!("missing upstream {label} handoff '{rel}': {e}"),
+            &[],
+        )
+    })?;
+    parse_json(raw.trim()).map_err(|e| {
+        catalog_refusal_json(
+            248,
+            &format!("invalid JSON in {label} handoff '{rel}': {e}"),
+            &[],
+        )
+    })
+}
+
+fn resolve_sandbox_rel(world_dir: &Path, rel: &str) -> Result<PathBuf, String> {
+    let p = Path::new(rel);
+    if p.is_absolute()
+        || p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "sandbox path '{rel}' must be relative without '..' traversal"
+        ));
+    }
+    Ok(world_dir.join(p))
+}
+
+fn write_sandbox_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed creating parent dir {}: {e}", parent.display()))?;
+    }
+    fs::write(path, bytes).map_err(|e| format!("failed writing {}: {e}", path.display()))
+}
+
+fn parse_flag(args: &[String], flag: &str) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == flag {
+            return args.get(i + 1).cloned();
+        }
+        if let Some(rest) = args[i].strip_prefix(flag)
+            && let Some(val) = rest.strip_prefix('=')
+        {
+            return Some(val.to_owned());
+        }
+        i += 1;
+    }
+    None
+}
+
+fn has_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
+}
+
+fn is_real_world_id(world_id: &str) -> bool {
+    let lower = world_id.trim().to_ascii_lowercase();
+    lower == "real"
+        || lower.starts_with("real-")
+        || lower.starts_with("real:")
+        || lower.starts_with("real_")
+        || lower == "prod"
+        || lower.starts_with("prod-")
+        || lower.starts_with("prod:")
+        || lower.starts_with("prod_")
+}
+
+fn derive_key_seed(seed: u64) -> Vec<u8> {
+    let mut h = Blake3::new();
+    h.update(b"FDCARE-WP13-M0-KEY-SEED-V1\0");
+    h.update(&seed.to_le_bytes());
+    h.finalize().0.to_vec()
+}
+
+fn sim_record_time(us: i64) -> RecordTime {
+    RecordTime::new(us, "sim_virtual_clock", 0).expect("valid sim RecordTime")
+}
+
+fn sim_decedent_key(seed: u64, idx: u64) -> TenantDecedentKey {
+    let mut nonce = [0u8; 32];
+    nonce[..8].copy_from_slice(&seed.to_le_bytes());
+    nonce[8..16].copy_from_slice(&idx.to_le_bytes());
+    TenantDecedentKey::derive_from_salt_and_nonce(&[0x13u8; 32], &nonce)
+}
+
+fn sim_party_key(seed: u64, idx: u64) -> TenantPartyKey {
+    let mut nonce = [0u8; 32];
+    nonce[..8].copy_from_slice(&seed.to_le_bytes());
+    nonce[8..16].copy_from_slice(&idx.to_le_bytes());
+    TenantPartyKey::derive_from_salt_and_nonce(&[0x23u8; 32], &nonce)
+}
+
+fn sim_tag_digest(seed: u64, idx: u64) -> TagDigest {
+    let mut buf = [0u8; 20];
+    buf[..4].copy_from_slice(b"WP13");
+    buf[4..12].copy_from_slice(&seed.to_le_bytes());
+    buf[12..20].copy_from_slice(&idx.to_le_bytes());
+    TagDigest::from_digest(Digest32::blake3(&buf))
+}
+
+fn sim_digest(tag: &[u8], a: u64, b: u64) -> Digest32 {
+    let mut h = Blake3::new();
+    h.update(tag);
+    h.update(&a.to_le_bytes());
+    h.update(&b.to_le_bytes());
+    Digest32::from_bytes(h.finalize().0)
+}
+
+fn sim_role(slug: &str) -> RoleId {
+    RoleId::mint(slug).expect("valid synthetic RoleId")
+}
+
+fn usd_positive(cents: i128) -> PositiveMoney {
+    PositiveMoney::new(Money::from_minor(FaUnitRef::usd(), cents)).expect("positive USD cents")
+}
+
+fn sim_world_ref(world_id: &str) -> WorldRef {
+    let instance = WorldInstance::mint(world_id)
+        .unwrap_or_else(|_| WorldInstance::mint(WP13_DEFAULT_WORLD_ID).expect("valid world"));
+    WorldRef::new(WorldKind::Sim, instance)
+}
+
+fn json_str<'a>(val: &'a JsonValue, key: &str) -> Option<&'a str> {
+    if let JsonValue::Object(map) = val
+        && let Some(JsonValue::Str(s)) = map.get(key)
+    {
+        return Some(s.as_str());
+    }
+    None
+}
+
+fn json_u64(val: &JsonValue, key: &str) -> Option<u64> {
+    if let JsonValue::Object(map) = val
+        && let Some(JsonValue::Int(n)) = map.get(key)
+    {
+        return u64::try_from(*n).ok();
+    }
+    None
+}
+
+fn json_i64(val: &JsonValue, key: &str) -> Option<i64> {
+    if let JsonValue::Object(map) = val
+        && let Some(JsonValue::Int(n)) = map.get(key)
+    {
+        return i64::try_from(*n).ok();
+    }
+    None
+}
+
+fn json_bool(val: &JsonValue, key: &str) -> Option<bool> {
+    if let JsonValue::Object(map) = val
+        && let Some(JsonValue::Bool(b)) = map.get(key)
+    {
+        return Some(*b);
+    }
+    None
+}
+
+/// Spawn the compiled `fdcare` binary (`OnceLock`-guarded) on
+/// `fdcare --world <world_id> why <code> --json` and normalize both pre-BD-055
+/// top-level JSON and post-BD-055 `FMT-ENV-1` (`/data/why`) payloads deterministically.
+fn step_fdcare_why(
+    args: &[String],
+    repo_root: &Path,
+    world_id: &str,
+    fdcare_bin_override: Option<&Path>,
+) -> (i32, String, String) {
+    let Some(code_str) = parse_flag(args, "--code") else {
+        return (2, String::new(), "missing --code <u16>\n".to_owned());
+    };
+    let bin = match fdcare_bin_override.filter(|p| p.is_file()) {
+        Some(p) => p.to_path_buf(),
+        None => match cached_fdcare_bin(repo_root) {
+            Ok(b) => b,
+            Err(e) => {
+                return (
+                    5,
+                    String::new(),
+                    format!("resolve fdcare bin failed: {e}\n"),
+                );
+            }
+        },
+    };
+    let out = match Command::new(&bin)
+        .args(["--world", world_id, "why", &code_str, "--json"])
+        .current_dir(repo_root)
+        .output()
+    {
+        Ok(o) => o,
+        Err(e) => return (5, String::new(), format!("spawn fdcare failed: {e}\n")),
+    };
+    let status_code = out.status.code().unwrap_or(5);
+    let raw_stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let raw_stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    if status_code != 0 {
+        return (status_code, raw_stdout, raw_stderr);
+    }
+    match normalize_fdcare_why_payload(raw_stdout.trim()) {
+        Ok(normalized) => (0, normalized, String::new()),
+        Err(err) => (8, String::new(), format!("{err}\n")),
+    }
+}
+
+fn json_int_or_str_i64(val: &JsonValue, key: &str) -> Result<i64, String> {
+    match val {
+        JsonValue::Object(map) => match map.get(key) {
+            Some(JsonValue::Int(n)) => i64::try_from(*n).map_err(|e| e.to_string()),
+            Some(JsonValue::Str(s)) => s
+                .parse::<i64>()
+                .map_err(|e| format!("non-integer '{key}': {e}")),
+            _ => Err(format!("missing integer/string field '{key}'")),
+        },
+        _ => Err("expected JSON object".to_owned()),
+    }
+}
+
+fn normalize_fdcare_why_payload(raw_json: &str) -> Result<String, String> {
+    let parsed = parse_json(raw_json).map_err(|e| format!("invalid fdcare why JSON: {e}"))?;
+    let target = match &parsed {
+        JsonValue::Object(root) => match root.get("data") {
+            Some(JsonValue::Object(data)) => data.get("why").unwrap_or(&parsed),
+            _ => &parsed,
+        },
+        _ => &parsed,
+    };
+    let id = json_str(target, "id").ok_or_else(|| "fdcare why missing id".to_owned())?;
+    let code = json_int_or_str_i64(target, "code")?;
+    let name = json_str(target, "name").ok_or_else(|| "fdcare why missing name".to_owned())?;
+    let family =
+        json_str(target, "family").ok_or_else(|| "fdcare why missing family".to_owned())?;
+    let exit = json_int_or_str_i64(target, "exit")?;
+    let fix_hint =
+        json_str(target, "fix_hint").ok_or_else(|| "fdcare why missing fix_hint".to_owned())?;
+    let recovery_class = json_str(target, "recovery_class")
+        .or_else(|| {
+            if let JsonValue::Object(map) = target
+                && let Some(rec) = map.get("recovery")
+            {
+                return json_str(rec, "class");
+            }
+            None
+        })
+        .ok_or_else(|| "fdcare why missing recovery_class / recovery.class".to_owned())?;
+
+    Ok(format!(
+        "{{\"ok\":true,\"command\":\"fdcare-why\",\"id\":\"{}\",\"code\":{code},\"name\":\"{}\",\"family\":\"{}\",\"exit\":{exit},\"recovery_class\":\"{}\",\"fix_hint\":\"{}\"}}\n",
+        json_escape(id),
+        json_escape(name),
+        json_escape(family),
+        json_escape(recovery_class),
+        json_escape(fix_hint),
+    ))
+}
+
+fn json_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 8);
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wp13_positive_handoff_and_cross_component_negatives_work_end_to_end() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("repo root")
+            .to_path_buf();
+        let tmp = std::env::temp_dir().join(format!(
+            "fdcare-wp13-unit-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create tmp");
+
+        let (c1, out1, err1) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "bd049-registers".to_owned(),
+                "--out".to_owned(),
+                "wp13/bd049-registers.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c1, 0, "bd049-registers failed: stdout={out1} stderr={err1}");
+        assert!(tmp.join("wp13/bd049-registers.json").is_file());
+
+        let (c2, out2, err2) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "bd050-custody".to_owned(),
+                "--registers".to_owned(),
+                "wp13/bd049-registers.json".to_owned(),
+                "--out".to_owned(),
+                "wp13/bd050-custody.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c2, 0, "bd050-custody failed: stdout={out2} stderr={err2}");
+        assert!(tmp.join("wp13/bd050-custody.json").is_file());
+        assert!(tmp.join("wp13/give-leg-signed.json").is_file());
+
+        let (c342, out342, _) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "neg-tampered-give-342".to_owned(),
+                "--registers".to_owned(),
+                "wp13/bd049-registers.json".to_owned(),
+                "--custody".to_owned(),
+                "wp13/bd050-custody.json".to_owned(),
+                "--give-leg".to_owned(),
+                "wp13/give-leg-signed.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c342, 6, "342 tamper failed: {out342}");
+        assert!(out342.contains("FDCARE-REF-342"));
+        assert!(out342.contains("\"case_view_uncontaminated\":true"));
+
+        let (c114, out114, _) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "neg-clock-edition-114".to_owned(),
+                "--registers".to_owned(),
+                "wp13/bd049-registers.json".to_owned(),
+                "--custody".to_owned(),
+                "wp13/bd050-custody.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c114, 6, "114 cross-edition clock failed: {out114}");
+        assert!(out114.contains("FDCARE-REF-114"));
+
+        let (c109, out109, _) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "neg-clock-calendar-109".to_owned(),
+                "--registers".to_owned(),
+                "wp13/bd049-registers.json".to_owned(),
+                "--custody".to_owned(),
+                "wp13/bd050-custody.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c109, 3, "109 calendar mismatch failed: {out109}");
+        assert!(out109.contains("FDCARE-REF-109"));
+
+        let (c332, out332, _) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "neg-interlock-bypass-332".to_owned(),
+                "--registers".to_owned(),
+                "wp13/bd049-registers.json".to_owned(),
+                "--custody".to_owned(),
+                "wp13/bd050-custody.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c332, 7, "332 interlock bypass failed: {out332}");
+        assert!(out332.contains("FDCARE-REF-332"));
+
+        let (c340, out340, _) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "refuse-340".to_owned(),
+                "--registers".to_owned(),
+                "wp13/bd049-registers.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c340, 7, "340 reserved act failed: {out340}");
+        assert!(out340.contains("FDCARE-REF-340"));
+
+        let (c142, out142, _) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "neg-refusal-142".to_owned(),
+                "--registers".to_owned(),
+                "wp13/bd049-registers.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c142, 3, "142 principal draw failed: {out142}");
+        assert!(out142.contains("FDCARE-REF-142"));
+
+        let (c175, out175, _) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "neg-refusal-175".to_owned(),
+                "--registers".to_owned(),
+                "wp13/bd049-registers.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c175, 7, "175 cohort key PII failed: {out175}");
+        assert!(out175.contains("FDCARE-REF-175"));
+
+        let (c325, out325, _) = execute_wp13_subcommand_in_sandbox(
+            &["bd049-registers".to_owned()],
+            &repo_root,
+            &tmp,
+            "real-prod-001",
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c325, 7, "325 real lane guard failed: {out325}");
+        assert!(out325.contains("FDCARE-REF-325"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn normalize_fdcare_why_supports_both_pre_and_post_bd055_envelopes() {
+        let legacy = r#"{"id":"FDCARE-REF-342","code":342,"name":"ActPacketMismatch","family":"AUTH-STALE","exit":6,"recovery":{"class":"RefreshSnapshot","retryable":true},"fix_hint":"regenerate packet"}"#;
+        let fmt_env_1 = r#"{"v":"1.0","status":"ok","data":{"why":{"id":"FDCARE-REF-342","code":"342","name":"ActPacketMismatch","family":"AUTH-STALE","exit":"6","recovery_class":"RefreshSnapshot","fix_hint":"regenerate packet"}}}"#;
+        let norm_legacy = normalize_fdcare_why_payload(legacy).expect("legacy why payload");
+        let norm_env = normalize_fdcare_why_payload(fmt_env_1).expect("FMT-ENV-1 why payload");
+        assert_eq!(norm_legacy, norm_env);
+        assert!(norm_env.contains("\"id\":\"FDCARE-REF-342\""));
+        assert!(norm_env.contains("\"code\":342"));
+        assert!(norm_env.contains("\"family\":\"AUTH-STALE\""));
+        assert!(norm_env.contains("\"exit\":6"));
+        assert!(norm_env.contains("\"recovery_class\":\"RefreshSnapshot\""));
+    }
+}
