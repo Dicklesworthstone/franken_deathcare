@@ -909,7 +909,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[must_use]
 pub fn is_valid_rfc3339_utc(ts: &str) -> bool {
     let b = ts.as_bytes();
-    if b.len() < 20 {
+    if !ts.is_ascii() || b.len() < 20 {
         return false;
     }
     if b[4] != b'-'
@@ -1493,7 +1493,7 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_literal(&mut self, lit: &str, value: JsonValue) -> Result<JsonValue, LogError> {
-        if self.src[self.pos..].starts_with(lit) {
+        if self.bytes[self.pos..].starts_with(lit.as_bytes()) {
             self.pos += lit.len();
             Ok(value)
         } else {
@@ -1541,7 +1541,7 @@ impl<'a> JsonParser<'a> {
                             let code = self.parse_hex4()?;
                             if (0xD800..=0xDBFF).contains(&code) {
                                 // High surrogate: require low surrogate pair.
-                                if !self.src[self.pos..].starts_with("\\u") {
+                                if !self.bytes[self.pos..].starts_with(b"\\u") {
                                     return Err(LogError::JsonParse {
                                         offset: self.pos,
                                         message: "unpaired high UTF-16 surrogate".to_owned(),
@@ -1615,7 +1615,12 @@ impl<'a> JsonParser<'a> {
                 message: "truncated \\uXXXX escape".to_owned(),
             });
         }
-        let slice = &self.src[self.pos..self.pos + 4];
+        let slice = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4]).map_err(|_| {
+            LogError::JsonParse {
+                offset: self.pos,
+                message: "non-ASCII bytes inside \\uXXXX escape".to_owned(),
+            }
+        })?;
         let val = u16::from_str_radix(slice, 16).map_err(|_| LogError::JsonParse {
             offset: self.pos,
             message: format!("invalid hex escape '\\u{slice}'"),
@@ -1757,5 +1762,20 @@ impl<'a> JsonParser<'a> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod non_ascii_tests {
+    use super::{is_valid_rfc3339_utc, parse_json};
+
+    #[test]
+    fn non_ascii_rfc3339_and_json_escape_do_not_panic() {
+        assert!(!is_valid_rfc3339_utc("202§-01-01T00:00:00Z"));
+        assert!(!is_valid_rfc3339_utc("§§-01-01T00:00:00Z"));
+        assert!(!is_valid_rfc3339_utc("2026-01-01T00:00:00+0§:00"));
+        assert!(parse_json("\"\\u1§§\"").is_err());
+        assert!(parse_json("\"\\u§§\"").is_err());
+        assert!(parse_json("§true").is_err());
     }
 }

@@ -1626,7 +1626,8 @@ fn strip_rust_comments_and_strings(src: &str) -> String {
                 continue;
             }
         }
-        // Byte literal b'...' or char literal '...' (distinguish from lifetimes like `'a`)
+        // Byte literal b'...' or char literal '...' (including multi-byte UTF-8 like `'§'`;
+        // distinguishes char literals from lifetimes like `'a`).
         if bytes[i] == b'\'' {
             if i + 2 < len && bytes[i + 1] == b'\\' {
                 let mut k = i + 3;
@@ -1638,8 +1639,14 @@ fn strip_rust_comments_and_strings(src: &str) -> String {
                     out.push(' ');
                     continue;
                 }
-            } else if i + 2 < len && bytes[i + 2] == b'\'' && bytes[i + 1] != b'\n' {
-                i += 3;
+            } else if i + 1 < len
+                && let Some(ch) = src[i + 1..].chars().next()
+                && ch != '\n'
+                && ch != '\''
+                && ch != '\\'
+                && bytes.get(i + 1 + ch.len_utf8()) == Some(&b'\'')
+            {
+                i += 2 + ch.len_utf8();
                 out.push(' ');
                 continue;
             }
@@ -1649,7 +1656,10 @@ fn strip_rust_comments_and_strings(src: &str) -> String {
             i += 1;
             while i < len {
                 if bytes[i] == b'\\' {
-                    i = (i + 2).min(len);
+                    i += 1;
+                    if let Some(ch) = src[i..].chars().next() {
+                        i += ch.len_utf8();
+                    }
                     continue;
                 }
                 if bytes[i] == b'"' {
@@ -1690,7 +1700,8 @@ fn contains_ident(code: &str, needle: &str) -> bool {
         if before_ok && after_ok {
             return true;
         }
-        start = idx + 1;
+        let step = code[idx..].chars().next().map_or(1, char::len_utf8);
+        start = idx + step;
     }
     false
 }
@@ -1705,13 +1716,16 @@ fn extract_fdcare_crate_refs(code: &str) -> BTreeSet<String> {
     let len = bytes.len();
     let mut i = 0usize;
     while i < len {
-        if code[i..].starts_with("fdcare_") && (i == 0 || !is_ident_byte(bytes[i - 1])) {
+        // Compare on raw bytes so `i` never slices `&str` inside a multi-byte UTF-8 sequence.
+        // Because `b"fdcare_"` and `is_ident_byte` are pure ASCII, both `i` and `j` are
+        // guaranteed UTF-8 char boundaries whenever this branch enters.
+        if bytes[i..].starts_with(b"fdcare_") && (i == 0 || !is_ident_byte(bytes[i - 1])) {
             let mut j = i;
             while j < len && is_ident_byte(bytes[j]) {
                 j += 1;
             }
             let ident = &code[i..j];
-            // Check whether followed by `::` or `;` (import/path reference).
+            // Check whether followed by `::`, `;`, or ` as ` (import/path reference).
             let rest = code[j..].trim_start();
             if rest.starts_with("::") || rest.starts_with(';') || rest.starts_with(" as ") {
                 refs.insert(ident.replace('_', "-"));
@@ -2261,5 +2275,47 @@ mod tests {
         assert!(lines[1].contains("\"stable-1.100-s0-check\""));
         assert!(lines[2].contains("\"gate_id\":\"GATE-TOOLCHAIN-01\""));
         assert!(lines[2].contains("\"outcome\":\"Passed\""));
+    }
+
+    /// Regression test (fdc-program-upi.1.8 rework): scanning Rust source with multi-byte UTF-8
+    /// characters (`§`, `—`, `′`, `α`, `'§'`, `日本語`) before/around `fdcare_` references must
+    /// never panic on char boundaries and must still extract every crate reference and identifier.
+    #[test]
+    fn non_ascii_source_scanning_does_not_panic_and_extracts_fdcare_refs() {
+        let src = concat!(
+            "// Plan §30.5 — non-ASCII doc prose: A′ vs α (日本語)\n",
+            "const SEC: char = '§';\n",
+            "const NOTE: &str = \"§30.5 — fdcare_sealer::fake\";\n",
+            "/* nested § comment /* §30.5 */ still comment */\n",
+            "const RAW_UTF8: &str = r#\"§ — fdcare_gym::ignored\"#;\n",
+            "fn §_like_prefix() {\n",
+            "    let _ = '§';\n",
+            "    use fdcare_core::ids;\n",
+            "    use fdcare_ledger as ledger;\n",
+            "    let _x = fdcare_claim::Value;\n",
+            "    let _cx = asupersync::Cx;\n",
+            "}\n",
+        );
+
+        let stripped = strip_rust_comments_and_strings(src);
+        let refs = extract_fdcare_crate_refs(&stripped);
+        assert!(refs.contains("fdcare-core"), "refs={refs:?}");
+        assert!(refs.contains("fdcare-ledger"), "refs={refs:?}");
+        assert!(refs.contains("fdcare-claim"), "refs={refs:?}");
+        assert!(
+            !refs.contains("fdcare-sealer"),
+            "string literal leaked: {refs:?}"
+        );
+        assert!(!refs.contains("fdcare-gym"), "raw string leaked: {refs:?}");
+
+        // Direct non-ASCII text immediately before `fdcare_` without stripping must also not panic.
+        let direct =
+            extract_fdcare_crate_refs("§—′α日本語 fdcare_core::ids::Digest32; §fdcare_law::Rule;");
+        assert!(direct.contains("fdcare-core"), "direct={direct:?}");
+        assert!(direct.contains("fdcare-law"), "direct={direct:?}");
+
+        assert!(contains_ident(&stripped, "asupersync"));
+        assert!(!contains_ident("§foo§", "§bar§"));
+        assert!(contains_ident("§ α_test", "α_test"));
     }
 }
