@@ -103,3 +103,7 @@ session scratchpad; no cargo builds (host load ~70-130 on 36 cores); sibling rep
 - 2026-11-29: private GitHub repo https://github.com/Dicklesworthstone/franken_deathcare (import commit 6d265e8);
   README.md, .gitignore, CHANGELOG.md added. planning/brenner/.git (empty bootstrap repo, no commits) renamed to
   .git.brenner-bootstrap so its files are tracked; nothing deleted.
+- 2026-11-29 evening: beads polished for all milestones. M1 r1 (131 beads, 8 edges) + r2 (settlements; Real-closed
+  probe 308 -> 325 fixed in 40 e2e beads); M2 r1 (132 beads, 6 edges), M3+M4 r1 (52 beads, 24 edges), M2-M4 r2: 14 of
+  184 changed -> steady state. New tools: tools/beads_audit.py (graph audit), tools/beads_ac_baseline.py (baseline
+  test items, 244 beads), tools/beads_refcheck.py (refusal code/name/exit vs App. I catalogue: 0 findings).

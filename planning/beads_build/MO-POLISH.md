@@ -65,3 +65,15 @@ created, edges added/removed), and ≤ 6 lines on anything you could not resolve
 
 Be economical with tokens: read only the plan passages your beads need (`rg -n` the IDs and terms, then read those
 line ranges); do not read the whole plan; keep the log to one line per bead; do not narrate.
+
+## Lessons from M0/M1 (apply them)
+
+- Do the work yourself; do not spawn sub-agents.
+- Placeholder acceptance items ending "(baseline; polish names the cases)" must be replaced by concrete named cases.
+- Refusal codes: cite code, catalogue name and exit exactly as the catalogue table in
+  `planning/plan_parts/PA_appendices_HIJ.md` (`<!-- GEN:catalog -->`) has them; run
+  `python3 -I planning/plan_parts/tools/beads_refcheck.py` at the end (must report 0 findings). Never invent codes.
+  Real closed is 325; 308 is a mismatched or implicit (unnamed) world.
+- Crate and module names come from the plan (custody is `fdcare-world::custody`; consent is
+  `fdcare-world::consent`). Check the polished earlier-milestone beads your beads depend on (`br show <id> --json`)
+  and keep type, file and module names consistent with them.

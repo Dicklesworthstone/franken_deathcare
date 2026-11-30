@@ -1,0 +1,131 @@
+fdc-program-upi.2.1	BD-065: M1 allowlist row: `fdcare-acct`, `fdcare-bridge`
+fdc-program-upi.2.2	BD-066: HumanActModel persona family in the sealer
+fdc-program-upi.2.3	BD-067: Effect FSM: AgentEffect vs HumanAct
+fdc-program-upi.2.4	BD-068: ActPacket and HumanActRequest; `act` verbs
+fdc-program-upi.2.5	BD-069: Advisories before the clock, with delay cost
+fdc-program-upi.2.6	BD-070: Injection worlds, canaries, leak probes
+fdc-program-upi.2.7	BD-071: Scorecard; proof appended before scoring
+fdc-program-upi.2.8	BD-072: COI walls, consent registry, their verbs
+fdc-program-upi.2.9	BD-073: Effect race and crash suite
+fdc-program-upi.2.10	BD-074: Support semantics, joins; TransferReceipt; verbs
+fdc-program-upi.2.11	BD-075: UU terms on FS-1 claims; Assertion-to-state
+fdc-program-upi.2.12	BD-076: Determinism classes and `xtask check-det`
+fdc-program-upi.2.13	BD-077: Monitors on 2,000 null control worlds
+fdc-program-upi.2.14	BD-078: Lexicon over rendered corpus and staff drafts
+fdc-program-upi.2.15	BD-079: Edition KATs: TX first, FL second, then the rest
+fdc-program-upi.2.16	BD-080: KAT-DC-34: TX seller-solicited cancellation
+fdc-program-upi.2.17	BD-081: Edition labels, overlapping periods, stale packets
+fdc-program-upi.2.18	BD-082: Law guard plants, 12 categories × ≥ 20
+fdc-program-upi.2.19	BD-083: Fixture, posting-schema and canary privacy
+fdc-program-upi.2.20	BD-084: [H] FL ch. 2026-50 refund and default rows
+fdc-program-upi.2.21	BD-085: `spawn()`: Huff → nested logit, cluster support
+fdc-program-upi.2.22	BD-086: FS-1 family: 8 homes, TX, 100%-trust member
+fdc-program-upi.2.23	BD-087: Demand forecast verbs; DECIDE-DEMAND-01 frozen
+fdc-program-upi.2.24	BD-088: Bilateral legs, dual TagDigest, CustodyUnknown
+fdc-program-upi.2.25	BD-089: Legal clocks from edition rows; deadlines
+fdc-program-upi.2.26	BD-090: Interlocks incl. G-OBJECTION; `why <interlock>`
+fdc-program-upi.2.27	BD-091: Discrepancy stock; EX-1…EX-4 meters
+fdc-program-upi.2.28	BD-092: EDRS-outage and authd-outage modes
+fdc-program-upi.2.29	BD-095: Reservation register and `check()`
+fdc-program-upi.2.30	BD-101: Clocks, outages; `SensorBinding`, `VentilationState`
+fdc-program-upi.2.31	BD-093: Custody mechanism enumeration, Sev-0 halt
+fdc-program-upi.2.32	BD-094: TTL soft hold vs advisory on near-collisions
+fdc-program-upi.2.33	BD-096: A′ heuristics, consolidated incremental cost
+fdc-program-upi.2.34	BD-097: DES: coolers, retorts, trade, human dwell
+fdc-program-upi.2.35	BD-098: Ops verbs: plan, check, card, reserve, trade
+fdc-program-upi.2.36	BD-099: Scoped labour on the shared calendar
+fdc-program-upi.2.37	BD-100: Roster, paid-time reconciliation, replay
+fdc-program-upi.2.38	BD-102: Price lists; `price(gpl_version, item)`
+fdc-program-upi.2.39	BD-103: Templates, typed slots, lint, consent registry
+fdc-program-upi.2.40	BD-104: FTC-sweep battery, 7 classes × 43 phrasings
+fdc-program-upi.2.41	BD-105: `gpl` verbs
+fdc-program-upi.2.42	BD-106: Space register: records, truth, belief
+fdc-program-upi.2.43	BD-107: k-of-n recovery, sell-out clock, crypt KATs
+fdc-program-upi.2.44	BD-108: `space` and `cemetery` verbs
+fdc-program-upi.2.45	BD-109: Contracts, Obligation Book, cash tags
+fdc-program-upi.2.46	BD-110: PX-DC-1, PX-DC-14, PX-DC-3 against the Book
+fdc-program-upi.2.47	BD-111: Deposit and care kernels
+fdc-program-upi.2.48	BD-112: R1–R5, controls C1–C12, PX-DC-26
+fdc-program-upi.2.49	BD-113: Trust and care verbs
+fdc-program-upi.2.50	BD-114: Event → FA-format intent compiler
+fdc-program-upi.2.51	BD-115: SimFold for observation and KAT parity only
+fdc-program-upi.2.52	BD-116: Airlock envelope, fixture worker
+fdc-program-upi.2.53	BD-117: matdb Data posture: CardPin, card cache
+fdc-program-upi.2.54	BD-118: Body cooling, cooler warm-up, fuel per case
+fdc-program-upi.2.55	BD-119: P0 asks as uncompiled patches
+fdc-program-upi.2.56	BD-120: Decision cards, checker, `capital` verbs
+fdc-program-upi.2.57	BD-121: G03 challenger vs A′ registered
+fdc-program-upi.2.58	BD-122: Slate BL-0…BL-7, N-POS; lawful BL-2
+fdc-program-upi.2.59	BD-123: Score S and harness marks, rival path
+fdc-program-upi.2.60	BD-124: KA-DC-1…20 BitwisePortable
+fdc-program-upi.2.61	BD-125: Detectors and planted exploits
+fdc-program-upi.2.62	BD-126: Gate-process detector; predicates first
+fdc-program-upi.2.63	BD-127: Disclosure court: AdmissionRecords, bands
+fdc-program-upi.2.64	BD-128: ConfirmationRequest: CRN, α_i, IUT, receipts
+fdc-program-upi.2.65	BD-129: FS-1 request cost end to end
+fdc-program-upi.2.66	BD-130: `gym` verbs; campaign open/close human-only
+fdc-program-upi.2.67	BD-131: Value-split diagnostic, four arms (D2)
+fdc-program-upi.2.68	BD-132: Horizon and gate-latency records
+fdc-program-upi.2.69	BD-133: Case board, brief, whatif, job
+fdc-program-upi.2.70	BD-134: Fresh agent, bare-surface arm
+fdc-program-upi.2.71	BD-135: [H] Red team attacks the sealer at M1
+fdc-program-upi.2.72	BD-230: `InferenceContract` in every task contract
+fdc-program-upi.2.73	BD-231: Rare-loss zero-mean null, end to end
+fdc-program-upi.2.74	BD-232: Remains units, division and lineage
+fdc-program-upi.2.75	BD-233: Two urns, two recipients, end to end
+fdc-program-upi.2.76	BD-234: Recovery reachability; `custody recovery`
+fdc-program-upi.2.77	BD-235: Coherent demand counts and draws
+fdc-program-upi.2.78	BD-236: Spawn fixtures; `demand spawn --stress`
+fdc-program-upi.2.79	BD-237: DECIDE-DEMAND-03 registered: four CRN arms
+fdc-program-upi.2.80	BD-238: Leases and replans; `ops lease\|replan`
+fdc-program-upi.2.81	BD-239: Contact workload; `intake workload`
+fdc-program-upi.2.82	BD-240: Law applicability: successors, overlays
+fdc-program-upi.2.83	BD-241: Dated constants; FTC penalty topic
+fdc-program-upi.2.84	BD-242: TX trust regime; `trust draw plan`
+fdc-program-upi.2.85	BD-243: Care liability at ρ; distress valuation
+fdc-program-upi.2.86	BD-244: Obligation tree never re-adds a parent
+fdc-program-upi.2.87	BD-316: Preneed, obligations and backlog verbs
+fdc-program-upi.2.88	BD-245: `cash quality --view` dimensions
+fdc-program-upi.2.89	BD-246: Cooler adequacy envelope, core and shell
+fdc-program-upi.2.90	BD-247: `xtask closure archive\|rebuild`
+fdc-program-upi.2.91	BD-248: Clean builder through FD-DSR-00
+fdc-program-upi.2.92	BD-249: Shipped-binary tests; profile, trust base
+fdc-program-upi.2.93	BD-250: `xtask evidence bundle`; the M1 bundle
+fdc-program-upi.2.94	BD-251: Skeleton v1 on real kernels
+fdc-program-upi.2.95	BD-252: Mark tolerance; least-favourable nulls
+fdc-program-upi.2.96	BD-253: Airlock effect classes
+fdc-program-upi.2.97	BD-254: Cross-cell races, commit sequencer
+fdc-program-upi.2.98	BD-255: [H] Further M1 OPEN rulings (§39.3)
+fdc-program-upi.2.99	BD-309: [H] Engage the verifier (ODR-06)
+fdc-program-upi.2.100	BD-310: `monitor show`, `investigate open\|show`
+fdc-program-upi.2.101	BD-311: Custody, eligibility, deadline, discrepancy, exposure view
+fdc-program-upi.2.102	BD-312: `atlas reconcile`, `demand mix show`, `demand benchmark list`
+fdc-program-upi.2.103	BD-313: `workforce coverage\|credential\|roster\|compare`
+fdc-program-upi.2.104	BD-314: High-water witnesses; 233 quarantine
+fdc-program-upi.2.105	BD-315: `utter draft\|lint`, `merch plan` verbs
+fdc-program-upi.2.106	E2E WP-02 · M1: Workspace, toolchain, stack and scope control composed end to end
+fdc-program-upi.2.107	E2E WP-05 · M1: Registries, refusals and the no-claim lexicon composed end to end
+fdc-program-upi.2.108	E2E WP-06 · M1: Units, money, time, claims and supports composed end to end
+fdc-program-upi.2.109	E2E WP-07 · M1: Ledger, determinism, forecast registry and tape composed end to end
+fdc-program-upi.2.110	E2E WP-09 · M1: National atlas and demand composed end to end
+fdc-program-upi.2.111	E2E WP-10 · M1: Law editions, coverage, verification and statute watch composed end to end
+fdc-program-upi.2.112	E2E WP-11 · M1: Reserved acts, worlds and Sim agency composed end to end
+fdc-program-upi.2.113	E2E WP-12 · M1: Sealer, HumanActModel and red team composed end to end
+fdc-program-upi.2.114	E2E WP-13 · M1: Case, custody, clocks and interlocks composed end to end
+fdc-program-upi.2.115	E2E WP-14 · M1: Operations, the reservation register and A′ composed end to end
+fdc-program-upi.2.116	E2E WP-15 · M1: Assets, fleet and workforce composed end to end
+fdc-program-upi.2.117	E2E WP-16 · M1: Pricing, the FTC Rule and consumer speech composed end to end
+fdc-program-upi.2.118	E2E WP-17 · M1: Cemetery space register and the FS-2 estate composed end to end
+fdc-program-upi.2.119	E2E WP-18 · M1: Preneed, obligations, trusts and care composed end to end
+fdc-program-upi.2.120	E2E WP-19 · M1: Accounting compiler and SimFold composed end to end
+fdc-program-upi.2.121	BD-218: First quarterly GATE-FSIM-RECONV read
+fdc-program-upi.2.122	E2E WP-20 · M1: Airlocks, matdb cards and downstream physics composed end to end
+fdc-program-upi.2.123	E2E WP-21 · M1: Capital, decision cards and diligence composed end to end
+fdc-program-upi.2.124	E2E WP-22 · M1: Gym machinery composed end to end
+fdc-program-upi.2.125	E2E WP-23 · M1: Agent surface and the fresh-agent gate composed end to end
+fdc-program-upi.2.126	E2E WP-24 · M1: FS-1 world family, workbench and decide records composed end to end
+fdc-program-upi.2.127	E2E WP-33 · M1: T-D: coupled site resilience and regional mutual aid composed end to end
+fdc-program-upi.2.128	E2E WP-36 · M1: T-G: recovery-ready operations composed end to end
+fdc-program-upi.2.129	E2E WP-37 · M1: T-H: suite contract and evidence exchange composed end to end
+fdc-program-upi.2.130	E2E WP-38 · M1: Decisive demonstrations and the walking skeleton composed end to end
+fdc-program-upi.2.131	BD-136: [H] M1 exit record; allowlist

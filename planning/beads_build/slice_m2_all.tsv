@@ -1,0 +1,132 @@
+fdc-program-upi.3.1	BD-137: M2 allowlist row: six crates, `fdcared`, MCP
+fdc-program-upi.3.2	BD-138: Mechanical splits: authz, effects, demand, decide, cards
+fdc-program-upi.3.3	BD-139: `fdcare-authd`: own user, minting, presence
+fdc-program-upi.3.4	BD-140: `fdcared`: region tree and CLI socket
+fdc-program-upi.3.5	BD-141: Mandates and plan lines
+fdc-program-upi.3.6	BD-142: [H] Red team attacks authd
+fdc-program-upi.3.7	BD-143: Scorecard completeness with planted denials
+fdc-program-upi.3.8	BD-144: Dual control, 24 family-persona scenarios
+fdc-program-upi.3.9	BD-145: Mystery-shopper calls before any channel
+fdc-program-upi.3.10	BD-146: Surface freeze for M2
+fdc-program-upi.3.11	BD-147: `fdcare-mcp`: projection, scope, stdio
+fdc-program-upi.3.12	BD-148: Full FS-1: homes ∈ [8, 15]; FL in the DES
+fdc-program-upi.3.13	BD-149: Statute watch: auto edition review
+fdc-program-upi.3.14	BD-150: Law guard M2 suite and containment
+fdc-program-upi.3.15	BD-151: Cohort engine; survivor witness
+fdc-program-upi.3.16	BD-178: Registry graph and routing in ingest
+fdc-program-upi.3.17	BD-264: Review-then-import; `data import review`
+fdc-program-upi.3.18	BD-152: Care floor and corpus mark
+fdc-program-upi.3.19	BD-153: Space belief on FS-2 synthetic registers
+fdc-program-upi.3.20	BD-154: `cemetery develop\|recognize\|estate` verbs
+fdc-program-upi.3.21	BD-155: Cooler pooling; `cluster synergy`
+fdc-program-upi.3.22	BD-156: Asset wear, card support, decision use
+fdc-program-upi.3.23	BD-157: Envelope-flip proof (G06)
+fdc-program-upi.3.24	BD-158: Diligence game: lemon and sound targets
+fdc-program-upi.3.25	BD-159: `custody trace --late` after outages
+fdc-program-upi.3.26	BD-160: OCR and ASR lane admissions (Sim only)
+fdc-program-upi.3.27	BD-161: FA lab airlock at `a9b50b3e`
+fdc-program-upi.3.28	BD-162: FA slot verbs; `fa reconcile --key`
+fdc-program-upi.3.29	BD-163: `xtask check-fa-verbs` over `fa_verbs.toml`
+fdc-program-upi.3.30	BD-164: `xtask fakey max-len` over FMT-FAKEY-1
+fdc-program-upi.3.31	BD-167: Compiler and FA parity, R4's 22 cases
+fdc-program-upi.3.32	BD-281: Corrections as deltas; `finance correct`
+fdc-program-upi.3.33	BD-165: Bridge cases (14)–(20)
+fdc-program-upi.3.34	BD-166: `xtask fa-head-rehearsal`, weekly from M2
+fdc-program-upi.3.35	BD-168: `finance explain\|compile` linked by key
+fdc-program-upi.3.36	BD-169: Score invariance over 11 policy objects
+fdc-program-upi.3.37	BD-170: `fdcare1:` key draft; 10-year collision run
+fdc-program-upi.3.38	BD-171: Book plans FS-1, FS-2, FS-3, C2
+fdc-program-upi.3.39	BD-172: DECIDE-ACCT-01 registered: lateness, latency
+fdc-program-upi.3.40	BD-173: Layered calibration on misspecified worlds
+fdc-program-upi.3.41	BD-174: Live units: legal misstatements
+fdc-program-upi.3.42	BD-175: Tier-interaction diagnostic
+fdc-program-upi.3.43	BD-176: FrankenSim binary airlock, reduced surfaces
+fdc-program-upi.3.44	BD-177: Optional physics worker, only by ADR
+fdc-program-upi.3.45	BD-179: Entity-resolution audit, run 1
+fdc-program-upi.3.46	BD-180: Workbench: BL-5 + ActPacket (D9)
+fdc-program-upi.3.47	BD-181: Promotion and value-split decisions
+fdc-program-upi.3.48	BD-182: Operations value records
+fdc-program-upi.3.49	BD-183: DECIDE-PRICE-01 record: template-only arm
+fdc-program-upi.3.50	BD-184: DECIDE-FCST-01 record: per-lane power
+fdc-program-upi.3.51	BD-185: Physics and asset records
+fdc-program-upi.3.52	BD-186: Workforce relief record
+fdc-program-upi.3.53	BD-187: Capital records
+fdc-program-upi.3.54	BD-188: [H] Red team attacks the sealer at M2
+fdc-program-upi.3.55	BD-256: Strategic lane: events, budget, tape
+fdc-program-upi.3.56	BD-257: `StrategicReceipt`, three matched arms
+fdc-program-upi.3.57	BD-258: Decision-fidelity admission of surrogates
+fdc-program-upi.3.58	BD-259: Near-perfect ranks, wrong top choice
+fdc-program-upi.3.59	BD-260: High interaction between mechanisms
+fdc-program-upi.3.60	BD-261: Model-discrimination engine
+fdc-program-upi.3.61	BD-262: Acquisition opportunities; `atlas acquire`
+fdc-program-upi.3.62	BD-263: A priced unknown, end to end
+fdc-program-upi.3.63	BD-265: Release and exchange; `data release plan`
+fdc-program-upi.3.64	BD-266: Relations and operator merges
+fdc-program-upi.3.65	BD-267: Routing use qualification; `atlas lane`
+fdc-program-upi.3.66	BD-268: Service specification; `service` verbs
+fdc-program-upi.3.67	BD-269: Price contexts: contract, settlement
+fdc-program-upi.3.68	BD-270: Coupled site resilience
+fdc-program-upi.3.69	BD-271: Mutual aid; `ops aid`, `ops resilience`
+fdc-program-upi.3.70	BD-272: Regional mutual aid under surge, outage
+fdc-program-upi.3.71	BD-273: Worker exposure checks
+fdc-program-upi.3.72	BD-274: Preparation scheduling via `ExposureCheck`
+fdc-program-upi.3.73	BD-275: Estate work packages and remedies
+fdc-program-upi.3.74	BD-276: A damaged sold section, end to end
+fdc-program-upi.3.75	BD-277: TX elected draw, end to end
+fdc-program-upi.3.76	BD-278: Settlement of matured preneed
+fdc-program-upi.3.77	BD-318: ON dated legs, admissibility, parties, policies
+fdc-program-upi.3.78	BD-279: Preneed maturity with residual
+fdc-program-upi.3.79	BD-280: Settlement outputs to FA
+fdc-program-upi.3.80	BD-282: An accounting correction, end to end
+fdc-program-upi.3.81	BD-283: After-tax endpoint; `finance tax-path`
+fdc-program-upi.3.82	BD-317: Identity vault, per-subject keys, erasure
+fdc-program-upi.3.83	BD-284: Recovery checkpoints; `recovery drill\|status`
+fdc-program-upi.3.84	BD-285: Journeys and continuity export
+fdc-program-upi.3.85	BD-286: Restore before acknowledged effects
+fdc-program-upi.3.86	BD-287: Storage provider, real-size layouts
+fdc-program-upi.3.87	BD-288: Suite contract; `suite status`
+fdc-program-upi.3.88	BD-289: Same values, changed axis, end to end
+fdc-program-upi.3.89	BD-290: Conformal radii, calibration contracts
+fdc-program-upi.3.90	BD-291: Calibration windows, regime cells
+fdc-program-upi.3.91	BD-292: Trial estimands: total effect only
+fdc-program-upi.3.92	BD-323: DECIDE-DEMAND-01 diagnostic read
+fdc-program-upi.3.93	BD-324: DECIDE-DEMAND-02 registered: SCI channel mix
+fdc-program-upi.3.94	BD-293: DECIDE-DEMAND-03 read in Sim
+fdc-program-upi.3.95	BD-294: DECIDE-SVC-01, DECIDE-DATA-01 registered
+fdc-program-upi.3.96	BD-295: Law applicability: measurand, scope
+fdc-program-upi.3.97	BD-296: [H] Further M2 OPEN rulings (§39.4)
+fdc-program-upi.3.98	BD-319: Lapse prior: admission and transport
+fdc-program-upi.3.99	BD-320: Preneed and M2 KAT records
+fdc-program-upi.3.100	BD-321: DECIDE-PN-01 record: rank correlation with the Book
+fdc-program-upi.3.101	BD-322: DECIDE-GYM-VALUE-01 pricing row
+fdc-program-upi.3.102	E2E WP-02 · M2: Workspace, toolchain, stack and scope control composed end to end
+fdc-program-upi.3.103	E2E WP-04 · M2: Runtime, the lab harness and the one `Cx` composed end to end
+fdc-program-upi.3.104	E2E WP-07 · M2: Ledger, determinism, forecast registry and tape composed end to end
+fdc-program-upi.3.105	E2E WP-09 · M2: National atlas and demand composed end to end
+fdc-program-upi.3.106	E2E WP-10 · M2: Law editions, coverage, verification and statute watch composed end to end
+fdc-program-upi.3.107	E2E WP-13 · M2: Case, custody, clocks and interlocks composed end to end
+fdc-program-upi.3.108	E2E WP-14 · M2: Operations, the reservation register and A′ composed end to end
+fdc-program-upi.3.109	E2E WP-15 · M2: Assets, fleet and workforce composed end to end
+fdc-program-upi.3.110	E2E WP-16 · M2: Pricing, the FTC Rule and consumer speech composed end to end
+fdc-program-upi.3.111	E2E WP-17 · M2: Cemetery space register and the FS-2 estate composed end to end
+fdc-program-upi.3.112	E2E WP-18 · M2: Preneed, obligations, trusts and care composed end to end
+fdc-program-upi.3.113	E2E WP-19 · M2: Accounting compiler and SimFold composed end to end
+fdc-program-upi.3.114	E2E WP-20 · M2: Airlocks, matdb cards and downstream physics composed end to end
+fdc-program-upi.3.115	E2E WP-21 · M2: Capital, decision cards and diligence composed end to end
+fdc-program-upi.3.116	E2E WP-22 · M2: Gym machinery composed end to end
+fdc-program-upi.3.117	E2E WP-23 · M2: Agent surface and the fresh-agent gate composed end to end
+fdc-program-upi.3.118	E2E WP-24 · M2: FS-1 world family, workbench and decide records composed end to end
+fdc-program-upi.3.119	E2E WP-25 · M2: Authority daemon, `fdcared`, mandates and dual control composed end to end
+fdc-program-upi.3.120	E2E WP-26 · M2: MCP satellite composed end to end
+fdc-program-upi.3.121	E2E WP-27 · M2: FA bridge and Shadow books composed end to end
+fdc-program-upi.3.122	E2E WP-28 · M2: Review, trials, promotion pilots and the M3 records composed end to end
+fdc-program-upi.3.123	E2E WP-30 · M2: T-A: the strategic live-agent lane composed end to end
+fdc-program-upi.3.124	E2E WP-31 · M2: T-B: active evidence acquisition and model discrimination composed end to end
+fdc-program-upi.3.125	E2E WP-32 · M2: T-C: family-service specification and reliability composed end to end
+fdc-program-upi.3.126	E2E WP-33 · M2: T-D: coupled site resilience and regional mutual aid composed end to end
+fdc-program-upi.3.127	E2E WP-34 · M2: T-E: century-scale cemetery stewardship composed end to end
+fdc-program-upi.3.128	E2E WP-35 · M2: T-F: benefits, funding and settlement workbench composed end to end
+fdc-program-upi.3.129	E2E WP-36 · M2: T-G: recovery-ready operations composed end to end
+fdc-program-upi.3.130	E2E WP-37 · M2: T-H: suite contract and evidence exchange composed end to end
+fdc-program-upi.3.131	E2E WP-38 · M2: Decisive demonstrations and the walking skeleton composed end to end
+fdc-program-upi.3.132	BD-189: [H] M2 exit record; allowlist

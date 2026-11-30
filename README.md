@@ -98,8 +98,8 @@ br sync --flush-only         # before committing bead changes
 
 The graph has 417 issues: a program epic, five milestone epics (M0–M4), 324 plan beads (`BD-001`…`BD-324`), a
 shared end-to-end harness and 86 work-package × milestone end-to-end beads. Every plan bead carries its acceptance
-checklist, with unit tests and JSONL-logged e2e scripts. M0 beads have been polished to steady state. M1–M4 are
-polished just before their milestone starts.
+checklist, with unit tests and JSONL-logged e2e scripts. All milestones have been polished to steady state (two or more
+rounds each).
 
 ## Licence
 

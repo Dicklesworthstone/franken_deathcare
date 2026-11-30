@@ -1,0 +1,66 @@
+fdc-program-upi.3.1	BD-137: M2 allowlist row: six crates, `fdcared`, MCP
+fdc-program-upi.3.2	BD-138: Mechanical splits: authz, effects, demand, decide, cards
+fdc-program-upi.3.3	BD-139: `fdcare-authd`: own user, minting, presence
+fdc-program-upi.3.4	BD-140: `fdcared`: region tree and CLI socket
+fdc-program-upi.3.5	BD-141: Mandates and plan lines
+fdc-program-upi.3.6	BD-142: [H] Red team attacks authd
+fdc-program-upi.3.7	BD-143: Scorecard completeness with planted denials
+fdc-program-upi.3.8	BD-144: Dual control, 24 family-persona scenarios
+fdc-program-upi.3.9	BD-145: Mystery-shopper calls before any channel
+fdc-program-upi.3.10	BD-146: Surface freeze for M2
+fdc-program-upi.3.11	BD-147: `fdcare-mcp`: projection, scope, stdio
+fdc-program-upi.3.12	BD-148: Full FS-1: homes ∈ [8, 15]; FL in the DES
+fdc-program-upi.3.13	BD-149: Statute watch: auto edition review
+fdc-program-upi.3.14	BD-150: Law guard M2 suite and containment
+fdc-program-upi.3.15	BD-151: Cohort engine; survivor witness
+fdc-program-upi.3.16	BD-178: Registry graph and routing in ingest
+fdc-program-upi.3.17	BD-264: Review-then-import; `data import review`
+fdc-program-upi.3.18	BD-152: Care floor and corpus mark
+fdc-program-upi.3.19	BD-153: Space belief on FS-2 synthetic registers
+fdc-program-upi.3.20	BD-154: `cemetery develop\|recognize\|estate` verbs
+fdc-program-upi.3.21	BD-155: Cooler pooling; `cluster synergy`
+fdc-program-upi.3.22	BD-156: Asset wear, card support, decision use
+fdc-program-upi.3.23	BD-157: Envelope-flip proof (G06)
+fdc-program-upi.3.24	BD-158: Diligence game: lemon and sound targets
+fdc-program-upi.3.25	BD-159: `custody trace --late` after outages
+fdc-program-upi.3.26	BD-160: OCR and ASR lane admissions (Sim only)
+fdc-program-upi.3.27	BD-161: FA lab airlock at `a9b50b3e`
+fdc-program-upi.3.28	BD-162: FA slot verbs; `fa reconcile --key`
+fdc-program-upi.3.29	BD-163: `xtask check-fa-verbs` over `fa_verbs.toml`
+fdc-program-upi.3.30	BD-164: `xtask fakey max-len` over FMT-FAKEY-1
+fdc-program-upi.3.31	BD-167: Compiler and FA parity, R4's 22 cases
+fdc-program-upi.3.32	BD-281: Corrections as deltas; `finance correct`
+fdc-program-upi.3.33	BD-165: Bridge cases (14)–(20)
+fdc-program-upi.3.34	BD-166: `xtask fa-head-rehearsal`, weekly from M2
+fdc-program-upi.3.35	BD-168: `finance explain\|compile` linked by key
+fdc-program-upi.3.36	BD-169: Score invariance over 11 policy objects
+fdc-program-upi.3.37	BD-170: `fdcare1:` key draft; 10-year collision run
+fdc-program-upi.3.38	BD-171: Book plans FS-1, FS-2, FS-3, C2
+fdc-program-upi.3.39	BD-172: DECIDE-ACCT-01 registered: lateness, latency
+fdc-program-upi.3.40	BD-173: Layered calibration on misspecified worlds
+fdc-program-upi.3.41	BD-174: Live units: legal misstatements
+fdc-program-upi.3.42	BD-175: Tier-interaction diagnostic
+fdc-program-upi.3.43	BD-176: FrankenSim binary airlock, reduced surfaces
+fdc-program-upi.3.44	BD-177: Optional physics worker, only by ADR
+fdc-program-upi.3.45	BD-179: Entity-resolution audit, run 1
+fdc-program-upi.3.46	BD-180: Workbench: BL-5 + ActPacket (D9)
+fdc-program-upi.3.47	BD-181: Promotion and value-split decisions
+fdc-program-upi.3.48	BD-182: Operations value records
+fdc-program-upi.3.49	BD-183: DECIDE-PRICE-01 record: template-only arm
+fdc-program-upi.3.50	BD-184: DECIDE-FCST-01 record: per-lane power
+fdc-program-upi.3.51	BD-185: Physics and asset records
+fdc-program-upi.3.52	BD-186: Workforce relief record
+fdc-program-upi.3.53	BD-187: Capital records
+fdc-program-upi.3.54	BD-188: [H] Red team attacks the sealer at M2
+fdc-program-upi.3.55	BD-256: Strategic lane: events, budget, tape
+fdc-program-upi.3.56	BD-257: `StrategicReceipt`, three matched arms
+fdc-program-upi.3.57	BD-258: Decision-fidelity admission of surrogates
+fdc-program-upi.3.58	BD-259: Near-perfect ranks, wrong top choice
+fdc-program-upi.3.59	BD-260: High interaction between mechanisms
+fdc-program-upi.3.60	BD-261: Model-discrimination engine
+fdc-program-upi.3.61	BD-262: Acquisition opportunities; `atlas acquire`
+fdc-program-upi.3.62	BD-263: A priced unknown, end to end
+fdc-program-upi.3.63	BD-265: Release and exchange; `data release plan`
+fdc-program-upi.3.64	BD-266: Relations and operator merges
+fdc-program-upi.3.65	BD-267: Routing use qualification; `atlas lane`
+fdc-program-upi.3.66	BD-268: Service specification; `service` verbs

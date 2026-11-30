@@ -1,0 +1,52 @@
+fdc-program-upi.4.1	BD-190: M3 allowlist row; FA lab → Shadow binding
+fdc-program-upi.4.10	BD-199: Entity-resolution audit, run 2
+fdc-program-upi.4.11	BD-200: Lane T vs lane O shares in 10 metros
+fdc-program-upi.4.12	BD-201: [H] Timed independent packet reviewers
+fdc-program-upi.4.13	BD-202: Promotion pilot design, one class L2 → L3
+fdc-program-upi.4.14	BD-203: M3 records
+fdc-program-upi.4.15	BD-204: [H] Red team attacks the sealer at M3
+fdc-program-upi.4.16	BD-297: Estate asset graph; `cemetery estate`
+fdc-program-upi.4.17	BD-298: Settlement workbench; `benefits` verbs
+fdc-program-upi.4.18	BD-299: Erasure red team; erase then restore
+fdc-program-upi.4.19	BD-300: Service and acquisition reads
+fdc-program-upi.4.2	BD-191: [H] Freeze `fdcare1:` before the first post
+fdc-program-upi.4.20	BD-301: DECIDE-ESTATE-01, DECIDE-SETTLE-01 registered
+fdc-program-upi.4.21	BD-302: [H] Further M3 OPEN rulings (§39.5)
+fdc-program-upi.4.22	E2E WP-02 · M3: Workspace, toolchain, stack and scope control composed end to end
+fdc-program-upi.4.23	E2E WP-09 · M3: National atlas and demand composed end to end
+fdc-program-upi.4.24	E2E WP-17 · M3: Cemetery space register and the FS-2 estate composed end to end
+fdc-program-upi.4.25	E2E WP-18 · M3: Preneed, obligations, trusts and care composed end to end
+fdc-program-upi.4.26	E2E WP-27 · M3: FA bridge and Shadow books composed end to end
+fdc-program-upi.4.27	E2E WP-28 · M3: Review, trials, promotion pilots and the M3 records composed end to end
+fdc-program-upi.4.28	E2E WP-34 · M3: T-E: century-scale cemetery stewardship composed end to end
+fdc-program-upi.4.29	E2E WP-35 · M3: T-F: benefits, funding and settlement workbench composed end to end
+fdc-program-upi.4.3	BD-192: FA admission at the pin (INT-FA-DC-001)
+fdc-program-upi.4.30	E2E WP-36 · M3: T-G: recovery-ready operations composed end to end
+fdc-program-upi.4.31	BD-205: [H] M3 exit record; allowlist
+fdc-program-upi.4.4	BD-193: Shadow month through the signed outbox
+fdc-program-upi.4.5	BD-194: DECIDE-ACCT-01 read, Shadow month
+fdc-program-upi.4.6	BD-195: Trustee-computed principal fixture for R1
+fdc-program-upi.4.7	BD-196: FS-2 cemetery estate world, 30–80 years
+fdc-program-upi.4.8	BD-197: Staging, recognition object, post-sell-out
+fdc-program-upi.4.9	BD-198: Records reconciliation with a VOI queue
+fdc-program-upi.5.1	BD-206: M4 allowlist row; reconvergence review
+fdc-program-upi.5.10	BD-215: Pooled dispatch or retort class at L3 in Sim
+fdc-program-upi.5.11	BD-216: [H] Red team attacks the sealer at M4
+fdc-program-upi.5.12	BD-303: Estate graph read against scalar m
+fdc-program-upi.5.13	BD-304: Settlement workbench read
+fdc-program-upi.5.14	E2E WP-02 · M4: Workspace, toolchain, stack and scope control composed end to end
+fdc-program-upi.5.15	E2E WP-21 · M4: Capital, decision cards and diligence composed end to end
+fdc-program-upi.5.16	E2E WP-22 · M4: Gym machinery composed end to end
+fdc-program-upi.5.17	E2E WP-23 · M4: Agent surface and the fresh-agent gate composed end to end
+fdc-program-upi.5.18	E2E WP-29 · M4: The FS-3 company tier composed end to end
+fdc-program-upi.5.19	E2E WP-34 · M4: T-E: century-scale cemetery stewardship composed end to end
+fdc-program-upi.5.2	BD-207: FS-3: 4 US books + 1 CAD, 658–695 entities
+fdc-program-upi.5.20	E2E WP-35 · M4: T-F: benefits, funding and settlement workbench composed end to end
+fdc-program-upi.5.21	BD-217: [H] M4 exit record
+fdc-program-upi.5.3	BD-208: FS-3 reduced rung; measured request cost
+fdc-program-upi.5.4	BD-209: Regional books in FA at the current pin
+fdc-program-upi.5.5	BD-210: Pack consolidation citing book certificates
+fdc-program-upi.5.6	BD-211: Whole-chain company receipts
+fdc-program-upi.5.7	BD-212: Company-tier M&A with a frozen rival library
+fdc-program-upi.5.8	BD-213: Fresh-agent gate re-run at M4
+fdc-program-upi.5.9	BD-214: M4 reads: demand skill, forecast, law

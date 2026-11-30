@@ -37,6 +37,7 @@ a parts snapshot, plus the bead conversion.
 | Beads | 2026-11-29 ~14:30–16:30 | [`.beads/issues.jsonl`][issues], [`planning/beads_build/`][bb] | 417 issues and 1,440 edges in `br`; M0 polished to steady state |
 | ODR-08 correction | 2026-11-29 ~17:00 | [`planning/STATE.md`][state] | The licence-rider permission gate was withdrawn (the owner is the licensor); 1,436 edges; 20,746 lines |
 | Repository | 2026-11-29 | [`6d265e8`](https://github.com/Dicklesworthstone/franken_deathcare/commit/6d265e874ae6cb9887b3a5ab7384ababaaa70987) | Private GitHub repository; README, .gitignore, this changelog |
+| Bead polish M1–M4 | 2026-11-29 evening | [`planning/beads_build/`][bb] (`polish_r1_m1*.md` … `polish_r2_m234.md`) | All milestones polished to steady state (M2–M4 round 2 changed 14 of 184); refusal-code cross-check tool reports 0 findings |
 
 ## Evidence base and analysis (2026-11-25 → 2026-11-28)
 
@@ -173,7 +174,17 @@ need to open the plan.
 - `tools/beads_enrich.py` added plan text to 50 thin beads. The `bv` duplicate check returned 20 suggestions, all
   false positives from shared boilerplate.
 - M0 polishing: round 1 touched all 96 M0 beads and added 15 edges. Round 2 changed 3 beads, which is the
-  steady-state signal. M1–M4 are polished just before each milestone starts.
+  steady-state signal.
+- M1–M4 polishing (2026-11-29 evening):
+  - `tools/beads_ac_baseline.py` first added baseline unit and e2e items to 244 beads, which the polishers then
+    replaced with named cases.
+  - M1 round 1 covered 131 beads and added 8 edges. Round 2 settled nine open points and corrected the
+    "Real closed" probe from 308 to 325 in 40 generated e2e beads.
+  - M2 (132 beads, 6 edges) and M3+M4 (52 beads, 24 edges) had round 1 run concurrently.
+  - The M2–M4 round 2 changed 14 of 184 beads, which is the steady-state signal.
+- New checks: `tools/beads_audit.py` reports milestone-order, epic and checklist gaps.
+  `tools/beads_refcheck.py` checks every cited refusal code, name and exit against the Appendix I catalogue
+  (0 findings).
 
 **Closed workstreams**
 
