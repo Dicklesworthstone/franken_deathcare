@@ -2816,7 +2816,17 @@ mod tests {
         assert_eq!(compiled.distribution_targets.len(), 0);
         assert_eq!(compiled.lifts.len(), 5);
         assert_eq!(compiled.analogues.len(), 5);
-        assert_eq!(compiled.kernels.len(), 2);
+        assert_eq!(compiled.kernels.len(), 3);
+        let mut kernel_ids: Vec<&str> = compiled.kernels.iter().map(|k| k.id.as_str()).collect();
+        kernel_ids.sort_unstable();
+        assert_eq!(
+            kernel_ids,
+            vec![
+                "kernel-core-exact",
+                "kernel-det-l02",
+                "kernel-law-preneed-tx",
+            ]
+        );
         assert_eq!(compiled.verbs.len(), 11);
     }
 

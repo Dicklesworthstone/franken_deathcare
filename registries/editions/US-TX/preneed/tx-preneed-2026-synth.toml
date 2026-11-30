@@ -1,0 +1,147 @@
+aggregation = "PerContract"
+id = "US-TX-PRENEED-2026-SYNTH"
+jurisdiction = "US-TX"
+kernel = "kernel-law-preneed-tx"
+topic = "preneed"
+verification = "Synthetic"
+verified_to = "2026-12-31"
+
+[[aspects]]
+kind = "Reserved"
+name = "preneed_refund_approval"
+reference = "RefundApproved"
+
+[[aspects]]
+inputs = "Contract"
+kernel = "kernel-law-preneed-tx"
+kind = "Computable"
+name = "preneed_retention_deposit_cancellation"
+
+[[aspects]]
+kind = "Reserved"
+name = "preneed_trust_withdrawal"
+reference = "TrustWithdrawal"
+
+[[aspects]]
+kind = "Indeterminate"
+name = "tac_7_ch25_implementing_rules"
+reason = "SourceUnread"
+
+[effective]
+from = "2026-01-01"
+
+[[kats]]
+currency = "USD"
+description = "TX $10,000 lump sum: retain $1,000, deposit $9,000; year-3 cancel with $600 earnings refunds $9,300"
+expected_digest = "a03e690a396bbc4d400a2bc451d634331076d6bcff88d4c4d87188cbe9533bfc"
+expected_minor_units = 930000
+kat_id = "KAT-DC-08"
+
+[[kats]]
+currency = "USD"
+description = "TX $10,000 contract installments $1,000/$500/$500 retain $500/$250/$250; first-year cancel floor max(0.90*2,000, 1,000) = $1,800"
+expected_digest = "26f6e872da0f8cc881763ba386ebfd9f2fb1e18490f82ce810c2ffcce26b1ef0"
+expected_minor_units = 180000
+kat_id = "KAT-DC-09"
+
+[[kats]]
+currency = "USD"
+description = "TX $10,000 lump sum seller-solicited cancel with $600 earnings refunds $10,600 (reference receipt)"
+expected_digest = "84dc47fbe9d6453bf7b395e41710610fc5d4546b134d940ea6cc1e2fccc9a44a"
+expected_minor_units = 1060000
+kat_id = "KAT-DC-34"
+
+[meta]
+digest = "0635f9cbef3bc8cf4060aef74294389da48b87c5a4d4af8f8819555e7d75e5f8"
+edit = "generated"
+format = "FMT-EDITION-1"
+owner = "§24.4"
+schema = "fdcare.edition/1"
+
+[[params]]
+effective_from = "2026-01-01"
+name = "deposit_within_days"
+provision = "Tex. Fin. Code §154.253(a) (deposit remainder within 30 days of collection)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+status = "active"
+unit = "days"
+value = 30
+value_kind = "integer"
+
+[[params]]
+den = 10
+effective_from = "2026-01-01"
+name = "first_year_refund_floor_rate"
+num = 9
+provision = "Tex. Fin. Code §154.254(1) (first-year current-payment cancellation floor 90% of paid)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+status = "active"
+unit = "ratio"
+value_kind = "rational"
+
+[[params]]
+den = 10
+effective_from = "2026-01-01"
+name = "max_retention_rate"
+num = 1
+provision = "Tex. Fin. Code §154.252 (10% of total contract price)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+status = "active"
+unit = "ratio"
+value_kind = "rational"
+
+[[params]]
+den = 2
+effective_from = "2026-01-01"
+name = "per_payment_retention_rate"
+num = 1
+provision = "Tex. Fin. Code §154.252 (up to 1/2 of each payment collected)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+status = "active"
+unit = "ratio"
+value_kind = "rational"
+
+[[params]]
+den = 2
+effective_from = "2026-01-01"
+name = "purchaser_cancel_earnings_share"
+num = 1
+provision = "Tex. Fin. Code §154.155(d) (purchaser cancellation receives 1/2 of earnings)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+status = "active"
+unit = "ratio"
+value_kind = "rational"
+
+[[params]]
+den = 1
+effective_from = "2026-01-01"
+name = "seller_solicited_earnings_share"
+num = 1
+provision = "Tex. Fin. Code §154.155(e) (seller-solicited cancellation refunds all paid + all earnings)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+status = "active"
+unit = "ratio"
+value_kind = "rational"
+
+[rounding_sites]
+earnings_share = "HalfEven"
+first_year_floor = "HalfEven"
+payment_retention = "HalfEven"
+retention_cap = "HalfEven"
+
+[[sources]]
+anchor = "E249"
+citation = "Tex. Fin. Code ch. 154"
+fetched = "2026-11-30"
+section = "Secs. 154.155(a)-(f), 154.251-154.254"
+source_hash = "cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+
+[status]
+kind = "InForce"
