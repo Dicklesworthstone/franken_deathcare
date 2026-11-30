@@ -15,7 +15,7 @@
 
 ## Owns and Does Not Own
 
-- **Owns:** `fdcare-sealer` binary (`serve`, `doctor`, `health`), `FMT-SEALER-1` Unix-socket frame server (client
+- **Owns:** `fdcare-sealer` binary (`serve`, `doctor`, `health`, `decedent-gen`), `FMT-SEALER-1` Unix-socket frame server (client
   socket `0660` group `fdcare` and admin socket `0600` sealer uid only), isolated peer-uid FFI (`SO_PEERCRED` on
   Linux, `getpeereid` on macOS — the sole `unsafe` call in the crate), `G-SEAL` separation enforcement (`618`),
   state directory (`0700`), opaque M0 episode handles, M0 `HumanAct` `Pending` stub, deterministic Sim synthetic

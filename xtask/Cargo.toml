@@ -13,6 +13,9 @@ name = "xtask"
 path = "src/main.rs"
 
 # T layer (plan §30.4–§30.5): tooling and verification runner; never a production dependency.
-# Depends only on S0 `fdcare-core` (std-only) so workspace and registry checks run with zero external crates.
+# Links only std-only workspace crates (`fdcare-core`, `fdcare-ledger`, `fdcare-world`; zero
+# external crates, zero `asupersync`, never `fdcare-sealer` which runs out-of-process per INV-P1).
 [dependencies]
 fdcare-core.workspace = true
+fdcare-ledger.workspace = true
+fdcare-world.workspace = true

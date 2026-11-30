@@ -13,6 +13,7 @@ pub mod scope;
 pub mod stack;
 pub mod toml_lite;
 pub mod workspace;
+pub mod wp14;
 
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,7 @@ use crate::stack::{execute_check_closure_subcommand, execute_check_cx_subcommand
 use crate::workspace::{
     CheckFailure, check_deps, check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
 };
+use crate::wp14::execute_wp14_subcommand;
 
 /// Execute an `xtask` CLI invocation and return its process exit code (never 1; plan §S10).
 pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
@@ -79,6 +81,7 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
             run_captured_subcommand(execute_check_lifts_subcommand(&args[1..], repo_root))
         }
         "lab-run" => run_captured_subcommand(execute_lab_run_subcommand(&args[1..], repo_root)),
+        "wp14-m0" => run_captured_subcommand(execute_wp14_subcommand(&args[1..], repo_root)),
         "stack" => run_stack_cli(&args[1..], repo_root),
         "check-toolchain" => report_result(check_toolchain(repo_root).map(|r| {
             println!(

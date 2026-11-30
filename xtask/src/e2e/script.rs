@@ -1336,6 +1336,252 @@ pub fn lab_run_e2e_script() -> Script {
     }
 }
 
+/// Offline `e2e:wp-14-m0` composed end-to-end script (`fdc-program-upi.1.92`, WP-14 M0):
+/// composes real landed crates end to end over a shared isolated Sim sandbox (`sim-wp14-m0-001`,
+/// seed `51`, zero mocks, zero network, zero PII):
+/// 1. `bd052-decedent-gen`: out-of-process `fdcare-sealer decedent-gen` (`INV-P1`) emits
+///    `wp14/decedents.fdsb` (`FMT-SYNDEC-BATCH-1`, ids and counts only).
+/// 2. `bd051-ops-known-answers`: `fdcare-world::ops` consumes `wp14/decedents.fdsb`, schedules
+///    those live synthetic cases, verifies all `GATE-OPS-01` known answers (`KA-DC-1`, `KA-DC-30`,
+///    FS-1 cooler, Erlang-A, `KA-DC-27`, `KA-DC-28`, `KA-DC-31`, FL trust), and writes
+///    `wp14/ops-gate-01.json`.
+/// 3. `bd008-authz-packet-handoff`: `fdcare-world::authz` consumes `wp14/decedents.fdsb` and
+///    `wp14/ops-gate-01.json` over live `registries/{reserved_acts,interlocks}.toml`, preparing a
+///    non-minting `ActPacketDraft` (`DispositionReleased` / `retort`) to `wp14/act-packet.json`.
+/// 4. `bd031-ledger-register-and-replay`: `fdcare-ledger` commits all three artifacts into a real
+///    on-disk filesystem `Store` across `Custody`/`Reservation`/`Effect` with cross-cell deps,
+///    cold-reopens from disk, verifies all chains, and runs bit-identical dual replay to
+///    `wp14/ledger-replay.json`.
+/// 5. Negative & hard-rule probes: `152` (`CapabilityMismatch`), `153` (`InfeasibleItinerary`),
+///    `215` (planted name field refused by `fdcare-sealer`), `340` (`ReservedActByAgent`), and
+///    `325` (`Real closed`).
+#[must_use]
+pub fn wp14_m0_e2e_script() -> Script {
+    let decedents_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/sealer_boundary", JsonValue::str("out_of_process")))
+        .and_then(|e| e.with_json_path("/format", JsonValue::str("FMT-SYNDEC-BATCH-1")))
+        .and_then(|e| e.with_json_path("/count", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/audit_zero_pii", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp14/decedents.fdsb".to_owned())))
+        .expect("wp14-m0 decedent-gen expectation is well-formed");
+
+    let ops_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate_id", JsonValue::str("GATE-OPS-01")))
+        .and_then(|e| e.with_json_path("/decedents_consumed", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/synthetic_cases_scheduled", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/ka_dc_1_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/ka_dc_30_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/fs1_cooler_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/erlang_a_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/ka_dc_27_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/ka_dc_28_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/ka_dc_31_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/fl_trust_ok", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp14/ops-gate-01.json".to_owned())))
+        .expect("wp14-m0 ops expectation is well-formed");
+
+    let authz_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/mints_human_act", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/act_id", JsonValue::str("DispositionReleased")))
+        .and_then(|e| e.with_json_path("/jurisdiction", JsonValue::str("US-TX")))
+        .and_then(|e| e.with_json_path("/stage", JsonValue::str("retort")))
+        .and_then(|e| e.with_json_path("/resolved_indeterminate", JsonValue::Bool(false)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp14/act-packet.json".to_owned())))
+        .expect("wp14-m0 authz expectation is well-formed");
+
+    let ledger_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/records_committed", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/verified_records", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/replayed_records", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/cells_verified", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/chain_audit_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/cold_replay_bit_identical", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp14/ledger-replay.json".to_owned())))
+        .expect("wp14-m0 ledger expectation is well-formed");
+
+    let refuse_152_expect = Expect::ok()
+        .with_exit(3)
+        .with_refusal(RefusalCode::from_u16(152))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str("fdcare ops capacity show --class C"),
+            )
+        })
+        .expect("wp14-m0 152 expectation is well-formed");
+
+    let refuse_153_expect = Expect::ok()
+        .with_exit(3)
+        .with_refusal(RefusalCode::from_u16(153))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/slot_deficit", JsonValue::Int(1)))
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str("fdcare ops card <cand> --witness"),
+            )
+        })
+        .expect("wp14-m0 153 expectation is well-formed");
+
+    let refuse_215_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(215))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str(
+                    "write the `TenantDecedentKey` only; personal data stay in the tenant vault (INV-P10)",
+                ),
+            )
+        })
+        .expect("wp14-m0 215 expectation is well-formed");
+
+    let refuse_340_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(340))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/act_id", JsonValue::str("DispositionReleased")))
+        .and_then(|e| {
+            e.with_json_path(
+                "/refusal_fix",
+                JsonValue::str("fdcare act packet Unit DispositionReleased"),
+            )
+        })
+        .expect("wp14-m0 340 expectation is well-formed");
+
+    let refuse_325_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(325))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("fdcare world list")))
+        .expect("wp14-m0 325 expectation is well-formed");
+
+    Script {
+        name: "wp-14-m0".to_owned(),
+        description: "WP-14 M0 composed e2e: BD-052 sealer decedents -> BD-051 GATE-OPS-01 ops -> BD-008 authz packet -> BD-031 ledger cold replay + 152/153/215/340/325 refusals".to_owned(),
+        world_id: "sim-wp14-m0-001".to_owned(),
+        seed: 51,
+        steps: vec![
+            Step::new(
+                "bd052-decedent-gen",
+                vec![
+                    "xtask".to_owned(),
+                    "wp14-m0".to_owned(),
+                    "decedent-gen".to_owned(),
+                    "--count".to_owned(),
+                    "4".to_owned(),
+                    "--out".to_owned(),
+                    "wp14/decedents.fdsb".to_owned(),
+                ],
+                decedents_expect,
+            ),
+            Step::new(
+                "bd051-ops-known-answers",
+                vec![
+                    "xtask".to_owned(),
+                    "wp14-m0".to_owned(),
+                    "ops-gate".to_owned(),
+                    "--decedents".to_owned(),
+                    "wp14/decedents.fdsb".to_owned(),
+                    "--out".to_owned(),
+                    "wp14/ops-gate-01.json".to_owned(),
+                ],
+                ops_expect,
+            ),
+            Step::new(
+                "bd008-authz-packet-handoff",
+                vec![
+                    "xtask".to_owned(),
+                    "wp14-m0".to_owned(),
+                    "authz-packet".to_owned(),
+                    "--decedents".to_owned(),
+                    "wp14/decedents.fdsb".to_owned(),
+                    "--ops".to_owned(),
+                    "wp14/ops-gate-01.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp14/act-packet.json".to_owned(),
+                ],
+                authz_expect,
+            ),
+            Step::new(
+                "bd031-ledger-register-and-replay",
+                vec![
+                    "xtask".to_owned(),
+                    "wp14-m0".to_owned(),
+                    "ledger-commit".to_owned(),
+                    "--decedents".to_owned(),
+                    "wp14/decedents.fdsb".to_owned(),
+                    "--ops".to_owned(),
+                    "wp14/ops-gate-01.json".to_owned(),
+                    "--packet".to_owned(),
+                    "wp14/act-packet.json".to_owned(),
+                    "--ledger-dir".to_owned(),
+                    "wp14/ledger".to_owned(),
+                    "--out".to_owned(),
+                    "wp14/ledger-replay.json".to_owned(),
+                ],
+                ledger_expect,
+            ),
+            Step::new(
+                "neg-bd051-capability-mismatch-152",
+                vec![
+                    "xtask".to_owned(),
+                    "wp14-m0".to_owned(),
+                    "refuse-152".to_owned(),
+                ],
+                refuse_152_expect,
+            ),
+            Step::new(
+                "neg-bd051-infeasible-itinerary-153",
+                vec![
+                    "xtask".to_owned(),
+                    "wp14-m0".to_owned(),
+                    "refuse-153".to_owned(),
+                ],
+                refuse_153_expect,
+            ),
+            Step::new(
+                "neg-bd052-planted-pii-name-215",
+                vec![
+                    "xtask".to_owned(),
+                    "wp14-m0".to_owned(),
+                    "decedent-gen".to_owned(),
+                    "--count".to_owned(),
+                    "1".to_owned(),
+                    "--planted-name".to_owned(),
+                ],
+                refuse_215_expect,
+            ),
+            Step::new(
+                "hard-rule-reserved-act-by-agent-340",
+                vec![
+                    "xtask".to_owned(),
+                    "wp14-m0".to_owned(),
+                    "refuse-340".to_owned(),
+                ],
+                refuse_340_expect,
+            ),
+            Step::new(
+                "hard-rule-real-lane-closed-325",
+                vec![
+                    "xtask".to_owned(),
+                    "wp14-m0".to_owned(),
+                    "refuse-325".to_owned(),
+                ],
+                refuse_325_expect,
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -1347,6 +1593,7 @@ pub fn registered_scripts() -> Vec<Script> {
         scope_checks_e2e_script(),
         stack_drift_e2e_script(),
         workspace_checks_e2e_script(),
+        wp14_m0_e2e_script(),
     ];
     scripts.sort_by(|a, b| a.name.cmp(&b.name));
     scripts

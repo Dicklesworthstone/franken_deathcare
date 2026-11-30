@@ -1701,6 +1701,8 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "fdcare-core",
+ "fdcare-ledger",
+ "fdcare-world",
 ]
 
 [[package]]

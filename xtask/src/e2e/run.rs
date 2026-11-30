@@ -308,6 +308,16 @@ pub fn run_script(
     })?;
 
     let sandbox = SealedWorldSandbox::create(&log_dir, &script.name, &world_id, seed)?;
+    let needs_sealer = script.steps.iter().any(|s| {
+        s.argv.first().map(String::as_str) == Some("fdcare-sealer")
+            || (s.argv.first().map(String::as_str) == Some("xtask")
+                && s.argv.get(1).map(String::as_str) == Some("wp14-m0"))
+    });
+    let sealer_bin = if needs_sealer {
+        crate::wp14::resolve_or_build_fdcare_sealer_bin(repo_root).ok()
+    } else {
+        None
+    };
     let test_id = script.test_id();
     let ctx = StepContext {
         repo_root,
@@ -317,6 +327,7 @@ pub fn run_script(
         world_id: &world_id,
         seed,
         opts,
+        sealer_bin: sealer_bin.as_deref(),
     };
     let mut step_records = Vec::with_capacity(script.steps.len());
 
@@ -452,6 +463,7 @@ struct StepContext<'a> {
     world_id: &'a str,
     seed: u64,
     opts: &'a RunOptions,
+    sealer_bin: Option<&'a Path>,
 }
 
 fn execute_single_step(
@@ -530,8 +542,14 @@ fn execute_single_step(
     }
 
     // 2. Spawn command inside network-denied & sealed-truth-isolated sandbox.
-    let exec_out =
-        run_isolated_command(repo_root, sandbox, &step.argv, step.stdin.as_deref(), opts)?;
+    let exec_out = run_isolated_command(
+        repo_root,
+        sandbox,
+        &step.argv,
+        step.stdin.as_deref(),
+        opts,
+        ctx.sealer_bin,
+    )?;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     let envelope_digest =
@@ -960,11 +978,12 @@ fn run_isolated_command(
     argv: &[String],
     stdin: Option<&[u8]>,
     opts: &RunOptions,
+    sealer_bin: Option<&Path>,
 ) -> Result<ExecOutput, HarnessError> {
     match argv[0].as_str() {
         "xtask" => {
             if let Some(bin) = resolve_xtask_binary(opts) {
-                return spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin);
+                return spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, sealer_bin);
             }
             Ok(run_xtask_inproc_fallback(
                 repo_root,
@@ -975,11 +994,17 @@ fn run_isolated_command(
         }
         "fdcare" => {
             let bin = resolve_fdcare_binary(repo_root, opts);
-            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin)
+            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, sealer_bin)
         }
         "fdcare-sealer" | "fdcare-ingest" => {
-            let bin = resolve_workspace_binary(repo_root, &argv[0]);
-            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin)
+            let bin = if argv[0] == "fdcare-sealer"
+                && let Some(p) = sealer_bin
+            {
+                p.to_path_buf()
+            } else {
+                resolve_workspace_binary(repo_root, &argv[0])
+            };
+            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, sealer_bin)
         }
         other => Err(HarnessError::Violation(ScriptViolation {
             refusal_code: "FDCARE-REF-524",
@@ -1069,6 +1094,7 @@ fn spawn_os_process(
     allowlisted_bin: &Path,
     args: &[String],
     stdin: Option<&[u8]>,
+    sealer_bin: Option<&Path>,
 ) -> Result<ExecOutput, HarnessError> {
     let mut cmd = build_sandboxed_command(allowlisted_bin, args, &sandbox.sealed_dir);
     cmd.current_dir(repo_root)
@@ -1102,6 +1128,9 @@ fn spawn_os_process(
         .env("FDCARE_SEED", sandbox.seed.to_string())
         .env("FDCARE_WORLD_DIR", &sandbox.public_dir)
         .env("FDCARE_SEALER_SCORES", &sandbox.sealer_scores_path);
+    if let Some(sealer_path) = sealer_bin {
+        cmd.env("FDCARE_SEALER_BIN", sealer_path);
+    }
 
     let mut child = cmd.spawn().map_err(|e| HarnessError::Io {
         path: allowlisted_bin.display().to_string(),
@@ -1388,6 +1417,20 @@ fn run_xtask_inproc_fallback(
         "lab-run" => {
             let (exit_code, stdout, stderr) =
                 crate::lab::execute_lab_run_subcommand_with_net_denied(&args[1..], repo_root, true);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "wp14-m0" => {
+            let (exit_code, stdout, stderr) = crate::wp14::execute_wp14_subcommand_in_sandbox(
+                &args[1..],
+                repo_root,
+                &sandbox.public_dir,
+                &sandbox.world_id,
+                sandbox.seed,
+            );
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),
