@@ -1,0 +1,14 @@
+# Gate record for GATE-SCORE-01 (plan §10.6–§10.8, §34.3, App. D.16; BD-219).
+
+[gate]
+id = "GATE-SCORE-01"
+version = 1
+milestone = "M0"
+owner = "§10.8"
+bead = "fdc-program-upi.1.66"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo test -j 1 -p fdcare-ledger --lib score:: && cargo test -j 1 -p fdcare-ledger --doc score && cargo test -j 1 -p fdcare-ledger --test gate_score_01"
+log_path = "target/test-logs/score-01.jsonl"
+arithmetic = "clipping_counterexample(p=0.0001,floor=0.01): q=0->0.000460517 (460517 nanonats) vs truth->0.000560512 (560512 nanonats), unrestricted_q0_and_truth_refused_228=2/2 (exit 3), binary_and_multi_outcome_min_mass_228=passed (p, 1-p, and all k outcomes checked before resolution), post_resolution_clip_refused_228=passed, philox_proptest_trials=2500 (2000 log + 500 Brier: 0 admitted out-of-domain, 100% resolved values pass through unchanged, 100% post-resolution +/-1 modifications refused 228), sealed_compile_fail_doctests=3 (E0451, E0599, E0451) + 1 positive control, appendix_d16_byte_identical=true (IS_0.2=23, WIS=2.867, KA-DC-50 SE 15 vs 13 = 13% lower, quiet 63 vs 7 = 89% lower), selection_fixture=pass (6 public + 4 void/suppressed, hidden all-county truth -0.150 strictly inside Manski bounds [-0.250,+0.550], unqualified/all-county refused 229 exit 3, shared_void_mask persistence verified across all authors), source_lint=0_f64_0_f32_0_clamp_0_saturating"
+licenses = "ExactFixtures over clipping_counterexample (0.000460517 vs 0.000560512 in pure i128 femtonat/nanonat fixed-point), binary and multi-outcome KATs separating P(event) from P(observed outcome), registration_below_min_mass_refuses_228_before_resolution (exit 3 + catalog fix hint), exact rational CRPS/IS_0.2/WIS/PIT/KA-DC-50, byte-identical Appendix D.16 regeneration against planning/plan_parts/PA_appendices_ABCDG.md, and selection/shared-void-mask wording enforcement (229 exit 3); CompileFailDoctest proving ResolvedScore and RegisteredEventForecast are sealed with zero clamp/clip/saturate methods; PropertyUnderGenerator over 2,000 Philox4x32-10 trials proving zero out-of-domain admissions and unchanged post-resolution score pass-through; SourceLint proving zero float/clamp/saturating operations in production score.rs."

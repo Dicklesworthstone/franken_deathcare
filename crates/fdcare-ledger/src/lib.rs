@@ -23,5 +23,6 @@ pub mod ledger;
 pub mod registers;
 pub mod replay;
 pub mod scalar;
+pub mod score;
 pub mod tape;
 pub mod witness;

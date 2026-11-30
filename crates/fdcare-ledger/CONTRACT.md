@@ -10,11 +10,11 @@
   exclusively through a `Store` trait implemented in layer E (`fdcare-runtime`). `#![forbid(unsafe_code)]`, zero
   `serde`, zero `asupersync`.
 - **Closure:** `main`.
-- **Unlock:** `M0` (BD-002 shell; populated by BD-012, BD-031, BD-032, BD-033, BD-034, BD-042, BD-220).
+- **Unlock:** `M0` (BD-002 shell; populated by BD-012, BD-031, BD-032, BD-033, BD-034, BD-042, BD-219, BD-220).
 
 ## Owns and Does Not Own
 
-- **Owns:** `cas`, `ledger`, `witness`, `replay`, `scalar`, `forecast`, `tape` (spine §S9).
+- **Owns:** `cas`, `ledger`, `witness`, `replay`, `scalar`, `score`, `forecast`, `tape` (spine §S9).
 - **Does not own:** Direct OS filesystem/socket I/O (`fdcare-runtime` implements `Store`), async runtime
   (`fdcare-runtime`), domain world rules (`fdcare-world`, `fdcare-law`), sealed truth (`fdcare-sealer`, `CELL-GYM`),
   or CLI verbs (`fdcare-cli`).
@@ -118,6 +118,19 @@
       (`evaluate_upper_bound`, `evaluate_interval_bound`, `BoundCheckOutcome`), `ScalarIsaSnapshot`,
       `execute_golden_scalar_corpus`, `run_scalar_decoder_fuzz`, `CrossIsaStatus`, `GateScalar01Report`,
       `evaluate_gate_scalar_01`, `parse_kernels_toml_host_isas`, `current_host_isa`.
+  - `fdcare-ledger::score` (`BD-219`, `GATE-SCORE-01`, §10.6–§10.8, App. D.16, pure `i128` fixed-point &
+    `ExactRational` arithmetic, zero floats):
+    - `AdmissibleDomain::{EventLog, EventBrier}`, sealed `RegisteredEventForecast` (enforcing `min_mass` on every
+      admissible outcome — both `p` and `1 - p` for binary — before resolution; refuses `228 ScoreOutsideLossSpan`,
+      exit `3`), sealed `ResolvedScore` (zero `clamp`/`clip`/`saturate` methods, enforced by `compile_fail` doctests),
+      `score_registered_event` (separating `P(event)` from `P(observed outcome)`), `verify_unclipped_post_resolution`
+      (`UnclippedScoreReceipt`, refusing any post-resolution clip/modification with `228`),
+      `refuse_post_resolution_clipped_log_score`, pure `i128` `neg_ln_femto`/`neg_ln_nanos`,
+      `evaluate_clipping_counterexample_witness` (`0.000460517` vs `0.000560512`), exact rational
+      `score_interval_exact` (`IS_0.2 = 23`), `score_wis_exact` (`WIS = 2.867`), `score_crps_empirical_exact`,
+      `compute_randomized_pit_exact`, `evaluate_decision_value_ka_dc_50`, byte-identical
+      `render_appendix_d16_markdown`, and selection/shared-void-mask audit (`audit_selection_cohort`,
+      `validate_selection_skill_statement`, `evaluate_shared_void_mask_cohort`, enforcing `229 SkillClaimWording`).
 - **Planned later M0 modules (BD-034, BD-042):** frozen format goldens and witnessed SCI KPI-vector registration.
 - **Determinism class:** `Exact` / `BitwisePortable` hash-chain, Merkle CAS, OPJ, and replay serialization using
   lifted BLAKE3 (`L-01`).
@@ -176,6 +189,11 @@
   BEFORE allocating; malformed/NaN bounds refuse `248` before any comparison and never reach `Met`. Under `OPEN-DET-2`,
   listing 1 ISA records cross-ISA absence and selects `DeterministicPerIsa` while every other clause still blocks;
   listing 2 ISAs requires bit-identical fixture digests across both real ISA executions to select `BitwisePortable`.
+- **Scoring domain & no-clip-after-resolution (`GATE-SCORE-01`, `BD-219`):** Log-score forecasts with any
+  admissible outcome mass `< min_mass` refuse `228` before resolution; resolved scores are sealed and never
+  clipped, clamped, or saturated downstream (verified across 2,500 Philox4x32-10 trials + source lint + `compile_fail`
+  doctests); Appendix D.16 regenerates byte-identical from §10.6 scorers; selection bounds and `"on eligible public cells"`
+  wording (`229`) persist under shared void masks.
 - **Layer invariant (§30.5):** Zero direct `asupersync` imports; I/O only through `Store`.
 
 ## Refusals with Exit and Fix
@@ -272,6 +290,9 @@
   invariance under Philox4x32-10 (`L-03`) seeds, and both 1-ISA (`OPEN-DET-2` `DeterministicPerIsa`) and 2-ISA
   (`BitwisePortable`) gate configurations (`ADR-LEDGER-10`); it makes no claim about unlisted third architectures
   until their real-ISA golden snapshot is executed and verified.
+- `GATE-SCORE-01` (`BD-219`) certifies exact fixed-point/rational scoring domain admission (`228`), zero
+  post-resolution clipping/saturation, byte-identical Appendix D.16 regeneration, and selection/shared-void-mask
+  wording (`229`); it makes no claim about all-county forecasting skill where any cell is void/suppressed.
 - Direct-identifier ingress scanning is a defense-in-depth register guard and does not certify statistical
   anonymization (which requires a recorded re-identification assessment per `ADR-LEDGER-06`).
 
@@ -287,7 +308,7 @@
 
 - **Verbs:** None directly (library crate; surfaced by `fdcare-cli` ledger/tape/replay verbs in BD-058).
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-LEDGER-01`, `GATE-ANCHOR-01`,
-  `GATE-TAPE-01`, `GATE-SCALAR-01`, `GATE-AS-RUN-01(a)`.
+  `GATE-TAPE-01`, `GATE-SCORE-01`, `GATE-SCALAR-01`, `GATE-AS-RUN-01(a)`.
 
 ## Split or Retirement Condition
 
