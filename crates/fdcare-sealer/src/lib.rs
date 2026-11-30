@@ -10,6 +10,7 @@
 #![deny(unsafe_code)]
 
 pub mod crc32c;
+pub mod decedent_gen;
 pub mod frame;
 pub mod peer_cred;
 pub mod protocol;

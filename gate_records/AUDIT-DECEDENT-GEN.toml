@@ -1,0 +1,21 @@
+# Audit gate record for audit:decedent-gen (plan §9.3–§9.4, §26.6–§26.7, OPEN-GYM-9, ADR-LEDGER-10; BD-052).
+
+[gate]
+id = "AUDIT-DECEDENT-GEN"
+version = 1
+milestone = "M0"
+owner = "§26.6"
+bead = "fdc-program-upi.1.54"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo clippy -j 1 -p fdcare-sealer --all-targets -- -D warnings && cargo test -j 1 -p fdcare-sealer"
+log_path = "target/test-logs/decedent-gen.jsonl"
+inputs_digest = "3a46339e6a7e625cb83bde2d008b329130bca82ef58c6711fcec367562e9405c"
+corpus_output_digest = "ae85c0dd83e35f132ee759baa9f6d1516a5c655d70a593ece041ef120f76102c"
+source_digests = [
+  "crates/fdcare-sealer/src/decedent_gen.rs:blake3=f3c89686c7f6539d9a2a7b281e0435e890b1a030cd2d20eada52ecc819561476",
+  "crates/fdcare-core/src/lift/hash.rs:blake3=492737c5d5ea27d9eb1df1e168ff0eb180e1b456de990d883427614dfdaa9bb8",
+  "crates/fdcare-core/src/lift/philox.rs:blake3=8aeac74642b96d09981648590037364359f80866cf09c607897cd4bae0ffbfc5",
+]
+arithmetic = "seeds_audited=1000 (0..1000 via L-03 Philox4x32-10, 4 records/seed), records_audited=4000, allowlisted_fields=11 (opaque S0 ids, AnchorRef, and CountCell counts only), name_fields_emitted=0, date_fields_emitted=0, t3_fields_emitted=0, relationship_fields_emitted=0, unallowlisted_fields_emitted=0, free_text_fields_emitted=0, sealed_key_leaks=0, id_collisions=0 (across all 7 key/id spaces), byte_identical_replays_passed=1000/1000 (two independent runs yield identical corpus_output_digest=ae85c0dd83e35f132ee759baa9f6d1516a5c655d70a593ece041ef120f76102c), planted_negatives_killed=9/9 in sweep (name=215, surname=215, dob=215, death_date=215, t3_obituary=257, relationship_to_interred=472, unallowlisted=215, free_text_anchor=215, world_decedent_key=618) plus 23 extra integration negative checks, compile_fail_doctests=4/4 (3x E0609 missing name/birth_date/world_key fields + 1x E0277 no From<&str>), layer_b_std_and_s0_only=true, unit_tests=15/15, integration_tests=5/5"
+licenses = "PropertyUnderGenerator over L-03 Philox4x32-10 seeds 0..1000 (4,000 synthetic decedent records) paired with ExactFixtures for all forbidden field categories (215/248/257/472/618) and pinned CompileFail doctests (E0609/E0277); zero names, calendar dates, T3 attributes, relationship-to-interred fields, free text, or WorldDecedentKey leakage, with inputs_digest, corpus_output_digest, and L-01/L-03/module BLAKE3 source digests recorded verbatim (ADR-LEDGER-10)."
