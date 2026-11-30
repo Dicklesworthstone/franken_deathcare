@@ -2463,7 +2463,7 @@ pub struct DialectRow {
 /// Registration status of a column imported through a [`DialectRow`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ColumnRegistration {
-    Registered(TaggedQty),
+    Registered(Box<TaggedQty>),
     Unregistered {
         source: String,
         column: String,
@@ -2516,11 +2516,11 @@ impl DialectRow {
             });
         }
         let value = ExactQty::parse_decimal(raw_decimal, unit)?;
-        Ok(ColumnRegistration::Registered(TaggedQty {
+        Ok(ColumnRegistration::Registered(Box::new(TaggedQty {
             value,
             kind,
             support,
-        }))
+        })))
     }
 }
 
@@ -2528,7 +2528,7 @@ impl ColumnRegistration {
     /// Extract the combinable [`TaggedQty`], refusing `100 UnregisteredUnit` if unregistered.
     pub fn require_registered(self) -> Result<TaggedQty, UnitRefusal> {
         match self {
-            Self::Registered(q) => Ok(q),
+            Self::Registered(q) => Ok(*q),
             Self::Unregistered {
                 source,
                 column,
