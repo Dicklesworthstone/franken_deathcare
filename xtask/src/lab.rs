@@ -48,6 +48,20 @@ pub fn lab_run_usage() -> String {
 /// Execute `xtask lab-run <args...>` and return `(exit_code, stdout, stderr)`.
 #[must_use]
 pub fn execute_lab_run_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
+    execute_lab_run_subcommand_with_net_denied(args, repo_root, false)
+}
+
+/// Execute `xtask lab-run <args...>` with an explicit offline-sandbox posture (`force_net_denied`).
+///
+/// Used by `xtask e2e`'s in-process fallback so both in-process and OS-sandboxed `e2e:lab-run`
+/// steps consistently propagate `FDCARE_E2E_NET_DENIED=1` and explicitly record
+/// `sec_variant = "offline_net_denied"` + `skipped = ["sec_e_loopback_positive_control"]`.
+#[must_use]
+pub fn execute_lab_run_subcommand_with_net_denied(
+    args: &[String],
+    repo_root: &Path,
+    force_net_denied: bool,
+) -> (i32, String, String) {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         return (0, lab_run_usage(), String::new());
     }
@@ -63,11 +77,13 @@ pub fn execute_lab_run_subcommand(args: &[String], repo_root: &Path) -> (i32, St
         }
     };
 
-    let output = match Command::new(&bin)
-        .args(args)
-        .current_dir(repo_root)
-        .output()
-    {
+    let mut cmd = Command::new(&bin);
+    cmd.args(args).current_dir(repo_root);
+    if force_net_denied {
+        cmd.env("FDCARE_E2E_NET_DENIED", "1");
+    }
+
+    let output = match cmd.output() {
         Ok(out) => out,
         Err(err) => {
             return (

@@ -100,6 +100,16 @@ fn cli_xtask_lab_run_executes_all_suites_and_repeatable_trace_digest() {
     assert_eq!(obj.get("total_runs"), Some(&JsonValue::Int(12)));
     assert_eq!(obj.get("passed_runs"), Some(&JsonValue::Int(12)));
     assert_eq!(obj.get("failed_runs"), Some(&JsonValue::Int(0)));
+    assert_eq!(
+        obj.get("sec_variant").and_then(JsonValue::as_str),
+        Some("full"),
+        "standalone xtask lab-run (no net-denied sandbox) must report sec_variant=full"
+    );
+    assert_eq!(
+        obj.get("skipped").and_then(JsonValue::as_array),
+        Some([].as_slice()),
+        "full sec run must have an empty skipped list"
+    );
     assert!(
         obj.get("batch_digest")
             .and_then(JsonValue::as_str)
@@ -117,6 +127,13 @@ fn cli_xtask_lab_run_executes_all_suites_and_repeatable_trace_digest() {
         assert_eq!(r.get("verdict").and_then(JsonValue::as_str), Some("pass"));
         assert_eq!(r.get("quiescent"), Some(&JsonValue::Bool(true)));
         assert_eq!(r.get("oracle_count"), Some(&JsonValue::Int(12)));
+        if r.get("suite").and_then(JsonValue::as_str) == Some("sec") {
+            assert_eq!(r.get("sec_variant").and_then(JsonValue::as_str), Some("full"));
+            assert_eq!(r.get("skipped").and_then(JsonValue::as_array), Some([].as_slice()));
+        } else {
+            assert_eq!(r.get("sec_variant"), Some(&JsonValue::Null));
+            assert_eq!(r.get("skipped").and_then(JsonValue::as_array), Some([].as_slice()));
+        }
         assert!(
             r.get("trace_digest")
                 .and_then(JsonValue::as_str)
@@ -236,10 +253,18 @@ fn cli_e2e_lab_run_writes_target_test_logs_and_replays_identically() {
         assert_eq!(s.result, StepResult::Pass, "step '{}' failed", s.step);
     }
 
-    // Steps 0..=9 are individual per-seed records (seeds 0..=9), each asserting 12 oracle verdicts.
+    // Steps 0..=9 are individual per-seed records (seeds 0..=9), each asserting 12 oracle verdicts
+    // and explicitly recording `sec_variant: "offline_net_denied"` + `skipped` in lab-run.jsonl.
     for (seed_idx, step) in steps.iter().enumerate().take(10) {
         assert_eq!(step.step, format!("lab-seed-{seed_idx}"));
         assert_eq!(step.exit_code, 0);
+        let step_json = step.to_json_line();
+        assert!(
+            step_json.contains("offline_net_denied")
+                && step_json.contains("sec_e_loopback_positive_control"),
+            "step '{}' in lab-run.jsonl must explicitly label offline_net_denied + skipped: {step_json}",
+            step.step
+        );
     }
 
     // Step 10 is the batch 0..9 run whose full JSON payload (all 40 trace digests + 12 oracles)
@@ -254,9 +279,20 @@ fn cli_e2e_lab_run_writes_target_test_logs_and_replays_identically() {
         verify_cas_object(&root.join("target/test-logs"), cas_ref).expect("verify batch CAS");
     let cas_raw = String::from_utf8(cas_bytes).expect("batch CAS payload is valid UTF-8");
     let cas_json = parse_json(cas_raw.trim()).expect("parse spilled batch JSON");
-    let cas_records = cas_json
-        .as_object()
-        .and_then(|o| o.get("records"))
+    let cas_obj = cas_json.as_object().expect("CAS batch JSON object");
+    assert_eq!(
+        cas_obj.get("sec_variant").and_then(JsonValue::as_str),
+        Some("offline_net_denied"),
+        "e2e:lab-run batch under network-denied sandbox must explicitly label sec_variant=offline_net_denied"
+    );
+    let expected_skipped = [JsonValue::str("sec_e_loopback_positive_control")];
+    assert_eq!(
+        cas_obj.get("skipped").and_then(JsonValue::as_array),
+        Some(expected_skipped.as_slice()),
+        "e2e:lab-run batch under network-denied sandbox must explicitly list skipped loopback control"
+    );
+    let cas_records = cas_obj
+        .get("records")
         .and_then(JsonValue::as_array)
         .expect("records in CAS payload");
     assert_eq!(cas_records.len(), 40);
@@ -268,6 +304,16 @@ fn cli_e2e_lab_run_writes_target_test_logs_and_replays_identically() {
                 .is_some_and(is_hex64)
         );
         assert_eq!(r.get("oracle_count"), Some(&JsonValue::Int(12)));
+        if r.get("suite").and_then(JsonValue::as_str) == Some("sec") {
+            assert_eq!(
+                r.get("sec_variant").and_then(JsonValue::as_str),
+                Some("offline_net_denied")
+            );
+            assert_eq!(
+                r.get("skipped").and_then(JsonValue::as_array),
+                Some(expected_skipped.as_slice())
+            );
+        }
     }
 
     // Step 11 is the planted-leak fixture asserting nonzero exit code 8.

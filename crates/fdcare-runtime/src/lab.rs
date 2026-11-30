@@ -578,10 +578,37 @@ pub struct OracleVerdict {
     pub violation: Option<String>,
 }
 
+/// Execution mode for the `sec` (`GATE-AS-SEC-01`) suite (`BD-013`).
+///
+/// Explicitly distinguishes a full run (including the `sec(e)` loopback `TcpListener` positive
+/// control) from an offline network-denied sandbox run (`FDCARE_E2E_NET_DENIED=1`, e.g.
+/// `unshare -r -n` or `sandbox-exec (deny network*)`), where the loopback positive control is
+/// skipped and recorded in `SeedRunRecord::skipped`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SecVariant {
+    Full,
+    OfflineNetDenied,
+}
+
+impl SecVariant {
+    /// Canonical lowercase JSON string representation (`"full"` | `"offline_net_denied"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::OfflineNetDenied => "offline_net_denied",
+        }
+    }
+}
+
+/// Skip label emitted whenever `sec` runs under `FDCARE_E2E_NET_DENIED=1` without binding a
+/// loopback `TcpListener` for `sec(e)`'s positive control.
+pub const SKIPPED_SEC_E_LOOPBACK_POSITIVE_CONTROL: &str = "sec_e_loopback_positive_control";
+
 /// Deterministic per-seed result emitted by the lab harness (`BD-013`).
 ///
 /// Shape matches the BD-013 contract:
-/// `{suite, seed, trace_digest, oracles: [{name, ok}], quiescent, faults_injected, verdict, replay_cmd}`.
+/// `{suite, seed, trace_digest, oracles: [{name, ok}], quiescent, faults_injected, verdict, sec_variant, skipped, replay_cmd}`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SeedRunRecord {
     pub suite: LabSuite,
@@ -591,6 +618,8 @@ pub struct SeedRunRecord {
     pub quiescent: bool,
     pub faults_injected: usize,
     pub passed: bool,
+    pub sec_variant: Option<SecVariant>,
+    pub skipped: Vec<&'static str>,
     pub replay_cmd: String,
     pub failure_reason: Option<String>,
     pub detail: String,
@@ -641,7 +670,25 @@ impl SeedRunRecord {
         out.push_str(&self.faults_injected.to_string());
         out.push_str(",\"verdict\":\"");
         out.push_str(if self.passed { "pass" } else { "fail" });
-        out.push_str("\",\"replay_cmd\":\"");
+        out.push_str("\",\"sec_variant\":");
+        match self.sec_variant {
+            Some(variant) => {
+                out.push('"');
+                push_json_escaped(&mut out, variant.as_str());
+                out.push('"');
+            }
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"skipped\":[");
+        for (i, skip) in self.skipped.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            push_json_escaped(&mut out, skip);
+            out.push('"');
+        }
+        out.push_str("],\"replay_cmd\":\"");
         push_json_escaped(&mut out, &self.replay_cmd);
         out.push_str("\",\"failure_reason\":");
         match &self.failure_reason {
@@ -682,10 +729,30 @@ impl LabBatchSummary {
         self.failed_runs == 0 && self.total_runs > 0
     }
 
+    /// `SecVariant` recorded across any `sec` runs in this batch (`None` if `sec` was not run).
+    #[must_use]
+    pub fn sec_variant(&self) -> Option<SecVariant> {
+        self.records.iter().find_map(|r| r.sec_variant)
+    }
+
+    /// Deduplicated sorted list of skipped checks across all seed records in this batch.
+    #[must_use]
+    pub fn skipped_checks(&self) -> Vec<&'static str> {
+        let mut set = BTreeSet::new();
+        for rec in &self.records {
+            for &item in &rec.skipped {
+                set.insert(item);
+            }
+        }
+        set.into_iter().collect()
+    }
+
     /// Render a single machine-readable JSON object for stdout (`--json`).
     #[must_use]
     pub fn to_summary_json(&self) -> String {
         let first_fail = self.records.iter().find(|r| !r.passed);
+        let sec_variant = self.sec_variant();
+        let skipped = self.skipped_checks();
         let mut out = String::with_capacity(768);
         out.push_str("{\"ok\":");
         out.push_str(if self.all_passed() { "true" } else { "false" });
@@ -707,7 +774,25 @@ impl LabBatchSummary {
         out.push_str(&self.passed_runs.to_string());
         out.push_str(",\"failed_runs\":");
         out.push_str(&self.failed_runs.to_string());
-        out.push_str(",\"batch_digest\":\"");
+        out.push_str(",\"sec_variant\":");
+        match sec_variant {
+            Some(v) => {
+                out.push('"');
+                push_json_escaped(&mut out, v.as_str());
+                out.push('"');
+            }
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"skipped\":[");
+        for (i, s) in skipped.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            push_json_escaped(&mut out, s);
+            out.push('"');
+        }
+        out.push_str("],\"batch_digest\":\"");
         out.push_str(&self.batch_digest.to_hex());
         out.push_str("\",\"log_path\":");
         match &self.log_path {
@@ -756,6 +841,8 @@ impl LabBatchSummary {
     /// Render newline-delimited per-seed JSONL records plus a closing summary line.
     #[must_use]
     pub fn to_jsonl(&self) -> String {
+        let sec_variant = self.sec_variant();
+        let skipped = self.skipped_checks();
         let mut lines = Vec::with_capacity(self.records.len() + 1);
         for rec in &self.records {
             lines.push(rec.to_jsonl());
@@ -775,7 +862,25 @@ impl LabBatchSummary {
         summary.push_str(&self.failed_runs.to_string());
         summary.push_str(",\"fed_oracle_count\":");
         summary.push_str(&self.oracle_names.len().to_string());
-        summary.push_str(",\"batch_digest\":\"");
+        summary.push_str(",\"sec_variant\":");
+        match sec_variant {
+            Some(v) => {
+                summary.push('"');
+                push_json_escaped(&mut summary, v.as_str());
+                summary.push('"');
+            }
+            None => summary.push_str("null"),
+        }
+        summary.push_str(",\"skipped\":[");
+        for (i, s) in skipped.iter().enumerate() {
+            if i > 0 {
+                summary.push(',');
+            }
+            summary.push('"');
+            push_json_escaped(&mut summary, s);
+            summary.push('"');
+        }
+        summary.push_str("],\"batch_digest\":\"");
         summary.push_str(&self.batch_digest.to_hex());
         summary.push_str("\",\"verdict\":\"");
         summary.push_str(if self.all_passed() { "pass" } else { "fail" });
@@ -1066,6 +1171,8 @@ pub fn run_seed_planted_leak(
         quiescent: report.quiescent,
         faults_injected: 1,
         passed,
+        sec_variant: None,
+        skipped: Vec::new(),
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1236,6 +1343,8 @@ fn run_suite_a1_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
         quiescent: report.quiescent,
         faults_injected: store_guard.injected_faults().len(),
         passed,
+        sec_variant: None,
+        skipped: Vec::new(),
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1456,6 +1565,8 @@ fn run_suite_a2_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
         quiescent: report.quiescent,
         faults_injected,
         passed,
+        sec_variant: None,
+        skipped: Vec::new(),
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1525,6 +1636,8 @@ fn run_suite_b_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
         quiescent: report.quiescent,
         faults_injected: 0,
         passed,
+        sec_variant: None,
+        skipped: Vec::new(),
         replay_cmd,
         failure_reason,
         detail: format!(
@@ -1623,14 +1736,25 @@ fn run_sec_e_offline_io_gate() -> Result<bool, LabHarnessError> {
 }
 
 fn run_suite_sec_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
-    // 1. Execute the real GATE-AS-SEC-01 R5 INT-AS-SEC-001 (a)-(f) suite!
-    // Under OS network-denied sandboxes (`FDCARE_E2E_NET_DENIED=1`, e.g. `unshare -r -n` or
-    // `sandbox-exec (deny network*)` where loopback `TcpListener::bind` is forbidden by the OS
-    // kernel), run all six assertions verbatim with `sec(e)` proving `[ASUP-E009]` on File + TCP
-    // plus `OperationsCaps` File::open positive control without binding a kernel listener socket.
-    let mut sec_sink = VecRuntimeTraceSink::new();
     let net_denied = std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1");
-    let (sec_outcome, sec_ok, sec_receipt_digest) = if net_denied {
+    run_suite_sec_seed_with_mode(seed, net_denied)
+}
+
+/// Run the `sec` (`GATE-AS-SEC-01`) suite for `seed` under an explicit network-denial posture.
+///
+/// When `net_denied` is `false`, runs the full `GATE-AS-SEC-01` suite (`sec_variant: "full"`,
+/// `skipped: []`), including the `sec(e)` loopback `TcpListener` positive control.
+/// When `net_denied` is `true` (e.g. inside `xtask e2e`'s `unshare -r -n` / `sandbox-exec`
+/// network-denied sandbox), runs all six assertions verbatim without binding a loopback listener
+/// and explicitly marks `sec_variant: "offline_net_denied"` and
+/// `skipped: ["sec_e_loopback_positive_control"]`.
+pub fn run_suite_sec_seed_with_mode(
+    seed: u64,
+    net_denied: bool,
+) -> Result<SeedRunRecord, LabHarnessError> {
+    verify_fed_oracle_roster()?;
+    let mut sec_sink = VecRuntimeTraceSink::new();
+    let (sec_variant, skipped, sec_outcome, sec_ok, sec_receipt_digest) = if net_denied {
         let va = assert_sec_a(&mut sec_sink)?;
         let vb = assert_sec_b(&mut sec_sink);
         let vc = assert_sec_c(&mut sec_sink);
@@ -1648,12 +1772,20 @@ fn run_suite_sec_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
         preimage.push(u8::from(ve_ok));
         let digest = Digest32::blake3(&preimage);
         let outcome = if all_ok { "Passed" } else { "Failed" };
-        (outcome, all_ok, digest)
+        (
+            SecVariant::OfflineNetDenied,
+            vec![SKIPPED_SEC_E_LOOPBACK_POSITIVE_CONTROL],
+            outcome,
+            all_ok,
+            digest,
+        )
     } else {
         let sec_receipt = run_gate_as_sec_01_suite(None, &mut sec_sink)?;
         let ok = sec_receipt.outcome == "Passed"
             && sec_receipt.verdicts.iter().all(|v| v.passed);
         (
+            SecVariant::Full,
+            Vec::new(),
             if ok { "Passed" } else { "Failed" },
             ok,
             sec_receipt.receipt_digest,
@@ -1702,7 +1834,8 @@ fn run_suite_sec_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
         None
     } else {
         Some(format!(
-            "sec failed at seed {seed}: gate_outcome={sec_outcome} quiescent={}; replay: {replay_cmd}",
+            "sec failed at seed {seed}: gate_outcome={sec_outcome} sec_variant={} quiescent={}; replay: {replay_cmd}",
+            sec_variant.as_str(),
             report.quiescent
         ))
     };
@@ -1715,10 +1848,13 @@ fn run_suite_sec_seed(seed: u64) -> Result<SeedRunRecord, LabHarnessError> {
         quiescent: report.quiescent,
         faults_injected: 0,
         passed,
+        sec_variant: Some(sec_variant),
+        skipped,
         replay_cmd,
         failure_reason,
         detail: format!(
-            "gate_as_sec_01={sec_outcome} sec_digest={} steps={}",
+            "gate_as_sec_01={sec_outcome} sec_variant={} sec_digest={} steps={}",
+            sec_variant.as_str(),
             sec_receipt_digest.to_hex(),
             report.steps_total
         ),
@@ -2535,6 +2671,49 @@ checksum = "dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2"
                 .any(|(_, b)| b == "fdcare-lab"),
             "fdcare-lab must never appear in shipped_release_bins: {:?}",
             report.shipped_release_bins
+        );
+    }
+
+    #[test]
+    fn sec_suite_labels_full_vs_offline_net_denied_and_skipped_controls() {
+        let mut sink = VecRuntimeTraceSink::new();
+
+        // Full variant (default environment without FDCARE_E2E_NET_DENIED=1):
+        // must explicitly record sec_variant="full" and skipped=[].
+        let full = run_seed_suite(LabSuite::Sec, 7, &mut sink).expect("full sec run");
+        assert!(full.passed);
+        assert_eq!(full.sec_variant, Some(SecVariant::Full));
+        assert!(
+            full.skipped.is_empty(),
+            "full sec run must have empty skipped list, got {:?}",
+            full.skipped
+        );
+        let full_jsonl = full.to_jsonl();
+        assert!(
+            full_jsonl.contains("\"sec_variant\":\"full\"")
+                && full_jsonl.contains("\"skipped\":[]"),
+            "full sec JSONL missing explicit full label / empty skipped: {full_jsonl}"
+        );
+
+        // Offline network-denied variant (FDCARE_E2E_NET_DENIED=1):
+        // must explicitly record sec_variant="offline_net_denied" and
+        // skipped=["sec_e_loopback_positive_control"].
+        let offline = run_suite_sec_seed_with_mode(7, true).expect("offline sec run");
+        assert!(offline.passed);
+        assert_eq!(offline.sec_variant, Some(SecVariant::OfflineNetDenied));
+        assert_eq!(
+            offline.skipped,
+            vec![SKIPPED_SEC_E_LOOPBACK_POSITIVE_CONTROL]
+        );
+        let offline_jsonl = offline.to_jsonl();
+        assert!(
+            offline_jsonl.contains("\"sec_variant\":\"offline_net_denied\"")
+                && offline_jsonl.contains("\"skipped\":[\"sec_e_loopback_positive_control\"]"),
+            "offline sec JSONL missing explicit offline label / skipped list: {offline_jsonl}"
+        );
+        assert_ne!(
+            full.trace_digest, offline.trace_digest,
+            "full and offline_net_denied sec runs must never collide in trace_digest"
         );
     }
 }

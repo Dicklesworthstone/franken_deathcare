@@ -1208,6 +1208,9 @@ pub fn lab_run_e2e_script() -> Script {
             .collect(),
     );
 
+    let expected_offline_skipped =
+        JsonValue::Array(vec![JsonValue::str("sec_e_loopback_positive_control")]);
+
     let mut steps = Vec::with_capacity(12);
     for seed in 0..10u64 {
         let seed_expect = Expect::ok()
@@ -1217,6 +1220,8 @@ pub fn lab_run_e2e_script() -> Script {
             .and_then(|e| e.with_json_path("/total_runs", JsonValue::Int(4)))
             .and_then(|e| e.with_json_path("/passed_runs", JsonValue::Int(4)))
             .and_then(|e| e.with_json_path("/failed_runs", JsonValue::Int(0)))
+            .and_then(|e| e.with_json_path("/sec_variant", JsonValue::str("offline_net_denied")))
+            .and_then(|e| e.with_json_path("/skipped", expected_offline_skipped.clone()))
             .and_then(|e| e.with_json_path("/records/0/seed", JsonValue::Int(i128::from(seed))))
             .and_then(|e| e.with_json_path("/records/0/suite", JsonValue::str("a1")))
             .and_then(|e| e.with_json_path("/records/0/verdict", JsonValue::str("pass")))
@@ -1232,6 +1237,10 @@ pub fn lab_run_e2e_script() -> Script {
             .and_then(|e| e.with_json_path("/records/3/suite", JsonValue::str("sec")))
             .and_then(|e| e.with_json_path("/records/3/verdict", JsonValue::str("pass")))
             .and_then(|e| e.with_json_path("/records/3/oracle_count", JsonValue::Int(12)))
+            .and_then(|e| {
+                e.with_json_path("/records/3/sec_variant", JsonValue::str("offline_net_denied"))
+            })
+            .and_then(|e| e.with_json_path("/records/3/skipped", expected_offline_skipped.clone()))
             .expect("lab-run per-seed expectation is well-formed");
 
         steps.push(Step::new(
@@ -1256,6 +1265,8 @@ pub fn lab_run_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/total_runs", JsonValue::Int(40)))
         .and_then(|e| e.with_json_path("/passed_runs", JsonValue::Int(40)))
         .and_then(|e| e.with_json_path("/failed_runs", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/sec_variant", JsonValue::str("offline_net_denied")))
+        .and_then(|e| e.with_json_path("/skipped", expected_offline_skipped))
         .map(|e| e.with_evidence(PathPat::CasDigest))
         .expect("lab-run batch expectation is well-formed");
 
