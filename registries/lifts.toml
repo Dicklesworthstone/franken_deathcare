@@ -7,7 +7,7 @@ format = "FMT-LIFT-1"
 owner = "§30.7"
 edit = "curated"
 milestone = "M0"
-digest = "020f756466ef9db38ad06b2a2c06ea9e014359fa845921bcc63ca684b576b1bf"
+digest = "840561b273b528f24119ee4bd20947881df7c72c488fcc91c7bd41ae8a6ec205"
 
 [[lift]]
 id = "L-01"
@@ -130,12 +130,37 @@ paths = [
     "crates/fmine-claim/src/origin.rs",
     "crates/fmine-evidence/src/epistemic.rs",
 ]
+blob_ids = [
+    "e33b0d81acc156dc7fe0fdd734b52da630bf881f",
+    "e62b7cc138012b8410a741a1d09c12f5e684d394",
+    "79e0d762ee6d452c8a12d5c6814d0ef3df74b8f8",
+    "62dadb6d5108dbefc1790957f6e3bd585c2cc379",
+    "fbcbe664cd443d036e4ce94fed4c6779b180cb96",
+    "c6c57b7aa11e16069cdf12505922638071cd2801",
+    "fd26100e499877e7be4c3e51e15b0b12205aa4ad",
+]
+target_files = [
+    "crates/fdcare-claim/src/lift/label.rs",
+    "crates/fdcare-claim/src/lift/refclass.rs",
+    "crates/fdcare-claim/src/lift/repr.rs",
+    "crates/fdcare-claim/src/lift/cone.rs",
+    "crates/fdcare-claim/src/lift/cone/replay.rs",
+    "crates/fdcare-claim/src/lift/evidence_origin.rs",
+    "crates/fdcare-claim/src/lift/epistemic.rs",
+]
+excluded = [
+    "crates/fmine-claim/src/dag/tests.rs",
+    "crates/fmine-claim/src/refclass.rs#cfg(test)[fmine_refclass_toml]",
+    "crates/fmine-claim/src/reliance.rs",
+    "crates/fmine-claim/src/inspection.rs",
+]
 lines = 5573
 target = "fdcare-claim"
 closure_fact = "§7.3 claim algebra"
-golden = "NL-1..NL-20 property set"
+golden = "golden:l-05-claim-algebra"
+receipt = "origin_archive/receipts/FD-MINE-00.toml"
 fact = true
-anchors = ["§30.7"]
+anchors = ["§30.7", "E028"]
 status = "active"
 milestone = "M0"
 

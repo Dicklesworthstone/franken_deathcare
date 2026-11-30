@@ -2,65 +2,125 @@
 
 ## Purpose, Layer, Closure and Unlock
 
-- **Purpose:** Epistemic spine implementing `Claim`, evidence classes, knowledge states, measurand families, absence
-  classes, uncertainty/unknown forms, no-laundering (NL-1…NL-20) composition laws, claim guards, and the no-claim
-  lexicon (plan §7, §11).
-- **Layer:** `K` (rank 0; plan §30.5). Depends only on S0 (`fdcare-core`); Cx-free and `#![forbid(unsafe_code)]`.
+- **Purpose:** Epistemic spine implementing `Claim`, `ClaimView`, `Color`, `ClaimConfidentiality`, evidence classes,
+  knowledge states, measurand families (`World`, `Contract`, `Counterfactual`, `Requirement`, `Effect`, `Scenario`),
+  absence classes (`A0`–`A4`), unpriced uncertainty/unknown (`UuTerm`) forms, `FMT-CLAIM-1` content-addressed identity
+  and anti-forgery wire decoding, `FMT-SCALAR-1` validation, `NL-1…NL-20` no-laundering composition laws, all eleven
+  §7.5 claim guards, and the L-05 verbatim lifted algebra from `franken_mining @ 0647adfd258ee9e36b2fdb3eae538a5edd8bbd53`
+  (plan §7, §9.4, §11, §30.7).
+- **Layer:** `K` (rank 0; plan §30.5). Depends only on S0 (`fdcare-core`); Cx-free, std-only, and `#![forbid(unsafe_code)]`.
 - **Closure:** `main`.
-- **Unlock:** `M0` (BD-002 shell; populated by WP-04 and WP-05 M0 beads).
+- **Unlock:** `M0` (BD-002 shell; populated by BD-027; `noclaim` module added by BD-028).
 
 ## Owns and Does Not Own
 
-- **Owns:** `claim`, `measurand`, `absence`, `uu`, `guards`, `noclaim` (spine §S9).
+- **Owns:** `claim`, `measurand`, `absence`, `uu`, `guards`, `support`, `refusal`, `lift` (L-05: `label`, `refclass`,
+  `repr`, `cone`, `cone::replay`, `evidence_origin`, `epistemic`), plus `noclaim` (BD-028).
 - **Does not own:** S0 primitives (`fdcare-core`), append-only ledger storage (`fdcare-ledger`), law editions
   (`fdcare-law`), world registers (`fdcare-world`), async runtime (`fdcare-runtime`), or I/O.
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Shell state (BD-002):** Empty crate shell only; no domain logic yet.
-- **Planned public types:** `Claim`, `ClaimView` (citing `fdcare_core::ids::AnchorRef`, never `fdcare_ledger::Anchor`),
-  evidence classes, knowledge states, measurand families, absence classes, no-claim guard results.
-- **Determinism class:** `BitwisePortable` pure kernel functions taking explicit inputs and `KernelCtl` (INV-P5).
+- **Core claim types (`claim`):**
+  - `Claim` (all fields private; no public constructor or field setters for `color`, `evidence`, `state`, `calibration`,
+    `confidentiality`, `rights`, `id`; derived strictly via `Claim::derive_leaf` and `Claim::derive`),
+  - `ClaimView` (borrowed read-only view citing `fdcare_core::ids::AnchorRef`, never `fdcare_ledger::Anchor`),
+  - `Color` (`Green`, `Amber`, `Red`, `Black`), `ClaimConfidentiality`, `SensitivityTier`,
+  - `Validity`, `ProvenanceNode`, `Producer`, `Authority`, `CalibrationFlag`, `NotCalibReason`, `ForecastLedger`,
+  - `LeafClaimInput`, `DerivedClaimInput`, `LeafEvidenceSource`,
+  - `FmtClaim1Wire` (`FMT-CLAIM-1`, domain tag `FMT_CLAIM_1_DOMAIN = "fdcare:fmt-claim-1:v1\0"`; decodes only by
+    re-deriving computed fields and verifying BLAKE3 digest, refusing caller-set fields with `238`).
+- **Measurands & representations (`measurand`):**
+  - `MeasurandFamily` (`World`, `Contract`, `Counterfactual`, `Requirement`, `Effect`, `Scenario`),
+  - `InterventionalEstimand` (private derived `Identification`, constructed only via `InterventionalEstimand::new`;
+    observational comparisons refuse `498`), `AssignmentMechanism`, `AssignmentRecord`, `PotentialOutcomeTarget`,
+    `InterferenceMap`, `IdentAssumption`, `Identification`,
+  - `Representation`, `DistSpec`, `Bound`, `IntervalKind`, `ReqView`, `Tri`, `IndetReason`, `EvidenceState`,
+  - `RegisteredRenderer` (enforces NL-9 qualification, NL-15 `Refused` preservation, and NL-20 Scenario labelling).
+- **Support, absence, UU (`support`, `absence`, `uu`):**
+  - `Support`, `SupportUnit` (27 variants), `TemporalSupport` (10 variants including `MmwrWeek` and `ContractLife`),
+    `Additivity`, `ExtBy`, `WeightKind`, `QtySpec`,
+  - `AbsenceClass` (`A0`–`A4` with A2 90-day / register-event decay),
+  - `UuTerm` (strictly non-monetary; zero `Money` fields).
+- **Guards (`guards`):** All 11 §7.5 guards (`g_ev`, `g_sup`, `g_time`, `g_abs`, `g_cal`, `g_uu`, `g_ext`, `g_ref`,
+  `g_act`, `g_exec`, `g_scn`), `enforce_consumer_sink_barrier` (`INV-CLAIM-5`), `evaluate_temperature_bound_nl16`,
+  and `guard_register_state_transition` (NL-18).
+- **L-05 lifted algebra (`lift`):** `label`, `refclass`, `repr`, `cone` (with `replay`), `evidence_origin`, `epistemic`.
+- **Determinism class:** `BitwisePortable` pure kernel functions (INV-P5).
 
 ## Invariants and Guards
 
-- **INV-P2:** Every numerical claim carries units, support, as-of time, and evidence class.
+- **INV-P2:** Every numerical claim carries units (`QtySpec`), `Support`, `TemporalStamp`, `EvidenceClass`,
+  `KnowledgeState`, `EpistemicStatus`, `Validity`, `SourceRights`, and `ClaimConfidentiality`.
 - **INV-P5 / INV-CX-2:** Cx-free pure kernel; zero I/O, zero ambient clocks, zero `asupersync` dependency.
+- **INV-CLAIM-1..INV-CLAIM-5:** Content-addressed `FMT-CLAIM-1` identity; private derived fields (compile-fail enforced);
+  wire re-derivation (`238`); `Assertion` never corroborates (`205`); consumer sinks refuse `ModelledUncalibrated`,
+  `Assumed`, `Assertion`, `Scenario`, and `Refused`.
+- **INV-SCOPE-3:** All 7 L-05 lifted files under `src/lift/` remain byte-identical to their pinned `franken_mining`
+  origin blobs plus audited mechanical import/doctest adaptation, enforced by `xtask check-lifts` (`527`).
 - **Layer invariant (§30.5):** Public types name only S0 types from `fdcare-core`; never imports `fdcare-law`,
   `fdcare-world`, `fdcare-gym`, `fdcare-ledger`, or `fdcare-runtime`.
-- **No-laundering (NL-1…NL-20):** Composition never upgrades evidence class or erases absence/no-claim provenance.
+- **No-laundering (`NL-1…NL-20`):** Composition never upgrades colour (`NL-1`), evidence class (`NL-2`), calibration
+  (`NL-3`), extrapolation/AoA (`NL-4`), knowledge state (`NL-5`), support/additivity (`NL-6`), confidentiality (`NL-7`),
+  provenance (`NL-8`), renderer qualification (`NL-9`), reference-class discipline (`NL-10`), `Refused` absorption
+  (`NL-11`), temporal monotonicity (`NL-12`), human-act provenance (`NL-13`), rights/licence monotonicity (`NL-14`),
+  renderer `Refused` preservation (`NL-15`), statutory temperature-bound straddle (`NL-16`), UU non-monetisation
+  (`NL-17`), register-state transition & non-corroboration (`NL-18`), causal identification composition (`NL-19`), or
+  Scenario separation (`NL-20`).
 
 ## Refusals with Exit and Fix
 
-- `FDCARE-REF-200` (`NoClaimInDomain`, exit 3): claim validity edge breached; fix:
-  `names the validity edge; fdcare claim why <id>`.
-- `FDCARE-REF-210` (`ThirdPartyEvidenceMissing`, exit 3): required external evidence absent; fix:
-  `attach the trustee or bank statement`.
-- `FDCARE-REF-490` (`NoClaimWording`, exit 7): forbidden compliance/attestation wording detected; fix:
-  `fdcare robot-docs lexicon`.
-- `FDCARE-REF-511` (`CxOutsideRuntime`, exit 8): runtime type named in K layer; fix: `take KernelCtl`.
-- `FDCARE-REF-525` (`LayerBackEdge`, exit 8): import from layer above K rank 0; fix: `move the type down`.
+- `FDCARE-REF-200` (`NoClaimInDomain`, exit 3): `names the validity edge; fdcare claim why <id>`.
+- `FDCARE-REF-201` (`NotObservable`, exit 3): `names the effort that would observe it`.
+- `FDCARE-REF-202` (`NonIdentifiable`, exit 3): `names the separating measurement; fdcare claim why <id>`.
+- `FDCARE-REF-203` (`OutsideAoa`, exit 3): `a reference class whose area covers the case: fdcare refclass list`.
+- `FDCARE-REF-204` (`CalibrationRequired`, exit 3): `calibration comes only from the forecast record (NL-8): fdcare forecast ledger`.
+- `FDCARE-REF-205` (`AssertionCannotChangeState`, exit 3): `independent evidence or the named phase record (NL-18); claim why <id>`.
+- `FDCARE-REF-206` (`RedactedInput`, exit 3): `use a coarser aggregate: fdcare support check … --to <support>`.
+- `FDCARE-REF-207` (`MeasurandFamilyMix`, exit 3): `keep the families apart; only a registered renderer changes family (NL-9)`.
+- `FDCARE-REF-208` (`ClaimWorldMismatch`, exit 3): `use a claim from the verb's world; fdcare world show`.
+- `FDCARE-REF-209` (`AbsenceNotEvidence`, exit 3): `fdcare claim absence <id> shows the extent, q_min and decay`.
+- `FDCARE-REF-238` (`ForgedComputedField`, exit 8): `colour, state, calibration or eligibility arrived caller-set`.
+- `FDCARE-REF-240` (`ConflictedSources`, exit 3): `opens a reconciliation case; fdcare claim trace <id> lists the sources`.
+- `FDCARE-REF-244` (`CrossWorldMerge`, exit 3): `worlds never merge (INV-P3)`.
+- `FDCARE-REF-248` (`NonCanonicalScalar`, exit 3): `names the field and FMT-SCALAR-1 rule: NaN, infinity, order, signed zero, support`.
+- `FDCARE-REF-257` (`ExcludedSourceT3`, exit 7): `excluded T3 source stays refused (registries/excluded_sources.toml)`.
+- `FDCARE-REF-490` (`NoClaimWording`, exit 7): `fdcare robot-docs lexicon`.
+- `FDCARE-REF-491` (`UnbudgetedUnknowns`, exit 7): `attach one UuTerm; each ε cites a RefClassId (fdcare refclass list)`.
+- `FDCARE-REF-493` (`IndeterminateRenderedAsNumber`, exit 7): `render the state; fdcare claim why <id> names what would resolve it`.
+- `FDCARE-REF-494` (`NakedNumber`, exit 7): `emit a Claim with unit, support, as-of and class; fdcare claim show <id>`.
+- `FDCARE-REF-495` (`CategoryAsNumber`, exit 7): `render the Category as its typed value, never a number or score`.
+- `FDCARE-REF-496` (`CounterfactualAsObserved`, exit 7): `a CRN-paired SealedWorld branch, or Elicited with a FlipMargin`.
+- `FDCARE-REF-497` (`RequirementAsNumber`, exit 7): `render the outcome as Met, NotMet or Indeterminate`.
+- `FDCARE-REF-498` (`ObservationalAsInterventional`, exit 7): `cite the assignment record, or render an observational association`.
+- `FDCARE-REF-511` (`CxOutsideRuntime`, exit 8): `take KernelCtl`.
+- `FDCARE-REF-525` (`LayerBackEdge`, exit 8): `move the type down`.
 
 ## No-Claims
 
-- Enforces the twelve constant-false hard-false flags of §S12; never asserts regulatory compliance, identity
-  verification, custody attestation, disposition authorization, remains release, trust funding, care-fund adequacy,
-  consumer disclosure, legal requirement, inventory saleability, financial statement, or execution authorization.
+- Never asserts regulatory compliance, identity verification, custody attestation, disposition authorization, remains
+  release, trust funding, care-fund adequacy, consumer disclosure, legal requirement, inventory saleability, financial
+  statement, or execution authorization (hard-false flags enforced in `noclaim`, BD-028).
+- Never equates `AbsenceClass::A0..A4` with zero (`209`), never attaches a price to `UuTerm` (`491`), never permits
+  `Assertion` to corroborate (`205`), never turns observational differences into causal `Effect` (`498`), and never
+  allows a `Scenario` overlay to overwrite or masquerade as a factual claim (`207`).
 
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`).
-- **Consume rows:** None at BD-002.
-- **Lifts & analogues (added in later M0 beads; never edited in place per INV-SCOPE-3):**
-  - `L-05` (`FD-MINE-00`): `fmine-claim` claim-algebra files (`label`, `refclass`, `representation`, `dag` -> `cone`,
-    `origin` -> `evidence_origin`) + `fmine-evidence/src/epistemic.rs` (§30.7).
+- **Consume rows:** None.
+- **Lifts & analogues (never edited in place per `INV-SCOPE-3`):**
+  - `L-05` (`FD-MINE-00`, `admitted` @ `0647adfd258ee9e36b2fdb3eae538a5edd8bbd53`, 7 files, 5,573 origin lines):
+    `fmine-claim/src/{label,refclass,representation,dag,dag/replay,origin}.rs` -> `src/lift/{label,refclass,repr,cone,cone/replay,evidence_origin}.rs`
+    and `fmine-evidence/src/epistemic.rs` -> `src/lift/epistemic.rs`. Excluded: `dag/tests.rs`, `reliance.rs`, `inspection.rs`.
+    Receipt: `origin_archive/receipts/FD-MINE-00.toml`. Golden: `origin_archive/goldens/l05_claim_algebra.toml`.
   - `A-01` (Pattern, no code): `fs-evidence` colour algebra analogue.
 
 ## Verbs and Gates
 
 - **Verbs:** None directly (library crate; surfaced by `fdcare-cli` verbs at M0+).
-- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-CLAIM-01`, `GATE-NOCLAIM-01`,
-  `GATE-LIFT-01`.
+- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-CLAIM-01`, `GATE-LIFT-01`,
+  plus `GATE-NOCLAIM-01` (BD-028).
 
 ## Split or Retirement Condition
 

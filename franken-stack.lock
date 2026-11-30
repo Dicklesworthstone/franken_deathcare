@@ -52,8 +52,8 @@ origin = "franken_mining"
 pin = "0647adfd258ee9e36b2fdb3eae538a5edd8bbd53"
 confined_to = "fdcare-claim"
 admitted = "M0"
-status = "candidate"
-notes = "Claim algebra lift L-05 (ADR-CLAIM-01); admitted when L-05 lands."
+status = "admitted"
+notes = "Claim algebra lift L-05 (ADR-CLAIM-01); extracted via git show only (P-8, P-9; BD-027)."
 
 [[row]]
 id = "FD-FSCI-00"

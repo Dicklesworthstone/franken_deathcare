@@ -1,0 +1,30 @@
+# Origin-generated bit-exact golden vectors for L-05 (`fmine-claim` + `fmine-evidence/epistemic.rs` @ 0647adfd258ee9e36b2fdb3eae538a5edd8bbd53).
+
+[meta]
+lift_id = "L-05"
+rev = "0647adfd258ee9e36b2fdb3eae538a5edd8bbd53"
+global_digest = "35fe4bffc1aed55fbdce281ba80a7fc55f0df702f98d6a03e776caab149ea069"
+
+[[component]]
+name = "epistemic_meet_64_and_state_81"
+blake3 = "36887a9161b378f430519110943a195aef2a0dd03fbe14b8c1c945cf65a7c17b"
+
+[[component]]
+name = "label_join_semilattice_closure"
+blake3 = "c831edfc69d824590db1b43c6696acce7f1b84d53d00a2f04789d730f273395e"
+
+[[component]]
+name = "refclass_gb32_blending_and_validation"
+blake3 = "b65816963668088c28be48dd66272c4780037894d945c88312c9d7486cc6e8ef"
+
+[[component]]
+name = "repr_canonical_wire_codec_and_quantiles"
+blake3 = "4f4baf0797061c4e4ffd2609668c475032b188ca4db02d5ceaa9167c66acba1f"
+
+[[component]]
+name = "evidence_origin_reprint_and_gls_variance"
+blake3 = "47075d071390feff7c3819c888ce3f1f5dc9a67d2f87d4271851cdbc6d2a9ca1"
+
+[[component]]
+name = "cone_temporal_dag_and_replay_certificate"
+blake3 = "ce8179cb3330f1ab40956130002e3342a2fdac5c4e253504e82e8e5e0ce1dca0"

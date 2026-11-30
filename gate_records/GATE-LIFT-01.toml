@@ -1,15 +1,15 @@
-# Gate record for GATE-LIFT-01 (plan §30.7, §30.9, §34.3, App. H.16, App. H.18; BD-022).
+# Gate record for GATE-LIFT-01 (plan §30.7, §30.9, §34.3, App. H.16, App. H.18; BD-022 + BD-027).
 
 [gate]
 id = "GATE-LIFT-01"
-version = 1
+version = 2
 milestone = "M0"
 owner = "§30.9"
-bead = "fdc-program-upi.1.23"
+bead = "fdc-program-upi.1.29"
 effect = "Blocks"
 outcome = "Passed"
-command = "cargo run -p xtask -- check-lifts && cargo test -j 1 -p fdcare-core --test lifts_l02_l04_golden --test l01_blake3_golden"
+command = "cargo run -p xtask -- check-lifts && cargo test -j 1 -p fdcare-core --test lifts_l02_l04_golden --test l01_blake3_golden && cargo test -j 1 -p fdcare-claim --test l05_lift_golden"
 log_path = "target/test-logs/lift-check.jsonl"
-receipt_path = "origin_archive/receipts/FD-FSIM-LIFT.toml"
-arithmetic = "lifts_verified=4/4 (L-01, L-02, L-03, L-04 at FD-FSIM-LIFT rev=09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23), files_verified=10/10 (total_origin_lines=4078: L-01=806, L-02=1702, L-03=171, L-04=1399), goldens_verified=4/4 (L-01=8 official BLAKE3+derive_key vectors, L-02=19 det fns x 10000 args global=359031ce15f08cf51fd26c805155b6c7ab3a4656e6ef962e387321faf1ee7874, L-03=16 keys x 10000 draws global=e3804a3538b5360f73f5f155ad1699bdcc26d329f8055c7b20a12f460815c6c4, L-04=7 eproc paths global=b6ed10ba0e422ea6399079ff78509915eac0413239737a29ce738da50a2ff78e), tree_archive_blake3=90759d8692f56b1beee8117e2bc390ef882c5051d64768dd949b61378a4c199b (174080 bytes), replica_status=LocalOnlyPendingReplica, remote_fetchable=false, l04_fs_obs_excluded=true, planted_negatives_killed=8/8 (6x 527 exit 8, 2x 513 exit 6)"
-licenses = "ExactFixtures and bit-exact cross-ISA golden verification against origin-generated vectors extracted strictly via `git show 09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23:<path>` (P-8); local BLAKE3-keyed origin archive + deterministic git-archive tree stored in origin_archive/cas/blake3/ with honest offline P-9 source-availability receipt (LocalOnlyPendingReplica, remote_fetchable=false); zero in-place edits enforced via exact git blob SHA-1 + BLAKE3 verification (527 LiftDrift)."
+receipt_path = "origin_archive/receipts/FD-FSIM-LIFT.toml,origin_archive/receipts/FD-MINE-00.toml"
+arithmetic = "lifts_verified=5/5 (L-01..L-04 at FD-FSIM-LIFT rev=09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23; L-05 at FD-MINE-00 rev=0647adfd258ee9e36b2fdb3eae538a5edd8bbd53), files_verified=17/17 (total_origin_lines=9651: L-01=806, L-02=1702, L-03=171, L-04=1399, L-05=5573 across 7 files), goldens_verified=5/5 (L-01=8 official BLAKE3+derive_key vectors, L-02=19 det fns x 10000 args global=359031ce15f08cf51fd26c805155b6c7ab3a4656e6ef962e387321faf1ee7874, L-03=16 keys x 10000 draws global=e3804a3538b5360f73f5f155ad1699bdcc26d329f8055c7b20a12f460815c6c4, L-04=7 eproc paths global=b6ed10ba0e422ea6399079ff78509915eac0413239737a29ce738da50a2ff78e, L-05=6 claim-algebra components covering all 7 files global=35fe4bffc1aed55fbdce281ba80a7fc55f0df702f98d6a03e776caab149ea069), tree_archive_blake3=90759d8692f56b1beee8117e2bc390ef882c5051d64768dd949b61378a4c199b (FD-FSIM-LIFT 174080 bytes) + f857e2a72e429f8b2669b31a27ef619761d3c2d8d23a093396efefcd370ba31d (FD-MINE-00 225280 bytes), replica_status=LocalOnlyPendingReplica, remote_fetchable=false, l04_fs_obs_excluded=true, l05_excluded_omitted=true, planted_negatives_killed=11/11 (9x 527 exit 8, 2x 513 exit 6)"
+licenses = "ExactFixtures and bit-exact cross-ISA golden verification against origin-generated vectors extracted strictly via `git show <40-char-rev>:<path>` (P-8) for both frankensim @ 09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23 and franken_mining @ 0647adfd258ee9e36b2fdb3eae538a5edd8bbd53; local BLAKE3-keyed origin archive + deterministic git-archive trees stored in origin_archive/cas/blake3/ with honest offline P-9 source-availability receipts (LocalOnlyPendingReplica, remote_fetchable=false); zero in-place edits enforced via exact git blob SHA-1 + BLAKE3 verification (527 LiftDrift)."

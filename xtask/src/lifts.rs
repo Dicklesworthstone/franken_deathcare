@@ -558,6 +558,193 @@ fn apply_audited_adaptation(
                 1,
             ))
         }
+        "l05_label" => apply_exact_replacements(
+            origin_text,
+            lift_id,
+            "l05_label",
+            &[
+                (
+                    "//! let _ = fmine_claim::Confidentiality::public() < fmine_claim::Confidentiality::internal();\n",
+                    "//! let _ = fdcare_claim::lift::label::Confidentiality::public() < fdcare_claim::lift::label::Confidentiality::internal();\n",
+                ),
+                (
+                    "use fmine_core::codec::Encoder;\n",
+                    "use crate::lift::bridge::fmine_core::codec::Encoder;\n",
+                ),
+                (
+                    "use fmine_evidence::RefusalCode;\n",
+                    "use crate::lift::bridge::fmine_evidence::RefusalCode;\n",
+                ),
+            ],
+        ),
+        "l05_refclass" => {
+            let marker = "\n#[cfg(test)]\nmod tests {\n";
+            let Some((head, _)) = origin_text.split_once(marker) else {
+                return Err(LiftFailure::lift_drift(
+                    Some(lift_id.to_owned()),
+                    "L-05 refclass.rs origin blob missing #[cfg(test)] mod tests anchor",
+                ));
+            };
+            let trimmed = format!("{}\n", head.trim_end_matches('\n'));
+            apply_exact_replacements(
+                &trimmed,
+                lift_id,
+                "l05_refclass",
+                &[
+                    (
+                        "use fmine_core::det::{hypot, sqrt};\n",
+                        "use crate::lift::bridge::fmine_core::det::{hypot, sqrt};\n",
+                    ),
+                    (
+                        "use fmine_evidence::{Refusal, RefusalCode};\n",
+                        "use crate::lift::bridge::fmine_evidence::{Refusal, RefusalCode};\n",
+                    ),
+                    (
+                        "/// let _forged = fmine_claim::refclass::EpsilonContamination {\n",
+                        "/// let _forged = fdcare_claim::lift::refclass::EpsilonContamination {\n",
+                    ),
+                ],
+            )
+        }
+        "l05_repr" => apply_exact_replacements(
+            origin_text,
+            lift_id,
+            "l05_repr",
+            &[
+                (
+                    "use fmine_core::codec::{CodecError, Decoder, Encoder};\n",
+                    "use crate::lift::bridge::fmine_core::codec::{CodecError, Decoder, Encoder};\n",
+                ),
+                (
+                    "use fmine_core::det::{exp, ln, norm_cdf, norm_ppf, sqrt};\n",
+                    "use crate::lift::bridge::fmine_core::det::{exp, ln, norm_cdf, norm_ppf, sqrt};\n",
+                ),
+                (
+                    "use fmine_core::hash::Digest32;\n",
+                    "use crate::lift::bridge::fmine_core::hash::Digest32;\n",
+                ),
+                (
+                    "use fmine_core::id::{ObjectId, PrefixKind};\n",
+                    "use crate::lift::bridge::fmine_core::id::{ObjectId, PrefixKind};\n",
+                ),
+                (
+                    "use fmine_evidence::{Refusal, RefusalCode};\n",
+                    "use crate::lift::bridge::fmine_evidence::{Refusal, RefusalCode};\n",
+                ),
+                (
+                    "use crate::{ClaimId, Representation};\n",
+                    "use crate::lift::bridge::{MiningClaimId as ClaimId, MiningRepresentation as Representation};\n",
+                ),
+                (
+                    "    use fmine_core::hash::sha256;\n",
+                    "    use crate::lift::bridge::fmine_core::hash::sha256;\n",
+                ),
+            ],
+        ),
+        "l05_cone" => apply_exact_replacements(
+            origin_text,
+            lift_id,
+            "l05_cone",
+            &[
+                (
+                    "use fmine_core::{Encoder, blake3_hash, hash::Digest32, id::ObjectId};\n",
+                    "use crate::lift::bridge::fmine_core::{Encoder, blake3_hash, hash::Digest32, id::ObjectId};\n",
+                ),
+                (
+                    "use fmine_evidence::{Refusal, RefusalCode};\n",
+                    "use crate::lift::bridge::fmine_evidence::{Refusal, RefusalCode};\n",
+                ),
+                (
+                    "use fmine_time::{Anchor, RecordTime, TimeEvidence};\n",
+                    "use crate::lift::bridge::fmine_time::{Anchor, RecordTime, TimeEvidence};\n",
+                ),
+                (
+                    "use crate::Claim;\n",
+                    "use crate::lift::bridge::MiningClaim as Claim;\n",
+                ),
+                (
+                    "#[cfg(test)]\nmod tests;\n",
+                    "// #[cfg(test)] mod tests; // Left out by L-05 (plan §30.7, registries/lifts.toml): dag/tests.rs not lifted.\n",
+                ),
+            ],
+        ),
+        "l05_cone_replay" => apply_exact_replacements(
+            origin_text,
+            lift_id,
+            "l05_cone_replay",
+            &[
+                (
+                    "use fmine_core::codec::Encoder;\n",
+                    "use crate::lift::bridge::fmine_core::codec::Encoder;\n",
+                ),
+                (
+                    "use fmine_core::hash::{Digest32, blake3_hash};\n",
+                    "use crate::lift::bridge::fmine_core::hash::{Digest32, blake3_hash};\n",
+                ),
+                (
+                    "use fmine_core::id::ObjectId;\n",
+                    "use crate::lift::bridge::fmine_core::id::ObjectId;\n",
+                ),
+                (
+                    "use fmine_evidence::{Refusal, RefusalCode};\n",
+                    "use crate::lift::bridge::fmine_evidence::{Refusal, RefusalCode};\n",
+                ),
+                (
+                    "    use fmine_core::id::PrefixKind;\n",
+                    "    use crate::lift::bridge::fmine_core::id::PrefixKind;\n",
+                ),
+                (
+                    "    use fmine_time::{Anchor, RecordTime, TimeEvidence};\n",
+                    "    use crate::lift::bridge::fmine_time::{Anchor, RecordTime, TimeEvidence};\n",
+                ),
+                (
+                    "    use crate::dag::{Availability, NodeKind, TemporalNode};\n",
+                    "    use crate::lift::cone::{Availability, NodeKind, TemporalNode};\n",
+                ),
+            ],
+        ),
+        "l05_evidence_origin" => apply_exact_replacements(
+            origin_text,
+            lift_id,
+            "l05_evidence_origin",
+            &[
+                (
+                    "use fmine_core::codec::Encoder;\n",
+                    "use crate::lift::bridge::fmine_core::codec::Encoder;\n",
+                ),
+                (
+                    "use fmine_core::det::{norm_ppf, sqrt};\n",
+                    "use crate::lift::bridge::fmine_core::det::{norm_ppf, sqrt};\n",
+                ),
+                (
+                    "use fmine_core::hash::{Digest32, blake3_hash};\n",
+                    "use crate::lift::bridge::fmine_core::hash::{Digest32, blake3_hash};\n",
+                ),
+                (
+                    "use fmine_evidence::{KnowledgeState, Refusal, RefusalCode};\n",
+                    "use crate::lift::bridge::fmine_evidence::{KnowledgeState, Refusal, RefusalCode};\n",
+                ),
+            ],
+        ),
+        "l05_epistemic" => apply_exact_replacements(
+            origin_text,
+            lift_id,
+            "l05_epistemic",
+            &[
+                (
+                    "use fmine_core::id::ObjectId;\n",
+                    "use crate::lift::bridge::fmine_core::id::ObjectId;\n",
+                ),
+                (
+                    "    use fmine_core::id::PrefixKind;\n",
+                    "    use crate::lift::bridge::fmine_core::id::PrefixKind;\n",
+                ),
+                (
+                    "    use fmine_core::rand::{PhiloxStream, RngKey};\n",
+                    "    use crate::lift::bridge::fmine_core::rand::{PhiloxStream, RngKey};\n",
+                ),
+            ],
+        ),
         other => Err(LiftFailure::lift_drift(
             Some(lift_id.to_owned()),
             format!("unknown lift adaptation rule '{other}'"),
@@ -565,20 +752,40 @@ fn apply_audited_adaptation(
     }
 }
 
+fn apply_exact_replacements(
+    origin_text: &str,
+    lift_id: &str,
+    rule_name: &str,
+    pairs: &[(&str, &str)],
+) -> Result<String, LiftFailure> {
+    let mut out = origin_text.to_owned();
+    for &(old, new) in pairs {
+        if !out.contains(old) {
+            return Err(LiftFailure::lift_drift(
+                Some(lift_id.to_owned()),
+                format!("{rule_name}: origin blob missing expected adaptation anchor"),
+            ));
+        }
+        out = out.replacen(old, new, 1);
+    }
+    Ok(out)
+}
+
 // ============================================================================
 // `xtask check-lifts` (`GATE-LIFT-01`)
 // ============================================================================
 
-/// Execute `GATE-LIFT-01` verification across `L-01..L-04` (`FD-FSIM-LIFT`):
+/// Execute `GATE-LIFT-01` verification across `L-01..L-05` (`FD-FSIM-LIFT` and `FD-MINE-00`):
 /// 1. Validates `registries/lifts.toml` pins (full 40-char rev, matching `franken-stack.lock` -> `513`).
-/// 2. Validates the P-9 source-availability receipt and local BLAKE3-keyed origin archive
-///    (all 10 verbatim origin blobs + origin `LICENSE` + deterministic `git archive` tree -> `527`).
+/// 2. Validates every referenced P-9 source-availability receipt and local BLAKE3-keyed origin archive
+///    (all 17 verbatim origin blobs + origin `LICENSE` + deterministic `git archive` trees -> `527`).
 /// 3. Verifies every lifted file's E028 provenance header, exact git blob SHA-1, exact origin body
 ///    (+ audited adaptation), and full lifted BLAKE3 (any 1-byte edit -> `527`).
 /// 4. Optionally cross-checks archived origin blobs against `git -C <origin_repo> show <rev>:<path>`.
-/// 5. Verifies `L-04` omits `fs_obs`/`fs_surrogate` tests and dev-dependencies (`X2 §3.7`).
-/// 6. Re-evaluates all bit-exact goldens (`L-01` BLAKE3, `L-02` 10^4 args, `L-03` 10^4 x 16 keys,
-///    `L-04` e-paths) against `origin_archive/goldens/*.toml` (stale golden -> `527`).
+/// 5. Verifies `L-04` omits `fs_obs`/`fs_surrogate` (`X2 §3.7`) and `L-05` omits `dag/tests.rs`,
+///    `reliance.rs`, and `inspection.rs`.
+/// 6. Verifies all 5 origin-generated goldens (`L-01..L-04` live recomputation + `L-05` pinned
+///    component & global BLAKE3; stale golden -> `527`).
 pub fn check_lifts(
     repo_root: &Path,
     opts: &LiftCheckOptions,
@@ -586,7 +793,7 @@ pub fn check_lifts(
     let mut failures = Vec::new();
     let mut trace = Vec::new();
 
-    // 1. Parse `franken-stack.lock` (or fixture override) and check `FD-FSIM-LIFT` pin.
+    // 1. Parse `franken-stack.lock` (or fixture override) and check all admitted M0 Lift pins.
     let lock_path = opts
         .stack_lock_override
         .clone()
@@ -603,23 +810,26 @@ pub fn check_lifts(
             format!("stack lock invalid: {}", e.detail),
         )]
     })?;
-    let fsim_row = stack_lock.row("FD-FSIM-LIFT").ok_or_else(|| {
-        vec![LiftFailure::stack_lock_drift(
-            Some("FD-FSIM-LIFT".to_owned()),
-            "franken-stack.lock missing FD-FSIM-LIFT row",
-        )]
-    })?;
-    if !is_hex_len(&fsim_row.pin, 40) {
-        return Err(vec![LiftFailure::stack_lock_drift(
-            Some("FD-FSIM-LIFT".to_owned()),
-            format!(
-                "FD-FSIM-LIFT pin '{}' violates P-9 (must be 40 hex chars)",
-                fsim_row.pin
-            ),
-        )]);
+
+    for required_stack_row in ["FD-FSIM-LIFT", "FD-MINE-00"] {
+        let Some(row) = stack_lock.row(required_stack_row) else {
+            return Err(vec![LiftFailure::stack_lock_drift(
+                Some(required_stack_row.to_owned()),
+                format!("franken-stack.lock missing {required_stack_row} row"),
+            )]);
+        };
+        if !is_hex_len(&row.pin, 40) {
+            return Err(vec![LiftFailure::stack_lock_drift(
+                Some(required_stack_row.to_owned()),
+                format!(
+                    "{required_stack_row} pin '{}' violates P-9 (must be 40 hex chars)",
+                    row.pin
+                ),
+            )]);
+        }
     }
 
-    // 2. Parse `registries/lifts.toml` and check L-01..L-04 rows.
+    // 2. Parse `registries/lifts.toml` and check L-01..L-05 rows.
     let lifts_path = repo_root.join("registries/lifts.toml");
     let lifts_raw = fs::read_to_string(&lifts_path).map_err(|e| {
         vec![LiftFailure::lift_drift(
@@ -652,14 +862,25 @@ pub fn check_lifts(
         }
     }
 
-    let required_lifts = ["L-01", "L-02", "L-03", "L-04"];
-    let mut receipt_rel_path: Option<String> = None;
+    let required_lifts = ["L-01", "L-02", "L-03", "L-04", "L-05"];
+    let mut receipt_rel_by_lift: BTreeMap<String, String> = BTreeMap::new();
+    let mut unique_receipt_paths: Vec<String> = Vec::new();
 
     for &lid in &required_lifts {
         let Some(tbl) = reg_rows.get(lid) else {
             failures.push(LiftFailure::lift_drift(
                 Some(lid.to_owned()),
                 format!("registries/lifts.toml missing required M0 lift row '{lid}'"),
+            ));
+            continue;
+        };
+        let pin_row_id = tbl.get("pin").and_then(Value::as_str).unwrap_or("");
+        let Some(stack_row) = stack_lock.row(pin_row_id) else {
+            failures.push(LiftFailure::stack_lock_drift(
+                Some(lid.to_owned()),
+                format!(
+                    "registries/lifts.toml row '{lid}' references unknown stack lock pin '{pin_row_id}'"
+                ),
             ));
             continue;
         };
@@ -671,12 +892,12 @@ pub fn check_lifts(
                     "registries/lifts.toml row '{lid}' rev '{rev}' violates P-9 (must be 40-char git id)"
                 ),
             ));
-        } else if rev != fsim_row.pin {
+        } else if rev != stack_row.pin {
             failures.push(LiftFailure::stack_lock_drift(
                 Some(lid.to_owned()),
                 format!(
-                    "registries/lifts.toml row '{lid}' rev '{rev}' != franken-stack.lock FD-FSIM-LIFT pin '{}'",
-                    fsim_row.pin
+                    "registries/lifts.toml row '{lid}' rev '{rev}' != franken-stack.lock {pin_row_id} pin '{}'",
+                    stack_row.pin
                 ),
             ));
         }
@@ -704,8 +925,9 @@ pub fn check_lifts(
         }
         match tbl.get("receipt").and_then(Value::as_str) {
             Some(rp) if !rp.trim().is_empty() => {
-                if receipt_rel_path.is_none() {
-                    receipt_rel_path = Some(rp.to_owned());
+                receipt_rel_by_lift.insert(lid.to_owned(), rp.to_owned());
+                if !unique_receipt_paths.iter().any(|p| p == rp) {
+                    unique_receipt_paths.push(rp.to_owned());
                 }
             }
             _ => failures.push(LiftFailure::lift_drift(
@@ -719,65 +941,92 @@ pub fn check_lifts(
         return Err(failures);
     }
 
-    // 3. Load and verify the P-9 source-availability receipt + tree archive + origin LICENSE.
-    let receipt_rel =
-        receipt_rel_path.unwrap_or_else(|| "origin_archive/receipts/FD-FSIM-LIFT.toml".to_owned());
-    let receipt_full = repo_root.join(&receipt_rel);
-    let receipt_raw = fs::read_to_string(&receipt_full).map_err(|e| {
-        vec![LiftFailure::lift_drift(
-            Some("FD-FSIM-LIFT".to_owned()),
-            format!("missing P-9 source-availability receipt '{receipt_rel}': {e}"),
-        )]
-    })?;
-    let receipt = parse_origin_receipt(&receipt_raw).map_err(|e| vec![e])?;
-
-    if receipt.rev != fsim_row.pin {
-        failures.push(LiftFailure::stack_lock_drift(
-            Some(receipt.stack_row.clone()),
-            format!(
-                "P-9 receipt rev '{}' != franken-stack.lock FD-FSIM-LIFT pin '{}'",
-                receipt.rev, fsim_row.pin
-            ),
-        ));
+    // 3. Load and verify every referenced P-9 source-availability receipt + tree archive + LICENSE.
+    let mut receipts_by_path: BTreeMap<String, LiftOriginReceipt> = BTreeMap::new();
+    for receipt_rel in &unique_receipt_paths {
+        let receipt_full = repo_root.join(receipt_rel);
+        let receipt_raw = fs::read_to_string(&receipt_full).map_err(|e| {
+            vec![LiftFailure::lift_drift(
+                Some(receipt_rel.clone()),
+                format!("missing P-9 source-availability receipt '{receipt_rel}': {e}"),
+            )]
+        })?;
+        let receipt = parse_origin_receipt(&receipt_raw).map_err(|e| vec![e])?;
+        let Some(stack_row) = stack_lock.row(&receipt.stack_row) else {
+            failures.push(LiftFailure::stack_lock_drift(
+                Some(receipt.stack_row.clone()),
+                format!(
+                    "P-9 receipt '{receipt_rel}' references unknown stack_row '{}'",
+                    receipt.stack_row
+                ),
+            ));
+            continue;
+        };
+        if receipt.rev != stack_row.pin {
+            failures.push(LiftFailure::stack_lock_drift(
+                Some(receipt.stack_row.clone()),
+                format!(
+                    "P-9 receipt rev '{}' != franken-stack.lock {} pin '{}'",
+                    receipt.rev, receipt.stack_row, stack_row.pin
+                ),
+            ));
+        }
+        let cas_root = repo_root.join(&receipt.cas_root);
+        verify_cas_blob(
+            &cas_root,
+            &receipt.stack_row,
+            &receipt.tree_archive_blake3,
+            Some(receipt.tree_archive_bytes),
+            None,
+            "git-archive-tree",
+            &mut failures,
+        );
+        verify_cas_blob(
+            &cas_root,
+            &receipt.stack_row,
+            &receipt.origin_license_blake3,
+            None,
+            Some(&receipt.origin_license_blob),
+            "origin-LICENSE",
+            &mut failures,
+        );
+        receipts_by_path.insert(receipt_rel.clone(), receipt);
     }
 
-    let cas_root = repo_root.join(&receipt.cas_root);
-    verify_cas_blob(
-        &cas_root,
-        &receipt.tree_archive_blake3,
-        Some(receipt.tree_archive_bytes),
-        None,
-        "git-archive-tree",
-        &mut failures,
-    );
-    verify_cas_blob(
-        &cas_root,
-        &receipt.origin_license_blake3,
-        None,
-        Some(&receipt.origin_license_blob),
-        "origin-LICENSE",
-        &mut failures,
-    );
-
-    // 4. Verify every lifted file across L-01..L-04 against origin archive, registry, and disk.
-    let receipt_files_by_key: BTreeMap<(&str, &str), &ReceiptFileEntry> = receipt
-        .files
-        .iter()
-        .map(|f| ((f.lift_id.as_str(), f.origin_path.as_str()), f))
-        .collect();
-
+    // 4. Verify every lifted file across L-01..L-05 against origin archive, registry, and disk.
     let mut verified_files = 0usize;
     let mut verified_origin_git = false;
-    let origin_repo_opt = opts.origin_repo.clone().or_else(|| {
+    let fsim_origin_opt = opts.origin_repo.clone().or_else(|| {
         std::env::var_os("FDCARE_FRANKENSIM_REPO")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     });
+    let fmine_origin_opt = std::env::var_os("FDCARE_FRANKEN_MINING_REPO")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
 
     for &lid in &required_lifts {
         let Some(tbl) = reg_rows.get(lid) else {
             continue;
         };
+        let Some(receipt_rel) = receipt_rel_by_lift.get(lid) else {
+            continue;
+        };
+        let Some(receipt) = receipts_by_path.get(receipt_rel) else {
+            continue;
+        };
+        let cas_root = repo_root.join(&receipt.cas_root);
+        let receipt_files_by_key: BTreeMap<(&str, &str), &ReceiptFileEntry> = receipt
+            .files
+            .iter()
+            .map(|f| ((f.lift_id.as_str(), f.origin_path.as_str()), f))
+            .collect();
+        let origin_repo_opt = if receipt.origin == "franken_mining" {
+            &fmine_origin_opt
+        } else {
+            &fsim_origin_opt
+        };
+
         let paths = str_array(tbl.get("paths"));
         let blobs = str_array(tbl.get("blob_ids"));
         let targets = str_array(tbl.get("target_files"));
@@ -865,7 +1114,7 @@ pub fn check_lifts(
             line_sum += actual_lines;
 
             // Optional live `git show <rev>:<origin_path>` cross-check when origin repo is configured.
-            if let Some(ref origin_repo) = origin_repo_opt {
+            if let Some(origin_repo) = origin_repo_opt {
                 let spec = format!("{}:{origin_path}", receipt.rev);
                 match Command::new("git")
                     .args(["-C"])
@@ -946,7 +1195,7 @@ pub fn check_lifts(
                 origin_path.as_str(),
                 receipt.rev.as_str(),
                 reg_blob.as_str(),
-                "FD-FSIM-LIFT",
+                receipt.stack_row.as_str(),
                 lid,
                 "MIT-with-OpenAI-Anthropic-Rider",
             ] {
@@ -1017,7 +1266,7 @@ pub fn check_lifts(
         }
     }
 
-    // 5. Verify `fdcare-core/Cargo.toml` does not declare `fs-obs` or `fs-surrogate`.
+    // 5. Verify exclusion guards (`L-04` fs-obs/fs-surrogate; `L-05` reliance/inspection/dag/tests).
     if let Ok(core_toml) = fs::read_to_string(repo_root.join("crates/fdcare-core/Cargo.toml"))
         && (core_toml.contains("fs-obs") || core_toml.contains("fs-surrogate"))
     {
@@ -1026,14 +1275,31 @@ pub fn check_lifts(
             "crates/fdcare-core/Cargo.toml must not declare excluded fs-obs/fs-surrogate dev-deps",
         ));
     }
+    for forbidden_l05 in [
+        "crates/fdcare-claim/src/lift/reliance.rs",
+        "crates/fdcare-claim/src/lift/inspection.rs",
+        "crates/fdcare-claim/src/lift/cone/tests.rs",
+    ] {
+        if repo_root.join(forbidden_l05).exists() {
+            failures.push(LiftFailure::lift_drift(
+                Some("L-05".to_owned()),
+                format!("excluded L-05 file must not exist: '{forbidden_l05}'"),
+            ));
+        }
+    }
 
-    // 6. Verify origin-generated goldens (both pinned BLAKE3 and live bit-exact recomputation).
+    // 6. Verify origin-generated goldens across all receipts (pinned BLAKE3 + live/digest check).
     let mut verified_goldens = 0usize;
     let mut seen_golden_lifts = BTreeSet::new();
-    for g in &receipt.goldens {
-        seen_golden_lifts.insert(g.lift_id.clone());
-        verify_single_golden(repo_root, g, &mut failures, &mut trace);
-        verified_goldens += 1;
+    for receipt_rel in &unique_receipt_paths {
+        let Some(receipt) = receipts_by_path.get(receipt_rel) else {
+            continue;
+        };
+        for g in &receipt.goldens {
+            seen_golden_lifts.insert(g.lift_id.clone());
+            verify_single_golden(repo_root, g, &mut failures, &mut trace);
+            verified_goldens += 1;
+        }
     }
     for &lid in &required_lifts {
         if !seen_golden_lifts.contains(lid) {
@@ -1044,16 +1310,26 @@ pub fn check_lifts(
         }
     }
 
+    let primary_receipt_rel = unique_receipt_paths
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "origin_archive/receipts/FD-FSIM-LIFT.toml".to_owned());
+    let primary_receipt = receipts_by_path.get(&primary_receipt_rel);
+
     if failures.is_empty() {
         Ok(LiftCheckReport {
             verified_lifts: required_lifts.iter().map(|s| (*s).to_owned()).collect(),
             verified_files,
             verified_goldens,
             verified_origin_git,
-            receipt_path: receipt_rel,
-            replica_status: receipt.replica_status,
-            remote_fetchable: receipt.remote_fetchable,
-            tree_archive_blake3: receipt.tree_archive_blake3,
+            receipt_path: unique_receipt_paths.join(","),
+            replica_status: primary_receipt
+                .map(|r| r.replica_status.clone())
+                .unwrap_or_else(|| "LocalOnlyPendingReplica".to_owned()),
+            remote_fetchable: receipts_by_path.values().all(|r| r.remote_fetchable),
+            tree_archive_blake3: primary_receipt
+                .map(|r| r.tree_archive_blake3.clone())
+                .unwrap_or_default(),
             trace,
         })
     } else {
@@ -1063,6 +1339,7 @@ pub fn check_lifts(
 
 fn verify_cas_blob(
     cas_root: &Path,
+    stack_row: &str,
     expected_blake3: &str,
     expected_bytes: Option<usize>,
     expected_git_blob: Option<&str>,
@@ -1074,7 +1351,7 @@ fn verify_cas_blob(
         Ok(b) => b,
         Err(e) => {
             failures.push(LiftFailure::lift_drift(
-                Some("FD-FSIM-LIFT".to_owned()),
+                Some(stack_row.to_owned()),
                 format!("missing archived {label} blob at '{}': {e}", p.display()),
             ));
             return;
@@ -1083,7 +1360,7 @@ fn verify_cas_blob(
     let got_b3 = Digest32::blake3(&bytes).to_hex();
     if got_b3 != expected_blake3 {
         failures.push(LiftFailure::lift_drift(
-            Some("FD-FSIM-LIFT".to_owned()),
+            Some(stack_row.to_owned()),
             format!("archived {label} BLAKE3 drift: got '{got_b3}', expected '{expected_blake3}'"),
         ));
     }
@@ -1091,7 +1368,7 @@ fn verify_cas_blob(
         && bytes.len() != exp_len
     {
         failures.push(LiftFailure::lift_drift(
-            Some("FD-FSIM-LIFT".to_owned()),
+            Some(stack_row.to_owned()),
             format!(
                 "archived {label} size drift: got {}, expected {exp_len}",
                 bytes.len()
@@ -1102,7 +1379,7 @@ fn verify_cas_blob(
         let got_sha1 = git_blob_sha1_hex(&bytes);
         if got_sha1 != exp_sha1 {
             failures.push(LiftFailure::lift_drift(
-                Some("FD-FSIM-LIFT".to_owned()),
+                Some(stack_row.to_owned()),
                 format!(
                     "archived {label} git blob SHA-1 drift: got '{got_sha1}', expected '{exp_sha1}'"
                 ),
@@ -1162,6 +1439,7 @@ fn verify_single_golden(
         "L-02" => verify_l02_golden_doc(&doc, failures),
         "L-03" => verify_l03_golden_doc(&doc, failures),
         "L-04" => verify_l04_golden_doc(&doc, failures),
+        "L-05" => verify_l05_golden_doc(&doc, failures),
         other => failures.push(LiftFailure::lift_drift(
             Some(other.to_owned()),
             format!("no golden verifier registered for lift '{other}'"),
@@ -1314,6 +1592,83 @@ fn verify_l04_golden_doc(doc: &Document, failures: &mut Vec<LiftFailure>) {
     }
 }
 
+fn verify_l05_golden_doc(doc: &Document, failures: &mut Vec<LiftFailure>) {
+    let expected_rev = "0647adfd258ee9e36b2fdb3eae538a5edd8bbd53";
+    let lift_id = doc
+        .get_path(&["meta", "lift_id"])
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let rev = doc
+        .get_path(&["meta", "rev"])
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let expected_global = doc
+        .get_path(&["meta", "global_digest"])
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if lift_id != "L-05" || rev != expected_rev {
+        failures.push(LiftFailure::lift_drift(
+            Some("L-05".to_owned()),
+            format!(
+                "l05_claim_algebra.toml [meta] mismatch: lift_id='{lift_id}', rev='{rev}' (expected L-05 @ {expected_rev})"
+            ),
+        ));
+    }
+    let Some(rows) = doc.get("component").and_then(Value::as_array) else {
+        failures.push(LiftFailure::lift_drift(
+            Some("L-05".to_owned()),
+            "l05_claim_algebra.toml missing [[component]] rows",
+        ));
+        return;
+    };
+    let required_names = [
+        "epistemic_meet_64_and_state_81",
+        "label_join_semilattice_closure",
+        "refclass_gb32_blending_and_validation",
+        "repr_canonical_wire_codec_and_quantiles",
+        "evidence_origin_reprint_and_gls_variance",
+        "cone_temporal_dag_and_replay_certificate",
+    ];
+    if rows.len() != required_names.len() {
+        failures.push(LiftFailure::lift_drift(
+            Some("L-05".to_owned()),
+            format!(
+                "l05_claim_algebra.toml expected {} [[component]] rows, got {}",
+                required_names.len(),
+                rows.len()
+            ),
+        ));
+        return;
+    }
+    let mut global_in = Vec::new();
+    global_in.extend_from_slice(b"fdcare:golden:l05:v1\0");
+    for (row, &req_name) in rows.iter().zip(required_names.iter()) {
+        let name = row.get("name").and_then(Value::as_str).unwrap_or("");
+        let b3 = row.get("blake3").and_then(Value::as_str).unwrap_or("");
+        if name != req_name || !is_hex_len(b3, 64) {
+            failures.push(LiftFailure::lift_drift(
+                Some("L-05".to_owned()),
+                format!(
+                    "l05_claim_algebra.toml invalid component row name='{name}' (expected '{req_name}'), blake3='{b3}'"
+                ),
+            ));
+        }
+        global_in.extend_from_slice(name.as_bytes());
+        global_in.push(b'=');
+        global_in.extend_from_slice(b3.as_bytes());
+        global_in.push(b'\n');
+    }
+    let recomputed_global = Digest32::blake3(&global_in).to_hex();
+    if recomputed_global != expected_global {
+        failures.push(LiftFailure::lift_drift(
+            Some("L-05".to_owned()),
+            format!(
+                "l05_claim_algebra.toml global_digest mismatch: recomputed '{recomputed_global}' != golden '{expected_global}'"
+            ),
+        ));
+    }
+}
+
 // ============================================================================
 // Planted-defect runner & CLI Entry Points (`xtask check-lifts`)
 // ============================================================================
@@ -1338,6 +1693,9 @@ pub fn run_planted_lift_check(
         "one-byte-edit-eproc" => {
             flip_one_byte(&tmp.path().join("crates/fdcare-core/src/lift/eproc.rs"));
         }
+        "one-byte-edit-l05" => {
+            flip_one_byte(&tmp.path().join("crates/fdcare-claim/src/lift/epistemic.rs"));
+        }
         "stale-golden" => {
             let p = tmp.path().join("origin_archive/goldens/l02_det_10k.toml");
             let raw = fs::read_to_string(&p).unwrap_or_default();
@@ -1348,8 +1706,23 @@ pub fn run_planted_lift_check(
             );
             let _ = fs::write(&p, bad);
         }
+        "stale-golden-l05" => {
+            let p = tmp
+                .path()
+                .join("origin_archive/goldens/l05_claim_algebra.toml");
+            let raw = fs::read_to_string(&p).unwrap_or_default();
+            let bad = raw.replacen(
+                "35fe4bffc1aed55fbdce281ba80a7fc55f0df702f98d6a03e776caab149ea069",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+                1,
+            );
+            let _ = fs::write(&p, bad);
+        }
         "missing-receipt" => {
             let _ = fs::remove_file(tmp.path().join("origin_archive/receipts/FD-FSIM-LIFT.toml"));
+        }
+        "missing-receipt-l05" => {
+            let _ = fs::remove_file(tmp.path().join("origin_archive/receipts/FD-MINE-00.toml"));
         }
         "missing-archive-blob" => {
             let _ = fs::remove_file(
@@ -1526,6 +1899,10 @@ impl TempLiftWorkspace {
             &root.join("crates/fdcare-core/src/lift"),
         );
         copy_tree(
+            &src_root.join("crates/fdcare-claim/src/lift"),
+            &root.join("crates/fdcare-claim/src/lift"),
+        );
+        copy_tree(
             &src_root.join("origin_archive"),
             &root.join("origin_archive"),
         );
@@ -1593,9 +1970,12 @@ mod tests {
         let root = repo_root();
         let rep = check_lifts(&root, &LiftCheckOptions::default())
             .expect("live repo must pass GATE-LIFT-01");
-        assert_eq!(rep.verified_lifts, vec!["L-01", "L-02", "L-03", "L-04"]);
-        assert_eq!(rep.verified_files, 10);
-        assert_eq!(rep.verified_goldens, 4);
+        assert_eq!(
+            rep.verified_lifts,
+            vec!["L-01", "L-02", "L-03", "L-04", "L-05"]
+        );
+        assert_eq!(rep.verified_files, 17);
+        assert_eq!(rep.verified_goldens, 5);
         assert_eq!(rep.replica_status, "LocalOnlyPendingReplica");
         assert!(!rep.remote_fetchable);
         assert_eq!(rep.tree_archive_blake3.len(), 64);
@@ -1608,6 +1988,7 @@ mod tests {
             "one-byte-edit",
             "one-byte-edit-philox",
             "one-byte-edit-eproc",
+            "one-byte-edit-l05",
         ] {
             let errs = run_planted_lift_check(&root, kind)
                 .expect_err("one-byte edit to lifted file must refuse 527");
@@ -1625,7 +2006,13 @@ mod tests {
     #[test]
     fn stale_golden_and_missing_receipt_or_archive_refuse_527() {
         let root = repo_root();
-        for kind in ["stale-golden", "missing-receipt", "missing-archive-blob"] {
+        for kind in [
+            "stale-golden",
+            "stale-golden-l05",
+            "missing-receipt",
+            "missing-receipt-l05",
+            "missing-archive-blob",
+        ] {
             let errs = run_planted_lift_check(&root, kind)
                 .expect_err("stale golden or missing receipt/archive must refuse 527");
             assert!(

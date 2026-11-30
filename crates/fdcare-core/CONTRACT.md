@@ -117,10 +117,15 @@
   - `fdcare-core::lift::hash` (BD-012; Lift `L-01`, `FD-FSIM-LIFT`, `BitwisePortable`):
     - Lifted `frankensim` `crates/fs-blake3/src/lib.rs` at `09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23` (`identity.rs`
       excluded; authoritative row in `registries/lifts.toml`); `Digest32::blake3` delegates to `lift::hash::hash_bytes`.
-- **Remaining shell modules (populated by later M0 beads):** `rights` `SourceRights`, `LicenceLane`, `LineageNode`,
-  `CrossingContract`, `VerificationStatus`, `WonderCell`, `DocRef` (§32.4, BD-009); `refusal` `RefusalCode`, exit
-  sub-families, `RecoveryClass` (§11.4, BD-028); `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7, BD-022).
-  (`units` and `money` are implemented by BD-025; `units::constants` and `MmwrWeek` by BD-030.)
+  - `fdcare-core::rights` (minimal S0 types landed by BD-027; extended by BD-009/BD-036; std-only, stable `1.100`):
+    - `LicenceLane`, `ShareAlikeLicence`, `LicenceObligation`, `Purpose`, `ExportForm`, `RetentionRule`,
+      `TermsStatus`, `ExclusionGround`, `SourceDisposition`, `SourceRights` (componentwise `join` + `dominates` +
+      `derived_lane`, NL-7/NL-14: suppression and share-alike tags never declassify, T3 excluded never upgrades),
+      and `DocRef`.
+- **Remaining shell modules (populated by later M0 beads):** `refusal` `RefusalCode`, exit sub-families,
+  `RecoveryClass` (§11.4, BD-028); `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7, BD-022); full lane-crossing &
+  manifest checks in `rights` (BD-009, BD-036). (`units` and `money` are implemented by BD-025; `units::constants` and
+  `MmwrWeek` by BD-030.)
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards

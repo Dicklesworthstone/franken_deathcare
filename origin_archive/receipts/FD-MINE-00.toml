@@ -1,0 +1,99 @@
+# P-9 Source-Availability Receipt and Origin Archive Manifest for FD-MINE-00 (plan §29.5, §30.7; BD-027).
+# Origin bytes were retrieved strictly via `git show <40-char-rev>:<path>` and `git archive --format=tar` (P-8).
+# Off-host replication is honestly recorded as `LocalOnlyPendingReplica` in this offline agent session until
+# an operator replicates `origin_archive/cas/blake3/` off-host.
+
+[receipt]
+schema = "fdcare.lift_origin_receipt/1"
+stack_row = "FD-MINE-00"
+origin = "franken_mining"
+rev = "0647adfd258ee9e36b2fdb3eae538a5edd8bbd53"
+retrieval_method = "git-show-and-git-archive"
+retrieval_path = "git -C /Users/jemanuel/projects/franken_mining show 0647adfd258ee9e36b2fdb3eae538a5edd8bbd53:<path>"
+retrieved_by = "PearlFrog (BD-027)"
+retrieved_at = "2026-11-30T09:54:00Z"
+remote_fetchable = false
+replica_status = "LocalOnlyPendingReplica"
+replica_note = "Offline agent session: local BLAKE3-keyed CAS origin archive verified; off-host replica pending operator sync."
+cas_root = "origin_archive/cas/blake3"
+tree_archive_blake3 = "f857e2a72e429f8b2669b31a27ef619761d3c2d8d23a093396efefcd370ba31d"
+tree_archive_bytes = 225280
+origin_license_path = "LICENSE"
+origin_license_blob = "3d414da6ff83defe084707be6030866e8a7fb794"
+origin_license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+
+[[file]]
+lift_id = "L-05"
+origin_path = "crates/fmine-claim/src/label.rs"
+target_path = "crates/fdcare-claim/src/lift/label.rs"
+git_blob_sha1 = "e33b0d81acc156dc7fe0fdd734b52da630bf881f"
+origin_blake3 = "c91011815e2429f0fddf3d046d2b8b31b5d9d6b9c8f2cbe7448399a96c523239"
+lifted_blake3 = "92ff10e83f12b33cea65ba756fd56a1364fa4004b497b7cda2194674cf8c7ccf"
+lines = 438
+adaptation = "l05_label"
+
+[[file]]
+lift_id = "L-05"
+origin_path = "crates/fmine-claim/src/refclass.rs"
+target_path = "crates/fdcare-claim/src/lift/refclass.rs"
+git_blob_sha1 = "e62b7cc138012b8410a741a1d09c12f5e684d394"
+origin_blake3 = "889da2c1252a3dd1f0ff876f5c5ba5c4e68b484aa3a22fe61e143c2c7c2ebee9"
+lifted_blake3 = "5e516b0ee5ddf5a9967d5b7e19b96d5ffc6f65081cb3f5feb6cbc7464e3ead7d"
+lines = 672
+adaptation = "l05_refclass"
+
+[[file]]
+lift_id = "L-05"
+origin_path = "crates/fmine-claim/src/representation.rs"
+target_path = "crates/fdcare-claim/src/lift/repr.rs"
+git_blob_sha1 = "79e0d762ee6d452c8a12d5c6814d0ef3df74b8f8"
+origin_blake3 = "a1f7f5493cb068581b89f0f5f2d00b34768e20f03ed5dc3cfe5d509dc53e756a"
+lifted_blake3 = "a012b13aae461fa088cb1a960e6735ba1b0c9a3d22ac0111800aea092d17402f"
+lines = 1044
+adaptation = "l05_repr"
+
+[[file]]
+lift_id = "L-05"
+origin_path = "crates/fmine-claim/src/dag.rs"
+target_path = "crates/fdcare-claim/src/lift/cone.rs"
+git_blob_sha1 = "62dadb6d5108dbefc1790957f6e3bd585c2cc379"
+origin_blake3 = "f512be4452c07367f4f691c04d66ac1f4834a6c07cae60acf4bdcc4b42e61642"
+lifted_blake3 = "132adb7919ffe95c0bd9a550432fafef2b5789b133ea8dfe7a5ba7c6052a0a9b"
+lines = 652
+adaptation = "l05_cone"
+
+[[file]]
+lift_id = "L-05"
+origin_path = "crates/fmine-claim/src/dag/replay.rs"
+target_path = "crates/fdcare-claim/src/lift/cone/replay.rs"
+git_blob_sha1 = "fbcbe664cd443d036e4ce94fed4c6779b180cb96"
+origin_blake3 = "3881259292e1fe5a8cf5a1e584d73b9ed9ff710fcd14148a512ee9cbc2913e2c"
+lifted_blake3 = "d50685454934c38d79eb74ddb2ead438360f74bb01f76ae73be331efcf569447"
+lines = 755
+adaptation = "l05_cone_replay"
+
+[[file]]
+lift_id = "L-05"
+origin_path = "crates/fmine-claim/src/origin.rs"
+target_path = "crates/fdcare-claim/src/lift/evidence_origin.rs"
+git_blob_sha1 = "c6c57b7aa11e16069cdf12505922638071cd2801"
+origin_blake3 = "a6f00ee754d3062d552b886a162b262b628bb8a454e74383261db13566aac7c7"
+lifted_blake3 = "d4c647edf752b5d80f5e252938356547d6c5a0c5fc7ed14b0def19877b4878a7"
+lines = 1407
+adaptation = "l05_evidence_origin"
+
+[[file]]
+lift_id = "L-05"
+origin_path = "crates/fmine-evidence/src/epistemic.rs"
+target_path = "crates/fdcare-claim/src/lift/epistemic.rs"
+git_blob_sha1 = "fd26100e499877e7be4c3e51e15b0b12205aa4ad"
+origin_blake3 = "efa57fadb50932b933781fc49b1b2ecb2733e7d0e2107f644359b9f781ba1254"
+lifted_blake3 = "5cee4d12e77841e2b7a0a89f746e39c27d205fec374e790f645b83ab7fcde48c"
+lines = 605
+adaptation = "l05_epistemic"
+
+[[golden]]
+lift_id = "L-05"
+golden_id = "golden:l-05-claim-algebra"
+path = "origin_archive/goldens/l05_claim_algebra.toml"
+blake3 = "cfd7d50995f1f2d2f94c81957078e870fd31623570a278d0716e3100bf13ec04"

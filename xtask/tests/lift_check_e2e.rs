@@ -155,13 +155,31 @@ fn cli_check_lifts_planted_defects_and_gate_lift_01_record() {
             "a new lift row or analogue",
         ),
         (
+            "one-byte-edit-l05",
+            8,
+            "FDCARE-REF-527",
+            "a new lift row or analogue",
+        ),
+        (
             "stale-golden",
             8,
             "FDCARE-REF-527",
             "a new lift row or analogue",
         ),
         (
+            "stale-golden-l05",
+            8,
+            "FDCARE-REF-527",
+            "a new lift row or analogue",
+        ),
+        (
             "missing-receipt",
+            8,
+            "FDCARE-REF-527",
+            "a new lift row or analogue",
+        ),
+        (
+            "missing-receipt-l05",
             8,
             "FDCARE-REF-527",
             "a new lift row or analogue",
@@ -230,12 +248,13 @@ fn cli_check_lifts_planted_defects_and_gate_lift_01_record() {
         .and_then(Value::as_str)
         .unwrap_or("");
     for tok in [
-        "lifts_verified=4/4",
-        "files_verified=10/10",
-        "goldens_verified=4/4",
+        "lifts_verified=5/5",
+        "files_verified=17/17",
+        "goldens_verified=5/5",
         "LocalOnlyPendingReplica",
         "remote_fetchable=false",
         "09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23",
+        "0647adfd258ee9e36b2fdb3eae538a5edd8bbd53",
     ] {
         assert!(
             arith.contains(tok),
