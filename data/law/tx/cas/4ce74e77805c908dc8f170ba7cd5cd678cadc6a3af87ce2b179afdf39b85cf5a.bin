@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="description" content="">
+    <meta name="theme-color" content="white" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="black" media="(prefers-color-scheme: dark)">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rules &amp; Meetings</title>
+    <link rel="stylesheet" href="https://texas-sos.appianportalsgov.com/rules-and-meetings/portals-744e7f1f7dcc4f64d792.cache.css" />
+    <link rel="icon" type="image/x-icon" href="https://texas-sos.appianportalsgov.com/rules-and-meetings/favicon.ico" />
+  </head>
+  <body class="appian-body">
+    <a id="skip-to-content"></a>
+    <div id="systemMessages"></div>
+    <div id="content"></div>
+    <div id="performance"></div>
+    <script nonce="c04c2403-abde-421d-b4eb-05deb09466b6">
+      window.APPIAN = {
+        loggingUri: "rules-and-meetings/metrics/portals/logging/client/flush",
+        dynamicDomain: "https://texas-sos.appianportalsgov-dynamic.com",
+        contextPath: "",
+        staticPath: "https://texas-sos.appianportalsgov.com/rules-and-meetings/",
+        idleSessionTimeout : 3900000,
+        dataUrls: {"data-url": "https://texas-sos.appianportalsgov.com/rules-and-meetings/_/ui?interface=VIEW_TAC"},
+        locale: "en-US",
+        maxFileSize: 10485760,
+        recaptchaSiteKey: "",
+        isCommunityEdition: false,
+        themeData: {"dialogShape":"SQUARED","logoAltText":"Home","logoHref":"https://texas-sos.appianportalsgov.com/rules-and-meetings/logo-28dc186b55eb3d1e4382d0d326b97bd5.png","logoLinkHref":"","typefaceConfigs":"","accent-color":"#03264B","primaryNavSelectedTabBackgroundColor":"#3FA7CE","logoLinkDisabled":"false","inputShape":"SQUARED","typeface":"","buttonLabelCase":"UPPERCASE","loading-bar-color":"#E2F0FC","cssProfile":{},"primaryNavBackgroundColor":"#03264B","pageNameCase":"UPPERCASE","buttonShape":"SQUARED"},
+        portalHtmlLoadTimestamp: (new Date()).getTime(),
+        features: {
+          isAutoScrollEnabled: true
+        },
+        primaryHostDomain: "https://texas-sos.appianportalsgov.com/rules-and-meetings",
+        webpackNonce: "c04c2403-abde-421d-b4eb-05deb09466b6"
+      };
+    </script>
+    <script src="https://texas-sos.appianportalsgov.com/rules-and-meetings/portals-744e7f1f7dcc4f64d792.cache.js" nonce="c04c2403-abde-421d-b4eb-05deb09466b6"></script>
+  </body>
+</html>

@@ -1,0 +1,5 @@
+FrankenDeathcare BD-005 (audit:tx-fetch) Publisher Terms Note
+Pull date UTC: 2026-11-30
+Primary statute host: https://tcss.legis.texas.gov/resources/ (official Texas Legislative Council backend for https://statutes.capitol.texas.gov/)
+Primary TAC host: https://www.sos.state.tx.us/tac/index.shtml -> https://texas-sos.appianportalsgov.com/rules-and-meetings?interface=VIEW_TAC
+Terms posture: Texas statutes and administrative rules are official state government legal texts. No standalone machine-readable publisher terms file was served at statutes.capitol.texas.gov or sos.state.tx.us/site-policies.shtml (HTTP 403/404 on probed policy paths); terms status is recorded fail-closed as Unconfirmed pending WP-08 terms review (ADR-DATA-06).

@@ -1,0 +1,493 @@
+{
+  "schema": "fdcare.tx-fetch.audit/1",
+  "audit_id": "audit:tx-fetch",
+  "bead_id": "fdc-program-upi.1.6",
+  "external_ref": "BD-005",
+  "edition": "tx-pack-draft",
+  "audit_date": "2026-11-29",
+  "retrieval_date_utc": "2026-11-30",
+  "label": "Synthetic/Assumed",
+  "currency_source": {
+    "source_id": "tx-statute-currency",
+    "url": "https://tcss.legis.texas.gov/api/GetProperty/StatutesCurrentMsg",
+    "retrieval_utc": "2026-11-30T00:47:06Z",
+    "cas_blake3": "22e6de00bd3c833eb5672469ea378955af7c8b0a12797579e29491f67d331c20",
+    "cas_path": "data/law/tx/cas/22e6de00bd3c833eb5672469ea378955af7c8b0a12797579e29491f67d331c20.bin",
+    "text": "The statutes available on this website are current through the 89th 2nd Called Legislative Session, 2025. The constitutional provisions found on this website are current through the amendments approved by voters in November 2025."
+  },
+  "required_topics": [
+    "holding",
+    "waiting",
+    "signers",
+    "ch.154"
+  ],
+  "open_dispositions": {
+    "OPEN-LAW-1": {
+      "open_id": "OPEN-LAW-1",
+      "status": "PartiallyRead_TACUnread",
+      "label": "Synthetic/Assumed",
+      "citation": "Tex. Health & Safety Code Secs. 711.002, 716.001, 716.0035, 716.004, 716.051-716.054, 716.201; Tex. Occ. Code Secs. 651.401, 651.456-651.457, 651.460-651.461; 25 TAC Sec. 181.4 (Unread); 22 TAC Part 10 Chs. 201 & 203 (Unread)",
+      "as_of": "Statutes: 2026-04-09 / 2026-04-10 (current through 89th 2nd Called Legislative Session, 2025); TAC: 2026-11-30 (Unread)",
+      "disposition": "Cremation waiting period (48 h from time of death on death certificate unless waived in writing by county JP, county ME, or court order; Sec. 716.004) and authorizing-agent priority/cremation authorization/dispute/disqualification rules (Secs. 711.002, 716.051-716.054, 716.201; Occ. Code Secs. 651.401, 651.456-651.457, 651.460-651.461) are READ from primary Texas Legislature HTML blobs archived in CAS and ready for BD-046 encoding as Synthetic/Assumed. The numeric holding-clock and refrigeration-temperature rule is NOT in those statutes and lives in 25 TAC Sec. 181.4 / 22 TAC Part 10, which remain UNREAD because the official TX SOS TAC viewer is a JS-only Appian portal (HTTP 406 on non-browser UI calls). Fail-closed Sim default stands for holding clock: 24 h holding unless refrigerated <= 40 F or embalmed. All rows remain Synthetic/Assumed (never Verified) until non-author verifier engagement (ODR-06; BD-004; BD-309)."
+    },
+    "OPEN-PN-8": {
+      "open_id": "OPEN-PN-8",
+      "status": "ResolvedOnStatutoryText_TACUnread",
+      "label": "Synthetic/Assumed",
+      "citation": "Tex. Fin. Code Ch. 154 (esp. Secs. 154.002, 154.1511, 154.153, 154.155, 154.157, 154.2021, 154.251-154.254, 154.262-154.263); 7 TAC Ch. 25 (Unread)",
+      "as_of": "Statute: 2026-04-09 (current through 89th 2nd Called Legislative Session, 2025); 7 TAC Ch. 25: 2026-11-30 (Unread)",
+      "disposition": "No per-item merchandise maximum found in Tex. Fin. Code ch. 154 text as of 2026-04-09 (current through 89th 2nd Called Legislative Session, 2025; retrieved 2026-11-30T00:42:30Z): the Per-contract-rule default stands (seller retains <= 1/2 of each payment until 10% of total contract price under Sec. 154.252, deposits remainder within 30 days under Sec. 154.253; Sec. 154.153 bars price-shifting onto non-covered items; Sec. 154.157 bars pre-death merchandise delivery as performance). Sec. 154.2021(b) confirms the 5% excess face-value cap with both conspicuous written disclosure AND written purchaser consent; Sec. 154.155(e) confirms seller-solicited cancellation refunds all paid plus all earnings (KAT-DC-34); Sec. 154.254 confirms the first-year floor max(90% paid, amount in trust) when payments are current. Implementing rules (7 TAC Ch. 25) remain Unread pending interactive TX SOS TAC capture. All rows remain Synthetic/Assumed (never Verified) until non-author verifier review (ODR-06)."
+    }
+  },
+  "provisions": [
+    {
+      "id": "tx-holding-hs-716-0035",
+      "provision": "Crematory acceptance of deceased human remains for refrigeration prior to cremation authorization",
+      "citation": "Tex. Health & Safety Code Sec. 716.0035",
+      "source_id": "tx-statute-hs-716",
+      "row_informed": "holding",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Permits a crematory establishment to accept remains for refrigeration before receiving Subchapter B cremation authorization; contains no statutory holding-hour or temperature ceiling.",
+      "verified_quotes": [
+        "Sec. 716.0035. ACCEPTANCE OF REMAINS. A crematory establishment may accept deceased human remains for refrigeration before it receives authorization to cremate the remains under Subchapter B."
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-09 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/HS/htm/HS.716.htm",
+      "retrieval_utc": "2026-11-30T00:42:33Z",
+      "cas_blake3": "0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd",
+      "cas_path": "data/law/tx/cas/0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd.bin",
+      "content_sha256": "997d0a63dd76b94883f30014860233e0c3308c748c882971cc39f2c7ab7152ed"
+    },
+    {
+      "id": "tx-holding-oc-651-456",
+      "provision": "Custody permission, prompt surrender, and statutory enforcement of state storage/refrigeration law",
+      "citation": "Tex. Occ. Code Sec. 651.456(1)-(3)",
+      "source_id": "tx-statute-oc-651",
+      "row_informed": "holding",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Prohibits taking custody without authorized permission/ME/JP, refusing prompt surrender, or violating any state law governing transportation, storage, or refrigeration of a dead human body; notes statutory cross-reference update effective April 1, 2027 (Acts 2025, 89th Leg., R.S., Ch. 202). Contains no numeric holding clock or temperature limit.",
+      "verified_quotes": [
+        "Sec. 651.456. UNETHICAL CONDUCT REGARDING CUSTODY OF DEAD HUMAN BODY.",
+        "(3) violates any state law governing the transportation, storage, refrigeration, inurnment, interment, or disinterment of a dead human body."
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-10 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/OC/htm/OC.651.htm",
+      "retrieval_utc": "2026-11-30T00:42:34Z",
+      "cas_blake3": "2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a",
+      "cas_path": "data/law/tx/cas/2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a.bin",
+      "content_sha256": "c8cbee67254397af36b8f0598bbccbcbce57879b4681518f89be1d883d26c17b"
+    },
+    {
+      "id": "tx-holding-oc-651-457",
+      "provision": "Embalming authorization requirement and three-hour documented contact effort",
+      "citation": "Tex. Occ. Code Sec. 651.457(a)(1)-(4)",
+      "source_id": "tx-statute-oc-651",
+      "row_informed": "holding",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Prohibits embalming without express written/oral permission of an authorized person or a documented reasonable effort over at least three hours to obtain permission; requires embalmer license (or supervised provisional license).",
+      "verified_quotes": [
+        "Sec. 651.457. UNETHICAL CONDUCT REGARDING EMBALMING.",
+        "(A) receiving the express written or oral permission of a person authorized to make funeral arrangements for the deceased; or",
+        "(B) making a documented reasonable effort over a period of at least three hours to obtain the permission;"
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-10 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/OC/htm/OC.651.htm",
+      "retrieval_utc": "2026-11-30T00:42:34Z",
+      "cas_blake3": "2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a",
+      "cas_path": "data/law/tx/cas/2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a.bin",
+      "content_sha256": "c8cbee67254397af36b8f0598bbccbcbce57879b4681518f89be1d883d26c17b"
+    },
+    {
+      "id": "tx-holding-hs-193-scan",
+      "provision": "Death records and burial-transit statutory scan (confirming absence of statutory holding clock)",
+      "citation": "Tex. Health & Safety Code Ch. 193 (Secs. 193.0025, 193.008)",
+      "source_id": "tx-statute-hs-193",
+      "row_informed": "holding",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Full chapter text verified: Ch. 193 addresses death certificates, expedited 48-hour religious/foreign-burial copies in certain counties (Sec. 193.0025), and out-of-state burial-transit permits (Sec. 193.008), with zero occurrences of a 24-hour holding clock or 34-40 F refrigeration rule.",
+      "verified_quotes": [
+        "Sec. 193.008. BURIAL-TRANSIT PERMIT. (a) A burial-transit permit issued under the law and rules of a place outside of this state in which a death or fetal death occurred authorizes the transportation of the body in this state."
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-09 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/HS/htm/HS.193.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/HS/htm/HS.193.htm",
+      "retrieval_utc": "2026-11-30T00:42:46Z",
+      "cas_blake3": "78837bda1cd18d106a3bd71486e622ef67b8b30b6ec3901da821fa744d0eb5bb",
+      "cas_path": "data/law/tx/cas/78837bda1cd18d106a3bd71486e622ef67b8b30b6ec3901da821fa744d0eb5bb.bin",
+      "content_sha256": "253a775a23659615831f78a951eed6735178b6ab68cd752bef927d6733f8405f"
+    },
+    {
+      "id": "tx-holding-25-tac-181-4",
+      "provision": "Preservation of dead human bodies (24-hour holding clock and refrigeration temperature range)",
+      "citation": "25 TAC Sec. 181.4 (DSHS Vital Statistics)",
+      "source_id": "tx-tac-appian-ui-406",
+      "row_informed": "holding",
+      "status": "Unread",
+      "label": "Synthetic/Assumed",
+      "summary": "Primary TAC text could not be fetched via non-browser HTTP because Texas SOS migrated the official TAC viewer to a JS-only Appian portal whose UI endpoint rejects non-browser clients with HTTP 406. Do NOT guess; Sim fail-closed default (24 h holding unless refrigerated <= 40 F or embalmed) stands.",
+      "verified_quotes": [],
+      "attempts": [
+        {
+          "url": "https://texreg.sos.state.tx.us/public/readtac$ext.TacPage?sl=R&app=9&p_dir=&p_rloc=&p_tloc=&p_ploc=&pg=1&p_tac=&ti=25&pt=1&ch=181&rl=4",
+          "timestamp_utc": "2026-11-30T00:43:14Z",
+          "http_status": 200,
+          "detail": "Returned 2517-byte 'Site Has Moved' meta-refresh HTML redirecting to texas-sos.appianportalsgov.com (archived in CAS)."
+        },
+        {
+          "url": "https://texas-sos.appianportalsgov.com/rules-and-meetings?interface=VIEW_TAC",
+          "timestamp_utc": "2026-11-30T00:41:15Z",
+          "http_status": 200,
+          "detail": "Returned 2502-byte JS-only Appian SPA shell with no TAC rule text (archived in CAS)."
+        },
+        {
+          "url": "https://texas-sos.appianportalsgov.com/rules-and-meetings/_/ui?interface=VIEW_TAC&title=25&part=1&chapter=181&rule=181.4",
+          "timestamp_utc": "2026-11-30T00:44:54Z",
+          "http_status": 406,
+          "detail": "Returned HTTP 406 ('Not Acceptable' with Accept: application/json; '{\"message\":\"Client not supported\"}' with Appian media type; archived in CAS)."
+        },
+        {
+          "url": "https://www.dshs.texas.gov/vital-statistics/vital-statistics-partners/funeral-homes",
+          "timestamp_utc": "2026-11-30T00:46:52Z",
+          "http_status": 200,
+          "detail": "Official DSHS Vital Statistics funeral homes page does not host static text of 25 TAC Sec. 181.4."
+        }
+      ],
+      "reason": "Texas SOS retired texreg.sos.state.tx.us (redirects to texas-sos.appianportalsgov.com) and the Appian TAC portal serves only a JS shell on GET and HTTP 406 ('Client not supported') on /_/ui; no primary static rule text found on sos.state.tx.us or dshs.texas.gov.",
+      "as_of": "2026-11-30 (unread; HTTP 406 Client not supported on non-browser HTTP fetch)",
+      "url": "https://texas-sos.appianportalsgov.com/rules-and-meetings/_/ui?interface=VIEW_TAC&title=25&part=1&chapter=181&rule=181.4",
+      "canonical_web_url": "https://texas-sos.appianportalsgov.com/rules-and-meetings?interface=VIEW_TAC",
+      "retrieval_utc": "2026-11-30T00:44:54Z",
+      "cas_blake3": "b30fe4af4482e20a9b567d25408e8697a29156873bd7b642994cff986d2a342c",
+      "cas_path": "data/law/tx/cas/b30fe4af4482e20a9b567d25408e8697a29156873bd7b642994cff986d2a342c.bin",
+      "content_sha256": "16e0324b590ff47a5329ce2f7e37445c827ab74b091f7209f3bf762f6531ae31"
+    },
+    {
+      "id": "tx-holding-22-tac-201-203",
+      "provision": "TFSC substantive rules on refrigeration definitions, embalming documentation, and custody standards",
+      "citation": "22 TAC Part 10, Chs. 201 and 203 (TFSC)",
+      "source_id": "tx-tac-appian-portal",
+      "row_informed": "holding",
+      "status": "Unread",
+      "label": "Synthetic/Assumed",
+      "summary": "Primary TAC text could not be fetched via non-browser HTTP because TFSC Laws & Rules links directly to the Texas SOS JS-only Appian TAC viewer (HTTP 406 on /_/ui). Sim fail-closed defaults stand pending interactive primary TAC capture.",
+      "verified_quotes": [],
+      "attempts": [
+        {
+          "url": "https://texreg.sos.state.tx.us/public/readtac$ext.ViewTAC?tac_view=4&ti=22&pt=10&ch=203",
+          "timestamp_utc": "2026-11-30T00:43:14Z",
+          "http_status": 200,
+          "detail": "Returned 2517-byte 'Site Has Moved' meta-refresh HTML redirecting to texas-sos.appianportalsgov.com (archived in CAS)."
+        },
+        {
+          "url": "https://texas-sos.appianportalsgov.com/rules-and-meetings/_/ui?interface=VIEW_TAC&title=22&part=10&chapter=201&rule=201.4",
+          "timestamp_utc": "2026-11-30T00:44:56Z",
+          "http_status": 406,
+          "detail": "Returned HTTP 406 '{\"message\":\"Client not supported\"}' on non-browser HTTP fetch (same response schema archived in CAS)."
+        },
+        {
+          "url": "https://texas-sos.appianportalsgov.com/rules-and-meetings/_/ui?interface=VIEW_TAC&title=22&part=10&chapter=203",
+          "timestamp_utc": "2026-11-30T00:44:56Z",
+          "http_status": 406,
+          "detail": "Returned HTTP 406 '{\"message\":\"Client not supported\"}' on non-browser HTTP fetch."
+        },
+        {
+          "url": "https://tfsc.texas.gov/resources/laws-rules/",
+          "timestamp_utc": "2026-11-30T00:41:42Z",
+          "http_status": 200,
+          "detail": "Official TFSC Laws & Rules page links out to texas-sos.appianportalsgov.com (?interface=VIEW_TAC&part=10&title=22) rather than hosting static rule text."
+        }
+      ],
+      "reason": "Texas SOS TAC viewer for Title 22 Part 10 is JS-only Appian (HTTP 406 on /_/ui); TFSC agency website links to Appian rather than hosting static rule text.",
+      "as_of": "2026-11-30 (unread; JS-only Appian portal shell)",
+      "url": "https://texas-sos.appianportalsgov.com/rules-and-meetings?interface=VIEW_TAC",
+      "canonical_web_url": "https://texas-sos.appianportalsgov.com/rules-and-meetings?interface=VIEW_TAC",
+      "retrieval_utc": "2026-11-30T00:41:15Z",
+      "cas_blake3": "4ce74e77805c908dc8f170ba7cd5cd678cadc6a3af87ce2b179afdf39b85cf5a",
+      "cas_path": "data/law/tx/cas/4ce74e77805c908dc8f170ba7cd5cd678cadc6a3af87ce2b179afdf39b85cf5a.bin",
+      "content_sha256": "ba60fc1d9ff63b094eef3a2ddc9e2734b02b853df2eb4f630462be8f97a9ba45"
+    },
+    {
+      "id": "tx-waiting-hs-716-004",
+      "provision": "Mandatory 48-hour cremation waiting period and written waiver authority/policy",
+      "citation": "Tex. Health & Safety Code Sec. 716.004(a)-(b)",
+      "source_id": "tx-statute-hs-716",
+      "row_informed": "waiting",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Confirms mandatory 48-hour cremation waiting period measured from the time of death indicated on a death certificate, waivable in writing by a justice of the peace or medical examiner of the county where death occurred, or by court order; requires JP/ME written waiver request policy covering after-hours, weekends, and holidays.",
+      "verified_quotes": [
+        "Sec. 716.004. WAITING PERIOD FOR CREMATION. (a) A crematory establishment may not cremate human remains within 48 hours of the time of death indicated on a death certificate unless the waiting period is waived in writing by:",
+        "(1) a justice of the peace or medical examiner of the county in which the death occurred; or",
+        "(2) a court order."
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-09 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/HS/htm/HS.716.htm",
+      "retrieval_utc": "2026-11-30T00:42:33Z",
+      "cas_blake3": "0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd",
+      "cas_path": "data/law/tx/cas/0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd.bin",
+      "content_sha256": "997d0a63dd76b94883f30014860233e0c3308c748c882971cc39f2c7ab7152ed"
+    },
+    {
+      "id": "tx-signers-hs-711-002",
+      "provision": "Right to control disposition, 7-tier authorizing-agent priority order, forfeiture clock, disputes, and homicide/protective-order disqualifications",
+      "citation": "Tex. Health & Safety Code Sec. 711.002(a)-(l-2)",
+      "source_id": "tx-statute-hs-711",
+      "row_informed": "signers",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Establishes written-direction primacy (g)-(h), DD Form 93 supremacy (a-2), 7-tier signer priority (a)(1)-(7), forfeiture before earlier of 6th day after notice or 10th day after death (a-1), statutory appointment form and divorced-spouse revocation (b)-(c), identity warranty (f), probate-court dispute stay (k), and Ch. 19 homicide/family-violence protective-order disqualification (l)-(l-2).",
+      "verified_quotes": [
+        "Sec. 711.002. DISPOSITION OF REMAINS; DUTY TO INTER. (a) Except as provided by Subsection (l), unless a decedent has left directions in writing for the disposition of the decedent's remains as provided in Subsection (g), the following persons, in the priority listed, have the right to control the disposition, including cremation, of the decedent's remains, shall inter the remains, and in accordance with Subsection (a-3) are liable for the reasonable cost of interment:",
+        "(1) the person designated in a written instrument signed by the decedent;",
+        "(2) the decedent's surviving spouse;",
+        "(3) any one of the decedent's surviving adult children;",
+        "(4) either one of the decedent's surviving parents;",
+        "(5) any one of the decedent's surviving adult siblings;",
+        "(6) any one or more of the duly qualified executors or administrators of the decedent's estate; or",
+        "(7) any adult person in the next degree of kinship in the order named by law to inherit the estate of the decedent.",
+        "before the earlier of the 6th day after the date the person received notice of the decedent's death or the 10th day after the date the decedent died",
+        "(k) Any dispute among any of the persons listed in Subsection (a) concerning their right to control the disposition, including cremation, of a decedent's remains shall be resolved by a court with jurisdiction over probate proceedings for the decedent, regardless of whether a probate proceeding has been initiated.",
+        "(l) A person listed in Subsection (a) may not control the disposition of the decedent's remains if:"
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-09 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/HS/htm/HS.711.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/HS/htm/HS.711.htm",
+      "retrieval_utc": "2026-11-30T00:42:31Z",
+      "cas_blake3": "ee250b4cea253d767e1d0f170013c258bc9f1287359f179f400173c2612e3608",
+      "cas_path": "data/law/tx/cas/ee250b4cea253d767e1d0f170013c258bc9f1287359f179f400173c2612e3608.bin",
+      "content_sha256": "403dfa8478de058342598484186ffc554fad3753c85282b64b738668ac282ed8"
+    },
+    {
+      "id": "tx-signers-hs-716-auth",
+      "provision": "Cremation authorization form, authorizing-agent definition, notarized delegation, written-directions exception, and cremation dispute stay",
+      "citation": "Tex. Health & Safety Code Secs. 716.001(1), 716.051-716.054, 716.201",
+      "source_id": "tx-statute-hs-716",
+      "row_informed": "signers",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Incorporates Sec. 711.002 authorizing agent definition; mandates signed cremation authorization form plus death record before cremation (716.051); enumerates 11 required form items, equal-priority effort/indemnity clause, 121st-day unclaimed-remains notice, and funeral director counter-signature (716.052); allows notarized delegation (716.053); provides written-directions exception with positive written ID (716.054); shields refusal pending court order on cremation dispute (716.201).",
+      "verified_quotes": [
+        "(1) \"Authorizing agent\" means a person authorized to dispose of a decedent's remains under Section 711.002.",
+        "Sec. 716.051. CREMATION AUTHORIZATION. Except as otherwise provided in this chapter, a crematory establishment may not cremate deceased human remains until it receives:",
+        "(1) a cremation authorization form signed by an authorizing agent; and",
+        "(2) a death certificate or other death record that indicates the deceased human remains may be cremated.",
+        "(c) A funeral director or other representative of a funeral establishment that contracts to provide for the cremation of deceased human remains must sign the cremation authorization form.",
+        "Sec. 716.053. DELEGATION OF CREMATION AUTHORIZATION AUTHORITY. (a) An authorizing agent may delegate to a representative in writing the authority to execute a cremation authorization form.",
+        "Sec. 716.201. CREMATION DISPUTE. (a) Until authorized by a valid court order, a crematory establishment, funeral establishment, cemetery, or other person may refuse to accept deceased human remains or to perform a cremation if the crematory establishment, funeral establishment, cemetery, or person is aware of:"
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-09 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/HS/htm/HS.716.htm",
+      "retrieval_utc": "2026-11-30T00:42:33Z",
+      "cas_blake3": "0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd",
+      "cas_path": "data/law/tx/cas/0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd.bin",
+      "content_sha256": "997d0a63dd76b94883f30014860233e0c3308c748c882971cc39f2c7ab7152ed"
+    },
+    {
+      "id": "tx-signers-oc-651-auth",
+      "provision": "First call linkage to Sec. 711.002, prohibited practice for violating Sec. 711.002(l), and reliance defense",
+      "citation": "Tex. Occ. Code Secs. 651.401, 651.460(a)(6), 651.461",
+      "source_id": "tx-statute-oc-651",
+      "row_informed": "signers",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Ties first call to a person authorized under Health & Safety Code Sec. 711.002 and requires funeral director direction of pickup (except JP/law enforcement); makes knowing violation of Sec. 711.002(l) a prohibited practice; provides a reliance defense under Sec. 651.461.",
+      "verified_quotes": [
+        "Sec. 651.401. FIRST CALL; REMOVAL OF BODY. (a) First call occurs at the beginning of a relationship between a funeral director and a person authorized by Section 711.002, Health and Safety Code, to control the disposition of the decedent's remains.",
+        "(6) knowingly violates Section 711.002(l), Health and Safety Code.",
+        "Sec. 651.461. DEFENSE TO VIOLATION."
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-10 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/OC/htm/OC.651.htm",
+      "retrieval_utc": "2026-11-30T00:42:34Z",
+      "cas_blake3": "2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a",
+      "cas_path": "data/law/tx/cas/2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a.bin",
+      "content_sha256": "c8cbee67254397af36b8f0598bbccbcbce57879b4681518f89be1d883d26c17b"
+    },
+    {
+      "id": "tx-ch154-fi-154-2021",
+      "provision": "Preneed insurance policy requirements and 5% aggregate initial face-value cap unless disclosed with written consent",
+      "citation": "Tex. Fin. Code Sec. 154.2021(a)-(b)",
+      "source_id": "tx-statute-fi-154",
+      "row_informed": "ch.154",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Confirms E249 face cap and captures the second statutory prong: aggregate initial face value may not exceed total contract price by more than 5% unless the purchaser receives conspicuous written disclosure of purpose, excess amount, and maturity application AND consents in writing.",
+      "verified_quotes": [
+        "Sec. 154.2021. REQUIREMENTS FOR INSURANCE POLICIES.",
+        "(b) The aggregate initial face value of one or more insurance policies issued to fund a prepaid funeral benefits contract may not exceed the total contract price by more than five percent unless the purchaser:",
+        "(1) receives a conspicuous written disclosure of the purpose and amount of the excess coverage and how the insurance benefit will be applied at contract maturity; and",
+        "(2) consents in writing to the purchase of the excess coverage."
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-09 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/FI/htm/FI.154.htm",
+      "retrieval_utc": "2026-11-30T00:42:30Z",
+      "cas_blake3": "cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf",
+      "cas_path": "data/law/tx/cas/cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf.bin",
+      "content_sha256": "c49911c38512f08d1e72d1aa6b575bc1738df940d64ffd20cffbae97db496b98"
+    },
+    {
+      "id": "tx-ch154-fi-154-155",
+      "provision": "Prepaid funeral contract cancellation, 30-day payout, purchaser refund formula, and seller-solicited full refund plus all earnings",
+      "citation": "Tex. Fin. Code Secs. 154.155(a)-(f), 154.156, 154.205",
+      "source_id": "tx-statute-fi-154",
+      "row_informed": "ch.154",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Confirms KAT-DC-34 statutory basis: 30-day payout on trust-funded cancellation; no partial cancellation; purchaser cancellation pays actual paid + half of earnings - Sec. 154.252 retention (subject to Sec. 154.254 first-year floor); seller-solicited cancellation entitles purchaser to withdraw ALL money paid plus ALL earnings attributable to that money.",
+      "verified_quotes": [
+        "Sec. 154.155. CANCELLATION OF CONTRACT.",
+        "(b) Not later than the 30th day after the date of the cancellation notice, the seller of a trust-funded contract shall withdraw and pay to the purchaser money in the depository being held for the purchaser's use and benefit.",
+        "(d) The purchaser of a trust-funded contract is entitled to receive the actual amount paid by the purchaser and half of all earnings attributable to that money, less the amount permitted to be retained as provided by Section 154.252, except as provided by Subsection (e) and by Sections 154.1511, 154.1551, and 154.254.",
+        "(e) A purchaser who cancels a contract on the solicitation of the seller is entitled to withdraw all money paid to the seller and all earnings attributable to that money."
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-09 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/FI/htm/FI.154.htm",
+      "retrieval_utc": "2026-11-30T00:42:30Z",
+      "cas_blake3": "cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf",
+      "cas_path": "data/law/tx/cas/cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf.bin",
+      "content_sha256": "c49911c38512f08d1e72d1aa6b575bc1738df940d64ffd20cffbae97db496b98"
+    },
+    {
+      "id": "tx-ch154-fi-154-trust",
+      "provision": "Trust-funded seller retention (up to 1/2 per payment to 10% total), 30-day deposit deadline, first-year cancellation floor, and earnings withdrawal",
+      "citation": "Tex. Fin. Code Secs. 154.251-154.254, 154.262-154.263",
+      "source_id": "tx-statute-fi-154",
+      "row_informed": "ch.154",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Confirms E249 trust mechanics on a per-contract basis: retain <= 1/2 of money collected until 10% of total contract price (Sec. 154.252); deposit remainder within 30 days into restricted account or trust (Sec. 154.253); first-year cancellation when payments are current pays greater of 90% of actual amount paid or amount deposited in trust (Sec. 154.254); earnings withdrawal at maturity or cancellation (Sec. 154.263).",
+      "verified_quotes": [
+        "Sec. 154.252. RETENTION OF MONEY FOR EXPENSES. The seller of a trust-funded prepaid funeral benefits contract may retain for the seller's use and benefit an amount not to exceed one-half of all money collected or paid until the seller has received an amount equal to 10 percent of the total amount the purchaser agreed to pay under the contract.",
+        "Sec. 154.253. DEPOSIT OF MONEY PAID OR COLLECTED. (a) Not later than the 30th day after the date of collection, the money, other than money retained as provided by Section 154.252, shall be deposited:",
+        "Sec. 154.254. AMOUNT PAYABLE ON CANCELLATION OF CONTRACT. A purchaser of a trust-funded prepaid funeral benefits contract who cancels the contract during the first year of the contract when payments required under the contract are current is entitled to receive, regardless of the amount held in trust, the greater of:",
+        "(1) 90 percent of the actual amount paid by the purchaser; or",
+        "(2) the amount deposited in trust with respect to the purchaser's contract."
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-09 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/FI/htm/FI.154.htm",
+      "retrieval_utc": "2026-11-30T00:42:30Z",
+      "cas_blake3": "cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf",
+      "cas_path": "data/law/tx/cas/cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf.bin",
+      "content_sha256": "c49911c38512f08d1e72d1aa6b575bc1738df940d64ffd20cffbae97db496b98"
+    },
+    {
+      "id": "tx-ch154-fi-154-per-item-audit",
+      "provision": "Full-chapter audit of Tex. Fin. Code Ch. 154 for per-item merchandise deposit maximum (OPEN-PN-8), price allocation, and pre-death delivery",
+      "citation": "Tex. Fin. Code Ch. 154 (Secs. 154.002, 154.1511, 154.153, 154.157, 154.252-154.253)",
+      "source_id": "tx-statute-fi-154",
+      "row_informed": "ch.154",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Full-text audit of all sections of Finance Code Ch. 154 confirms NO per-item merchandise trust deposit maximum exists (0 occurrences of 'wholesale', 'per item', or 'each item'; only occurrence of 'maximum' is Sec. 154.4061 administrative penalty). Sec. 154.153 bars shifting covered contract prices onto non-covered items; Sec. 154.157 bars pre-death merchandise delivery as contract performance. Per-contract retention/deposit rule stands for OPEN-PN-8.",
+      "verified_quotes": [
+        "Sec. 154.153. ALLOCATION OF SALES PRICE. A seller may not increase the sales price of an item not covered by this chapter to allocate a lesser sales price to an item covered by this chapter.",
+        "Sec. 154.157. PERFORMANCE OF CONTRACT. Delivery of funeral merchandise before death is not performance, in whole or in part, of a prepaid funeral benefits contract entered into after July 15, 1963."
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-09 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/FI/htm/FI.154.htm",
+      "retrieval_utc": "2026-11-30T00:42:30Z",
+      "cas_blake3": "cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf",
+      "cas_path": "data/law/tx/cas/cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf.bin",
+      "content_sha256": "c49911c38512f08d1e72d1aa6b575bc1738df940d64ffd20cffbae97db496b98"
+    },
+    {
+      "id": "tx-ch154-oc-154-disambiguation",
+      "provision": "Disambiguation confirming Tex. Occ. Code Ch. 154 is Medical Practice Act (not prepaid funeral services)",
+      "citation": "Tex. Occ. Code Ch. 154",
+      "source_id": "tx-statute-oc-154",
+      "row_informed": "ch.154",
+      "status": "Read",
+      "label": "Synthetic/Assumed",
+      "summary": "Verifies that Occupations Code Ch. 154 governs Public Interest Information and Complaint Procedures (Texas Medical Board), not preneed funeral contracts; prepaid funeral contracts are governed by Finance Code Ch. 154.",
+      "verified_quotes": [
+        "CHAPTER 154. PUBLIC INTEREST INFORMATION AND COMPLAINT PROCEDURES"
+      ],
+      "attempts": [],
+      "reason": null,
+      "as_of": "2026-04-10 (current through 89th 2nd Called Legislative Session, 2025)",
+      "url": "https://tcss.legis.texas.gov/resources/OC/htm/OC.154.htm",
+      "canonical_web_url": "https://statutes.capitol.texas.gov/Docs/OC/htm/OC.154.htm",
+      "retrieval_utc": "2026-11-30T00:45:14Z",
+      "cas_blake3": "855d38173758ce0635b5139d6367894e5fe6c71aab465581a97e73214db39616",
+      "cas_path": "data/law/tx/cas/855d38173758ce0635b5139d6367894e5fe6c71aab465581a97e73214db39616.bin",
+      "content_sha256": "fa049ed9e3b7d7662038d35b60d51826927f5f0ce19f7762b42d47053cde0cba"
+    },
+    {
+      "id": "tx-ch154-7-tac-25",
+      "provision": "Finance Commission implementing rules for Prepaid Funeral Contracts",
+      "citation": "7 TAC Ch. 25 (Finance Commission / Texas Department of Banking)",
+      "source_id": "tx-tac-texreg-7-25-moved",
+      "row_informed": "ch.154",
+      "status": "Unread",
+      "label": "Synthetic/Assumed",
+      "summary": "Implementing administrative rules under 7 TAC Ch. 25 were not fetched because the official TX SOS TAC viewer is a JS-only Appian portal (HTTP 406 on /_/ui) and DOB links to third-party txdob.ctspublish.com. Finance Code Ch. 154 statutory per-contract rule stands until interactive primary TAC capture.",
+      "verified_quotes": [],
+      "attempts": [
+        {
+          "url": "https://texreg.sos.state.tx.us/public/readtac$ext.ViewTAC?tac_view=4&ti=7&pt=1&ch=25",
+          "timestamp_utc": "2026-11-30T00:53:31Z",
+          "http_status": 200,
+          "detail": "Returned 2517-byte 'Site Has Moved' meta-refresh HTML redirecting to texas-sos.appianportalsgov.com (archived in CAS)."
+        },
+        {
+          "url": "https://texas-sos.appianportalsgov.com/rules-and-meetings?interface=VIEW_TAC",
+          "timestamp_utc": "2026-11-30T00:41:15Z",
+          "http_status": 200,
+          "detail": "Official TX SOS TAC viewer is a JS-only Appian SPA shell; non-browser API returns HTTP 406 (archived in CAS)."
+        },
+        {
+          "url": "https://www.prepaidfunerals.texas.gov/statutes-and-rules",
+          "timestamp_utc": "2026-11-30T00:47:06Z",
+          "http_status": 200,
+          "detail": "Official TX Dept of Banking prepaid funerals portal links to third-party txdob.ctspublish.com browser rather than static primary TAC text."
+        }
+      ],
+      "reason": "TX SOS TAC viewer is JS-only Appian (HTTP 406 on non-browser HTTP fetch); prepaidfunerals.texas.gov links to third-party host rather than static primary TAC text.",
+      "as_of": "2026-11-30 (unread; legacy TAC viewer moved to Appian portal)",
+      "url": "https://texreg.sos.state.tx.us/public/readtac$ext.ViewTAC?tac_view=4&ti=7&pt=1&ch=25",
+      "canonical_web_url": "https://www.sos.state.tx.us/tac/index.shtml",
+      "retrieval_utc": "2026-11-30T00:53:31Z",
+      "cas_blake3": "57306ab61343f499746c440fec8faba379677e090f6e1b55f74599ede79f71fe",
+      "cas_path": "data/law/tx/cas/57306ab61343f499746c440fec8faba379677e090f6e1b55f74599ede79f71fe.bin",
+      "content_sha256": "271d2e956ef8c27e80b479fa0404039503bd67908319c22ccefc533fafdbbd78"
+    }
+  ]
+}
