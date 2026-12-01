@@ -495,8 +495,10 @@ impl SourceManifest {
             .unwrap_or("unspecified")
             .to_owned();
         let lane = parse_licence_lane(req_json_str(obj, "lane", sid.as_deref())?, sid.as_deref())?;
-        let pull_date_utc =
-            parse_civil_date_iso(req_json_str(obj, "pull_date_utc", sid.as_deref())?, sid.as_deref())?;
+        let pull_date_utc = parse_civil_date_iso(
+            req_json_str(obj, "pull_date_utc", sid.as_deref())?,
+            sid.as_deref(),
+        )?;
         let fetched = DcInstant::from_micros(req_json_i64(obj, "fetched_us", sid.as_deref())?);
         let data_vintage = req_json_str(obj, "data_vintage", sid.as_deref())?.to_owned();
         let pop_vintage = opt_json_str(obj, "pop_vintage", sid.as_deref())?;
@@ -1323,6 +1325,41 @@ pub fn read_manifest_with_staleness_check(
     threshold_days: u32,
     gate_eligible: bool,
 ) -> Result<SnapshotReadOutcome, SnapshotRefusal> {
+    // Native StatCan rows bind the data clock into their immutable vintage key.
+    // Re-fetching an unchanged cube cannot create a fresh observation or a new
+    // scoreable release. Legacy rows keep their original conservative semantics.
+    if manifest.source_id == "1.22"
+        && let Some(observed) =
+            crate::statcan::vintage_freshness(&manifest.data_vintage, as_of_date)?
+    {
+        let at_capture =
+            crate::statcan::vintage_freshness(&manifest.data_vintage, manifest.pull_date_utc)?;
+        if at_capture != Some(manifest.freshness) || as_of_date < manifest.pull_date_utc {
+            return Err(SnapshotRefusal::source_stale(
+                Some(manifest.source_id.clone()),
+                "StatCan stored freshness disagrees with its authenticated source clock",
+            ));
+        }
+        return match observed {
+            FreshnessState::Stale { silent_days } if gate_eligible => {
+                Err(SnapshotRefusal::source_stale(
+                    Some(manifest.source_id.clone()),
+                    format!(
+                        "StatCan cube coverage is {silent_days} days old; gate-eligible read refused"
+                    ),
+                ))
+            }
+            FreshnessState::Stale { silent_days } => Ok(SnapshotReadOutcome::Stale {
+                // The read projection must not invent a different stored manifest digest.
+                manifest: manifest.clone(),
+                silent_days,
+                threshold_days: crate::statcan::STALE_AFTER_DAYS,
+            }),
+            _ => Ok(SnapshotReadOutcome::Fresh {
+                manifest: manifest.clone(),
+            }),
+        };
+    }
     let observed = evaluate_freshness(manifest.pull_date_utc, as_of_date, threshold_days);
     match (manifest.freshness, observed) {
         (FreshnessState::Current, FreshnessState::Stale { silent_days }) => {
@@ -1618,10 +1655,7 @@ impl SnapshotStore {
             return Ok(Vec::new());
         }
         let raw = fs::read_to_string(&path).map_err(|e| {
-            SnapshotRefusal::manifest_corrupt(
-                None,
-                format!("read {} failed: {e}", path.display()),
-            )
+            SnapshotRefusal::manifest_corrupt(None, format!("read {} failed: {e}", path.display()))
         })?;
         let mut out = Vec::new();
         for line in raw.lines().filter(|l| !l.trim().is_empty()) {
@@ -1971,8 +2005,7 @@ pub fn inspect_readonly_sqlite_index(
                 None,
                 format!("fsqlite read-only open failed for {}: {e}", db_path.display()),
             )
-        },
-    )?;
+        })?;
     conn.execute_batch("PRAGMA query_only = ON;").map_err(|e| {
         SnapshotRefusal::manifest_corrupt(None, format!("fsqlite PRAGMA query_only failed: {e}"))
     })?;
@@ -2182,13 +2215,15 @@ fn current_utc_instant_and_date() -> (DcInstant, CivilDate) {
     let micros = i64::try_from(dur.as_micros()).unwrap_or(0);
     let instant = DcInstant::from_micros(micros);
     let days = i64::try_from(dur.as_secs() / 86_400).unwrap_or(0);
-    let date = CivilDate::from_unix_days(days).unwrap_or_else(|_| {
-        CivilDate::new(2026, 11, 30).expect("fallback civil date valid")
-    });
+    let date = CivilDate::from_unix_days(days)
+        .unwrap_or_else(|_| CivilDate::new(2026, 11, 30).expect("fallback civil date valid"));
     (instant, date)
 }
 
-fn fetch_live_http_bytes(url: &str, post_json_body: Option<&str>) -> Result<(u16, Vec<u8>), String> {
+fn fetch_live_http_bytes(
+    url: &str,
+    post_json_body: Option<&str>,
+) -> Result<(u16, Vec<u8>), String> {
     if std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1") {
         return Err("offline network-denied sandbox (FDCARE_E2E_NET_DENIED=1)".to_owned());
     }
@@ -2239,18 +2274,6 @@ fn fetch_live_http_bytes(url: &str, post_json_body: Option<&str>) -> Result<(u16
     Ok((status, body_bytes))
 }
 
-/// Extract ISO `YYYY-MM-DD` date from a StatCan WDS `releaseTime` JSON snippet when present.
-fn extract_statcan_release_date(raw_bytes: &[u8]) -> Option<CivilDate> {
-    let text = std::str::from_utf8(raw_bytes).ok()?;
-    let key = "\"releaseTime\":\"";
-    let idx = text.find(key)?;
-    let rest = &text[idx + key.len()..];
-    if rest.len() < 10 {
-        return None;
-    }
-    parse_civil_date_iso(&rest[..10], None).ok()
-}
-
 /// Execute the real week-1 snapshot capture across every §10.4 lane:
 /// - Automatable endpoints fetch live bytes, compute real SHA-256 + BLAKE3, run `G-PII-INGEST`,
 ///   and store raw bytes in CAS.
@@ -2279,9 +2302,9 @@ pub fn run_live_week1_capture(
             }
             _ => SourceRights::public_core(lineage, terms_b3),
         };
-        let edition = spec.default_edition.map(|(s, e)| {
-            SourceEditionId::new(s, e).expect("static live edition spec valid")
-        });
+        let edition = spec
+            .default_edition
+            .map(|(s, e)| SourceEditionId::new(s, e).expect("static live edition spec valid"));
 
         let (raw_bytes_opt, capture_status, data_vintage, freshness) =
             if spec.requires_operator_wonder {
@@ -2294,63 +2317,67 @@ pub fn run_live_week1_capture(
                     format!("pending-operator-{}", pull_date_utc),
                     FreshnessState::MonthlyBatchPending,
                 )
-            } else if let Some(url) = spec.endpoint_url {
-                match fetch_live_http_bytes(url, spec.post_json_body) {
-                    Ok((http_status, bytes)) => {
-                        // Trim large SEC submissions JSON to deterministic prefix summary ONLY if
-                        // > 256 KiB? No: store exact raw bytes hashed; for SEC CIK JSON (which can
-                        // be ~600 KiB), keep exact bytes so SHA-256 & BLAKE3 match 100% verbatim!
-                        let (vintage, fresh) = if spec.source_id == "1.22" {
-                            if let Some(rel_date) = extract_statcan_release_date(&bytes) {
-                                let fr = evaluate_freshness(
-                                    rel_date,
-                                    pull_date_utc,
-                                    spec.stale_threshold_days,
-                                );
-                                (format!("statcan-release-{rel_date}"), fr)
-                            } else {
-                                (
-                                    format!("live-{pull_date_utc}"),
-                                    FreshnessState::MonthlyBatchPending,
-                                )
-                            }
-                        } else {
-                            (format!("live-{pull_date_utc}"), FreshnessState::Current)
-                        };
-                        let byte_len = bytes.len() as u64;
-                        (
-                            Some(bytes),
-                            CaptureStatus::Captured {
-                                url: url.to_owned(),
-                                http_status,
-                                byte_len,
+        } else if let Some(url) = spec.endpoint_url {
+            match fetch_live_http_bytes(url, spec.post_json_body) {
+                Ok((http_status, bytes)) => {
+                    // Trim large SEC submissions JSON to deterministic prefix summary ONLY if
+                    // > 256 KiB? No: store exact raw bytes hashed; for SEC CIK JSON (which can
+                    // be ~600 KiB), keep exact bytes so SHA-256 & BLAKE3 match 100% verbatim!
+                    let source_clock = if spec.source_id == "1.22" {
+                        crate::statcan::StatCanMetadata::parse(&bytes).and_then(|metadata| {
+                            let freshness = metadata.capture_freshness(fetched)?;
+                            Ok((metadata.vintage_key(), freshness))
+                        })
+                    } else {
+                        Ok((format!("live-{pull_date_utc}"), FreshnessState::Current))
+                    };
+                    match source_clock {
+                        Ok((vintage, freshness)) => {
+                            let byte_len = bytes.len() as u64;
+                            (
+                                Some(bytes),
+                                CaptureStatus::Captured {
+                                    url: url.to_owned(),
+                                    http_status,
+                                    byte_len,
+                                },
+                                vintage,
+                                freshness,
+                            )
+                        }
+                        Err(refusal) => (
+                            None,
+                            CaptureStatus::Missing {
+                                reason: format!("source metadata refused: {}", refusal.detail),
+                                operator_bead: Some("BD-039".to_owned()),
                             },
-                            vintage,
-                            fresh,
-                        )
+                            format!("uninterpretable-{pull_date_utc}"),
+                            FreshnessState::MonthlyBatchPending,
+                        ),
                     }
-                    Err(err_reason) => (
-                        None,
-                        CaptureStatus::Missing {
-                            reason: format!("live fetch unavailable: {err_reason}"),
-                            operator_bead: Some("BD-003".to_owned()),
-                        },
-                        format!("unavailable-{pull_date_utc}"),
-                        FreshnessState::MonthlyBatchPending,
-                    ),
                 }
-            } else {
-                (
+                Err(err_reason) => (
                     None,
                     CaptureStatus::Missing {
-                        reason: "no automated endpoint configured; operator capture under BD-003"
-                            .to_owned(),
+                        reason: format!("live fetch unavailable: {err_reason}"),
                         operator_bead: Some("BD-003".to_owned()),
                     },
-                    format!("pending-operator-{pull_date_utc}"),
+                    format!("unavailable-{pull_date_utc}"),
                     FreshnessState::MonthlyBatchPending,
-                )
-            };
+                ),
+            }
+        } else {
+            (
+                None,
+                CaptureStatus::Missing {
+                    reason: "no automated endpoint configured; operator capture under BD-003"
+                        .to_owned(),
+                    operator_bead: Some("BD-003".to_owned()),
+                },
+                format!("pending-operator-{pull_date_utc}"),
+                FreshnessState::MonthlyBatchPending,
+            )
+        };
 
         let (cas_blake3, content_sha256, pii_att) = match &raw_bytes_opt {
             Some(bytes) => {
@@ -2647,19 +2674,27 @@ pub fn run_fault_probe(
             Ok(())
         }
         "unvintaged" => {
-            let m = make_core("1.03", "cdc-vsrr-provisional", "us-mortality-live", base_payload);
+            let m = make_core(
+                "1.03",
+                "cdc-vsrr-provisional",
+                "us-mortality-live",
+                base_payload,
+            );
             store.admit_snapshot(&m, Some(base_payload), Some(&catalog), true)?;
             Ok(())
         }
-        "backdated" => {
-            check_registration_before_availability(
-                "2.04",
-                DcInstant::from_micros(2_000_000_000_000_000),
-                DcInstant::from_micros(1_900_000_000_000_000),
-            )
-        }
+        "backdated" => check_registration_before_availability(
+            "2.04",
+            DcInstant::from_micros(2_000_000_000_000_000),
+            DcInstant::from_micros(1_900_000_000_000_000),
+        ),
         "stale-unflagged" => {
-            let mut m = make_core("1.22", "statcan-13-10-0768", "ca-mortality-live", base_payload);
+            let mut m = make_core(
+                "1.22",
+                "statcan-13-10-0768",
+                "ca-mortality-live",
+                base_payload,
+            );
             m.pull_date_utc = CivilDate::new(2026, 7, 9).expect("valid date");
             m.pop_vintage = Some("StatCan-17-10-0005-2025".to_owned());
             m.freshness = FreshnessState::Current;
@@ -2673,7 +2708,12 @@ pub fn run_fault_probe(
         }
         "cross-domain-pooled" => {
             let m1 = make_core("2.04", "cpi-segd02", "prices-labour", base_payload);
-            let m2 = make_core("7.02", "issuer-kpi-sci-carriage", "public-operators", base_payload);
+            let m2 = make_core(
+                "7.02",
+                "issuer-kpi-sci-carriage",
+                "public-operators",
+                base_payload,
+            );
             validate_single_domain_cohort(&[m1, m2])
         }
         "terms-drift" => {
@@ -2719,7 +2759,7 @@ pub fn run_fault_probe(
 // ============================================================================
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-enum JsonValue {
+pub(crate) enum JsonValue {
     Null,
     Bool(bool),
     Int(i64),
@@ -2729,28 +2769,28 @@ enum JsonValue {
 }
 
 impl JsonValue {
-    fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(s) => Some(s.as_str()),
             _ => None,
         }
     }
 
-    fn as_i64(&self) -> Option<i64> {
+    pub(crate) fn as_i64(&self) -> Option<i64> {
         match self {
             Self::Int(n) => Some(*n),
             _ => None,
         }
     }
 
-    fn as_array(&self) -> Option<&[Self]> {
+    pub(crate) fn as_array(&self) -> Option<&[Self]> {
         match self {
             Self::Array(a) => Some(a.as_slice()),
             _ => None,
         }
     }
 
-    fn as_object(&self) -> Option<&BTreeMap<String, Self>> {
+    pub(crate) fn as_object(&self) -> Option<&BTreeMap<String, Self>> {
         match self {
             Self::Object(m) => Some(m),
             _ => None,
@@ -2761,6 +2801,8 @@ impl JsonValue {
 struct JsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
+    nodes: usize,
 }
 
 impl<'a> JsonParser<'a> {
@@ -2768,11 +2810,15 @@ impl<'a> JsonParser<'a> {
         Self {
             bytes: input.as_bytes(),
             pos: 0,
+            depth: 0,
+            nodes: 0,
         }
     }
 
     fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+        while self.pos < self.bytes.len()
+            && matches!(self.bytes[self.pos], b' ' | b'\n' | b'\r' | b'\t')
+        {
             self.pos += 1;
         }
     }
@@ -2782,11 +2828,16 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_value(&mut self) -> Result<JsonValue, String> {
+        if self.depth >= 32 || self.nodes >= 100_000 {
+            return Err("JSON nesting or value limit exceeded".to_owned());
+        }
+        self.nodes += 1;
+        self.depth += 1;
         self.skip_ws();
         let Some(b) = self.peek() else {
             return Err("unexpected EOF".to_owned());
         };
-        match b {
+        let result = match b {
             b'{' => self.parse_object(),
             b'[' => self.parse_array(),
             b'"' => self.parse_string().map(JsonValue::Str),
@@ -2794,8 +2845,13 @@ impl<'a> JsonParser<'a> {
             b'f' => self.expect_lit(b"false").map(|()| JsonValue::Bool(false)),
             b'n' => self.expect_lit(b"null").map(|()| JsonValue::Null),
             b'-' | b'0'..=b'9' => self.parse_int(),
-            other => Err(format!("unexpected byte '{}' at {}", other as char, self.pos)),
-        }
+            other => Err(format!(
+                "unexpected byte '{}' at {}",
+                other as char, self.pos
+            )),
+        };
+        self.depth -= 1;
+        result
     }
 
     fn expect_lit(&mut self, lit: &[u8]) -> Result<(), String> {
@@ -2819,6 +2875,9 @@ impl<'a> JsonParser<'a> {
         if self.pos == digit_start {
             return Err(format!("invalid integer at {start}"));
         }
+        if self.pos - digit_start > 1 && self.bytes[digit_start] == b'0' {
+            return Err("leading zero in JSON integer".to_owned());
+        }
         let slice = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|e| format!("utf8 int error: {e}"))?;
         let n = slice
@@ -2834,6 +2893,9 @@ impl<'a> JsonParser<'a> {
         self.pos += 1;
         let mut out = String::new();
         while self.pos < self.bytes.len() {
+            if out.len() > 65_536 {
+                return Err("JSON string limit exceeded".to_owned());
+            }
             let b = self.bytes[self.pos];
             self.pos += 1;
             match b {
@@ -2869,6 +2931,7 @@ impl<'a> JsonParser<'a> {
                         other => return Err(format!("invalid escape '\\{}'", other as char)),
                     }
                 }
+                0..=0x1f => return Err("unescaped control byte in JSON string".to_owned()),
                 _ => {
                     let start = self.pos - 1;
                     let rest = std::str::from_utf8(&self.bytes[start..])
@@ -2937,7 +3000,10 @@ impl<'a> JsonParser<'a> {
     }
 }
 
-fn parse_json(input: &str) -> Result<JsonValue, String> {
+pub(crate) fn parse_json(input: &str) -> Result<JsonValue, String> {
+    if input.len() > 1024 * 1024 {
+        return Err("JSON byte limit exceeded".to_owned());
+    }
     let mut p = JsonParser::new(input);
     let val = p.parse_value()?;
     p.skip_ws();
@@ -3048,7 +3114,10 @@ pub fn parse_civil_date_iso(raw: &str, sid: Option<&str>) -> Result<CivilDate, S
         ));
     }
     let y = parts[0].parse::<i16>().map_err(|_| {
-        SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), format!("invalid year in '{raw}'"))
+        SnapshotRefusal::manifest_corrupt(
+            sid.map(str::to_owned),
+            format!("invalid year in '{raw}'"),
+        )
     })?;
     let m = parts[1].parse::<u8>().map_err(|_| {
         SnapshotRefusal::manifest_corrupt(
@@ -3060,7 +3129,10 @@ pub fn parse_civil_date_iso(raw: &str, sid: Option<&str>) -> Result<CivilDate, S
         SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), format!("invalid day in '{raw}'"))
     })?;
     CivilDate::new(y, m, d).map_err(|e| {
-        SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), format!("bad CivilDate '{raw}': {e}"))
+        SnapshotRefusal::manifest_corrupt(
+            sid.map(str::to_owned),
+            format!("bad CivilDate '{raw}': {e}"),
+        )
     })
 }
 
@@ -3375,7 +3447,10 @@ fn decode_source_rights_json(
         SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "rights must be JSON object")
     })?;
     let lineage = Digest32::from_hex(req_json_str(obj, "lineage", sid)?).map_err(|e| {
-        SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), format!("bad rights.lineage: {e}"))
+        SnapshotRefusal::manifest_corrupt(
+            sid.map(str::to_owned),
+            format!("bad rights.lineage: {e}"),
+        )
     })?;
 
     let mut obligations = BTreeSet::new();
@@ -3392,7 +3467,10 @@ fn decode_source_rights_json(
         let ob = match req_json_str(m, "kind", sid)? {
             "Attribution" => LicenceObligation::Attribution {
                 text: Digest32::from_hex(req_json_str(m, "text", sid)?).map_err(|e| {
-                    SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), format!("bad hex: {e}"))
+                    SnapshotRefusal::manifest_corrupt(
+                        sid.map(str::to_owned),
+                        format!("bad hex: {e}"),
+                    )
                 })?,
             },
             "ShareAlike" => match req_json_str(m, "licence", sid)? {
@@ -3415,7 +3493,10 @@ fn decode_source_rights_json(
             "NoAiTraining" => LicenceObligation::NoAiTraining,
             "AgreementTerms" => LicenceObligation::AgreementTerms {
                 agreement: Digest32::from_hex(req_json_str(m, "agreement", sid)?).map_err(|e| {
-                    SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), format!("bad hex: {e}"))
+                    SnapshotRefusal::manifest_corrupt(
+                        sid.map(str::to_owned),
+                        format!("bad hex: {e}"),
+                    )
                 })?,
             },
             other => {
@@ -3497,7 +3578,10 @@ fn decode_source_rights_json(
             "CurrentVintageOnly" => RetentionRule::CurrentVintageOnly,
             "UntilAgreementEnds" => RetentionRule::UntilAgreementEnds(
                 Digest32::from_hex(req_json_str(m, "agreement", sid)?).map_err(|e| {
-                    SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), format!("bad hex: {e}"))
+                    SnapshotRefusal::manifest_corrupt(
+                        sid.map(str::to_owned),
+                        format!("bad hex: {e}"),
+                    )
                 })?,
             ),
             "ErasableOnRequest" => RetentionRule::ErasableOnRequest,
@@ -4248,6 +4332,75 @@ mod tests {
             .expect_err("overwrite attempt must refuse 251");
         assert_eq!(ow.code, "FDCARE-REF-251");
         assert_eq!(ow.exit_code, 8);
+    }
+
+    #[test]
+    fn native_statcan_read_uses_cube_clock_and_preserves_stored_manifest_identity() {
+        let payload = br#"[{"status":"SUCCESS","object":{"productId":13100768,"cubeStartDate":"2026-01-03","cubeEndDate":"2026-05-02","releaseTime":"2026-05-03T08:30","frequencyCode":2}}]"#;
+        let metadata = crate::statcan::StatCanMetadata::parse(payload).unwrap();
+        let mut manifest = sample_cpi_manifest(
+            payload,
+            CivilDate::new(2026, 5, 3).unwrap(),
+            metadata.release_at.as_micros(),
+            &metadata.vintage_key(),
+            "StatCan Open Licence",
+        );
+        manifest.source_id = "1.22".into();
+        manifest.tape_lane = "statcan-13-10-0768".into();
+        manifest.domain = "ca-mortality-live".into();
+        manifest.pop_vintage = Some("StatCan-pop-2025".into());
+        let original_bytes = manifest.to_canonical_json();
+        let boundary = read_manifest_with_staleness_check(
+            &manifest,
+            CivilDate::new(2026, 6, 16).unwrap(),
+            1,
+            true,
+        )
+        .unwrap();
+        assert_eq!(boundary.exit_code(), 0);
+        let observed = read_manifest_with_staleness_check(
+            &manifest,
+            CivilDate::new(2026, 6, 17).unwrap(),
+            u32::MAX,
+            false,
+        )
+        .unwrap();
+        let SnapshotReadOutcome::Stale {
+            manifest: projection,
+            silent_days,
+            threshold_days,
+        } = observed
+        else {
+            panic!("native coverage must be stale even with a caller-provided long threshold");
+        };
+        assert_eq!((silent_days, threshold_days), (46, 45));
+        assert_eq!(projection.to_canonical_json(), original_bytes);
+        assert_eq!(
+            read_manifest_with_staleness_check(
+                &manifest,
+                CivilDate::new(2026, 6, 17).unwrap(),
+                u32::MAX,
+                true,
+            )
+            .unwrap_err()
+            .code_num,
+            234
+        );
+        // Downloading the same old cube later does not reset its age.
+        manifest.pull_date_utc = CivilDate::new(2026, 7, 9).unwrap();
+        assert_eq!(
+            read_manifest_with_staleness_check(&manifest, manifest.pull_date_utc, u32::MAX, false,)
+                .unwrap_err()
+                .code_num,
+            234
+        );
+        manifest.freshness = FreshnessState::Stale { silent_days: 68 };
+        assert_eq!(
+            read_manifest_with_staleness_check(&manifest, manifest.pull_date_utc, u32::MAX, false,)
+                .unwrap()
+                .exit_code(),
+            4
+        );
     }
 
     #[test]

@@ -77,12 +77,47 @@
   operator-prepared aggregate exports for the two WONDER provisional lanes, WONDER final, StatCan 13-10-0768,
   BLS SEGD02 and SCI/Carriage issuer KPI. It does not fetch or parse native provider documents. TX T2 inputs
   refuse 265 until a licensed adapter can preserve their obligations; ODbL and other sources are not admitted.
+- **Native StatCan reader (`statcan`, BD-039):** `StatCanMetadata` decodes the bounded WDS SUCCESS envelope,
+  verifies table 13-10-0768 and weekly reference frequency, and interprets Eastern release times with the pinned
+  timezone database. The existing `snapshot-live` path uses this structured metadata: freshness comes from
+  `cubeEndDate`, not download time or release time. Native vintage keys retain the cube end and exact release
+  instant. Native manifest reads recompute that clock without rewriting the stored manifest and cannot override
+  its 45-day policy with a read flag. Historical non-native vintage keys retain their established semantics.
+  `StatCanBatch` reads the English full-table CSV with bounded quoting/BOM/CRLF support, preserves P/T, age,
+  sex, reference week, vector and source symbols, and exposes observed integral `CountCell`s separately from
+  confidentiality, missingness, unreliable and rounded-zero states. Missing weeks stay absent. Revisions compare
+  unchanged series support and emit signed differences only for observed pairs, retaining both source snapshots.
+  `statcan-read --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]` validates the whole
+  input before emitting sorted internal JSONL. Day 45 is current; later dates produce `Stale` with read exit 4,
+  while gate-eligible use refuses 234/exit 6 before any rows. Changed cube identity refuses 250; it cannot mutate
+  this lane. This read-only command creates no capture, witness, forecast registration or scoreable epoch.
+  Native CSV observations are not automatically converted into the distinct `aggregate-measurements-v1` format.
 - **Other crossings:** Assetbase, EDGAR document extraction, Parquet/GeoParquet, routing and full lineage
   crossings remain unimplemented. They are not accepted by the aggregate adapter.
 - **Determinism class:** `Exact` canonical JSONL byte encoding and BLAKE3 crossing digests; external publisher bytes
   recorded with FIPS 180-4 SHA-256.
 
 ## Invariants and Guards
+
+- **Native WONDER reader (`wonder`, BD-038):** `wonder-read --config <metadata.toml> --data <export.tsv>
+  --counties <pinned-fips.txt> --terms <terms.txt>` reads bounded operator exports without scraping or writing
+  source stores. `WonderMetadata::from_toml` requires basis, edition, data/population vintages and independent
+  SHA-256 terms/county pins; `parse_export` checks the whole file before returning a `WonderBatch`. The shared
+  delimited reader supports quoted cells, BOM and CRLF. Rows sort by county/month; duplicate or ragged rows,
+  unknown county/month codes and metadata conflicts refuse `251`. Normalized BLAKE3 identity is independent
+  of row order; raw source and publisher-note digests remain separate.
+- **WONDER source semantics:** residence and occurrence remain separate lanes (`101`). Released zero,
+  suppressed mortality `[0,9]`, ordinary missingness and not-applicable values remain distinct. Withheld
+  population denominators have no invented numeric interval. Rates retain suppression/unreliability flags
+  or exact fixed-point millionths per 100,000; numeric rates cannot reveal suppressed/missing deaths (`255`).
+  PII refuses `258` before any row reaches stdout. Terms drift refuses `260`; missing vintages refuse `252`.
+  `WonderBatch::revisions_from` yields signed changes only for two exact observations, and requires increasing
+  vintages, unchanged basis/edition/county/terms, and matching nonempty publisher query context. Protected and
+  missing observations are never subtracted. Unknown or ambiguous query context prevents revision comparison.
+- **WONDER reader scope:** output declares `metadata_basis = "operator-declared"` and `witnessed = false`.
+  A read does not create a source capture, cross-closure manifest, forecast registration or witness, and cannot
+  satisfy `GATE-TAPE-01 (b)`. The three real monthly witnessed batches and the native-to-tape importer remain
+  separate requirements. Synthetic parser and executable fixtures do not count as live batches.
 
 - **INV-SUB-1:** Artifacts cross from `ingest` to `main` strictly as content-addressed `FMT-CROSS-1` CAS objects whose
   BLAKE3 digests main re-derives on open; `fdcare-core` is the sole main crate linked.

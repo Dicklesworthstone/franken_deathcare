@@ -10,7 +10,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "6eb5e3ed45203d8844f2ae35f021fe65e2bde49042097664bb19160070e4ff15"
+digest = "17d88d40ebbd95c80c84b88b183f694e7cada71384a6d3f03eabf9bb804660f3"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -50,7 +50,7 @@ golden_digests = [
     "scope_status.golden.json:61fcbdc84664a92af3a4b9693dba5146ab31d2da6b1387bf669fad5960078058",
     "stack_show.golden.json:8f3fe554c006a573f3b688b4a3ac4f976330050dff441f9ad33eda0a368a1ab1",
     "tape_show.golden.json:c081db28fa5a6815bb34ed399fb5178bef0c0cfb059ecc447028f64457d8d427",
-    "tape_status.golden.json:95f8d05999645f5ba08bbd37ecbbd17f4f475b515ee34459f02c5522bccbe729",
+    "tape_status.golden.json:5fc62aae13e84116134ab27c387541b989e722143cbb0ffb52169e7b50fdb0c7",
     "why.golden.json:f40258e0f70961e2b8ddd85a0c49303a8f0987af3fc05d154459296d4852296f",
     "world_list.golden.json:32dca200b93b2d3380b0e3ff9ff7aa48aa89aa70d19939fbb0c38a0ad153d238",
     "world_open.golden.json:2bf5e95980a6b412692212d366e99c2ebacc217063c69d918ae1a8cb434a6752",

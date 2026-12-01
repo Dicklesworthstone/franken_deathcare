@@ -9,8 +9,11 @@
 
 #![forbid(unsafe_code)]
 
+mod delimited;
 pub mod lanes;
 pub mod snapshot;
+pub mod statcan;
+pub mod wonder;
 
 /// `GATE-TAPE-01 (f)` planted snapshot faults, ingest stage (`BD-037`; `check-fault tape`).
 pub mod faults;

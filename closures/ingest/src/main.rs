@@ -9,6 +9,8 @@
 //! - `check-fault tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (`BD-037`
 //!   `GATE-TAPE-01 (f)` ingest stage, `fdcare_ingest::faults`)
 //! - `sqlite-index --db <path>`
+//! - `statcan-read --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]`
+//! - `wonder-read --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt`
 //! - `snapshot --root <abs dir> --config <toml> --data <aggregate.csv> --terms <terms.txt>` (operator aggregate
 //!   capture, `fdcare_ingest::snapshot::aggregate`)
 
@@ -164,6 +166,8 @@ fn print_usage() {
            check-fault       <kind> [--sources <path>] [--scratch <dir>]\n\
            check-fault       tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]\n\
            sqlite-index      --db <path>\n\
+           statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
+           wonder-read       --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt\n\
            snapshot          --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt"
     );
 }
@@ -222,6 +226,8 @@ fn run(args: &[String]) -> i32 {
             0
         }
         "snapshot" => run_aggregate_snapshot(rest),
+        "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
+        "wonder-read" => fdcare_ingest::wonder::run_cli(rest),
         "snapshot-live" => {
             let out_dir = resolve_out_dir(parse_flag(rest, "--out"), "data/snapshots/week1");
             let sources = parse_flag(rest, "--sources")
