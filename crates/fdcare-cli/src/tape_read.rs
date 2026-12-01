@@ -1,107 +1,17 @@
 //! Operator reads of the seven §10.4 vintage lanes. The store is opened read-only and
 //! authenticates the full configured world/tenant partition before exposing a capture.
 
-use std::io::Read;
-use std::time::{SystemTime, UNIX_EPOCH};
-
+use super::store_read::{ReadError, clock, read_store};
+use super::{
+    AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
+    EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
+    ParsedArgs, VerbRow, format_trace,
+};
 use fdcare_claim::envelope::{DEFAULT_PAGE_LIMIT, ListPage, MAX_PAGE_LIMIT};
-use fdcare_core::ids::{TenantId, WorldRef};
-use fdcare_core::time::DcInstant;
-use fdcare_ledger::ledger::{CellId, CellMacKey, NoopTraceSink};
+use fdcare_ledger::ledger::{CellId, NoopTraceSink};
 use fdcare_ledger::tape::{
     CommittedTapeEntry, LaneState, Section10Lane, StalenessMonitor, TapeRegistry,
 };
-use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
-
-use super::{
-    AnchorFreshness, AnchorHead, BTreeMap, CliEnv, CliRegistries, CliResult, DeterminismClass,
-    Digest32, EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject,
-    JsonValue, Locator, ParsedArgs, Path, RaiseContext, RefusalBasis, RefusalCode, VerbRow,
-    build_refusal_cli_result, format_trace, format_unix_utc, fs, parse_toml,
-};
-
-struct ReadError(u16, String);
-
-impl ReadError {
-    fn usage(message: &str) -> Self {
-        Self(346, message.to_string())
-    }
-}
-
-fn read_store(env: &CliEnv, world: &WorldRef) -> Result<FilesystemStore, ReadError> {
-    let required = |name| {
-        env.get(name)
-            .ok_or_else(|| ReadError(346, format!("set {name} to read a provisioned tape")))
-    };
-    let tenant = TenantId::mint(required("FDCARE_TENANT")?)
-        .map_err(|_| ReadError::usage("invalid FDCARE_TENANT identifier"))?;
-    let root = Path::new(required("FDCARE_STORE_ROOT")?);
-    let key_file = Path::new(required("FDCARE_STORE_KEYS")?);
-    if !key_file.is_absolute() || !root.is_absolute() {
-        return Err(ReadError::usage(
-            "FDCARE_STORE_ROOT and FDCARE_STORE_KEYS must be absolute paths",
-        ));
-    }
-
-    // The manifest authenticates the exact set of provisioned cells. Keep raw key
-    // bytes and parser diagnostics out of CLI output, including usage refusals.
-    let mut config = String::new();
-    let unavailable = || ReadError(235, "cannot read the operator cell-key file".to_owned());
-    let meta = fs::metadata(key_file).map_err(|_| unavailable())?;
-    if !meta.is_file() || meta.len() > 4096 {
-        return Err(ReadError::usage(
-            "FDCARE_STORE_KEYS must be a regular cell-key file of at most 4096 bytes",
-        ));
-    }
-    fs::File::open(key_file)
-        .map_err(|_| unavailable())?
-        .take(4097)
-        .read_to_string(&mut config)
-        .map_err(|_| unavailable())?;
-    if config.len() > 4096 {
-        return Err(ReadError::usage("cell-key file exceeds 4096 bytes"));
-    }
-    let invalid = || {
-        ReadError::usage(
-            "cell-key file requires one unique cell = \"64 hex digits\" entry per provisioned cell, including tape",
-        )
-    };
-    let doc = parse_toml(&config).map_err(|_| invalid())?;
-    let mut keys = BTreeMap::new();
-    for (name, value) in doc.root {
-        let cell = CellId::parse(&name).map_err(|_| invalid())?;
-        let key = Digest32::from_hex(value.as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
-        if key.as_bytes() == &[0; 32]
-            || keys
-                .insert(cell, CellMacKey::from_bytes(key.into_bytes()))
-                .is_some()
-        {
-            return Err(invalid());
-        }
-    }
-    if !keys.contains_key(&CellId::Tape) {
-        return Err(invalid());
-    }
-    FilesystemStore::open_read_only(root, StoreIdentity::new(world.clone(), tenant), keys)
-        .map_err(|e| ReadError(e.code(), e.to_string()))
-}
-
-fn clock(env: &CliEnv) -> Result<(DcInstant, String), ReadError> {
-    let seconds = if let Some(epoch) = env.get("SOURCE_DATE_EPOCH") {
-        epoch
-            .parse()
-            .map_err(|_| ReadError::usage("invalid SOURCE_DATE_EPOCH"))?
-    } else {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|t| i64::try_from(t.as_secs()).ok())
-            .ok_or_else(|| ReadError(248, "system UTC clock unavailable".to_owned()))?
-    };
-    let now = DcInstant::from_secs(seconds)
-        .map_err(|_| ReadError::usage("clock is outside supported range"))?;
-    Ok((now, format_unix_utc(seconds)))
-}
 
 fn string(value: impl ToString) -> JsonValue {
     JsonValue::Str(value.to_string())
@@ -138,45 +48,7 @@ fn describe_capture(record: &CommittedTapeEntry) -> JsonValue {
     JsonValue::Object(item)
 }
 
-pub(super) fn handle(
-    row: &VerbRow,
-    rest: &[String],
-    parsed: &ParsedArgs,
-    regs: &CliRegistries,
-    env: &CliEnv,
-    as_of: &str,
-) -> CliResult {
-    match read(row, rest, parsed, regs, env) {
-        Ok(result) => result,
-        Err(ReadError(code, detail)) => {
-            let refusal = regs
-                .catalog
-                .raise(
-                    RefusalCode::new(code).expect("valid tape read refusal"),
-                    RaiseContext::new(
-                        detail,
-                        Locator::resource("cell", "CELL-TAPE"),
-                        RefusalBasis::EpistemicRule {
-                            rule: "INV-TAPE-1".into(),
-                        },
-                    ),
-                )
-                .expect("registered tape read refusal");
-            build_refusal_cli_result(
-                &regs.catalog,
-                &row.name,
-                Some(&parsed.world_id),
-                as_of,
-                &refusal,
-                None,
-                parsed.json_mode,
-                None,
-            )
-        }
-    }
-}
-
-fn read(
+pub(super) fn read(
     row: &VerbRow,
     rest: &[String],
     parsed: &ParsedArgs,
@@ -226,7 +98,12 @@ fn read(
         .as_ref()
         .ok_or_else(|| ReadError(345, "a tape read requires a bound world".into()))?;
     let (now, as_of) = clock(env)?;
-    let mut store = read_store(env, bound.world())?;
+    let (mut store, cells) = read_store(env, bound.world())?;
+    if !cells.contains(&CellId::Tape) {
+        return Err(ReadError::usage(
+            "CELL-TAPE is not provisioned in this partition",
+        ));
+    }
     let tape = TapeRegistry::open(&mut store, bound.world().kind(), &mut NoopTraceSink)
         .map_err(|e| ReadError(e.code(), e.to_string()))?;
     let head = tape.head();

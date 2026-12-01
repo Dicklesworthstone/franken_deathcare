@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=15 verbs_digest=dcc6a2587bf916cb1511079bb9efdf03743c7cadebced609aff9cd6c0ee5eb8a)
+fdcare robot-docs examples (active_verbs=15 verbs_digest=29c61991075661c0bb382170afbaf9dc8583c624c4a785eb6877b69f520e9eda)
 [doctor] Inspect substrate, anchor separation, and component health.
   $ fdcare doctor --component anchor --json
   $ fdcare doctor --component anchor --remote /path/to/anchors.git --json
@@ -40,6 +40,7 @@ fdcare robot-docs examples (active_verbs=15 verbs_digest=dcc6a2587bf916cb1511079
   avoid: editing franken-stack.lock without running GATE-PIN-BUMP
 [ledger head] Read current verified ledger cell heads and anchor digests.
   $ fdcare ledger head --json
+  $ fdcare ledger head --cell CELL-TAPE --json
   avoid: using a stale anchor head without refreshing (233)
 [key show] Inspect public verification key metadata and lifecycle status.
   $ fdcare key show active --json

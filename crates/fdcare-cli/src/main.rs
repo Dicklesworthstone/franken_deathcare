@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod capabilities;
+mod store_read;
 mod tape_read;
 mod world_cli;
 
@@ -223,6 +224,7 @@ struct ParsedArgs {
     component: Option<String>,
     remote: Option<String>,
     source: Option<String>,
+    cell: Option<String>,
     limit: Option<String>,
     cursor: Option<String>,
     /// All flags passed on the command line (including unknown flags) for post-resolution audit.
@@ -244,6 +246,7 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
         component: None,
         remote: None,
         source: None,
+        cell: None,
         limit: None,
         cursor: None,
         passed_flags: Vec::new(),
@@ -287,6 +290,17 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                 }
                 parsed.explicit_world = Some(args[i + 1].clone());
                 i += 2;
+            }
+            "--cell" => {
+                parsed.passed_flags.push(arg.to_owned());
+                if let Some(value) = args.get(i + 1).filter(|v| !v.starts_with('-')) {
+                    parsed.cell = Some(value.clone());
+                    i += 2;
+                } else {
+                    parsed.missing_value_flag =
+                        Some(("--cell", "--cell requires a cell identifier"));
+                    break;
+                }
             }
             "--source" => {
                 parsed.passed_flags.push("--source".to_owned());
@@ -344,13 +358,15 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                 i += 2;
             }
             other
-                if other.starts_with("--source=")
+                if other.starts_with("--cell=")
+                    || other.starts_with("--source=")
                     || other.starts_with("--limit=")
                     || other.starts_with("--cursor=") =>
             {
                 let (flag, value) = other.split_once('=').expect("matched a value flag");
                 parsed.passed_flags.push(flag.to_owned());
                 match flag {
+                    "--cell" => parsed.cell = Some(value.to_owned()),
                     "--source" => parsed.source = Some(value.to_owned()),
                     "--limit" => parsed.limit = Some(value.to_owned()),
                     _ => parsed.cursor = Some(value.to_owned()),
@@ -622,7 +638,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-doctor" => Some(handle_doctor),
         "verb-capabilities" => Some(capabilities::handle),
         "verb-world-list" | "verb-world-open" | "verb-world-show" => Some(world_cli::handle_world),
-        "verb-tape-show" | "verb-tape-status" => Some(tape_read::handle),
+        "verb-ledger-head" | "verb-tape-show" | "verb-tape-status" => Some(store_read::handle),
         _ => None,
     }
 }

@@ -74,7 +74,7 @@
     (`fuzz:fmt-env-1`, registered in `registries/formats.toml`).
 - **Determinism class:** `Exact` deterministic serialization for identical invocation outputs and envelope digests.
 
-### Reading vintage captures
+### Reading the ledger and vintage captures
 
 The operator provisions a world/tenant partition with `FilesystemStore::create` and appends
 ingest captures to `CELL-TAPE`. For `fdcare tape status` and `fdcare tape show`, select the
@@ -91,6 +91,10 @@ cdc-wonder-1.02 --limit 10 --json` returns captures for both residence and occur
 in ledger order. Pass the returned `page.next_cursor` to `--cursor` with the same world,
 tenant and source to continue. Captures carry vintage, snapshot identity and content,
 terms, endpoint and manifest digests.
+
+`fdcare ledger head --json` verifies the committed heads of all cells configured for that
+partition and returns the canonical anchor digest. Use `--cell tape` for a single-cell
+anchor. Authenticated cells awaiting their first commit appear in `data.empty_cells`.
 
 ## Invariants and Guards
 

@@ -65,12 +65,19 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
     fs::write(dir.join("catalog.toml"), catalog.to_toml()).unwrap();
     fs::write(
         dir.join("keys.toml"),
-        format!("tape = \"{}\"\n", "37".repeat(32)),
+        format!(
+            "tape = \"{}\"\ncase = \"{}\"\n",
+            "37".repeat(32),
+            "38".repeat(32)
+        ),
     )
     .unwrap();
     let tenant = TenantId::mint("operator-test").unwrap();
     let identity = StoreIdentity::new(selector.world().clone(), tenant.clone());
-    let keys = BTreeMap::from([(CellId::Tape, CellMacKey::from_bytes([0x37; 32]))]);
+    let keys = BTreeMap::from([
+        (CellId::Tape, CellMacKey::from_bytes([0x37; 32])),
+        (CellId::Case, CellMacKey::from_bytes([0x38; 32])),
+    ]);
     let mut store = FilesystemStore::create(&dir.join("ledger"), identity, keys).unwrap();
     let empty = call(&dir, &["tape", "status"], tenant.as_str(), 4);
     assert!(empty.anchor().heads.is_empty());
@@ -96,6 +103,82 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
     writer.close(&mut store).unwrap();
     let partition = store.partition_path().to_owned();
     drop(store);
+
+    let head = call(&dir, &["ledger", "head"], tenant.as_str(), 0);
+    let last = committed.last().unwrap();
+    assert_eq!(head.anchor().heads.len(), 1);
+    assert_eq!(head.anchor().heads[0].seq, last.seq);
+    assert_eq!(head.anchor().heads[0].digest, last.record_digest.to_hex());
+    assert_eq!(
+        head.world().unwrap().tenant.as_deref(),
+        Some(tenant.as_str())
+    );
+    assert_eq!(
+        head.data().get("empty_cells").unwrap().as_array().unwrap()[0].as_str(),
+        Some("CELL-CASE")
+    );
+    let expected_ref =
+        fdcare_ledger::ledger::Anchor(vec![(CellId::Tape, last.seq, last.record_digest)])
+            .to_anchor_ref()
+            .unwrap();
+    assert_eq!(
+        head.data().get("anchor_ref").unwrap().as_str(),
+        Some(expected_ref.to_string().as_str())
+    );
+    fs::write(
+        dir.join("ledger_head.golden.json"),
+        format!("{}\n", head.to_canonical_json()),
+    )
+    .unwrap();
+
+    let scoped = call(
+        &dir,
+        &["ledger", "head", "--cell", "tape"],
+        tenant.as_str(),
+        0,
+    );
+    assert_eq!(scoped.anchor(), head.anchor());
+    assert!(
+        scoped
+            .data()
+            .get("empty_cells")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let empty_cell = call(&dir, &["ledger", "head", "--cell=case"], tenant.as_str(), 0);
+    assert!(empty_cell.anchor().heads.is_empty());
+    assert_eq!(
+        empty_cell.data().get("empty_cells"),
+        head.data().get("empty_cells")
+    );
+    assert_eq!(
+        call(
+            &dir,
+            &["ledger", "head", "--cell", "market"],
+            tenant.as_str(),
+            2
+        )
+        .refusal()
+        .unwrap()
+        .code
+        .as_u16(),
+        346
+    );
+    assert_eq!(
+        call(
+            &dir,
+            &["ledger", "head", "--cell", "CELL-GYM"],
+            tenant.as_str(),
+            7
+        )
+        .refusal()
+        .unwrap()
+        .code
+        .as_u16(),
+        618
+    );
 
     let stale = call(
         &dir,
@@ -212,6 +295,14 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
     );
 
     fs::write(partition.join("identity"), b"damaged").unwrap();
+    assert_eq!(
+        call(&dir, &["ledger", "head"], tenant.as_str(), 8)
+            .refusal()
+            .unwrap()
+            .code
+            .as_u16(),
+        235
+    );
     assert_eq!(
         call(&dir, &["tape", "show"], tenant.as_str(), 8)
             .refusal()
