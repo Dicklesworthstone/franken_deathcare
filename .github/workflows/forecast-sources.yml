@@ -1,0 +1,165 @@
+name: Forecast source verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/forecast-sources.yml"
+      - "crates/fdcare-cli/**"
+      - "crates/fdcare-ledger/**"
+      - "crates/fdcare-runtime/**"
+      - "crates/fdcare-core/**"
+      - "xtask/**"
+      - "registries/**"
+      - "rust-toolchain.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Normally empty. An initial verification may pin an existing review commit;
+  # clear this override when that tested source is integrated into main.
+  FDCARE_REVIEW_COMMIT: "ad886c949fb9452c08cba37b3a8ddf7733dc9f56"
+  RUSTUP_TOOLCHAIN: nightly-2026-08-31
+  CARGO_BUILD_JOBS: "1"
+  RUST_TEST_THREADS: "1"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  NO_COLOR: "1"
+
+jobs:
+  forecast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Select exact source revision
+        id: source
+        env:
+          SOURCE_COMMIT: ${{ env.FDCARE_REVIEW_COMMIT || github.sha }}
+        run: |
+          printf 'BUILD_SSD=%s/fdcare-build\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'CARGO_TARGET_DIR=%s/fdcare-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          printf 'revision=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.source.outputs.revision }}
+          persist-credentials: false
+      - name: Confirm source revision
+        env:
+          EXPECTED_COMMIT: ${{ steps.source.outputs.revision }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          printf 'Verifying source commit %s\n' "$EXPECTED_COMMIT"
+      - name: Install pinned Rust and rch
+        run: |
+          rustup toolchain install nightly-2026-08-31 --profile minimal --component clippy
+          mkdir -p "$BUILD_SSD/rch"
+          RCH_ARCHIVE="$BUILD_SSD/rch.tar.gz"
+          curl --fail --location --retry 3 --connect-timeout 20 --output "$RCH_ARCHIVE" \
+            https://github.com/Dicklesworthstone/remote_compilation_helper/releases/download/v2.1.37/rch-v2.1.37-x86_64-unknown-linux-gnu.tar.gz
+          printf '%s  %s\n' b5456fc28e6a738961c9631fb8dc3435270044914e7376fe828a9b398107c745 "$RCH_ARCHIVE" | sha256sum --check --strict
+          tar -xzf "$RCH_ARCHIVE" -C "$BUILD_SSD/rch"
+          printf '%s\n' "$BUILD_SSD/rch" >> "$GITHUB_PATH"
+          "$BUILD_SSD/rch/rch" --version
+      - name: Build CLI and verification driver
+        run: |
+          rch exec -- cargo build --locked -p fdcare-cli -p xtask --bins
+          printf 'FDCARE_BIN=%s/debug/fdcare\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+      - name: Check core, ledger, CLI and verification sources
+        run: rch exec -- cargo clippy --locked -p fdcare-core -p fdcare-ledger -p fdcare-cli -p xtask --all-targets -- -D warnings
+      - name: Generate review parity artifacts
+        id: parity
+        if: env.FDCARE_REVIEW_COMMIT != ''
+        run: |
+          rch exec -- cargo run --locked -p xtask -- check-parity --emit-goldens --json
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          from pathlib import Path
+          
+          directory = Path("crates/fdcare-cli/tests/goldens/cli_parity")
+          files = sorted(directory.iterdir())
+          if len(files) != 17 or any(not path.is_file() or path.is_symlink() for path in files):
+              raise SystemExit("expected exactly 17 regular generated parity artifacts")
+          for path in files:
+              data = path.read_bytes()
+              encoded = base64.b64encode(data).decode("ascii")
+              chunks = [encoded[i:i + 12288] for i in range(0, len(encoded), 12288)] or [""]
+              print("FDCARE_PARITY_FILE " + json.dumps({
+                  "path": path.as_posix(), "bytes": len(data), "chunks": len(chunks),
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "git_blob_sha": hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest(),
+              }, separators=(",", ":")))
+              for index, chunk in enumerate(chunks):
+                  print("FDCARE_PARITY_CHUNK " + json.dumps({
+                      "path": path.as_posix(), "index": index, "base64": chunk,
+                  }, separators=(",", ":")))
+          PY
+      - name: Preserve generated parity files
+        if: steps.parity.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: forecast-parity-${{ steps.source.outputs.revision }}
+          path: crates/fdcare-cli/tests/goldens/cli_parity/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify CLI parity and envelopes
+        run: |
+          rch exec -- cargo run --locked -p xtask -- check-parity --json
+          rch exec -- cargo run --locked -p xtask -- check-envelopes --json
+      - name: Test complete CLI suite
+        run: rch exec -- cargo test --locked -p fdcare-cli -- --test-threads=1
+      - name: Discover exact operator test executable
+        run: |
+          rch exec -- cargo test --locked -p fdcare-cli --test forecast_resolve_operator --no-run --message-format=json > "$RUNNER_TEMP/operator-test-build.jsonl"
+          python3 - "$RUNNER_TEMP/operator-test-build.jsonl" > "$RUNNER_TEMP/operator-test-executable" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          
+          executables = set()
+          for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+              try:
+                  message = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if (message.get("reason") == "compiler-artifact"
+                      and message.get("target", {}).get("name") == "forecast_resolve_operator"
+                      and "test" in message.get("target", {}).get("kind", [])
+                      and message.get("executable")):
+                  executables.add(Path(message["executable"]).resolve(strict=True))
+          if len(executables) != 1:
+              raise SystemExit(f"expected one operator test executable, found {len(executables)}")
+          executable = executables.pop()
+          target = Path(os.environ["CARGO_TARGET_DIR"]).resolve(strict=True)
+          if not executable.is_relative_to(target) or not executable.is_file():
+              raise SystemExit("operator executable is outside the current Cargo target directory")
+          test = "operator_capture_resolves_through_cli_without_caller_authority"
+          listing = subprocess.check_output([str(executable), "--list"], text=True)
+          if f"{test}: test" not in listing.splitlines():
+              raise SystemExit("required operator test is absent; refusing a zero-test success")
+          print(executable)
+          PY
+      - name: Execute real operator-to-agent forecast resolution
+        run: |
+          IFS= read -r operator_executable < "$RUNNER_TEMP/operator-test-executable"
+          sudo -n env FDCARE_OPERATOR_TEST=1 "$operator_executable" \
+            --ignored --exact operator_capture_resolves_through_cli_without_caller_authority --nocapture
+      - name: Prebuild binaries used by remaining integration gates
+        run: |
+          rch exec -- cargo build --locked -p fdcare-runtime --bin fdcare-lab
+          rch exec -- cargo build --locked -p fdcare-sealer --bin fdcare-sealer
+          rch exec -- cargo build --locked --manifest-path closures/ingest/Cargo.toml --bin fdcare-ingest
+          printf 'FDCARE_LAB_BIN=%s/debug/fdcare-lab\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+          printf 'FDCARE_SEALER_BIN=%s/debug/fdcare-sealer\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+          printf 'FDCARE_INGEST_BIN=%s/debug/fdcare-ingest\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+      - name: Test core, ledger and remaining integration gates
+        run: rch exec -- cargo test --locked -p fdcare-core -p fdcare-ledger -p xtask -- --test-threads=1
