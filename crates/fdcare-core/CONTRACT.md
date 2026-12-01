@@ -155,9 +155,34 @@
       suppression/no-reidentification/attribution obligations survive canonical reconstruction. Public source
       admission is a fixed subset; T2 never downgrades to public. Source/domain errors 250/252 exit3, corrupt
       crossings251 exit8, and safety/rights255/265 exit7.
-- **Remaining shell modules (populated by later M0 beads):** `fdcare-core::rights` lane-sink firewall derivation
-  `storage_lane(label, shape)` (BD-036). (`lift` L-01..L-04 by BD-012/BD-022; `units` and `money` by BD-025; `refusal`
-  by BD-028; `units::constants` and `MmwrWeek` by BD-030.)
+    - `rights::firewall` (BD-036; pure functions, no I/O): `Sensitivity` (App. F.4 `Public < Internal < Tenant <
+      Vault`), `LaneLabel` (`SourceRights` + sensitivity + distribution riders; `join`, `dominates`, `join_labels`),
+      `StoragePlacement` (`Lane(LicenceLane)` or `TenantCompartment`), `storage_lane(label, shape)` (first match:
+      `Excluded` -> `257`; sensitivity `>= Tenant` -> tenant compartment; `Suppression` on a count table -> `L-SUP`;
+      sensitivity `>= Internal` -> `L-INT`; `ShareAlike` -> `L-ODBL`; else `L-CORE`), `matrix_class`, `Flow`
+      (sink, encoding, path), `DistributionPolicy` (from `distribution_targets.toml`; closed when empty), `FlowCheck`,
+      `FirewallRefusal` (registry code + guard name + id-only detail; `raise` takes name, exit and fix text from the
+      embedded refusal registry), `FirewallVerdict`.
+    - Flow guards (`FLOW_GUARDS`, first refusal wins; each one condition, one code): `guard_257_excluded_source`,
+      `guard_212_pii_fixture`, `guard_213_pii_fa_outbox`, `guard_258_pii_detected`, `guard_259_rider_bound`,
+      `guard_253_odbl_cross_layer`, `guard_255_suppressed_cells`, `guard_256_internal_export`,
+      `guard_259_distribution_closed`, `guard_254_odbl_join_key_exposed`, `guard_265_purpose_lacking`,
+      `guard_265_export_form_lacking`, `guard_265_retention_lacking`, `guard_265_sink_form`,
+      `guard_260_terms_unconfirmed`, `guard_260_airlock_bypass`; `evaluate_flow`, `evaluate_flow_with_payload`.
+      Label-level guards for ingest, derivations and arms B–D: `guard_265_lane_disagreement`,
+      `guard_265_label_weakened`, `guard_214_sensitivity_dropped`, `guard_260_terms_drift`, `guard_254_join_key`
+      (`JoinKey::{SiteId, OriginId, Column}`), `guard_255_back_solve` (`CountRelease` of `ReleasedCell`s and
+      `ReleasedMargin`s, one unknown per `CellKey` across vintages, bounded exact search that fails closed).
+    - Payload inspection: `detect_personal_data` (SSN, street address, personal email, labelled markers, personal
+      name/address/contact fields, day-precision birth/death dates; returns the pattern name only) and
+      `inspect_payload` (bounded JSON or `key=value` text: personal data -> `212`/`213`/`258` by sink, `osm*` keys ->
+      `254`, suppression-labelled counts `1..=9` or a non-`{0, 9}` `Suppressed` cell -> `255`, declared lane/export
+      form/purpose/obligations the label lacks -> `265`, unconfirmed terms -> `260`).
+    - GATE-DATA-01 arm A: `arm_a_label(class)` (App. F.2 R-01, R-03, R-06, R-08, an `Excluded` source, R-01 at `Vault`,
+      R-01 with a rider), `observe_arm_a_cell`, `evaluate_arm_a(matrix, policy)` -> `ArmAReport` (`ArmACellRecord`
+      per cell, `ArmASummary`, canonical JSONL via `to_jsonl`).
+- **Remaining shell modules (populated by later M0 beads):** none in `rights`. (`lift` L-01..L-04 by BD-012/BD-022;
+  `units` and `money` by BD-025; `refusal` by BD-028; `units::constants` and `MmwrWeek` by BD-030.)
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards
@@ -188,6 +213,17 @@
   `(class, sink, encoding, path)` cells explicitly with zero wildcards, zero duplicates, and zero defaults to allowed;
   `L-BAN`, `RiderBound`, `PII`, `L-SUP` raw, `L-INT` raw, and `plan_gap = true` cells are never `Allowed`; every
   `Allowed` cell names an existing positive-control fixture; `LaneSinkMatrix::evaluate` fails closed.
+- **G-LANE firewall (BD-036, `rights::firewall`):** verdicts are computed from the label's components and the flow
+  axes only; no guard reads `lane_sink_matrix.toml` or its `verdict`/`refusal` fields (`LaneSinkMatrix::evaluate`
+  is a lookup and is not a guard). `evaluate_arm_a` reads the matrix only to compare afterwards and to fetch an
+  allowed flow's positive-control payload by key. Precedence: `257`, PII (`212`/`213`/`258`), rider `259`,
+  share-alike `253`, suppression `255`, no-redistribution `256`, closed distribution `259`, join key `254`,
+  purpose/export/retention/sink form `265`, terms `260`; else allowed.
+- **INV-DATA-1/2/3/5/7/9 as guards:** share-alike bytes never reach a fixture, upstream patch, log or error text
+  (`253`) and leave with native keys nowhere (`254`); suppressed counts leave only as the release view and no
+  published margins pin a protected cell (`255`); `NoRedistribution` data leave only as moments read by an agent
+  conduit (`256`); personal data reach no sink (`212`/`213`/`258`); a derived label never drops an obligation,
+  retention rule or rider or widens a purpose or export form (`265`), and never lowers sensitivity (`214`).
 - **Layer invariant (§30.5):** `fdcare-core` has zero Cargo dependencies (`unit:xtask::workspace`, GATE-LAYER-01).
 - **Pin policy P-5:** No `#![feature(...)]` attributes.
 
@@ -212,6 +248,14 @@
   unregistered lift closure; fix: `add the registries/kernels.toml row by bead`.
 - `FDCARE-REF-246` (`KeySpaceMismatch`, exit 3): cross-key-space join without `TransferReceipt`; fix:
   `fdcare key show <id>`.
+- `FDCARE-REF-212` (`PiiInSharedFixture`, exit 7): vault-sensitivity data or a personal-data pattern flowing into a
+  shared fixture (`rights::firewall`); fix: `replace the value with a synthetic id; personal data never enter a
+  fixture`.
+- `FDCARE-REF-213` (`PiiToFa`, exit 7): vault-sensitivity data or a personal-data pattern flowing into the FA
+  outbox; fix: `the manifest carries institutions and digests only; personal data stay in the vault`.
+- `FDCARE-REF-214` (`ConfidentialityJoinViolated`, exit 7): a derived label whose sensitivity is below the join of
+  its inputs (`guard_214_sensitivity_dropped`); fix: ``the label is derived as the join (NL-7), never set; `claim
+  why <id>` ``.
 - `FDCARE-REF-253` (`OdblCrossLayerTaint`, exit 7): ODbL data crossing into `L-CORE`, fixtures, or untagged sinks;
   fix: `` `fdcare data snapshot --lane odbl --source <id>` ``.
 - `FDCARE-REF-254` (`OdblJoinKeyViolation`, exit 7): raw `osm_id`/ODbL key crossing out of `AssetbaseOdbl`; fix:
@@ -228,8 +272,10 @@
   flow while ODR-07 holds internal-only through M4; fix: `Keep internal (ODR-07: internal through M4)`.
 - `FDCARE-REF-260` (`UnlicensedSourceQuarantined`, exit 7): unverified ingest path or unconfirmed source terms; fix:
   `Confirm or re-read terms`.
-- `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): flow lacking label purpose/export form or missing matrix cell;
-  fix: `` `fdcare data rights show --artifact <digest>` ``.
+- `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): flow needing a purpose, export form or retention the label
+  lacks, or a form the sink does not admit; stored lane disagreeing with `storage_lane`; derived label weaker than
+  the join of its inputs; payload declaring a lane, export form, purpose or obligation set the label lacks; or a
+  missing matrix cell; fix: `` `fdcare data rights show --artifact <digest>` ``.
 - `FDCARE-REF-346` (`Unknown verb, flag or id`, exit 2): unknown or malformed refusal code passed to `why`; fix:
   `edit-distance-1 non-mutating command` (names nearest valid codes).
 - `FDCARE-REF-341` (`SubjectSpec` mismatch, exit 7): wrong subject kind, cardinality, max, scope, duplicate/empty
@@ -253,6 +299,11 @@
   adequacy, consumer disclosure, legal requirement, inventory saleability, financial statement, or execution
   authorization (§S12).
 - Never converts a `Suppressed` count cell into a point estimate.
+- `rights::firewall` arm A checks one representative App. F.2 label per class against the 224 labelled cells; it
+  does not cover arms B (384 label-class cells), C (47 drop-one mutants) or D (9 lineage/terms fixtures). For the
+  42 `plan_gap` cells the guards encode the matrix's recorded gap rationale, not a fixed plan rule.
+  `detect_personal_data` is pattern-based and does not prove a payload free of personal data;
+  `guard_255_back_solve` covers linear margins over the cells and margins it is given, not external auxiliary data.
 - Never claims a displayed temperature proves a legal bound, never treats an unread constant as convertible
   (`OPEN-UNIT-1`), never computes MMWR weeks without a pinned oracle digest (`OPEN-TIME-1`), and never aggregates
   MMWR weeks into calendar months (`102`).
@@ -277,7 +328,8 @@
 - **Gates & Audits:** `GATE-TOOLCHAIN-01` (nightly workspace check + stable `1.100` S0 check), `GATE-LAYER-01`,
   `GATE-CONTRACT-01`, `GATE-REG-01` (`refusals.toml` / `robot-docs` / App. I / plan tables both ways), `GATE-UNIT-01`,
   `GATE-TIME-01` (incl. MMWR clause), `GATE-RESERVED-01`, `GATE-SCALAR-01`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A
-  (`golden:lane-sink-matrix`), `audit:constants` (`planning/audits/constants-2026-11-30.md`,
+  (`golden:lane-sink-matrix`; the 224 cells evaluated through the real guards by `rights::firewall::evaluate_arm_a`,
+  run by `xtask verify-firewall --matrix arm-a` and `e2e:firewall-arm-a`), `audit:constants` (`planning/audits/constants-2026-11-30.md`,
   `target/test-logs/constants.jsonl`).
 
 ## Split or Retirement Condition

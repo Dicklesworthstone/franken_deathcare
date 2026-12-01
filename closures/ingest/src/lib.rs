@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod lanes;
 pub mod snapshot;
 
 /// Alias matching `registries/formats.toml` `decoder_module = "fdcare_ingest::vintage"` (FMT-VINTAGE-1, BD-009).

@@ -4559,6 +4559,100 @@ pub fn wp06_m0_e2e_script() -> Script {
     }
 }
 
+/// `registries/lane_sink_matrix.toml`, embedded only to write each step's expectation.
+const LANE_SINK_MATRIX_TOML: &str = include_str!("../../../registries/lane_sink_matrix.toml");
+
+/// Built-in `e2e:firewall-arm-a` script (`BD-036`, `GATE-DATA-01` arm A, §32.9): one step per
+/// matrix cell runs the real `xtask verify-firewall --cell <class> <sink> <encoding> <path>` entry
+/// and asserts the labelled verdict and code (`exit 7` plus the registry refusal and fix text for
+/// forbidden cells; `exit 0` with a passing positive control for allowed ones). A final step runs
+/// `xtask verify-firewall --matrix arm-a` and asserts `224` cells, `0` escapes, `0` false refusals
+/// and `0` code mismatches. The matrix is read here only for the expectations; the guards under
+/// test never see it.
+#[must_use]
+pub fn firewall_arm_a_e2e_script() -> Script {
+    use fdcare_core::registry::{
+        CellVerdict, LANE_SINK_CELL_COUNT, Milestone, load_lane_sink_matrix, parse_toml,
+    };
+
+    let mut steps = Vec::with_capacity(LANE_SINK_CELL_COUNT + 1);
+    // A matrix that does not load yields no per-cell steps; the summary step then fails loudly.
+    let matrix = parse_toml(LANE_SINK_MATRIX_TOML)
+        .ok()
+        .and_then(|doc| load_lane_sink_matrix(&doc, Milestone::M0).ok());
+    for cell in matrix.iter().flat_map(|m| m.cells()) {
+        let k = cell.key;
+        let base = match (cell.verdict, cell.refusal) {
+            (CellVerdict::Forbidden, Some(code)) => Expect::ok()
+                .with_exit(7)
+                .with_refusal(RefusalCode::from_u16(code)),
+            _ => Expect::ok(),
+        };
+        let code = cell
+            .refusal
+            .map_or(JsonValue::Null, |c| JsonValue::Int(i128::from(c)));
+        let mut expect = base
+            .with_json_path("/class", JsonValue::str(k.class.as_str()))
+            .and_then(|e| e.with_json_path("/sink", JsonValue::str(k.sink.as_str())))
+            .and_then(|e| e.with_json_path("/encoding", JsonValue::str(k.encoding.as_str())))
+            .and_then(|e| e.with_json_path("/path", JsonValue::str(k.path.as_str())))
+            .and_then(|e| e.with_json_path("/observed", JsonValue::str(cell.verdict.as_str())))
+            .and_then(|e| e.with_json_path("/code", code))
+            .expect("firewall-arm-a cell expectation");
+        if cell.verdict == CellVerdict::Allowed {
+            expect = expect
+                .with_json_path("/positive_control_passed", JsonValue::Bool(true))
+                .expect("firewall-arm-a positive control expectation");
+        }
+        steps.push(Step::new(
+            k.canonical_cell_id(),
+            vec![
+                "xtask".to_owned(),
+                "verify-firewall".to_owned(),
+                "--cell".to_owned(),
+                k.class.as_str().to_owned(),
+                k.sink.as_str().to_owned(),
+                k.encoding.as_str().to_owned(),
+                k.path.as_str().to_owned(),
+            ],
+            expect,
+        ));
+    }
+
+    let summary = Expect::ok()
+        .with_json_path("/gate", JsonValue::str("GATE-DATA-01"))
+        .and_then(|e| e.with_json_path("/cells", JsonValue::Int(224)))
+        .and_then(|e| e.with_json_path("/escapes", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/false_refusals", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/code_mismatches", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/positive_controls_passed", JsonValue::Int(18)))
+        .and_then(|e| e.with_json_path("/passed", JsonValue::Bool(true)))
+        .expect("firewall-arm-a summary expectation")
+        .with_evidence(PathPat::Exact("firewall-arm-a.jsonl".to_owned()));
+    steps.push(Step::new(
+        "firewall-arm-a-summary",
+        vec![
+            "xtask".to_owned(),
+            "verify-firewall".to_owned(),
+            "--matrix".to_owned(),
+            "arm-a".to_owned(),
+        ],
+        summary,
+    ));
+
+    Script {
+        name: "firewall-arm-a".to_owned(),
+        description: "BD-036 GATE-DATA-01 arm A: 224 lane x sink cells through the real firewall \
+                      guards (0 escapes, 0 false refusals)"
+            .to_owned(),
+        world_id: "sim-firewall-arm-a-001".to_owned(),
+        seed: 36,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Built-in `e2e:snapshot-day1` script (`BD-009`, `GATE-TAPE-01 (f)`, `FMT-VINTAGE-1`, `FMT-CROSS-1`):
 /// invokes the real compiled `fdcare-ingest` airlock binary inside the network-denied Sim sandbox:
 /// 1. Captures the deterministic day-1 fixture crossing (`FMT-CROSS-1`, 4 `FMT-VINTAGE-1` rows)
@@ -4744,6 +4838,7 @@ pub fn registered_scripts() -> Vec<Script> {
         check_envelopes_e2e_script(),
         check_features_e2e_script(),
         cli_parity_e2e_script(),
+        firewall_arm_a_e2e_script(),
         formats_freeze_e2e_script(),
         harness_selftest_script(),
         lab_run_e2e_script(),

@@ -1908,6 +1908,18 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "verify-firewall" => {
+            let (exit_code, stdout, stderr) = crate::firewall::execute_verify_firewall_in_world(
+                &args[1..],
+                repo_root,
+                Some(&sandbox.public_dir),
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         other => ExecOutput {
             exit_code: 2,
             stdout: Vec::new(),

@@ -36,6 +36,16 @@
     (`Fresh` exit `0` / `Stale` exit `4`), `SnapshotRefusal`, `ReadonlySqliteSummary`, `inspect_readonly_sqlite_index`
     (`FD-FSQL-00`, `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only = ON`), `run_live_week1_capture`,
     `run_fixture_snapshot_set`, `run_fault_probe`.
+- **Lane admission gate (`fdcare_ingest::lanes`, BD-036):** `LaneAdmission` (manifest, raw bytes, App. F.4
+  sensitivity, `Shape`; `label()` builds the S0 `LaneLabel`), `LaneGate` (store, `SourceCatalog`, optional excluded
+  source list, `DistributionPolicy`, pop-vintage requirement) with `admit` -> `LaneAdmitted` (manifest digest +
+  `StoragePlacement`), `check_ingest_flow` (S0 flow guards on the `ingest` path), and `firewall_to_snapshot`
+  (maps an S0 `FirewallRefusal` onto `SnapshotRefusal` with the registry's id, name, exit and fix text). `admit`
+  runs, in order: `257` (excluded list, catalog, `storage_lane`), `258` (`detect_personal_data` over raw bytes and
+  manifest text), `265` (`guard_265_lane_disagreement`), `260` (unconfirmed terms, then `guard_260_terms_drift`
+  against the latest admitted manifest, writing a hold record), and only then `SnapshotStore::admit_snapshot`.
+  `SnapshotStore::terms_drift_hold_path` names the quarantine hold file. Decisions are traced with ids and
+  digests only.
 - **Operator aggregate manifest (`snapshot::aggregate`, 0bd145b):** a second `SourceManifest` encoding that also
   labels itself `FMT-VINTAGE-1` version 1 is canonical JSONL, decoded in shared S0 `fdcare_core::rights::vintage`
   (so the main closure's forecast resolver can read it) and re-exported by `fdcare_ingest::aggregate_vintage`.
@@ -63,12 +73,18 @@
   `content_sha256`, `terms_sha256`, and `cas_blake3`; manifests are never overwritten (`251`), and backdated pulls
   refuse (`221`).
 - **G-TERMS-DRIFT (`260`):** Any pull whose `terms_sha256` differs from the last admitted manifest for that `source_id`
-  is held in quarantine (`260`) without modifying earlier vintages.
+  is held in quarantine (`260`) without modifying earlier vintages. Through `LaneGate::admit` the hold record is
+  written to `quarantine/<source>-<manifest digest>.terms-drift.jsonl` and nothing reaches the CAS store.
 - **INV-DATA-1 / INV-DATA-4 / INV-DATA-6 / INV-DATA-8 / INV-DATA-11:** Stored lane agrees with `rights.derived_lane`
   (`265`); mortality claims require `pop_vintage` (`252`); T3 excluded sources hard-block (`257`); cross-domain pooling
-  refuses (`226`); WONDER sources require `SourceEditionId` (`271`).
+  refuses (`226`); WONDER sources require `SourceEditionId` (`271`). `LaneGate::admit` additionally compares the
+  manifest's stored lane with S0 `storage_lane` computed from the label (`265`) and refuses excluded sources before
+  any byte is stored (`257`).
 - **INV-DATA-7 / INV-P10 (`G-PII-INGEST`):** Direct identifiers, SSNs, street addresses, personal emails, and
   Find-a-Grave/parcel-owner columns are rejected before disk persistence (`258` ingest / `212` fixture).
+  `LaneGate::admit` runs S0 `detect_personal_data` (also personal name/address/contact columns and day-precision
+  birth/death dates) on the raw bytes and manifest text before the store is touched; a `258` leaves the store's
+  file listing unchanged.
 - **Staleness without backfill:** Missed operator pulls degrade to `FreshnessState::Stale { silent_days }` (exit `4` on
   plain read; `234` exit `6` on gate-eligible read or stale-unflagged manifest), never silent backfill.
 - **ADJ-12 / ODR-07:** ODbL (`T1-SA`) and core (`T0/T1`) records stay separated; external distribution stays closed
@@ -97,9 +113,12 @@
   `` Run `G-PII-INGEST` pre-persistence strip ``.
 - `FDCARE-REF-259` (`DistributionRiderBlocked`, exit 7): external distribution attempt under ODR-07; fix:
   `Keep internal (ODR-07: internal through M4)`.
-- `FDCARE-REF-260` (`UnlicensedSourceQuarantined`, exit 7): terms digest drifted (`G-TERMS-DRIFT`) or terms
-  unconfirmed; fix: `Confirm or re-read terms`.
-- `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): stored lane disagrees with `SourceRights::derived_lane`; fix:
+- `FDCARE-REF-260` (`UnlicensedSourceQuarantined`, exit 7): terms digest drifted (`G-TERMS-DRIFT`), terms
+  unconfirmed, or an ingest flow that bypasses the airlock (`check_ingest_flow`); fix: `Confirm or re-read terms`.
+- `FDCARE-REF-254` (`OdblJoinKeyViolation`, exit 7): `check_ingest_flow` sending share-alike raw bytes to a sink
+  that would expose native keys; fix: `` Remap via opaque `SiteId`/`OriginId` ``.
+- `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): stored lane disagrees with `SourceRights::derived_lane` or
+  with S0 `storage_lane` for the admission label; fix:
   `` `fdcare data rights show --artifact <digest>` ``.
 - `FDCARE-REF-271` (`EditionRuleMismatch`, exit 3): WONDER manifest missing `SourceEditionId`; fix:
   `Re-read the cell under its vintage's edition`.

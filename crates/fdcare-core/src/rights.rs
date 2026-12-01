@@ -6,8 +6,9 @@
 //! # Layer law (S0)
 //!
 //! Std-only, zero Cargo dependencies, `#![forbid(unsafe_code)]`, stable `1.100` compatible.
-//! Pure data types and canonical encodings only (BD-009); BD-036 adds `storage_lane(label, shape)`
-//! and the full lane-sink firewall.
+//! Pure data types and canonical encodings (BD-009). BD-036 adds [`firewall`]:
+//! `storage_lane(label, shape)`, the lane × sink guard functions (one condition, one code) and the
+//! GATE-DATA-01 arm-A evaluator; still pure functions, no I/O.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -17,7 +18,13 @@ use crate::ids::{Digest32, PolicyRef, SourceId};
 use crate::kernelctl::DeterminismClass;
 use crate::time::{CivilDate, DcInstant};
 
+pub mod firewall;
 pub mod vintage;
+
+pub use firewall::{
+    DistributionPolicy, FirewallRefusal, FirewallVerdict, Flow, FlowCheck, LaneLabel, Sensitivity,
+    StoragePlacement, evaluate_flow, storage_lane,
+};
 
 /// Derived storage lane for source bytes (plan §32.4, ADR-DATA-01).
 ///

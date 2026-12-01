@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 1
 exit_ready = false
 environment = "906ebb885cf2bd5e38ee971557a39f40a999cc2c5f48e0402f35e83208fac112"
-digest = "43da3ad3430a1a4c6bfce1f641a8704e3e34fc77aa091b0ac78608042410f6ee"
+digest = "7931155eda0f5568c64696bcafe3e8eef6906cd9c6c06cb70523bc428778cec5"
 
 [[file]]
 path = "Cargo.lock"
@@ -152,6 +152,11 @@ blake3 = "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271"
 path = "gate_records/GATE-CUSTODY-00.toml"
 kind = "record"
 blake3 = "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a"
+
+[[file]]
+path = "gate_records/GATE-DATA-01-arm-a.toml"
+kind = "record"
+blake3 = "8cbc25ed8b14286a104f6c24df3f550f43a54c7f0d7fce30283a6170a6fe1585"
 
 [[file]]
 path = "gate_records/GATE-DOCSCHEMA-01.toml"
@@ -337,6 +342,13 @@ command_blake3 = "f0d27ce30ae81c32858a3c6c9f5db3ed8334bd898b71276ec66c1943fb4cc1
 log_path = "target/test-logs/custody-00.jsonl"
 
 [[script]]
+record = "GATE-DATA-01"
+path = "gate_records/GATE-DATA-01-arm-a.toml"
+command = "cargo run -j 1 -p xtask -- verify-firewall --matrix arm-a && cargo run -j 1 -p xtask -- e2e firewall-arm-a"
+command_blake3 = "282196a757885788b74187a60099aab4f89be5b5d2d6ddcfe8851421e351005a"
+log_path = "target/test-logs/firewall-arm-a.jsonl"
+
+[[script]]
 record = "GATE-DOCSCHEMA-01"
 path = "gate_records/GATE-DOCSCHEMA-01.toml"
 command = "cargo run -p xtask -- docschema && cargo test -p xtask --lib docschema:: && cargo test -p fdcare-core --doc"
@@ -463,6 +475,7 @@ evidence = [
     "7dc9be148c552b6800e1910141cf5922f0137da26e280f231c0549b2e6fd7fd9",
     "88bf3b7b0a953bc3933488956506fe7250a8c40a3edec4a887c72ea763b8c2a2",
     "8b093664a034ad8ff4555c7206626f6e5dac74ea61ddad78d03be48528a83f23",
+    "8cbc25ed8b14286a104f6c24df3f550f43a54c7f0d7fce30283a6170a6fe1585",
     "97bb70a8818313571fb36371bd965c702c34625fe218ab8f45accd1f8b032aa3",
     "9b70bfe983d52b9efc6a2a437c1f9a44e2b33dd42196f76b0e61309ffd8051bc",
     "9b977a40851d802d3ff5dc7a8bda22f9cc212ff0b40c473257416dc4154f363f",
@@ -481,7 +494,7 @@ missing = [
     "GATE-TOOLCHAIN-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-UNIT-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-TAPE-01: gate_records/GATE-TAPE-01.toml leaves clauses b, c, g open",
-    "GATE-DATA-01: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-DATA-01: gate_records/GATE-DATA-01-arm-a.toml leaves clauses B, C, D open",
     "GATE-DATA-02: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-PUB-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-ATLAS-00: no M0 record in gate_records/ (§39.2 gate table)",

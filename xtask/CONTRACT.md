@@ -28,7 +28,8 @@
   `fdc-program-upi.1.83` `xtask::wp05` / `wp05-m0` / `e2e:wp-05-m0`, `fdc-program-upi.1.84` `xtask::wp06` /
   `wp06-m0` / `e2e:wp-06-m0`, `fdc-program-upi.1.91` `xtask::wp13` /
   `wp13-m0` / `e2e:wp-13-m0`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` /
-  `e2e:wp-14-m0`, BD-009 `e2e:snapshot-day1` & `FMT-VINTAGE-1`/`FMT-CROSS-1` freeze; expanded by BD-225).
+  `e2e:wp-14-m0`, BD-009 `e2e:snapshot-day1` & `FMT-VINTAGE-1`/`FMT-CROSS-1` freeze, BD-036 `xtask::firewall` /
+  `verify-firewall` / `e2e:firewall-arm-a`; expanded by BD-225).
 
 ## Owns and Does Not Own
 
@@ -40,7 +41,7 @@
   harnesses (`asks`, `e2e:asks`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
   invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-04 M0 driver (`wp04-m0`,
   `e2e:wp-04-m0`), the composed WP-05 M0 driver (`wp05-m0`,
-  `e2e:wp-05-m0`), the composed WP-06 M0 driver (`wp06-m0`, `e2e:wp-06-m0`), the composed WP-13 M0 driver (`wp13-m0`, `e2e:wp-13-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), `e2e:scope-status` (BD-060: drives the `fdcare scope status`, `crate contract` and `stack show` read verbs), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
+  `e2e:wp-05-m0`), the composed WP-06 M0 driver (`wp06-m0`, `e2e:wp-06-m0`), the composed WP-13 M0 driver (`wp13-m0`, `e2e:wp-13-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), `e2e:scope-status` (BD-060: drives the `fdcare scope status`, `crate contract` and `stack show` read verbs), the GATE-DATA-01 arm A runner (`verify-firewall`, `e2e:firewall-arm-a`, BD-036), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
   schema, future crossing/airlock checks (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
   `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-AS-RUN-01` feature-parity clause).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
@@ -177,6 +178,15 @@
     `execute_anchor_subcommand`, `execute_anchor_subcommand_in_sandbox`, `anchor_usage` (refuses network remotes in
     M0 tests, pushes real BD-031 `snapshot_anchor` payloads to isolated local bare repositories with a `SimWitness`
     shim, drives all `GATE-ANCHOR-01` fixtures, planted negatives, and `fdcare doctor --component anchor`).
+  - `firewall` (`xtask/src/firewall.rs`, `BD-036`, `GATE-DATA-01` arm A, `e2e:firewall-arm-a`): `ARM_A_LOG_RELPATH`,
+    `ARM_A_LOG_FILENAME`, `execute_verify_firewall_subcommand` (reads `FDCARE_WORLD_DIR`),
+    `execute_verify_firewall_in_world`. `verify-firewall --matrix arm-a [--log <path>]` loads
+    `registries/lane_sink_matrix.toml` and `registries/distribution_targets.toml`, runs
+    `fdcare_core::rights::firewall::evaluate_arm_a`, writes one JSONL record per cell (cell id, class, sink, encoding,
+    path, expected, observed, expected and observed code, guard, plan gap, positive control and its result, outcome)
+    plus a summary record, and prints the summary as one JSON object. `verify-firewall --cell <class> <sink>
+    <encoding> <path>` prints one cell's observed verdict; a refusal carries `refusal_code`, `refusal_name`,
+    `refusal_fix` and `exit` from the embedded refusal registry.
   - `e2e` (`xtask/src/e2e/{log,script,run,mod}.rs`, `fdcare-cli`-independent): `Step`, `Expect`, `Script`, `PathPat`,
     `RefusalCode`, `Bytes`, `JsonPtr`, `JsonValue`, `StepResult`, `AssertionResult`, `FailedAssertionRef`,
     `StepRecord`, `SummaryRecord`, `IndexRecord`, `LogRecord`, `RunOptions`, `RunOutcome`, `AllRunOutcome`,
@@ -223,6 +233,13 @@
   zero allowed cells exist for `L-BAN`, `RiderBound`, `PII`, `L-SUP` raw, `L-INT` raw, M0 external distribution sinks
   (`ODR-07`), or `plan_gap = true` cells; canonical BLAKE3 digest and `golden:lane-sink-matrix` are pinned; protected
   by `.github/CODEOWNERS` and unchanged by any verb or generator.
+- **Firewall arm A (`BD-036`, `verify-firewall`, `e2e:firewall-arm-a`):** every cell's verdict comes from the
+  `fdcare-core` guards; the matrix's `verdict`/`refusal` fields are read only to compare afterwards (and, in
+  `e2e:firewall-arm-a`, to write each step's expectation). Pass means `224` cells, `0` escapes, `0` false refusals,
+  `0` code mismatches and every allowed cell's positive control passing. Exit `0` pass, `7` any escape, `8` other
+  failures, `5` runner error, `2` usage. Log: `target/test-logs/firewall-arm-a.jsonl`, or
+  `$FDCARE_WORLD_DIR/firewall-arm-a.jsonl` inside the e2e sandbox, where the harness log owns the
+  `target/test-logs/firewall-arm-a.jsonl` path.
 - **Upstream-ask register governance (`BD-024`, `FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`):** `registries/upstream_asks.toml`
   holds only canonical plan-seeded asks (`UA-FSIM-01..27` including `25a`/`25b`, `UA-FA-01..23`, and §33.11 suite asks;
   multi-id shorthands expanded one row per id) with unique non-reused ids, concrete non-empty `fallback`, valid `needed`
@@ -351,6 +368,8 @@
   command, and an `[[open]]` criterion is not met. `exit_ready = true` is necessary for the M0 exit, not the exit
   record (BD-064). Script logs are not archived at M0 (BD-250 archives outputs from M1). The plan's
   `fdcare verify <bundle>` verb has no `registries/verbs.toml` row, so the offline verifier is `xtask::evidence`.
+- `verify-firewall` covers GATE-DATA-01 arm A only (one representative label per class); arms B, C and D are not
+  run, so a passing arm A does not pass GATE-DATA-01.
 
 ## Stack Rows and Lifts
 
@@ -373,7 +392,8 @@
   `gate_records/GATE-ENV-DC-01.toml`), `GATE-PARITY-DC-01` (`check-parity`, `e2e:cli-parity`,
   `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-06-m0` (`wp06-m0`, `target/test-logs/wp-06-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
   (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `GATE-SUB-01`,
-  `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`), `GATE-DOCSCHEMA-01`
+  `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`; `verify-firewall --matrix
+  arm-a`, `e2e:firewall-arm-a`, `target/test-logs/firewall-arm-a.jsonl`; no gate record is written), `GATE-DOCSCHEMA-01`
   (`docschema`, `target/test-logs/docschema.jsonl`, `gate_records/GATE-DOCSCHEMA-01.toml`), `GATE-LAW-VERIFIER-00`
   (`check-verifier-route`, `target/test-logs/verifier-route.jsonl`, `gate_records/GATE-LAW-VERIFIER-00.toml`),
   `audit:evidence-bundle-m0` (`evidence-m0`, `evidence/M0.toml`, `target/test-logs/evidence-bundle-m0.jsonl`,

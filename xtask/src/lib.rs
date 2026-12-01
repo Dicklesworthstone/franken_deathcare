@@ -10,6 +10,7 @@ pub mod e2e;
 pub mod envelopes;
 pub mod evidence;
 pub mod features;
+pub mod firewall;
 pub mod formats;
 pub mod lab;
 pub mod lifts;
@@ -136,6 +137,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "docschema" => run_captured_subcommand(docschema::execute_docschema_subcommand(&args[1..], repo_root)),
         "check-verifier-route" => run_captured_subcommand(
             verifier_route::execute_check_verifier_route_subcommand(&args[1..], repo_root),
+        ),
+        "verify-firewall" => run_captured_subcommand(
+            firewall::execute_verify_firewall_subcommand(&args[1..], repo_root),
         ),
         "lab-run" => run_captured_subcommand(execute_lab_run_subcommand(&args[1..], repo_root)),
         "wp03-m0" => run_captured_subcommand(execute_wp03_subcommand(&args[1..], repo_root)),
@@ -330,6 +334,8 @@ fn print_usage() {
                                   BD-032 GATE-ANCHOR-01 local bare-repo anchor push and witness fixtures\n\
            asks [check|list]      FMT-ASK-1: check/list upstream asks, --needed-by Mk, and --planted checks\n\
            check-verifier-route   GATE-LAW-VERIFIER-00: M0 evidence route vs registries/editions (ODR-06)\n\
+           verify-firewall --matrix arm-a | --cell <class> <sink> <encoding> <path>\n\
+                                  GATE-DATA-01 arm A: 224 lane x sink cells through the real guards\n\
            docschema [--write]    GATE-DOCSCHEMA-01: generated plan snippets, tables, examples equal source\n\
            evidence-m0 [--write|--golden]\n\
                                   audit:evidence-bundle-m0: M0 evidence bundle and claim map (FMT-EVIDBUNDLE-1)\n\

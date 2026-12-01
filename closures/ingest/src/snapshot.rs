@@ -1360,6 +1360,17 @@ impl SnapshotStore {
         self.root.join("snapshot_history.jsonl")
     }
 
+    /// `G-TERMS-DRIFT` hold record path for a held pull:
+    /// `quarantine/<source>-<manifest digest>.terms-drift.jsonl`.
+    #[must_use]
+    pub fn terms_drift_hold_path(&self, manifest: &SourceManifest) -> PathBuf {
+        self.root.join("quarantine").join(format!(
+            "{}-{}.terms-drift.jsonl",
+            manifest.source_id.replace('/', "_"),
+            manifest.canonical_digest().to_hex()
+        ))
+    }
+
     /// Load all previously admitted `SourceManifest` rows from the append-only history log.
     pub fn load_history(&self) -> Result<Vec<SourceManifest>, SnapshotRefusal> {
         let path = self.history_log_path();
@@ -1469,11 +1480,7 @@ impl SnapshotStore {
             // 3. G-TERMS-DRIFT (refusal 260): any change in `terms_sha256` holds the pull in
             //    quarantine without modifying earlier vintages.
             if manifest.terms_sha256 != last.terms_sha256 {
-                let q_path = self.root.join("quarantine").join(format!(
-                    "{}-{}.terms-drift.jsonl",
-                    manifest.source_id.replace('/', "_"),
-                    manifest_digest.to_hex()
-                ));
+                let q_path = self.terms_drift_hold_path(manifest);
                 let _ = fs::write(&q_path, format!("{}\n", manifest.to_canonical_json()));
                 tracing::warn!(
                     source_id = %manifest.source_id,

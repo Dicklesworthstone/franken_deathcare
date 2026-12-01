@@ -1,0 +1,21 @@
+# Gate record for GATE-DATA-01 arm A (plan §32.9, App. H.9, App. F.2; BD-036).
+# Arm A only: the 224 lane x sink cells of registries/lane_sink_matrix.toml evaluated through the real guards in
+# fdcare_core::rights::firewall (labels from App. F.2 rows R-01, R-03, R-06, R-08; L-BAN, PII and RiderBound
+# variants), which never read a cell's verdict or refusal. Arms B (384 label-meet cells), C (47 drop-one mutants)
+# and D (9 lineage/terms fixtures) belong to BD-223 and the lineage beads, so GATE-DATA-01 stays open.
+
+[gate]
+id = "GATE-DATA-01"
+version = 1
+milestone = "M0"
+owner = "§32.9"
+bead = "fdc-program-upi.1.38"
+clause = "arm-a"
+effect = "Blocks"
+outcome = "Passed"
+clauses_open = ["B", "C", "D"]
+command = "cargo run -j 1 -p xtask -- verify-firewall --matrix arm-a && cargo run -j 1 -p xtask -- e2e firewall-arm-a"
+log_path = "target/test-logs/firewall-arm-a.jsonl"
+matrix_digest = "a21e6c0bb8514ad646fce0a342f568d0fdc9287308c69801039b3955b3ab422d"
+arithmetic = "cells=224 (7 classes x 8 sinks x 2 encodings x 2 paths), expected_allowed=18, expected_forbidden=206, observed_allowed=18, observed_forbidden=206, agree=224/224, escapes=0, false_refusals=0, code_mismatches=0, positive_controls_passed=18/18, plan_gap_cells=42 (guarded by the matrix's recorded gap rationale), sampling=none (every cell evaluated deterministically)"
+licenses = "The firewall's flow guards (253, 254, 255, 256, 257, 258/212/213, 259, 260, 265) agree with every labelled arm-A cell and admit every allowed cell's positive control; this licenses nothing about arms B-D, terms drift across real pulls, or any export (distribution stays closed, ODR-07)."
