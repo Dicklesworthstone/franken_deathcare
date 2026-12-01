@@ -134,11 +134,17 @@
   - `fdcare-core::lift::hash` (BD-012; Lift `L-01`, `FD-FSIM-LIFT`, `BitwisePortable`):
     - Lifted `frankensim` `crates/fs-blake3/src/lib.rs` at `09fa00f3ff7670093ae7f53f7abd2bb1ca6b5d23` (`identity.rs`
       excluded; authoritative row in `registries/lifts.toml`); `Digest32::blake3` delegates to `lift::hash::hash_bytes`.
-  - `fdcare-core::rights` (minimal S0 types landed by BD-027; extended by BD-009/BD-036; std-only, stable `1.100`):
-    - `LicenceLane`, `ShareAlikeLicence`, `LicenceObligation`, `Purpose`, `ExportForm`, `RetentionRule`,
-      `TermsStatus`, `ExclusionGround`, `SourceDisposition`, `SourceRights` (componentwise `join` + `dominates` +
-      `derived_lane`, NL-7/NL-14: suppression and share-alike tags never declassify, T3 excluded never upgrades),
-      and `DocRef`.
+  - `fdcare-core::rights` (BD-027 + BD-009 S0 pure data types; extended by BD-036 firewall; std-only, stable `1.100`):
+    - Composite rights lattice (`ADR-DATA-06`, NL-7/NL-14): `LicenceLane` (`CoreT0T1`, `OdblT1Sa`, `WonderSuppressed`,
+      `InternalT2`), `ShareAlikeLicence`, `LicenceObligation`, `Purpose`, `ExportForm`, `RetentionRule`, `TermsStatus`,
+      `ExclusionGround`, `SourceDisposition`, `SourceRights` (`join`, `dominates`, `derived_lane`), `Shape`, `DocRef`.
+    - Lineage, crossing contract & maturity scale (`ADR-DATA-07`, `ADR-DATA-13`, `FMT-LINEAGE-1`, `FMT-CROSS-1`):
+      `LineageRef`, `InputRole`, `OdblClass`, `LineageNode`, `VerificationStatus` (`SourceInspected < Compiled <
+      ContractTested < FaultTested < OperationallyObserved`), `UncertaintyForm`, `CrossingContract`.
+    - Snapshot & WONDER edition semantics (`ADR-DATA-09`, `ADR-ATLAS-08`, `ADR-DATA-11`): `FreshnessState` (`Current`,
+      `MonthlyBatchPending`, `Stale { silent_days }`), `AccessState` (all 9 §13.4 variants), `AcquisitionId`,
+      `SourceEditionId`, `ReliabilityRule`, `NotShownReason`, `CellStatus`, `RateCell` (exact micros per 100k),
+      `CodingVersion`, `CellKey`, `WonderCell` (carries `CountCell`, signed `revision`, canonical BLAKE3 `digest`).
     - `rights::vintage` provides canonical `SourceManifest` (`FMT-VINTAGE-1`, version 1), source-derived public
       rights/lanes, `capture_key`, strict aggregate CSV `SourceObservation` decoding, and exact SHA-256 plus
       BLAKE3 authentication for content and terms. `ids::Sha256::digest` is a std-only FIPS 180-4 checksum helper;
@@ -149,9 +155,9 @@
       suppression/no-reidentification/attribution obligations survive canonical reconstruction. Public source
       admission is a fixed subset; T2 never downgrades to public. Source/domain errors 250/252 exit3, corrupt
       crossings251 exit8, and safety/rights255/265 exit7.
-- **Remaining shell modules (populated by later M0 beads):** `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7,
-  BD-022); full lane-crossing & manifest checks in `rights` (BD-009, BD-036). (`units` and `money` are implemented by
-  BD-025; `refusal` by BD-028; `units::constants` and `MmwrWeek` by BD-030.)
+- **Remaining shell modules (populated by later M0 beads):** `fdcare-core::rights` lane-sink firewall derivation
+  `storage_lane(label, shape)` (BD-036). (`lift` L-01..L-04 by BD-012/BD-022; `units` and `money` by BD-025; `refusal`
+  by BD-028; `units::constants` and `MmwrWeek` by BD-030.)
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
 
 ## Invariants and Guards

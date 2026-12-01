@@ -5,7 +5,7 @@ schema = "fdcare.formats_manifest/1"
 format = "golden:formats-m0"
 owner = "§12.4"
 milestone = "M0"
-digest = "93b4520bfa2efef7b21073c80af5eb684e891e74cb95ad9237933d8073de0b1c"
+digest = "07c2c85ee930aae68601b83ca17a0fe6709155a54c955f1af6940d460e5500a3"
 
 [[golden]]
 format_id = "FMT-LEDGER-1"
@@ -182,3 +182,19 @@ path = "goldens/formats/FMT-VERBS-1.golden.toml"
 blake3 = "c19914a1d326629b80fc4256869ace6f81c3d9dfc7b574316f1f4c89663175c5"
 schema_digest = "95de1bc68899b2c5a7f19c45bdcd686cdcaff469339663e2e686d4275a46c8c3"
 source_digest = "2d6c4708e7c517d83877601cb399258c0f1eb4c3ccd8a0b4c61d285faeb6f882"
+
+[[golden]]
+format_id = "FMT-VINTAGE-1"
+kind = "text_jsonl"
+path = "goldens/formats/FMT-VINTAGE-1.golden.toml"
+blake3 = "4b02f91b1b043eafcbb2b5795ec0b996f4ce304fee8e2de2babec989ddf45e34"
+schema_digest = "b18472fc8b91b0459f4a6b005f907f1387db9a66a1eaac5a9d5bc2df73274bdd"
+source_digest = "2127cc60e50ca2b1482cdca0820c9c33a51048720e72ccb25324de47e8219fbc"
+
+[[golden]]
+format_id = "FMT-CROSS-1"
+kind = "text_jsonl"
+path = "goldens/formats/FMT-CROSS-1.golden.toml"
+blake3 = "f6ff294149c6c1fbefe8f28f2bddda438f9f42f52994457f7b63c6497aef39dd"
+schema_digest = "d97105a74318bf0eac206081577143b4008a8541080b439ebb704d147390eaac"
+source_digest = "f99d30ce90f3fbd1897badb7975573a0d750397e1092e1356c458e743d6a8ff0"

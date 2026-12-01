@@ -28,7 +28,7 @@
   `fdc-program-upi.1.83` `xtask::wp05` / `wp05-m0` / `e2e:wp-05-m0`, `fdc-program-upi.1.84` `xtask::wp06` /
   `wp06-m0` / `e2e:wp-06-m0`, `fdc-program-upi.1.91` `xtask::wp13` /
   `wp13-m0` / `e2e:wp-13-m0`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` /
-  `e2e:wp-14-m0`; expanded by BD-225).
+  `e2e:wp-14-m0`, BD-009 `e2e:snapshot-day1` & `FMT-VINTAGE-1`/`FMT-CROSS-1` freeze; expanded by BD-225).
 
 ## Owns and Does Not Own
 

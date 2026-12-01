@@ -1650,17 +1650,23 @@ mod tests {
             "expected FDCARE-REF-512 for tokio, got {errs:?}"
         );
 
-        // Planted negative D: `fsqlite` in `closures/ingest/Cargo.toml` before stack admission.
-        let temp_fsql = TempRepo::clone_workspace_skeleton("rider-fsqlite-ingest");
-        let ingest_toml = temp_fsql.path().join("closures/ingest/Cargo.toml");
+        // Planted negative D: a stack row still `candidate` (FD-FMCP-00 `fastmcp-rust`, confined
+        // to the M2 MCP closure) in `closures/ingest/Cargo.toml`. BD-009 admitted FD-FSQL-00
+        // `fsqlite`, so the ingest closure's admitted edge is no longer a negative case.
+        let temp_fmcp = TempRepo::clone_workspace_skeleton("rider-fastmcp-ingest");
+        let ingest_toml = temp_fmcp.path().join("closures/ingest/Cargo.toml");
         let mut content = fs::read_to_string(&ingest_toml).expect("read ingest Cargo.toml");
-        content.push_str("\nfsqlite = \"=0.5.1\"\n");
+        assert!(
+            content.trim_end().ends_with("tracing = \"=0.1.44\""),
+            "planted line must land in [dependencies]"
+        );
+        content.push_str("\nfastmcp-rust = \"=0.14.0\"\n");
         fs::write(&ingest_toml, content).expect("write mutated ingest Cargo.toml");
-        let errs = check_deps(temp_fsql.path()).expect_err("unadmitted fsqlite must fail");
+        let errs = check_deps(temp_fmcp.path()).expect_err("candidate fastmcp-rust must fail");
         assert!(
             errs.iter()
-                .any(|e| e.code == "FDCARE-REF-512" && e.detail.contains("fsqlite")),
-            "expected FDCARE-REF-512 for fsqlite, got {errs:?}"
+                .any(|e| e.code == "FDCARE-REF-512" && e.detail.contains("fastmcp-rust")),
+            "expected FDCARE-REF-512 for fastmcp-rust, got {errs:?}"
         );
     }
 

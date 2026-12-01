@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use fdcare_core::ids::Digest32;
 
@@ -327,6 +327,21 @@ pub fn run_script(
     } else {
         None
     };
+    let needs_ingest = script
+        .steps
+        .iter()
+        .any(|s| s.argv.first().map(String::as_str) == Some("fdcare-ingest"));
+    let ingest_bin = if needs_ingest {
+        // Fail closed, as for fdcare: never run a binary that could not be (re)built from this tree.
+        Some(
+            resolve_or_build_fdcare_ingest_bin(repo_root).map_err(|e| HarnessError::Io {
+                path: "fdcare-ingest".to_owned(),
+                message: format!("cannot build the fdcare-ingest binary under test: {e}"),
+            })?,
+        )
+    } else {
+        None
+    };
     let needs_fdcare = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("fdcare")
             || (s.argv.first().map(String::as_str) == Some("xtask")
@@ -358,6 +373,7 @@ pub fn run_script(
         opts: &effective_opts,
         sealer_bin: sealer_bin.as_deref(),
         lab_bin: lab_bin.as_deref(),
+        ingest_bin: ingest_bin.as_deref(),
     };
     let mut step_records = Vec::with_capacity(script.steps.len());
 
@@ -495,6 +511,7 @@ struct StepContext<'a> {
     opts: &'a RunOptions,
     sealer_bin: Option<&'a Path>,
     lab_bin: Option<&'a Path>,
+    ingest_bin: Option<&'a Path>,
 }
 
 #[derive(Clone, Copy)]
@@ -502,6 +519,7 @@ struct ResolvedBins<'a> {
     sealer: Option<&'a Path>,
     fdcare: Option<&'a Path>,
     lab: Option<&'a Path>,
+    ingest: Option<&'a Path>,
 }
 
 fn execute_single_step(
@@ -590,6 +608,7 @@ fn execute_single_step(
             sealer: ctx.sealer_bin,
             fdcare: opts.fdcare_bin.as_deref(),
             lab: ctx.lab_bin,
+            ingest: ctx.ingest_bin,
         },
     )?;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1044,6 +1063,10 @@ fn run_isolated_command(
                 && let Some(p) = bins.sealer
             {
                 p.to_path_buf()
+            } else if argv[0] == "fdcare-ingest"
+                && let Some(p) = bins.ingest
+            {
+                p.to_path_buf()
             } else {
                 resolve_workspace_binary(repo_root, &argv[0])
             };
@@ -1131,6 +1154,202 @@ fn bin_filename(stem: &str) -> String {
     }
 }
 
+/// Resolve an existing fresh `fdcare-ingest` binary from `closures/ingest` (isolated workspace)
+/// or compile it once into a disjoint sub-build target directory (zero `.cargo-lock` deadlock).
+pub fn resolve_or_build_fdcare_ingest_bin(repo_root: &Path) -> Result<PathBuf, String> {
+    static CACHED: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(p) = CACHED.get()
+        && p.is_file()
+    {
+        return Ok(p.clone());
+    }
+    for key in [
+        "FDCARE_INGEST_BIN",
+        "CARGO_BIN_EXE_fdcare_ingest",
+        "CARGO_BIN_EXE_fdcare-ingest",
+    ] {
+        if let Some(raw) = std::env::var_os(key) {
+            let p = PathBuf::from(raw);
+            if p.is_file() {
+                let _ = CACHED.set(p.clone());
+                return Ok(p);
+            }
+        }
+    }
+
+    let candidates = candidate_ingest_bin_paths(repo_root);
+    let existing = candidates.iter().find(|p| p.is_file()).cloned();
+    if let Some(ref found) = existing
+        && ingest_binary_is_fresh(found, repo_root)
+    {
+        let _ = CACHED.set(found.clone());
+        return Ok(found.clone());
+    }
+
+    let net_denied = std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1");
+    let build_res = build_fdcare_ingest_bin(repo_root, true).or_else(|offline_err| {
+        if net_denied {
+            Err(offline_err)
+        } else {
+            build_fdcare_ingest_bin(repo_root, false)
+                .map_err(|online_err| format!("{offline_err}; online retry failed: {online_err}"))
+        }
+    });
+
+    match build_res {
+        Ok(()) => {
+            let refreshed = candidate_ingest_bin_paths(repo_root);
+            let bin = refreshed
+                .iter()
+                .find(|p| p.is_file())
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "cargo build succeeded for `fdcare-ingest`, but binary not found in {refreshed:?}"
+                    )
+                })?;
+            let _ = CACHED.set(bin.clone());
+            Ok(bin)
+        }
+        // A binary that failed the freshness check is stale by definition; never fall back to it.
+        Err(build_err) => Err(build_err),
+    }
+}
+
+fn ingest_inferred_target_dir() -> Option<PathBuf> {
+    if std::env::var_os("CARGO_TARGET_DIR").is_some() {
+        return None;
+    }
+    let cur = std::env::current_exe().ok()?;
+    for ancestor in cur.ancestors().skip(1) {
+        if let Some(name) = ancestor.file_name().and_then(|s| s.to_str())
+            && (name == "debug" || name == "release")
+            && let Some(target_dir) = ancestor.parent()
+            && (target_dir.join("CACHEDIR.TAG").is_file()
+                || target_dir.join(".rustc_info.json").is_file())
+        {
+            return Some(target_dir.to_path_buf());
+        }
+    }
+    None
+}
+
+fn ingest_subbuild_target_dir(repo_root: &Path) -> PathBuf {
+    if let Some(raw) = std::env::var_os("CARGO_TARGET_DIR")
+        && !raw.is_empty()
+    {
+        let p = PathBuf::from(raw);
+        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("target");
+        return p.with_file_name(format!("{name}-ingest-subbuild"));
+    }
+    if let Some(td) = ingest_inferred_target_dir() {
+        let name = td.file_name().and_then(|s| s.to_str()).unwrap_or("target");
+        return td.with_file_name(format!("{name}-ingest-subbuild"));
+    }
+    repo_root.join("closures/ingest/target")
+}
+
+fn candidate_ingest_bin_paths(repo_root: &Path) -> Vec<PathBuf> {
+    let exe = bin_filename("fdcare-ingest");
+    let mut out = Vec::new();
+    // Prefer warm `closures/ingest/target/debug/fdcare-ingest` if already built.
+    out.push(repo_root.join("closures/ingest/target/debug").join(&exe));
+    out.push(repo_root.join("closures/ingest/target/release").join(&exe));
+    let subbuild = ingest_subbuild_target_dir(repo_root);
+    out.push(subbuild.join("debug").join(&exe));
+    out.push(subbuild.join("release").join(&exe));
+    if let Ok(cur) = std::env::current_exe() {
+        for ancestor in cur.ancestors().skip(1) {
+            if let Some(name) = ancestor.file_name().and_then(|s| s.to_str())
+                && (name == "debug" || name == "release")
+            {
+                out.push(ancestor.join(&exe));
+                break;
+            }
+        }
+    }
+    out.push(repo_root.join("target/debug").join(&exe));
+    out
+}
+
+fn newest_mtime_in_tree(path: &Path) -> Option<SystemTime> {
+    let meta = fs::metadata(path).ok()?;
+    let mut newest = meta.modified().ok();
+    if meta.is_dir()
+        && let Ok(entries) = fs::read_dir(path)
+    {
+        for entry in entries.flatten() {
+            if let Some(child_t) = newest_mtime_in_tree(&entry.path()) {
+                newest = Some(match newest {
+                    Some(cur) if cur >= child_t => cur,
+                    _ => child_t,
+                });
+            }
+        }
+    }
+    newest
+}
+
+fn ingest_binary_is_fresh(bin_path: &Path, repo_root: &Path) -> bool {
+    let Ok(bin_mtime) = fs::metadata(bin_path).and_then(|m| m.modified()) else {
+        return false;
+    };
+    for rel in [
+        "closures/ingest/Cargo.toml",
+        "closures/ingest/Cargo.lock",
+        "closures/ingest/src",
+        "crates/fdcare-core/Cargo.toml",
+        "crates/fdcare-core/src",
+    ] {
+        if let Some(src_mtime) = newest_mtime_in_tree(&repo_root.join(rel))
+            && src_mtime > bin_mtime
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn build_fdcare_ingest_bin(repo_root: &Path, offline: bool) -> Result<(), String> {
+    let subbuild_dir = ingest_subbuild_target_dir(repo_root);
+    let manifest = repo_root.join("closures/ingest/Cargo.toml");
+    let mut cmd = Command::new("cargo");
+    cmd.env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .arg("build");
+    if offline {
+        cmd.arg("--offline");
+    }
+    cmd.arg("--target-dir")
+        .arg(&subbuild_dir)
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .args(["--locked", "-j", "1", "--bin", "fdcare-ingest"])
+        .current_dir(repo_root);
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to invoke `cargo build` for `fdcare-ingest`: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let tail: String = stderr
+            .lines()
+            .rev()
+            .take(12)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        Err(format!(
+            "`cargo build` for fdcare-ingest (offline={offline}) exited with {}: {tail}",
+            out.status
+        ))
+    }
+}
+
 fn spawn_os_process(
     repo_root: &Path,
     sandbox: &SealedWorldSandbox,
@@ -1189,6 +1408,9 @@ fn spawn_os_process(
     }
     if let Some(lab_path) = bins.lab {
         cmd.env("FDCARE_LAB_BIN", lab_path);
+    }
+    if let Some(ingest_path) = bins.ingest {
+        cmd.env("FDCARE_INGEST_BIN", ingest_path);
     }
 
     let mut child = cmd.spawn().map_err(|e| HarnessError::Io {

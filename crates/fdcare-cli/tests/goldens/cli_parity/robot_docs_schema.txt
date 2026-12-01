@@ -21,6 +21,8 @@ FROZEN/KEY M0 FORMATS:
   FMT-ASK-1          v=1 codec=text-toml-strict freeze=frozen bead=BD-024
   FMT-RESACT-1       v=1 codec=text-toml-strict freeze=frozen bead=BD-008
   FMT-EDITION-1      v=1 codec=text-toml-strict freeze=frozen bead=BD-046
+  FMT-VINTAGE-1      v=1 codec=text-jsonl-strict freeze=frozen bead=BD-009
+  FMT-CROSS-1        v=1 codec=text-jsonl-strict freeze=frozen bead=BD-009
   FMT-VERBS-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-055
 
 ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):

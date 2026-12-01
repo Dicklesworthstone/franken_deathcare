@@ -2516,7 +2516,7 @@ pub fn formats_freeze_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/command", JsonValue::str("freeze-formats")))
         .and_then(|e| e.with_json_path("/total_formats", JsonValue::Int(63)))
         .and_then(|e| e.with_json_path("/frozen_binary_formats", JsonValue::Int(12)))
-        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(8)))
+        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(10)))
         .and_then(|e| e.with_json_path("/binary_fuzz_targets_verified", JsonValue::Int(12)))
         .and_then(|e| e.with_json_path("/scalar_fixtures_verified", JsonValue::Bool(true)))
         .expect("formats-freeze clean expectation");
@@ -4559,6 +4559,182 @@ pub fn wp06_m0_e2e_script() -> Script {
     }
 }
 
+/// Built-in `e2e:snapshot-day1` script (`BD-009`, `GATE-TAPE-01 (f)`, `FMT-VINTAGE-1`, `FMT-CROSS-1`):
+/// invokes the real compiled `fdcare-ingest` airlock binary inside the network-denied Sim sandbox:
+/// 1. Captures the deterministic day-1 fixture crossing (`FMT-CROSS-1`, 4 `FMT-VINTAGE-1` rows)
+///    into the sandbox CAS store;
+/// 2. Re-derives every CAS BLAKE3 & SHA-256 content digest from disk (`fdcare-ingest verify`);
+/// 3. Reads paused StatCan lane `1.22` (`Stale`, exit `4`) and gate-eligible read (`234`, exit `6`);
+/// 4. Triggers terms drift (`terms_sha256` change) -> `G-TERMS-DRIFT` holds & refuses `260` (exit `7`)
+///    with `"Confirm or re-read terms"`;
+/// 5. Exercises all 6 `GATE-TAPE-01 (f)` fault hooks (`250/3`, `251/8`, `252/3`, `221/3`, `234/6`,
+///    `226/3`), plus PII rejection (`212/7`) and WONDER missing edition (`271/3`);
+/// 6. Cryptographically verifies the committed real live week-1 snapshot manifest
+///    (`data/snapshots/week1/week1_manifest.jsonl`) and re-derives every live CAS blob digest.
+#[must_use]
+pub fn snapshot_day1_e2e_script() -> Script {
+    let mut steps = Vec::with_capacity(14);
+
+    let capture_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/command", JsonValue::str("snapshot-fixture")))
+        .and_then(|e| e.with_json_path("/format", JsonValue::str("FMT-CROSS-1")))
+        .and_then(|e| {
+            e.with_json_path(
+                "/manifest_path",
+                JsonValue::str("snapshot-day1/day1_fixture_manifest.jsonl"),
+            )
+        })
+        .and_then(|e| e.with_json_path("/manifest_count", JsonValue::Int(4)))
+        .expect("snapshot-day1 capture expectation");
+    steps.push(Step::new(
+        "snapshot-day1-fixture-capture",
+        vec![
+            "fdcare-ingest".to_owned(),
+            "snapshot-fixture".to_owned(),
+            "--out".to_owned(),
+            "snapshot-day1".to_owned(),
+        ],
+        capture_expect,
+    ));
+
+    let verify_fixture_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/command", JsonValue::str("verify")))
+        .and_then(|e| e.with_json_path("/total_rows", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/verified_blobs", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/missing_lanes", JsonValue::Int(0)))
+        .expect("snapshot-day1 verify expectation");
+    steps.push(Step::new(
+        "snapshot-day1-verify-cas-digests",
+        vec![
+            "fdcare-ingest".to_owned(),
+            "verify".to_owned(),
+            "--manifest".to_owned(),
+            "snapshot-day1/day1_fixture_manifest.jsonl".to_owned(),
+            "--store".to_owned(),
+            "snapshot-day1".to_owned(),
+        ],
+        verify_fixture_expect,
+    ));
+
+    let stale_read_expect = Expect::ok()
+        .with_exit(4)
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/command", JsonValue::str("read")))
+        .and_then(|e| e.with_json_path("/source_id", JsonValue::str("1.22")))
+        .and_then(|e| e.with_json_path("/freshness_state", JsonValue::str("Stale")))
+        .expect("snapshot-day1 stale read expectation");
+    steps.push(Step::new(
+        "snapshot-day1-stale-read-exit-4",
+        vec![
+            "fdcare-ingest".to_owned(),
+            "read".to_owned(),
+            "--manifest".to_owned(),
+            "snapshot-day1/day1_fixture_manifest.jsonl".to_owned(),
+            "--source".to_owned(),
+            "1.22".to_owned(),
+        ],
+        stale_read_expect,
+    ));
+
+    let stale_gate_expect = Expect::ok()
+        .with_exit(6)
+        .with_refusal(RefusalCode::from_u16(234))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_code", JsonValue::str("FDCARE-REF-234")))
+        .expect("snapshot-day1 stale gate-eligible expectation");
+    steps.push(Step::new(
+        "snapshot-day1-stale-gate-eligible-refuse-234",
+        vec![
+            "fdcare-ingest".to_owned(),
+            "read".to_owned(),
+            "--manifest".to_owned(),
+            "snapshot-day1/day1_fixture_manifest.jsonl".to_owned(),
+            "--source".to_owned(),
+            "1.22".to_owned(),
+            "--gate-eligible".to_owned(),
+        ],
+        stale_gate_expect,
+    ));
+
+    let drift_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(260))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/refusal_code", JsonValue::str("FDCARE-REF-260")))
+        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("Confirm or re-read terms")))
+        .expect("snapshot-day1 terms drift expectation");
+    steps.push(Step::new(
+        "snapshot-day1-terms-drift-hold-260",
+        vec![
+            "fdcare-ingest".to_owned(),
+            "snapshot-fixture".to_owned(),
+            "--out".to_owned(),
+            "snapshot-day1-drift".to_owned(),
+            "--terms-drift".to_owned(),
+        ],
+        drift_expect,
+    ));
+
+    for (fault_kind, code_num, code_str, exit_code) in [
+        ("missing", 250u16, "FDCARE-REF-250", 3i32),
+        ("corrupt", 251, "FDCARE-REF-251", 8),
+        ("unvintaged", 252, "FDCARE-REF-252", 3),
+        ("backdated", 221, "FDCARE-REF-221", 3),
+        ("stale-unflagged", 234, "FDCARE-REF-234", 6),
+        ("cross-domain-pooled", 226, "FDCARE-REF-226", 3),
+        ("pii", 212, "FDCARE-REF-212", 7),
+        ("wonder-no-edition", 271, "FDCARE-REF-271", 3),
+    ] {
+        let expect = Expect::ok()
+            .with_exit(exit_code)
+            .with_refusal(RefusalCode::from_u16(code_num))
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/refusal_code", JsonValue::str(code_str)))
+            .expect("snapshot-day1 fault expectation");
+        steps.push(Step::new(
+            format!("snapshot-day1-fault-{fault_kind}-{code_num}"),
+            vec![
+                "fdcare-ingest".to_owned(),
+                "check-fault".to_owned(),
+                fault_kind.to_owned(),
+            ],
+            expect,
+        ));
+    }
+
+    let verify_live_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/command", JsonValue::str("verify")))
+        .and_then(|e| e.with_json_path("/total_rows", JsonValue::Int(8)))
+        .and_then(|e| e.with_json_path("/verified_blobs", JsonValue::Int(5)))
+        .and_then(|e| e.with_json_path("/missing_lanes", JsonValue::Int(3)))
+        .expect("snapshot-day1 live week-1 verify expectation");
+    steps.push(Step::new(
+        "snapshot-day1-verify-live-week1-manifest",
+        vec![
+            "fdcare-ingest".to_owned(),
+            "verify".to_owned(),
+            "--manifest".to_owned(),
+            "data/snapshots/week1/week1_manifest.jsonl".to_owned(),
+            "--store".to_owned(),
+            "data/snapshots/week1".to_owned(),
+        ],
+        verify_live_expect,
+    ));
+
+    Script {
+        name: "snapshot-day1".to_owned(),
+        description: "BD-009 Day-1 snapshotter (FMT-VINTAGE-1, FMT-CROSS-1, GATE-TAPE-01 (f)): CAS digest re-derivation, Stale exit-4 read, 260 terms-drift hold, all 6 fault hooks, PII/WONDER guards, and real week-1 manifest verification".to_owned(),
+        world_id: "sim-snapshot-day1-001".to_owned(),
+        seed: 9,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -4576,6 +4752,7 @@ pub fn registered_scripts() -> Vec<Script> {
         scalar_goldens_e2e_script(),
         scope_checks_e2e_script(),
         scope_status_e2e_script(),
+        snapshot_day1_e2e_script(),
         stack_drift_e2e_script(),
         tape_register_e2e_script(),
         why_e2e_script(),

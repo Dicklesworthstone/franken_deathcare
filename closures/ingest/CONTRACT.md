@@ -2,27 +2,45 @@
 
 ## Purpose, Layer, Closure and Unlock
 
-- **Purpose:** Isolated public-data ingestion closure responsible for immutable Day-1 vintage snapshots, source
-  mirrors, licence-lane separation (`AssetbaseCore` T0/T1 vs `AssetbaseOdbl` T1-SA joined only by opaque id),
-  quarantine, EDGAR public-company parsing, and M2 routing (plan §29.4, §32).
+- **Purpose:** Isolated public-data ingestion closure responsible for immutable Day-1 vintage snapshots
+  (`FMT-VINTAGE-1` / `FMT-CROSS-1`), source mirrors, licence-lane separation (`AssetbaseCore` T0/T1 vs
+  `AssetbaseOdbl` T1-SA joined only by opaque id), quarantine (`G-TERMS-DRIFT`), EDGAR public-company parsing, and M2
+  routing (plan §29.4, §32).
 - **Layer:** `INGEST` (satellite closure; plan §29.4, §30.5–§30.6). Links only S0 `fdcare-core` via in-repo path;
   never unified into the main workspace graph. `#![forbid(unsafe_code)]`.
 - **Closure:** `ingest` (separate Cargo workspace under `closures/ingest/`, listed in root `[workspace] exclude` with
   its own `Cargo.lock` and `rust-toolchain.toml`).
-- **Unlock:** `M0` operator aggregate snapshot capture; zero rider crates. Provider fetching and the
-  `FD-FSQL-00` reader remain separate additions.
+- **Unlock:** `M0` (BD-002 empty bin shell; BD-009 adds `fdcare-ingest::snapshot`, `fdcare-ingest::vintage`, live/fixture
+  snapshot CLI, and `FD-FSQL-00` read-only `fsqlite =0.5.1`; operator aggregate capture (`snapshot` subcommand,
+  `fdcare-ingest::snapshot::aggregate`) adds no rider crate).
 
 ## Owns and Does Not Own
 
-- **Owns:** `mirror`, `sources`, `lanes`, `snapshot`, `quarantine`, `assetbase_core`, `assetbase_odbl`, `edgar`,
-  `routing` (M2) (spine §S9).
+- **Owns:** `snapshot` (aliased as `vintage`), plus downstream M0/M2 modules `mirror`, `sources`, `lanes`, `quarantine`,
+  `assetbase_core`, `assetbase_odbl`, `edgar`, `routing` (M2) (spine §S9).
 - **Does not own:** Main-closure runtime (`fdcare-runtime`), domain kernels (`fdcare-claim`, `fdcare-law`,
   `fdcare-world`, `fdcare-gym`), ledger authority cells (`fdcare-ledger`), or CLI verbs (`fdcare-cli`).
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Implemented crossing:** `SourceManifest` (`FMT-VINTAGE-1`, version 1) is canonical JSONL, decoded in shared
-  S0 `fdcare_core::rights::vintage` and re-exported by `fdcare_ingest::vintage`. Sorted fixed keys, decimal integer
+- **Implemented Day-1 snapshotter (`fdcare_ingest::snapshot`, `fdcare_ingest::vintage`, BD-009):**
+  - `SourceManifest` (`FMT-VINTAGE-1`, `schema = "fdcare.vintage/1"`, strict canonical JSONL with sorted keys,
+    publisher `content_sha256` / `terms_sha256` via pure-Rust FIPS 180-4 `sha256_bytes`, CAS `cas_blake3` via S0
+    `Digest32::blake3`, composite `SourceRights`, mandatory WONDER `SourceEditionId`, mandatory mortality `pop_vintage`,
+    `AccessState`, `AcquisitionId`, `FreshnessState`, and explicit `CaptureStatus::{Captured, Fixture, Missing}`).
+  - `CrossingManifest` (`FMT-CROSS-1`, `schema = "fdcare.crossing/1"`, line-0 `CrossingContract` header + `rows_blake3`
+    + `FMT-VINTAGE-1` rows, N-1 reader compatibility for `fdcare.crossing/0` & `fdcare.vintage/0`).
+  - `SnapshotStore` (immutable BLAKE3 CAS under `cas/blake3/<hh>/<64-hex>`, immutable `manifests/`, append-only history,
+    `quarantine/`, `verify_crossing`, `observe_missed_pull` with zero silent backfill).
+  - `SourceCatalog` (`registries/sources.toml` loader refusing `250` unknown / `257` T3-excluded), `SnapshotReadOutcome`
+    (`Fresh` exit `0` / `Stale` exit `4`), `SnapshotRefusal`, `ReadonlySqliteSummary`, `inspect_readonly_sqlite_index`
+    (`FD-FSQL-00`, `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only = ON`), `run_live_week1_capture`,
+    `run_fixture_snapshot_set`, `run_fault_probe`.
+- **Operator aggregate manifest (`snapshot::aggregate`, 0bd145b):** a second `SourceManifest` encoding that also
+  labels itself `FMT-VINTAGE-1` version 1 is canonical JSONL, decoded in shared S0 `fdcare_core::rights::vintage`
+  (so the main closure's forecast resolver can read it) and re-exported by `fdcare_ingest::aggregate_vintage`.
+  It is not the registry's frozen `FMT-VINTAGE-1` decoder (`decoder_module = "fdcare_ingest::vintage"`, the
+  BD-009 codec above); unifying the two encodings is open work. Sorted fixed keys, decimal integer
   scalars, explicit null optionals, one trailing LF, and complete canonical S0 rights bytes in lowercase
   `rights_canonical` hex. Decoders reject unknown/duplicate fields, altered rights, alternate encodings and
   extra records. Both SHA-256 checksums and BLAKE3 CAS identities cover the exact aggregate and terms bytes.
@@ -32,8 +50,8 @@
   refuse 265 until a licensed adapter can preserve their obligations; ODbL and other sources are not admitted.
 - **Other crossings:** Assetbase, EDGAR document extraction, Parquet/GeoParquet, routing and full lineage
   crossings remain unimplemented. They are not accepted by the aggregate adapter.
-- **Determinism class:** Deterministic canonical byte encoding and BLAKE3 crossing digests; external publisher bytes
-  recorded with SHA-256.
+- **Determinism class:** `Exact` canonical JSONL byte encoding and BLAKE3 crossing digests; external publisher bytes
+  recorded with FIPS 180-4 SHA-256.
 
 ## Invariants and Guards
 
@@ -41,25 +59,59 @@
   BLAKE3 digests main re-derives on open; `fdcare-core` is the sole main crate linked.
 - **INV-CX-4:** `fsqlite`'s transitive `asupersync 0.6.2` `Cx` is confined inside `closures/ingest` and never named
   in FDC source.
-- **INV-P10:** Direct identifiers and personal data are stripped before storage; no PII in manifests or fixtures.
-- **ADJ-12:** ODbL (`T1-SA`) and core (`T0/T1`) records stay separated by opaque `SiteId`/`OriginId` only.
-- **ODR-07:** External distribution stays closed (`FDCARE-REF-259`).
+- **INV-TAPE-1 / Immutability:** Every pull carries `pull_date_utc`, `fetched`, `data_vintage`, `pop_vintage`,
+  `content_sha256`, `terms_sha256`, and `cas_blake3`; manifests are never overwritten (`251`), and backdated pulls
+  refuse (`221`).
+- **G-TERMS-DRIFT (`260`):** Any pull whose `terms_sha256` differs from the last admitted manifest for that `source_id`
+  is held in quarantine (`260`) without modifying earlier vintages.
+- **INV-DATA-1 / INV-DATA-4 / INV-DATA-6 / INV-DATA-8 / INV-DATA-11:** Stored lane agrees with `rights.derived_lane`
+  (`265`); mortality claims require `pop_vintage` (`252`); T3 excluded sources hard-block (`257`); cross-domain pooling
+  refuses (`226`); WONDER sources require `SourceEditionId` (`271`).
+- **INV-DATA-7 / INV-P10 (`G-PII-INGEST`):** Direct identifiers, SSNs, street addresses, personal emails, and
+  Find-a-Grave/parcel-owner columns are rejected before disk persistence (`258` ingest / `212` fixture).
+- **Staleness without backfill:** Missed operator pulls degrade to `FreshnessState::Stale { silent_days }` (exit `4` on
+  plain read; `234` exit `6` on gate-eligible read or stale-unflagged manifest), never silent backfill.
+- **ADJ-12 / ODR-07:** ODbL (`T1-SA`) and core (`T0/T1`) records stay separated; external distribution stays closed
+  (`FDCARE-REF-259`).
 
 ## Refusals with Exit and Fix
 
-- `FDCARE-REF-259` (`DistributionRiderBlocked`, exit 7): attempt to export externally under ODR-07; fix:
+- `FDCARE-REF-212` (`PiiInSharedFixture`, exit 7): personal-datum pattern in fixture manifest/bytes; fix:
+  `replace the value with a synthetic id; personal data never enter a fixture`.
+- `FDCARE-REF-221` (`RegisteredAfterAvailability`, exit 3): backdated pull or registration at/after availability
+  cutoff; fix: `register before the next release (shown)`.
+- `FDCARE-REF-226` (`PooledAuthorsOrLanes`, exit 3): cross-domain or cross-lane cohort pooling; fix:
+  `` `fdcare forecast score <id> --author A` / "or `--lane L`; never pooled" ``.
+- `FDCARE-REF-234` (`SourceStale`, exit 6): gate-eligible read on a `Stale` lane or stale-unflagged manifest (plain
+  stale read returns exit `4` with `Stale`); fix:
+  `` only gate-eligible scoring or resolution refuses; `fdcare tape status --source <id>` ``.
+- `FDCARE-REF-250` (`SourceUnregisteredOrMissing`, exit 3): missing/unregistered source id; fix:
+  `` `fdcare data snapshot --source <id>` ``.
+- `FDCARE-REF-251` (`VintageManifestCorrupt`, exit 8): corrupt JSONL, CAS BLAKE3/SHA-256 mismatch, or overwrite
+  attempt; fix: `` `fdcare data reconcile --source <id>` ``.
+- `FDCARE-REF-252` (`PopVintageMissing`, exit 3): unvintaged pull or mortality claim missing `pop_vintage`; fix:
+  `` `fdcare data status` names the pop vintage ``.
+- `FDCARE-REF-257` (`ExcludedT3SourceBlocked`, exit 7): T3 or policy-excluded source; fix:
+  `` Drop T3 source; inspect `fdcare data gaps` ``.
+- `FDCARE-REF-258` (`PiiDetectedAtIngest`, exit 7): personal data detected at ingest; fix:
+  `` Run `G-PII-INGEST` pre-persistence strip ``.
+- `FDCARE-REF-259` (`DistributionRiderBlocked`, exit 7): external distribution attempt under ODR-07; fix:
   `Keep internal (ODR-07: internal through M4)`.
-- `FDCARE-REF-260` (`UnlicensedSourceQuarantined`, exit 7): terms digest drifted or source unlicensed; fix:
-  `Confirm or re-read terms`.
-- `FDCARE-REF-512` (`BannedDependency`, exit 8): unauthorized dependency or rider crate before stack-lock admission;
-  fix: `its airlock row`.
+- `FDCARE-REF-260` (`UnlicensedSourceQuarantined`, exit 7): terms digest drifted (`G-TERMS-DRIFT`) or terms
+  unconfirmed; fix: `Confirm or re-read terms`.
+- `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): stored lane disagrees with `SourceRights::derived_lane`; fix:
+  `` `fdcare data rights show --artifact <digest>` ``.
+- `FDCARE-REF-271` (`EditionRuleMismatch`, exit 3): WONDER manifest missing `SourceEditionId`; fix:
+  `Re-read the cell under its vintage's edition`.
+- `FDCARE-REF-512` (`BannedDependency`, exit 8): unauthorized dependency or rider crate; fix: `its airlock row`.
 - `FDCARE-REF-525` (`LayerBackEdge`, exit 8): linking any main crate other than S0 `fdcare-core`; fix:
   `move the type down`.
 
 ## No-Claims
 
 - Preserving a vintage snapshot records what a publisher served on a date; it makes no claim of publisher accuracy,
-  completeness, or legal authority. Missing pulls degrade to `Stale`, never silent backfill.
+  completeness, or legal authority, nor any §S12 compliance/custody/financial claim. Missing pulls degrade to `Stale`,
+  never silent backfill, and non-automatable lanes carry explicit `Missing` entries rather than synthetic stand-ins.
 - This operator capture records when the prepared aggregate was first held here. It does not independently
   witness a provider's publication time or complete human-gated Day-1 capture. The operator supplies release
   availability and stripped aggregate declarations; the program validates the schema and pins the declaration
@@ -140,15 +192,17 @@ from the selected first marker and never infer first capture from directory orde
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`, `closures/ingest/rust-toolchain.toml`).
-- **Consume rows:** No external dependency is needed for operator aggregate capture. `FD-FSQL-00`
-  (`fsqlite =0.5.1` read-only) is not used by this implementation.
-- **Lifts:** None.
+- **Consume rows:** `FD-FSQL-00` (`fsqlite =0.5.1`, `default-features = false, features = ["native"]`, read-only via
+  `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only = ON`, admitted at BD-009). Operator aggregate capture uses no
+  external dependency.
+- **Lifts:** None (inherits S0 BLAKE3 lift `L-01` via `fdcare-core`).
 
 ## Verbs and Gates
 
-- **Verbs:** None directly in `fdcare` CLI (invoked through `fdcare-ingest` airlock binary on M0 allowlist).
-- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-DATA-01`,
-  `GATE-DATA-02`, `GATE-PUB-01`.
+- **Verbs:** None directly in `fdcare` CLI (invoked through `fdcare-ingest` airlock binary on M0 allowlist:
+  `snapshot-live`, `snapshot-fixture`, `verify`, `read`, `check-fault`, `sqlite-index`).
+- **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-TAPE-01`
+  (clauses (a) and (f) hooks), `GATE-DATA-01`, `GATE-DATA-02`, `GATE-PUB-01`.
 
 ## Split or Retirement Condition
 

@@ -1,14 +1,23 @@
-//! Public-data ingest closure (`fdcare-ingest`) (plan §29.4, §30.6, §32).
+//! Public-data ingest closure (`fdcare-ingest`) (plan §29.4, §30.6, §32; `BD-009`).
 //!
 //! Isolated Cargo workspace under `closures/ingest/` (excluded from the root workspace so Cargo
-//! never unifies its dependency graph with main's). Links only S0 `fdcare-core` via in-repo path.
-//! Operator aggregate snapshot capture is implemented without adding a rider dependency.
+//! never unifies its dependency graph with main's). Links only S0 `fdcare-core` among main-closure
+//! crates (`INV-SUB-1`), plus `FD-FSQL-00` (`fsqlite =0.5.1`, read-only) and `tracing`. Operator aggregate
+//! capture (`snapshot::aggregate`) adds no rider dependency.
+//!
+//! Never names `asupersync` or `fsqlite::Cx` in FDC source (`INV-CX-4`).
 
 #![forbid(unsafe_code)]
 
 pub mod snapshot;
 
-/// Portable decoder shared with the main closure through S0 only.
-pub mod vintage {
+/// Alias matching `registries/formats.toml` `decoder_module = "fdcare_ingest::vintage"` (FMT-VINTAGE-1, BD-009).
+pub use snapshot as vintage;
+
+/// Alias matching `registries/formats.toml` `decoder_module = "fdcare_ingest::crossing"` (FMT-CROSS-1, BD-009).
+pub use snapshot as crossing;
+
+/// The operator aggregate manifest codec, shared with the main closure through S0 only.
+pub mod aggregate_vintage {
     pub use fdcare_core::rights::vintage::*;
 }

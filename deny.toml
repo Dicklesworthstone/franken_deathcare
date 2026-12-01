@@ -69,6 +69,15 @@ license-files = [
     { path = "Cargo.toml", hash = 0xe2d9be45 },
 ]
 
+# ADR-SUB-07: pinned LICENSE FNV-1a digest for ingest-closure Consume row FD-FSQL-00 (fsqlite =0.5.1).
+# fsqlite =0.5.1 LICENSE SHA-256: 32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509
+[[licenses.clarify]]
+crate = "fsqlite@0.5.1"
+expression = "MIT"
+license-files = [
+    { path = "LICENSE", hash = 0x3e2e0c66 },
+]
+
 [bans]
 # Pin policy P-2: one runtime id per closure (no duplicate asupersync versions in main, dev included).
 multiple-versions = "deny"

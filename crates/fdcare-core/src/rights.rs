@@ -1,17 +1,20 @@
-//! Composite `SourceRights`, `LicenceLane`, `DocRef`, and licence/disposition lattice
-//! (plan §7.4, §12.4, §32.4; shared S0 types consumed by `fdcare-claim` and `fdcare-ingest`).
+//! Composite `SourceRights`, `LicenceLane`, `LineageNode`, `CrossingContract`,
+//! `VerificationStatus`, `WonderCell`, `DocRef`, `AccessState`, `FreshnessState`, and
+//! licence/disposition lattice (plan §7.4, §12.4, §13.4, §32.4; shared S0 types consumed
+//! by `fdcare-claim`, `fdcare-ledger`, and `fdcare-ingest`).
 //!
 //! # Layer law (S0)
 //!
 //! Std-only, zero Cargo dependencies, `#![forbid(unsafe_code)]`, stable `1.100` compatible.
-//! Minimal §12.4/§32.4 S0 data types populated by BD-027 so `fdcare-claim` stays cleanly
-//! decoupled from `[H]`-gated BD-009; BD-009 / BD-036 extend this module with lane-crossing
-//! and manifest verification logic.
+//! Pure data types and canonical encodings only (BD-009); BD-036 adds `storage_lane(label, shape)`
+//! and the full lane-sink firewall.
 
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::ids::{Digest32, SourceId};
+use crate::count::CountCell;
+use crate::ids::{Digest32, PolicyRef, SourceId};
+use crate::kernelctl::DeterminismClass;
 use crate::time::{CivilDate, DcInstant};
 
 pub mod vintage;
@@ -586,6 +589,627 @@ impl fmt::Display for DocRef {
     }
 }
 
+/// Content-addressed lineage root reference (`FMT-LINEAGE-1`, plan §32.4).
+pub type LineageRef = Digest32;
+
+/// Data freshness state of a public source lane (plan §32.4 → §10 `LaneState`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FreshnessState {
+    Current,
+    MonthlyBatchPending,
+    Stale { silent_days: u32 },
+}
+
+impl FreshnessState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "Current",
+            Self::MonthlyBatchPending => "MonthlyBatchPending",
+            Self::Stale { .. } => "Stale",
+        }
+    }
+
+    #[must_use]
+    pub const fn is_stale(self) -> bool {
+        matches!(self, Self::Stale { .. })
+    }
+
+    #[must_use]
+    pub const fn silent_days(self) -> Option<u32> {
+        match self {
+            Self::Stale { silent_days } => Some(silent_days),
+            Self::Current | Self::MonthlyBatchPending => None,
+        }
+    }
+
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Current => out.push(0),
+            Self::MonthlyBatchPending => out.push(1),
+            Self::Stale { silent_days } => {
+                out.push(2);
+                out.extend_from_slice(&silent_days.to_le_bytes());
+            }
+        }
+    }
+}
+
+/// Source access classification (plan §13.4, §32.4, ADR-ATLAS-08).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum AccessState {
+    BulkDownload,
+    PublicIndividualDocument,
+    PublicOnRequest,
+    OperatorControlled,
+    Licensed,
+    RestrictedPartner,
+    NotCollected,
+    UnknownAvailability,
+    Forbidden { policy: PolicyRef },
+}
+
+impl AccessState {
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::BulkDownload => "BulkDownload",
+            Self::PublicIndividualDocument => "PublicIndividualDocument",
+            Self::PublicOnRequest => "PublicOnRequest",
+            Self::OperatorControlled => "OperatorControlled",
+            Self::Licensed => "Licensed",
+            Self::RestrictedPartner => "RestrictedPartner",
+            Self::NotCollected => "NotCollected",
+            Self::UnknownAvailability => "UnknownAvailability",
+            Self::Forbidden { .. } => "Forbidden",
+        }
+    }
+
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::BulkDownload => out.push(0),
+            Self::PublicIndividualDocument => out.push(1),
+            Self::PublicOnRequest => out.push(2),
+            Self::OperatorControlled => out.push(3),
+            Self::Licensed => out.push(4),
+            Self::RestrictedPartner => out.push(5),
+            Self::NotCollected => out.push(6),
+            Self::UnknownAvailability => out.push(7),
+            Self::Forbidden { policy } => {
+                out.push(8);
+                encode_str(policy.as_str(), out);
+            }
+        }
+    }
+}
+
+/// Opaque identifier of a §13.4 `AcquisitionOpportunity` answered by a pull (`ADR-DATA-11`).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct AcquisitionId(String);
+
+impl AcquisitionId {
+    /// Validate and construct an `AcquisitionId` (non-empty printable ASCII without whitespace).
+    pub fn parse(raw: &str) -> Result<Self, &'static str> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 128
+            || !trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+        {
+            return Err("invalid AcquisitionId (must be 1..=128 ASCII [A-Za-z0-9-_.:])");
+        }
+        Ok(Self(trimmed.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        encode_str(&self.0, out);
+    }
+}
+
+impl fmt::Display for AcquisitionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Artifact physical data shape used with `SourceRights` to derive storage lane (plan §32.4).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[repr(u8)]
+pub enum Shape {
+    CountTable = 0,
+    RecordLevel = 1,
+    Geometry = 2,
+    Matrix = 3,
+    Document = 4,
+}
+
+impl Shape {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CountTable => "CountTable",
+            Self::RecordLevel => "RecordLevel",
+            Self::Geometry => "Geometry",
+            Self::Matrix => "Matrix",
+            Self::Document => "Document",
+        }
+    }
+
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        self as u8
+    }
+}
+
+/// Role an input artifact plays inside a `LineageNode` transform (plan §32.4, `FMT-LINEAGE-1`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[repr(u8)]
+pub enum InputRole {
+    Selection = 0,
+    Deduplication = 1,
+    EntityMatch = 2,
+    CoordinateCorrection = 3,
+    ValueSource = 4,
+    Routing = 5,
+    KeyOnlyJoin = 6,
+    Rendering = 7,
+}
+
+impl InputRole {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Selection => "Selection",
+            Self::Deduplication => "Deduplication",
+            Self::EntityMatch => "EntityMatch",
+            Self::CoordinateCorrection => "CoordinateCorrection",
+            Self::ValueSource => "ValueSource",
+            Self::Routing => "Routing",
+            Self::KeyOnlyJoin => "KeyOnlyJoin",
+            Self::Rendering => "Rendering",
+        }
+    }
+
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        self as u8
+    }
+}
+
+/// ODbL 1.0 derivation classification recorded in `LineageNode` (plan §32.4, `ADR-DATA-07`).
+///
+/// `RulingPending` is treated conservatively as `DerivativeDatabase` (`OPEN-DATA-10`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum OdblClass {
+    NotDerived,
+    CollectiveComponent,
+    DerivativeDatabase,
+    ProducedWork { from: Digest32 },
+    RulingPending,
+}
+
+impl OdblClass {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotDerived => "NotDerived",
+            Self::CollectiveComponent => "CollectiveComponent",
+            Self::DerivativeDatabase => "DerivativeDatabase",
+            Self::ProducedWork { .. } => "ProducedWork",
+            Self::RulingPending => "RulingPending",
+        }
+    }
+
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::NotDerived => out.push(0),
+            Self::CollectiveComponent => out.push(1),
+            Self::DerivativeDatabase => out.push(2),
+            Self::ProducedWork { from } => {
+                out.push(3);
+                out.extend_from_slice(from.as_bytes());
+            }
+            Self::RulingPending => out.push(4),
+        }
+    }
+}
+
+/// Content-addressed lineage node (`FMT-LINEAGE-1`, plan §32.4, `INV-DATA-10`).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct LineageNode {
+    pub inputs: Vec<(Digest32, InputRole)>,
+    pub transform: Digest32,
+    pub odbl: OdblClass,
+}
+
+impl LineageNode {
+    /// Append canonical binary representation (domain-separated for `FMT-LINEAGE-1`).
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(b"fdcare:lineage-node:v1\0");
+        out.extend_from_slice(&(self.inputs.len() as u64).to_le_bytes());
+        for (digest, role) in &self.inputs {
+            out.extend_from_slice(digest.as_bytes());
+            out.push(role.tag());
+        }
+        out.extend_from_slice(self.transform.as_bytes());
+        self.odbl.encode_canonical(out);
+    }
+
+    /// Compute canonical BLAKE3 content digest of this lineage node.
+    #[must_use]
+    pub fn digest(&self) -> Digest32 {
+        let mut buf = Vec::with_capacity(64 + self.inputs.len() * 33);
+        self.encode_canonical(&mut buf);
+        Digest32::blake3(&buf)
+    }
+}
+
+/// Single suite maturity scale carried by `CrossingContract` (plan §32.3–§32.4, `ADR-DATA-13`).
+///
+/// Strictly ordered: `SourceInspected < Compiled < ContractTested < FaultTested < OperationallyObserved`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[repr(u8)]
+pub enum VerificationStatus {
+    SourceInspected = 0,
+    Compiled = 1,
+    ContractTested = 2,
+    FaultTested = 3,
+    OperationallyObserved = 4,
+}
+
+impl VerificationStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SourceInspected => "SourceInspected",
+            Self::Compiled => "Compiled",
+            Self::ContractTested => "ContractTested",
+            Self::FaultTested => "FaultTested",
+            Self::OperationallyObserved => "OperationallyObserved",
+        }
+    }
+
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        self as u8
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, &'static str> {
+        match raw.trim() {
+            "SourceInspected" => Ok(Self::SourceInspected),
+            "Compiled" => Ok(Self::Compiled),
+            "ContractTested" => Ok(Self::ContractTested),
+            "FaultTested" => Ok(Self::FaultTested),
+            "OperationallyObserved" => Ok(Self::OperationallyObserved),
+            _ => Err("unknown VerificationStatus"),
+        }
+    }
+}
+
+/// Minimal S0 uncertainty representation form carried on `CrossingContract` (plan §7, §32.4).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[repr(u8)]
+pub enum UncertaintyForm {
+    Exact = 0,
+    Interval = 1,
+    Distribution = 2,
+    StateOnly = 3,
+    Mixed = 4,
+}
+
+impl UncertaintyForm {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Exact => "Exact",
+            Self::Interval => "Interval",
+            Self::Distribution => "Distribution",
+            Self::StateOnly => "StateOnly",
+            Self::Mixed => "Mixed",
+        }
+    }
+
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        self as u8
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, &'static str> {
+        match raw.trim() {
+            "Exact" => Ok(Self::Exact),
+            "Interval" => Ok(Self::Interval),
+            "Distribution" => Ok(Self::Distribution),
+            "StateOnly" => Ok(Self::StateOnly),
+            "Mixed" => Ok(Self::Mixed),
+            _ => Err("unknown UncertaintyForm"),
+        }
+    }
+}
+
+/// Header contract carried by every `FMT-CROSS-1` ingest-to-main crossing manifest
+/// (plan §32.3–§32.4, `ADR-DATA-13`, `INV-SUB-1`).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct CrossingContract {
+    pub schema: Digest32,
+    pub rights: Digest32,
+    pub lineage: LineageRef,
+    pub manifests: Vec<Digest32>,
+    pub determinism: DeterminismClass,
+    pub producer: Digest32,
+    pub uncertainty: UncertaintyForm,
+    pub status: VerificationStatus,
+}
+
+impl CrossingContract {
+    /// Append canonical binary encoding of this `CrossingContract`.
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(b"fdcare:crossing-contract:v1\0");
+        out.extend_from_slice(self.schema.as_bytes());
+        out.extend_from_slice(self.rights.as_bytes());
+        out.extend_from_slice(self.lineage.as_bytes());
+        out.extend_from_slice(&(self.manifests.len() as u64).to_le_bytes());
+        for m in &self.manifests {
+            out.extend_from_slice(m.as_bytes());
+        }
+        out.push(self.determinism as u8);
+        out.extend_from_slice(self.producer.as_bytes());
+        out.push(self.uncertainty.tag());
+        out.push(self.status.tag());
+    }
+
+    /// Compute canonical BLAKE3 digest of this `CrossingContract`.
+    #[must_use]
+    pub fn digest(&self) -> Digest32 {
+        let mut buf = Vec::with_capacity(176 + self.manifests.len() * 32);
+        self.encode_canonical(&mut buf);
+        Digest32::blake3(&buf)
+    }
+}
+
+/// Identifier of a CDC/WONDER source database edition and help-page digest
+/// (plan §32.4, `ADR-DATA-09`, `INV-DATA-11`).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct SourceEditionId {
+    pub source: String,
+    pub edition: String,
+}
+
+impl SourceEditionId {
+    pub fn new(source: impl Into<String>, edition: impl Into<String>) -> Result<Self, &'static str> {
+        let source = source.into();
+        let edition = edition.into();
+        if source.trim().is_empty() || edition.trim().is_empty() {
+            return Err("SourceEditionId requires non-empty source and edition");
+        }
+        Ok(Self { source, edition })
+    }
+
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        encode_str(&self.source, out);
+        encode_str(&self.edition, out);
+    }
+}
+
+/// Source-side reliability rule bound to a WONDER edition (plan §32.4, `ADR-DATA-09`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum ReliabilityRule {
+    MinDeaths(u32),
+    MaxRelativeCiWidth { pct: u32 },
+}
+
+impl ReliabilityRule {
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::MinDeaths(n) => {
+                out.push(0);
+                out.extend_from_slice(&n.to_le_bytes());
+            }
+            Self::MaxRelativeCiWidth { pct } => {
+                out.push(1);
+                out.extend_from_slice(&pct.to_le_bytes());
+            }
+        }
+    }
+}
+
+/// Reason a WONDER count or rate cell was withheld by the source (plan §32.4).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum NotShownReason {
+    Suppressed,
+    Unreliable,
+    Unavailable,
+    Other(String),
+}
+
+impl NotShownReason {
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Suppressed => out.push(0),
+            Self::Unreliable => out.push(1),
+            Self::Unavailable => out.push(2),
+            Self::Other(s) => {
+                out.push(3);
+                encode_str(s, out);
+            }
+        }
+    }
+}
+
+/// Status of one WONDER count cell as reported by its source edition (plan §32.4).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum CellStatus {
+    Released,
+    SuppressedBySource,
+    NotShown(NotShownReason),
+    Withdrawn,
+}
+
+impl CellStatus {
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Released => out.push(0),
+            Self::SuppressedBySource => out.push(1),
+            Self::NotShown(reason) => {
+                out.push(2);
+                reason.encode_canonical(out);
+            }
+            Self::Withdrawn => out.push(3),
+        }
+    }
+}
+
+/// Exact fixed-point representation of a WONDER rate cell (micros per 100,000 population;
+/// avoids float nondeterminism in S0; plan §32.4, `ADR-DATA-09`).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum RateCell {
+    Released {
+        value_per_100k_micros: i64,
+        ci95_lo_micros: i64,
+        ci95_hi_micros: i64,
+    },
+    UnreliableBySource,
+    NotShown(NotShownReason),
+}
+
+impl RateCell {
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Released {
+                value_per_100k_micros,
+                ci95_lo_micros,
+                ci95_hi_micros,
+            } => {
+                out.push(0);
+                out.extend_from_slice(&value_per_100k_micros.to_le_bytes());
+                out.extend_from_slice(&ci95_lo_micros.to_le_bytes());
+                out.extend_from_slice(&ci95_hi_micros.to_le_bytes());
+            }
+            Self::UnreliableBySource => out.push(1),
+            Self::NotShown(reason) => {
+                out.push(2);
+                reason.encode_canonical(out);
+            }
+        }
+    }
+}
+
+/// Cause-of-death coding scheme version carried by `WonderCell` (plan §32.4).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum CodingVersion {
+    Icd10,
+    Icd10Provisional,
+    Icd11,
+    Other(String),
+}
+
+impl CodingVersion {
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Icd10 => out.push(0),
+            Self::Icd10Provisional => out.push(1),
+            Self::Icd11 => out.push(2),
+            Self::Other(s) => {
+                out.push(3);
+                encode_str(s, out);
+            }
+        }
+    }
+}
+
+/// Canonical `(geo, period, stratum)` key for a `WonderCell` row (plan §32.4).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct CellKey {
+    pub geo: String,
+    pub period: String,
+    pub stratum: String,
+}
+
+impl CellKey {
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        encode_str(&self.geo, out);
+        encode_str(&self.period, out);
+        encode_str(&self.stratum, out);
+    }
+}
+
+/// Edition-bound WONDER cell row (`FMT-SUPP-CELL-1` row type in S0 `rights`, plan §32.4,
+/// `ADR-DATA-09`, `INV-DATA-11`).
+///
+/// One row per `(CellKey, vintage)`, never rewritten; decreases between vintages are recorded
+/// as signed `revision: Some(-delta)` rather than negative incidence.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct WonderCell {
+    pub key: CellKey,
+    pub vintage: Digest32,
+    pub edition: SourceEditionId,
+    pub count: CountCell,
+    pub source_support: Option<(u64, u64)>,
+    pub status: CellStatus,
+    pub rate: RateCell,
+    pub pop_vintage: String,
+    pub report_lag_weeks: u16,
+    pub coding: CodingVersion,
+    pub revision: Option<i64>,
+}
+
+impl WonderCell {
+    /// Append canonical binary encoding of this `WonderCell`.
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(b"fdcare:wonder-cell:v1\0");
+        self.key.encode_canonical(out);
+        out.extend_from_slice(self.vintage.as_bytes());
+        self.edition.encode_canonical(out);
+        match self.count {
+            CountCell::Observed(n) => {
+                out.push(0);
+                out.extend_from_slice(&n.to_le_bytes());
+            }
+            CountCell::Suppressed { lo, hi } => {
+                out.push(1);
+                out.extend_from_slice(&lo.to_le_bytes());
+                out.extend_from_slice(&hi.to_le_bytes());
+            }
+            CountCell::MissingShutdown => {
+                out.push(2);
+            }
+        }
+        match self.source_support {
+            Some((lo, hi)) => {
+                out.push(1);
+                out.extend_from_slice(&lo.to_le_bytes());
+                out.extend_from_slice(&hi.to_le_bytes());
+            }
+            None => out.push(0),
+        }
+        self.status.encode_canonical(out);
+        self.rate.encode_canonical(out);
+        encode_str(&self.pop_vintage, out);
+        out.extend_from_slice(&self.report_lag_weeks.to_le_bytes());
+        self.coding.encode_canonical(out);
+        match self.revision {
+            Some(delta) => {
+                out.push(1);
+                out.extend_from_slice(&delta.to_le_bytes());
+            }
+            None => out.push(0),
+        }
+    }
+
+    /// Compute canonical BLAKE3 content digest of this `WonderCell`.
+    #[must_use]
+    pub fn digest(&self) -> Digest32 {
+        let mut buf = Vec::with_capacity(256);
+        self.encode_canonical(&mut buf);
+        Digest32::blake3(&buf)
+    }
+}
+
 fn encode_str(s: &str, out: &mut Vec<u8>) {
     out.extend_from_slice(&(s.len() as u64).to_le_bytes());
     out.extend_from_slice(s.as_bytes());
@@ -634,5 +1258,69 @@ mod tests {
         assert!(jt.disposition.is_excluded());
         assert_eq!(jt.derived_lane(false, false), None);
         assert!(!core.dominates(&jt));
+    }
+
+    #[test]
+    fn bd009_s0_rights_types_encode_deterministically_and_preserve_ordering() {
+        assert!(VerificationStatus::SourceInspected < VerificationStatus::Compiled);
+        assert!(VerificationStatus::Compiled < VerificationStatus::ContractTested);
+        assert!(VerificationStatus::ContractTested < VerificationStatus::FaultTested);
+        assert!(VerificationStatus::FaultTested < VerificationStatus::OperationallyObserved);
+
+        let lineage = LineageNode {
+            inputs: vec![
+                (Digest32::blake3(b"in-1"), InputRole::ValueSource),
+                (Digest32::blake3(b"in-2"), InputRole::KeyOnlyJoin),
+            ],
+            transform: Digest32::blake3(b"xform-snapshot-v1"),
+            odbl: OdblClass::NotDerived,
+        };
+        let d1 = lineage.digest();
+        let d2 = lineage.digest();
+        assert_eq!(d1, d2);
+
+        let contract = CrossingContract {
+            schema: Digest32::blake3(b"FMT-VINTAGE-1"),
+            rights: Digest32::blake3(b"rights-core"),
+            lineage: d1,
+            manifests: vec![Digest32::blake3(b"manifest-1")],
+            determinism: DeterminismClass::Exact,
+            producer: Digest32::blake3(b"closure-ingest-v1"),
+            uncertainty: UncertaintyForm::Exact,
+            status: VerificationStatus::FaultTested,
+        };
+        assert_eq!(contract.digest(), contract.digest());
+
+        let edition = SourceEditionId::new("1.02", "2026-02-provisional-v1").expect("valid edition");
+        let cell = WonderCell {
+            key: CellKey {
+                geo: "48201".to_owned(),
+                period: "2026-10".to_owned(),
+                stratum: "all-ages".to_owned(),
+            },
+            vintage: Digest32::blake3(b"vintage-1"),
+            edition,
+            count: CountCell::wonder_suppressed(),
+            source_support: Some((1, 9)),
+            status: CellStatus::SuppressedBySource,
+            rate: RateCell::NotShown(NotShownReason::Suppressed),
+            pop_vintage: "PEP-2025".to_owned(),
+            report_lag_weeks: 8,
+            coding: CodingVersion::Icd10Provisional,
+            revision: Some(-1),
+        };
+        assert_eq!(cell.digest(), cell.digest());
+        assert_eq!(FreshnessState::Stale { silent_days: 50 }.silent_days(), Some(50));
+        assert!(FreshnessState::Stale { silent_days: 50 }.is_stale());
+        assert!(!FreshnessState::Current.is_stale());
+
+        let acq = AcquisitionId::parse("ACQ-TX-2026-001").expect("valid acquisition id");
+        assert_eq!(acq.as_str(), "ACQ-TX-2026-001");
+        assert!(AcquisitionId::parse("bad id with spaces").is_err());
+
+        let forbidden = AccessState::Forbidden {
+            policy: PolicyRef::mint("pol-t3-excluded").expect("valid policy ref"),
+        };
+        assert_eq!(forbidden.as_str(), "Forbidden");
     }
 }

@@ -10,7 +10,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "d6dbaf22a7524e87d7f53507cd8550819cd3bcb0fb306da7275bc367aa2dd359"
+digest = "a1f8cc3d41791346d2ff4e3f4c9d89e3b3aa1e5cc827ede0c84e787ca06eb28b"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -419,36 +419,46 @@ golden_digests = [
     "FMT-EDITION-1.golden.toml:dcf696c9d9f520bac674f2e8ff2f25374b5f53137acd7c5e888f5422412edc83",
 ]
 
-# --- 12 Pending M0 formats (later M0 beads; BD-064 exit requires zero pending) ---
+# --- M0 formats owned by later M0 beads (BD-064 exit requires zero pending) ---
 [[format]]
 id = "FMT-VINTAGE-1"
 owner_section = "§32.4"
 owning_bead = "BD-009"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "0"
 codec = "text-jsonl-strict"
 serde_permitted = true
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
 decoder_crate = "fdcare-ingest"
 decoder_module = "fdcare_ingest::vintage"
 fuzz_target = ""
+schema_digest = "b18472fc8b91b0459f4a6b005f907f1387db9a66a1eaac5a9d5bc2df73274bdd"
+golden_path = "goldens/formats/FMT-VINTAGE-1.golden.toml"
+golden_digests = [
+    "FMT-VINTAGE-1.golden.toml:4b02f91b1b043eafcbb2b5795ec0b996f4ce304fee8e2de2babec989ddf45e34",
+]
 
 [[format]]
 id = "FMT-CROSS-1"
 owner_section = "§32.4"
 owning_bead = "BD-009"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "0"
 codec = "text-jsonl-strict"
 serde_permitted = true
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
 decoder_crate = "fdcare-ingest"
 decoder_module = "fdcare_ingest::crossing"
 fuzz_target = ""
+schema_digest = "d97105a74318bf0eac206081577143b4008a8541080b439ebb704d147390eaac"
+golden_path = "goldens/formats/FMT-CROSS-1.golden.toml"
+golden_digests = [
+    "FMT-CROSS-1.golden.toml:f6ff294149c6c1fbefe8f28f2bddda438f9f42f52994457f7b63c6497aef39dd",
+]
 
 [[format]]
 id = "FMT-LINEAGE-1"

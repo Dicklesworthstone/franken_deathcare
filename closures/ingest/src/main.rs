@@ -1,32 +1,129 @@
-//! Operator aggregate snapshot capture in the isolated ingest closure.
+//! `fdcare-ingest` airlock binary for Day-1 public-data snapshots (`BD-009`, plan §30.6, §32).
+//!
+//! Subcommands:
+//! - `snapshot-live --out <dir> [--sources <registries/sources.toml>]`
+//! - `snapshot-fixture --out <dir> [--sources <registries/sources.toml>] [--terms-drift]`
+//! - `verify --manifest <path> --store <dir> [--sources <registries/sources.toml>]`
+//! - `read --manifest <path> --source <id> [--as-of <YYYY-MM-DD>] [--threshold-days <u32>] [--gate-eligible]`
+//! - `check-fault <missing|corrupt|unvintaged|backdated|stale-unflagged|cross-domain-pooled|terms-drift|pii|wonder-no-edition> [--sources <path>] [--scratch <dir>]`
+//! - `sqlite-index --db <path>`
+//! - `snapshot --root <abs dir> --config <toml> --data <aggregate.csv> --terms <terms.txt>` (operator aggregate
+//!   capture, `fdcare_ingest::snapshot::aggregate`)
 
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use fdcare_core::rights::vintage::{MAX_CONTENT_BYTES, MAX_TERMS_BYTES};
-use fdcare_ingest::snapshot::{capture, read_bounded, read_config};
+use fdcare_core::time::CivilDate;
+use fdcare_ingest::snapshot::{
+    CrossingManifest, MONTHLY_LANE_STALE_THRESHOLD_DAYS, STATCAN_STALE_THRESHOLD_DAYS,
+    SnapshotReadOutcome, SnapshotRefusal, SnapshotStore, SourceCatalog,
+    generate_format_golden_files, inspect_readonly_sqlite_index, parse_civil_date_iso,
+    read_manifest_with_staleness_check, run_fault_probe, run_fixture_snapshot_set,
+    capture, read_bounded, read_config, run_live_week1_capture,
+};
 
-fn main() {
-    let arguments: Vec<_> = std::env::args().skip(1).collect();
-    if arguments.as_slice() == ["--help"] || arguments.as_slice() == ["help"] {
-        println!(
-            "fdcare-ingest snapshot --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt"
-        );
-        return;
+fn parse_flag(args: &[String], flag: &str) -> Option<String> {
+    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
+}
+
+fn has_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
+}
+
+fn default_sources_path() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let direct = cwd.join("registries/sources.toml");
+    if direct.is_file() {
+        return direct;
     }
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .map(|p| p.join("registries/sources.toml"))
+        .unwrap_or(direct)
+}
+
+fn resolve_out_dir(raw: Option<String>, fallback_rel: &str) -> PathBuf {
+    if let Some(p) = raw {
+        let pb = PathBuf::from(&p);
+        if pb.is_absolute() {
+            return pb;
+        }
+        if let Some(world_dir) = std::env::var_os("FDCARE_WORLD_DIR").filter(|v| !v.is_empty()) {
+            return PathBuf::from(world_dir).join(pb);
+        }
+        return pb;
+    }
+    if let Some(world_dir) = std::env::var_os("FDCARE_WORLD_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(world_dir).join(fallback_rel);
+    }
+    PathBuf::from(fallback_rel)
+}
+
+fn resolve_path_arg(raw: &str) -> PathBuf {
+    let pb = PathBuf::from(raw);
+    if pb.is_absolute() || pb.exists() {
+        return pb;
+    }
+    if let Some(world_dir) = std::env::var_os("FDCARE_WORLD_DIR").filter(|v| !v.is_empty()) {
+        let candidate = PathBuf::from(world_dir).join(&pb);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    pb
+}
+
+fn normalize_display_path(p: &Path) -> String {
+    if let Some(world_dir) = std::env::var_os("FDCARE_WORLD_DIR").filter(|v| !v.is_empty()) {
+        let wd = PathBuf::from(world_dir);
+        if let Ok(rel) = p.strip_prefix(&wd) {
+            return rel.display().to_string();
+        }
+    }
+    p.display().to_string()
+}
+
+fn emit_refusal(r: &SnapshotRefusal) -> i32 {
+    println!("{}", r.to_json_line());
+    eprintln!("{r}");
+    r.exit_code
+}
+
+fn print_usage() {
+    eprintln!(
+        "Usage: fdcare-ingest <subcommand> [flags]\n\
+         Subcommands:\n\
+           snapshot-live     --out <dir> [--sources <registries/sources.toml>]\n\
+           snapshot-fixture  --out <dir> [--sources <registries/sources.toml>] [--terms-drift]\n\
+           verify            --manifest <path> --store <dir> [--sources <registries/sources.toml>]\n\
+           read              --manifest <path> --source <id> [--as-of <YYYY-MM-DD>] [--threshold-days <u32>] [--gate-eligible]\n\
+           check-fault       <kind> [--sources <path>] [--scratch <dir>]\n\
+           sqlite-index      --db <path>\n\
+           snapshot          --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt"
+    );
+}
+
+const AGGREGATE_USAGE: &str = "usage: fdcare-ingest snapshot --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt";
+
+/// `snapshot`: operator aggregate capture. Exactly one each of `--root`, `--config`, `--data`, `--terms`.
+fn run_aggregate_snapshot(rest: &[String]) -> i32 {
     let mut options = BTreeMap::new();
-    if arguments.first().map(String::as_str) != Some("snapshot") || arguments.len() != 9 {
-        usage();
+    if rest.len() != 8 {
+        eprintln!("{AGGREGATE_USAGE}");
+        return 2;
     }
-    for pair in arguments[1..].as_chunks::<2>().0 {
-        if !matches!(
-            pair[0].as_str(),
-            "--root" | "--config" | "--data" | "--terms"
-        ) || options.insert(pair[0].as_str(), pair[1].as_str()).is_some()
+    for pair in rest.as_chunks::<2>().0 {
+        if !matches!(pair[0].as_str(), "--root" | "--config" | "--data" | "--terms")
+            || options.insert(pair[0].as_str(), pair[1].as_str()).is_some()
         {
-            usage();
+            eprintln!("{AGGREGATE_USAGE}");
+            return 2;
         }
     }
     let result = (|| {
@@ -36,24 +133,285 @@ fn main() {
         capture(Path::new(options["--root"]), &config, &content, &terms)
     })();
     match result {
-        Ok(receipt) => println!(
-            "{{\"manifest_digest\":\"{}\",\"first_manifest_digest\":\"{}\",\"is_first_capture\":{},\"observation_count\":{},\"fetched_micros\":{}}}",
-            receipt.manifest_digest.to_hex(),
-            receipt.first_manifest_digest.to_hex(),
-            receipt.is_first_capture,
-            receipt.observation_count,
-            receipt.fetched.as_micros()
-        ),
+        Ok(receipt) => {
+            println!(
+                "{{\"manifest_digest\":\"{}\",\"first_manifest_digest\":\"{}\",\"is_first_capture\":{},\"observation_count\":{},\"fetched_micros\":{}}}",
+                receipt.manifest_digest.to_hex(),
+                receipt.first_manifest_digest.to_hex(),
+                receipt.is_first_capture,
+                receipt.observation_count,
+                receipt.fetched.as_micros()
+            );
+            0
+        }
         Err(error) => {
             eprintln!("{error}");
-            std::process::exit(i32::from(error.exit_code()));
+            i32::from(error.exit_code())
         }
     }
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "usage: fdcare-ingest snapshot --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt"
-    );
-    std::process::exit(2)
+fn run(args: &[String]) -> i32 {
+    let Some(cmd) = args.first().map(String::as_str) else {
+        print_usage();
+        return 2;
+    };
+    let rest = &args[1..];
+    match cmd {
+        "-h" | "--help" | "help" => {
+            print_usage();
+            0
+        }
+        "snapshot" => run_aggregate_snapshot(rest),
+        "snapshot-live" => {
+            let out_dir = resolve_out_dir(parse_flag(rest, "--out"), "data/snapshots/week1");
+            let sources = parse_flag(rest, "--sources")
+                .map(|s| resolve_path_arg(&s))
+                .unwrap_or_else(default_sources_path);
+            match run_live_week1_capture(&out_dir, &sources) {
+                Ok((crossing, manifest_path)) => {
+                    let captured = crossing
+                        .manifests
+                        .iter()
+                        .filter(|m| !m.capture_status.is_missing())
+                        .count();
+                    let missing = crossing.manifests.len().saturating_sub(captured);
+                    println!(
+                        "{{\"ok\":true,\"command\":\"snapshot-live\",\"format\":\"FMT-CROSS-1\",\"manifest_path\":\"{}\",\"crossing_digest\":\"{}\",\"contract_digest\":\"{}\",\"total_lanes\":{},\"captured_lanes\":{},\"missing_lanes\":{}}}",
+                        normalize_display_path(&manifest_path),
+                        crossing.canonical_digest().to_hex(),
+                        crossing.contract.digest().to_hex(),
+                        crossing.manifests.len(),
+                        captured,
+                        missing
+                    );
+                    0
+                }
+                Err(r) => emit_refusal(&r),
+            }
+        }
+        "snapshot-fixture" => {
+            let out_dir = resolve_out_dir(parse_flag(rest, "--out"), "snapshot-day1");
+            let sources = parse_flag(rest, "--sources")
+                .map(|s| resolve_path_arg(&s))
+                .unwrap_or_else(default_sources_path);
+            let terms_drift = has_flag(rest, "--terms-drift");
+            match run_fixture_snapshot_set(&out_dir, &sources, terms_drift) {
+                Ok((crossing, manifest_path)) => {
+                    println!(
+                        "{{\"ok\":true,\"command\":\"snapshot-fixture\",\"format\":\"FMT-CROSS-1\",\"manifest_path\":\"{}\",\"crossing_digest\":\"{}\",\"contract_digest\":\"{}\",\"manifest_count\":{}}}",
+                        normalize_display_path(&manifest_path),
+                        crossing.canonical_digest().to_hex(),
+                        crossing.contract.digest().to_hex(),
+                        crossing.manifests.len()
+                    );
+                    0
+                }
+                Err(r) => emit_refusal(&r),
+            }
+        }
+        "verify" => {
+            let Some(manifest_raw) = parse_flag(rest, "--manifest") else {
+                eprintln!("missing --manifest <path>");
+                return 2;
+            };
+            let Some(store_raw) = parse_flag(rest, "--store") else {
+                eprintln!("missing --store <dir>");
+                return 2;
+            };
+            let manifest_path = resolve_path_arg(&manifest_raw);
+            let store_dir = resolve_path_arg(&store_raw);
+            let sources = parse_flag(rest, "--sources")
+                .map(|s| resolve_path_arg(&s))
+                .unwrap_or_else(default_sources_path);
+            let catalog = match SourceCatalog::load_from_path(&sources) {
+                Ok(c) => c,
+                Err(r) => return emit_refusal(&r),
+            };
+            let store = match SnapshotStore::open(&store_dir) {
+                Ok(s) => s,
+                Err(r) => return emit_refusal(&r),
+            };
+            let raw = match fs::read_to_string(&manifest_path) {
+                Ok(s) => s,
+                Err(e) => {
+                    return emit_refusal(&SnapshotRefusal::manifest_corrupt(
+                        None,
+                        format!("read {}: {e}", manifest_path.display()),
+                    ));
+                }
+            };
+            let crossing = match CrossingManifest::from_jsonl(&raw) {
+                Ok(c) => c,
+                Err(r) => return emit_refusal(&r),
+            };
+            match store.verify_crossing(&crossing, Some(&catalog)) {
+                Ok(rep) => {
+                    println!("{}", rep.to_json_line());
+                    0
+                }
+                Err(r) => emit_refusal(&r),
+            }
+        }
+        "read" => {
+            let Some(manifest_raw) = parse_flag(rest, "--manifest") else {
+                eprintln!("missing --manifest <path>");
+                return 2;
+            };
+            let Some(source_id) = parse_flag(rest, "--source") else {
+                eprintln!("missing --source <id>");
+                return 2;
+            };
+            let manifest_path = resolve_path_arg(&manifest_raw);
+            let raw = match fs::read_to_string(&manifest_path) {
+                Ok(s) => s,
+                Err(e) => {
+                    return emit_refusal(&SnapshotRefusal::manifest_corrupt(
+                        Some(source_id),
+                        format!("read {}: {e}", manifest_path.display()),
+                    ));
+                }
+            };
+            let crossing = match CrossingManifest::from_jsonl(&raw) {
+                Ok(c) => c,
+                Err(r) => return emit_refusal(&r),
+            };
+            let Some(found) = crossing
+                .manifests
+                .iter()
+                .find(|m| m.source_id == source_id)
+            else {
+                return emit_refusal(&SnapshotRefusal::source_missing(
+                    Some(source_id.clone()),
+                    format!("source '{source_id}' not present in {}", manifest_path.display()),
+                ));
+            };
+            let as_of = match parse_flag(rest, "--as-of") {
+                Some(s) => match parse_civil_date_iso(&s, Some(&source_id)) {
+                    Ok(d) => d,
+                    Err(r) => return emit_refusal(&r),
+                },
+                None => CivilDate::new(2026, 11, 30).expect("valid default date"),
+            };
+            let default_thresh = if source_id == "1.22" {
+                STATCAN_STALE_THRESHOLD_DAYS
+            } else {
+                MONTHLY_LANE_STALE_THRESHOLD_DAYS
+            };
+            let threshold = parse_flag(rest, "--threshold-days")
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(default_thresh);
+            let gate_eligible = has_flag(rest, "--gate-eligible");
+            match read_manifest_with_staleness_check(found, as_of, threshold, gate_eligible) {
+                Ok(SnapshotReadOutcome::Fresh { manifest }) => {
+                    println!(
+                        "{{\"ok\":true,\"command\":\"read\",\"source_id\":\"{}\",\"freshness_state\":\"{}\",\"manifest_digest\":\"{}\"}}",
+                        manifest.source_id,
+                        manifest.freshness.as_str(),
+                        manifest.canonical_digest().to_hex()
+                    );
+                    0
+                }
+                Ok(SnapshotReadOutcome::Stale {
+                    manifest,
+                    silent_days,
+                    threshold_days,
+                }) => {
+                    println!(
+                        "{{\"ok\":true,\"command\":\"read\",\"source_id\":\"{}\",\"freshness_state\":\"Stale\",\"silent_days\":{},\"threshold_days\":{},\"manifest_digest\":\"{}\"}}",
+                        manifest.source_id,
+                        silent_days,
+                        threshold_days,
+                        manifest.canonical_digest().to_hex()
+                    );
+                    4
+                }
+                Err(r) => emit_refusal(&r),
+            }
+        }
+        "check-fault" => {
+            let Some(kind) = rest.first().map(String::as_str) else {
+                eprintln!("missing fault kind");
+                return 2;
+            };
+            let sources = parse_flag(rest, "--sources")
+                .map(|s| resolve_path_arg(&s))
+                .unwrap_or_else(default_sources_path);
+            let base_scratch = resolve_out_dir(
+                parse_flag(rest, "--scratch"),
+                &format!("fault-scratch-{kind}"),
+            );
+            let mut scratch = base_scratch.clone();
+            let mut attempt = 0u32;
+            while scratch.exists() {
+                attempt = attempt.saturating_add(1);
+                scratch = base_scratch.with_file_name(format!(
+                    "{}-{attempt}",
+                    base_scratch
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("fault-scratch")
+                ));
+            }
+            match run_fault_probe(kind, &sources, &scratch) {
+                Ok(()) => {
+                    eprintln!("ERROR: fault '{kind}' unexpectedly passed");
+                    8
+                }
+                Err(r) => emit_refusal(&r),
+            }
+        }
+        "dump-format-goldens" => {
+            let out_dir = resolve_out_dir(parse_flag(rest, "--out-dir"), "goldens/formats");
+            let manifest_path = parse_flag(rest, "--manifest")
+                .map(|s| resolve_path_arg(&s))
+                .unwrap_or_else(|| PathBuf::from("data/snapshots/week1/week1_manifest.jsonl"));
+            let rows_path = parse_flag(rest, "--rows")
+                .map(|s| resolve_path_arg(&s))
+                .unwrap_or_else(|| PathBuf::from("data/snapshots/week1/week1_rows.jsonl"));
+            match generate_format_golden_files(&out_dir, &manifest_path, &rows_path) {
+                Ok(s) => {
+                    println!(
+                        "{{\"ok\":true,\"command\":\"dump-format-goldens\",\"vintage_golden_blake3\":\"{}\",\"vintage_schema_digest\":\"{}\",\"vintage_source_digest\":\"{}\",\"cross_golden_blake3\":\"{}\",\"cross_schema_digest\":\"{}\",\"cross_source_digest\":\"{}\"}}",
+                        s.vintage_golden_blake3,
+                        s.vintage_schema_digest,
+                        s.vintage_source_digest,
+                        s.cross_golden_blake3,
+                        s.cross_schema_digest,
+                        s.cross_source_digest
+                    );
+                    0
+                }
+                Err(r) => emit_refusal(&r),
+            }
+        }
+        "sqlite-index" => {
+            let Some(db_raw) = parse_flag(rest, "--db") else {
+                eprintln!("missing --db <path>");
+                return 2;
+            };
+            let db_path = resolve_path_arg(&db_raw);
+            match inspect_readonly_sqlite_index(&db_path) {
+                Ok(rep) => {
+                    println!(
+                        "{{\"ok\":true,\"command\":\"sqlite-index\",\"table_count\":{},\"row_count\":{},\"query_only\":{}}}",
+                        rep.table_count, rep.row_count, rep.query_only
+                    );
+                    0
+                }
+                Err(r) => emit_refusal(&r),
+            }
+        }
+        other => {
+            eprintln!("unknown fdcare-ingest subcommand '{other}'");
+            print_usage();
+            2
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = run(&args);
+    ExitCode::from(u8::try_from(code).unwrap_or(8))
 }

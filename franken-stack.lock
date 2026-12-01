@@ -120,9 +120,14 @@ id = "FD-FSQL-00"
 posture = "Consume"
 crate = "fsqlite"
 pin = "=0.5.1"
+version = "=0.5.1"
+checksum = "cc1f76a80cf39a38752787343499f6378269abe8314c4c665a641fe0b96bda71"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+default_features = false
+features = ["native"]
 confined_to = "fdcare-ingest"
 admitted = "M0"
-status = "candidate"
+status = "admitted"
 notes = "Read-only inside ingest satellite closure only; never in main (KILL-SUB-2)."
 
 [[row]]

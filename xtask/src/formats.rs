@@ -26,6 +26,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::e2e::log::{JsonValue, parse_json};
 use fdcare_core::ids::Digest32;
 use fdcare_core::registry::{TomlValue, canonical_digest, load_meta, parse_toml};
 use fdcare_ledger::formats::{
@@ -45,8 +46,8 @@ pub const FORMATS_GOLDENS_RELDIR: &str = "goldens/formats";
 /// Relative path to the `golden:formats-m0` manifest recording inputs and source digests.
 pub const FORMATS_MANIFEST_RELPATH: &str = "goldens/formats/manifest.toml";
 
-/// The 7 text/registry M0 formats frozen directly (`BD-034` + `FMT-VERBS-1` in `BD-055`; plus
-/// `FMT-ENV-1` frozen by `BD-054`).
+/// The 9 text/registry/JSONL M0 formats frozen directly (`BD-034`, `BD-055` `FMT-VERBS-1`,
+/// `BD-009` `FMT-VINTAGE-1` + `FMT-CROSS-1`; plus `FMT-ENV-1` frozen by `BD-054`).
 pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-STACK-1",
     "FMT-ALLOW-1",
@@ -55,6 +56,8 @@ pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-RESACT-1",
     "FMT-EDITION-1",
     "FMT-VERBS-1",
+    "FMT-VINTAGE-1",
+    "FMT-CROSS-1",
 ];
 
 /// Binary-format crates where `serde` is unconditionally forbidden (`ADR-LEDGER-03`).
@@ -619,12 +622,196 @@ fn check_migration_requirement(
     Ok(())
 }
 
-/// Validate a single text/registry format golden payload against its frozen schema contract.
+fn is_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn validate_vintage_jsonl_line(line: &str, allow_n_minus_1: bool) -> Result<bool, String> {
+    let val = parse_json(line.trim()).map_err(|e| format!("FMT-VINTAGE-1 JSON parse error: {e}"))?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "FMT-VINTAGE-1 line must be a JSON object".to_owned())?;
+    let schema = obj
+        .get("schema")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| "FMT-VINTAGE-1 missing 'schema'".to_owned())?;
+    let format = obj
+        .get("format")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| "FMT-VINTAGE-1 missing 'format'".to_owned())?;
+    let version = obj
+        .get("version")
+        .and_then(JsonValue::as_i128)
+        .ok_or_else(|| "FMT-VINTAGE-1 missing integer 'version'".to_owned())?;
+
+    let used_n_minus_1 = if schema == "fdcare.vintage/0"
+        && format == "FMT-VINTAGE-0"
+        && version == 0
+        && allow_n_minus_1
+    {
+        true
+    } else if schema == "fdcare.vintage/1" && format == "FMT-VINTAGE-1" && version == 1 {
+        false
+    } else {
+        return Err(format!(
+            "bad FMT-VINTAGE-1 schema={schema} format={format} version={version}"
+        ));
+    };
+
+    for key in [
+        "source_id",
+        "tape_lane",
+        "domain",
+        "lane",
+        "pull_date_utc",
+        "data_vintage",
+    ] {
+        if obj
+            .get(key)
+            .and_then(JsonValue::as_str)
+            .is_none_or(|s| s.is_empty())
+        {
+            return Err(format!("FMT-VINTAGE-1 missing non-empty string '{key}'"));
+        }
+    }
+    for hex_key in ["cas_blake3", "content_sha256", "terms_sha256"] {
+        let hex = obj
+            .get(hex_key)
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| format!("FMT-VINTAGE-1 missing '{hex_key}'"))?;
+        if !is_hex64(hex) {
+            return Err(format!("FMT-VINTAGE-1 '{hex_key}' must be 64-char hex"));
+        }
+    }
+    if obj.get("fetched_us").and_then(JsonValue::as_i128).is_none() {
+        return Err("FMT-VINTAGE-1 missing integer 'fetched_us'".to_owned());
+    }
+    for obj_key in ["rights", "access", "freshness"] {
+        if obj.get(obj_key).and_then(JsonValue::as_object).is_none() {
+            return Err(format!("FMT-VINTAGE-1 missing object '{obj_key}'"));
+        }
+    }
+    if !used_n_minus_1 && obj.get("capture_status").and_then(JsonValue::as_object).is_none() {
+        return Err("FMT-VINTAGE-1 v1 missing object 'capture_status'".to_owned());
+    }
+    Ok(used_n_minus_1)
+}
+
+fn validate_jsonl_format_payload(
+    format_id: &str,
+    payload: &str,
+    allow_n_minus_1: bool,
+) -> Result<bool, String> {
+    let lines: Vec<&str> = payload.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return Err(format!("{format_id} payload is empty"));
+    }
+    match format_id {
+        "FMT-VINTAGE-1" => {
+            let mut used_prev = false;
+            for line in lines {
+                if validate_vintage_jsonl_line(line, allow_n_minus_1)? {
+                    used_prev = true;
+                }
+            }
+            Ok(used_prev)
+        }
+        "FMT-CROSS-1" => {
+            let hdr_val = parse_json(lines[0].trim())
+                .map_err(|e| format!("FMT-CROSS-1 header JSON parse error: {e}"))?;
+            let hdr = hdr_val
+                .as_object()
+                .ok_or_else(|| "FMT-CROSS-1 header must be a JSON object".to_owned())?;
+            let schema = hdr
+                .get("schema")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| "FMT-CROSS-1 header missing 'schema'".to_owned())?;
+            let format = hdr
+                .get("format")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| "FMT-CROSS-1 header missing 'format'".to_owned())?;
+            let version = hdr
+                .get("version")
+                .and_then(JsonValue::as_i128)
+                .ok_or_else(|| "FMT-CROSS-1 header missing integer 'version'".to_owned())?;
+            let used_prev = if schema == "fdcare.crossing/0"
+                && format == "FMT-CROSS-0"
+                && version == 0
+                && allow_n_minus_1
+            {
+                true
+            } else if schema == "fdcare.crossing/1" && format == "FMT-CROSS-1" && version == 1 {
+                false
+            } else {
+                return Err(format!(
+                    "bad FMT-CROSS-1 header schema={schema} format={format} version={version}"
+                ));
+            };
+            let contract = hdr
+                .get("contract")
+                .and_then(JsonValue::as_object)
+                .ok_or_else(|| "FMT-CROSS-1 header missing 'contract' object".to_owned())?;
+            for ckey in [
+                "schema",
+                "rights",
+                "lineage",
+                "determinism",
+                "producer",
+                "uncertainty",
+                "status",
+            ] {
+                if contract.get(ckey).and_then(JsonValue::as_str).is_none() {
+                    return Err(format!("FMT-CROSS-1 contract missing '{ckey}'"));
+                }
+            }
+            if contract.get("manifests").and_then(JsonValue::as_array).is_none() {
+                return Err("FMT-CROSS-1 contract missing 'manifests' array".to_owned());
+            }
+            let expected_count = hdr
+                .get("manifest_count")
+                .and_then(JsonValue::as_i128)
+                .ok_or_else(|| "FMT-CROSS-1 header missing integer 'manifest_count'".to_owned())?;
+            let row_lines = &lines[1..];
+            if row_lines.is_empty() || row_lines.len() as i128 != expected_count {
+                return Err(format!(
+                    "FMT-CROSS-1 manifest_count={expected_count} != actual rows={}",
+                    row_lines.len()
+                ));
+            }
+            let recorded_rows_b3 = hdr
+                .get("rows_blake3")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| "FMT-CROSS-1 header missing 'rows_blake3'".to_owned())?;
+            if !is_hex64(recorded_rows_b3) {
+                return Err("FMT-CROSS-1 'rows_blake3' must be 64-char hex".to_owned());
+            }
+            let mut rows_body = String::new();
+            for row_line in row_lines {
+                rows_body.push_str(row_line);
+                rows_body.push('\n');
+                validate_vintage_jsonl_line(row_line, allow_n_minus_1)?;
+            }
+            let actual_rows_b3 = Digest32::blake3(rows_body.as_bytes()).to_hex();
+            if actual_rows_b3 != recorded_rows_b3 {
+                return Err(format!(
+                    "FMT-CROSS-1 rows_blake3 mismatch: recorded={recorded_rows_b3} actual={actual_rows_b3}"
+                ));
+            }
+            Ok(used_prev)
+        }
+        other => Err(format!("unsupported JSONL format validator '{other}'")),
+    }
+}
+
+/// Validate a single text/registry/JSONL format golden payload against its frozen schema contract.
 pub fn validate_text_format_payload(
     format_id: &str,
     payload: &str,
     allow_n_minus_1: bool,
 ) -> Result<bool, String> {
+    if matches!(format_id, "FMT-VINTAGE-1" | "FMT-CROSS-1") {
+        return validate_jsonl_format_payload(format_id, payload, allow_n_minus_1);
+    }
     let doc = parse_toml(payload).map_err(|e| format!("TOML parse error: {e}"))?;
     let meta = doc
         .get("meta")
@@ -2105,6 +2292,8 @@ fn live_workspace_file_for_text_format(format_id: &str) -> Option<&'static str> 
         "FMT-RESACT-1" => Some("registries/reserved_acts.toml"),
         "FMT-EDITION-1" => Some("registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml"),
         "FMT-VERBS-1" => Some("registries/verbs.toml"),
+        "FMT-VINTAGE-1" => Some("data/snapshots/week1/week1_rows.jsonl"),
+        "FMT-CROSS-1" => Some("data/snapshots/week1/week1_manifest.jsonl"),
         _ => None,
     }
 }
@@ -2189,6 +2378,11 @@ fn clone_repo_for_defect_check(repo_root: &Path, label: &str) -> Result<PathBuf,
     copy_tree_for_sandbox(
         &repo_root.join("goldens").join("formats"),
         &sb.join("goldens").join("formats"),
+    )?;
+    // Live payloads behind the frozen FMT-VINTAGE-1/FMT-CROSS-1 rows.
+    copy_tree_for_sandbox(
+        &repo_root.join("data/snapshots/week1"),
+        &sb.join("data/snapshots/week1"),
     )?;
     copy_tree_for_sandbox(
         &repo_root.join("crates/fdcare-cli/tests/goldens/envelopes"),
@@ -2518,6 +2712,8 @@ mod tests {
             .expect("copy franken-stack.lock");
         copy_tree(&root.join("registries"), &sb.join("registries"));
         copy_tree(&root.join("goldens").join("formats"), &sb.join("goldens").join("formats"));
+        // Live payloads behind the frozen FMT-VINTAGE-1/FMT-CROSS-1 rows.
+        copy_tree(&root.join("data/snapshots/week1"), &sb.join("data/snapshots/week1"));
         copy_tree(
             &root.join("crates/fdcare-cli/tests/goldens/envelopes"),
             &sb.join("crates/fdcare-cli/tests/goldens/envelopes"),
@@ -2568,7 +2764,7 @@ mod tests {
             .expect("live repository must pass xtask freeze-formats --check");
         assert_eq!(report.total_formats, APPENDIX_K_FORMAT_IDS.len());
         assert_eq!(report.frozen_binary_formats, 12);
-        assert_eq!(report.frozen_text_formats, 8);
+        assert_eq!(report.frozen_text_formats, 10);
         assert_eq!(report.binary_fuzz_targets_verified, 12);
         assert!(report.scalar_fixtures_verified);
         assert_eq!(report.serde_free_binary_crates, BINARY_FORMAT_CRATES.len());
@@ -2594,7 +2790,9 @@ mod tests {
         let strict_err = check_frozen_formats(&root, &strict_opts)
             .expect_err("--strict-no-pending must reject pending M0 formats");
         assert_eq!(strict_err.rule, "formats.pending.strict_m0_exit");
-        assert!(strict_err.detail.contains("BD-009"));
+        // BD-009 froze FMT-VINTAGE-1/FMT-CROSS-1, so it no longer owns a pending M0 format.
+        assert!(strict_err.detail.contains("BD-223"));
+        assert!(!strict_err.detail.contains("BD-009"));
     }
 
     #[test]
