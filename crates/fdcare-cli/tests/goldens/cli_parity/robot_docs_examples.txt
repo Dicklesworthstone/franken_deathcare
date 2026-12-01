@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=15 verbs_digest=4f6143392288fd95fda8775935bbd8d9bac7f2f02b331fb51da4ac274c3e262b)
+fdcare robot-docs examples (active_verbs=15 verbs_digest=dcc6a2587bf916cb1511079bb9efdf03743c7cadebced609aff9cd6c0ee5eb8a)
 [doctor] Inspect substrate, anchor separation, and component health.
   $ fdcare doctor --component anchor --json
   $ fdcare doctor --component anchor --remote /path/to/anchors.git --json
