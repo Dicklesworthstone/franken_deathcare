@@ -48,7 +48,7 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp03`, `xtask::wp04`, `xtask::wp05`, `xtask::wp06`, `xtask::wp13`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::evidence`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp03`, `xtask::wp04`, `xtask::wp05`, `xtask::wp06`, `xtask::wp13`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -58,6 +58,11 @@
     `check_seals`, `check_layers_full`, `check_contracts_full`, `execute_check_allowlist_subcommand`,
     `execute_check_layers_subcommand`, `execute_check_seals_subcommand`, `execute_check_contracts_subcommand`,
     `run_planted_allowlist`, `run_planted_layers`, `run_planted_seals`, `run_planted_contracts`.
+  - `evidence` (`xtask/src/evidence.rs`, `FMT-EVIDBUNDLE-1` v1 frozen with N-1 reader, `audit:evidence-bundle-m0`,
+    BD-227; BitwisePortable text): `Bundle`, `BundleFile`, `ScriptRun`, `ClaimEntry`, `Req`, `CLAIM_RULES`,
+    `Violation`, `Report`, `CriterionSummary`, `parse_m0_plan`, `build`, `render`, `verify`, `validate_payload`,
+    `golden_vectors`, `golden_toml`, `execute_evidence_subcommand`; files `evidence/M0.toml` (the filed bundle) and
+    `goldens/formats/FMT-EVIDBUNDLE-1.golden.toml`.
   - `workspace`: `CheckFailure` (`code`, `name`, `exit_code`, `fix`, `detail`), `WorkspaceSummary`, `ToolchainReceipt`,
     `check_allowlist`, `check_contracts`, `check_layers`, `check_deps`, `check_cx`, `check_toolchain`,
     `check_workspace`, `close_reason_lint`.
@@ -236,6 +241,17 @@
   unknown, duplicate, misplaced or unterminated markers and any `pub struct` copy of a generated item outside its
   region fail with `path:line`. `--write` rewrites region bodies only (idempotent, never inserts markers, never
   touches the plan of record, which `assemble.py` regenerates). Log: `target/test-logs/docschema.jsonl`.
+- **M0 evidence bundle (`audit:evidence-bundle-m0`, `evidence-m0`):** `evidence/M0.toml` lists every M0 record in
+  `gate_records/` except `AUDIT-EVIDENCE-BUNDLE-M0` (which cites the bundle), the §39.2 plan part, the registries
+  the claim map reads plus every `docschema::REGIONS` source, every `data/snapshots/week1` file and the environment
+  files, each with its BLAKE3; one `[[script]]` per record command. Each of §39.2's six exit criteria is a
+  `[[claim]]` (status = minimum over its evidence: a passing record is `ContractTested`, a registry check is
+  `SourceInspected`) only when every requirement in `CLAIM_RULES` holds; otherwise an `[[open]]` entry names each
+  missing record or fact. A record listing `[gate].clauses_open` never satisfies its requirement. The offline check
+  fails on a malformed bundle, a `[meta].digest` mismatch, a missing or changed listed file, an unlisted M0 record or
+  snapshot file, a claim without evidence or citing an unlisted digest, criterion wording the no-claim lexicon
+  refuses (`FDCARE-REF-490`), and any difference from the bundle the tree rebuilds. Output is byte-deterministic
+  and independent of the checkout path. Log: `target/test-logs/evidence-bundle-m0.jsonl`.
 - **Verifier route (GATE-LAW-VERIFIER-00, `check-verifier-route`):** `gate_records/GATE-LAW-VERIFIER-00.toml` names a
   route; `SyntheticAssumed` requires every pack Synthetic/Assumed and listed in `registries/editions`, every lane Sim
   and a re-record bead; `Verified` requires a named non-author verifier. Log: `target/test-logs/verifier-route.jsonl`.
@@ -330,6 +346,11 @@
   dedicated behavioral and red-team gates).
 - `docschema` proves that generated plan regions equal their sources; it never claims the plan's hand-written prose
   is current, and it covers only the regions `docschema::REGIONS` lists.
+- `evidence-m0` proves the bundle lists the tree's M0 evidence with matching digests and maps each exit criterion to
+  filed records; it never claims a gate's statistic is met beyond what its record states, never re-runs a record's
+  command, and an `[[open]]` criterion is not met. `exit_ready = true` is necessary for the M0 exit, not the exit
+  record (BD-064). Script logs are not archived at M0 (BD-250 archives outputs from M1). The plan's
+  `fdcare verify <bundle>` verb has no `registries/verbs.toml` row, so the offline verifier is `xtask::evidence`.
 
 ## Stack Rows and Lifts
 
@@ -354,7 +375,9 @@
   (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`), `GATE-DOCSCHEMA-01`
   (`docschema`, `target/test-logs/docschema.jsonl`, `gate_records/GATE-DOCSCHEMA-01.toml`), `GATE-LAW-VERIFIER-00`
-  (`check-verifier-route`, `target/test-logs/verifier-route.jsonl`, `gate_records/GATE-LAW-VERIFIER-00.toml`).
+  (`check-verifier-route`, `target/test-logs/verifier-route.jsonl`, `gate_records/GATE-LAW-VERIFIER-00.toml`),
+  `audit:evidence-bundle-m0` (`evidence-m0`, `evidence/M0.toml`, `target/test-logs/evidence-bundle-m0.jsonl`,
+  `gate_records/AUDIT-EVIDENCE-BUNDLE-M0.toml`).
 
 ## Split or Retirement Condition
 

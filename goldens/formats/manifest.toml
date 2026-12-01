@@ -5,7 +5,7 @@ schema = "fdcare.formats_manifest/1"
 format = "golden:formats-m0"
 owner = "§12.4"
 milestone = "M0"
-digest = "07c2c85ee930aae68601b83ca17a0fe6709155a54c955f1af6940d460e5500a3"
+digest = "ff3caefac6d6316b5502fd9eb359b978de6c075760824cd98068914a828aafa8"
 
 [[golden]]
 format_id = "FMT-LEDGER-1"
@@ -198,3 +198,11 @@ path = "goldens/formats/FMT-CROSS-1.golden.toml"
 blake3 = "f6ff294149c6c1fbefe8f28f2bddda438f9f42f52994457f7b63c6497aef39dd"
 schema_digest = "d97105a74318bf0eac206081577143b4008a8541080b439ebb704d147390eaac"
 source_digest = "f99d30ce90f3fbd1897badb7975573a0d750397e1092e1356c458e743d6a8ff0"
+
+[[golden]]
+format_id = "FMT-EVIDBUNDLE-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-EVIDBUNDLE-1.golden.toml"
+blake3 = "b7cdc4ed63f60c3ab1bf5937a19ff9546ad78137047dc1ede5445d3ffe952e07"
+schema_digest = "94d5c364d0c5ed762a92873e7e4741ed8a8161d23fe0dcd93b2cee1740172e5c"
+source_digest = "3f29e5507ab0dcf439651a3fca81abbd3e8f51f48052ebe147f926e18f1e5f60"

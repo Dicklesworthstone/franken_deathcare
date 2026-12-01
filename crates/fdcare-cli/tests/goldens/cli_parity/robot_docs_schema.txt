@@ -24,6 +24,7 @@ FROZEN/KEY M0 FORMATS:
   FMT-VINTAGE-1      v=1 codec=text-jsonl-strict freeze=frozen bead=BD-009
   FMT-CROSS-1        v=1 codec=text-jsonl-strict freeze=frozen bead=BD-009
   FMT-VERBS-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-055
+  FMT-EVIDBUNDLE-1   v=1 codec=text-toml-strict freeze=frozen bead=BD-227
 
 ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
   doctor           in=fdcare.in.doctor/1 out=FMT-ENV-1 kind=read bead=BD-032

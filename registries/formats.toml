@@ -10,7 +10,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "a1f8cc3d41791346d2ff4e3f4c9d89e3b3aa1e5cc827ede0c84e787ca06eb28b"
+digest = "6eb5e3ed45203d8844f2ae35f021fe65e2bde49042097664bb19160070e4ff15"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -590,15 +590,20 @@ id = "FMT-EVIDBUNDLE-1"
 owner_section = "§29.12"
 owning_bead = "BD-227"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "0"
 codec = "text-toml-strict"
 serde_permitted = true
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
 decoder_crate = "xtask"
 decoder_module = "xtask::evidence"
 fuzz_target = ""
+schema_digest = "94d5c364d0c5ed762a92873e7e4741ed8a8161d23fe0dcd93b2cee1740172e5c"
+golden_path = "goldens/formats/FMT-EVIDBUNDLE-1.golden.toml"
+golden_digests = [
+    "FMT-EVIDBUNDLE-1.golden.toml:b7cdc4ed63f60c3ab1bf5937a19ff9546ad78137047dc1ede5445d3ffe952e07",
+]
 
 [[format]]
 id = "FMT-TRUSTBASE-1"

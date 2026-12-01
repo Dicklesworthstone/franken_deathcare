@@ -812,6 +812,9 @@ pub fn validate_text_format_payload(
     if matches!(format_id, "FMT-VINTAGE-1" | "FMT-CROSS-1") {
         return validate_jsonl_format_payload(format_id, payload, allow_n_minus_1);
     }
+    if format_id == "FMT-EVIDBUNDLE-1" {
+        return crate::evidence::validate_payload(payload, allow_n_minus_1);
+    }
     let doc = parse_toml(payload).map_err(|e| format!("TOML parse error: {e}"))?;
     let meta = doc
         .get("meta")
@@ -2294,6 +2297,7 @@ fn live_workspace_file_for_text_format(format_id: &str) -> Option<&'static str> 
         "FMT-VERBS-1" => Some("registries/verbs.toml"),
         "FMT-VINTAGE-1" => Some("data/snapshots/week1/week1_rows.jsonl"),
         "FMT-CROSS-1" => Some("data/snapshots/week1/week1_manifest.jsonl"),
+        "FMT-EVIDBUNDLE-1" => Some(crate::evidence::BUNDLE_PATH),
         _ => None,
     }
 }
@@ -2384,6 +2388,13 @@ fn clone_repo_for_defect_check(repo_root: &Path, label: &str) -> Result<PathBuf,
         &repo_root.join("data/snapshots/week1"),
         &sb.join("data/snapshots/week1"),
     )?;
+    // Live payload behind the frozen FMT-EVIDBUNDLE-1 row.
+    let bundle = sb.join(crate::evidence::BUNDLE_PATH);
+    if let Some(dir) = bundle.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    }
+    fs::copy(repo_root.join(crate::evidence::BUNDLE_PATH), &bundle)
+        .map_err(|e| format!("copy evidence bundle: {e}"))?;
     copy_tree_for_sandbox(
         &repo_root.join("crates/fdcare-cli/tests/goldens/envelopes"),
         &sb.join("crates/fdcare-cli/tests/goldens/envelopes"),
@@ -2714,6 +2725,10 @@ mod tests {
         copy_tree(&root.join("goldens").join("formats"), &sb.join("goldens").join("formats"));
         // Live payloads behind the frozen FMT-VINTAGE-1/FMT-CROSS-1 rows.
         copy_tree(&root.join("data/snapshots/week1"), &sb.join("data/snapshots/week1"));
+        // Live payload behind the frozen FMT-EVIDBUNDLE-1 row.
+        let bundle = sb.join(crate::evidence::BUNDLE_PATH);
+        fs::create_dir_all(bundle.parent().expect("bundle dir")).expect("mkdir evidence");
+        fs::copy(root.join(crate::evidence::BUNDLE_PATH), &bundle).expect("copy evidence bundle");
         copy_tree(
             &root.join("crates/fdcare-cli/tests/goldens/envelopes"),
             &sb.join("crates/fdcare-cli/tests/goldens/envelopes"),
@@ -2764,7 +2779,7 @@ mod tests {
             .expect("live repository must pass xtask freeze-formats --check");
         assert_eq!(report.total_formats, APPENDIX_K_FORMAT_IDS.len());
         assert_eq!(report.frozen_binary_formats, 12);
-        assert_eq!(report.frozen_text_formats, 10);
+        assert_eq!(report.frozen_text_formats, 11);
         assert_eq!(report.binary_fuzz_targets_verified, 12);
         assert!(report.scalar_fixtures_verified);
         assert_eq!(report.serde_free_binary_crates, BINARY_FORMAT_CRATES.len());

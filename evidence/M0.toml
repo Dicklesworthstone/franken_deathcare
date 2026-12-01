@@ -1,0 +1,550 @@
+# M0 evidence bundle (FMT-EVIDBUNDLE-1; plan §29.12, §39.1, §39.2; BD-227).
+# Written by `cargo run -p xtask -- evidence-m0 --write`; `cargo run -p xtask -- evidence-m0`
+# verifies it offline and fails if it differs from the bundle the tree rebuilds. Do not hand-edit.
+
+[meta]
+schema = "fdcare.evidence_bundle/1"
+format = "FMT-EVIDBUNDLE-1"
+milestone = "M0"
+plan_part = "planning/plan_parts/P7_lead.md"
+criteria = 6
+claims_met = 1
+exit_ready = false
+environment = "906ebb885cf2bd5e38ee971557a39f40a999cc2c5f48e0402f35e83208fac112"
+digest = "43da3ad3430a1a4c6bfce1f641a8704e3e34fc77aa091b0ac78608042410f6ee"
+
+[[file]]
+path = "Cargo.lock"
+kind = "environment"
+blake3 = "0011e9dde18ad64aa4d79d48d276e555ba6812af75d8ff1ea1b097adddccc4b5"
+
+[[file]]
+path = "crates/fdcare-core/src/kernelctl.rs"
+kind = "schema"
+blake3 = "4a885e9afc7771f5cdd0f6fd1e2e5f429e76a682c0726499099825d3e6c50f9a"
+
+[[file]]
+path = "data/snapshots/week1/cas/blake3/05/0573697d642bb482fa7c1335ff445de6d8f9c6d672325fdb618e124f2ef3971b"
+kind = "source"
+blake3 = "0573697d642bb482fa7c1335ff445de6d8f9c6d672325fdb618e124f2ef3971b"
+
+[[file]]
+path = "data/snapshots/week1/cas/blake3/94/948491cfc27d8673d5644479810805963f1a06eb67edbc3f036e6cfabd392be2"
+kind = "source"
+blake3 = "948491cfc27d8673d5644479810805963f1a06eb67edbc3f036e6cfabd392be2"
+
+[[file]]
+path = "data/snapshots/week1/cas/blake3/95/95170b5f82d77a672a68d68fa4802b0a33e1f95309e7354f2b592b2f142661b0"
+kind = "source"
+blake3 = "95170b5f82d77a672a68d68fa4802b0a33e1f95309e7354f2b592b2f142661b0"
+
+[[file]]
+path = "data/snapshots/week1/cas/blake3/e5/e5ac2496519aa484bcfefa83e8d1a87a57baf2cde081704bffd53fd2bf7c4c1f"
+kind = "source"
+blake3 = "e5ac2496519aa484bcfefa83e8d1a87a57baf2cde081704bffd53fd2bf7c4c1f"
+
+[[file]]
+path = "data/snapshots/week1/cas/blake3/fb/fb4d7cb89c071fd83ae234e06e371e3e9fc7ef8c0cbd165f602004e9df64d342"
+kind = "source"
+blake3 = "fb4d7cb89c071fd83ae234e06e371e3e9fc7ef8c0cbd165f602004e9df64d342"
+
+[[file]]
+path = "data/snapshots/week1/manifests/1.01/2cffab2ff12a7ed635254da5cb877b55ca4d11ea04c557c96329ab274d145919.jsonl"
+kind = "source"
+blake3 = "853ae1ad1d303249e54a8e05fd1fde5de739636aa5e4de1f09df7105b1650ace"
+
+[[file]]
+path = "data/snapshots/week1/manifests/1.02/3031be5e14a889277346dacba2b8565f7d17d3a93632bb3bf73533baf7140ce5.jsonl"
+kind = "source"
+blake3 = "fceb3deba12217b50f84071780dd9dcf36105754f95e461fe57a124e0b9d2ae2"
+
+[[file]]
+path = "data/snapshots/week1/manifests/1.02/3acc847312ab16e0a5d1e4a036438c02c866bfe79b99b71df7287939758bdfe2.jsonl"
+kind = "source"
+blake3 = "a4bcb455ee51649c8f9a02d8e46f81fa96ef7a867f76235823ab58b8390ef5b6"
+
+[[file]]
+path = "data/snapshots/week1/manifests/1.03/442c9d20776343258f0bd9b5227fc6665b6a5044869eb21d6e34c571e063d098.jsonl"
+kind = "source"
+blake3 = "610837ee6f225a6b148f28769eb5ad775fae603d7df84394e02d47c2d7d75a61"
+
+[[file]]
+path = "data/snapshots/week1/manifests/1.22/1684940f064cb2e94ace1b4a0bb1b388ccd7790310e4e317216b582c83633f5c.jsonl"
+kind = "source"
+blake3 = "76cec5c19a230d4d887cc5db5bebc7c0f106379e77e6ca7c53541bb4646e65c9"
+
+[[file]]
+path = "data/snapshots/week1/manifests/2.04/e279959ed49f4cf9f1826937f52f7764221b33d5600ff76045dcecd3b0391c1e.jsonl"
+kind = "source"
+blake3 = "b04ce997cbc335a59592ff301655ae56c6a46425174044a94e52f089ce3cad28"
+
+[[file]]
+path = "data/snapshots/week1/manifests/3.03/d2d08eb6f78b4a939360b1d665be5debb81c9f044ca5ffd320802ac361c758ce.jsonl"
+kind = "source"
+blake3 = "bacab4bb145167c6d2e487aacb27e8e75e7ba95cd6a2b61276b859408c9a1717"
+
+[[file]]
+path = "data/snapshots/week1/manifests/7.02/f01df0b660fbad25fa5cc506b1f16107af87c39dda782a702b9a427ae1ef6c89.jsonl"
+kind = "source"
+blake3 = "ca513c725384152553180877c514b79b2171c181f8043984324f53c02c872740"
+
+[[file]]
+path = "data/snapshots/week1/snapshot_history.jsonl"
+kind = "source"
+blake3 = "2127cc60e50ca2b1482cdca0820c9c33a51048720e72ccb25324de47e8219fbc"
+
+[[file]]
+path = "data/snapshots/week1/week1_manifest.jsonl"
+kind = "source"
+blake3 = "f99d30ce90f3fbd1897badb7975573a0d750397e1092e1356c458e743d6a8ff0"
+
+[[file]]
+path = "data/snapshots/week1/week1_rows.jsonl"
+kind = "source"
+blake3 = "2127cc60e50ca2b1482cdca0820c9c33a51048720e72ccb25324de47e8219fbc"
+
+[[file]]
+path = "franken-stack.lock"
+kind = "environment"
+blake3 = "2e6873adf8a1a99c24b0b9b0ee770b137a4d08370e39490d18b7f0897d2ee5ed"
+
+[[file]]
+path = "gate_records/AUDIT-DECEDENT-GEN.toml"
+kind = "record"
+blake3 = "6171ad47523849cb440c6234f86791e1b50320974285339140f264f33ff25395"
+
+[[file]]
+path = "gate_records/AUDIT-TX-ROWS.toml"
+kind = "record"
+blake3 = "b022bffcebc17f3a2008a30019c1648d112bcf9a18fcad015d8d8b96cf1677bf"
+
+[[file]]
+path = "gate_records/GATE-ANCHOR-01.toml"
+kind = "record"
+blake3 = "d3c8512c1e6b2d656e0ec6c8b1f87d46cd1f6735fba62318f0e2b5c04ebb905c"
+
+[[file]]
+path = "gate_records/GATE-AS-RUN-01-features.toml"
+kind = "record"
+blake3 = "3964dc9f88f065a4f530be8a72c6f455b3a256e2274a3d4d15c876f8116df938"
+
+[[file]]
+path = "gate_records/GATE-AS-RUN-01.toml"
+kind = "record"
+blake3 = "bf5996b6e768f65adc2eb3f7f708bbb36ccbdf6f053b411bf3fe2147efb99047"
+
+[[file]]
+path = "gate_records/GATE-AS-SEC-01.toml"
+kind = "record"
+blake3 = "f1a73bd17083030a4944344effd40076ee8e677708f10527c702248a0a768284"
+
+[[file]]
+path = "gate_records/GATE-CLAIM-01.toml"
+kind = "record"
+blake3 = "7dc9be148c552b6800e1910141cf5922f0137da26e280f231c0549b2e6fd7fd9"
+
+[[file]]
+path = "gate_records/GATE-CONTRACT-01.toml"
+kind = "record"
+blake3 = "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271"
+
+[[file]]
+path = "gate_records/GATE-CUSTODY-00.toml"
+kind = "record"
+blake3 = "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a"
+
+[[file]]
+path = "gate_records/GATE-DOCSCHEMA-01.toml"
+kind = "record"
+blake3 = "a3880515cae9be074973e5b78566b498d6a16ba160b7faeb397db50fc995f47c"
+
+[[file]]
+path = "gate_records/GATE-ENV-DC-01.toml"
+kind = "record"
+blake3 = "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94"
+
+[[file]]
+path = "gate_records/GATE-LAW-VERIFIER-00.toml"
+kind = "record"
+blake3 = "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70"
+
+[[file]]
+path = "gate_records/GATE-LAYER-01.toml"
+kind = "record"
+blake3 = "ca695ac6603ca1c56f48df7753135b616c01a25dd48160f11bb581659eb705c5"
+
+[[file]]
+path = "gate_records/GATE-LEDGER-01.toml"
+kind = "record"
+blake3 = "71a5fcc09e778afe26bf9059d75817ebcc7e9103f0ae05a2aea6f0942f8ca481"
+
+[[file]]
+path = "gate_records/GATE-LIFT-01.toml"
+kind = "record"
+blake3 = "97bb70a8818313571fb36371bd965c702c34625fe218ab8f45accd1f8b032aa3"
+
+[[file]]
+path = "gate_records/GATE-PARITY-DC-01.toml"
+kind = "record"
+blake3 = "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2"
+
+[[file]]
+path = "gate_records/GATE-PIN-BUMP.toml"
+kind = "record"
+blake3 = "8b093664a034ad8ff4555c7206626f6e5dac74ea61ddad78d03be48528a83f23"
+
+[[file]]
+path = "gate_records/GATE-REG-01.toml"
+kind = "record"
+blake3 = "88bf3b7b0a953bc3933488956506fe7250a8c40a3edec4a887c72ea763b8c2a2"
+
+[[file]]
+path = "gate_records/GATE-RESERVED-01.toml"
+kind = "record"
+blake3 = "25a32e88fc6a4fd1690ed353639986afc18157c7de12d667cd8b13d113abc32c"
+
+[[file]]
+path = "gate_records/GATE-SCALAR-01.toml"
+kind = "record"
+blake3 = "9b70bfe983d52b9efc6a2a437c1f9a44e2b33dd42196f76b0e61309ffd8051bc"
+
+[[file]]
+path = "gate_records/GATE-SCOPE-01.toml"
+kind = "record"
+blake3 = "b71364f82f0a24db9b20b1413b1ddaffcd01aacb0ec3cb19c35027275f7cd410"
+
+[[file]]
+path = "gate_records/GATE-SCORE-01.toml"
+kind = "record"
+blake3 = "9b977a40851d802d3ff5dc7a8bda22f9cc212ff0b40c473257416dc4154f363f"
+
+[[file]]
+path = "gate_records/GATE-SUB-01.toml"
+kind = "record"
+blake3 = "db0830523b1ef90ce3ede978566018f6cdc5529e3c760cb0c5642983f150e8f2"
+
+[[file]]
+path = "gate_records/GATE-TAPE-01.toml"
+kind = "record"
+blake3 = "55f6e7667f25a2ad783136ae4ca23e92f4294f31232bc5f6859dcf4af3973ee0"
+
+[[file]]
+path = "gate_records/GATE-TIME-01.toml"
+kind = "record"
+blake3 = "a01ab62a454b45eee593a8c09377f6b4ca491dfd237efd40b269e994d279a511"
+
+[[file]]
+path = "goldens/formats/manifest.toml"
+kind = "schema"
+blake3 = "dae91584c90929315dc9d2a75951e3b7ebb12cf19b0635a02cc4179b5e20cddc"
+
+[[file]]
+path = "planning/plan_parts/P7_lead.md"
+kind = "plan"
+blake3 = "e4408a6147e35aabc27af7f7b0401837e0c05fc6870fbfdb4ac0e367d7a5ad9d"
+
+[[file]]
+path = "registries/allowlist.toml"
+kind = "schema"
+blake3 = "6595e6a55e74a64ea9f5b73f16a3346031c2c216a6641dcb287a154eeb3c4c13"
+
+[[file]]
+path = "registries/formats.toml"
+kind = "schema"
+blake3 = "4acb2640b2f655a0f8d68f4f82cdda42e5e4918f0daa300aa4365ab153c25f3c"
+
+[[file]]
+path = "registries/kernels.toml"
+kind = "schema"
+blake3 = "a8432da00b56c20c6d1c3ceef87b8518e0d8a95f3ac3959006019c9aacd1489f"
+
+[[file]]
+path = "registries/no_claim_words.toml"
+kind = "schema"
+blake3 = "073de382751fc17f6293b9d402a237f5c556e833816787b81a5c9141675273d5"
+
+[[file]]
+path = "registries/verbs.toml"
+kind = "schema"
+blake3 = "1dbc5010cd96fba1be7ca97e3996128d0adea58701d490cd99869e0da69a6cdc"
+
+[[file]]
+path = "rust-toolchain.toml"
+kind = "environment"
+blake3 = "76465cc1035f1efd535bd36cf20b8e3f66a8bb26a66bcfc68d9fb36e48b3596f"
+
+[[script]]
+record = "AUDIT-DECEDENT-GEN"
+path = "gate_records/AUDIT-DECEDENT-GEN.toml"
+command = "cargo clippy -j 1 -p fdcare-sealer --all-targets -- -D warnings && cargo test -j 1 -p fdcare-sealer"
+command_blake3 = "f621f00a25f7bbb8ba182dc5e98dd0dafee90d1f51714e94d15298801bafbd34"
+log_path = "target/test-logs/decedent-gen.jsonl"
+
+[[script]]
+record = "AUDIT-TX-ROWS"
+path = "gate_records/AUDIT-TX-ROWS.toml"
+command = "cargo clippy -j 1 -p fdcare-law --all-targets -- -D warnings && cargo test -j 1 -p fdcare-law && cargo test -j 1 -p xtask"
+command_blake3 = "d3da19fce60ee6a07063feb0aceda433168aeef07e7ab851ef5474e83bd30274"
+log_path = "target/test-logs/tx-rows.jsonl"
+
+[[script]]
+record = "GATE-ANCHOR-01"
+path = "gate_records/GATE-ANCHOR-01.toml"
+command = "cargo test -j 1 -p fdcare-ledger && cargo test -j 1 -p fdcare-cli && cargo test -j 1 -p xtask --test anchor_e2e"
+command_blake3 = "c7ca2b0e89ba1d38c923b70708e296e3609a32864cbef1194c8a08b129a17e70"
+log_path = "target/test-logs/anchor.jsonl"
+
+[[script]]
+record = "GATE-AS-RUN-01"
+path = "gate_records/GATE-AS-RUN-01-features.toml"
+command = "xtask check-features --json && xtask e2e check-features && xtask e2e --replay check-features"
+command_blake3 = "064083f03d85c45def845dcb347c13c5fe13045d15ab13826389db87ea3ef6cb"
+log_path = "target/test-logs/check-features.jsonl"
+
+[[script]]
+record = "GATE-AS-RUN-01"
+path = "gate_records/GATE-AS-RUN-01.toml"
+command = "xtask lab-run --suite a1 --seeds 0..999 && xtask lab-run --suite a2 --seeds 0..999 && xtask lab-run --suite b --seeds 0..999"
+command_blake3 = "236447a4783f410dd42648c4fe03f6eab48ec77311bde1f9fa4ab587d265b54f"
+log_path = "target/test-logs/lab-a1.jsonl"
+
+[[script]]
+record = "GATE-AS-SEC-01"
+path = "gate_records/GATE-AS-SEC-01.toml"
+command = "cargo test -p fdcare-runtime"
+command_blake3 = "9cd5bd686bfa604bf790ed9a6f2513dc8b876d02bf3ae0656e5d3b696d1572bc"
+log_path = "target/test-logs/as-sec.jsonl"
+
+[[script]]
+record = "GATE-CLAIM-01"
+path = "gate_records/GATE-CLAIM-01.toml"
+command = "cargo clippy -j 1 -p fdcare-claim --all-targets -- -D warnings && cargo test -j 1 -p fdcare-claim"
+command_blake3 = "3034248e473c523d32b2c83686255f23fa105def3d4f44a671eef9031c63720e"
+log_path = "target/test-logs/claim-laws.jsonl"
+
+[[script]]
+record = "GATE-CONTRACT-01"
+path = "gate_records/GATE-CONTRACT-01.toml"
+command = "cargo run -p xtask -- check-contracts && cargo run -p xtask -- e2e scope-checks"
+command_blake3 = "5bf1fb84675e18735953fc1b62127a5d1d1fa9dd62f6da8cb482539906ce8117"
+log_path = "target/test-logs/scope-checks.jsonl"
+
+[[script]]
+record = "GATE-CUSTODY-00"
+path = "gate_records/GATE-CUSTODY-00.toml"
+command = "cargo test -j 1 -p fdcare-world --lib custody:: && cargo test -j 1 -p fdcare-world --doc custody && cargo test -j 1 -p fdcare-world --test gate_custody_00"
+command_blake3 = "f0d27ce30ae81c32858a3c6c9f5db3ed8334bd898b71276ec66c1943fb4cc12e"
+log_path = "target/test-logs/custody-00.jsonl"
+
+[[script]]
+record = "GATE-DOCSCHEMA-01"
+path = "gate_records/GATE-DOCSCHEMA-01.toml"
+command = "cargo run -p xtask -- docschema && cargo test -p xtask --lib docschema:: && cargo test -p fdcare-core --doc"
+command_blake3 = "2bee1e11bbc1cf7208ad7cfa7597558ff1e6d9b1e69736c200a25e68fcd43e5d"
+log_path = "target/test-logs/docschema.jsonl"
+
+[[script]]
+record = "GATE-ENV-DC-01"
+path = "gate_records/GATE-ENV-DC-01.toml"
+command = "cargo clippy -j 1 -p fdcare-claim --all-targets -- -D warnings && cargo test -j 1 -p fdcare-claim --lib && cargo test -j 1 -p fdcare-claim --doc envelope && cargo clippy -j 1 -p fdcare-cli --all-targets -- -D warnings && cargo test -j 1 -p fdcare-cli && cargo clippy -j 1 -p xtask --all-targets --no-deps -- -D warnings && cargo test -j 1 -p xtask --lib envelopes:: && cargo test -j 1 -p xtask --test check_envelopes_e2e && cargo test -j 1 -p xtask --lib registries:: && cargo test -j 1 -p xtask --lib scope:: && cargo test -j 1 -p xtask --lib refusals:: && cargo test -j 1 -p xtask --lib features::"
+command_blake3 = "f4d2c8635d368506459f95c64c72f3a6f1cbf425db599f33a623089846a1f55b"
+log_path = "target/test-logs/check-envelopes.jsonl"
+
+[[script]]
+record = "GATE-LAW-VERIFIER-00"
+path = "gate_records/GATE-LAW-VERIFIER-00.toml"
+command = "cargo run -p xtask -- check-verifier-route"
+command_blake3 = "72e2ddca534eff104ff15fa99a84cdd6ee508b1fb61ab26d1fc44bb9bb2174f5"
+log_path = "target/test-logs/verifier-route.jsonl"
+
+[[script]]
+record = "GATE-LAYER-01"
+path = "gate_records/GATE-LAYER-01.toml"
+command = "cargo run -p xtask -- check-layers && cargo run -p xtask -- check-seals && cargo run -p xtask -- e2e scope-checks"
+command_blake3 = "cae0b3e5860227177db11f28cbb7ad248292e9e0ea5b541aa6f1ec355a0fc961"
+log_path = "target/test-logs/scope-checks.jsonl"
+
+[[script]]
+record = "GATE-LEDGER-01"
+path = "gate_records/GATE-LEDGER-01.toml"
+command = "cargo clippy -j 1 -p fdcare-ledger --all-targets -- -D warnings && cargo test -j 1 -p fdcare-ledger"
+command_blake3 = "b048133c701ca9f65a3db67e33ad6755d30ea8e36ab45c70cfc80781ba7e1f77"
+log_path = "target/test-logs/ledger-replay.jsonl"
+
+[[script]]
+record = "GATE-LIFT-01"
+path = "gate_records/GATE-LIFT-01.toml"
+command = "cargo run -p xtask -- check-lifts && cargo test -j 1 -p fdcare-core --test lifts_l02_l04_golden --test l01_blake3_golden && cargo test -j 1 -p fdcare-claim --test l05_lift_golden"
+command_blake3 = "aea5df75de8e8d1f6019c5cd7a954a0e31681eac7c1649541628142861692c17"
+log_path = "target/test-logs/lift-check.jsonl"
+
+[[script]]
+record = "GATE-PARITY-DC-01"
+path = "gate_records/GATE-PARITY-DC-01.toml"
+command = "cargo clippy -j 1 -p fdcare-cli --all-targets -- -D warnings && cargo test -j 1 -p fdcare-cli && cargo clippy -j 1 -p xtask --all-targets -- -D warnings && cargo test -j 1 -p xtask --test cli_parity_e2e --test refusals_e2e --test check_envelopes_e2e --test formats_freeze_e2e --test wp05_m0_e2e"
+command_blake3 = "f4ad0bdaf9bc6ec78a5eadc1f6bfcd2cc49b7d8eb55914a085c01ddb07d6a7cb"
+log_path = "target/test-logs/cli-parity.jsonl"
+
+[[script]]
+record = "GATE-PIN-BUMP"
+path = "gate_records/GATE-PIN-BUMP.toml"
+command = "cargo run -p xtask -- stack pin-bump-dry-run"
+command_blake3 = "7cc249a13d74b327ecd62dd9ae007f671f113464574370d86adb88d7e186522b"
+log_path = "target/test-logs/stack-drift.jsonl"
+
+[[script]]
+record = "GATE-REG-01"
+path = "gate_records/GATE-REG-01.toml"
+command = "cargo test -j 1 -p fdcare-core && cargo test -j 1 -p fdcare-claim && cargo test -j 1 -p fdcare-cli && cargo test -j 1 -p xtask --test refusals_e2e --test cli_parity_e2e"
+command_blake3 = "3f534b7251226ccf888c5dbf001afc21ec8e5e1cab8eb61be9b2ad9fbb8b3206"
+log_path = "target/test-logs/why.jsonl"
+
+[[script]]
+record = "GATE-RESERVED-01"
+path = "gate_records/GATE-RESERVED-01.toml"
+command = "cargo test -j 1 -p fdcare-core --lib acts && cargo test -j 1 -p fdcare-core --doc acts && cargo test -j 1 -p fdcare-world --test gate_reserved_01 && cargo test -j 1 -p fdcare-law && cargo test -j 1 -p fdcare-law --doc && cargo test -j 1 -p xtask reserved_acts"
+command_blake3 = "8c162aae76ae908906d4a017d7d1ca9cb7eb5273e68b5ca9fd50257543e5056b"
+log_path = "target/test-logs/reserved-acts.jsonl"
+
+[[script]]
+record = "GATE-SCALAR-01"
+path = "gate_records/GATE-SCALAR-01.toml"
+command = "cargo clippy -j 1 -p fdcare-ledger --all-targets -- -D warnings && cargo test -j 1 -p fdcare-ledger --lib scalar --test gate_scalar_01 && rch exec --worker vmi1152480 --job --result-dir target/aarch64-darwin-bin -- cargo zigbuild -j 1 --tests -p fdcare-ledger --target aarch64-apple-darwin && FDCARE_REPO_ROOT=$PWD ./target/aarch64-darwin-bin/gate_scalar_01-test && cargo test -j 1 -p xtask --test scalar_gate_e2e"
+command_blake3 = "a79620ae1759263094dcf7cacc57e500774f499b7d766fff8e621d4430cec194"
+log_path = "target/test-logs/scalar-goldens.jsonl"
+
+[[script]]
+record = "GATE-SCOPE-01"
+path = "gate_records/GATE-SCOPE-01.toml"
+command = "cargo run -p xtask -- check-allowlist && cargo run -p xtask -- check-registry-owners && cargo run -p xtask -- e2e scope-checks"
+command_blake3 = "f3bf2467d6e7930d87f157ebb8ea90d2c74163960c9826ab22497eb1fb5fe0f9"
+log_path = "target/test-logs/scope-checks.jsonl"
+
+[[script]]
+record = "GATE-SCORE-01"
+path = "gate_records/GATE-SCORE-01.toml"
+command = "cargo test -j 1 -p fdcare-ledger --lib score:: && cargo test -j 1 -p fdcare-ledger --doc score && cargo test -j 1 -p fdcare-ledger --test gate_score_01"
+command_blake3 = "5092d359e9f743fff2231f4e41e7aa6bab2c3de15be9f6f5d1bf9f14c2f1b14e"
+log_path = "target/test-logs/score-01.jsonl"
+
+[[script]]
+record = "GATE-SUB-01"
+path = "gate_records/GATE-SUB-01.toml"
+command = "cargo run -p xtask -- check-closure && cargo-deny --offline check bans licenses sources"
+command_blake3 = "cf8a8b8b2e1b7d6a57280d1887275ab56dba3895a7011ea73a850c356abda1e5"
+log_path = "target/test-logs/sub-01.jsonl"
+
+[[script]]
+record = "GATE-TAPE-01"
+path = "gate_records/GATE-TAPE-01.toml"
+command = "cargo clippy -j 1 -p fdcare-ledger --all-targets -- -D warnings && cargo test -j 1 -p fdcare-ledger && cargo test -j 1 -p xtask --test tape_register_e2e && cargo clippy -j 1 --manifest-path closures/ingest/Cargo.toml --all-targets -- -D warnings && cargo test -j 1 --manifest-path closures/ingest/Cargo.toml && cargo test -j 1 -p xtask --test snapshot_day1_e2e"
+command_blake3 = "ff3857a9371ff0a80e1157d920fe503ecc4bdbddd333a9e1bf9ef226b79e6044"
+log_path = "target/test-logs/tape-register.jsonl"
+
+[[script]]
+record = "GATE-TIME-01"
+path = "gate_records/GATE-TIME-01.toml"
+command = "cargo test -j 1 -p fdcare-core --test gate_time_01 && cargo test -j 1 -p fdcare-core --test audit_constants"
+command_blake3 = "d52ed72e28154d2276dcdb3248156eea257e6b67c8ee01e229b2e48f40927188"
+log_path = "target/test-logs/time-clocks.jsonl"
+
+[[open]]
+id = "EXIT-M0-1"
+criterion = "Every gate in the table passes with a record."
+evidence = [
+    "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a",
+    "25a32e88fc6a4fd1690ed353639986afc18157c7de12d667cd8b13d113abc32c",
+    "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
+    "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
+    "3964dc9f88f065a4f530be8a72c6f455b3a256e2274a3d4d15c876f8116df938",
+    "55f6e7667f25a2ad783136ae4ca23e92f4294f31232bc5f6859dcf4af3973ee0",
+    "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70",
+    "71a5fcc09e778afe26bf9059d75817ebcc7e9103f0ae05a2aea6f0942f8ca481",
+    "7dc9be148c552b6800e1910141cf5922f0137da26e280f231c0549b2e6fd7fd9",
+    "88bf3b7b0a953bc3933488956506fe7250a8c40a3edec4a887c72ea763b8c2a2",
+    "8b093664a034ad8ff4555c7206626f6e5dac74ea61ddad78d03be48528a83f23",
+    "97bb70a8818313571fb36371bd965c702c34625fe218ab8f45accd1f8b032aa3",
+    "9b70bfe983d52b9efc6a2a437c1f9a44e2b33dd42196f76b0e61309ffd8051bc",
+    "9b977a40851d802d3ff5dc7a8bda22f9cc212ff0b40c473257416dc4154f363f",
+    "a01ab62a454b45eee593a8c09377f6b4ca491dfd237efd40b269e994d279a511",
+    "a3880515cae9be074973e5b78566b498d6a16ba160b7faeb397db50fc995f47c",
+    "b71364f82f0a24db9b20b1413b1ddaffcd01aacb0ec3cb19c35027275f7cd410",
+    "bf5996b6e768f65adc2eb3f7f708bbb36ccbdf6f053b411bf3fe2147efb99047",
+    "ca695ac6603ca1c56f48df7753135b616c01a25dd48160f11bb581659eb705c5",
+    "d3c8512c1e6b2d656e0ec6c8b1f87d46cd1f6735fba62318f0e2b5c04ebb905c",
+    "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
+    "db0830523b1ef90ce3ede978566018f6cdc5529e3c760cb0c5642983f150e8f2",
+    "e4408a6147e35aabc27af7f7b0401837e0c05fc6870fbfdb4ac0e367d7a5ad9d",
+    "f1a73bd17083030a4944344effd40076ee8e677708f10527c702248a0a768284",
+]
+missing = [
+    "GATE-TOOLCHAIN-01: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-UNIT-01: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-TAPE-01: gate_records/GATE-TAPE-01.toml leaves clauses b, c, g open",
+    "GATE-DATA-01: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-DATA-02: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-PUB-01: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-ATLAS-00: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-DEMAND-00: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-OPS-01: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-SEAL-01: no M0 record in gate_records/ (§39.2 gate table)",
+]
+
+[[open]]
+id = "EXIT-M0-2"
+criterion = "The §12.4 formats are frozen with golden vectors (ADR-LEDGER-03)."
+evidence = [
+    "4acb2640b2f655a0f8d68f4f82cdda42e5e4918f0daa300aa4365ab153c25f3c",
+    "dae91584c90929315dc9d2a75951e3b7ebb12cf19b0635a02cc4179b5e20cddc",
+]
+missing = [
+    "FMT-LINEAGE-1: freeze_status pending in registries/formats.toml (owning bead BD-223)",
+    "FMT-TERMS-1: freeze_status pending in registries/formats.toml (owning bead BD-223)",
+    "FMT-ISSUER-MIRROR-1: freeze_status pending in registries/formats.toml (owning bead BD-040)",
+    "FMT-ASSETBASE-CORE-1: freeze_status pending in registries/formats.toml (owning bead BD-043)",
+    "FMT-ASSETBASE-ODBL-1: freeze_status pending in registries/formats.toml (owning bead BD-043)",
+    "FMT-ATLAS-2: freeze_status pending in registries/formats.toml (owning bead BD-044)",
+    "FMT-CLOSURE-1: freeze_status pending in registries/formats.toml (owning bead BD-225)",
+    "FMT-TRUSTBASE-1: freeze_status pending in registries/formats.toml (owning bead BD-064)",
+]
+
+[[open]]
+id = "EXIT-M0-3"
+criterion = "`fdcare robot-docs` and `fdcare capabilities` describe every M0 verb, and a fresh shell binds a Sim world with `fdcare world open`."
+evidence = [
+    "1dbc5010cd96fba1be7ca97e3996128d0adea58701d490cd99869e0da69a6cdc",
+    "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
+    "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
+]
+missing = [
+    "E2E-ORIENTATION-M0: no M0 record in gate_records/ (e2e:orientation-m0, BD-056)",
+    "E2E-WORLD-BINDING: no M0 record in gate_records/ (e2e:world-binding, BD-057)",
+]
+
+[[open]]
+id = "EXIT-M0-4"
+criterion = "The verifier route, OPEN-DET-2's `isas` entry and the M0 owner rulings are recorded."
+evidence = [
+    "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70",
+    "a8432da00b56c20c6d1c3ceef87b8518e0d8a95f3ac3959006019c9aacd1489f",
+]
+missing = [
+    "AUDIT-OWNER-M0: no M0 record in gate_records/ (audit:owner-m0, BD-018)",
+]
+
+[[claim]]
+id = "EXIT-M0-5"
+criterion = "The M1 allowlist row is drafted and planted negatives fail against it."
+status = "SourceInspected"
+evidence = [
+    "6595e6a55e74a64ea9f5b73f16a3346031c2c216a6641dcb287a154eeb3c4c13",
+    "b71364f82f0a24db9b20b1413b1ddaffcd01aacb0ec3cb19c35027275f7cd410",
+]
+
+[[open]]
+id = "EXIT-M0-6"
+criterion = "Trace v0 replays, labelled a demonstration, and the M0 evidence bundle is filed (§39.1)."
+evidence = []
+missing = [
+    "E2E-SKELETON-M0: no M0 record in gate_records/ (e2e:skeleton-m0, BD-226)",
+]

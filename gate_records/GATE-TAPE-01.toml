@@ -8,6 +8,11 @@ owner = "§10.8"
 bead = "fdc-program-upi.1.35,fdc-program-upi.1.10"
 effect = "Blocks (M0 clauses (a), (d), (e), (f): week-1 live snapshot manifest + seven-lane tape manifest, paused StatCan Stale rendering, zero eligible after/overlapping cutoff, and all 6 fault hooks + terms-drift quarantine)"
 outcome = "Passed"
+# Clauses this record does not attest (plan §10.8): (b) >= 3 witnessed monthly WONDER batches and (c) one SCI
+# KPI-vector registration need operator-run captures (BD-003); (g)'s early-release, delayed-pull, tampered-token
+# and overlapping-interval fixtures are not recorded here. The M0 evidence bundle keeps GATE-TAPE-01 open until
+# a record attests them.
+clauses_open = ["b", "c", "g"]
 command = "cargo clippy -j 1 -p fdcare-ledger --all-targets -- -D warnings && cargo test -j 1 -p fdcare-ledger && cargo test -j 1 -p xtask --test tape_register_e2e && cargo clippy -j 1 --manifest-path closures/ingest/Cargo.toml --all-targets -- -D warnings && cargo test -j 1 --manifest-path closures/ingest/Cargo.toml && cargo test -j 1 -p xtask --test snapshot_day1_e2e"
 log_path = "target/test-logs/tape-register.jsonl"
 snapshot_log_path = "target/test-logs/snapshot-day1.jsonl"
