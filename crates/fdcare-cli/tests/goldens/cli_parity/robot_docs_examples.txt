@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=13 verbs_digest=b90e391d1a8c018a79f235664a00a753a510d99c92b26c67c23b20418375323d)
+fdcare robot-docs examples (active_verbs=15 verbs_digest=4f6143392288fd95fda8775935bbd8d9bac7f2f02b331fb51da4ac274c3e262b)
 [doctor] Inspect substrate, anchor separation, and component health.
   $ fdcare doctor --component anchor --json
   $ fdcare doctor --component anchor --remote /path/to/anchors.git --json
@@ -47,3 +47,9 @@ fdcare robot-docs examples (active_verbs=13 verbs_digest=b90e391d1a8c018a79f2356
 [world show] Show the selected world, binding source, data digest, and lane.
   $ fdcare world show --json
   avoid: omitting --json when scripting `world show`
+[tape show] Display vintage tape captures for a forecast lane.
+  $ fdcare tape show --json
+  avoid: omitting --json when scripting `tape show`
+[tape status] Check vintage tape freshness and paused-source state.
+  $ fdcare tape status --json
+  avoid: omitting --json when scripting `tape status`

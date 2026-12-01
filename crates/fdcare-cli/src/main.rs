@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod capabilities;
+mod tape_read;
 mod world_cli;
 
 use std::collections::BTreeMap;
@@ -90,6 +91,9 @@ impl CliEnv {
         let mut vars = BTreeMap::new();
         for key in ANCHOR_CREDENTIAL_ENV_VARS.iter().copied().chain([
             "FDCARE_ANCHOR_REMOTE",
+            "FDCARE_STORE_ROOT",
+            "FDCARE_STORE_KEYS",
+            "FDCARE_TENANT",
             "FDCARE_WORLD_ID",
             "FDCARE_WORLD",
             "FDCARE_WORLD_CATALOG",
@@ -218,6 +222,7 @@ struct ParsedArgs {
     world_catalog: fdcare_world::binding::WorldCatalog,
     component: Option<String>,
     remote: Option<String>,
+    source: Option<String>,
     limit: Option<String>,
     cursor: Option<String>,
     /// All flags passed on the command line (including unknown flags) for post-resolution audit.
@@ -238,6 +243,7 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
         world_catalog: Default::default(),
         component: None,
         remote: None,
+        source: None,
         limit: None,
         cursor: None,
         passed_flags: Vec::new(),
@@ -281,6 +287,17 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                 }
                 parsed.explicit_world = Some(args[i + 1].clone());
                 i += 2;
+            }
+            "--source" => {
+                parsed.passed_flags.push("--source".to_owned());
+                if let Some(value) = args.get(i + 1).filter(|v| !v.starts_with('-')) {
+                    parsed.source = Some(value.clone());
+                    i += 2;
+                } else {
+                    parsed.missing_value_flag =
+                        Some(("--source", "--source requires a source identifier"));
+                    break;
+                }
             }
             "--component" => {
                 parsed.passed_flags.push("--component".to_owned());
@@ -326,10 +343,15 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                 parsed.cursor = Some(args[i + 1].clone());
                 i += 2;
             }
-            other if other.starts_with("--limit=") || other.starts_with("--cursor=") => {
+            other
+                if other.starts_with("--source=")
+                    || other.starts_with("--limit=")
+                    || other.starts_with("--cursor=") =>
+            {
                 let (flag, value) = other.split_once('=').expect("matched a value flag");
                 parsed.passed_flags.push(flag.to_owned());
                 match flag {
+                    "--source" => parsed.source = Some(value.to_owned()),
                     "--limit" => parsed.limit = Some(value.to_owned()),
                     _ => parsed.cursor = Some(value.to_owned()),
                 }
@@ -600,6 +622,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-doctor" => Some(handle_doctor),
         "verb-capabilities" => Some(capabilities::handle),
         "verb-world-list" | "verb-world-open" | "verb-world-show" => Some(world_cli::handle_world),
+        "verb-tape-show" | "verb-tape-status" => Some(tape_read::handle),
         _ => None,
     }
 }

@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=b90e391d1a8c)
+fdcare (M0 CLI surface; verbs_digest=4f6143392288)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -17,6 +17,8 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   ledger head      Read current verified ledger cell heads and anchor digests.
   key show         Inspect public verification key metadata and lifecycle status.
   world show       Show the selected world, binding source, data digest, and lane.
+  tape show        Display vintage tape captures for a forecast lane.
+  tape status      Check vintage tape freshness and paused-source state.
 
 GLOBAL OPTIONS:
   --json            Emit sealed FMT-ENV-1 JSON envelope

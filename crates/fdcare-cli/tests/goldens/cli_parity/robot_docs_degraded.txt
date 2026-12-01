@@ -1,4 +1,4 @@
-fdcare robot-docs degraded (verbs_digest=b90e391d1a8c018a79f235664a00a753a510d99c92b26c67c23b20418375323d)
+fdcare robot-docs degraded (verbs_digest=4f6143392288fd95fda8775935bbd8d9bac7f2f02b331fb51da4ac274c3e262b)
 DEGRADED & RECOVERY MODES:
   exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
   exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.
@@ -8,3 +8,5 @@ ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
   doctor           Inspect substrate, anchor separation, and component health.
   ledger head      Read current verified ledger cell heads and anchor digests.
   key show         Inspect public verification key metadata and lifecycle status.
+  tape show        Display vintage tape captures for a forecast lane.
+  tape status      Check vintage tape freshness and paused-source state.

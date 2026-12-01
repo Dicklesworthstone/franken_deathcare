@@ -74,6 +74,24 @@
     (`fuzz:fmt-env-1`, registered in `registries/formats.toml`).
 - **Determinism class:** `Exact` deterministic serialization for identical invocation outputs and envelope digests.
 
+### Reading vintage captures
+
+The operator provisions a world/tenant partition with `FilesystemStore::create` and appends
+ingest captures to `CELL-TAPE`. For `fdcare tape status` and `fdcare tape show`, select the
+cataloged world with `--world`, set `FDCARE_TENANT` to its tenant ID, and set
+`FDCARE_STORE_ROOT` to the absolute store base. `FDCARE_STORE_KEYS` names a separate
+operator-protected TOML file by absolute path. Its top-level entries map each provisioned
+cell slug to its 64-hex-digit MAC key. The read-only store authenticates that exact key set,
+partition identity, committed head, records and referenced capture bodies.
+
+`fdcare tape status --source statcan-13-10-0768 --json` reports freshness at the current UTC
+time. Set `SOURCE_DATE_EPOCH` to Unix seconds for reproducible reads. A selected stale or
+empty lane gives exit 4 with its status and a sealed envelope. `fdcare tape show --source
+cdc-wonder-1.02 --limit 10 --json` returns captures for both residence and occurrence lanes
+in ledger order. Pass the returned `page.next_cursor` to `--cursor` with the same world,
+tenant and source to continue. Captures carry vintage, snapshot identity and content,
+terms, endpoint and manifest digests.
+
 ## Invariants and Guards
 
 - **INV-ENV-1 / INV-P6 / §S12 (`G-ENV-1`):** All twelve hard-false envelope flags (`execution_authorized`,
@@ -136,15 +154,15 @@
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`).
-- **Consume rows:** None at M0 (uses std + workspace `fdcare-core` / `fdcare-claim` / `fdcare-runtime`).
+- **Consume rows:** None at M0 (uses std and the workspace core, claim, world, ledger and runtime crates).
 - **Lifts:** None.
 
 ## Verbs and Gates
 
-- **Verbs (M0 active in `registries/verbs.toml`):** 12 active M0 rows (`why` [aliases `explain`, `refusal explain`],
-  `robot-docs` [all 12 §28.5 topics], `completions` [`bash`/`zsh`/`fish`], `doctor` [`--component anchor`], plus 8
-  seed rows whose real handlers wire in BD-056/BD-057/BD-060/BD-061 and refuse `524` until wired); 111 `proposed`
-  M0–M3 rows declared for `GATE-REG-01` `fix_cmd` validation and refused `524`.
+- `fdcare capabilities --json` lists each admitted row and whether the binary has a handler.
+  Operators can discover, open and inspect configured Sim worlds and inspect their authenticated vintage tapes.
+  The active registry generates help, completions and robot docs. Proposed verbs and admitted rows awaiting
+  handlers return `524`.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01` (`e2e:why`,
   `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`e2e:anchor`, `target/test-logs/anchor.jsonl`), `GATE-PARITY-DC-01`
   (`e2e:cli-parity`, `target/test-logs/cli-parity.jsonl`), `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`.

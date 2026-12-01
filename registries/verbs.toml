@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "b90e391d1a8c018a79f235664a00a753a510d99c92b26c67c23b20418375323d"
+digest = "4f6143392288fd95fda8775935bbd8d9bac7f2f02b331fb51da4ac274c3e262b"
 
 [[verb]]
 id = "verb-doctor"
@@ -807,23 +807,23 @@ output_schema = "FMT-ENV-1"
 id_discovery = []
 latency = "instant"
 default_timeout_s = 5
-pagination = false
+pagination = true
 batch_stdin = false
-refusals = [230, 234, 325, 346, 524]
+refusals = [230, 231, 232, 233, 234, 235, 244, 248, 308, 325, 345, 346, 524]
 exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--source", "--json", "--world"]
+flags = ["--limit", "--cursor", "--source", "--json", "--world"]
 summary = "Display vintage tape captures for a forecast lane."
 examples = ["fdcare tape show --json"]
 mistakes = ["omitting --json when scripting `tape show`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "forecast", profile = "default" }
 bead = "BD-061"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-tape-status"
@@ -841,7 +841,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [230, 234, 325, 346, 524]
+refusals = [230, 231, 232, 233, 234, 235, 244, 248, 308, 325, 345, 346, 524]
 exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -855,7 +855,7 @@ mistakes = ["omitting --json when scripting `tape status`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "forecast", profile = "default" }
 bead = "BD-061"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-forecast-ledger"

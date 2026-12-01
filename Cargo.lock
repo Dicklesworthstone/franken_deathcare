@@ -477,6 +477,7 @@ version = "0.1.0"
 dependencies = [
  "fdcare-claim",
  "fdcare-core",
+ "fdcare-ledger",
  "fdcare-runtime",
  "fdcare-world",
 ]

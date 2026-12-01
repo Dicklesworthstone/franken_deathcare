@@ -1305,8 +1305,8 @@ pub struct TapeRegistry {
     entries_by_id: BTreeMap<TapeEntryId, CommittedTapeEntry>,
     /// Keyed by `(lane, vintage, snapshot)` -> committed entry id (enforces append-only immutability).
     entries_by_lvs: BTreeMap<(LaneId, VintageRef, SnapshotId), TapeEntryId>,
-    /// Ordered history of committed entry ids per lane.
-    entries_by_lane: BTreeMap<LaneId, Vec<TapeEntryId>>,
+    /// Ordered (ledger sequence, entry id) history per lane, including gaps for other records.
+    entries_by_lane: BTreeMap<LaneId, Vec<(u64, TapeEntryId)>>,
     /// First-capture entry id per `(lane, vintage)` (`G-TAPE`: only first capture scores `First`).
     first_capture: BTreeMap<(LaneId, VintageRef), TapeEntryId>,
     /// Latest capture timestamp per `(lane, vintage)` (forbids backdating `captured`).
@@ -1514,7 +1514,7 @@ impl TapeRegistry {
         self.entries_by_lane
             .entry(entry.lane.clone())
             .or_default()
-            .push(rec.entry_id);
+            .push((rec.seq, rec.entry_id));
         self.first_capture
             .entry(lv_key.clone())
             .or_insert(rec.entry_id);
@@ -1671,14 +1671,28 @@ impl TapeRegistry {
     /// Return the full append-only history of committed tape entries for `lane` (`tape show`).
     #[must_use]
     pub fn tape_show(&self, lane: &LaneId) -> Vec<&CommittedTapeEntry> {
-        self.entries_by_lane
+        self.entries_after(lane, None).collect()
+    }
+
+    /// Seek to the first capture strictly after the supplied CELL-TAPE sequence.
+    /// An absent cursor starts at the first capture, including sequence zero.
+    /// Callers can take a bounded page without copying or scanning previous pages.
+    pub fn entries_after<'a>(
+        &'a self,
+        lane: &LaneId,
+        after: Option<u64>,
+    ) -> impl Iterator<Item = &'a CommittedTapeEntry> + use<'a> {
+        let history = self
+            .entries_by_lane
             .get(lane)
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(|id| self.entries_by_id.get(id))
-                    .collect()
-            })
-            .unwrap_or_default()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let start = after.map_or(0, |cursor| {
+            history.partition_point(|(seq, _)| *seq <= cursor)
+        });
+        history[start..]
+            .iter()
+            .map(|(_, id)| &self.entries_by_id[id])
     }
 
     /// Return the latest committed entry on `lane`, if any.
@@ -1686,8 +1700,8 @@ impl TapeRegistry {
     pub fn latest_entry(&self, lane: &LaneId) -> Option<&CommittedTapeEntry> {
         self.entries_by_lane
             .get(lane)
-            .and_then(|ids| ids.last())
-            .and_then(|id| self.entries_by_id.get(id))
+            .and_then(|entries| entries.last())
+            .map(|(_, id)| &self.entries_by_id[id])
     }
 
     /// Return the first-capture [`CommittedTapeEntry`] for `(lane, vintage)`.
@@ -1713,8 +1727,8 @@ impl TapeRegistry {
         monitor: StalenessMonitor,
         sink: &mut dyn TraceSink,
     ) -> LaneStatusView {
-        let history = self.tape_show(lane);
-        let Some(latest) = history.last().copied() else {
+        let entry_count = self.entries_by_lane.get(lane).map_or(0, Vec::len);
+        let Some(latest) = self.latest_entry(lane) else {
             let view = LaneStatusView {
                 lane: lane.clone(),
                 source: None,
@@ -1759,7 +1773,7 @@ impl TapeRegistry {
                 "lane={lane} source={} state={} entries={}",
                 latest.entry.source.as_str(),
                 state.label(),
-                history.len()
+                entry_count
             ),
         });
         LaneStatusView {
@@ -1768,7 +1782,7 @@ impl TapeRegistry {
             state,
             latest_entry: Some(latest.entry_id),
             latest_captured: Some(latest.entry.captured),
-            entry_count: history.len(),
+            entry_count,
             read_exit_code,
         }
     }
@@ -2472,6 +2486,41 @@ mod tests {
             230
         );
         assert_eq!(writer.committed_head(), original_head);
+    }
+
+    #[test]
+    fn cursor_pages_include_genesis_and_seek_across_other_lanes() {
+        let world = WorldKind::Sim;
+        let mut store = InMemoryFaultStore::default();
+        let mut sink = NoopTraceSink;
+        let mut writer = LedgerWriter::open(&mut store, world, CellId::Tape, 1, &mut sink).unwrap();
+        let mut tape = TapeRegistry::new(world);
+        let cpi = Section10Lane::CpiSegd02;
+        let other = Section10Lane::TxCrematoryAnnual;
+        for (lane, epoch, snap) in [(cpi, 100, "a"), (other, 110, "b"), (cpi, 120, "c")] {
+            let capture = make_entry(lane, "v1", snap, epoch, "sample");
+            let recorded = RecordTime::new(epoch * 1_000_000, "sim", 0).unwrap();
+            tape.append_entry(&mut store, &mut writer, capture, recorded, &mut sink)
+                .unwrap();
+        }
+        let tape = TapeRegistry::open(&mut store, world, &mut sink).unwrap();
+        let id = cpi.lane_id();
+        let first = tape.entries_after(&id, None).next().unwrap();
+        assert_eq!(first.seq, 0);
+        for cursor in [0, 1] {
+            assert_eq!(
+                tape.entries_after(&id, Some(cursor))
+                    .map(|e| e.seq)
+                    .collect::<Vec<_>>(),
+                vec![2]
+            );
+        }
+        assert_eq!(tape.entries_after(&id, Some(u64::MAX)).count(), 0);
+        assert_eq!(
+            tape.entries_after(&Section10Lane::StatCan13100768.lane_id(), None)
+                .count(),
+            0
+        );
     }
 
     #[test]
