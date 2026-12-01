@@ -35,10 +35,10 @@ use fdcare_core::refusal::{
 };
 use fdcare_core::time::{DcInstant, Duration};
 
-use crate::cas::MetadataContract;
+use crate::cas::{MetadataContract, read_cas_verified};
 use crate::ledger::{
-    AppendRequest, CellId, CommittedRecord, LedgerRecord, LedgerRefusal, LedgerTraceEvent,
-    LedgerWriter, RecordKind, RecordTime, Store, TraceSink,
+    AppendRequest, CellId, CommittedRecord, LedgerReader, LedgerRecord, LedgerRefusal,
+    LedgerTraceEvent, LedgerWriter, RecordKind, RecordTime, Store, TraceSink,
 };
 use crate::replay::ReplayKernel;
 
@@ -1301,6 +1301,7 @@ pub struct Week1SnapshotManifest {
 #[derive(Clone, Debug)]
 pub struct TapeRegistry {
     world: WorldKind,
+    head: Option<(u64, Digest32)>,
     entries_by_id: BTreeMap<TapeEntryId, CommittedTapeEntry>,
     /// Keyed by `(lane, vintage, snapshot)` -> committed entry id (enforces append-only immutability).
     entries_by_lvs: BTreeMap<(LaneId, VintageRef, SnapshotId), TapeEntryId>,
@@ -1320,6 +1321,7 @@ impl TapeRegistry {
     pub fn new(world: WorldKind) -> Self {
         Self {
             world,
+            head: None,
             entries_by_id: BTreeMap::new(),
             entries_by_lvs: BTreeMap::new(),
             entries_by_lane: BTreeMap::new(),
@@ -1327,6 +1329,197 @@ impl TapeRegistry {
             latest_capture_time: BTreeMap::new(),
             resolutions_by_question: BTreeMap::new(),
         }
+    }
+
+    /// Open the authenticated committed prefix of CELL-TAPE, including prior epochs.
+    /// Partial tail writes are invisible. A malformed or inconsistent committed
+    /// history fails the entire open, without exposing a partially rebuilt view.
+    pub fn open<S: Store>(
+        store: &mut S,
+        world: WorldKind,
+        sink: &mut dyn TraceSink,
+    ) -> Result<Self, TapeRefusal> {
+        let mut tape = Self::new(world);
+        let records = LedgerReader::new(world).read_committed_records(store, CellId::Tape, sink)?;
+        for record in records {
+            let digest = record.digest()?;
+            if record.kind == RecordKind::TapeEntry {
+                let body = read_cas_verified(store, world, CellId::Tape, record.body)?;
+                tape.restore_record(&record, digest, &body)?;
+            }
+            tape.head = Some((record.seq, digest));
+        }
+        Ok(tape)
+    }
+
+    /// Sequence and digest of the authenticated CELL-TAPE head represented by this view.
+    #[must_use]
+    pub const fn head(&self) -> Option<(u64, Digest32)> {
+        self.head
+    }
+
+    fn restore_record(
+        &mut self,
+        record: &LedgerRecord,
+        digest: Digest32,
+        bytes: &[u8],
+    ) -> Result<(), TapeRefusal> {
+        let invalid = |detail: &str| TapeRefusal::InvalidTapeRecord {
+            field: format!("CELL-TAPE[{}]", record.seq),
+            detail: detail.to_string(),
+        };
+        if bytes.starts_with(&FMT_TAPE_MAGIC) {
+            let entry = TapeEntry::decode_canonical(bytes)?;
+            let entry_id = entry.entry_id()?;
+            if self.check_entry(&entry, entry_id)?.is_some() {
+                return Err(invalid("duplicate capture committed for a single snapshot"));
+            }
+            self.index_entry(CommittedTapeEntry {
+                entry_id,
+                seq: record.seq,
+                record_digest: digest,
+                body_digest: record.body,
+                entry,
+            });
+        } else if bytes.starts_with(&FMT_RESL_MAGIC) {
+            let resolution = Resolution::decode_canonical(bytes)?;
+            let entry = self
+                .entries_by_id
+                .get(&resolution.entry)
+                .ok_or_else(|| invalid("resolution cites an uncommitted capture"))?;
+            if !record.deps.contains(&(CellId::Tape, entry.seq)) {
+                return Err(invalid("resolution lacks its capture dependency"));
+            }
+            let has_first = self
+                .resolutions_for_question(&resolution.question)
+                .iter()
+                .any(|r| r.resolution.kind == ResolutionKind::First);
+            match resolution.kind {
+                ResolutionKind::First
+                    if has_first
+                        || self.first_capture_entry(&entry.entry.lane, &entry.entry.vintage)
+                            != Some(entry) =>
+                {
+                    return Err(invalid("duplicate or non-first capture resolution"));
+                }
+                ResolutionKind::Restated(_) if !has_first => {
+                    return Err(invalid("restatement precedes first resolution"));
+                }
+                _ => {}
+            }
+            self.resolutions_by_question
+                .entry(resolution.question.clone())
+                .or_default()
+                .push(CommittedResolution {
+                    resolution_digest: resolution.digest()?,
+                    seq: record.seq,
+                    record_digest: digest,
+                    resolution,
+                });
+        } else {
+            return Err(invalid("unknown vintage tape record format"));
+        }
+        Ok(())
+    }
+
+    /// A reader or another registry may have been created at an older head.
+    /// Refresh before making any domain decision under the writer's exclusive lease.
+    fn sync_writer<S: Store>(
+        &mut self,
+        store: &mut S,
+        writer: &LedgerWriter,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(), TapeRefusal> {
+        if writer.cell() != CellId::Tape {
+            return Err(TapeRefusal::InvalidTapeRecord {
+                field: "writer.cell".to_string(),
+                detail: format!(
+                    "TapeRegistry requires CELL-TAPE writer, got {}",
+                    writer.cell()
+                ),
+            });
+        }
+        if writer.world() != self.world {
+            return Err(TapeRefusal::Ledger(LedgerRefusal::CrossWorldMerge {
+                target: self.world,
+                source: writer.world(),
+            }));
+        }
+        let durable = store.read_committed_head(self.world, CellId::Tape)?;
+        if durable != writer.committed_head()
+            || store
+                .active_epoch(self.world, CellId::Tape)?
+                .is_some_and(|ep| ep != writer.epoch())
+        {
+            return Err(TapeRefusal::Ledger(LedgerRefusal::WriterConflict {
+                cell: CellId::Tape,
+                epoch: writer.epoch(),
+                detail: "writer no longer reflects the committed tape head; reopen it".into(),
+            }));
+        }
+        if self.head != durable.map(|head| (head.seq, head.digest)) {
+            *self = Self::open(store, self.world, sink)?;
+        }
+        Ok(())
+    }
+
+    fn check_entry(
+        &self,
+        entry: &TapeEntry,
+        entry_id: TapeEntryId,
+    ) -> Result<Option<&CommittedTapeEntry>, TapeRefusal> {
+        let key = (
+            entry.lane.clone(),
+            entry.vintage.clone(),
+            entry.snapshot.clone(),
+        );
+        let conflict = |detail: String| TapeRefusal::TapeMutationForbidden {
+            lane: entry.lane.as_str().to_string(),
+            vintage: entry.vintage.as_str().to_string(),
+            snapshot: entry.snapshot.as_str().to_string(),
+            detail,
+        };
+        if let Some(&existing) = self.entries_by_lvs.get(&key) {
+            if existing == entry_id {
+                return Ok(self.get_entry(existing));
+            }
+            return Err(conflict(
+                "cannot overwrite an existing vintage tape entry (INV-TAPE-1)".into(),
+            ));
+        }
+        if let Some(&prior) = self
+            .latest_capture_time
+            .get(&(entry.lane.clone(), entry.vintage.clone()))
+            && entry.captured < prior
+        {
+            return Err(conflict(format!(
+                "backdated capture {} precedes prior committed capture {prior}",
+                entry.captured
+            )));
+        }
+        Ok(None)
+    }
+
+    fn index_entry(&mut self, rec: CommittedTapeEntry) {
+        let entry = &rec.entry;
+        let lv_key = (entry.lane.clone(), entry.vintage.clone());
+        self.entries_by_lvs.insert(
+            (
+                entry.lane.clone(),
+                entry.vintage.clone(),
+                entry.snapshot.clone(),
+            ),
+            rec.entry_id,
+        );
+        self.entries_by_lane
+            .entry(entry.lane.clone())
+            .or_default()
+            .push(rec.entry_id);
+        self.first_capture
+            .entry(lv_key.clone())
+            .or_insert(rec.entry_id);
+        self.latest_capture_time.insert(lv_key, entry.captured);
+        self.entries_by_id.insert(rec.entry_id, rec);
     }
 
     /// World lane bound to this tape registry.
@@ -1349,86 +1542,31 @@ impl TapeRegistry {
         recorded: RecordTime,
         sink: &mut dyn TraceSink,
     ) -> Result<CommittedTapeEntry, TapeRefusal> {
-        if writer.cell() != CellId::Tape {
-            return Err(TapeRefusal::InvalidTapeRecord {
-                field: "writer.cell".to_string(),
-                detail: format!(
-                    "TapeRegistry requires CELL-TAPE writer, got {}",
-                    writer.cell()
-                ),
-            });
-        }
-        if writer.world() != self.world {
-            return Err(TapeRefusal::Ledger(LedgerRefusal::CrossWorldMerge {
-                target: self.world,
-                source: writer.world(),
-            }));
-        }
-
+        self.sync_writer(store, writer, sink)?;
         let canonical_bytes = entry.to_canonical_bytes()?;
         let entry_id = entry.entry_id()?;
-        let lvs_key = (
-            entry.lane.clone(),
-            entry.vintage.clone(),
-            entry.snapshot.clone(),
-        );
-
-        // Existing `(lane, vintage, snapshot)`: exact duplicate is idempotent; any change is refused (230).
-        if let Some(existing_id) = self.entries_by_lvs.get(&lvs_key) {
-            if *existing_id == entry_id {
-                let existing = self
-                    .entries_by_id
-                    .get(existing_id)
-                    .expect("index entry must exist")
-                    .clone();
-                sink.emit(LedgerTraceEvent {
-                    event: "tape_entry_idempotent_hit",
-                    world: self.world,
-                    cell: CellId::Tape,
-                    epoch: writer.epoch(),
-                    seq: Some(existing.seq),
-                    digest: Some(existing.entry_id.as_digest()),
-                    body: Some(existing.body_digest),
-                    refusal_code: None,
-                    exit_code: None,
-                    detail: format!(
-                        "lane={} vintage={} snapshot={}",
-                        entry.lane,
-                        entry.vintage.as_str(),
-                        entry.snapshot
-                    ),
-                });
-                return Ok(existing);
-            }
-            let err = TapeRefusal::TapeMutationForbidden {
-                lane: entry.lane.as_str().to_string(),
-                vintage: entry.vintage.as_str().to_string(),
-                snapshot: entry.snapshot.as_str().to_string(),
-                detail: "cannot overwrite an existing vintage tape entry (INV-TAPE-1)".to_string(),
-            };
-            self.emit_tape_refusal(sink, writer.epoch(), Some(entry_id.as_digest()), &err);
-            return Err(err);
-        }
-
-        // Forbid backdating a new snapshot earlier than an already-committed capture on `(lane, vintage)`.
-        let lv_key = (entry.lane.clone(), entry.vintage.clone());
-        if let Some(&prev_captured) = self.latest_capture_time.get(&lv_key)
-            && entry.captured < prev_captured
-        {
-            let err = TapeRefusal::TapeMutationForbidden {
-                lane: entry.lane.as_str().to_string(),
-                vintage: entry.vintage.as_str().to_string(),
-                snapshot: entry.snapshot.as_str().to_string(),
+        let existing = self.check_entry(&entry, entry_id).inspect_err(|err| {
+            self.emit_tape_refusal(sink, writer.epoch(), Some(entry_id.as_digest()), err);
+        })?;
+        if let Some(existing) = existing {
+            sink.emit(LedgerTraceEvent {
+                event: "tape_entry_idempotent_hit",
+                world: self.world,
+                cell: CellId::Tape,
+                epoch: writer.epoch(),
+                seq: Some(existing.seq),
+                digest: Some(existing.entry_id.as_digest()),
+                body: Some(existing.body_digest),
+                refusal_code: None,
+                exit_code: None,
                 detail: format!(
-                    "backdated capture {} precedes prior committed capture {} on ({}, {})",
-                    entry.captured,
-                    prev_captured,
+                    "lane={} vintage={} snapshot={}",
                     entry.lane,
-                    entry.vintage.as_str()
+                    entry.vintage.as_str(),
+                    entry.snapshot
                 ),
-            };
-            self.emit_tape_refusal(sink, writer.epoch(), Some(entry_id.as_digest()), &err);
-            return Err(err);
+            });
+            return Ok(existing.clone());
         }
 
         let committed: CommittedRecord = writer.append(
@@ -1453,14 +1591,8 @@ impl TapeRegistry {
             entry: entry.clone(),
         };
 
-        self.entries_by_id.insert(entry_id, rec.clone());
-        self.entries_by_lvs.insert(lvs_key, entry_id);
-        self.entries_by_lane
-            .entry(entry.lane.clone())
-            .or_default()
-            .push(entry_id);
-        self.first_capture.entry(lv_key.clone()).or_insert(entry_id);
-        self.latest_capture_time.insert(lv_key, entry.captured);
+        self.index_entry(rec.clone());
+        self.head = Some((rec.seq, rec.record_digest));
 
         sink.emit(LedgerTraceEvent {
             event: "tape_entry_committed",
@@ -1504,6 +1636,7 @@ impl TapeRegistry {
         recorded: RecordTime,
         sink: &mut dyn TraceSink,
     ) -> Result<CommittedTapeEntry, TapeRefusal> {
+        self.sync_writer(store, writer, sink)?;
         let prior = self
             .latest_entry(lane)
             .ok_or_else(|| TapeRefusal::InvalidTapeRecord {
@@ -1768,21 +1901,7 @@ impl TapeRegistry {
         recorded: RecordTime,
         sink: &mut dyn TraceSink,
     ) -> Result<CommittedResolution, TapeRefusal> {
-        if writer.cell() != CellId::Tape {
-            return Err(TapeRefusal::InvalidTapeRecord {
-                field: "writer.cell".to_string(),
-                detail: format!(
-                    "record_resolution requires CELL-TAPE writer, got {}",
-                    writer.cell()
-                ),
-            });
-        }
-        if writer.world() != self.world {
-            return Err(TapeRefusal::Ledger(LedgerRefusal::CrossWorldMerge {
-                target: self.world,
-                source: writer.world(),
-            }));
-        }
+        self.sync_writer(store, writer, sink)?;
 
         let dep_entry_seq = match resolution.kind {
             ResolutionKind::First => {
@@ -1894,6 +2013,7 @@ impl TapeRegistry {
             record_digest: committed.digest,
             resolution: resolution.clone(),
         };
+        self.head = Some((rec.seq, rec.record_digest));
         self.resolutions_by_question
             .entry(resolution.question.clone())
             .or_default()
@@ -2267,6 +2387,135 @@ mod tests {
     }
 
     #[test]
+    fn reopen_preserves_committed_receipts_and_append_guards_across_epochs() {
+        let world = WorldKind::Sim;
+        let mut store = InMemoryFaultStore::default();
+        let mut sink = NoopTraceSink;
+        let mut writer = LedgerWriter::open(&mut store, world, CellId::Tape, 1, &mut sink).unwrap();
+        let mut tape = TapeRegistry::new(world);
+        let entry = make_entry(Section10Lane::CpiSegd02, "v1", "snap-1", 100, "public-cpi");
+        let recorded = RecordTime::new(100_000_000, "sim", 0).unwrap();
+        let first = tape
+            .append_entry(
+                &mut store,
+                &mut writer,
+                entry.clone(),
+                recorded.clone(),
+                &mut sink,
+            )
+            .unwrap();
+        let mut stale_view = tape.clone();
+        let update = make_entry(
+            Section10Lane::CpiSegd02,
+            "v1",
+            "snap-2",
+            120,
+            "public-cpi-revision",
+        );
+        let latest = tape
+            .append_entry(
+                &mut store,
+                &mut writer,
+                update.clone(),
+                recorded.clone(),
+                &mut sink,
+            )
+            .unwrap();
+        writer.close(&mut store).unwrap();
+        crate::ledger::handover_cell_epoch(&mut store, world, CellId::Tape, 1, 2, &mut sink)
+            .unwrap();
+        let mut writer = LedgerWriter::open(&mut store, world, CellId::Tape, 2, &mut sink).unwrap();
+
+        let restored = TapeRegistry::open(&mut store, world, &mut sink).unwrap();
+        assert_eq!(restored.tape_show(&entry.lane), vec![&first, &latest]);
+        assert_eq!(restored.head(), Some((latest.seq, latest.record_digest)));
+        assert_eq!(
+            restored.first_capture_entry(&entry.lane, &entry.vintage),
+            Some(&first)
+        );
+
+        let original_head = writer.committed_head();
+        assert_eq!(
+            stale_view
+                .append_entry(
+                    &mut store,
+                    &mut writer,
+                    update.clone(),
+                    recorded.clone(),
+                    &mut sink
+                )
+                .unwrap(),
+            latest
+        );
+        let mut restarted = TapeRegistry::new(world);
+        let mut amended = entry.clone();
+        amended.content_digest = Digest32::blake3(b"amended");
+        assert_eq!(
+            restarted
+                .append_entry(
+                    &mut store,
+                    &mut writer,
+                    amended,
+                    recorded.clone(),
+                    &mut sink
+                )
+                .unwrap_err()
+                .code(),
+            230
+        );
+        let backdated = make_entry(Section10Lane::CpiSegd02, "v1", "snap-3", 119, "backdated");
+        assert_eq!(
+            restarted
+                .append_entry(&mut store, &mut writer, backdated, recorded, &mut sink)
+                .unwrap_err()
+                .code(),
+            230
+        );
+        assert_eq!(writer.committed_head(), original_head);
+    }
+
+    #[test]
+    fn authenticated_but_conflicting_tape_history_fails_open() {
+        let world = WorldKind::Shadow;
+        let mut store = InMemoryFaultStore::default();
+        let mut sink = NoopTraceSink;
+        let mut writer = LedgerWriter::open(&mut store, world, CellId::Tape, 1, &mut sink).unwrap();
+        let mut entry = make_entry(Section10Lane::CpiSegd02, "v1", "snap-1", 100, "original");
+        let recorded = RecordTime::new(100_000_000, "sim", 0).unwrap();
+        TapeRegistry::new(world)
+            .append_entry(
+                &mut store,
+                &mut writer,
+                entry.clone(),
+                recorded.clone(),
+                &mut sink,
+            )
+            .unwrap();
+        entry.content_digest = Digest32::blake3(b"replacement");
+        writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world,
+                    kind: RecordKind::TapeEntry,
+                    recorded,
+                    body_bytes: entry.to_canonical_bytes().unwrap(),
+                    deps: vec![],
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: Some(1),
+                },
+                &mut sink,
+            )
+            .unwrap();
+        assert_eq!(
+            TapeRegistry::open(&mut store, world, &mut sink)
+                .unwrap_err()
+                .code(),
+            230
+        );
+    }
+
+    #[test]
     fn fmt_tape_1_canonical_round_trip_and_field_mutation_changes_digest() {
         let base = make_entry(
             Section10Lane::WonderProvisionalResidence,
@@ -2607,6 +2856,28 @@ mod tests {
                 &mut sink,
             )
             .expect("first-capture resolution succeeds");
+
+        // A new process recovers the durable First before it can append a restatement.
+        let mut tape = TapeRegistry::open(&mut store, WorldKind::Sim, &mut sink).unwrap();
+        assert_eq!(
+            tape.resolutions_for_question(&q),
+            std::slice::from_ref(&committed_first)
+        );
+        let duplicate = tape
+            .record_resolution(
+                &mut store,
+                &mut writer,
+                committed_first.resolution.clone(),
+                &lane,
+                &vintage,
+                &rule,
+                DcInstant::from_secs(t0 + 90_000).unwrap(),
+                monitor,
+                RecordTime::new((t0 + 90_000) * 1_000_000, "sim", 0).unwrap(),
+                &mut sink,
+            )
+            .expect_err("reopen must preserve First uniqueness");
+        assert_eq!(duplicate.code(), 230);
 
         // Restated(1) appends alongside First without overwriting it.
         let res_restated = Resolution {
