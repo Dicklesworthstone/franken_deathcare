@@ -3550,14 +3550,60 @@ mod lane_sink_matrix {
             "lane_sink_matrix.toml must remain byte-identical"
         );
 
-        // No active verb in registries/verbs.toml mutates protected registries.
+        // No active verb in registries/verbs.toml mutates protected registries. Agents may
+        // "register and score forecasts through §10's verbs" and MUST NOT modify
+        // lane_sink_matrix.toml (P5B §32 agent permissions), so the only admitted non-read kind
+        // is a `prepare` verb in the `forecast` cluster whose worlds are Sim only; every other
+        // active verb is `read` or `explain`.
         let compiled = compile_active_registries(&repo).expect("compile");
+        let verbs_raw =
+            fs::read_to_string(repo.join("registries/verbs.toml")).expect("read verbs.toml");
+        let verbs_doc = parse_toml(&verbs_raw).expect("parse verbs.toml");
+        let rows: BTreeMap<&str, &BTreeMap<String, TomlValue>> = verbs_doc
+            .get("verb")
+            .and_then(TomlValue::as_array)
+            .expect("verbs.toml [[verb]] rows")
+            .iter()
+            .filter_map(TomlValue::as_table)
+            .filter_map(|t| Some((t.get("id")?.as_str()?, t)))
+            .collect();
+        let admitted = |kind: &str, cluster: Option<&str>, worlds: &[&str]| {
+            kind == "read"
+                || kind == "explain"
+                || (kind == "prepare"
+                    && cluster == Some("forecast")
+                    && !worlds.is_empty()
+                    && worlds.iter().all(|w| *w == "sim"))
+        };
         for verb in &compiled.verbs {
+            let row = rows
+                .get(verb.id.as_str())
+                .expect("compiled verb has a verbs.toml row");
+            let cluster = row.get("cluster").and_then(TomlValue::as_str);
+            let worlds: Vec<&str> = row
+                .get("worlds")
+                .and_then(TomlValue::as_array)
+                .map(|ws| ws.iter().filter_map(TomlValue::as_str).collect())
+                .unwrap_or_default();
             assert!(
-                verb.kind == "read" || verb.kind == "explain",
-                "M0 verb '{}' has mutating kind '{}'; protected lane_sink_matrix must never be mutated by a verb",
+                admitted(&verb.kind, cluster, &worlds),
+                "M0 verb '{}' has mutating kind '{}' (cluster {cluster:?}, worlds {worlds:?}); only Sim-only forecast \
+                 `prepare` verbs are admitted and protected lane_sink_matrix must never be mutated by a verb",
                 verb.name,
                 verb.kind
+            );
+        }
+        // Planted negatives: any other mutating shape is refused.
+        for (kind, cluster, worlds) in [
+            ("prepare", Some("forecast"), &["sim", "real"][..]),
+            ("prepare", Some("forecast"), &[][..]),
+            ("prepare", Some("data"), &["sim"][..]),
+            ("execute", Some("forecast"), &["sim"][..]),
+            ("plan", Some("forecast"), &["sim"][..]),
+        ] {
+            assert!(
+                !admitted(kind, cluster, worlds),
+                "{kind} {cluster:?} {worlds:?} must not be admitted"
             );
         }
     }
