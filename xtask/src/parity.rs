@@ -19,7 +19,6 @@ use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdcare_core::ids::Digest32;
@@ -909,7 +908,7 @@ fn resolve_fdcare_bin(repo_root: &Path, override_bin: Option<&Path>) -> Result<P
 }
 
 fn run_fdcare(fdcare_bin: &Path, reg_dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(fdcare_bin)
+    let out = crate::refusals::fdcare_command(fdcare_bin)
         .args(args)
         .env("FDCARE_REGISTRIES_DIR", reg_dir)
         .env("NO_COLOR", "1")

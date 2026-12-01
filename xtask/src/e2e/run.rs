@@ -1161,6 +1161,10 @@ fn spawn_os_process(
         "ftp_proxy",
         "FDCARE_SEALED_TRUTH",
         "FDCARE_TRUTH_PATH",
+        // An operator's own world binding must not leak into a sealed run.
+        "FDCARE_WORLD",
+        "FDCARE_SESSION",
+        "FDCARE_WORLD_CATALOG",
     ] {
         cmd.env_remove(key);
     }
@@ -1176,6 +1180,12 @@ fn spawn_os_process(
     }
     if let Some(fdcare_path) = bins.fdcare {
         cmd.env("FDCARE_BIN", fdcare_path);
+    }
+    // `fdcare` reads FDCARE_WORLD_ID as an operator's catalog world binding (`kind:W-…`, BD-057),
+    // and the sandbox label is not a catalog world, so the CLI runs unbound unless a step binds
+    // one explicitly. The sealer and xtask drivers still receive the label.
+    if allowlisted_bin.file_stem().and_then(|s| s.to_str()) == Some("fdcare") {
+        cmd.env_remove("FDCARE_WORLD_ID");
     }
     if let Some(lab_path) = bins.lab {
         cmd.env("FDCARE_LAB_BIN", lab_path);

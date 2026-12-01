@@ -2352,6 +2352,20 @@ fn json_field<'a>(val: &'a JsonValue, key: &str) -> Option<&'a JsonValue> {
 // Disjoint Sub-Build Helper for `fdcare` CLI Binary (never deadlocks .cargo-lock)
 // ============================================================================
 
+/// A `fdcare` child process for xtask drivers.
+///
+/// To `fdcare`, `FDCARE_WORLD`/`FDCARE_WORLD_ID` name an operator's catalog world (`kind:W-…`,
+/// BD-057); the sandbox label the e2e harness hands to drivers is not one. Children therefore
+/// start unbound, and a driver that needs a world sets one explicitly on the returned command.
+#[must_use]
+pub fn fdcare_command(bin: &Path) -> Command {
+    let mut cmd = Command::new(bin);
+    for key in ["FDCARE_WORLD", "FDCARE_WORLD_ID", "FDCARE_SESSION", "FDCARE_WORLD_CATALOG"] {
+        cmd.env_remove(key);
+    }
+    cmd
+}
+
 /// Resolve or compile the workspace `fdcare` binary in a disjoint `*-fdcare-subbuild` target
 /// directory so invoking it from inside `cargo test -p xtask` never deadlocks on the outer
 /// `cargo test`'s `.cargo-lock`.

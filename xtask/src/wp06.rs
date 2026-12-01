@@ -57,7 +57,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
 use fdcare_claim::absence::AbsenceClass;
@@ -235,7 +234,7 @@ pub fn execute_wp06_subcommand_in_sandbox(
         "bd030-constants-mmwr" => step_bd030_constants_mmwr(rest, repo_root, world_dir),
         "bd026-time-clocks" => step_bd026_time_clocks(rest, repo_root, world_dir),
         "bd027-claims-l05" => step_bd027_claims_l05(rest, repo_root, world_dir, seed),
-        "fdcare-why" => step_fdcare_why(rest, repo_root, &effective_world, fdcare_bin),
+        "fdcare-why" => step_fdcare_why(rest, repo_root, fdcare_bin),
         "neg-refusal-100" => step_neg_unit_refusal(100),
         "neg-refusal-101" => step_neg_unit_refusal(101),
         "neg-refusal-102" => step_neg_unit_refusal(102),
@@ -1569,7 +1568,6 @@ source_e_ids = \"E001\"\n";
 fn step_fdcare_why(
     args: &[String],
     repo_root: &Path,
-    world_id: &str,
     fdcare_bin_override: Option<&Path>,
 ) -> (i32, String, String) {
     let Some(code_str) = parse_flag(args, "--code") else {
@@ -1588,8 +1586,8 @@ fn step_fdcare_why(
             }
         },
     };
-    let out = match Command::new(&bin)
-        .args(["--world", world_id, "why", &code_str, "--json"])
+    let out = match crate::refusals::fdcare_command(&bin)
+        .args(["why", &code_str, "--json"])
         .current_dir(repo_root)
         .output()
     {

@@ -37,7 +37,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
 use fdcare_core::ids::Digest32;
@@ -126,7 +125,7 @@ pub fn execute_wp03_subcommand_in_sandbox(
         "-h" | "--help" | "help" => (0, wp03_usage(), String::new()),
         "lifts-handoff" => step_lifts_handoff(rest, repo_root, world_dir, world_id, seed),
         "asks-handoff" => step_asks_handoff(rest, repo_root, world_dir, world_id, seed),
-        "fdcare-why" => step_fdcare_why(rest, repo_root, world_id, fdcare_bin),
+        "fdcare-why" => step_fdcare_why(rest, repo_root, fdcare_bin),
         "neg-lift-byte-drift" => step_neg_lift_byte_drift(rest, world_dir),
         "neg-stack-rev-drift" => step_neg_stack_rev_drift(rest, world_dir),
         "neg-ask-nonexistent-lift" => step_neg_ask_nonexistent_lift(rest, repo_root, world_dir),
@@ -959,7 +958,6 @@ fn json_num_or_str_i64(val: &JsonValue, key: &str) -> Result<i64, String> {
 fn step_fdcare_why(
     args: &[String],
     repo_root: &Path,
-    world_id: &str,
     fdcare_bin_override: Option<&Path>,
 ) -> (i32, String, String) {
     let Some(code_str) = parse_flag(args, "--code") else {
@@ -978,8 +976,8 @@ fn step_fdcare_why(
             }
         },
     };
-    let out = match Command::new(&bin)
-        .args(["--world", world_id, "why", &code_str, "--json"])
+    let out = match crate::refusals::fdcare_command(&bin)
+        .args(["why", &code_str, "--json"])
         .current_dir(repo_root)
         .output()
     {

@@ -1277,7 +1277,7 @@ fn run_doctor_fixture(
         }
     }
 
-    let mut cmd = Command::new(&fdcare_bin);
+    let mut cmd = crate::refusals::fdcare_command(&fdcare_bin);
     cmd.args([
         "doctor",
         "--component",

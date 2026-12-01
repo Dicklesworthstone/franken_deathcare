@@ -42,7 +42,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use fdcare_claim::noclaim::{
     CANONICAL_DISCLAIMER, FlagViolationReason, NO_CLAIM_FLAG_COUNT, NoClaimError, NoClaimFlags,
@@ -131,7 +130,7 @@ pub fn execute_wp05_subcommand_in_sandbox(
         "-h" | "--help" | "help" => (0, wp05_usage(), String::new()),
         "registries-bundle" => step_registries_bundle(rest, repo_root, world_dir, world_id, seed),
         "refusals-handoff" => {
-            step_refusals_handoff(rest, repo_root, world_dir, world_id, fdcare_bin)
+            step_refusals_handoff(rest, repo_root, world_dir, fdcare_bin)
         }
         "lexicon-flags-handoff" => step_lexicon_flags_handoff(rest, repo_root, world_dir),
         "neg-registry-missing-refusal" => step_neg_registry_missing_refusal(rest, world_dir),
@@ -281,16 +280,12 @@ fn run_fdcare_with_staged_registries(
     fdcare_bin: &Path,
     repo_root: &Path,
     staged_registries_dir: &Path,
-    world_id: &str,
     args: &[&str],
 ) -> Result<(i32, String, String), String> {
-    let mut cmd = Command::new(fdcare_bin);
+    let mut cmd = crate::refusals::fdcare_command(fdcare_bin);
     cmd.current_dir(repo_root)
         .env_remove("FDCARE_TRACE_LOG")
         .env("FDCARE_REGISTRIES_DIR", staged_registries_dir)
-        .env("FDCARE_WORLD_ID", world_id)
-        .arg("--world")
-        .arg(world_id)
         .args(args);
     let output = cmd
         .output()
@@ -547,7 +542,6 @@ fn step_refusals_handoff(
     args: &[String],
     repo_root: &Path,
     world_dir: &Path,
-    world_id: &str,
     fdcare_bin: Option<&Path>,
 ) -> (i32, String, String) {
     let bundle_rel =
@@ -676,7 +670,6 @@ fn step_refusals_handoff(
         &bin,
         repo_root,
         &staged_reg_dir,
-        world_id,
         &["robot-docs", "refusals", "--json"],
     ) {
         Ok(res) => res,
@@ -740,7 +733,6 @@ fn step_refusals_handoff(
         &bin,
         repo_root,
         &staged_reg_dir,
-        world_id,
         &["robot-docs", "exit-codes", "--json"],
     ) {
         Ok(res) => res,
@@ -805,7 +797,6 @@ fn step_refusals_handoff(
         &bin,
         repo_root,
         &staged_reg_dir,
-        world_id,
         &["why", "490", "--json"],
     ) {
         Ok(res) => res,
@@ -859,7 +850,6 @@ fn step_refusals_handoff(
         &bin,
         repo_root,
         &staged_reg_dir,
-        world_id,
         &["refusal", "explain", "237", "--json"],
     ) {
         Ok(res) => res,
@@ -916,7 +906,6 @@ fn step_refusals_handoff(
         &bin,
         repo_root,
         &staged_reg_dir,
-        world_id,
         &["why", "999", "--json"],
     ) {
         Ok(res) => res,

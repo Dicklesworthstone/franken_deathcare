@@ -43,7 +43,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
 use fdcare_core::acts::{AgentActionClass, AgentEffect, ReservedActRegistry};
@@ -206,7 +205,7 @@ pub fn execute_wp13_subcommand_in_sandbox(
     match step {
         "bd049-registers" => step_bd049_registers(rest, world_dir, &effective_world, seed),
         "bd050-custody" => step_bd050_custody(rest, repo_root, world_dir, &effective_world, seed),
-        "fdcare-why" => step_fdcare_why(rest, repo_root, &effective_world, fdcare_bin),
+        "fdcare-why" => step_fdcare_why(rest, repo_root, fdcare_bin),
         "neg-tampered-give-342" => step_neg_tampered_give_342(rest, world_dir, seed),
         "neg-clock-edition-114" => step_neg_clock_edition_114(rest, world_dir, seed),
         "neg-clock-calendar-109" => step_neg_clock_calendar_109(rest, world_dir, seed),
@@ -3929,7 +3928,6 @@ fn json_bool(val: &JsonValue, key: &str) -> Option<bool> {
 fn step_fdcare_why(
     args: &[String],
     repo_root: &Path,
-    world_id: &str,
     fdcare_bin_override: Option<&Path>,
 ) -> (i32, String, String) {
     let Some(code_str) = parse_flag(args, "--code") else {
@@ -3948,8 +3946,8 @@ fn step_fdcare_why(
             }
         },
     };
-    let out = match Command::new(&bin)
-        .args(["--world", world_id, "why", &code_str, "--json"])
+    let out = match crate::refusals::fdcare_command(&bin)
+        .args(["why", &code_str, "--json"])
         .current_dir(repo_root)
         .output()
     {
