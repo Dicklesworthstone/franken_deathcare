@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod filesystem;
 pub mod guards;
 pub mod lab;
 pub mod lab_a1;

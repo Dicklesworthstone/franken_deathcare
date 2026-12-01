@@ -48,6 +48,48 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
+- **Durable data storage prerequisite for BD-061:** `fdcare-runtime::filesystem` exports
+  `StoreIdentity`, `FilesystemStore`, `FilesystemStoreError`, and `MAX_FILESYSTEM_SEGMENT_BYTES`.
+  `create`, `open_read_write`, and `open_read_only` require an explicit absolute base path, complete
+  `WorldRef`, `TenantId`, and operator-provisioned nonzero `CellMacKey` map. No default world, environment
+  authority, tenant inference, or deterministic test-key provisioning exists in the adapter. The full
+  canonical identity selects a digest-named partition and domain-separates the effective per-cell keys.
+  An immutable versioned identity manifest authenticates the exact key set without storing secrets.
+  Required authenticated head, handover, and quarantine metadata distinguish an intentionally empty
+  cell from missing or truncated state. These runtime envelopes contain the existing canonical
+  `CommittedHead` and `EpochHandover` formats; ledger/CAS wire formats remain unchanged.
+  - `Store` writes use real per-cell `File::try_lock` leases across processes and epochs. Lock inodes
+    persist; dropping the store releases descriptors. Lease acquisition rechecks the authenticated
+    epoch after taking the OS lock. `recover` and `handover` retain the lock across verification,
+    tail abandonment, durability barriers, and fencing. Handover publication rechecks the head.
+  - CAS objects are digest-checked, immutable, and fsynced before visibility. Segments support bounded
+    rotation (at most 256 MiB per part); head publication follows segment fsync, uses a uniquely staged,
+    fsynced file and atomic same-directory rename, and fsyncs the containing directory. An uncertain
+    write/barrier error invalidates all leases on that store; callers reopen and recover before retrying.
+    Missing CAS, corrupt/truncated committed prefixes, and missing/forged heads refuse `235` and retain
+    evidence. Only bytes strictly beyond a verified committed prefix may be truncated.
+  - Read-only opens authenticate existing files and never provision or repair storage. Corruption
+    diagnostics remain in memory on read-only handles. Shared OS locks on existing cell lock files
+    retain a stable read snapshot for the lifetime of a read-only handle; busy writers return `231`
+    and readers coexist. `register_projection` also locks its participating cells for the complete
+    snapshot/replay when called on a writable handle, and replays actual CASE,
+    CUST, SPACE, CONTRACT, TRUST, and OPJ records into a `ProjectionView<WorldRegisterProjection>` with
+    its verified high-water mark; missing cell provisioning is an error, never a fabricated empty report.
+  - Real opens refuse `325` (exit 7); Replay write/provision attempts refuse `329` (exit 7). Cross-kind
+    accesses refuse `244`; competing/stale/foreign leases refuse `231`; authenticated corruption and
+    filesystem failures preserve the ledger's `235` refusal. Projection-as-authority still refuses `243`.
+  - External witness/restore certification and concurrent CAS garbage collection are not provisioned.
+    Their mutation methods explicitly refuse instead of inheriting successful no-ops. Witness reads
+    truthfully return none because this adapter has never accepted a witness. This data store therefore
+    makes no rollback-proof authority or external-effect certification claim. Operators must retain
+    exclusive ownership of the containing filesystem and use a local filesystem with supported locks,
+    atomic same-directory rename, and durable directory fsync. Symlinks and special files are refused;
+    this safe-std implementation is not a sandbox against a hostile filesystem owner replacing paths.
+  - Tests exercise real close/reopen and sequenced register replay, OS contention in independent handles
+    and a subprocess, world-instance/tenant isolation and head transplant rejection, read-only no-write
+    behavior, rotation and epoch handover, torn tails, corrupt/truncated/missing heads and CAS, committed
+    prefix preservation, lease invalidation after IO failure, and refusal of unsupported authority writes.
+
 - **Implemented E-layer modules (BD-011, BD-023):**
   - `fdcare-runtime::regions`:
     - Capability type aliases (`CapSet<SPAWN, TIME, RANDOM, IO, REMOTE>`, all `RANDOM = false`): `ProcessCaps`,

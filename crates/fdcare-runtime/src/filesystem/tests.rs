@@ -1,0 +1,931 @@
+use std::process::Command;
+
+use fdcare_core::ids::{CaseId, OperatorId, RoleId, SiteId, TenantDecedentKey, WorldInstance};
+use fdcare_core::time::DcInstant;
+use fdcare_ledger::cas::MetadataContract;
+use fdcare_ledger::ledger::{
+    AppendRequest, LedgerWriter, OperationId, RecordKind, RecordTime, WitnessedState,
+};
+use fdcare_ledger::registers::RegisterLedgerEngine;
+use fdcare_world::registers::{CaseChannel, CaseEvent, ProviderCaseId, RegisterPayload};
+
+use super::*;
+
+static NEXT_TEST: AtomicU64 = AtomicU64::new(1);
+
+fn root(label: &str) -> PathBuf {
+    loop {
+        let serial = NEXT_TEST.fetch_add(1, Ordering::Relaxed);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates directory")
+            .parent()
+            .expect("workspace directory")
+            .join("target/test-logs/filesystem")
+            .join(format!("{label}-{}-{serial}", std::process::id()));
+        // Evidence is deliberately retained. A later process may reuse a PID.
+        if !path.exists() {
+            return path;
+        }
+    }
+}
+
+#[test]
+fn independent_partitions_can_provision_shared_ancestors_concurrently() {
+    let base = root("concurrent-provision").join("shared/nested/base");
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let workers: Vec<_> = (0..8)
+        .map(|index| {
+            let base = base.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                let identity = identity(&format!("instance-{index}"), "tenant-test");
+                let store = FilesystemStore::create(&base, identity.clone(), keys())
+                    .expect("concurrent partition provision");
+                assert_eq!(store.identity(), &identity);
+                store.partition_path().to_owned()
+            })
+        })
+        .collect();
+    let partitions: BTreeSet<_> = workers
+        .into_iter()
+        .map(|worker| worker.join().expect("provision worker"))
+        .collect();
+    assert_eq!(partitions.len(), 8);
+}
+
+fn identity(instance: &str, tenant: &str) -> StoreIdentity {
+    StoreIdentity::new(
+        WorldRef::new(
+            WorldKind::Sim,
+            WorldInstance::mint(instance).expect("instance"),
+        ),
+        TenantId::mint(tenant).expect("tenant"),
+    )
+}
+
+fn test_identity() -> StoreIdentity {
+    identity("filesystem-test", "tenant-test")
+}
+
+fn keys() -> BTreeMap<CellId, CellMacKey> {
+    (1..=15)
+        .map(|tag| {
+            let cell = CellId::from_tag(tag).expect("public cell");
+            // Explicit test key fixtures enter through the same provisioning API.
+            // Production storage never derives a key from a test seed.
+            (cell, CellMacKey::from_bytes([0x40 + tag; 32]))
+        })
+        .collect()
+}
+
+fn request(body: &[u8]) -> AppendRequest {
+    AppendRequest {
+        world: WorldKind::Sim,
+        kind: RecordKind::ClaimCommit,
+        body_bytes: body.to_vec(),
+        deps: Vec::new(),
+        recorded: RecordTime::new(1_000_000, "filesystem_test", 0).expect("time"),
+        metadata: MetadataContract::non_personal(),
+        expected_seq: None,
+    }
+}
+
+fn provision(label: &str) -> (PathBuf, FilesystemStore) {
+    let base = root(label);
+    let store = FilesystemStore::create(&base, test_identity(), keys()).expect("provision");
+    (base, store)
+}
+
+fn append(store: &mut FilesystemStore, body: &[u8]) -> Digest32 {
+    let mut writer = LedgerWriter::open(
+        store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    )
+    .expect("writer");
+    let committed = writer
+        .append(store, request(body), &mut NoopTraceSink)
+        .expect("commit");
+    writer.close(store).expect("close");
+    committed.digest
+}
+
+fn snapshot(path: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn visit(path: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(path).expect("directory") {
+            let entry = entry.expect("entry");
+            let path = entry.path();
+            if entry.file_type().expect("type").is_dir() {
+                visit(&path, out);
+            } else {
+                out.insert(path.clone(), fs::read(path).expect("file"));
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    visit(path, &mut files);
+    files
+}
+
+#[test]
+fn commits_survive_reopen_and_read_only_access_writes_nothing() {
+    let (base, mut store) = provision("reopen");
+    let first = append(&mut store, b"forecast-body-one");
+    let second = append(&mut store, b"forecast-body-two");
+    let partition = store.partition_path().to_owned();
+    drop(store);
+    let before = snapshot(&base);
+    let mut reader_store =
+        FilesystemStore::open_read_only(&base, test_identity(), keys()).expect("read-only");
+    assert!(reader_store.is_read_only());
+    assert_eq!(reader_store.identity(), &test_identity());
+    assert_eq!(reader_store.partition_path(), partition);
+    let records = LedgerReader::new(WorldKind::Sim)
+        .read_committed_records(&mut reader_store, CellId::Forecast, &mut NoopTraceSink)
+        .expect("authenticated records");
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].seq, 0);
+    assert_eq!(records[1].seq, 1);
+    assert_eq!(records[1].prev, first);
+    assert_eq!(
+        reader_store
+            .read_committed_head(WorldKind::Sim, CellId::Forecast)
+            .expect("head")
+            .expect("committed")
+            .digest,
+        second
+    );
+    assert!(
+        LedgerWriter::open(
+            &mut reader_store,
+            WorldKind::Sim,
+            CellId::Forecast,
+            1,
+            &mut NoopTraceSink
+        )
+        .is_err()
+    );
+    assert!(
+        reader_store
+            .fsync_cas(WorldKind::Sim, records[0].body)
+            .is_err()
+    );
+    assert!(
+        reader_store
+            .fsync_dir(WorldKind::Sim, CellId::Forecast)
+            .is_err()
+    );
+    assert!(
+        reader_store
+            .put_cas_object(WorldKind::Sim, compute_cas_digest(b"x"), b"x")
+            .is_err()
+    );
+    assert_eq!(snapshot(&base), before);
+}
+
+#[test]
+fn open_never_provisions_missing_or_unconfigured_storage() {
+    let base = root("missing");
+    assert!(!base.exists());
+    assert!(FilesystemStore::open_read_only(&base, test_identity(), keys()).is_err());
+    assert!(FilesystemStore::open_read_write(&base, test_identity(), keys()).is_err());
+    assert!(!base.exists());
+    assert!(FilesystemStore::create(&base, test_identity(), BTreeMap::new()).is_err());
+    assert!(!base.exists());
+
+    let (_base, store) = provision("key-authentication");
+    let parent = store.partition_path().parent().expect("base");
+    let before = snapshot(parent);
+    let mut wrong = keys();
+    wrong.insert(CellId::Forecast, CellMacKey::from_bytes([0x72; 32]));
+    assert!(FilesystemStore::open_read_only(parent, test_identity(), wrong).is_err());
+    let mut missing = keys();
+    missing.remove(&CellId::Forecast);
+    assert!(FilesystemStore::open_read_only(parent, test_identity(), missing).is_err());
+    assert!(FilesystemStore::create(parent, test_identity(), keys()).is_err());
+    assert_eq!(snapshot(parent), before);
+}
+
+#[test]
+fn full_world_instance_and_tenant_isolate_storage_and_authentication() {
+    let base = root("scope");
+    let identities = [
+        identity("instance-one", "tenant-one"),
+        identity("instance-two", "tenant-one"),
+        identity("instance-one", "tenant-two"),
+    ];
+    let mut partitions = BTreeSet::new();
+    let mut effective_keys = BTreeSet::new();
+    for (index, identity) in identities.iter().enumerate() {
+        let mut store =
+            FilesystemStore::create(&base, identity.clone(), keys()).expect("partition");
+        append(&mut store, format!("opaque-observation-{index}").as_bytes());
+        partitions.insert(store.partition_path().to_owned());
+        effective_keys.insert(
+            *store
+                .cell_mac_key(WorldKind::Sim, CellId::Forecast)
+                .expect("key")
+                .as_bytes(),
+        );
+        assert_eq!(
+            store
+                .read_committed_head(WorldKind::Sim, CellId::Forecast)
+                .expect("head")
+                .expect("present")
+                .seq,
+            0
+        );
+        assert_eq!(
+            store
+                .read_cas_object(WorldKind::Shadow, compute_cas_digest(b"x"))
+                .expect_err("cross-world")
+                .code(),
+            244
+        );
+    }
+    assert_eq!(partitions.len(), 3);
+    assert_eq!(effective_keys.len(), 3);
+
+    // A valid head from one partition cannot authenticate in another even when
+    // the caller originally supplied identical operator key material.
+    let source = base
+        .join(identities[0].partition_name())
+        .join("cells/forecast/head");
+    let target = base
+        .join(identities[1].partition_name())
+        .join("cells/forecast/head");
+    fs::copy(source, target).expect("plant transplanted head");
+    assert_eq!(
+        FilesystemStore::open_read_only(&base, identities[1].clone(), keys())
+            .expect_err("transplant")
+            .code(),
+        235,
+    );
+}
+
+#[test]
+fn real_and_replay_write_guards_run_before_filesystem_mutation() {
+    for (world, code) in [(WorldKind::Real, 325), (WorldKind::Replay, 329)] {
+        let base = root("closed-world");
+        let identity = StoreIdentity::new(
+            WorldRef::new(world, WorldInstance::mint("closed").expect("instance")),
+            TenantId::mint("tenant-test").expect("tenant"),
+        );
+        let error = FilesystemStore::create(&base, identity.clone(), keys()).expect_err("closed");
+        assert_eq!(error.code(), code);
+        assert_eq!(error.exit_code(), 7);
+        assert!(FilesystemStore::open_read_write(&base, identity.clone(), keys()).is_err());
+        if world == WorldKind::Real {
+            assert_eq!(
+                FilesystemStore::open_read_only(&base, identity, keys())
+                    .expect_err("Real closed even for read")
+                    .code(),
+                325
+            );
+        }
+        assert!(!base.exists());
+    }
+}
+
+#[test]
+fn independently_opened_handles_contend_on_the_os_cell_lock() {
+    let (base, mut first) = provision("two-handles");
+    let mut second =
+        FilesystemStore::open_read_write(&base, test_identity(), keys()).expect("second");
+    let lease = first
+        .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1)
+        .expect("first lease");
+    assert_eq!(
+        second
+            .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1)
+            .expect_err("same epoch locked")
+            .code(),
+        231
+    );
+    assert_eq!(
+        second
+            .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 2)
+            .expect_err("different epoch still locked")
+            .code(),
+        231
+    );
+    assert!(second.release_writer_lease(lease).is_err());
+    assert!(first.is_writer_lease_active(lease));
+    let other = second
+        .acquire_writer_lease(WorldKind::Sim, CellId::Tape, 1)
+        .expect("independent cell");
+    second.release_writer_lease(other).expect("release tape");
+    drop(first);
+    let lease = second
+        .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1)
+        .expect("drop released OS lease");
+    second.release_writer_lease(lease).expect("release");
+    assert!(!second.is_writer_lease_active(lease));
+    assert!(second.release_writer_lease(lease).is_err());
+}
+
+#[test]
+fn read_only_snapshot_locks_exclude_epoch_changes_without_creating_files() {
+    let (base, mut writer_store) = provision("read-snapshot-lock");
+    let lease = writer_store
+        .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1)
+        .expect("writer lease");
+    let before = snapshot(&base);
+    assert_eq!(
+        FilesystemStore::open_read_only(&base, test_identity(), keys())
+            .expect_err("busy writer")
+            .code(),
+        231
+    );
+    writer_store
+        .release_writer_lease(lease)
+        .expect("release writer");
+    let reader = FilesystemStore::open_read_only(&base, test_identity(), keys())
+        .expect("stable read snapshot");
+    assert_eq!(
+        writer_store
+            .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1)
+            .expect_err("read snapshot holds shared lease")
+            .code(),
+        231
+    );
+    let second_reader =
+        FilesystemStore::open_read_only(&base, test_identity(), keys()).expect("readers coexist");
+    assert_eq!(snapshot(&base), before);
+    drop(reader);
+    drop(second_reader);
+    let lease = writer_store
+        .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1)
+        .expect("readers dropped");
+    writer_store.release_writer_lease(lease).expect("release");
+}
+
+/// Invoked as an exact test in a fresh process by the test below. Without the
+/// parent fixture this test does not open any store or infer production authority.
+#[test]
+fn writer_lock_subprocess_probe() {
+    let Some(base) = std::env::var_os("FDCARE_FILESYSTEM_TEST_ROOT") else {
+        return;
+    };
+    let expect_locked = std::env::var_os("FDCARE_FILESYSTEM_EXPECT_LOCKED").is_some();
+    let mut store = FilesystemStore::open_read_write(Path::new(&base), test_identity(), keys())
+        .expect("child opens same partition");
+    let result = store.acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1);
+    if expect_locked {
+        assert_eq!(
+            result.expect_err("parent process holds OS lease").code(),
+            231
+        );
+    } else {
+        store
+            .release_writer_lease(result.expect("lease available after parent drop"))
+            .expect("release");
+    }
+}
+
+fn subprocess_probe(base: &Path, locked: bool) {
+    let mut command = Command::new(std::env::current_exe().expect("test executable"));
+    command
+        .args([
+            "--exact",
+            "filesystem::tests::writer_lock_subprocess_probe",
+            "--nocapture",
+        ])
+        .env("FDCARE_FILESYSTEM_TEST_ROOT", base)
+        .env_remove("FDCARE_FILESYSTEM_EXPECT_LOCKED");
+    if locked {
+        command.env("FDCARE_FILESYSTEM_EXPECT_LOCKED", "1");
+    }
+    let output = command.output().expect("start independent process");
+    assert!(
+        output.status.success(),
+        "child lock assertion failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "exact subprocess probe must actually run"
+    );
+}
+
+#[test]
+fn writer_lease_is_fenced_across_processes_and_released_on_drop() {
+    let (base, mut store) = provision("process-lock");
+    store
+        .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1)
+        .expect("lease");
+    subprocess_probe(&base, true);
+    drop(store);
+    subprocess_probe(&base, false);
+}
+
+#[test]
+fn reopening_recovers_only_uncommitted_tail_and_continues_sequence() {
+    let (base, mut store) = provision("tail");
+    append(&mut store, b"acknowledged-zero");
+    append(&mut store, b"acknowledged-one");
+    let segment = store.segment_path(CellId::Forecast, 1, 0);
+    let committed = fs::read(&segment).expect("segment");
+    let lease = store
+        .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1)
+        .expect("lease");
+    store
+        .append_segment_bytes(
+            WorldKind::Sim,
+            CellId::Forecast,
+            1,
+            b"incomplete-frame-tail",
+        )
+        .expect("unacknowledged tail");
+    store
+        .fsync_segment(WorldKind::Sim, CellId::Forecast, 1)
+        .expect("tail barrier");
+    store.release_writer_lease(lease).expect("release");
+    drop(store);
+    let mut reopened =
+        FilesystemStore::open_read_write(&base, test_identity(), keys()).expect("restart");
+    let recovery = reopened
+        .recover(CellId::Forecast, 1, &mut NoopTraceSink)
+        .expect("recover");
+    assert_eq!(recovery.record_count, 2);
+    assert_eq!(
+        recovery.abandoned_tail_bytes,
+        b"incomplete-frame-tail".len()
+    );
+    assert_eq!(
+        fs::read(segment).expect("preserved committed prefix"),
+        committed
+    );
+    append(&mut reopened, b"acknowledged-two");
+    assert_eq!(
+        reopened
+            .read_committed_head(WorldKind::Sim, CellId::Forecast)
+            .expect("head")
+            .expect("present")
+            .seq,
+        2
+    );
+}
+
+#[test]
+fn corrupt_committed_prefix_is_quarantined_without_repair() {
+    let (base, mut store) = provision("prefix");
+    append(&mut store, b"acknowledged-prefix");
+    let segment = store.segment_path(CellId::Forecast, 1, 0);
+    drop(store);
+    let mut damaged = fs::read(&segment).expect("segment");
+    let last = damaged.len() - 1;
+    damaged[last] ^= 1;
+    fs::write(&segment, &damaged).expect("plant CRC corruption");
+    let mut reopened =
+        FilesystemStore::open_read_write(&base, test_identity(), keys()).expect("open");
+    assert_eq!(
+        LedgerWriter::open(
+            &mut reopened,
+            WorldKind::Sim,
+            CellId::Forecast,
+            1,
+            &mut NoopTraceSink
+        )
+        .expect_err("committed corruption")
+        .code(),
+        235
+    );
+    assert_eq!(fs::read(&segment).expect("preserved evidence"), damaged);
+    assert!(
+        reopened
+            .quarantine_info(WorldKind::Sim, CellId::Forecast)
+            .is_some()
+    );
+    drop(reopened);
+    let reopened = FilesystemStore::open_read_only(&base, test_identity(), keys())
+        .expect("read quarantined metadata");
+    assert!(
+        reopened
+            .quarantine_info(WorldKind::Sim, CellId::Forecast)
+            .is_some()
+    );
+}
+
+#[test]
+fn missing_truncated_or_forged_head_never_becomes_empty_store() {
+    for variant in 0..3 {
+        let (base, mut store) = provision("head-corruption");
+        append(&mut store, b"acknowledged-head");
+        let segment = store.segment_path(CellId::Forecast, 1, 0);
+        let expected = fs::read(&segment).expect("prefix");
+        let head = store.cell_path(CellId::Forecast).join("head");
+        drop(store);
+        match variant {
+            0 => fs::rename(&head, head.with_extension("preserved"))
+                .expect("plant missing head without deleting evidence"),
+            1 => fs::write(&head, b"FDM").expect("plant torn head"),
+            _ => {
+                let mut bytes = fs::read(&head).expect("head");
+                let last = bytes.len() - 1;
+                bytes[last] ^= 1;
+                fs::write(&head, bytes).expect("plant forged MAC");
+            }
+        }
+        let before = snapshot(&base);
+        assert_eq!(
+            FilesystemStore::open_read_write(&base, test_identity(), keys())
+                .expect_err("head corruption")
+                .code(),
+            235
+        );
+        assert_eq!(
+            FilesystemStore::open_read_only(&base, test_identity(), keys())
+                .expect_err("read must not hide missing head")
+                .code(),
+            235
+        );
+        assert_eq!(snapshot(&base), before);
+        assert_eq!(
+            fs::read(segment).expect("acknowledged bytes retained"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn missing_committed_cas_body_preserves_acknowledged_prefix() {
+    let (base, mut store) = provision("missing-cas");
+    let body = b"acknowledged-cas";
+    append(&mut store, body);
+    let segment = store.segment_path(CellId::Forecast, 1, 0);
+    let prefix = fs::read(&segment).expect("prefix");
+    let cas = store.cas_path(compute_cas_digest(body));
+    fs::rename(&cas, cas.with_extension("preserved")).expect("plant missing CAS");
+    drop(store);
+    let mut reopened =
+        FilesystemStore::open_read_write(&base, test_identity(), keys()).expect("reopen");
+    assert_eq!(
+        reopened
+            .recover(CellId::Forecast, 1, &mut NoopTraceSink)
+            .expect_err("missing durable body")
+            .code(),
+        235
+    );
+    assert_eq!(fs::read(segment).expect("prefix preserved"), prefix);
+}
+
+#[test]
+fn read_only_corruption_diagnostics_do_not_persist_quarantine() {
+    let (base, mut store) = provision("readonly-corruption");
+    append(&mut store, b"readonly-corrupt-prefix");
+    let segment = store.segment_path(CellId::Forecast, 1, 0);
+    drop(store);
+    let bytes = fs::read(&segment).expect("segment");
+    fs::write(&segment, &bytes[..bytes.len() - 1]).expect("plant committed truncation");
+    let before = snapshot(&base);
+    let mut reader = FilesystemStore::open_read_only(&base, test_identity(), keys()).expect("open");
+    assert_eq!(
+        LedgerReader::new(WorldKind::Sim)
+            .read_committed_records(&mut reader, CellId::Forecast, &mut NoopTraceSink)
+            .expect_err("truncated prefix")
+            .code(),
+        235
+    );
+    assert!(
+        reader
+            .quarantine_info(WorldKind::Sim, CellId::Forecast)
+            .is_some()
+    );
+    assert_eq!(snapshot(&base), before);
+}
+
+#[test]
+fn rotation_and_epoch_handover_replay_all_acknowledged_records() {
+    let (base, mut store) = provision("rotation");
+    let mut writer = LedgerWriter::open_with_rotation_bytes(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        200,
+        &mut NoopTraceSink,
+    )
+    .expect("rotating writer");
+    for index in 0..6 {
+        writer
+            .append(
+                &mut store,
+                request(format!("rotation-{index}").as_bytes()),
+                &mut NoopTraceSink,
+            )
+            .expect("append");
+    }
+    writer.close(&mut store).expect("close");
+    assert!(
+        store
+            .list_segment_indices(WorldKind::Sim, CellId::Forecast, 1)
+            .expect("segments")
+            .len()
+            > 1
+    );
+    store
+        .handover(CellId::Forecast, 1, 2, &mut NoopTraceSink)
+        .expect("fenced handover");
+    assert_eq!(
+        store
+            .active_epoch(WorldKind::Sim, CellId::Forecast)
+            .expect("epoch"),
+        Some(2)
+    );
+    assert_eq!(
+        LedgerWriter::open(
+            &mut store,
+            WorldKind::Sim,
+            CellId::Forecast,
+            1,
+            &mut NoopTraceSink
+        )
+        .expect_err("stale writer")
+        .code(),
+        231
+    );
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        2,
+        &mut NoopTraceSink,
+    )
+    .expect("new epoch");
+    writer
+        .append(&mut store, request(b"new-epoch"), &mut NoopTraceSink)
+        .expect("append after handover");
+    writer.close(&mut store).expect("close");
+    drop(store);
+    let mut reader =
+        FilesystemStore::open_read_only(&base, test_identity(), keys()).expect("reopen");
+    let records = LedgerReader::new(WorldKind::Sim)
+        .read_committed_records(&mut reader, CellId::Forecast, &mut NoopTraceSink)
+        .expect("all epochs");
+    assert_eq!(records.len(), 7);
+    assert_eq!(records[6].seq, 6);
+    assert_eq!(records[6].epoch, 2);
+}
+
+#[test]
+fn stale_handover_rechecks_committed_head_under_os_lock() {
+    let (_base, mut store) = provision("stale-handover");
+    append(&mut store, b"first-head");
+    let old = store
+        .read_committed_head(WorldKind::Sim, CellId::Forecast)
+        .expect("head")
+        .expect("present");
+    let key = store
+        .cell_mac_key(WorldKind::Sim, CellId::Forecast)
+        .expect("key");
+    let stale = EpochHandover::new_authenticated(
+        &key,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        2,
+        Some(old.seq),
+        old.digest,
+    );
+    append(&mut store, b"head-advanced");
+    assert_eq!(
+        store
+            .record_epoch_handover(WorldKind::Sim, stale)
+            .expect_err("head changed")
+            .code(),
+        231
+    );
+    assert_eq!(
+        store
+            .active_epoch(WorldKind::Sim, CellId::Forecast)
+            .expect("epoch preserved"),
+        Some(1)
+    );
+}
+
+#[test]
+fn direct_truncation_cannot_cut_the_acknowledged_prefix() {
+    let (_base, mut store) = provision("prefix-guard");
+    append(&mut store, b"protected-prefix");
+    let segment = store.segment_path(CellId::Forecast, 1, 0);
+    let before = fs::read(&segment).expect("prefix");
+    let lease = store
+        .acquire_writer_lease(WorldKind::Sim, CellId::Forecast, 1)
+        .expect("lease");
+    assert_eq!(
+        store
+            .truncate_segment(WorldKind::Sim, CellId::Forecast, 1, 0)
+            .expect_err("prefix protected")
+            .code(),
+        235
+    );
+    assert_eq!(fs::read(segment).expect("unchanged"), before);
+    store.release_writer_lease(lease).expect("release");
+}
+
+#[test]
+fn uncertain_write_failure_invalidates_old_writer_until_reopen() {
+    let (base, mut store) = provision("write-failure");
+    let segment = store.segment_path(CellId::Forecast, 1, 0);
+    fs::create_dir(&segment).expect("plant IO failure");
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    );
+    // Opening already detects a non-regular segment, so use a fresh cell and
+    // install the obstruction after a legitimate writer has acquired its lease.
+    assert!(writer.is_err());
+    fs::rename(
+        &segment,
+        segment.parent().expect("cell").join("preserved-directory"),
+    )
+    .expect("preserve obstruction");
+    writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    );
+    let mut writer = writer.expect("writer");
+    fs::create_dir(&segment).expect("plant append IO failure");
+    assert_eq!(
+        writer
+            .append(&mut store, request(b"blocked-write"), &mut NoopTraceSink)
+            .expect_err("IO failure")
+            .code(),
+        235
+    );
+    assert_eq!(
+        writer
+            .append(&mut store, request(b"retry-old-writer"), &mut NoopTraceSink)
+            .expect_err("old lease invalidated")
+            .code(),
+        231
+    );
+    fs::rename(
+        &segment,
+        segment
+            .parent()
+            .expect("cell")
+            .join("second-preserved-directory"),
+    )
+    .expect("preserve failure");
+    drop(store);
+    let mut reopened =
+        FilesystemStore::open_read_write(&base, test_identity(), keys()).expect("reopen");
+    append(&mut reopened, b"recovered-write");
+    assert_eq!(
+        reopened
+            .read_committed_head(WorldKind::Sim, CellId::Forecast)
+            .expect("head")
+            .expect("present")
+            .seq,
+        0
+    );
+}
+
+#[test]
+fn cas_is_immutable_and_unsupported_authority_or_gc_never_succeed() {
+    let (_base, mut store) = provision("cas");
+    let bytes = b"immutable-cas";
+    let digest = compute_cas_digest(bytes);
+    store
+        .put_cas_object(WorldKind::Sim, digest, bytes)
+        .expect("put");
+    store
+        .put_cas_object(WorldKind::Sim, digest, bytes)
+        .expect("idempotent");
+    assert!(
+        store
+            .has_durable_cas_object(WorldKind::Sim, digest)
+            .expect("durable")
+    );
+    assert_eq!(
+        store.list_cas_digests(WorldKind::Sim).expect("list"),
+        vec![digest]
+    );
+    assert!(
+        store
+            .put_cas_object(WorldKind::Sim, digest, b"wrong-content")
+            .is_err()
+    );
+    assert_eq!(
+        store.read_cas_object(WorldKind::Sim, digest).expect("read"),
+        Some(bytes.to_vec())
+    );
+    assert!(store.delete_cas_object(WorldKind::Sim, digest).is_err());
+    let witness = HighWaterWitness {
+        cell: CellId::Forecast,
+        kind: WitnessedState::EffectDedup,
+        seq: 0,
+        digest,
+        receipt: Digest32::blake3(b"unprovisioned-receipt"),
+    };
+    assert!(
+        store
+            .put_high_water_witness(WorldKind::Sim, witness)
+            .is_err()
+    );
+    assert!(
+        store
+            .read_high_water_witnesses(WorldKind::Sim)
+            .expect("none ever accepted")
+            .is_empty()
+    );
+    assert!(
+        store
+            .read_restore_reconciliations(WorldKind::Sim)
+            .expect("none ever accepted")
+            .is_empty()
+    );
+
+    fs::write(store.cas_path(digest), b"corrupted").expect("plant CAS corruption");
+    assert!(store.put_cas_object(WorldKind::Sim, digest, bytes).is_err());
+    assert_eq!(
+        fs::read(store.cas_path(digest)).expect("preserved evidence"),
+        b"corrupted"
+    );
+}
+
+#[test]
+fn actual_register_events_replay_after_restart_with_high_water_mark() {
+    let (base, mut store) = provision("register-projection");
+    let provider_case = ProviderCaseId::new(OperatorId::mint(7), CaseId::mint(42));
+    let payload = RegisterPayload::Case(CaseEvent::OpenEpisode {
+        provider_case,
+        site: SiteId::mint(3),
+        decedent: TenantDecedentKey::derive_from_salt_and_nonce(&[0x31; 32], &[0x81; 32]),
+        channel: CaseChannel::AtNeed,
+        authorizing_role: RoleId::mint("authorizing_agent").expect("role"),
+        opened_at: DcInstant::from_micros(1_000_000),
+    });
+    let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, test_identity().tenant().clone(), 1);
+    engine
+        .commit_event(
+            &mut store,
+            OperationId::from_label("filesystem-case-opening"),
+            &payload,
+            RecordTime::new(1_000_000, "filesystem_test", 0).expect("time"),
+            &mut NoopTraceSink,
+        )
+        .expect("commit through real register sequencer");
+    drop(engine);
+    drop(store);
+    let before = snapshot(&base);
+    let mut reader =
+        FilesystemStore::open_read_only(&base, test_identity(), keys()).expect("read-only reopen");
+    let projection = reader
+        .register_projection(&mut NoopTraceSink)
+        .expect("actual replay");
+    assert_eq!(projection.state.cases.len(), 1);
+    assert!(projection.state.cases.contains_key(&provider_case));
+    assert!(projection.high_water_mark.hwm(CellId::Case).is_some());
+    assert!(
+        projection
+            .high_water_mark
+            .hwm(CellId::OperationJournal)
+            .is_some()
+    );
+    assert_eq!(
+        projection
+            .try_consult_as_authority(&mut NoopTraceSink)
+            .expect_err("projection cannot grant authority")
+            .code(),
+        243
+    );
+    assert_eq!(snapshot(&base), before);
+}
+
+#[test]
+fn projection_refuses_unprovisioned_registers_instead_of_reporting_empty() {
+    let base = root("missing-register-keys");
+    let keys = BTreeMap::from([(CellId::Forecast, CellMacKey::from_bytes([0x63; 32]))]);
+    let mut store =
+        FilesystemStore::create(&base, test_identity(), keys).expect("forecast-only partition");
+    assert!(store.register_projection(&mut NoopTraceSink).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_roots_and_lock_files_are_refused_without_following_them() {
+    use std::os::unix::fs::symlink;
+    let (base, store) = provision("symlink");
+    let alias = base.with_extension("alias");
+    symlink(&base, &alias).expect("plant symlink root");
+    assert!(FilesystemStore::open_read_only(&alias, test_identity(), keys()).is_err());
+    let lock = store.cell_path(CellId::Forecast).join("writer.lock");
+    let preserved = lock.with_extension("preserved");
+    fs::rename(&lock, &preserved).expect("preserve lock inode");
+    symlink(&preserved, &lock).expect("plant symlink lock");
+    assert!(FilesystemStore::open_read_write(&base, test_identity(), keys()).is_err());
+}
