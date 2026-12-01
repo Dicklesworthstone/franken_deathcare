@@ -2365,14 +2365,9 @@ pub fn resolve_or_build_fdcare_bin(repo_root: &Path) -> Result<PathBuf, String> 
         }
     }
 
-    let candidates = candidate_fdcare_bin_paths(repo_root);
-    let existing = candidates.iter().find(|p| p.is_file()).cloned();
-    if let Some(ref found) = existing
-        && fdcare_binary_is_fresh(found, repo_root)
-    {
-        return Ok(found.clone());
-    }
-
+    // Freshness is cargo's job: a no-op `cargo build` costs about a second, whereas the former
+    // mtime check over a hand-picked input list let e2e runs exercise a binary built from an
+    // older tree (one predating `scope.rs`, say) and report its behaviour as this tree's.
     let net_denied = std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1");
     let build_res = build_fdcare_bin(repo_root, true).or_else(|offline_err| {
         if net_denied {
@@ -2383,27 +2378,17 @@ pub fn resolve_or_build_fdcare_bin(repo_root: &Path) -> Result<PathBuf, String> 
         }
     });
 
-    match build_res {
-        Ok(()) => {
-            let refreshed = candidate_fdcare_bin_paths(repo_root);
-            refreshed
-                .iter()
-                .find(|p| p.is_file())
-                .cloned()
-                .ok_or_else(|| {
-                    format!(
-                        "cargo build succeeded for `{FDCARE_BIN_NAME}`, but binary was not found in {refreshed:?}"
-                    )
-                })
-        }
-        Err(build_err) => {
-            if let Some(found) = existing
-                && net_denied
-            {
-                return Ok(found);
-            }
-            Err(build_err)
-        }
+    build_res?;
+    let built = fdcare_subbuild_target_dir(repo_root)
+        .join("debug")
+        .join(format!("{FDCARE_BIN_NAME}{}", std::env::consts::EXE_SUFFIX));
+    if built.is_file() {
+        Ok(built)
+    } else {
+        Err(format!(
+            "cargo build succeeded for `{FDCARE_BIN_NAME}`, but {} is missing",
+            built.display()
+        ))
     }
 }
 
@@ -2482,63 +2467,6 @@ fn build_fdcare_bin(repo_root: &Path, offline: bool) -> Result<(), String> {
             out.status
         ))
     }
-}
-
-fn candidate_fdcare_bin_paths(repo_root: &Path) -> Vec<PathBuf> {
-    let exe_name = if cfg!(windows) {
-        format!("{FDCARE_BIN_NAME}.exe")
-    } else {
-        FDCARE_BIN_NAME.to_owned()
-    };
-    let mut out = Vec::new();
-    let sub = fdcare_subbuild_target_dir(repo_root);
-    out.push(sub.join("debug").join(&exe_name));
-    out.push(sub.join("release").join(&exe_name));
-    if let Some(raw) = std::env::var_os("CARGO_TARGET_DIR")
-        && !raw.is_empty()
-    {
-        let p = PathBuf::from(raw);
-        out.push(p.join("debug").join(&exe_name));
-        out.push(p.join("release").join(&exe_name));
-    }
-    if let Some(td) = inferred_target_dir_from_current_exe() {
-        out.push(td.join("debug").join(&exe_name));
-        out.push(td.join("release").join(&exe_name));
-    }
-    out.push(repo_root.join("target").join("debug").join(&exe_name));
-    out.push(repo_root.join("target").join("release").join(&exe_name));
-    out
-}
-
-fn fdcare_binary_is_fresh(bin: &Path, repo_root: &Path) -> bool {
-    let Ok(bin_mtime) = fs::metadata(bin).and_then(|m| m.modified()) else {
-        return false;
-    };
-    let inputs = [
-        repo_root.join("crates/fdcare-cli/src/main.rs"),
-        repo_root.join("crates/fdcare-cli/src/lib.rs"),
-        repo_root.join("crates/fdcare-cli/src/verbs.rs"),
-        repo_root.join("crates/fdcare-cli/src/robot_docs.rs"),
-        repo_root.join("crates/fdcare-cli/src/envelope.rs"),
-        repo_root.join("crates/fdcare-cli/Cargo.toml"),
-        repo_root.join("crates/fdcare-core/src/refusal.rs"),
-        repo_root.join("registries/refusals.toml"),
-        repo_root.join("registries/refusal_families.toml"),
-        repo_root.join("registries/verbs.toml"),
-        repo_root.join("registries/no_claim_words.toml"),
-        repo_root.join("registries/interlocks.toml"),
-        repo_root.join("registries/reserved_acts.toml"),
-        repo_root.join("registries/allowlist.toml"),
-        repo_root.join("registries/formats.toml"),
-    ];
-    for p in inputs {
-        if let Ok(mtime) = fs::metadata(&p).and_then(|m| m.modified())
-            && mtime > bin_mtime
-        {
-            return false;
-        }
-    }
-    true
 }
 
 fn escape_json_str(s: &str) -> String {

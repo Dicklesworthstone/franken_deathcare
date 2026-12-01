@@ -336,10 +336,15 @@ pub fn run_script(
                 ))
     });
     let mut effective_opts = opts.clone();
-    if needs_fdcare
-        && effective_opts.fdcare_bin.is_none()
-        && let Ok(built) = crate::refusals::resolve_or_build_fdcare_bin(repo_root)
-    {
+    if needs_fdcare && effective_opts.fdcare_bin.is_none() {
+        // Fail closed: falling back to whatever `target/debug/fdcare` exists would let the run
+        // certify a binary built from some other tree.
+        let built = crate::refusals::resolve_or_build_fdcare_bin(repo_root).map_err(|e| {
+            HarnessError::Io {
+                path: "fdcare".to_owned(),
+                message: format!("cannot build the fdcare binary under test: {e}"),
+            }
+        })?;
         effective_opts.fdcare_bin = Some(built);
     }
     let test_id = script.test_id();
