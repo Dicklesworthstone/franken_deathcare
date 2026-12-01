@@ -139,6 +139,16 @@
       `TermsStatus`, `ExclusionGround`, `SourceDisposition`, `SourceRights` (componentwise `join` + `dominates` +
       `derived_lane`, NL-7/NL-14: suppression and share-alike tags never declassify, T3 excluded never upgrades),
       and `DocRef`.
+    - `rights::vintage` provides canonical `SourceManifest` (`FMT-VINTAGE-1`, version 1), source-derived public
+      rights/lanes, `capture_key`, strict aggregate CSV `SourceObservation` decoding, and exact SHA-256 plus
+      BLAKE3 authentication for content and terms. `ids::Sha256::digest` is a std-only FIPS 180-4 checksum helper;
+      BLAKE3 remains the CAS identity. The `aggregate-measurements-v1` adapter carries typed integer microunits
+      and valueless suppressed/withdrawn/source-gone states; no outcome category is supplied by ingest.
+      WONDER measurements denote counts and require integral observed counts at least ten or valueless suppression;
+      counts 0–9, negatives and fractional counts refuse 255. Rates require a separate support-count adapter. Its complete
+      suppression/no-reidentification/attribution obligations survive canonical reconstruction. Public source
+      admission is a fixed subset; T2 never downgrades to public. Source/domain errors 250/252 exit3, corrupt
+      crossings251 exit8, and safety/rights255/265 exit7.
 - **Remaining shell modules (populated by later M0 beads):** `lift` L-02…L-04 (`det`, `philox`, `eproc`, §30.7,
   BD-022); full lane-crossing & manifest checks in `rights` (BD-009, BD-036). (`units` and `money` are implemented by
   BD-025; `refusal` by BD-028; `units::constants` and `MmwrWeek` by BD-030.)

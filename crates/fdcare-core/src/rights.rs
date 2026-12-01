@@ -14,6 +14,8 @@ use std::fmt;
 use crate::ids::{Digest32, SourceId};
 use crate::time::{CivilDate, DcInstant};
 
+pub mod vintage;
+
 /// Derived storage lane for source bytes (plan §32.4, ADR-DATA-01).
 ///
 /// The lane is derived from composite [`SourceRights`] and sensitivity, never set directly.

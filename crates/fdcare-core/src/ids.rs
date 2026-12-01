@@ -38,6 +38,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+mod sha256;
+
 /// Maximum length in bytes of any canonical string-backed identifier.
 pub const MAX_ID_STR_LEN: usize = 256;
 
@@ -771,6 +773,13 @@ impl fmt::Debug for Digest32 {
 pub struct Sha256([u8; 32]);
 
 impl Sha256 {
+    /// Compute SHA-256 of external publisher bytes (FIPS 180-4).
+    /// CAS identities continue to use [`Digest32::blake3`].
+    #[must_use]
+    pub fn digest(input: &[u8]) -> Self {
+        Self(sha256::digest(input))
+    }
+
     /// Wrap raw 32-byte SHA-256 bytes.
     pub const fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
