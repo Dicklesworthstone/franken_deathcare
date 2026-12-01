@@ -14,19 +14,30 @@
   `fdcare-world::custody` for two-leg bilateral custody transitions, zero-constructor `ActRecord`/`ActRef`
   unrepresentability, evidence-based holding clocks, `S0`/`S1`/`S2` verification, `KA-DC-8` conservation, and
   `GATE-CUSTODY-00`; BD-051 populates `fdcare-world::ops` known-answer kernels for `GATE-OPS-01`; further modules
-  populate across M0–M1; mechanical splits at M2).
+  populate across M0–M1; BD-057 adds explicit world catalog/session binding and world operation guards;
+  mechanical splits at M2).
 
 ## Owns and Does Not Own
 
 - **Owns:** `registers`, `custody`, `space` (incl. `estate`), `contract`, `trust` (incl. `care`), `market`,
   `atlas` (reader), `demand` (splits at M2), `ops`, `service`, `settle`, `decide` (splits at M2),
-  `cards` (incl. `cards::physics`; splits at M2), `authz` (splits at M2), `effects` (splits at M2), `utter`.
+  `cards` (incl. `cards::physics`; splits at M2), `authz` (splits at M2), `effects` (splits at M2), `utter`,
+  and pure world-context selection (`binding`; catalog and session file I/O stays with the CLI).
 - **Does not own:** S0 spine (`fdcare-core`), claim algebra (`fdcare-claim`), law editions (`fdcare-law`), gym scoring
   and baselines (`fdcare-gym`), sealed truth or HumanActModel (`fdcare-sealer`), durable ledger storage
   (`fdcare-ledger`), async runtime/I/O (`fdcare-runtime`), or external airlock subprocesses (`fdcare-bridge`).
 
 ## Public Types and Formats with Versions and Determinism Class
 
+- **Implemented M0 module (`fdcare-world::binding`, BD-057):**
+  - `WorldSelector`, `WorldDescriptor`, `WorldCatalog`, `BindingSource`, `BoundWorld`, `SessionBinding`,
+    `WorldOperation`, `WorldBindingError`, `require_bound`, and `check_world_operation`.
+  - Strict bounded context formats `fdcare.world_catalog/1` (operator-provided identities and data digests) and
+    `fdcare.world_session/1` (selected identity plus data digest), with deterministic TOML and catalog fingerprint.
+    Neither format carries credentials, mandates, effect grants, sealed truth, or a sealer health assertion.
+  - Selector precedence is explicit argument, environment context, then session. Invalid higher-priority input
+    never falls back. No default world exists; an empty catalog advertises zero worlds. Sim is admitted at M0,
+    Replay at M1, Shadow at M2; Real never. World identity checks compare both kind and instance.
 - **Implemented M0 module (`fdcare-world::ops`, BD-051):**
   - `ops::queues`: `OfferedLoad`, `Probability`, `erlang_b` (bitwise-portable `M/G/c/c` recursion, `KA-DC-1`,
     `KA-DC-30`, FS-1 cooler sizing), `min_slots_for_blocking`, `CoolerPoolingSummary`, `compare_cooler_pooling`,
@@ -118,6 +129,16 @@
 
 ## Refusals with Exit and Fix
 
+- `FDCARE-REF-308` (`WorldMismatchOrImplicitReal`, exit 7): operation/session world differs, session data was
+  replaced, or environment/session selects Real; fix: `fdcare world list` and select an explicit context.
+- `FDCARE-REF-325` (`RealClosed`, exit 7): explicit Real context or operation; Real stays closed through M4.
+- `FDCARE-REF-329` (`ExecuteInReplayOrShadow`, exit 7): execution on a read-and-prepare context; fix:
+  `fdcare world show`.
+- `FDCARE-REF-345` (`NoWorldBound`, exit 2): domain operation without a world; fix: `fdcare world list`.
+- `FDCARE-REF-346` (`InvalidInvocation`, exit 2): invalid/unknown world or malformed catalog/session; fix:
+  discover an available world with `fdcare world list`.
+- `FDCARE-REF-524` (`NotOnAllowlist`, exit 8): Replay/Shadow context before its milestone; wait, or draft an
+  amendment. Binding metadata never advances the active milestone.
 - `FDCARE-REF-120` (`CustodyConservation`, exit 3): custody conservation residual, duplicate case episode, or
   terminal-unit reuse detected; fix: `fdcare custody trace --site S --day D`.
 - `FDCARE-REF-121` (`IdentityChainBroken`, exit 3): `TagDigest` mismatch / token swap or decedent mismatch; fix:
