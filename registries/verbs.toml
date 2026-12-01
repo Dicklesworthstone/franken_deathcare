@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "c6a88a379001f3bfb9a9bdb5bc215bc567dd187e1c1bfebe7dc7080920aaeb1b"
+digest = "b90e391d1a8c018a79f235664a00a753a510d99c92b26c67c23b20418375323d"
 
 [[verb]]
 id = "verb-doctor"
@@ -200,8 +200,8 @@ confirm_digest = false
 grant_flags = []
 args = ["<world_id>"]
 flags = ["--json", "--world"]
-summary = "Open and bind a synthetic Sim, Replay, or Shadow world context."
-examples = ["fdcare world open sim-001 --json"]
+summary = "Bind a catalog world for this invocation or an explicit session file."
+examples = ["fdcare world open sim:W-001 --json"]
 mistakes = ["attempting to open a Real world refuses 325 (Real closed through M4)"]
 dont = ["never target Real deployment lanes"]
 next_action = "fdcare world list"
@@ -225,7 +225,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = true
 batch_stdin = false
-refusals = [325, 346, 524]
+refusals = [308, 325, 346, 524]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -233,11 +233,11 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--limit", "--cursor", "--json", "--world"]
-summary = "List available synthetic Sim, Replay, and Shadow worlds."
+summary = "List configured worlds admitted at the active milestone."
 examples = ["fdcare world list --json"]
 mistakes = ["passing --world real-* refuses 325 even on discovery commands"]
 dont = ["never assume Real worlds exist in M0"]
-next_action = "fdcare world open sim-001"
+next_action = "fdcare world open sim:W-001"
 mcp = { cluster = "world", profile = "default" }
 bead = "BD-057"
 status = "active"
@@ -529,13 +529,13 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--json", "--world"]
-summary = "Display active world binding, seed, anchor, and lane rules."
+summary = "Show the selected world, binding source, data digest, and lane."
 examples = ["fdcare world show --json"]
 mistakes = ["omitting --json when scripting `world show`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "world", profile = "default" }
 bead = "BD-057"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-data-status"

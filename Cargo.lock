@@ -475,8 +475,10 @@ dependencies = [
 name = "fdcare-cli"
 version = "0.1.0"
 dependencies = [
+ "fdcare-claim",
  "fdcare-core",
  "fdcare-runtime",
+ "fdcare-world",
 ]
 
 [[package]]
@@ -507,6 +509,7 @@ version = "0.1.0"
 dependencies = [
  "fdcare-claim",
  "fdcare-core",
+ "fdcare-world",
 ]
 
 [[package]]
@@ -1700,6 +1703,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "fdcare-claim",
  "fdcare-core",
  "fdcare-ledger",
  "fdcare-world",

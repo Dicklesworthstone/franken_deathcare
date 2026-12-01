@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=12 verbs_digest=c6a88a379001f3bfb9a9bdb5bc215bc567dd187e1c1bfebe7dc7080920aaeb1b)
+fdcare robot-docs examples (active_verbs=13 verbs_digest=b90e391d1a8c018a79f235664a00a753a510d99c92b26c67c23b20418375323d)
 [doctor] Inspect substrate, anchor separation, and component health.
   $ fdcare doctor --component anchor --json
   $ fdcare doctor --component anchor --remote /path/to/anchors.git --json
@@ -23,10 +23,10 @@ fdcare robot-docs examples (active_verbs=12 verbs_digest=c6a88a379001f3bfb9a9bdb
   $ fdcare why FDCARE-REF-490 --json
   $ fdcare why objection --json
   avoid: querying an unregistered code refuses 346 with nearest valid codes
-[world open] Open and bind a synthetic Sim, Replay, or Shadow world context.
-  $ fdcare world open sim-001 --json
+[world open] Bind a catalog world for this invocation or an explicit session file.
+  $ fdcare world open sim:W-001 --json
   avoid: attempting to open a Real world refuses 325 (Real closed through M4)
-[world list] List available synthetic Sim, Replay, and Shadow worlds.
+[world list] List configured worlds admitted at the active milestone.
   $ fdcare world list --json
   avoid: passing --world real-* refuses 325 even on discovery commands
 [scope status] Inspect active milestone allowlist, crate layer health, and verb ceiling.
@@ -44,3 +44,6 @@ fdcare robot-docs examples (active_verbs=12 verbs_digest=c6a88a379001f3bfb9a9bdb
 [key show] Inspect public verification key metadata and lifecycle status.
   $ fdcare key show active --json
   avoid: using a revoked or unknown key id (246)
+[world show] Show the selected world, binding source, data digest, and lane.
+  $ fdcare world show --json
+  avoid: omitting --json when scripting `world show`

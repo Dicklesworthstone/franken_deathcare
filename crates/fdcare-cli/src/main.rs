@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod capabilities;
+mod world_cli;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -90,6 +91,9 @@ impl CliEnv {
         for key in ANCHOR_CREDENTIAL_ENV_VARS.iter().copied().chain([
             "FDCARE_ANCHOR_REMOTE",
             "FDCARE_WORLD_ID",
+            "FDCARE_WORLD",
+            "FDCARE_WORLD_CATALOG",
+            "FDCARE_SESSION",
             "FDCARE_REGISTRIES_DIR",
             "SSH_AUTH_SOCK",
             "USER",
@@ -100,7 +104,14 @@ impl CliEnv {
             "SOURCE_DATE_EPOCH",
         ]) {
             if let Ok(val) = env::var(key)
-                && !val.trim().is_empty()
+                && (!val.trim().is_empty()
+                    || matches!(
+                        key,
+                        "FDCARE_WORLD"
+                            | "FDCARE_WORLD_ID"
+                            | "FDCARE_WORLD_CATALOG"
+                            | "FDCARE_SESSION"
+                    ))
             {
                 vars.insert(key.to_owned(), val);
             }
@@ -202,6 +213,9 @@ struct ParsedArgs {
     json_mode: bool,
     help_requested: bool,
     world_id: String,
+    explicit_world: Option<String>,
+    bound_world: Option<fdcare_world::binding::BoundWorld>,
+    world_catalog: fdcare_world::binding::WorldCatalog,
     component: Option<String>,
     remote: Option<String>,
     limit: Option<String>,
@@ -214,14 +228,14 @@ struct ParsedArgs {
     missing_value_flag: Option<(&'static str, &'static str)>,
 }
 
-fn parse_raw_args(args: &[String], cli_env: &CliEnv) -> ParsedArgs {
+fn parse_raw_args(args: &[String]) -> ParsedArgs {
     let mut parsed = ParsedArgs {
         json_mode: false,
         help_requested: false,
-        world_id: cli_env
-            .get("FDCARE_WORLD_ID")
-            .unwrap_or("sim-default-001")
-            .to_owned(),
+        world_id: "unbound".to_owned(),
+        explicit_world: None,
+        bound_world: None,
+        world_catalog: Default::default(),
         component: None,
         remote: None,
         limit: None,
@@ -251,6 +265,11 @@ fn parse_raw_args(args: &[String], cli_env: &CliEnv) -> ParsedArgs {
                 parsed.passed_flags.push(arg.to_owned());
                 i += 1;
             }
+            other if other.starts_with("--world=") => {
+                parsed.passed_flags.push("--world".to_owned());
+                parsed.explicit_world = other.strip_prefix("--world=").map(str::to_owned);
+                i += 1;
+            }
             "--world" => {
                 parsed.passed_flags.push("--world".to_owned());
                 if i + 1 >= args.len() {
@@ -260,7 +279,7 @@ fn parse_raw_args(args: &[String], cli_env: &CliEnv) -> ParsedArgs {
                     ));
                     break;
                 }
-                parsed.world_id = args[i + 1].clone();
+                parsed.explicit_world = Some(args[i + 1].clone());
                 i += 2;
             }
             "--component" => {
@@ -307,6 +326,15 @@ fn parse_raw_args(args: &[String], cli_env: &CliEnv) -> ParsedArgs {
                 parsed.cursor = Some(args[i + 1].clone());
                 i += 2;
             }
+            other if other.starts_with("--limit=") || other.starts_with("--cursor=") => {
+                let (flag, value) = other.split_once('=').expect("matched a value flag");
+                parsed.passed_flags.push(flag.to_owned());
+                match flag {
+                    "--limit" => parsed.limit = Some(value.to_owned()),
+                    _ => parsed.cursor = Some(value.to_owned()),
+                }
+                i += 1;
+            }
             other if other.starts_with('-') => {
                 // Split `--flag=value` into flag name for accurate edit-distance-1 diagnostics.
                 let flag_name = other.split('=').next().unwrap_or(other);
@@ -323,7 +351,7 @@ fn parse_raw_args(args: &[String], cli_env: &CliEnv) -> ParsedArgs {
 }
 
 fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) -> CliResult {
-    let parsed = parse_raw_args(args, cli_env);
+    let mut parsed = parse_raw_args(args);
     let as_of = cli_env.as_of_timestamp();
 
     // Missing flag argument value -> FDCARE-REF-346 (exit 2).
@@ -337,34 +365,6 @@ fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) ->
             Some(fdcare_cmd("robot-docs", vec!["guide".to_owned()])),
             &format!("supply a value for {flag}"),
             parsed.json_mode,
-        );
-    }
-
-    // INV-P3 / ODR-02: Real deployment lane is closed through M4 (`FDCARE-REF-325`, exit 7).
-    if is_real_world(&parsed.world_id) {
-        let refusal = regs
-            .catalog
-            .raise(
-                RefusalCode::new(325).expect("325 valid"),
-                RaiseContext::new(
-                    format!(
-                        "world '{}' targets Real lane, which is closed through M4",
-                        parsed.world_id
-                    ),
-                    Locator::resource("world", parsed.world_id.clone()),
-                    RefusalBasis::EthicalPolicy,
-                ),
-            )
-            .expect("325 is active");
-        return build_refusal_cli_result(
-            &regs.catalog,
-            "world-guard",
-            None,
-            &as_of,
-            &refusal,
-            None,
-            parsed.json_mode,
-            None,
         );
     }
 
@@ -490,6 +490,16 @@ fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) ->
                 }
             }
 
+            if let Err(error) = world_cli::resolve(
+                &mut parsed,
+                row,
+                &rest,
+                cli_env,
+                regs.verbs.active_milestone(),
+            ) {
+                return world_cli::refused(row, regs, as_of.as_str(), &parsed, &error);
+            }
+
             let mut res = match dispatch_active_verb(row) {
                 Some(handler) => handler(row, &rest, &parsed, regs, cli_env, &as_of),
                 None => refuse_not_on_allowlist(
@@ -589,6 +599,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         }),
         "verb-doctor" => Some(handle_doctor),
         "verb-capabilities" => Some(capabilities::handle),
+        "verb-world-list" | "verb-world-open" | "verb-world-show" => Some(world_cli::handle_world),
         _ => None,
     }
 }
@@ -1307,21 +1318,13 @@ fn handle_doctor(
 // Sealed FMT-ENV-1 Envelope Builders (BD-054 / INV-SURF-3 / G-ENV-1)
 // ============================================================================
 
-fn parse_non_real_world(world_id: &str) -> EnvelopeWorld {
-    let lower = world_id.trim().to_ascii_lowercase();
-    let kind = if lower == "replay" || lower.starts_with("replay-") || lower.starts_with("replay_")
-    {
-        WorldKind::Replay
-    } else if lower == "shadow" || lower.starts_with("shadow-") || lower.starts_with("shadow_") {
-        WorldKind::Shadow
-    } else {
-        WorldKind::Sim
-    };
-    EnvelopeWorld {
-        kind,
-        instance: world_id.to_owned(),
-        tenant: Some("T-SIM-01".to_owned()),
-    }
+fn envelope_world(world_id: &str) -> Option<EnvelopeWorld> {
+    let selector = fdcare_world::binding::WorldSelector::parse(world_id).ok()?;
+    (selector.kind() != WorldKind::Real).then(|| EnvelopeWorld {
+        kind: selector.kind(),
+        instance: selector.instance().to_owned(),
+        tenant: None,
+    })
 }
 
 fn make_anchor(cell: &str, digest_hex: &str, as_of: &str) -> EnvelopeAnchor {
@@ -1352,10 +1355,12 @@ fn build_ok_envelope(
     next_actions: Vec<NextAction>,
 ) -> fdcare_claim::envelope::Envelope {
     let mut b = EnvelopeBuilder::new(verb, EnvelopeStatus::Ok, 0)
-        .world(parse_non_real_world(world_id))
         .anchor(make_anchor(cell, digest_hex, as_of))
         .data_extension(ext_key, ext_val)
         .seal(DeterminismClass::Exact);
+    if let Some(world) = envelope_world(world_id) {
+        b = b.world(world);
+    }
     if let Some(lp) = list_page {
         b = b.list_page(lp);
     }
@@ -1379,7 +1384,7 @@ fn build_refusal_cli_result(
 ) -> CliResult {
     let code_str = format!("FDCARE-REF-{:03}", refusal.code().as_u16());
     let exit_u8 = refusal.exit().as_u8();
-    let trace_world = world_id.unwrap_or("real-closed");
+    let trace_world = world_id.unwrap_or("unbound");
     let trace = format_trace(
         verb,
         exit_u8,
@@ -1404,10 +1409,8 @@ fn build_refusal_cli_result(
             .anchor(make_anchor("CELL-REG", catalog.refusals_digest(), as_of))
             .refusal(env_ref)
             .seal(DeterminismClass::Exact);
-        if let Some(wid) = world_id
-            && !is_real_world(wid)
-        {
-            b = b.world(parse_non_real_world(wid));
+        if let Some(world) = world_id.and_then(envelope_world) {
+            b = b.world(world);
         }
         if let Some((k, v)) = extra_data {
             b = b.data_extension(k, v);

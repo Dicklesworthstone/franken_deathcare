@@ -33,6 +33,16 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
+- **World context (BD-057, §27.5).** Set `FDCARE_WORLD_CATALOG` to the path of a UTF-8 TOML
+  catalog with `schema = "fdcare.world_catalog/1"` and a `[[world]]` table per world. Each table
+  has an `id` (for example, `"sim:W-demo"`) and a `data_hash` containing the 64 hexadecimal
+  digits of its snapshot digest. An unset catalog lists zero available worlds.
+  `fdcare world list --json` discovers admitted worlds. Set `FDCARE_SESSION` to the desired
+  session file and run `fdcare world open sim:W-demo` to save that selection. `fdcare world show`
+  resolves an explicit `--world`, then `FDCARE_WORLD`, then the saved session. A changed snapshot
+  digest requires reopening the world. Without a session file, `world open` selects context for
+  its invocation only. Catalogs and sessions contain metadata and confer no authority.
+
 - **Binary & M0 verbs (BD-028, BD-032, BD-054, BD-055):**
   - `FMT-VERBS-1` (`fdcare.verbs/1`, N−1 `fdcare.verbs/0`, BD-055, `fdcare_cli::verbs`): `VerbRegistry`, `VerbRow`,
     `VerbKind`, `LatencyClass`, `IdempotencyRule`, `DryRunMode`, `McpProjection`, `IdDiscoveryRule`, `Handle`,

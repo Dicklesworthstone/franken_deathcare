@@ -22,3 +22,4 @@ path = "src/main.rs"
 fdcare-claim.workspace = true
 fdcare-core.workspace = true
 fdcare-runtime.workspace = true
+fdcare-world.workspace = true

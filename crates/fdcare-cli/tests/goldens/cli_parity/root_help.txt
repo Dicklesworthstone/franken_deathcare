@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=c6a88a379001)
+fdcare (M0 CLI surface; verbs_digest=b90e391d1a8c)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -9,13 +9,14 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   robot-docs       Render the 12 deterministic robot-docs topics generated from registries.
   completions      Generate deterministic bash, zsh, or fish shell completions from verbs.toml.
   why              Explain a refusal code, interlock predicate, or claim provenance chain. [aliases: explain, refusal explain]
-  world open       Open and bind a synthetic Sim, Replay, or Shadow world context.
-  world list       List available synthetic Sim, Replay, and Shadow worlds.
+  world open       Bind a catalog world for this invocation or an explicit session file.
+  world list       List configured worlds admitted at the active milestone.
   scope status     Inspect active milestone allowlist, crate layer health, and verb ceiling.
   crate contract   Show a crate's nine-heading CONTRACT.md summary and layer obligations.
   stack show       Display franken-stack.lock pinned versions, digests, and postures.
   ledger head      Read current verified ledger cell heads and anchor digests.
   key show         Inspect public verification key metadata and lifecycle status.
+  world show       Show the selected world, binding source, data digest, and lane.
 
 GLOBAL OPTIONS:
   --json            Emit sealed FMT-ENV-1 JSON envelope
