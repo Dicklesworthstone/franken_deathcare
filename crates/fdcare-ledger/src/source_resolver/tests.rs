@@ -1,6 +1,6 @@
 use super::*;
 use fdcare_core::ids::MeasurandId;
-use fdcare_core::rights::vintage::{ADAPTER_ID, AccessState};
+use fdcare_core::rights::vintage::{ADAPTER_ID, AccessState, OBSERVATION_HEADER};
 use fdcare_core::time::CivilDate;
 
 use crate::forecast::{CutoffRule, Principal, SlotId};
@@ -424,6 +424,107 @@ fn update_capture(fixture: &mut Fixture, content: Vec<u8>) {
         fixture.manifest.content_digest,
         fixture.manifest.terms_digest,
     );
+}
+
+fn update_observation(fixture: &mut Fixture, observation: &str) {
+    let binding = &fixture.binding;
+    let content = format!(
+        "{OBSERVATION_HEADER}\n{},{},{},{},{},{observation}\n",
+        binding.question, binding.slot, binding.measurand, binding.region, binding.horizon_days
+    )
+    .into_bytes();
+    update_capture(fixture, content);
+}
+
+fn wonder_fixture(observation: &str) -> Fixture {
+    let mut f = Fixture::new("301250000,observed", false);
+    f.binding.source_id = "1.02".into();
+    f.binding.lane = Section10Lane::WonderProvisionalResidence.slug().into();
+    f.binding.question = "q-wonder-release".into();
+    f.binding.measurand = "deaths.provisional.residence".into();
+    f.binding.population_vintage = Some("2025-vintage".into());
+    f.binding.cutpoints_microunits = vec![1_000_000];
+    f.manifest.pop_vintage = f.binding.population_vintage.clone();
+    f.manifest.edition = Some("provisional-2026-11".into());
+    f.manifest.endpoint_url = "https://wonder.cdc.gov/mcd-icd10-provisional.html".into();
+    update_observation(&mut f, observation);
+    (f.primary, f.baseline) =
+        register_binding(&mut f.store, &mut f.forecast_writer, &f.binding, false);
+    f
+}
+
+#[test]
+fn wonder_released_zero_is_scored_from_authenticated_source_and_reopens() {
+    for (observation, category, loss) in [
+        ("0,observed", 0, 320_000),
+        ("10000000,observed", 1, 720_000),
+    ] {
+        let mut f = wonder_fixture(observation);
+        let primary = f.primary.clone();
+        let result = f.resolve(&primary, 121).unwrap();
+        assert_eq!(result.kind, ResolutionKind::First);
+        assert_eq!(result.proper_loss_ppm, Some(loss));
+        let binding_digest = f.binding.digest().unwrap();
+        let manifest_digest = f.manifest.digest().unwrap();
+        let tape = TapeRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+        assert_eq!(
+            tape.source_evidence(result.tape_resolution_seq),
+            Some((binding_digest, manifest_digest))
+        );
+        let assessment =
+            reopen_source_assessment(&f.store, WorldKind::Sim, binding_digest, manifest_digest)
+                .unwrap();
+        assert_eq!(assessment.category, Some(category));
+        assert_eq!(assessment.kind, ResolutionKind::First);
+        f.restart(1);
+        let registry =
+            ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+        assert_eq!(registry.outcome(&primary), Some(&result));
+        assert!(
+            LedgerReader::new(WorldKind::Sim)
+                .snapshot_closed_anchor(
+                    &mut f.store,
+                    &[CellId::Forecast, CellId::Tape],
+                    &mut NoopTraceSink,
+                )
+                .is_ok()
+        );
+    }
+}
+
+#[test]
+fn wonder_unsafe_counts_publish_nothing_and_suppression_remains_void() {
+    let mut f = wonder_fixture("0,observed");
+    let primary = f.primary.clone();
+    let forecast_head = f.forecast_writer.committed_head();
+    let unsafe_counts = (1..=9)
+        .map(|count| format!("{},observed", count * 1_000_000))
+        .chain(
+            [
+                "-1,observed",
+                "-1000000,observed",
+                "500000,observed",
+                "10500000,observed",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+    for observation in unsafe_counts {
+        update_observation(&mut f, &observation);
+        let refusal = f.resolve(&primary, 121).unwrap_err();
+        assert_eq!(refusal.code(), 255, "{observation}");
+        assert_eq!(refusal.exit_code(), 7);
+        assert_eq!(f.tape_head(), None);
+        assert_eq!(f.forecast_writer.committed_head(), forecast_head);
+    }
+    update_observation(&mut f, ",suppressed");
+    let result = f.resolve(&primary, 121).unwrap();
+    assert_eq!(result.kind, ResolutionKind::Void(VoidReason::Suppressed));
+    assert_eq!(result.proper_loss_ppm, None);
+    f.restart(1);
+    let registry =
+        ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+    assert_eq!(registry.outcome(&primary), Some(&result));
 }
 
 #[test]

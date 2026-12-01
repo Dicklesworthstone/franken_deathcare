@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::count::CountCell;
 use crate::ids::{Digest32, Sha256};
 use crate::time::{CivilDate, DcInstant};
 
@@ -512,12 +513,19 @@ impl SourceManifest {
             for row in &observations {
                 // No associated support count is available to establish safe
                 // disclosure of rates. This adapter therefore admits counts only.
-                if matches!(row.value, ObservationValue::Observed(value)
-                        if value < 10_000_000 || value % 1_000_000 != 0)
+                if let ObservationValue::Observed(value) = row.value
+                    && !u64::try_from(value)
+                        .ok()
+                        .filter(|microunits| microunits.is_multiple_of(1_000_000))
+                        .is_some_and(|microunits| {
+                            CountCell::observed(microunits / 1_000_000)
+                                .validate_wonder_release()
+                                .is_ok()
+                        })
                 {
                     return Err(VintageError::new(
                         255,
-                        "WONDER requires integral death counts of at least ten or valueless suppression",
+                        "WONDER requires integral released counts (zero or at least ten) or valueless suppression",
                     ));
                 }
             }
@@ -921,8 +929,11 @@ mod tests {
         manifest.lane = policy.licence_lane;
         manifest.max_age_seconds = policy.max_age_seconds;
         for (measurand, value, status, allowed) in [
+            ("deaths.provisional.residence", "1000000", "observed", false),
             ("deaths.provisional.residence", "9000000", "observed", false),
-            ("deaths.provisional.residence", "0", "observed", false),
+            ("deaths.provisional.residence", "0", "observed", true),
+            ("deaths.provisional.residence", "-1", "observed", false),
+            ("deaths.provisional.residence", "500000", "observed", false),
             (
                 "deaths.provisional.residence",
                 "-1000000",
@@ -944,7 +955,16 @@ mod tests {
             manifest.rights = policy.rights(manifest.content_digest, manifest.terms_digest);
             let result = manifest.verify_content(data.as_bytes(), &terms);
             if allowed {
-                assert!(result.is_ok());
+                let rows = result.unwrap();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(
+                    rows[0].value,
+                    if status == "observed" {
+                        ObservationValue::Observed(value.parse().unwrap())
+                    } else {
+                        ObservationValue::Suppressed
+                    }
+                );
             } else {
                 let refusal = result.unwrap_err();
                 assert_eq!(refusal.code(), 255);
