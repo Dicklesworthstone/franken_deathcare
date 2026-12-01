@@ -5857,6 +5857,48 @@ impl LedgerReader {
         Ok(Anchor(entries))
     }
 
+    /// Snapshot verified cell heads and check that every record dependency is inside
+    /// the resulting cut (INV-LEDGER-6). The caller must hold a stable read snapshot
+    /// across all requested cells. Each committed prefix is decoded once, including
+    /// earlier epochs. Verification establishes contiguous sequences from zero, so
+    /// one maximum required sequence per dependency cell is sufficient.
+    pub fn snapshot_closed_anchor<S: Store>(
+        &self,
+        store: &mut S,
+        cells: &[CellId],
+        sink: &mut dyn TraceSink,
+    ) -> Result<Anchor, LedgerRefusal> {
+        let mut entries = Vec::new();
+        let mut required = BTreeMap::<CellId, u64>::new();
+        for cell in cells.iter().copied().collect::<BTreeSet<_>>() {
+            let epoch = self.resolve_epoch(store, cell)?;
+            let (report, records) =
+                verify_committed_prefix_internal(store, self.world, cell, epoch, sink)?;
+            if let Some(head) = report.head {
+                entries.push((cell, head.seq, head.digest));
+            }
+            for (record, _) in records {
+                for (dependency, seq) in record.deps {
+                    let max_seq = required.entry(dependency).or_default();
+                    *max_seq = (*max_seq).max(seq);
+                }
+            }
+        }
+        let anchor = Anchor(entries);
+        for (cell, seq) in required {
+            if anchor.hwm(cell).is_none_or(|(head, _)| head < seq) {
+                return Err(LedgerRefusal::DanglingReference {
+                    cell,
+                    seq,
+                    anchor_ref: anchor.to_anchor_ref()?.to_string(),
+                    detail: "committed record depends on a cell sequence outside the snapshot"
+                        .into(),
+                });
+            }
+        }
+        Ok(anchor)
+    }
+
     /// Read all verified committed records for `cell` (never exposes uncommitted tail bytes).
     pub fn read_committed_records<S: Store>(
         &self,
@@ -6466,6 +6508,23 @@ mod tests {
             .with_cell_epoch(CellId::Case, 1)
             .with_cell_epoch(CellId::Custody, 1);
 
+        assert_eq!(
+            reader
+                .snapshot_closed_anchor(&mut store, &[CellId::Custody], &mut sink)
+                .expect_err("dependency cell missing from snapshot")
+                .code(),
+            232,
+        );
+        let verified = reader
+            .snapshot_closed_anchor(
+                &mut store,
+                &[CellId::Case, CellId::Custody, CellId::Case],
+                &mut sink,
+            )
+            .expect("all dependencies in snapshot");
+        assert_eq!(verified.hwm(CellId::Case), Some((0, case0.digest)));
+        assert_eq!(verified.hwm(CellId::Custody), Some((0, cust0.digest)));
+        assert_eq!(verified.0.len(), 2);
         // Anchor containing ONLY Custody (missing Case dependency) -> 232 DanglingReference!
         let incomplete_anchor = Anchor(vec![(CellId::Custody, 0, cust0.digest)]);
         let read_err = reader

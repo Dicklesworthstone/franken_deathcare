@@ -110,7 +110,7 @@ fn golden_anchor(cell: &str, seq: u64, tag: &[u8]) -> EnvelopeAnchor {
     }
 }
 
-/// Build deterministic, sealed `FMT-ENV-1` golden envelopes for all 11 active M0 seed rows in
+/// Build deterministic, sealed `FMT-ENV-1` golden envelopes for the original M0 seed rows in
 /// `registries/verbs.toml` (BD-054). Every `epistemic` summary is computed from real claims,
 /// coverage outcomes, evidence refs, and world/status inputs (never stamped as a constant).
 pub fn build_m0_seed_verb_envelopes(
@@ -730,15 +730,43 @@ mod tests {
             ..VerifyOptions::default()
         };
 
-        assert_eq!(seed.len(), active_rows.len());
+        // Later active verbs have process-generated fixtures: their tests provision real
+        // catalogs or authenticated stores and compare stdout with these exact bytes.
+        let mut active = seed;
+        for (verb, fixture) in [
+            (
+                "world show",
+                include_str!("../tests/goldens/envelopes/world_show.golden.json"),
+            ),
+            (
+                "tape show",
+                include_str!("../tests/goldens/envelopes/tape_show.golden.json"),
+            ),
+            (
+                "tape status",
+                include_str!("../tests/goldens/envelopes/tape_status.golden.json"),
+            ),
+        ] {
+            let wire = fixture.strip_suffix('\n').expect("golden ends in newline");
+            let env = Envelope::decode_and_verify(wire, &opts)
+                .unwrap_or_else(|e| panic!("process fixture '{verb}' failed verification: {e}"));
+            assert_eq!(env.verb(), verb);
+            assert_eq!(env.to_canonical_json(), wire);
+            assert!(
+                active.insert(verb.to_owned(), env).is_none(),
+                "duplicate {verb}"
+            );
+        }
+
+        assert_eq!(active.len(), active_rows.len());
         let mut all_files: BTreeMap<String, String> = BTreeMap::new();
         for row in &active_rows {
-            let env = seed.get(&row.name).unwrap_or_else(|| {
-                panic!("missing seed envelope for active M0 verb '{}'", row.name)
-            });
+            let env = active
+                .get(&row.name)
+                .unwrap_or_else(|| panic!("missing envelope for active M0 verb '{}'", row.name));
             let wire = env.to_canonical_json();
             let decoded = Envelope::decode_and_verify(&wire, &opts)
-                .unwrap_or_else(|e| panic!("seed verb '{}' failed verify: {e}", row.name));
+                .unwrap_or_else(|e| panic!("verb '{}' failed verify: {e}", row.name));
             assert_eq!(decoded, *env);
             all_files.insert(verb_golden_filename(&row.name), wire);
         }

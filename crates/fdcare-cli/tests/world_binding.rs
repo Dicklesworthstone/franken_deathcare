@@ -274,3 +274,34 @@ fn max_page_of_long_ids_respects_envelope_limit_and_continues_without_loss() {
     }
     assert_eq!(observed, ids);
 }
+
+#[test]
+fn explicit_world_show_stdout_matches_frozen_envelope() {
+    let dir = sandbox("golden");
+    let catalog = WorldCatalog::new(vec![
+        WorldDescriptor::new(
+            WorldSelector::parse("sim:W-001").unwrap(),
+            Digest32::from_hex(&"42".repeat(32)).unwrap(),
+        )
+        .unwrap(),
+    ])
+    .unwrap();
+    let path = dir.join("worlds.toml");
+    fs::write(&path, catalog.to_toml()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_fdcare"))
+        .env_clear()
+        .env("FDCARE_WORLD_CATALOG", path)
+        .env("SOURCE_DATE_EPOCH", "1795996800")
+        .args(["world", "show", "--world", "sim:W-001", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout.as_slice(),
+        include_bytes!("goldens/envelopes/world_show.golden.json")
+    );
+}

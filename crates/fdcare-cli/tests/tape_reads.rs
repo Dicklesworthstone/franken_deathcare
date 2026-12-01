@@ -13,6 +13,16 @@ use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
 use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
 
 fn call(dir: &Path, args: &[&str], tenant: &str, exit: i32) -> Envelope {
+    call_with_golden(dir, args, tenant, exit, None)
+}
+
+fn call_with_golden(
+    dir: &Path,
+    args: &[&str],
+    tenant: &str,
+    exit: i32,
+    golden: Option<&str>,
+) -> Envelope {
     let out = Command::new(env!("CARGO_BIN_EXE_fdcare"))
         .env_clear()
         .args(args)
@@ -33,6 +43,13 @@ fn call(dir: &Path, args: &[&str], tenant: &str, exit: i32) -> Envelope {
         "{args:?}: {raw} {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    if let Some(expected) = golden {
+        assert_eq!(
+            raw.as_bytes(),
+            expected.as_bytes(),
+            "stdout drift for {args:?}"
+        );
+    }
     Envelope::decode_and_verify(
         raw.trim(),
         &VerifyOptions {
@@ -78,7 +95,10 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
         (CellId::Tape, CellMacKey::from_bytes([0x37; 32])),
         (CellId::Case, CellMacKey::from_bytes([0x38; 32])),
     ]);
-    let mut store = FilesystemStore::create(&dir.join("ledger"), identity, keys).unwrap();
+    let mut store =
+        FilesystemStore::create(&dir.join("ledger"), identity.clone(), keys.clone()).unwrap();
+    let tape_head_file = store.partition_path().join("cells/tape/head");
+    let empty_tape_head = fs::read(&tape_head_file).unwrap();
     let empty = call(&dir, &["tape", "status"], tenant.as_str(), 4);
     assert!(empty.anchor().heads.is_empty());
     assert!(empty.refusal().is_none());
@@ -148,7 +168,7 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
             .is_empty()
     );
     let empty_cell = call(&dir, &["ledger", "head", "--cell=case"], tenant.as_str(), 0);
-    assert!(empty_cell.anchor().heads.is_empty());
+    assert_eq!(empty_cell.anchor(), head.anchor());
     assert_eq!(
         empty_cell.data().get("empty_cells"),
         head.data().get("empty_cells")
@@ -180,11 +200,12 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
         618
     );
 
-    let stale = call(
+    let stale = call_with_golden(
         &dir,
         &["tape", "status", "--source=statcan-13-10-0768"],
         tenant.as_str(),
         4,
+        Some(include_str!("goldens/envelopes/tape_status.golden.json")),
     );
     assert!(stale.refusal().is_none());
     assert_eq!(stale.anchor().heads.len(), 1);
@@ -202,16 +223,12 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
         lanes[0].as_object().unwrap().get("state").unwrap().as_str(),
         Some("Stale")
     );
-    fs::write(
-        dir.join("tape_status.golden.json"),
-        format!("{}\n", stale.to_canonical_json()),
-    )
-    .unwrap();
-    let page = call(
+    let page = call_with_golden(
         &dir,
         &["tape", "show", "--source", "cdc-wonder-1.02", "--limit=1"],
         tenant.as_str(),
         0,
+        Some(include_str!("goldens/envelopes/tape_show.golden.json")),
     );
     assert_eq!(
         page.data().get("lanes").unwrap().as_array().unwrap().len(),
@@ -228,11 +245,6 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
         entry.get("content_digest").unwrap().as_str(),
         Some(committed[0].entry.content_digest.to_hex().as_str())
     );
-    fs::write(
-        dir.join("tape_show.golden.json"),
-        format!("{}\n", page.to_canonical_json()),
-    )
-    .unwrap();
     let cursor = page
         .page()
         .unwrap()
@@ -292,6 +304,64 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
             .code
             .as_u16(),
         235
+    );
+
+    // A committed case that depends on the tape requires both heads in its refresh anchor.
+    let mut store = FilesystemStore::open_read_write(&dir.join("ledger"), identity, keys).unwrap();
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Case,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let request = fdcare_ledger::ledger::AppendRequest {
+        world: WorldKind::Sim,
+        kind: fdcare_ledger::ledger::RecordKind::ClaimCommit,
+        body_bytes: b"case-depends-on-capture".to_vec(),
+        deps: vec![(CellId::Tape, last.seq)],
+        recorded: fdcare_ledger::ledger::RecordTime::new(8_600_001, "test-clock", 0).unwrap(),
+        metadata: fdcare_ledger::cas::MetadataContract::non_personal(),
+        expected_seq: None,
+    };
+    let case = writer
+        .append(&mut store, request, &mut NoopTraceSink)
+        .unwrap();
+    writer.close(&mut store).unwrap();
+    drop(store);
+    let both = call(&dir, &["ledger", "head"], tenant.as_str(), 0);
+    let case_only = call(&dir, &["ledger", "head", "--cell=case"], tenant.as_str(), 0);
+    assert_eq!(case_only.anchor(), both.anchor());
+    assert_eq!(
+        case_only.data().get("anchor_ref"),
+        both.data().get("anchor_ref")
+    );
+    assert_eq!(case_only.anchor().heads.len(), 2);
+    assert!(
+        case_only
+            .anchor()
+            .heads
+            .iter()
+            .any(|head| head.cell == "CELL-CASE" && head.digest == case.digest.to_hex())
+    );
+    let selected = case_only.data().get("cells").unwrap().as_array().unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].as_str(), Some("CELL-CASE"));
+    // Even an authentic old empty head fails closed when another cell refers beyond it.
+    fs::write(&tape_head_file, empty_tape_head).unwrap();
+    assert_eq!(
+        call(
+            &dir,
+            &["ledger", "head", "--cell", "case"],
+            tenant.as_str(),
+            6
+        )
+        .refusal()
+        .unwrap()
+        .code
+        .as_u16(),
+        232
     );
 
     fs::write(partition.join("identity"), b"damaged").unwrap();

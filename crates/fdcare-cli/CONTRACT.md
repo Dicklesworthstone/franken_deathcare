@@ -93,8 +93,9 @@ tenant and source to continue. Captures carry vintage, snapshot identity and con
 terms, endpoint and manifest digests.
 
 `fdcare ledger head --json` verifies the committed heads of all cells configured for that
-partition and returns the canonical anchor digest. Use `--cell tape` for a single-cell
-anchor. Authenticated cells awaiting their first commit appear in `data.empty_cells`.
+partition, checks each cross-cell dependency and returns the canonical anchor digest.
+Use `--cell tape` to filter the selected cell list. The envelope carries the same complete
+anchor for filtered reads. Selected cells awaiting their first commit appear in `data.empty_cells`.
 
 ## Invariants and Guards
 

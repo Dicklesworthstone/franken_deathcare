@@ -184,7 +184,7 @@ fn ledger_head(
         .map_or(all_cells.as_slice(), std::slice::from_ref);
     let reader = LedgerReader::new(world.kind());
     let snapshot = reader
-        .snapshot_anchor(&mut store, cells, &mut NoopTraceSink)
+        .snapshot_closed_anchor(&mut store, &all_cells, &mut NoopTraceSink)
         .map_err(|e| ReadError(e.code(), e.to_string()))?;
     let anchor_ref = snapshot
         .to_anchor_ref()
@@ -221,6 +221,15 @@ fn ledger_head(
             freshness: AnchorFreshness::Current,
         })
         .data_extension("anchor_ref", JsonValue::Str(anchor_ref.to_string()))
+        .data_extension(
+            "cells",
+            JsonValue::Array(
+                cells
+                    .iter()
+                    .map(|cell| JsonValue::Str(cell.canonical_id().to_owned()))
+                    .collect(),
+            ),
+        )
         .data_extension("empty_cells", JsonValue::Array(empty))
         .seal(DeterminismClass::Exact)
         .build()
