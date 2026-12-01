@@ -25,7 +25,8 @@
   `GATE-AS-RUN-01` feature-parity clause, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-024
   `xtask::asks` / `asks` / `e2e:asks` (`FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`), BD-013 `lab-run` / `e2e:lab-run`,
   `fdc-program-upi.1.82` `xtask::wp04` / `wp04-m0` / `e2e:wp-04-m0`,
-  `fdc-program-upi.1.83` `xtask::wp05` / `wp05-m0` / `e2e:wp-05-m0`, `fdc-program-upi.1.91` `xtask::wp13` /
+  `fdc-program-upi.1.83` `xtask::wp05` / `wp05-m0` / `e2e:wp-05-m0`, `fdc-program-upi.1.84` `xtask::wp06` /
+  `wp06-m0` / `e2e:wp-06-m0`, `fdc-program-upi.1.91` `xtask::wp13` /
   `wp13-m0` / `e2e:wp-13-m0`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` /
   `e2e:wp-14-m0`; expanded by BD-225).
 
@@ -39,7 +40,7 @@
   harnesses (`asks`, `e2e:asks`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
   invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-04 M0 driver (`wp04-m0`,
   `e2e:wp-04-m0`), the composed WP-05 M0 driver (`wp05-m0`,
-  `e2e:wp-05-m0`), the composed WP-13 M0 driver (`wp13-m0`, `e2e:wp-13-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
+  `e2e:wp-05-m0`), the composed WP-06 M0 driver (`wp06-m0`, `e2e:wp-06-m0`), the composed WP-13 M0 driver (`wp13-m0`, `e2e:wp-13-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
   schema, future crossing/airlock checks (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
   `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-AS-RUN-01` feature-parity clause).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
@@ -47,7 +48,7 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp03`, `xtask::wp04`, `xtask::wp05`, `xtask::wp13`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp03`, `xtask::wp04`, `xtask::wp05`, `xtask::wp06`, `xtask::wp13`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -129,6 +130,11 @@
     `wp05_usage`, `execute_wp05_subcommand`, `execute_wp05_subcommand_in_sandbox` (composes BD-007 registries
     checks/digests/compilation -> BD-028 `GATE-REG-01` & compiled `fdcare` `why`/`robot-docs` -> BD-029
     `NoClaimLexicon` & `golden:flags-false` + `G-ENV-1` flag verification over live `fdcare` envelopes).
+  - `wp06` (`xtask/src/wp06.rs`, `fdc-program-upi.1.84`, `e2e:wp-06-m0`): `WP06_DEFAULT_WORLD_ID`,
+    `WP06_DEFAULT_SEED`, `cached_fdcare_bin`, `wp06_usage`, `execute_wp06_subcommand`,
+    `execute_wp06_subcommand_in_sandbox` (composes BD-305 `ids`/`count` -> BD-025 `Qty`/`i128` money &
+    `GATE-UNIT-01` -> BD-030 constants/MMWR -> BD-026 `DcInstant`/clocks/`GATE-TIME-01` -> BD-027 claim algebra &
+    L-05 goldens/`GATE-CLAIM-01` + live `fdcare why 101/498` + all 36 refusal codes & `524`/`325` hard-rule probes).
   - `wp13` (`xtask/src/wp13.rs`, `fdc-program-upi.1.91`, `e2e:wp-13-m0`): `WP13_DEFAULT_WORLD_ID`,
     `WP13_DEFAULT_SEED`, `cached_fdcare_bin`, `wp13_usage`, `execute_wp13_subcommand`,
     `execute_wp13_subcommand_in_sandbox` (composes BD-049 five-cell register persistence & bounded
@@ -344,7 +350,7 @@
   `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-ENV-DC-01`
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
   `gate_records/GATE-ENV-DC-01.toml`), `GATE-PARITY-DC-01` (`check-parity`, `e2e:cli-parity`,
-  `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
+  `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-06-m0` (`wp06-m0`, `target/test-logs/wp-06-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
   (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`), `GATE-DOCSCHEMA-01`
   (`docschema`, `target/test-logs/docschema.jsonl`, `gate_records/GATE-DOCSCHEMA-01.toml`), `GATE-LAW-VERIFIER-00`

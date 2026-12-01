@@ -4196,6 +4196,318 @@ pub fn wp13_m0_e2e_script() -> Script {
     }
 }
 
+/// Composed WP-06 M0 end-to-end script (`fdc-program-upi.1.84`, `e2e:wp-06-m0`):
+///
+/// Drives all five WP-06 M0 beads composed end to end with real on-disk handoff artifacts inside
+/// one isolated Sim sandbox (`sim-wp06-m0-001`, seed `6`, zero mocks, zero network, zero PII):
+/// `BD-305` (`fdcare-core::{ids, count}`, `AnchorRef`, `golden:count-cell`) -> `BD-025` (`Qty`,
+/// bases, `i128` money, `GATE-UNIT-01` >=50 refusals) -> `BD-030` (constants sources, `OPEN-UNIT-1`,
+/// `MMWR` 2000–2030 oracle) -> `BD-026` (`DcInstant`, legal clocks, `PO-TIME-1` 1900–2200 oracle,
+/// `0` `as_of_decision` leaks) -> `BD-027` (`fdcare-claim` NL-1..NL-20, L-05 bit-exact goldens,
+/// `GATE-CLAIM-01`) -> live compiled `fdcare why 101/498` -> all 36 refusal steps (`100..=109`,
+/// `246`, `255`, `341`, `200..=209`, `238`, `240`, `244`, `248`, `257`, `490`, `491`, `493..=498`)
+/// -> live `fdcare` probes for unwired M0 `units cards` (`524`), reserved act (`524`), and Real
+/// lane closure (`325`).
+#[must_use]
+pub fn wp06_m0_e2e_script() -> Script {
+    let bd305_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-305")))
+        .and_then(|e| e.with_json_path("/anchor_golden_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/count_goldens_verified", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/set_digest_perm_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/observed_deaths", JsonValue::Int(42)))
+        .and_then(|e| e.with_json_path("/suppressed_sum_lo", JsonValue::Int(42)))
+        .and_then(|e| e.with_json_path("/suppressed_sum_hi", JsonValue::Int(51)))
+        .and_then(|e| e.with_json_path("/count_interval_ok", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp06/bd305-ids-count.json".to_owned())))
+        .expect("wp06-m0 bd305 expectation is well-formed");
+
+    let bd025_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-025")))
+        .and_then(|e| e.with_json_path("/upstream_deaths", JsonValue::Int(42)))
+        .and_then(|e| e.with_json_path("/combined_deaths", JsonValue::Int(50)))
+        .and_then(|e| e.with_json_path("/fx_converted_cad_minor", JsonValue::Int(567_000)))
+        .and_then(|e| e.with_json_path("/fa_rounding_laws_verified", JsonValue::Int(9)))
+        .and_then(|e| e.with_json_path("/straddle_44c_vs_40f_indeterminate", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/outward_rounding_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/negative_ops_total", JsonValue::Int(56)))
+        .and_then(|e| e.with_json_path("/negative_ops_refused", JsonValue::Int(56)))
+        .and_then(|e| e.with_json_path("/distinct_codes_100_107", JsonValue::Int(8)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp06/bd025-units-money.json".to_owned())))
+        .expect("wp06-m0 bd025 expectation is well-formed");
+
+    let bd030_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-030")))
+        .and_then(|e| e.with_json_path("/constants_rows", JsonValue::Int(4)))
+        .and_then(|e| e.with_json_path("/cas_digests_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/audit_md_sidecar_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/float_literal_hits", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/cooler_temp_c_num", JsonValue::Int(65)))
+        .and_then(|e| e.with_json_path("/cooler_temp_c_den", JsonValue::Int(18)))
+        .and_then(|e| e.with_json_path("/mmwr_oracle_days", JsonValue::Int(11_323)))
+        .and_then(|e| e.with_json_path("/cdc_pdf_cas_ok", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp06/bd030-constants-mmwr.json".to_owned())))
+        .expect("wp06-m0 bd030 expectation is well-formed");
+
+    let bd026_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-026")))
+        .and_then(|e| e.with_json_path("/po_time_1_days", JsonValue::Int(109_938)))
+        .and_then(|e| e.with_json_path("/po_time_1_mismatches", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/business_day_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/as_of_decision_leaks", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/anchor_order_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/year_fraction_l_div_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/contract_alloc_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/gate_time_01_passed", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp06/bd026-time-clocks.json".to_owned())))
+        .expect("wp06-m0 bd026 expectation is well-formed");
+
+    let bd027_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-027")))
+        .and_then(|e| e.with_json_path("/nl16_met_and_straddle_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/calibrated_view_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/redacted_propagation_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/fmt_claim_1_distinct_ids", JsonValue::Int(10)))
+        .and_then(|e| e.with_json_path("/philox_dag_trials_passed", JsonValue::Int(250)))
+        .and_then(|e| e.with_json_path("/l05_components_matched", JsonValue::Int(6)))
+        .and_then(|e| e.with_json_path("/gb32_refclass_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/causal_itt_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/gate_claim_01_passed", JsonValue::Bool(true)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp06/bd027-claims-l05.json".to_owned())))
+        .expect("wp06-m0 bd027 expectation is well-formed");
+
+    let live_why_101_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/command", JsonValue::str("fdcare-why")))
+        .and_then(|e| e.with_json_path("/id", JsonValue::str("FDCARE-REF-101")))
+        .and_then(|e| e.with_json_path("/code", JsonValue::Int(101)))
+        .and_then(|e| e.with_json_path("/family", JsonValue::str("UNITS")))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(3)))
+        .expect("wp06-m0 live fdcare why 101 expectation is well-formed");
+
+    let live_why_498_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/command", JsonValue::str("fdcare-why")))
+        .and_then(|e| e.with_json_path("/id", JsonValue::str("FDCARE-REF-498")))
+        .and_then(|e| e.with_json_path("/code", JsonValue::Int(498)))
+        .and_then(|e| e.with_json_path("/family", JsonValue::str("GUARD")))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(7)))
+        .expect("wp06-m0 live fdcare why 498 expectation is well-formed");
+
+    let hard_524_expect = Expect::ok()
+        .with_exit(8)
+        .with_refusal(RefusalCode::from_u16(524))
+        .with_json_path("/status", JsonValue::str("refused"))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(8)))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-524")))
+        .and_then(|e| e.with_json_path("/refusal/family", JsonValue::str("SCOPE-VERIFY")))
+        .expect("wp06-m0 524 expectation is well-formed");
+
+    let hard_325_expect = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(325))
+        .with_json_path("/status", JsonValue::str("refused"))
+        .and_then(|e| e.with_json_path("/exit", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-325")))
+        .and_then(|e| e.with_json_path("/refusal/fix_cmd/verb", JsonValue::str("world list")))
+        .expect("wp06-m0 325 expectation is well-formed");
+
+    let neg_step = |step_name: &str, cmd: &str, exit: i32, code: u16| -> Step {
+        Step::new(
+            step_name,
+            vec!["xtask".to_owned(), "wp06-m0".to_owned(), cmd.to_owned()],
+            Expect::ok()
+                .with_exit(exit)
+                .with_refusal(RefusalCode::from_u16(code))
+                .with_json_path("/ok", JsonValue::Bool(false))
+                .and_then(|e| e.with_json_path("/exit_code", JsonValue::Int(i128::from(exit))))
+                .expect("wp06-m0 refusal expectation is well-formed"),
+        )
+    };
+
+    Script {
+        name: "wp-06-m0".to_owned(),
+        description: "WP-06 M0 composed e2e: BD-305 ids/count -> BD-025 Qty/money (GATE-UNIT-01) -> BD-030 constants/MMWR -> BD-026 DcInstant/clocks (GATE-TIME-01, 0 leaks) -> BD-027 claim algebra/L-05 (GATE-CLAIM-01) + live fdcare why 101/498 + 36 refusals & 524/325 probes".to_owned(),
+        world_id: "sim-wp06-m0-001".to_owned(),
+        seed: 6,
+        steps: vec![
+            Step::new(
+                "bd305-ids-count",
+                vec![
+                    "xtask".to_owned(),
+                    "wp06-m0".to_owned(),
+                    "bd305-ids-count".to_owned(),
+                    "--out".to_owned(),
+                    "wp06/bd305-ids-count.json".to_owned(),
+                ],
+                bd305_expect,
+            ),
+            Step::new(
+                "bd025-units-money",
+                vec![
+                    "xtask".to_owned(),
+                    "wp06-m0".to_owned(),
+                    "bd025-units-money".to_owned(),
+                    "--ids".to_owned(),
+                    "wp06/bd305-ids-count.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp06/bd025-units-money.json".to_owned(),
+                ],
+                bd025_expect,
+            ),
+            Step::new(
+                "bd030-constants-mmwr",
+                vec![
+                    "xtask".to_owned(),
+                    "wp06-m0".to_owned(),
+                    "bd030-constants-mmwr".to_owned(),
+                    "--units".to_owned(),
+                    "wp06/bd025-units-money.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp06/bd030-constants-mmwr.json".to_owned(),
+                ],
+                bd030_expect,
+            ),
+            Step::new(
+                "bd026-time-clocks",
+                vec![
+                    "xtask".to_owned(),
+                    "wp06-m0".to_owned(),
+                    "bd026-time-clocks".to_owned(),
+                    "--ids".to_owned(),
+                    "wp06/bd305-ids-count.json".to_owned(),
+                    "--constants".to_owned(),
+                    "wp06/bd030-constants-mmwr.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp06/bd026-time-clocks.json".to_owned(),
+                ],
+                bd026_expect,
+            ),
+            Step::new(
+                "bd027-claims-l05",
+                vec![
+                    "xtask".to_owned(),
+                    "wp06-m0".to_owned(),
+                    "bd027-claims-l05".to_owned(),
+                    "--ids".to_owned(),
+                    "wp06/bd305-ids-count.json".to_owned(),
+                    "--units".to_owned(),
+                    "wp06/bd025-units-money.json".to_owned(),
+                    "--constants".to_owned(),
+                    "wp06/bd030-constants-mmwr.json".to_owned(),
+                    "--time".to_owned(),
+                    "wp06/bd026-time-clocks.json".to_owned(),
+                    "--out".to_owned(),
+                    "wp06/bd027-claims-l05.json".to_owned(),
+                ],
+                bd027_expect,
+            ),
+            Step::new(
+                "fdcare-live-why-101",
+                vec![
+                    "xtask".to_owned(),
+                    "wp06-m0".to_owned(),
+                    "fdcare-why".to_owned(),
+                    "--code".to_owned(),
+                    "101".to_owned(),
+                ],
+                live_why_101_expect,
+            ),
+            Step::new(
+                "fdcare-live-why-498",
+                vec![
+                    "xtask".to_owned(),
+                    "wp06-m0".to_owned(),
+                    "fdcare-why".to_owned(),
+                    "--code".to_owned(),
+                    "498".to_owned(),
+                ],
+                live_why_498_expect,
+            ),
+            neg_step("neg-refusal-100-unregistered-unit", "neg-refusal-100", 3, 100),
+            neg_step("neg-refusal-101-basis-mismatch", "neg-refusal-101", 3, 101),
+            neg_step("neg-refusal-102-support-mismatch", "neg-refusal-102", 3, 102),
+            neg_step("neg-refusal-103-non-additive-aggregate", "neg-refusal-103", 3, 103),
+            neg_step("neg-refusal-104-unregistered-conversion", "neg-refusal-104", 3, 104),
+            neg_step("neg-refusal-105-currency-without-fx", "neg-refusal-105", 3, 105),
+            neg_step("neg-refusal-106-money-basis-mismatch", "neg-refusal-106", 3, 106),
+            neg_step("neg-refusal-107-undeclared-rounding", "neg-refusal-107", 3, 107),
+            neg_step("neg-refusal-108-availability-lookahead", "neg-refusal-108", 3, 108),
+            neg_step("neg-refusal-109-calendar-mismatch", "neg-refusal-109", 3, 109),
+            neg_step("neg-refusal-246-key-space-mismatch", "neg-refusal-246", 3, 246),
+            neg_step("neg-refusal-255-wonder-suppression-violation", "neg-refusal-255", 7, 255),
+            neg_step("neg-refusal-341-subject-spec-mismatch", "neg-refusal-341", 7, 341),
+            neg_step("neg-refusal-200-no-claim-in-domain", "neg-refusal-200", 3, 200),
+            neg_step("neg-refusal-201-not-observable", "neg-refusal-201", 3, 201),
+            neg_step("neg-refusal-202-non-identifiable", "neg-refusal-202", 3, 202),
+            neg_step("neg-refusal-203-outside-aoa", "neg-refusal-203", 3, 203),
+            neg_step("neg-refusal-204-calibration-required", "neg-refusal-204", 3, 204),
+            neg_step("neg-refusal-205-assertion-cannot-change-state", "neg-refusal-205", 3, 205),
+            neg_step("neg-refusal-206-redacted-input", "neg-refusal-206", 3, 206),
+            neg_step("neg-refusal-207-measurand-family-mix", "neg-refusal-207", 3, 207),
+            neg_step("neg-refusal-208-claim-world-mismatch", "neg-refusal-208", 3, 208),
+            neg_step("neg-refusal-209-absence-not-evidence", "neg-refusal-209", 3, 209),
+            neg_step("neg-refusal-238-forged-computed-field", "neg-refusal-238", 8, 238),
+            neg_step("neg-refusal-240-conflicted-sources", "neg-refusal-240", 3, 240),
+            neg_step("neg-refusal-244-cross-world-merge", "neg-refusal-244", 3, 244),
+            neg_step("neg-refusal-248-non-canonical-scalar", "neg-refusal-248", 3, 248),
+            neg_step("neg-refusal-257-excluded-source-t3", "neg-refusal-257", 7, 257),
+            neg_step("neg-refusal-490-no-claim-wording", "neg-refusal-490", 7, 490),
+            neg_step("neg-refusal-491-unbudgeted-unknowns", "neg-refusal-491", 7, 491),
+            neg_step("neg-refusal-493-indeterminate-rendered-as-number", "neg-refusal-493", 7, 493),
+            neg_step("neg-refusal-494-naked-number", "neg-refusal-494", 7, 494),
+            neg_step("neg-refusal-495-category-as-number", "neg-refusal-495", 7, 495),
+            neg_step("neg-refusal-496-counterfactual-as-observed", "neg-refusal-496", 7, 496),
+            neg_step("neg-refusal-497-requirement-as-number", "neg-refusal-497", 7, 497),
+            neg_step("neg-refusal-498-observational-as-interventional", "neg-refusal-498", 7, 498),
+            Step::new(
+                "hard-rule-unwired-units-verb-524",
+                vec![
+                    "fdcare".to_owned(),
+                    "--world".to_owned(),
+                    "sim-wp06-m0-001".to_owned(),
+                    "units".to_owned(),
+                    "cards".to_owned(),
+                    "--json".to_owned(),
+                ],
+                hard_524_expect.clone(),
+            ),
+            Step::new(
+                "hard-rule-fdcare-no-agent-reserved-act-524",
+                vec![
+                    "fdcare".to_owned(),
+                    "--world".to_owned(),
+                    "sim-wp06-m0-001".to_owned(),
+                    "act".to_owned(),
+                    "attest".to_owned(),
+                    "DispositionReleased".to_owned(),
+                    "--json".to_owned(),
+                ],
+                hard_524_expect,
+            ),
+            Step::new(
+                "hard-rule-real-lane-closed-325",
+                vec![
+                    "fdcare".to_owned(),
+                    "--world".to_owned(),
+                    "real-prod-001".to_owned(),
+                    "why".to_owned(),
+                    "101".to_owned(),
+                    "--json".to_owned(),
+                ],
+                hard_325_expect,
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -4219,6 +4531,7 @@ pub fn registered_scripts() -> Vec<Script> {
         wp03_m0_e2e_script(),
         wp04_m0_e2e_script(),
         wp05_m0_e2e_script(),
+        wp06_m0_e2e_script(),
         wp13_m0_e2e_script(),
         wp14_m0_e2e_script(),
     ];

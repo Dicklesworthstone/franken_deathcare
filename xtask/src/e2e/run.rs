@@ -332,7 +332,7 @@ pub fn run_script(
             || (s.argv.first().map(String::as_str) == Some("xtask")
                 && matches!(
                     s.argv.get(1).map(String::as_str),
-                    Some("wp03-m0" | "wp05-m0" | "wp13-m0" | "check-parity")
+                    Some("wp03-m0" | "wp05-m0" | "wp06-m0" | "wp13-m0" | "check-parity")
                 ))
     });
     let mut effective_opts = opts.clone();
@@ -1605,6 +1605,21 @@ fn run_xtask_inproc_fallback(
         }
         "wp05-m0" => {
             let (exit_code, stdout, stderr) = crate::wp05::execute_wp05_subcommand_in_sandbox(
+                &args[1..],
+                repo_root,
+                &sandbox.public_dir,
+                &sandbox.world_id,
+                sandbox.seed,
+                fdcare_bin,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "wp06-m0" => {
+            let (exit_code, stdout, stderr) = crate::wp06::execute_wp06_subcommand_in_sandbox(
                 &args[1..],
                 repo_root,
                 &sandbox.public_dir,
