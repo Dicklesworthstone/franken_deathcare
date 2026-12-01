@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=18 verbs_digest=66ddfa60a7fd883220e8953baf3a6e778a87378b65e4e78b2b8f05f808c41cdd)
+fdcare robot-docs examples (active_verbs=21 verbs_digest=7a46a99affaa79a532dc0f63f587d1a34f464c1e9cbcb43cd08ecc4cd4ea10d2)
 [doctor] Inspect substrate, anchor separation, and component health.
   $ fdcare doctor --component anchor --json
   $ fdcare doctor --component anchor --remote /path/to/anchors.git --json
@@ -64,3 +64,12 @@ fdcare robot-docs examples (active_verbs=18 verbs_digest=66ddfa60a7fd883220e8953
 [forecast score] Read the proper loss for one first-capture resolution, or its pending or void status.
   $ fdcare forecast score <id> --json
   avoid: omitting --json when scripting `forecast score`
+[forecast due] List unresolved registrations whose committed cutoff has passed.
+  $ fdcare forecast due --limit 10 --json
+  avoid: omitting --json when scripting `forecast due`
+[forecast lanes] Inspect registered lanes and their authenticated tape capture status.
+  $ fdcare forecast lanes --limit 10 --json
+  avoid: omitting --json when scripting `forecast lanes`
+[forecast resolve] Resolve a registered Sim forecast from an isolated authenticated source capture.
+  $ fdcare forecast resolve <id> --json
+  avoid: omitting --json when scripting `forecast resolve`

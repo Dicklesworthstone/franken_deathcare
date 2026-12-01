@@ -14,6 +14,7 @@ use super::{
     format_trace, format_unix_utc, fs, parse_toml,
 };
 
+#[derive(Debug)]
 pub(super) struct ReadError(pub u16, pub String);
 
 impl ReadError {
@@ -147,6 +148,16 @@ pub(super) fn handle(
         ),
         "verb-forecast-register" => (
             super::forecast_register::register(row, rest, parsed, regs, env),
+            "CELL-FCST",
+            "INV-FCST-1",
+        ),
+        "verb-forecast-resolve" => (
+            super::forecast_resolve::resolve(row, rest, parsed, regs, env),
+            "CELL-TAPE",
+            "INV-P4",
+        ),
+        "verb-forecast-due" | "verb-forecast-lanes" => (
+            super::forecast_queries::read(row, rest, parsed, regs, env),
             "CELL-FCST",
             "INV-FCST-1",
         ),

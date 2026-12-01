@@ -27,8 +27,10 @@
 #![forbid(unsafe_code)]
 
 mod capabilities;
+mod forecast_queries;
 mod forecast_read;
 mod forecast_register;
+mod forecast_resolve;
 mod forecast_score;
 mod store_read;
 mod tape_read;
@@ -98,6 +100,7 @@ impl CliEnv {
             "FDCARE_ANCHOR_REMOTE",
             "FDCARE_STORE_ROOT",
             "FDCARE_STORE_KEYS",
+            "FDCARE_INGEST_ROOT",
             "FDCARE_TENANT",
             "FDCARE_WORLD_ID",
             "FDCARE_WORLD",
@@ -691,7 +694,10 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         | "verb-tape-show"
         | "verb-tape-status"
         | "verb-forecast-ledger"
+        | "verb-forecast-due"
+        | "verb-forecast-lanes"
         | "verb-forecast-score"
+        | "verb-forecast-resolve"
         | "verb-forecast-register" => Some(store_read::handle),
         "verb-scope-status" => Some(|row, rest, parsed, regs, _, as_of| {
             handle_scope_status(row, rest, parsed, regs, as_of)

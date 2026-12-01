@@ -175,6 +175,23 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
     let (dir, mut store) = fixture();
     let empty = invoke(&dir, &["forecast", "ledger"], 0);
     assert!(rows(&empty).is_empty() && empty.anchor().heads.is_empty());
+    let empty_lanes = invoke_with_golden(
+        &dir,
+        &["forecast", "lanes"],
+        0,
+        Some(include_bytes!(
+            "goldens/envelopes/forecast_lanes.golden.json"
+        )),
+    );
+    assert!(
+        empty_lanes
+            .data()
+            .get("lanes")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     let lane = Section10Lane::WonderProvisionalResidence;
     let author = "private-operator-identifier";
     let mut writer = LedgerWriter::open(
@@ -389,6 +406,82 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
         Some("pending")
     );
 
+    // Due work excludes the resolved slot while retaining author and lane scope.
+    let due = invoke_with_golden(
+        &dir,
+        &[
+            "forecast",
+            "due",
+            "--author",
+            "baseline:private-operator-identifier",
+            "--lane",
+            lane.slug(),
+        ],
+        0,
+        Some(include_bytes!("goldens/envelopes/forecast_due.golden.json")),
+    );
+    assert_eq!(rows(&due).len(), 1);
+    let due_row = rows(&due)[0].as_object().unwrap();
+    assert_eq!(
+        due_row.get("forecast_id").unwrap().as_str(),
+        Some(committed[1].forecast_id.as_str())
+    );
+    assert_eq!(
+        due_row.get("cutoff_us").unwrap().as_str(),
+        Some("200000000")
+    );
+    assert_eq!(due.anchor().heads, all.anchor().heads);
+
+    // Lane coverage describes registrations, pending work, and authenticated captures;
+    // it does not pool proper losses across either lane or author.
+    let lanes = invoke(&dir, &["forecast", "lanes"], 0);
+    let coverage = lanes.data().get("lanes").unwrap().as_array().unwrap();
+    assert_eq!(coverage.len(), 2);
+    let residence = coverage
+        .iter()
+        .map(|value| value.as_object().unwrap())
+        .find(|item| item.get("lane").unwrap().as_str() == Some(lane.slug()))
+        .unwrap();
+    assert_eq!(
+        residence.get("registration_count").unwrap().as_str(),
+        Some("2")
+    );
+    assert_eq!(
+        residence.get("unresolved_count").unwrap().as_str(),
+        Some("1")
+    );
+    assert_eq!(residence.get("due_count").unwrap().as_str(), Some("1"));
+    assert_eq!(
+        residence.get("source_state").unwrap().as_str(),
+        Some("Live")
+    );
+    assert_eq!(residence.get("capture_count").unwrap().as_str(), Some("1"));
+    assert_eq!(lanes.anchor().heads, all.anchor().heads);
+    let first_lane = invoke(&dir, &["forecast", "lanes", "--limit", "1"], 0);
+    let mut next_args = vec!["forecast", "lanes"];
+    next_args.extend(
+        first_lane.next_actions()[0]
+            .command
+            .argv
+            .iter()
+            .map(String::as_str),
+    );
+    let second_lane = invoke(&dir, &next_args, 0);
+    let first_items = first_lane.data().get("lanes").unwrap().as_array().unwrap();
+    let second_items = second_lane.data().get("lanes").unwrap().as_array().unwrap();
+    assert_eq!(first_items.len(), 1);
+    assert_eq!(second_items.len(), 1);
+    assert_ne!(first_items[0], second_items[0]);
+    assert!(!second_lane.page().unwrap().list.as_ref().unwrap().truncated);
+    assert_eq!(
+        invoke(&dir, &["forecast", "lanes", "--limit", "0"], 2)
+            .refusal()
+            .unwrap()
+            .code
+            .as_u16(),
+        346
+    );
+
     fs::write(partition.join("identity"), b"damaged").unwrap();
     assert_eq!(
         invoke(&dir, &["forecast", "ledger"], 8)
@@ -397,5 +490,153 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
             .code
             .as_u16(),
         235
+    );
+}
+
+#[test]
+fn due_respects_exact_cutoff_and_future_slots_while_missing_tapes_degrade_coverage() {
+    let (dir, mut store) = fixture();
+    let lane = Section10Lane::StatCan13100768;
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let mut registry = ForecastRegistry::new(WorldKind::Sim);
+    let time = RecordTime::new(instant(100).as_micros(), "sim-clock", 0).unwrap();
+    let mut due_ids = Vec::new();
+    for (slot, cutoff) in [("due-first", 200), ("due-boundary", 301), ("future", 302)] {
+        let mut rec = record("private-operator-identifier", slot, lane);
+        rec.cutoff_rule = CutoffRule::StrictValidStart(instant(cutoff));
+        let registration = registry
+            .register(
+                &mut store,
+                &mut writer,
+                rec,
+                None,
+                time.clone(),
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+        if cutoff <= 301 {
+            due_ids.push(registration.forecast_id);
+        }
+    }
+    writer.close(&mut store).unwrap();
+    drop(store);
+    let due = invoke(&dir, &["forecast", "due", "--limit", "1"], 0);
+    assert_eq!(rows(&due).len(), 1);
+    assert_eq!(
+        rows(&due)[0]
+            .as_object()
+            .unwrap()
+            .get("forecast_id")
+            .unwrap()
+            .as_str(),
+        Some(due_ids[0].as_str())
+    );
+    let mut next_args = vec!["forecast", "due"];
+    next_args.extend(
+        due.next_actions()[0]
+            .command
+            .argv
+            .iter()
+            .map(String::as_str),
+    );
+    let next = invoke(&dir, &next_args, 0);
+    assert_eq!(rows(&next).len(), 1);
+    assert_eq!(
+        rows(&next)[0]
+            .as_object()
+            .unwrap()
+            .get("forecast_id")
+            .unwrap()
+            .as_str(),
+        Some(due_ids[1].as_str())
+    );
+    assert!(!next.page().unwrap().list.as_ref().unwrap().truncated);
+    assert_eq!(due.anchor().heads, next.anchor().heads);
+    let coverage = invoke(&dir, &["forecast", "lanes"], 4);
+    let item = coverage.data().get("lanes").unwrap().as_array().unwrap()[0]
+        .as_object()
+        .unwrap();
+    assert_eq!(item.get("registration_count").unwrap().as_str(), Some("3"));
+    assert_eq!(item.get("unresolved_count").unwrap().as_str(), Some("3"));
+    assert_eq!(item.get("due_count").unwrap().as_str(), Some("2"));
+    assert_eq!(item.get("source_state").unwrap().as_str(), Some("Missing"));
+    assert_eq!(item.get("capture_count").unwrap().as_str(), Some("0"));
+    assert_eq!(coverage.anchor().heads, due.anchor().heads);
+}
+
+#[test]
+fn resolve_rejects_caller_owned_evidence_and_outcome_flags_without_appending() {
+    let (dir, mut store) = fixture();
+    let lane = Section10Lane::WonderProvisionalResidence;
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let registration = ForecastRegistry::new(WorldKind::Sim)
+        .register(
+            &mut store,
+            &mut writer,
+            record("private-operator-identifier", "protected-source", lane),
+            None,
+            RecordTime::new(instant(100).as_micros(), "sim-clock", 0).unwrap(),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    writer.close(&mut store).unwrap();
+    let partition = store.partition_path().to_owned();
+    // Merely naming a capture directory cannot confer producer authority.
+    fs::write(
+        partition.join("source-resolver.toml"),
+        format!("ingest_root = {:?}\n", dir),
+    )
+    .unwrap();
+    drop(store);
+    let before = invoke(&dir, &["forecast", "ledger"], 0);
+    for _ in 0..2 {
+        let denied = invoke_with_golden(
+            &dir,
+            &["forecast", "resolve", registration.forecast_id.as_str()],
+            7,
+            Some(include_bytes!(
+                "goldens/envelopes/forecast_resolve.golden.json"
+            )),
+        );
+        assert_eq!(denied.refusal().unwrap().code.as_u16(), 318);
+    }
+    for forbidden in ["--outcome", "--data", "--eligibility"] {
+        let denied = invoke(
+            &dir,
+            &[
+                "forecast",
+                "resolve",
+                registration.forecast_id.as_str(),
+                forbidden,
+                "0",
+            ],
+            2,
+        );
+        assert_eq!(denied.refusal().unwrap().code.as_u16(), 346);
+    }
+    let after = invoke(&dir, &["forecast", "ledger"], 0);
+    assert_eq!(before.anchor().heads, after.anchor().heads);
+    assert_eq!(
+        rows(&after)[0]
+            .as_object()
+            .unwrap()
+            .get("resolution")
+            .unwrap()
+            .as_str(),
+        Some("unresolved")
     );
 }

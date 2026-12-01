@@ -138,6 +138,64 @@ resolution. Pending and void slots return exit 4. A historical non-void resoluti
 without a reconstructible scoring input returns refusal 228. A stale resolver
 cannot supply a gate-eligible score.
 
+### Finding forecast work and source coverage
+
+`forecast due` lists unresolved registrations whose committed cutoff has arrived.
+It accepts the same `--author`, `--lane`, `--limit`, and `--cursor` filters as
+`forecast ledger`, shows eligibility from the registration's original evidence,
+and preserves the verified forecast and tape heads while reading. Resolved and
+future slots are excluded. The cutoff is inclusive for this work queue.
+
+`forecast lanes` groups actual registrations by lane and reports registration,
+unresolved, and due counts alongside the authenticated source-capture state.
+These are coverage counts, not pooled scores or calibration estimates. Known
+lanes retain their public names; other lane identifiers use tenant/world-scoped
+opaque handles. Missing, unavailable, unregistered, or stale source coverage is
+a degraded read (exit 4). Both commands support bounded, deterministic pagination
+with typed continuation commands. Neither command publishes a registration,
+source observation, resolution, or witness.
+
+### Resolving an operator-provisioned source capture
+
+`forecast resolve <ForecastId>` requests one Sim resolution. The request selects
+an existing registration and accepts no outcome, source path, eligibility, or
+clock override. Its frozen `config_digest` identifies a canonical
+`SourceResolverBinding` stored at
+`forecast-resolvers/<digest>.json` in the world and tenant partition. The binding
+pins the source, resolver lane, data and population vintages, terms, measurement
+selector, and category cutpoints before registration.
+
+The operator provisions `source-resolver.toml` beside the partition identity,
+containing exactly `ingest_root = "/absolute/operator/capture/root"`. This root
+uses the aggregate snapshot publisher's immutable `first/<capture-key>.ref`,
+`manifests/<digest>.jsonl`, and `objects/<digest>` layout. Resolution reads the
+first capture for the frozen vintage; a later revision or a latest pointer does
+not replace it. `FDCARE_INGEST_ROOT`, if set, must match the provisioned root and
+cannot select an alternate source. Native WONDER/StatCan exports require their
+separate adapters; this resolver consumes the frozen aggregate measurement format.
+
+This adapter requires an operator-controlled Linux user and mount namespace with
+genuine procfs. Both UID and GID maps must cover the complete identity mapping;
+rootless and partial remappings refuse 318. This check is not an attestation of an
+arbitrary container host. The invoking process must have no real, effective,
+saved, or filesystem root UID and no effective, permitted, inheritable, or ambient
+capabilities. Source
+files, binding, configuration, and every ancestor must be root-owned, nonsymlink,
+and free of group/other write permission. The agent must be able to read these
+files while an actual noncreating, nontruncating write-open probe is denied.
+The operator grants consumer read access to the publisher's initially private
+captures and configures writable ledger cell directories separately. Protected
+staging hard links retained by the publisher are supported because aliases share
+the checked inode permissions. Platforms without the credential check fail closed
+with refusal 318.
+
+The resolver authenticates the binding and all capture digests, derives the
+observation and proper score through `resolve_source_snapshot`, and commits under
+the forecast and tape writer leases. Stale evidence, suppression, terms drift,
+mismatched vintages, and post-availability registrations retain the library's
+refusals. Retrying a completed first resolution appends no duplicate outcome.
+The command never creates a witness, backdates a registration, or enables Real.
+
 ## Invariants and Guards
 
 - **INV-ENV-1 / INV-P6 / §S12 (`G-ENV-1`):** All twelve hard-false envelope flags (`execution_authorized`,
@@ -223,3 +281,4 @@ cannot supply a gate-eligible score.
 
 - **Permanent CLI crate:** Never retired. At M2 unlock, `fdcare-cli` adds the `fdcared` daemon binary (second bin on
   M2 allowlist) while `fdcare-mcp` launches as a separate satellite workspace (`closures/mcp`).
+

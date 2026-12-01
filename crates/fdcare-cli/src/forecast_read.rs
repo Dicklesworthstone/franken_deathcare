@@ -135,9 +135,30 @@ pub(super) fn read(
     regs: &CliRegistries,
     env: &CliEnv,
 ) -> Result<CliResult, ReadError> {
+    read_filtered(row, rest, parsed, regs, env, false)
+}
+
+pub(super) fn due(
+    row: &VerbRow,
+    rest: &[String],
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    env: &CliEnv,
+) -> Result<CliResult, ReadError> {
+    read_filtered(row, rest, parsed, regs, env, true)
+}
+
+fn read_filtered(
+    row: &VerbRow,
+    rest: &[String],
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    env: &CliEnv,
+    only_due: bool,
+) -> Result<CliResult, ReadError> {
     if !rest.is_empty() {
         return Err(ReadError::usage(
-            "forecast ledger takes no positional arguments",
+            "forecast ledger and forecast due take no positional arguments",
         ));
     }
     let limit = parsed
@@ -160,7 +181,7 @@ pub(super) fn read(
         .bound_world
         .as_ref()
         .ok_or_else(|| ReadError(345, "forecast ledger requires a bound world".into()))?;
-    let (_, as_of) = clock(env)?;
+    let (now, as_of) = clock(env)?;
     let (mut store, cells) = read_store(env, bound.world())?;
     if !cells.contains(&CellId::Forecast) {
         return Err(ReadError::usage(
@@ -216,6 +237,12 @@ pub(super) fn read(
     let mut more = false;
     for committed in registry.registrations_after(after) {
         let rec = &committed.record;
+        if only_due
+            && (rec.cutoff_rule.lower_bound() > now
+                || registry.outcome(&committed.forecast_id).is_some())
+        {
+            continue;
+        }
         let author_key = handle(&scope, "author", &rec.author.canonical_label());
         if author.as_ref().is_some_and(|filter| filter != &author_key) {
             continue;
@@ -232,13 +259,33 @@ pub(super) fn read(
             .iter()
             .find(|spec| spec.slug() == rec.lane.as_str())
             .map_or(lane_key.as_str(), |spec| spec.slug());
-        let item = describe(
+        let mut item = describe(
             committed,
             registry.outcome(&committed.forecast_id),
             &author_key,
             label,
             &scope,
         );
+        if only_due {
+            item.insert(
+                "cutoff_us",
+                string(rec.cutoff_rule.lower_bound().as_micros()),
+            );
+            item.insert(
+                "eligible",
+                JsonValue::Bool(
+                    fdcare_ledger::forecast::evaluate_eligibility(
+                        rec.world,
+                        &rec.purpose,
+                        rec.cutoff_rule,
+                        rec.registered_at,
+                        committed.recorded_upper,
+                        committed.witness.as_ref(),
+                    )
+                    .is_eligible(),
+                ),
+            );
+        }
         let encoded = JsonValue::Object(item);
         let item_bytes = encoded.to_canonical_json().len() + 1;
         if bytes + item_bytes > 24 * 1024 {

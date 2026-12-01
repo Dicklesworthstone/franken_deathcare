@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "66ddfa60a7fd883220e8953baf3a6e778a87378b65e4e78b2b8f05f808c41cdd"
+digest = "7a46a99affaa79a532dc0f63f587d1a34f464c1e9cbcb43cd08ecc4cd4ea10d2"
 
 [[verb]]
 id = "verb-doctor"
@@ -3965,3 +3965,100 @@ dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { excluded = "admin verb never exposed over MCP (ADR-SURF-02, 546)" }
 bead = "BD-146"
 status = "proposed"
+
+[[verb]]
+id = "verb-forecast-due"
+name = "forecast due"
+aliases = []
+cluster = "forecast"
+milestone = "M0"
+kind = "read"
+action_class = "ac.forecast.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.forecast.due/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = true
+batch_stdin = false
+refusals = [220, 221, 225, 228, 230, 231, 232, 233, 235, 244, 248, 308, 325, 345, 346, 524, 618]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = []
+flags = ["--author", "--lane", "--limit", "--cursor", "--json", "--world"]
+summary = "List unresolved registrations whose committed cutoff has passed."
+examples = ["fdcare forecast due --limit 10 --json"]
+mistakes = ["omitting --json when scripting `forecast due`"]
+dont = ["never pass raw personal data or target Real worlds (325)"]
+mcp = { cluster = "forecast", profile = "default" }
+bead = "BD-061"
+status = "active"
+
+[[verb]]
+id = "verb-forecast-lanes"
+name = "forecast lanes"
+aliases = []
+cluster = "forecast"
+milestone = "M0"
+kind = "read"
+action_class = "ac.forecast.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.forecast.lanes/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = true
+batch_stdin = false
+refusals = [220, 221, 225, 228, 230, 231, 232, 233, 235, 244, 248, 308, 325, 345, 346, 524, 618]
+exits = [0, 4]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = []
+flags = ["--limit", "--cursor", "--json", "--world"]
+summary = "Inspect registered lanes and their authenticated tape capture status."
+examples = ["fdcare forecast lanes --limit 10 --json"]
+mistakes = ["omitting --json when scripting `forecast lanes`"]
+dont = ["never pass raw personal data or target Real worlds (325)"]
+mcp = { cluster = "forecast", profile = "default" }
+bead = "BD-061"
+status = "active"
+
+[[verb]]
+id = "verb-forecast-resolve"
+name = "forecast resolve"
+aliases = []
+cluster = "forecast"
+milestone = "M0"
+kind = "prepare"
+action_class = "ac.forecast.prepare"
+worlds = ["sim"]
+input_schema = "fdcare.in.forecast.resolve/1"
+output_schema = "FMT-ENV-1"
+id_discovery = [{ arg = "id", command = "fdcare forecast ledger" }]
+latency = "instant"
+default_timeout_s = 5
+pagination = false
+batch_stdin = false
+refusals = [215, 216, 220, 221, 222, 224, 225, 228, 230, 231, 232, 233, 234, 235, 244, 248, 250, 251, 252, 255, 258, 260, 265, 308, 318, 325, 329, 345, 346, 524, 618]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = ["<id>"]
+flags = ["--json", "--world"]
+summary = "Resolve a registered Sim forecast from an isolated authenticated source capture."
+examples = ["fdcare forecast resolve <id> --json"]
+mistakes = ["omitting --json when scripting `forecast resolve`"]
+dont = ["never pass raw personal data or target Real worlds (325)"]
+mcp = { cluster = "forecast", profile = "extended" }
+bead = "BD-061"
+status = "active"
+
