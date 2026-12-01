@@ -89,6 +89,22 @@
       `Eligibility`, five-field `LaneEvidence` and `CalibrationAssessment` (`ADR-FCST-09`), `Monitor`,
       `validate_skill_claim_wording` (`229`, `ADR-FCST-10`), `evaluate_eligibility`, `ForecastRegistry`
       persisted to `CELL-FCST` + `CELL-TAPE`, `ForecastRegistryProjectionKernel` (`Exact`), `ForecastRefusal`.
+  - `fdcare-ledger::source_resolver` accepts an operator-selected `SourceSnapshot` containing canonical
+    S0 `SourceManifest` JSONL, aggregate measurement CSV and its original terms. `SourceResolverBinding`
+    serializes canonical `fdcare-source-resolver-v1` JSON with a terminating newline. Its BLAKE3 digest must
+    equal the forecast's immutable `config_digest`. It fixes the source, lane, vintage, population vintage,
+    adapter, terms SHA-256, question, slot, measurand, region, horizon and increasing integer cutpoints.
+    Values at or above a cutpoint enter the next category. The Sim-only `resolve_source_snapshot` requires
+    leased forecast and tape writers, verifies the bytes and prior baseline bindings, derives the category
+    or typed void, and returns the durable `ForecastOutcomeRecord`. Payloads, terms, manifests, bindings and
+    observation proofs are authenticated ledger bodies with dependencies, so restarted readers can repeat
+    the derivation. Publication retries reuse the original capture and resolution, including after epoch
+    handover. Source-backed lifecycles use the frozen slot. Imported tape vintages qualify the publisher's
+    data vintage with its R6 source ID, so issuers sharing a lane retain separate first captures. Missing rows refuse 250, corrupt captures 251, changed terms 260, mismatched or stale source
+    evidence 234, inconsistent baseline bindings 222, and registration after actual source availability 221.
+    The application must select bytes through the ingest operator's immutable first-capture marker in its
+    protected filesystem. Public measurements and operator clock records provide the source evidence for
+    this Sim path.
   - `fdcare-ledger::witness` (`BD-032`, `GATE-ANCHOR-01`, `FMT-WITNESS-1`, `FMT-ANCHOR-1`, sans-I/O `Exact`):
     - `FMT-WITNESS-1` (`b"FDWT"`, version `N = 1`, N/N-1 reader accepting `0..=1`) `WitnessReceipt { body, head,
       witness, token, accepted }`, `WitnessReceiptId`, `WitnessKind` (`GitAnchor` at M0; `Rfc3161` deferred to

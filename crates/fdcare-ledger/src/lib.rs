@@ -26,5 +26,6 @@ pub mod registers;
 pub mod replay;
 pub mod scalar;
 pub mod score;
+pub mod source_resolver;
 pub mod tape;
 pub mod witness;

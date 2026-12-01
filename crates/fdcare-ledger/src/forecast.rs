@@ -3768,6 +3768,40 @@ impl ForecastRegistry {
                     && r.resolution.entry == tape_res.entry
                     && r.resolution.outcome == tape_res.outcome
             }) {
+            // Source-backed captures cannot be reinterpreted through the older explicit
+            // category API. Re-derive the result from its authenticated policy and bytes.
+            if tape.has_source_documents(tape_entry_id) {
+                let source_invalid = || ForecastRefusal::SourceStale {
+                    lane: committed.record.lane.to_string(),
+                    source: captured.entry.source.as_str().into(),
+                    detail: "source capture requires its committed resolver evidence".into(),
+                };
+                let (binding, manifest) =
+                    tape.source_evidence(prior.seq).ok_or_else(source_invalid)?;
+                let observed = crate::source_resolver::reopen_source_assessment(
+                    store, self.world, binding, manifest,
+                )
+                .map_err(|_| source_invalid())?;
+                observed
+                    .validate_registration(&committed)
+                    .map_err(|_| source_invalid())?;
+                crate::source_resolver::validate_baselines(self, &committed, &observed)
+                    .map_err(|_| source_invalid())?;
+                if observed.category != outcome_category_index
+                    || observed.kind != kind
+                    || observed.outcome != outcome_claim
+                    || observed
+                        .tape_entry()
+                        .map_or(true, |entry| entry != captured.entry)
+                {
+                    return Err(ForecastRefusal::ScoreOutsideLossSpan {
+                        field: "source_observation".into(),
+                        detail:
+                            "supplied category differs from the authenticated source measurement"
+                                .into(),
+                    });
+                }
+            }
             self.check_category(prior.seq, outcome_category_index, kind)?;
             if let Some(applied) = self
                 .applied_resolutions
@@ -3799,6 +3833,13 @@ impl ForecastRegistry {
             }
             prior.clone()
         } else {
+            if tape.has_source_documents(tape_entry_id) {
+                return Err(ForecastRefusal::SourceStale {
+                    lane: committed.record.lane.to_string(),
+                    source: captured.entry.source.as_str().into(),
+                    detail: "source captures resolve through their frozen source policy".into(),
+                });
+            }
             tape.record_resolution(
                 store,
                 tape_writer,

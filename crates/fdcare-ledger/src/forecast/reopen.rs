@@ -51,6 +51,7 @@ impl ForecastRegistry {
             LedgerReader::new(world).read_committed_records(store, CellId::Forecast, sink)?;
         let mut registry = Self::new(world);
         let mut tape = None;
+        let mut source_assessments = BTreeMap::new();
         for r in &records {
             match r.kind {
                 RecordKind::Registration => registry.restore_registration(store, &records, r)?,
@@ -79,7 +80,7 @@ impl ForecastRegistry {
                         Some(t) => t,
                         None => tape.insert(TapeRegistry::open(store, world, sink)?),
                     };
-                    registry.restore_outcome(store, &records, r, tape)?;
+                    registry.restore_outcome(store, &records, r, tape, &mut source_assessments)?;
                 }
                 _ => {}
             }
@@ -200,6 +201,7 @@ impl ForecastRegistry {
         records: &[LedgerRecord],
         r: &LedgerRecord,
         tape: &TapeRegistry,
+        source_assessments: &mut BTreeMap<u64, crate::source_resolver::SourceAssessment>,
     ) -> Result<(), ForecastRefusal> {
         let bytes = read_cas_verified(store, self.world, CellId::Forecast, r.body)?;
         let payload = ResolutionPayload::decode_canonical(&bytes)?;
@@ -271,6 +273,46 @@ impl ForecastRegistry {
             }
             _ => return Err(invalid(r.seq, "invalid scoring evidence")),
         };
+        if let Some((binding, manifest)) = tape.source_evidence(tape_seq) {
+            let assessment = match source_assessments.entry(tape_seq) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                    crate::source_resolver::reopen_source_assessment(
+                        store, self.world, binding, manifest,
+                    )
+                    .map_err(|_| {
+                        invalid(
+                            r.seq,
+                            "source documents do not verify against the resolution",
+                        )
+                    })?,
+                ),
+            };
+            assessment.validate_registration(receipt).map_err(|_| {
+                invalid(
+                    r.seq,
+                    "source resolver differs from the registered forecast",
+                )
+            })?;
+            crate::source_resolver::validate_baselines(self, receipt, assessment)
+                .map_err(|_| invalid(r.seq, "source resolver differs from the prior baselines"))?;
+            if assessment.kind != taped.resolution.kind
+                || assessment.category != category
+                || assessment.outcome != taped.resolution.outcome
+                || tape
+                    .get_entry(taped.resolution.entry)
+                    .is_none_or(|capture| {
+                        assessment
+                            .tape_entry()
+                            .map_or(true, |expected| expected != capture.entry)
+                    })
+            {
+                return Err(invalid(
+                    r.seq,
+                    "recorded score differs from the captured source observation",
+                ));
+            }
+        }
         let proper_loss_ppm = category
             .map(|i| {
                 receipt

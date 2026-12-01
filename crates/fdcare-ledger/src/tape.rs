@@ -1313,6 +1313,12 @@ pub struct TapeRegistry {
     latest_capture_time: BTreeMap<(LaneId, VintageRef), DcInstant>,
     /// Committed resolutions per question in append order.
     resolutions_by_question: BTreeMap<QuestionId, Vec<CommittedResolution>>,
+    /// Captures whose manifest, payload and terms are authenticated prior ledger bodies.
+    source_entries: BTreeSet<TapeEntryId>,
+    /// A trusted resolution binds its predeclared resolver policy to a captured manifest.
+    source_resolutions: BTreeMap<u64, (Digest32, Digest32)>,
+    /// Source-backed outcome lifecycles are scoped by the policy's immutable slot.
+    source_slots: BTreeMap<u64, String>,
 }
 
 impl TapeRegistry {
@@ -1328,6 +1334,9 @@ impl TapeRegistry {
             first_capture: BTreeMap::new(),
             latest_capture_time: BTreeMap::new(),
             resolutions_by_question: BTreeMap::new(),
+            source_entries: BTreeSet::new(),
+            source_resolutions: BTreeMap::new(),
+            source_slots: BTreeMap::new(),
         }
     }
 
@@ -1341,11 +1350,11 @@ impl TapeRegistry {
     ) -> Result<Self, TapeRefusal> {
         let mut tape = Self::new(world);
         let records = LedgerReader::new(world).read_committed_records(store, CellId::Tape, sink)?;
-        for record in records {
+        for record in &records {
             let digest = record.digest()?;
             if record.kind == RecordKind::TapeEntry {
                 let body = read_cas_verified(store, world, CellId::Tape, record.body)?;
-                tape.restore_record(&record, digest, &body)?;
+                tape.restore_record(store, record, digest, &body, &records)?;
             }
             tape.head = Some((record.seq, digest));
         }
@@ -1358,21 +1367,53 @@ impl TapeRegistry {
         self.head
     }
 
-    fn restore_record(
+    fn restore_record<S: Store>(
         &mut self,
+        store: &S,
         record: &LedgerRecord,
         digest: Digest32,
         bytes: &[u8],
+        records: &[LedgerRecord],
     ) -> Result<(), TapeRefusal> {
         let invalid = |detail: &str| TapeRefusal::InvalidTapeRecord {
             field: format!("CELL-TAPE[{}]", record.seq),
             detail: detail.to_string(),
+        };
+        let prior = |seq: u64, before: u64| {
+            usize::try_from(seq)
+                .ok()
+                .filter(|_| seq < before)
+                .and_then(|index| records.get(index))
+                .filter(|r| r.seq == seq && r.kind == RecordKind::ClaimCommit)
+                .ok_or_else(|| invalid("source evidence lacks a prior committed document"))
         };
         if bytes.starts_with(&FMT_TAPE_MAGIC) {
             let entry = TapeEntry::decode_canonical(bytes)?;
             let entry_id = entry.entry_id()?;
             if self.check_entry(&entry, entry_id)?.is_some() {
                 return Err(invalid("duplicate capture committed for a single snapshot"));
+            }
+            if !record.deps.is_empty() {
+                let [(CellId::Tape, manifest_seq)] = record.deps.as_slice() else {
+                    return Err(invalid("source capture requires one manifest dependency"));
+                };
+                let manifest = prior(*manifest_seq, record.seq)?;
+                let [(CellId::Tape, content_seq), (CellId::Tape, terms_seq)] =
+                    manifest.deps.as_slice()
+                else {
+                    return Err(invalid(
+                        "source manifest requires payload and terms dependencies",
+                    ));
+                };
+                if manifest.body != entry.manifest_digest
+                    || prior(*content_seq, manifest.seq)?.body != entry.content_digest
+                    || prior(*terms_seq, manifest.seq)?.body != entry.terms_digest
+                {
+                    return Err(invalid(
+                        "source capture digests differ from committed documents",
+                    ));
+                }
+                self.source_entries.insert(entry_id);
             }
             self.index_entry(CommittedTapeEntry {
                 entry_id,
@@ -1390,10 +1431,48 @@ impl TapeRegistry {
             if !record.deps.contains(&(CellId::Tape, entry.seq)) {
                 return Err(invalid("resolution lacks its capture dependency"));
             }
-            let has_first = self
-                .resolutions_for_question(&resolution.question)
-                .iter()
-                .any(|r| r.resolution.kind == ResolutionKind::First);
+            if record.deps.len() > 1 {
+                let [(CellId::Tape, capture_seq), (CellId::Tape, proof_seq)] =
+                    record.deps.as_slice()
+                else {
+                    return Err(invalid("source resolution has invalid dependencies"));
+                };
+                let proof = prior(*proof_seq, record.seq)?;
+                let [(CellId::Tape, binding_seq), (CellId::Tape, manifest_seq)] =
+                    proof.deps.as_slice()
+                else {
+                    return Err(invalid(
+                        "source observation requires policy and manifest dependencies",
+                    ));
+                };
+                let binding = prior(*binding_seq, proof.seq)?;
+                let manifest = prior(*manifest_seq, proof.seq)?;
+                if *capture_seq != entry.seq
+                    || !self.source_entries.contains(&entry.entry_id)
+                    || manifest.body != entry.entry.manifest_digest
+                    || proof.body != resolution.outcome.as_digest()
+                    || Digest32::blake3(&crate::source_resolver::source_evidence_bytes(
+                        binding.body,
+                        manifest.body,
+                    )) != proof.body
+                {
+                    return Err(invalid(
+                        "source observation differs from its captured evidence",
+                    ));
+                }
+                self.source_resolutions
+                    .insert(record.seq, (binding.body, manifest.body));
+                let policy = crate::source_resolver::SourceResolverBinding::decode_canonical(
+                    &read_cas_verified(store, self.world, CellId::Tape, binding.body)?,
+                )
+                .map_err(|_| invalid("source resolution has an invalid resolver policy"))?;
+                if policy.question != resolution.question.as_str() {
+                    return Err(invalid("source policy selects another question"));
+                }
+                self.source_slots.insert(record.seq, policy.slot);
+            }
+            let has_first =
+                self.has_first_for_slot(&resolution.question, self.source_slot(record.seq));
             match resolution.kind {
                 ResolutionKind::First
                     if has_first
@@ -1542,6 +1621,19 @@ impl TapeRegistry {
         recorded: RecordTime,
         sink: &mut dyn TraceSink,
     ) -> Result<CommittedTapeEntry, TapeRefusal> {
+        self.append_entry_with_dependencies(store, writer, entry, Vec::new(), recorded, sink)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn append_entry_with_dependencies<S: Store>(
+        &mut self,
+        store: &mut S,
+        writer: &mut LedgerWriter,
+        entry: TapeEntry,
+        deps: Vec<(CellId, u64)>,
+        recorded: RecordTime,
+        sink: &mut dyn TraceSink,
+    ) -> Result<CommittedTapeEntry, TapeRefusal> {
         self.sync_writer(store, writer, sink)?;
         let canonical_bytes = entry.to_canonical_bytes()?;
         let entry_id = entry.entry_id()?;
@@ -1576,7 +1668,7 @@ impl TapeRegistry {
                 kind: RecordKind::TapeEntry,
                 recorded,
                 body_bytes: canonical_bytes,
-                deps: Vec::new(),
+                deps: deps.clone(),
                 metadata: MetadataContract::non_personal(),
                 expected_seq: None,
             },
@@ -1591,6 +1683,9 @@ impl TapeRegistry {
             entry: entry.clone(),
         };
 
+        if !deps.is_empty() {
+            self.source_entries.insert(entry_id);
+        }
         self.index_entry(rec.clone());
         self.head = Some((rec.seq, rec.record_digest));
 
@@ -1666,6 +1761,28 @@ impl TapeRegistry {
     #[must_use]
     pub fn get_entry(&self, id: TapeEntryId) -> Option<&CommittedTapeEntry> {
         self.entries_by_id.get(&id)
+    }
+
+    pub(crate) fn has_source_documents(&self, id: TapeEntryId) -> bool {
+        self.source_entries.contains(&id)
+    }
+
+    pub(crate) fn source_evidence(&self, resolution_seq: u64) -> Option<(Digest32, Digest32)> {
+        self.source_resolutions.get(&resolution_seq).copied()
+    }
+
+    pub(crate) fn source_slot(&self, resolution_seq: u64) -> Option<&str> {
+        self.source_slots.get(&resolution_seq).map(String::as_str)
+    }
+
+    fn has_first_for_slot(&self, question: &QuestionId, slot: Option<&str>) -> bool {
+        self.resolutions_for_question(question).iter().any(|r| {
+            r.resolution.kind == ResolutionKind::First
+                && slot.is_none_or(|slot| {
+                    self.source_slot(r.seq)
+                        .is_none_or(|previous| previous == slot)
+                })
+        })
     }
 
     /// Return the full append-only history of committed tape entries for `lane` (`tape show`).
@@ -1915,18 +2032,50 @@ impl TapeRegistry {
         recorded: RecordTime,
         sink: &mut dyn TraceSink,
     ) -> Result<CommittedResolution, TapeRefusal> {
+        self.record_resolution_with_evidence(
+            store, writer, resolution, lane, vintage, rule, now, monitor, recorded, None, sink,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_resolution_with_evidence<S: Store>(
+        &mut self,
+        store: &mut S,
+        writer: &mut LedgerWriter,
+        resolution: Resolution,
+        lane: &LaneId,
+        vintage: &VintageRef,
+        rule: &OutcomeVintageRule,
+        now: DcInstant,
+        monitor: StalenessMonitor,
+        recorded: RecordTime,
+        evidence: Option<(u64, Digest32, Digest32)>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<CommittedResolution, TapeRefusal> {
         self.sync_writer(store, writer, sink)?;
+
+        let source_slot = if let Some((_, binding, _)) = evidence {
+            let policy = crate::source_resolver::SourceResolverBinding::decode_canonical(
+                &read_cas_verified(store, self.world, CellId::Tape, binding)?,
+            )
+            .map_err(|_| TapeRefusal::InvalidTapeRecord {
+                field: "source_binding".into(),
+                detail: "source resolution requires a valid committed policy".into(),
+            })?;
+            if policy.question != resolution.question.as_str() {
+                return Err(TapeRefusal::InvalidTapeRecord {
+                    field: "source_binding.question".into(),
+                    detail: "source policy selects another question".into(),
+                });
+            }
+            Some(policy.slot)
+        } else {
+            None
+        };
 
         let dep_entry_seq = match resolution.kind {
             ResolutionKind::First => {
-                if self
-                    .resolutions_by_question
-                    .get(&resolution.question)
-                    .is_some_and(|list| {
-                        list.iter()
-                            .any(|r| r.resolution.kind == ResolutionKind::First)
-                    })
-                {
+                if self.has_first_for_slot(&resolution.question, source_slot.as_deref()) {
                     let err = TapeRefusal::TapeMutationForbidden {
                         lane: lane.as_str().to_string(),
                         vintage: vintage.as_str().to_string(),
@@ -1962,13 +2111,8 @@ impl TapeRegistry {
                         detail: "Restated revision must be >= 1".to_string(),
                     });
                 }
-                let has_first = self
-                    .resolutions_by_question
-                    .get(&resolution.question)
-                    .is_some_and(|list| {
-                        list.iter()
-                            .any(|r| r.resolution.kind == ResolutionKind::First)
-                    });
+                let has_first =
+                    self.has_first_for_slot(&resolution.question, source_slot.as_deref());
                 if !has_first {
                     return Err(TapeRefusal::InvalidTapeRecord {
                         field: "resolution.kind".to_string(),
@@ -2007,6 +2151,10 @@ impl TapeRegistry {
 
         let bytes = resolution.to_canonical_bytes()?;
         let resolution_digest = resolution.digest()?;
+        let mut deps = vec![(CellId::Tape, dep_entry_seq)];
+        if let Some((seq, _, _)) = evidence {
+            deps.push((CellId::Tape, seq));
+        }
         let committed = writer.append(
             store,
             AppendRequest {
@@ -2014,7 +2162,7 @@ impl TapeRegistry {
                 kind: RecordKind::TapeEntry,
                 recorded,
                 body_bytes: bytes,
-                deps: vec![(CellId::Tape, dep_entry_seq)],
+                deps,
                 metadata: MetadataContract::non_personal(),
                 expected_seq: None,
             },
@@ -2028,6 +2176,12 @@ impl TapeRegistry {
             resolution: resolution.clone(),
         };
         self.head = Some((rec.seq, rec.record_digest));
+        if let Some((_, binding, manifest)) = evidence {
+            self.source_resolutions.insert(rec.seq, (binding, manifest));
+        }
+        if let Some(slot) = source_slot {
+            self.source_slots.insert(rec.seq, slot);
+        }
         self.resolutions_by_question
             .entry(resolution.question.clone())
             .or_default()
