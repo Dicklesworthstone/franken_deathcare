@@ -10,13 +10,13 @@ plan_part = "planning/plan_parts/P7_lead.md"
 criteria = 6
 claims_met = 1
 exit_ready = false
-environment = "906ebb885cf2bd5e38ee971557a39f40a999cc2c5f48e0402f35e83208fac112"
-digest = "b95954c9c0434ae9b76581c7bb796c07bf681c1934fbf053016988c0e2c47456"
+environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
+digest = "ea6fd197db7a860c4f39afb3f617e66eb4875470c06a7c8eb981a0b7aef9a41c"
 
 [[file]]
 path = "Cargo.lock"
 kind = "environment"
-blake3 = "0011e9dde18ad64aa4d79d48d276e555ba6812af75d8ff1ea1b097adddccc4b5"
+blake3 = "6ba5ce71b313f855bb09eeefe4a3a85b0aee6b076fb94bed183798b3215cc3d3"
 
 [[file]]
 path = "crates/fdcare-core/src/kernelctl.rs"
@@ -164,6 +164,11 @@ kind = "record"
 blake3 = "a3880515cae9be074973e5b78566b498d6a16ba160b7faeb397db50fc995f47c"
 
 [[file]]
+path = "gate_records/GATE-ENV-DC-01-orientation.toml"
+kind = "record"
+blake3 = "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d"
+
+[[file]]
 path = "gate_records/GATE-ENV-DC-01.toml"
 kind = "record"
 blake3 = "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94"
@@ -246,7 +251,7 @@ blake3 = "a01ab62a454b45eee593a8c09377f6b4ca491dfd237efd40b269e994d279a511"
 [[file]]
 path = "goldens/formats/manifest.toml"
 kind = "schema"
-blake3 = "dae91584c90929315dc9d2a75951e3b7ebb12cf19b0635a02cc4179b5e20cddc"
+blake3 = "ad39d5212c0ae422041dfb990c49a649e5f26a5adcc8ad2f0e9a1ccd444abf79"
 
 [[file]]
 path = "planning/plan_parts/P7_lead.md"
@@ -256,12 +261,12 @@ blake3 = "e4408a6147e35aabc27af7f7b0401837e0c05fc6870fbfdb4ac0e367d7a5ad9d"
 [[file]]
 path = "registries/allowlist.toml"
 kind = "schema"
-blake3 = "6595e6a55e74a64ea9f5b73f16a3346031c2c216a6641dcb287a154eeb3c4c13"
+blake3 = "44908f9e63d82cf7a868d84b0af4477b82408974494dc054a6a5c8694bdc17cb"
 
 [[file]]
 path = "registries/formats.toml"
 kind = "schema"
-blake3 = "4acb2640b2f655a0f8d68f4f82cdda42e5e4918f0daa300aa4365ab153c25f3c"
+blake3 = "304ba2ecfc0d3c74480907363318e27125aa7de769643647033fbeaf88952570"
 
 [[file]]
 path = "registries/kernels.toml"
@@ -276,7 +281,7 @@ blake3 = "073de382751fc17f6293b9d402a237f5c556e833816787b81a5c9141675273d5"
 [[file]]
 path = "registries/verbs.toml"
 kind = "schema"
-blake3 = "1dbc5010cd96fba1be7ca97e3996128d0adea58701d490cd99869e0da69a6cdc"
+blake3 = "46935a9af8784f72f67c9c85fb35f4c1bc41ceb5fb9436f8787428e23b12a07b"
 
 [[file]]
 path = "rust-toolchain.toml"
@@ -359,6 +364,13 @@ path = "gate_records/GATE-DOCSCHEMA-01.toml"
 command = "cargo run -p xtask -- docschema && cargo test -p xtask --lib docschema:: && cargo test -p fdcare-core --doc"
 command_blake3 = "2bee1e11bbc1cf7208ad7cfa7597558ff1e6d9b1e69736c200a25e68fcd43e5d"
 log_path = "target/test-logs/docschema.jsonl"
+
+[[script]]
+record = "GATE-ENV-DC-01"
+path = "gate_records/GATE-ENV-DC-01-orientation.toml"
+command = "cargo run -j 1 -p xtask -- check-envelopes && cargo run -j 1 -p xtask -- check-parity && cargo run -j 1 -p xtask -- e2e orientation-m0"
+command_blake3 = "08ff7d3e77c407b18f17e125ff528c31e98030ddc676e0029297630a0359ac73"
+log_path = "target/test-logs/orientation-m0.jsonl"
 
 [[script]]
 record = "GATE-ENV-DC-01"
@@ -477,6 +489,7 @@ id = "EXIT-M0-1"
 criterion = "Every gate in the table passes with a record."
 evidence = [
     "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a",
+    "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
     "25a32e88fc6a4fd1690ed353639986afc18157c7de12d667cd8b13d113abc32c",
     "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
@@ -521,8 +534,8 @@ missing = [
 id = "EXIT-M0-2"
 criterion = "The §12.4 formats are frozen with golden vectors (ADR-LEDGER-03)."
 evidence = [
-    "4acb2640b2f655a0f8d68f4f82cdda42e5e4918f0daa300aa4365ab153c25f3c",
-    "dae91584c90929315dc9d2a75951e3b7ebb12cf19b0635a02cc4179b5e20cddc",
+    "304ba2ecfc0d3c74480907363318e27125aa7de769643647033fbeaf88952570",
+    "ad39d5212c0ae422041dfb990c49a649e5f26a5adcc8ad2f0e9a1ccd444abf79",
 ]
 missing = [
     "FMT-LINEAGE-1: freeze_status pending in registries/formats.toml (owning bead BD-223)",
@@ -539,8 +552,9 @@ missing = [
 id = "EXIT-M0-3"
 criterion = "`fdcare robot-docs` and `fdcare capabilities` describe every M0 verb, and a fresh shell binds a Sim world with `fdcare world open`."
 evidence = [
-    "1dbc5010cd96fba1be7ca97e3996128d0adea58701d490cd99869e0da69a6cdc",
+    "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
+    "46935a9af8784f72f67c9c85fb35f4c1bc41ceb5fb9436f8787428e23b12a07b",
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
 ]
 missing = [
@@ -564,7 +578,7 @@ id = "EXIT-M0-5"
 criterion = "The M1 allowlist row is drafted and planted negatives fail against it."
 status = "SourceInspected"
 evidence = [
-    "6595e6a55e74a64ea9f5b73f16a3346031c2c216a6641dcb287a154eeb3c4c13",
+    "44908f9e63d82cf7a868d84b0af4477b82408974494dc054a6a5c8694bdc17cb",
     "b71364f82f0a24db9b20b1413b1ddaffcd01aacb0ec3cb19c35027275f7cd410",
 ]
 

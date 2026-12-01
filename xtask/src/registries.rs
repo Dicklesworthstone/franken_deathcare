@@ -2827,9 +2827,9 @@ mod tests {
                 "kernel-law-preneed-tx",
             ]
         );
-        // 12 seed rows plus `world show` (BD-057), `tape show`, `tape status` and
-        // `forecast register|score|ledger` (BD-061).
-        assert_eq!(compiled.verbs.len(), 18);
+        // 12 seed rows plus `world show` (BD-057), `tape show`, `tape status`,
+        // `forecast register|score|ledger|due|lanes|resolve` (BD-061) and `triage`, `next` (BD-056).
+        assert_eq!(compiled.verbs.len(), 23);
     }
 
     #[test]

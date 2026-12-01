@@ -10,7 +10,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "9e09c8362ea5d81af5d99bc9b862e357c8051929cc228c4a1d0c310957c57280"
+digest = "27e12ec41c20b289ed06b5e72c212eba7846b0466629e8a07f152ac393f6db69"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -49,11 +49,13 @@ golden_digests = [
     "forecast_score.golden.json:eb6aba8380fb48ccaa42330a1a0f47a61c1db328e7a9ac37ae6ee9bb2321e0be",
     "key_show.golden.json:333719132d5e16882db4d8607d57bd961ad45bb8c5e9628242a39f36f0ebff6b",
     "ledger_head.golden.json:a0aacfef00c4f6b16f9fdd4d66538e4d3addf9381f40c6b95fd2714ed9ce4492",
+    "next.golden.json:592532135c36fe59836b562208b092d11de4d7d4ef12d1b80e5815a964851722",
     "robot_docs.golden.json:1e4b63d7ee21c492844a89d231081b46c800b3d60e711bba48c7b5c7034de1e6",
     "scope_status.golden.json:61fcbdc84664a92af3a4b9693dba5146ab31d2da6b1387bf669fad5960078058",
     "stack_show.golden.json:8f3fe554c006a573f3b688b4a3ac4f976330050dff441f9ad33eda0a368a1ab1",
     "tape_show.golden.json:c081db28fa5a6815bb34ed399fb5178bef0c0cfb059ecc447028f64457d8d427",
     "tape_status.golden.json:5fc62aae13e84116134ab27c387541b989e722143cbb0ffb52169e7b50fdb0c7",
+    "triage.golden.json:81cf4adb8252819e1c799f847226757335aa0c4896f72799f7fe78968a8f1025",
     "why.golden.json:f40258e0f70961e2b8ddd85a0c49303a8f0987af3fc05d154459296d4852296f",
     "world_list.golden.json:32dca200b93b2d3380b0e3ff9ff7aa48aa89aa70d19939fbb0c38a0ad153d238",
     "world_open.golden.json:2bf5e95980a6b412692212d366e99c2ebacc217063c69d918ae1a8cb434a6752",

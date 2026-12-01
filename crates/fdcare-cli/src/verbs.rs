@@ -1395,6 +1395,11 @@ impl VerbRegistry {
         lines.push(String::new());
         lines.push("USAGE:".to_owned());
         lines.push("  fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]".to_owned());
+        if self.active_by_id("verb-triage").is_some() {
+            lines.push(
+                "  fdcare [--json]   (no verb) runs `fdcare triage` (section 28.5)".to_owned(),
+            );
+        }
         lines.push(String::new());
         lines.push("ACTIVE VERBS (generated from registries/verbs.toml):".to_owned());
 

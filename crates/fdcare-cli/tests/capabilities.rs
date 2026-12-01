@@ -65,15 +65,61 @@ fn discovery_matches_loaded_registry_and_dispatch() {
             );
         }
     }
-    assert!(
+    // Reachable refusals follow the verbs in numeric order, so as more verbs become active 346 can
+    // move past the first page: collect the refusals of every page by following the cursor.
+    let page_codes = |data: &fdcare_cli::envelope::JsonObject| -> Vec<String> {
         data.get("refusals")
             .unwrap()
             .as_array()
             .unwrap()
             .iter()
-            .any(|item| {
-                item.as_object().unwrap().get("code").unwrap().as_str() == Some("FDCARE-REF-346")
+            .map(|item| {
+                item.as_object()
+                    .unwrap()
+                    .get("code")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
             })
+            .collect()
+    };
+    let mut codes = page_codes(data);
+    let mut next = envelope
+        .page()
+        .and_then(|page| page.list.as_ref())
+        .and_then(|list| list.next_cursor.clone());
+    while let Some(cursor) = next {
+        let result = invoke(&["capabilities", "--cursor", &cursor, "--json"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let raw = std::str::from_utf8(&result.stdout).unwrap().trim();
+        let page = Envelope::decode_and_verify(
+            raw,
+            &VerifyOptions {
+                require_certificate: true,
+                ..VerifyOptions::default()
+            },
+        )
+        .unwrap();
+        codes.extend(page_codes(
+            page.data()
+                .get("capabilities")
+                .unwrap()
+                .as_object()
+                .unwrap(),
+        ));
+        next = page
+            .page()
+            .and_then(|page| page.list.as_ref())
+            .and_then(|list| list.next_cursor.clone());
+    }
+    assert!(
+        codes.iter().any(|code| code == "FDCARE-REF-346"),
+        "346 is not among the reachable refusals: {codes:?}"
     );
     let bad = invoke(&["capabilities", "unexpected", "--json"]);
     assert_eq!(bad.status.code(), Some(2));

@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod capabilities;
+mod doctor;
 mod forecast_queries;
 mod forecast_read;
 mod forecast_register;
@@ -35,6 +36,7 @@ mod forecast_score;
 mod law_pack;
 mod store_read;
 mod tape_read;
+mod triage;
 mod world_cli;
 
 use std::collections::BTreeMap;
@@ -109,6 +111,7 @@ impl CliEnv {
             "FDCARE_WORLD_CATALOG",
             "FDCARE_SESSION",
             "FDCARE_REGISTRIES_DIR",
+            "FDCARE_SEALER_SOCKET",
             "SSH_AUTH_SOCK",
             "USER",
             "NO_COLOR",
@@ -238,6 +241,12 @@ struct ParsedArgs {
     forecast_options: BTreeMap<&'static str, String>,
     limit: Option<String>,
     cursor: Option<String>,
+    /// `triage --focus <subsystem>` (validated by the triage handler).
+    focus: Option<String>,
+    /// `triage --actionable` drops human-gated items.
+    actionable: bool,
+    /// `next --count <n>` (validated by the next handler).
+    count: Option<String>,
     /// All flags passed on the command line (including unknown flags) for post-resolution audit.
     passed_flags: Vec<String>,
     /// Positional tokens (verb + arguments).
@@ -277,6 +286,9 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
         forecast_options: BTreeMap::new(),
         limit: None,
         cursor: None,
+        focus: None,
+        actionable: false,
+        count: None,
         passed_flags: Vec::new(),
         positional: Vec::new(),
         missing_value_flag: None,
@@ -412,11 +424,38 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                 parsed.cursor = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--actionable" => {
+                parsed.passed_flags.push("--actionable".to_owned());
+                parsed.actionable = true;
+                i += 1;
+            }
+            "--focus" | "--count" => {
+                parsed.passed_flags.push(arg.to_owned());
+                let Some(value) = args.get(i + 1).filter(|v| !v.starts_with('-')) else {
+                    parsed.missing_value_flag = Some(if arg == "--focus" {
+                        (
+                            "--focus",
+                            "--focus requires ops, custody, authority, gym or all",
+                        )
+                    } else {
+                        ("--count", "--count requires a positive integer")
+                    });
+                    break;
+                };
+                if arg == "--focus" {
+                    parsed.focus = Some(value.clone());
+                } else {
+                    parsed.count = Some(value.clone());
+                }
+                i += 2;
+            }
             other
                 if other.starts_with("--cell=")
                     || other.starts_with("--source=")
                     || other.starts_with("--limit=")
-                    || other.starts_with("--cursor=") =>
+                    || other.starts_with("--cursor=")
+                    || other.starts_with("--focus=")
+                    || other.starts_with("--count=") =>
             {
                 let (flag, value) = other.split_once('=').expect("matched a value flag");
                 parsed.passed_flags.push(flag.to_owned());
@@ -424,6 +463,8 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                     "--cell" => parsed.cell = Some(value.to_owned()),
                     "--source" => parsed.source = Some(value.to_owned()),
                     "--limit" => parsed.limit = Some(value.to_owned()),
+                    "--focus" => parsed.focus = Some(value.to_owned()),
+                    "--count" => parsed.count = Some(value.to_owned()),
                     _ => parsed.cursor = Some(value.to_owned()),
                 }
                 i += 1;
@@ -461,7 +502,16 @@ fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) ->
         );
     }
 
-    // Root help (`fdcare`, `fdcare --help`, `fdcare -h`, `fdcare help`).
+    // Bare `fdcare` runs `fdcare triage` (§28.5) once the registry admits the triage row; flags
+    // are then validated against that row. `--help`, `-h` and `help` keep the root help page.
+    if parsed.positional.is_empty()
+        && !parsed.help_requested
+        && regs.verbs.active_by_id("verb-triage").is_some()
+    {
+        parsed.positional.push("triage".to_owned());
+    }
+
+    // Root help (`fdcare --help`, `fdcare -h`, `fdcare help`, or bare `fdcare` without triage).
     if parsed.positional.is_empty()
         || (parsed.positional.len() == 1 && parsed.positional[0] == "help")
     {
@@ -692,6 +742,8 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         }),
         "verb-doctor" => Some(handle_doctor),
         "verb-capabilities" => Some(capabilities::handle),
+        "verb-triage" => Some(triage::handle_triage),
+        "verb-next" => Some(triage::handle_next),
         "verb-world-list" | "verb-world-open" | "verb-world-show" => Some(world_cli::handle_world),
         "verb-ledger-head"
         | "verb-tape-show"
@@ -1261,47 +1313,21 @@ fn handle_doctor(
             &row.name,
             &parsed.world_id,
             as_of,
-            "unexpected positional argument; usage: `fdcare doctor --component anchor [--remote <url-or-path>] [--json]`",
-            Some(fdcare_cmd(
-                "doctor",
-                vec!["--component".to_owned(), "anchor".to_owned()],
-            )),
+            "unexpected positional argument; usage: `fdcare doctor [--component <name>] [--remote <url-or-path>] [--json]`",
+            Some(fdcare_cmd("doctor", Vec::new())),
             "run `fdcare doctor --help`",
             parsed.json_mode,
         );
     }
 
-    let Some(comp) = parsed.component.as_deref() else {
-        return refuse_usage_with_cmd(
-            &regs.catalog,
-            &row.name,
-            &parsed.world_id,
-            as_of,
-            "missing `--component <name>`; usage: `fdcare doctor --component anchor [--remote <url-or-path>] [--json]`",
-            Some(fdcare_cmd(
-                "doctor",
-                vec!["--component".to_owned(), "anchor".to_owned()],
-            )),
-            "pass `--component anchor` or run `fdcare robot-docs degraded`",
-            parsed.json_mode,
-        );
-    };
-
-    if comp == "law_pack" {
+    // `law_pack` is the live law-source health diagnostic (BD-047); every other component except
+    // `anchor` is the section-28.5 component report; `anchor` keeps BD-032's threat-T9 refusal
+    // contract below.
+    if parsed.component.as_deref() == Some("law_pack") {
         return law_pack::handle(row, parsed, regs, cli_env, as_of);
     }
-
-    if comp != "anchor" {
-        return refuse_not_on_allowlist(
-            &regs.catalog,
-            &row.name,
-            &parsed.world_id,
-            as_of,
-            &format!(
-                "doctor component '{comp}' is not yet active on the M0 CLI surface (BD-032 implements `--component anchor`)"
-            ),
-            parsed.json_mode,
-        );
+    if parsed.component.as_deref() != Some("anchor") {
+        return doctor::handle(row, parsed, regs, cli_env, as_of);
     }
 
     let remote_str = parsed
@@ -1310,39 +1336,7 @@ fn handle_doctor(
         .or_else(|| cli_env.get("FDCARE_ANCHOR_REMOTE"))
         .unwrap_or("https://anchors.example.invalid/franken-deathcare/anchors.git");
 
-    let mut failures: Vec<String> = Vec::new();
-    let mut remote_writable = false;
-    let mut env_leaks: Vec<&'static str> = Vec::new();
-
-    if url_has_embedded_credentials(remote_str) {
-        failures.push("anchor remote URL contains embedded credentials".to_owned());
-    }
-    for &var in ANCHOR_CREDENTIAL_ENV_VARS {
-        if cli_env.get(var).is_some() {
-            env_leaks.push(var);
-        }
-    }
-    if !env_leaks.is_empty() {
-        failures.push(format!(
-            "agent environment exposes push credential variable(s): {}",
-            env_leaks.join(", ")
-        ));
-    }
-    if is_ssh_remote(remote_str) && cli_env.get("SSH_AUTH_SOCK").is_some() {
-        failures.push(
-            "SSH_AUTH_SOCK is accessible in the agent environment for an SSH anchor remote"
-                .to_owned(),
-        );
-    }
-    if let Some(local_path) = resolve_local_remote_path(remote_str)
-        && path_is_agent_writable(&local_path)
-    {
-        remote_writable = true;
-        failures.push(format!(
-            "agent account has write permission to local anchor remote '{}'",
-            local_path.display()
-        ));
-    }
+    let (failures, remote_writable) = anchor_separation_failures(remote_str, cli_env);
 
     if !failures.is_empty() {
         let detail = failures.join("; ");
@@ -1427,6 +1421,50 @@ fn handle_doctor(
         stderr: String::new(),
         trace_event: trace,
     }
+}
+
+/// Push-credential variables visible to this process (checked with or without an anchor remote).
+fn anchor_credential_leaks(cli_env: &CliEnv) -> Vec<&'static str> {
+    ANCHOR_CREDENTIAL_ENV_VARS
+        .iter()
+        .copied()
+        .filter(|var| cli_env.get(var).is_some())
+        .collect()
+}
+
+/// Threat-T9 anchor separation checks (BD-032): embedded URL credentials, push-credential
+/// variables, an SSH agent for an SSH remote, and a writable local remote. Returns the failures
+/// and whether this account can write the remote.
+fn anchor_separation_failures(remote_str: &str, cli_env: &CliEnv) -> (Vec<String>, bool) {
+    let mut failures: Vec<String> = Vec::new();
+    let mut remote_writable = false;
+    let env_leaks = anchor_credential_leaks(cli_env);
+
+    if url_has_embedded_credentials(remote_str) {
+        failures.push("anchor remote URL contains embedded credentials".to_owned());
+    }
+    if !env_leaks.is_empty() {
+        failures.push(format!(
+            "agent environment exposes push credential variable(s): {}",
+            env_leaks.join(", ")
+        ));
+    }
+    if is_ssh_remote(remote_str) && cli_env.get("SSH_AUTH_SOCK").is_some() {
+        failures.push(
+            "SSH_AUTH_SOCK is accessible in the agent environment for an SSH anchor remote"
+                .to_owned(),
+        );
+    }
+    if let Some(local_path) = resolve_local_remote_path(remote_str)
+        && path_is_agent_writable(&local_path)
+    {
+        remote_writable = true;
+        failures.push(format!(
+            "agent account has write permission to local anchor remote '{}'",
+            local_path.display()
+        ));
+    }
+    (failures, remote_writable)
 }
 
 // ============================================================================
@@ -1827,6 +1865,76 @@ fn build_ok_envelope(
     }
     b.build()
         .expect("CLI ok envelope must satisfy FMT-ENV-1 invariants")
+}
+
+/// A registry-backed orientation read (`doctor`, `triage`, `next`). A read with any degraded
+/// component or unavailable source is `degraded` with exit 4, never a silent 0 (ADR-SURF-06).
+#[allow(clippy::too_many_arguments)]
+fn build_read_envelope(
+    verb: &str,
+    world_id: &str,
+    as_of: &str,
+    digest_hex: &str,
+    degraded: bool,
+    data: Vec<(&str, JsonValue)>,
+    warnings: Vec<(String, String)>,
+    next_actions: Vec<NextAction>,
+) -> Result<fdcare_claim::envelope::Envelope, fdcare_claim::envelope::EnvelopeError> {
+    let (status, exit) = if degraded {
+        (EnvelopeStatus::Degraded, 4)
+    } else {
+        (EnvelopeStatus::Ok, 0)
+    };
+    let mut b = EnvelopeBuilder::new(verb, status, exit)
+        .anchor(make_anchor("CELL-REG", digest_hex, as_of))
+        .seal(DeterminismClass::Exact);
+    if let Some(world) = envelope_world(world_id) {
+        b = b.world(world);
+    }
+    for (key, value) in data {
+        b = b.data_extension(key, value);
+    }
+    for (code, message) in warnings {
+        b = b.add_warning(code, message);
+    }
+    for action in next_actions {
+        b = b.add_next_action(action);
+    }
+    b.build()
+}
+
+/// An envelope that cannot be built (for example above the 32,768 B cap) refuses with its code.
+fn refuse_envelope_error(
+    regs: &CliRegistries,
+    verb: &str,
+    world_id: &str,
+    as_of: &str,
+    error: &fdcare_claim::envelope::EnvelopeError,
+    json_mode: bool,
+) -> CliResult {
+    let refusal = regs
+        .catalog
+        .raise(
+            RefusalCode::new(error.code()).expect("envelope refusal codes are valid"),
+            RaiseContext::new(
+                error.to_string(),
+                Locator::resource("verb", verb),
+                RefusalBasis::EpistemicRule {
+                    rule: "fmt-env-1".to_owned(),
+                },
+            ),
+        )
+        .expect("envelope refusal codes are active");
+    build_refusal_cli_result(
+        &regs.catalog,
+        verb,
+        Some(world_id),
+        as_of,
+        &refusal,
+        None,
+        json_mode,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2395,15 +2503,25 @@ mod tests {
             let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
         }
 
-        // Missing --component -> 346 (exit 2); unknown component -> 524 (exit 8); Real -> 325 (exit 7).
-        assert_eq!(run_env(&["doctor", "--json"], &clean_env).exit_code, 2);
-        assert_eq!(
-            run_env(
-                &["doctor", "--component", "unknown-future", "--json"],
-                &clean_env,
-            )
-            .exit_code,
-            8
+        // BD-056: no --component is the twelve-component report (degraded here, exit 4: no sealer
+        // socket is configured); an unknown component -> 346 (exit 2); Real -> 325 (exit 7).
+        let full = run_env(&["doctor", "--json"], &clean_env);
+        assert_eq!(full.exit_code, 4, "{}", full.stderr);
+        let full_env = verify_sealed_envelope(&full.stdout);
+        let components = scope_data(&full_env, "doctor")
+            .get("components")
+            .and_then(JsonValue::as_array)
+            .expect("data.doctor.components");
+        assert_eq!(components.len(), 12);
+        let unknown = run_env(
+            &["doctor", "--component", "unknown-future", "--json"],
+            &clean_env,
+        );
+        assert_eq!(unknown.exit_code, 2);
+        assert!(
+            unknown.stdout.contains("\"code\":\"FDCARE-REF-346\""),
+            "{}",
+            unknown.stdout
         );
         assert_eq!(
             run_env(

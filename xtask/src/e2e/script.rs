@@ -1986,6 +1986,204 @@ pub fn scope_status_e2e_script() -> Script {
     }
 }
 
+/// Built-in e2e script `orientation-m0` (`BD-056`, `GATE-ENV-DC-01`): the four orientation
+/// verbs on an unbound shell. `triage` (and bare `fdcare`) returns five tiers in order, every
+/// source empty with a reason and a degraded exit 4; `--focus` and `--actionable` drop sources and
+/// keep the order; `next` proposes read-only moves, first `world list`, and no reserved act;
+/// `capabilities` lists the section-28.5 limits, no mandate and the twelve false claim flags;
+/// `doctor` reports all twelve components with exit 4; an unknown component and an unknown focus
+/// refuse 346; a domain verb refuses 345 with fix `world list`; a verb above the allowlist row
+/// refuses 524; and the envelope goldens still check.
+#[must_use]
+pub fn orientation_m0_e2e_script() -> Script {
+    let f = |args: &[&str]| -> Vec<String> {
+        std::iter::once("fdcare")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect()
+    };
+    let expect = |exit: i32, paths: &[(&str, JsonValue)]| -> Expect {
+        paths
+            .iter()
+            .try_fold(Expect::ok().with_exit(exit), |e, (ptr, v)| {
+                e.with_json_path(ptr, v.clone())
+            })
+            .expect("orientation-m0 expectation")
+    };
+    let refuse = |code: u16, exit: i32, paths: &[(&str, JsonValue)]| -> Expect {
+        let mut all = vec![
+            ("/exit", JsonValue::Int(exit.into())),
+            (
+                "/refusal/code",
+                JsonValue::str(format!("FDCARE-REF-{code:03}")),
+            ),
+        ];
+        all.extend(paths.iter().cloned());
+        let e = expect(exit, &all);
+        e.with_refusal(RefusalCode::from_u16(code))
+    };
+    let s = JsonValue::str;
+    let tiers = |verb: &'static str| -> Vec<(&'static str, JsonValue)> {
+        vec![
+            ("/verb", s(verb)),
+            ("/status", s("degraded")),
+            ("/exit", JsonValue::Int(4)),
+            ("/data/context/world", s("unbound")),
+            ("/data/context/data_hash", JsonValue::Null),
+            ("/data/context/milestone", s("M0")),
+            ("/data/next_actions/0/name", s("custody")),
+            ("/data/next_actions/1/name", s("statutory_money_clocks")),
+            ("/data/next_actions/2/name", s("records")),
+            ("/data/next_actions/3/name", s("packets")),
+            ("/data/next_actions/4/name", s("other")),
+            ("/data/next_actions/0/items_count", s("0")),
+            ("/data/next_actions/0/sources/0/id", s("custody_unknown")),
+            ("/data/next_actions/0/sources/0/state", s("unavailable")),
+            ("/data/next_actions/4/sources/5/id", s("due_forecasts")),
+            ("/data/next_actions/4/sources/5/state", s("unavailable")),
+            ("/data/health/law_pack/state", s("probe_not_wired")),
+            ("/data/health/authd/state", s("not_admitted")),
+            ("/data/health/fa_bridge/state", s("not_admitted")),
+            ("/data/health/mirrors/state", s("unobservable")),
+            ("/next_actions/0/command/verb", s("world list")),
+        ]
+    };
+    let components = [
+        "sealer",
+        "separation",
+        "authd",
+        "fa_bridge",
+        "mcp_sidecar",
+        "mirrors",
+        "pins",
+        "registries",
+        "law_pack",
+        "edrs",
+        "clock_anchor",
+        "substrate",
+    ];
+    let pointers: Vec<String> = (0..components.len())
+        .map(|i| format!("/data/doctor/components/{i}/component"))
+        .collect();
+    let mut doctor: Vec<(&str, JsonValue)> = vec![
+        ("/verb", s("doctor")),
+        ("/status", s("degraded")),
+        ("/data/doctor/overall", s("unhealthy")),
+        ("/data/doctor/components/2/state", s("not_admitted")),
+        ("/data/doctor/components/8/state", s("probe_not_wired")),
+    ];
+    for (ptr, name) in pointers.iter().zip(components) {
+        doctor.push((ptr.as_str(), s(name)));
+    }
+    Script {
+        name: "orientation-m0".to_owned(),
+        description: "BD-056 orientation: triage/bare fdcare five tiers (exit 4, empty sources with reasons), --focus/--actionable keep order, next read-only (world list first, 0 reserved acts), capabilities limits/mandate null/12 false flags, doctor 12 components exit 4, unknown component/focus 346, unbound domain verb 345 -> world list, above-row verb 524, check-envelopes".to_owned(),
+        world_id: "sim-orientation-m0-001".to_owned(),
+        seed: 56,
+        steps: vec![
+            Step::new("triage-unbound", f(&["triage", "--json"]), expect(4, &tiers("triage"))),
+            Step::new("bare-fdcare-is-triage", f(&["--json"]), expect(4, &tiers("triage"))),
+            Step::new(
+                "triage-focus-gym",
+                f(&["triage", "--focus", "gym", "--json"]),
+                expect(4, &[
+                    ("/data/context/focus", s("gym")),
+                    ("/data/next_actions/4/name", s("other")),
+                    ("/data/next_actions/4/sources/0/id", s("due_forecasts")),
+                    ("/data/omitted_sources/0/id", s("custody_unknown")),
+                    ("/data/omitted_sources/0/reason", s("outside --focus gym")),
+                ]),
+            ),
+            Step::new(
+                "triage-actionable",
+                f(&["triage", "--actionable", "--json"]),
+                expect(4, &[
+                    ("/data/context/actionable", JsonValue::Bool(true)),
+                    ("/data/next_actions/3/name", s("packets")),
+                    ("/data/next_actions/3/items_count", s("0")),
+                    ("/data/omitted_sources/0/id", s("packets_not_ready")),
+                    ("/data/omitted_sources/0/reason", s("human-gated (--actionable)")),
+                ]),
+            ),
+            Step::new(
+                "next-unbound",
+                f(&["next", "--json"]),
+                expect(4, &[
+                    ("/verb", s("next")),
+                    ("/data/next/count", s("5")),
+                    ("/data/next/moves/0/verb", s("world list")),
+                    ("/data/next/moves/0/kind", s("read")),
+                    ("/data/next/reserved_acts_proposed", s("0")),
+                    ("/next_actions/0/command/verb", s("world list")),
+                ]),
+            ),
+            Step::new(
+                "next-count-1",
+                f(&["next", "--count", "1", "--json"]),
+                expect(4, &[("/data/next/count", s("1")), ("/data/next/moves/0/rank", s("1"))]),
+            ),
+            Step::new(
+                "capabilities-unbound",
+                f(&["capabilities", "--json"]),
+                expect(0, &[
+                    ("/verb", s("capabilities")),
+                    ("/data/capabilities/world", s("unbound")),
+                    ("/data/capabilities/allowlist_row", s("allow-M0")),
+                    ("/data/capabilities/mandate", JsonValue::Null),
+                    ("/data/capabilities/flags/execution_authorized", JsonValue::Bool(false)),
+                    ("/data/capabilities/flags/financial_statement_claim", JsonValue::Bool(false)),
+                    ("/data/capabilities/limits/envelope_bytes", s("32768")),
+                    ("/data/capabilities/limits/default_page", s("50")),
+                    ("/data/capabilities/limits/max_page", s("1000")),
+                    ("/data/capabilities/limits/max_wait_seconds", s("30")),
+                    ("/data/capabilities/limits/max_default_mcp_tools", s("40")),
+                    ("/data/capabilities/versions/fmt_env_1", s("1.0")),
+                ]),
+            ),
+            Step::new("doctor-twelve-components", f(&["doctor", "--json"]), expect(4, &doctor)),
+            Step::new(
+                "doctor-component-mirrors",
+                f(&["doctor", "--component", "mirrors", "--json"]),
+                expect(4, &[
+                    ("/data/doctor/component/component", s("mirrors")),
+                    ("/data/doctor/component/status", s("degraded")),
+                    ("/data/doctor/component/state", s("unobservable")),
+                ]),
+            ),
+            Step::new(
+                "doctor-unknown-component-346",
+                f(&["doctor", "--component", "sealr", "--json"]),
+                refuse(346, 2, &[
+                    ("/refusal/fix_cmd/verb", s("doctor")),
+                    ("/refusal/fix_cmd/argv/1", s("sealer")),
+                ]),
+            ),
+            Step::new(
+                "triage-unknown-focus-346",
+                f(&["triage", "--focus", "custdy", "--json"]),
+                refuse(346, 2, &[("/refusal/fix_cmd/argv/1", s("custody"))]),
+            ),
+            Step::new(
+                "domain-verb-unbound-345",
+                f(&["tape", "status", "--json"]),
+                refuse(345, 2, &[("/refusal/fix_cmd/verb", s("world list"))]),
+            ),
+            Step::new(
+                "verb-above-row-524",
+                f(&["gym", "status", "--json"]),
+                refuse(524, 8, &[("/refusal/fix_hint", s("wait, or draft an amendment"))]),
+            ),
+            Step::new(
+                "check-envelopes",
+                vec!["xtask".to_owned(), "check-envelopes".to_owned()],
+                Expect::ok(),
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Built-in e2e script `tape-register` (`BD-033`, `GATE-TAPE-01 (a), (d), (e)`):
 ///
 /// Exercises forecast registration on a Sim lane, week-1 seven-lane tape manifest (`(a)`),
@@ -5120,6 +5318,7 @@ pub fn registered_scripts() -> Vec<Script> {
         harness_selftest_script(),
         lab_run_e2e_script(),
         lift_check_e2e_script(),
+        orientation_m0_e2e_script(),
         registries_e2e_script(),
         scalar_goldens_e2e_script(),
         scope_checks_e2e_script(),

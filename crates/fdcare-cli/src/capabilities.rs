@@ -2,6 +2,7 @@
 
 use super::*;
 use fdcare_claim::envelope::{DEFAULT_PAGE_LIMIT, ListPage, MAX_ENVELOPE_BYTES, MAX_PAGE_LIMIT};
+use fdcare_claim::noclaim::NO_CLAIM_FLAG_KEYS;
 use fdcare_cli::verbs::MCP_MAX_DEFAULT_PROFILE_TOOLS;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -77,15 +78,36 @@ fn describe_refusal(entry: &fdcare_core::refusal::ActiveRefusalEntry) -> JsonVal
     JsonValue::Object(item)
 }
 
-fn discovery_header(milestone: &str, world: &str) -> JsonObject {
-    let mut limits = JsonObject::new();
-    for (name, value) in [
+/// The section-28.5 limits, as printed in both output modes.
+fn limit_values() -> [(&'static str, usize); 5] {
+    [
         ("envelope_bytes", MAX_ENVELOPE_BYTES),
         ("default_page", DEFAULT_PAGE_LIMIT as usize),
         ("max_page", MAX_PAGE_LIMIT as usize),
         ("max_wait_seconds", 30),
         ("max_default_mcp_tools", MCP_MAX_DEFAULT_PROFILE_TOOLS),
-    ] {
+    ]
+}
+
+/// Context-only selectors (INV-SURF-7): they choose a world, session, catalog, tenant or the
+/// sealer socket to probe, and never grant scope.
+const CONTEXT_VARIABLES: [&str; 6] = [
+    "FDCARE_WORLD",
+    "FDCARE_WORLD_ID",
+    "FDCARE_SESSION",
+    "FDCARE_WORLD_CATALOG",
+    "FDCARE_TENANT",
+    "FDCARE_SEALER_SOCKET",
+];
+
+fn discovery_header(
+    regs: &CliRegistries,
+    milestone: &str,
+    world: &str,
+    allow_row: &str,
+) -> JsonObject {
+    let mut limits = JsonObject::new();
+    for (name, value) in limit_values() {
         limits.insert(name, JsonValue::Str(value.to_string()));
     }
     let mut exits = JsonObject::new();
@@ -107,21 +129,39 @@ fn discovery_header(milestone: &str, world: &str) -> JsonObject {
         "version",
         JsonValue::Str(env!("CARGO_PKG_VERSION").to_owned()),
     );
+    let mut versions = JsonObject::new();
+    versions.insert(
+        "fdcare",
+        JsonValue::Str(env!("CARGO_PKG_VERSION").to_owned()),
+    );
+    versions.insert("fmt_env_1", JsonValue::Str("1.0".to_owned()));
+    versions.insert(
+        "fmt_env_1_reader_n_minus_1",
+        JsonValue::Str("0.9".to_owned()),
+    );
+    versions.insert(
+        "verbs_digest",
+        JsonValue::Str(regs.verbs.digest().to_owned()),
+    );
+    versions.insert(
+        "refusals_digest",
+        JsonValue::Str(regs.catalog.refusals_digest().to_owned()),
+    );
+    let mut flags = JsonObject::new();
+    for key in NO_CLAIM_FLAG_KEYS {
+        flags.insert(key, JsonValue::Bool(false));
+    }
+    data.insert("versions", JsonValue::Object(versions));
     data.insert("milestone", JsonValue::Str(milestone.to_owned()));
+    data.insert("allowlist_row", JsonValue::Str(allow_row.to_owned()));
     data.insert("world", JsonValue::Str(world.to_owned()));
+    // No mandate exists before M2 (`mandate show` is an M2 row).
+    data.insert("mandate", JsonValue::Null);
+    data.insert("flags", JsonValue::Object(flags));
     data.insert("envelope_format", JsonValue::Str("FMT-ENV-1".to_owned()));
     data.insert("limits", JsonValue::Object(limits));
     data.insert("exit_codes", JsonValue::Object(exits));
-    data.insert(
-        "context_variables",
-        strings([
-            "FDCARE_WORLD",
-            "FDCARE_WORLD_ID",
-            "FDCARE_SESSION",
-            "FDCARE_WORLD_CATALOG",
-            "FDCARE_TENANT",
-        ]),
-    );
+    data.insert("context_variables", strings(CONTEXT_VARIABLES));
     data.insert("real_lane", JsonValue::Str("closed".to_owned()));
     data
 }
@@ -160,8 +200,41 @@ pub(super) fn handle(
         return invalid("--cursor must be a nonnegative offset");
     };
 
+    // Only rows at or below the active allowlist row's verb ceiling are listed (GATE-SCOPE-01).
+    let scope = match scope_status(&regs.docs_sources.allowlist_toml) {
+        Ok(s) => s,
+        Err(e) => {
+            return refuse_scope(
+                regs,
+                "capabilities",
+                &parsed.world_id,
+                as_of,
+                &e,
+                parsed.json_mode,
+            );
+        }
+    };
+    let Some(ceiling) = Milestone::parse(&scope.verb_ceiling) else {
+        let e = ScopeError::ContractIncomplete(format!(
+            "allowlist row {} has no valid verb_ceiling",
+            scope.row_id
+        ));
+        return refuse_scope(
+            regs,
+            "capabilities",
+            &parsed.world_id,
+            as_of,
+            &e,
+            parsed.json_mode,
+        );
+    };
     // The cursor counts verb rows in registry order, then reachable refusals in numeric order.
-    let rows = regs.verbs.active_rows();
+    let rows: Vec<&VerbRow> = regs
+        .verbs
+        .active_rows()
+        .into_iter()
+        .filter(|row| row.milestone <= ceiling)
+        .collect();
     let codes: BTreeSet<_> = rows
         .iter()
         .filter(|row| dispatch_active_verb(row).is_some())
@@ -176,11 +249,27 @@ pub(super) fn handle(
         return invalid("--cursor is beyond the capabilities list");
     }
     let milestone = regs.verbs.active_milestone().as_str();
-    let mut data = discovery_header(milestone, &parsed.world_id);
+    let mut data = discovery_header(regs, milestone, &parsed.world_id, &scope.row_id);
     let mut text = format!(
-        "fdcare {} · {milestone} · {}\n",
+        "fdcare {} · {milestone} · {} · allowlist {} (verb ceiling {}) · mandate none\n",
         env!("CARGO_PKG_VERSION"),
-        parsed.world_id
+        parsed.world_id,
+        scope.row_id,
+        scope.verb_ceiling
+    );
+    let _ = writeln!(
+        text,
+        "limits: {}",
+        limit_values()
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let _ = writeln!(
+        text,
+        "context (never scope): {}",
+        CONTEXT_VARIABLES.join(" ")
     );
     let mut verbs = Vec::new();
     let mut refusals = Vec::new();
@@ -242,6 +331,10 @@ pub(super) fn handle(
         why: "inspect usage and discovery commands".to_owned(),
         requires: "none".to_owned(),
     });
+    actions.extend(super::doctor::unbound_world_actions(
+        parsed,
+        regs.verbs.active_milestone(),
+    ));
     let stdout = if parsed.json_mode {
         data.insert("verbs", JsonValue::Array(verbs));
         data.insert("refusals", JsonValue::Array(refusals));

@@ -1,7 +1,8 @@
-fdcare (M0 CLI surface; verbs_digest=27222ed81a83)
+fdcare (M0 CLI surface; verbs_digest=bb52dbf17156)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
+  fdcare [--json]   (no verb) runs `fdcare triage` (section 28.5)
 
 ACTIVE VERBS (generated from registries/verbs.toml):
   doctor           Inspect substrate, anchor separation, and changes to pinned law sources.
@@ -16,6 +17,8 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   stack show       Display franken-stack.lock pinned versions, digests, and postures.
   ledger head      Read current verified ledger cell heads and anchor digests.
   key show         Inspect public verification key metadata and lifecycle status.
+  triage           Fresh-agent orientation slice ranking custody, statutory clocks, and holds.
+  next             List top runnable agent moves in priority order.
   world show       Show the selected world, binding source, data digest, and lane.
   tape show        Display vintage tape captures for a forecast lane.
   tape status      Check vintage tape freshness and paused-source state.

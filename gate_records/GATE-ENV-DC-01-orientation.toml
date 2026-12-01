@@ -1,0 +1,16 @@
+# Gate record for GATE-ENV-DC-01, orientation verbs (plan §28.5, §28.13, ADR-SURF-06; BD-056).
+# GATE-ENV-DC-01 coverage grows with each verb bead (see GATE-ENV-DC-01.toml, BD-054). This record attests the
+# gate with the four orientation verbs active: triage (and bare `fdcare`), next, capabilities and doctor.
+
+[gate]
+id = "GATE-ENV-DC-01"
+version = 1
+milestone = "M0"
+owner = "§28.13"
+bead = "fdc-program-upi.1.58"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo run -j 1 -p xtask -- check-envelopes && cargo run -j 1 -p xtask -- check-parity && cargo run -j 1 -p xtask -- e2e orientation-m0"
+log_path = "target/test-logs/orientation-m0.jsonl"
+arithmetic = "active_m0_verbs_with_envelope_goldens=23 (adds triage, next; doctor and capabilities contracts per §28.5), freeze_vectors=7, n_minus_1=true, r3_m22_pages=4, fuzz_cases=1000, check_envelopes_receipt=982ea6dfc990d3c008b29efc02ea64aa3ce7592c9bf3a2faba9312ebfa662e12, parity active_m0_verbs=23 drift=0 verbs_digest=bb52dbf171568a6521434779f9596f52be95454dca5fdc49d71be35ef78934db, e2e:orientation-m0 14/14 (doctor 12 components, exit 4 degraded, unknown component 346; triage 5 tiers kept under --focus/--actionable; capabilities limits and no verb above M0; 524 above the row; next never proposes a reserved act; unbound orientation vs domain verb 345; ledger head byte-identical across orientation calls), e2e_log_digest=b761ddfc716d1af65722b451cae21614fb1422a398ac0f4f32843ebb77b77f37"
+licenses = "Envelope conformance (FMT-ENV-1 goldens, N-1 reader, fuzz) of the 23 active M0 verbs and the orientation contracts asserted by e2e:orientation-m0 on an unbound fresh shell; components the M0 tree does not have report degraded or unhealthy with an owner, never healthy. Does not license triage tiers whose data sources are not yet active verbs (16 of 17 are empty with a stated reason)."

@@ -758,6 +758,26 @@ mod tests {
                 "tape status",
                 include_str!("../tests/goldens/envelopes/tape_status.golden.json"),
             ),
+            (
+                "forecast due",
+                include_str!("../tests/goldens/envelopes/forecast_due.golden.json"),
+            ),
+            (
+                "forecast lanes",
+                include_str!("../tests/goldens/envelopes/forecast_lanes.golden.json"),
+            ),
+            (
+                "forecast resolve",
+                include_str!("../tests/goldens/envelopes/forecast_resolve.golden.json"),
+            ),
+            (
+                "triage",
+                include_str!("../tests/goldens/envelopes/triage.golden.json"),
+            ),
+            (
+                "next",
+                include_str!("../tests/goldens/envelopes/next.golden.json"),
+            ),
         ] {
             let wire = fixture.strip_suffix('\n').expect("golden ends in newline");
             let env = Envelope::decode_and_verify(wire, &opts)

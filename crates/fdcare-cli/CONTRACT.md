@@ -88,6 +88,40 @@ pagination and symlink refusal through the real CLI, with all invented source by
   - `fdcare doctor --component anchor [--remote <url-or-path>] [--json]` (BD-032, sealed `FMT-ENV-1` in BD-055):
     verifies the threat-T9 precondition that the agent account has zero filesystem write permission and zero push
     credentials to the anchor remote; refuses with `FDCARE-REF-239` (exit `8`) on any write path or credential leak.
+  - Orientation (BD-056, §28.5). Each of the four verbs is read-only, runs unbound and returns a sealed
+    `FMT-ENV-1` envelope under `--json`. A non-healthy component or a source with no data gives `degraded`, exit `4`.
+    - `fdcare doctor [--component C]`. Without `--component` it reports all 12 components in a fixed order: `sealer`,
+      `separation`, `authd`, `fa_bridge`, `mcp_sidecar`, `mirrors`, `pins`, `registries`, `law_pack`, `edrs`,
+      `clock_anchor` and `substrate`. Each is `healthy`, `degraded` or `unhealthy`, with its owner, fallback, refusal
+      hint and action. The report also gives `fallbacks_active` and one `recommended_action`.
+      - A probe reports `healthy` only for a check it ran in that process. The sealer probe sends an `FMT-SEALER-1`
+        Health call to `FDCARE_SEALER_SOCKET`.
+      - Components that are unconfigured, not admitted (`authd`, `fa_bridge` and `mcp_sidecar` are absent from
+        `allow-M0`) or not wired (`law_pack`, `edrs`) report `degraded` or `unhealthy` and name their owner.
+      - `--component C` returns a single component with its facts. An unknown component refuses `346`, exit `2`, with
+        an edit-distance-1 fix. `--component anchor` keeps the BD-032 contract above.
+    - `fdcare triage [--focus ops|custody|authority|gym|all] [--actionable]`, also run by a bare `fdcare`:
+      - Returns `data.context` (world or `unbound`, milestone, `data_hash`), `data.health` (`sealer`, `separation`,
+        `authd`, `fa_bridge`, `mirrors`, `law_pack`) and `data.next_actions`.
+      - `data.next_actions` always holds the five tiers in order: `custody`, `statutory_money_clocks`, `records`,
+        `packets` and `other`.
+      - Within a tier, items sort by the time left on their governing clock.
+      - `--focus` and `--actionable` move sources to `data.omitted_sources` and keep the tier order.
+      - A source with no reader in this binary or world lists its reason, read from `registries/verbs.toml` (status,
+        milestone, owning bead), and has no items. At M0 only `due_forecasts` (`CELL-FCST`, bound world and store)
+        is read.
+    - `fdcare next [--count N]` (1 to 50, default 5) turns ranked triage items and orientation reads into typed
+      `CommandTemplate`s. It proposes only active `read` or `explain` verbs and lists every rejected candidate.
+      `data.next.reserved_acts_proposed` is `"0"` (INV-P8).
+    - `fdcare capabilities` lists:
+      - `versions`, `allowlist_row`, `mandate: null` and the 12 claim flags, all `false`
+      - the limits: 32,768 B envelope, 50/1,000 page, 30 s wait, 40 default MCP tools
+      - exit codes and the context-only variables, which now include `FDCARE_SEALER_SOCKET`
+      - only rows at or below the active allowlist row's verb ceiling
+    - Unbound orientation verbs add `world list`/`world open` next actions.
+    - Logs: `triage_rank`, `next_screen` and `doctor_probe` events go to `FDCARE_TRACE_LOG`. Gate evidence:
+      `e2e:orientation-m0` (`target/test-logs/orientation-m0.jsonl`). The read-only ledger-head check logs to
+      `target/test-logs/orientation-m0-readonly.jsonl`.
   - `FMT-ENV-1` (`v = "1.0"`, N−1 compatibility reader `v = "0.9"`, BD-054, `fdcare_cli::envelope`): `Envelope`,
     `EnvelopeBuilder`, `EpistemicSummary` (folded via `NL-1`, `NL-2`, `NL-5`, `NL-15` from real claims/coverage/evidence
     refs/Indeterminate counts; never caller-set), `EnvelopeClaim`, `EnvelopeWorld`, `EnvelopeAnchor`,
@@ -301,7 +335,8 @@ The command never creates a witness, backdates a registration, or enables Real.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01` (`e2e:why`,
   `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`e2e:anchor`, `target/test-logs/anchor.jsonl`), `GATE-PARITY-DC-01`
   (`e2e:cli-parity`, `target/test-logs/cli-parity.jsonl`), `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`; `e2e:scope-status`
-  (`target/test-logs/scope-status.jsonl`, BD-060).
+  (`target/test-logs/scope-status.jsonl`, BD-060); `e2e:orientation-m0` (`target/test-logs/orientation-m0.jsonl`,
+  BD-056).
 
 ## Split or Retirement Condition
 
