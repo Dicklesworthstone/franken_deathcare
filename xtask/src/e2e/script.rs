@@ -1918,6 +1918,71 @@ pub fn why_e2e_script() -> Script {
     }
 }
 
+/// Built-in e2e script `scope-status` (`BD-060`, `GATE-SCOPE-01`): the scope and stack read verbs.
+///
+/// `fdcare scope status` shows the active `allow-M0` row within its 12-main-crate ceiling; `crate contract`
+/// shows an admitted crate's nine headings and refuses an unlisted crate `524`; a planted verb above the
+/// active row (`mandate show`, M2) refuses `524`; `stack show` lists the pinned lock read-only and
+/// `xtask stack drift` still reports zero drift afterwards; a Real world refuses `325`.
+#[must_use]
+pub fn scope_status_e2e_script() -> Script {
+    let f = |args: &[&str]| -> Vec<String> {
+        std::iter::once("fdcare").chain(args.iter().copied()).map(str::to_owned).collect()
+    };
+    let status = Expect::ok()
+        .with_json_path("/verb", JsonValue::str("scope status"))
+        .and_then(|e| e.with_json_path("/data/scope/active_milestone", JsonValue::str("M0")))
+        .and_then(|e| e.with_json_path("/data/scope/row", JsonValue::str("allow-M0")))
+        .and_then(|e| e.with_json_path("/data/scope/max_main_crates", JsonValue::str("12")))
+        .and_then(|e| e.with_json_path("/data/scope/within_ceiling", JsonValue::Bool(true)))
+        .expect("scope-status expectation");
+    let contract = Expect::ok()
+        .with_json_path("/verb", JsonValue::str("crate contract"))
+        .and_then(|e| e.with_json_path("/data/contract/crate", JsonValue::str("fdcare-cli")))
+        .and_then(|e| e.with_json_path("/data/contract/headings", JsonValue::str("9")))
+        .expect("crate-contract expectation");
+    let refuse_524 = || {
+        Expect::ok()
+            .with_exit(8)
+            .with_refusal(RefusalCode::from_u16(524))
+            .with_json_path("/exit", JsonValue::Int(8))
+            .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-524")))
+            .and_then(|e| e.with_json_path("/refusal/fix_hint", JsonValue::str("wait, or draft an amendment")))
+            .expect("scope-status 524 expectation")
+    };
+    let stack = Expect::ok()
+        .with_json_path("/verb", JsonValue::str("stack show"))
+        .and_then(|e| e.with_json_path("/data/stack/read_only", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/data/stack/rows/0/id", JsonValue::str("FD-RUST-00")))
+        .expect("stack-show expectation");
+    let real = Expect::ok()
+        .with_exit(7)
+        .with_refusal(RefusalCode::from_u16(325))
+        .with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-325"))
+        .expect("real-world expectation");
+    Script {
+        name: "scope-status".to_owned(),
+        description: "BD-060 scope status (allow-M0 within 12 main crates), crate contract (9 headings; unlisted 524), planted verb above row 524, stack show read-only + zero drift, Real 325".to_owned(),
+        world_id: "sim-scope-status-001".to_owned(),
+        seed: 60,
+        steps: vec![
+            Step::new("scope-status", f(&["scope", "status", "--json"]), status),
+            Step::new("crate-contract-fdcare-cli", f(&["crate", "contract", "fdcare-cli", "--json"]), contract),
+            Step::new("crate-contract-unlisted-524", f(&["crate", "contract", "fdcare-mcp", "--json"]), refuse_524()),
+            Step::new("planted-verb-above-row-524", f(&["mandate", "show", "--json"]), refuse_524()),
+            Step::new("stack-show-read-only", f(&["stack", "show", "--json"]), stack),
+            Step::new(
+                "stack-drift-after-show",
+                vec!["xtask".to_owned(), "stack".to_owned(), "drift".to_owned()],
+                Expect::ok(),
+            ),
+            Step::new("real-world-325", f(&["--world", "real-prod-001", "scope", "status", "--json"]), real),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Built-in e2e script `tape-register` (`BD-033`, `GATE-TAPE-01 (a), (d), (e)`):
 ///
 /// Exercises forecast registration on a Sim lane, week-1 seven-lane tape manifest (`(a)`),
@@ -4524,6 +4589,7 @@ pub fn registered_scripts() -> Vec<Script> {
         registries_e2e_script(),
         scalar_goldens_e2e_script(),
         scope_checks_e2e_script(),
+        scope_status_e2e_script(),
         stack_drift_e2e_script(),
         tape_register_e2e_script(),
         why_e2e_script(),

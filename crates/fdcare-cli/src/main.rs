@@ -48,6 +48,7 @@ use fdcare_claim::envelope::{
     EnvelopeWorld, JsonObject, JsonValue, NextAction,
 };
 use fdcare_cli::robot_docs::{RobotDocsQuery, RobotDocsSources, render_topic, resolve_topic};
+use fdcare_cli::scope::{PINNED_STACK_LOCK, ScopeError, crate_contract, scope_status, stack_show};
 use fdcare_cli::verbs::{
     FlagCheck, VerbRegistry, VerbResolution, VerbRow, fdcare_cmd, format_command_template,
 };
@@ -692,6 +693,15 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         | "verb-forecast-ledger"
         | "verb-forecast-score"
         | "verb-forecast-register" => Some(store_read::handle),
+        "verb-scope-status" => Some(|row, rest, parsed, regs, _, as_of| {
+            handle_scope_status(row, rest, parsed, regs, as_of)
+        }),
+        "verb-crate-contract" => Some(|row, rest, parsed, regs, _, as_of| {
+            handle_crate_contract(row, rest, parsed, regs, as_of)
+        }),
+        "verb-stack-show" => Some(|row, rest, parsed, regs, _, as_of| {
+            handle_stack_show(row, rest, parsed, regs, as_of)
+        }),
         _ => None,
     }
 }
@@ -1407,6 +1417,246 @@ fn handle_doctor(
 }
 
 // ============================================================================
+// Scope and Stack Read Verbs (BD-060; GATE-SCOPE-01; read-only)
+// ============================================================================
+
+fn strs(items: &[String]) -> JsonValue {
+    JsonValue::Array(items.iter().map(|s| JsonValue::Str(s.clone())).collect())
+}
+
+fn bin_pairs(items: &[(String, String)]) -> JsonValue {
+    JsonValue::Array(items.iter().map(|(c, b)| JsonValue::Str(format!("{c}:{b}"))).collect())
+}
+
+/// Counts travel as decimal strings: G-NAKED (494) refuses bare numbers in `data` outside typed claims.
+fn json_count(n: usize) -> JsonValue {
+    JsonValue::Str(n.to_string())
+}
+
+fn refuse_scope(
+    regs: &CliRegistries,
+    verb: &str,
+    world_id: &str,
+    as_of: &str,
+    err: &ScopeError,
+    json_mode: bool,
+) -> CliResult {
+    let refusal = regs
+        .catalog
+        .raise(
+            RefusalCode::new(err.code()).expect("scope refusal codes are valid"),
+            RaiseContext::new(
+                err.detail().to_owned(),
+                Locator::resource("verb", verb),
+                RefusalBasis::EpistemicRule {
+                    rule: "scope-read".to_owned(),
+                },
+            ),
+        )
+        .expect("scope refusal codes are active");
+    build_refusal_cli_result(&regs.catalog, verb, Some(world_id), as_of, &refusal, None, json_mode, None)
+}
+
+fn no_positional(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, as_of: &str) -> Option<CliResult> {
+    (!rest.is_empty()).then(|| {
+        refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            &format!("unexpected argument; usage: `fdcare {} [--json]`", row.name),
+            Some(fdcare_cmd(&row.name, Vec::new())),
+            &format!("run `fdcare {}`", row.name),
+            parsed.json_mode,
+        )
+    })
+}
+
+fn ok_result(row: &VerbRow, parsed: &ParsedArgs, regs: &CliRegistries, stdout: String) -> CliResult {
+    CliResult {
+        exit_code: 0,
+        stdout,
+        stderr: String::new(),
+        trace_event: format_trace(&row.name, 0, None, None, &parsed.world_id, regs.catalog.refusals_digest()),
+    }
+}
+
+fn handle_scope_status(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, as_of: &str) -> CliResult {
+    if let Some(r) = no_positional(row, rest, parsed, regs, as_of) {
+        return r;
+    }
+    let s = match scope_status(&regs.docs_sources.allowlist_toml) {
+        Ok(s) => s,
+        Err(e) => return refuse_scope(regs, &row.name, &parsed.world_id, as_of, &e, parsed.json_mode),
+    };
+    let active_verbs = regs.verbs.active_rows().len();
+    let stdout = if parsed.json_mode {
+        let mut o = JsonObject::new();
+        o.insert("active_milestone", JsonValue::Str(s.active_milestone.clone()));
+        o.insert("row", JsonValue::Str(s.row_id.clone()));
+        o.insert("max_main_crates", json_count(s.max_main_crates));
+        o.insert("main_crates_count", json_count(s.main_crates.len()));
+        o.insert("within_ceiling", JsonValue::Bool(s.main_crates.len() <= s.max_main_crates));
+        o.insert("main_crates", strs(&s.main_crates));
+        o.insert("ingest_crates", strs(&s.ingest_crates));
+        o.insert("bins", bin_pairs(&s.bins));
+        o.insert("never_shipped_bins", bin_pairs(&s.never_shipped_bins));
+        o.insert("verb_ceiling", JsonValue::Str(s.verb_ceiling.clone()));
+        o.insert("active_verbs", json_count(active_verbs));
+        o.insert("other_rows", strs(&s.other_rows));
+        o.insert("allowlist_digest", JsonValue::Str(s.digest.clone()));
+        let env = build_ok_envelope(
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            "CELL-REG",
+            &s.digest,
+            "scope",
+            JsonValue::Object(o),
+            None,
+            vec![NextAction {
+                command: fdcare_cmd("crate contract", vec!["fdcare-cli".to_owned()]),
+                why: "read an admitted crate's nine-heading contract".to_owned(),
+                requires: "none".to_owned(),
+            }],
+        );
+        format!("{}\n", env.to_canonical_json())
+    } else {
+        format!(
+            "scope status: milestone={} row={} main_crates={}/{} verb_ceiling={} active_verbs={}\n\
+             main: {}\ningest: {}\nbins: {}\nlater rows: {}\nallowlist_digest: {}\n",
+            s.active_milestone,
+            s.row_id,
+            s.main_crates.len(),
+            s.max_main_crates,
+            s.verb_ceiling,
+            active_verbs,
+            s.main_crates.join(", "),
+            s.ingest_crates.join(", "),
+            s.bins.iter().map(|(c, b)| format!("{c}:{b}")).collect::<Vec<_>>().join(", "),
+            s.other_rows.join(", "),
+            s.digest
+        )
+    };
+    ok_result(row, parsed, regs, stdout)
+}
+
+fn handle_crate_contract(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, as_of: &str) -> CliResult {
+    let [name] = rest else {
+        return refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            "expected one crate name; usage: `fdcare crate contract <crate> [--json]`",
+            Some(fdcare_cmd("scope status", Vec::new())),
+            "list admitted crates with `fdcare scope status`",
+            parsed.json_mode,
+        );
+    };
+    let summary = scope_status(&regs.docs_sources.allowlist_toml).and_then(|s| crate_contract(name, &s));
+    let c = match summary {
+        Ok(c) => c,
+        Err(e) => return refuse_scope(regs, &row.name, &parsed.world_id, as_of, &e, parsed.json_mode),
+    };
+    let stdout = if parsed.json_mode {
+        let sections = c
+            .sections
+            .iter()
+            .map(|s| {
+                let mut o = JsonObject::new();
+                o.insert("heading", JsonValue::Str(s.heading.clone()));
+                o.insert("line", json_count(s.line));
+                o.insert("body_lines", json_count(s.body_lines));
+                o.insert("first_line", JsonValue::Str(s.first_line.clone()));
+                JsonValue::Object(o)
+            })
+            .collect();
+        let mut o = JsonObject::new();
+        o.insert("crate", JsonValue::Str(c.crate_name.clone()));
+        o.insert("headings", json_count(c.sections.len()));
+        o.insert("contract_digest", JsonValue::Str(c.digest.clone()));
+        o.insert("sections", JsonValue::Array(sections));
+        let env = build_ok_envelope(
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            "CELL-REG",
+            &c.digest,
+            "contract",
+            JsonValue::Object(o),
+            None,
+            vec![NextAction {
+                command: fdcare_cmd("scope status", Vec::new()),
+                why: "see the allowlist row that admits this crate".to_owned(),
+                requires: "none".to_owned(),
+            }],
+        );
+        format!("{}\n", env.to_canonical_json())
+    } else {
+        let mut out = format!("crate contract: {} headings={}/9 digest={}\n", c.crate_name, c.sections.len(), c.digest);
+        for s in &c.sections {
+            out.push_str(&format!("  L{} {} ({} lines): {}\n", s.line, s.heading, s.body_lines, s.first_line));
+        }
+        out
+    };
+    ok_result(row, parsed, regs, stdout)
+}
+
+fn handle_stack_show(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, as_of: &str) -> CliResult {
+    if let Some(r) = no_positional(row, rest, parsed, regs, as_of) {
+        return r;
+    }
+    let (rows, digest) = match stack_show(PINNED_STACK_LOCK) {
+        Ok(x) => x,
+        Err(e) => return refuse_scope(regs, &row.name, &parsed.world_id, as_of, &e, parsed.json_mode),
+    };
+    let stdout = if parsed.json_mode {
+        let items = rows
+            .iter()
+            .map(|r| {
+                let mut o = JsonObject::new();
+                o.insert("id", JsonValue::Str(r.id.clone()));
+                o.insert("posture", JsonValue::Str(r.posture.clone()));
+                o.insert("pin", JsonValue::Str(r.pin.clone()));
+                o.insert("status", JsonValue::Str(r.status.clone()));
+                o.insert("confined_to", JsonValue::Str(r.confined_to.clone()));
+                o.insert("admitted", JsonValue::Str(r.admitted.clone()));
+                JsonValue::Object(o)
+            })
+            .collect();
+        let mut o = JsonObject::new();
+        o.insert("rows_count", json_count(rows.len()));
+        o.insert("lock_digest", JsonValue::Str(digest.clone()));
+        o.insert("read_only", JsonValue::Bool(true));
+        o.insert("rows", JsonValue::Array(items));
+        let env = build_ok_envelope(
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            "CELL-REG",
+            &digest,
+            "stack",
+            JsonValue::Object(o),
+            None,
+            vec![NextAction {
+                command: fdcare_cmd("scope status", Vec::new()),
+                why: "see which crates the active allowlist row admits".to_owned(),
+                requires: "none".to_owned(),
+            }],
+        );
+        format!("{}\n", env.to_canonical_json())
+    } else {
+        let mut out = format!("stack show: rows={} lock_digest={} (read-only)\n", rows.len(), digest);
+        for r in &rows {
+            out.push_str(&format!("  {} {} {} {} confined_to={}\n", r.id, r.posture, r.pin, r.status, r.confined_to));
+        }
+        out
+    };
+    ok_result(row, parsed, regs, stdout)
+}
+
+// ============================================================================
 // Sealed FMT-ENV-1 Envelope Builders (BD-054 / INV-SURF-3 / G-ENV-1)
 // ============================================================================
 
@@ -1579,8 +1829,7 @@ fn refuse_not_on_allowlist(
                 RefusalBasis::EpistemicRule {
                     rule: "allowlist-m0".to_owned(),
                 },
-            )
-            .with_detail_hint("wait, or draft an amendment"),
+            ),
         )
         .expect("524 is active");
     build_refusal_cli_result(
@@ -2055,5 +2304,67 @@ mod tests {
             .exit_code,
             7
         );
+    }
+
+    fn scope_data<'a>(env: &'a Envelope, key: &str) -> &'a JsonObject {
+        env.data().get(key).and_then(JsonValue::as_object).unwrap_or_else(|| panic!("data.{key} missing"))
+    }
+
+    #[test]
+    fn scope_status_reports_the_active_m0_row_within_its_ceiling() {
+        let r = run(&["scope", "status", "--json"]);
+        assert_eq!(r.exit_code, 0, "{}", r.stderr);
+        let env = verify_sealed_envelope(&r.stdout);
+        let s = scope_data(&env, "scope");
+        assert_eq!(s.get("active_milestone").and_then(JsonValue::as_str), Some("M0"));
+        assert_eq!(s.get("row").and_then(JsonValue::as_str), Some("allow-M0"));
+        assert_eq!(s.get("within_ceiling"), Some(&JsonValue::Bool(true)));
+        assert_eq!(s.get("max_main_crates"), Some(&JsonValue::Str("12".to_owned())));
+        let text = run(&["scope", "status"]);
+        assert_eq!(text.exit_code, 0);
+        assert!(text.stdout.starts_with("scope status: milestone=M0 row=allow-M0 main_crates="), "{}", text.stdout);
+    }
+
+    #[test]
+    fn crate_contract_shows_nine_headings_and_refuses_unlisted_crates_524() {
+        let r = run(&["crate", "contract", "fdcare-cli", "--json"]);
+        assert_eq!(r.exit_code, 0, "{}", r.stderr);
+        let env = verify_sealed_envelope(&r.stdout);
+        let c = scope_data(&env, "contract");
+        assert_eq!(c.get("headings"), Some(&JsonValue::Str("9".to_owned())));
+        assert_eq!(c.get("sections").and_then(JsonValue::as_array).map(<[JsonValue]>::len), Some(9));
+
+        let off = run(&["crate", "contract", "fdcare-mcp", "--json"]);
+        assert_eq!(off.exit_code, 8);
+        let env = verify_sealed_envelope(&off.stdout);
+        let refusal = env.refusal().expect("refusal");
+        assert_eq!(refusal.code.as_u16(), 524);
+        assert_eq!(refusal.exit, 8);
+        assert_eq!(refusal.fix_hint, "wait, or draft an amendment");
+        assert!(refusal.what.contains("fdcare-mcp"), "{}", refusal.what);
+
+        assert_eq!(run(&["crate", "contract"]).exit_code, 2, "missing crate is a usage refusal (346)");
+    }
+
+    #[test]
+    fn stack_show_lists_the_pinned_lock_read_only() {
+        let r = run(&["stack", "show", "--json"]);
+        assert_eq!(r.exit_code, 0, "{}", r.stderr);
+        let env = verify_sealed_envelope(&r.stdout);
+        let s = scope_data(&env, "stack");
+        assert_eq!(s.get("read_only"), Some(&JsonValue::Bool(true)));
+        let rows = s.get("rows").and_then(JsonValue::as_array).expect("rows");
+        assert!(rows.iter().any(|x| x.as_object().and_then(|o| o.get("id")).and_then(JsonValue::as_str) == Some("FD-RUST-00")));
+        assert_eq!(run(&["stack", "show", "extra"]).exit_code, 2);
+    }
+
+    #[test]
+    fn scope_verbs_refuse_real_worlds_325() {
+        for argv in [["scope", "status"].as_slice(), &["crate", "contract", "fdcare-cli"], &["stack", "show"]] {
+            let mut full = vec!["--world", "real-prod-001"];
+            full.extend_from_slice(argv);
+            full.push("--json");
+            assert_eq!(run(&full).exit_code, 7, "{argv:?}");
+        }
     }
 }

@@ -196,6 +196,8 @@ cannot supply a gate-eligible score.
 - Emits all twelve §S12 hard-false flags as constant `false` in every envelope. Never presents model or software
   output as legal advice, compliance certification, identity verification, or custody attestation.
 - Explaining a refusal code via `why <code>` never claims that the absence of a refusal makes a result decision-grade.
+- `scope status`, `crate contract` and `stack show` report the allowlist row, contracts and stack lock pinned into this
+  binary; they never claim the working tree matches them (`xtask check-contracts`, `xtask stack drift` do that).
 
 ## Stack Rows and Lifts
 
@@ -207,11 +209,15 @@ cannot supply a gate-eligible score.
 
 - `fdcare capabilities --json` lists each admitted row and whether the binary has a handler.
   Operators can discover, open and inspect configured Sim worlds and inspect their authenticated vintage tapes.
+  `fdcare scope status` shows the active allowlist row and its main-crate ceiling; `fdcare crate contract <crate>`
+  shows an admitted crate's nine section-30.6 `CONTRACT.md` headings (unlisted crate `524`, missing heading `526`);
+  `fdcare stack show` lists the pinned `franken-stack.lock` rows read-only (loose Lift/Airlock pin `513`).
   The active registry generates help, completions and robot docs. Proposed verbs and admitted rows awaiting
   handlers return `524`.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01` (`e2e:why`,
   `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`e2e:anchor`, `target/test-logs/anchor.jsonl`), `GATE-PARITY-DC-01`
-  (`e2e:cli-parity`, `target/test-logs/cli-parity.jsonl`), `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`.
+  (`e2e:cli-parity`, `target/test-logs/cli-parity.jsonl`), `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`; `e2e:scope-status`
+  (`target/test-logs/scope-status.jsonl`, BD-060).
 
 ## Split or Retirement Condition
 
