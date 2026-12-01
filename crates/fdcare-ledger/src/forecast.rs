@@ -3841,10 +3841,15 @@ impl ForecastRegistry {
         let mut req_epochs: u32 = 1;
         let mut req_clusters: u32 = 1;
         let mut distinct_regions: BTreeSet<String> = BTreeSet::new();
-        let mut eligible_losses: Vec<i64> = Vec::new();
+        // Multiple slots can resolve from the same release of one source.
+        let mut by_release: BTreeMap<u64, (i128, u64)> = BTreeMap::new();
+        let mut seen = BTreeSet::new();
         let mut void_slot_count: u32 = 0;
 
         for fid in forecast_ids {
+            if !seen.insert(fid) {
+                continue;
+            }
             let Some(committed) = self.forecasts_by_id.get(fid) else {
                 let err = ForecastRefusal::UnregisteredForecast {
                     target: fid.as_str().to_string(),
@@ -3922,11 +3927,24 @@ impl ForecastRegistry {
 
             req_epochs = req_epochs.max(committed.record.min_resolved_epochs_for_precision);
             req_clusters = req_clusters.max(committed.record.min_clusters_for_precision);
-            distinct_regions.insert(committed.record.segment.region.clone());
 
             if let Some(outcome) = self.outcomes_by_id.get(fid) {
                 match outcome.proper_loss_ppm {
-                    Some(loss) => eligible_losses.push(loss),
+                    Some(loss) => {
+                        let capture = tape
+                            .get_entry(outcome.tape_entry_id)
+                            .filter(|capture| capture.entry.lane == committed.record.lane)
+                            .ok_or_else(|| ForecastRefusal::SourceStale {
+                                lane: committed.record.lane.as_str().to_owned(),
+                                source: "unknown".to_owned(),
+                                detail: "score requires its registered lane's resolution capture"
+                                    .to_owned(),
+                            })?;
+                        let (sum, count) = by_release.entry(capture.seq).or_default();
+                        *sum += i128::from(loss);
+                        *count += 1;
+                        distinct_regions.insert(committed.record.segment.region.clone());
+                    }
                     None => void_slot_count = void_slot_count.saturating_add(1),
                 }
             }
@@ -3952,7 +3970,7 @@ impl ForecastRegistry {
         }
 
         // Enforce registered precision policy (`223 PrecisionPolicyUnmet`).
-        let actual_epochs = u32::try_from(eligible_losses.len()).unwrap_or(u32::MAX);
+        let actual_epochs = u32::try_from(by_release.len()).unwrap_or(u32::MAX);
         let actual_clusters = u32::try_from(distinct_regions.len()).unwrap_or(u32::MAX);
         if actual_epochs < req_epochs || actual_clusters < req_clusters {
             let err = ForecastRefusal::PrecisionPolicyUnmet {
@@ -3970,13 +3988,15 @@ impl ForecastRegistry {
         }
 
         // Compute mean proper loss and lifted `L-04` BettingEProcess log e-value.
-        let sum_loss: i128 = eligible_losses.iter().map(|&v| i128::from(v)).sum();
-        let mean_proper_loss_ppm = (sum_loss / i128::from(actual_epochs.max(1))) as i64;
+        let scored_count: u64 = by_release.values().map(|(_, count)| count).sum();
+        let sum_loss: i128 = by_release.values().map(|(sum, _)| sum).sum();
+        let mean_proper_loss_ppm = (sum_loss / i128::from(scored_count.max(1))) as i64;
 
         let mut eproc = BettingEProcess::new(0.5);
-        for &loss_ppm in &eligible_losses {
-            // Bounded transform into [0, 1] for betting supermartingale (`ADR-FCST-08`).
-            let norm = (loss_ppm as f64 / (4.0 * f64::from(PPM_SCALE))).clamp(0.0, 1.0);
+        // Observe one block per release, in committed tape order.
+        for &(sum, count) in by_release.values() {
+            let block_mean = sum as f64 / count as f64;
+            let norm = (block_mean / (4.0 * f64::from(PPM_SCALE))).clamp(0.0, 1.0);
             eproc.observe(norm);
         }
         let sequential_log_e_value_ppm =
@@ -3999,7 +4019,7 @@ impl ForecastRegistry {
         Ok(LaneScoreReport {
             author,
             lane,
-            eligible_scored_count: actual_epochs,
+            eligible_scored_count: u32::try_from(scored_count).unwrap_or(u32::MAX),
             void_slot_count,
             distinct_clusters: actual_clusters,
             mean_proper_loss_ppm,
@@ -4833,6 +4853,24 @@ mod tests {
             .expect_err("223");
         assert_eq!(err_223.code(), 223);
         assert_eq!(err_223.exit_code(), 3);
+
+        let duplicate = vec![c_prim.forecast_id.clone(), c_prim.forecast_id.clone()];
+        let error = reg
+            .score_lane_author(
+                &tape,
+                &duplicate,
+                DcInstant::from_secs(t_cut + 7200).unwrap(),
+                mon,
+                &mut sink,
+            )
+            .expect_err("repeating a forecast cannot meet a two-release precision floor");
+        assert!(matches!(
+            error,
+            ForecastRefusal::PrecisionPolicyUnmet {
+                actual_epochs: 1,
+                ..
+            }
+        ));
 
         // --- Fixture 226: PooledAuthorsOrLanes (baseline author + model-alpha author) ---
         let err_226 = reg
