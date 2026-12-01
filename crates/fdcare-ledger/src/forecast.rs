@@ -169,6 +169,8 @@ use fdcare_core::refusal::{
 };
 use fdcare_core::time::DcInstant;
 
+mod reopen;
+
 use crate::cas::MetadataContract;
 use crate::ledger::{
     Anchor, AppendRequest, CellId, LedgerRecord, LedgerRefusal, LedgerTraceEvent, LedgerWriter,
@@ -3058,7 +3060,8 @@ pub struct ForecastOutcomeRecord {
     pub tape_entry_id: TapeEntryId,
     pub outcome_claim: ClaimId,
     pub kind: ResolutionKind,
-    /// Unclipped proper loss in scaled ppm (`None` for `ResolutionKind::Void(_)`).
+    /// Unclipped proper loss in scaled ppm. Void and historical non-void resolutions
+    /// committed without a scoring category have no reproducible loss.
     pub proper_loss_ppm: Option<i64>,
 }
 
@@ -3157,6 +3160,8 @@ pub fn evaluate_eligibility(
 #[derive(Clone, Debug)]
 pub struct ForecastRegistry {
     world: WorldKind,
+    head: Option<(u64, Digest32)>,
+    registration_order: Vec<(u64, ForecastId)>,
     forecasts_by_id: BTreeMap<ForecastId, CommittedForecast>,
     /// Idempotency & immutability key: `(question, slot, author)` -> `ForecastId`.
     by_qsa: BTreeMap<(QuestionId, SlotId, Principal), ForecastId>,
@@ -3165,7 +3170,9 @@ pub struct ForecastRegistry {
     /// Registered baseline names per `(question, lane)` to check `222 BaselineMissing`.
     registered_baselines: BTreeMap<(QuestionId, LaneId), BTreeSet<String>>,
     /// Resolved outcomes indexed by `ForecastId`.
-    outcomes_by_id: BTreeMap<ForecastId, ForecastOutcomeRecord>,
+    outcomes_by_id: BTreeMap<ForecastId, u64>,
+    applied_resolutions: BTreeMap<(ForecastId, u64), ForecastOutcomeRecord>,
+    categories: BTreeMap<u64, Option<usize>>,
 }
 
 impl ForecastRegistry {
@@ -3174,11 +3181,15 @@ impl ForecastRegistry {
     pub fn new(world: WorldKind) -> Self {
         Self {
             world,
+            head: None,
+            registration_order: Vec::new(),
             forecasts_by_id: BTreeMap::new(),
             by_qsa: BTreeMap::new(),
             study_regime: BTreeMap::new(),
             registered_baselines: BTreeMap::new(),
             outcomes_by_id: BTreeMap::new(),
+            applied_resolutions: BTreeMap::new(),
+            categories: BTreeMap::new(),
         }
     }
 
@@ -3254,6 +3265,8 @@ impl ForecastRegistry {
                 },
             }));
         }
+
+        self.sync_writer(store, writer, sink)?;
 
         // 1. Check `224 HindcastAsProspective` BEFORE generic validation if submitted as prospective.
         if submitted_as_prospective && let ForecastPurpose::Hindcast { split } = &record.purpose {
@@ -3369,10 +3382,7 @@ impl ForecastRegistry {
         }
 
         // 6. Enforce pre-cutoff registration for `ProspectivePrimary` (`221`).
-        let rec_upper_us = recorded
-            .instant_us
-            .saturating_add(i64::try_from(recorded.evidence.offset_bound_us).unwrap_or(i64::MAX))
-            .max(record.registered_at.as_micros());
+        let rec_upper_us = reopen::registration_upper(&recorded, &record).as_micros();
         let witness_upper_us = witness.as_ref().map_or(rec_upper_us, |w| {
             rec_upper_us.max(w.accepted_hi.as_micros())
         });
@@ -3463,18 +3473,8 @@ impl ForecastRegistry {
             witness,
         };
 
-        self.forecasts_by_id
-            .insert(forecast_id.clone(), committed.clone());
-        self.by_qsa.insert(qsa_key, forecast_id.clone());
-        self.study_regime
-            .entry(ql_key.clone())
-            .or_insert(record.test_regime);
-        if let ForecastPurpose::Baseline { baseline_name } = &record.purpose {
-            self.registered_baselines
-                .entry(ql_key)
-                .or_default()
-                .insert(baseline_name.clone());
-        }
+        self.index_registration(committed.clone());
+        self.head = writer.committed_head().map(|h| (h.seq, h.digest));
 
         sink.emit(LedgerTraceEvent {
             event: "forecast_registered",
@@ -3618,6 +3618,22 @@ impl ForecastRegistry {
         recorded: RecordTime,
         sink: &mut dyn TraceSink,
     ) -> Result<ForecastOutcomeRecord, ForecastRefusal> {
+        self.sync_writer(store, fcst_writer, sink)?;
+        if tape.world() != self.world || tape_writer.world() != self.world {
+            return Err(ForecastRefusal::Ledger(LedgerRefusal::CrossWorldMerge {
+                target: self.world,
+                source: if tape.world() != self.world {
+                    tape.world()
+                } else {
+                    tape_writer.world()
+                },
+            }));
+        }
+        if tape_writer.cell() != CellId::Tape {
+            return Err(ForecastRefusal::Ledger(LedgerRefusal::InvalidInput {
+                detail: "resolution requires a tape writer".into(),
+            }));
+        }
         let Some(committed) = self.forecasts_by_id.get(forecast_id).cloned() else {
             let err = ForecastRefusal::UnregisteredForecast {
                 target: forecast_id.as_str().to_string(),
@@ -3725,18 +3741,94 @@ impl ForecastRegistry {
             kind,
             recorded_at: now,
         };
-        let committed_tape_res = tape.record_resolution(
-            store,
-            tape_writer,
-            tape_res,
-            &committed.record.lane,
-            vintage,
-            &committed.record.outcome_rule,
-            now,
-            monitor,
-            recorded.clone(),
-            sink,
-        )?;
+        // Resume an exact tape-side commit after an interrupted cross-cell publication.
+        // A retry must never create a second First or reinterpret an existing outcome.
+        if tape.head() != tape_writer.committed_head().map(|h| (h.seq, h.digest)) {
+            *tape = TapeRegistry::open(store, self.world, sink)?;
+        }
+        let captured =
+            tape.get_entry(tape_entry_id)
+                .ok_or_else(|| ForecastRefusal::SourceStale {
+                    lane: committed.record.lane.to_string(),
+                    source: "unknown".into(),
+                    detail: "resolution cites an absent capture".into(),
+                })?;
+        if captured.entry.lane != committed.record.lane || &captured.entry.vintage != vintage {
+            return Err(ForecastRefusal::SourceStale {
+                lane: committed.record.lane.to_string(),
+                source: captured.entry.source.as_str().into(),
+                detail: "resolution cites another lane or vintage".into(),
+            });
+        }
+        let committed_tape_res = if let Some(prior) = tape
+            .resolutions_for_question(&committed.record.question)
+            .iter()
+            .find(|r| {
+                r.resolution.kind == kind
+                    && r.resolution.entry == tape_res.entry
+                    && r.resolution.outcome == tape_res.outcome
+            }) {
+            self.check_category(prior.seq, outcome_category_index, kind)?;
+            if let Some(applied) = self
+                .applied_resolutions
+                .get(&(forecast_id.clone(), prior.seq))
+            {
+                return Ok(applied.clone());
+            }
+            if kind == ResolutionKind::First {
+                tape.verify_first_capture_for_resolution(
+                    &committed.record.lane,
+                    vintage,
+                    &committed.record.outcome_rule,
+                    tape_entry_id,
+                    now,
+                    monitor,
+                    sink,
+                )?;
+            }
+            prior.clone()
+        } else {
+            tape.record_resolution(
+                store,
+                tape_writer,
+                tape_res,
+                &committed.record.lane,
+                vintage,
+                &committed.record.outcome_rule,
+                now,
+                monitor,
+                recorded.clone(),
+                sink,
+            )?
+        };
+
+        let mut deps = vec![
+            (CellId::Forecast, committed.reg_seq),
+            (CellId::Tape, committed_tape_res.seq),
+        ];
+        if let Some(index) = outcome_category_index.filter(|_| proper_loss_ppm.is_some()) {
+            let index =
+                u64::try_from(index).map_err(|_| ForecastRefusal::ScoreOutsideLossSpan {
+                    field: "outcome_category_index".into(),
+                    detail: "category does not fit the storage format".into(),
+                })?;
+            let mut bytes = reopen::CATEGORY_V1.to_vec();
+            bytes.extend_from_slice(&index.to_le_bytes());
+            let observation = fcst_writer.append(
+                store,
+                AppendRequest {
+                    world: self.world,
+                    kind: RecordKind::ClaimCommit,
+                    recorded: recorded.clone(),
+                    body_bytes: bytes,
+                    deps: deps.clone(),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: None,
+                },
+                sink,
+            )?;
+            deps.push((CellId::Forecast, observation.record.seq));
+        }
 
         // Build dependency-closed cross-cell `resolution_anchor` covering `CELL-FCST` + `CELL-TAPE`.
         let fcst_head =
@@ -3769,16 +3861,14 @@ impl ForecastRegistry {
                 kind: RecordKind::Resolution,
                 recorded,
                 body_bytes: res_payload.to_canonical_bytes()?,
-                deps: vec![
-                    (CellId::Forecast, committed.reg_seq),
-                    (CellId::Tape, committed_tape_res.seq),
-                ],
+                deps,
                 metadata: MetadataContract::non_personal(),
                 expected_seq: None,
             },
             sink,
         )?;
 
+        self.head = Some((fcst_res_commit.record.seq, fcst_res_commit.digest));
         let outcome_rec = ForecastOutcomeRecord {
             forecast_id: forecast_id.clone(),
             tape_resolution_seq: committed_tape_res.seq,
@@ -3788,8 +3878,7 @@ impl ForecastRegistry {
             kind,
             proper_loss_ppm,
         };
-        self.outcomes_by_id
-            .insert(forecast_id.clone(), outcome_rec.clone());
+        self.index_outcome(outcome_rec.clone(), outcome_category_index);
 
         sink.emit(LedgerTraceEvent {
             event: "forecast_resolved_from_tape",
@@ -3928,7 +4017,13 @@ impl ForecastRegistry {
             req_epochs = req_epochs.max(committed.record.min_resolved_epochs_for_precision);
             req_clusters = req_clusters.max(committed.record.min_clusters_for_precision);
 
-            if let Some(outcome) = self.outcomes_by_id.get(fid) {
+            if let Some(outcome) = self.outcome(fid) {
+                if matches!(outcome.kind, ResolutionKind::Restated(_)) {
+                    return Err(ForecastRefusal::ScoreOutsideLossSpan {
+                        field: "resolution_kind".into(),
+                        detail: "a restatement cannot stand in for the first-vintage score".into(),
+                    });
+                }
                 match outcome.proper_loss_ppm {
                     Some(loss) => {
                         let capture = tape
@@ -3945,7 +4040,15 @@ impl ForecastRegistry {
                         *count += 1;
                         distinct_regions.insert(committed.record.segment.region.clone());
                     }
-                    None => void_slot_count = void_slot_count.saturating_add(1),
+                    None if matches!(outcome.kind, ResolutionKind::Void(_)) => {
+                        void_slot_count = void_slot_count.saturating_add(1)
+                    }
+                    None => {
+                        return Err(ForecastRefusal::ScoreOutsideLossSpan {
+                            field: "outcome_category_index".into(),
+                            detail: "historical resolution has no recorded scoring category".into(),
+                        });
+                    }
                 }
             }
         }
@@ -5088,6 +5191,290 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_reopen_restores_indexes_and_ignores_staged_bodies() {
+        let world = WorldKind::Sim;
+        let mut store = InMemoryFaultStore::default();
+        let mut sink = NoopTraceSink;
+        let mut writer =
+            LedgerWriter::open(&mut store, world, CellId::Forecast, 1, &mut sink).unwrap();
+        let mut reg = ForecastRegistry::new(world);
+        let lane = Section10Lane::WonderProvisionalResidence;
+        let rec = make_record(
+            world,
+            "q-restart",
+            "s1",
+            PrincipalKind::Baseline,
+            "seasonal-naive",
+            lane,
+            ForecastPurpose::Baseline {
+                baseline_name: "seasonal-naive".into(),
+            },
+            100,
+            200,
+            vec![500_000, 500_000],
+        );
+        let rt = RecordTime::new(100_000_000, "sim", 6).unwrap();
+        writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world,
+                    kind: RecordKind::ClaimCommit,
+                    recorded: rt.clone(),
+                    body_bytes: rec.to_canonical_bytes().unwrap(),
+                    deps: vec![],
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: None,
+                },
+                &mut sink,
+            )
+            .unwrap();
+        let staged = ForecastRegistry::open(&mut store, world, &mut sink).unwrap();
+        assert_eq!(staged.registrations_after(None).count(), 0);
+        let registered = reg
+            .register(
+                &mut store,
+                &mut writer,
+                rec.clone(),
+                None,
+                rt.clone(),
+                &mut sink,
+            )
+            .unwrap();
+        writer.close(&mut store).unwrap();
+        crate::ledger::handover_cell_epoch(&mut store, world, CellId::Forecast, 1, 2, &mut sink)
+            .unwrap();
+        let mut writer =
+            LedgerWriter::open(&mut store, world, CellId::Forecast, 2, &mut sink).unwrap();
+        let head = writer.committed_head();
+        let retry = ForecastRegistry::new(world)
+            .register(
+                &mut store,
+                &mut writer,
+                rec.clone(),
+                None,
+                rt.clone(),
+                &mut sink,
+            )
+            .unwrap();
+        assert_eq!(retry, registered);
+        assert_eq!(writer.committed_head(), head);
+        let mut restored = ForecastRegistry::open(&mut store, world, &mut sink).unwrap();
+        assert_eq!(
+            restored.get_by_slot(&rec.question, &rec.slot, &rec.author),
+            Some(&registered)
+        );
+        assert_eq!(
+            restored
+                .registrations_after(Some(registered.reg_seq))
+                .count(),
+            0
+        );
+        let primary = make_record(
+            world,
+            "q-restart",
+            "s2",
+            PrincipalKind::Model,
+            "model",
+            lane,
+            ForecastPurpose::ProspectivePrimary,
+            101,
+            200,
+            vec![800_000, 200_000],
+        );
+        let p = restored
+            .register(&mut store, &mut writer, primary, None, rt, &mut sink)
+            .unwrap();
+        assert_eq!(
+            restored
+                .registrations_after(Some(registered.reg_seq))
+                .next(),
+            Some(&p)
+        );
+        assert_eq!(
+            ForecastRegistry::open(&mut store, WorldKind::Shadow, &mut sink)
+                .unwrap()
+                .registrations_after(None)
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn legacy_nonvoid_outcome_remains_resolved_and_unscored() {
+        let world = WorldKind::Sim;
+        let lane = Section10Lane::WonderProvisionalResidence;
+        let mut store = InMemoryFaultStore::default();
+        let mut sink = NoopTraceSink;
+        let mut fw = LedgerWriter::open(&mut store,world,CellId::Forecast,1,&mut sink).unwrap();
+        let mut tw = LedgerWriter::open(&mut store,world,CellId::Tape,1,&mut sink).unwrap();
+        let mut tape = TapeRegistry::new(world);
+        let record = make_record(world,"q-legacy","s1",PrincipalKind::Baseline,"baseline",lane,ForecastPurpose::Baseline{baseline_name:"baseline".into()},100,200,vec![800_000,200_000]);
+        let rt = RecordTime::new(100_000_000,"sim",0).unwrap();
+        let registered = ForecastRegistry::new(world).register(&mut store,&mut fw,record,None,rt,&mut sink).unwrap();
+        let entry = commit_tape_snap(&mut store,&mut tw,&mut tape,lane,"v1","first",205,&mut sink);
+        let now = DcInstant::from_secs(210).unwrap();
+        let recorded = RecordTime::new(now.as_micros(),"sim",0).unwrap();
+        let monitor = StalenessMonitor::new(lane.default_max_age()).unwrap();
+        let resolved = tape.record_resolution(&mut store,&mut tw,Resolution {
+            question: registered.record.question.clone(), entry, outcome: ClaimId::from_digest(Digest32::blake3(b"legacy")), kind: ResolutionKind::First, recorded_at: now,
+        }, &lane.lane_id(), &VintageRef::mint("v1").unwrap(), &lane.default_outcome_rule(),now,monitor,recorded.clone(), &mut sink).unwrap();
+        let anchor = Anchor(vec![(CellId::Forecast,registered.reg_seq,registered.reg_record_digest),(CellId::Tape,resolved.seq,resolved.record_digest)]);
+        // Exact historical FDRS layout: authenticated outcome but no category dependency.
+        let payload = ResolutionPayload { question_id: registered.record.question.to_string(),forecast_id:Some(registered.forecast_id.as_str().into()), availability_cutoff_lo_us:200_000_000,
+            outcome_digest:resolved.resolution_digest,resolution_anchor:anchor };
+        fw.append(&mut store,AppendRequest {world,kind:RecordKind::Resolution,recorded,body_bytes:payload.to_canonical_bytes().unwrap(),
+            deps:vec![(CellId::Forecast,registered.reg_seq),(CellId::Tape,resolved.seq)],metadata:MetadataContract::non_personal(),expected_seq:None},&mut sink).unwrap();
+        let reopened = ForecastRegistry::open(&mut store,world,&mut sink).unwrap();
+        let outcome = reopened.outcome(&registered.forecast_id).unwrap();
+        assert_eq!(outcome.kind, ResolutionKind::First);
+        assert!(outcome.proper_loss_ppm.is_none());
+        assert!(reopened.due(now).is_empty());
+        assert_eq!(reopened.score_lane_author(&tape,&[registered.forecast_id],now,monitor,&mut sink).unwrap_err().code(),228);
+        let records = LedgerReader::new(world).read_committed_records(&mut store,CellId::Forecast,&mut sink).unwrap();
+        assert!(store.flip_cas_byte(world, records.last().unwrap().body,0,1));
+        assert_eq!(ForecastRegistry::open(&mut store,world,&mut sink).unwrap_err().code(),235);
+    }
+
+    #[test]
+    fn reopen_retains_first_score_and_shares_only_identical_observations() {
+        let world = WorldKind::Sim;
+        let lane = Section10Lane::WonderProvisionalResidence;
+        let mut store = InMemoryFaultStore::default();
+        let mut sink = NoopTraceSink;
+        let mut fw = LedgerWriter::open(&mut store, world, CellId::Forecast, 1, &mut sink).unwrap();
+        let mut tw = LedgerWriter::open(&mut store, world, CellId::Tape, 1, &mut sink).unwrap();
+        let mut reg = ForecastRegistry::new(world);
+        let mut tape = TapeRegistry::new(world);
+        let mut register = |slot, author, probs| {
+            let r = make_record(
+                world,
+                "q-compare",
+                slot,
+                PrincipalKind::Baseline,
+                author,
+                lane,
+                ForecastPurpose::Baseline {
+                    baseline_name: author.into(),
+                },
+                100,
+                200,
+                probs,
+            );
+            reg.register(
+                &mut store,
+                &mut fw,
+                r,
+                None,
+                RecordTime::new(100_000_000, "sim", 0).unwrap(),
+                &mut sink,
+            )
+            .unwrap()
+        };
+        let first = register("s1", "one", vec![500_000, 500_000]);
+        let second = register("s2", "two", vec![750_000, 250_000]);
+        let snap = commit_tape_snap(
+            &mut store, &mut tw, &mut tape, lane, "v1", "first", 210, &mut sink,
+        );
+        let rev = commit_tape_snap(
+            &mut store, &mut tw, &mut tape, lane, "v1", "revision", 220, &mut sink,
+        );
+        let resolve = |registry: &mut ForecastRegistry,
+                       store: &mut InMemoryFaultStore,
+                       fw: &mut LedgerWriter,
+                       tw: &mut LedgerWriter,
+                       tape: &mut TapeRegistry,
+                       fid: &ForecastId,
+                       entry,
+                       kind,
+                       category,
+                       ts| {
+            registry.resolve_from_tape(
+                store,
+                fw,
+                tw,
+                tape,
+                fid,
+                &VintageRef::mint("v1").unwrap(),
+                entry,
+                ClaimId::from_digest(Digest32::blake3(b"observed")),
+                Some(category),
+                kind,
+                DcInstant::from_secs(ts).unwrap(),
+                StalenessMonitor::new(lane.default_max_age()).unwrap(),
+                RecordTime::new(ts * 1_000_000, "sim", 0).unwrap(),
+                &mut NoopTraceSink,
+            )
+        };
+        let a = resolve(
+            &mut reg,
+            &mut store,
+            &mut fw,
+            &mut tw,
+            &mut tape,
+            &first.forecast_id,
+            snap,
+            ResolutionKind::First,
+            0,
+            225,
+        )
+        .unwrap();
+        let mut reg = ForecastRegistry::open(&mut store, world, &mut sink).unwrap();
+        assert_eq!(reg.outcome(&first.forecast_id), Some(&a));
+        assert!(reg.outcome(&second.forecast_id).is_none());
+        assert_eq!(
+            resolve(
+                &mut reg,
+                &mut store,
+                &mut fw,
+                &mut tw,
+                &mut tape,
+                &second.forecast_id,
+                snap,
+                ResolutionKind::First,
+                1,
+                230
+            )
+            .unwrap_err()
+            .code(),
+            228
+        );
+        let b = resolve(
+            &mut reg,
+            &mut store,
+            &mut fw,
+            &mut tw,
+            &mut tape,
+            &second.forecast_id,
+            snap,
+            ResolutionKind::First,
+            0,
+            230,
+        )
+        .unwrap();
+        assert_eq!(a.tape_resolution_seq, b.tape_resolution_seq);
+        assert_ne!(a.proper_loss_ppm, b.proper_loss_ppm);
+        let revised = resolve(
+            &mut reg,
+            &mut store,
+            &mut fw,
+            &mut tw,
+            &mut tape,
+            &first.forecast_id,
+            rev,
+            ResolutionKind::Restated(1),
+            1,
+            240,
+        )
+        .unwrap();
+        assert_ne!(a.tape_resolution_seq, revised.tape_resolution_seq);
+        let reg = ForecastRegistry::open(&mut store, world, &mut sink).unwrap();
+        assert_eq!(reg.outcome(&first.forecast_id), Some(&a));
+        assert_eq!(reg.outcome(&second.forecast_id), Some(&b));
+        assert!(reg.due(DcInstant::from_secs(250).unwrap()).is_empty());
+    }
+
+    #[test]
     fn bit_identical_dual_replay_of_cell_fcst_and_cell_tape() {
         let mut store = InMemoryFaultStore::default();
         let mut sink = NoopTraceSink;
@@ -5187,6 +5574,13 @@ mod tests {
             &mut sink,
         )
         .expect("resolve");
+
+        let restored = ForecastRegistry::open(&mut store, WorldKind::Sim, &mut sink).unwrap();
+        assert_eq!(restored.get(&c_prim.forecast_id), Some(&c_prim));
+        assert_eq!(
+            restored.outcome(&c_prim.forecast_id),
+            reg.outcome(&c_prim.forecast_id)
+        );
 
         // Replay both CELL-FCST and CELL-TAPE through all 3 kernels twice and assert bit-identity!
         let reader = LedgerReader::new(WorldKind::Sim);
