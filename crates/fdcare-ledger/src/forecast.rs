@@ -3775,6 +3775,17 @@ impl ForecastRegistry {
             {
                 return Ok(applied.clone());
             }
+            // This publishes a *new* forecast link even though the tape does not
+            // change. A cached capture from a fenced writer cannot authorize it.
+            tape_writer.check_write_authority(store, sink)?;
+            if store.read_committed_head(self.world, CellId::Tape)? != tape_writer.committed_head()
+            {
+                return Err(ForecastRefusal::Ledger(LedgerRefusal::WriterConflict {
+                    cell: CellId::Tape,
+                    epoch: tape_writer.epoch(),
+                    detail: "tape writer no longer covers the current head".into(),
+                }));
+            }
             if kind == ResolutionKind::First {
                 tape.verify_first_capture_for_resolution(
                     &committed.record.lane,
@@ -5306,34 +5317,108 @@ mod tests {
         let lane = Section10Lane::WonderProvisionalResidence;
         let mut store = InMemoryFaultStore::default();
         let mut sink = NoopTraceSink;
-        let mut fw = LedgerWriter::open(&mut store,world,CellId::Forecast,1,&mut sink).unwrap();
-        let mut tw = LedgerWriter::open(&mut store,world,CellId::Tape,1,&mut sink).unwrap();
+        let mut fw = LedgerWriter::open(&mut store, world, CellId::Forecast, 1, &mut sink).unwrap();
+        let mut tw = LedgerWriter::open(&mut store, world, CellId::Tape, 1, &mut sink).unwrap();
         let mut tape = TapeRegistry::new(world);
-        let record = make_record(world,"q-legacy","s1",PrincipalKind::Baseline,"baseline",lane,ForecastPurpose::Baseline{baseline_name:"baseline".into()},100,200,vec![800_000,200_000]);
-        let rt = RecordTime::new(100_000_000,"sim",0).unwrap();
-        let registered = ForecastRegistry::new(world).register(&mut store,&mut fw,record,None,rt,&mut sink).unwrap();
-        let entry = commit_tape_snap(&mut store,&mut tw,&mut tape,lane,"v1","first",205,&mut sink);
+        let record = make_record(
+            world,
+            "q-legacy",
+            "s1",
+            PrincipalKind::Baseline,
+            "baseline",
+            lane,
+            ForecastPurpose::Baseline {
+                baseline_name: "baseline".into(),
+            },
+            100,
+            200,
+            vec![800_000, 200_000],
+        );
+        let rt = RecordTime::new(100_000_000, "sim", 0).unwrap();
+        let registered = ForecastRegistry::new(world)
+            .register(&mut store, &mut fw, record, None, rt, &mut sink)
+            .unwrap();
+        let entry = commit_tape_snap(
+            &mut store, &mut tw, &mut tape, lane, "v1", "first", 205, &mut sink,
+        );
         let now = DcInstant::from_secs(210).unwrap();
-        let recorded = RecordTime::new(now.as_micros(),"sim",0).unwrap();
+        let recorded = RecordTime::new(now.as_micros(), "sim", 0).unwrap();
         let monitor = StalenessMonitor::new(lane.default_max_age()).unwrap();
-        let resolved = tape.record_resolution(&mut store,&mut tw,Resolution {
-            question: registered.record.question.clone(), entry, outcome: ClaimId::from_digest(Digest32::blake3(b"legacy")), kind: ResolutionKind::First, recorded_at: now,
-        }, &lane.lane_id(), &VintageRef::mint("v1").unwrap(), &lane.default_outcome_rule(),now,monitor,recorded.clone(), &mut sink).unwrap();
-        let anchor = Anchor(vec![(CellId::Forecast,registered.reg_seq,registered.reg_record_digest),(CellId::Tape,resolved.seq,resolved.record_digest)]);
+        let resolved = tape
+            .record_resolution(
+                &mut store,
+                &mut tw,
+                Resolution {
+                    question: registered.record.question.clone(),
+                    entry,
+                    outcome: ClaimId::from_digest(Digest32::blake3(b"legacy")),
+                    kind: ResolutionKind::First,
+                    recorded_at: now,
+                },
+                &lane.lane_id(),
+                &VintageRef::mint("v1").unwrap(),
+                &lane.default_outcome_rule(),
+                now,
+                monitor,
+                recorded.clone(),
+                &mut sink,
+            )
+            .unwrap();
+        let anchor = Anchor(vec![
+            (
+                CellId::Forecast,
+                registered.reg_seq,
+                registered.reg_record_digest,
+            ),
+            (CellId::Tape, resolved.seq, resolved.record_digest),
+        ]);
         // Exact historical FDRS layout: authenticated outcome but no category dependency.
-        let payload = ResolutionPayload { question_id: registered.record.question.to_string(),forecast_id:Some(registered.forecast_id.as_str().into()), availability_cutoff_lo_us:200_000_000,
-            outcome_digest:resolved.resolution_digest,resolution_anchor:anchor };
-        fw.append(&mut store,AppendRequest {world,kind:RecordKind::Resolution,recorded,body_bytes:payload.to_canonical_bytes().unwrap(),
-            deps:vec![(CellId::Forecast,registered.reg_seq),(CellId::Tape,resolved.seq)],metadata:MetadataContract::non_personal(),expected_seq:None},&mut sink).unwrap();
-        let reopened = ForecastRegistry::open(&mut store,world,&mut sink).unwrap();
+        let payload = ResolutionPayload {
+            question_id: registered.record.question.to_string(),
+            forecast_id: Some(registered.forecast_id.as_str().into()),
+            availability_cutoff_lo_us: 200_000_000,
+            outcome_digest: resolved.resolution_digest,
+            resolution_anchor: anchor,
+        };
+        fw.append(
+            &mut store,
+            AppendRequest {
+                world,
+                kind: RecordKind::Resolution,
+                recorded,
+                body_bytes: payload.to_canonical_bytes().unwrap(),
+                deps: vec![
+                    (CellId::Forecast, registered.reg_seq),
+                    (CellId::Tape, resolved.seq),
+                ],
+                metadata: MetadataContract::non_personal(),
+                expected_seq: None,
+            },
+            &mut sink,
+        )
+        .unwrap();
+        let reopened = ForecastRegistry::open(&mut store, world, &mut sink).unwrap();
         let outcome = reopened.outcome(&registered.forecast_id).unwrap();
         assert_eq!(outcome.kind, ResolutionKind::First);
         assert!(outcome.proper_loss_ppm.is_none());
         assert!(reopened.due(now).is_empty());
-        assert_eq!(reopened.score_lane_author(&tape,&[registered.forecast_id],now,monitor,&mut sink).unwrap_err().code(),228);
-        let records = LedgerReader::new(world).read_committed_records(&mut store,CellId::Forecast,&mut sink).unwrap();
-        assert!(store.flip_cas_byte(world, records.last().unwrap().body,0,1));
-        assert_eq!(ForecastRegistry::open(&mut store,world,&mut sink).unwrap_err().code(),235);
+        assert_eq!(
+            reopened
+                .score_lane_author(&tape, &[registered.forecast_id], now, monitor, &mut sink)
+                .unwrap_err()
+                .code(),
+            228
+        );
+        let records = LedgerReader::new(world)
+            .read_committed_records(&mut store, CellId::Forecast, &mut sink)
+            .unwrap();
+        assert!(store.flip_cas_byte(world, records.last().unwrap().body, 0, 1));
+        assert_eq!(
+            ForecastRegistry::open(&mut store, world, &mut sink)
+                .unwrap_err()
+                .code(),
+            235
+        );
     }
 
     #[test]
@@ -5439,6 +5524,30 @@ mod tests {
             .code(),
             228
         );
+        // The durable head and epoch can both survive restart. Only the new
+        // writer has authority to add another forecast's dependency on First.
+        store.simulate_restart();
+        let mut fw = LedgerWriter::open(&mut store, world, CellId::Forecast, 1, &mut sink).unwrap();
+        let active_tape =
+            LedgerWriter::open(&mut store, world, CellId::Tape, 1, &mut sink).unwrap();
+        let previous_head = fw.committed_head();
+        assert_eq!(tw.committed_head(), active_tape.committed_head());
+        let fenced = resolve(
+            &mut reg,
+            &mut store,
+            &mut fw,
+            &mut tw,
+            &mut tape,
+            &second.forecast_id,
+            snap,
+            ResolutionKind::First,
+            0,
+            230,
+        )
+        .expect_err("same-head, same-epoch stale tape handle must not publish a new link");
+        assert_eq!(fenced.code(), 231);
+        assert_eq!(fw.committed_head(), previous_head);
+        let mut tw = active_tape;
         let b = resolve(
             &mut reg,
             &mut store,

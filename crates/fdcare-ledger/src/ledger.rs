@@ -4722,13 +4722,13 @@ impl LedgerWriter {
         self.append_internal(store, req, Some(prestored_body_digest), sink)
     }
 
-    fn append_internal<S: Store>(
-        &mut self,
+    /// Check the same cell write authority for cross-cell publication that relies on
+    /// an existing observation without appending another record to its source cell.
+    pub(crate) fn check_write_authority<S: Store>(
+        &self,
         store: &mut S,
-        req: AppendRequest,
-        prestored_body_digest: Option<Digest32>,
         sink: &mut dyn TraceSink,
-    ) -> Result<CommittedRecord, LedgerRefusal> {
+    ) -> Result<(), LedgerRefusal> {
         // 1. Writer lease, stale-fence epoch, corruption quarantine, and recovery quarantine checks.
         if !store.is_writer_lease_active(self.lease) {
             let err = LedgerRefusal::WriterConflict {
@@ -4762,6 +4762,18 @@ impl LedgerWriter {
         }
         // HighWaterWitness recovery quarantine check (INV-LEDGER-8, refusal 233 StaleAnchor).
         guard_action_authority(store, self.world, self.cell, sink)?;
+
+        Ok(())
+    }
+
+    fn append_internal<S: Store>(
+        &mut self,
+        store: &mut S,
+        req: AppendRequest,
+        prestored_body_digest: Option<Digest32>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<CommittedRecord, LedgerRefusal> {
+        self.check_write_authority(store, sink)?;
 
         // 2. World isolation check (INV-LEDGER-4, refusal 244 CrossWorldMerge).
         if req.world != self.world {
