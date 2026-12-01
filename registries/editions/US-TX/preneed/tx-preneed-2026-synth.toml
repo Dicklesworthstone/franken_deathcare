@@ -8,6 +8,11 @@ verified_to = "2026-12-31"
 
 [[aspects]]
 kind = "Reserved"
+name = "preneed_policy_face_disclosure"
+reference = "PublishConsumerDoc"
+
+[[aspects]]
+kind = "Reserved"
 name = "preneed_refund_approval"
 reference = "RefundApproved"
 
@@ -52,11 +57,22 @@ expected_minor_units = 1060000
 kat_id = "KAT-DC-34"
 
 [meta]
-digest = "0635f9cbef3bc8cf4060aef74294389da48b87c5a4d4af8f8819555e7d75e5f8"
+digest = "6edf429d9fb9ba12a3a5e148d34054b42745eb2d4cc6ae80bd3445c359180e6e"
 edit = "generated"
 format = "FMT-EDITION-1"
 owner = "§24.4"
 schema = "fdcare.edition/1"
+
+[[params]]
+effective_from = "2026-01-01"
+name = "cancellation_payout_within_days"
+provision = "Tex. Fin. Code §154.155(b) (withdraw and pay trust-funded cancellation refund within 30 days of notice)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+status = "active"
+unit = "days"
+value = 30
+value_kind = "integer"
 
 [[params]]
 effective_from = "2026-01-01"
@@ -75,6 +91,18 @@ effective_from = "2026-01-01"
 name = "first_year_refund_floor_rate"
 num = 9
 provision = "Tex. Fin. Code §154.254(1) (first-year current-payment cancellation floor 90% of paid)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+status = "active"
+unit = "ratio"
+value_kind = "rational"
+
+[[params]]
+den = 20
+effective_from = "2026-01-01"
+name = "insurance_face_excess_cap_rate"
+num = 1
+provision = "Tex. Fin. Code §154.2021(b) (aggregate initial policy face value <= 5% above contract price unless conspicuous disclosure + written consent)"
 retrieved = "2026-11-30"
 source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
 status = "active"
@@ -139,9 +167,17 @@ retention_cap = "HalfEven"
 anchor = "E249"
 citation = "Tex. Fin. Code ch. 154"
 fetched = "2026-11-30"
-section = "Secs. 154.155(a)-(f), 154.251-154.254"
+section = "Secs. 154.002, 154.1511, 154.153, 154.155(a)-(f), 154.156-154.157, 154.2021(a)-(b), 154.205, 154.251-154.254, 154.262-154.263"
 source_hash = "cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf"
 source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+
+[[sources]]
+anchor = "OPEN-PN-8"
+citation = "Tex. Occ. Code ch. 154"
+fetched = "2026-11-30"
+section = "Ch. 154 (Medical Practice Act disambiguation; not prepaid funeral contracts)"
+source_hash = "855d38173758ce0635b5139d6367894e5fe6c71aab465581a97e73214db39616"
+source_url = "https://tcss.legis.texas.gov/resources/OC/htm/OC.154.htm"
 
 [status]
 kind = "InForce"

@@ -1153,12 +1153,21 @@ mod tests {
 
     fn load_live_coverage_map() -> (CoverageMap, EditionSet, ReservedLawRegistry) {
         let root = repo_root();
-        let tx_raw = fs::read_to_string(
-            root.join("registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml"),
-        )
-        .expect("read live TX edition");
-        let tx_ed = decode_fmt_edition_1(&tx_raw).expect("decode live TX edition");
-        let editions = EditionSet::from_editions(vec![tx_ed]).expect("build EditionSet");
+        let tx_paths = [
+            "registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml",
+            "registries/editions/US-TX/holding/tx-holding-2026-assumed.toml",
+            "registries/editions/US-TX/waiting/tx-waiting-2026-synth.toml",
+            "registries/editions/US-TX/signers/tx-signers-2026-synth.toml",
+        ];
+        let mut decoded_editions = Vec::with_capacity(tx_paths.len());
+        for rel in tx_paths {
+            let raw = fs::read_to_string(root.join(rel))
+                .unwrap_or_else(|e| panic!("read live TX edition {rel}: {e}"));
+            let ed = decode_fmt_edition_1(&raw)
+                .unwrap_or_else(|e| panic!("decode live TX edition {rel}: {e}"));
+            decoded_editions.push(ed);
+        }
+        let editions = EditionSet::from_editions(decoded_editions).expect("build EditionSet");
 
         let acts_raw = fs::read_to_string(root.join("registries/reserved_acts.toml"))
             .expect("read live reserved_acts.toml");
@@ -1314,8 +1323,8 @@ mod tests {
         let (map, _, _) = load_live_coverage_map();
         let all_keys = map.keys();
         assert!(
-            all_keys.len() >= 54,
-            "real registry coverage map must have >= 54 rows (4 TX preneed + 50 reserved acts), got {}",
+            all_keys.len() >= 65,
+            "real registry coverage map must have >= 65 rows (15 US-TX aspects across 4 editions + 50 reserved acts), got {}",
             all_keys.len()
         );
 

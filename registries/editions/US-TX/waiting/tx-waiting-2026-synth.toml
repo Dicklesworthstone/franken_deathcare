@@ -1,0 +1,51 @@
+aggregation = "PerContract"
+id = "US-TX-WAITING-2026-SYNTH"
+jurisdiction = "US-TX"
+topic = "waiting"
+verification = "Synthetic"
+verified_to = "2026-12-31"
+
+[[aspects]]
+kind = "Indeterminate"
+name = "waiting_period_clock_cutoff"
+reason = "ClockSemanticsUnread"
+
+[[aspects]]
+kind = "Reserved"
+name = "waiting_period_waiver_and_release"
+reference = "DispositionReleased"
+
+[clock]
+start_event = "death_certificate_time_of_death"
+
+[effective]
+from = "2026-01-01"
+
+[meta]
+digest = "c21dbed862ce51c422958a05aee73a6bc15dcb4797e5fd00bbe98a5481615fa2"
+edit = "generated"
+format = "FMT-EDITION-1"
+owner = "§24.4"
+schema = "fdcare.edition/1"
+
+[[params]]
+effective_from = "2026-01-01"
+name = "cremation_waiting_period_hours"
+provision = "Tex. Health & Safety Code §716.004(a)-(b) (48 hours from time of death on death certificate unless written JP/ME/court waiver)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+status = "active"
+unit = "hours"
+value = 48
+value_kind = "integer"
+
+[[sources]]
+anchor = "OPEN-LAW-1"
+citation = "Tex. Health & Safety Code ch. 716"
+fetched = "2026-11-30"
+section = "Sec. 716.004(a)-(b) (mandatory 48-hour cremation waiting period and written JP/ME/court waiver)"
+source_hash = "0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+
+[status]
+kind = "InForce"

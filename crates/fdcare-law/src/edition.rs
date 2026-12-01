@@ -36,9 +36,10 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
-use fdcare_core::acts::{HumanId, JurisdictionScope};
+use fdcare_core::acts::{HumanId, HumanRoleKey, JurisdictionScope};
 use fdcare_core::ids::{Digest32, EditionId, WorldKind, WorldRef};
 use fdcare_core::kernelctl::{KernelCtlRefusal, KernelId};
+use fdcare_core::lift::hash::Blake3;
 use fdcare_core::money::{FaUnitRef, Money, RoundingRule};
 use fdcare_core::registry::{
     TomlDocument, TomlValue, canonical_digest, canonicalize_toml, parse_toml,
@@ -57,6 +58,66 @@ pub const FMT_EDITION_FORMAT_V1: &str = "FMT-EDITION-1";
 
 /// Previous (`N-1`) format identifier accepted by the N/N-1 reader.
 pub const FMT_EDITION_FORMAT_V0: &str = "FMT-EDITION-0";
+
+/// Canonical M0 `US-TX` Assumed holding edition identifier (`BD-063`, `OPEN-LAW-1`, `ODR-06`).
+pub const TX_HOLDING_EDITION_ID: &str = "US-TX-HOLDING-2026-ASSUMED";
+
+/// Canonical M0 `US-TX` Synthetic waiting-period edition identifier (`BD-063`, `OPEN-LAW-1`).
+pub const TX_WAITING_EDITION_ID: &str = "US-TX-WAITING-2026-SYNTH";
+
+/// Canonical M0 `US-TX` Synthetic authorizing-agent signers edition identifier (`BD-063`, `OPEN-LAW-1`).
+pub const TX_SIGNERS_EDITION_ID: &str = "US-TX-SIGNERS-2026-SYNTH";
+
+/// Primary Texas Legislature URL for `Tex. Health & Safety Code ch. 716` (`BD-005`).
+pub const TX_HS_716_SOURCE_URL: &str = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm";
+
+/// BLAKE3 CAS digest of archived `HS.716.htm` (`data/law/tx/cas/0e1aa586...bin`, `BD-005`).
+pub const TX_HS_716_CAS_BLAKE3: &str =
+    "0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd";
+
+/// Primary Texas Legislature URL for `Tex. Occ. Code ch. 651` (`BD-005`).
+pub const TX_OC_651_SOURCE_URL: &str = "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm";
+
+/// BLAKE3 CAS digest of archived `OC.651.htm` (`data/law/tx/cas/2bf48bc3...bin`, `BD-005`).
+pub const TX_OC_651_CAS_BLAKE3: &str =
+    "2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a";
+
+/// Primary Texas Legislature URL for `Tex. Health & Safety Code ch. 193` (`BD-005`).
+pub const TX_HS_193_SOURCE_URL: &str = "https://tcss.legis.texas.gov/resources/HS/htm/HS.193.htm";
+
+/// BLAKE3 CAS digest of archived `HS.193.htm` (`data/law/tx/cas/78837bda...bin`, `BD-005`).
+pub const TX_HS_193_CAS_BLAKE3: &str =
+    "78837bda1cd18d106a3bd71486e622ef67b8b30b6ec3901da821fa744d0eb5bb";
+
+/// Primary Texas Legislature URL for `Tex. Health & Safety Code ch. 711` (`BD-005`).
+pub const TX_HS_711_SOURCE_URL: &str = "https://tcss.legis.texas.gov/resources/HS/htm/HS.711.htm";
+
+/// BLAKE3 CAS digest of archived `HS.711.htm` (`data/law/tx/cas/ee250b4c...bin`, `BD-005`).
+pub const TX_HS_711_CAS_BLAKE3: &str =
+    "ee250b4cea253d767e1d0f170013c258bc9f1287359f179f400173c2612e3608";
+
+/// Primary Texas Legislature URL for `Tex. Occ. Code ch. 154` disambiguation (`BD-005`).
+pub const TX_OC_154_SOURCE_URL: &str = "https://tcss.legis.texas.gov/resources/OC/htm/OC.154.htm";
+
+/// BLAKE3 CAS digest of archived `OC.154.htm` (`data/law/tx/cas/855d3817...bin`, `BD-005`).
+pub const TX_OC_154_CAS_BLAKE3: &str =
+    "855d38173758ce0635b5139d6367894e5fe6c71aab465581a97e73214db39616";
+
+/// BLAKE3 CAS digest of `StatutesCurrentMsg` (`data/law/tx/cas/22e6de00...bin`, `BD-005`).
+pub const TX_STATUTE_CURRENCY_CAS_BLAKE3: &str =
+    "22e6de00bd3c833eb5672469ea378955af7c8b0a12797579e29491f67d331c20";
+
+/// BLAKE3 CAS digest of unread `25 TAC §181.4` HTTP 406 proof (`BD-005`).
+pub const TX_TAC_25_181_4_UNREAD_CAS_BLAKE3: &str =
+    "b30fe4af4482e20a9b567d25408e8697a29156873bd7b642994cff986d2a342c";
+
+/// BLAKE3 CAS digest of unread `22 TAC Part 10` Appian portal shell (`BD-005`).
+pub const TX_TAC_22_201_203_UNREAD_CAS_BLAKE3: &str =
+    "4ce74e77805c908dc8f170ba7cd5cd678cadc6a3af87ce2b179afdf39b85cf5a";
+
+/// BLAKE3 CAS digest of unread `7 TAC Ch. 25` moved-site redirect proof (`BD-005`).
+pub const TX_TAC_7_25_UNREAD_CAS_BLAKE3: &str =
+    "57306ab61343f499746c440fec8faba379677e090f6e1b55f74599ede79f71fe";
 
 /// Canonical verifier-route fix text rendered when a non-Verified (`Synthetic`/`Assumed`/
 /// `Unverified`) edition is queried outside `Sim` (ODR-06, `FDCARE-REF-111`).
@@ -615,6 +676,18 @@ pub struct SourceCitation {
     pub fetched: CivilDate,
 }
 
+impl SourceCitation {
+    /// Returns `true` iff this citation carries non-empty statutory citation, section, URL,
+    /// and a non-zero CAS BLAKE3 digest (§24.4, `BD-063`).
+    #[must_use]
+    pub fn is_valid_cited_source(&self) -> bool {
+        !self.citation.trim().is_empty()
+            && !self.section.trim().is_empty()
+            && !self.source_url.trim().is_empty()
+            && self.source_hash != Digest32::from_bytes([0u8; 32])
+    }
+}
+
 /// Non-author verifier qualification basis (ADJ-9, §24.4).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum VerifierBasis {
@@ -678,9 +751,11 @@ impl CoiDeclarationRef {
 /// Independent non-author review record required to construct [`VerificationState::Verified`]
 /// (`INV-LAW-3`, `ADJ-9`, §24.4).
 ///
-/// All fields are strictly private with no setters. [`DistinctReview::new`] is the sole
-/// constructor and refuses `curator == verifier` with `FDCARE-REF-318` (`SoD violation`, exit `7`).
-/// Agents and models have no [`HumanId`], so no agent can construct a `DistinctReview`.
+/// All fields are strictly private with no setters. [`DistinctReview::new`] (and
+/// [`DistinctReview::from_role_keys`], which delegates strictly on [`HumanId`], never on
+/// [`HumanRoleKey`]) are the sole constructors and refuse `curator == verifier` by `HumanId`
+/// with `FDCARE-REF-318` (`SoD violation`, exit `7`). Agents and models have no [`HumanId`],
+/// so no agent can construct a `DistinctReview`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DistinctReview {
     curator: HumanId,
@@ -692,7 +767,8 @@ pub struct DistinctReview {
 }
 
 impl DistinctReview {
-    /// Construct a `DistinctReview`, refusing when `curator == verifier` (`FDCARE-REF-318`).
+    /// Construct a `DistinctReview`, refusing when `curator == verifier` (`FDCARE-REF-318`)
+    /// or when `read_digest` is the all-zero sentinel.
     pub fn new(
         curator: HumanId,
         verifier: HumanId,
@@ -708,6 +784,12 @@ impl DistinctReview {
                     .to_owned(),
             });
         }
+        if read_digest == Digest32::from_bytes([0u8; 32]) {
+            return Err(LawRefusal::FormatError {
+                rule: "fmt_edition.review.read_digest",
+                detail: "DistinctReview requires a non-zero primary-source read_digest".to_owned(),
+            });
+        }
         Ok(Self {
             curator,
             verifier,
@@ -716,6 +798,29 @@ impl DistinctReview {
             read_digest,
             verified_at,
         })
+    }
+
+    /// Construct a `DistinctReview` from role-bound human keys (`HumanRoleKey`), enforcing
+    /// separation of duties strictly by underlying [`HumanId`] — NOT by `(HumanId, RoleId, TenantId)`.
+    ///
+    /// Two distinct [`HumanRoleKey`]s with different roles or tenants that resolve to the SAME
+    /// [`HumanId`] are refused with `FDCARE-REF-318` (`exit 7`, `INV-LAW-3`, `ADJ-9`, `BD-063`).
+    pub fn from_role_keys(
+        curator: &HumanRoleKey,
+        verifier: &HumanRoleKey,
+        basis: VerifierBasis,
+        coi: CoiDeclarationRef,
+        read_digest: Digest32,
+        verified_at: DcInstant,
+    ) -> Result<Self, LawRefusal> {
+        Self::new(
+            curator.human,
+            verifier.human,
+            basis,
+            coi,
+            read_digest,
+            verified_at,
+        )
     }
 
     #[must_use]
@@ -747,6 +852,75 @@ impl DistinctReview {
     pub const fn verified_at(&self) -> DcInstant {
         self.verified_at
     }
+}
+
+/// Compile-fail proof anchor (`BD-063`, `INV-LAW-3`, `ADJ-9`): there is NO path to
+/// [`VerificationState::Verified`] without constructing a validated [`DistinctReview`].
+///
+/// 1. Cannot forge a `DistinctReview` struct literal (fields are strictly private):
+///
+/// ```compile_fail,E0451
+/// use fdcare_core::acts::HumanId;
+/// use fdcare_core::ids::Digest32;
+/// use fdcare_core::time::DcInstant;
+/// use fdcare_law::edition::{CoiDeclarationRef, DistinctReview, VerificationState, VerifierBasis};
+///
+/// let forged = DistinctReview {
+///     curator: HumanId::mint(10),
+///     verifier: HumanId::mint(10),
+///     basis: VerifierBasis::Counsel,
+///     coi: CoiDeclarationRef::parse("COI-TX-1").unwrap(),
+///     read_digest: Digest32::blake3(b"tx-statute"),
+///     verified_at: DcInstant::from_micros(1),
+/// };
+/// let _ = VerificationState::Verified(forged);
+/// ```
+///
+/// 2. Cannot bypass `DistinctReview` by passing a bare `HumanId`:
+///
+/// ```compile_fail,E0308
+/// use fdcare_core::acts::HumanId;
+/// use fdcare_law::edition::VerificationState;
+///
+/// let _ = VerificationState::Verified(HumanId::mint(10));
+/// ```
+///
+/// 3. Cannot bypass `DistinctReview` by passing a `HumanRoleKey`:
+///
+/// ```compile_fail,E0308
+/// use fdcare_core::acts::{HumanId, HumanRoleKey};
+/// use fdcare_core::ids::{RoleId, TenantId};
+/// use fdcare_law::edition::VerificationState;
+///
+/// let key = HumanRoleKey {
+///     human: HumanId::mint(10),
+///     role: RoleId::mint("law-verifier").unwrap(),
+///     tenant: TenantId::mint("T-TX-01").unwrap(),
+/// };
+/// let _ = VerificationState::Verified(key);
+/// ```
+///
+/// 4. Cannot mutate a validated `DistinctReview` to collapse `verifier == curator` post-construction:
+///
+/// ```compile_fail,E0616
+/// use fdcare_core::acts::HumanId;
+/// use fdcare_core::ids::Digest32;
+/// use fdcare_core::time::DcInstant;
+/// use fdcare_law::edition::{CoiDeclarationRef, DistinctReview, VerifierBasis};
+///
+/// let mut rev = DistinctReview::new(
+///     HumanId::mint(10),
+///     HumanId::mint(20),
+///     VerifierBasis::Counsel,
+///     CoiDeclarationRef::parse("COI-TX-1").unwrap(),
+///     Digest32::blake3(b"tx-statute"),
+///     DcInstant::from_micros(1),
+/// ).unwrap();
+/// rev.verifier = HumanId::mint(10);
+/// ```
+#[must_use]
+pub const fn no_path_to_verified_without_distinctreview() -> &'static str {
+    "INV-LAW-3: VerificationState::Verified requires DistinctReview::new or DistinctReview::from_role_keys (curator.human != verifier.human)"
 }
 
 /// Edition verification state (§24.4, `INV-LAW-3`, `ODR-06`).
@@ -1482,6 +1656,109 @@ impl Edition {
             })
     }
 
+    /// Returns `true` iff this edition's `[[sources]]` list contains a valid cited source
+    /// matching both `source_url` and `source_hash` (`BD-063`, §24.4).
+    #[must_use]
+    pub fn has_cited_source(&self, source_url: &str, source_hash: Digest32) -> bool {
+        let trimmed = source_url.trim();
+        !trimmed.is_empty()
+            && source_hash != Digest32::from_bytes([0u8; 32])
+            && self.sources.iter().any(|s| {
+                s.is_valid_cited_source()
+                    && s.source_url.trim() == trimmed
+                    && s.source_hash == source_hash
+            })
+    }
+
+    /// Resolve a statutory row's effective [`RuleAspect`] under §24.4 source-citation discipline:
+    /// a row without a read, non-empty primary source citation, URL, and non-zero CAS BLAKE3 digest
+    /// backed by `self.sources` ALWAYS stays [`RuleAspect::Indeterminate`] (`SourceUnread`), never
+    /// `Computable`, `Reserved`, or a silent default (`BD-063`).
+    pub fn resolve_row_aspect(
+        &self,
+        row: &RowCitationInput,
+        declared: &RuleAspect,
+        sink: &mut dyn LawTraceSink,
+    ) -> RuleAspect {
+        let digest = edition_canonical_digest(self).unwrap_or_else(|_| Digest32::from_bytes([0u8; 32]));
+        let cited_and_backed = row.is_cited_and_read()
+            && row.source_url.as_deref().is_some_and(|u| {
+                row.source_hash
+                    .is_some_and(|h| self.has_cited_source(u, h))
+            });
+        if !cited_and_backed {
+            let reason = CoverageGap::SourceUnread;
+            sink.record(LawTraceEvent {
+                event: "resolve_row_aspect",
+                world: "law-pure".to_owned(),
+                edition_id: self.id.as_str().to_owned(),
+                jurisdiction: self.jurisdiction.as_str().to_owned(),
+                topic: self.topic.as_str().to_owned(),
+                verification: self.verification.label().to_owned(),
+                digest,
+                outcome: format!("Indeterminate(SourceUnread:{})", row.row_id),
+                refusal_code: None,
+                exit_code: None,
+                fix: Some(reason.fix_text()),
+            });
+            return RuleAspect::Indeterminate { reason };
+        }
+        sink.record(LawTraceEvent {
+            event: "resolve_row_aspect",
+            world: "law-pure".to_owned(),
+            edition_id: self.id.as_str().to_owned(),
+            jurisdiction: self.jurisdiction.as_str().to_owned(),
+            topic: self.topic.as_str().to_owned(),
+            verification: self.verification.label().to_owned(),
+            digest,
+            outcome: format!("Cited({}:{})", row.row_id, rule_aspect_kind_label(declared)),
+            refusal_code: None,
+            exit_code: Some(0),
+            fix: None,
+        });
+        declared.clone()
+    }
+
+    /// Evaluate a statutory row in `world` at `as_of`:
+    /// - Refuses `WorldKind::Real` (`325`) and stale/future dates (`114`/`117`).
+    /// - Renders `Indeterminate` if the edition is not admitted in `world` (e.g., `Synthetic` or
+    ///   `Assumed` in `Shadow`).
+    /// - Renders `Indeterminate(SourceUnread)` if `row` lacks a read, valid cited source backed
+    ///   by `self.sources` (never `Met`, `NotMet`, or a default!).
+    /// - Renders `Indeterminate(ReservedActRequired)` for L2 reserved acts.
+    /// - Evaluates `Computable` rows with mandatory non-zero [`EvidenceRef`] (`205` if absent).
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_cited_row(
+        &self,
+        world: &WorldRef,
+        as_of: CivilDate,
+        row: &RowCitationInput,
+        declared: &RuleAspect,
+        predicate_passed: Option<bool>,
+        evidence: Option<EvidenceRef>,
+        sink: &mut dyn LawTraceSink,
+    ) -> Result<ReqOutcome, LawRefusal> {
+        self.check_date_admissible(as_of)?;
+        if let WorldAdmission::Indeterminate { reason, .. } =
+            self.check_world_admission(world, sink)?
+        {
+            return Ok(ReqOutcome::indeterminate(reason));
+        }
+        match self.resolve_row_aspect(row, declared, sink) {
+            RuleAspect::Indeterminate { reason } => Ok(ReqOutcome::indeterminate(reason)),
+            RuleAspect::Reserved { reference } => Ok(ReqOutcome::indeterminate(
+                CoverageGap::ReservedActRequired {
+                    act_id: reference.as_str().to_owned(),
+                },
+            )),
+            RuleAspect::Computable { .. } => match predicate_passed {
+                Some(true) => ReqOutcome::met(evidence),
+                Some(false) => ReqOutcome::not_met(self.id.clone(), evidence),
+                None => Ok(ReqOutcome::indeterminate(CoverageGap::EditionUnverified)),
+            },
+        }
+    }
+
     /// Render a deterministic, non-PII summary card matching `fdcare rules show` fields (§24.7).
     pub fn show_summary(&self) -> Result<EditionShowCard, LawRefusal> {
         let digest = edition_canonical_digest(self)?;
@@ -1505,6 +1782,700 @@ impl Edition {
             canonical_digest: digest,
         })
     }
+}
+
+/// Citation metadata supplied for a statutory row entering an [`Edition`] (§24.4, `BD-063`).
+///
+/// Any row whose primary source is absent, blank, all-zero digest, or unread MUST stay
+/// [`RuleAspect::Indeterminate`] (`CoverageGap::SourceUnread`) — never a numeric or policy default.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RowCitationInput {
+    pub row_id: String,
+    pub citation: Option<String>,
+    pub source_url: Option<String>,
+    pub source_hash: Option<Digest32>,
+    pub source_read: bool,
+}
+
+impl RowCitationInput {
+    /// Returns `true` iff this row has a read primary source citation, URL, and non-zero CAS hash.
+    #[must_use]
+    pub fn is_cited_and_read(&self) -> bool {
+        self.source_read
+            && self
+                .citation
+                .as_deref()
+                .is_some_and(|c| !c.trim().is_empty())
+            && self
+                .source_url
+                .as_deref()
+                .is_some_and(|u| !u.trim().is_empty())
+            && self
+                .source_hash
+                .is_some_and(|h| h != Digest32::from_bytes([0u8; 32]))
+    }
+}
+
+/// Single audited aspect or parameter row emitted by [`audit_m0_edition_rows`] (`audit:tx-rows`,
+/// `BD-063`, §24.4).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct AuditedEditionRow {
+    pub edition_id: String,
+    pub jurisdiction: String,
+    pub topic: String,
+    pub row_kind: &'static str,
+    pub row_name: String,
+    pub verification_label: &'static str,
+    pub source_citation: String,
+    pub source_url: String,
+    pub source_hash: Option<Digest32>,
+    pub effective_from: CivilDate,
+    pub effective_to: Option<CivilDate>,
+    pub verified_to: CivilDate,
+    pub aspect_classification: String,
+}
+
+/// Deterministic audit report produced by [`audit_m0_edition_rows`] (`audit:tx-rows`, `BD-063`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct EditionRowsAuditReport {
+    pub editions_checked: usize,
+    pub total_rows: usize,
+    pub aspect_rows: usize,
+    pub param_rows: usize,
+    pub verified_editions_count: usize,
+    pub rows: Vec<AuditedEditionRow>,
+    pub audit_digest: Digest32,
+}
+
+fn rule_aspect_kind_label(aspect: &RuleAspect) -> String {
+    match aspect {
+        RuleAspect::Computable { kernel, .. } => format!("Computable({})", kernel.as_str()),
+        RuleAspect::Reserved { reference } => format!("Reserved({})", reference.as_str()),
+        RuleAspect::Indeterminate { reason } => {
+            format!("Indeterminate({})", coverage_gap_code(reason))
+        }
+    }
+}
+
+/// Audit a slice of [`Edition`]s for M0 labelled row-entry compliance (`audit:tx-rows`, `BD-063`,
+/// `ODR-06`, §24.4):
+/// - When `forbid_verified` is `true` (M0 `SyntheticAssumed` route), refuses any `Verified` edition
+///   (no non-author verifier engaged at M0).
+/// - Requires every edition to have non-empty, valid cited `[[sources]]` (non-empty citation,
+///   section, URL, non-zero CAS BLAKE3 digest) and `verified_to >= effective.from()`.
+/// - Requires every `[[params]]` row to carry non-empty `provision`, `source_url`, and a matching
+///   cited `[[sources]]` entry in the same edition, plus valid effective interval.
+/// - Records every `[[aspects]]` and `[[params]]` row with its verification label, source citation,
+///   CAS digest, effective interval, and `verified_to`, emitting structured non-PII trace events.
+pub fn audit_m0_edition_rows(
+    editions: &[Edition],
+    forbid_verified: bool,
+    sink: &mut dyn LawTraceSink,
+) -> Result<EditionRowsAuditReport, LawRefusal> {
+    let mut rows = Vec::new();
+    let mut aspect_rows = 0usize;
+    let mut param_rows = 0usize;
+    let mut verified_editions_count = 0usize;
+    let mut hasher = Blake3::new();
+    hasher.update(b"fdcare.audit.tx-rows/1\n");
+
+    for edition in editions {
+        let ed_digest = edition_canonical_digest(edition)?;
+        if edition.verification.is_verified() {
+            verified_editions_count += 1;
+            if forbid_verified {
+                let err = LawRefusal::FormatError {
+                    rule: "audit_tx_rows.verified_forbidden_at_m0",
+                    detail: format!(
+                        "edition '{}' is labelled Verified at M0 (ODR-06 forbids Verified before verifier engagement)",
+                        edition.id.as_str()
+                    ),
+                };
+                sink.record(LawTraceEvent {
+                    event: "audit_m0_edition_rows",
+                    world: "law-pure".to_owned(),
+                    edition_id: edition.id.as_str().to_owned(),
+                    jurisdiction: edition.jurisdiction.as_str().to_owned(),
+                    topic: edition.topic.as_str().to_owned(),
+                    verification: edition.verification.label().to_owned(),
+                    digest: ed_digest,
+                    outcome: "Refused(VerifiedAtM0)".to_owned(),
+                    refusal_code: Some(err.code()),
+                    exit_code: Some(err.exit_code()),
+                    fix: Some(err.fix().to_owned()),
+                });
+                return Err(err);
+            }
+        }
+
+        if edition.verified_to < edition.effective.from() {
+            return Err(LawRefusal::FormatError {
+                rule: "audit_tx_rows.verified_to_before_effective",
+                detail: format!(
+                    "edition '{}' verified_to {} precedes effective.from {}",
+                    edition.id.as_str(),
+                    edition.verified_to,
+                    edition.effective.from()
+                ),
+            });
+        }
+
+        for src in edition.sources.iter() {
+            if !src.is_valid_cited_source() {
+                return Err(LawRefusal::FormatError {
+                    rule: "audit_tx_rows.invalid_source_citation",
+                    detail: format!(
+                        "edition '{}' contains an invalid or zero-hash source citation",
+                        edition.id.as_str()
+                    ),
+                });
+            }
+        }
+
+        let primary_src = edition.sources.first();
+        let ver_label = edition.verification.label();
+
+        for (aspect_name, aspect) in &edition.aspects {
+            aspect_rows += 1;
+            let (src_citation, src_url, src_hash) = match aspect {
+                RuleAspect::Indeterminate {
+                    reason: CoverageGap::SourceUnread,
+                } => (
+                    format!(
+                        "UNREAD primary administrative rule (gap recorded alongside {})",
+                        primary_src.citation
+                    ),
+                    primary_src.source_url.clone(),
+                    None,
+                ),
+                _ => (
+                    format!("{} {}", primary_src.citation, primary_src.section),
+                    primary_src.source_url.clone(),
+                    Some(primary_src.source_hash),
+                ),
+            };
+            let class_label = rule_aspect_kind_label(aspect);
+            hasher.update(
+                format!(
+                    "aspect|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+                    edition.id.as_str(),
+                    edition.jurisdiction.as_str(),
+                    edition.topic.as_str(),
+                    aspect_name,
+                    ver_label,
+                    src_citation,
+                    src_hash.map_or_else(|| "unread".to_owned(), |d| d.to_hex()),
+                    edition.effective.from(),
+                    edition
+                        .effective
+                        .to()
+                        .map_or_else(|| "open".to_owned(), |d| d.to_string()),
+                    edition.verified_to,
+                )
+                .as_bytes(),
+            );
+            rows.push(AuditedEditionRow {
+                edition_id: edition.id.as_str().to_owned(),
+                jurisdiction: edition.jurisdiction.as_str().to_owned(),
+                topic: edition.topic.as_str().to_owned(),
+                row_kind: "aspect",
+                row_name: aspect_name.clone(),
+                verification_label: ver_label,
+                source_citation: src_citation,
+                source_url: src_url,
+                source_hash: src_hash,
+                effective_from: edition.effective.from(),
+                effective_to: edition.effective.to(),
+                verified_to: edition.verified_to,
+                aspect_classification: class_label,
+            });
+        }
+
+        for param in edition.params.all_rows() {
+            let matching_src = edition
+                .sources
+                .iter()
+                .find(|s| s.source_url.trim() == param.source_url.trim())
+                .ok_or_else(|| LawRefusal::FormatError {
+                    rule: "audit_tx_rows.param_source_uncited",
+                    detail: format!(
+                        "edition '{}' param '{}' source_url '{}' is not backed by [[sources]]",
+                        edition.id.as_str(),
+                        param.name,
+                        param.source_url
+                    ),
+                })?;
+            param_rows += 1;
+            hasher.update(
+                format!(
+                    "param|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+                    edition.id.as_str(),
+                    edition.jurisdiction.as_str(),
+                    edition.topic.as_str(),
+                    param.name,
+                    ver_label,
+                    param.provision,
+                    matching_src.source_hash.to_hex(),
+                    param.effective.from(),
+                    param
+                        .effective
+                        .to()
+                        .map_or_else(|| "open".to_owned(), |d| d.to_string()),
+                    edition.verified_to,
+                )
+                .as_bytes(),
+            );
+            rows.push(AuditedEditionRow {
+                edition_id: edition.id.as_str().to_owned(),
+                jurisdiction: edition.jurisdiction.as_str().to_owned(),
+                topic: edition.topic.as_str().to_owned(),
+                row_kind: "param",
+                row_name: param.name.clone(),
+                verification_label: ver_label,
+                source_citation: param.provision.clone(),
+                source_url: param.source_url.clone(),
+                source_hash: Some(matching_src.source_hash),
+                effective_from: param.effective.from(),
+                effective_to: param.effective.to(),
+                verified_to: edition.verified_to,
+                aspect_classification: format!("Parameter({})", param.status.as_str()),
+            });
+        }
+
+        sink.record(LawTraceEvent {
+            event: "audit_m0_edition_rows",
+            world: "law-pure".to_owned(),
+            edition_id: edition.id.as_str().to_owned(),
+            jurisdiction: edition.jurisdiction.as_str().to_owned(),
+            topic: edition.topic.as_str().to_owned(),
+            verification: ver_label.to_owned(),
+            digest: ed_digest,
+            outcome: format!(
+                "Audited(aspects={},params={})",
+                edition.aspects.len(),
+                edition.params.all_rows().count()
+            ),
+            refusal_code: None,
+            exit_code: Some(0),
+            fix: None,
+        });
+    }
+
+    let audit_digest = Digest32::from_bytes(hasher.finalize().0);
+    Ok(EditionRowsAuditReport {
+        editions_checked: editions.len(),
+        total_rows: rows.len(),
+        aspect_rows,
+        param_rows,
+        verified_editions_count,
+        rows,
+        audit_digest,
+    })
+}
+
+/// Build the canonical M0 `US-TX` Assumed `holding` edition (`US-TX-HOLDING-2026-ASSUMED`)
+/// from the primary BD-005 statute fetch (`OPEN-LAW-1`, `BD-063`, `ODR-06`).
+///
+/// Labelled `Assumed` (NEVER `Verified`): encodes the 4 `Read` holding statutory rows
+/// (`HS §716.0035`, `OC §651.456(1)-(3)`, `OC §651.457(a)(1)-(4)` 3h embalming effort, and
+/// `HS ch. 193` scan) while keeping the 2 `Unread` TAC rules (`25 TAC §181.4` and
+/// `22 TAC Part 10 Chs. 201 & 203`) strictly `Indeterminate(SourceUnread)` (never a default).
+pub fn build_tx_assumed_holding_edition() -> Result<Edition, LawRefusal> {
+    let eff_from = CivilDate::new(2026, 1, 1).map_err(|e| LawRefusal::FormatError {
+        rule: "tx_holding.date",
+        detail: e.to_string(),
+    })?;
+    let verified_to = CivilDate::new(2026, 12, 31).map_err(|e| LawRefusal::FormatError {
+        rule: "tx_holding.date",
+        detail: e.to_string(),
+    })?;
+    let fetched = CivilDate::new(2026, 11, 30).map_err(|e| LawRefusal::FormatError {
+        rule: "tx_holding.date",
+        detail: e.to_string(),
+    })?;
+    let effective = CivilInterval::open_from(eff_from);
+
+    let mut params = ExactParameters::new();
+    params.insert(ExactParameter {
+        name: "embalming_contact_effort_min_hours".to_owned(),
+        value: ExactParamValue::Integer(3),
+        unit: "hours".to_owned(),
+        provision: "Tex. Occ. Code §651.457(a)(2)(B) (documented reasonable effort over at least 3 hours to obtain embalming permission)".to_owned(),
+        effective,
+        source_url: TX_OC_651_SOURCE_URL.to_owned(),
+        retrieved: fetched,
+        status: ParameterStatus::Active,
+    })?;
+
+    let mut aspects = BTreeMap::new();
+    aspects.insert(
+        "holding_custody_acceptance".to_owned(),
+        RuleAspect::Reserved {
+            reference: ReservedActRef::parse("CaseAccepted")?,
+        },
+    );
+    aspects.insert(
+        "holding_embalming_authorization".to_owned(),
+        RuleAspect::Reserved {
+            reference: ReservedActRef::parse("EmbalmingAuthorization")?,
+        },
+    );
+    aspects.insert(
+        "holding_embalming_performed".to_owned(),
+        RuleAspect::Reserved {
+            reference: ReservedActRef::parse("EmbalmingPerformed")?,
+        },
+    );
+    aspects.insert(
+        "holding_clock_25_tac_181_4".to_owned(),
+        RuleAspect::Indeterminate {
+            reason: CoverageGap::SourceUnread,
+        },
+    );
+    aspects.insert(
+        "tfsc_custody_rules_22_tac_201_203".to_owned(),
+        RuleAspect::Indeterminate {
+            reason: CoverageGap::SourceUnread,
+        },
+    );
+
+    let sources = NonEmpty::new(vec![
+        SourceCitation {
+            citation: "Tex. Health & Safety Code ch. 716".to_owned(),
+            section: "Sec. 716.0035 (crematory acceptance for refrigeration prior to cremation authorization)".to_owned(),
+            anchor: "OPEN-LAW-1".to_owned(),
+            source_url: TX_HS_716_SOURCE_URL.to_owned(),
+            source_hash: Digest32::from_hex(TX_HS_716_CAS_BLAKE3).map_err(|e| {
+                LawRefusal::FormatError {
+                    rule: "tx_holding.source_hash",
+                    detail: e.to_string(),
+                }
+            })?,
+            fetched,
+        },
+        SourceCitation {
+            citation: "Tex. Occ. Code ch. 651".to_owned(),
+            section: "Secs. 651.456(1)-(3), 651.457(a)(1)-(4) (custody permission, prompt surrender, storage enforcement, 3-hour embalming contact effort)".to_owned(),
+            anchor: "OPEN-LAW-1".to_owned(),
+            source_url: TX_OC_651_SOURCE_URL.to_owned(),
+            source_hash: Digest32::from_hex(TX_OC_651_CAS_BLAKE3).map_err(|e| {
+                LawRefusal::FormatError {
+                    rule: "tx_holding.source_hash",
+                    detail: e.to_string(),
+                }
+            })?,
+            fetched,
+        },
+        SourceCitation {
+            citation: "Tex. Health & Safety Code ch. 193".to_owned(),
+            section: "Secs. 193.0025, 193.008 (full-chapter scan confirming holding clock resides in unread 25 TAC Sec. 181.4)".to_owned(),
+            anchor: "OPEN-LAW-1".to_owned(),
+            source_url: TX_HS_193_SOURCE_URL.to_owned(),
+            source_hash: Digest32::from_hex(TX_HS_193_CAS_BLAKE3).map_err(|e| {
+                LawRefusal::FormatError {
+                    rule: "tx_holding.source_hash",
+                    detail: e.to_string(),
+                }
+            })?,
+            fetched,
+        },
+    ])
+    .expect("non-empty TX holding sources");
+
+    Ok(Edition {
+        id: EditionId::mint(TX_HOLDING_EDITION_ID).map_err(|e| LawRefusal::FormatError {
+            rule: "tx_holding.id",
+            detail: e.to_string(),
+        })?,
+        jurisdiction: Jurisdiction::parse("US-TX").map_err(|e| LawRefusal::FormatError {
+            rule: "tx_holding.jur",
+            detail: e.to_string(),
+        })?,
+        topic: LawTopic::parse("holding")?,
+        effective,
+        verified_to,
+        sources,
+        verification: VerificationState::Assumed,
+        status: EditionStatus::InForce,
+        supersedes: None,
+        kernel: None,
+        aggregation: AggregationGrain::PerContract,
+        rounding_sites: BTreeMap::new(),
+        aspects,
+        params,
+        kats: Vec::new(),
+        clock: Some(ClockSemanticsSpec {
+            reading: None,
+            day_count: None,
+            start_event: "death_or_custody_acceptance".to_owned(),
+            cutoff_comparator: None,
+            continuity_rule: None,
+        }),
+        threshold: Some(ThresholdBinding {
+            measurand: "cooler_air_temperature".to_owned(),
+            measurement_location: "refrigeration_unit_interior_ambient_sensor".to_owned(),
+        }),
+    })
+}
+
+/// Build the canonical M0 `US-TX` Synthetic `waiting` edition (`US-TX-WAITING-2026-SYNTH`)
+/// from the primary BD-005 statute fetch (`Tex. Health & Safety Code §716.004(a)-(b)`,
+/// `OPEN-LAW-1`, `OPEN-TIME-2`, `BD-063`, `ODR-06`).
+///
+/// Labelled `Synthetic` (NEVER `Verified`): encodes the statutory 48-hour mandatory cremation
+/// waiting period and written JP/ME/court waiver while keeping hard clock-cutoff evaluation
+/// `Indeterminate(ClockSemanticsUnread)` until `OPEN-TIME-2` semantics are verified.
+pub fn build_tx_synthetic_waiting_edition() -> Result<Edition, LawRefusal> {
+    let eff_from = CivilDate::new(2026, 1, 1).map_err(|e| LawRefusal::FormatError {
+        rule: "tx_waiting.date",
+        detail: e.to_string(),
+    })?;
+    let verified_to = CivilDate::new(2026, 12, 31).map_err(|e| LawRefusal::FormatError {
+        rule: "tx_waiting.date",
+        detail: e.to_string(),
+    })?;
+    let fetched = CivilDate::new(2026, 11, 30).map_err(|e| LawRefusal::FormatError {
+        rule: "tx_waiting.date",
+        detail: e.to_string(),
+    })?;
+    let effective = CivilInterval::open_from(eff_from);
+
+    let mut params = ExactParameters::new();
+    params.insert(ExactParameter {
+        name: "cremation_waiting_period_hours".to_owned(),
+        value: ExactParamValue::Integer(48),
+        unit: "hours".to_owned(),
+        provision: "Tex. Health & Safety Code §716.004(a)-(b) (48 hours from time of death on death certificate unless written JP/ME/court waiver)".to_owned(),
+        effective,
+        source_url: TX_HS_716_SOURCE_URL.to_owned(),
+        retrieved: fetched,
+        status: ParameterStatus::Active,
+    })?;
+
+    let mut aspects = BTreeMap::new();
+    aspects.insert(
+        "waiting_period_clock_cutoff".to_owned(),
+        RuleAspect::Indeterminate {
+            reason: CoverageGap::ClockSemanticsUnread,
+        },
+    );
+    aspects.insert(
+        "waiting_period_waiver_and_release".to_owned(),
+        RuleAspect::Reserved {
+            reference: ReservedActRef::parse("DispositionReleased")?,
+        },
+    );
+
+    let sources = NonEmpty::singleton(SourceCitation {
+        citation: "Tex. Health & Safety Code ch. 716".to_owned(),
+        section: "Sec. 716.004(a)-(b) (mandatory 48-hour cremation waiting period and written JP/ME/court waiver)".to_owned(),
+        anchor: "OPEN-LAW-1".to_owned(),
+        source_url: TX_HS_716_SOURCE_URL.to_owned(),
+        source_hash: Digest32::from_hex(TX_HS_716_CAS_BLAKE3).map_err(|e| {
+            LawRefusal::FormatError {
+                rule: "tx_waiting.source_hash",
+                detail: e.to_string(),
+            }
+        })?,
+        fetched,
+    });
+
+    Ok(Edition {
+        id: EditionId::mint(TX_WAITING_EDITION_ID).map_err(|e| LawRefusal::FormatError {
+            rule: "tx_waiting.id",
+            detail: e.to_string(),
+        })?,
+        jurisdiction: Jurisdiction::parse("US-TX").map_err(|e| LawRefusal::FormatError {
+            rule: "tx_waiting.jur",
+            detail: e.to_string(),
+        })?,
+        topic: LawTopic::parse("waiting")?,
+        effective,
+        verified_to,
+        sources,
+        verification: VerificationState::Synthetic,
+        status: EditionStatus::InForce,
+        supersedes: None,
+        kernel: None,
+        aggregation: AggregationGrain::PerContract,
+        rounding_sites: BTreeMap::new(),
+        aspects,
+        params,
+        kats: Vec::new(),
+        clock: Some(ClockSemanticsSpec {
+            reading: None,
+            day_count: None,
+            start_event: "death_certificate_time_of_death".to_owned(),
+            cutoff_comparator: None,
+            continuity_rule: None,
+        }),
+        threshold: None,
+    })
+}
+
+/// Build the canonical M0 `US-TX` Synthetic `signers` edition (`US-TX-SIGNERS-2026-SYNTH`)
+/// from the primary BD-005 statute fetch (`Tex. Health & Safety Code §§711.002, 716.001(1),
+/// 716.051-716.054, 716.201`; `Tex. Occ. Code §§651.401, 651.460(a)(6), 651.461`; `OPEN-LAW-1`,
+/// `BD-063`, `ODR-06`).
+///
+/// Labelled `Synthetic` (NEVER `Verified`): encodes the 7-tier priority order, 6-day notice /
+/// 10-day death forfeiture limits, 11-item cremation authorization form, 121st-day unclaimed-remains
+/// notice, and routes signer verification, consent capture, and dispute stays to L2 reserved acts.
+pub fn build_tx_synthetic_signers_edition() -> Result<Edition, LawRefusal> {
+    let eff_from = CivilDate::new(2026, 1, 1).map_err(|e| LawRefusal::FormatError {
+        rule: "tx_signers.date",
+        detail: e.to_string(),
+    })?;
+    let verified_to = CivilDate::new(2026, 12, 31).map_err(|e| LawRefusal::FormatError {
+        rule: "tx_signers.date",
+        detail: e.to_string(),
+    })?;
+    let fetched = CivilDate::new(2026, 11, 30).map_err(|e| LawRefusal::FormatError {
+        rule: "tx_signers.date",
+        detail: e.to_string(),
+    })?;
+    let effective = CivilInterval::open_from(eff_from);
+
+    let mut params = ExactParameters::new();
+    params.insert(ExactParameter {
+        name: "signer_priority_tiers_count".to_owned(),
+        value: ExactParamValue::Integer(7),
+        unit: "tiers".to_owned(),
+        provision: "Tex. Health & Safety Code §711.002(a)(1)-(7) (7-tier statutory authorizing-agent priority order)".to_owned(),
+        effective,
+        source_url: TX_HS_711_SOURCE_URL.to_owned(),
+        retrieved: fetched,
+        status: ParameterStatus::Active,
+    })?;
+    params.insert(ExactParameter {
+        name: "signer_forfeiture_after_notice_days".to_owned(),
+        value: ExactParamValue::Integer(6),
+        unit: "days".to_owned(),
+        provision: "Tex. Health & Safety Code §711.002(a-1) (forfeiture before 6th day after notice of decedent's death)".to_owned(),
+        effective,
+        source_url: TX_HS_711_SOURCE_URL.to_owned(),
+        retrieved: fetched,
+        status: ParameterStatus::Active,
+    })?;
+    params.insert(ExactParameter {
+        name: "signer_forfeiture_after_death_days".to_owned(),
+        value: ExactParamValue::Integer(10),
+        unit: "days".to_owned(),
+        provision: "Tex. Health & Safety Code §711.002(a-1) (forfeiture before 10th day after date of decedent's death)".to_owned(),
+        effective,
+        source_url: TX_HS_711_SOURCE_URL.to_owned(),
+        retrieved: fetched,
+        status: ParameterStatus::Active,
+    })?;
+    params.insert(ExactParameter {
+        name: "cremation_auth_required_items_count".to_owned(),
+        value: ExactParamValue::Integer(11),
+        unit: "items".to_owned(),
+        provision: "Tex. Health & Safety Code §716.052(a) (11 required statutory cremation authorization form items)".to_owned(),
+        effective,
+        source_url: TX_HS_716_SOURCE_URL.to_owned(),
+        retrieved: fetched,
+        status: ParameterStatus::Active,
+    })?;
+    params.insert(ExactParameter {
+        name: "unclaimed_cremated_remains_notice_day".to_owned(),
+        value: ExactParamValue::Integer(121),
+        unit: "days".to_owned(),
+        provision: "Tex. Health & Safety Code §716.052(a)(8) (121st-day unclaimed cremated remains statutory notice)".to_owned(),
+        effective,
+        source_url: TX_HS_716_SOURCE_URL.to_owned(),
+        retrieved: fetched,
+        status: ParameterStatus::Active,
+    })?;
+
+    let mut aspects = BTreeMap::new();
+    aspects.insert(
+        "authorizing_agent_verification".to_owned(),
+        RuleAspect::Reserved {
+            reference: ReservedActRef::parse("AuthorizationVerified")?,
+        },
+    );
+    aspects.insert(
+        "authorizing_agent_consent".to_owned(),
+        RuleAspect::Reserved {
+            reference: ReservedActRef::parse("ConsentCapture")?,
+        },
+    );
+    aspects.insert(
+        "authorizing_agent_dispute_resolution".to_owned(),
+        RuleAspect::Reserved {
+            reference: ReservedActRef::parse("ObjectionResolved")?,
+        },
+    );
+
+    let sources = NonEmpty::new(vec![
+        SourceCitation {
+            citation: "Tex. Health & Safety Code ch. 711".to_owned(),
+            section: "Sec. 711.002(a)-(l-2) (7-tier priority, 6-day/10-day forfeiture, probate dispute stay, Ch. 19 homicide/protective-order disqualification)".to_owned(),
+            anchor: "OPEN-LAW-1".to_owned(),
+            source_url: TX_HS_711_SOURCE_URL.to_owned(),
+            source_hash: Digest32::from_hex(TX_HS_711_CAS_BLAKE3).map_err(|e| {
+                LawRefusal::FormatError {
+                    rule: "tx_signers.source_hash",
+                    detail: e.to_string(),
+                }
+            })?,
+            fetched,
+        },
+        SourceCitation {
+            citation: "Tex. Health & Safety Code ch. 716".to_owned(),
+            section: "Secs. 716.001(1), 716.051-716.054, 716.201 (11-item cremation authorization form, funeral director countersignature, notarized delegation, cremation dispute stay)".to_owned(),
+            anchor: "OPEN-LAW-1".to_owned(),
+            source_url: TX_HS_716_SOURCE_URL.to_owned(),
+            source_hash: Digest32::from_hex(TX_HS_716_CAS_BLAKE3).map_err(|e| {
+                LawRefusal::FormatError {
+                    rule: "tx_signers.source_hash",
+                    detail: e.to_string(),
+                }
+            })?,
+            fetched,
+        },
+        SourceCitation {
+            citation: "Tex. Occ. Code ch. 651".to_owned(),
+            section: "Secs. 651.401, 651.460(a)(6), 651.461 (first call linkage to Sec. 711.002, Sec. 711.002(l) violation prohibition, reliance defense)".to_owned(),
+            anchor: "OPEN-LAW-1".to_owned(),
+            source_url: TX_OC_651_SOURCE_URL.to_owned(),
+            source_hash: Digest32::from_hex(TX_OC_651_CAS_BLAKE3).map_err(|e| {
+                LawRefusal::FormatError {
+                    rule: "tx_signers.source_hash",
+                    detail: e.to_string(),
+                }
+            })?,
+            fetched,
+        },
+    ])
+    .expect("non-empty TX signers sources");
+
+    Ok(Edition {
+        id: EditionId::mint(TX_SIGNERS_EDITION_ID).map_err(|e| LawRefusal::FormatError {
+            rule: "tx_signers.id",
+            detail: e.to_string(),
+        })?,
+        jurisdiction: Jurisdiction::parse("US-TX").map_err(|e| LawRefusal::FormatError {
+            rule: "tx_signers.jur",
+            detail: e.to_string(),
+        })?,
+        topic: LawTopic::parse("signers")?,
+        effective,
+        verified_to,
+        sources,
+        verification: VerificationState::Synthetic,
+        status: EditionStatus::InForce,
+        supersedes: None,
+        kernel: None,
+        aggregation: AggregationGrain::PerContract,
+        rounding_sites: BTreeMap::new(),
+        aspects,
+        params,
+        kats: Vec::new(),
+        clock: None,
+        threshold: None,
+    })
 }
 
 /// Deterministic display/JSON card produced by `rules show` (§24.7).
@@ -2689,13 +3660,31 @@ fn parse_sources(
             });
         }
         let section = req_str(t, &ctx, "section", "fmt_edition.sources.section")?;
+        if section.trim().is_empty() {
+            return Err(LawRefusal::FormatError {
+                rule: "fmt_edition.sources.section",
+                detail: format!("{ctx}.section must be non-empty"),
+            });
+        }
         let anchor = req_str(t, &ctx, "anchor", "fmt_edition.sources.anchor")?;
         let source_url = req_str(t, &ctx, "source_url", "fmt_edition.sources.source_url")?;
+        if source_url.trim().is_empty() {
+            return Err(LawRefusal::FormatError {
+                rule: "fmt_edition.sources.source_url",
+                detail: format!("{ctx}.source_url must be non-empty"),
+            });
+        }
         let hash_s = req_str(t, &ctx, "source_hash", "fmt_edition.sources.source_hash")?;
         let source_hash = Digest32::from_hex(&hash_s).map_err(|e| LawRefusal::FormatError {
             rule: "fmt_edition.sources.source_hash",
             detail: format!("{ctx}.source_hash invalid BLAKE3 hex '{hash_s}': {e}"),
         })?;
+        if source_hash == Digest32::from_bytes([0u8; 32]) {
+            return Err(LawRefusal::FormatError {
+                rule: "fmt_edition.sources.source_hash",
+                detail: format!("{ctx}.source_hash cannot be all-zero"),
+            });
+        }
         let fetched_s = req_str(t, &ctx, "fetched", "fmt_edition.sources.fetched")?;
         let fetched = parse_civil_date(&fetched_s, "fmt_edition.sources.fetched")?;
         out.push(SourceCitation {
@@ -3605,5 +4594,434 @@ source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
         let err_ov = decode_fmt_edition_1(&dup_param)
             .expect_err("overlapping active parameter periods must refuse 116");
         assert_eq!(err_ov.code(), 116);
+    }
+
+    #[test]
+    fn distinct_review_refuses_same_person() {
+        use fdcare_core::ids::{RoleId, TenantId};
+
+        // Two DIFFERENT HumanRoleKeys (distinct RoleId AND distinct TenantId) that resolve
+        // to the SAME HumanId MUST still be refused with 318 (exit 7): SoD compares HumanId,
+        // never HumanRoleKey!
+        let curator_role_key = HumanRoleKey {
+            human: HumanId::mint(42),
+            role: RoleId::mint("law-curator").unwrap(),
+            tenant: TenantId::mint("T-TX-01").unwrap(),
+        };
+        let verifier_role_key_same_person = HumanRoleKey {
+            human: HumanId::mint(42),
+            role: RoleId::mint("law-verifier").unwrap(),
+            tenant: TenantId::mint("T-TX-02").unwrap(),
+        };
+        assert_ne!(
+            curator_role_key, verifier_role_key_same_person,
+            "role keys differ by role and tenant while sharing HumanId"
+        );
+
+        let same_person_err = DistinctReview::from_role_keys(
+            &curator_role_key,
+            &verifier_role_key_same_person,
+            VerifierBasis::Counsel,
+            CoiDeclarationRef::parse("COI-TX-2026-01").unwrap(),
+            Digest32::blake3(b"tx-hs-716"),
+            DcInstant::from_micros(1_800_000_000_000_000),
+        )
+        .expect_err("same HumanId across different HumanRoleKeys must refuse 318");
+        assert_eq!(same_person_err.code(), 318);
+        assert_eq!(same_person_err.exit_code(), 7);
+
+        // Direct HumanId path also refuses same person.
+        let direct_err = DistinctReview::new(
+            HumanId::mint(42),
+            HumanId::mint(42),
+            VerifierBasis::Licensee(Jurisdiction::parse("US-TX").unwrap()),
+            CoiDeclarationRef::parse("COI-TX-2026-01").unwrap(),
+            Digest32::blake3(b"tx-hs-716"),
+            DcInstant::from_micros(1_800_000_000_000_000),
+        )
+        .expect_err("same HumanId directly must refuse 318");
+        assert_eq!(direct_err.code(), 318);
+        assert_eq!(direct_err.exit_code(), 7);
+
+        // Two DISTINCT HumanIds succeed even when sharing the exact same RoleId and TenantId.
+        let verifier_role_key_other_person = HumanRoleKey {
+            human: HumanId::mint(99),
+            role: RoleId::mint("law-curator").unwrap(),
+            tenant: TenantId::mint("T-TX-01").unwrap(),
+        };
+        let ok = DistinctReview::from_role_keys(
+            &curator_role_key,
+            &verifier_role_key_other_person,
+            VerifierBasis::Counsel,
+            CoiDeclarationRef::parse("COI-TX-2026-02").unwrap(),
+            Digest32::blake3(b"tx-hs-716"),
+            DcInstant::from_micros(1_800_000_000_000_000),
+        )
+        .expect("distinct HumanIds must construct DistinctReview");
+        assert_eq!(ok.curator(), HumanId::mint(42));
+        assert_eq!(ok.verifier(), HumanId::mint(99));
+        let verified = VerificationState::Verified(ok);
+        assert!(verified.is_verified());
+        assert_eq!(verified.label(), "Verified");
+    }
+
+    #[test]
+    fn no_path_to_verified_without_distinctreview() {
+        // Compile-fail proof anchor is live and backed by 4 pinned compile_fail doctests
+        // (E0451 struct literal, E0308 bare HumanId, E0308 HumanRoleKey, E0616 field mutation).
+        assert!(
+            super::no_path_to_verified_without_distinctreview()
+                .contains("DistinctReview::from_role_keys")
+        );
+
+        let ed = build_tx_synthetic_waiting_edition().expect("waiting edition");
+        let valid = encode_fmt_edition_1(&ed).expect("encode waiting");
+
+        let restamp = |mutated: &str| -> String {
+            let doc = parse_toml(mutated).expect("valid TOML");
+            let new_dig = canonical_digest(&doc).to_hex();
+            let mut out = String::new();
+            for line in mutated.lines() {
+                if line.starts_with("digest = ") {
+                    out.push_str(&format!("digest = \"{new_dig}\"\n"));
+                } else {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+            out
+        };
+
+        // 1. Wire-format bypass: verification = "Verified" with no [review] -> rejected.
+        let no_review = restamp(&valid.replace(
+            "verification = \"Synthetic\"",
+            "verification = \"Verified\"",
+        ));
+        assert!(matches!(
+            decode_fmt_edition_1(&no_review),
+            Err(LawRefusal::FormatError {
+                rule: "fmt_edition.review.missing",
+                ..
+            })
+        ));
+
+        // 2. Wire-format bypass: verification = "Verified" with curator == verifier -> 318.
+        let self_review = restamp(&format!(
+            "{}\n[review]\nbasis = \"Counsel\"\ncoi = \"COI-TX-1\"\ncurator = 77\nread_digest = \"{TX_HS_716_CAS_BLAKE3}\"\nverified_at_us = 1000\nverifier = 77\n",
+            valid.replace(
+                "verification = \"Synthetic\"",
+                "verification = \"Verified\""
+            )
+        ));
+        let err_sod = decode_fmt_edition_1(&self_review).expect_err("self-review refused 318");
+        assert_eq!(err_sod.code(), 318);
+        assert_eq!(err_sod.exit_code(), 7);
+
+        // 3. Wire-format bypass: all-zero read_digest -> rejected.
+        let zero_digest = restamp(&format!(
+            "{}\n[review]\nbasis = \"Counsel\"\ncoi = \"COI-TX-1\"\ncurator = 77\nread_digest = \"{}\"\nverified_at_us = 1000\nverifier = 88\n",
+            valid.replace(
+                "verification = \"Synthetic\"",
+                "verification = \"Verified\""
+            ),
+            "0".repeat(64),
+        ));
+        assert!(matches!(
+            decode_fmt_edition_1(&zero_digest),
+            Err(LawRefusal::FormatError {
+                rule: "fmt_edition.review.read_digest",
+                ..
+            })
+        ));
+
+        // 4. Direct constructor also refuses all-zero read_digest.
+        assert!(matches!(
+            DistinctReview::new(
+                HumanId::mint(1),
+                HumanId::mint(2),
+                VerifierBasis::Counsel,
+                CoiDeclarationRef::parse("COI-1").unwrap(),
+                Digest32::from_bytes([0u8; 32]),
+                DcInstant::from_micros(1),
+            ),
+            Err(LawRefusal::FormatError {
+                rule: "fmt_edition.review.read_digest",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn synthetic_never_admitted_to_shadow() {
+        let shadow = shadow_world();
+        let sim = sim_world();
+        let real = WorldRef::new(WorldKind::Real, WorldInstance::mint("W-REAL-TX-01").unwrap());
+        let mut sink = VecLawTraceSink::new();
+
+        // Check Synthetic, Assumed, and Unverified editions across all TX topics.
+        let mut unverified_ed = build_tx_synthetic_waiting_edition().unwrap();
+        unverified_ed.verification = VerificationState::Unverified {
+            curator: HumanId::mint(11),
+        };
+        let non_verified_editions = vec![
+            sample_edition("US-TX-PRENEED-2026-SYNTH", d(2026, 1, 1), None),
+            build_tx_assumed_holding_edition().unwrap(),
+            build_tx_synthetic_waiting_edition().unwrap(),
+            build_tx_synthetic_signers_edition().unwrap(),
+            unverified_ed,
+        ];
+
+        for ed in &non_verified_editions {
+            assert!(
+                !ed.verification.is_verified(),
+                "fixture '{}' must not be Verified",
+                ed.id.as_str()
+            );
+
+            // NEVER admitted in Shadow -> must return Indeterminate with verifier-route fix!
+            let sh = ed
+                .check_world_admission(&shadow, &mut sink)
+                .expect("Shadow yields Indeterminate (not panic)");
+            match sh {
+                WorldAdmission::Indeterminate { reason, fix } => {
+                    assert!(
+                        matches!(
+                            reason,
+                            CoverageGap::WorldNotAdmitted {
+                                world: WorldKind::Shadow,
+                                ..
+                            }
+                        ),
+                        "expected WorldNotAdmitted(Shadow), got {reason:?}"
+                    );
+                    assert!(fix.contains(VERIFIER_ROUTE_FIX_TEXT));
+                }
+                WorldAdmission::Admitted { verification_label } => {
+                    panic!(
+                        "{verification_label} edition '{}' must NEVER be admitted in Shadow",
+                        ed.id.as_str()
+                    );
+                }
+            }
+
+            // Admitted in Sim with its explicit non-Verified label.
+            let sm = ed.check_world_admission(&sim, &mut sink).unwrap();
+            assert_eq!(
+                sm,
+                WorldAdmission::Admitted {
+                    verification_label: ed.verification.label()
+                }
+            );
+
+            // Real is always closed (325).
+            let rl = ed
+                .check_world_admission(&real, &mut sink)
+                .expect_err("Real is closed");
+            assert_eq!(rl.code(), 325);
+            assert_eq!(rl.exit_code(), 7);
+        }
+
+        // Only Verified(DistinctReview) is admitted in Shadow (when InForce).
+        let mut verified_ed = build_tx_synthetic_waiting_edition().unwrap();
+        let review = DistinctReview::new(
+            HumanId::mint(10),
+            HumanId::mint(20),
+            VerifierBasis::Licensee(Jurisdiction::parse("US-TX").unwrap()),
+            CoiDeclarationRef::parse("COI-TX-99").unwrap(),
+            Digest32::from_hex(TX_HS_716_CAS_BLAKE3).unwrap(),
+            DcInstant::from_micros(1_800_000_000_000_000),
+        )
+        .unwrap();
+        verified_ed.verification = VerificationState::Verified(review);
+        assert_eq!(
+            verified_ed.check_world_admission(&shadow, &mut sink).unwrap(),
+            WorldAdmission::Admitted {
+                verification_label: "Verified"
+            }
+        );
+    }
+
+    #[test]
+    fn uncited_row_stays_indeterminate() {
+        let ed = sample_edition("US-TX-PRENEED-2026-SYNTH", d(2026, 1, 1), None);
+        let sim = sim_world();
+        let as_of = d(2026, 6, 15);
+        let ev = EvidenceRef::new(Digest32::blake3(b"tx-evidence-1")).unwrap();
+        let declared_computable = RuleAspect::Computable {
+            kernel: KernelId::parse("kernel-law-preneed-tx").unwrap(),
+            inputs: InputGrain::Contract,
+        };
+        let mut sink = VecLawTraceSink::new();
+        let valid_hash = Digest32::from_hex(
+            "cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf",
+        )
+        .unwrap();
+
+        let uncited_cases = vec![
+            // 1. Missing citation completely.
+            RowCitationInput {
+                row_id: "row-no-citation".to_owned(),
+                citation: None,
+                source_url: Some(
+                    "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm".to_owned(),
+                ),
+                source_hash: Some(valid_hash),
+                source_read: true,
+            },
+            // 2. Blank whitespace citation.
+            RowCitationInput {
+                row_id: "row-blank-citation".to_owned(),
+                citation: Some("   ".to_owned()),
+                source_url: Some(
+                    "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm".to_owned(),
+                ),
+                source_hash: Some(valid_hash),
+                source_read: true,
+            },
+            // 3. Missing source URL.
+            RowCitationInput {
+                row_id: "row-no-url".to_owned(),
+                citation: Some("Tex. Fin. Code §154.252".to_owned()),
+                source_url: None,
+                source_hash: Some(valid_hash),
+                source_read: true,
+            },
+            // 4. All-zero CAS digest.
+            RowCitationInput {
+                row_id: "row-zero-hash".to_owned(),
+                citation: Some("Tex. Fin. Code §154.252".to_owned()),
+                source_url: Some(
+                    "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm".to_owned(),
+                ),
+                source_hash: Some(Digest32::from_bytes([0u8; 32])),
+                source_read: true,
+            },
+            // 5. Primary source Unread (e.g. 25 TAC §181.4 or 7 TAC Ch. 25).
+            RowCitationInput {
+                row_id: "tx-holding-25-tac-181-4".to_owned(),
+                citation: Some("25 TAC Sec. 181.4".to_owned()),
+                source_url: Some(
+                    "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm".to_owned(),
+                ),
+                source_hash: Some(valid_hash),
+                source_read: false,
+            },
+            // 6. Hash not backed by any [[sources]] entry in the edition.
+            RowCitationInput {
+                row_id: "row-unbacked-hash".to_owned(),
+                citation: Some("Tex. Fin. Code §154.252".to_owned()),
+                source_url: Some(
+                    "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm".to_owned(),
+                ),
+                source_hash: Some(Digest32::blake3(b"not-in-edition-sources")),
+                source_read: true,
+            },
+        ];
+
+        for row in &uncited_cases {
+            let resolved = ed.resolve_row_aspect(row, &declared_computable, &mut sink);
+            assert_eq!(
+                resolved,
+                RuleAspect::Indeterminate {
+                    reason: CoverageGap::SourceUnread
+                },
+                "uncited row '{}' must stay Indeterminate(SourceUnread), never Computable or default",
+                row.row_id
+            );
+
+            // Even with predicate_passed=Some(true) and valid evidence in Sim, evaluation stays Indeterminate!
+            let outcome = ed
+                .evaluate_cited_row(
+                    &sim,
+                    as_of,
+                    row,
+                    &declared_computable,
+                    Some(true),
+                    Some(ev),
+                    &mut sink,
+                )
+                .expect("uncited row evaluates to Indeterminate");
+            assert!(
+                outcome.is_indeterminate() && !outcome.is_met() && !outcome.is_not_met(),
+                "uncited row '{}' must NEVER yield Met/NotMet",
+                row.row_id
+            );
+            assert_eq!(outcome.coverage_gap(), Some(&CoverageGap::SourceUnread));
+        }
+
+        // Control: a genuinely read, cited row backed by edition.sources resolves Computable -> Met in Sim.
+        let cited_row = RowCitationInput {
+            row_id: "tx-ch154-fi-154-trust".to_owned(),
+            citation: Some("Tex. Fin. Code Secs. 154.251-154.254".to_owned()),
+            source_url: Some("https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm".to_owned()),
+            source_hash: Some(valid_hash),
+            source_read: true,
+        };
+        assert_eq!(
+            ed.resolve_row_aspect(&cited_row, &declared_computable, &mut sink),
+            declared_computable
+        );
+        let met = ed
+            .evaluate_cited_row(
+                &sim,
+                as_of,
+                &cited_row,
+                &declared_computable,
+                Some(true),
+                Some(ev),
+                &mut sink,
+            )
+            .expect("cited row evaluates");
+        assert!(met.is_met());
+    }
+
+    #[test]
+    fn tx_holding_waiting_signers_editions_roundtrip_and_audit_m0() {
+        let holding = build_tx_assumed_holding_edition().expect("build TX holding edition");
+        let waiting = build_tx_synthetic_waiting_edition().expect("build TX waiting edition");
+        let signers = build_tx_synthetic_signers_edition().expect("build TX signers edition");
+
+        assert_eq!(holding.verification, VerificationState::Assumed);
+        assert_eq!(waiting.verification, VerificationState::Synthetic);
+        assert_eq!(signers.verification, VerificationState::Synthetic);
+
+        // Round-trip encode -> decode -> re-encode byte-identically for all three editions.
+        for ed in [&holding, &waiting, &signers] {
+            let enc1 = encode_fmt_edition_1(ed).expect("encode FMT-EDITION-1");
+            let dec = decode_fmt_edition_1(&enc1).expect("decode FMT-EDITION-1");
+            assert_eq!(&dec, ed);
+            assert_eq!(encode_fmt_edition_1(&dec).unwrap(), enc1);
+        }
+
+        // Audit all three under M0 forbid_verified=true -> passes with 0 Verified editions.
+        let mut sink = VecLawTraceSink::new();
+        let report = audit_m0_edition_rows(&[holding.clone(), waiting.clone(), signers], true, &mut sink)
+            .expect("M0 audit passes on Assumed/Synthetic TX editions");
+        assert_eq!(report.editions_checked, 3);
+        assert_eq!(report.verified_editions_count, 0);
+        assert_eq!(report.aspect_rows, 10); // 5 holding + 2 waiting + 3 signers
+        assert_eq!(report.param_rows, 7); // 1 holding + 1 waiting + 5 signers
+        assert_eq!(report.total_rows, 17);
+
+        // Planted Verified edition at M0 MUST be refused by audit_m0_edition_rows!
+        let mut planted_verified = waiting;
+        planted_verified.verification = VerificationState::Verified(
+            DistinctReview::new(
+                HumanId::mint(1),
+                HumanId::mint(2),
+                VerifierBasis::Counsel,
+                CoiDeclarationRef::parse("COI-1").unwrap(),
+                Digest32::from_hex(TX_HS_716_CAS_BLAKE3).unwrap(),
+                DcInstant::from_micros(100),
+            )
+            .unwrap(),
+        );
+        assert!(matches!(
+            audit_m0_edition_rows(&[planted_verified], true, &mut sink),
+            Err(LawRefusal::FormatError {
+                rule: "audit_tx_rows.verified_forbidden_at_m0",
+                ..
+            })
+        ));
     }
 }

@@ -1,0 +1,86 @@
+aggregation = "PerContract"
+id = "US-TX-HOLDING-2026-ASSUMED"
+jurisdiction = "US-TX"
+topic = "holding"
+verification = "Assumed"
+verified_to = "2026-12-31"
+
+[[aspects]]
+kind = "Indeterminate"
+name = "holding_clock_25_tac_181_4"
+reason = "SourceUnread"
+
+[[aspects]]
+kind = "Reserved"
+name = "holding_custody_acceptance"
+reference = "CaseAccepted"
+
+[[aspects]]
+kind = "Reserved"
+name = "holding_embalming_authorization"
+reference = "EmbalmingAuthorization"
+
+[[aspects]]
+kind = "Reserved"
+name = "holding_embalming_performed"
+reference = "EmbalmingPerformed"
+
+[[aspects]]
+kind = "Indeterminate"
+name = "tfsc_custody_rules_22_tac_201_203"
+reason = "SourceUnread"
+
+[clock]
+start_event = "death_or_custody_acceptance"
+
+[effective]
+from = "2026-01-01"
+
+[meta]
+digest = "34891728b3595372e88ea455608a8d0ec1a2fc21120d5d0106a6f996cf5e3147"
+edit = "generated"
+format = "FMT-EDITION-1"
+owner = "§24.4"
+schema = "fdcare.edition/1"
+
+[[params]]
+effective_from = "2026-01-01"
+name = "embalming_contact_effort_min_hours"
+provision = "Tex. Occ. Code §651.457(a)(2)(B) (documented reasonable effort over at least 3 hours to obtain embalming permission)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm"
+status = "active"
+unit = "hours"
+value = 3
+value_kind = "integer"
+
+[[sources]]
+anchor = "OPEN-LAW-1"
+citation = "Tex. Health & Safety Code ch. 716"
+fetched = "2026-11-30"
+section = "Sec. 716.0035 (crematory acceptance for refrigeration prior to cremation authorization)"
+source_hash = "0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+
+[[sources]]
+anchor = "OPEN-LAW-1"
+citation = "Tex. Occ. Code ch. 651"
+fetched = "2026-11-30"
+section = "Secs. 651.456(1)-(3), 651.457(a)(1)-(4) (custody permission, prompt surrender, storage enforcement, 3-hour embalming contact effort)"
+source_hash = "2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a"
+source_url = "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm"
+
+[[sources]]
+anchor = "OPEN-LAW-1"
+citation = "Tex. Health & Safety Code ch. 193"
+fetched = "2026-11-30"
+section = "Secs. 193.0025, 193.008 (full-chapter scan confirming holding clock resides in unread 25 TAC Sec. 181.4)"
+source_hash = "78837bda1cd18d106a3bd71486e622ef67b8b30b6ec3901da821fa744d0eb5bb"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.193.htm"
+
+[status]
+kind = "InForce"
+
+[threshold]
+measurand = "cooler_air_temperature"
+measurement_location = "refrigeration_unit_interior_ambient_sensor"

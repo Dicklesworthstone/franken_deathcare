@@ -35,17 +35,26 @@ fn e2e_law_coverage_and_gate_reserved_01_live_registries_and_planted_negatives()
     fs::create_dir_all(&log_dir).expect("create target/test-logs");
     let log_path = log_dir.join("law-coverage.jsonl");
 
-    let tx_raw = fs::read_to_string(
-        root.join("registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml"),
-    )
-    .expect("read live TX Synthetic edition");
+    let tx_paths = [
+        "registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml",
+        "registries/editions/US-TX/holding/tx-holding-2026-assumed.toml",
+        "registries/editions/US-TX/waiting/tx-waiting-2026-synth.toml",
+        "registries/editions/US-TX/signers/tx-signers-2026-synth.toml",
+    ];
+    let mut tx_editions = Vec::with_capacity(tx_paths.len());
+    for rel in tx_paths {
+        let raw = fs::read_to_string(root.join(rel))
+            .unwrap_or_else(|e| panic!("read live TX edition {rel}: {e}"));
+        let ed = decode_fmt_edition_1(&raw)
+            .unwrap_or_else(|e| panic!("decode live TX edition {rel}: {e}"));
+        tx_editions.push(ed);
+    }
     let acts_raw = fs::read_to_string(root.join("registries/reserved_acts.toml"))
         .expect("read live registries/reserved_acts.toml");
     let il_raw = fs::read_to_string(root.join("registries/interlocks.toml"))
         .expect("read live registries/interlocks.toml");
 
-    let tx_ed = decode_fmt_edition_1(&tx_raw).expect("decode live TX edition");
-    let editions = EditionSet::from_editions(vec![tx_ed]).expect("EditionSet");
+    let editions = EditionSet::from_editions(tx_editions).expect("EditionSet");
 
     let mut trace = VecLawTraceSink::new();
     let audit = ReservedLawRegistry::validate_m0_gate(&acts_raw, &il_raw, &mut trace)
@@ -65,7 +74,7 @@ fn e2e_law_coverage_and_gate_reserved_01_live_registries_and_planted_negatives()
         ReservedLawRegistry::from_toml(&acts_raw, &il_raw).expect("load ReservedLawRegistry");
     let map = CoverageMap::build_from_registries(&editions, &reserved, &mut trace)
         .expect("build live CoverageMap from registries");
-    assert_eq!(map.len(), 54);
+    assert_eq!(map.len(), 65);
 
     // 1. Published `registries/coverage.toml` must match deterministic generation byte-for-byte.
     let cov_path = root.join("registries/coverage.toml");

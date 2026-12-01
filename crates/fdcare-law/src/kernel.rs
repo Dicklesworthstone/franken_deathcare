@@ -32,7 +32,9 @@ use crate::edition::{
     AggregationGrain, CivilInterval, CoverageGap, Edition, EditionStatus, ExactParamValue,
     ExactParameter, ExactParameters, InputGrain, Jurisdiction, KatRef, LawRefusal, LawTopic,
     LawTraceEvent, LawTraceSink, NonEmpty, NullLawTraceSink, ParameterStatus, ReservedActRef,
-    RuleAspect, SourceCitation, VERIFIER_ROUTE_FIX_TEXT, VerificationState, WorldAdmission,
+    RuleAspect, SourceCitation, TX_OC_154_CAS_BLAKE3, TX_OC_154_SOURCE_URL,
+    VERIFIER_ROUTE_FIX_TEXT, VerificationState, WorldAdmission, build_tx_assumed_holding_edition,
+    build_tx_synthetic_signers_edition, build_tx_synthetic_waiting_edition,
     edition_canonical_digest, format_world_id,
 };
 
@@ -60,6 +62,8 @@ pub const PARAM_DEPOSIT_WITHIN_DAYS: &str = "deposit_within_days";
 pub const PARAM_PURCHASER_CANCEL_EARNINGS_SHARE: &str = "purchaser_cancel_earnings_share";
 pub const PARAM_FIRST_YEAR_REFUND_FLOOR_RATE: &str = "first_year_refund_floor_rate";
 pub const PARAM_SELLER_SOLICITED_EARNINGS_SHARE: &str = "seller_solicited_earnings_share";
+pub const PARAM_CANCELLATION_PAYOUT_WITHIN_DAYS: &str = "cancellation_payout_within_days";
+pub const PARAM_INSURANCE_FACE_EXCESS_CAP_RATE: &str = "insurance_face_excess_cap_rate";
 
 // Registered rounding site names in the edition.
 pub const SITE_RETENTION_CAP: &str = "retention_cap";
@@ -856,6 +860,23 @@ pub fn build_tx_synthetic_preneed_edition(ctl: &mut KernelCtl<'_>) -> Result<Edi
         1,
         "Tex. Fin. Code §154.155(e) (seller-solicited cancellation refunds all paid + all earnings)",
     )?;
+    params.insert(ExactParameter {
+        name: PARAM_CANCELLATION_PAYOUT_WITHIN_DAYS.to_owned(),
+        value: ExactParamValue::Integer(30),
+        unit: "days".to_owned(),
+        provision: "Tex. Fin. Code §154.155(b) (withdraw and pay trust-funded cancellation refund within 30 days of notice)".to_owned(),
+        effective,
+        source_url: TX_FI_154_SOURCE_URL.to_owned(),
+        retrieved: fetched,
+        status: ParameterStatus::Active,
+    })?;
+    add_rat(
+        &mut params,
+        PARAM_INSURANCE_FACE_EXCESS_CAP_RATE,
+        1,
+        20,
+        "Tex. Fin. Code §154.2021(b) (aggregate initial policy face value <= 5% above contract price unless conspicuous disclosure + written consent)",
+    )?;
 
     let mut rounding_sites = BTreeMap::new();
     rounding_sites.insert(SITE_RETENTION_CAP.to_owned(), RoundingRule::HalfEven);
@@ -885,6 +906,12 @@ pub fn build_tx_synthetic_preneed_edition(ctl: &mut KernelCtl<'_>) -> Result<Edi
         },
     );
     aspects.insert(
+        "preneed_policy_face_disclosure".to_owned(),
+        RuleAspect::Reserved {
+            reference: ReservedActRef::parse("PublishConsumerDoc")?,
+        },
+    );
+    aspects.insert(
         "tac_7_ch25_implementing_rules".to_owned(),
         RuleAspect::Indeterminate {
             reason: CoverageGap::SourceUnread,
@@ -896,6 +923,30 @@ pub fn build_tx_synthetic_preneed_edition(ctl: &mut KernelCtl<'_>) -> Result<Edi
             rule: "tx_synth.source_hash",
             detail: e.to_string(),
         })?;
+    let oc_154_hash =
+        Digest32::from_hex(TX_OC_154_CAS_BLAKE3).map_err(|e| LawRefusal::FormatError {
+            rule: "tx_synth.source_hash",
+            detail: e.to_string(),
+        })?;
+    let sources = NonEmpty::new(vec![
+        SourceCitation {
+            citation: "Tex. Fin. Code ch. 154".to_owned(),
+            section: "Secs. 154.002, 154.1511, 154.153, 154.155(a)-(f), 154.156-154.157, 154.2021(a)-(b), 154.205, 154.251-154.254, 154.262-154.263".to_owned(),
+            anchor: "E249".to_owned(),
+            source_url: TX_FI_154_SOURCE_URL.to_owned(),
+            source_hash,
+            fetched,
+        },
+        SourceCitation {
+            citation: "Tex. Occ. Code ch. 154".to_owned(),
+            section: "Ch. 154 (Medical Practice Act disambiguation; not prepaid funeral contracts)".to_owned(),
+            anchor: "OPEN-PN-8".to_owned(),
+            source_url: TX_OC_154_SOURCE_URL.to_owned(),
+            source_hash: oc_154_hash,
+            fetched,
+        },
+    ])
+    .expect("non-empty TX preneed sources");
 
     let mut edition = Edition {
         id: EditionId::mint(TX_SYNTHETIC_EDITION_ID).map_err(|e| LawRefusal::FormatError {
@@ -909,14 +960,7 @@ pub fn build_tx_synthetic_preneed_edition(ctl: &mut KernelCtl<'_>) -> Result<Edi
         topic: LawTopic::parse("preneed")?,
         effective,
         verified_to,
-        sources: NonEmpty::singleton(SourceCitation {
-            citation: "Tex. Fin. Code ch. 154".to_owned(),
-            section: "Secs. 154.155(a)-(f), 154.251-154.254".to_owned(),
-            anchor: "E249".to_owned(),
-            source_url: TX_FI_154_SOURCE_URL.to_owned(),
-            source_hash,
-            fetched,
-        }),
+        sources,
         verification: VerificationState::Synthetic,
         status: EditionStatus::InForce,
         supersedes: None,
@@ -1014,6 +1058,18 @@ pub fn build_tx_synthetic_preneed_edition_from_registry(
         &probe,
     );
     build_tx_synthetic_preneed_edition(&mut ctl)
+}
+
+/// Build all four canonical M0 `US-TX` editions covering every BD-005 statute topic
+/// (`preneed`, `holding`, `waiting`, `signers`), each labelled `Synthetic` or `Assumed`
+/// (never `Verified`; `BD-063`, `ODR-06`, `OPEN-LAW-1`, `OPEN-PN-8`).
+pub fn build_all_tx_m0_editions(ctl: &mut KernelCtl<'_>) -> Result<Vec<Edition>, LawRefusal> {
+    Ok(vec![
+        build_tx_synthetic_preneed_edition(ctl)?,
+        build_tx_assumed_holding_edition()?,
+        build_tx_synthetic_waiting_edition()?,
+        build_tx_synthetic_signers_edition()?,
+    ])
 }
 
 /// Verify every embedded [`KatRef`] on a Texas preneed [`Edition`] by executing the real kernel

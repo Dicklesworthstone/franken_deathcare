@@ -1,0 +1,44 @@
+# Audit gate record for audit:tx-rows (plan §24.4–§24.8, §39.2; ODR-06, OPEN-LAW-1, OPEN-PN-8, OPEN-TIME-2; BD-063).
+
+[gate]
+id = "AUDIT-TX-ROWS"
+version = 1
+milestone = "M0"
+owner = "§24.4"
+bead = "fdc-program-upi.1.65"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo clippy -j 1 -p fdcare-law --all-targets -- -D warnings && cargo test -j 1 -p fdcare-law && cargo test -j 1 -p xtask"
+log_path = "target/test-logs/tx-rows.jsonl"
+audit_report = "planning/audits/tx-rows-2026-11-30.md"
+verifier_route_record = "gate_records/GATE-LAW-VERIFIER-00.toml"
+inputs_digest = "65599855afc2d76a7868df295e2cb61fcc2a9d38abbbfaba821a59aaa999f653"
+editions_digest = "0b0ee8d5ce46963403571d2fe21a296fb60592711dd6d971e2acc5d4badd7ad1"
+audit_digest = "8f2fa9bab671533bc3b356e3c519c783aabe78c6c08a52d7a8ef3204a06af714"
+coverage_digest = "fd573e7c65de6d8be9b7fd722577965a423d9a61919def30ff1e3aa0228443d8"
+kat_dc_08_refund = "9300.00"
+kat_dc_08_digest = "a03e690a396bbc4d400a2bc451d634331076d6bcff88d4c4d87188cbe9533bfc"
+kat_dc_09_refund = "1800.00"
+kat_dc_09_digest = "26f6e872da0f8cc881763ba386ebfd9f2fb1e18490f82ce810c2ffcce26b1ef0"
+kat_dc_34_refund = "10600.00"
+kat_dc_34_digest = "84dc47fbe9d6453bf7b395e41710610fc5d4546b134d940ea6cc1e2fccc9a44a"
+source_digests = [
+  "data/law/tx/provisions.json:blake3=64ed7dc83735758948e89407bce2985453508a47ba130079acfb387ed2bfd29c",
+  "planning/audits/tx-fetch-2026-11-29.md:blake3=4cd329b3e26373e22f8820cb93f18e088b5ccd80a22de7e815534ca0b6011ffc",
+  "data/law/tx/cas/cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf.bin:blake3=cf7e28fd56222f5f02e4b3eec9d597ef05476c7680cf14aaaefc8d414e2875bf",
+  "data/law/tx/cas/855d38173758ce0635b5139d6367894e5fe6c71aab465581a97e73214db39616.bin:blake3=855d38173758ce0635b5139d6367894e5fe6c71aab465581a97e73214db39616",
+  "data/law/tx/cas/0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd.bin:blake3=0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd",
+  "data/law/tx/cas/2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a.bin:blake3=2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a",
+  "data/law/tx/cas/78837bda1cd18d106a3bd71486e622ef67b8b30b6ec3901da821fa744d0eb5bb.bin:blake3=78837bda1cd18d106a3bd71486e622ef67b8b30b6ec3901da821fa744d0eb5bb",
+  "data/law/tx/cas/ee250b4cea253d767e1d0f170013c258bc9f1287359f179f400173c2612e3608.bin:blake3=ee250b4cea253d767e1d0f170013c258bc9f1287359f179f400173c2612e3608",
+  "data/law/tx/cas/22e6de00bd3c833eb5672469ea378955af7c8b0a12797579e29491f67d331c20.bin:blake3=22e6de00bd3c833eb5672469ea378955af7c8b0a12797579e29491f67d331c20",
+  "data/law/tx/cas/b30fe4af4482e20a9b567d25408e8697a29156873bd7b642994cff986d2a342c.bin:blake3=b30fe4af4482e20a9b567d25408e8697a29156873bd7b642994cff986d2a342c",
+  "data/law/tx/cas/4ce74e77805c908dc8f170ba7cd5cd678cadc6a3af87ce2b179afdf39b85cf5a.bin:blake3=4ce74e77805c908dc8f170ba7cd5cd678cadc6a3af87ce2b179afdf39b85cf5a",
+  "data/law/tx/cas/57306ab61343f499746c440fec8faba379677e090f6e1b55f74599ede79f71fe.bin:blake3=57306ab61343f499746c440fec8faba379677e090f6e1b55f74599ede79f71fe",
+  "registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml:blake3=6edf429d9fb9ba12a3a5e148d34054b42745eb2d4cc6ae80bd3445c359180e6e",
+  "registries/editions/US-TX/holding/tx-holding-2026-assumed.toml:blake3=34891728b3595372e88ea455608a8d0ec1a2fc21120d5d0106a6f996cf5e3147",
+  "registries/editions/US-TX/waiting/tx-waiting-2026-synth.toml:blake3=c21dbed862ce51c422958a05aee73a6bc15dcb4797e5fd00bbe98a5481615fa2",
+  "registries/editions/US-TX/signers/tx-signers-2026-synth.toml:blake3=ec3e69e9a6caafc1ae8445de1e45dc7ae7b0d6b00631ff2974694a57d380607d",
+]
+arithmetic = "tx_editions=4/4 (US-TX-PRENEED-2026-SYNTH=Synthetic, US-TX-HOLDING-2026-ASSUMED=Assumed, US-TX-WAITING-2026-SYNTH=Synthetic, US-TX-SIGNERS-2026-SYNTH=Synthetic), verified_editions_at_m0=0, bd005_provisions_mapped=16/16 (13 Read cited + 3 Unread TAC Indeterminate(SourceUnread)), cas_blobs_verified=10/10, audited_rows=30 (15 aspects + 15 dated exact params), all_rows_have_label_citation_effective_verified_to=30/30, kat_dc_08_refund=$9300.00 (930000 cents exact), kat_dc_09_refund=$1800.00 (180000 cents exact), kat_dc_34_refund=$10600.00 (1060000 cents exact), coverage_rows=65 (15 US-TX + 50 reserved acts), distinct_review_refuses_same_person_by_human_id=318_exit_7, no_path_to_verified_without_distinctreview_compile_fail=4/4 (E0451/E0308/E0308/E0616) + wire_guards, synthetic_never_admitted_to_shadow=5/5_indeterminate_plus_real_325, uncited_row_stays_indeterminate=6/6_SourceUnread, xtask_check_verifier_route=pass"
+licenses = "BoundedExhaustive over all 16 BD-005 TX provisions, 10 archived CAS blobs, 4 canonical FMT-EDITION-1 editions (30 audited aspect/param rows), and 65 FMT-COVERAGE-1 rows; CompileFailDoctest (E0451/E0308/E0616) on no_path_to_verified_without_distinctreview proving VerificationState::Verified is unreachable without DistinctReview; ExactFixtures over DistinctReview::from_role_keys HumanId SoD (318), Synthetic/Assumed/Unverified Shadow non-admission (Indeterminate) and Real closure (325), uncited/unread row Indeterminate(SourceUnread) fail-closed evaluation, M0 Verified rejection, byte-identical FMT-EDITION-1 round-trip, and bit-exact KAT-DC-08 ($9,300.00) / KAT-DC-09 ($1,800.00) / KAT-DC-34 ($10,600.00) re-execution after TX rows enter."

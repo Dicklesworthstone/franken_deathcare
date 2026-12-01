@@ -10,13 +10,18 @@
   I/O-free, clock-free, zero floating-point types or operations, `#![forbid(unsafe_code)]`.
 - **Closure:** `main`.
 - **Unlock:** `M0` (`BD-002` shell; populated at `M0` by `BD-046` edition/TX kernel, `BD-048` L3 coverage map & L2
-  reserved-act law projection, and subsequent WP-10 beads).
+  reserved-act law projection, `BD-063` labelled TX statute rows across `preneed`/`holding`/`waiting`/`signers` and
+  `audit:tx-rows`, and subsequent WP-10 beads).
 
 ## Owns and Does Not Own
 
-- **Owns:** `edition` (`FMT-EDITION-1` canonical codec, N/N-1 reader, `DistinctReview`, `EditionSet` overlap/staleness
-  guards, world-admission checks), `kernel` (`Exact` TX preneed deposit/retention/refund kernel driven by `KernelCtl`,
-  programmatic TX Synthetic edition builder and KAT verifier), `reserved` (L2 reserved-act law projection loaded from
+- **Owns:** `edition` (`FMT-EDITION-1` canonical codec, N/N-1 reader, `DistinctReview` comparing `HumanId` across both
+  direct IDs and `HumanRoleKey`s, `no_path_to_verified_without_distinctreview` compile-fail + wire guards,
+  `RowCitationInput` uncited-row-stays-`Indeterminate` enforcement, `audit_m0_edition_rows`, programmatic TX M0
+  `holding`/`waiting`/`signers` edition builders, `EditionSet` overlap/staleness guards, world-admission checks),
+  `kernel` (`Exact` TX preneed deposit/retention/refund kernel driven by `KernelCtl`, programmatic TX Synthetic
+  preneed edition builder with BD-005 `ch.154` rows, `build_all_tx_m0_editions`, and KAT verifier), `reserved` (L2
+  reserved-act law projection loaded from
   real `registries/reserved_acts.toml` + `registries/interlocks.toml`, per-row `basis` + `persona` audit, `C128`
   `UNCL`-not-`LegalCited` enforcement, `GATE-RESERVED-01` dual-signoff registry diff governance requiring distinct §24
   law lead + §27 owner `HumanId`s, and per-row compile-fail guards for all 41 Appendix J acts), `coverage` (`FMT-COVERAGE-1`
@@ -35,19 +40,22 @@
   Rejects any floating-point literal, tampered digest, bare non-country-prefixed jurisdiction, empty source list,
   inverted interval, missing/self-signed `DistinctReview`, or overlapping active periods.
 - **Edition & verification types (`edition`):** `Edition`, `EditionSet`, `EditionShowCard`, `Jurisdiction`,
-  `LawTopic`, `CivilInterval`, `NonEmpty<T>`, `SourceCitation`, `VerificationState` (`Synthetic`, `Assumed`,
+  `LawTopic`, `CivilInterval`, `NonEmpty<T>`, `SourceCitation` (`is_valid_cited_source`), `RowCitationInput`,
+  `AuditedEditionRow`, `EditionRowsAuditReport`, `audit_m0_edition_rows`, `VerificationState` (`Synthetic`, `Assumed`,
   `Unverified { curator }`, `Verified(DistinctReview)`), `DistinctReview` (strictly private fields; `DistinctReview::new`
-  refuses `curator == verifier`), `VerifierBasis`, `CoiDeclarationRef`, `EditionStatus` (`Draft`, `AdoptedScheduled`,
-  `InForce`, `Superseded`), `AggregationGrain`, `InputGrain`, `RuleAspect`, `ReqOutcome`, `CoverageGap`,
-  `ReservedActRef`, `EvidenceRef`, `ExactParamValue`, `ExactParameter`, `ExactParameters`, `ParameterStatus`,
-  `KatRef`, `ClockSemanticsSpec`, `ThresholdBinding`, `WorldAdmission`, `LawRefusal`, `LawTraceEvent`,
-  `LawTraceSink`, `VecLawTraceSink`, `NullLawTraceSink`, `encode_fmt_edition_1`, `decode_fmt_edition_1`,
-  `edition_canonical_digest`.
+  and `DistinctReview::from_role_keys` refuse `curator == verifier` strictly by `HumanId`, never `HumanRoleKey`, and
+  refuse all-zero `read_digest`), `no_path_to_verified_without_distinctreview` (4 pinned compile-fail doctests),
+  `VerifierBasis`, `CoiDeclarationRef`, `EditionStatus` (`Draft`, `AdoptedScheduled`, `InForce`, `Superseded`),
+  `AggregationGrain`, `InputGrain`, `RuleAspect`, `ReqOutcome`, `CoverageGap`, `ReservedActRef`, `EvidenceRef`,
+  `ExactParamValue`, `ExactParameter`, `ExactParameters`, `ParameterStatus`, `KatRef`, `ClockSemanticsSpec`,
+  `ThresholdBinding`, `WorldAdmission`, `LawRefusal`, `LawTraceEvent`, `LawTraceSink`, `VecLawTraceSink`,
+  `NullLawTraceSink`, `encode_fmt_edition_1`, `decode_fmt_edition_1`, `edition_canonical_digest`,
+  `build_tx_assumed_holding_edition`, `build_tx_synthetic_waiting_edition`, `build_tx_synthetic_signers_edition`.
 - **Kernel types & entry points (`kernel`):** `TX_PRENEED_KERNEL_ID` (`"kernel-law-preneed-tx"`),
   `TX_SYNTHETIC_EDITION_ID` (`"US-TX-PRENEED-2026-SYNTH"`), `CancellationKind`, `TxPreneedQuery`,
   `PaymentAllocation`, `RoundingSiteTrace`, `TxPreneedComputation`, `TxPreneedEvaluation`, `evaluate_tx_preneed`,
-  `build_tx_synthetic_preneed_edition`, `build_tx_synthetic_preneed_edition_from_registry`, `verify_tx_preneed_kats`,
-  `kat_dc_08_query`, `kat_dc_09_query`, `kat_dc_34_query`.
+  `build_tx_synthetic_preneed_edition`, `build_tx_synthetic_preneed_edition_from_registry`, `build_all_tx_m0_editions`,
+  `verify_tx_preneed_kats`, `kat_dc_08_query`, `kat_dc_09_query`, `kat_dc_34_query`.
 - **Coverage map types & format (`coverage`, `FMT-COVERAGE-1`, `BD-048`):** `FMT_COVERAGE_SCHEMA`
   (`"fdcare.coverage/1"`), `FMT_COVERAGE_FORMAT` (`"FMT-COVERAGE-1"`), `RESERVED_ACTS_TOPIC` (`"reserved-acts"`),
   `CoverageKey`, `CoverageRow`, `CoverageResolution`, `CoverageSummary`, `CoverageMap` (`build_from_registries`,
@@ -79,9 +87,13 @@
   the §24 law lead and the §27 owner (`317` / `318`), and even dual-signed diffs never admit an invalid registry.
 - **INV-LAW-1 / INV-LAW-2 / INV-LAW-4:** Every computation binds a cited, dated edition digest, exact parameters,
   declared aggregation grain, registered rounding sites, and bit-exact KAT receipts (`KAT-DC-08`, `KAT-DC-09`).
-- **INV-LAW-3 / ODR-06 / ADJ-9:** `VerificationState::Verified` is constructible solely through `DistinctReview::new`
-  enforcing `curator != verifier` by `HumanId` (`318`). `Synthetic`, `Assumed`, and `Unverified` editions render
-  `Indeterminate` with verifier-route fix text outside `Sim`; `WorldKind::Real` always refuses `325`.
+- **INV-LAW-3 / ODR-06 / ADJ-9 (`BD-063`):** `VerificationState::Verified` is constructible solely through
+  `DistinctReview::new` or `DistinctReview::from_role_keys`, enforcing `curator != verifier` strictly by `HumanId`
+  (never by `HumanRoleKey`, `318`) and non-zero `read_digest`. `Synthetic`, `Assumed`, and `Unverified` editions render
+  `Indeterminate` with verifier-route fix text outside `Sim` (never admitted to `Shadow`); `WorldKind::Real` always
+  refuses `325`. At M0 (`GATE-LAW-VERIFIER-00` route `SyntheticAssumed`), zero editions or rows may enter labelled
+  `Verified`. Any row lacking a read primary source citation, URL, and non-zero CAS BLAKE3 digest backed by
+  `[[sources]]` stays `Indeterminate(SourceUnread)` (never a default or `Met`).
 - **G-LAW-EDITION / R3-D08:** Dates outside an edition's or parameter's active verified interval refuse `114` (exit
   `6`); future `AdoptedScheduled` editions refuse `117`; overlapping effective periods for one topic refuse `116`.
 - **Conservation:** `total_deposited + total_retained == total_paid`, `trust_payout + seller_funded == refund`,
@@ -147,9 +159,10 @@
 - **Verbs:** Library crate only at `BD-046` (provides `Edition::show_summary` and `evaluate_tx_preneed` backing later
   `fdcare rules show` / `rules evaluate` CLI wiring under `BD-055`).
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-RESERVED-01` (M0 clause + L3 coverage
-  map), `GATE-LAW-VERIFIER-00`, `GATE-LAW-KAT-01`, `GATE-LAW-EDITION-01`, `GATE-LAW-APPLY-01`.
-- **E2E evidence:** `e2e:edition-tx` (`crates/fdcare-law/tests/edition_tx_e2e.rs` -> `target/test-logs/edition-tx.jsonl`)
-  and `e2e:law-coverage` (`crates/fdcare-law/tests/coverage_gate_e2e.rs` -> `target/test-logs/law-coverage.jsonl`).
+  map), `GATE-LAW-VERIFIER-00`, `GATE-LAW-KAT-01`, `GATE-LAW-EDITION-01`, `GATE-LAW-APPLY-01`, `AUDIT-TX-ROWS` (`BD-063`).
+- **E2E evidence:** `e2e:edition-tx` (`crates/fdcare-law/tests/edition_tx_e2e.rs` -> `target/test-logs/edition-tx.jsonl`),
+  `e2e:law-coverage` (`crates/fdcare-law/tests/coverage_gate_e2e.rs` -> `target/test-logs/law-coverage.jsonl`), and
+  `audit:tx-rows` (`crates/fdcare-law/tests/tx_rows_audit_e2e.rs` -> `target/test-logs/tx-rows.jsonl`).
 
 ## Split or Retirement Condition
 

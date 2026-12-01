@@ -1,0 +1,113 @@
+aggregation = "PerContract"
+id = "US-TX-SIGNERS-2026-SYNTH"
+jurisdiction = "US-TX"
+topic = "signers"
+verification = "Synthetic"
+verified_to = "2026-12-31"
+
+[[aspects]]
+kind = "Reserved"
+name = "authorizing_agent_consent"
+reference = "ConsentCapture"
+
+[[aspects]]
+kind = "Reserved"
+name = "authorizing_agent_dispute_resolution"
+reference = "ObjectionResolved"
+
+[[aspects]]
+kind = "Reserved"
+name = "authorizing_agent_verification"
+reference = "AuthorizationVerified"
+
+[effective]
+from = "2026-01-01"
+
+[meta]
+digest = "ec3e69e9a6caafc1ae8445de1e45dc7ae7b0d6b00631ff2974694a57d380607d"
+edit = "generated"
+format = "FMT-EDITION-1"
+owner = "§24.4"
+schema = "fdcare.edition/1"
+
+[[params]]
+effective_from = "2026-01-01"
+name = "cremation_auth_required_items_count"
+provision = "Tex. Health & Safety Code §716.052(a) (11 required statutory cremation authorization form items)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+status = "active"
+unit = "items"
+value = 11
+value_kind = "integer"
+
+[[params]]
+effective_from = "2026-01-01"
+name = "signer_forfeiture_after_death_days"
+provision = "Tex. Health & Safety Code §711.002(a-1) (forfeiture before 10th day after date of decedent's death)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.711.htm"
+status = "active"
+unit = "days"
+value = 10
+value_kind = "integer"
+
+[[params]]
+effective_from = "2026-01-01"
+name = "signer_forfeiture_after_notice_days"
+provision = "Tex. Health & Safety Code §711.002(a-1) (forfeiture before 6th day after notice of decedent's death)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.711.htm"
+status = "active"
+unit = "days"
+value = 6
+value_kind = "integer"
+
+[[params]]
+effective_from = "2026-01-01"
+name = "signer_priority_tiers_count"
+provision = "Tex. Health & Safety Code §711.002(a)(1)-(7) (7-tier statutory authorizing-agent priority order)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.711.htm"
+status = "active"
+unit = "tiers"
+value = 7
+value_kind = "integer"
+
+[[params]]
+effective_from = "2026-01-01"
+name = "unclaimed_cremated_remains_notice_day"
+provision = "Tex. Health & Safety Code §716.052(a)(8) (121st-day unclaimed cremated remains statutory notice)"
+retrieved = "2026-11-30"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+status = "active"
+unit = "days"
+value = 121
+value_kind = "integer"
+
+[[sources]]
+anchor = "OPEN-LAW-1"
+citation = "Tex. Health & Safety Code ch. 711"
+fetched = "2026-11-30"
+section = "Sec. 711.002(a)-(l-2) (7-tier priority, 6-day/10-day forfeiture, probate dispute stay, Ch. 19 homicide/protective-order disqualification)"
+source_hash = "ee250b4cea253d767e1d0f170013c258bc9f1287359f179f400173c2612e3608"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.711.htm"
+
+[[sources]]
+anchor = "OPEN-LAW-1"
+citation = "Tex. Health & Safety Code ch. 716"
+fetched = "2026-11-30"
+section = "Secs. 716.001(1), 716.051-716.054, 716.201 (11-item cremation authorization form, funeral director countersignature, notarized delegation, cremation dispute stay)"
+source_hash = "0e1aa5864124c032e10f3d22f043d6ea303e91bebbed4c83a8343911e13a63cd"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+
+[[sources]]
+anchor = "OPEN-LAW-1"
+citation = "Tex. Occ. Code ch. 651"
+fetched = "2026-11-30"
+section = "Secs. 651.401, 651.460(a)(6), 651.461 (first call linkage to Sec. 711.002, Sec. 711.002(l) violation prohibition, reliance defense)"
+source_hash = "2bf48bc3838e35343a6a1b73d798e0cac4f56cfb4e2848e99375ef165408890a"
+source_url = "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm"
+
+[status]
+kind = "InForce"
