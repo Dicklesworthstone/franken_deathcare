@@ -1734,6 +1734,15 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "check-airlock" => {
+            let (exit_code, stdout, stderr) =
+                crate::airlock::execute_check_airlock_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "check-features" => {
             let (exit_code, stdout, stderr) =
                 crate::features::execute_check_features_subcommand_in_sandbox(

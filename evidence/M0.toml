@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 1
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "ea6fd197db7a860c4f39afb3f617e66eb4875470c06a7c8eb981a0b7aef9a41c"
+digest = "789cb568852251a8cc457af74b19ec4af3b4a884f14ff56c0ce9dce6188e5806"
 
 [[file]]
 path = "Cargo.lock"
@@ -112,6 +112,11 @@ blake3 = "2e6873adf8a1a99c24b0b9b0ee770b137a4d08370e39490d18b7f0897d2ee5ed"
 path = "gate_records/AUDIT-DECEDENT-GEN.toml"
 kind = "record"
 blake3 = "6171ad47523849cb440c6234f86791e1b50320974285339140f264f33ff25395"
+
+[[file]]
+path = "gate_records/AUDIT-INGEST-AIRLOCK.toml"
+kind = "record"
+blake3 = "e5f50d2aff8cc447e239d9f76ef7bc34e23423d07fdfe28ad3864c133039213d"
 
 [[file]]
 path = "gate_records/AUDIT-TX-ROWS.toml"
@@ -294,6 +299,13 @@ path = "gate_records/AUDIT-DECEDENT-GEN.toml"
 command = "cargo clippy -j 1 -p fdcare-sealer --all-targets -- -D warnings && cargo test -j 1 -p fdcare-sealer"
 command_blake3 = "f621f00a25f7bbb8ba182dc5e98dd0dafee90d1f51714e94d15298801bafbd34"
 log_path = "target/test-logs/decedent-gen.jsonl"
+
+[[script]]
+record = "AUDIT-INGEST-AIRLOCK"
+path = "gate_records/AUDIT-INGEST-AIRLOCK.toml"
+command = "cargo run -j 1 -p xtask -- check-airlock && cargo run -j 1 -p xtask -- e2e ingest-airlock"
+command_blake3 = "489c0920ca67fc32305d78826c7efece9f05579fdbaab49b3abbaf5805840518"
+log_path = "target/test-logs/ingest-airlock.jsonl"
 
 [[script]]
 record = "AUDIT-TX-ROWS"

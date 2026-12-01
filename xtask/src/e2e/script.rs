@@ -2704,6 +2704,82 @@ pub fn check_features_e2e_script() -> Script {
     }
 }
 
+/// Built-in BD-225 `e2e:ingest-airlock` script (`audit:ingest-airlock`, plan §29.7, §29.12).
+///
+/// Runs `xtask check-airlock --json` on the live repository (row digests recomputed, the admitted
+/// binary built and digested, one real control call under the row's `ResourceBudget`), then each
+/// planted negative: a second ingest bin without a row, a closure digest that is not
+/// `data.producer`, a binary that is not the admitted one, and one overrun per budget limit
+/// (stdout, schema, CPU, memory, deadline). Exit `8` with `514` or `524` and the exact fix text.
+#[must_use]
+pub fn ingest_airlock_e2e_script() -> Script {
+    let clean_expect = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/gate", JsonValue::str("audit:ingest-airlock")))
+        .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-225")))
+        .and_then(|e| e.with_json_path("/bin", JsonValue::str("fdcare-ingest")))
+        .and_then(|e| e.with_json_path("/effect_class", JsonValue::str("Pure")))
+        .and_then(|e| e.with_json_path("/control/exit", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/receipts/status", JsonValue::str("OPEN")))
+        .expect("ingest-airlock clean expectation");
+
+    let mut steps = vec![Step::new(
+        "live-repo-ingest-airlock",
+        vec![
+            "xtask".to_owned(),
+            "check-airlock".to_owned(),
+            "--json".to_owned(),
+            "--stable".to_owned(),
+        ],
+        clean_expect,
+    )];
+
+    for &case in crate::airlock::PLANTED_AIRLOCK_CASES {
+        let (code, name, fix) =
+            if matches!(case, "binary-digest" | "closure-digest" | "producer-digest") {
+                (514, "AirlockDigestMismatch", "rebuild at the pin")
+            } else {
+                (524, "NotOnAllowlist", "wait, or draft an amendment")
+            };
+        let limit = match case {
+            "binary-digest" => "binary",
+            "closure-digest" => "closure",
+            "producer-digest" => "producer",
+            other => other,
+        };
+        let planted_expect = Expect::ok()
+            .with_exit(8)
+            .with_refusal(RefusalCode::from_u16(code))
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/gate", JsonValue::str("audit:ingest-airlock")))
+            .and_then(|e| e.with_json_path("/planted", JsonValue::str(case)))
+            .and_then(|e| e.with_json_path("/refusal_name", JsonValue::str(name)))
+            .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str(fix)))
+            .and_then(|e| e.with_json_path("/limit", JsonValue::str(limit)))
+            .expect("ingest-airlock planted expectation");
+        steps.push(Step::new(
+            format!("planted-{case}"),
+            vec![
+                "xtask".to_owned(),
+                "check-airlock".to_owned(),
+                "--planted".to_owned(),
+                case.to_owned(),
+            ],
+            planted_expect,
+        ));
+    }
+
+    Script {
+        name: "ingest-airlock".to_owned(),
+        description: "BD-225 audit:ingest-airlock: fdcare-ingest airlock row (closure, binary, effect class, ResourceBudget, crossing producer) and 9 planted negatives -> 514/524".to_owned(),
+        world_id: "sim-ingest-airlock-001".to_owned(),
+        seed: 225,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Built-in BD-034 `e2e:formats-freeze` script (`ADR-LEDGER-03`, `golden:formats-m0`).
 ///
 /// Runs `xtask freeze-formats --check --json` on the live repository (exit 0), then verifies
@@ -5316,6 +5392,7 @@ pub fn registered_scripts() -> Vec<Script> {
         firewall_arm_a_e2e_script(),
         formats_freeze_e2e_script(),
         harness_selftest_script(),
+        ingest_airlock_e2e_script(),
         lab_run_e2e_script(),
         lift_check_e2e_script(),
         orientation_m0_e2e_script(),

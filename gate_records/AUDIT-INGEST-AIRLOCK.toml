@@ -1,0 +1,24 @@
+# Audit record for audit:ingest-airlock (plan §29.7, §29.12, App. H.23; BD-225).
+# The fdcare-ingest airlock row (registries/airlocks.toml) is a BoundaryContract: admitted binary digest,
+# closure digest equal to producer, effect class, ResourceBudget and receipts. `xtask check-airlock` recomputes
+# every digest, runs the real binary under the budget supervisor, requires the gate crossing that binary wrote to
+# carry the row's producer (the build-embedded source-closure fingerprint), and plants one negative per check.
+# Open: no independent verification receipt exists (receipts = []); the binary digest is host-bound.
+
+[gate]
+id = "AUDIT-INGEST-AIRLOCK"
+version = 1
+milestone = "M0"
+owner = "§29.12"
+bead = "fdc-program-upi.1.72"
+effect = "Blocks"
+outcome = "Passed"
+clauses_open = ["receipts"]
+command = "cargo run -j 1 -p xtask -- check-airlock && cargo run -j 1 -p xtask -- e2e ingest-airlock"
+log_path = "target/test-logs/ingest-airlock.jsonl"
+row_digest = "ebc68575482c285a178dbdde1d36123fdff8a7edd4329ca55575eddbe20497fd"
+closure_digest = "8fad3ece8b25c1e3f1df3aa3d7de3a2ddd8b140aa02f2f9085f33e5c3664dfd6"
+binary_digest = "65cecabfadbddb449ec5ebf5eaa9ea85b65278da32e17fd116801d2616e021d1"
+audit_digest = "97113e75289197160d336f69b125644d613a096822b5b45e2c78839710808174"
+arithmetic = "row=airlock-fdcare-ingest (registries/airlocks.toml meta digest ebc68575482c285a178dbdde1d36123fdff8a7edd4329ca55575eddbe20497fd), effect_class=Pure, closure=producer=8fad3ece8b25c1e3f1df3aa3d7de3a2ddd8b140aa02f2f9085f33e5c3664dfd6 (stack::compute_ingest_closure_digest, fdcare:ingest-closure:v2), crossing_producer=8fad3ece8b25c1e3f1df3aa3d7de3a2ddd8b140aa02f2f9085f33e5c3664dfd6 (contract.producer of the gate crossing the admitted binary wrote in its control call; equal to the row producer), sibling_tree crates/fdcare-core=38f95190284d9331b537239a9a2c7f9914a37552ef489108a9f7e71c5bea87e5, binary=65cecabfadbddb449ec5ebf5eaa9ea85b65278da32e17fd116801d2616e021d1 (matched on this run; compared only on build_hosts thinkstation1 under build_env remap-v2), planted negatives 9/9 refused (stdout, schema, deadline, cpu, memory, second-bin -> 524; closure-digest, binary-digest, producer-digest -> 514), receipts=0 (independent verification receipts OPEN), audit_digest=97113e75289197160d336f69b125644d613a096822b5b45e2c78839710808174, e2e_steps=10/10"
+licenses = "Row-level admission of exactly one airlock bin (fdcare-ingest): digests recomputed from the tree and the built binary, budget limits enforced by a sampling supervisor (CPU and RSS sampled every 2 ms, so an overrun shorter than one poll is not caught), the producer binding of the crossing the admitted binary writes in its control call, and the nine enumerated planted negatives. Does not license cross-host binary reproducibility, independent receipts, or the producer of crossings written by other builds."

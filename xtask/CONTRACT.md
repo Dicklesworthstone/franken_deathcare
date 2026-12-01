@@ -43,7 +43,7 @@
   invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-04 M0 driver (`wp04-m0`,
   `e2e:wp-04-m0`), the composed WP-05 M0 driver (`wp05-m0`,
   `e2e:wp-05-m0`), the composed WP-06 M0 driver (`wp06-m0`, `e2e:wp-06-m0`), the composed WP-13 M0 driver (`wp13-m0`, `e2e:wp-13-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), `e2e:scope-status` (BD-060: drives the `fdcare scope status`, `crate contract` and `stack show` read verbs), the GATE-DATA-01 arm A runner (`verify-firewall`, `e2e:firewall-arm-a`, BD-036), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
-  schema, future crossing/airlock checks (BD-225), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
+  schema, the airlock row audit (`check-airlock`, `audit:ingest-airlock`, `registries/airlocks.toml`, BD-225: `airlock` module and `ResourceBudget` supervisor; future crossing checks), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
   `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-AS-RUN-01` feature-parity clause).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
   (`fdcare-sealer`), or user-facing CLI verbs (`fdcare-cli`).
@@ -353,12 +353,21 @@
   budget/coupling failure; fix: `xtask stack drift`.
 - `FDCARE-REF-518` (`CloseWithoutQuiescence`, exit 6): region or episode close attempted before quiescence (`INV-CX-6`);
   fix: `retry after quiescence`.
+- `FDCARE-REF-514` (`AirlockDigestMismatch`, exit 8): `xtask check-airlock` finds the `fdcare-ingest` binary, the
+  closure digest (`!= data.producer`, a stale source-closure fingerprint or `crates/fdcare-core` tree digest), or the
+  `contract.producer` of the gate crossing the admitted binary wrote in its control call is not the one the
+  `registries/airlocks.toml` row admits; the binary digest is compared only in the row's named `build_env`; fix:
+  `rebuild at the pin`.
+- `FDCARE-REF-515` (`AirlockUnavailable`, exit 5): the `fdcare-ingest` binary cannot be built or started under the
+  supervisor; fix: `the lane default`.
 - `FDCARE-REF-519` (`LegacyCaveatRefused`, exit 7): legacy XOR third-party macaroon caveat rejected (`INV-CX-7`); fix:
   `protected delegation`.
 - `FDCARE-REF-522` (`LaneCapabilityDenied`, exit 7): e2e step attempts network access or invokes a network client/URL;
   fix: `remove network access; e2e harness runs offline with network denied`.
 - `FDCARE-REF-524` (`NotOnAllowlist`, exit 8): member, crate dir, or bin outside active allowlist or > 12 main crates;
-  fix: `wait, or draft an amendment`.
+  a `closures/ingest` bin with no `registries/airlocks.toml` row, or an airlocked `fdcare-ingest` call above its row's
+  `ResourceBudget` (stdout bytes, line bytes, line count, stdout schema, CPU, resident memory, deadline; the call is
+  killed and its output withheld, never truncated); fix: `wait, or draft an amendment`.
 - `FDCARE-REF-525` (`LayerBackEdge`, exit 8): Cargo dependency or `use` edge violates §30.5 layer law; fix:
   `move the type down`.
 - `FDCARE-REF-526` (`ContractIncomplete`, exit 8): `CONTRACT.md` missing/incomplete, H.1 registry lint violation,
@@ -384,6 +393,18 @@
   command, and an `[[open]]` criterion is not met. `exit_ready = true` is necessary for the M0 exit, not the exit
   record (BD-064). Script logs are not archived at M0 (BD-250 archives outputs from M1). The plan's
   `fdcare verify <bundle>` verb has no `registries/verbs.toml` row, so the offline verifier is `xtask::evidence`.
+- `check-airlock` (`BD-225`) proves the `fdcare-ingest` row's digests recompute from the tree, a real control call
+  runs inside the row's `ResourceBudget`, the gate crossing that call wrote carries the row's producer (the build-embedded
+  source-closure fingerprint, so the admitted binary is bound to the admitted closure), and each planted negative is
+  refused. Stdout, line, schema and deadline limits
+  are enforced exactly; CPU and resident memory are sampled every 2 ms (a process that overruns and exits inside one
+  interval is not caught; CPU has the kernel's 10 ms tick). The binary digest is bound to a named build environment and
+  to the hosts in the row's `build_hosts`, where a rebuild into a second target directory reproduced it (earlier
+  measurements saw a worker with the same tool versions build different bytes, cause undetermined); it is not claimed
+  reproducible beyond them. Only the closure and sibling-tree
+  digests are host-independent. The row records no independent verification receipt: none
+  exists, and the audit reports it OPEN. `tape-faults` and the e2e scripts still spawn the ingest bin directly rather
+  than through the supervisor.
 - `verify-firewall` covers GATE-DATA-01 arm A only (one representative label per class); arms B, C and D are not
   run, so a passing arm A does not pass GATE-DATA-01.
 
@@ -414,7 +435,8 @@
   (`docschema`, `target/test-logs/docschema.jsonl`, `gate_records/GATE-DOCSCHEMA-01.toml`), `GATE-LAW-VERIFIER-00`
   (`check-verifier-route`, `target/test-logs/verifier-route.jsonl`, `gate_records/GATE-LAW-VERIFIER-00.toml`),
   `audit:evidence-bundle-m0` (`evidence-m0`, `evidence/M0.toml`, `target/test-logs/evidence-bundle-m0.jsonl`,
-  `gate_records/AUDIT-EVIDENCE-BUNDLE-M0.toml`).
+  `gate_records/AUDIT-EVIDENCE-BUNDLE-M0.toml`), `audit:ingest-airlock` (`check-airlock`, `e2e:ingest-airlock`,
+  `registries/airlocks.toml`, `target/test-logs/ingest-airlock.jsonl`).
 
 ## Ingest producer binding
 
@@ -422,7 +444,8 @@
 and uses the same pure S0 fingerprint codec as the ingest build script. Unreadable or missing
 inputs and symlinks fail with `513`; `verify_ingest_crossing_producer` checks a supplied independent
 expected fingerprint against a crossing header and refuses `514` (exit 8) on mismatch. This check
-does not replace the crossing reader's seal/CAS validation or provide airlock admission. Archived
+does not replace the crossing reader's seal/CAS validation or provide airlock admission by itself;
+`check-airlock` applies it to the crossing the admitted binary writes (`airlock::verify_control_producer`). Archived
 week-1 replay names its historical producer explicitly and never rewrites the frozen capture.
 
 ## Split or Retirement Condition

@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod airlock;
 pub mod anchor;
 pub mod asks;
 pub mod docschema;
@@ -115,6 +116,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "check-features" => {
             run_captured_subcommand(execute_check_features_subcommand(&args[1..], repo_root))
         }
+        "check-airlock" => run_captured_subcommand(
+            airlock::execute_check_airlock_subcommand(&args[1..], repo_root),
+        ),
         "check-envelopes" => {
             run_captured_subcommand(execute_check_envelopes_subcommand(&args[1..], repo_root))
         }
@@ -329,6 +333,8 @@ fn print_usage() {
            check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types (511)\n\
            check-closure          GATE-SUB-01: verify main & ingest closures (510/511/512/513)\n\
            check-features         GATE-AS-RUN-01: verify asupersync feature parity across prod/lab/test (512)\n\
+           check-airlock [--json] [--planted <case>]\n\
+                                  BD-225 audit:ingest-airlock: fdcare-ingest airlock row, digests, ResourceBudget (514/524)\n\
            check-envelopes        GATE-ENV-DC-01: verify FMT-ENV-1 verb goldens, epistemic fold, R3-M22 & fuzz\n\
            check-parity           GATE-PARITY-DC-01: verify CLI, completions, robot-docs & MCP parity (0 drift)\n\
            freeze-formats --check BD-034 ADR-LEDGER-03: verify golden:formats-m0, fuzzers, N/N-1 & dep lints\n\
