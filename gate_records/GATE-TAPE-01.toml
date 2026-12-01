@@ -6,7 +6,7 @@ version = 1
 milestone = "M0"
 owner = "§10.8"
 bead = "fdc-program-upi.1.35,fdc-program-upi.1.10"
-effect = "Blocks (M0 clauses (a), (d), (e), (f): week-1 live snapshot manifest + seven-lane tape manifest, paused StatCan Stale rendering, zero eligible after/overlapping cutoff, and all 6 fault hooks + terms-drift quarantine)"
+effect = "Blocks (M0 clauses (a), (d), (e): week-1 live snapshot manifest + seven-lane tape manifest, paused StatCan Stale rendering, zero eligible after/overlapping cutoff, plus terms-drift quarantine; clause (f)'s 12/12 planted faults are attested by gate_records/GATE-TAPE-01-f.toml, BD-037)"
 outcome = "Passed"
 # Clauses this record does not attest (plan §10.8): (b) >= 3 witnessed monthly WONDER batches and (c) one SCI
 # KPI-vector registration need operator-run captures (BD-003); (g)'s early-release, delayed-pull, tampered-token

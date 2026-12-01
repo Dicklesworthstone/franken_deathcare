@@ -3153,12 +3153,75 @@ pub fn evaluate_eligibility(
 }
 
 // ============================================================================
+// GATE-TAPE-01 (f) ledger guards and their test-only mutation switch (BD-037)
+// ============================================================================
+
+/// The two forecast-ledger guards of the `GATE-TAPE-01 (f)` pipeline
+/// (full order `250 -> 251 -> 252 -> 221 -> 234 -> 226`; see [`crate::tape_faults`]).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum LedgerGuard {
+    /// `221 RegisteredAfterAvailability` in [`ForecastRegistry::register`]: a
+    /// `ProspectivePrimary` whose recorded or witnessed upper bound reaches the cutoff.
+    RegisteredBeforeCutoff,
+    /// `226 PooledAuthorsOrLanes` in [`ForecastRegistry::score_lane_author`]: one author, one lane.
+    SingleAuthorLane,
+}
+
+impl LedgerGuard {
+    /// The ledger guards in documented evaluation order.
+    pub const ORDER: [Self; 2] = [Self::RegisteredBeforeCutoff, Self::SingleAuthorLane];
+
+    /// Catalogue refusal code raised by this guard.
+    #[must_use]
+    pub const fn code(self) -> u16 {
+        match self {
+            Self::RegisteredBeforeCutoff => 221,
+            Self::SingleAuthorLane => 226,
+        }
+    }
+}
+
+/// Which ledger guards a [`ForecastRegistry`] enforces. Every shipped path enforces both.
+///
+/// Outside `cfg(test)` this type is zero-sized and [`LedgerGuards::enforces`] is the constant
+/// `true`; only this crate's unit tests can disable one guard (`GATE-TAPE-01 (f)` mutation
+/// sensitivity, via `ForecastRegistry::with_guard_disabled`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct LedgerGuards {
+    #[cfg(test)]
+    disabled: Option<LedgerGuard>,
+}
+
+impl LedgerGuards {
+    /// Every guard enforced (the only value a shipped build can construct).
+    pub(crate) const ALL: Self = Self {
+        #[cfg(test)]
+        disabled: None,
+    };
+
+    /// Whether `guard` is enforced.
+    #[cfg(not(test))]
+    #[must_use]
+    pub(crate) const fn enforces(self, _guard: LedgerGuard) -> bool {
+        true
+    }
+
+    /// Whether `guard` is enforced.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn enforces(self, guard: LedgerGuard) -> bool {
+        self.disabled != Some(guard)
+    }
+}
+
+// ============================================================================
 // ForecastRegistry backed by `CELL-FCST` (`LedgerWriter` + `Store`)
 // ============================================================================
 
 /// Append-only forecast registry persisted strictly to `CELL-FCST`.
 #[derive(Clone, Debug)]
 pub struct ForecastRegistry {
+    guards: LedgerGuards,
     world: WorldKind,
     head: Option<(u64, Digest32)>,
     registration_order: Vec<(u64, ForecastId)>,
@@ -3180,6 +3243,7 @@ impl ForecastRegistry {
     #[must_use]
     pub fn new(world: WorldKind) -> Self {
         Self {
+            guards: LedgerGuards::ALL,
             world,
             head: None,
             registration_order: Vec::new(),
@@ -3190,6 +3254,18 @@ impl ForecastRegistry {
             outcomes_by_id: BTreeMap::new(),
             applied_resolutions: BTreeMap::new(),
             categories: BTreeMap::new(),
+        }
+    }
+
+    /// Test-only: a fresh registry with `guard` disabled (`GATE-TAPE-01 (f)` mutation tests).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_guard_disabled(world: WorldKind, guard: LedgerGuard) -> Self {
+        Self {
+            guards: LedgerGuards {
+                disabled: Some(guard),
+            },
+            ..Self::new(world)
         }
     }
 
@@ -3390,6 +3466,7 @@ impl ForecastRegistry {
 
         if matches!(record.purpose, ForecastPurpose::ProspectivePrimary)
             && witness_upper_us >= cutoff_lo_us
+            && self.guards.enforces(LedgerGuard::RegisteredBeforeCutoff)
         {
             let err = ForecastRefusal::RegisteredAfterAvailability {
                 question: record.question.as_str().to_string(),
@@ -4001,8 +4078,9 @@ impl ForecastRegistry {
             };
 
             // Reject pooled authors or pooled lanes (`226 PooledAuthorsOrLanes`).
+            let pooling_guard = self.guards.enforces(LedgerGuard::SingleAuthorLane);
             if let Some(ref a) = single_author {
-                if *a != committed.record.author {
+                if pooling_guard && *a != committed.record.author {
                     let err = ForecastRefusal::PooledAuthorsOrLanes {
                         detail: format!(
                             "cannot pool scores across distinct authors `{}` and `{}`",
@@ -4018,7 +4096,7 @@ impl ForecastRegistry {
             }
 
             if let Some(ref l) = single_lane {
-                if *l != committed.record.lane {
+                if pooling_guard && *l != committed.record.lane {
                     let err = ForecastRefusal::PooledAuthorsOrLanes {
                         detail: format!(
                             "cannot pool scores across distinct lanes `{l}` and `{}`",

@@ -29,7 +29,8 @@
   `wp06-m0` / `e2e:wp-06-m0`, `fdc-program-upi.1.91` `xtask::wp13` /
   `wp13-m0` / `e2e:wp-13-m0`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` /
   `e2e:wp-14-m0`, BD-009 `e2e:snapshot-day1` & `FMT-VINTAGE-1`/`FMT-CROSS-1` freeze, BD-036 `xtask::firewall` /
-  `verify-firewall` / `e2e:firewall-arm-a`; expanded by BD-225).
+  `verify-firewall` / `e2e:firewall-arm-a`, BD-037 `xtask::tape_faults` / `tape-faults` / `e2e:tape-faults`;
+  expanded by BD-225).
 
 ## Owns and Does Not Own
 
@@ -156,6 +157,18 @@
     §10.4 lanes, paused StatCan `Stale` read exit `4`, synthetic release resolution from first capture, bit-identical
     `CELL-FCST` + `CELL-TAPE` replay, and negative defect checks raising `221`, `226`, `228`, `230`, `234`, `238`,
     `247`).
+  - `tape_faults` (`xtask/src/tape_faults.rs`, `BD-037`, `GATE-TAPE-01 (f)`, `e2e:tape-faults`): `TAPE_FAULTS` (the
+    twelve planted faults, two per kind: `missing` and `corrupt` and `unvintaged` and `stale-unflagged` driven
+    through the `fdcare-ingest check-fault tape` binary, `backdated` and `cross-domain-pooled` through
+    `fdcare-ledger::tape_faults`), `GUARD_ORDER` (`250 -> 251 -> 252 -> 221 -> 234 -> 226`), `COMBOS`,
+    `find_fault`, `first_guard_code`, `Ctx`, `run_composition` (ingest stage; a refusal at `250`/`251`/`252` ends
+    the run, otherwise the ledger registration phase runs on the committed gate rows, then an ingest `234`, then
+    ledger scoring), `run_suite`, `SuiteReport`, `Observation`, `FinalRefusal`, `execute_tape_faults_subcommand`,
+    `execute_tape_faults_subcommand_in_sandbox`. Each refusal is checked against `RefusalCatalog::embedded_m0`
+    (code, name, exit, fix) and against disk: the ingest refusal must leave `gate/` absent and the ledger refusal
+    must append no operation, segment byte or head move. Modes: suite (default, one `ok:` line or `--json`, exit
+    `0`, `8` when any expectation fails), `--control`, `--fault <id>`, `--combo <id,id...>` (exit = the refusal's
+    exit), `--scratch <dir>`; an unknown flag or fault id refuses `346` (exit `2`), a harness failure exits `5`.
   - `formats` (`xtask/src/formats.rs`, `BD-034`, `ADR-LEDGER-03`, `golden:formats-m0`, `e2e:formats-freeze`):
     `DEFAULT_FORMATS_LOG_RELPATH`, `FORMATS_REGISTRY_RELPATH`, `FORMATS_GOLDENS_RELDIR`,
     `FORMATS_MANIFEST_RELPATH`, `FROZEN_M0_TEXT_FORMATS`, `BINARY_FORMAT_CRATES`, `PERSISTED_FORMAT_CRATES`,
@@ -361,6 +374,9 @@
 - Static workspace checks prove structural conformity to the allowlist, layer table, toolchain pin, and contract
   headings; they never claim runtime correctness, legal compliance, or security isolation (those require their
   dedicated behavioral and red-team gates).
+- `tape-faults` (`BD-037`) proves that the twelve enumerated planted faults, on the fixed Day-1 fixture and Sim
+  ledger timeline, are refused by the guards named in `TAPE_FAULTS` with nothing persisted; it does not claim that
+  other defects in live operator data are refused.
 - `docschema` proves that generated plan regions equal their sources; it never claims the plan's hand-written prose
   is current, and it covers only the regions `docschema::REGIONS` lists.
 - `evidence-m0` proves the bundle lists the tree's M0 evidence with matching digests and maps each exit criterion to
@@ -383,7 +399,8 @@
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01`
   (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`anchor`, `e2e:anchor`,
   `target/test-logs/anchor.jsonl`), `GATE-TAPE-01` (`tape-register`, `e2e:tape-register`,
-  `target/test-logs/tape-register.jsonl`), `golden:formats-m0` (`freeze-formats --check`, `formats`,
+  `target/test-logs/tape-register.jsonl`; clause (f) `tape-faults`, `e2e:tape-faults`,
+  `target/test-logs/tape-faults.jsonl`), `golden:formats-m0` (`freeze-formats --check`, `formats`,
   `e2e:formats-freeze`, `goldens/formats/manifest.toml`, `target/test-logs/formats-freeze.jsonl`),
   `GATE-SCALAR-01` (`check-scalar`, `e2e:scalar-goldens`,
   `target/test-logs/scalar-goldens.jsonl`), `GATE-AS-RUN-01` (`check-features`, `e2e:check-features`,

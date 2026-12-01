@@ -327,10 +327,11 @@ pub fn run_script(
     } else {
         None
     };
-    let needs_ingest = script
-        .steps
-        .iter()
-        .any(|s| s.argv.first().map(String::as_str) == Some("fdcare-ingest"));
+    let needs_ingest = script.steps.iter().any(|s| {
+        s.argv.first().map(String::as_str) == Some("fdcare-ingest")
+            || (s.argv.first().map(String::as_str) == Some("xtask")
+                && s.argv.get(1).map(String::as_str) == Some("tape-faults"))
+    });
     let ingest_bin = if needs_ingest {
         // Fail closed, as for fdcare: never run a binary that could not be (re)built from this tree.
         Some(
@@ -1774,6 +1775,19 @@ fn run_xtask_inproc_fallback(
         "tape-register" => {
             let (exit_code, stdout, stderr) =
                 crate::tape::execute_tape_register_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "tape-faults" => {
+            let (exit_code, stdout, stderr) =
+                crate::tape_faults::execute_tape_faults_subcommand_in_sandbox(
+                    &args[1..],
+                    repo_root,
+                    Some(&sandbox.public_dir),
+                );
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),

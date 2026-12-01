@@ -22,6 +22,7 @@ pub mod scalar;
 pub mod scope;
 pub mod stack;
 pub mod tape;
+pub mod tape_faults;
 pub mod toml_lite;
 pub mod verifier_route;
 pub mod docschema;
@@ -56,6 +57,7 @@ use crate::scope::{
 };
 use crate::stack::{execute_check_closure_subcommand, execute_check_cx_subcommand, run_stack_cli};
 use crate::tape::execute_tape_register_subcommand;
+use crate::tape_faults::execute_tape_faults_subcommand;
 use crate::workspace::{
     CheckFailure, check_deps, check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
 };
@@ -150,6 +152,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "wp14-m0" => run_captured_subcommand(execute_wp14_subcommand(&args[1..], repo_root)),
         "tape-register" => {
             run_captured_subcommand(execute_tape_register_subcommand(&args[1..], repo_root))
+        }
+        "tape-faults" => {
+            run_captured_subcommand(execute_tape_faults_subcommand(&args[1..], repo_root))
         }
         "stack" => run_stack_cli(&args[1..], repo_root),
         "check-toolchain" => report_result(check_toolchain(repo_root).map(|r| {
@@ -330,6 +335,8 @@ fn print_usage() {
            check-refusals         GATE-REG-01: verify refusals.toml, robot-docs, App I, plan tables & workspace\n\
            check-scalar           GATE-SCALAR-01: verify FMT-SCALAR-1 two-ISA goldens, nan_bound & bounded fuzz\n\
            tape-register          GATE-TAPE-01: exercise forecast registry, vintage tape & ledger replay\n\
+           tape-faults [--json|--control|--fault <id>|--combo <ids>] [--scratch <dir>]\n\
+                                  GATE-TAPE-01 (f): 12 planted snapshot faults, control, order\n\
            anchor <push|e2e-fixture>\n\
                                   BD-032 GATE-ANCHOR-01 local bare-repo anchor push and witness fixtures\n\
            asks [check|list]      FMT-ASK-1: check/list upstream asks, --needed-by Mk, and --planted checks\n\

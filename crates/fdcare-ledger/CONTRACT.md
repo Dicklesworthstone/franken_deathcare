@@ -10,11 +10,11 @@
   exclusively through a `Store` trait implemented in layer E (`fdcare-runtime`). `#![forbid(unsafe_code)]`, zero
   `serde`, zero `asupersync`.
 - **Closure:** `main`.
-- **Unlock:** `M0` (BD-002 shell; populated by BD-012, BD-031, BD-032, BD-033, BD-034, BD-042, BD-220).
+- **Unlock:** `M0` (BD-002 shell; populated by BD-012, BD-031, BD-032, BD-033, BD-034, BD-037, BD-042, BD-220).
 
 ## Owns and Does Not Own
 
-- **Owns:** `cas`, `cert`, `formats`, `ledger`, `witness`, `replay`, `scalar`, `score`, `forecast`, `tape` (spine §S9, §12.3–§12.4).
+- **Owns:** `cas`, `cert`, `formats`, `ledger`, `witness`, `replay`, `scalar`, `score`, `forecast`, `tape`, `tape_faults` (spine §S9, §12.3–§12.4).
 - **Does not own:** Direct OS filesystem/socket I/O (`fdcare-runtime` implements `Store`), async runtime
   (`fdcare-runtime`), domain world rules (`fdcare-world`, `fdcare-law`), sealed truth (`fdcare-sealer`, `CELL-GYM`),
   or CLI verbs (`fdcare-cli`).
@@ -89,6 +89,18 @@
       `Eligibility`, five-field `LaneEvidence` and `CalibrationAssessment` (`ADR-FCST-09`), `Monitor`,
       `validate_skill_claim_wording` (`229`, `ADR-FCST-10`), `evaluate_eligibility`, `ForecastRegistry`
       persisted to `CELL-FCST` + `CELL-TAPE`, `ForecastRegistryProjectionKernel` (`Exact`), `ForecastRefusal`.
+    - `LedgerGuard` (BD-037): `RegisteredBeforeCutoff` (`221`, the pre-cutoff check in `register`) and
+      `SingleAuthorLane` (`226`, the author and lane checks in `score_lane_author`), in that order.
+  - `fdcare-ledger::tape_faults` (`BD-037`, `GATE-TAPE-01 (f)` forecast-ledger stage): `LedgerFault` (four ids
+    `backdated/registered-after-availability`, `backdated/witness-overlaps-cutoff`,
+    `cross-domain-pooled/pooled-authors`, `cross-domain-pooled/pooled-lanes`), `GateCapture` (a committed ingest gate
+    row as first-capture input), `run_ledger_stage` returning `LedgerStageOutcome::{Passed(LedgerPassReport),
+    Refused(LedgerRefusalReport)}` or `LedgerSetupError`, `LedgerPhase`, `LedgerFootprint`, `ScoredRequest`,
+    `CUTOFF_LO_SECS`, `GATE_LANES`. On a Sim `InMemoryFaultStore` it registers a baseline and a witnessed
+    `ProspectivePrimary` per gate lane (`wonder-provisional-residence`, `cpi-segd02`), attempts the planted
+    registrations, and, given gate captures, appends first-capture tape entries, resolves both primaries and the
+    WONDER baseline, scores the clean single-author single-lane requests, then the planted pooled requests.
+    Refusals are rendered through `RefusalCatalog::embedded_m0`. Deterministic (`Exact`): fixed clocks, no I/O.
   - `fdcare-ledger::source_resolver` accepts an operator-selected `SourceSnapshot` containing canonical
     S0 `SourceManifest` JSONL, aggregate measurement CSV and its original terms. `SourceResolverBinding`
     serializes canonical `fdcare-source-resolver-v1` JSON with a terminating newline. Its BLAKE3 digest must
@@ -226,6 +238,11 @@
   clipped, clamped, or saturated downstream (verified across 2,500 Philox4x32-10 trials + source lint + `compile_fail`
   doctests); Appendix D.16 regenerates byte-identical from §10.6 scorers; selection bounds and `"on eligible public cells"`
   wording (`229`) persist under shared void masks.
+- **GATE-TAPE-01 (f) ledger stage (BD-037):** the planted `221` and `226` faults reach the same
+  `ForecastRegistry::register` and `score_lane_author` code as every other caller; each refused call is measured
+  against the store before and after it and appends no operation, segment byte or head move. Disabling a guard is
+  possible only through `LedgerGuards` and `ForecastRegistry::with_guard_disabled`, which exist under `cfg(test)`
+  only; in every other build `LedgerGuards` is zero-sized and `enforces` is the constant `true`.
 - **Layer invariant (§30.5):** Zero direct `asupersync` imports; I/O only through `Store`.
 
 ## Refusals with Exit and Fix
@@ -333,6 +350,9 @@
   `FMT-CERT-1`, `FMT-OPJ-1`, `FMT-FCST-1`, `FMT-TAPE-1`, `FMT-SCALAR-1`, `FMT-SEALER-1`, `FMT-CLAIM-1`,
   `FMT-SUPP-CELL-1`); it does not certify formats marked `pending` or `draft` in `registries/formats.toml` until
   their owning beads register and freeze them.
+- `GATE-TAPE-01 (f)` (`BD-037`) licenses exactly the twelve enumerated planted faults (four of them in
+  `tape_faults`) on the fixed Day-1 fixture and Sim timeline (`ADR-LEDGER-10`); it does not claim that every ingest
+  or forecast defect is refused.
 - Direct-identifier ingress scanning is a defense-in-depth register guard and does not certify statistical
   anonymization (which requires a recorded re-identification assessment per `ADR-LEDGER-06`).
 

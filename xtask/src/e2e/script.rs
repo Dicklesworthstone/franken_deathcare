@@ -4829,6 +4829,178 @@ pub fn snapshot_day1_e2e_script() -> Script {
     }
 }
 
+fn expect_with_paths(base: Expect, paths: &[(&str, JsonValue)]) -> Expect {
+    paths
+        .iter()
+        .try_fold(base, |e, (ptr, value)| e.with_json_path(ptr, value.clone()))
+        .expect("tape-faults expectation")
+}
+
+fn tape_faults_refusal_expect(code: u16, extra: &[(&str, JsonValue)]) -> Expect {
+    let exit = fdcare_core::refusal::RefusalCatalog::embedded_m0()
+        .exit_for_code(code)
+        .map_or(8, |e| i32::from(e.as_u8()));
+    let mut paths = vec![
+        ("/ok", JsonValue::Bool(false)),
+        ("/command", JsonValue::str("tape-faults")),
+        ("/expected_code", JsonValue::Int(i128::from(code))),
+        ("/observed_code", JsonValue::Int(i128::from(code))),
+        (
+            "/refusal_code",
+            JsonValue::str(format!("FDCARE-REF-{code}")),
+        ),
+        ("/exit_code", JsonValue::Int(i128::from(exit))),
+        ("/catalog_match", JsonValue::Bool(true)),
+        ("/persisted", JsonValue::Bool(false)),
+        ("/persisted_bytes_after", JsonValue::Int(0)),
+        ("/as_expected", JsonValue::Bool(true)),
+    ];
+    paths.extend(extra.iter().cloned());
+    expect_with_paths(
+        Expect::ok()
+            .with_exit(exit)
+            .with_refusal(RefusalCode::from_u16(code)),
+        &paths,
+    )
+}
+
+/// `e2e:tape-faults` (`BD-037`, `GATE-TAPE-01 (f)`): the positive control (its committed gate set
+/// read back through `fdcare-ingest read`: the flagged `1.22` lane exits `4` `Stale` on a plain
+/// read and refuses `234` only on a gate-eligible one), each of the twelve planted faults, the
+/// guard-order combinations, and the full `xtask tape-faults --json` summary.
+#[must_use]
+pub fn tape_faults_e2e_script() -> Script {
+    use crate::tape_faults::{COMBOS, TAPE_FAULTS, find_fault, first_guard_code};
+
+    let mut steps = Vec::with_capacity(4 + TAPE_FAULTS.len() + COMBOS.len());
+    let x = |args: &[&str]| -> Vec<String> {
+        std::iter::once("xtask")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect()
+    };
+
+    steps.push(Step::new(
+        "tape-faults-positive-control",
+        x(&[
+            "tape-faults",
+            "--control",
+            "--scratch",
+            "tape-faults/control",
+        ]),
+        expect_with_paths(
+            Expect::ok(),
+            &[
+                ("/ok", JsonValue::Bool(true)),
+                ("/mode", JsonValue::str("control")),
+                ("/as_expected", JsonValue::Bool(true)),
+                ("/ingest/committed_rows", JsonValue::Int(4)),
+                ("/ingest/monitor_reads/0/source_id", JsonValue::str("1.22")),
+                ("/ingest/monitor_reads/0/exit_code", JsonValue::Int(4)),
+                ("/ingest/monitor_reads/0/refused", JsonValue::Bool(false)),
+                ("/ledger/scoring_ran", JsonValue::Bool(true)),
+                ("/ledger/resolutions", JsonValue::Int(3)),
+            ],
+        ),
+    ));
+    let gate_manifest = "tape-faults/control/ingest/gate/tape_gate_manifest.jsonl";
+    steps.push(Step::new(
+        "tape-faults-control-stale-read-exit-4",
+        vec![
+            "fdcare-ingest".to_owned(),
+            "read".to_owned(),
+            "--manifest".to_owned(),
+            gate_manifest.to_owned(),
+            "--source".to_owned(),
+            "1.22".to_owned(),
+        ],
+        expect_with_paths(
+            Expect::ok().with_exit(4),
+            &[
+                ("/ok", JsonValue::Bool(true)),
+                ("/source_id", JsonValue::str("1.22")),
+                ("/freshness_state", JsonValue::str("Stale")),
+            ],
+        ),
+    ));
+    steps.push(Step::new(
+        "tape-faults-control-stale-gate-read-refuse-234",
+        vec![
+            "fdcare-ingest".to_owned(),
+            "read".to_owned(),
+            "--manifest".to_owned(),
+            gate_manifest.to_owned(),
+            "--source".to_owned(),
+            "1.22".to_owned(),
+            "--gate-eligible".to_owned(),
+        ],
+        expect_with_paths(
+            Expect::ok()
+                .with_exit(6)
+                .with_refusal(RefusalCode::from_u16(234)),
+            &[("/ok", JsonValue::Bool(false))],
+        ),
+    ));
+
+    for f in &TAPE_FAULTS {
+        steps.push(Step::new(
+            format!("tape-faults-fault-{}-{}", f.kind(), f.variant()),
+            x(&["tape-faults", "--fault", f.id]),
+            tape_faults_refusal_expect(
+                f.expected_code,
+                &[
+                    ("/fault", JsonValue::str(f.id)),
+                    ("/kind", JsonValue::str(f.kind())),
+                    ("/variant", JsonValue::str(f.variant())),
+                ],
+            ),
+        ));
+    }
+
+    for (i, ids) in COMBOS.iter().enumerate() {
+        let set: Vec<_> = ids
+            .iter()
+            .map(|id| find_fault(id).expect("combo ids are enumerated faults"))
+            .collect();
+        let code = first_guard_code(&set).expect("non-empty combo");
+        steps.push(Step::new(
+            format!("tape-faults-combo-{i}-first-guard-{code}"),
+            x(&["tape-faults", "--combo", &ids.join(",")]),
+            tape_faults_refusal_expect(code, &[]),
+        ));
+    }
+
+    let total = i128::try_from(TAPE_FAULTS.len()).unwrap_or(i128::MAX);
+    let combos = i128::try_from(COMBOS.len()).unwrap_or(i128::MAX);
+    steps.push(Step::new(
+        "tape-faults-summary-12-of-12",
+        x(&["tape-faults", "--json"]),
+        expect_with_paths(
+            Expect::ok(),
+            &[
+                ("/ok", JsonValue::Bool(true)),
+                ("/faults_total", JsonValue::Int(total)),
+                ("/faults_refused_as_expected", JsonValue::Int(total)),
+                ("/control_passed", JsonValue::Bool(true)),
+                ("/stale_read_exit_code", JsonValue::Int(4)),
+                ("/combos_first_guard", JsonValue::Int(combos)),
+                ("/idempotent", JsonValue::Int(total)),
+                ("/persisted_on_refusal", JsonValue::Int(0)),
+            ],
+        ),
+    ));
+
+    Script {
+        name: "tape-faults".to_owned(),
+        description: "BD-037 GATE-TAPE-01 (f): positive control (flagged stale read exits 4, gate read refuses 234), 12 planted snapshot faults refused 250/251/252/221/234/226 with nothing persisted, guard-order combinations, idempotent suite summary".to_owned(),
+        world_id: "sim-tape-faults-001".to_owned(),
+        seed: 37,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -4849,6 +5021,7 @@ pub fn registered_scripts() -> Vec<Script> {
         scope_status_e2e_script(),
         snapshot_day1_e2e_script(),
         stack_drift_e2e_script(),
+        tape_faults_e2e_script(),
         tape_register_e2e_script(),
         why_e2e_script(),
         workspace_checks_e2e_script(),

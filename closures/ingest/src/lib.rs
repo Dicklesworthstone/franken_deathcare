@@ -12,6 +12,9 @@
 pub mod lanes;
 pub mod snapshot;
 
+/// `GATE-TAPE-01 (f)` planted snapshot faults, ingest stage (`BD-037`; `check-fault tape`).
+pub mod faults;
+
 /// Alias matching `registries/formats.toml` `decoder_module = "fdcare_ingest::vintage"` (FMT-VINTAGE-1, BD-009).
 pub use snapshot as vintage;
 

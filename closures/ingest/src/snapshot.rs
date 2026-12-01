@@ -694,6 +694,24 @@ impl CrossingManifest {
         Digest32::blake3(self.to_canonical_jsonl().as_bytes())
     }
 
+    /// The row for `source_id`, refusing `250` when the crossing (named `origin` in the detail)
+    /// carries no such row.
+    pub fn require_source(
+        &self,
+        source_id: &str,
+        origin: &str,
+    ) -> Result<&SourceManifest, SnapshotRefusal> {
+        self.manifests
+            .iter()
+            .find(|m| m.source_id == source_id)
+            .ok_or_else(|| {
+                SnapshotRefusal::source_missing(
+                    Some(source_id.to_owned()),
+                    format!("source '{source_id}' not present in {origin}"),
+                )
+            })
+    }
+
     /// Parse and cryptographically verify a `FMT-CROSS-1` JSONL stream (verifying `rows_blake3`,
     /// `manifest_count`, and every embedded `FMT-VINTAGE-1` row digest).
     pub fn from_jsonl(raw: &str) -> Result<Self, SnapshotRefusal> {
@@ -705,6 +723,28 @@ impl CrossingManifest {
         raw: &str,
         allow_n_minus_1: bool,
     ) -> Result<Self, SnapshotRefusal> {
+        UnsealedCrossing::parse(raw, allow_n_minus_1)?.verify_seal()
+    }
+}
+
+/// A parsed `FMT-CROSS-1` stream whose seal (header `manifest_count`, `rows_blake3`, and
+/// `CrossingContract.manifests` digests) has not been checked yet.
+///
+/// [`CrossingManifest::from_jsonl_with_compat`] is `parse` followed by `verify_seal`; the split
+/// lets the `GATE-TAPE-01 (f)` pipeline ([`crate::faults`]) run the seal as its own `251` guard.
+#[derive(Clone, Debug)]
+pub struct UnsealedCrossing {
+    crossing: CrossingManifest,
+    expected_count: usize,
+    expected_rows_b3: Digest32,
+    actual_rows_b3: Digest32,
+    allow_n_minus_1: bool,
+}
+
+impl UnsealedCrossing {
+    /// Parse the header and every row (refusing `251` on malformed JSON, an unsupported schema, or
+    /// a malformed row) without verifying the seal.
+    pub fn parse(raw: &str, allow_n_minus_1: bool) -> Result<Self, SnapshotRefusal> {
         let mut lines = raw.lines().filter(|l| !l.trim().is_empty());
         let Some(first) = lines.next() else {
             return Err(SnapshotRefusal::manifest_corrupt(
@@ -747,7 +787,44 @@ impl CrossingManifest {
                 allow_n_minus_1,
             )?);
         }
+        Ok(Self {
+            crossing: CrossingManifest {
+                contract,
+                manifests,
+            },
+            expected_count,
+            expected_rows_b3,
+            actual_rows_b3: Digest32::blake3(reconstructed_rows.as_bytes()),
+            allow_n_minus_1,
+        })
+    }
 
+    /// The parsed crossing, seal unverified (read-only view).
+    #[must_use]
+    pub fn crossing(&self) -> &CrossingManifest {
+        &self.crossing
+    }
+
+    /// Row count the header declares (`manifest_count`), whether or not the rows agree.
+    #[must_use]
+    pub const fn declared_count(&self) -> usize {
+        self.expected_count
+    }
+
+    /// Verify the seal, refusing `251` on a `manifest_count` mismatch, `rows_blake3` drift, or
+    /// `CrossingContract.manifests` digests that do not match the rows.
+    pub fn verify_seal(self) -> Result<CrossingManifest, SnapshotRefusal> {
+        let Self {
+            crossing:
+                CrossingManifest {
+                    contract,
+                    manifests,
+                },
+            expected_count,
+            expected_rows_b3,
+            actual_rows_b3,
+            allow_n_minus_1,
+        } = self;
         if manifests.len() != expected_count {
             return Err(SnapshotRefusal::manifest_corrupt(
                 None,
@@ -757,7 +834,6 @@ impl CrossingManifest {
                 ),
             ));
         }
-        let actual_rows_b3 = Digest32::blake3(reconstructed_rows.as_bytes());
         if actual_rows_b3 != expected_rows_b3 {
             return Err(SnapshotRefusal::manifest_corrupt(
                 None,
@@ -781,7 +857,7 @@ impl CrossingManifest {
             }
         }
 
-        Ok(Self {
+        Ok(CrossingManifest {
             contract,
             manifests,
         })
@@ -985,23 +1061,21 @@ impl SourceCatalog {
 
     /// Lookup a source row, refusing `250` if absent or `257` if T3/Excluded (`INV-DATA-6`).
     pub fn require_admitted(&self, source_id: &str) -> Result<&SourceRow, SnapshotRefusal> {
-        let Some(row) = self.rows.get(source_id) else {
-            return Err(SnapshotRefusal::source_missing(
+        let row = self.lookup_registered(source_id)?;
+        refuse_excluded_row(source_id, row)?;
+        Ok(row)
+    }
+
+    /// Lookup a registered source row, refusing `250` if `source_id` is absent from
+    /// `registries/sources.toml` (the `missing` guard of `GATE-TAPE-01 (f)`). T3/Excluded rows are
+    /// returned; [`Self::require_admitted`] adds the `257` check.
+    pub fn lookup_registered(&self, source_id: &str) -> Result<&SourceRow, SnapshotRefusal> {
+        self.rows.get(source_id).ok_or_else(|| {
+            SnapshotRefusal::source_missing(
                 Some(source_id.to_owned()),
                 format!("source_id '{source_id}' is absent from registries/sources.toml"),
-            ));
-        };
-        if row.disposition == "Excluded" || row.tier == "T3" {
-            return Err(SnapshotRefusal::excluded_t3(
-                Some(source_id.to_owned()),
-                format!(
-                    "source '{source_id}' ({}) is T3/Excluded ({}) and hard-blocked (INV-DATA-6)",
-                    row.name,
-                    row.exclusion_ground.as_deref().unwrap_or("PolicyForbidden")
-                ),
-            ));
-        }
-        Ok(row)
+            )
+        })
     }
 
     #[must_use]
@@ -1013,6 +1087,187 @@ impl SourceCatalog {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+}
+
+/// Refuse `257` when a registered catalog row is T3 or `Excluded` (`INV-DATA-6`).
+fn refuse_excluded_row(source_id: &str, row: &SourceRow) -> Result<(), SnapshotRefusal> {
+    if row.disposition == "Excluded" || row.tier == "T3" {
+        return Err(SnapshotRefusal::excluded_t3(
+            Some(source_id.to_owned()),
+            format!(
+                "source '{source_id}' ({}) is T3/Excluded ({}) and hard-blocked (INV-DATA-6)",
+                row.name,
+                row.exclusion_ground.as_deref().unwrap_or("PolicyForbidden")
+            ),
+        ));
+    }
+    Ok(())
+}
+
+// ============================================================================
+// GATE-TAPE-01 (f) ingest guards and their test-only mutation switch (BD-037)
+// ============================================================================
+
+/// The four ingest-side guards of the `GATE-TAPE-01 (f)` pipeline, in documented order
+/// `250 -> 251 -> 252 -> 234`. The forecast ledger owns the other two (`221`, `226`); the full
+/// order is `250 -> 251 -> 252 -> 221 -> 234 -> 226` (see [`crate::faults`]).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum IngestGuard {
+    /// `250 SourceUnregisteredOrMissing`: every row's source is registered and every gate source
+    /// has a row.
+    SourcePresent,
+    /// `251 VintageManifestCorrupt`: the crossing seal (row count, `rows_blake3`, contract
+    /// digests) and every CAS blob's BLAKE3 and SHA-256 content digests.
+    ManifestIntact,
+    /// `252 PopVintageMissing`: non-empty `data_vintage`, and `pop_vintage` on mortality sources.
+    Vintaged,
+    /// `234 SourceStale`: a gate-eligible read only of a fresh, correctly flagged row.
+    FreshForGate,
+}
+
+impl IngestGuard {
+    /// The ingest guards in documented evaluation order.
+    pub const ORDER: [Self; 4] = [
+        Self::SourcePresent,
+        Self::ManifestIntact,
+        Self::Vintaged,
+        Self::FreshForGate,
+    ];
+
+    /// Catalogue refusal code raised by this guard.
+    #[must_use]
+    pub const fn code(self) -> u16 {
+        match self {
+            Self::SourcePresent => 250,
+            Self::ManifestIntact => 251,
+            Self::Vintaged => 252,
+            Self::FreshForGate => 234,
+        }
+    }
+}
+
+/// Which ingest guards run. Every shipped path uses [`IngestGuards::ALL`].
+///
+/// Outside `cfg(test)` this type is zero-sized and [`IngestGuards::enforces`] is the constant
+/// `true`: no shipped build carries state that could switch a guard off. Only this crate's unit
+/// tests can build a set with one guard disabled (`GATE-TAPE-01 (f)` mutation sensitivity).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct IngestGuards {
+    #[cfg(test)]
+    disabled: Option<IngestGuard>,
+}
+
+impl IngestGuards {
+    /// Every guard enforced (the only value a shipped build can construct).
+    pub(crate) const ALL: Self = Self {
+        #[cfg(test)]
+        disabled: None,
+    };
+
+    /// Whether `guard` is enforced.
+    #[cfg(not(test))]
+    #[must_use]
+    pub(crate) const fn enforces(self, _guard: IngestGuard) -> bool {
+        true
+    }
+
+    /// Whether `guard` is enforced.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn enforces(self, guard: IngestGuard) -> bool {
+        self.disabled != Some(guard)
+    }
+
+    /// Test-only: every guard except `guard` (mutation-sensitivity tests).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn without(guard: IngestGuard) -> Self {
+        Self {
+            disabled: Some(guard),
+        }
+    }
+}
+
+/// Default staleness threshold (days) for a read of `source_id`, as used by `fdcare-ingest read`:
+/// paused StatCan `1.22` uses [`STATCAN_STALE_THRESHOLD_DAYS`], every other lane
+/// [`MONTHLY_LANE_STALE_THRESHOLD_DAYS`].
+#[must_use]
+pub fn read_threshold_days(source_id: &str) -> u32 {
+    if source_id == "1.22" {
+        STATCAN_STALE_THRESHOLD_DAYS
+    } else {
+        MONTHLY_LANE_STALE_THRESHOLD_DAYS
+    }
+}
+
+/// `252` guard: refuse an unvintaged pull (empty `data_vintage`).
+pub fn guard_data_vintage(manifest: &SourceManifest) -> Result<(), SnapshotRefusal> {
+    if manifest.data_vintage.trim().is_empty() {
+        return Err(SnapshotRefusal::pop_vintage_missing(
+            Some(manifest.source_id.clone()),
+            "manifest data_vintage is empty (unvintaged pull refused)",
+        ));
+    }
+    Ok(())
+}
+
+/// `252` guard (`INV-DATA-4`, `E320`): a mortality-rate claim requires a non-empty `pop_vintage`.
+///
+/// Mortality sources are [`MORTALITY_RATE_SOURCE_IDS`] rows that are not explicit `Missing`
+/// lanes, or any row when `require_pop_vintage` is set.
+pub fn guard_pop_vintage(
+    manifest: &SourceManifest,
+    require_pop_vintage: bool,
+) -> Result<(), SnapshotRefusal> {
+    let mortality_source = require_pop_vintage
+        || (MORTALITY_RATE_SOURCE_IDS.contains(&manifest.source_id.as_str())
+            && !manifest.capture_status.is_missing());
+    if mortality_source {
+        let missing_pv = manifest
+            .pop_vintage
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty());
+        if missing_pv {
+            return Err(SnapshotRefusal::pop_vintage_missing(
+                Some(manifest.source_id.clone()),
+                format!(
+                    "mortality-rate source '{}' missing mandatory pop_vintage (E320, INV-DATA-4)",
+                    manifest.source_id
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `251` guard: the stored bytes must match the manifest's CAS BLAKE3 and publisher SHA-256.
+pub fn guard_content_digest(
+    manifest: &SourceManifest,
+    bytes: &[u8],
+) -> Result<(), SnapshotRefusal> {
+    let actual_b3 = Digest32::blake3(bytes);
+    if actual_b3 != manifest.cas_blake3 {
+        return Err(SnapshotRefusal::manifest_corrupt(
+            Some(manifest.source_id.clone()),
+            format!(
+                "CAS BLAKE3 mismatch: manifest={} actual={}",
+                manifest.cas_blake3.to_hex(),
+                actual_b3.to_hex()
+            ),
+        ));
+    }
+    let actual_sha = sha256_bytes(bytes);
+    if actual_sha != manifest.content_sha256 {
+        return Err(SnapshotRefusal::manifest_corrupt(
+            Some(manifest.source_id.clone()),
+            format!(
+                "content SHA-256 mismatch: manifest={} actual={}",
+                manifest.content_sha256.to_hex(),
+                actual_sha.to_hex()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Evaluate freshness relative to `as_of_date` and a lane's staleness threshold (days).
@@ -1176,6 +1431,24 @@ pub fn validate_manifest_semantics(
     raw_bytes: Option<&[u8]>,
     require_pop_vintage: bool,
 ) -> Result<(), SnapshotRefusal> {
+    validate_manifest_semantics_guarded(
+        manifest,
+        catalog,
+        raw_bytes,
+        require_pop_vintage,
+        IngestGuards::ALL,
+    )
+}
+
+/// [`validate_manifest_semantics`] with an explicit guard set. Shipped callers pass
+/// [`IngestGuards::ALL`]; only unit tests can pass a set with one guard disabled.
+pub(crate) fn validate_manifest_semantics_guarded(
+    manifest: &SourceManifest,
+    catalog: Option<&SourceCatalog>,
+    raw_bytes: Option<&[u8]>,
+    require_pop_vintage: bool,
+    guards: IngestGuards,
+) -> Result<(), SnapshotRefusal> {
     if manifest.source_id.trim().is_empty() {
         return Err(SnapshotRefusal::source_missing(
             None,
@@ -1183,7 +1456,11 @@ pub fn validate_manifest_semantics(
         ));
     }
     if let Some(cat) = catalog {
-        cat.require_admitted(&manifest.source_id)?;
+        if guards.enforces(IngestGuard::SourcePresent) {
+            cat.require_admitted(&manifest.source_id)?;
+        } else if let Some(row) = cat.rows.get(&manifest.source_id) {
+            refuse_excluded_row(&manifest.source_id, row)?;
+        }
     }
 
     // Check T3 excluded rights disposition even without catalog lookup.
@@ -1230,11 +1507,8 @@ pub fn validate_manifest_semantics(
     }
 
     // Unvintaged check (empty data_vintage -> 252).
-    if manifest.data_vintage.trim().is_empty() {
-        return Err(SnapshotRefusal::pop_vintage_missing(
-            Some(manifest.source_id.clone()),
-            "manifest data_vintage is empty (unvintaged pull refused)",
-        ));
+    if guards.enforces(IngestGuard::Vintaged) {
+        guard_data_vintage(manifest)?;
     }
 
     // ADR-DATA-09: WONDER sources require explicit SourceEditionId.
@@ -1249,52 +1523,18 @@ pub fn validate_manifest_semantics(
     }
 
     // INV-DATA-4 (E320): mortality-rate claims require explicit non-empty pop_vintage.
-    let mortality_source = require_pop_vintage
-        || (MORTALITY_RATE_SOURCE_IDS.contains(&manifest.source_id.as_str())
-            && !manifest.capture_status.is_missing());
-    if mortality_source {
-        let missing_pv = manifest
-            .pop_vintage
-            .as_deref()
-            .is_none_or(|s| s.trim().is_empty());
-        if missing_pv {
-            return Err(SnapshotRefusal::pop_vintage_missing(
-                Some(manifest.source_id.clone()),
-                format!(
-                    "mortality-rate source '{}' missing mandatory pop_vintage (E320, INV-DATA-4)",
-                    manifest.source_id
-                ),
-            ));
-        }
+    if guards.enforces(IngestGuard::Vintaged) {
+        guard_pop_vintage(manifest, require_pop_vintage)?;
     }
 
     // INV-P10 / G-PII-INGEST: zero PII in manifest or raw bytes.
     check_manifest_and_bytes_no_pii(manifest, raw_bytes)?;
 
     // Content digest consistency when raw bytes are provided.
-    if let Some(bytes) = raw_bytes {
-        let actual_b3 = Digest32::blake3(bytes);
-        if actual_b3 != manifest.cas_blake3 {
-            return Err(SnapshotRefusal::manifest_corrupt(
-                Some(manifest.source_id.clone()),
-                format!(
-                    "CAS BLAKE3 mismatch: manifest={} actual={}",
-                    manifest.cas_blake3.to_hex(),
-                    actual_b3.to_hex()
-                ),
-            ));
-        }
-        let actual_sha = sha256_bytes(bytes);
-        if actual_sha != manifest.content_sha256 {
-            return Err(SnapshotRefusal::manifest_corrupt(
-                Some(manifest.source_id.clone()),
-                format!(
-                    "content SHA-256 mismatch: manifest={} actual={}",
-                    manifest.content_sha256.to_hex(),
-                    actual_sha.to_hex()
-                ),
-            ));
-        }
+    if let Some(bytes) = raw_bytes
+        && guards.enforces(IngestGuard::ManifestIntact)
+    {
+        guard_content_digest(manifest, bytes)?;
     }
 
     Ok(())
@@ -1409,7 +1649,32 @@ impl SnapshotStore {
         catalog: Option<&SourceCatalog>,
         require_pop_vintage: bool,
     ) -> Result<Digest32, SnapshotRefusal> {
-        validate_manifest_semantics(manifest, catalog, raw_bytes, require_pop_vintage)?;
+        self.admit_snapshot_guarded(
+            manifest,
+            raw_bytes,
+            catalog,
+            require_pop_vintage,
+            IngestGuards::ALL,
+        )
+    }
+
+    /// [`Self::admit_snapshot`] with an explicit guard set. Shipped callers pass
+    /// [`IngestGuards::ALL`]; only unit tests can pass a set with one guard disabled.
+    pub(crate) fn admit_snapshot_guarded(
+        &self,
+        manifest: &SourceManifest,
+        raw_bytes: Option<&[u8]>,
+        catalog: Option<&SourceCatalog>,
+        require_pop_vintage: bool,
+        guards: IngestGuards,
+    ) -> Result<Digest32, SnapshotRefusal> {
+        validate_manifest_semantics_guarded(
+            manifest,
+            catalog,
+            raw_bytes,
+            require_pop_vintage,
+            guards,
+        )?;
 
         let history = self.load_history()?;
         let manifest_digest = manifest.canonical_digest();
@@ -1624,13 +1889,7 @@ impl SnapshotStore {
                 missing_lanes += 1;
                 continue;
             }
-            let cas_path = self.cas_blob_path(m.cas_blake3);
-            let bytes = fs::read(&cas_path).map_err(|e| {
-                SnapshotRefusal::manifest_corrupt(
-                    Some(m.source_id.clone()),
-                    format!("CAS blob missing at {}: {e}", cas_path.display()),
-                )
-            })?;
+            let bytes = self.read_cas_blob(m)?;
             validate_manifest_semantics(m, catalog, Some(&bytes), false)?;
             verified_blobs += 1;
         }
@@ -1640,6 +1899,17 @@ impl SnapshotStore {
             total_rows: crossing.manifests.len(),
             verified_blobs,
             missing_lanes,
+        })
+    }
+
+    /// Read the CAS blob a manifest row points at, refusing `251` if it is unreadable.
+    pub fn read_cas_blob(&self, manifest: &SourceManifest) -> Result<Vec<u8>, SnapshotRefusal> {
+        let cas_path = self.cas_blob_path(manifest.cas_blake3);
+        fs::read(&cas_path).map_err(|e| {
+            SnapshotRefusal::manifest_corrupt(
+                Some(manifest.source_id.clone()),
+                format!("CAS blob missing at {}: {e}", cas_path.display()),
+            )
         })
     }
 }
@@ -2677,7 +2947,7 @@ fn parse_json(input: &str) -> Result<JsonValue, String> {
     Ok(val)
 }
 
-fn push_json_escaped(out: &mut String, s: &str) {
+pub(crate) fn push_json_escaped(out: &mut String, s: &str) {
     for ch in s.chars() {
         match ch {
             '"' => out.push_str("\\\""),

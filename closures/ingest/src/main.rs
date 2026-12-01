@@ -6,6 +6,8 @@
 //! - `verify --manifest <path> --store <dir> [--sources <registries/sources.toml>]`
 //! - `read --manifest <path> --source <id> [--as-of <YYYY-MM-DD>] [--threshold-days <u32>] [--gate-eligible]`
 //! - `check-fault <missing|corrupt|unvintaged|backdated|stale-unflagged|cross-domain-pooled|terms-drift|pii|wonder-no-edition> [--sources <path>] [--scratch <dir>]`
+//! - `check-fault tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (`BD-037`
+//!   `GATE-TAPE-01 (f)` ingest stage, `fdcare_ingest::faults`)
 //! - `sqlite-index --db <path>`
 //! - `snapshot --root <abs dir> --config <toml> --data <aggregate.csv> --terms <terms.txt>` (operator aggregate
 //!   capture, `fdcare_ingest::snapshot::aggregate`)
@@ -19,12 +21,12 @@ use std::process::ExitCode;
 
 use fdcare_core::rights::vintage::{MAX_CONTENT_BYTES, MAX_TERMS_BYTES};
 use fdcare_core::time::CivilDate;
+use fdcare_ingest::faults::{IngestFault, TapeStageOutcome, run_tape_stage};
 use fdcare_ingest::snapshot::{
-    CrossingManifest, MONTHLY_LANE_STALE_THRESHOLD_DAYS, STATCAN_STALE_THRESHOLD_DAYS,
-    SnapshotReadOutcome, SnapshotRefusal, SnapshotStore, SourceCatalog,
+    CrossingManifest, SnapshotReadOutcome, SnapshotRefusal, SnapshotStore, SourceCatalog, capture,
     generate_format_golden_files, inspect_readonly_sqlite_index, parse_civil_date_iso,
-    read_manifest_with_staleness_check, run_fault_probe, run_fixture_snapshot_set,
-    capture, read_bounded, read_config, run_live_week1_capture,
+    read_bounded, read_config, read_manifest_with_staleness_check, read_threshold_days,
+    run_fault_probe, run_fixture_snapshot_set, run_live_week1_capture,
 };
 
 fn parse_flag(args: &[String], flag: &str) -> Option<String> {
@@ -95,6 +97,62 @@ fn emit_refusal(r: &SnapshotRefusal) -> i32 {
     r.exit_code
 }
 
+/// Pick a fresh scratch directory: `base`, else `base-1`, `base-2`, ... (never reuses one).
+fn fresh_scratch(base: &Path, fallback_name: &str) -> PathBuf {
+    let mut scratch = base.to_path_buf();
+    let mut attempt = 0u32;
+    while scratch.exists() {
+        attempt = attempt.saturating_add(1);
+        scratch = base.with_file_name(format!(
+            "{}-{attempt}",
+            base.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(fallback_name)
+        ));
+    }
+    scratch
+}
+
+/// `check-fault tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (`BD-037`).
+///
+/// Exit `0` when every ingest guard passed (the positive control, or a fault owned by the forecast
+/// ledger), the refusal's exit code when a guard refused, `2` on an unknown fault id, and `5` when
+/// the stage could not be set up.
+fn run_tape_fault_stage(rest: &[String]) -> i32 {
+    let mut faults = Vec::new();
+    if let Some(list) = parse_flag(rest, "--inject") {
+        for id in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let Some(f) = IngestFault::from_id(id) else {
+                let known: Vec<&str> = IngestFault::ALL.iter().map(|f| f.id()).collect();
+                eprintln!("unknown tape fault '{id}' (known: {})", known.join(", "));
+                return 2;
+            };
+            faults.push(f);
+        }
+    }
+    let sources = parse_flag(rest, "--sources")
+        .map(|s| resolve_path_arg(&s))
+        .unwrap_or_else(default_sources_path);
+    let base = resolve_out_dir(parse_flag(rest, "--scratch"), "tape-fault-scratch");
+    let scratch = fresh_scratch(&base, "tape-fault-scratch");
+    match run_tape_stage(&faults, &sources, &scratch) {
+        Ok(TapeStageOutcome::Passed(report)) => {
+            println!("{}", report.to_json_line());
+            0
+        }
+        Ok(TapeStageOutcome::Refused(report)) => {
+            println!("{}", report.to_json_line());
+            eprintln!("{} [{}]", report.refusal, report.phase.label());
+            report.refusal.exit_code
+        }
+        Err(e) => {
+            println!("{}", e.to_json_line(&faults));
+            eprintln!("{e}");
+            5
+        }
+    }
+}
+
 fn print_usage() {
     eprintln!(
         "Usage: fdcare-ingest <subcommand> [flags]\n\
@@ -104,6 +162,7 @@ fn print_usage() {
            verify            --manifest <path> --store <dir> [--sources <registries/sources.toml>]\n\
            read              --manifest <path> --source <id> [--as-of <YYYY-MM-DD>] [--threshold-days <u32>] [--gate-eligible]\n\
            check-fault       <kind> [--sources <path>] [--scratch <dir>]\n\
+           check-fault       tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]\n\
            sqlite-index      --db <path>\n\
            snapshot          --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt"
     );
@@ -276,16 +335,11 @@ fn run(args: &[String]) -> i32 {
                 Ok(c) => c,
                 Err(r) => return emit_refusal(&r),
             };
-            let Some(found) = crossing
-                .manifests
-                .iter()
-                .find(|m| m.source_id == source_id)
-            else {
-                return emit_refusal(&SnapshotRefusal::source_missing(
-                    Some(source_id.clone()),
-                    format!("source '{source_id}' not present in {}", manifest_path.display()),
-                ));
-            };
+            let found =
+                match crossing.require_source(&source_id, &manifest_path.display().to_string()) {
+                    Ok(found) => found,
+                    Err(r) => return emit_refusal(&r),
+                };
             let as_of = match parse_flag(rest, "--as-of") {
                 Some(s) => match parse_civil_date_iso(&s, Some(&source_id)) {
                     Ok(d) => d,
@@ -293,14 +347,9 @@ fn run(args: &[String]) -> i32 {
                 },
                 None => CivilDate::new(2026, 11, 30).expect("valid default date"),
             };
-            let default_thresh = if source_id == "1.22" {
-                STATCAN_STALE_THRESHOLD_DAYS
-            } else {
-                MONTHLY_LANE_STALE_THRESHOLD_DAYS
-            };
             let threshold = parse_flag(rest, "--threshold-days")
                 .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(default_thresh);
+                .unwrap_or_else(|| read_threshold_days(&source_id));
             let gate_eligible = has_flag(rest, "--gate-eligible");
             match read_manifest_with_staleness_check(found, as_of, threshold, gate_eligible) {
                 Ok(SnapshotReadOutcome::Fresh { manifest }) => {
@@ -334,6 +383,9 @@ fn run(args: &[String]) -> i32 {
                 eprintln!("missing fault kind");
                 return 2;
             };
+            if kind == "tape" {
+                return run_tape_fault_stage(rest);
+            }
             let sources = parse_flag(rest, "--sources")
                 .map(|s| resolve_path_arg(&s))
                 .unwrap_or_else(default_sources_path);
@@ -341,18 +393,7 @@ fn run(args: &[String]) -> i32 {
                 parse_flag(rest, "--scratch"),
                 &format!("fault-scratch-{kind}"),
             );
-            let mut scratch = base_scratch.clone();
-            let mut attempt = 0u32;
-            while scratch.exists() {
-                attempt = attempt.saturating_add(1);
-                scratch = base_scratch.with_file_name(format!(
-                    "{}-{attempt}",
-                    base_scratch
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("fault-scratch")
-                ));
-            }
+            let scratch = fresh_scratch(&base_scratch, "fault-scratch");
             match run_fault_probe(kind, &sources, &scratch) {
                 Ok(()) => {
                     eprintln!("ERROR: fault '{kind}' unexpectedly passed");

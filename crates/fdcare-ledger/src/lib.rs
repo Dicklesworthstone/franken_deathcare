@@ -14,6 +14,7 @@
 //!   and deterministic `replay` (`236`/`243`).
 //! - `BD-032`, `BD-033`, `BD-034`, `BD-042`, `BD-220`: witness receipts, forecast registry,
 //!   vintage tape, frozen format goldens, and `FMT-SCALAR-1` cross-ISA scalar goldens.
+//! - `BD-037`: `tape_faults`, the forecast-ledger stage of the `GATE-TAPE-01 (f)` planted faults.
 
 #![forbid(unsafe_code)]
 
@@ -28,4 +29,5 @@ pub mod scalar;
 pub mod score;
 pub mod source_resolver;
 pub mod tape;
+pub mod tape_faults;
 pub mod witness;

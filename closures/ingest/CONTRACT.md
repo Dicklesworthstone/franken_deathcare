@@ -12,11 +12,12 @@
   its own `Cargo.lock` and `rust-toolchain.toml`).
 - **Unlock:** `M0` (BD-002 empty bin shell; BD-009 adds `fdcare-ingest::snapshot`, `fdcare-ingest::vintage`, live/fixture
   snapshot CLI, and `FD-FSQL-00` read-only `fsqlite =0.5.1`; operator aggregate capture (`snapshot` subcommand,
-  `fdcare-ingest::snapshot::aggregate`) adds no rider crate).
+  `fdcare-ingest::snapshot::aggregate`) adds no rider crate; BD-037 adds `fdcare-ingest::faults` and the
+  `check-fault tape` probe, the ingest stage of `GATE-TAPE-01 (f)`).
 
 ## Owns and Does Not Own
 
-- **Owns:** `snapshot` (aliased as `vintage`), plus downstream M0/M2 modules `mirror`, `sources`, `lanes`, `quarantine`,
+- **Owns:** `snapshot` (aliased as `vintage`), `faults` (BD-037 planted-fault ingest stage), plus downstream M0/M2 modules `mirror`, `sources`, `lanes`, `quarantine`,
   `assetbase_core`, `assetbase_odbl`, `edgar`, `routing` (M2) (spine §S9).
 - **Does not own:** Main-closure runtime (`fdcare-runtime`), domain kernels (`fdcare-claim`, `fdcare-law`,
   `fdcare-world`, `fdcare-gym`), ledger authority cells (`fdcare-ledger`), or CLI verbs (`fdcare-cli`).
@@ -46,6 +47,24 @@
   against the latest admitted manifest, writing a hold record), and only then `SnapshotStore::admit_snapshot`.
   `SnapshotStore::terms_drift_hold_path` names the quarantine hold file. Decisions are traced with ids and
   digests only.
+- **Guard surface used by `GATE-TAPE-01 (f)` (BD-037, in `snapshot`):** `IngestGuard` (`SourcePresent` `250`,
+  `ManifestIntact` `251`, `Vintaged` `252`, `FreshForGate` `234`, in that order), `SourceCatalog::lookup_registered`
+  (`250` only; `require_admitted` adds `257`), `CrossingManifest::require_source` (`250`), `UnsealedCrossing`
+  (`parse` then `verify_seal`; `CrossingManifest::from_jsonl_with_compat` is exactly the two in sequence),
+  `SnapshotStore::read_cas_blob` (`251`), `guard_content_digest` (`251`), `guard_data_vintage` and
+  `guard_pop_vintage` (`252`), and `read_threshold_days` (the `read` verb's default threshold). These are
+  extractions of checks `validate_manifest_semantics`, `admit_snapshot`, `verify_crossing` and `read` already ran;
+  their order and refusals are unchanged.
+- **Planted faults (`fdcare_ingest::faults`, BD-037):** `IngestFault` (eight ids `<kind>/<variant>`: `missing/`
+  `unregistered-source`, `missing/absent-gate-row`, `corrupt/blob-tampered`, `corrupt/truncated-manifest`,
+  `unvintaged/no-data-vintage`, `unvintaged/no-pop-vintage`, `stale-unflagged/current-past-threshold`,
+  `stale-unflagged/pending-past-threshold`), `run_tape_stage` returning `TapeStageOutcome::{Passed(TapePassReport),
+  Refused(TapeRefusalReport)}` or `TapeSetupError`, `StagePhase`, `Footprint`, `GateRow`, `MonitorRead`. The stage
+  builds the clean Day-1 fixture set under `<scratch>/staging/`, plants the faults with idempotent injectors, runs
+  the four guards over the staged crossing (gate sources `1.02` and `2.04`, as-of 2026-11-30), prechecks every row,
+  and only then admits the rows into `<scratch>/gate/` and writes `gate/tape_gate_manifest.jsonl`. Flagged-`Stale`
+  committed rows (`1.22`) are read as plain monitoring reads (exit `4`). Report JSON lines carry no absolute paths
+  or timings. The four `backdated/*` and `cross-domain-pooled/*` faults belong to `fdcare-ledger::tape_faults`.
 - **Operator aggregate manifest (`snapshot::aggregate`, 0bd145b):** a second `SourceManifest` encoding that also
   labels itself `FMT-VINTAGE-1` version 1 is canonical JSONL, decoded in shared S0 `fdcare_core::rights::vintage`
   (so the main closure's forecast resolver can read it) and re-exported by `fdcare_ingest::aggregate_vintage`.
@@ -87,6 +106,12 @@
   file listing unchanged.
 - **Staleness without backfill:** Missed operator pulls degrade to `FreshnessState::Stale { silent_days }` (exit `4` on
   plain read; `234` exit `6` on gate-eligible read or stale-unflagged manifest), never silent backfill.
+- **GATE-TAPE-01 (f) ingest stage (BD-037):** guards run guard-major in the order `250 -> 251 -> 252 -> 234`, the
+  first failing guard's refusal is returned, and a refusal leaves `<scratch>/gate/` absent (no manifest file, no CAS
+  blob); the `Footprint` in every report is measured from disk. A staged crossing that does not parse refuses `251`
+  regardless of guards. Disabling a guard is possible only through `IngestGuards`, whose disabling constructor and
+  state exist under `cfg(test)` only; in every other build the type is zero-sized and `enforces` is the constant
+  `true`. The probe builds its own fixture in a fresh scratch directory and never touches an operator store.
 - **ADJ-12 / ODR-07:** ODbL (`T1-SA`) and core (`T0/T1`) records stay separated; external distribution stays closed
   (`FDCARE-REF-259`).
 
@@ -219,9 +244,13 @@ from the selected first marker and never infer first capture from directory orde
 ## Verbs and Gates
 
 - **Verbs:** None directly in `fdcare` CLI (invoked through `fdcare-ingest` airlock binary on M0 allowlist:
-  `snapshot-live`, `snapshot-fixture`, `verify`, `read`, `check-fault`, `sqlite-index`).
+  `snapshot-live`, `snapshot-fixture`, `verify`, `read`, `check-fault`, `sqlite-index`). `check-fault tape
+  [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (BD-037) runs the planted-fault ingest stage: exit
+  `0` when every guard passed, the refusal's exit code when one refused, `2` on an unknown fault id, `5` when the
+  stage could not be set up.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-TAPE-01`
-  (clauses (a) and (f) hooks), `GATE-DATA-01`, `GATE-DATA-02`, `GATE-PUB-01`.
+  (clause (a), the BD-009 clause (f) hooks, and the BD-037 clause (f) ingest stage driven by `xtask tape-faults`),
+  `GATE-DATA-01`, `GATE-DATA-02`, `GATE-PUB-01`.
 
 ## Split or Retirement Condition
 

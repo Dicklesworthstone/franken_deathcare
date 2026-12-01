@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 1
 exit_ready = false
 environment = "906ebb885cf2bd5e38ee971557a39f40a999cc2c5f48e0402f35e83208fac112"
-digest = "7931155eda0f5568c64696bcafe3e8eef6906cd9c6c06cb70523bc428778cec5"
+digest = "b95954c9c0434ae9b76581c7bb796c07bf681c1934fbf053016988c0e2c47456"
 
 [[file]]
 path = "Cargo.lock"
@@ -229,9 +229,14 @@ kind = "record"
 blake3 = "db0830523b1ef90ce3ede978566018f6cdc5529e3c760cb0c5642983f150e8f2"
 
 [[file]]
+path = "gate_records/GATE-TAPE-01-f.toml"
+kind = "record"
+blake3 = "ee6b6d20fce800a6b39d1ccce1d071134b73044f7f2a2d8ef055da9cc8c0a243"
+
+[[file]]
 path = "gate_records/GATE-TAPE-01.toml"
 kind = "record"
-blake3 = "55f6e7667f25a2ad783136ae4ca23e92f4294f31232bc5f6859dcf4af3973ee0"
+blake3 = "97ef5313387a3d5cd78b7ae12a3bf2843a06e618790eef33c343c57ef579cf44"
 
 [[file]]
 path = "gate_records/GATE-TIME-01.toml"
@@ -448,6 +453,13 @@ log_path = "target/test-logs/sub-01.jsonl"
 
 [[script]]
 record = "GATE-TAPE-01"
+path = "gate_records/GATE-TAPE-01-f.toml"
+command = "cargo run -j 1 -p xtask -- tape-faults && cargo run -j 1 -p xtask -- e2e tape-faults"
+command_blake3 = "58a08c74833e8785821946242dfea641f49ce1f923fea0ef8fc4e59f65fcd4a9"
+log_path = "target/test-logs/tape-faults.jsonl"
+
+[[script]]
+record = "GATE-TAPE-01"
 path = "gate_records/GATE-TAPE-01.toml"
 command = "cargo clippy -j 1 -p fdcare-ledger --all-targets -- -D warnings && cargo test -j 1 -p fdcare-ledger && cargo test -j 1 -p xtask --test tape_register_e2e && cargo clippy -j 1 --manifest-path closures/ingest/Cargo.toml --all-targets -- -D warnings && cargo test -j 1 --manifest-path closures/ingest/Cargo.toml && cargo test -j 1 -p xtask --test snapshot_day1_e2e"
 command_blake3 = "ff3857a9371ff0a80e1157d920fe503ecc4bdbddd333a9e1bf9ef226b79e6044"
@@ -469,7 +481,6 @@ evidence = [
     "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
     "3964dc9f88f065a4f530be8a72c6f455b3a256e2274a3d4d15c876f8116df938",
-    "55f6e7667f25a2ad783136ae4ca23e92f4294f31232bc5f6859dcf4af3973ee0",
     "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70",
     "71a5fcc09e778afe26bf9059d75817ebcc7e9103f0ae05a2aea6f0942f8ca481",
     "7dc9be148c552b6800e1910141cf5922f0137da26e280f231c0549b2e6fd7fd9",
@@ -477,6 +488,7 @@ evidence = [
     "8b093664a034ad8ff4555c7206626f6e5dac74ea61ddad78d03be48528a83f23",
     "8cbc25ed8b14286a104f6c24df3f550f43a54c7f0d7fce30283a6170a6fe1585",
     "97bb70a8818313571fb36371bd965c702c34625fe218ab8f45accd1f8b032aa3",
+    "97ef5313387a3d5cd78b7ae12a3bf2843a06e618790eef33c343c57ef579cf44",
     "9b70bfe983d52b9efc6a2a437c1f9a44e2b33dd42196f76b0e61309ffd8051bc",
     "9b977a40851d802d3ff5dc7a8bda22f9cc212ff0b40c473257416dc4154f363f",
     "a01ab62a454b45eee593a8c09377f6b4ca491dfd237efd40b269e994d279a511",
@@ -488,11 +500,13 @@ evidence = [
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
     "db0830523b1ef90ce3ede978566018f6cdc5529e3c760cb0c5642983f150e8f2",
     "e4408a6147e35aabc27af7f7b0401837e0c05fc6870fbfdb4ac0e367d7a5ad9d",
+    "ee6b6d20fce800a6b39d1ccce1d071134b73044f7f2a2d8ef055da9cc8c0a243",
     "f1a73bd17083030a4944344effd40076ee8e677708f10527c702248a0a768284",
 ]
 missing = [
     "GATE-TOOLCHAIN-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-UNIT-01: no M0 record in gate_records/ (§39.2 gate table)",
+    "GATE-TAPE-01: gate_records/GATE-TAPE-01-f.toml leaves clauses a, b, c, d, e, g open",
     "GATE-TAPE-01: gate_records/GATE-TAPE-01.toml leaves clauses b, c, g open",
     "GATE-DATA-01: gate_records/GATE-DATA-01-arm-a.toml leaves clauses B, C, D open",
     "GATE-DATA-02: no M0 record in gate_records/ (§39.2 gate table)",

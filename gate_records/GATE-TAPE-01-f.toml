@@ -1,0 +1,20 @@
+# Gate record for GATE-TAPE-01 clause (f) (plan §10.8, §32.7, ADR-LEDGER-10; BD-037).
+# Clause (f) only: twelve enumerated planted faults, two per kind, each refused by its real guard (fdcare-ingest
+# snapshot guards for 250/251/252/234, fdcare-ledger ForecastRegistry for 221/226). The other clauses are recorded
+# in gate_records/GATE-TAPE-01.toml, which keeps (b), (c) and (g) open.
+
+[gate]
+id = "GATE-TAPE-01"
+version = 1
+milestone = "M0"
+owner = "§10.8"
+bead = "fdc-program-upi.1.39"
+clause = "f"
+effect = "Blocks"
+outcome = "Passed"
+# This record attests clause (f) only; (a), (d) and (e) are attested by GATE-TAPE-01.toml.
+clauses_open = ["a", "b", "c", "d", "e", "g"]
+command = "cargo run -j 1 -p xtask -- tape-faults && cargo run -j 1 -p xtask -- e2e tape-faults"
+log_path = "target/test-logs/tape-faults.jsonl"
+arithmetic = "faults_refused=12/12 (missing x2 -> 250 exit 3, corrupt x2 -> 251 exit 8, unvintaged x2 -> 252 exit 3, backdated x2 -> 221 exit 3, stale-unflagged x2 -> 234 exit 6, cross-domain-pooled x2 -> 226 exit 3), positive_control=pass, flagged_stale_read_exit=4 (Stale, not refused), combined_faults_first_guard=6/6, idempotent=12/12, persisted_on_refusal=0, guard_order=250 > 251 > 252 > 221 > 234 > 226, mutation_sensitivity=6/6 guards (disabling one lets exactly its two faults pass; test-only switch), e2e_steps=22/22, e2e_log_digest=a2ac2561e41d5c4613bc613903de330bc52194d0e0e9d04df7436025b57dcde4"
+licenses = "ExactFixtures: exactly these 12 enumerated ingest and ledger defects (P(pass | planted fault) = 0 for each), the clean control set and the flagged stale read; not all ingest faults (ADR-LEDGER-10). Ledger-fault persistence is measured on the refused ledger stage; the clean ingest gate set is committed before it."
