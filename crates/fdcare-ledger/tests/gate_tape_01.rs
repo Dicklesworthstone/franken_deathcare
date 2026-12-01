@@ -631,7 +631,8 @@ fn gate_tape_01_e_and_planted_negatives_and_bit_identical_cross_cell_replay() {
         .expect("void suppressed slot records cleanly");
     assert_eq!(outcome_supp.proper_loss_ppm, None);
 
-    // 5. Score single-(author, lane) -> succeeds with 1 scored + 1 void, 2 clusters preserved!
+    // 5. Keep the void in the audit count without treating its region as scored
+    // evidence. The observed slot contributes one cluster and one source release.
     let report = fcst
         .score_lane_author(
             &tape,
@@ -646,7 +647,29 @@ fn gate_tape_01_e_and_planted_negatives_and_bit_identical_cross_cell_replay() {
         .expect("single author+lane score succeeds");
     assert_eq!(report.eligible_scored_count, 1);
     assert_eq!(report.void_slot_count, 1);
-    assert_eq!(report.distinct_clusters, 2);
+    assert_eq!(report.distinct_clusters, 1);
+    assert_eq!(report.lane_evidence.information_resolved_epochs, 1);
+
+    // A suppressed slot alone cannot satisfy either registered precision floor.
+    let err_void_precision = fcst
+        .score_lane_author(
+            &tape,
+            std::slice::from_ref(&c_prim_supp.forecast_id),
+            t_resolve,
+            mon,
+            &mut sink,
+        )
+        .expect_err("a void has no observed loss and supplies no precision evidence");
+    assert!(matches!(
+        err_void_precision,
+        fdcare_ledger::forecast::ForecastRefusal::PrecisionPolicyUnmet {
+            required_epochs: 1,
+            actual_epochs: 0,
+            required_clusters: 1,
+            actual_clusters: 0,
+            ..
+        }
+    ));
 
     // Pooling residence + occurrence lanes refuses `226 PooledAuthorsOrLanes`!
     let err_pooled_lane = fcst
