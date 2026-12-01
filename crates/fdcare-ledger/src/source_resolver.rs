@@ -671,7 +671,7 @@ pub fn resolve_source_snapshot<S: Store>(
             sink,
         )?;
     } else if monitor
-        .evaluate(entry.captured, &entry.lane_state, now)
+        .evaluate_for_lane(&entry.lane, entry.captured, &entry.lane_state, now)
         .is_stale()
     {
         return Err(SourceResolutionRefusal::new(

@@ -195,7 +195,7 @@ fn run_cycle_case(json_mode: bool) -> (i32, String, String) {
     let mut fcst = ForecastRegistry::new(WorldKind::Sim);
 
     let t_week1 = 1_770_000_000_i64;
-    let t_statcan_paused = t_week1 - 40 * 86_400;
+    let t_statcan_paused = t_week1 - 50 * 86_400;
     let t_now = DcInstant::from_secs(t_week1 + 3_600).expect("now");
 
     if let Err(e) = populate_section_10_4_week_1_tape(
@@ -500,7 +500,7 @@ fn run_statcan_status_case(json_mode: bool) -> (i32, String, String) {
     let mut tape = TapeRegistry::new(WorldKind::Sim);
 
     let t_week1 = 1_770_000_000_i64;
-    let t_statcan_paused = t_week1 - 40 * 86_400;
+    let t_statcan_paused = t_week1 - 50 * 86_400;
     let t_now = DcInstant::from_secs(t_week1 + 3_600).expect("now");
     populate_section_10_4_week_1_tape(
         &mut tape,
@@ -823,8 +823,8 @@ fn run_negative_case(case: &str, json_mode: bool) -> (i32, String, String) {
             tape.append_entry(
                 &mut store,
                 &mut tape_writer,
-                make_tape_entry(spec, "2026-W01", "snap-1", t0 - 40 * 86_400, b"old"),
-                RecordTime::new((t0 - 40 * 86_400) * 1_000_000, "sim", 0).expect("rt"),
+                make_tape_entry(spec, "2026-W01", "snap-1", t0 - 50 * 86_400, b"old"),
+                RecordTime::new((t0 - 50 * 86_400) * 1_000_000, "sim", 0).expect("rt"),
                 &mut sink,
             )
             .expect("stale snap");

@@ -601,7 +601,7 @@ impl Section10Lane {
     pub fn default_max_age(self) -> Duration {
         let days = match self {
             Self::WonderProvisionalResidence | Self::WonderProvisionalOccurrence => 45,
-            Self::StatCan13100768 => 35,
+            Self::StatCan13100768 => 45,
             Self::CpiSegd02 => 45,
             Self::IssuerKpiSciCarriage => 110,
             Self::TxCrematoryAnnual | Self::WonderFinalAnnual => 400,
@@ -1230,6 +1230,33 @@ impl StalenessMonitor {
         recorded_state: &LaneState,
         now: DcInstant,
     ) -> LaneState {
+        self.evaluate_with_boundary(last_captured, recorded_state, now, false)
+    }
+
+    /// Apply the registered lane's exact freshness boundary. BD-039 allows
+    /// StatCan through day 45 and marks it stale strictly afterward. Custom
+    /// tighter monitors, including historical 35-day captures, retain their
+    /// original inclusive expiry boundary.
+    #[must_use]
+    pub fn evaluate_for_lane(
+        &self,
+        lane: &LaneId,
+        last_captured: DcInstant,
+        recorded_state: &LaneState,
+        now: DcInstant,
+    ) -> LaneState {
+        let strictly_after = lane.as_str() == Section10Lane::StatCan13100768.slug()
+            && self.max_age == Section10Lane::StatCan13100768.default_max_age();
+        self.evaluate_with_boundary(last_captured, recorded_state, now, strictly_after)
+    }
+
+    fn evaluate_with_boundary(
+        &self,
+        last_captured: DcInstant,
+        recorded_state: &LaneState,
+        now: DcInstant,
+        strictly_after: bool,
+    ) -> LaneState {
         // Explicit stale marker on the latest entry remains Stale until a fresher Live capture lands.
         if let LaneState::Stale { since } = recorded_state {
             return LaneState::Stale { since: *since };
@@ -1237,8 +1264,14 @@ impl StalenessMonitor {
         let stale_at = last_captured
             .checked_add_micros(self.max_age.as_micros())
             .unwrap_or(DcInstant::from_micros(i64::MAX));
-        if now >= stale_at {
-            LaneState::Stale { since: stale_at }
+        if now > stale_at || (!strictly_after && now == stale_at) {
+            LaneState::Stale {
+                since: if strictly_after {
+                    stale_at.checked_add_micros(1).unwrap_or(stale_at)
+                } else {
+                    stale_at
+                },
+            }
         } else {
             recorded_state.clone()
         }
@@ -1870,7 +1903,8 @@ impl TapeRegistry {
             return view;
         };
 
-        let state = monitor.evaluate(latest.entry.captured, &latest.entry.lane_state, now);
+        let state =
+            monitor.evaluate_for_lane(lane, latest.entry.captured, &latest.entry.lane_state, now);
         let read_exit_code = if state.is_stale() {
             STALE_READ_EXIT_CODE
         } else {
@@ -2555,6 +2589,58 @@ mod tests {
     }
 
     #[test]
+    fn statcan_default_freshness_is_current_through_day_45_and_stale_afterward() {
+        let lane = Section10Lane::StatCan13100768.lane_id();
+        let monitor = StalenessMonitor::new(Section10Lane::StatCan13100768.default_max_age())
+            .expect("monitor");
+        assert_eq!(monitor.max_age, Duration::from_days(45).expect("45d"));
+        let captured = DcInstant::from_secs(1_770_000_000).expect("capture");
+        for days in [44, 45] {
+            let now = captured
+                .checked_add_micros(Duration::from_days(days).expect("days").as_micros())
+                .expect("evaluation time");
+            assert_eq!(
+                monitor.evaluate_for_lane(&lane, captured, &LaneState::Live, now),
+                LaneState::Live
+            );
+        }
+        let boundary = captured
+            .checked_add_micros(monitor.max_age.as_micros())
+            .expect("boundary");
+        let first_stale = boundary.checked_add_micros(1).expect("first stale instant");
+        let day_46 = captured
+            .checked_add_micros(Duration::from_days(46).expect("46d").as_micros())
+            .expect("day 46");
+        assert_eq!(
+            monitor.evaluate_for_lane(&lane, captured, &LaneState::Live, first_stale),
+            LaneState::Stale { since: first_stale }
+        );
+        assert!(monitor.evaluate_for_lane(&lane, captured, &LaneState::Live, day_46).is_stale());
+        assert!(
+            monitor
+                .evaluate_for_lane(&lane, captured, &LaneState::Stale { since: captured }, captured)
+                .is_stale()
+        );
+        // Generic and other-lane policies retain their existing inclusive expiry.
+        assert!(monitor.evaluate(captured, &LaneState::Live, boundary).is_stale());
+        assert!(
+            monitor
+                .evaluate_for_lane(&Section10Lane::CpiSegd02.lane_id(), captured, &LaneState::Live, boundary)
+                .is_stale()
+        );
+        let legacy = StalenessMonitor::new(Duration::from_days(35).expect("35d"))
+            .expect("legacy monitor");
+        let legacy_boundary = captured
+            .checked_add_micros(legacy.max_age.as_micros())
+            .expect("legacy boundary");
+        assert!(
+            legacy
+                .evaluate_for_lane(&lane, captured, &LaneState::Live, legacy_boundary)
+                .is_stale()
+        );
+    }
+
+    #[test]
     fn reopen_preserves_committed_receipts_and_append_guards_across_epochs() {
         let world = WorldKind::Sim;
         let mut store = InMemoryFaultStore::default();
@@ -3120,7 +3206,7 @@ mod tests {
         let mut tape = TapeRegistry::new(WorldKind::Sim);
 
         let t_week1 = DcInstant::from_secs(1_770_000_000).expect("week1");
-        let t_statcan_paused = DcInstant::from_secs(1_770_000_000 - 40 * 86_400).expect("paused");
+        let t_statcan_paused = DcInstant::from_secs(1_770_000_000 - 50 * 86_400).expect("paused");
         let committed = populate_section_10_4_week_1_tape(
             &mut tape,
             &mut store,

@@ -109,7 +109,7 @@ fn gate_tape_01_a_and_d_seven_lanes_statcan_paused_stale_and_recovery() {
     let mut fcst = ForecastRegistry::new(WorldKind::Sim);
 
     let t_week1_secs = 1_770_000_000_i64;
-    let t_statcan_paused_secs = t_week1_secs - 40 * 86_400; // 40d old > 35d max_age
+    let t_statcan_paused_secs = t_week1_secs - 50 * 86_400; // 50d old > 45d max_age
     let t_now = DcInstant::from_secs(t_week1_secs + 3_600).expect("now");
 
     // 1. GATE-TAPE-01 (a): populate all 7 §10.4 lanes with INV-TAPE-1 fields and FMT-VINTAGE-1 manifest digests.

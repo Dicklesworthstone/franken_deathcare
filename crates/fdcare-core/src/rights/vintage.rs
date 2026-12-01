@@ -163,7 +163,7 @@ pub fn source_policy(source_id: &str, lane: &str) -> Result<SourcePolicy, Vintag
         ("1.22", "statcan-13-10-0768") => (
             "statcan-13-10-0768",
             LicenceLane::CoreT0T1,
-            35,
+            45,
             true,
             false,
             true,
@@ -277,7 +277,13 @@ impl SourceManifest {
         }
         if self.lane != policy.licence_lane
             || self.rights != policy.rights(self.content_digest, self.terms_digest)
-            || self.max_age_seconds != policy.max_age_seconds
+            || (self.max_age_seconds != policy.max_age_seconds
+                // Existing aggregate captures froze a stricter 35-day StatCan
+                // limit. Preserve their identities and that conservative bound;
+                // newly captured releases use the plan's 45-day threshold.
+                && !(self.source_id == "1.22"
+                    && self.resolver_lane == "statcan-13-10-0768"
+                    && self.max_age_seconds == 35 * 86_400))
         {
             return Err(VintageError::new(
                 265,
@@ -844,6 +850,37 @@ mod tests {
                 .code(),
             250
         );
+    }
+
+    #[test]
+    fn statcan_uses_45_days_without_rewriting_stricter_historical_captures() {
+        let policy = source_policy("1.22", "statcan-13-10-0768").unwrap();
+        assert_eq!(policy.max_age_seconds, 45 * 86_400);
+        let (mut manifest, content, terms) = example();
+        manifest.source_id = "1.22".into();
+        manifest.resolver_lane = "statcan-13-10-0768".into();
+        manifest.endpoint_url = "https://www150.statcan.gc.ca/t1/tbl1/".into();
+        manifest.pop_vintage = Some("2026-vintage".into());
+        manifest.rights = policy.rights(manifest.content_digest, manifest.terms_digest);
+        for days in [35, 45] {
+            manifest.max_age_seconds = days * 86_400;
+            let bytes = manifest.to_canonical_bytes().unwrap();
+            let reopened = SourceManifest::decode_canonical(&bytes).unwrap();
+            assert_eq!(reopened, manifest);
+            assert_eq!(reopened.to_canonical_bytes().unwrap(), bytes);
+            assert!(reopened.verify_content(&content, &terms).is_ok());
+        }
+        manifest.max_age_seconds = 45 * 86_400;
+        manifest.release_available_lo =
+            DcInstant::from_micros(manifest.fetched.as_micros() - 45 * 86_400_000_000);
+        assert!(manifest.to_canonical_bytes().is_ok());
+        manifest.release_available_lo =
+            DcInstant::from_micros(manifest.fetched.as_micros() - 46 * 86_400_000_000);
+        assert_eq!(manifest.to_canonical_bytes().unwrap_err().code(), 251);
+        manifest.freshness = FreshnessState::Stale { silent_days: 46 };
+        assert!(manifest.to_canonical_bytes().is_ok());
+        manifest.max_age_seconds = 46 * 86_400;
+        assert_eq!(manifest.to_canonical_bytes().unwrap_err().code(), 265);
     }
 
     #[test]
