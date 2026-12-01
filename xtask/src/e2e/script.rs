@@ -2856,8 +2856,6 @@ pub fn wp05_m0_e2e_script() -> Script {
                 "fdcare-live-why-490",
                 vec![
                     "fdcare".to_owned(),
-                    "--world".to_owned(),
-                    "sim-wp05-m0-001".to_owned(),
                     "why".to_owned(),
                     "490".to_owned(),
                     "--json".to_owned(),
@@ -2890,8 +2888,6 @@ pub fn wp05_m0_e2e_script() -> Script {
                 "neg-bd028-fdcare-unknown-code-346",
                 vec![
                     "fdcare".to_owned(),
-                    "--world".to_owned(),
-                    "sim-wp05-m0-001".to_owned(),
                     "why".to_owned(),
                     "999".to_owned(),
                     "--json".to_owned(),
@@ -2924,8 +2920,6 @@ pub fn wp05_m0_e2e_script() -> Script {
                 "hard-rule-no-agent-reserved-act-524",
                 vec![
                     "fdcare".to_owned(),
-                    "--world".to_owned(),
-                    "sim-wp05-m0-001".to_owned(),
                     "act".to_owned(),
                     "attest".to_owned(),
                     "DispositionReleased".to_owned(),
@@ -3609,8 +3603,6 @@ pub fn wp03_m0_e2e_script() -> Script {
                 "hard-rule-no-agent-reserved-act-524",
                 vec![
                     "fdcare".to_owned(),
-                    "--world".to_owned(),
-                    "sim-wp03-m0-001".to_owned(),
                     "act".to_owned(),
                     "attest".to_owned(),
                     "DispositionReleased".to_owned(),
@@ -4234,8 +4226,6 @@ pub fn wp13_m0_e2e_script() -> Script {
                 "hard-rule-fdcare-no-agent-reserved-act-524",
                 vec![
                     "fdcare".to_owned(),
-                    "--world".to_owned(),
-                    "sim-wp13-m0-001".to_owned(),
                     "act".to_owned(),
                     "attest".to_owned(),
                     "DispositionReleased".to_owned(),
@@ -4534,8 +4524,6 @@ pub fn wp06_m0_e2e_script() -> Script {
                 "hard-rule-unwired-units-verb-524",
                 vec![
                     "fdcare".to_owned(),
-                    "--world".to_owned(),
-                    "sim-wp06-m0-001".to_owned(),
                     "units".to_owned(),
                     "cards".to_owned(),
                     "--json".to_owned(),
@@ -4546,8 +4534,6 @@ pub fn wp06_m0_e2e_script() -> Script {
                 "hard-rule-fdcare-no-agent-reserved-act-524",
                 vec![
                     "fdcare".to_owned(),
-                    "--world".to_owned(),
-                    "sim-wp06-m0-001".to_owned(),
                     "act".to_owned(),
                     "attest".to_owned(),
                     "DispositionReleased".to_owned(),
