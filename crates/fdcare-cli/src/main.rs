@@ -26,6 +26,8 @@
 
 #![forbid(unsafe_code)]
 
+mod capabilities;
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -488,7 +490,17 @@ fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) ->
                 }
             }
 
-            let mut res = dispatch_active_verb(row, &rest, &parsed, regs, cli_env, &as_of);
+            let mut res = match dispatch_active_verb(row) {
+                Some(handler) => handler(row, &rest, &parsed, regs, cli_env, &as_of),
+                None => refuse_not_on_allowlist(
+                    &regs.catalog,
+                    &row.name,
+                    &parsed.world_id,
+                    &as_of,
+                    &format!("verb '{}' awaits its {} handler", row.name, row.bead),
+                    parsed.json_mode,
+                ),
+            };
             if let Some(note) = alias_stderr {
                 res.stderr = format!("{note}{}", res.stderr);
             }
@@ -561,35 +573,23 @@ fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) ->
     }
 }
 
-/// Dispatch an admitted active verb row resolved from `registries/verbs.toml`.
-fn dispatch_active_verb(
-    row: &VerbRow,
-    rest: &[String],
-    parsed: &ParsedArgs,
-    regs: &CliRegistries,
-    cli_env: &CliEnv,
-    as_of: &str,
-) -> CliResult {
+type VerbHandler = fn(&VerbRow, &[String], &ParsedArgs, &CliRegistries, &CliEnv, &str) -> CliResult;
+
+/// The execution path and capability discovery use the same handler lookup.
+fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
     match row.id.as_str() {
-        "verb-why" => handle_why(row, rest, regs, &parsed.world_id, as_of, parsed.json_mode),
-        "verb-robot-docs" => handle_robot_docs(row, rest, parsed, regs, as_of),
-        "verb-completions" => {
+        "verb-why" => Some(|row, rest, parsed, regs, _, as_of| {
+            handle_why(row, rest, regs, &parsed.world_id, as_of, parsed.json_mode)
+        }),
+        "verb-robot-docs" => Some(|row, rest, parsed, regs, _, as_of| {
+            handle_robot_docs(row, rest, parsed, regs, as_of)
+        }),
+        "verb-completions" => Some(|row, rest, parsed, regs, _, as_of| {
             handle_completions(row, rest, regs, &parsed.world_id, as_of, parsed.json_mode)
-        }
-        "verb-doctor" => handle_doctor(row, rest, parsed, regs, cli_env, as_of),
-        // Downstream M0 seed rows whose domain handlers land in BD-056/BD-057/BD-060/BD-061:
-        // Zero stub output — refuse honestly with 524 NotOnAllowlist naming the owning bead.
-        _ => refuse_not_on_allowlist(
-            &regs.catalog,
-            &row.name,
-            &parsed.world_id,
-            as_of,
-            &format!(
-                "verb '{}' handler is owned by {} (not yet wired on M0 CLI; zero-stub policy)",
-                row.name, row.bead
-            ),
-            parsed.json_mode,
-        ),
+        }),
+        "verb-doctor" => Some(handle_doctor),
+        "verb-capabilities" => Some(capabilities::handle),
+        _ => None,
     }
 }
 
