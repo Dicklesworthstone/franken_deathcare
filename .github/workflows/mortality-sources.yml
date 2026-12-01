@@ -1,0 +1,69 @@
+name: Mortality source verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/mortality-sources.yml"
+      - "closures/ingest/**"
+      - "crates/fdcare-core/**"
+      - "rust-toolchain.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Normally empty. An initial verification may pin an existing review commit;
+  # clear this override when that tested source is integrated into main.
+  FDCARE_REVIEW_COMMIT: "d5785f36ef0b9d518d9f7427b62df46caf5f1c3e"
+  RUSTUP_TOOLCHAIN: nightly-2026-08-31
+  CARGO_BUILD_JOBS: "1"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  NO_COLOR: "1"
+
+jobs:
+  ingest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      BUILD_SSD: ${{ runner.temp }}/fdcare-build
+      CARGO_TARGET_DIR: ${{ runner.temp }}/fdcare-target
+    steps:
+      - name: Select exact source revision
+        id: source
+        env:
+          SOURCE_COMMIT: ${{ env.FDCARE_REVIEW_COMMIT || github.sha }}
+        run: |
+          [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          printf 'revision=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.source.outputs.revision }}
+          persist-credentials: false
+      - name: Confirm source revision
+        env:
+          EXPECTED_COMMIT: ${{ steps.source.outputs.revision }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          printf 'Verifying source commit %s\n' "$EXPECTED_COMMIT"
+      - name: Install pinned Rust and rch
+        run: |
+          rustup toolchain install nightly-2026-08-31 --profile minimal --component clippy
+          mkdir -p "$BUILD_SSD/rch"
+          RCH_ARCHIVE="$BUILD_SSD/rch.tar.gz"
+          curl --fail --location --retry 3 --connect-timeout 20 --output "$RCH_ARCHIVE" \
+            https://github.com/Dicklesworthstone/remote_compilation_helper/releases/download/v2.1.37/rch-v2.1.37-x86_64-unknown-linux-gnu.tar.gz
+          printf '%s  %s\n' b5456fc28e6a738961c9631fb8dc3435270044914e7376fe828a9b398107c745 "$RCH_ARCHIVE" | sha256sum --check --strict
+          tar -xzf "$RCH_ARCHIVE" -C "$BUILD_SSD/rch"
+          printf '%s\n' "$BUILD_SSD/rch" >> "$GITHUB_PATH"
+          "$BUILD_SSD/rch/rch" --version
+      - name: Check native ingest sources
+        run: rch exec -- cargo clippy --locked --manifest-path closures/ingest/Cargo.toml --all-targets -- -D warnings
+      - name: Test native ingest workflows
+        run: rch exec -- cargo test --locked --manifest-path closures/ingest/Cargo.toml
+
