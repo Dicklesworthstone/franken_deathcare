@@ -30,15 +30,14 @@ jobs:
   ingest:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    env:
-      BUILD_SSD: ${{ runner.temp }}/fdcare-build
-      CARGO_TARGET_DIR: ${{ runner.temp }}/fdcare-target
     steps:
       - name: Select exact source revision
         id: source
         env:
           SOURCE_COMMIT: ${{ env.FDCARE_REVIEW_COMMIT || github.sha }}
         run: |
+          printf 'BUILD_SSD=%s/fdcare-build\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'CARGO_TARGET_DIR=%s/fdcare-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           printf 'revision=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
