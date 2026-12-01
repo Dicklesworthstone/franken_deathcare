@@ -97,6 +97,47 @@ partition, checks each cross-cell dependency and returns the canonical anchor di
 Use `--cell tape` to filter the selected cell list. The envelope carries the same complete
 anchor for filtered reads. Selected cells awaiting their first commit appear in `data.empty_cells`.
 
+### Registering and scoring a Sim forecast
+
+The operator provisions `CELL-FCST` for the selected world and tenant. To admit a
+slot, write the result of `ForecastRecord::to_canonical_bytes()` to
+`forecast-templates/<digest>.fdfc` beneath `FilesystemStore::partition_path()`.
+Use the lowercase BLAKE3 digest of those exact bytes as the filename and the value
+of `--template`. An operator controls this directory and the cell keys. The template
+fixes the question, slot, author, lane, cutoff, baseline requirements, scoring rule
+and distribution domain. Provision a baseline template and a primary template
+for the same comparison. A baseline template also pins its distribution.
+
+Run the baseline registration first, then submit the primary author's prediction.
+For example, for a two-category forecast the distribution file can contain
+`{"probs_ppm":[700000,300000]}`. The following commands use the world and store
+settings documented above.
+
+```sh
+fdcare forecast register --question "$question" --template "$baseline_template" \
+    --dist baseline.json --rule strict --baseline seasonal-naive --json
+fdcare forecast register --question "$question" --template "$primary_template" \
+    --dist prediction.json --rule strict --baseline seasonal-naive --dry-run --json
+fdcare forecast register --question "$question" --template "$primary_template" \
+    --dist prediction.json --rule strict --baseline seasonal-naive --json
+fdcare forecast ledger --author "agent:$author" --lane wonder-provisional-residence --json
+fdcare forecast score "$forecast_id" --json
+```
+
+The writer checks the slot and cutoff under the forecast cell lease using the
+current UTC clock. Repeating the original submission after a restart or after
+the cutoff returns the original ID and registration anchor. Changing the
+committed distribution for that slot returns refusal 230. A dry run performs
+the same admission checks without appending a registration.
+
+`forecast ledger` lists registration sequences and resolution status. Pass its
+continuation cursor with the same filters to read the next page. `forecast score`
+returns the proper loss in millionths as a typed claim with references to the
+registration and source capture. It reads the observation from the verified
+resolution. Pending and void slots return exit 4. A historical non-void resolution
+without a reconstructible scoring input returns refusal 228. A stale resolver
+cannot supply a gate-eligible score.
+
 ## Invariants and Guards
 
 - **INV-ENV-1 / INV-P6 / §S12 (`G-ENV-1`):** All twelve hard-false envelope flags (`execution_authorized`,

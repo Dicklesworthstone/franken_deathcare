@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=29c619910756)
+fdcare (M0 CLI surface; verbs_digest=66ddfa60a7fd)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -19,6 +19,9 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   world show       Show the selected world, binding source, data digest, and lane.
   tape show        Display vintage tape captures for a forecast lane.
   tape status      Check vintage tape freshness and paused-source state.
+  forecast ledger  List immutable forecast registrations and their recorded resolution status.
+  forecast register Register or preview a distribution for a provisioned Sim forecast slot.
+  forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
 
 GLOBAL OPTIONS:
   --json            Emit sealed FMT-ENV-1 JSON envelope

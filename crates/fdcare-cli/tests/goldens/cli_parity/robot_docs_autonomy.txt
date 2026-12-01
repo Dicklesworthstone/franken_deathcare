@@ -6,4 +6,4 @@ AUTONOMY LEVELS:
   A2 Delegated  : bounded internal non-reserved operations under explicit mandate & grant flags (post-M0).
   A-FORBIDDEN   : custody acceptance, ID verification, consent, disposition/cremains release, trust movement, price-list publication, consumer disclosures (NEVER agent-executable; FDCARE-REF-340).
 SCOPE GATE: Any verb, bin, or crate above the active milestone allowlist refuses FDCARE-REF-524 (exit 8).
-ACTIVE VERB KINDS AT M0: explain, read
+ACTIVE VERB KINDS AT M0: explain, prepare, read

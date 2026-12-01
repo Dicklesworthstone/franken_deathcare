@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=29c619910756 refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=66ddfa60a7fd refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
@@ -6,7 +6,7 @@ HARD RULES:
   - Every --json output is a sealed FMT-ENV-1 envelope (12 §S12 flags false).
   - Never exit 1; non-TTY never prompts, pages, or emits ANSI color.
 
-ACTIVE VERBS (15, generated from registries/verbs.toml):
+ACTIVE VERBS (18, generated from registries/verbs.toml):
   doctor           Inspect substrate, anchor separation, and component health.
   capabilities     List active milestone verbs, limits, flags, exits, and reachable refusals.
   robot-docs       Render the 12 deterministic robot-docs topics generated from registries.
@@ -22,6 +22,9 @@ ACTIVE VERBS (15, generated from registries/verbs.toml):
   world show       Show the selected world, binding source, data digest, and lane.
   tape show        Display vintage tape captures for a forecast lane.
   tape status      Check vintage tape freshness and paused-source state.
+  forecast ledger  List immutable forecast registrations and their recorded resolution status.
+  forecast register Register or preview a distribution for a provisioned Sim forecast slot.
+  forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
 
 ROBOT-DOCS TOPICS (12): guide, schema, exit-codes, refusals, lexicon, interlocks, flags, autonomy, reserved-acts, worlds, degraded, examples
 EXIT CODES: 0 ok | 2 usage (346) | 3 input | 4 partial | 5 temp | 6 stale | 7 policy/safety | 8 verify/allowlist | 9 unknown-effect (reconcile)

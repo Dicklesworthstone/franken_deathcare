@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=15 verbs_digest=29c61991075661c0bb382170afbaf9dc8583c624c4a785eb6877b69f520e9eda)
+fdcare robot-docs examples (active_verbs=18 verbs_digest=66ddfa60a7fd883220e8953baf3a6e778a87378b65e4e78b2b8f05f808c41cdd)
 [doctor] Inspect substrate, anchor separation, and component health.
   $ fdcare doctor --component anchor --json
   $ fdcare doctor --component anchor --remote /path/to/anchors.git --json
@@ -54,3 +54,13 @@ fdcare robot-docs examples (active_verbs=15 verbs_digest=29c61991075661c0bb38217
 [tape status] Check vintage tape freshness and paused-source state.
   $ fdcare tape status --json
   avoid: omitting --json when scripting `tape status`
+[forecast ledger] List immutable forecast registrations and their recorded resolution status.
+  $ fdcare forecast ledger --limit 10 --json
+  $ fdcare forecast ledger --lane wonder-provisional-residence --json
+  avoid: omitting --json when scripting `forecast ledger`
+[forecast register] Register or preview a distribution for a provisioned Sim forecast slot.
+  $ fdcare forecast register --question Q --template HEX --dist prediction.json --rule strict --baseline seasonal-naive --json
+  avoid: omitting --json when scripting `forecast register`
+[forecast score] Read the proper loss for one first-capture resolution, or its pending or void status.
+  $ fdcare forecast score <id> --json
+  avoid: omitting --json when scripting `forecast score`

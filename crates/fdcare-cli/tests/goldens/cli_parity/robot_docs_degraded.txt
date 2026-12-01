@@ -1,4 +1,4 @@
-fdcare robot-docs degraded (verbs_digest=29c61991075661c0bb382170afbaf9dc8583c624c4a785eb6877b69f520e9eda)
+fdcare robot-docs degraded (verbs_digest=66ddfa60a7fd883220e8953baf3a6e778a87378b65e4e78b2b8f05f808c41cdd)
 DEGRADED & RECOVERY MODES:
   exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
   exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.
@@ -10,3 +10,4 @@ ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
   key show         Inspect public verification key metadata and lifecycle status.
   tape show        Display vintage tape captures for a forecast lane.
   tape status      Check vintage tape freshness and paused-source state.
+  forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.

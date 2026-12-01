@@ -735,6 +735,18 @@ mod tests {
         let mut active = seed;
         for (verb, fixture) in [
             (
+                "forecast ledger",
+                include_str!("../tests/goldens/envelopes/forecast_ledger.golden.json"),
+            ),
+            (
+                "forecast register",
+                include_str!("../tests/goldens/envelopes/forecast_register.golden.json"),
+            ),
+            (
+                "forecast score",
+                include_str!("../tests/goldens/envelopes/forecast_score.golden.json"),
+            ),
+            (
                 "world show",
                 include_str!("../tests/goldens/envelopes/world_show.golden.json"),
             ),

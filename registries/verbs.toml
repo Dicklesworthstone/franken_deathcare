@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "29c61991075661c0bb382170afbaf9dc8583c624c4a785eb6877b69f520e9eda"
+digest = "66ddfa60a7fd883220e8953baf3a6e778a87378b65e4e78b2b8f05f808c41cdd"
 
 [[verb]]
 id = "verb-doctor"
@@ -873,21 +873,21 @@ latency = "instant"
 default_timeout_s = 5
 pagination = true
 batch_stdin = false
-refusals = [220, 221, 225, 325, 346, 524]
+refusals = [220, 221, 225, 228, 230, 231, 232, 233, 235, 244, 248, 308, 325, 345, 346, 524, 618]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--limit", "--cursor", "--json", "--world"]
-summary = "Read immutable forecast registrations and score status."
-examples = ["fdcare forecast ledger --json"]
+flags = ["--author", "--lane", "--limit", "--cursor", "--json", "--world"]
+summary = "List immutable forecast registrations and their recorded resolution status."
+examples = ["fdcare forecast ledger --limit 10 --json", "fdcare forecast ledger --lane wonder-provisional-residence --json"]
 mistakes = ["omitting --json when scripting `forecast ledger`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "forecast", profile = "default" }
 bead = "BD-061"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-forecast-register"
@@ -897,7 +897,7 @@ cluster = "forecast"
 milestone = "M0"
 kind = "prepare"
 action_class = "ac.forecast.prepare"
-worlds = ["sim", "replay", "shadow"]
+worlds = ["sim"]
 input_schema = "fdcare.in.forecast.register/1"
 output_schema = "FMT-ENV-1"
 id_discovery = []
@@ -905,21 +905,21 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [221, 225, 226, 228, 230, 247, 325, 346, 524]
+refusals = [221, 222, 224, 225, 226, 227, 228, 230, 231, 232, 233, 235, 237, 244, 247, 248, 308, 325, 345, 346, 524, 618]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "supported"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--baseline", "--json", "--world"]
-summary = "Register an immutable pre-cutoff forecast entry on a Sim lane."
-examples = ["fdcare forecast register --json"]
+flags = ["--question", "--template", "--dist", "--rule", "--baseline", "--dry-run", "--json", "--world"]
+summary = "Register or preview a distribution for a provisioned Sim forecast slot."
+examples = ["fdcare forecast register --question Q --template HEX --dist prediction.json --rule strict --baseline seasonal-naive --json"]
 mistakes = ["omitting --json when scripting `forecast register`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "forecast", profile = "default" }
 bead = "BD-061"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-forecast-score"
@@ -932,26 +932,26 @@ action_class = "ac.forecast.read"
 worlds = ["sim", "replay", "shadow"]
 input_schema = "fdcare.in.forecast.score/1"
 output_schema = "FMT-ENV-1"
-id_discovery = []
+id_discovery = [{ arg = "id", command = "fdcare forecast ledger" }]
 latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [225, 226, 228, 234, 325, 346, 524]
-exits = [0]
+refusals = [220, 221, 224, 225, 226, 228, 230, 231, 232, 233, 234, 235, 244, 248, 308, 325, 345, 346, 524, 618]
+exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = ["<id>"]
-flags = ["--author", "--json", "--world"]
-summary = "Compute proper scoring rules for a resolved forecast."
-examples = ["fdcare forecast score --json"]
+flags = ["--author", "--lane", "--json", "--world"]
+summary = "Read the proper loss for one first-capture resolution, or its pending or void status."
+examples = ["fdcare forecast score <id> --json"]
 mistakes = ["omitting --json when scripting `forecast score`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "forecast", profile = "default" }
 bead = "BD-061"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-ledger-verify"

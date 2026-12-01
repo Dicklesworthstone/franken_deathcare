@@ -1,4 +1,4 @@
-//! Shared configuration and authenticated read-only access to a provisioned ledger.
+//! Shared configuration and authenticated access to a provisioned ledger.
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -26,9 +26,28 @@ pub(super) fn read_store(
     env: &CliEnv,
     world: &WorldRef,
 ) -> Result<(FilesystemStore, Vec<CellId>), ReadError> {
+    open_store(env, world, FilesystemStore::open_read_only)
+}
+
+pub(super) fn write_store(
+    env: &CliEnv,
+    world: &WorldRef,
+) -> Result<(FilesystemStore, Vec<CellId>), ReadError> {
+    open_store(env, world, FilesystemStore::open_read_write)
+}
+
+fn open_store(
+    env: &CliEnv,
+    world: &WorldRef,
+    open: impl FnOnce(
+        &Path,
+        StoreIdentity,
+        BTreeMap<CellId, CellMacKey>,
+    ) -> Result<FilesystemStore, fdcare_runtime::filesystem::FilesystemStoreError>,
+) -> Result<(FilesystemStore, Vec<CellId>), ReadError> {
     let required = |name| {
         env.get(name)
-            .ok_or_else(|| ReadError(346, format!("set {name} to read a provisioned ledger")))
+            .ok_or_else(|| ReadError(346, format!("set {name} to open a provisioned ledger")))
     };
     let tenant = TenantId::mint(required("FDCARE_TENANT")?)
         .map_err(|_| ReadError::usage("invalid FDCARE_TENANT identifier"))?;
@@ -80,9 +99,8 @@ pub(super) fn read_store(
         return Err(invalid());
     }
     let cells = keys.keys().copied().collect();
-    let store =
-        FilesystemStore::open_read_only(root, StoreIdentity::new(world.clone(), tenant), keys)
-            .map_err(|e| ReadError(e.code(), e.to_string()))?;
+    let store = open(root, StoreIdentity::new(world.clone(), tenant), keys)
+        .map_err(|e| ReadError(e.code(), e.to_string()))?;
     Ok((store, cells))
 }
 
@@ -111,11 +129,32 @@ pub(super) fn handle(
     env: &CliEnv,
     as_of: &str,
 ) -> CliResult {
-    let head = row.id == "verb-ledger-head";
-    let result = if head {
-        ledger_head(row, rest, parsed, regs, env)
-    } else {
-        super::tape_read::read(row, rest, parsed, regs, env)
+    let (result, resource, rule) = match row.id.as_str() {
+        "verb-ledger-head" => (
+            ledger_head(row, rest, parsed, regs, env),
+            "head",
+            "INV-LEDGER-6",
+        ),
+        "verb-forecast-ledger" => (
+            super::forecast_read::read(row, rest, parsed, regs, env),
+            "CELL-FCST",
+            "INV-FCST-2",
+        ),
+        "verb-forecast-score" => (
+            super::forecast_score::read(row, rest, parsed, regs, env),
+            "CELL-FCST",
+            "INV-FCST-4",
+        ),
+        "verb-forecast-register" => (
+            super::forecast_register::register(row, rest, parsed, regs, env),
+            "CELL-FCST",
+            "INV-FCST-1",
+        ),
+        _ => (
+            super::tape_read::read(row, rest, parsed, regs, env),
+            "CELL-TAPE",
+            "INV-TAPE-1",
+        ),
     };
     match result {
         Ok(result) => result,
@@ -126,10 +165,8 @@ pub(super) fn handle(
                     RefusalCode::new(code).expect("valid ledger read refusal"),
                     RaiseContext::new(
                         detail,
-                        Locator::resource("ledger", if head { "head" } else { "CELL-TAPE" }),
-                        RefusalBasis::EpistemicRule {
-                            rule: (if head { "INV-LEDGER-1" } else { "INV-TAPE-1" }).into(),
-                        },
+                        Locator::resource("ledger", resource),
+                        RefusalBasis::EpistemicRule { rule: rule.into() },
                     ),
                 )
                 .expect("registered ledger read refusal");

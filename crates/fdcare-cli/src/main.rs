@@ -27,6 +27,9 @@
 #![forbid(unsafe_code)]
 
 mod capabilities;
+mod forecast_read;
+mod forecast_register;
+mod forecast_score;
 mod store_read;
 mod tape_read;
 mod world_cli;
@@ -225,6 +228,7 @@ struct ParsedArgs {
     remote: Option<String>,
     source: Option<String>,
     cell: Option<String>,
+    forecast_options: BTreeMap<&'static str, String>,
     limit: Option<String>,
     cursor: Option<String>,
     /// All flags passed on the command line (including unknown flags) for post-resolution audit.
@@ -234,6 +238,22 @@ struct ParsedArgs {
     /// Early flag-value error (e.g. `--world` without value).
     missing_value_flag: Option<(&'static str, &'static str)>,
 }
+
+impl ParsedArgs {
+    fn forecast_arg(&self, flag: &str) -> Option<&str> {
+        self.forecast_options.get(flag).map(String::as_str)
+    }
+}
+
+const FORECAST_VALUE_FLAGS: [&str; 7] = [
+    "--author",
+    "--lane",
+    "--question",
+    "--dist",
+    "--rule",
+    "--baseline",
+    "--template",
+];
 
 fn parse_raw_args(args: &[String]) -> ParsedArgs {
     let mut parsed = ParsedArgs {
@@ -247,6 +267,7 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
         remote: None,
         source: None,
         cell: None,
+        forecast_options: BTreeMap::new(),
         limit: None,
         cursor: None,
         passed_flags: Vec::new(),
@@ -262,6 +283,33 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                 parsed.positional.push(rest.clone());
             }
             break;
+        }
+        let (flag_name, attached) = arg
+            .split_once('=')
+            .map_or((arg, None), |(k, v)| (k, Some(v)));
+        if let Some(&flag) = FORECAST_VALUE_FLAGS.iter().find(|&&name| name == flag_name) {
+            parsed.passed_flags.push(flag.to_owned());
+            let value = attached.or_else(|| {
+                args.get(i + 1)
+                    .map(String::as_str)
+                    .filter(|v| !v.starts_with('-'))
+            });
+            let Some(value) = value.filter(|v| !v.is_empty()) else {
+                parsed.missing_value_flag =
+                    Some((flag, "forecast option requires a non-empty value"));
+                break;
+            };
+            if parsed
+                .forecast_options
+                .insert(flag, value.to_owned())
+                .is_some()
+            {
+                parsed.missing_value_flag =
+                    Some((flag, "forecast option may only be supplied once"));
+                break;
+            }
+            i += if attached.is_some() { 1 } else { 2 };
+            continue;
         }
         match arg {
             "--json" => {
@@ -638,7 +686,12 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-doctor" => Some(handle_doctor),
         "verb-capabilities" => Some(capabilities::handle),
         "verb-world-list" | "verb-world-open" | "verb-world-show" => Some(world_cli::handle_world),
-        "verb-ledger-head" | "verb-tape-show" | "verb-tape-status" => Some(store_read::handle),
+        "verb-ledger-head"
+        | "verb-tape-show"
+        | "verb-tape-status"
+        | "verb-forecast-ledger"
+        | "verb-forecast-score"
+        | "verb-forecast-register" => Some(store_read::handle),
         _ => None,
     }
 }
