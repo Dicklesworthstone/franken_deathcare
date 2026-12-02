@@ -74,8 +74,8 @@ jobs:
         run: rch exec -- cargo clippy --locked -p fdcare-core -p fdcare-world -p fdcare-ledger -p fdcare-law -p fdcare-runtime -p fdcare-cli -p xtask --all-targets -- -D warnings
       - name: Test law source history and diagnostics
         run: rch exec -- cargo test --locked -p fdcare-law -- --test-threads=1
-      - name: Test the production exact-read adapter
-        run: rch exec -- cargo test --locked -p fdcare-runtime regions::tests::exact_read -- --test-threads=1
+      - name: Test production runtime and filesystem adapters
+        run: rch exec -- cargo test --locked -p fdcare-runtime --lib -- --test-threads=1
       - name: Export real rule envelope candidates for review
         env:
           FDCARE_RULES_EXPORT_GOLDENS: "1"

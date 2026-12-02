@@ -13,11 +13,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File, TryLockError};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdcare_core::ids::{Digest32, TenantId, WorldKind, WorldRef};
-use fdcare_ledger::cas::{MAX_CAS_OBJECT_BYTES, compute_cas_digest};
+use fdcare_ledger::cas::{
+    BoundedCasReadError, BoundedCasReader, MAX_CAS_OBJECT_BYTES, compute_cas_digest,
+};
 use fdcare_ledger::ledger::{
     CellId, CellMacKey, CommittedHead, EPOCH_HANDOVER_LEN, EpochHandover, GENESIS_PREV,
     HighWaterWitness, LedgerReader, LedgerRefusal, NoopTraceSink, QuarantineInfo, RecoveryReport,
@@ -575,6 +578,46 @@ impl FilesystemStore {
             detail,
             preserved_segment_len,
         }))
+    }
+}
+
+impl BoundedCasReader for FilesystemStore {
+    fn read_cas_object_bounded(
+        &self,
+        world: WorldKind,
+        digest: Digest32,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, BoundedCasReadError> {
+        self.scope(world)?;
+        let path = self.cas_path(digest);
+        if !disk::regular(&path)? {
+            return Ok(None);
+        }
+        let mut file = File::open(&path).map_err(|error| disk::error("read_cas_bounded", error))?;
+        let limit = max_bytes.min(MAX_CAS_OBJECT_BYTES);
+        let size = file.metadata().map_err(|error| disk::error("read_cas_metadata", error))?.len();
+        if size > limit as u64 {
+            return Err(BoundedCasReadError::LimitExceeded);
+        }
+        // A fixed buffer prevents both read_to_end growth and an unchecked allocation if the
+        // file changes after metadata inspection. The extra byte only detects growth.
+        let mut bytes = vec![0; limit + 1];
+        let mut length = 0;
+        loop {
+            match file.read(&mut bytes[length..]) {
+                Ok(0) => break,
+                Ok(count) => {
+                    length += count;
+                    if length > limit {
+                        return Err(BoundedCasReadError::LimitExceeded);
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(disk::error("read_cas_bounded", error).into()),
+            }
+        }
+        bytes.truncate(length);
+        Ok(Some(bytes))
     }
 }
 

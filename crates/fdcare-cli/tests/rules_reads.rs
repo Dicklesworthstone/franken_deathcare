@@ -7,18 +7,23 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fdcare_cli::envelope::{Envelope, EnvelopeClaimRepr, JsonObject, JsonValue, VerifyOptions};
-use fdcare_core::ids::{Digest32, EditionId, TenantId, WorldKind};
+use fdcare_core::ids::{Digest32, EditionId, HumanId, TenantId, WorldKind};
 use fdcare_core::kernelctl::KernelRegistry;
 use fdcare_core::registry::Milestone;
 use fdcare_core::time::{CivilDate, DcInstant};
 use fdcare_law::{
-    CivilInterval, CoverageGap, CoverageKey, CoverageMap, Edition, EditionSet, EditionStatus,
+    CivilInterval, CoiDeclarationRef, CoverageGap, CoverageKey, CoverageMap, DistinctReview,
+    Edition, EditionSet, EditionStatus,
     ExactParameters, Jurisdiction, LawTopic, NullLawTraceSink, ReservedLawRegistry,
-    TxPreneedEvaluation, VecLawTraceSink, decode_fmt_edition_1, encode_fmt_edition_1,
+    TxPreneedEvaluation, VecLawTraceSink, VerificationState, VerifierBasis,
+    decode_fmt_edition_1, encode_fmt_edition_1,
     evaluate_tx_preneed, kat_dc_08_query,
 };
-use fdcare_ledger::cas::compute_cas_digest;
-use fdcare_ledger::ledger::{CellId, CellMacKey, Store};
+use fdcare_ledger::cas::{
+    BoundedCasReadError, BoundedCasReader, CasManifest, CasObject, compute_cas_digest,
+    read_cas_verified_bounded,
+};
+use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerRefusal, Store};
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
 use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
 
@@ -57,6 +62,7 @@ impl Fixture {
         let catalog = WorldCatalog::new(vec![
             WorldDescriptor::new(selector.clone(), Digest32::blake3(b"rules-synthetic-test-bundle")).unwrap(),
             WorldDescriptor::new(WorldSelector::parse("shadow:W-rules").unwrap(), Digest32::blake3(b"shadow-test-bundle")).unwrap(),
+            WorldDescriptor::new(WorldSelector::parse("replay:W-rules").unwrap(), Digest32::blake3(b"replay-test-bundle")).unwrap(),
         ]).unwrap();
         fs::write(root.join("catalog.toml"), catalog.to_toml()).unwrap();
         fs::write(root.join("keys.toml"), format!("case = \"{}\"\n", "39".repeat(32))).unwrap();
@@ -79,6 +85,47 @@ impl Fixture {
         store.put_cas_object(WorldKind::Sim, digest, text.as_bytes()).unwrap();
         store.fsync_cas(WorldKind::Sim, digest).unwrap();
         digest.to_hex()
+    }
+
+    fn retained_manifest(&self, chunks: Vec<Digest32>, total_bytes: u64) -> Digest32 {
+        let manifest = CasManifest {
+            total_bytes, object: CasObject::from_chunk_digests(chunks, total_bytes),
+        };
+        let store = FilesystemStore::open_read_write(&self.root.join("ledger"), self.identity(), self.keys()).unwrap();
+        // Retain an offline FMT-CAS-1 format fixture. The ordinary filesystem writer publishes
+        // raw BLAKE3 bodies; the real read-only adapter must also verify retained Merkle roots.
+        fs::write(store.partition_path().join("cas").join(format!("{}.obj", manifest.object.root)),
+            manifest.to_canonical_bytes().unwrap()).unwrap();
+        manifest.object.root
+    }
+
+    fn verified_lifecycle_fixture(&self, status: EditionStatus) {
+        let mut edition = self.edition();
+        edition.status = status;
+        edition.verification = VerificationState::Verified(DistinctReview::new(
+            HumanId::mint(3001), HumanId::mint(3002), VerifierBasis::Counsel,
+            CoiDeclarationRef::parse("COI-RULES-LIFECYCLE-OFFLINE").unwrap(),
+            Digest32::blake3(b"offline distinct-review fixture; no human review asserted"),
+            DcInstant::from_micros(1_800_000_000_000_000),
+        ).unwrap());
+        self.write_edition(&edition);
+        self.sync_coverage();
+    }
+
+    fn coverage_aspect(&self, world: &str) -> (JsonObject, JsonObject) {
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut args = vec!["rules", "coverage", "--jur", "US-TX", "--world", world];
+            if let Some(cursor) = &cursor { args.extend(["--cursor", cursor]); }
+            let envelope = self.call(&args, 4);
+            let data = rules(&envelope);
+            if let Some(row) = array(data, "rows").iter().map(object).find(|row| text(row, "aspect") == ASPECT) {
+                let topic = array(data, "topics").iter().map(object).find(|topic| text(topic, "topic") == "preneed").unwrap();
+                return (row.clone(), topic.clone());
+            }
+            cursor = envelope.page().unwrap().list.as_ref().unwrap().next_cursor.clone();
+            assert!(cursor.is_some(), "coverage must retain the requested stored aspect");
+        }
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -172,6 +219,135 @@ fn partition_bytes(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     out
+}
+
+struct TracedFilesystemReader<'a> {
+    store: &'a FilesystemStore,
+    reads: std::cell::RefCell<Vec<(Digest32, usize)>>,
+}
+
+impl BoundedCasReader for TracedFilesystemReader<'_> {
+    fn read_cas_object_bounded(
+        &self,
+        world: WorldKind,
+        digest: Digest32,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, BoundedCasReadError> {
+        self.reads.borrow_mut().push((digest, max_bytes));
+        self.store.read_cas_object_bounded(world, digest, max_bytes)
+    }
+}
+
+#[test]
+fn bounded_rules_inputs_reject_manifest_and_actual_file_limits_before_traversal() {
+    let fixture = Fixture::new();
+    let raw = input(&["1000000"], "60000", "PurchaserStandard");
+    let chunk = Digest32::from_hex(&fixture.put(&raw)).unwrap();
+    let oversized = format!("{raw}{}", " ".repeat(65_537 - raw.len()));
+    let oversized_chunk = Digest32::from_hex(&fixture.put(&oversized)).unwrap();
+    let too_large = fixture.retained_manifest(vec![chunk], 65_537);
+    let too_many = fixture.retained_manifest(vec![chunk, chunk], (2 * raw.len()) as u64);
+    let dishonest_total = fixture.retained_manifest(vec![oversized_chunk], raw.len() as u64);
+    let before = partition_bytes(&fixture.root.join("ledger"));
+    let store = FilesystemStore::open_read_only(&fixture.root.join("ledger"), fixture.identity(), fixture.keys()).unwrap();
+    let reader = TracedFilesystemReader { store: &store, reads: std::cell::RefCell::new(Vec::new()) };
+    for digest in [oversized_chunk, too_large, too_many] {
+        reader.reads.borrow_mut().clear();
+        assert!(matches!(
+            read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, digest, 65_536, 1),
+            Err(BoundedCasReadError::LimitExceeded),
+        ));
+        assert_eq!(&*reader.reads.borrow(), &[(digest, 65_536)]);
+        refusal(&fixture.evaluate(&digest.to_hex(), 2), 346);
+    }
+    reader.reads.borrow_mut().clear();
+    assert!(matches!(
+        read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, dishonest_total, 65_536, 1),
+        Err(BoundedCasReadError::LimitExceeded),
+    ));
+    assert_eq!(&*reader.reads.borrow(), &[(dishonest_total, 65_536), (oversized_chunk, raw.len())]);
+    refusal(&fixture.evaluate(&dishonest_total.to_hex(), 2), 346);
+    assert!(matches!(
+        store.read_cas_object_bounded(WorldKind::Shadow, chunk, 65_536),
+        Err(BoundedCasReadError::Ledger(LedgerRefusal::CrossWorldMerge { .. })),
+    ));
+    // The old general read API keeps its existing larger allowance; only this caller's
+    // bounded input path enforces 64 KiB. Neither path changes authenticated storage.
+    assert_eq!(store.read_cas_object(WorldKind::Sim, oversized_chunk).unwrap().unwrap(), oversized.as_bytes());
+    assert_eq!(before, partition_bytes(&fixture.root.join("ledger")));
+}
+
+#[test]
+fn bounded_chunked_rules_inputs_compute_and_refuse_corruption_without_writes() {
+    let fixture = Fixture::new();
+    let raw = input(&["1000000"], "60000", "PurchaserStandard");
+    let chunk = Digest32::from_hex(&fixture.put(&raw)).unwrap();
+    let root = fixture.retained_manifest(vec![chunk], raw.len() as u64);
+    let before = partition_bytes(&fixture.root.join("ledger"));
+    let direct = fixture.evaluate(&chunk.to_hex(), 0);
+    let chunked = fixture.evaluate(&root.to_hex(), 0);
+    assert_eq!(text(rules(&direct), "output_digest"), text(rules(&chunked), "output_digest"));
+    assert_eq!(text(rules(&chunked), "status"), "Computed");
+    assert_eq!(text(rules(&chunked), "inputs_ref"), root.to_hex());
+    assert_eq!(before, partition_bytes(&fixture.root.join("ledger")));
+    let store = FilesystemStore::open_read_only(&fixture.root.join("ledger"), fixture.identity(), fixture.keys()).unwrap();
+    let chunk_path = store.partition_path().join("cas").join(format!("{chunk}.obj"));
+    drop(store);
+    let mut damaged = raw.into_bytes();
+    damaged[0] ^= 1;
+    fs::write(chunk_path, damaged).unwrap();
+    let corrupt_before = partition_bytes(&fixture.root.join("ledger"));
+    refusal(&fixture.evaluate(&root.to_hex(), 8), 235);
+    assert_eq!(corrupt_before, partition_bytes(&fixture.root.join("ledger")));
+}
+
+#[test]
+fn coverage_draft_sim_scenario_preserves_gaps_and_later_world_admission_gates() {
+    let fixture = Fixture::new();
+    fixture.verified_lifecycle_fixture(EditionStatus::Draft);
+    let before = partition_bytes(&fixture.root.join("ledger"));
+    for world in ["shadow:W-rules", "replay:W-rules"] {
+        refusal(&fixture.call(&["rules", "coverage", "--jur", "US-TX", "--world", world], 8), 524);
+    }
+    let (row, topic) = fixture.coverage_aspect("sim:W-rules");
+    assert_eq!(text(object(row.get("rule").unwrap()), "classification"), "Computable");
+    assert_eq!(text(&topic, "computable"), "1");
+    fixture.delete_coverage_row();
+    let (missing, _) = fixture.coverage_aspect("sim:W-rules");
+    assert_eq!(text(object(missing.get("rule").unwrap()), "reason"), "RowMissing");
+    assert_eq!(missing.get("coverage_row_present"), Some(&JsonValue::Bool(false)));
+    assert_eq!(before, partition_bytes(&fixture.root.join("ledger")));
+}
+
+#[test]
+fn coverage_superseded_sim_scenario_does_not_open_later_worlds() {
+    let fixture = Fixture::new();
+    fixture.verified_lifecycle_fixture(EditionStatus::Superseded {
+        by: EditionId::mint("US-TX-PRENEED-SUCCESSOR-OFFLINE").unwrap(),
+    });
+    let before = partition_bytes(&fixture.root.join("ledger"));
+    for world in ["shadow:W-rules", "replay:W-rules"] {
+        refusal(&fixture.call(&["rules", "coverage", "--jur", "US-TX", "--world", world], 8), 524);
+    }
+    let (row, topic) = fixture.coverage_aspect("sim:W-rules");
+    assert_eq!(text(object(row.get("rule").unwrap()), "classification"), "Computable");
+    assert_eq!(text(&row, "verification"), "Verified");
+    assert_eq!(text(&topic, "computable"), "1");
+    assert_eq!(before, partition_bytes(&fixture.root.join("ledger")));
+}
+
+#[test]
+fn coverage_checks_scheduled_commencement_beyond_the_stored_projection_interval() {
+    let fixture = Fixture::new();
+    let mut edition = fixture.edition();
+    // Status commencement is checked by the authoritative edition guard even if an imported
+    // edition's broader effective interval would let the stored projection offer computation.
+    edition.status = EditionStatus::AdoptedScheduled {
+        effective: CivilDate::new(2027, 1, 1).unwrap(),
+    };
+    fixture.write_edition(&edition);
+    fixture.sync_coverage();
+    refusal(&fixture.call(&["rules", "coverage", "--jur", "US-TX"], 3), 117);
 }
 
 #[test]

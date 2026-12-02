@@ -44,6 +44,10 @@ independent verification, regulatory compliance, payment authority or execution 
   verified/total editions and Computable, Reserved and Indeterminate aspect counts per topic.
   It resolves the stored coverage document. A source-backed expected key set detects missing
   rows without repairing them: deleting a row leaves that aspect Indeterminate(RowMissing).
+  Before offering Computable coverage, the exact loaded source edition must also admit the query
+  date and world: Draft remains Sim-only, Superseded refuses current Shadow with 114, and scheduled
+  commencement retains 117. The stored row/digest stays authoritative; lifecycle checks never
+  regenerate missing rows. Pure policy tests cover later-world semantics while CLI M0 gates remain.
   An unsupported jurisdiction remains Indeterminate(JurisdictionUnsupported). The actual complete
   reserved-act registry is included with basis/persona metadata and zero executing verbs.
 - `rules evaluate --edition ID --inputs DIGEST [--limit N] [--cursor TOKEN]` verifies an
@@ -72,7 +76,10 @@ All monetary inputs are canonical, non-negative decimal strings in USD cents; ca
 the existing i128 Money/rational kernel with its declared rounding sites. The cancellation enum
 also admits `PurchaserFirstYear` and `SellerSolicited`. Unknown or missing fields, floats,
 noncanonical numbers, mismatched edition/currency, empty payments and more than 256 payments refuse
-346. The input body is bounded to 64 KiB. Exact integer totals outside binary64's contiguous
+346. The input body is bounded to 64 KiB and at most one canonical 4 MiB-format chunk. A bounded
+CAS read enforces actual file/allocation limits, declared total, and chunk count before traversal
+or hashing oversized bodies; exceeding those limits refuses 346. Corruption retains 235. Raw and
+chunked inputs still require verified digests and exact total length. Exact integer totals outside binary64's contiguous
 integer range refuse 107 instead of silently rounding a typed envelope claim.
 
 Results live under `data.rules`; monetary totals additionally carry typed `data.claims`.

@@ -31,6 +31,13 @@
       `verify_stored_cas_body` (streaming chunk-by-chunk + total-size verification; mismatch refuses `235`),
       `expand_pinned_cas_closure`, `gc_unpinned_cas` (`CasGcReport`; objects reachable from committed heads
       stay pinned).
+    - `BoundedCasReader` and `read_cas_verified_bounded` add caller-specific payload/chunk budgets
+      without changing `Store`, general CAS readers, or persisted formats. The storage boundary
+      refuses known oversized bodies before allocation/read, permitting one growth-detection byte.
+      The verifier bounds the root/manifest read, rejects declared totals and chunk counts before
+      traversal, and gives each chunk only the remaining declared byte allowance before hashing.
+      `BoundedCasReadError::LimitExceeded` distinguishes resource refusal from preserved ledger
+      errors; missing objects, altered digests, wrong roots and short actual totals still refuse.
     - `DocRef` (`Stored`, `ReferenceOnly`, `TenantVault`) with `Url`, `DataShape`, `DerivedLane`, and
       `storage_lane` (deriving `LicenceLane` strictly from S0 `SourceRights`; T3 excluded refuses `257`;
       `DerivedLane` inner field private so writers cannot set `lane`).

@@ -3584,7 +3584,9 @@ mod tests {
             let fields = vector.as_table().unwrap();
             let text = |key: &str| fields.get(key).and_then(|value| value.as_str()).unwrap();
             let hex = text("hex");
-            let bytes: Vec<u8> = hex.as_bytes().chunks_exact(2)
+            let (pairs, remainder) = hex.as_bytes().as_chunks::<2>();
+            assert!(remainder.is_empty(), "golden hex must contain complete bytes");
+            let bytes: Vec<u8> = pairs.iter()
                 .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
                 .collect();
             assert_eq!(Digest32::blake3(&bytes).to_hex(), text("blake3"));

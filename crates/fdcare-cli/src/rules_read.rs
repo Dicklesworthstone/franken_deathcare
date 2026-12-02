@@ -25,7 +25,7 @@ use fdcare_law::{
     TxPreneedComputation, TxPreneedEvaluation, TxPreneedQuery, VecLawTraceSink,
     basis_kind_label, decode_fmt_edition_1, edition_canonical_digest, evaluate_tx_preneed,
 };
-use fdcare_ledger::cas::{read_cas_verified, verify_stored_cas_body};
+use fdcare_ledger::cas::{BoundedCasReadError, read_cas_verified_bounded};
 use fdcare_ledger::ledger::{CellId, LedgerReader, NoopTraceSink};
 
 use super::store_read::{ReadError, clock, read_store};
@@ -527,6 +527,30 @@ fn resolution_json(resolution: &CoverageResolution, catalog: &LawCatalog) -> Jso
     ])
 }
 
+fn resolve_catalog_coverage(
+    catalog: &LawCatalog, key: &CoverageKey, at: CivilDate, world: &WorldRef,
+    sink: &mut VecLawTraceSink,
+) -> Result<CoverageResolution, ReadError> {
+    let mut resolution = catalog.coverage.resolve_aspect(
+        &key.jurisdiction, &key.topic, &key.aspect, at, world, sink,
+    ).map_err(law_error)?;
+    if resolution.is_computable() {
+        // The stored projection intentionally has no lifecycle status. Its already-checked
+        // source binding must also admit this date/world before coverage offers computation.
+        let edition = resolution.edition_id.as_ref().and_then(|id| {
+            catalog.editions.editions().iter().find(|edition| &edition.id == id)
+        }).ok_or_else(|| bad_catalog("computable coverage has no loaded source edition"))?;
+        edition.check_date_admissible(at).map_err(law_error)?;
+        if let fdcare_law::WorldAdmission::Indeterminate { reason, fix } =
+            edition.check_world_admission(world, sink).map_err(law_error)?
+        {
+            resolution.aspect = RuleAspect::Indeterminate { reason };
+            resolution.fix = Some(fix);
+        }
+    }
+    Ok(resolution)
+}
+
 fn coverage(
     row: &VerbRow, parsed: &ParsedArgs, catalog: &LawCatalog, world: &WorldRef,
     now: DcInstant, as_of: &str, sink: &mut VecLawTraceSink,
@@ -544,8 +568,7 @@ fn coverage(
     }
     let mut resolutions = Vec::new();
     for key in keys {
-        resolutions.push(catalog.coverage.resolve_aspect(&jurisdiction, &key.topic, &key.aspect, at, world, sink)
-            .map_err(law_error)?);
+        resolutions.push(resolve_catalog_coverage(catalog, &key, at, world, sink)?);
     }
     let mut topics = Vec::new();
     for topic in resolutions.iter().map(|r| r.key.topic.as_str()).collect::<BTreeSet<_>>() {
@@ -677,13 +700,14 @@ fn evaluate(
     }
     let input = Digest32::from_hex(raw).map_err(|_| ReadError::usage("invalid CAS input digest"))?;
     let (mut store, cells) = read_store(env, world)?;
-    let size = verify_stored_cas_body(&store, world.kind(), CellId::Quarantine, input)
-        .map_err(|e| ReadError(e.code(), "rules input CAS verification failed".into()))?;
-    if size > MAX_INPUT_BYTES as u64 {
-        return Err(ReadError::usage("rules input object exceeds the 64 KiB limit"));
-    }
-    let bytes = read_cas_verified(&store, world.kind(), CellId::Quarantine, input)
-        .map_err(|e| ReadError(e.code(), "rules input CAS verification failed".into()))?;
+    // A <=64 KiB payload needs at most one canonical 4 MiB-format chunk. Apply both
+    // limits at the storage boundary, before reading any oversized body or traversing chunks.
+    let bytes = read_cas_verified_bounded(
+        &store, world.kind(), CellId::Quarantine, input, MAX_INPUT_BYTES, 1,
+    ).map_err(|error| match error {
+        BoundedCasReadError::LimitExceeded => ReadError::usage("rules input exceeds its 64 KiB or one-chunk limit"),
+        BoundedCasReadError::Ledger(error) => ReadError(error.code(), "rules input CAS verification failed".into()),
+    })?;
     let query = inputs(&bytes, edition)?;
     edition.check_date_admissible(query.as_of).map_err(law_error)?;
     let resolution = catalog.coverage.resolve_aspect(
@@ -781,4 +805,73 @@ fn evaluate(
         }
     }
     Ok(Reply { builder: builder.data_extension("rules", JsonValue::Object(data)), text, degraded })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fdcare_core::ids::{HumanId, WorldInstance};
+    use fdcare_law::{CoiDeclarationRef, DistinctReview, EditionStatus, VerificationState, VerifierBasis};
+
+    fn lifecycle_catalog(status: EditionStatus) -> (LawCatalog, CoverageKey) {
+        let mut catalog = load_catalog(&CliEnv::default()).unwrap();
+        let mut editions = catalog.editions.editions().to_vec();
+        let edition = editions.iter_mut().find(|edition| edition.id.as_str() == "US-TX-PRENEED-2026-SYNTH").unwrap();
+        edition.status = status;
+        edition.verification = VerificationState::Verified(DistinctReview::new(
+            HumanId::mint(3001), HumanId::mint(3002), VerifierBasis::Counsel,
+            CoiDeclarationRef::parse("COI-RULES-LIFECYCLE-OFFLINE").unwrap(),
+            Digest32::blake3(b"offline distinct-review fixture; no human review asserted"),
+            DcInstant::from_micros(1_800_000_000_000_000),
+        ).unwrap());
+        let key = CoverageKey::new(edition.jurisdiction.clone(), edition.topic.clone(), COMPUTABLE_ASPECT).unwrap();
+        catalog.editions = EditionSet::from_editions(editions).unwrap();
+        // Only this offline test fixture constructs its persisted projection. The read resolver
+        // receives it as-is and must never rebuild a deleted row or replace a source binding.
+        catalog.coverage = CoverageMap::build_from_registries(
+            &catalog.editions, &catalog.reserved, &mut NullLawTraceSink,
+        ).unwrap();
+        (catalog, key)
+    }
+
+    fn world(kind: WorldKind) -> WorldRef {
+        WorldRef::new(kind, WorldInstance::mint("W-rules-lifecycle-offline").unwrap())
+    }
+
+    #[test]
+    fn stored_coverage_draft_requires_sim_even_with_distinct_review() {
+        let (mut catalog, key) = lifecycle_catalog(EditionStatus::Draft);
+        let at = CivilDate::new(2026, 12, 1).unwrap();
+        let original = catalog.coverage.get_exact(&key).unwrap().clone();
+        let mut sink = VecLawTraceSink::new();
+        // Pure policy tests exercise later-world semantics without changing CLI M0 admission.
+        for kind in [WorldKind::Shadow, WorldKind::Replay] {
+            let resolution = resolve_catalog_coverage(&catalog, &key, at, &world(kind), &mut sink).unwrap();
+            assert!(matches!(resolution.aspect, RuleAspect::Indeterminate {
+                reason: CoverageGap::WorldNotAdmitted { verification_label: "Verified", .. },
+            }));
+            assert_eq!(resolution.edition_id, original.edition_id);
+            assert_eq!(resolution.row_digest, original.edition_digest);
+        }
+        assert!(resolve_catalog_coverage(&catalog, &key, at, &world(WorldKind::Sim), &mut sink).unwrap().is_computable());
+        assert_eq!(catalog.coverage.get_exact(&key), Some(&original));
+        catalog.coverage = catalog.coverage.without_row(&key);
+        let missing = resolve_catalog_coverage(&catalog, &key, at, &world(WorldKind::Shadow), &mut sink).unwrap();
+        assert!(matches!(missing.aspect, RuleAspect::Indeterminate { reason: CoverageGap::RowMissing { .. } }));
+        assert!(catalog.coverage.get_exact(&key).is_none());
+    }
+
+    #[test]
+    fn stored_coverage_superseded_refuses_shadow_but_preserves_replay() {
+        let (catalog, key) = lifecycle_catalog(EditionStatus::Superseded {
+            by: EditionId::mint("US-TX-PRENEED-SUCCESSOR-OFFLINE").unwrap(),
+        });
+        let at = CivilDate::new(2026, 12, 1).unwrap();
+        let mut sink = VecLawTraceSink::new();
+        let error = resolve_catalog_coverage(&catalog, &key, at, &world(WorldKind::Shadow), &mut sink).unwrap_err();
+        assert_eq!(error.0, 114);
+        for kind in [WorldKind::Sim, WorldKind::Replay] {
+            assert!(resolve_catalog_coverage(&catalog, &key, at, &world(kind), &mut sink).unwrap().is_computable());
+        }
+    }
 }

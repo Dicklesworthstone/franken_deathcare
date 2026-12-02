@@ -75,6 +75,10 @@
     snapshot/replay when called on a writable handle, and replays actual CASE,
     CUST, SPACE, CONTRACT, TRUST, and OPJ records into a `ProjectionView<WorldRegisterProjection>` with
     its verified high-water mark; missing cell provisioning is an error, never a fabricated empty report.
+    `BoundedCasReader` retains the same world/tenant identity and ordinary-file checks. Its caller
+    limit is checked against opened-file metadata before body allocation, then enforced by a fixed
+    buffer with one growth-detection byte. Oversized raw bodies/chunks are not materialized or hashed;
+    concurrent growth cannot expand the buffer. General `Store` reads retain their existing limits.
   - Real opens refuse `325` (exit 7); Replay write/provision attempts refuse `329` (exit 7). Cross-kind
     accesses refuse `244`; competing/stale/foreign leases refuse `231`; authenticated corruption and
     filesystem failures preserve the ledger's `235` refusal. Projection-as-authority still refuses `243`.

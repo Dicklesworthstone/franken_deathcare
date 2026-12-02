@@ -717,6 +717,114 @@ pub fn put_cas_chunked_with_size<S: crate::ledger::Store>(
     })
 }
 
+/// A bounded CAS read either exceeds its caller's resource limit or preserves a ledger refusal.
+#[derive(Debug)]
+pub enum BoundedCasReadError {
+    LimitExceeded,
+    Ledger(crate::ledger::LedgerRefusal),
+}
+
+impl From<crate::ledger::LedgerRefusal> for BoundedCasReadError {
+    fn from(error: crate::ledger::LedgerRefusal) -> Self {
+        Self::Ledger(error)
+    }
+}
+
+impl fmt::Display for BoundedCasReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LimitExceeded => f.write_str("CAS input exceeds its bounded read limit"),
+            Self::Ledger(error) => fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for BoundedCasReadError {}
+
+/// Storage boundary for readers that must enforce a byte limit before materializing an object.
+///
+/// Implementations retain the store's authenticated world/tenant scope and read-only behavior.
+/// They must refuse a known oversized object before reading or allocating its body and cap
+/// reads/allocation even if the object grows. One extra probe byte may detect concurrent growth.
+/// There is deliberately no fallback to the unbounded [`crate::ledger::Store::read_cas_object`].
+pub trait BoundedCasReader {
+    fn read_cas_object_bounded(
+        &self,
+        world: fdcare_core::ids::WorldKind,
+        digest: Digest32,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, BoundedCasReadError>;
+}
+
+/// Read a raw or `FMT-CAS-1` object within explicit payload and chunk-count budgets.
+///
+/// The root read is bounded by the larger of the raw payload allowance (at most the raw format
+/// ceiling) and the manifest encoding allowance. Declared totals/counts are checked before
+/// traversing chunks. Each chunk receives only the remaining authenticated total as its read
+/// allowance, before allocation or hashing; actual size, every digest, and the root must agree.
+/// Existing general CAS readers retain their compatibility behavior.
+pub fn read_cas_verified_bounded<S: BoundedCasReader>(
+    store: &S,
+    world: fdcare_core::ids::WorldKind,
+    cell: crate::ledger::CellId,
+    expected_digest: Digest32,
+    max_bytes: usize,
+    max_chunks: usize,
+) -> Result<Vec<u8>, BoundedCasReadError> {
+    if max_chunks > MAX_CAS_CHUNKS {
+        return Err(BoundedCasReadError::LimitExceeded);
+    }
+    // FMT-CAS-1 is 50 fixed bytes plus 32 bytes per chunk digest.
+    let manifest_limit = 50 + 32 * max_chunks;
+    let root_limit = max_bytes.min(MAX_CAS_OBJECT_BYTES).max(manifest_limit);
+    let mismatch = |detail| crate::ledger::LedgerRefusal::DigestMismatch {
+        cell,
+        detail,
+        quarantined: false,
+    };
+    let raw = store
+        .read_cas_object_bounded(world, expected_digest, root_limit)?
+        .ok_or_else(|| mismatch(format!("missing CAS root/object {expected_digest}")))?;
+    if raw.len() > root_limit {
+        return Err(BoundedCasReadError::LimitExceeded);
+    }
+    if verify_cas_bytes(expected_digest, &raw).is_ok() {
+        if raw.len() > max_bytes {
+            return Err(BoundedCasReadError::LimitExceeded);
+        }
+        return Ok(raw);
+    }
+    let manifest = CasManifest::decode_canonical(&raw)
+        .map_err(|error| mismatch(format!("bounded FMT-CAS-1 verification failed: {error}")))?;
+    if manifest.object.root != expected_digest {
+        return Err(mismatch("bounded FMT-CAS-1 root does not match the requested digest".into()).into());
+    }
+    if manifest.total_bytes > max_bytes as u64 || manifest.object.chunks.len() > max_chunks {
+        return Err(BoundedCasReadError::LimitExceeded);
+    }
+    let capacity = usize::try_from(manifest.total_bytes)
+        .map_err(|_| BoundedCasReadError::LimitExceeded)?;
+    let mut assembled = Vec::with_capacity(capacity);
+    for (index, &digest) in manifest.object.chunks.iter().enumerate() {
+        let remaining = capacity - assembled.len();
+        let limit = remaining.min(MAX_CAS_OBJECT_BYTES);
+        let bytes = store
+            .read_cas_object_bounded(world, digest, limit)?
+            .ok_or_else(|| mismatch(format!("missing bounded CAS chunk[{index}] {digest}")))?;
+        if bytes.len() > limit {
+            return Err(BoundedCasReadError::LimitExceeded);
+        }
+        if verify_cas_bytes(digest, &bytes).is_err() {
+            return Err(mismatch(format!("bounded CAS chunk[{index}] digest mismatch")).into());
+        }
+        assembled.extend_from_slice(&bytes);
+    }
+    if assembled.len() != capacity {
+        return Err(mismatch("bounded CAS chunks do not match the declared total".into()).into());
+    }
+    Ok(assembled)
+}
+
 /// Read and re-verify a CAS object (either a single-blob raw object or a chunked `FMT-CAS-1`
 /// Merkle object), checking every chunk digest, total byte length, and Merkle root.
 ///
@@ -1342,6 +1450,147 @@ fn contains_email_address(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct CountingBoundedReader {
+        objects: std::collections::BTreeMap<Digest32, Vec<u8>>,
+        reads: std::cell::RefCell<Vec<(Digest32, usize)>>,
+        materialized_bytes: std::cell::Cell<usize>,
+    }
+
+    impl CountingBoundedReader {
+        fn insert(&mut self, bytes: &[u8]) -> Digest32 {
+            let digest = compute_cas_digest(bytes);
+            self.objects.insert(digest, bytes.to_vec());
+            digest
+        }
+
+        fn manifest(&mut self, chunks: Vec<Digest32>, total_bytes: u64) -> Digest32 {
+            let manifest = CasManifest {
+                total_bytes,
+                object: CasObject::from_chunk_digests(chunks, total_bytes),
+            };
+            self.objects.insert(manifest.object.root, manifest.to_canonical_bytes().unwrap());
+            manifest.object.root
+        }
+    }
+
+    impl BoundedCasReader for CountingBoundedReader {
+        fn read_cas_object_bounded(
+            &self,
+            world: fdcare_core::ids::WorldKind,
+            digest: Digest32,
+            max_bytes: usize,
+        ) -> Result<Option<Vec<u8>>, BoundedCasReadError> {
+            if world != fdcare_core::ids::WorldKind::Sim {
+                return Err(crate::ledger::LedgerRefusal::CrossWorldMerge {
+                    target: fdcare_core::ids::WorldKind::Sim,
+                    source: world,
+                }.into());
+            }
+            self.reads.borrow_mut().push((digest, max_bytes));
+            let Some(bytes) = self.objects.get(&digest) else { return Ok(None); };
+            if bytes.len() > max_bytes {
+                return Err(BoundedCasReadError::LimitExceeded);
+            }
+            self.materialized_bytes.set(self.materialized_bytes.get() + bytes.len());
+            Ok(Some(bytes.clone()))
+        }
+    }
+
+    #[test]
+    fn bounded_cas_reads_raw_and_chunked_payloads_and_detects_corruption() {
+        use crate::ledger::{CellId, LedgerRefusal};
+        use fdcare_core::ids::WorldKind;
+        let mut reader = CountingBoundedReader::default();
+        let raw = reader.insert(b"firstsecond");
+        let first = reader.insert(b"first");
+        let second = reader.insert(b"second");
+        let root = reader.manifest(vec![first, second], 11);
+        for digest in [raw, root] {
+            assert_eq!(
+                read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, digest, 11, 2).unwrap(),
+                b"firstsecond",
+            );
+        }
+        reader.objects.get_mut(&second).unwrap()[0] ^= 1;
+        assert!(matches!(
+            read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, root, 11, 2),
+            Err(BoundedCasReadError::Ledger(LedgerRefusal::DigestMismatch { .. })),
+        ));
+    }
+
+    #[test]
+    fn bounded_cas_refuses_declared_total_and_chunk_count_before_traversal() {
+        use crate::ledger::CellId;
+        use fdcare_core::ids::WorldKind;
+        for (total, chunks, max_chunks) in [(1025, 1, 1), (2, 2, 1)] {
+            let mut reader = CountingBoundedReader::default();
+            let chunk = reader.insert(b"x");
+            let root = reader.manifest(vec![chunk; chunks], total);
+            assert!(matches!(
+                read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, root, 1024, max_chunks),
+                Err(BoundedCasReadError::LimitExceeded),
+            ));
+            assert_eq!(&*reader.reads.borrow(), &[(root, 1024)]);
+            assert_eq!(reader.materialized_bytes.get(), reader.objects[&root].len());
+        }
+        // The maximum repeated-chunk manifest cannot force even its own oversized root body
+        // through the 64 KiB input boundary, let alone hundreds of GiB of repeated reads.
+        let mut reader = CountingBoundedReader::default();
+        let chunk = reader.insert(b"x");
+        let root = reader.manifest(vec![chunk; MAX_CAS_CHUNKS], MAX_CAS_CHUNKS as u64);
+        assert!(matches!(
+            read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, root, 65_536, 1),
+            Err(BoundedCasReadError::LimitExceeded),
+        ));
+        assert_eq!(&*reader.reads.borrow(), &[(root, 65_536)]);
+        assert_eq!(reader.materialized_bytes.get(), 0);
+    }
+
+    #[test]
+    fn bounded_cas_caps_actual_chunk_bytes_at_the_remaining_declared_total() {
+        use crate::ledger::CellId;
+        use fdcare_core::ids::WorldKind;
+        let mut reader = CountingBoundedReader::default();
+        let first = reader.insert(b"1234");
+        let second = reader.insert(b"5678");
+        let root = reader.manifest(vec![first, second], 6);
+        assert!(matches!(
+            read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, root, 1024, 2),
+            Err(BoundedCasReadError::LimitExceeded),
+        ));
+        assert_eq!(&*reader.reads.borrow(), &[(root, 1024), (first, 6), (second, 2)]);
+        assert_eq!(reader.materialized_bytes.get(), reader.objects[&root].len() + 4);
+    }
+
+    #[test]
+    fn bounded_cas_retains_world_missing_root_and_actual_total_guards() {
+        use crate::ledger::{CellId, LedgerRefusal};
+        use fdcare_core::ids::WorldKind;
+        let mut reader = CountingBoundedReader::default();
+        let missing = compute_cas_digest(b"missing");
+        assert!(matches!(
+            read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, missing, 1024, 1),
+            Err(BoundedCasReadError::Ledger(LedgerRefusal::DigestMismatch { .. })),
+        ));
+        let chunk = reader.insert(b"one");
+        let root = reader.manifest(vec![chunk], 4);
+        assert!(matches!(
+            read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, root, 1024, 1),
+            Err(BoundedCasReadError::Ledger(LedgerRefusal::DigestMismatch { .. })),
+        ));
+        assert!(matches!(
+            read_cas_verified_bounded(&reader, WorldKind::Shadow, CellId::Case, chunk, 1024, 1),
+            Err(BoundedCasReadError::Ledger(LedgerRefusal::CrossWorldMerge { .. })),
+        ));
+        let other = reader.manifest(vec![chunk], 3);
+        reader.objects.insert(missing, reader.objects[&other].clone());
+        assert!(matches!(
+            read_cas_verified_bounded(&reader, WorldKind::Sim, CellId::Case, missing, 1024, 1),
+            Err(BoundedCasReadError::Ledger(LedgerRefusal::DigestMismatch { .. })),
+        ));
+    }
 
     #[test]
     fn cas_digest_matches_l01_and_detects_bit_flip() {
