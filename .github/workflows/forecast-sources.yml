@@ -7,6 +7,7 @@ on:
       - ".github/workflows/forecast-sources.yml"
       - "crates/fdcare-cli/**"
       - "crates/fdcare-ledger/**"
+      - "crates/fdcare-law/**"
       - "crates/fdcare-runtime/**"
       - "crates/fdcare-core/**"
       - "crates/fdcare-world/**"
@@ -72,7 +73,9 @@ jobs:
           rch exec -- cargo build --locked -p fdcare-cli -p xtask --bins
           printf 'FDCARE_BIN=%s/debug/fdcare\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
       - name: Check core, world, ledger, CLI and verification sources
-        run: rch exec -- cargo clippy --locked -p fdcare-core -p fdcare-world -p fdcare-ledger -p fdcare-cli -p xtask --all-targets -- -D warnings
+        run: rch exec -- cargo clippy --locked -p fdcare-core -p fdcare-world -p fdcare-ledger -p fdcare-law -p fdcare-cli -p xtask --all-targets -- -D warnings
+      - name: Test law source history and diagnostics
+        run: rch exec -- cargo test --locked -p fdcare-law -- --test-threads=1
       - name: Generate review parity artifacts
         id: parity
         if: env.FDCARE_REVIEW_COMMIT != ''
@@ -163,4 +166,4 @@ jobs:
           printf 'FDCARE_SEALER_BIN=%s/debug/fdcare-sealer\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
           printf 'FDCARE_INGEST_BIN=%s/debug/fdcare-ingest\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
       - name: Test core, world, ledger and remaining integration gates
-        run: rch exec -- cargo test --locked -p fdcare-core -p fdcare-world -p fdcare-ledger -p xtask -- --test-threads=1
+        run: rch exec -- cargo test --locked -p fdcare-core -p fdcare-world -p fdcare-ledger -p fdcare-law -p xtask -- --test-threads=1

@@ -58,6 +58,7 @@ pub mod coverage;
 pub mod edition;
 pub mod kernel;
 pub mod reserved;
+pub mod source_watch;
 
 pub use coverage::{
     CoverageKey, CoverageMap, CoverageResolution, CoverageRow, CoverageSummary,
@@ -93,4 +94,9 @@ pub use reserved::{
     ReservedLawLookup, ReservedLawRegistry, ReservedRegistryDiff, SignoffRole,
     approve_registry_diff, audit_basis_and_persona_rows, audit_uncl_not_legal_cited,
     basis_kind_label,
+};
+
+pub use source_watch::{
+    LawSourceCheck, LawSourceDiagnostic, LawSourceError, LawSourceReport, LawSourceRow,
+    LawSourceSnapshot, LawSourceWatch,
 };

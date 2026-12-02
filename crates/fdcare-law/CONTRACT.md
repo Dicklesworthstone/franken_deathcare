@@ -167,3 +167,40 @@
 ## Split or Retirement Condition
 
 - **Permanent K-layer crate:** Never retired. Jurisdictions are data editions (`FMT-EDITION-1`), never separate crates.
+
+## Source Monitoring at M0 (BD-047)
+
+- **Entry points:** `source_watch::LawSourceWatch::new` binds every edition citation to a
+  `LawSourceRow` by exact source URL and topic. `report(as_of, sink)` returns deterministically
+  ordered comparisons, and `snapshot_bytes(source_id, digest)` retains original replay bytes.
+  `LawSourceSnapshot::new` authenticates successful snapshotter captures; `::archived` authenticates
+  original edition evidence without manufacturing a new observation or refreshing cadence.
+- **Inputs:** Decoded editions; registered source IDs, URLs and per-topic cadence in days; immutable
+  content bytes with BLAKE3 identity and recorded acquisition instant; explicit observation time.
+  The caller validates snapshotter manifest, source identity and successful capture status.
+- **Outputs:** `LawSourceReport` contains edition/source identity, pinned and latest observed digest,
+  capture instant, original availability, declared cadence, changed/overdue flags and explicit
+  `OriginalUnavailable`, `Missing`, or `Overdue` diagnostics. A source change is listed even when
+  original bytes are unavailable. Changed or incomplete reads are degraded; no legal state changes.
+- **Invariants:** No I/O, ambient clock, floats, network fetch or higher-layer dependency. Latest
+  capture selection and original availability use observations at or before `as_of`. Archive-only
+  evidence never becomes a current capture. Restoration clears the changed listing without deleting
+  old versions. Shared content is deduplicated while source identity is preserved. Polling becomes
+  due exactly at the row's elapsed day cadence; no topic-specific interval is hard-coded.
+  Duplicate sections in one edition produce one check. Conflicting same-instant captures, source
+  aliases and conflicting source pins refuse. Superseded editions remain replayable but are not
+  current drift targets. Every emitted trace contains IDs and digests, never source bytes.
+- **Bounds:** 1,024 editions; 8,192 topic/source rows; 16,384 citation bindings; 32,768 captures;
+  16 MiB per content object and 128 MiB of distinct retained content. Bounded strings and explicit
+  HTTPS source URLs exclude credential-bearing URLs. Missing captures remain diagnostics.
+- **Refusals:** 110 (exit 3), missing source-row/topic binding, invalid citation, conflicting edition
+  identity or source pins; 250 (exit 3), capture from an unregistered source; 235 (exit 8), digest
+  mismatch or conflicting captures at one instant; 251 (exit 8), malformed row/cadence, ambiguous
+  source identity, empty pack or exceeded item/byte budgets.
+- **No-claims and scope:** A byte change is not a legal determination. The monitor neither changes
+  verification or edition status, opens a review, marks packets stale, nor supplies missing law.
+  Automatic review and packet invalidation remain the separate M2 BD-149 capability.
+- **Tests:** `source_watch::tests` covers source-row resolution and uncited gaps; changed, unchanged
+  and restored sources; superseded replay; M0 absence of mutation; archive-only evidence; missing
+  originals; historical reads; exact per-topic cadence; input permutations and duplicate sections;
+  digest tampering, same-instant conflicts, invalid rows, budgets and shared-content provenance.
