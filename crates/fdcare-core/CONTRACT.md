@@ -352,3 +352,14 @@ no I/O. It does not attest an executable, witness a build, or admit an airlock.
 
 - **Permanent spine crate:** Never retired. No split is planned; if any module requires non-std dependencies, that
   dependency belongs in a higher layer (`K`, `S1`, `E`), never in `fdcare-core`.
+
+
+### BD-047 source-watch bindings
+
+`registry::source_watch` parses bounded `fdcare.law_sources/1` source/topic rows for both the
+isolated ingest closure and law diagnostics. Source IDs and URLs are a bijection; each source/topic
+pair has one positive cadence. Unknown fields, ambiguous IDs, credential-bearing/non-HTTPS URLs,
+and oversized registries fail closed. `source_identity()` domain-separates the source ID and exact
+URL; changing a cadence does not change previously archived bytes' identity. Rows confer neither
+terms confirmation nor legal verification. Unit tests cover shared sources, cadence and URL changes,
+ambiguous bindings, invalid cadences, duplicate fields and input bounds.

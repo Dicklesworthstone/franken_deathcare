@@ -8,6 +8,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod source_watch;
+
 use std::collections::BTreeMap;
 use std::fmt;
 

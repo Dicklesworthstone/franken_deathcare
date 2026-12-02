@@ -1,0 +1,58 @@
+# BD-047: source bindings for the existing Synthetic/Assumed Texas editions.
+# Seven-day monitoring is a local operational default, not a statutory deadline.
+# Source terms must be confirmed for each new snapshot; these rows grant no legal verification.
+format = "fdcare.law_sources/1"
+
+[[source]]
+source_id = "tx-statute-fi-154"
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+topic = "preneed"
+cadence_days = 7
+
+[[source]]
+source_id = "tx-statute-hs-193"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.193.htm"
+topic = "holding"
+cadence_days = 7
+
+[[source]]
+source_id = "tx-statute-hs-711"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.711.htm"
+topic = "signers"
+cadence_days = 7
+
+[[source]]
+source_id = "tx-statute-hs-716"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+topic = "holding"
+cadence_days = 7
+
+[[source]]
+source_id = "tx-statute-hs-716"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+topic = "signers"
+cadence_days = 7
+
+[[source]]
+source_id = "tx-statute-hs-716"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+topic = "waiting"
+cadence_days = 7
+
+[[source]]
+source_id = "tx-statute-oc-154"
+source_url = "https://tcss.legis.texas.gov/resources/OC/htm/OC.154.htm"
+topic = "preneed"
+cadence_days = 7
+
+[[source]]
+source_id = "tx-statute-oc-651"
+source_url = "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm"
+topic = "holding"
+cadence_days = 7
+
+[[source]]
+source_id = "tx-statute-oc-651"
+source_url = "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm"
+topic = "signers"
+cadence_days = 7

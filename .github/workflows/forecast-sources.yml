@@ -13,6 +13,7 @@ on:
       - "crates/fdcare-world/**"
       - "xtask/**"
       - "registries/**"
+      - "data/law/**"
       - "rust-toolchain.toml"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -24,7 +25,7 @@ permissions:
 env:
   # Normally empty. An initial verification may pin an existing review commit;
   # clear this override when that tested source is integrated into main.
-  FDCARE_REVIEW_COMMIT: ""
+  FDCARE_REVIEW_COMMIT: "18743346b9ad8a8a86cd956f7970eaab9c199c51"
   RUSTUP_TOOLCHAIN: nightly-2026-08-31
   CARGO_BUILD_JOBS: "1"
   RUST_TEST_THREADS: "1"
@@ -51,6 +52,7 @@ jobs:
         with:
           ref: ${{ steps.source.outputs.revision }}
           persist-credentials: false
+          fetch-depth: 2
       - name: Confirm source revision
         env:
           EXPECTED_COMMIT: ${{ steps.source.outputs.revision }}
@@ -59,7 +61,7 @@ jobs:
           printf 'Verifying source commit %s\n' "$EXPECTED_COMMIT"
       - name: Install pinned Rust and rch
         run: |
-          rustup toolchain install nightly-2026-08-31 --profile minimal --component clippy
+          rustup toolchain install nightly-2026-08-31 --profile minimal --component clippy --component rustfmt
           mkdir -p "$BUILD_SSD/rch"
           RCH_ARCHIVE="$BUILD_SSD/rch.tar.gz"
           curl --fail --location --retry 3 --connect-timeout 20 --output "$RCH_ARCHIVE" \
@@ -68,6 +70,190 @@ jobs:
           tar -xzf "$RCH_ARCHIVE" -C "$BUILD_SSD/rch"
           printf '%s\n' "$BUILD_SSD/rch" >> "$GITHUB_PATH"
           "$BUILD_SSD/rch/rch" --version
+      - name: Materialize and verify review format artifacts
+        if: env.FDCARE_REVIEW_COMMIT != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          repo = Path.cwd().resolve()
+          parent = subprocess.check_output(["git", "rev-parse", "HEAD^"], text=True).strip()
+          if parent != "6b74387cd07558dc26a3912f57ada2b171b944e6":
+              raise SystemExit("review candidate parent changed; review and update the formatting base")
+          subprocess.run(["git", "diff", "--exit-code", "HEAD^", "HEAD", "--",
+                          "goldens/formats/FMT-CROSS-1.golden.toml",
+                          "data/snapshots/week1"], check=True)
+          raw = subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=AM",
+                                         "-z", "HEAD^", "HEAD", "--", "*.rs"])
+          paths = [os.fsdecode(item) for item in raw.split(b"\0") if item]
+          for name in paths:
+              path = Path(name)
+              if (path.suffix != ".rs" or path.is_symlink() or not path.is_file()
+                      or not path.resolve().is_relative_to(repo)):
+                  raise SystemExit("invalid changed Rust source path")
+          if paths:
+              subprocess.run(["rustfmt", "--edition", "2024", "--config",
+                              "skip_children=true", *paths], check=True)
+          (Path(os.environ["RUNNER_TEMP"]) / "fdcare-review-rust-paths.json").write_text(
+              json.dumps(paths), encoding="utf-8")
+          PY
+          rch exec -- cargo build --locked -p fdcare-core --lib --message-format=json-render-diagnostics > "$RUNNER_TEMP/fdcare-core-artifacts.jsonl"
+          cat > "$RUNNER_TEMP/fdcare-review-restamp.rs" <<'RS'
+          use fdcare_core::registry::{canonical_digest, parse_toml};
+          use std::{env, fs};
+          fn main() {
+              for path in env::args().skip(1) {
+                  let text = fs::read_to_string(&path).expect("read registry");
+                  let digest = canonical_digest(&parse_toml(&text).expect("parse registry")).to_hex();
+                  let mut meta = false;
+                  let mut changed = false;
+                  let mut output = String::new();
+                  for line in text.lines() {
+                      if line.trim_start().starts_with('[') {
+                          meta = line.trim() == "[meta]";
+                      }
+                      if meta && line.trim_start().starts_with("digest =") {
+                          assert!(!changed, "duplicate meta digest");
+                          output.push_str(&format!("digest = \"{digest}\""));
+                          changed = true;
+                      } else {
+                          output.push_str(line);
+                      }
+                      output.push('\n');
+                  }
+                  assert!(changed, "missing meta digest");
+                  assert_eq!(canonical_digest(&parse_toml(&output).expect("parse result")).to_hex(), digest);
+                  fs::write(&path, output).expect("write registry");
+                  println!("{digest} {path}");
+              }
+          }
+          RS
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          temporary = Path(os.environ["RUNNER_TEMP"])
+          expected_source = (Path.cwd() / "crates/fdcare-core/src/lib.rs").resolve()
+          libraries = set()
+          for line in (temporary / "fdcare-core-artifacts.jsonl").read_text(encoding="utf-8").splitlines():
+              try:
+                  message = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              target = message.get("target", {})
+              if (message.get("reason") == "compiler-artifact"
+                      and target.get("name") == "fdcare_core"
+                      and "lib" in target.get("kind", [])
+                      and Path(target.get("src_path", "")).resolve() == expected_source):
+                  libraries.update(Path(name).resolve(strict=True)
+                                   for name in message.get("filenames", [])
+                                   if name.endswith(".rlib"))
+          if len(libraries) != 1:
+              raise SystemExit("expected one core rlib from this exact cargo build")
+          library = libraries.pop()
+          if not library.is_file():
+              raise SystemExit("core artifact is not a regular rlib file")
+          subprocess.run(["rch", "exec", "--", "rustc", "--edition=2024",
+                          "--crate-name", "fdcare_review_restamp",
+                          "--extern", "fdcare_core=" + str(library),
+                          "-L", "dependency=" + str(library.parent),
+                          str(temporary / "fdcare-review-restamp.rs"),
+                          "-o", str(temporary / "fdcare-review-restamp")], check=True)
+          PY
+          rch exec -- cargo run --locked --manifest-path closures/ingest/Cargo.toml --bin fdcare-ingest -- dump-format-goldens --out-dir goldens/formats --manifest data/snapshots/week1/week1_manifest.jsonl --rows data/snapshots/week1/week1_rows.jsonl > "$RUNNER_TEMP/fdcare-vintage-goldens.jsonl"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import tomllib
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          summaries = []
+          path = Path(os.environ["RUNNER_TEMP"]) / "fdcare-vintage-goldens.jsonl"
+          for line in path.read_text(encoding="utf-8").splitlines():
+              try:
+                  item = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if isinstance(item, dict) and item.get("command") == "dump-format-goldens":
+                  summaries.append(item)
+          require(len(summaries) == 1 and summaries[0].get("ok") is True,
+                  "expected one successful actual ingest generator result")
+          summary = summaries[0]
+          for prefix in ("vintage", "cross"):
+              for suffix in ("golden_blake3", "schema_digest", "source_digest"):
+                  value = summary.get(prefix + "_" + suffix)
+                  require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value),
+                          "generator did not provide a canonical 64-hex digest")
+          require(summary["cross_golden_blake3"] ==
+                  "f6ff294149c6c1fbefe8f28f2bddda438f9f42f52994457f7b63c6497aef39dd",
+                  "legacy FMT-CROSS-1 bytes changed")
+
+          def replace_fields(filename, table, identity_key, changes):
+              path = Path(filename)
+              text = path.read_text(encoding="utf-8")
+              document = tomllib.loads(text)
+              rows = [row for row in document[table]
+                      if row.get(identity_key) == "FMT-VINTAGE-1"]
+              require(len(rows) == 1, "expected one FMT-VINTAGE-1 metadata row")
+              if table == "format":
+                  require(rows[0]["version"] == "2" and rows[0]["n_minus_1_version"] == "1",
+                          "the explicit v2 migration metadata is missing")
+                  old = rows[0]["golden_digests"]
+                  require(len(old) == 1 and
+                          re.fullmatch(r"FMT-VINTAGE-1\.golden\.toml:[0-9a-f]{64}", old[0]),
+                          "unexpected vintage golden declaration")
+              headers = list(re.finditer(r"(?m)^\[\[" + re.escape(table) + r"\]\][ \t]*\n", text))
+              matches = []
+              for index, header in enumerate(headers):
+                  end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
+                  block = text[header.start():end]
+                  row = tomllib.loads(block)[table][0]
+                  if row.get(identity_key) == "FMT-VINTAGE-1":
+                      matches.append((header.start(), end, block))
+              require(len(matches) == 1, "ambiguous vintage metadata source block")
+              start, end, block = matches[0]
+              for key, value in changes.items():
+                  if key == "golden_digests":
+                      pattern = r"(?m)^[ \t]*golden_digests[ \t]*=[ \t]*\[[^\]]*\]"
+                      replacement = "golden_digests = " + json.dumps(value)
+                  else:
+                      pattern = r'(?m)^[ \t]*' + re.escape(key) + r'[ \t]*=[ \t]*"[0-9a-f]{64}"'
+                      replacement = key + " = " + json.dumps(value)
+                  block, count = re.subn(pattern, lambda _: replacement, block)
+                  require(count == 1, "missing or duplicate metadata field " + key)
+              updated = text[:start] + block + text[end:]
+              parsed = tomllib.loads(updated)
+              updated_row = next(row for row in parsed[table]
+                                 if row.get(identity_key) == "FMT-VINTAGE-1")
+              require(all(updated_row[key] == value for key, value in changes.items()),
+                      "metadata patch did not preserve the generated values")
+              path.write_text(updated, encoding="utf-8")
+
+          replace_fields("registries/formats.toml", "format", "id", {
+              "schema_digest": summary["vintage_schema_digest"],
+              "golden_digests": ["FMT-VINTAGE-1.golden.toml:" + summary["vintage_golden_blake3"]],
+          })
+          replace_fields("goldens/formats/manifest.toml", "golden", "format_id", {
+              "blake3": summary["vintage_golden_blake3"],
+              "schema_digest": summary["vintage_schema_digest"],
+              "source_digest": summary["vintage_source_digest"],
+          })
+          print(json.dumps(summary, sort_keys=True))
+          PY
+          "$RUNNER_TEMP/fdcare-review-restamp" registries/formats.toml goldens/formats/manifest.toml registries/verbs.toml
+          git diff --exit-code -- goldens/formats/FMT-CROSS-1.golden.toml data/snapshots/week1
       - name: Build CLI and verification driver
         run: |
           rch exec -- cargo build --locked -p fdcare-cli -p xtask --bins
@@ -85,13 +271,25 @@ jobs:
           import base64
           import hashlib
           import json
+          import os
           from pathlib import Path
           
           directory = Path("crates/fdcare-cli/tests/goldens/cli_parity")
           files = sorted(directory.iterdir())
           if len(files) != 17 or any(not path.is_file() or path.is_symlink() for path in files):
               raise SystemExit("expected exactly 17 regular generated parity artifacts")
+          extra = [
+              Path("registries/formats.toml"),
+              Path("goldens/formats/manifest.toml"),
+              Path("registries/verbs.toml"),
+              Path("goldens/formats/FMT-VINTAGE-1.golden.toml"),
+              Path("goldens/formats/FMT-VINTAGE-1-v2.rows.jsonl"),
+          ]
+          rust_paths = json.loads((Path(os.environ["RUNNER_TEMP"]) / "fdcare-review-rust-paths.json").read_text())
+          files = sorted(set(files + extra + [Path(name) for name in rust_paths]))
           for path in files:
+              if not path.is_file() or path.is_symlink():
+                  raise SystemExit("generated review input is not a regular file")
               data = path.read_bytes()
               encoded = base64.b64encode(data).decode("ascii")
               chunks = [encoded[i:i + 12288] for i in range(0, len(encoded), 12288)] or [""]
@@ -167,3 +365,9 @@ jobs:
           printf 'FDCARE_INGEST_BIN=%s/debug/fdcare-ingest\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
       - name: Test core, world, ledger and remaining integration gates
         run: rch exec -- cargo test --locked -p fdcare-core -p fdcare-world -p fdcare-ledger -p fdcare-law -p xtask -- --test-threads=1
+      - name: Verify all frozen formats
+        run: rch exec -- cargo run --locked -p xtask -- freeze-formats --check --json
+      - name: Check complete ingest source
+        run: rch exec -- cargo clippy --locked --manifest-path closures/ingest/Cargo.toml --all-targets -- -D warnings
+      - name: Test complete ingest closure
+        run: rch exec -- cargo test --locked --manifest-path closures/ingest/Cargo.toml -- --test-threads=1
