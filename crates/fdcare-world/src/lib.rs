@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod authz;
+pub mod atlas;
 pub mod binding;
 pub mod custody;
 pub mod ops;

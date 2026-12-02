@@ -29,6 +29,36 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
+- **M0 atlas skeleton (`fdcare-world::atlas`, BD-043):**
+  - `Atlas`, `ClaimResolver`, `OperatingStatus`, `AttributeView`, `ScenarioAttributeView`,
+    `StateCounts` and `GapsCell`. The pure reader uses S0 `FMT-ASSETBASE-CORE-1` and
+    `FMT-ASSETBASE-ODBL-1` crossings; main never depends on `fdcare-ingest`.
+  - Inputs are the digest-pinned manifest and CSV, an independently trusted `AssetbaseCatalog`,
+    already derived `Claim` objects, explicit world/snapshot vintage and observation time. An
+    input row supplies references, never an asserted evidence or knowledge state. The reader
+    uses `fdcare-core::rights::assetbase`; the snapshot vintage is distinct from each source
+    vintage, and rendered provenance always names the attribute source and its own vintage.
+  - Import verifies digest, source/catalog equality, claim identity, world, site support,
+    vintage, measurand and exact source rights before any mutation. Public core data
+    excludes ODbL, tenant and restricted claims. Known factual observations require
+    measured/derived evidence; assumed values cannot be relabelled as observations.
+  - Vintages append and remain readable; repeating identical bytes is idempotent and
+    replacing a vintage refuses 701. Separate ODbL artifacts bind a core digest and
+    join by opaque site IDs; their geometry retains its ODbL lane.
+  - Rendering exposes known scalars or estimated intervals, and otherwise state-only
+    views. Expired claims become stale at the explicit query time. Numeric requests
+    without a known scalar refuse 700; all consumer-facing renders refuse 469.
+  - Scenario overlays name the factual claim and retain its subject, support, units,
+    vintage and rights. Scenario views include the unchanged factual view beside the
+    assumption; importing a scenario into the factual crossing refuses 262.
+  - The gaps census counts declared attributes by jurisdiction/vintage, knowledge
+    state, source-catalog access and non-known decision-linked cells. Jurisdiction is `Some`
+    only when a current factual category claim supports it; absent or stale evidence is `None`. It does not
+    infer undeclared attributes, national completeness, business activity or routing.
+    This M0 crossing admits public-source metadata only; licensed, restricted and
+    forbidden-source acquisition opportunities require the later acquisition catalog.
+  - Exact deterministic encodings and counts; no source fetching, entity merging,
+    routing, consumer publication or operational authorization is provided here.
 - **Implemented M0 module (`fdcare-world::binding`, BD-057):**
   - `WorldSelector`, `WorldDescriptor`, `WorldCatalog`, `BindingSource`, `BoundWorld`, `SessionBinding`,
     `WorldOperation`, `WorldBindingError`, `require_bound`, and `check_world_operation`.

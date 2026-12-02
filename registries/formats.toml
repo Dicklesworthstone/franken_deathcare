@@ -10,7 +10,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "bd5ec4f856656b5826b963645cb36e23d643b1eef98149b9d181d987c32765c4"
+digest = "f739718e5fe814561bc6b838fe4f58469a61a19317c904dc5f16e297ab9f7d38"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -515,12 +515,12 @@ owning_bead = "BD-043"
 version = "1"
 n_minus_1_version = "none"
 codec = "text-csv-strict"
-serde_permitted = true
+serde_permitted = false
 freeze_status = "pending"
 status = "proposed"
 milestone = "M0"
-decoder_crate = "fdcare-ingest"
-decoder_module = "fdcare_ingest::assetbase_core"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights::assetbase"
 fuzz_target = ""
 
 [[format]]
@@ -530,12 +530,12 @@ owning_bead = "BD-043"
 version = "1"
 n_minus_1_version = "none"
 codec = "text-jsonl-strict"
-serde_permitted = true
+serde_permitted = false
 freeze_status = "pending"
 status = "proposed"
 milestone = "M0"
-decoder_crate = "fdcare-ingest"
-decoder_module = "fdcare_ingest::assetbase_odbl"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights::assetbase"
 fuzz_target = ""
 
 [[format]]

@@ -9,7 +9,7 @@ owner = "§30.6"
 edit = "curated"
 milestone = "M0"
 active_milestone = "M0"
-digest = "a9f59451326e9fdb7431d8bdbe36477b2b22ba53346ceccc0c2b83baad8715d1"
+digest = "a766c32868c99af6e0612e2b0b97d501e720b4b81fcea4c40c264a29ed2567fb"
 
 [[milestone]]
 id = "allow-M0"
@@ -170,6 +170,7 @@ created = "M0"
 status = "active"
 owner = "§13–§23"
 modules = [
+    { module = "atlas", later_crate = "", unlock = "M0" },
     { module = "demand", later_crate = "fdcare-demand", unlock = "M2" },
     { module = "decide", later_crate = "fdcare-decide", unlock = "M2" },
     { module = "cards", later_crate = "fdcare-cards", unlock = "M2" },

@@ -1,0 +1,900 @@
+//! Real claim/algebra and crossing integration tests. All inputs are labelled synthetic.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fdcare_claim::guards::RenderSink;
+use fdcare_claim::lift::epistemic::KuKind;
+use fdcare_claim::{
+    Additivity, AoaStatus, Bound, Claim, ClaimConfidentiality, CodeClass, EpistemicStatus, ExtBy,
+    IntervalKind, KnowledgeState, LeafClaimInput, LeafEvidenceSource, MeasurandFamily, Producer,
+    ProvenanceNode, QtySpec, Representation, SensitivityTier, Support, SupportUnit,
+    TemporalSupport, Validity,
+};
+use fdcare_core::ids::{
+    ClaimId, Digest32, MeasurandId, ScenarioId, SiteId, SourceId, SubjectId, VintageRef,
+    WorldInstance, WorldKind, WorldRef,
+};
+use fdcare_core::kernelctl::DeterminismClass;
+use fdcare_core::rights::assetbase::{
+    AssetbaseCatalog, AssetbaseCore, AssetbaseOdbl, AttributeRef, CatalogSource, CoreSiteRecord,
+    OdblGeom, OsmFeatureKind, SiteKindTag as SiteKind,
+};
+use fdcare_core::rights::{
+    AccessState, ExportForm, InputRole, LicenceLane, LicenceObligation, LineageNode, OdblClass,
+    SourceRights,
+};
+use fdcare_core::time::{DcInstant, Interval, RecordRef, TemporalStamp};
+use fdcare_world::atlas::{Atlas, AttributeValue, ClaimResolver, OperatingStatus};
+
+fn instant(seconds: i64) -> DcInstant {
+    DcInstant::from_secs(seconds).unwrap()
+}
+
+fn world() -> WorldRef {
+    WorldRef::new(
+        WorldKind::Sim,
+        WorldInstance::mint("atlas-synthetic-test").unwrap(),
+    )
+}
+
+fn producer() -> Digest32 {
+    Digest32::blake3(b"synthetic-atlas-writer")
+}
+
+fn source(vintage: &VintageRef) -> CatalogSource {
+    let root = Digest32::blake3(b"synthetic-atlas-source");
+    CatalogSource {
+        source: SourceId::mint("synthetic-atlas-catalog").unwrap(),
+        vintage: vintage.clone(),
+        manifest: Digest32::blake3(b"synthetic-atlas-manifest"),
+        rights: SourceRights::public_core(root, Digest32::blake3(b"synthetic-atlas-terms")),
+        access: AccessState::OperatorControlled,
+        lineage: LineageNode {
+            inputs: vec![(root, InputRole::ValueSource)],
+            transform: Digest32::blake3(b"synthetic-atlas-catalog-transform"),
+            odbl: OdblClass::NotDerived,
+        },
+    }
+}
+
+fn claim_input(site: SiteId, vintage: &VintageRef, attribute: &str) -> LeafClaimInput {
+    let at = instant(1_700_000_000);
+    let mut site_bytes = Vec::new();
+    site.encode_canonical(&mut site_bytes);
+    LeafClaimInput {
+        world: world(),
+        subject: SubjectId::Manifest(Digest32::blake3(&site_bytes)),
+        measurand: MeasurandId::mint(attribute).unwrap(),
+        family: MeasurandFamily::World,
+        qty: QtySpec::new("capacity", "count", "synthetic-register", vintage.as_str()),
+        support: Support::new(SupportUnit::Site(site), TemporalSupport::Instant, None),
+        additivity: Additivity::Extensive { by: ExtBy::Count },
+        repr: Representation::Interval {
+            lo: Bound::Finite(40.0),
+            hi: Bound::Finite(40.0),
+            kind: IntervalKind::Enclosure,
+        },
+        epistemic: EpistemicStatus::KnownKnown,
+        source_kind: LeafEvidenceSource::AuthenticatedRegisterLog,
+        absence: None,
+        uu: None,
+        validity: Validity::new(
+            at,
+            instant(1_700_086_400),
+            AoaStatus::Inside,
+            "synthetic-atlas",
+        ),
+        provenance: ProvenanceNode::leaf("synthetic.atlas.fixture", vec![], vec![]),
+        confidentiality: ClaimConfidentiality::new(
+            source(vintage).rights,
+            BTreeSet::new(),
+            SensitivityTier::Public,
+            BTreeSet::new(),
+        ),
+        producer: Producer::Public {
+            source: source(vintage).source,
+            vintage: vintage.clone(),
+        },
+        forecast: None,
+        time: TemporalStamp {
+            valid: Interval::new(at, at).unwrap(),
+            collected: Some(at),
+            available: at,
+            recorded: RecordRef::new("CELL-ATLAS", 1, at, None).unwrap(),
+            vintage: Some(vintage.clone()),
+        },
+        determinism: DeterminismClass::Exact,
+        supersedes: None,
+    }
+}
+
+struct Fixture {
+    vintage: VintageRef,
+    core: AssetbaseCore,
+    claims: BTreeMap<ClaimId, Claim>,
+    catalog: AssetbaseCatalog,
+}
+
+impl Fixture {
+    fn new(vintage: &str, count: u64) -> Self {
+        let vintage = VintageRef::mint(vintage).unwrap();
+        let source = source(&vintage);
+        let mut claims = BTreeMap::new();
+        let mut sites = Vec::new();
+        for index in 0..count {
+            let id = SiteId::mint(index + 1);
+            let mut location = claim_input(id, &vintage, "location");
+            location.repr = Representation::Category(CodeClass::new(
+                "synthetic-location",
+                format!("site-{index}"),
+            ));
+            let location = Claim::derive_leaf(location).unwrap();
+            let loc = location.id();
+            claims.insert(loc, location);
+            let mut input = claim_input(id, &vintage, "capacity");
+            match index % 3 {
+                1 => {
+                    input.epistemic = EpistemicStatus::KnownUnknown(KuKind::Parametric);
+                    input.source_kind = LeafEvidenceSource::DeclaredAssumption;
+                    // These unsupported bounds MUST never escape the state-only rendering.
+                    input.repr = Representation::Interval {
+                        lo: Bound::Finite(3_000.0),
+                        hi: Bound::Finite(9_000.0),
+                        kind: IntervalKind::Manski,
+                    };
+                }
+                2 => {
+                    input.source_kind = LeafEvidenceSource::UncalibratedModel;
+                    input.repr = Representation::Interval {
+                        lo: Bound::Finite(35.0),
+                        hi: Bound::Finite(45.0),
+                        kind: IntervalKind::Credible { level_bps: 9_000 },
+                    };
+                }
+                _ => {}
+            }
+            let capacity = Claim::derive_leaf(input).unwrap();
+            let capacity_id = capacity.id();
+            claims.insert(capacity_id, capacity);
+            sites.push(CoreSiteRecord {
+                id,
+                kind: SiteKind::FuneralEstablishment,
+                source_vintage: vintage.clone(),
+                source: source.source.clone(),
+                loc,
+                operator: None,
+                attrs: BTreeMap::from([(
+                    "capacity".into(),
+                    AttributeRef {
+                        claim: capacity_id,
+                        source: source.source.clone(),
+                    },
+                )]),
+            });
+        }
+        let catalog = AssetbaseCatalog::new(vec![source]).unwrap();
+        Self {
+            vintage,
+            core: AssetbaseCore::build(sites, &catalog, producer()).unwrap(),
+            claims,
+            catalog,
+        }
+    }
+
+    fn import(&self, atlas: &mut Atlas) {
+        assert_eq!(
+            atlas
+                .import_core(
+                    self.vintage.clone(),
+                    &self.core.manifest_bytes(),
+                    self.core.digest(),
+                    self.core.content(),
+                    &self.catalog,
+                    &self.claims
+                )
+                .unwrap(),
+            self.vintage
+        );
+    }
+
+    fn replace_claim(&mut self, site: SiteId, attribute: &str, claim: Claim) {
+        let mut sites = self.core.sites().to_vec();
+        let record = sites.iter_mut().find(|record| record.id == site).unwrap();
+        record.attrs.get_mut(attribute).unwrap().claim = claim.id();
+        self.claims.insert(claim.id(), claim);
+        self.core = AssetbaseCore::build(sites, &self.catalog, producer()).unwrap();
+    }
+}
+
+#[test]
+fn ten_thousand_real_renders_never_expose_unknown_values_or_estimated_points() {
+    let fixture = Fixture::new("synthetic-v1", 1_000);
+    let mut atlas = Atlas::new(world()).unwrap();
+    fixture.import(&mut atlas);
+    let mut seed = 0x9e3779b97f4a7c15_u64;
+    for _ in 0..10_000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let index = seed % 1_000;
+        let site = SiteId::mint(index + 1);
+        let view = atlas
+            .render_attribute(
+                &fixture.vintage,
+                site,
+                "capacity",
+                instant(1_700_000_000),
+                RenderSink::AgentEnvelope,
+            )
+            .unwrap();
+        assert_eq!(view.access, source(&fixture.vintage).access);
+        assert_eq!(view.source_vintage, fixture.vintage);
+        match index % 3 {
+            0 => {
+                assert_eq!(view.state, KnowledgeState::Known);
+                assert_eq!(view.value, AttributeValue::Point(40.0));
+                assert_eq!(
+                    atlas
+                        .known_number(
+                            &fixture.vintage,
+                            site,
+                            "capacity",
+                            instant(1_700_000_000),
+                            RenderSink::StaffConsole
+                        )
+                        .unwrap(),
+                    40.0
+                );
+            }
+            1 => assert_eq!(view.value, AttributeValue::State(KnowledgeState::Unknown)),
+            _ => assert!(matches!(view.value, AttributeValue::Interval { .. })),
+        }
+        if !index.is_multiple_of(3) {
+            assert_eq!(
+                atlas
+                    .known_number(
+                        &fixture.vintage,
+                        site,
+                        "capacity",
+                        instant(1_700_000_000),
+                        RenderSink::AgentEnvelope
+                    )
+                    .unwrap_err()
+                    .code(),
+                700
+            );
+        }
+    }
+    let reads = BTreeSet::from([
+        (SiteId::mint(1), "capacity".into()),
+        (SiteId::mint(2), "capacity".into()),
+    ]);
+    let gaps = atlas
+        .gaps(&fixture.vintage, instant(1_700_000_000), &reads)
+        .unwrap();
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(gaps[0].jurisdiction, None);
+    assert_eq!(gaps[0].counts.total(), 1_000);
+    assert_eq!(gaps[0].counts.known, 334);
+    assert_eq!(gaps[0].counts.unknown, 333);
+    assert_eq!(gaps[0].counts.estimated, 333);
+    assert_eq!(gaps[0].by_access[&AccessState::OperatorControlled], 666);
+    assert_eq!(gaps[0].decision_linked, 1);
+    assert_eq!(
+        gaps,
+        atlas
+            .gaps(&fixture.vintage, instant(1_700_000_000), &reads)
+            .unwrap()
+    );
+}
+
+#[test]
+fn snapshots_are_append_only_atomic_and_historical_vintages_remain_readable() {
+    let fixture = Fixture::new("synthetic-v1", 3);
+    let mut atlas = Atlas::new(world()).unwrap();
+    fixture.import(&mut atlas);
+    fixture.import(&mut atlas);
+    assert_eq!(atlas.vintages().len(), 1);
+    let next = Fixture::new("synthetic-v2", 5);
+    next.import(&mut atlas);
+    assert_eq!(atlas.sites(&fixture.vintage).unwrap().len(), 3);
+    assert_eq!(atlas.sites(&next.vintage).unwrap().len(), 5);
+    let rewrite = Fixture::new("synthetic-v1", 6);
+    assert_eq!(
+        atlas
+            .import_core(
+                rewrite.vintage.clone(),
+                &rewrite.core.manifest_bytes(),
+                rewrite.core.digest(),
+                rewrite.core.content(),
+                &rewrite.catalog,
+                &rewrite.claims
+            )
+            .unwrap_err()
+            .code(),
+        701
+    );
+    assert_eq!(
+        atlas.core_digest(&fixture.vintage).unwrap(),
+        fixture.core.digest()
+    );
+    let mut bytes = fixture.core.content().to_vec();
+    bytes.push(b'!');
+    assert_eq!(
+        atlas
+            .import_core(
+                fixture.vintage.clone(),
+                &fixture.core.manifest_bytes(),
+                fixture.core.digest(),
+                &bytes,
+                &fixture.catalog,
+                &fixture.claims
+            )
+            .unwrap_err()
+            .code(),
+        235
+    );
+    assert_eq!(atlas.vintages().len(), 2);
+}
+
+#[test]
+fn catalog_claim_identity_world_support_vintage_and_rights_are_checked() {
+    let fixture = Fixture::new("synthetic-v1", 3);
+    let mut atlas = Atlas::new(world()).unwrap();
+    let mut sources: Vec<_> = fixture.catalog.sources().values().cloned().collect();
+    sources[0].access = AccessState::BulkDownload;
+    let catalog = AssetbaseCatalog::new(sources).unwrap();
+    assert_eq!(
+        atlas
+            .import_core(
+                fixture.vintage.clone(),
+                &fixture.core.manifest_bytes(),
+                fixture.core.digest(),
+                fixture.core.content(),
+                &catalog,
+                &fixture.claims
+            )
+            .unwrap_err()
+            .code(),
+        235
+    );
+    let mut missing = fixture.claims.clone();
+    missing.remove(&fixture.core.sites()[0].loc);
+    assert_eq!(
+        atlas
+            .import_core(
+                fixture.vintage.clone(),
+                &fixture.core.manifest_bytes(),
+                fixture.core.digest(),
+                fixture.core.content(),
+                &fixture.catalog,
+                &missing
+            )
+            .unwrap_err()
+            .code(),
+        235
+    );
+    assert!(atlas.vintages().is_empty());
+
+    for (mutation, expected) in [
+        ("world", 308),
+        ("support", 102),
+        ("vintage", 102),
+        ("rights", 265),
+        ("confidential", 253),
+        ("measurand", 102),
+        ("producer", 265),
+        ("geometry-provenance", 253),
+    ] {
+        let mut fixture = Fixture::new("synthetic-v1", 1);
+        let mut input = claim_input(SiteId::mint(1), &fixture.vintage, "capacity");
+        match mutation {
+            "world" => {
+                input.world = WorldRef::new(
+                    WorldKind::Sim,
+                    WorldInstance::mint("different-world").unwrap(),
+                )
+            }
+            "support" => input.support.unit = SupportUnit::Site(SiteId::mint(999)),
+            "vintage" => input.time.vintage = Some(VintageRef::mint("different-vintage").unwrap()),
+            "rights" => {
+                input.confidentiality.rights.lineage = Digest32::blake3(b"different-lineage")
+            }
+            "confidential" => input.confidentiality.sensitivity = SensitivityTier::Internal,
+            "measurand" => input.measurand = MeasurandId::mint("acreage").unwrap(),
+            "producer" => {
+                input.producer = Producer::Public {
+                    source: SourceId::mint("different-source").unwrap(),
+                    vintage: fixture.vintage.clone(),
+                }
+            }
+            "geometry-provenance" => input.provenance.transform = "geometry:osm".into(),
+            _ => unreachable!(),
+        }
+        fixture.replace_claim(
+            SiteId::mint(1),
+            "capacity",
+            Claim::derive_leaf(input).unwrap(),
+        );
+        assert_eq!(
+            atlas
+                .import_core(
+                    fixture.vintage.clone(),
+                    &fixture.core.manifest_bytes(),
+                    fixture.core.digest(),
+                    fixture.core.content(),
+                    &fixture.catalog,
+                    &fixture.claims
+                )
+                .unwrap_err()
+                .code(),
+            expected,
+            "{mutation}"
+        );
+        assert!(atlas.vintages().is_empty());
+    }
+
+    struct WrongResolver(Claim);
+    impl ClaimResolver for WrongResolver {
+        fn resolve(&self, _: ClaimId) -> Option<&Claim> {
+            Some(&self.0)
+        }
+    }
+    let wrong = WrongResolver(fixture.claims[&fixture.core.sites()[1].loc].clone());
+    assert_eq!(
+        atlas
+            .import_core(
+                fixture.vintage.clone(),
+                &fixture.core.manifest_bytes(),
+                fixture.core.digest(),
+                fixture.core.content(),
+                &fixture.catalog,
+                &wrong
+            )
+            .unwrap_err()
+            .code(),
+        238
+    );
+}
+
+#[test]
+fn assumptions_and_numeric_operating_status_cannot_be_laundered_as_observations() {
+    for source_kind in [
+        LeafEvidenceSource::DeclaredAssumption,
+        LeafEvidenceSource::UncalibratedModel,
+    ] {
+        let mut fixture = Fixture::new("synthetic-v1", 1);
+        let mut input = claim_input(SiteId::mint(1), &fixture.vintage, "capacity");
+        input.source_kind = source_kind;
+        let claim = Claim::derive_leaf(input).unwrap();
+        assert_eq!(claim.state(), KnowledgeState::Known);
+        fixture.replace_claim(SiteId::mint(1), "capacity", claim);
+        let mut atlas = Atlas::new(world()).unwrap();
+        assert_eq!(
+            atlas
+                .import_core(
+                    fixture.vintage.clone(),
+                    &fixture.core.manifest_bytes(),
+                    fixture.core.digest(),
+                    fixture.core.content(),
+                    &fixture.catalog,
+                    &fixture.claims
+                )
+                .unwrap_err()
+                .code(),
+            262
+        );
+    }
+    let mut fixture = Fixture::new("synthetic-v1", 1);
+    let claim = Claim::derive_leaf(claim_input(
+        SiteId::mint(1),
+        &fixture.vintage,
+        "operating-status",
+    ))
+    .unwrap();
+    let mut sites = fixture.core.sites().to_vec();
+    let mut reference = sites[0].attrs["capacity"].clone();
+    reference.claim = claim.id();
+    sites[0].attrs.insert("operating-status".into(), reference);
+    fixture.claims.insert(claim.id(), claim);
+    fixture.core = AssetbaseCore::build(sites, &fixture.catalog, producer()).unwrap();
+    assert_eq!(
+        Atlas::new(world())
+            .unwrap()
+            .import_core(
+                fixture.vintage.clone(),
+                &fixture.core.manifest_bytes(),
+                fixture.core.digest(),
+                fixture.core.content(),
+                &fixture.catalog,
+                &fixture.claims
+            )
+            .unwrap_err()
+            .code(),
+        262
+    );
+}
+
+#[test]
+fn scenario_overlays_never_change_observed_values_and_cannot_change_units() {
+    let mut fixture = Fixture::new("synthetic-v1", 3);
+    let mut atlas = Atlas::new(world()).unwrap();
+    fixture.import(&mut atlas);
+    let id = SiteId::mint(2);
+    let factual_id = fixture.core.sites()[1].attrs["capacity"].claim;
+    let overlay = ScenarioId::mint("synthetic-capacity-scenario").unwrap();
+    let mut input = claim_input(id, &fixture.vintage, "capacity");
+    input.family = MeasurandFamily::Scenario {
+        overlay: overlay.clone(),
+        of: Some(factual_id),
+    };
+    input.source_kind = LeafEvidenceSource::DeclaredAssumption;
+    let scenario = Claim::derive_leaf(input.clone()).unwrap();
+    atlas
+        .add_scenario(
+            overlay.clone(),
+            fixture.vintage.clone(),
+            id,
+            "capacity".into(),
+            scenario.clone(),
+        )
+        .unwrap();
+    let pair = atlas
+        .render_scenario(
+            &overlay,
+            &fixture.vintage,
+            id,
+            "capacity",
+            instant(1_700_000_000),
+            RenderSink::AgentEnvelope,
+        )
+        .unwrap();
+    assert_eq!(
+        pair.factual.value,
+        AttributeValue::State(KnowledgeState::Unknown)
+    );
+    assert!(matches!(
+        pair.scenario.value,
+        AttributeValue::Interval { .. }
+    ));
+    assert_eq!(
+        atlas
+            .known_number(
+                &fixture.vintage,
+                id,
+                "capacity",
+                instant(1_700_000_000),
+                RenderSink::OwnerReport
+            )
+            .unwrap_err()
+            .code(),
+        700
+    );
+    input.qty.unit = "acre".into();
+    assert_eq!(
+        atlas
+            .add_scenario(
+                overlay,
+                fixture.vintage.clone(),
+                id,
+                "capacity".into(),
+                Claim::derive_leaf(input).unwrap()
+            )
+            .unwrap_err()
+            .code(),
+        207
+    );
+    fixture.replace_claim(id, "capacity", scenario);
+    assert_eq!(
+        Atlas::new(world())
+            .unwrap()
+            .import_core(
+                fixture.vintage.clone(),
+                &fixture.core.manifest_bytes(),
+                fixture.core.digest(),
+                fixture.core.content(),
+                &fixture.catalog,
+                &fixture.claims
+            )
+            .unwrap_err()
+            .code(),
+        262
+    );
+}
+
+#[test]
+fn stale_claims_default_status_consumer_barrier_and_real_world_stay_guarded() {
+    let fixture = Fixture::new("synthetic-v1", 1);
+    let mut atlas = Atlas::new(world()).unwrap();
+    fixture.import(&mut atlas);
+    let id = SiteId::mint(1);
+    assert_eq!(OperatingStatus::default(), OperatingStatus::Unknown);
+    assert_eq!(
+        atlas
+            .operating_status(&fixture.vintage, id, instant(1_700_000_000))
+            .unwrap(),
+        OperatingStatus::Unknown
+    );
+    assert_eq!(
+        atlas
+            .render_attribute(
+                &fixture.vintage,
+                id,
+                "capacity",
+                instant(1_700_100_000),
+                RenderSink::AgentEnvelope
+            )
+            .unwrap()
+            .value,
+        AttributeValue::State(KnowledgeState::Stale)
+    );
+    assert_eq!(
+        atlas
+            .gaps(&fixture.vintage, instant(1_700_100_000), &BTreeSet::new())
+            .unwrap()[0]
+            .counts
+            .stale,
+        1
+    );
+    assert_eq!(
+        atlas
+            .render_attribute(
+                &fixture.vintage,
+                id,
+                "capacity",
+                instant(1_700_000_000),
+                RenderSink::ConsumerFacing
+            )
+            .unwrap_err()
+            .code(),
+        469
+    );
+    let real = WorldRef::new(WorldKind::Real, WorldInstance::mint("real-atlas").unwrap());
+    assert_eq!(Atlas::new(real).err().unwrap().code(), 325);
+}
+
+#[test]
+fn odbl_join_preserves_core_bytes_and_refuses_a_different_core_vintage() {
+    let fixture = Fixture::new("synthetic-v1", 3);
+    let mut atlas = Atlas::new(world()).unwrap();
+    fixture.import(&mut atlas);
+    let root = Digest32::blake3(b"synthetic-odbl-root");
+    let source = CatalogSource {
+        source: SourceId::mint("synthetic-odbl").unwrap(),
+        vintage: fixture.vintage.clone(),
+        manifest: Digest32::blake3(b"synthetic-odbl-manifest"),
+        access: AccessState::BulkDownload,
+        rights: SourceRights::odbl_t1_sa(
+            root,
+            Digest32::blake3(b"synthetic-odbl-terms"),
+            Digest32::blake3(b"synthetic-odbl-attribution"),
+        ),
+        lineage: LineageNode {
+            inputs: vec![(root, InputRole::ValueSource)],
+            transform: producer(),
+            odbl: OdblClass::DerivativeDatabase,
+        },
+    };
+    let geometry = OdblGeom {
+        source: source.source.clone(),
+        source_vintage: fixture.vintage.clone(),
+        feature: OsmFeatureKind::Node,
+        osm_id: 42,
+        latitude_e7: 300_000_000,
+        longitude_e7: -970_000_000,
+    };
+    let catalog = AssetbaseCatalog::new(vec![source]).unwrap();
+    let odbl = AssetbaseOdbl::build(
+        &fixture.core,
+        vec![(SiteId::mint(1), geometry.clone())],
+        &catalog,
+        producer(),
+    )
+    .unwrap();
+    let joined = atlas
+        .import_odbl(
+            &fixture.vintage,
+            &odbl.manifest_bytes(),
+            odbl.digest(),
+            odbl.content(),
+            &catalog,
+        )
+        .unwrap();
+    let (actual, lane) = atlas
+        .odbl_geometry(&fixture.vintage, joined, SiteId::mint(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(actual, &geometry);
+    assert_eq!(lane, LicenceLane::OdblT1Sa);
+    assert_eq!(
+        atlas.core_digest(&fixture.vintage).unwrap(),
+        fixture.core.digest()
+    );
+    let other = Fixture::new("synthetic-v2", 3);
+    let wrong = AssetbaseOdbl::build(
+        &other.core,
+        vec![(SiteId::mint(1), geometry)],
+        &catalog,
+        producer(),
+    )
+    .unwrap();
+    assert_eq!(
+        atlas
+            .import_odbl(
+                &fixture.vintage,
+                &wrong.manifest_bytes(),
+                wrong.digest(),
+                wrong.content(),
+                &catalog
+            )
+            .unwrap_err()
+            .code(),
+        235
+    );
+}
+
+#[test]
+fn source_vintages_are_independent_and_jurisdiction_requires_current_evidence() {
+    let mut fixture = Fixture::new("synthetic-v1", 1);
+    let source_vintage = VintageRef::mint("synthetic-secondary-v2").unwrap();
+    let snapshot_vintage = VintageRef::mint("synthetic-snapshot-v3").unwrap();
+    let mut secondary = source(&source_vintage);
+    secondary.source = SourceId::mint("synthetic-secondary-source").unwrap();
+    secondary.access = AccessState::PublicOnRequest;
+    let mut input = claim_input(SiteId::mint(1), &source_vintage, "capacity");
+    input.producer = Producer::Public {
+        source: secondary.source.clone(),
+        vintage: source_vintage.clone(),
+    };
+    let capacity = Claim::derive_leaf(input).unwrap();
+    let mut jurisdiction = claim_input(SiteId::mint(1), &fixture.vintage, "jurisdiction");
+    jurisdiction.repr = Representation::Category(CodeClass::new("jurisdiction", "US-TX"));
+    jurisdiction.validity = Validity::new(
+        instant(1_700_000_000),
+        instant(1_700_000_100),
+        AoaStatus::Inside,
+        "jurisdiction-source",
+    );
+    let jurisdiction = Claim::derive_leaf(jurisdiction).unwrap();
+    let mut sites = fixture.core.sites().to_vec();
+    sites[0].attrs.insert(
+        "capacity".into(),
+        AttributeRef {
+            claim: capacity.id(),
+            source: secondary.source.clone(),
+        },
+    );
+    let primary_source = sites[0].source.clone();
+    sites[0].attrs.insert(
+        "jurisdiction".into(),
+        AttributeRef {
+            claim: jurisdiction.id(),
+            source: primary_source,
+        },
+    );
+    let mut sources: Vec<_> = fixture.catalog.sources().values().cloned().collect();
+    sources.push(secondary.clone());
+    fixture.catalog = AssetbaseCatalog::new(sources).unwrap();
+    fixture.core = AssetbaseCore::build(sites, &fixture.catalog, producer()).unwrap();
+    fixture.claims.insert(capacity.id(), capacity);
+    fixture.claims.insert(jurisdiction.id(), jurisdiction);
+    let mut atlas = Atlas::new(world()).unwrap();
+    assert_eq!(
+        atlas
+            .import_core(
+                snapshot_vintage.clone(),
+                &fixture.core.manifest_bytes(),
+                fixture.core.digest(),
+                fixture.core.content(),
+                &fixture.catalog,
+                &fixture.claims
+            )
+            .unwrap(),
+        snapshot_vintage
+    );
+    let view = atlas
+        .render_attribute(
+            &snapshot_vintage,
+            SiteId::mint(1),
+            "capacity",
+            instant(1_700_000_000),
+            RenderSink::StaffConsole,
+        )
+        .unwrap();
+    assert_eq!(view.source_vintage, source_vintage);
+    assert_eq!(view.source_id, secondary.source);
+    assert_eq!(view.access, AccessState::PublicOnRequest);
+    let gaps = atlas
+        .gaps(&snapshot_vintage, instant(1_700_000_000), &BTreeSet::new())
+        .unwrap();
+    assert_eq!(gaps.len(), 2);
+    assert!(
+        gaps.iter()
+            .all(|cell| cell.jurisdiction.as_deref() == Some("US-TX"))
+    );
+    let expired = atlas
+        .gaps(&snapshot_vintage, instant(1_700_000_101), &BTreeSet::new())
+        .unwrap();
+    assert!(expired.iter().all(|cell| cell.jurisdiction.is_none()));
+    assert_eq!(
+        expired
+            .iter()
+            .find(|cell| cell.attribute == "capacity")
+            .unwrap()
+            .counts
+            .known,
+        1
+    );
+    assert_eq!(
+        expired
+            .iter()
+            .find(|cell| cell.attribute == "jurisdiction")
+            .unwrap()
+            .counts
+            .stale,
+        1
+    );
+}
+
+#[test]
+fn authenticated_catalogs_do_not_override_public_source_admission() {
+    for (mutation, expected) in [
+        ("licensed", 265),
+        ("restricted", 265),
+        ("raw-export", 265),
+        ("redistribution", 265),
+        ("agreement", 265),
+        ("terms-pin", 260),
+        ("manifest-pin", 235),
+    ] {
+        let fixture = Fixture::new("synthetic-v1", 1);
+        let mut source = source(&fixture.vintage);
+        match mutation {
+            "licensed" => source.access = AccessState::Licensed,
+            "restricted" => source.access = AccessState::RestrictedPartner,
+            "raw-export" => {
+                source.rights.export.remove(&ExportForm::Raw);
+            }
+            "redistribution" => {
+                source
+                    .rights
+                    .obligations
+                    .insert(LicenceObligation::NoRedistribution);
+            }
+            "agreement" => {
+                source
+                    .rights
+                    .obligations
+                    .insert(LicenceObligation::AgreementTerms {
+                        agreement: Digest32::blake3(b"restricted-agreement"),
+                    });
+            }
+            "terms-pin" => {
+                source.rights.terms =
+                    fdcare_core::rights::TermsStatus::Confirmed(Digest32::from_bytes([0; 32]))
+            }
+            "manifest-pin" => source.manifest = Digest32::from_bytes([0; 32]),
+            _ => unreachable!(),
+        }
+        let catalog = AssetbaseCatalog::new(vec![source]).unwrap();
+        let core =
+            AssetbaseCore::build(fixture.core.sites().to_vec(), &catalog, producer()).unwrap();
+        let mut atlas = Atlas::new(world()).unwrap();
+        assert_eq!(
+            atlas
+                .import_core(
+                    fixture.vintage,
+                    &core.manifest_bytes(),
+                    core.digest(),
+                    core.content(),
+                    &catalog,
+                    &fixture.claims
+                )
+                .unwrap_err()
+                .code(),
+            expected,
+            "{mutation}"
+        );
+        assert!(atlas.vintages().is_empty());
+    }
+}
