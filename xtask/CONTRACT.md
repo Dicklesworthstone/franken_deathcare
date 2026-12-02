@@ -411,6 +411,38 @@
 - `FDCARE-REF-601` (`TruthAccessDenied`, exit 7): e2e step attempts direct sealed-truth access or leaks sealed truth
   canary; fix: `ask the sealer for scores; e2e tests never read sealed truth directly`.
 
+## Selected ingest artifact verification (fdc-2ukj)
+
+`xtask verify-ingest-artifact --binary ABS_PATH --manifest PATH --store PATH [--sources PATH] [--json]`
+loads the one active ingest airlock row from the repository's independent registry. It verifies the
+selected executable's BLAKE3 against `row.binary` on every host, requires the row's producer and
+source fingerprint to agree, and checks the submitted crossing against that expected producer.
+Neither the input crossing nor the current hostname chooses the expected pins. This command does
+not rebuild or replace the selected executable, and it does not require mutable local source files
+to match a historical artifact.
+
+The verifier creates bounded private checked copies of the hash-matched executable, canonical
+crossing, source catalog and referenced CAS objects. The actual selected ingest executable runs
+`verify --expected-producer` against those copies under the admitted airlock resource budget.
+Success must identify the exact submitted crossing digest and agree with its row and blob counts.
+The original executable and executed copy are rehashed after execution. Symlink paths, input
+replacement, incorrect producer/binary pins, corrupt CAS bytes, malformed verifier output and
+resource-limit violations refuse. Ordinary private readonly files are not a kernel sandbox against
+another hostile process running as the same user.
+
+`ArtifactReport` reports the actual binary, producer, crossing, source-catalog and verifier-output
+digests and verified counts. Its scope is `pinned-artifact`; artifact admission, full ClosureReceipt
+verification and independent-receipt verification remain false. The older `check-airlock` report
+continues to measure source/build state and now explicitly reports `build-measurement` scope,
+whether its comparable-host binary pin was checked, and those same unclaimed admission properties.
+The airlock registry's trusted pins and independent-receipt requirements are not changed.
+
+Validation is defined in `xtask/tests/ingest_artifact_admission.rs`: genuine fixture capture and
+genuine ingest verification on an intentionally unmatched host; deterministic repeated reports and
+unchanged submitted store; binary and producer substitution; binary symlinks; correctly resealed
+crossings with invalid source-content SHA-256; corrupt CAS; bounded stdout; and explicit non-admission
+measurement reports. These tests select/build the real ingest binary through the existing harness.
+
 ## No-Claims
 
 - Static workspace checks prove structural conformity to the allowlist, layer table, toolchain pin, and contract

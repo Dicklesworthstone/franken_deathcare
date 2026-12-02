@@ -156,7 +156,7 @@ pub struct AirlockRow {
     pub component: String,
     pub bin: String,
     pub effect: EffectClass,
-    /// `ClosureReceipt` digest (hex); equals `producer`.
+    /// Source-closure fingerprint (hex); equals `producer`. This is not a full `ClosureReceipt`.
     pub closure: String,
     /// `data.producer` of the row's `CrossingContract` (hex).
     pub producer: String,
@@ -309,8 +309,13 @@ pub fn parse_airlock_rows(repo_root: &Path) -> Result<Vec<AirlockRow>, AirlockFa
     let path = repo_root.join(AIRLOCKS_REGISTRY);
     let raw = fs::read_to_string(&path)
         .map_err(|e| row_failure(format!("cannot read {}: {e}", path.display())))?;
-    let doc =
-        toml_lite::parse(&raw).map_err(|e| row_failure(format!("{}: {e}", path.display())))?;
+    parse_airlock_rows_text(&raw)
+}
+
+/// Parse active airlock rows from a single, already bounded registry snapshot.
+pub fn parse_airlock_rows_text(raw: &str) -> Result<Vec<AirlockRow>, AirlockFailure> {
+    let doc = toml_lite::parse(raw)
+        .map_err(|e| row_failure(format!("{AIRLOCKS_REGISTRY}: {e}")))?;
     let rows = doc
         .get("airlock")
         .and_then(Value::as_array)
@@ -1494,7 +1499,14 @@ pub fn check_ingest_airlock(repo_root: &Path) -> Result<AirlockReport, AirlockFa
 }
 
 impl AirlockReport {
-    /// One-line JSON receipt.
+    /// Whether this build measurement actually compared and matched the admitted binary pin.
+    /// A host-uncompared measurement must never be promoted into artifact admission.
+    #[must_use]
+    pub fn binary_pin_verified(&self) -> bool {
+        self.binary_compare == "matched" && self.binary_digest == self.row.binary
+    }
+
+    /// One-line JSON measurement report; this command does not verify a submitted artifact.
     #[must_use]
     ///
     /// `stable` omits the measurements (elapsed time, sampled CPU and memory, sample count) and the
@@ -1503,7 +1515,8 @@ impl AirlockReport {
         let r = &self.row;
         let b = &r.budget;
         let mut s =
-            String::from("{\"ok\":true,\"gate\":\"audit:ingest-airlock\",\"bead\":\"BD-225\"");
+            String::from("{\"ok\":true,\"gate\":\"audit:ingest-airlock\",\"bead\":\"BD-225\",\"verification_scope\":\"build-measurement\",\"artifact_admission\":false,\"producer_kind\":\"source-fingerprint\",\"closure_receipt_verified\":false,\"independent_receipts_verified\":false");
+        let _ = write!(s, ",\"binary_pin_verified\":{}", self.binary_pin_verified());
         let _ = write!(
             s,
             ",\"row\":\"{}\",\"lane\":\"{}\",\"operation\":\"{}\",\"component\":\"{}\",\"bin\":\"{}\",\"bins\":[{}],\"effect_class\":\"{}\"",
@@ -1591,7 +1604,7 @@ impl AirlockReport {
     #[must_use]
     pub fn summary_line(&self) -> String {
         format!(
-            "ok: audit:ingest-airlock (row={}, effect={}, closure={}, crossing_producer={}, binary={} [{}], build_env={}, receipts={} ({}), digest={})",
+            "ok: audit:ingest-airlock (scope=build-measurement, artifact_admission=false, row={}, effect={}, closure={}, crossing_producer={}, binary={} [{}], build_env={}, receipts={} ({}), digest={})",
             self.row.id,
             self.row.effect.as_str(),
             self.closure_digest,
@@ -1753,7 +1766,7 @@ pub fn measure_facts(repo_root: &Path, alt_target: bool) -> Result<String, Airlo
     let mut s = String::new();
     let _ = write!(
         s,
-        "{{\"closure\":\"{closure}\",\"siblings\":[{}],\"binary\":\"{digest}\"{alt},\"build_env\":\"{}\",\"build_host\":\"{}\",\"control\":{{\"exit\":{},\"stdout_bytes\":{},\"lines\":{},\"elapsed_ms\":{},\"peak_rss_bytes\":{},\"peak_cpu_ms\":{},\"samples\":{}}}}}",
+        "{{\"verification_scope\":\"build-measurement\",\"artifact_admission\":false,\"binary_pin_verified\":false,\"producer_kind\":\"source-fingerprint\",\"closure_receipt_verified\":false,\"independent_receipts_verified\":false,\"closure\":\"{closure}\",\"siblings\":[{}],\"binary\":\"{digest}\"{alt},\"build_env\":\"{}\",\"build_host\":\"{}\",\"control\":{{\"exit\":{},\"stdout_bytes\":{},\"lines\":{},\"elapsed_ms\":{},\"peak_rss_bytes\":{},\"peak_cpu_ms\":{},\"samples\":{}}}}}",
         siblings
             .iter()
             .map(|t| format!("{{\"path\":\"{}\",\"digest\":\"{}\"}}", t.path, t.digest))
