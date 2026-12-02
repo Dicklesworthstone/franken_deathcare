@@ -9,6 +9,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod assetbase_core;
+pub mod assetbase_odbl;
 mod delimited;
 pub mod lanes;
 pub mod snapshot;

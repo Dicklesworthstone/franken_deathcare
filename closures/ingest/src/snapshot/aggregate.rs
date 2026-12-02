@@ -582,7 +582,7 @@ fn stage(root: &Path, bytes: &[u8]) -> Result<PathBuf, SnapshotError> {
     Err(storage_error())
 }
 
-fn publish_immutable(
+pub(crate) fn publish_immutable(
     root: &Path,
     path: &Path,
     bytes: &[u8],

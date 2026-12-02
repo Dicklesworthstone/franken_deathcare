@@ -24,6 +24,27 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
+- **Atlas writers (`assetbase_core`, `assetbase_odbl`, BD-043):** `CoreArtifact` and
+  `OdblArtifact` produce the shared S0 `FMT-ASSETBASE-CORE-1` / `FMT-ASSETBASE-ODBL-1`
+  crossings from `fdcare_core::rights::assetbase`: core CSV, separate ODbL JSONL, and
+  the shared codec's exact manifests carrying `CrossingContract` fields. The proposed
+  version-1 codec has no legacy dialect. Artifact identity is the manifest digest;
+  the independently authenticated content and catalog digests remain distinct.
+  `AtlasWriterContext` requires an independent source catalog/access mapping, the admitted
+  snapshot store, exact source manifests and a supplied producer closure receipt. Its
+  `verified_catalog` derives `AssetbaseCatalog` records and lineage from actual snapshots;
+  callers cannot choose a separate rights/access label. Build checks catalog tier, access,
+  complete rights, vintage and stored manifest/CAS bytes before publication. Core source
+  bytes also pass the OSM lint. Output lives in separate `core/` and `odbl/`
+  content-addressed stores; files are created without overwrite, synced and checked on reuse.
+  Publication reuses the snapshotter's staged-and-synced hard-link publisher: incomplete
+  staging never occupies a final digest path, so the same artifact remains retryable.
+  The payload is durable before its manifest is published. `ArtifactReceipt` returns the
+  artifact/content digests and their paths; each artifact exposes the exact verified catalog
+  required by the main reader. `mint_site_id`, `mint_origin_id` and `mint_site_ids` reuse the
+  shared catalog-gated identity mapping, reject personal/OSM identifier patterns and detect
+  duplicate/colliding SiteIds within a batch. Static `AtlasWriterError` diagnostics preserve
+  registered refusal codes without echoing source rows or keys.
 - **Implemented Day-1 snapshotter (`fdcare_ingest::snapshot`, `fdcare_ingest::vintage`, BD-009):**
   - `SourceManifest` (`FMT-VINTAGE-1`, `schema = "fdcare.vintage/1"`, strict canonical JSONL with sorted keys,
     publisher `content_sha256` / `terms_sha256` via pure-Rust FIPS 180-4 `sha256_bytes`, CAS `cas_blake3` via S0
@@ -92,13 +113,17 @@
   while gate-eligible use refuses 234/exit 6 before any rows. Changed cube identity refuses 250; it cannot mutate
   this lane. This read-only command creates no capture, witness, forecast registration or scoreable epoch.
   Native CSV observations are not automatically converted into the distinct `aggregate-measurements-v1` format.
-- **Other crossings:** Assetbase, EDGAR document extraction, Parquet/GeoParquet, routing and full lineage
+- **Other crossings:** EDGAR document extraction, Parquet/GeoParquet, routing and full lineage
   crossings remain unimplemented. They are not accepted by the aggregate adapter.
 - **Determinism class:** `Exact` canonical JSONL byte encoding and BLAKE3 crossing digests; external publisher bytes
   recorded with FIPS 180-4 SHA-256.
 
 ## Invariants and Guards
 
+- **BD-043 atlas boundary:** Source provenance must match actual admitted snapshot bytes,
+  not caller-chosen rights or access. Core sources require catalog tier T0/T1; geometry sources
+  retain T1-SA and ODbL lineage. The ODbL artifact pins the exact core digest and only existing
+  opaque SiteIds can join. Neither writer resolves claims, invents measurements or merges sites.
 - **Native WONDER reader (`wonder`, BD-038):** `wonder-read --config <metadata.toml> --data <export.tsv>
   --counties <pinned-fips.txt> --terms <terms.txt>` reads bounded operator exports without scraping or writing
   source stores. `WonderMetadata::from_toml` requires basis, edition, data/population vintages and independent
@@ -152,6 +177,10 @@
 
 ## Refusals with Exit and Fix
 
+- Atlas writers refuse corrupt or conflicting stored artifacts with `235` (exit 8), missing
+  snapshots with `250` (exit 3), source-byte corruption with `251` (exit 8), wrong vintage with
+  `252` (exit 3), OSM leakage/join keys with `253`/`254` (exit 7), invalid source rights/access
+  with `265` (exit 7), and an absent producer closure receipt with `514` (exit 8).
 - `FDCARE-REF-212` (`PiiInSharedFixture`, exit 7): personal-datum pattern in fixture manifest/bytes; fix:
   `replace the value with a synthetic id; personal data never enter a fixture`.
 - `FDCARE-REF-221` (`RegisteredAfterAvailability`, exit 3): backdated pull or registration at/after availability
@@ -188,6 +217,10 @@
 
 ## No-Claims
 
+- Atlas publication is not airlock admission: the caller supplies its admitted producer receipt;
+  these writers do not synthesize one. Verification stays `SourceInspected`; synthetic snapshots
+  remain identified by their original source manifests. There is no new national-data capture,
+  entity-resolution assertion, operational-status inference or consumer-facing render here.
 - Preserving a vintage snapshot records what a publisher served on a date; it makes no claim of publisher accuracy,
   completeness, or legal authority, nor any §S12 compliance/custody/financial claim. Missing pulls degrade to `Stale`,
   never silent backfill, and non-automatable lanes carry explicit `Missing` entries rather than synthetic stand-ins.
