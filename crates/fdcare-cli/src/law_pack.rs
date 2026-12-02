@@ -7,7 +7,8 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use fdcare_claim::envelope::{
-    ListPage, MAX_PAGE_LIMIT, parse_dc_instant_rfc3339, parse_json_bounded,
+    ListPage, MAX_PAGE_LIMIT, format_dc_instant_rfc3339, parse_dc_instant_rfc3339,
+    parse_json_bounded,
 };
 use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::rights::source_manifest::{CaptureStatus, ManifestVersion, SourceManifest};
@@ -61,6 +62,21 @@ fn corrupt(detail: &'static str) -> ReadError {
 }
 fn source_error(error: SourceWatchError) -> ReadError {
     ReadError(error.code(), error.detail().into())
+}
+
+/// Native captures carry microseconds. Keep the current diagnostic clock at
+/// that precision so a capture earlier in this second is not rejected as future.
+fn diagnostic_clock(env: &CliEnv) -> Result<(DcInstant, String), ReadError> {
+    if env.get("SOURCE_DATE_EPOCH").is_some() {
+        return clock(env);
+    }
+    let micros = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_micros()).ok())
+        .ok_or_else(|| ReadError(248, "system UTC clock unavailable".into()))?;
+    let instant = DcInstant::from_micros(micros);
+    Ok((instant, format_dc_instant_rfc3339(instant)))
 }
 
 fn capture_date(fetched: DcInstant) -> Result<CivilDate, ReadError> {
@@ -487,7 +503,7 @@ fn read_report(row: &VerbRow, parsed: &ParsedArgs, env: &CliEnv) -> Result<CliRe
         .unwrap_or("0")
         .parse::<usize>()
         .map_err(|_| ReadError::usage("--cursor must be a nonnegative offset"))?;
-    let (now, as_of) = clock(env)?;
+    let (now, as_of) = diagnostic_clock(env)?;
     let registry_dir = env
         .get("FDCARE_REGISTRIES_DIR")
         .map(PathBuf::from)
@@ -716,5 +732,48 @@ pub(super) fn handle(
                 None,
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    fn system_micros() -> i64 {
+        i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_micros(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn default_diagnostic_clock_stays_inside_the_observed_microsecond_interval() {
+        let before = system_micros();
+        let (observed, as_of) = diagnostic_clock(&CliEnv::default()).unwrap();
+        let after = system_micros();
+        assert!(
+            (before..=after).contains(&observed.as_micros()),
+            "diagnostic clock {} fell outside actual interval {before}..={after}",
+            observed.as_micros(),
+        );
+        assert_eq!(
+            parse_dc_instant_rfc3339(&as_of, "law_clock").unwrap(),
+            observed
+        );
+    }
+
+    #[test]
+    fn explicit_source_date_epoch_keeps_its_exact_existing_semantics() {
+        let mut env = CliEnv::default();
+        env.vars.insert("SOURCE_DATE_EPOCH".into(), "1".into());
+        let (observed, as_of) = diagnostic_clock(&env).unwrap();
+        assert_eq!(observed.as_micros(), 1_000_000);
+        assert_eq!(as_of, "1970-01-01T00:00:01Z");
+        env.vars
+            .insert("SOURCE_DATE_EPOCH".into(), "not-an-epoch".into());
+        assert!(diagnostic_clock(&env).is_err());
     }
 }

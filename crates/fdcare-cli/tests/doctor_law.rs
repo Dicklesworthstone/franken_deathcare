@@ -1,5 +1,5 @@
-//! Real CLI diagnostics over immutable source captures; all invented text is
-//! explicitly labelled Fixture and is never passed off as a live statute fetch.
+//! Real CLI diagnostics over immutable source captures. Invented text and receipt
+//! fixtures never assert that a live statute fetch took place.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -496,4 +496,179 @@ fn source_store_symlinks_are_refused_without_reading_the_target() {
         .unwrap();
     assert_eq!(output.status.code(), Some(8));
     assert!(String::from_utf8_lossy(&output.stdout).contains("FDCARE-REF-251"));
+}
+
+#[test]
+fn matching_history_and_manifest_whitespace_is_refused() {
+    for version in [ManifestVersion::V1, ManifestVersion::V2] {
+        let fixture = Fixture::new();
+        let mut current = fixture.capture(&fixture.sources[0].0, &fixture.sources[0].1, 20);
+        current.wire_version = version;
+        current.fetched = DcInstant::from_secs(EPOCH + 21).unwrap();
+        fixture.persist(&current, None);
+        doctor(&fixture.invoke(&[]), 0);
+
+        let canonical = format!("{}\n", current.to_canonical_json());
+        let altered = format!(" {canonical}");
+        let manifest_path = fixture
+            .store
+            .join("manifests")
+            .join(&current.source_id)
+            .join(format!("{}.jsonl", current.canonical_digest()));
+        let history_path = fixture.store.join("snapshot_history.jsonl");
+        let history = fs::read_to_string(&history_path).unwrap();
+        let altered_history = history.replacen(&canonical, &altered, 1);
+        assert_ne!(altered_history, history);
+        // Rewriting both copies coherently must not turn noncanonical bytes into
+        // valid evidence under the original content-addressed manifest key.
+        fs::write(manifest_path, &altered).unwrap();
+        fs::write(history_path, altered_history).unwrap();
+
+        let output = fixture.invoke(&[]);
+        assert_eq!(output.status.code(), Some(8));
+        let envelope = Envelope::decode_and_verify(
+            std::str::from_utf8(&output.stdout).unwrap().trim(),
+            &VerifyOptions {
+                require_certificate: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(envelope.refusal().unwrap().code.as_u16(), 251);
+        assert!(envelope.data().get("doctor").is_none());
+    }
+}
+
+#[test]
+fn historical_v1_captured_receipts_require_the_registered_endpoint() {
+    let fixture = Fixture::new();
+    let (source, bytes) = &fixture.sources[0];
+    let expected_url = fixture.source_urls.get(source).unwrap();
+    let mut historical = fixture.capture(source, bytes, 20);
+    assert_eq!(historical.wire_version, ManifestVersion::V1);
+    historical.fetched = DcInstant::from_secs(EPOCH + 21).unwrap();
+    historical.rights.lineage = Digest32::blake3(b"historical pre-identity lineage");
+    historical.capture_status = CaptureStatus::Captured {
+        url: expected_url.clone(),
+        http_status: 200,
+        byte_len: bytes.len() as u64,
+    };
+    fixture.persist(&historical, None);
+    let manifest_path = fixture
+        .store
+        .join("manifests")
+        .join(source)
+        .join(format!("{}.jsonl", historical.canonical_digest()));
+    let original_manifest_bytes = fs::read(&manifest_path).unwrap();
+
+    let report = doctor(&fixture.invoke(&[]), 0);
+    let observed = report
+        .get("sources")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_object().unwrap())
+        .find(|row| row.get("source").unwrap().as_str() == Some(source.as_str()))
+        .unwrap();
+    assert_eq!(
+        observed.get("capture_kind").unwrap().as_str(),
+        Some("Captured")
+    );
+    assert_eq!(
+        observed.get("original_replayable").unwrap().as_bool(),
+        Some(true)
+    );
+
+    // Archived V1 lineage predates source identity digests, but its HTTP receipt
+    // still must name the exact URL bound to this source and edition.
+    let wrong_url = "https://example.invalid/foreign-statute";
+    assert_ne!(expected_url.as_str(), wrong_url);
+    historical.fetched = DcInstant::from_secs(EPOCH + 22).unwrap();
+    historical.capture_status = CaptureStatus::Captured {
+        url: wrong_url.into(),
+        http_status: 200,
+        byte_len: bytes.len() as u64,
+    };
+    fixture.persist(&historical, None);
+    let output = fixture.invoke(&[]);
+    assert_eq!(output.status.code(), Some(8));
+    let envelope = Envelope::decode_and_verify(
+        std::str::from_utf8(&output.stdout).unwrap().trim(),
+        &VerifyOptions {
+            require_certificate: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(envelope.refusal().unwrap().code.as_u16(), 251);
+    assert!(envelope.data().get("doctor").is_none());
+    assert_eq!(fs::read(manifest_path).unwrap(), original_manifest_bytes);
+}
+
+#[test]
+fn default_clock_accepts_an_observation_captured_within_the_current_second() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let fixture = Fixture::new();
+    let mut manifests: Vec<_> = fixture
+        .sources
+        .iter()
+        .enumerate()
+        .map(|(index, (source, bytes))| fixture.capture(source, bytes, 20 + index as i64))
+        .collect();
+    for attempt in 0..8 {
+        // Leave most of a second for the real subprocess. Retry a boundary
+        // crossing instead of allowing it to hide a clock that floors seconds.
+        let mut captured = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        if !(1..=100_000).contains(&captured.subsec_micros()) {
+            std::thread::sleep(Duration::from_micros(
+                1_001_000 - u64::from(captured.subsec_micros()),
+            ));
+            captured = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        }
+        if !(1..=100_000).contains(&captured.subsec_micros()) {
+            continue;
+        }
+        let captured_us = i64::try_from(captured.as_micros()).unwrap();
+        let captured_day =
+            CivilDate::from_unix_days(captured_us.div_euclid(86_400_000_000)).unwrap();
+        // This isolated history contains only freshly timestamped synthetic
+        // receipts, so the test remains independent of its calendar run date.
+        fs::write(fixture.store.join("snapshot_history.jsonl"), b"").unwrap();
+        for manifest in &mut manifests {
+            manifest.wire_version = ManifestVersion::V2;
+            manifest.fetched = DcInstant::from_micros(captured_us);
+            manifest.pull_date_utc = captured_day;
+            manifest.data_vintage = format!("subsecond-clock-{attempt}");
+            fixture.persist(manifest, None);
+        }
+
+        let output = Command::new(env!("CARGO_BIN_EXE_fdcare"))
+            .env_clear()
+            .env("FDCARE_REGISTRIES_DIR", &fixture.registry)
+            .env("FDCARE_LAW_SNAPSHOT_ROOT", &fixture.store)
+            .args(["doctor", "--component", "law_pack", "--json"])
+            .output()
+            .unwrap();
+        let finished = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        if finished.as_secs() != captured.as_secs() {
+            continue;
+        }
+        // The exact same-second interval would be classified as future by a
+        // whole-second clock, despite the capture preceding the process start.
+        let report = doctor(&output, 0);
+        assert_eq!(report.get("source_checks").unwrap().as_str(), Some("3"));
+        let expected = captured_us.to_string();
+        for source in report.get("sources").unwrap().as_array().unwrap() {
+            let source = source.as_object().unwrap();
+            assert_eq!(
+                source.get("captured_us").unwrap().as_str(),
+                Some(expected.as_str())
+            );
+            assert_eq!(source.get("state").unwrap().as_str(), Some("Unchanged"));
+        }
+        return;
+    }
+    panic!("could not complete a real doctor invocation within one wall-clock second");
 }
