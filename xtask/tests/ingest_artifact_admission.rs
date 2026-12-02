@@ -362,3 +362,42 @@ fn independent_registry_rejects_future_and_ambiguous_admission_rows() {
     assert_eq!((error.code.as_str(), error.stage.as_str()), ("FDCARE-REF-524", "row"));
     assert!(error.detail.contains("more than one active"), "{}", error.detail);
 }
+
+#[test]
+fn forged_rights_and_lineage_are_rejected_by_native_and_before_any_wrapper_child() {
+    let fixture = real_fixture();
+    let raw = fs::read_to_string(&fixture.request.manifest).unwrap();
+    let (header, rows) = raw.split_once('\n').unwrap();
+    for field_name in ["rights", "lineage"] {
+        let mut header = parse_json(header).unwrap();
+        let contract = object_mut(&mut header).get_mut("contract").unwrap();
+        object_mut(contract).insert(
+            field_name.to_owned(),
+            JsonValue::str(Digest32::blake3(format!("forged-{field_name}").as_bytes()).to_hex()),
+        );
+        let manifest = fixture.root.join(format!("forged-{field_name}.jsonl"));
+        fs::write(&manifest, format!("{}\n{rows}", header.to_canonical_json())).unwrap();
+
+        // Genuine native reader: unchanged rows, producer and CAS cannot legitimize a forged
+        // derived header. No surrogate executable is used for this process regression.
+        let native = clean_command(&fixture.request.binary, &fixture.root)
+            .arg("verify")
+            .arg("--manifest").arg(&manifest)
+            .arg("--store").arg(&fixture.request.store)
+            .arg("--sources").arg(&fixture.request.sources)
+            .arg("--expected-producer").arg(&fixture.row.producer)
+            .output().expect("real native header verification");
+        assert_eq!(native.status.code(), Some(8));
+        let refusal = parse_json(std::str::from_utf8(&native.stdout).unwrap()).unwrap();
+        assert_eq!(field(&refusal, "refusal_code"), "FDCARE-REF-251");
+
+        // Independently reject before preparing a child, so this guarantee does not depend
+        // on the selected binary having been rebuilt with the native fix.
+        let mut submitted = fixture.request.clone();
+        submitted.manifest = manifest;
+        let work = fixture.root.join(format!("must-not-run-{field_name}"));
+        let error = verify_ingest_artifact(&fixture.row, &submitted, &work).unwrap_err();
+        assert_eq!((error.code.as_str(), error.stage.as_str()), ("FDCARE-REF-251", "crossing-contract"));
+        assert!(!work.exists());
+    }
+}

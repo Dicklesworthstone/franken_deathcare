@@ -18,7 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use fdcare_core::ids::Digest32;
 use fdcare_core::lift::hash::Blake3;
 use fdcare_core::refusal::RefusalCatalog;
-use fdcare_core::rights::source_manifest::{SnapshotRefusal, SourceManifest};
+use fdcare_core::rights::source_manifest::{
+    SnapshotRefusal, SourceManifest, ingest_crossing_lineage_digest, ingest_crossing_rights_digest,
+};
 
 use crate::airlock::{
     AIRLOCKS_REGISTRY, AirlockFailure, AirlockRow, CallSpec, EffectClass, INGEST_BIN,
@@ -550,6 +552,36 @@ fn crossing_inputs(bytes: &[u8], producer: &str) -> Result<CrossingInputs, Artif
     }
     if manifests.len() != count {
         return Err(ArtifactFailure::corrupt("crossing", "manifest_count differs from submitted row count"));
+    }
+    // This wrapper may select an older, independently pinned native binary. Enforce the S0
+    // derived bindings here too, rather than trusting that binary to contain newer checks.
+    let contract = parsed.as_object()
+        .and_then(|header| header.get("contract"))
+        .and_then(JsonValue::as_object)
+        .ok_or_else(|| ArtifactFailure::corrupt("crossing-contract", "crossing contract is missing"))?;
+    let references: Vec<Digest32> = manifests.iter().map(SourceManifest::canonical_digest).collect();
+    let supplied = contract.get("manifests").and_then(JsonValue::as_array)
+        .ok_or_else(|| ArtifactFailure::corrupt("crossing-contract", "contract manifest references are missing"))?;
+    if supplied.len() != references.len()
+        || supplied.iter().zip(&references).any(|(raw, expected)| {
+            raw.as_str().and_then(|value| Digest32::from_hex(value).ok()) != Some(*expected)
+        })
+    {
+        return Err(ArtifactFailure::corrupt(
+            "crossing-contract", "contract manifest references differ from the submitted rows",
+        ));
+    }
+    for (key, expected) in [
+        ("rights", ingest_crossing_rights_digest(&manifests)),
+        ("lineage", ingest_crossing_lineage_digest(&references)),
+    ] {
+        if contract.get(key).and_then(JsonValue::as_str)
+            .and_then(|value| Digest32::from_hex(value).ok()) != Some(expected)
+        {
+            return Err(ArtifactFailure::corrupt(
+                "crossing-contract", format!("contract {key} differs from the submitted row bindings"),
+            ));
+        }
     }
     Ok(CrossingInputs {
         digest: Digest32::blake3(bytes).to_hex(),

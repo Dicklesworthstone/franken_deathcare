@@ -5,7 +5,8 @@
 
 use crate::ids::{Digest32, Sha256};
 use crate::rights::{
-    AccessState, AcquisitionId, FreshnessState, LicenceLane, SourceEditionId, SourceRights,
+    AccessState, AcquisitionId, FreshnessState, InputRole, LicenceLane, LineageNode, OdblClass,
+    SourceEditionId, SourceRights,
 };
 use crate::time::{CivilDate, DcInstant};
 use std::fmt;
@@ -333,6 +334,41 @@ pub struct SourceManifest {
     pub pii_stripped_attestation: Option<Digest32>,
     pub freshness: FreshnessState,
     pub capture_status: CaptureStatus,
+}
+
+/// Join every row's rights using the same lattice as the ingest crossing writer.
+///
+/// The empty-set marker is part of the existing crossing contract; this function does not
+/// interpret the producer's verification status or turn source metadata into an attestation.
+#[must_use]
+pub fn ingest_crossing_rights_digest(manifests: &[SourceManifest]) -> Digest32 {
+    let Some(first) = manifests.first() else {
+        return Digest32::blake3(b"fdcare:rights:empty:v1");
+    };
+    let mut joined = first.rights.clone();
+    for manifest in &manifests[1..] {
+        joined = joined.join(&manifest.rights);
+    }
+    let mut bytes = Vec::new();
+    joined.encode_canonical(&mut bytes);
+    Digest32::blake3(&bytes)
+}
+
+/// Bind the snapshot transform to its ordered manifest references.
+///
+/// Explicit legacy readers retain their original references; callers must not substitute
+/// migrated canonical row digests for those historical identities.
+#[must_use]
+pub fn ingest_crossing_lineage_digest(manifest_references: &[Digest32]) -> Digest32 {
+    LineageNode {
+        inputs: manifest_references
+            .iter()
+            .map(|&digest| (digest, InputRole::ValueSource))
+            .collect(),
+        transform: Digest32::blake3(b"fdcare-ingest::snapshot:v1"),
+        odbl: OdblClass::NotDerived,
+    }
+    .digest()
 }
 
 impl SourceManifest {

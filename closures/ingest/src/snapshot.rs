@@ -38,8 +38,8 @@ use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::kernelctl::DeterminismClass;
 use fdcare_core::registry::{Milestone, SourceRow, load_sources, parse_toml};
 use fdcare_core::rights::{
-    AccessState, AcquisitionId, CrossingContract, FreshnessState, InputRole, LicenceLane,
-    LineageNode, OdblClass, SourceEditionId, SourceRights, TermsStatus, UncertaintyForm,
+    AccessState, AcquisitionId, CrossingContract, FreshnessState, LicenceLane,
+    SourceEditionId, SourceRights, TermsStatus, UncertaintyForm,
     VerificationStatus,
 };
 use fdcare_core::time::{CivilDate, DcInstant};
@@ -54,6 +54,7 @@ use fdcare_core::rights::source_manifest::wire::{
 pub use fdcare_core::rights::source_manifest::{
     CaptureStatus, FMT_VINTAGE_0_SCHEMA, FMT_VINTAGE_1_ID, FMT_VINTAGE_1_SCHEMA,
     FMT_VINTAGE_1_SCHEMA_SIGNATURE, SnapshotRefusal, SourceManifest,
+    ingest_crossing_lineage_digest, ingest_crossing_rights_digest,
 };
 
 /// Canonical format id for ingest-to-main crossings (§32.4, App. K.2).
@@ -104,6 +105,15 @@ pub fn sha256_bytes(data: &[u8]) -> Sha256 {
 pub struct CrossingManifest {
     pub contract: CrossingContract,
     pub manifests: Vec<SourceManifest>,
+    // Only the explicit legacy parser can establish this historical mapping. Keeping both
+    // sides prevents public field mutation from silently changing an already parsed crossing.
+    legacy_row_bindings: Option<LegacyRowBindings>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct LegacyRowBindings {
+    original_references: Vec<Digest32>,
+    decoded_row_identities: Vec<Digest32>,
 }
 
 impl CrossingManifest {
@@ -119,29 +129,12 @@ impl CrossingManifest {
             .iter()
             .map(SourceManifest::canonical_digest)
             .collect();
-        let rights_digest = if manifests.is_empty() {
-            Digest32::blake3(b"fdcare:rights:empty:v1")
-        } else {
-            let mut joined = manifests[0].rights.clone();
-            for m in &manifests[1..] {
-                joined = joined.join(&m.rights);
-            }
-            let mut buf = Vec::new();
-            joined.encode_canonical(&mut buf);
-            Digest32::blake3(&buf)
-        };
-        let lineage_node = LineageNode {
-            inputs: manifest_digests
-                .iter()
-                .map(|&d| (d, InputRole::ValueSource))
-                .collect(),
-            transform: Digest32::blake3(b"fdcare-ingest::snapshot:v1"),
-            odbl: OdblClass::NotDerived,
-        };
+        let rights_digest = ingest_crossing_rights_digest(&manifests);
+        let lineage = ingest_crossing_lineage_digest(&manifest_digests);
         let contract = CrossingContract {
             schema: Digest32::blake3(FMT_VINTAGE_1_SCHEMA_SIGNATURE.as_bytes()),
             rights: rights_digest,
-            lineage: lineage_node.digest(),
+            lineage,
             manifests: manifest_digests,
             determinism: DeterminismClass::Exact,
             producer: producer_receipt,
@@ -151,7 +144,47 @@ impl CrossingManifest {
         Self {
             contract,
             manifests,
+            legacy_row_bindings: None,
         }
+    }
+
+    /// Check derived header bindings on parsed and directly constructed in-memory crossings.
+    ///
+    /// Status remains the producer's assertion. These checks establish row/rights/lineage
+    /// consistency, not independent evidence for that assertion.
+    fn verify_contract_bindings(&self) -> Result<(), SnapshotRefusal> {
+        let decoded: Vec<Digest32> = self.manifests
+            .iter()
+            .map(SourceManifest::canonical_digest)
+            .collect();
+        let references_match = match &self.legacy_row_bindings {
+            Some(legacy) => {
+                legacy.original_references == self.contract.manifests
+                    && legacy.decoded_row_identities == decoded
+            }
+            None => self.contract.manifests == decoded,
+        };
+        if !references_match {
+            return Err(SnapshotRefusal::manifest_corrupt(
+                None,
+                "FMT-CROSS-1 CrossingContract.manifests digests do not match rows",
+            ));
+        }
+        let rights = ingest_crossing_rights_digest(&self.manifests);
+        if self.contract.rights != rights {
+            return Err(SnapshotRefusal::manifest_corrupt(
+                None,
+                "FMT-CROSS-1 CrossingContract.rights differs from the joined row rights",
+            ));
+        }
+        let lineage = ingest_crossing_lineage_digest(&self.contract.manifests);
+        if self.contract.lineage != lineage {
+            return Err(SnapshotRefusal::manifest_corrupt(
+                None,
+                "FMT-CROSS-1 CrossingContract.lineage differs from the ordered manifest references",
+            ));
+        }
+        Ok(())
     }
 
     /// Encode as canonical `FMT-CROSS-1` JSONL (line 0 = `CrossingContract` header, lines 1..=N =
@@ -205,7 +238,7 @@ impl CrossingManifest {
     }
 
     /// Parse and cryptographically verify a `FMT-CROSS-1` JSONL stream (verifying `rows_blake3`,
-    /// `manifest_count`, and every embedded `FMT-VINTAGE-1` row digest).
+    /// `manifest_count`, embedded row identities, joined rights, and snapshot lineage).
     pub fn from_jsonl(raw: &str) -> Result<Self, SnapshotRefusal> {
         Self::from_jsonl_with_compat(raw, false)
     }
@@ -230,7 +263,6 @@ pub struct UnsealedCrossing {
     expected_count: usize,
     expected_rows_b3: Digest32,
     actual_rows_b3: Digest32,
-    allow_n_minus_1: bool,
 }
 
 impl UnsealedCrossing {
@@ -252,8 +284,9 @@ impl UnsealedCrossing {
         })?;
         let schema = req_json_str(hdr, "schema", None)?;
         let version = req_json_i64(hdr, "version", None)?;
+        let legacy_format = schema == FMT_CROSS_0_SCHEMA && version == 0;
         let valid_ver = (schema == FMT_CROSS_1_SCHEMA && version == 1)
-            || (allow_n_minus_1 && schema == FMT_CROSS_0_SCHEMA && version == 0);
+            || (allow_n_minus_1 && legacy_format);
         if !valid_ver {
             return Err(SnapshotRefusal::manifest_corrupt(
                 None,
@@ -279,15 +312,19 @@ impl UnsealedCrossing {
                 allow_n_minus_1,
             )?);
         }
+        let legacy_row_bindings = legacy_format.then(|| LegacyRowBindings {
+            original_references: contract.manifests.clone(),
+            decoded_row_identities: manifests.iter().map(SourceManifest::canonical_digest).collect(),
+        });
         Ok(Self {
             crossing: CrossingManifest {
                 contract,
                 manifests,
+                legacy_row_bindings,
             },
             expected_count,
             expected_rows_b3,
             actual_rows_b3: Digest32::blake3(reconstructed_rows.as_bytes()),
-            allow_n_minus_1,
         })
     }
 
@@ -303,26 +340,21 @@ impl UnsealedCrossing {
         self.expected_count
     }
 
-    /// Verify the seal, refusing `251` on a `manifest_count` mismatch, `rows_blake3` drift, or
-    /// `CrossingContract.manifests` digests that do not match the rows.
+    /// Verify the wire seal and derived contract bindings. Explicit legacy references remain
+    /// historical identities; opting into compatibility never weakens a current-format crossing.
     pub fn verify_seal(self) -> Result<CrossingManifest, SnapshotRefusal> {
         let Self {
-            crossing:
-                CrossingManifest {
-                    contract,
-                    manifests,
-                },
+            crossing,
             expected_count,
             expected_rows_b3,
             actual_rows_b3,
-            allow_n_minus_1,
         } = self;
-        if manifests.len() != expected_count {
+        if crossing.manifests.len() != expected_count {
             return Err(SnapshotRefusal::manifest_corrupt(
                 None,
                 format!(
                     "FMT-CROSS-1 manifest_count mismatch: header={expected_count} actual={}",
-                    manifests.len()
+                    crossing.manifests.len()
                 ),
             ));
         }
@@ -336,23 +368,8 @@ impl UnsealedCrossing {
                 ),
             ));
         }
-        if !allow_n_minus_1 {
-            let actual_digests: Vec<Digest32> = manifests
-                .iter()
-                .map(SourceManifest::canonical_digest)
-                .collect();
-            if contract.manifests != actual_digests {
-                return Err(SnapshotRefusal::manifest_corrupt(
-                    None,
-                    "FMT-CROSS-1 CrossingContract.manifests digests do not match rows",
-                ));
-            }
-        }
-
-        Ok(CrossingManifest {
-            contract,
-            manifests,
-        })
+        crossing.verify_contract_bindings()?;
+        Ok(crossing)
     }
 }
 
@@ -1548,6 +1565,7 @@ impl SnapshotStore {
         expected_producer: Digest32,
     ) -> Result<VerifyCrossingReport, SnapshotRefusal> {
         crate::producer::verify_producer(crossing, expected_producer)?;
+        crossing.verify_contract_bindings()?;
         let mut verified_blobs = 0usize;
         let mut missing_lanes = 0usize;
         for m in &crossing.manifests {
@@ -3518,6 +3536,86 @@ mod tests {
         assert_eq!(admission.admit_snapshot(&manifest, Some(payload), None, false).unwrap_err().code_num, 251);
         assert!(store.load_history().unwrap().is_empty());
         assert!(!store.cas_blob_path(manifest.cas_blake3).exists());
+    }
+
+    #[test]
+    fn derived_crossing_headers_guard_parsed_and_in_memory_verification() {
+        let tmp = TempDir::new("crossing-header-bindings");
+        let (crossing, _) = run_fixture_snapshot_set(&tmp.0, &live_sources_path(), false).unwrap();
+        let store = SnapshotStore::open(&tmp.0).unwrap();
+        let catalog = SourceCatalog::load_from_path(&live_sources_path()).unwrap();
+        let producer = crate::producer::closure_digest();
+        assert_eq!(
+            store.verify_crossing_from(&crossing, Some(&catalog), producer).unwrap().verified_blobs,
+            4,
+        );
+        for field in ["rights", "lineage", "manifests", "rows"] {
+            let mut changed = crossing.clone();
+            let forged = Digest32::blake3(format!("forged-{field}").as_bytes());
+            match field {
+                "rights" => changed.contract.rights = forged,
+                "lineage" => changed.contract.lineage = forged,
+                "manifests" => changed.contract.manifests[0] = forged,
+                "rows" => changed.manifests[0].data_vintage.push_str("-different"),
+                _ => unreachable!(),
+            }
+            let bytes = changed.to_canonical_jsonl();
+            assert_eq!(CrossingManifest::from_jsonl(&bytes).unwrap_err().code_num, 251, "{field}");
+            assert_eq!(
+                CrossingManifest::from_jsonl_with_compat(&bytes, true).unwrap_err().code_num,
+                251,
+                "compatibility must not weaken a current-format {field} binding",
+            );
+            assert_eq!(
+                store.verify_crossing_from(&changed, Some(&catalog), producer).unwrap_err().code_num,
+                251,
+                "public in-memory verification must check {field}",
+            );
+        }
+    }
+
+    #[test]
+    fn frozen_crossings_preserve_legacy_references_without_weakening_derived_bindings() {
+        let raw = fs::read_to_string(workspace_root().join("goldens/formats/FMT-CROSS-1.golden.toml")).unwrap();
+        let document = parse_toml(&raw).unwrap();
+        let vectors = document.get("vector").and_then(|value| value.as_array()).unwrap();
+        let mut legacy_seen = false;
+        for vector in vectors {
+            let fields = vector.as_table().unwrap();
+            let text = |key: &str| fields.get(key).and_then(|value| value.as_str()).unwrap();
+            let hex = text("hex");
+            let bytes: Vec<u8> = hex.as_bytes().chunks_exact(2)
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect();
+            assert_eq!(Digest32::blake3(&bytes).to_hex(), text("blake3"));
+            let source = String::from_utf8(bytes).unwrap();
+            let parsed = CrossingManifest::from_jsonl_with_compat(&source, true);
+            let expected = fields.get("expect_ok").and_then(|value| value.as_bool()).unwrap();
+            assert_eq!(parsed.is_ok(), expected, "{}", text("name"));
+            if text("name") != "n_minus_1" {
+                continue;
+            }
+            legacy_seen = true;
+            assert!(CrossingManifest::from_jsonl(&source).is_err());
+            let crossing = parsed.unwrap();
+            let original = crossing.contract.manifests.clone();
+            let decoded: Vec<_> = crossing.manifests.iter().map(SourceManifest::canonical_digest).collect();
+            assert_ne!(original, decoded, "legacy references must not be replaced with migrated identities");
+            crossing.verify_contract_bindings().unwrap();
+            for field in ["rights", "lineage", "manifests", "rows"] {
+                let mut changed = crossing.clone();
+                match field {
+                    "rights" => changed.contract.rights = Digest32::blake3(b"forged legacy rights"),
+                    "lineage" => changed.contract.lineage = Digest32::blake3(b"forged legacy lineage"),
+                    "manifests" => changed.contract.manifests = decoded.clone(),
+                    "rows" => changed.manifests[0].data_vintage.push_str("-changed"),
+                    _ => unreachable!(),
+                }
+                assert_eq!(changed.verify_contract_bindings().unwrap_err().code_num, 251, "{field}");
+            }
+            assert_eq!(crossing.contract.manifests, original);
+        }
+        assert!(legacy_seen);
     }
 
 }

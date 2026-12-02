@@ -52,6 +52,14 @@
     `AccessState`, `AcquisitionId`, `FreshnessState`, and explicit `CaptureStatus::{Captured, OperatorProvided, Fixture, Missing}`).
   - `CrossingManifest` (`FMT-CROSS-1`, `schema = "fdcare.crossing/1"`, line-0 `CrossingContract` header + `rows_blake3`
     + `FMT-VINTAGE-1` rows, N-1 reader compatibility for `fdcare.crossing/0` & `fdcare.vintage/0`).
+    Generation, sealed parsing and public in-memory verification share the S0 derivation of joined
+    rights and snapshot lineage; changing either header digest independently of its rows refuses `251`.
+    Current-format manifest references must equal the exact canonical row identities. Explicit legacy
+    parsing retains original header references and a private snapshot of decoded row identities, so
+    N-1 replay does not invent migrated references and later in-memory mutation is detected. The strict
+    artifact wrapper repeats the S0 bindings even when selecting an older independently pinned binary.
+    Verification status remains a producer assertion; these checks create no independent attestation
+    and introduce no format version or golden-byte change.
   - `SnapshotStore` (immutable BLAKE3 CAS under `cas/blake3/<hh>/<64-hex>`, immutable `manifests/`, append-only history,
     `quarantine/`, `verify_crossing`, `observe_missed_pull` with zero silent backfill).
   - `SnapshotAdmissionGuard` is a non-cloneable RAII guard from `SnapshotStore::lock_admission`; it binds the
