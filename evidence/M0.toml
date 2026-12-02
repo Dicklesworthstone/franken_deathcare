@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 1
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "789cb568852251a8cc457af74b19ec4af3b4a884f14ff56c0ce9dce6188e5806"
+digest = "2540f8d64832ca1d2292fdc0e43869dc055695d98ba527952f96be8eb1cb3292"
 
 [[file]]
 path = "Cargo.lock"
@@ -116,7 +116,7 @@ blake3 = "6171ad47523849cb440c6234f86791e1b50320974285339140f264f33ff25395"
 [[file]]
 path = "gate_records/AUDIT-INGEST-AIRLOCK.toml"
 kind = "record"
-blake3 = "e5f50d2aff8cc447e239d9f76ef7bc34e23423d07fdfe28ad3864c133039213d"
+blake3 = "5f2cf3ba0d775fc265be1f4c15ce049b714470ecf1c2828c27100973e7660d88"
 
 [[file]]
 path = "gate_records/AUDIT-TX-ROWS.toml"
@@ -161,7 +161,12 @@ blake3 = "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a"
 [[file]]
 path = "gate_records/GATE-DATA-01-arm-a.toml"
 kind = "record"
-blake3 = "8cbc25ed8b14286a104f6c24df3f550f43a54c7f0d7fce30283a6170a6fe1585"
+blake3 = "1f21a5102781b7b9d6dd7d18c148d34cb99464ee3d1e9b30edb9e53678aafedd"
+
+[[file]]
+path = "gate_records/GATE-DATA-01-arms-bcd.toml"
+kind = "record"
+blake3 = "ee1751fcd0aef134710fe99bf782e281aaf479e6c12858cca5710722a8d8b4b8"
 
 [[file]]
 path = "gate_records/GATE-DOCSCHEMA-01.toml"
@@ -371,6 +376,13 @@ command_blake3 = "282196a757885788b74187a60099aab4f89be5b5d2d6ddcfe8851421e35100
 log_path = "target/test-logs/firewall-arm-a.jsonl"
 
 [[script]]
+record = "GATE-DATA-01"
+path = "gate_records/GATE-DATA-01-arms-bcd.toml"
+command = "cargo run -j 1 -p xtask -- verify-firewall --matrix arm-b && cargo run -j 1 -p xtask -- verify-firewall --matrix arm-c && cargo run -j 1 -p xtask -- verify-firewall --matrix arm-d && cargo run -j 1 -p xtask -- e2e firewall-arms-bcd"
+command_blake3 = "849ee4a3f92d161b6980e25f9fffad0b9a6ecc8fc091e17e413a0addae0e1f26"
+log_path = "target/test-logs/firewall-arms-bcd.jsonl"
+
+[[script]]
 record = "GATE-DOCSCHEMA-01"
 path = "gate_records/GATE-DOCSCHEMA-01.toml"
 command = "cargo run -p xtask -- docschema && cargo test -p xtask --lib docschema:: && cargo test -p fdcare-core --doc"
@@ -502,6 +514,7 @@ criterion = "Every gate in the table passes with a record."
 evidence = [
     "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a",
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
+    "1f21a5102781b7b9d6dd7d18c148d34cb99464ee3d1e9b30edb9e53678aafedd",
     "25a32e88fc6a4fd1690ed353639986afc18157c7de12d667cd8b13d113abc32c",
     "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
@@ -511,7 +524,6 @@ evidence = [
     "7dc9be148c552b6800e1910141cf5922f0137da26e280f231c0549b2e6fd7fd9",
     "88bf3b7b0a953bc3933488956506fe7250a8c40a3edec4a887c72ea763b8c2a2",
     "8b093664a034ad8ff4555c7206626f6e5dac74ea61ddad78d03be48528a83f23",
-    "8cbc25ed8b14286a104f6c24df3f550f43a54c7f0d7fce30283a6170a6fe1585",
     "97bb70a8818313571fb36371bd965c702c34625fe218ab8f45accd1f8b032aa3",
     "97ef5313387a3d5cd78b7ae12a3bf2843a06e618790eef33c343c57ef579cf44",
     "9b70bfe983d52b9efc6a2a437c1f9a44e2b33dd42196f76b0e61309ffd8051bc",
@@ -525,6 +537,7 @@ evidence = [
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
     "db0830523b1ef90ce3ede978566018f6cdc5529e3c760cb0c5642983f150e8f2",
     "e4408a6147e35aabc27af7f7b0401837e0c05fc6870fbfdb4ac0e367d7a5ad9d",
+    "ee1751fcd0aef134710fe99bf782e281aaf479e6c12858cca5710722a8d8b4b8",
     "ee6b6d20fce800a6b39d1ccce1d071134b73044f7f2a2d8ef055da9cc8c0a243",
     "f1a73bd17083030a4944344effd40076ee8e677708f10527c702248a0a768284",
 ]
@@ -533,7 +546,6 @@ missing = [
     "GATE-UNIT-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-TAPE-01: gate_records/GATE-TAPE-01-f.toml leaves clauses a, b, c, d, e, g open",
     "GATE-TAPE-01: gate_records/GATE-TAPE-01.toml leaves clauses b, c, g open",
-    "GATE-DATA-01: gate_records/GATE-DATA-01-arm-a.toml leaves clauses B, C, D open",
     "GATE-DATA-02: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-PUB-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-ATLAS-00: no M0 record in gate_records/ (§39.2 gate table)",

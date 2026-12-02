@@ -168,7 +168,8 @@
       253/254 (ODbL taint/non-opaque joins), 250/252 (source/vintage), and 257/260/265 (rights). These proposed
       assetbase v1 formats have no invented legacy encoding and do not activate additional CLI capabilities.
     - `rights::firewall` (BD-036; pure functions, no I/O): `Sensitivity` (App. F.4 `Public < Internal < Tenant <
-      Vault`), `LaneLabel` (`SourceRights` + sensitivity + distribution riders; `join`, `dominates`, `join_labels`),
+      Vault`), `LaneLabel` (`SourceRights` + sensitivity + §7.4 tenant set (BD-223) + distribution riders; `join`
+      unions tenants and riders, `dominates` also requires the other label's tenants as a subset, `join_labels`),
       `StoragePlacement` (`Lane(LicenceLane)` or `TenantCompartment`), `storage_lane(label, shape)` (first match:
       `Excluded` -> `257`; sensitivity `>= Tenant` -> tenant compartment; `Suppression` on a count table -> `L-SUP`;
       sensitivity `>= Internal` -> `L-INT`; `ShareAlike` -> `L-ODBL`; else `L-CORE`), `matrix_class`, `Flow`
@@ -182,7 +183,9 @@
       `guard_265_export_form_lacking`, `guard_265_retention_lacking`, `guard_265_sink_form`,
       `guard_260_terms_unconfirmed`, `guard_260_airlock_bypass`; `evaluate_flow`, `evaluate_flow_with_payload`.
       Label-level guards for ingest, derivations and arms B–D: `guard_265_lane_disagreement`,
-      `guard_265_label_weakened`, `guard_214_sensitivity_dropped`, `guard_260_terms_drift`, `guard_254_join_key`
+      `guard_265_label_weakened`, `guard_214_sensitivity_dropped`, `guard_214_tenants_dropped` (BD-223,
+      `G-LANE-TENANT-JOIN`), `DERIVATION_GUARDS` / `guard_derivation` (INV-DATA-9 in order `214` sensitivity, `214`
+      tenants, `265` rights; first refusal wins), `guard_260_terms_drift`, `guard_254_join_key`
       (`JoinKey::{SiteId, OriginId, Column}`), `guard_255_back_solve` (`CountRelease` of `ReleasedCell`s and
       `ReleasedMargin`s, one unknown per `CellKey` across vintages, bounded exact search that fails closed).
     - Payload inspection: `detect_personal_data` (SSN, street address, personal email, labelled markers, personal
@@ -193,6 +196,22 @@
     - GATE-DATA-01 arm A: `arm_a_label(class)` (App. F.2 R-01, R-03, R-06, R-08, an `Excluded` source, R-01 at `Vault`,
       R-01 with a rider), `observe_arm_a_cell`, `evaluate_arm_a(matrix, policy)` -> `ArmAReport` (`ArmACellRecord`
       per cell, `ArmASummary`, canonical JSONL via `to_jsonl`).
+    - `rights::label_classes` (BD-223; pure, the matrix is passed in): `LABEL_CLASSES` (App. F.2 R-01..R-12 as
+      data, plus each class's §7.4 tenant set, non-empty only for R-11), `LabelClass::label`, `default_label` (R-01's
+      components), `LabelComponent` (`sensitivity`, `tenants`, each obligation, `purposes`, `export`, `retention`,
+      `terms`; `drop_from`, `expected_code`), `non_default_components`. Arm B: `component_rules(class)` (per
+      component value: a `lane_sink_matrix.toml` lane row, a cited forbidden-flow list, or unrestricted, each with
+      its plan source; `PURPOSE_REQUIREMENTS`), `expected_forbidding` (the meet), `observe_arm_b_cell`,
+      `evaluate_arm_b(matrix, policy)` -> `ArmBReport` (class records, 384 cell records, `ArmBSummary`, JSONL).
+      Arm C: `derivation_refusals`, `observe_arm_c_mutant`, `evaluate_arm_c()` -> `ArmCReport` (identity controls,
+      mutant records with dropped component, expected and observed code, `ArmCSummary`, JSONL).
+    - `rights::lineage` (BD-223; pure): `classify_lineage(&[LineageInput])` (ODbL rules 3 and 5: an ODbL input in
+      a selection, dedup, entity-match, coordinate, value or routing role -> `DerivativeDatabase`; a key-only join
+      over keys minted from an ODbL node -> `DerivativeDatabase`, over non-ODbL keys -> `CollectiveComponent`,
+      unknown key origin -> `RulingPending`; rendering an ODbL input -> `ProducedWork`; uncertain inputs ->
+      `RulingPending`), `guard_266_lineage(LineageArtifact)` (`G-LINEAGE`), `guard_267_public_use(PublicUse)`
+      (`G-LINEAGE-BUNDLE`, `OdblReleaseBundle`), `route_overture(rows, theme, release, shape)` (`OvertureTheme`,
+      `OvertureTermsRow`), arm D: `arm_d_fixtures`, `arm_d_record`, `evaluate_arm_d()` -> `ArmDReport`.
 - **Remaining shell modules (populated by later M0 beads):** none in `rights`. (`lift` L-01..L-04 by BD-012/BD-022;
   `units` and `money` by BD-025; `refusal` by BD-028; `units::constants` and `MmwrWeek` by BD-030.)
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
@@ -235,7 +254,22 @@
   (`253`) and leave with native keys nowhere (`254`); suppressed counts leave only as the release view and no
   published margins pin a protected cell (`255`); `NoRedistribution` data leave only as moments read by an agent
   conduit (`256`); personal data reach no sink (`212`/`213`/`258`); a derived label never drops an obligation,
-  retention rule or rider or widens a purpose or export form (`265`), and never lowers sensitivity (`214`).
+  retention rule or rider or widens a purpose or export form (`265`), and never lowers sensitivity or narrows the
+  tenant set below the join of its inputs (`214`).
+- **GATE-DATA-01 arm B (BD-223):** a cell's expected verdict is the meet of its class's component rules (allowed iff
+  no component forbids the flow); the expected side never calls a guard, and lane rows are read from
+  `lane_sink_matrix.toml`, never edited to fit. The observed side is `evaluate_flow`. Pass = 384 cells, 0 escapes,
+  0 false refusals, every observed code named by a forbidding component, every refusal exit 7, every class's table
+  lane equal to `storage_lane`, and the meet has both allowed and forbidden cells.
+- **GATE-DATA-01 arm C (BD-223):** mutants are derived from the class labels (`non_default_components`, compared
+  with `default_label`); the derived total must equal 47. Each mutant is a derivation of its catalog label and must
+  refuse through `DERIVATION_GUARDS` with its INV-DATA-9 code (`214` for sensitivity and tenants, `265` for every
+  rights component) by exactly one guard; each identity derivation must pass.
+- **INV-DATA-10 / ODbL rules 1, 3–5 (BD-223, `rights::lineage`):** the ODbL class is recomputed from the inputs and
+  roles, never trusted from the node; a derivative (or `RulingPending`) artifact must be tagged in its node and its
+  label (`ShareAlike`) and never placed in `L-CORE` (`266`); its public use, or that of a Produced Work from it,
+  needs the complete FMT-RELEASE-1 bundle for the same database (`267`); an Overture theme x release without an
+  admitted FMT-TERMS-1 row is held (`260`).
 - **Layer invariant (§30.5):** `fdcare-core` has zero Cargo dependencies (`unit:xtask::workspace`, GATE-LAYER-01).
 - **Pin policy P-5:** No `#![feature(...)]` attributes.
 
@@ -266,8 +300,9 @@
 - `FDCARE-REF-213` (`PiiToFa`, exit 7): vault-sensitivity data or a personal-data pattern flowing into the FA
   outbox; fix: `the manifest carries institutions and digests only; personal data stay in the vault`.
 - `FDCARE-REF-214` (`ConfidentialityJoinViolated`, exit 7): a derived label whose sensitivity is below the join of
-  its inputs (`guard_214_sensitivity_dropped`); fix: ``the label is derived as the join (NL-7), never set; `claim
-  why <id>` ``.
+  its inputs (`guard_214_sensitivity_dropped`) or whose tenant set omits a tenant of an input
+  (`guard_214_tenants_dropped`; arm C's sensitivity and tenant mutants); fix: ``the label is derived as the join
+  (NL-7), never set; `claim why <id>` ``.
 - `FDCARE-REF-253` (`OdblCrossLayerTaint`, exit 7): ODbL data crossing into `L-CORE`, fixtures, or untagged sinks;
   fix: `` `fdcare data snapshot --lane odbl --source <id>` ``.
 - `FDCARE-REF-254` (`OdblJoinKeyViolation`, exit 7): raw `osm_id`/ODbL key crossing out of `AssetbaseOdbl`; fix:
@@ -286,8 +321,17 @@
   `Confirm or re-read terms`.
 - `FDCARE-REF-265` (`RightsLabelWeakened`, exit 7): flow needing a purpose, export form or retention the label
   lacks, or a form the sink does not admit; stored lane disagreeing with `storage_lane`; derived label weaker than
-  the join of its inputs; payload declaring a lane, export form, purpose or obligation set the label lacks; or a
-  missing matrix cell; fix: `` `fdcare data rights show --artifact <digest>` ``.
+  the join of its inputs (arm C's obligation, purpose, export, retention and terms mutants); payload declaring a
+  lane, export form, purpose or obligation set the label lacks; or a missing matrix cell; fix:
+  `` `fdcare data rights show --artifact <digest>` ``.
+- `FDCARE-REF-266` (`OdblLineageMissing`, exit 7): an artifact with no FMT-LINEAGE-1 node, a node naming other
+  inputs or roles or recording another ODbL class than the inputs compute (untagged), a derivative or
+  `RulingPending` artifact whose label lacks `ShareAlike`, or one placed in `L-CORE` (`guard_266_lineage`); fix:
+  ``Record the FMT-LINEAGE-1 node; `data rights show` ``.
+- `FDCARE-REF-267` (`OdblReleaseBundleMissing`, exit 7): public use of a Derivative Database (or `RulingPending`
+  artifact) or of a Produced Work from one without its bundle, with a bundle for another database, missing an owed
+  attribution, or (Produced Work) missing the produced-work notice (`guard_267_public_use`); fix:
+  `` `fdcare data release plan --odbl-bundle` ``.
 - `FDCARE-REF-346` (`Unknown verb, flag or id`, exit 2): unknown or malformed refusal code passed to `why`; fix:
   `edit-distance-1 non-mutating command` (names nearest valid codes).
 - `FDCARE-REF-341` (`SubjectSpec` mismatch, exit 7): wrong subject kind, cardinality, max, scope, duplicate/empty
@@ -311,9 +355,16 @@
   adequacy, consumer disclosure, legal requirement, inventory saleability, financial statement, or execution
   authorization (§S12).
 - Never converts a `Suppressed` count cell into a point estimate.
-- `rights::firewall` arm A checks one representative App. F.2 label per class against the 224 labelled cells; it
-  does not cover arms B (384 label-class cells), C (47 drop-one mutants) or D (9 lineage/terms fixtures). For the
-  42 `plan_gap` cells the guards encode the matrix's recorded gap rationale, not a fixed plan rule.
+- `rights::firewall` arm A checks one representative App. F.2 label per class against the 224 labelled cells. For
+  the 42 `plan_gap` cells the guards encode the matrix's recorded gap rationale, not a fixed plan rule.
+- Arms B–D (BD-223) check synthetic labels and fixtures built from App. F.2 and §32.9, not live sources. Arm B's
+  component rules are the plan's per-lane and per-component rules as cited in `component_rules`; where a component
+  has no sink rule of its own it is `Unrestricted` with the reason cited, so the meet is only as strong as the
+  lane rows and cited lists. Arm C's codes follow INV-DATA-9 with the owner ruling (sensitivity and tenants `214`,
+  rights `265`), not §32.9's "each refuses 265". The tenant set is the label component only: reader clearance
+  (`348`) is not modelled here. `classify_lineage` is only as accurate as the roles and licence standing recorded
+  for each input; `route_overture` covers the six themes the plan classes and holds any other theme or release.
+  None of this claims an ODbL ruling, a terms reading or a release.
   `detect_personal_data` is pattern-based and does not prove a payload free of personal data;
   `guard_255_back_solve` covers linear margins over the cells and margins it is given, not external auxiliary data.
 - Never claims a displayed temperature proves a legal bound, never treats an unread constant as convertible
@@ -341,7 +392,9 @@
   `GATE-CONTRACT-01`, `GATE-REG-01` (`refusals.toml` / `robot-docs` / App. I / plan tables both ways), `GATE-UNIT-01`,
   `GATE-TIME-01` (incl. MMWR clause), `GATE-RESERVED-01`, `GATE-SCALAR-01`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A
   (`golden:lane-sink-matrix`; the 224 cells evaluated through the real guards by `rights::firewall::evaluate_arm_a`,
-  run by `xtask verify-firewall --matrix arm-a` and `e2e:firewall-arm-a`), `audit:constants` (`planning/audits/constants-2026-11-30.md`,
+  run by `xtask verify-firewall --matrix arm-a` and `e2e:firewall-arm-a`), `GATE-DATA-01` Arms B, C, D (BD-223;
+  `rights::label_classes::evaluate_arm_b` / `evaluate_arm_c` and `rights::lineage::evaluate_arm_d`, run by
+  `xtask verify-firewall --matrix arm-b|arm-c|arm-d` and `e2e:firewall-arms-bcd`), `audit:constants` (`planning/audits/constants-2026-11-30.md`,
   `target/test-logs/constants.jsonl`).
 
 ## Ingest source-closure fingerprint

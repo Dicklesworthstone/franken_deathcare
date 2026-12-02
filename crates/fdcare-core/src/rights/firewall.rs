@@ -112,26 +112,39 @@ impl fmt::Display for Sensitivity {
     }
 }
 
-/// Full firewall label: composite [`SourceRights`], sensitivity, and distribution riders.
+/// Full firewall label: composite [`SourceRights`], sensitivity, tenant set and distribution
+/// riders (§7.4's `Label { rights, tenants, sensitivity, walls }`, ADR-DATA-06; walls are §27's
+/// and not modelled here).
 ///
 /// A non-empty `riders` set marks a `RiderBound` artifact (App. H.9 class): its terms carry a
-/// distribution rider, so it may flow nowhere while ODR-07 keeps distribution closed.
+/// distribution rider, so it may flow nowhere while ODR-07 keeps distribution closed. A non-empty
+/// `tenants` set marks tenant or partner data (App. F.2 R-11): a reader must be cleared for every
+/// tenant (§7.4, `348`), the set joins by union, and a derivation that narrows it refuses `214`.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct LaneLabel {
     pub rights: SourceRights,
     pub sensitivity: Sensitivity,
+    pub tenants: BTreeSet<String>,
     pub riders: BTreeSet<String>,
 }
 
 impl LaneLabel {
-    /// Label without distribution riders.
+    /// Label without tenants or distribution riders.
     #[must_use]
     pub fn new(rights: SourceRights, sensitivity: Sensitivity) -> Self {
         Self {
             rights,
             sensitivity,
+            tenants: BTreeSet::new(),
             riders: BTreeSet::new(),
         }
+    }
+
+    /// Add a tenant (the artifact becomes tenant- or partner-labelled data, App. F.2 R-11).
+    #[must_use]
+    pub fn with_tenant(mut self, tenant: impl Into<String>) -> Self {
+        self.tenants.insert(tenant.into());
+        self
     }
 
     /// Add a distribution rider (the artifact becomes `RiderBound`).
@@ -191,12 +204,14 @@ impl LaneLabel {
     }
 
     /// Least upper bound (the most restrictive label both inputs flow into): rights join
-    /// componentwise ([`SourceRights::join`]), sensitivity takes the maximum, riders union.
+    /// componentwise ([`SourceRights::join`]), sensitivity takes the maximum, tenants and riders
+    /// union.
     #[must_use]
     pub fn join(&self, other: &Self) -> Self {
         Self {
             rights: self.rights.join(&other.rights),
             sensitivity: self.sensitivity.max(other.sensitivity),
+            tenants: self.tenants.union(&other.tenants).cloned().collect(),
             riders: self.riders.union(&other.riders).cloned().collect(),
         }
     }
@@ -206,6 +221,7 @@ impl LaneLabel {
     pub fn dominates(&self, other: &Self) -> bool {
         self.rights.dominates(&other.rights)
             && self.sensitivity >= other.sensitivity
+            && other.tenants.is_subset(&self.tenants)
             && other.riders.is_subset(&self.riders)
     }
 }
@@ -524,6 +540,7 @@ pub const G_TERMS_AIRLOCK: &str = "G-LANE-TERMS-AIRLOCK";
 pub const G_LANE_DISAGREEMENT: &str = "G-LANE-STORED-LANE";
 pub const G_LABEL_WEAKENED: &str = "G-LANE-LABEL-WEAKENED";
 pub const G_SENSITIVITY_JOIN: &str = "G-LANE-SENSITIVITY-JOIN";
+pub const G_TENANT_JOIN: &str = "G-LANE-TENANT-JOIN";
 pub const G_TERMS_DRIFT: &str = "G-TERMS-DRIFT";
 pub const G_JOIN_KEY: &str = "G-LANE-JOIN-KEY";
 pub const G_BACK_SOLVE: &str = "G-LANE-BACK-SOLVE";
@@ -1030,7 +1047,8 @@ pub fn guard_265_lane_disagreement(
 
 /// `265`: a derived label that drops an obligation or retention rule, widens a purpose or an
 /// export form, weakens terms, re-admits an excluded source, or drops a distribution rider
-/// relative to the join of its inputs (INV-DATA-9). Sensitivity is [`guard_214_sensitivity_dropped`].
+/// relative to the join of its inputs (INV-DATA-9). Sensitivity and the tenant set are §11.4's
+/// `214` ([`guard_214_sensitivity_dropped`], [`guard_214_tenants_dropped`]).
 #[must_use]
 pub fn guard_265_label_weakened(
     derived: &LaneLabel,
@@ -1093,6 +1111,75 @@ pub fn guard_214_sensitivity_dropped(
             ),
         )
     })
+}
+
+/// `214`: a derived label whose tenant set is narrower than the union of its inputs' (§7.4's
+/// tenant join; INV-DATA-9: confidentiality below the join is §11.4's `214`, not `265`).
+#[must_use]
+pub fn guard_214_tenants_dropped(
+    derived: &LaneLabel,
+    inputs: &[LaneLabel],
+) -> Option<FirewallRefusal> {
+    let floor = join_labels(inputs)?;
+    let dropped = floor.tenants.difference(&derived.tenants).count();
+    (dropped > 0).then(|| {
+        refuse(
+            REF_CONFIDENTIALITY_JOIN_VIOLATED,
+            G_TENANT_JOIN,
+            format!(
+                "derived tenant set drops {dropped} of the {} tenants in the input join",
+                floor.tenants.len()
+            ),
+        )
+    })
+}
+
+/// A derivation guard (INV-DATA-9): its code, its name, and its single condition on a derived
+/// label against its inputs.
+#[derive(Clone, Copy)]
+pub struct DerivationGuard {
+    pub code: RefusalCode,
+    pub name: &'static str,
+    pub check: fn(&LaneLabel, &[LaneLabel]) -> Option<FirewallRefusal>,
+}
+
+impl fmt::Debug for DerivationGuard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DerivationGuard")
+            .field("code", &self.code)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The guards that enforce INV-DATA-9 ("derivation never weakens a label"), in precedence order:
+/// confidentiality below the join (sensitivity, tenant set) is §11.4's `214`; every rights
+/// component (obligations, retention, purposes, export forms, terms, disposition, riders) is `265`.
+pub const DERIVATION_GUARDS: [DerivationGuard; 3] = [
+    DerivationGuard {
+        code: REF_CONFIDENTIALITY_JOIN_VIOLATED,
+        name: G_SENSITIVITY_JOIN,
+        check: guard_214_sensitivity_dropped,
+    },
+    DerivationGuard {
+        code: REF_CONFIDENTIALITY_JOIN_VIOLATED,
+        name: G_TENANT_JOIN,
+        check: guard_214_tenants_dropped,
+    },
+    DerivationGuard {
+        code: REF_RIGHTS_LABEL_WEAKENED,
+        name: G_LABEL_WEAKENED,
+        check: guard_265_label_weakened,
+    },
+];
+
+/// INV-DATA-9 for one derivation: every [`DERIVATION_GUARDS`] entry in order; the first refusal
+/// wins. `None` when `derived` dominates the join of `inputs` (or `inputs` is empty).
+#[must_use]
+pub fn guard_derivation(derived: &LaneLabel, inputs: &[LaneLabel]) -> Option<FirewallRefusal> {
+    DERIVATION_GUARDS
+        .iter()
+        .find_map(|g| (g.check)(derived, inputs))
 }
 
 /// `260`: a pull whose terms digest differs from the last admitted pull of the same source is held
@@ -2558,7 +2645,7 @@ pub fn evaluate_arm_a(matrix: &LaneSinkMatrix, policy: &DistributionPolicy) -> A
     }
 }
 
-fn push_json_opt_u16(out: &mut String, v: Option<u16>) {
+pub(crate) fn push_json_opt_u16(out: &mut String, v: Option<u16>) {
     match v {
         Some(n) => out.push_str(&n.to_string()),
         None => out.push_str("null"),
@@ -3268,6 +3355,11 @@ mod tests {
                 label.riders.insert(rider.to_owned());
             }
         }
+        for tenant in ["tenant-syn-a", "tenant-syn-b"] {
+            if rng.pick(4) == 0 {
+                label.tenants.insert(tenant.to_owned());
+            }
+        }
         label
     }
 
@@ -3313,7 +3405,58 @@ mod tests {
                     Some(214)
                 );
             }
+            // The join's tenant set is the union; dropping a tenant is caught as 214 too.
+            let union: BTreeSet<String> = a.tenants.union(&b.tenants).cloned().collect();
+            assert_eq!(ab.tenants, union, "case {case}: tenants join by union");
+            assert!(guard_214_tenants_dropped(&ab, &[a.clone(), b.clone()]).is_none());
+            assert!(guard_derivation(&ab, &[a.clone(), b.clone()]).is_none());
+            if let Some(t) = ab.tenants.iter().next().cloned() {
+                let mut narrowed = ab.clone();
+                narrowed.tenants.remove(&t);
+                assert_eq!(
+                    guard_214_tenants_dropped(&narrowed, &[a.clone(), b.clone()])
+                        .map(|r| r.code_u16()),
+                    Some(214),
+                    "case {case}: dropping tenant {t}"
+                );
+                assert!(!narrowed.dominates(&ab), "case {case}: narrower tenants");
+            }
         }
+    }
+
+    #[test]
+    fn tenant_drop_is_section_11_code_214_through_the_derivation_guards() {
+        let core = arm_a_label(LaneClass::LCore).0;
+        let tenant = LaneLabel::new(core.rights.clone(), Sensitivity::Tenant)
+            .with_tenant("tenant-syn-001");
+        let mut dropped = tenant.clone();
+        dropped.tenants.clear();
+        let inputs = std::slice::from_ref(&tenant);
+        let r = guard_214_tenants_dropped(&dropped, inputs).expect("tenant dropped");
+        assert_eq!(r.guard, G_TENANT_JOIN);
+        assert_refusal(&r, 214);
+        // The rights guard does not see the tenant set; the sensitivity guard does not either.
+        assert!(guard_265_label_weakened(&dropped, inputs).is_none());
+        assert!(guard_214_sensitivity_dropped(&dropped, inputs).is_none());
+        assert_eq!(guard_derivation(&dropped, inputs), Some(r));
+        // Identity and widening derivations pass every derivation guard.
+        assert!(guard_derivation(&tenant, inputs).is_none());
+        let wider = tenant.clone().with_tenant("tenant-syn-002");
+        assert!(guard_derivation(&wider, inputs).is_none());
+        // Precedence: a derivation that drops sensitivity and an obligation reports 214 first.
+        let (sup, _) = arm_a_label(LaneClass::LSup);
+        let mut both = sup.clone();
+        both.sensitivity = Sensitivity::Public;
+        both.rights.obligations.clear();
+        let first = guard_derivation(&both, std::slice::from_ref(&sup)).expect("weakened");
+        assert_eq!(first.code_u16(), 214);
+        assert_eq!(first.guard, G_SENSITIVITY_JOIN);
+        let codes: Vec<u16> = DERIVATION_GUARDS
+            .iter()
+            .filter_map(|g| (g.check)(&both, std::slice::from_ref(&sup)))
+            .map(|r| r.code_u16())
+            .collect();
+        assert_eq!(codes, vec![214, 265]);
     }
 
     #[test]

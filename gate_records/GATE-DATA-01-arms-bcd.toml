@@ -1,0 +1,29 @@
+# Gate record for GATE-DATA-01 arms B, C and D (plan §32.9, App. F.2, App. H.9; BD-223).
+# Arm B: every App. F.2 label class (R-01..R-12) x every arm-A flow, expected verdict = the meet of the class's
+# component rules (cited lane_sink_matrix rows and forbid tables in fdcare_core::rights::label_classes), never a
+# guard; observed = the real flow guards. Arm C: the 47 drop-one mutants derived from the class labels, each through
+# the real INV-DATA-9 derivation guards. Arm D: nine lineage/terms fixtures through the real ODbL lineage classifier,
+# the 266/267 guards and Overture routing. Arm A is attested by GATE-DATA-01-arm-a.toml and was re-run unchanged.
+#
+# Plan erratum (owner-delegate ruling recorded on fdc-program-upi.1.70, ec15c2b): §32.9 says every arm-C mutant
+# "refuses 265". INV-DATA-9 assigns 214 (ConfidentialityJoinViolated) to a label below the join on sensitivity or
+# the tenant set, and 265 to the rights components; arm C follows INV-DATA-9, so 9 mutants refuse 214 and 38 refuse
+# 265. The R-11 tenant set is a label component (LaneLabel.tenants: union on join, subset in dominates).
+
+[gate]
+id = "GATE-DATA-01"
+version = 1
+milestone = "M0"
+owner = "§32.9"
+bead = "fdc-program-upi.1.70"
+clause = "arms-b-c-d"
+effect = "Blocks"
+outcome = "Passed"
+# Arm A is attested by GATE-DATA-01-arm-a.toml; arms B, C and D by this record.
+clauses_open = []
+command = "cargo run -j 1 -p xtask -- verify-firewall --matrix arm-b && cargo run -j 1 -p xtask -- verify-firewall --matrix arm-c && cargo run -j 1 -p xtask -- verify-firewall --matrix arm-d && cargo run -j 1 -p xtask -- e2e firewall-arms-bcd"
+log_path = "target/test-logs/firewall-arms-bcd.jsonl"
+arm_logs = ["target/test-logs/firewall-arm-b.jsonl", "target/test-logs/firewall-arm-c.jsonl", "target/test-logs/firewall-arm-d.jsonl"]
+matrix_digest = "a21e6c0bb8514ad646fce0a342f568d0fdc9287308c69801039b3955b3ab422d"
+arithmetic = "arm_b: classes=12 (App. F.2 R-01..R-12) x 8 sinks x 2 encodings x 2 paths = cells=384, expected = meet of each class's component rules (lane_sink_matrix rows + cited forbid tables, never a guard), observed = evaluate_flow: allowed=36, forbidden=348, escapes=0, false_refusals=0, unattributed_codes=0, forbidden_exit_7=348, refused_by_code=253:42,254:26,255:56,256:56,259:58,260:10,265:100; arm_c: drop-one mutants 0,1,2,6,4,5,5,4,5,2,6,7 = mutants=47, refused=47, by_code=214:9,265:38, passed_mutants=0, wrong_code=0, multi_guard=0, identity_controls=12/12; arm_d: fixtures=9, agree=9, refused=260:1,266:3,267:1, passed=2, routed=2, escapes=0, false_refusals=0, mismatches=0; e2e:firewall-arms-bcd steps=443/443 failed=0 digest=4e3e50a7b0e86519219872684e6b9f96da5c4fee02a7854e7072b88af41ce6d1; arm_a re-run unchanged (224 cells, 0 escapes, 0 false refusals; e2e:firewall-arm-a steps=225/225); sampling=none (every cell, mutant and fixture evaluated deterministically)"
+licenses = "ExactFixtures: the firewall's flow guards agree with the meet of every App. F.2 class's cited component rules on all 384 arm-B cells, each of the 47 drop-one mutants is refused by exactly one real derivation guard with its INV-DATA-9 code, and the nine §32.9 lineage/terms fixtures get their stated outcome. This licenses nothing about per-source terms labels (no registry row labels a source's terms yet: THC 4.14's no-export rests on 259, see audit:data-open-m0), terms drift across real pulls, an ODbL ruling, or any export (distribution stays closed, ODR-07). Arm-B forbidden steps in the e2e check the exact refusal code against the library's guard observation (the meet names a set of codes); the meet verdict and outcome are independent."

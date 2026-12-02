@@ -13,7 +13,8 @@ bead = "fdc-program-upi.1.38"
 clause = "arm-a"
 effect = "Blocks"
 outcome = "Passed"
-clauses_open = ["B", "C", "D"]
+# Arms B, C and D are attested by GATE-DATA-01-arms-bcd.toml (BD-223).
+clauses_open = []
 command = "cargo run -j 1 -p xtask -- verify-firewall --matrix arm-a && cargo run -j 1 -p xtask -- e2e firewall-arm-a"
 log_path = "target/test-logs/firewall-arm-a.jsonl"
 matrix_digest = "a21e6c0bb8514ad646fce0a342f568d0fdc9287308c69801039b3955b3ab422d"

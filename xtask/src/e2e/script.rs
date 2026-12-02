@@ -4926,6 +4926,234 @@ pub fn firewall_arm_a_e2e_script() -> Script {
     }
 }
 
+/// `registries/distribution_targets.toml`, embedded only to write arm-B step expectations.
+const DISTRIBUTION_TARGETS_TOML: &str =
+    include_str!("../../../registries/distribution_targets.toml");
+
+fn verify_firewall_argv(args: &[&str]) -> Vec<String> {
+    let mut argv = vec!["xtask".to_owned(), "verify-firewall".to_owned()];
+    argv.extend(args.iter().map(|a| (*a).to_owned()));
+    argv
+}
+
+/// Built-in `e2e:firewall-arms-bcd` script (`BD-223`, `GATE-DATA-01` arms B, C and D, §32.9).
+///
+/// - Arm B: one step per App. F.2 class x sink x encoding x path (384) runs
+///   `xtask verify-firewall --class-cell <R-nn> <sink> <encoding> <path>`. The step's verdict
+///   (`exit 0` allowed, `exit 7` forbidden; `/expected`, `/observed`) is the meet of the class's
+///   component rules (`label_classes::expected_forbidding`, cited data plus matrix lane rows),
+///   computed here without the guards; `/outcome = agree` requires the run-time guard code to be
+///   one a forbidding component names. The meet gives a set of codes, not one, so the exact
+///   `FDCARE-REF-nnn` a forbidden step must carry is the library's guard observation: that part
+///   checks only that the binary entry and the library agree.
+/// - Arm C: one step per derived drop-one mutant (47) runs `--mutant <R-nn> <component>` and
+///   expects the code INV-DATA-9 assigns to the component (`LabelComponent::expected_code`).
+/// - Arm D: one step per §32.9 fixture (9) runs `--fixture <id>` and expects the fixture's own
+///   outcome.
+/// - Three summary steps run `--matrix arm-b|arm-c|arm-d` and require each arm to pass, with the
+///   arm-B allowed count and the arm-C per-code counts computed here from the same data.
+#[must_use]
+pub fn firewall_arms_bcd_e2e_script() -> Script {
+    use fdcare_core::registry::{
+        CellVerdict, Milestone, load_distribution_targets, load_lane_sink_matrix, parse_toml,
+    };
+    use fdcare_core::rights::firewall::DistributionPolicy;
+    use fdcare_core::rights::label_classes::{
+        ARM_B_CELL_COUNT, ARM_C_PLAN_MUTANT_COUNT, LABEL_CLASSES, all_flows, arm_b_cell_id,
+        arm_c_mutant_id, component_rules, expected_forbidding, non_default_components,
+        observe_arm_b_cell,
+    };
+    use fdcare_core::rights::lineage::{ARM_D_FIXTURE_COUNT, ArmDExpected, arm_d_fixtures};
+
+    let mut steps = Vec::with_capacity(ARM_B_CELL_COUNT + ARM_C_PLAN_MUTANT_COUNT + 12);
+
+    // Arm B. A matrix or policy that does not load yields no per-cell steps; the summary step then
+    // fails loudly.
+    let matrix = parse_toml(LANE_SINK_MATRIX_TOML)
+        .ok()
+        .and_then(|doc| load_lane_sink_matrix(&doc, Milestone::M0).ok());
+    let policy = parse_toml(DISTRIBUTION_TARGETS_TOML)
+        .ok()
+        .and_then(|doc| load_distribution_targets(&doc, Milestone::M0).ok())
+        .map(|rows| DistributionPolicy::from_targets(&rows));
+    let mut expected_allowed: i128 = 0;
+    if let (Some(matrix), Some(policy)) = (&matrix, &policy) {
+        for class in &LABEL_CLASSES {
+            let rules = component_rules(class);
+            for flow in all_flows() {
+                let Ok(forbidding) = expected_forbidding(&rules, matrix, flow) else {
+                    continue;
+                };
+                let expected = if forbidding.is_empty() {
+                    expected_allowed += 1;
+                    CellVerdict::Allowed
+                } else {
+                    CellVerdict::Forbidden
+                };
+                let library_code = observe_arm_b_cell(matrix, policy, class, flow)
+                    .ok()
+                    .and_then(|r| r.observed_code);
+                let base = match (expected, library_code) {
+                    (CellVerdict::Forbidden, Some(code)) => Expect::ok()
+                        .with_exit(7)
+                        .with_refusal(RefusalCode::from_u16(code)),
+                    (CellVerdict::Forbidden, None) => Expect::ok().with_exit(7),
+                    (CellVerdict::Allowed, _) => Expect::ok(),
+                };
+                let expect = base
+                    .with_json_path("/arm", JsonValue::str("B"))
+                    .and_then(|e| e.with_json_path("/class", JsonValue::str(class.id)))
+                    .and_then(|e| e.with_json_path("/sink", JsonValue::str(flow.sink.as_str())))
+                    .and_then(|e| {
+                        e.with_json_path("/encoding", JsonValue::str(flow.encoding.as_str()))
+                    })
+                    .and_then(|e| e.with_json_path("/path", JsonValue::str(flow.path.as_str())))
+                    .and_then(|e| e.with_json_path("/expected", JsonValue::str(expected.as_str())))
+                    .and_then(|e| e.with_json_path("/observed", JsonValue::str(expected.as_str())))
+                    .and_then(|e| e.with_json_path("/outcome", JsonValue::str("agree")))
+                    .expect("firewall-arms-bcd arm-B cell expectation");
+                steps.push(Step::new(
+                    arm_b_cell_id(class.id, flow),
+                    verify_firewall_argv(&[
+                        "--class-cell",
+                        class.id,
+                        flow.sink.as_str(),
+                        flow.encoding.as_str(),
+                        flow.path.as_str(),
+                    ]),
+                    expect,
+                ));
+            }
+        }
+    }
+
+    // Arm C: mutants derived from the class labels, each with its INV-DATA-9 code.
+    let mut by_code: std::collections::BTreeMap<u16, i128> = std::collections::BTreeMap::new();
+    let mut mutants: i128 = 0;
+    for class in &LABEL_CLASSES {
+        for component in non_default_components(&class.label()) {
+            let code = component.expected_code();
+            *by_code.entry(code).or_default() += 1;
+            mutants += 1;
+            let name = component.name();
+            let expect = Expect::ok()
+                .with_exit(7)
+                .with_refusal(RefusalCode::from_u16(code))
+                .with_json_path("/arm", JsonValue::str("C"))
+                .and_then(|e| e.with_json_path("/class", JsonValue::str(class.id)))
+                .and_then(|e| e.with_json_path("/component", JsonValue::str(&name)))
+                .and_then(|e| e.with_json_path("/expected_code", JsonValue::Int(i128::from(code))))
+                .and_then(|e| e.with_json_path("/code", JsonValue::Int(i128::from(code))))
+                .and_then(|e| e.with_json_path("/outcome", JsonValue::str("refused")))
+                .expect("firewall-arms-bcd arm-C mutant expectation");
+            steps.push(Step::new(
+                arm_c_mutant_id(class.id, &component),
+                verify_firewall_argv(&["--mutant", class.id, &name]),
+                expect,
+            ));
+        }
+    }
+
+    // Arm D: the nine fixtures, each with its own §32.9 outcome.
+    for f in arm_d_fixtures() {
+        let described = f.expected.describe();
+        let base = match f.expected {
+            ArmDExpected::Refuse(code) => Expect::ok()
+                .with_exit(7)
+                .with_refusal(RefusalCode::from_u16(code))
+                .with_json_path("/code", JsonValue::Int(i128::from(code)))
+                .expect("firewall-arms-bcd arm-D refusal expectation"),
+            ArmDExpected::Pass(_) | ArmDExpected::Routed { .. } => Expect::ok(),
+        };
+        let expect = base
+            .with_json_path("/arm", JsonValue::str("D"))
+            .and_then(|e| e.with_json_path("/fixture", JsonValue::str(f.id)))
+            .and_then(|e| e.with_json_path("/expected", JsonValue::str(&described)))
+            .and_then(|e| e.with_json_path("/observed", JsonValue::str(&described)))
+            .and_then(|e| e.with_json_path("/outcome", JsonValue::str("agree")))
+            .expect("firewall-arms-bcd arm-D fixture expectation");
+        steps.push(Step::new(
+            format!("fixture-{}", f.id),
+            verify_firewall_argv(&["--fixture", f.id]),
+            expect,
+        ));
+    }
+
+    let cells = i128::try_from(ARM_B_CELL_COUNT).unwrap_or(i128::MAX);
+    let arm_b = Expect::ok()
+        .with_json_path("/gate", JsonValue::str("GATE-DATA-01"))
+        .and_then(|e| e.with_json_path("/arm", JsonValue::str("B")))
+        .and_then(|e| e.with_json_path("/cells", JsonValue::Int(cells)))
+        .and_then(|e| e.with_json_path("/expected_allowed", JsonValue::Int(expected_allowed)))
+        .and_then(|e| e.with_json_path("/observed_allowed", JsonValue::Int(expected_allowed)))
+        .and_then(|e| e.with_json_path("/escapes", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/false_refusals", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/unattributed_codes", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/lane_mismatches", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/unevaluated", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/passed", JsonValue::Bool(true)))
+        .expect("firewall-arms-bcd arm-B summary expectation")
+        .with_evidence(PathPat::Exact("firewall-arm-b.jsonl".to_owned()));
+    steps.push(Step::new(
+        "firewall-arm-b-summary",
+        verify_firewall_argv(&["--matrix", "arm-b"]),
+        arm_b,
+    ));
+
+    let plan = i128::try_from(ARM_C_PLAN_MUTANT_COUNT).unwrap_or(i128::MAX);
+    let mut arm_c = Expect::ok()
+        .with_json_path("/gate", JsonValue::str("GATE-DATA-01"))
+        .and_then(|e| e.with_json_path("/arm", JsonValue::str("C")))
+        .and_then(|e| e.with_json_path("/mutants", JsonValue::Int(mutants)))
+        .and_then(|e| e.with_json_path("/plan_mutants", JsonValue::Int(plan)))
+        .and_then(|e| e.with_json_path("/refused", JsonValue::Int(mutants)))
+        .and_then(|e| e.with_json_path("/passed_mutants", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/wrong_code", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/controls_passed", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/passed", JsonValue::Bool(true)))
+        .expect("firewall-arms-bcd arm-C summary expectation");
+    for (code, n) in &by_code {
+        arm_c = arm_c
+            .with_json_path(&format!("/observed_by_code/{code}"), JsonValue::Int(*n))
+            .expect("firewall-arms-bcd arm-C by-code expectation");
+    }
+    steps.push(Step::new(
+        "firewall-arm-c-summary",
+        verify_firewall_argv(&["--matrix", "arm-c"]),
+        arm_c.with_evidence(PathPat::Exact("firewall-arm-c.jsonl".to_owned())),
+    ));
+
+    let fixtures = i128::try_from(ARM_D_FIXTURE_COUNT).unwrap_or(i128::MAX);
+    let arm_d = Expect::ok()
+        .with_json_path("/gate", JsonValue::str("GATE-DATA-01"))
+        .and_then(|e| e.with_json_path("/arm", JsonValue::str("D")))
+        .and_then(|e| e.with_json_path("/fixtures", JsonValue::Int(fixtures)))
+        .and_then(|e| e.with_json_path("/agree", JsonValue::Int(fixtures)))
+        .and_then(|e| e.with_json_path("/escapes", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/false_refusals", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/mismatches", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/passed", JsonValue::Bool(true)))
+        .expect("firewall-arms-bcd arm-D summary expectation")
+        .with_evidence(PathPat::Exact("firewall-arm-d.jsonl".to_owned()));
+    steps.push(Step::new(
+        "firewall-arm-d-summary",
+        verify_firewall_argv(&["--matrix", "arm-d"]),
+        arm_d,
+    ));
+
+    Script {
+        name: "firewall-arms-bcd".to_owned(),
+        description: "BD-223 GATE-DATA-01 arms B, C, D: 384 label-class cells (meet vs real \
+                      guards), 47 drop-one mutants (INV-DATA-9 codes), 9 lineage/terms fixtures"
+            .to_owned(),
+        world_id: "sim-firewall-arms-bcd-001".to_owned(),
+        seed: 223,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Built-in `e2e:snapshot-day1` script (`BD-009`, `GATE-TAPE-01 (f)`, `FMT-VINTAGE-1`, `FMT-CROSS-1`):
 /// invokes the real compiled `fdcare-ingest` airlock binary inside the network-denied Sim sandbox:
 /// 1. Captures the deterministic day-1 fixture crossing (`FMT-CROSS-1`, 4 `FMT-VINTAGE-1` rows)
@@ -5390,6 +5618,7 @@ pub fn registered_scripts() -> Vec<Script> {
         cli_parity_e2e_script(),
         doctor_law_e2e_script(),
         firewall_arm_a_e2e_script(),
+        firewall_arms_bcd_e2e_script(),
         formats_freeze_e2e_script(),
         harness_selftest_script(),
         ingest_airlock_e2e_script(),

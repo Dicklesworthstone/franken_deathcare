@@ -1,4 +1,5 @@
-//! `xtask verify-firewall` — GATE-DATA-01 arm A (BD-036; plan §32.9, App. H.9).
+//! `xtask verify-firewall` — GATE-DATA-01 arms A (BD-036) and B, C, D (BD-223); plan §32.9,
+//! App. H.9.
 //!
 //! Loads `registries/lane_sink_matrix.toml` and `registries/distribution_targets.toml`, evaluates
 //! every cell through the real `fdcare_core::rights::firewall` guards, and compares each observed
@@ -12,7 +13,25 @@
 //!   false refusals, code mismatches or missing cells; `5` runner error.
 //! - `xtask verify-firewall --cell <class> <sink> <encoding> <path>` evaluates one cell and prints
 //!   the observed verdict; a refusal carries its registry code, fix text and exit (`7`).
+//! - `--matrix arm-b` (`fdcare_core::rights::label_classes`): the 12 App. F.2 classes x 8 sinks x
+//!   2 encodings x 2 paths = 384 cells; expected = the meet of each class's per-component rules
+//!   (cited data, lane rows from the matrix), observed = the real flow guards. Exit `7` on an
+//!   escape, `8` on false refusals, unattributed codes, lane mismatches or missing cells.
+//! - `--matrix arm-c`: every class's non-default components dropped one at a time (47 mutants,
+//!   derived); each mutant must refuse through the INV-DATA-9 derivation guards with the code
+//!   INV-DATA-9 assigns (`265` rights, `214` sensitivity and tenants). Exit `7` if a mutant passes,
+//!   `8` on a wrong code, a count other than 47 or a failed identity control.
+//! - `--matrix arm-d` (`fdcare_core::rights::lineage`): the nine §32.9 lineage, bundle and Overture
+//!   fixtures through the real classifier and `266`/`267`/`260` paths. Exit `7` on an escape, `8`
+//!   on any other disagreement.
+//! - Arms B-D write `firewall-arm-{b,c,d}.jsonl` exactly where arm A writes its log, print the
+//!   summary JSON on stdout and, when the arm passes, an `ok: verify-firewall arm-...` line with
+//!   the counts on stderr (stdout stays one JSON document for the e2e harness).
+//! - `--class-cell <R-nn> <sink> <encoding> <path>`, `--mutant <R-nn> <component>` and
+//!   `--fixture <id>` evaluate one arm-B cell, arm-C mutant or arm-D fixture; a refusal carries
+//!   its registry code, fix text and exit (`7`).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -22,17 +41,37 @@ use fdcare_core::registry::{
     load_distribution_targets, load_lane_sink_matrix, parse_toml,
 };
 use fdcare_core::rights::firewall::{
-    ArmAOutcome, ArmASummary, DistributionPolicy, FirewallVerdict, evaluate_arm_a,
-    observe_arm_a_cell, push_json_str,
+    ArmAOutcome, ArmASummary, DistributionPolicy, FirewallRefusal, FirewallVerdict, Flow,
+    evaluate_arm_a, observe_arm_a_cell, push_json_str,
 };
+use fdcare_core::rights::label_classes::{
+    ArmBOutcome, ArmCOutcome, evaluate_arm_b, evaluate_arm_c, label_class, observe_arm_b_cell,
+    observe_arm_c_mutant,
+};
+use fdcare_core::rights::lineage::{ArmDOutcome, arm_d_fixtures, arm_d_record, evaluate_arm_d};
 
 /// Arm-A log path relative to the repository root.
 pub const ARM_A_LOG_RELPATH: &str = "target/test-logs/firewall-arm-a.jsonl";
 /// Arm-A log file name inside an e2e sandbox world directory.
 pub const ARM_A_LOG_FILENAME: &str = "firewall-arm-a.jsonl";
+/// Arm-B log path relative to the repository root.
+pub const ARM_B_LOG_RELPATH: &str = "target/test-logs/firewall-arm-b.jsonl";
+/// Arm-B log file name inside an e2e sandbox world directory.
+pub const ARM_B_LOG_FILENAME: &str = "firewall-arm-b.jsonl";
+/// Arm-C log path relative to the repository root.
+pub const ARM_C_LOG_RELPATH: &str = "target/test-logs/firewall-arm-c.jsonl";
+/// Arm-C log file name inside an e2e sandbox world directory.
+pub const ARM_C_LOG_FILENAME: &str = "firewall-arm-c.jsonl";
+/// Arm-D log path relative to the repository root.
+pub const ARM_D_LOG_RELPATH: &str = "target/test-logs/firewall-arm-d.jsonl";
+/// Arm-D log file name inside an e2e sandbox world directory.
+pub const ARM_D_LOG_FILENAME: &str = "firewall-arm-d.jsonl";
 
-const USAGE: &str = "Usage: xtask verify-firewall --matrix arm-a [--log <path>]\n       \
-                     xtask verify-firewall --cell <class> <sink> <encoding> <path>\n";
+const USAGE: &str = "Usage: xtask verify-firewall --matrix arm-a|arm-b|arm-c|arm-d [--log <path>]\n       \
+                     xtask verify-firewall --cell <class> <sink> <encoding> <path>\n       \
+                     xtask verify-firewall --class-cell <R-nn> <sink> <encoding> <path>\n       \
+                     xtask verify-firewall --mutant <R-nn> <component>\n       \
+                     xtask verify-firewall --fixture <id>\n";
 
 /// `xtask verify-firewall …` reading `FDCARE_WORLD_DIR` for the sandbox log location.
 #[must_use]
@@ -51,28 +90,33 @@ pub fn execute_verify_firewall_in_world(
     repo_root: &Path,
     world_dir: Option<&Path>,
 ) -> (i32, String, String) {
+    let log_flag = args.windows(2).find_map(|w| {
+        if w[0] == "--log" {
+            Some(w[1].as_str())
+        } else {
+            None
+        }
+    });
     match args.first().map(String::as_str) {
         Some("--matrix") => match args.get(1).map(String::as_str) {
-            Some("arm-a") => {
-                let log_flag = args.windows(2).find_map(|w| {
-                    if w[0] == "--log" {
-                        Some(w[1].as_str())
-                    } else {
-                        None
-                    }
-                });
-                run_arm_a(repo_root, world_dir, log_flag)
-            }
+            Some("arm-a") => run_arm_a(repo_root, world_dir, log_flag),
+            Some("arm-b") => run_arm_b(repo_root, world_dir, log_flag),
+            Some("arm-c") => run_arm_c(repo_root, world_dir, log_flag),
+            Some("arm-d") => run_arm_d(repo_root, world_dir, log_flag),
             other => (
                 2,
                 String::new(),
                 format!(
-                    "verify-firewall: unsupported matrix '{}' (arm A is the 224-cell lane x sink matrix)\n{USAGE}",
+                    "verify-firewall: unsupported matrix '{}' (arm-a lane x sink, arm-b label classes, \
+                     arm-c drop-one mutants, arm-d lineage fixtures)\n{USAGE}",
                     other.unwrap_or("")
                 ),
             ),
         },
         Some("--cell") if args.len() == 5 => run_cell(repo_root, &args[1..5]),
+        Some("--class-cell") if args.len() == 5 => run_class_cell(repo_root, &args[1..5]),
+        Some("--mutant") if args.len() == 3 => run_mutant(&args[1], &args[2]),
+        Some("--fixture") if args.len() == 2 => run_fixture(&args[1]),
         _ => (2, String::new(), USAGE.to_owned()),
     }
 }
@@ -111,46 +155,15 @@ fn run_arm_a(
     };
     let report = evaluate_arm_a(&matrix, &policy);
 
-    let (log_path, log_display) = match (log_flag, world_dir) {
-        (Some(p), _) => {
-            let path = PathBuf::from(p);
-            let full = if path.is_absolute() {
-                path
-            } else {
-                repo_root.join(path)
-            };
-            (full, p.to_owned())
-        }
-        (None, Some(world)) => (
-            world.join(ARM_A_LOG_FILENAME),
-            ARM_A_LOG_FILENAME.to_owned(),
-        ),
-        (None, None) => (
-            repo_root.join(ARM_A_LOG_RELPATH),
-            ARM_A_LOG_RELPATH.to_owned(),
-        ),
-    };
-    if let Some(parent) = log_path.parent()
-        && let Err(e) = fs::create_dir_all(parent)
-    {
-        return (
-            5,
-            String::new(),
-            format!(
-                "verify-firewall runner error: mkdir {}: {e}\n",
-                parent.display()
-            ),
-        );
-    }
-    if let Err(e) = fs::write(&log_path, report.to_jsonl()) {
-        return (
-            5,
-            String::new(),
-            format!(
-                "verify-firewall runner error: write {}: {e}\n",
-                log_path.display()
-            ),
-        );
+    let (log_path, log_display) = resolve_log(
+        repo_root,
+        world_dir,
+        log_flag,
+        ARM_A_LOG_FILENAME,
+        ARM_A_LOG_RELPATH,
+    );
+    if let Err(e) = write_log(&log_path, &report.to_jsonl()) {
+        return runner_error(&e);
     }
 
     let s = report.summary;
@@ -304,6 +317,441 @@ fn run_cell(repo_root: &Path, axes: &[String]) -> (i32, String, String) {
     (exit, out + "\n", String::new())
 }
 
+/// Resolve an arm's log path: `--log` (relative to the repo root), else the e2e world directory,
+/// else `target/test-logs`. Returns the path and its display form (arm A's rule, shared).
+fn resolve_log(
+    repo_root: &Path,
+    world_dir: Option<&Path>,
+    log_flag: Option<&str>,
+    filename: &str,
+    relpath: &str,
+) -> (PathBuf, String) {
+    match (log_flag, world_dir) {
+        (Some(p), _) => {
+            let path = PathBuf::from(p);
+            let full = if path.is_absolute() {
+                path
+            } else {
+                repo_root.join(path)
+            };
+            (full, p.to_owned())
+        }
+        (None, Some(world)) => (world.join(filename), filename.to_owned()),
+        (None, None) => (repo_root.join(relpath), relpath.to_owned()),
+    }
+}
+
+/// Write `contents` to `path`, creating its directory.
+fn write_log(path: &Path, contents: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+    }
+    fs::write(path, contents).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+fn runner_error(e: &str) -> (i32, String, String) {
+    (5, String::new(), format!("verify-firewall runner error: {e}\n"))
+}
+
+fn by_code_text(map: &BTreeMap<u16, usize>) -> String {
+    map.iter()
+        .map(|(c, n)| format!("{c}:{n}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Open the summary object every arm-B/C/D run prints.
+fn summary_head(arm: &str) -> String {
+    format!("{{\"command\":\"verify-firewall\",\"gate\":\"GATE-DATA-01\",\"arm\":\"{arm}\"")
+}
+
+/// Close a summary object with its log path.
+fn summary_tail(mut out: String, log: &str) -> String {
+    out.push_str(",\"log\":");
+    push_json_str(&mut out, log);
+    out.push_str("}\n");
+    out
+}
+
+fn run_arm_b(
+    repo_root: &Path,
+    world_dir: Option<&Path>,
+    log_flag: Option<&str>,
+) -> (i32, String, String) {
+    let (matrix, policy) = match load_inputs(repo_root) {
+        Ok(v) => v,
+        Err(e) => return runner_error(&e),
+    };
+    let report = evaluate_arm_b(&matrix, &policy);
+    let (log_path, log_display) = resolve_log(
+        repo_root,
+        world_dir,
+        log_flag,
+        ARM_B_LOG_FILENAME,
+        ARM_B_LOG_RELPATH,
+    );
+    if let Err(e) = write_log(&log_path, &report.to_jsonl()) {
+        return runner_error(&e);
+    }
+    let s = &report.summary;
+    let mut head = summary_head("B");
+    s.push_fields(&mut head);
+    let stdout = summary_tail(head, &log_display);
+
+    let mut stderr = String::new();
+    for e in &report.errors {
+        stderr.push_str(&format!("GATE-DATA-01 arm B unevaluated: {e}\n"));
+    }
+    for r in report
+        .records
+        .iter()
+        .filter(|r| r.outcome != ArmBOutcome::Agree)
+    {
+        let forbidding: Vec<String> = r
+            .forbidding
+            .iter()
+            .map(|(c, code)| format!("{c}/{code}"))
+            .collect();
+        stderr.push_str(&format!(
+            "GATE-DATA-01 arm B {}: {} expected={} [{}] observed={}{}\n",
+            r.outcome.as_str(),
+            r.cell_id,
+            r.expected.as_str(),
+            forbidding.join(","),
+            r.observed.as_str(),
+            r.observed_code.map(|c| format!("/{c}")).unwrap_or_default(),
+        ));
+    }
+    for c in report.classes.iter().filter(|c| !c.lane_consistent()) {
+        stderr.push_str(&format!(
+            "GATE-DATA-01 arm B lane mismatch: {} table={} storage_lane={}\n",
+            c.class, c.table_lane, c.derived_lane
+        ));
+    }
+    let code = if s.passed() {
+        stderr.push_str(&format!(
+            "ok: verify-firewall arm-b (classes={}, cells={}, allowed={}, forbidden={}, escapes={}, \
+             false_refusals={}, unattributed_codes={}, forbidden_exit_7={}, refused_by_code={})\n",
+            s.classes,
+            s.cells,
+            s.observed_allowed,
+            s.observed_forbidden,
+            s.escapes,
+            s.false_refusals,
+            s.unattributed_codes,
+            s.forbidden_exit_7,
+            by_code_text(&s.by_code)
+        ));
+        0
+    } else if s.escapes > 0 {
+        7
+    } else {
+        8
+    };
+    if code != 0 {
+        stderr.push_str(&format!("GATE-DATA-01 arm B failed; log={log_display}\n"));
+    }
+    (code, stdout, stderr)
+}
+
+fn run_arm_c(
+    repo_root: &Path,
+    world_dir: Option<&Path>,
+    log_flag: Option<&str>,
+) -> (i32, String, String) {
+    let report = evaluate_arm_c();
+    let (log_path, log_display) = resolve_log(
+        repo_root,
+        world_dir,
+        log_flag,
+        ARM_C_LOG_FILENAME,
+        ARM_C_LOG_RELPATH,
+    );
+    if let Err(e) = write_log(&log_path, &report.to_jsonl()) {
+        return runner_error(&e);
+    }
+    let s = &report.summary;
+    let mut head = summary_head("C");
+    s.push_fields(&mut head);
+    let stdout = summary_tail(head, &log_display);
+
+    let mut stderr = String::new();
+    for m in report
+        .mutants
+        .iter()
+        .filter(|m| m.outcome != ArmCOutcome::Refused || m.fired.len() != 1)
+    {
+        stderr.push_str(&format!(
+            "GATE-DATA-01 arm C {}: {} expected={} observed={} fired={:?}\n",
+            m.outcome.as_str(),
+            m.mutant_id,
+            m.expected_code,
+            m.observed_code
+                .map_or_else(|| "pass".to_owned(), |c| c.to_string()),
+            m.fired
+        ));
+    }
+    for c in report.controls.iter().filter(|c| !c.passed) {
+        stderr.push_str(&format!(
+            "GATE-DATA-01 arm C identity control refused: {} code={:?}\n",
+            c.class, c.code
+        ));
+    }
+    if s.mutants != s.plan_mutants {
+        stderr.push_str(&format!(
+            "GATE-DATA-01 arm C derived {} mutants; the plan states {}\n",
+            s.mutants, s.plan_mutants
+        ));
+    }
+    let code = if s.passed() {
+        stderr.push_str(&format!(
+            "ok: verify-firewall arm-c (mutants={}, refused={}, by_code={}, passed_mutants={}, \
+             wrong_code={}, multi_guard={}, controls={}/{})\n",
+            s.mutants,
+            s.refused,
+            by_code_text(&s.observed_by_code),
+            s.passed_mutants,
+            s.wrong_code,
+            s.multi_guard,
+            s.controls_passed,
+            s.controls
+        ));
+        0
+    } else if s.passed_mutants > 0 {
+        7
+    } else {
+        8
+    };
+    if code != 0 {
+        stderr.push_str(&format!("GATE-DATA-01 arm C failed; log={log_display}\n"));
+    }
+    (code, stdout, stderr)
+}
+
+fn run_arm_d(
+    repo_root: &Path,
+    world_dir: Option<&Path>,
+    log_flag: Option<&str>,
+) -> (i32, String, String) {
+    let report = evaluate_arm_d();
+    let (log_path, log_display) = resolve_log(
+        repo_root,
+        world_dir,
+        log_flag,
+        ARM_D_LOG_FILENAME,
+        ARM_D_LOG_RELPATH,
+    );
+    if let Err(e) = write_log(&log_path, &report.to_jsonl()) {
+        return runner_error(&e);
+    }
+    let s = &report.summary;
+    let mut head = summary_head("D");
+    s.push_fields(&mut head);
+    let stdout = summary_tail(head, &log_display);
+
+    let mut stderr = String::new();
+    for r in report
+        .records
+        .iter()
+        .filter(|r| r.outcome != ArmDOutcome::Agree)
+    {
+        stderr.push_str(&format!(
+            "GATE-DATA-01 arm D {}: {} expected='{}' observed='{}'\n",
+            r.outcome.as_str(),
+            r.id,
+            r.expected.describe(),
+            r.observed.describe()
+        ));
+    }
+    let code = if s.passed() {
+        stderr.push_str(&format!(
+            "ok: verify-firewall arm-d (fixtures={}, agree={}, refused={}, passed={}, routed={}, \
+             escapes={}, false_refusals={}, mismatches={})\n",
+            s.fixtures,
+            s.agree,
+            by_code_text(&s.refused_by_code),
+            s.passed,
+            s.routed,
+            s.escapes,
+            s.false_refusals,
+            s.mismatches
+        ));
+        0
+    } else if s.escapes > 0 {
+        7
+    } else {
+        8
+    };
+    if code != 0 {
+        stderr.push_str(&format!("GATE-DATA-01 arm D failed; log={log_display}\n"));
+    }
+    (code, stdout, stderr)
+}
+
+/// Append the refusal fields every single-item command prints (`code`, `guard`, `refusal_code`,
+/// `refusal_name`, `refusal_fix`, `detail`, `exit`) and close the object; returns the exit.
+fn finish_with_refusal(
+    out: &mut String,
+    refusal: Option<&FirewallRefusal>,
+    locator_kind: &str,
+    locator_id: &str,
+) -> Result<i32, String> {
+    let Some(r) = refusal else {
+        out.push_str(",\"code\":null,\"guard\":null,\"refusal_code\":null,\"exit\":0}");
+        return Ok(0);
+    };
+    let raised = r
+        .raise(Locator::resource(locator_kind, locator_id))
+        .map_err(|e| format!("raise {}: {e:?}", r.code_id()))?;
+    let exit = i32::from(raised.exit().as_u8());
+    out.push_str(&format!(",\"code\":{}", r.code_u16()));
+    out.push_str(",\"guard\":");
+    push_json_str(out, r.guard);
+    out.push_str(",\"refusal_code\":");
+    push_json_str(out, &r.code_id());
+    out.push_str(",\"refusal_name\":");
+    push_json_str(out, raised.name());
+    out.push_str(",\"refusal_fix\":");
+    push_json_str(out, raised.fix_hint());
+    out.push_str(",\"detail\":");
+    push_json_str(out, &r.detail);
+    out.push_str(&format!(",\"exit\":{exit}}}"));
+    Ok(exit)
+}
+
+fn push_str_fields(out: &mut String, fields: &[(&str, &str)]) {
+    for (k, v) in fields {
+        out.push_str(&format!(",\"{k}\":"));
+        push_json_str(out, v);
+    }
+}
+
+fn run_class_cell(repo_root: &Path, axes: &[String]) -> (i32, String, String) {
+    let (Some(class), Some(sink), Some(encoding), Some(path)) = (
+        label_class(&axes[0]),
+        SinkKind::parse(&axes[1]),
+        DataEncoding::parse(&axes[2]),
+        DataPath::parse(&axes[3]),
+    ) else {
+        return (
+            2,
+            String::new(),
+            format!(
+                "verify-firewall: unknown class cell {axes:?} (class R-01..R-12; \
+                 sink fixture|fa_outbox|mcp_payload|log|error_text|agent_context|public_release|upstream_patch; \
+                 encoding raw|derived; path ingest|read)\n{USAGE}"
+            ),
+        );
+    };
+    let (matrix, policy) = match load_inputs(repo_root) {
+        Ok(v) => v,
+        Err(e) => return runner_error(&e),
+    };
+    let rec = match observe_arm_b_cell(&matrix, &policy, class, Flow::new(sink, encoding, path)) {
+        Ok(rec) => rec,
+        Err(e) => return runner_error(&e),
+    };
+    let mut out = String::from("{\"command\":\"verify-firewall\",\"arm\":\"B\",\"cell_id\":");
+    push_json_str(&mut out, &rec.cell_id);
+    push_str_fields(
+        &mut out,
+        &[
+            ("class", class.id),
+            ("sink", sink.as_str()),
+            ("encoding", encoding.as_str()),
+            ("path", path.as_str()),
+            ("expected", rec.expected.as_str()),
+            ("observed", rec.observed.as_str()),
+            ("outcome", rec.outcome.as_str()),
+        ],
+    );
+    out.push_str(",\"forbidding\":[");
+    for (i, (component, code)) in rec.forbidding.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"component\":");
+        push_json_str(&mut out, component);
+        out.push_str(&format!(",\"code\":{code}}}"));
+    }
+    out.push(']');
+    match finish_with_refusal(&mut out, rec.refusal.as_ref(), "label-class-cell", &rec.cell_id) {
+        Ok(exit) => (exit, out + "\n", String::new()),
+        Err(e) => runner_error(&e),
+    }
+}
+
+fn run_mutant(class_id: &str, component: &str) -> (i32, String, String) {
+    let Some(m) = observe_arm_c_mutant(class_id, component) else {
+        return (
+            2,
+            String::new(),
+            format!(
+                "verify-firewall: class '{class_id}' has no non-default component '{component}' \
+                 (sensitivity|tenants|obligation:<Name>|purposes|export|retention|terms)\n{USAGE}"
+            ),
+        );
+    };
+    let mut out = String::from("{\"command\":\"verify-firewall\",\"arm\":\"C\",\"mutant_id\":");
+    push_json_str(&mut out, &m.mutant_id);
+    let component_name = m.component.name();
+    push_str_fields(
+        &mut out,
+        &[
+            ("class", m.class),
+            ("component", component_name.as_str()),
+            ("catalog_value", m.catalog_value.as_str()),
+            ("dropped_to", m.dropped_to.as_str()),
+            ("outcome", m.outcome.as_str()),
+        ],
+    );
+    out.push_str(&format!(",\"expected_code\":{},\"fired\":[", m.expected_code));
+    out.push_str(
+        &m.fired
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    out.push(']');
+    match finish_with_refusal(&mut out, m.refusal.as_ref(), "label-mutant", &m.mutant_id) {
+        Ok(exit) => (exit, out + "\n", String::new()),
+        Err(e) => runner_error(&e),
+    }
+}
+
+fn run_fixture(id: &str) -> (i32, String, String) {
+    let fixtures = arm_d_fixtures();
+    let Some(f) = fixtures.iter().find(|f| f.id == id) else {
+        let ids: Vec<&str> = fixtures.iter().map(|f| f.id).collect();
+        return (
+            2,
+            String::new(),
+            format!(
+                "verify-firewall: unknown arm-D fixture '{id}' (one of {})\n{USAGE}",
+                ids.join("|")
+            ),
+        );
+    };
+    let rec = arm_d_record(f);
+    let mut out = String::from("{\"command\":\"verify-firewall\",\"arm\":\"D\",\"fixture\":");
+    push_json_str(&mut out, rec.id);
+    let expected = rec.expected.describe();
+    let observed = rec.observed.describe();
+    push_str_fields(
+        &mut out,
+        &[
+            ("expected", expected.as_str()),
+            ("observed", observed.as_str()),
+            ("outcome", rec.outcome.as_str()),
+        ],
+    );
+    match finish_with_refusal(&mut out, rec.observed.refusal(), "lineage-fixture", rec.id) {
+        Ok(exit) => (exit, out + "\n", String::new()),
+        Err(e) => runner_error(&e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +833,135 @@ mod tests {
         assert!(lines[224].contains("\"record\":\"summary\""));
     }
 
+    /// A per-test world directory under `target/test-logs` (left in place; never deleted).
+    fn unit_world(tag: &str) -> PathBuf {
+        let world = repo_root()
+            .join("target/test-logs/xtask-firewall-unit")
+            .join(format!("{tag}-{}", std::process::id()));
+        fs::create_dir_all(&world).expect("mkdir unit world");
+        world
+    }
+
+    #[test]
+    fn matrix_arm_b_passes_with_384_cells_and_prints_an_ok_line() {
+        let world = unit_world("arm-b");
+        let (code, out, err) = execute_verify_firewall_in_world(
+            &args(&["--matrix", "arm-b"]),
+            &repo_root(),
+            Some(&world),
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("\"arm\":\"B\""), "{out}");
+        assert!(out.contains("\"cells\":384"), "{out}");
+        assert!(out.contains("\"escapes\":0"), "{out}");
+        assert!(out.contains("\"false_refusals\":0"), "{out}");
+        assert!(out.contains("\"passed\":true"), "{out}");
+        assert!(out.contains("\"log\":\"firewall-arm-b.jsonl\""), "{out}");
+        assert_eq!(out.lines().count(), 1, "stdout is one JSON document");
+        assert!(err.contains("ok: verify-firewall arm-b (classes=12, cells=384"), "{err}");
+        let log = fs::read_to_string(world.join(ARM_B_LOG_FILENAME)).expect("arm-b log");
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 12 + 384 + 1);
+        assert!(lines[..12].iter().all(|l| l.contains("\"record\":\"class\"")));
+        for line in &lines[12..396] {
+            for field in ["\"class\":", "\"expected\":", "\"forbidding\":", "\"observed\":", "\"outcome\":\"agree\""] {
+                assert!(line.contains(field), "{field} missing in {line}");
+            }
+        }
+        assert!(lines[396].contains("\"record\":\"summary\""));
+    }
+
+    #[test]
+    fn matrix_arm_c_refuses_47_mutants_by_code_and_prints_an_ok_line() {
+        let world = unit_world("arm-c");
+        let (code, out, err) = execute_verify_firewall_in_world(
+            &args(&["--matrix", "arm-c"]),
+            &repo_root(),
+            Some(&world),
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("\"mutants\":47"), "{out}");
+        assert!(out.contains("\"refused\":47"), "{out}");
+        assert!(out.contains("\"passed_mutants\":0"), "{out}");
+        assert!(out.contains("\"observed_by_code\":{\"214\":9,\"265\":38}"), "{out}");
+        assert!(err.contains("ok: verify-firewall arm-c (mutants=47, refused=47, by_code=214:9,265:38"), "{err}");
+        let log = fs::read_to_string(world.join(ARM_C_LOG_FILENAME)).expect("arm-c log");
+        let mutants: Vec<&str> = log
+            .lines()
+            .filter(|l| l.contains("\"record\":\"mutant\""))
+            .collect();
+        assert_eq!(mutants.len(), 47);
+        for line in mutants {
+            for field in ["\"component\":", "\"expected_code\":", "\"code\":", "\"outcome\":\"refused\""] {
+                assert!(line.contains(field), "{field} missing in {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn matrix_arm_d_agrees_on_9_fixtures_and_prints_an_ok_line() {
+        let world = unit_world("arm-d");
+        let (code, out, err) = execute_verify_firewall_in_world(
+            &args(&["--matrix", "arm-d"]),
+            &repo_root(),
+            Some(&world),
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("\"fixtures\":9"), "{out}");
+        assert!(out.contains("\"agree\":9"), "{out}");
+        assert!(out.contains("\"refused_by_code\":{\"260\":1,\"266\":3,\"267\":1}"), "{out}");
+        assert!(err.contains("ok: verify-firewall arm-d (fixtures=9, agree=9"), "{err}");
+        let log = fs::read_to_string(world.join(ARM_D_LOG_FILENAME)).expect("arm-d log");
+        assert_eq!(log.lines().count(), 10);
+    }
+
+    #[test]
+    fn class_cell_mutant_and_fixture_print_registry_refusals() {
+        let root = repo_root();
+        let (code, out, err) = execute_verify_firewall_in_world(
+            &args(&["--class-cell", "R-04", "fixture", "raw", "read"]),
+            &root,
+            None,
+        );
+        assert_eq!(code, 7, "{err}");
+        assert!(out.contains("\"expected\":\"forbidden\""), "{out}");
+        assert!(out.contains("\"outcome\":\"agree\""), "{out}");
+        assert!(out.contains("\"refusal_fix\":"), "{out}");
+
+        let (code, out, err) = execute_verify_firewall_in_world(
+            &args(&["--class-cell", "R-01", "mcp_payload", "raw", "read"]),
+            &root,
+            None,
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("\"expected\":\"allowed\""), "{out}");
+        assert!(out.contains("\"observed\":\"allowed\""), "{out}");
+
+        let (code, out, err) =
+            execute_verify_firewall_in_world(&args(&["--mutant", "R-11", "tenants"]), &root, None);
+        assert_eq!(code, 7, "{err}");
+        assert!(out.contains("\"expected_code\":214"), "{out}");
+        assert!(out.contains("\"refusal_code\":\"FDCARE-REF-214\""), "{out}");
+        assert!(out.contains("\"guard\":\"G-LANE-TENANT-JOIN\""), "{out}");
+
+        let (code, out, err) = execute_verify_firewall_in_world(
+            &args(&["--fixture", "osm-filled-coordinates"]),
+            &root,
+            None,
+        );
+        assert_eq!(code, 7, "{err}");
+        assert!(out.contains("\"refusal_code\":\"FDCARE-REF-266\""), "{out}");
+        assert!(out.contains("\"outcome\":\"agree\""), "{out}");
+
+        let (code, out, err) = execute_verify_firewall_in_world(
+            &args(&["--fixture", "overture-addresses"]),
+            &root,
+            None,
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("\"observed\":\"route L-CORE attribution=true share_alike=false\""), "{out}");
+    }
+
     #[test]
     fn usage_errors_exit_2() {
         let root = repo_root();
@@ -402,5 +979,17 @@ mod tests {
             .0,
             2
         );
+        for bad in [
+            &["--class-cell", "R-13", "fixture", "raw", "read"][..],
+            &["--mutant", "R-01", "sensitivity"][..],
+            &["--mutant", "R-04"][..],
+            &["--fixture", "no-such-fixture"][..],
+        ] {
+            assert_eq!(
+                execute_verify_firewall_in_world(&args(bad), &root, None).0,
+                2,
+                "{bad:?}"
+            );
+        }
     }
 }

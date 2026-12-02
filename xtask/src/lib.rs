@@ -352,6 +352,10 @@ fn print_usage() {
            doctor-law-fixture <phase> BD-047 offline statute-change composition fixture\n\
            verify-firewall --matrix arm-a | --cell <class> <sink> <encoding> <path>\n\
                                   GATE-DATA-01 arm A: 224 lane x sink cells through the real guards\n\
+           verify-firewall --matrix arm-b|arm-c|arm-d | --class-cell <R-nn> <sink> <enc> <path>\n\
+                           | --mutant <R-nn> <component> | --fixture <id>\n\
+                                  GATE-DATA-01 arms B-D: 384 label-class cells, 47 drop-one mutants,\n\
+                                  9 lineage/terms fixtures through the real guards\n\
            docschema [--write]    GATE-DOCSCHEMA-01: generated plan snippets, tables, examples equal source\n\
            evidence-m0 [--write|--golden]\n\
                                   audit:evidence-bundle-m0: M0 evidence bundle and claim map (FMT-EVIDBUNDLE-1)\n\

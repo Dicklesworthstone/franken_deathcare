@@ -8,7 +8,9 @@
 //! Std-only, zero Cargo dependencies, `#![forbid(unsafe_code)]`, stable `1.100` compatible.
 //! Pure data types and canonical encodings (BD-009). BD-036 adds [`firewall`]:
 //! `storage_lane(label, shape)`, the lane × sink guard functions (one condition, one code) and the
-//! GATE-DATA-01 arm-A evaluator; still pure functions, no I/O.
+//! GATE-DATA-01 arm-A evaluator. BD-223 adds [`label_classes`] (App. F.2's twelve label classes,
+//! arms B and C) and [`lineage`] (FMT-LINEAGE-1 classification, `266`/`267`, Overture routing,
+//! arm D); still pure functions, no I/O.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -21,6 +23,8 @@ use crate::time::{CivilDate, DcInstant};
 pub mod assetbase;
 pub mod closure;
 pub mod firewall;
+pub mod label_classes;
+pub mod lineage;
 pub mod vintage;
 pub mod source_manifest;
 
