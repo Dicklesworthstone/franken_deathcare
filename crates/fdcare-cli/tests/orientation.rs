@@ -112,6 +112,36 @@ fn assert_goldens(produced: &[(&str, &[u8], &[u8])]) {
     }
 }
 
+/// Export candidates from the same real CLI and verification path as the frozen-byte test.
+/// This opt-in helper never rewrites the checked-in golden files.
+#[test]
+#[ignore = "opt-in native export of real orientation envelope candidates"]
+fn export_orientation_envelope_candidates() {
+    assert_eq!(
+        std::env::var("FDCARE_ORIENTATION_EXPORT_GOLDENS").as_deref(),
+        Ok("1"),
+        "set FDCARE_ORIENTATION_EXPORT_GOLDENS=1 for explicit candidate export"
+    );
+    let dir = sandbox("golden-export");
+    let log = dir.join("trace.jsonl");
+    let env = [("FDCARE_TRACE_LOG", log.as_path())];
+    let epoch = "1795996800";
+    let (triage_bytes, _) = run(&env, epoch, &["triage", "--json"], 4);
+    let (next_bytes, _) = run(&env, epoch, &["next", "--json"], 4);
+    let candidates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-logs/orientation-goldens");
+    fs::create_dir_all(&candidates).unwrap();
+    for (name, bytes) in [
+        ("triage.golden.json", triage_bytes.as_slice()),
+        ("next.golden.json", next_bytes.as_slice()),
+    ] {
+        fs::write(candidates.join(name), bytes).unwrap();
+        println!("ORIENTATION_GOLDEN_BEGIN {name}");
+        println!("{}", std::str::from_utf8(bytes).unwrap().trim_end());
+        println!("ORIENTATION_GOLDEN_END {name}");
+    }
+}
+
 #[test]
 fn unbound_orientation_reports_truthfully_and_matches_the_goldens() {
     let dir = sandbox("unbound");
@@ -120,7 +150,7 @@ fn unbound_orientation_reports_truthfully_and_matches_the_goldens() {
     let epoch = "1795996800";
 
     // triage: five tiers in order, every source empty with a reason, health never "healthy" for
-    // an absent sealer or unwired law pack; degraded exit 4.
+    // an absent sealer or independently unverified law pack; degraded exit 4.
     let (bytes, triage) = run(&env, epoch, &["triage", "--json"], 4);
     let (next_bytes, next) = run(&env, epoch, &["next", "--json"], 4);
     assert_goldens(&[
@@ -149,7 +179,7 @@ fn unbound_orientation_reports_truthfully_and_matches_the_goldens() {
     );
     for (component, state) in [
         ("sealer", "absent"),
-        ("law_pack", "probe_not_wired"),
+        ("law_pack", "unverified_editions"),
         ("authd", "not_admitted"),
         ("fa_bridge", "not_admitted"),
         ("mirrors", "unobservable"),

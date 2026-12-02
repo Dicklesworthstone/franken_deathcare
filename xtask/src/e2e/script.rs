@@ -2041,7 +2041,7 @@ pub fn orientation_m0_e2e_script() -> Script {
             ("/data/next_actions/0/sources/0/state", s("unavailable")),
             ("/data/next_actions/4/sources/5/id", s("due_forecasts")),
             ("/data/next_actions/4/sources/5/state", s("unavailable")),
-            ("/data/health/law_pack/state", s("probe_not_wired")),
+            ("/data/health/law_pack/state", s("unverified_editions")),
             ("/data/health/authd/state", s("not_admitted")),
             ("/data/health/fa_bridge/state", s("not_admitted")),
             ("/data/health/mirrors/state", s("unobservable")),
@@ -2070,7 +2070,9 @@ pub fn orientation_m0_e2e_script() -> Script {
         ("/status", s("degraded")),
         ("/data/doctor/overall", s("unhealthy")),
         ("/data/doctor/components/2/state", s("not_admitted")),
-        ("/data/doctor/components/8/state", s("probe_not_wired")),
+        ("/data/doctor/components/8/state", s("unverified_editions")),
+        ("/data/doctor/components/10/state", s("fixed_epoch")),
+        ("/anchor/as_of", s("2026-11-30T00:00:00Z")),
     ];
     for (ptr, name) in pointers.iter().zip(components) {
         doctor.push((ptr.as_str(), s(name)));
@@ -5749,8 +5751,18 @@ pub fn doctor_law_e2e_script() -> Script {
             .and_then(|e| e.with_json_path("/provenance", JsonValue::str("Fixture")))
             .expect("doctor-law fixture expectation")
     }
-    let healthy = Expect::ok()
+    let unverified_pack = Expect::ok()
+        .with_exit(4)
         .with_json_path("/data/doctor/component", JsonValue::str("law_pack"))
+        .and_then(|e| e.with_json_path("/data/doctor/status", JsonValue::str("degraded")))
+        .and_then(|e| e.with_json_path("/data/doctor/verification/status", JsonValue::str("degraded")))
+        .and_then(|e| e.with_json_path("/data/doctor/verification/state", JsonValue::str("unverified_editions")))
+        .and_then(|e| e.with_json_path("/data/doctor/verification/facts/assumed_editions", JsonValue::str("1")))
+        .and_then(|e| e.with_json_path("/data/doctor/verification/facts/verified_editions", JsonValue::str("0")))
+        .and_then(|e| e.with_json_path("/data/doctor/verification/facts/coverage_complete", JsonValue::Bool(true)))
+        .expect("doctor-law retains Assumed verification with complete persisted coverage");
+    let healthy = unverified_pack.clone()
+        .with_json_path("/data/doctor/source_status", JsonValue::str("healthy"))
         .and_then(|e| e.with_json_path("/data/doctor/source_checks", JsonValue::str("3")))
         .and_then(|e| e.with_json_path("/data/doctor/changed_count", JsonValue::str("0")))
         .and_then(|e| e.with_json_path("/data/doctor/missing_count", JsonValue::str("0")))
@@ -5762,9 +5774,9 @@ pub fn doctor_law_e2e_script() -> Script {
         })
         .and_then(|e| e.with_json_path("/data/doctor/changes", JsonValue::Array(Vec::new())))
         .expect("doctor-law healthy expectation");
-    let changed = Expect::ok()
-        .with_exit(4)
-        .with_json_path("/data/doctor/changed_count", JsonValue::str("1"))
+    let changed = unverified_pack
+        .with_json_path("/data/doctor/source_status", JsonValue::str("degraded"))
+        .and_then(|e| e.with_json_path("/data/doctor/changed_count", JsonValue::str("1")))
         .and_then(|e| {
             e.with_json_path(
                 "/data/doctor/changes/0/source",

@@ -151,6 +151,34 @@ fn seed(root: &Path) -> Result<(), String> {
         &root.join("doctor-law/original-edition.toml"),
         encoded.as_bytes(),
     )?;
+    // Source health and edition verification are separate facts. Supply the real catalog
+    // required by the law-pack probe while retaining this fixture's Assumed edition.
+    let registry_dir = root.join("doctor-law/registries");
+    for (name, text) in [
+        ("reserved_acts.toml", include_str!("../../registries/reserved_acts.toml")),
+        ("interlocks.toml", include_str!("../../registries/interlocks.toml")),
+        ("kernels.toml", include_str!("../../registries/kernels.toml")),
+        ("lifts.toml", include_str!("../../registries/lifts.toml")),
+    ] {
+        immutable_write(&registry_dir.join(name), text.as_bytes())?;
+    }
+    let reserved = fdcare_law::ReservedLawRegistry::from_toml(
+        include_str!("../../registries/reserved_acts.toml"),
+        include_str!("../../registries/interlocks.toml"),
+    )
+    .map_err(|error| error.to_string())?;
+    let editions = fdcare_law::EditionSet::from_editions(vec![edition])
+        .map_err(|error| error.to_string())?;
+    let coverage = fdcare_law::CoverageMap::build_from_registries(
+        &editions,
+        &reserved,
+        &mut fdcare_law::NullLawTraceSink,
+    )
+    .map_err(|error| error.to_string())?;
+    immutable_write(
+        &registry_dir.join("coverage.toml"),
+        coverage.to_canonical_toml().as_bytes(),
+    )?;
     for index in 0..3 {
         append_capture(
             root,

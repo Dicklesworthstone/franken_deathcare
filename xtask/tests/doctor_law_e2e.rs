@@ -43,9 +43,9 @@ fn doctor_law_composes_real_cli_captures_and_replays_identically() {
         assert_eq!(step.envelope_digest.len(), 64);
         assert!(!step.assertions.is_empty());
     }
-    assert_eq!(steps[1].exit_code, 0);
+    assert_eq!(steps[1].exit_code, 4);
     assert_eq!(steps[3].exit_code, 4);
-    assert_eq!(steps[5].exit_code, 0);
+    assert_eq!(steps[5].exit_code, 4);
     assert_eq!(steps[8].exit_code, 8);
     assert_eq!(steps[8].refusal_code.as_deref(), Some("FDCARE-REF-251"));
     assert!(!steps[6].evidence_paths.is_empty());

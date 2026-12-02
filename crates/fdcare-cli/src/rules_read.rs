@@ -534,8 +534,9 @@ fn coverage(
     let jurisdiction = fdcare_law::Jurisdiction::parse(required(parsed, "--jur")?)
         .map_err(|_| ReadError::usage("invalid jurisdiction slug"))?;
     let at = query_date(parsed.law_arg("--as-of"), now)?;
-    let mut keys: BTreeSet<CoverageKey> = catalog.expected_keys.iter().cloned()
+    let mut keys: BTreeSet<CoverageKey> = catalog.expected_keys.iter()
         .filter(|key| key.jurisdiction == jurisdiction && key.topic.as_str() != "reserved-acts")
+        .cloned()
         .collect();
     if keys.is_empty() {
         keys.insert(CoverageKey::new(jurisdiction.clone(), LawTopic::parse("coverage").map_err(law_error)?, "jurisdiction")

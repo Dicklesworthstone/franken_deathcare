@@ -1416,7 +1416,10 @@ fn spawn_os_process(
     // and the sandbox label is not a catalog world, so the CLI runs unbound unless a step binds
     // one explicitly. The sealer and xtask drivers still receive the label.
     if allowlisted_bin.file_stem().and_then(|s| s.to_str()) == Some("fdcare") {
-        cmd.env_remove("FDCARE_WORLD_ID");
+        // Direct CLI steps share the existing deterministic fixture date, including probes
+        // that read the clock. Operator/ingest binaries and drivers retain their own clocks.
+        cmd.env_remove("FDCARE_WORLD_ID")
+            .env("SOURCE_DATE_EPOCH", "1795996800");
     }
     if let Some(lab_path) = bins.lab {
         cmd.env("FDCARE_LAB_BIN", lab_path);

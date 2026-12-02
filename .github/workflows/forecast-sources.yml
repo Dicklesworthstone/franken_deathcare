@@ -80,6 +80,10 @@ jobs:
         env:
           FDCARE_RULES_EXPORT_GOLDENS: "1"
         run: rch exec -- cargo test --locked -p fdcare-cli --test rules_reads export_rule_envelope_candidates -- --ignored --exact --nocapture
+      - name: Export real orientation envelope candidates for review
+        env:
+          FDCARE_ORIENTATION_EXPORT_GOLDENS: "1"
+        run: rch exec -- cargo test --locked -p fdcare-cli --test orientation export_orientation_envelope_candidates -- --ignored --exact --nocapture
       - name: Verify CLI parity and envelopes
         id: parity
         run: |
