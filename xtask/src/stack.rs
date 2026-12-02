@@ -2647,13 +2647,13 @@ pub fn verify_ingest_crossing_producer(
     let JsonValue::Object(header) = header else {
         return Err(failure("crossing header is not an object"));
     };
-    if header.get("format") != Some(&JsonValue::String("FMT-CROSS-1".to_owned())) {
+    if header.get("format") != Some(&JsonValue::Str("FMT-CROSS-1".to_owned())) {
         return Err(failure("crossing header format mismatch"));
     }
     let Some(JsonValue::Object(contract)) = header.get("contract") else {
         return Err(failure("crossing contract missing"));
     };
-    let Some(JsonValue::String(producer)) = contract.get("producer") else {
+    let Some(JsonValue::Str(producer)) = contract.get("producer") else {
         return Err(failure("crossing producer missing"));
     };
     let actual = Digest32::from_hex(producer).map_err(|_| failure("invalid crossing producer"))?;
