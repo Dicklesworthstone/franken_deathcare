@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=060cd0685f19 refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=f79d300ffea1 refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
@@ -6,7 +6,7 @@ HARD RULES:
   - Every --json output is a sealed FMT-ENV-1 envelope (12 §S12 flags false).
   - Never exit 1; non-TTY never prompts, pages, or emits ANSI color.
 
-ACTIVE VERBS (28, generated from registries/verbs.toml):
+ACTIVE VERBS (31, generated from registries/verbs.toml):
   doctor           Inspect substrate, anchor separation, and changes to pinned law sources.
   capabilities     List active milestone verbs, limits, flags, exits, and reachable refusals.
   robot-docs       Render the 12 deterministic robot-docs topics generated from registries.
@@ -28,6 +28,9 @@ ACTIVE VERBS (28, generated from registries/verbs.toml):
   forecast register Register or preview a distribution for a provisioned Sim forecast slot.
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
   ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
+  rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
+  rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
+  rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
   forecast due     List unresolved registrations whose committed cutoff has passed.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
   forecast resolve Resolve a registered Sim forecast from an isolated authenticated source capture.

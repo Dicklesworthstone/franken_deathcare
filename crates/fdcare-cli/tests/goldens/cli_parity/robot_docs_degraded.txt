@@ -1,4 +1,4 @@
-fdcare robot-docs degraded (verbs_digest=060cd0685f194555305a4988ba489c8be24f147d8846a4a1bd06672ba5857c53)
+fdcare robot-docs degraded (verbs_digest=f79d300ffea1c70fddf17e89d3fbeefa42c76a4d0133347209477ff800b5f331)
 DEGRADED & RECOVERY MODES:
   exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
   exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.
@@ -14,6 +14,9 @@ ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
   tape status      Check vintage tape freshness and paused-source state.
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
   ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
+  rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
+  rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
+  rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
   cas get          Read a content-addressed object after re-verifying its BLAKE3 digest.
   cas verify       Re-verify a content-addressed object's digest, chunks and length without returning its bytes.

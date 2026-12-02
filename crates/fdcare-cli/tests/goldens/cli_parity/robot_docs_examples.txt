@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=28 verbs_digest=060cd0685f194555305a4988ba489c8be24f147d8846a4a1bd06672ba5857c53)
+fdcare robot-docs examples (active_verbs=31 verbs_digest=f79d300ffea1c70fddf17e89d3fbeefa42c76a4d0133347209477ff800b5f331)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -75,6 +75,15 @@ fdcare robot-docs examples (active_verbs=28 verbs_digest=060cd0685f194555305a498
   $ fdcare ledger verify --json
   $ fdcare ledger verify --cell CELL-TAPE --json
   avoid: omitting --json when scripting `ledger verify`
+[rules show] Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
+  $ fdcare rules show --jur US-TX --topic preneed-deposit --world sim:W1 --json
+  avoid: treating Synthetic or Assumed editions and passing KATs as independently verified law
+[rules coverage] Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
+  $ fdcare rules coverage --jur US-TX --world sim:W1 --json
+  avoid: treating Synthetic or Assumed editions and passing KATs as independently verified law
+[rules evaluate] Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
+  $ fdcare rules evaluate --edition US-TX-PRENEED-2026-SYNTH --inputs abababababababababababababababababababababababababababababababab --world sim:W1 --json
+  avoid: treating Synthetic or Assumed editions and passing KATs as independently verified law
 [forecast due] List unresolved registrations whose committed cutoff has passed.
   $ fdcare forecast due --limit 10 --json
   avoid: omitting --json when scripting `forecast due`

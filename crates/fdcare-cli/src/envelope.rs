@@ -798,6 +798,18 @@ mod tests {
                 "replay",
                 include_str!("../tests/goldens/envelopes/replay.golden.json"),
             ),
+            (
+                "rules show",
+                include_str!("../tests/goldens/envelopes/rules_show.golden.json"),
+            ),
+            (
+                "rules coverage",
+                include_str!("../tests/goldens/envelopes/rules_coverage.golden.json"),
+            ),
+            (
+                "rules evaluate",
+                include_str!("../tests/goldens/envelopes/rules_evaluate.golden.json"),
+            ),
         ] {
             let wire = fixture.strip_suffix('\n').expect("golden ends in newline");
             let env = Envelope::decode_and_verify(wire, &opts)
