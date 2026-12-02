@@ -34,6 +34,10 @@ a bound world. M0 admits Sim; Replay and Shadow retain their M1/M2 binding gates
 closed with 325. Reading a Synthetic or Assumed edition preserves that label and does not provide
 independent verification, regulatory compliance, payment authority or execution authority.
 
+An explicit `--json` before the option terminator selects sealed FMT-ENV-1 refusals even when
+a missing or duplicate value option occurs earlier. Positional text after `--` and attached
+values such as `--topic=--json` do not change the output format.
+
 - `rules show --jur J --topic T [--date YYYY-MM-DD]` resolves the governing edition, retaining
   its citations, effective interval, verification horizon, lifecycle status, kernel closure,
   aspect classifications and KAT references. The published topic `preneed` also accepts the

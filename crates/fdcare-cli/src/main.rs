@@ -284,7 +284,10 @@ const FORECAST_VALUE_FLAGS: [&str; 7] = [
 
 fn parse_raw_args(args: &[String]) -> ParsedArgs {
     let mut parsed = ParsedArgs {
-        json_mode: false,
+        // Output selection must survive an early value/duplicate-option refusal. An agent
+        // may place --json after the malformed option, but tokens after -- remain positional.
+        json_mode: args.iter().take_while(|arg| arg.as_str() != "--")
+            .any(|arg| arg == "--json"),
         help_requested: false,
         world_id: "unbound".to_owned(),
         explicit_world: None,
@@ -2270,6 +2273,46 @@ mod tests {
             },
         )
         .unwrap_or_else(|e| panic!("invalid FMT-ENV-1 envelope: {e}\nraw={raw}"))
+    }
+
+    #[test]
+    fn early_argument_failures_keep_sealed_json_regardless_of_flag_order() {
+        for args in [
+            vec!["rules", "show", "--jur", "US-TX", "--topic", "preneed", "--topic", "holding"],
+            vec!["rules", "show", "--jur", "US-TX", "--topic"],
+            vec!["rules", "show", "--topic="],
+            vec!["forecast", "register", "--author", "one", "--author", "two"],
+            vec!["forecast", "register", "--author"],
+            vec!["ledger", "verify", "--cell"],
+            vec!["triage", "--focus"],
+        ] {
+            for json_first in [false, true] {
+                let mut invocation = args.clone();
+                if json_first { invocation.insert(0, "--json"); } else { invocation.push("--json"); }
+                let result = run(&invocation);
+                assert_eq!(result.exit_code, 2, "{invocation:?}: {}", result.stderr);
+                let envelope = verify_sealed_envelope(&result.stdout);
+                assert_eq!(envelope.refusal().unwrap().code.as_u16(), 346, "{invocation:?}");
+                assert!(envelope.claims().is_empty());
+                let flags = envelope.flags().to_canonical_json();
+                assert_eq!(flags.matches(":false").count(), 12);
+                assert!(!flags.contains(":true"));
+            }
+        }
+    }
+
+    #[test]
+    fn positional_or_attached_json_text_does_not_select_json_output() {
+        for args in [
+            &["rules", "show", "--topic", "--", "--json"][..],
+            &["why", "--", "--json"][..],
+            &["rules", "show", "--topic=--json"][..],
+        ] {
+            let result = run(args);
+            assert_eq!(result.exit_code, 2, "{args:?}");
+            assert!(result.stdout.is_empty(), "{args:?}: {}", result.stdout);
+            assert!(!result.stderr.is_empty(), "{args:?}");
+        }
     }
 
     #[test]

@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use fdcare_cli::envelope::{Envelope, EnvelopeClaimRepr, JsonObject, JsonValue, VerifyOptions};
+use fdcare_cli::envelope::{
+    Envelope, EnvelopeClaimRepr, JsonObject, JsonValue, VerifyOptions, parse_json_bounded,
+};
 use fdcare_core::acts::HumanId;
 use fdcare_core::ids::{Digest32, EditionId, TenantId, WorldKind};
 use fdcare_core::kernelctl::KernelRegistry;
@@ -16,8 +18,8 @@ use fdcare_law::{
     CivilInterval, CoiDeclarationRef, CoverageGap, CoverageKey, CoverageMap, DistinctReview,
     Edition, EditionSet, EditionStatus,
     ExactParameters, Jurisdiction, LawTopic, NullLawTraceSink, ReservedLawRegistry,
-    TxPreneedEvaluation, VecLawTraceSink, VerificationState, VerifierBasis,
-    decode_fmt_edition_1, encode_fmt_edition_1,
+    TxPreneedEvaluation, VERIFIER_ROUTE_FIX_TEXT, VecLawTraceSink, VerificationState, VerifierBasis,
+    basis_kind_label, decode_fmt_edition_1, encode_fmt_edition_1,
     evaluate_tx_preneed, kat_dc_08_query,
 };
 use fdcare_ledger::cas::{
@@ -197,7 +199,7 @@ fn checked(output: &Output, exit: i32) -> Envelope {
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(exit), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
     let envelope = Envelope::decode_and_verify(stdout.trim(), &VerifyOptions { require_certificate: true, ..VerifyOptions::default() })
-        .unwrap_or_else(|error| panic!("{error}\n{stdout}"));
+        .unwrap_or_else(|error| panic!("{error}\nstdout:\n{stdout}\nstderr:\n{}", String::from_utf8_lossy(&output.stderr)));
     let flags = envelope.flags().to_canonical_json();
     assert_eq!(flags.matches(":false").count(), 12);
     assert!(!flags.contains(":true"));
@@ -421,14 +423,39 @@ fn coverage_lists_all_reserved_acts_and_deleted_rows_stay_indeterminate() {
     let input = fixture.put(&input(&["1000000"], "60000", "PurchaserStandard"));
     let before = fixture.call(&["rules", "coverage", "--jur", "US-TX", "--limit", "1"], 4);
     let data = rules(&before);
-    assert_eq!(text(data, "reserved_act_count"), "41");
-    assert_eq!(array(data, "reserved_acts").len(), 41);
-    for act in array(data, "reserved_acts") {
+    let reserved = ReservedLawRegistry::from_toml(
+        &fs::read_to_string(fixture.registry.join("reserved_acts.toml")).unwrap(),
+        &fs::read_to_string(fixture.registry.join("interlocks.toml")).unwrap(),
+    ).unwrap();
+    // Appendix J act IDs expand into jurisdiction-specific rows; retain each row's multiplicity.
+    let mut expected_reserved: Vec<_> = reserved.rows().iter().map(|act| (
+        act.id.as_str().to_owned(),
+        act.jurisdiction.as_str().to_owned(),
+        basis_kind_label(&act.basis).to_owned(),
+        act.persona.as_str().to_owned(),
+        format!("{:?}", act.legal_status),
+        act.stages.clone(),
+    )).collect();
+    let mut actual_reserved: Vec<_> = array(data, "reserved_acts").iter().map(|act| {
         let act = object(act);
         assert!(!text(act, "basis").is_empty());
         assert!(!text(act, "persona").is_empty());
         assert!(array(act, "executing_verbs").is_empty());
-    }
+        (
+            text(act, "act").to_owned(),
+            text(act, "jurisdiction").to_owned(),
+            text(act, "basis").to_owned(),
+            text(act, "persona").to_owned(),
+            text(act, "legal_status").to_owned(),
+            array(act, "stages").iter().map(|stage| stage.as_str().unwrap().to_owned()).collect::<Vec<_>>(),
+        )
+    }).collect();
+    expected_reserved.sort();
+    actual_reserved.sort();
+    assert_eq!(actual_reserved, expected_reserved);
+    assert_eq!(text(data, "reserved_act_count"), reserved.rows().len().to_string());
+    assert_eq!(array(data, "reserved_acts").len(), reserved.rows().len());
+    assert_eq!(text(data, "reserved_registry_digest"), reserved.digest().to_hex());
     for topic in array(data, "topics") { assert_eq!(text(object(topic), "verified_editions"), "0"); }
     let old_cursor = before.page().unwrap().list.as_ref().unwrap().next_cursor.clone().unwrap();
     fixture.delete_coverage_row();
@@ -494,8 +521,26 @@ fn missing_parameters_never_become_zero_or_known_numeric_claims() {
     let digest = fixture.put(&input(&["1000000"], "60000", "PurchaserStandard"));
     let envelope = fixture.evaluate(&digest, 4);
     assert_eq!(text(rules(&envelope), "status"), "Indeterminate");
-    assert_eq!(text(rules(&envelope), "reason"), "ParameterMissing");
+    assert_eq!(text(rules(&envelope), "reason"), "EditionUnverified");
+    assert_eq!(rules(&envelope).get("result"), Some(&JsonValue::Null));
     assert!(envelope.claims().is_empty());
+    let trace = fs::read_to_string(fixture.root.join("rules.jsonl")).unwrap();
+    let events: Vec<_> = trace.lines().map(|line| parse_json_bounded(line, 32_768).unwrap()).collect();
+    let kernel_events: Vec<_> = events.iter().map(object).filter(|event| {
+        event.get("step").and_then(JsonValue::as_str) == Some("evaluate_tx_preneed")
+    }).collect();
+    assert_eq!(kernel_events.len(), 1, "{trace}");
+    let event = kernel_events[0];
+    assert_eq!(text(event, "world_id"), "sim:W-rules");
+    assert_eq!(text(event, "edition_id"), EDITION);
+    assert_eq!(text(event, "digest"), text(rules(&envelope), "edition_digest"));
+    assert_eq!(text(event, "verification"), "Synthetic");
+    assert_eq!(text(event, "outcome"), "Indeterminate(EditionUnverified:missing:max_retention_rate)");
+    assert_eq!(text(event, "fix"), format!(
+        "Supply parameter 'max_retention_rate' in a cited edition or verify the edition ({VERIFIER_ROUTE_FIX_TEXT})"
+    ));
+    assert_eq!(event.get("refusal_code"), Some(&JsonValue::Null));
+    assert_eq!(event.get("exit_code"), Some(&JsonValue::Null));
 }
 
 #[test]

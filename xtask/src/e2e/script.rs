@@ -2357,7 +2357,8 @@ pub fn m0_reads_core_e2e_script() -> Script {
                 "rules-coverage",
                 expect(4, &[
                     ("/verb", s("rules coverage")),
-                    ("/data/rules/reserved_act_count", s("41")),
+                    // The persisted registry expands 41 act IDs into 50 jurisdiction/basis rows.
+                    ("/data/rules/reserved_act_count", s("50")),
                     ("/flags/regulatory_compliance_claim", JsonValue::Bool(false)),
                 ]),
             ),
