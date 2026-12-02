@@ -627,74 +627,10 @@ fn is_hex64(s: &str) -> bool {
 }
 
 fn validate_vintage_jsonl_line(line: &str, allow_n_minus_1: bool) -> Result<bool, String> {
-    let val = parse_json(line.trim()).map_err(|e| format!("FMT-VINTAGE-1 JSON parse error: {e}"))?;
-    let obj = val
-        .as_object()
-        .ok_or_else(|| "FMT-VINTAGE-1 line must be a JSON object".to_owned())?;
-    let schema = obj
-        .get("schema")
-        .and_then(JsonValue::as_str)
-        .ok_or_else(|| "FMT-VINTAGE-1 missing 'schema'".to_owned())?;
-    let format = obj
-        .get("format")
-        .and_then(JsonValue::as_str)
-        .ok_or_else(|| "FMT-VINTAGE-1 missing 'format'".to_owned())?;
-    let version = obj
-        .get("version")
-        .and_then(JsonValue::as_i128)
-        .ok_or_else(|| "FMT-VINTAGE-1 missing integer 'version'".to_owned())?;
-
-    let used_n_minus_1 = if schema == "fdcare.vintage/0"
-        && format == "FMT-VINTAGE-0"
-        && version == 0
-        && allow_n_minus_1
-    {
-        true
-    } else if schema == "fdcare.vintage/1" && format == "FMT-VINTAGE-1" && version == 1 {
-        false
-    } else {
-        return Err(format!(
-            "bad FMT-VINTAGE-1 schema={schema} format={format} version={version}"
-        ));
-    };
-
-    for key in [
-        "source_id",
-        "tape_lane",
-        "domain",
-        "lane",
-        "pull_date_utc",
-        "data_vintage",
-    ] {
-        if obj
-            .get(key)
-            .and_then(JsonValue::as_str)
-            .is_none_or(|s| s.is_empty())
-        {
-            return Err(format!("FMT-VINTAGE-1 missing non-empty string '{key}'"));
-        }
-    }
-    for hex_key in ["cas_blake3", "content_sha256", "terms_sha256"] {
-        let hex = obj
-            .get(hex_key)
-            .and_then(JsonValue::as_str)
-            .ok_or_else(|| format!("FMT-VINTAGE-1 missing '{hex_key}'"))?;
-        if !is_hex64(hex) {
-            return Err(format!("FMT-VINTAGE-1 '{hex_key}' must be 64-char hex"));
-        }
-    }
-    if obj.get("fetched_us").and_then(JsonValue::as_i128).is_none() {
-        return Err("FMT-VINTAGE-1 missing integer 'fetched_us'".to_owned());
-    }
-    for obj_key in ["rights", "access", "freshness"] {
-        if obj.get(obj_key).and_then(JsonValue::as_object).is_none() {
-            return Err(format!("FMT-VINTAGE-1 missing object '{obj_key}'"));
-        }
-    }
-    if !used_n_minus_1 && obj.get("capture_status").and_then(JsonValue::as_object).is_none() {
-        return Err("FMT-VINTAGE-1 v1 missing object 'capture_status'".to_owned());
-    }
-    Ok(used_n_minus_1)
+    use fdcare_core::rights::source_manifest::{ManifestVersion, SourceManifest};
+    let manifest = SourceManifest::from_json_line_with_compat(line, allow_n_minus_1)
+        .map_err(|error| error.to_string())?;
+    Ok(manifest.wire_version == ManifestVersion::V1)
 }
 
 fn validate_jsonl_format_payload(
@@ -764,7 +700,11 @@ fn validate_jsonl_format_payload(
                     return Err(format!("FMT-CROSS-1 contract missing '{ckey}'"));
                 }
             }
-            if contract.get("manifests").and_then(JsonValue::as_array).is_none() {
+            if contract
+                .get("manifests")
+                .and_then(JsonValue::as_array)
+                .is_none()
+            {
                 return Err("FMT-CROSS-1 contract missing 'manifests' array".to_owned());
             }
             let expected_count = hdr
@@ -835,7 +775,9 @@ pub fn validate_text_format_payload(
             if schema == "fdcare.stack_lock/0" && format == "FMT-STACK-0" && allow_n_minus_1 {
                 used_n_minus_1 = true;
             } else if schema != "fdcare.stack_lock/1" || format != "FMT-STACK-1" {
-                return Err(format!("bad stack lock meta schema={schema} format={format}"));
+                return Err(format!(
+                    "bad stack lock meta schema={schema} format={format}"
+                ));
             }
             let rows = doc
                 .get("row")
@@ -857,9 +799,15 @@ pub fn validate_text_format_payload(
             if schema == "fdcare.allowlist/0" && format == "FMT-ALLOW-0" && allow_n_minus_1 {
                 used_n_minus_1 = true;
             } else if schema != "fdcare.allowlist/1" || format != "FMT-ALLOW-1" {
-                return Err(format!("bad allowlist meta schema={schema} format={format}"));
+                return Err(format!(
+                    "bad allowlist meta schema={schema} format={format}"
+                ));
             }
-            if meta.get("active_milestone").and_then(TomlValue::as_str).is_none() {
+            if meta
+                .get("active_milestone")
+                .and_then(TomlValue::as_str)
+                .is_none()
+            {
                 return Err("FMT-ALLOW-1 requires [meta].active_milestone".to_owned());
             }
             let ms = doc
@@ -870,12 +818,18 @@ pub fn validate_text_format_payload(
                 return Err("FMT-ALLOW-1 requires >= 1 [[milestone]] row".to_owned());
             }
             for m in ms {
-                let t = m.as_table().ok_or_else(|| "milestone must be table".to_owned())?;
+                let t = m
+                    .as_table()
+                    .ok_or_else(|| "milestone must be table".to_owned())?;
                 if t.get("id").and_then(TomlValue::as_str).is_none()
                     || t.get("milestone").and_then(TomlValue::as_str).is_none()
-                    || t.get("max_main_crates").and_then(TomlValue::as_i128).is_none()
+                    || t.get("max_main_crates")
+                        .and_then(TomlValue::as_i128)
+                        .is_none()
                 {
-                    return Err("FMT-ALLOW-1 milestone missing id/milestone/max_main_crates".to_owned());
+                    return Err(
+                        "FMT-ALLOW-1 milestone missing id/milestone/max_main_crates".to_owned()
+                    );
                 }
             }
         }
@@ -893,7 +847,9 @@ pub fn validate_text_format_payload(
                 return Err("FMT-LIFT-1 requires >= 1 [[lift]] row".to_owned());
             }
             for l in lifts {
-                let t = l.as_table().ok_or_else(|| "lift must be table".to_owned())?;
+                let t = l
+                    .as_table()
+                    .ok_or_else(|| "lift must be table".to_owned())?;
                 for key in ["id", "pin", "origin", "rev", "target", "status"] {
                     if t.get(key).and_then(TomlValue::as_str).is_none() {
                         return Err(format!("FMT-LIFT-1 lift missing '{key}'"));
@@ -901,7 +857,9 @@ pub fn validate_text_format_payload(
                 }
                 let rev = t.get("rev").and_then(TomlValue::as_str).unwrap_or("");
                 if rev.len() != 40 || !rev.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Err(format!("FMT-LIFT-1 rev must be 40-char hex (P-9), got '{rev}'"));
+                    return Err(format!(
+                        "FMT-LIFT-1 rev must be 40-char hex (P-9), got '{rev}'"
+                    ));
                 }
             }
         }
@@ -920,7 +878,9 @@ pub fn validate_text_format_payload(
             }
             for a in asks {
                 let t = a.as_table().ok_or_else(|| "ask must be table".to_owned())?;
-                for key in ["id", "repo", "what", "priority", "fallback", "needed", "citation"] {
+                for key in [
+                    "id", "repo", "what", "priority", "fallback", "needed", "citation",
+                ] {
                     if t.get(key).and_then(TomlValue::as_str).is_none() {
                         return Err(format!("FMT-ASK-1 ask missing '{key}'"));
                     }
@@ -931,7 +891,9 @@ pub fn validate_text_format_payload(
             if schema == "fdcare.reserved_acts/0" && format == "FMT-RESACT-0" && allow_n_minus_1 {
                 used_n_minus_1 = true;
             } else if schema != "fdcare.reserved_acts/1" || format != "FMT-RESACT-1" {
-                return Err(format!("bad reserved_acts meta schema={schema} format={format}"));
+                return Err(format!(
+                    "bad reserved_acts meta schema={schema} format={format}"
+                ));
             }
             let acts = doc
                 .get("act")
@@ -964,7 +926,14 @@ pub fn validate_text_format_payload(
             } else if schema != "fdcare.edition/1" || format != "FMT-EDITION-1" {
                 return Err(format!("bad edition meta schema={schema} format={format}"));
             }
-            for key in ["id", "jurisdiction", "topic", "kernel", "verification", "verified_to"] {
+            for key in [
+                "id",
+                "jurisdiction",
+                "topic",
+                "kernel",
+                "verification",
+                "verified_to",
+            ] {
                 if doc.get(key).and_then(TomlValue::as_str).is_none() {
                     return Err(format!("FMT-EDITION-1 missing top-level '{key}'"));
                 }
@@ -990,7 +959,9 @@ pub fn validate_text_format_payload(
                 return Err("FMT-VERBS-1 requires >= 1 [[verb]] row".to_owned());
             }
             for v in verbs {
-                let t = v.as_table().ok_or_else(|| "verb must be table".to_owned())?;
+                let t = v
+                    .as_table()
+                    .ok_or_else(|| "verb must be table".to_owned())?;
                 for key in [
                     "id",
                     "name",
@@ -1072,10 +1043,7 @@ fn verify_text_golden_file(
         .ok_or_else(|| {
             FormatFreezeViolation::new(&row.id, "formats.text.meta", 8, "missing [format] table")
         })?;
-    let id = fmt_tbl
-        .get("id")
-        .and_then(TomlValue::as_str)
-        .unwrap_or("");
+    let id = fmt_tbl.get("id").and_then(TomlValue::as_str).unwrap_or("");
     if id != row.id {
         return Err(FormatFreezeViolation::new(
             &row.id,
@@ -1174,14 +1142,17 @@ fn verify_text_golden_file(
                 format!("vector '{vname}' missing hex"),
             )
         })?;
-        let rec_b3 = vt.get("blake3").and_then(TomlValue::as_str).ok_or_else(|| {
-            FormatFreezeViolation::new(
-                &row.id,
-                "formats.text.vector",
-                8,
-                format!("vector '{vname}' missing blake3"),
-            )
-        })?;
+        let rec_b3 = vt
+            .get("blake3")
+            .and_then(TomlValue::as_str)
+            .ok_or_else(|| {
+                FormatFreezeViolation::new(
+                    &row.id,
+                    "formats.text.vector",
+                    8,
+                    format!("vector '{vname}' missing blake3"),
+                )
+            })?;
         let raw_bytes = decode_hex_bytes(hex).map_err(|e| {
             FormatFreezeViolation::new(
                 &row.id,
@@ -1212,25 +1183,23 @@ fn verify_text_golden_file(
         })?;
         let res = validate_text_format_payload(&row.id, &payload, true);
         match (expect_ok, res) {
-            (true, Ok(used_prev)) => {
-                match vkind {
-                    "minimal" => saw_minimal = true,
-                    "typical" => saw_typical = true,
-                    "boundary" => saw_boundary = true,
-                    "n_minus_1" => {
-                        if !used_prev {
-                            return Err(FormatFreezeViolation::new(
-                                &row.id,
-                                "formats.text.n_minus_1",
-                                8,
-                                format!("vector '{vname}' did not exercise N-1 reader on {}", row.id),
-                            ));
-                        }
-                        saw_n_minus_1 = true;
+            (true, Ok(used_prev)) => match vkind {
+                "minimal" => saw_minimal = true,
+                "typical" => saw_typical = true,
+                "boundary" => saw_boundary = true,
+                "n_minus_1" => {
+                    if !used_prev {
+                        return Err(FormatFreezeViolation::new(
+                            &row.id,
+                            "formats.text.n_minus_1",
+                            8,
+                            format!("vector '{vname}' did not exercise N-1 reader on {}", row.id),
+                        ));
                     }
-                    _ => {}
+                    saw_n_minus_1 = true;
                 }
-            }
+                _ => {}
+            },
             (true, Err(err)) => {
                 return Err(FormatFreezeViolation::new(
                     &row.id,
@@ -1405,9 +1374,7 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 
 /// Verify no persisted-format crate imports types from `asupersync`, `FrankenSim`, `fsqlite`, or `FA`
 /// (`ADR-LEDGER-03`).
-pub fn check_no_sibling_persisted_types(
-    repo_root: &Path,
-) -> Result<usize, FormatFreezeViolation> {
+pub fn check_no_sibling_persisted_types(repo_root: &Path) -> Result<usize, FormatFreezeViolation> {
     let mut checked_crates = 0usize;
     for &crate_name in PERSISTED_FORMAT_CRATES {
         let cargo_path = repo_root.join("crates").join(crate_name).join("Cargo.toml");
@@ -1431,7 +1398,10 @@ pub fn check_no_sibling_persisted_types(
             if let Some(tbl) = doc.get(section).and_then(TomlValue::as_table) {
                 for dep_key in tbl.keys() {
                     let norm = dep_key.to_ascii_lowercase().replace('-', "_");
-                    if FORBIDDEN_SIBLING_CRATE_TOKENS.iter().any(|&tok| norm == tok) {
+                    if FORBIDDEN_SIBLING_CRATE_TOKENS
+                        .iter()
+                        .any(|&tok| norm == tok)
+                    {
                         return Err(FormatFreezeViolation::new(
                             crate_name,
                             "formats.sibling.persisted_dep",
@@ -1447,9 +1417,8 @@ pub fn check_no_sibling_persisted_types(
 
         let src_dir = repo_root.join("crates").join(crate_name).join("src");
         let mut rs_files = Vec::new();
-        collect_rs_files(&src_dir, &mut rs_files).map_err(|e| {
-            FormatFreezeViolation::new(crate_name, "formats.sibling.scan", 8, e)
-        })?;
+        collect_rs_files(&src_dir, &mut rs_files)
+            .map_err(|e| FormatFreezeViolation::new(crate_name, "formats.sibling.scan", 8, e))?;
         for rs_path in rs_files {
             let src = fs::read_to_string(&rs_path).map_err(|e| {
                 FormatFreezeViolation::new(
@@ -1469,8 +1438,7 @@ pub fn check_no_sibling_persisted_types(
                 for &tok in FORBIDDEN_SIBLING_CRATE_TOKENS {
                     let path_prefix = format!("{tok}::");
                     let import_hit = is_import
-                        && (lower.contains(&path_prefix)
-                            || lower.ends_with(&format!(" {tok};")));
+                        && (lower.contains(&path_prefix) || lower.ends_with(&format!(" {tok};")));
                     let direct_path_hit = lower.contains(&path_prefix);
                     if import_hit || direct_path_hit {
                         let rel_rs = rs_path.strip_prefix(repo_root).unwrap_or(&rs_path);
@@ -1525,17 +1493,17 @@ fn check_formats_manifest(
                 "manifest missing [meta]",
             )
         })?;
-    let recorded_manifest_digest = meta
-        .get("digest")
-        .and_then(TomlValue::as_str)
-        .ok_or_else(|| {
-            FormatFreezeViolation::new(
-                "golden:formats-m0",
-                "formats.manifest.digest",
-                8,
-                "manifest [meta] missing digest",
-            )
-        })?;
+    let recorded_manifest_digest =
+        meta.get("digest")
+            .and_then(TomlValue::as_str)
+            .ok_or_else(|| {
+                FormatFreezeViolation::new(
+                    "golden:formats-m0",
+                    "formats.manifest.digest",
+                    8,
+                    "manifest [meta] missing digest",
+                )
+            })?;
     let computed_manifest_digest = canonical_digest(&doc).to_hex();
     if recorded_manifest_digest != computed_manifest_digest {
         return Err(FormatFreezeViolation::new(
@@ -1765,10 +1733,7 @@ pub fn check_frozen_formats(
             ));
         }
     };
-    let bundle_map: BTreeMap<&str, _> = binary_bundles
-        .iter()
-        .map(|b| (b.format_id, b))
-        .collect();
+    let bundle_map: BTreeMap<&str, _> = binary_bundles.iter().map(|b| (b.format_id, b)).collect();
 
     let mut actual_golden_file_digests: BTreeMap<String, String> = BTreeMap::new();
     let mut registry_binary_fuzz_pairs: BTreeSet<(String, String)> = BTreeSet::new();
@@ -1824,7 +1789,10 @@ pub fn check_frozen_formats(
                                 &row.id,
                                 "formats.binary.unknown_bundle",
                                 8,
-                                format!("no live binary encoder bundle registered for '{}'", row.id),
+                                format!(
+                                    "no live binary encoder bundle registered for '{}'",
+                                    row.id
+                                ),
                             ),
                         ));
                     };
@@ -1928,7 +1896,8 @@ pub fn check_frozen_formats(
                             ));
                         }
                     }
-                    if let Err(err) = verify_pinned_golden_toml(&raw_golden, bundle, &mut ledger_sink)
+                    if let Err(err) =
+                        verify_pinned_golden_toml(&raw_golden, bundle, &mut ledger_sink)
                     {
                         return Err(finish_err(
                             &mut logs,
@@ -1996,7 +1965,10 @@ pub fn check_frozen_formats(
                                         "FMT-ENV-1",
                                         "formats.env.missing_file",
                                         8,
-                                        format!("missing FMT-ENV-1 golden {}: {e}", fpath.display()),
+                                        format!(
+                                            "missing FMT-ENV-1 golden {}: {e}",
+                                            fpath.display()
+                                        ),
                                     ),
                                 ));
                             }
@@ -2094,7 +2066,10 @@ pub fn check_frozen_formats(
                                     &row.id,
                                     "formats.text.live_invalid",
                                     8,
-                                    format!("live file '{live_rel}' failed frozen {} reader: {e}", row.id),
+                                    format!(
+                                        "live file '{live_rel}' failed frozen {} reader: {e}",
+                                        row.id
+                                    ),
                                 ),
                             ));
                         }
@@ -2314,7 +2289,9 @@ pub fn render_formats_table(repo_root: &Path) -> Result<String, FormatFreezeViol
     })?;
     let (_digest, rows, _migs) = parse_format_registry(&raw)?;
     let mut out = String::new();
-    out.push_str("ID                      | MS | STATUS  | VER | N-1 | OWNER  | BEAD       | FUZZ\n");
+    out.push_str(
+        "ID                      | MS | STATUS  | VER | N-1 | OWNER  | BEAD       | FUZZ\n",
+    );
     out.push_str("------------------------+----+---------+-----+-----+--------+------------+---------------------\n");
     for r in &rows {
         out.push_str(&format!(
@@ -2585,7 +2562,11 @@ pub fn execute_freeze_formats_subcommand(
             }
             "--log-file" => {
                 let Some(val) = args.get(i + 1) else {
-                    return (2, String::new(), "missing value for --log-file\n".to_owned());
+                    return (
+                        2,
+                        String::new(),
+                        "missing value for --log-file\n".to_owned(),
+                    );
                 };
                 let p = PathBuf::from(val);
                 log_path = Some(if p.is_absolute() {
@@ -2692,10 +2673,7 @@ mod tests {
             .map(PathBuf::from)
             .unwrap_or_else(|_| repo_root().join("target").join("tmp-formats-tests"));
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = base.join(format!(
-            "bd034-{label}-{}-{seq}",
-            std::process::id()
-        ));
+        let dir = base.join(format!("bd034-{label}-{}-{seq}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create sandbox dir");
         dir
@@ -2719,12 +2697,21 @@ mod tests {
     fn clone_repo_for_format_check(label: &str) -> PathBuf {
         let root = repo_root();
         let sb = make_temp_sandbox(label);
-        fs::copy(root.join("franken-stack.lock"), sb.join("franken-stack.lock"))
-            .expect("copy franken-stack.lock");
+        fs::copy(
+            root.join("franken-stack.lock"),
+            sb.join("franken-stack.lock"),
+        )
+        .expect("copy franken-stack.lock");
         copy_tree(&root.join("registries"), &sb.join("registries"));
-        copy_tree(&root.join("goldens").join("formats"), &sb.join("goldens").join("formats"));
+        copy_tree(
+            &root.join("goldens").join("formats"),
+            &sb.join("goldens").join("formats"),
+        );
         // Live payloads behind the frozen FMT-VINTAGE-1/FMT-CROSS-1 rows.
-        copy_tree(&root.join("data/snapshots/week1"), &sb.join("data/snapshots/week1"));
+        copy_tree(
+            &root.join("data/snapshots/week1"),
+            &sb.join("data/snapshots/week1"),
+        );
         // Live payload behind the frozen FMT-EVIDBUNDLE-1 row.
         let bundle = sb.join(crate::evidence::BUNDLE_PATH);
         fs::create_dir_all(bundle.parent().expect("bundle dir")).expect("mkdir evidence");
@@ -2742,7 +2729,10 @@ mod tests {
             )
             .expect("copy Cargo.toml");
             if PERSISTED_FORMAT_CRATES.contains(&c) {
-                copy_tree(&root.join("crates").join(c).join("src"), &dst_crate.join("src"));
+                copy_tree(
+                    &root.join("crates").join(c).join("src"),
+                    &dst_crate.join("src"),
+                );
             }
         }
         sb
@@ -2783,7 +2773,10 @@ mod tests {
         assert_eq!(report.binary_fuzz_targets_verified, 12);
         assert!(report.scalar_fixtures_verified);
         assert_eq!(report.serde_free_binary_crates, BINARY_FORMAT_CRATES.len());
-        assert_eq!(report.sibling_type_free_crates, PERSISTED_FORMAT_CRATES.len());
+        assert_eq!(
+            report.sibling_type_free_crates,
+            PERSISTED_FORMAT_CRATES.len()
+        );
         assert!(
             !report.pending_m0_formats.is_empty(),
             "pending M0 list must name later M0 beads"

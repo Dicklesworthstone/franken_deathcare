@@ -341,6 +341,8 @@ mod tests {
 
     fn manifest(payload: &[u8], fetched_us: i64, vintage: &str, terms: &str) -> SourceManifest {
         SourceManifest {
+            wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+            resolver: None,
             source_id: "2.04".to_owned(),
             tape_lane: "cpi-segd02".to_owned(),
             domain: "prices-labour".to_owned(),

@@ -136,6 +136,8 @@ impl Fixture {
         let content_digest = Digest32::blake3(&content);
         let terms_digest = Digest32::blake3(&terms);
         let manifest = SourceManifest {
+            wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+            content_len: Some(content.len() as u64),
             source_id: binding.source_id.clone(),
             resolver_lane: binding.lane.clone(),
             adapter: ADAPTER_ID.into(),
@@ -418,6 +420,7 @@ fn update_capture(fixture: &mut Fixture, content: Vec<u8>) {
     fixture.manifest.data_vintage = binding.data_vintage.clone();
     fixture.manifest.max_age_seconds = policy.max_age_seconds;
     fixture.manifest.lane = policy.licence_lane;
+    fixture.manifest.content_len = Some(fixture.content.len() as u64);
     fixture.manifest.content_digest = Digest32::blake3(&fixture.content);
     fixture.manifest.content_sha256 = Sha256::digest(&fixture.content);
     fixture.manifest.rights = policy.rights(
@@ -611,4 +614,65 @@ fn issuer_sources_with_the_same_lane_and_publisher_vintage_keep_distinct_first_c
             .entry_id,
         second.tape_entry_id
     );
+}
+
+#[test]
+fn native_capture_codec_resolves_and_reopens_with_the_shared_manifest_identity() {
+    let mut f = Fixture::new("301250000,observed", false);
+    let capture = f.manifest.to_capture_manifest().unwrap();
+    let bytes = format!("{}\n", capture.to_canonical_json()).into_bytes();
+    let digest = capture.canonical_digest();
+    assert_eq!(digest, Digest32::blake3(&bytes));
+    let result = resolve_source_snapshot(
+        &mut f.store,
+        &mut f.forecast_writer,
+        &mut f.tape_writer,
+        &f.primary,
+        &f.binding,
+        SourceSnapshot {
+            manifest: &bytes,
+            content: &f.content,
+            terms: &f.terms,
+        },
+        instant(121),
+        record_time(121),
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    assert_eq!(result.kind, ResolutionKind::First);
+    assert_eq!(result.proper_loss_ppm, Some(720_000));
+    f.restart(1);
+    let replay = reopen_source_assessment(
+        &f.store,
+        WorldKind::Sim,
+        f.binding.digest().unwrap(),
+        digest,
+    )
+    .unwrap();
+    assert_eq!(replay.category, Some(1));
+    assert_eq!(replay.manifest.digest().unwrap(), digest);
+}
+
+#[test]
+fn legacy_aggregate_capture_reopens_without_rewriting_its_proof() {
+    let mut f = Fixture::new("301250000,observed", false);
+    f.manifest.wire_version = fdcare_core::rights::source_manifest::ManifestVersion::V1;
+    f.manifest.content_len = None;
+    let original_bytes = f.manifest.to_canonical_bytes().unwrap();
+    let original_digest = Digest32::blake3(&original_bytes);
+    let primary = f.primary.clone();
+    f.resolve(&primary, 121).unwrap();
+    f.restart(1);
+    let replay = reopen_source_assessment(
+        &f.store,
+        WorldKind::Sim,
+        f.binding.digest().unwrap(),
+        original_digest,
+    )
+    .unwrap();
+    assert_eq!(
+        replay.manifest.to_canonical_bytes().unwrap(),
+        original_bytes
+    );
+    assert_eq!(replay.manifest.digest().unwrap(), original_digest);
 }

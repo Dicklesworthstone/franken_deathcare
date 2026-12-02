@@ -10,7 +10,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "f739718e5fe814561bc6b838fe4f58469a61a19317c904dc5f16e297ab9f7d38"
+digest = "9e09c8362ea5d81af5d99bc9b862e357c8051929cc228c4a1d0c310957c57280"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -427,20 +427,20 @@ golden_digests = [
 id = "FMT-VINTAGE-1"
 owner_section = "§32.4"
 owning_bead = "BD-009"
-version = "1"
-n_minus_1_version = "0"
+version = "2"
+n_minus_1_version = "1"
 codec = "text-jsonl-strict"
 serde_permitted = true
 freeze_status = "frozen"
 status = "active"
 milestone = "M0"
-decoder_crate = "fdcare-ingest"
-decoder_module = "fdcare_ingest::vintage"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights::source_manifest"
 fuzz_target = ""
-schema_digest = "b18472fc8b91b0459f4a6b005f907f1387db9a66a1eaac5a9d5bc2df73274bdd"
+schema_digest = "d93b3fc3c1710538ff80c3a1234e2c03273f39747a13b61d45bab9c7228d9320"
 golden_path = "goldens/formats/FMT-VINTAGE-1.golden.toml"
 golden_digests = [
-    "FMT-VINTAGE-1.golden.toml:4b02f91b1b043eafcbb2b5795ec0b996f4ce304fee8e2de2babec989ddf45e34",
+    "FMT-VINTAGE-1.golden.toml:031308a0c28b9764387cf34da6af790a808c9387e21caa1240b2fa850e1170e3",
 ]
 
 [[format]]
@@ -460,7 +460,7 @@ fuzz_target = ""
 schema_digest = "d97105a74318bf0eac206081577143b4008a8541080b439ebb704d147390eaac"
 golden_path = "goldens/formats/FMT-CROSS-1.golden.toml"
 golden_digests = [
-    "FMT-CROSS-1.golden.toml:f6ff294149c6c1fbefe8f28f2bddda438f9f42f52994457f7b63c6497aef39dd",
+    "FMT-CROSS-1.golden.toml:531886b0c2964a0b54b389386a417a1cc05c6e63126f6a6f5916944a276410ae",
 ]
 
 [[format]]
@@ -1116,3 +1116,15 @@ n_minus_1_reader_verified = true
 status = "active"
 milestone = "M0"
 note = "BD-031 SegmentHeader v2 epoch/rotation framing; v1 segments remain untouched and readable via N-1 reader"
+
+[[migration]]
+id = "MIG-FMT-VINTAGE-1-V1-TO-V2"
+format_id = "FMT-VINTAGE-1"
+from_version = "1"
+to_version = "2"
+writes_new_segment = true
+preserves_historic_bytes = true
+n_minus_1_reader_verified = true
+status = "active"
+milestone = "M0"
+note = "fdc-4p59: shared S0 codec binds resolver evidence and operator-provided capture provenance; v2 captures use new CAS identities. Native v1 and legacy aggregate v1 retain exact original bytes and identities. The original v1 golden is retained in goldens/formats/archive/FMT-VINTAGE-1.v1.golden.toml (BLAKE3 4b02f91b1b043eafcbb2b5795ec0b996f4ce304fee8e2de2babec989ddf45e34)."

@@ -58,6 +58,19 @@ fn executable_retains_first_capture_after_restart_and_refuses_terms_drift() {
     .unwrap();
     assert_eq!(Digest32::blake3(&manifest_bytes).to_hex(), first.trim());
     let manifest = SourceManifest::decode_canonical(&manifest_bytes).unwrap();
+    let shared = fdcare_core::rights::source_manifest::SourceManifest::from_json_line(
+        std::str::from_utf8(&manifest_bytes).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        shared.wire_version,
+        fdcare_core::rights::source_manifest::ManifestVersion::V2
+    );
+    assert_eq!(shared.canonical_digest(), manifest.digest().unwrap());
+    assert!(matches!(shared.capture_status,
+        fdcare_core::rights::source_manifest::CaptureStatus::OperatorProvided { byte_len }
+        if byte_len == original.len() as u64));
+
     let held = fs::read(root.join("objects").join(manifest.content_digest.to_hex())).unwrap();
     assert_eq!(held, original.as_bytes());
     assert_eq!(manifest.verify_content(&held, terms).unwrap().len(), 1);

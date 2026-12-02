@@ -145,13 +145,17 @@
       `MonthlyBatchPending`, `Stale { silent_days }`), `AccessState` (all 9 §13.4 variants), `AcquisitionId`,
       `SourceEditionId`, `ReliabilityRule`, `NotShownReason`, `CellStatus`, `RateCell` (exact micros per 100k),
       `CodingVersion`, `CellKey`, `WonderCell` (carries `CountCell`, signed `revision`, canonical BLAKE3 `digest`).
-    - `rights::vintage` provides canonical `SourceManifest` (`FMT-VINTAGE-1`, version 1), source-derived public
+    - `rights::source_manifest` owns the single current `FMT-VINTAGE-1` version 2 codec shared by both closures.
+      Native captures and the operator aggregate profile retain complete rights, typed access/freshness, capture
+      provenance and optional frozen resolver metadata. Version 2 hashes exact JSONL including LF; archived
+      BD-009 version 1 retains its original no-LF identity. Strict readers reject unknown/duplicate fields.
+    - `rights::vintage` provides the admitted aggregate profile of that codec, source-derived public
       rights/lanes, `capture_key`, strict aggregate CSV `SourceObservation` decoding, and exact SHA-256 plus
       BLAKE3 authentication for content and terms. `ids::Sha256::digest` is a std-only FIPS 180-4 checksum helper;
       BLAKE3 remains the CAS identity. The `aggregate-measurements-v1` adapter carries typed integer microunits
       and valueless suppressed/withdrawn/source-gone states; no outcome category is supplied by ingest.
       WONDER measurements denote counts and require integral observed counts at least ten or valueless suppression;
-      counts 0–9, negatives and fractional counts refuse 255. Rates require a separate support-count adapter. Its complete
+      counts 1–9, negatives and fractional counts refuse 255; released zero remains observed. Rates require a separate support-count adapter. Its complete
       suppression/no-reidentification/attribution obligations survive canonical reconstruction. Public source
       admission is a fixed subset; T2 never downgrades to public. Source/domain errors 250/252 exit3, corrupt
       crossings251 exit8, and safety/rights255/265 exit7.

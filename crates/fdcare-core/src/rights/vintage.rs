@@ -1,11 +1,9 @@
-//! Canonical, bounded operator aggregate crossings shared by ingest and main.
+//! Bounded operator aggregate profile of the shared FMT-VINTAGE-1 capture codec.
 //!
-//! `FMT-VINTAGE-1` is one canonical JSON line. Integer fields are decimal JSON
-//! integers, optional fields are `null`, and `rights_canonical` is the complete
-//! S0 rights encoding in lowercase hex. Decoding reconstructs the admitted
-//! public-source rights and compares the entire canonical document; it cannot
-//! silently drop an obligation. Raw measurement CSV bytes retain both SHA-256
-//! publisher checksums and BLAKE3 CAS identities.
+//! Current captures use `rights::source_manifest` version 2, including the complete
+//! rights lattice, operator-provided provenance and frozen resolver metadata. The
+//! pre-unification flat aggregate v1 codec is retained only for reading/replaying
+//! archived proofs; its exact bytes and SHA-256/BLAKE3 identities are preserved.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -14,7 +12,9 @@ use crate::count::CountCell;
 use crate::ids::{Digest32, Sha256};
 use crate::time::{CivilDate, DcInstant};
 
-use super::{LicenceLane, LicenceObligation, SourceRights};
+pub use super::source_manifest::ManifestVersion;
+use super::source_manifest::{CaptureStatus, ResolverMetadata, SourceManifest as CaptureManifest};
+use super::{AcquisitionId, LicenceLane, LicenceObligation, SourceEditionId, SourceRights};
 
 pub const ADAPTER_ID: &str = "aggregate-measurements-v1";
 pub const MAX_MANIFEST_BYTES: usize = 16 * 1024;
@@ -188,6 +188,9 @@ pub fn capture_key(source_id: &str, resolver_lane: &str, data_vintage: &str) -> 
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceManifest {
+    pub wire_version: ManifestVersion,
+    /// Present in v2; the old aggregate schema did not record byte length.
+    pub content_len: Option<u64>,
     pub source_id: String,
     pub resolver_lane: String,
     pub adapter: String,
@@ -218,6 +221,12 @@ impl SourceManifest {
 
     pub fn validate(&self) -> Result<(), VintageError> {
         let policy = source_policy(&self.source_id, &self.resolver_lane)?;
+        if !matches!(
+            (self.wire_version, self.content_len),
+            (ManifestVersion::V1, None) | (ManifestVersion::V2, Some(0..=16_777_216))
+        ) {
+            return Err(invalid());
+        }
         if self.adapter != ADAPTER_ID
             || !valid_identifier(&self.data_vintage)
             || self
@@ -282,8 +291,121 @@ impl SourceManifest {
         Ok(())
     }
 
-    /// Serialize one JSON line in a fixed field order; no whitespace or aliases.
+    /// The shared capture codec is the only writer for current FMT-VINTAGE-1.
     pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, VintageError> {
+        self.validate()?;
+        if self.wire_version == ManifestVersion::V1 {
+            return self.to_legacy_bytes();
+        }
+        let capture = self.to_capture_manifest()?;
+        let mut bytes = capture.to_canonical_json().into_bytes();
+        bytes.push(b'\n');
+        if bytes.len() > MAX_MANIFEST_BYTES {
+            return Err(invalid());
+        }
+        Ok(bytes)
+    }
+
+    /// Lossless current-schema view, also consumed by native snapshot history readers.
+    pub fn to_capture_manifest(&self) -> Result<CaptureManifest, VintageError> {
+        self.validate()?;
+        if self.wire_version != ManifestVersion::V2 {
+            return Err(invalid());
+        }
+        Ok(CaptureManifest {
+            wire_version: ManifestVersion::V2,
+            resolver: Some(ResolverMetadata {
+                adapter: self.adapter.clone(),
+                endpoint_url: self.endpoint_url.clone(),
+                release_available_lo: self.release_available_lo,
+                terms_blake3: self.terms_digest,
+                max_age_seconds: self.max_age_seconds,
+            }),
+            source_id: self.source_id.clone(),
+            tape_lane: self.resolver_lane.clone(),
+            domain: source_domain(&self.source_id)?.into(),
+            lane: self.lane,
+            pull_date_utc: self.pull_date_utc,
+            fetched: self.fetched,
+            data_vintage: self.data_vintage.clone(),
+            pop_vintage: self.pop_vintage.clone(),
+            cas_blake3: self.content_digest,
+            content_sha256: self.content_sha256,
+            terms_sha256: self.terms_sha256,
+            rights: self.rights.clone(),
+            edition: self
+                .edition
+                .as_ref()
+                .map(|edition| {
+                    SourceEditionId::new(&self.source_id, edition).map_err(|_| invalid())
+                })
+                .transpose()?,
+            access: self.access.clone(),
+            acquisition: self
+                .acquisition
+                .as_ref()
+                .map(|id| AcquisitionId::parse(id).map_err(|_| invalid()))
+                .transpose()?,
+            pii_stripped_attestation: self.pii_stripped_attestation,
+            freshness: self.freshness,
+            capture_status: CaptureStatus::OperatorProvided {
+                byte_len: self.content_len.ok_or_else(invalid)?,
+            },
+        })
+    }
+
+    /// Restrict a generic capture to this admitted resolver profile without guessing evidence.
+    pub fn from_capture_manifest(capture: CaptureManifest) -> Result<Self, VintageError> {
+        let metadata = capture.resolver.as_ref().ok_or_else(|| {
+            VintageError::new(
+                250,
+                "source capture has no frozen aggregate resolver metadata",
+            )
+        })?;
+        let byte_len = match capture.capture_status {
+            CaptureStatus::OperatorProvided { byte_len } => byte_len,
+            _ => return Err(invalid()),
+        };
+        if capture.wire_version != ManifestVersion::V2
+            || capture.domain != source_domain(&capture.source_id)?
+            || capture
+                .edition
+                .as_ref()
+                .is_some_and(|edition| edition.source != capture.source_id)
+        {
+            return Err(invalid());
+        }
+        let manifest = Self {
+            wire_version: ManifestVersion::V2,
+            content_len: Some(byte_len),
+            source_id: capture.source_id,
+            resolver_lane: capture.tape_lane,
+            adapter: metadata.adapter.clone(),
+            endpoint_url: metadata.endpoint_url.clone(),
+            fetched: capture.fetched,
+            release_available_lo: metadata.release_available_lo,
+            pull_date_utc: capture.pull_date_utc,
+            data_vintage: capture.data_vintage,
+            pop_vintage: capture.pop_vintage,
+            content_digest: capture.cas_blake3,
+            terms_digest: metadata.terms_blake3,
+            content_sha256: capture.content_sha256,
+            terms_sha256: capture.terms_sha256,
+            rights: capture.rights,
+            lane: capture.lane,
+            edition: capture.edition.map(|edition| edition.edition),
+            access: capture.access,
+            acquisition: capture.acquisition.map(|id| id.as_str().to_owned()),
+            pii_stripped_attestation: capture.pii_stripped_attestation,
+            freshness: capture.freshness,
+            max_age_seconds: metadata.max_age_seconds,
+        };
+        manifest.validate()?;
+        Ok(manifest)
+    }
+
+    /// Retained strictly for reading/replaying archived pre-unification aggregate proofs.
+    fn to_legacy_bytes(&self) -> Result<Vec<u8>, VintageError> {
         self.validate()?;
         let mut values = BTreeMap::new();
         let mut text = |key, value: String| {
@@ -372,6 +494,24 @@ impl SourceManifest {
     /// Reject duplicate/unknown fields, alternate scalar encodings, unknown
     /// obligations, trailing records and any byte sequence not emitted above.
     pub fn decode_canonical(input: &[u8]) -> Result<Self, VintageError> {
+        if input.len() > MAX_MANIFEST_BYTES || !input.ends_with(b"\n") {
+            return Err(invalid());
+        }
+        let text = std::str::from_utf8(input).map_err(|_| invalid())?;
+        let parsed = super::source_manifest::wire::parse_json(text).map_err(|_| invalid())?;
+        let fields = parsed.as_object().ok_or_else(invalid)?;
+        if fields.contains_key("schema") {
+            let capture = CaptureManifest::from_json_line(text).map_err(|_| invalid())?;
+            let manifest = Self::from_capture_manifest(capture)?;
+            if manifest.to_canonical_bytes()? != input {
+                return Err(invalid());
+            }
+            return Ok(manifest);
+        }
+        Self::decode_legacy(input)
+    }
+
+    fn decode_legacy(input: &[u8]) -> Result<Self, VintageError> {
         let fields = parse_json(input)?;
         let required = |key| match fields.get(key) {
             Some(JsonValue::Text(s)) => Ok(s.as_str()),
@@ -409,6 +549,8 @@ impl SourceManifest {
             _ => return Err(invalid()),
         };
         let manifest = Self {
+            wire_version: ManifestVersion::V1,
+            content_len: None,
             source_id,
             resolver_lane,
             adapter: required("adapter")?.into(),
@@ -461,7 +603,10 @@ impl SourceManifest {
         terms: &[u8],
     ) -> Result<Vec<SourceObservation>, VintageError> {
         self.validate()?;
-        if content.len() > MAX_CONTENT_BYTES
+        if self
+            .content_len
+            .is_some_and(|length| length != content.len() as u64)
+            || content.len() > MAX_CONTENT_BYTES
             || terms.is_empty()
             || terms.len() > MAX_TERMS_BYTES
             || Digest32::blake3(content) != self.content_digest
@@ -699,6 +844,17 @@ fn take_json_string(input: &str) -> Result<(&str, &str), VintageError> {
     Ok((field, &value[end + 1..]))
 }
 
+fn source_domain(source_id: &str) -> Result<&'static str, VintageError> {
+    match source_id {
+        "1.01" => Ok("us-mortality-final"),
+        "1.02" => Ok("us-mortality-live"),
+        "1.22" => Ok("ca-mortality-live"),
+        "2.04" => Ok("prices-labour"),
+        "7.02" | "7.03" => Ok("public-operators"),
+        _ => Err(invalid()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -713,6 +869,8 @@ mod tests {
         let fetched = DcInstant::from_micros(1_800_000_000_000_000);
         (
             SourceManifest {
+                wire_version: ManifestVersion::V2,
+                content_len: Some(data.len() as u64),
                 source_id: "2.04".into(),
                 resolver_lane: "cpi-segd02".into(),
                 adapter: ADAPTER_ID.into(),
@@ -741,6 +899,96 @@ mod tests {
             data,
             terms,
         )
+    }
+
+    #[test]
+    fn current_capture_and_aggregate_profiles_have_one_codec_and_identity() {
+        let (manifest, data, terms) = example();
+        let capture = manifest.to_capture_manifest().unwrap();
+        let bytes = manifest.to_canonical_bytes().unwrap();
+        assert_eq!(
+            bytes,
+            format!("{}\n", capture.to_canonical_json()).as_bytes()
+        );
+        assert_eq!(manifest.digest().unwrap(), capture.canonical_digest());
+        assert_eq!(
+            CaptureManifest::from_json_line(std::str::from_utf8(&bytes).unwrap()).unwrap(),
+            capture
+        );
+        assert!(
+            matches!(capture.capture_status, CaptureStatus::OperatorProvided { byte_len } if byte_len == data.len() as u64)
+        );
+        assert_eq!(
+            SourceManifest::from_capture_manifest(capture).unwrap(),
+            manifest
+        );
+        assert!(manifest.verify_content(&data, &terms).is_ok());
+    }
+
+    #[test]
+    fn legacy_aggregate_reader_preserves_original_bytes_and_identity() {
+        let (mut manifest, data, terms) = example();
+        manifest.wire_version = ManifestVersion::V1;
+        manifest.content_len = None;
+        let bytes = manifest.to_legacy_bytes().unwrap();
+        let decoded = SourceManifest::decode_canonical(&bytes).unwrap();
+        assert_eq!(decoded, manifest);
+        assert_eq!(decoded.to_canonical_bytes().unwrap(), bytes);
+        assert_eq!(decoded.digest().unwrap(), Digest32::blake3(&bytes));
+        assert!(decoded.verify_content(&data, &terms).is_ok());
+        assert!(decoded.to_capture_manifest().is_err());
+    }
+
+    #[test]
+    fn raw_capture_without_resolution_metadata_remains_readable_without_inventing_it() {
+        let line = include_str!("../../../../data/snapshots/week1/week1_rows.jsonl")
+            .lines()
+            .next()
+            .unwrap();
+        let capture = CaptureManifest::from_json_line(line).unwrap();
+        assert_eq!(
+            capture.canonical_digest(),
+            Digest32::blake3(line.as_bytes())
+        );
+        assert_eq!(
+            SourceManifest::from_capture_manifest(capture)
+                .unwrap_err()
+                .code(),
+            250
+        );
+    }
+
+    #[test]
+    fn current_capture_refuses_lost_metadata_and_mismatched_declared_bytes() {
+        let (manifest, data, terms) = example();
+        let mut capture = manifest.to_capture_manifest().unwrap();
+        capture.resolver = None;
+        assert_eq!(
+            SourceManifest::from_capture_manifest(capture)
+                .unwrap_err()
+                .code(),
+            250
+        );
+        let mut wrong_length = manifest.clone();
+        wrong_length.content_len = Some(data.len() as u64 + 1);
+        assert_eq!(
+            wrong_length
+                .verify_content(&data, &terms)
+                .unwrap_err()
+                .code(),
+            251
+        );
+        let mut capture = manifest.to_capture_manifest().unwrap();
+        capture
+            .rights
+            .obligations
+            .insert(LicenceObligation::NoRedistribution);
+        assert_eq!(
+            SourceManifest::from_capture_manifest(capture)
+                .unwrap_err()
+                .code(),
+            265
+        );
     }
 
     #[test]
@@ -777,7 +1025,7 @@ mod tests {
         );
         let alternate = String::from_utf8(bytes.clone())
             .unwrap()
-            .replace("\"version\":1", "\"version\":01");
+            .replace("\"version\":2", "\"version\":02");
         assert!(SourceManifest::decode_canonical(alternate.as_bytes()).is_err());
         let duplicate = String::from_utf8(bytes)
             .unwrap()
@@ -916,6 +1164,7 @@ mod tests {
             ("deaths.provisional.residence", "", "suppressed", true),
         ] {
             let data = format!("{OBSERVATION_HEADER}\nq,s,{measurand},US,30,{value},{status}\n");
+            manifest.content_len = Some(data.len() as u64);
             manifest.content_digest = Digest32::blake3(data.as_bytes());
             manifest.content_sha256 = Sha256::digest(data.as_bytes());
             manifest.rights = policy.rights(manifest.content_digest, manifest.terms_digest);

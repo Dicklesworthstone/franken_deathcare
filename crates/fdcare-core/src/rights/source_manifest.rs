@@ -16,13 +16,15 @@ use wire::*;
 
 /// Canonical format id for `SourceManifest` JSONL rows (§32.4, App. K.2).
 pub const FMT_VINTAGE_1_ID: &str = "FMT-VINTAGE-1";
-/// Canonical schema tag for `FMT-VINTAGE-1` v1.
-pub const FMT_VINTAGE_1_SCHEMA: &str = "fdcare.vintage/1";
-/// N-1 schema tag accepted by the `FMT-VINTAGE-1` reader (`ADR-LEDGER-03`).
+/// Current schema tag for `FMT-VINTAGE-1` version 2.
+pub const FMT_VINTAGE_1_SCHEMA: &str = "fdcare.vintage/2";
+/// Previous capture schema retained byte-for-byte for archived proofs.
+pub const FMT_VINTAGE_PREVIOUS_SCHEMA: &str = "fdcare.vintage/1";
+/// Older bootstrap schema retained by the explicit compatibility reader.
 pub const FMT_VINTAGE_0_SCHEMA: &str = "fdcare.vintage/0";
 
 /// Canonical schema signature hashed into `registries/formats.toml` for `FMT-VINTAGE-1`.
-pub const FMT_VINTAGE_1_SCHEMA_SIGNATURE: &str = "FMT-VINTAGE-1|v1|text-jsonl-strict|schema=fdcare.vintage/1|fields=access,acquisition,capture_status,cas_blake3,content_sha256,data_vintage,domain,edition,fetched_us,format,freshness,lane,pii_stripped_attestation,pop_vintage,pull_date_utc,rights,schema,source_id,tape_lane,terms_sha256,version";
+pub const FMT_VINTAGE_1_SCHEMA_SIGNATURE: &str = "FMT-VINTAGE-1|v2|text-jsonl-strict|schema=fdcare.vintage/2|identity=jsonl-with-lf|fields=access,acquisition,capture_status,cas_blake3,content_sha256,data_vintage,domain,edition,fetched_us,format,freshness,lane,pii_stripped_attestation,pop_vintage,pull_date_utc,resolver,rights,schema,source_id,tape_lane,terms_sha256,version";
 
 /// Structured snapshotter refusal with exact catalogue code, exit family, and fix hint.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -249,6 +251,26 @@ impl std::error::Error for SnapshotRefusal {}
 // CaptureStatus, SourceManifest (`FMT-VINTAGE-1`), CrossingManifest (`FMT-CROSS-1`)
 // ============================================================================
 
+/// Version retained by the reader so archived identities are never silently migrated.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ManifestVersion {
+    /// BD-009 captures hash the canonical object without its JSONL framing LF.
+    V1,
+    /// Both capture paths hash the exact canonical JSONL record, including LF.
+    V2,
+}
+
+/// Additional evidence required to resolve an aggregate forecast from a capture.
+/// Raw source captures carry `None`; their publication time or adapter is never inferred.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ResolverMetadata {
+    pub adapter: String,
+    pub endpoint_url: String,
+    pub release_available_lo: DcInstant,
+    pub terms_blake3: Digest32,
+    pub max_age_seconds: u64,
+}
+
 /// Explicit provenance distinguishing live fetched bytes, clearly labelled unit/e2e fixtures,
 /// and honest missing lanes (never a silent gap, never a fixture passed off as live).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -259,6 +281,8 @@ pub enum CaptureStatus {
         http_status: u16,
         byte_len: u64,
     },
+    /// Exact operator-supplied bytes; does not assert an HTTP fetch or independent witness.
+    OperatorProvided { byte_len: u64 },
     /// Recorded fixture bytes used strictly inside unit or offline e2e tests.
     Fixture { fixture_id: String, byte_len: u64 },
     /// Explicitly uncaptured lane (e.g., operator WONDER web-form export under BD-003, or
@@ -274,6 +298,7 @@ impl CaptureStatus {
     pub const fn kind_str(&self) -> &'static str {
         match self {
             Self::Captured { .. } => "Captured",
+            Self::OperatorProvided { .. } => "OperatorProvided",
             Self::Fixture { .. } => "Fixture",
             Self::Missing { .. } => "Missing",
         }
@@ -288,6 +313,8 @@ impl CaptureStatus {
 /// Immutable first-capture vintage manifest (`FMT-VINTAGE-1`, plan §32.4, R3-S05).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SourceManifest {
+    pub wire_version: ManifestVersion,
+    pub resolver: Option<ResolverMetadata>,
     pub source_id: String,
     pub tape_lane: String,
     pub domain: String,
@@ -362,32 +389,49 @@ impl SourceManifest {
         }
         out.push_str(",\"pull_date_utc\":");
         push_json_str(&mut out, &self.pull_date_utc.to_string());
+        if self.wire_version == ManifestVersion::V2 {
+            out.push_str(",\"resolver\":");
+            encode_resolver_json(self.resolver.as_ref(), &mut out);
+        }
         out.push_str(",\"rights\":");
         encode_source_rights_json(&self.rights, &mut out);
         out.push_str(",\"schema\":");
-        push_json_str(&mut out, FMT_VINTAGE_1_SCHEMA);
+        push_json_str(
+            &mut out,
+            match self.wire_version {
+                ManifestVersion::V1 => FMT_VINTAGE_PREVIOUS_SCHEMA,
+                ManifestVersion::V2 => FMT_VINTAGE_1_SCHEMA,
+            },
+        );
         out.push_str(",\"source_id\":");
         push_json_str(&mut out, &self.source_id);
         out.push_str(",\"tape_lane\":");
         push_json_str(&mut out, &self.tape_lane);
         out.push_str(",\"terms_sha256\":");
         push_json_str(&mut out, &self.terms_sha256.to_hex());
-        out.push_str(",\"version\":1}");
+        out.push_str(match self.wire_version {
+            ManifestVersion::V1 => ",\"version\":1}",
+            ManifestVersion::V2 => ",\"version\":2}",
+        });
         out
     }
 
     /// Canonical BLAKE3 content digest of this manifest's serialized `FMT-VINTAGE-1` JSONL line.
     #[must_use]
     pub fn canonical_digest(&self) -> Digest32 {
-        Digest32::blake3(self.to_canonical_json().as_bytes())
+        let mut canonical = self.to_canonical_json();
+        if self.wire_version == ManifestVersion::V2 {
+            canonical.push('\n');
+        }
+        Digest32::blake3(canonical.as_bytes())
     }
 
-    /// Strict `FMT-VINTAGE-1` v1 parser (rejects malformed JSON or missing fields with `251`).
+    /// Strict current/N-1 capture parser; malformed or noncanonical fields refuse `251`.
     pub fn from_json_line(line: &str) -> Result<Self, SnapshotRefusal> {
         Self::from_json_line_with_compat(line, false)
     }
 
-    /// Parse `FMT-VINTAGE-1` v1 (or N-1 `fdcare.vintage/0` when `allow_n_minus_1` is true).
+    /// Parse current v2 and archived v1 captures; explicitly allow bootstrap v0 when requested.
     pub fn from_json_line_with_compat(
         line: &str,
         allow_n_minus_1: bool,
@@ -400,8 +444,16 @@ impl SourceManifest {
         })?;
         let schema = req_json_str(obj, "schema", None)?;
         let version = req_json_i64(obj, "version", None)?;
-        let valid_ver = (schema == FMT_VINTAGE_1_SCHEMA && version == 1)
-            || (allow_n_minus_1 && schema == FMT_VINTAGE_0_SCHEMA && version == 0);
+        let format = req_json_str(obj, "format", None)?;
+        let valid_ver =
+            (schema == FMT_VINTAGE_1_SCHEMA && version == 2 && format == FMT_VINTAGE_1_ID)
+                || (schema == FMT_VINTAGE_PREVIOUS_SCHEMA
+                    && version == 1
+                    && format == FMT_VINTAGE_1_ID)
+                || (allow_n_minus_1
+                    && schema == FMT_VINTAGE_0_SCHEMA
+                    && version == 0
+                    && format == "FMT-VINTAGE-0");
         if !valid_ver {
             return Err(SnapshotRefusal::manifest_corrupt(
                 None,
@@ -409,6 +461,18 @@ impl SourceManifest {
             ));
         }
 
+        let wire_version = if version == 2 {
+            ManifestVersion::V2
+        } else {
+            ManifestVersion::V1
+        };
+        let resolver = if version == 2 {
+            decode_resolver_json(obj.get("resolver").ok_or_else(|| {
+                SnapshotRefusal::manifest_corrupt(None, "missing resolver field")
+            })?)?
+        } else {
+            None
+        };
         let source_id = req_json_str(obj, "source_id", None)?.to_owned();
         let sid = Some(source_id.clone());
         let tape_lane = obj
@@ -514,7 +578,9 @@ impl SourceManifest {
             }
         };
 
-        Ok(Self {
+        let manifest = Self {
+            wire_version,
+            resolver,
             source_id,
             tape_lane,
             domain,
@@ -533,7 +599,25 @@ impl SourceManifest {
             pii_stripped_attestation,
             freshness,
             capture_status,
-        })
+        };
+        if version != 0 && manifest.to_canonical_json() != line.trim() {
+            return Err(SnapshotRefusal::manifest_corrupt(
+                None,
+                "noncanonical or unrecognized manifest fields",
+            ));
+        }
+        if version < 2
+            && matches!(
+                manifest.capture_status,
+                CaptureStatus::OperatorProvided { .. }
+            )
+        {
+            return Err(SnapshotRefusal::manifest_corrupt(
+                None,
+                "operator capture requires schema v2",
+            ));
+        }
+        Ok(manifest)
     }
 }
 
@@ -555,6 +639,37 @@ mod tests {
             count += 1;
         }
         assert!(count >= 4);
+    }
+
+    #[test]
+    fn current_schema_hashes_exact_jsonl_and_rejects_unknown_fields() {
+        let line = include_str!("../../../../data/snapshots/week1/week1_rows.jsonl")
+            .lines()
+            .next()
+            .unwrap();
+        let archived = SourceManifest::from_json_line(line).unwrap();
+        let mut current = archived.clone();
+        current.wire_version = ManifestVersion::V2;
+        let canonical = current.to_canonical_json();
+        assert_eq!(
+            current.canonical_digest(),
+            Digest32::blake3(format!("{canonical}\n").as_bytes())
+        );
+        assert_eq!(SourceManifest::from_json_line(&canonical).unwrap(), current);
+        assert_eq!(archived.to_canonical_json(), line);
+        let extra = canonical.replacen("{", "{\"ignored\":true,", 1);
+        assert_eq!(
+            SourceManifest::from_json_line(&extra).unwrap_err().code_num,
+            251
+        );
+        let missing = canonical.replace("\"resolver\":null,", "");
+        assert_ne!(missing, canonical);
+        assert_eq!(
+            SourceManifest::from_json_line(&missing)
+                .unwrap_err()
+                .code_num,
+            251
+        );
     }
 
     #[test]

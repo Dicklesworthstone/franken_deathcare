@@ -331,6 +331,8 @@ pub fn capture(
     attestation.extend_from_slice(content_digest.as_bytes());
     attestation.extend_from_slice(terms_digest.as_bytes());
     let manifest = SourceManifest {
+        wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+        content_len: Some(content.len() as u64),
         source_id: config.source_id.clone(),
         resolver_lane: config.resolver_lane.clone(),
         adapter: ADAPTER_ID.into(),

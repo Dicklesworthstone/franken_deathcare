@@ -215,6 +215,8 @@ fn capture(
     let content_digest = Digest32::blake3(&content);
     let terms_digest = Digest32::blake3(terms);
     let manifest = SourceManifest {
+        wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+        content_len: Some(content.len() as u64),
         source_id: binding.source_id.clone(),
         resolver_lane: binding.lane.clone(),
         adapter: ADAPTER_ID.into(),

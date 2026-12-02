@@ -563,6 +563,8 @@ pub(crate) mod tests {
             SourceRights::public_core(content, terms)
         };
         let manifest = SourceManifest {
+            wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+            resolver: None,
             source_id: if odbl { "4.03" } else { "4.01" }.into(),
             tape_lane: "atlas-synthetic".into(),
             domain: "US".into(),

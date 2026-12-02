@@ -1895,6 +1895,8 @@ pub fn run_live_week1_capture(
         };
 
         let manifest = SourceManifest {
+            wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+            resolver: None,
             source_id: spec.source_id.to_owned(),
             tape_lane: spec.tape_lane.to_owned(),
             domain: spec.domain.to_owned(),
@@ -2053,6 +2055,8 @@ pub fn run_fixture_snapshot_set(
         let pii_att =
             Digest32::blake3(format!("fixture:pii-ok:{sid}:{}", cas_b3.to_hex()).as_bytes());
         let manifest = SourceManifest {
+            wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+            resolver: None,
             source_id: sid.to_owned(),
             tape_lane: tape_lane.to_owned(),
             domain: domain.to_owned(),
@@ -2087,6 +2091,8 @@ pub fn run_fixture_snapshot_set(
         let terms_b3 = Digest32::blake3(drifted_terms.as_bytes());
         let cas_b3 = Digest32::blake3(payload2);
         let drifted = SourceManifest {
+            wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+            resolver: None,
             source_id: "2.04".to_owned(),
             tape_lane: "cpi-segd02".to_owned(),
             domain: "prices-labour".to_owned(),
@@ -2142,6 +2148,8 @@ pub fn run_fault_probe(
     let base_lineage = Digest32::blake3(b"fault-probe-lineage");
 
     let make_core = |sid: &str, lane_name: &str, domain: &str, payload: &[u8]| SourceManifest {
+        wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+        resolver: None,
         source_id: sid.to_owned(),
         tape_lane: lane_name.to_owned(),
         domain: domain.to_owned(),
@@ -2380,10 +2388,15 @@ fn render_text_golden_toml(
     out.push_str(&format!("id = \"{format_id}\"\n"));
     out.push_str("owner_section = \"§32.4\"\n");
     out.push_str("owning_bead = \"BD-009\"\n");
-    out.push_str("version = 1\n");
-    out.push_str("n_minus_1_version = 0\n");
-    out.push_str("kind = \"text_jsonl\"\n");
-    out.push_str("decoder_crate = \"fdcare-ingest\"\n");
+    if format_id == FMT_VINTAGE_1_ID {
+        out.push_str("version = 2\nn_minus_1_version = 1\n");
+        out.push_str("kind = \"text_jsonl\"\n");
+        out.push_str("decoder_crate = \"fdcare-core\"\n");
+    } else {
+        out.push_str("version = 1\nn_minus_1_version = 0\n");
+        out.push_str("kind = \"text_jsonl\"\n");
+        out.push_str("decoder_crate = \"fdcare-ingest\"\n");
+    }
     out.push_str(&format!("decoder_module = \"{decoder_module}\"\n"));
     out.push_str(&format!("live_source_path = \"{live_source_path}\"\n"));
     out.push_str(&format!("schema_signature = \"{schema_signature}\"\n"));
@@ -2432,6 +2445,8 @@ pub fn generate_format_golden_files(
     let minimal_payload = b"{\"seriesID\":\"CUUR0000SEGD02\",\"value\":\"332.4\"}\n";
     let minimal_terms = b"US BLS Public Data API v1";
     let minimal_manifest = SourceManifest {
+        wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+        resolver: None,
         source_id: "2.04".to_owned(),
         tape_lane: "cpi-segd02".to_owned(),
         domain: "prices-labour".to_owned(),
@@ -2461,6 +2476,8 @@ pub fn generate_format_golden_files(
 
     let boundary_terms = b"CDC WONDER Data Use Restrictions";
     let boundary_manifest = SourceManifest {
+        wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+        resolver: None,
         source_id: "1.02".to_owned(),
         tape_lane: "wonder-provisional-residence".to_owned(),
         domain: "us-mortality-live".to_owned(),
@@ -2494,14 +2511,49 @@ pub fn generate_format_golden_files(
 
     let mut minimal_rights_json = String::new();
     encode_source_rights_json(&minimal_manifest.rights, &mut minimal_rights_json);
-    let n_minus_1_vintage = format!(
+    let legacy_vintage_0 = format!(
         "{{\"access\":{{\"kind\":\"BulkDownload\"}},\"acquisition\":null,\"cas_blake3\":\"{}\",\"content_sha256\":\"{}\",\"data_vintage\":\"2026-09\",\"domain\":\"prices-labour\",\"edition\":null,\"fetched_us\":1796040000000000,\"format\":\"FMT-VINTAGE-0\",\"freshness\":{{\"state\":\"Current\"}},\"lane\":\"CoreT0T1\",\"pii_stripped_attestation\":null,\"pop_vintage\":null,\"pull_date_utc\":\"2026-11-30\",\"rights\":{minimal_rights_json},\"schema\":\"fdcare.vintage/0\",\"source_id\":\"2.04\",\"tape_lane\":\"cpi-segd02\",\"terms_sha256\":\"{}\",\"version\":0}}\n",
         minimal_manifest.cas_blake3.to_hex(),
         minimal_manifest.content_sha256.to_hex(),
         minimal_manifest.terms_sha256.to_hex(),
     );
     // Verify our own N-1 reader accepts it.
-    SourceManifest::from_json_line_with_compat(&n_minus_1_vintage, true)?;
+    SourceManifest::from_json_line_with_compat(&legacy_vintage_0, true)?;
+    let n_minus_1_vintage = format!(
+        "{}\n",
+        week1_rows_raw
+            .lines()
+            .next()
+            .ok_or_else(|| SnapshotRefusal::manifest_corrupt(
+                None,
+                "archive has no prior-version manifest"
+            ))?
+    );
+    let mut aggregate_manifest = minimal_manifest.clone();
+    let aggregate_payload = b"question,slot,measurand,region,horizon_days,value_microunits,status\nq-cpi,s-nov,cpi,US,30,301250000,observed\n";
+    aggregate_manifest.cas_blake3 = Digest32::blake3(aggregate_payload);
+    aggregate_manifest.content_sha256 = sha256_bytes(aggregate_payload);
+    aggregate_manifest.rights = SourceRights::public_core(
+        aggregate_manifest.cas_blake3,
+        Digest32::blake3(minimal_terms),
+    );
+    aggregate_manifest.access = AccessState::OperatorControlled;
+    aggregate_manifest.capture_status = CaptureStatus::OperatorProvided {
+        byte_len: aggregate_payload.len() as u64,
+    };
+    aggregate_manifest.resolver = Some(fdcare_core::rights::source_manifest::ResolverMetadata {
+        adapter: fdcare_core::rights::vintage::ADAPTER_ID.into(),
+        endpoint_url: "https://api.bls.gov/publicAPI/v2/timeseries/data/".into(),
+        release_available_lo: DcInstant::from_micros(fetched.as_micros() - 1_000_000),
+        terms_blake3: Digest32::blake3(minimal_terms),
+        max_age_seconds: fdcare_core::rights::vintage::source_policy("2.04", "cpi-segd02")
+            .expect("admitted source")
+            .max_age_seconds,
+    });
+    fdcare_core::rights::vintage::SourceManifest::from_capture_manifest(aggregate_manifest.clone())
+        .and_then(|manifest| manifest.verify_content(aggregate_payload, minimal_terms))
+        .map_err(|error| SnapshotRefusal::manifest_corrupt(None, error.to_string()))?;
+    let aggregate_row_jsonl = format!("{}\n", aggregate_manifest.to_canonical_json());
 
     let malformed_vintage_schema = "{\"schema\":\"fdcare.vintage/99\",\"format\":\"FMT-VINTAGE-99\",\"version\":99,\"source_id\":\"2.04\"}\n";
     let malformed_vintage_hex = minimal_row_jsonl.replace(
@@ -2512,7 +2564,7 @@ pub fn generate_format_golden_files(
     let vintage_source_digest = Digest32::blake3(week1_rows_raw.as_bytes()).to_hex();
     let (vintage_toml, vintage_schema_digest) = render_text_golden_toml(
         FMT_VINTAGE_1_ID,
-        "fdcare_ingest::vintage",
+        "fdcare_core::rights::source_manifest",
         "data/snapshots/week1/week1_rows.jsonl",
         FMT_VINTAGE_1_SCHEMA_SIGNATURE,
         &vintage_source_digest,
@@ -2543,7 +2595,14 @@ pub fn generate_format_golden_files(
                 "n_minus_1",
                 true,
                 &n_minus_1_vintage,
-                "N-1 fdcare.vintage/0 compatibility row omitting capture_status",
+                "N-1 fdcare.vintage/1 archived row retaining its original identity",
+            ),
+            (
+                "operator_aggregate",
+                "typical",
+                true,
+                &aggregate_row_jsonl,
+                "operator aggregate uses the same v2 capture codec and preserves frozen resolver evidence",
             ),
             (
                 "malformed_bad_schema",
@@ -2580,8 +2639,8 @@ pub fn generate_format_golden_files(
     encode_crossing_contract_json(&minimal_crossing.contract, &mut minimal_contract_json);
     let n_minus_1_cross = format!(
         "{{\"contract\":{minimal_contract_json},\"format\":\"FMT-CROSS-0\",\"manifest_count\":1,\"rows_blake3\":\"{}\",\"schema\":\"fdcare.crossing/0\",\"version\":0}}\n{}",
-        Digest32::blake3(n_minus_1_vintage.as_bytes()).to_hex(),
-        n_minus_1_vintage,
+        Digest32::blake3(legacy_vintage_0.as_bytes()).to_hex(),
+        legacy_vintage_0,
     );
     CrossingManifest::from_jsonl_with_compat(&n_minus_1_cross, true)?;
 
@@ -2715,6 +2774,8 @@ mod tests {
         terms: &str,
     ) -> SourceManifest {
         SourceManifest {
+            wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+            resolver: None,
             source_id: "2.04".to_owned(),
             tape_lane: "cpi-segd02".to_owned(),
             domain: "prices-labour".to_owned(),
@@ -2832,6 +2893,8 @@ mod tests {
         let payload = b"county\tdeaths\n48201\t2410\n";
         let terms_b3 = Digest32::blake3(b"wonder-terms");
         let m = SourceManifest {
+            wire_version: fdcare_core::rights::source_manifest::ManifestVersion::V2,
+            resolver: None,
             source_id: "1.02".to_owned(),
             tape_lane: "wonder-provisional-residence".to_owned(),
             domain: "us-mortality-live".to_owned(),

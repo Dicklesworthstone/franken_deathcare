@@ -46,10 +46,10 @@
   duplicate/colliding SiteIds within a batch. Static `AtlasWriterError` diagnostics preserve
   registered refusal codes without echoing source rows or keys.
 - **Implemented Day-1 snapshotter (`fdcare_ingest::snapshot`, `fdcare_ingest::vintage`, BD-009):**
-  - `SourceManifest` (`FMT-VINTAGE-1`, `schema = "fdcare.vintage/1"`, strict canonical JSONL with sorted keys,
+  - `SourceManifest` (`FMT-VINTAGE-1`, `schema = "fdcare.vintage/2"`, strict canonical JSONL with sorted keys,
     publisher `content_sha256` / `terms_sha256` via pure-Rust FIPS 180-4 `sha256_bytes`, CAS `cas_blake3` via S0
     `Digest32::blake3`, composite `SourceRights`, mandatory WONDER `SourceEditionId`, mandatory mortality `pop_vintage`,
-    `AccessState`, `AcquisitionId`, `FreshnessState`, and explicit `CaptureStatus::{Captured, Fixture, Missing}`).
+    `AccessState`, `AcquisitionId`, `FreshnessState`, and explicit `CaptureStatus::{Captured, OperatorProvided, Fixture, Missing}`).
   - `CrossingManifest` (`FMT-CROSS-1`, `schema = "fdcare.crossing/1"`, line-0 `CrossingContract` header + `rows_blake3`
     + `FMT-VINTAGE-1` rows, N-1 reader compatibility for `fdcare.crossing/0` & `fdcare.vintage/0`).
   - `SnapshotStore` (immutable BLAKE3 CAS under `cas/blake3/<hh>/<64-hex>`, immutable `manifests/`, append-only history,
@@ -86,14 +86,15 @@
   and only then admits the rows into `<scratch>/gate/` and writes `gate/tape_gate_manifest.jsonl`. Flagged-`Stale`
   committed rows (`1.22`) are read as plain monitoring reads (exit `4`). Report JSON lines carry no absolute paths
   or timings. The four `backdated/*` and `cross-domain-pooled/*` faults belong to `fdcare-ledger::tape_faults`.
-- **Operator aggregate manifest (`snapshot::aggregate`, 0bd145b):** a second `SourceManifest` encoding that also
-  labels itself `FMT-VINTAGE-1` version 1 is canonical JSONL, decoded in shared S0 `fdcare_core::rights::vintage`
-  (so the main closure's forecast resolver can read it) and re-exported by `fdcare_ingest::aggregate_vintage`.
-  It is not the registry's frozen `FMT-VINTAGE-1` decoder (`decoder_module = "fdcare_ingest::vintage"`, the
-  BD-009 codec above); unifying the two encodings is open work. Sorted fixed keys, decimal integer
-  scalars, explicit null optionals, one trailing LF, and complete canonical S0 rights bytes in lowercase
-  `rights_canonical` hex. Decoders reject unknown/duplicate fields, altered rights, alternate encodings and
-  extra records. Both SHA-256 checksums and BLAKE3 CAS identities cover the exact aggregate and terms bytes.
+- **Unified source manifest (`fdcare_core::rights::source_manifest`, fdc-4p59):** native snapshot and operator
+  aggregate captures write the same `FMT-VINTAGE-1` version 2 schema. The aggregate profile carries frozen
+  adapter, endpoint, release-availability bound, terms BLAKE3 and age policy in `resolver`; ordinary source
+  captures carry null and never invent scoring eligibility. Operator file capture records `OperatorProvided`,
+  not an HTTP success. V2 identities hash exact JSONL bytes including LF. Archived BD-009 capture v1 and flat
+  aggregate v1 readers preserve their distinct original bytes and identities for replay; no archive is rewritten.
+  Full rights/access/freshness types are shared S0 definitions. The registry and golden validator use this
+  actual decoder, including native, aggregate and historical vectors. Unknown/duplicate fields, lost metadata,
+  alternate encodings, mismatched length and altered rights refuse before any outcome is accepted.
 - **Implemented adapter:** `aggregate-measurements-v1`, a bounded unquoted RFC4180 CSV subset. It accepts
   operator-prepared aggregate exports for the two WONDER provisional lanes, WONDER final, StatCan 13-10-0768,
   BLS SEGD02 and SCI/Carriage issuer KPI. It does not fetch or parse native provider documents. TX T2 inputs
@@ -312,7 +313,7 @@ from the selected first marker and never infer first capture from directory orde
 ## Verbs and Gates
 
 - **Verbs:** None directly in `fdcare` CLI (invoked through `fdcare-ingest` airlock binary on M0 allowlist:
-  `snapshot-live`, `snapshot-fixture`, `verify`, `read`, `check-fault`, `sqlite-index`). `check-fault tape
+  `snapshot-live`, `snapshot-fixture`, `law-snapshot`, `verify`, `read`, `check-fault`, `sqlite-index`). `check-fault tape
   [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (BD-037) runs the planted-fault ingest stage: exit
   `0` when every guard passed, the refusal's exit code when one refused, `2` on an unknown fault id, `5` when the
   stage could not be set up.

@@ -1,6 +1,6 @@
 //! Bounded deterministic JSON and rights codec shared with ingest crossings.
 
-use super::{CaptureStatus, SnapshotRefusal};
+use super::{CaptureStatus, ResolverMetadata, SnapshotRefusal};
 use crate::ids::{Digest32, PolicyRef};
 use crate::rights::{
     AccessState, ExclusionGround, ExportForm, FreshnessState, LicenceLane, LicenceObligation,
@@ -497,6 +497,11 @@ pub fn encode_capture_status_json(status: &CaptureStatus, out: &mut String) {
             push_json_str(out, url);
             out.push('}');
         }
+        CaptureStatus::OperatorProvided { byte_len } => {
+            out.push_str("{\"byte_len\":");
+            out.push_str(&byte_len.to_string());
+            out.push_str(",\"kind\":\"OperatorProvided\"}");
+        }
         CaptureStatus::Fixture {
             fixture_id,
             byte_len,
@@ -545,6 +550,9 @@ pub fn decode_capture_status_json(
                 byte_len,
             })
         }
+        "OperatorProvided" => Ok(CaptureStatus::OperatorProvided {
+            byte_len: req_json_u64(obj, "byte_len", sid)?,
+        }),
         "Fixture" => {
             let fixture_id = req_json_str(obj, "fixture_id", sid)?.to_owned();
             let byte_len = req_json_u64(obj, "byte_len", sid)?;
@@ -936,4 +944,48 @@ pub fn decode_source_rights_json(
         lineage,
         disposition,
     })
+}
+
+#[doc(hidden)]
+pub fn encode_resolver_json(value: Option<&ResolverMetadata>, out: &mut String) {
+    let Some(value) = value else {
+        out.push_str("null");
+        return;
+    };
+    out.push_str("{\"adapter\":");
+    push_json_str(out, &value.adapter);
+    out.push_str(",\"endpoint_url\":");
+    push_json_str(out, &value.endpoint_url);
+    out.push_str(",\"max_age_seconds\":");
+    out.push_str(&value.max_age_seconds.to_string());
+    out.push_str(",\"release_available_lo_us\":");
+    out.push_str(&value.release_available_lo.as_micros().to_string());
+    out.push_str(",\"terms_blake3\":");
+    push_json_str(out, &value.terms_blake3.to_hex());
+    out.push('}');
+}
+
+#[doc(hidden)]
+pub fn decode_resolver_json(
+    value: &JsonValue,
+) -> Result<Option<ResolverMetadata>, SnapshotRefusal> {
+    if matches!(value, JsonValue::Null) {
+        return Ok(None);
+    }
+    let obj = value.as_object().ok_or_else(|| {
+        SnapshotRefusal::manifest_corrupt(None, "resolver must be object or null")
+    })?;
+    Ok(Some(ResolverMetadata {
+        adapter: req_json_str(obj, "adapter", None)?.to_owned(),
+        endpoint_url: req_json_str(obj, "endpoint_url", None)?.to_owned(),
+        release_available_lo: DcInstant::from_micros(req_json_i64(
+            obj,
+            "release_available_lo_us",
+            None,
+        )?),
+        max_age_seconds: req_json_u64(obj, "max_age_seconds", None)?,
+        terms_blake3: Digest32::from_hex(req_json_str(obj, "terms_blake3", None)?).map_err(
+            |_| SnapshotRefusal::manifest_corrupt(None, "invalid resolver terms digest"),
+        )?,
+    }))
 }
