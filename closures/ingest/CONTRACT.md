@@ -54,6 +54,10 @@
     + `FMT-VINTAGE-1` rows, N-1 reader compatibility for `fdcare.crossing/0` & `fdcare.vintage/0`).
   - `SnapshotStore` (immutable BLAKE3 CAS under `cas/blake3/<hh>/<64-hex>`, immutable `manifests/`, append-only history,
     `quarantine/`, `verify_crossing`, `observe_missed_pull` with zero silent backfill).
+  - `SnapshotAdmissionGuard` is a non-cloneable RAII guard from `SnapshotStore::lock_admission`; it binds the
+    live store instance and holds the common admission lock through history/terms checks and publication.
+    `LaneGate::admit_with_guard` and guard-owned `admit_snapshot` retain all existing guards without recursive
+    locking. Ordinary admission and test-only guard mutations acquire the same store lock internally.
   - `SourceCatalog` (`registries/sources.toml` loader refusing `250` unknown / `257` T3-excluded), `SnapshotReadOutcome`
     (`Fresh` exit `0` / `Stale` exit `4`), `SnapshotRefusal`, `ReadonlySqliteSummary`, `inspect_readonly_sqlite_index`
     (`FD-FSQL-00`, `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only = ON`), `run_live_week1_capture`,
@@ -176,6 +180,103 @@
 - **ADJ-12 / ODR-07:** ODbL (`T1-SA`) and core (`T0/T1`) records stay separated; external distribution stays closed
   (`FDCARE-REF-259`).
 
+## Native WONDER capture and authenticated revisions (BD-038)
+
+The native reader remains read-only. The separate capture path retains the original export and all inputs
+needed to interpret it later, using the existing source-manifest, lineage and CAS codecs:
+
+```sh
+fdcare-ingest wonder-snapshot \
+  --root /absolute/path/to/mortality-store \
+  --sources registries/sources.toml \
+  --config metadata.toml \
+  --data export.tsv \
+  --counties pinned-fips.txt \
+  --terms terms.txt \
+  --terms-confirmed \
+  --pii-stripped
+
+fdcare-ingest wonder-revisions \
+  --root /absolute/path/to/mortality-store \
+  --sources registries/sources.toml \
+  --from EARLIER_MANIFEST_BLAKE3 \
+  --to LATER_MANIFEST_BLAKE3
+```
+
+`wonder-snapshot` uses the unchanged six-string `WonderMetadata` TOML schema: `basis`, `edition`,
+`data_vintage`, `pop_vintage`, `terms_sha256` and `county_catalog_sha256`. Both declaration flags
+are explicit operator declarations; absent terms confirmation refuses `260` and absent PII-stripping declaration
+refuses `258`. The parser validates every row before any observation is persisted. Personal or credential data in
+the export, metadata, county support or terms refuse before CAS publication. Source `1.02` must still be
+registered and admitted as T1. Captures use the actual process clock, with no caller-provided capture timestamp;
+future declared data vintages refuse `221`. A duplicate source/lane/pull-date/data-vintage refuses `251`.
+
+Each capture stores the exact TSV in the shared `SnapshotStore` and writes its canonical `FMT-VINTAGE-1` V2
+manifest with `OperatorProvided` provenance, `resolver = null`, its explicit edition and population vintage,
+and the existing NCHS-9 suppressed-source rights. Admission runs the shared manifest and licence-lane guards.
+The manifest's `rights.lineage` addresses an existing canonical `FMT-LINEAGE-1` node with this exact input order:
+
+| Position | Retained bytes | Existing input role |
+|---|---|---|
+| 1 | Original native TSV export | `ValueSource` |
+| 2 | Original metadata TOML | `Selection` |
+| 3 | Original pinned county catalog | `Selection` |
+| 4 | Original confirmed terms | `Selection` |
+| 5 | Original source registry | `Selection` |
+
+Each input is addressed by its BLAKE3 digest; the node's transform is BLAKE3 of
+`fdcare:wonder-native-capture:v1\0` and its ODbL class is `NotDerived`. The node and all five exact byte
+sequences are retained in CAS. This is an adapter profile of existing formats, with no second vintage or
+suppression-cell format. Changed unrelated registry rows do not invalidate a capture; the retained source ID,
+name, publisher, acquisition method, tier and disposition must match that source's currently admitted row.
+
+`read_wonder_capture` and `wonder-revisions` reopen the original retained inputs. They accept no replacement
+metadata, terms or county files. Before reading selected captures or appending another one, the adapter validates
+the bounded canonical history and reopens every native mortality capture for the source, including older entries.
+It checks the stored manifest against the history, authenticates each CAS object, re-parses the native export,
+and reconstructs the manifest, rights and interpretation binding. Corrupt, missing or symlinked retained inputs
+refuse `251` without publishing a new source payload or partial revision output. Terms drift is checked across the
+complete source history, not only its newest entry, and refuses `260` before new CAS bytes are published.
+Native capture and replay retain a store-wide `SnapshotAdmissionGuard` across history validation, CAS
+publication and final admission. The non-cloneable guard owns `snapshot-admission.lock` and is tied to its exact
+live `SnapshotStore` instance. A private `PhantomData<Cell<()>>` makes it non-`Sync`: it may transfer to one
+writer thread, but a shared guard cannot authorize concurrent writers. Regular-file checks run after opening
+and after acquiring the lock; Unix additionally compares the opened handle's device/inode against the current
+path and rechecks that identity at guarded admission. All ordinary snapshot and lane-gate writers acquire this same lock; already-guarded
+admission verifies the guard's store identity and does not acquire a recursive lock. Existing law-source capture
+also holds this guard before publishing terms. Native capture additionally serializes its own commands on
+`mortality-capture.lock`. No writer can change accepted terms between native preflight and final admission, and
+concurrent history appends cannot replace one another. The operator aggregate adapter owns a different
+`objects/first/latest/terms` store under `snapshot.lock`; it does not write this snapshot history.
+
+| Bounded input | Maximum |
+|---|---|
+| Native export | 16 MiB |
+| Metadata TOML | 16 KiB |
+| County catalog | 128 KiB |
+| Terms | 1 MiB |
+| Source registry | 2 MiB |
+| Canonical history | 8 MiB and 4,096 records |
+| Combined retained-input reads per replay | 512 MiB |
+
+A capture reserves its own full future replay cost before admission, so it cannot append a record that makes its
+history unreadable under the combined limit. Limits fail closed; no truncated history or partial batch is used.
+
+The snapshot command emits one JSON receipt with the manifest, source, interpretation and normalized digests,
+the actual capture time, row count and `witnessed = false`. It does not emit raw rows. The revision command emits
+a summary followed by sorted county/month records. Two exact observed death counts produce a signed decimal
+delta: `12 → 11` produces `-1`. Protected or missing observations emit only `protected_or_missing`; newly
+published and no-longer-published rows keep distinct typed states. No protected count is recovered or subtracted.
+Revision comparison requires increasing data vintages and capture times, unchanged basis, edition, county and
+terms support, and matching nonempty publisher query context. Explicitly changed support can be captured as a
+new observation, but incompatible captures cannot be differenced.
+
+The Rust surface is `mortality_capture::{CaptureDeclarations, WonderCaptureInput, MortalityCaptureReceipt,
+VerifiedWonderCapture, capture_wonder, read_wonder_capture, wonder_revisions}`. Captures and revision reports create
+no closure crossing, independent witness, forecast registration or scoreable epoch. The real monthly witnessed
+batches, native-to-tape importer, edition-specific reliability calculations and forecast resolution remain
+separate requirements; synthetic process tests do not satisfy live evidence gates.
+
 ## Refusals with Exit and Fix
 
 - Atlas writers refuse corrupt or conflicting stored artifacts with `235` (exit 8), missing
@@ -261,7 +362,7 @@ instant and UTC pull date. A repeated source/lane/pull-date/vintage tuple refuse
 independent revisions require a distinct vintage or pull date.
 
 The root must be absolute with no symlink components and no group/world write access. Capture
-admission is serialized by `law-source.lock`. Staging and CAS bucket directories follow the same
+admission is serialized by `law-source.lock` and the shared snapshot admission guard. Staging and CAS bucket directories follow the same
 private-directory checks as aggregate capture. Successful captures append the shared native
 `FMT-VINTAGE-1` v2 manifest to `snapshot_history.jsonl` and retain its exact canonical bytes under
 `manifests/<source-id>/<manifest-digest>.jsonl`. Source and confirmed terms bytes are immutable
@@ -361,7 +462,8 @@ from the selected first marker and never infer first capture from directory orde
 ## Verbs and Gates
 
 - **Verbs:** None directly in `fdcare` CLI (invoked through `fdcare-ingest` airlock binary on M0 allowlist:
-  `snapshot-live`, `snapshot-fixture`, `law-snapshot`, `verify`, `read`, `check-fault`, `sqlite-index`). `check-fault tape
+  `snapshot-live`, `snapshot-fixture`, `law-snapshot`, `wonder-snapshot`, `wonder-revisions`,
+  `verify`, `read`, `check-fault`, `sqlite-index`). `check-fault tape
   [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (BD-037) runs the planted-fault ingest stage: exit
   `0` when every guard passed, the refusal's exit code when one refused, `2` on an unknown fault id, `5` when the
   stage could not be set up.

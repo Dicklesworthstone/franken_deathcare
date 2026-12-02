@@ -53,7 +53,7 @@ pub struct ArtifactFailure {
     pub exit_code: i32,
     pub fix: String,
     pub stage: String,
-    pub detail: String,
+    pub detail: Box<str>,
 }
 
 impl From<AirlockFailure> for ArtifactFailure {
@@ -64,7 +64,7 @@ impl From<AirlockFailure> for ArtifactFailure {
             exit_code: value.exit_code,
             fix: value.fix.to_owned(),
             stage: value.limit.to_owned(),
-            detail: value.detail,
+            detail: value.detail.into_boxed_str(),
         }
     }
 }
@@ -78,7 +78,7 @@ impl ArtifactFailure {
             exit_code: value.exit_code,
             fix: value.fix.to_owned(),
             stage: stage.to_owned(),
-            detail: value.detail,
+            detail: value.detail.into_boxed_str(),
         }
     }
 
@@ -95,7 +95,7 @@ impl ArtifactFailure {
     pub fn to_json(&self) -> String {
         JsonValue::Object(BTreeMap::from([
             ("command".to_owned(), JsonValue::str("verify-ingest-artifact")),
-            ("detail".to_owned(), JsonValue::str(&self.detail)),
+            ("detail".to_owned(), JsonValue::str(self.detail.as_ref())),
             ("exit_code".to_owned(), JsonValue::Int(i128::from(self.exit_code))),
             ("ok".to_owned(), JsonValue::Bool(false)),
             ("refusal_code".to_owned(), JsonValue::str(&self.code)),
@@ -616,7 +616,7 @@ fn verifier_failure(
         exit_code: expected_exit.as_i32(),
         fix: fix.to_owned(),
         stage: "verifier".to_owned(),
-        detail: detail.to_owned(),
+        detail: detail.into(),
     }
 }
 

@@ -26,7 +26,7 @@ use fdcare_core::rights::firewall::{
     guard_265_lane_disagreement, storage_lane,
 };
 
-use crate::snapshot::{SnapshotRefusal, SnapshotStore, SourceCatalog, SourceManifest};
+use crate::snapshot::{SnapshotAdmissionGuard, SnapshotRefusal, SnapshotStore, SourceCatalog, SourceManifest};
 
 /// One pull presented for lane admission: the manifest, its raw bytes, and the label inputs the
 /// manifest does not carry (sensitivity and shape).
@@ -103,6 +103,18 @@ impl<'a> LaneGate<'a> {
 
     /// Run the lane guards, then persist through [`SnapshotStore::admit_snapshot`].
     pub fn admit(&self, req: &LaneAdmission<'_>) -> Result<LaneAdmitted, SnapshotRefusal> {
+        let admission = self.store.lock_admission()?;
+        self.admit_with_guard(req, &admission)
+    }
+
+    /// Apply every lane guard and persist under an already-held store admission
+    /// guard. Its store identity is checked before inspecting or publishing data.
+    pub fn admit_with_guard(
+        &self,
+        req: &LaneAdmission<'_>,
+        admission: &SnapshotAdmissionGuard<'_>,
+    ) -> Result<LaneAdmitted, SnapshotRefusal> {
+        admission.require_store(self.store)?;
         let m = req.manifest;
         let label = req.label();
 
@@ -176,8 +188,7 @@ impl<'a> LaneGate<'a> {
 
         // 5. Persist (immutability, CAS digests, edition and pop_vintage rules live there).
         let manifest_digest =
-            self.store
-                .admit_snapshot(m, req.raw_bytes, self.catalog, self.require_pop_vintage)?;
+            admission.admit_snapshot(m, req.raw_bytes, self.catalog, self.require_pop_vintage)?;
         tracing::info!(
             source_id = %m.source_id,
             lane = %placement.as_str(),

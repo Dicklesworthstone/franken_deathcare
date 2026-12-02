@@ -14,6 +14,7 @@ pub mod assetbase_odbl;
 mod delimited;
 pub mod lanes;
 pub mod law_source;
+pub mod mortality_capture;
 pub mod producer;
 pub mod snapshot;
 pub mod statcan;

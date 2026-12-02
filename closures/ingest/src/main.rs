@@ -170,6 +170,8 @@ fn print_usage() {
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
            wonder-read       --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt\n\
+           wonder-snapshot   --root DIR --sources REGISTRY --config META.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt --terms-confirmed --pii-stripped\n\
+           wonder-revisions  --root DIR --sources REGISTRY --from MANIFEST_B3 --to MANIFEST_B3\n\
            snapshot          --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt\n\
            law-snapshot      --root DIR --sources REGISTRY --config CONFIG --data TEXT --terms TERMS"
     );
@@ -234,6 +236,8 @@ fn run(args: &[String]) -> i32 {
         "law-snapshot" => fdcare_ingest::law_source::run_cli(rest),
         "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
         "wonder-read" => fdcare_ingest::wonder::run_cli(rest),
+        "wonder-snapshot" => fdcare_ingest::mortality_capture::run_wonder_snapshot_cli(rest),
+        "wonder-revisions" => fdcare_ingest::mortality_capture::run_wonder_revisions_cli(rest),
         "snapshot-live" => {
             let out_dir = resolve_out_dir(parse_flag(rest, "--out"), "data/snapshots/week1");
             let sources = parse_flag(rest, "--sources")

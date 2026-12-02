@@ -429,6 +429,7 @@ fn capture_at(
         ensure_private_directory(&root.join(directory))?;
     }
     let store = SnapshotStore::open(root)?;
+    let admission = store.lock_admission()?;
     // Freeze all accepted source identity and terms pins before any CAS publication.
     validate_capture_history(&store, &manifest)?;
     let manifest_path = store.manifest_file_path(&manifest.source_id, manifest.canonical_digest());
@@ -443,7 +444,7 @@ fn capture_at(
     let terms_path = store.cas_blob_path(terms_digest);
     crate::snapshot::aggregate::publish_immutable(root, &terms_path, terms, MAX_TERMS_BYTES)
         .map_err(|_| corrupt())?;
-    let manifest_digest = store.admit_snapshot(&manifest, Some(content), Some(&catalog), false)?;
+    let manifest_digest = admission.admit_snapshot(&manifest, Some(content), Some(&catalog), false)?;
     Ok(LawCaptureReceipt {
         manifest_digest,
         content_digest,

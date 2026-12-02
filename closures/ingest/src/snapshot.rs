@@ -1077,6 +1077,56 @@ pub struct SnapshotStore {
     root: PathBuf,
 }
 
+/// Exclusive admission authority for one live store instance. The owned file
+/// lock is released on drop; the guard cannot be cloned or constructed by callers.
+///
+/// The guard may move to another thread, but sharing a guard between concurrent
+/// writers is rejected by the type system:
+///
+/// ```compile_fail
+/// use fdcare_ingest::snapshot::{SnapshotStore, SourceManifest};
+/// fn share_admission(store: &SnapshotStore, manifest: &SourceManifest, bytes: &[u8]) {
+///     let admission = store.lock_admission().unwrap();
+///     let shared = &admission;
+///     std::thread::scope(|scope| {
+///         scope.spawn(move || shared.admit_snapshot(manifest, Some(bytes), None, false));
+///     });
+/// }
+/// ```
+#[derive(Debug)]
+#[must_use = "keep the admission guard alive through validation and publication"]
+pub struct SnapshotAdmissionGuard<'a> {
+    store: &'a SnapshotStore,
+    _lock: fs::File,
+    _not_sync: std::marker::PhantomData<std::cell::Cell<()>>,
+}
+
+impl SnapshotAdmissionGuard<'_> {
+    pub(crate) fn require_store(&self, store: &SnapshotStore) -> Result<(), SnapshotRefusal> {
+        if !std::ptr::eq(self.store, store) {
+            return Err(SnapshotRefusal::manifest_corrupt(
+                None,
+                "snapshot admission guard belongs to a different store instance",
+            ));
+        }
+        self.store.validate_admission_lock(&self._lock)
+    }
+
+    /// Persist while retaining this same live admission guard. All ordinary
+    /// snapshot guards still run; no recursive file lock is acquired.
+    pub fn admit_snapshot(
+        &self,
+        manifest: &SourceManifest,
+        raw_bytes: Option<&[u8]>,
+        catalog: Option<&SourceCatalog>,
+        require_pop_vintage: bool,
+    ) -> Result<Digest32, SnapshotRefusal> {
+        self.store.admit_snapshot_locked(
+            self, manifest, raw_bytes, catalog, require_pop_vintage, IngestGuards::ALL,
+        )
+    }
+}
+
 impl SnapshotStore {
     /// Open or initialize a snapshot store at `root`.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, SnapshotRefusal> {
@@ -1090,7 +1140,72 @@ impl SnapshotStore {
         fs::create_dir_all(root.join("quarantine")).map_err(|e| {
             SnapshotRefusal::manifest_corrupt(None, format!("mkdir quarantine failed: {e}"))
         })?;
-        Ok(Self { root })
+        let store = Self { root };
+        // Establish the lock before no-write admission/refusal baselines are
+        // observed. Merely opening a store does not acquire admission authority.
+        let _lock_file = store.open_admission_lock()?;
+        Ok(store)
+    }
+
+    fn open_admission_lock(&self) -> Result<fs::File, SnapshotRefusal> {
+        let invalid = || SnapshotRefusal::manifest_corrupt(
+            None, "snapshot admission lock is invalid or inaccessible",
+        );
+        let path = self.root.join("snapshot-admission.lock");
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.is_file() || metadata.file_type().is_symlink() => {
+                return Err(invalid());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(invalid()),
+        }
+        let mut options = fs::OpenOptions::new();
+        options.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let lock = options.open(path).map_err(|_| invalid())?;
+        self.validate_admission_lock(&lock)?;
+        Ok(lock)
+    }
+
+    fn validate_admission_lock(&self, lock: &fs::File) -> Result<(), SnapshotRefusal> {
+        let invalid = || SnapshotRefusal::manifest_corrupt(
+            None, "snapshot admission lock changed or is not a regular file",
+        );
+        let opened = lock.metadata().map_err(|_| invalid())?;
+        let current = fs::symlink_metadata(self.root.join("snapshot-admission.lock"))
+            .map_err(|_| invalid())?;
+        if !opened.is_file() || !current.is_file() || current.file_type().is_symlink() {
+            return Err(invalid());
+        }
+        // The existing Unix filesystem-hardening convention: bind the open
+        // handle to the post-open path by device and inode, without unsafe code.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if opened.dev() != current.dev() || opened.ino() != current.ino() {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    /// Serialize all history/terms validation and publication for this store.
+    /// Capture adapters that pre-publish interpretation inputs must retain the
+    /// guard across their preflight, CAS writes and final guarded admission.
+    pub fn lock_admission(&self) -> Result<SnapshotAdmissionGuard<'_>, SnapshotRefusal> {
+        let lock = self.open_admission_lock()?;
+        lock.lock().map_err(|_| SnapshotRefusal::manifest_corrupt(
+            None, "cannot acquire snapshot admission lock",
+        ))?;
+        self.validate_admission_lock(&lock)?;
+        Ok(SnapshotAdmissionGuard {
+            store: self, _lock: lock, _not_sync: std::marker::PhantomData,
+        })
     }
 
     #[must_use]
@@ -1192,6 +1307,22 @@ impl SnapshotStore {
         require_pop_vintage: bool,
         guards: IngestGuards,
     ) -> Result<Digest32, SnapshotRefusal> {
+        let admission = self.lock_admission()?;
+        self.admit_snapshot_locked(
+            &admission, manifest, raw_bytes, catalog, require_pop_vintage, guards,
+        )
+    }
+
+    fn admit_snapshot_locked(
+        &self,
+        admission: &SnapshotAdmissionGuard<'_>,
+        manifest: &SourceManifest,
+        raw_bytes: Option<&[u8]>,
+        catalog: Option<&SourceCatalog>,
+        require_pop_vintage: bool,
+        guards: IngestGuards,
+    ) -> Result<Digest32, SnapshotRefusal> {
+        admission.require_store(self)?;
         validate_manifest_semantics_guarded(
             manifest,
             catalog,
@@ -3212,4 +3343,181 @@ mod tests {
             "read-only FD-FSQL-00 connection must reject writes"
         );
     }
+
+    #[test]
+    fn concurrent_snapshot_writers_keep_every_admitted_history_record() {
+        use std::sync::{Arc, Barrier};
+        const WRITERS: usize = 12;
+        let tmp = TempDir::new("concurrent-appends");
+        let store = SnapshotStore::open(&tmp.0).unwrap();
+        let barrier = Arc::new(Barrier::new(WRITERS));
+        let admitted = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..WRITERS).map(|index| {
+                let root = tmp.0.clone();
+                let barrier = Arc::clone(&barrier);
+                scope.spawn(move || {
+                    let writer = SnapshotStore::open(root).unwrap();
+                    let payload = format!("{{\"synthetic_value\":{}}}\n", 100 + index);
+                    let manifest = sample_cpi_manifest(
+                        payload.as_bytes(), CivilDate::new(2026, 11, 30).unwrap(),
+                        1_796_040_000_000_000, &format!("2026-10-concurrent-{index}"),
+                        "unchanged synthetic terms",
+                    );
+                    let request = crate::lanes::LaneAdmission {
+                        manifest: &manifest,
+                        raw_bytes: Some(payload.as_bytes()),
+                        sensitivity: fdcare_core::rights::firewall::Sensitivity::Public,
+                        shape: fdcare_core::rights::Shape::CountTable,
+                    };
+                    barrier.wait();
+                    match index % 3 {
+                        0 => writer.admit_snapshot(&manifest, Some(payload.as_bytes()), None, false),
+                        1 => crate::lanes::LaneGate::new(&writer, None).admit(&request)
+                            .map(|receipt| receipt.manifest_digest),
+                        _ => {
+                            let admission = writer.lock_admission().unwrap();
+                            crate::lanes::LaneGate::new(&writer, None)
+                                .admit_with_guard(&request, &admission)
+                                .map(|receipt| receipt.manifest_digest)
+                        }
+                    }.unwrap()
+                })
+            }).collect();
+            handles.into_iter().map(|handle| handle.join().unwrap()).collect::<BTreeSet<_>>()
+        });
+        assert_eq!(admitted.len(), WRITERS);
+        let history = store.load_history().unwrap();
+        assert_eq!(history.len(), WRITERS);
+        assert_eq!(history.iter().map(SourceManifest::canonical_digest).collect::<BTreeSet<_>>(), admitted);
+        for manifest in history {
+            let bytes = store.read_cas_blob(&manifest).unwrap();
+            guard_content_digest(&manifest, &bytes).unwrap();
+            assert_eq!(
+                fs::read_to_string(store.manifest_file_path(&manifest.source_id, manifest.canonical_digest())).unwrap(),
+                format!("{}\n", manifest.to_canonical_json()),
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_first_captures_cannot_admit_conflicting_source_terms() {
+        use std::sync::{Arc, Barrier};
+        let tmp = TempDir::new("concurrent-terms");
+        let store = SnapshotStore::open(&tmp.0).unwrap();
+        let barrier = Arc::new(Barrier::new(2));
+        let results = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..2).map(|index| {
+                let root = tmp.0.clone();
+                let barrier = Arc::clone(&barrier);
+                scope.spawn(move || {
+                    let writer = SnapshotStore::open(root).unwrap();
+                    let payload = format!("{{\"synthetic_value\":{}}}\n", 200 + index);
+                    let manifest = sample_cpi_manifest(
+                        payload.as_bytes(), CivilDate::new(2026, 11, 30).unwrap(),
+                        1_796_040_000_000_000, &format!("2026-10-first-{index}"),
+                        if index == 0 { "synthetic terms A" } else { "synthetic terms B" },
+                    );
+                    barrier.wait();
+                    let result = if index == 0 {
+                        let admission = writer.lock_admission().unwrap();
+                        let request = crate::lanes::LaneAdmission {
+                            manifest: &manifest,
+                            raw_bytes: Some(payload.as_bytes()),
+                            sensitivity: fdcare_core::rights::firewall::Sensitivity::Public,
+                            shape: fdcare_core::rights::Shape::CountTable,
+                        };
+                        crate::lanes::LaneGate::new(&writer, None)
+                            .admit_with_guard(&request, &admission)
+                            .map(|receipt| receipt.manifest_digest)
+                    } else {
+                        writer.admit_snapshot(&manifest, Some(payload.as_bytes()), None, false)
+                    };
+                    (manifest, result)
+                })
+            }).collect();
+            handles.into_iter().map(|handle| handle.join().unwrap()).collect::<Vec<_>>()
+        });
+        assert_eq!(results.iter().filter(|(_, result)| result.is_ok()).count(), 1);
+        let history = store.load_history().unwrap();
+        assert_eq!(history.len(), 1);
+        for (manifest, result) in results {
+            match result {
+                Ok(digest) => {
+                    assert_eq!(digest, history[0].canonical_digest());
+                    assert_eq!(manifest.terms_sha256, history[0].terms_sha256);
+                    assert!(store.cas_blob_path(manifest.cas_blake3).is_file());
+                }
+                Err(error) => {
+                    assert_eq!(error.code_num, 260);
+                    assert!(!store.cas_blob_path(manifest.cas_blake3).exists());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn admission_guard_cannot_authorize_a_different_store_instance() {
+        let first = TempDir::new("guard-owner");
+        let second = TempDir::new("guard-other");
+        let owner = SnapshotStore::open(&first.0).unwrap();
+        let other = SnapshotStore::open(&second.0).unwrap();
+        let admission = owner.lock_admission().unwrap();
+        let payload = b"{\"synthetic_value\":42}\n";
+        let manifest = sample_cpi_manifest(
+            payload, CivilDate::new(2026, 11, 30).unwrap(),
+            1_796_040_000_000_000, "2026-10", "synthetic terms",
+        );
+        let request = crate::lanes::LaneAdmission {
+            manifest: &manifest,
+            raw_bytes: Some(payload),
+            sensitivity: fdcare_core::rights::firewall::Sensitivity::Public,
+            shape: fdcare_core::rights::Shape::CountTable,
+        };
+        let error = crate::lanes::LaneGate::new(&other, None)
+            .admit_with_guard(&request, &admission).unwrap_err();
+        assert_eq!(error.code_num, 251);
+        assert!(other.load_history().unwrap().is_empty());
+        assert!(!other.cas_blob_path(manifest.cas_blake3).exists());
+        assert!(admission.admit_snapshot(&manifest, Some(payload), None, false).is_ok());
+    }
+
+
+    #[test]
+    fn admission_guard_can_transfer_ownership_to_one_writer_thread() {
+        let tmp = TempDir::new("guard-transfer");
+        let store = SnapshotStore::open(&tmp.0).unwrap();
+        let admission = store.lock_admission().unwrap();
+        let payload = b"{\"synthetic_value\":43}\n";
+        let manifest = sample_cpi_manifest(
+            payload, CivilDate::new(2026, 11, 30).unwrap(),
+            1_796_040_000_000_000, "2026-10-transfer", "synthetic terms",
+        );
+        let digest = std::thread::scope(|scope| {
+            scope.spawn(move || admission.admit_snapshot(&manifest, Some(payload), None, false))
+                .join().unwrap().unwrap()
+        });
+        let history = store.load_history().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].canonical_digest(), digest);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn admission_guard_refuses_a_replaced_lock_inode() {
+        let tmp = TempDir::new("guard-inode");
+        let store = SnapshotStore::open(&tmp.0).unwrap();
+        let admission = store.lock_admission().unwrap();
+        let lock_path = tmp.0.join("snapshot-admission.lock");
+        fs::rename(&lock_path, tmp.0.join("original-admission.lock")).unwrap();
+        fs::write(&lock_path, b"").unwrap();
+        let payload = b"{\"synthetic_value\":44}\n";
+        let manifest = sample_cpi_manifest(
+            payload, CivilDate::new(2026, 11, 30).unwrap(),
+            1_796_040_000_000_000, "2026-10-replaced", "synthetic terms",
+        );
+        assert_eq!(admission.admit_snapshot(&manifest, Some(payload), None, false).unwrap_err().code_num, 251);
+        assert!(store.load_history().unwrap().is_empty());
+        assert!(!store.cas_blob_path(manifest.cas_blake3).exists());
+    }
+
 }
