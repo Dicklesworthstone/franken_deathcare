@@ -25,6 +25,8 @@ const MAX_CONFIG_BYTES: usize = 16 * 1024;
 const MAX_REGISTRY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TERMS_BYTES: usize = 1024 * 1024;
+const MAX_HISTORY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_HISTORY_RECORDS: usize = 4096;
 
 fn corrupt() -> SnapshotRefusal {
     SnapshotRefusal::manifest_corrupt(None, "invalid or inaccessible law-source input")
@@ -254,6 +256,71 @@ fn require_watched_source(raw: &str, source_id: &str) -> Result<Digest32, Snapsh
     ))
 }
 
+/// Authenticate bounded canonical history before the inherited store rereads it.
+/// The caller holds law-source.lock through this check and admission.
+fn validate_capture_history(
+    store: &SnapshotStore,
+    manifest: &SourceManifest,
+) -> Result<(), SnapshotRefusal> {
+    let path = store.history_log_path();
+    reject_symlinks(&path)?;
+    let raw = match fs::symlink_metadata(&path) {
+        Ok(_) => read(&path, MAX_HISTORY_BYTES)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return Err(corrupt()),
+    };
+    let history = std::str::from_utf8(&raw).map_err(|_| corrupt())?;
+    if (!history.is_empty() && !history.ends_with('\n'))
+        || history.contains('\r')
+        || history.lines().count() >= MAX_HISTORY_RECORDS
+        || history
+            .len()
+            .saturating_add(manifest.to_canonical_json().len())
+            .saturating_add(1)
+            > MAX_HISTORY_BYTES
+    {
+        return Err(corrupt());
+    }
+    for line in history.lines() {
+        let prior = SourceManifest::from_json_line(line).map_err(|_| corrupt())?;
+        if prior.to_canonical_json() != line {
+            return Err(corrupt());
+        }
+        if prior.source_id != manifest.source_id {
+            continue;
+        }
+        if prior.terms_sha256 != manifest.terms_sha256 {
+            return Err(SnapshotRefusal::terms_drift_quarantined(
+                Some(manifest.source_id.clone()),
+                "G-TERMS-DRIFT: source terms differ from the prior admitted capture",
+            ));
+        }
+        // Historical V1 captures bind their source URL directly; their lineage
+        // need not use the V2 operator source-identity convention.
+        let identity_matches = match prior.wire_version {
+            ManifestVersion::V1 => match &prior.capture_status {
+                CaptureStatus::Captured { url, .. } => {
+                    fdcare_core::registry::source_watch::source_identity(&prior.source_id, url)
+                        == manifest.rights.lineage
+                }
+                _ => false,
+            },
+            ManifestVersion::V2 => prior.rights.lineage == manifest.rights.lineage,
+        };
+        if !identity_matches
+            || prior.domain != manifest.domain
+            || prior.tape_lane != manifest.tape_lane
+            || prior.resolver.is_some()
+        {
+            return Err(SnapshotRefusal::manifest_corrupt(
+                Some(manifest.source_id.clone()),
+                "law source ID or URL differs from the prior admitted capture",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Capture operator-supplied public source bytes with the actual capture clock.
 /// Terms must match the explicitly confirmed digest; neither source text nor
 /// terms are echoed in errors. Source and PII guards precede output storage;
@@ -362,22 +429,8 @@ fn capture_at(
         ensure_private_directory(&root.join(directory))?;
     }
     let store = SnapshotStore::open(root)?;
-    // The source-wide accepted terms pin cannot be replaced through a new config or vintage.
-    // This guard precedes publication of either the source or terms CAS blob.
-    if let Some(prior) = store.latest_for_source(&manifest.source_id)? {
-        if prior.terms_sha256 != manifest.terms_sha256 {
-            return Err(SnapshotRefusal::terms_drift_quarantined(
-                Some(manifest.source_id.clone()),
-                "G-TERMS-DRIFT: source terms differ from the prior admitted capture",
-            ));
-        }
-        if prior.wire_version == ManifestVersion::V2 && prior.rights.lineage != source_identity {
-            return Err(SnapshotRefusal::manifest_corrupt(
-                Some(manifest.source_id.clone()),
-                "law source ID or URL differs from the prior admitted capture",
-            ));
-        }
-    }
+    // Freeze all accepted source identity and terms pins before any CAS publication.
+    validate_capture_history(&store, &manifest)?;
     let manifest_path = store.manifest_file_path(&manifest.source_id, manifest.canonical_digest());
     reject_symlinks(&manifest_path)?;
     for path in [
@@ -593,5 +646,164 @@ mod tests {
             .code_num,
             251
         );
+    }
+    #[test]
+    fn malformed_or_oversized_history_refuses_before_new_cas_publication() {
+        let day = 86_400_000_000;
+        for fault in [
+            "unfinished",
+            "blank",
+            "whitespace",
+            "oversized",
+            "record-limit",
+        ] {
+            let root = root();
+            let config = LawSourceConfig::from_toml(&config()).unwrap();
+            capture_at(
+                &root,
+                &sources(),
+                &config,
+                b"Synthetic original statute.",
+                TERMS,
+                DcInstant::from_micros(20_800 * day),
+            )
+            .unwrap();
+            let store = SnapshotStore::open(&root).unwrap();
+            let path = store.history_log_path();
+            let original = fs::read_to_string(&path).unwrap();
+            match fault {
+                "unfinished" => fs::write(&path, original.trim_end_matches('\n')).unwrap(),
+                "blank" => fs::write(&path, format!("{original}\n")).unwrap(),
+                "whitespace" => fs::write(&path, format!(" {original}")).unwrap(),
+                "oversized" => fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_len(MAX_HISTORY_BYTES as u64 + 1)
+                    .unwrap(),
+                "record-limit" => fs::write(&path, original.repeat(MAX_HISTORY_RECORDS)).unwrap(),
+                _ => unreachable!(),
+            }
+            let before_len = fs::metadata(&path).unwrap().len();
+            let changed = b"Synthetic replacement refused for malformed history.";
+            let error = capture_at(
+                &root,
+                &sources(),
+                &config,
+                changed,
+                TERMS,
+                DcInstant::from_micros(20_801 * day),
+            )
+            .unwrap_err();
+            assert_eq!(error.code_num, 251, "{fault}");
+            assert_eq!(fs::metadata(&path).unwrap().len(), before_len, "{fault}");
+            assert!(
+                !store.cas_blob_path(Digest32::blake3(changed)).exists(),
+                "{fault}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_older_wrong_source_binding_cannot_hide_behind_a_valid_latest_capture() {
+        let root = root();
+        let config = LawSourceConfig::from_toml(&config()).unwrap();
+        let day = 86_400_000_000;
+        capture_at(
+            &root,
+            &sources(),
+            &config,
+            b"Synthetic original statute.",
+            TERMS,
+            DcInstant::from_micros(20_800 * day),
+        )
+        .unwrap();
+        let store = SnapshotStore::open(&root).unwrap();
+        let original = fs::read_to_string(store.history_log_path()).unwrap();
+        let mut wrong = store.load_history().unwrap().remove(0);
+        wrong.rights.lineage = Digest32::blake3(b"unrelated source identity");
+        let corrupted = format!("{}\n{original}", wrong.to_canonical_json());
+        fs::write(store.history_log_path(), &corrupted).unwrap();
+        let changed = b"Synthetic replacement refused for incompatible history.";
+        let error = capture_at(
+            &root,
+            &sources(),
+            &config,
+            changed,
+            TERMS,
+            DcInstant::from_micros(20_801 * day),
+        )
+        .unwrap_err();
+        assert_eq!(error.code_num, 251);
+        assert_eq!(
+            fs::read_to_string(store.history_log_path()).unwrap(),
+            corrupted
+        );
+        assert!(!store.cas_blob_path(Digest32::blake3(changed)).exists());
+    }
+
+    #[test]
+    fn archived_v1_requires_its_recorded_url_and_keeps_its_historical_bytes() {
+        let day = 86_400_000_000;
+        for matching_url in [true, false] {
+            let root = root();
+            let config = LawSourceConfig::from_toml(&config()).unwrap();
+            let original = b"Synthetic original statute.";
+            capture_at(
+                &root,
+                &sources(),
+                &config,
+                original,
+                TERMS,
+                DcInstant::from_micros(20_800 * day),
+            )
+            .unwrap();
+            let store = SnapshotStore::open(&root).unwrap();
+            let mut legacy = store.load_history().unwrap().remove(0);
+            legacy.wire_version = ManifestVersion::V1;
+            legacy.rights.lineage = legacy.cas_blake3;
+            legacy.capture_status = CaptureStatus::Captured {
+                url: if matching_url {
+                    "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+                } else {
+                    "https://example.gov/unrelated-statute"
+                }
+                .into(),
+                http_status: 200,
+                byte_len: original.len() as u64,
+            };
+            let legacy_bytes = format!("{}\n", legacy.to_canonical_json()).into_bytes();
+            let legacy_path =
+                store.manifest_file_path(&legacy.source_id, legacy.canonical_digest());
+            fs::write(&legacy_path, &legacy_bytes).unwrap();
+            fs::write(store.history_log_path(), &legacy_bytes).unwrap();
+            let changed = b"Synthetic later statute.";
+            let result = capture_at(
+                &root,
+                &sources(),
+                &config,
+                changed,
+                TERMS,
+                DcInstant::from_micros(20_801 * day),
+            );
+            if matching_url {
+                result.unwrap();
+                let history = store.load_history().unwrap();
+                assert_eq!(history.len(), 2);
+                assert_eq!(history[0].wire_version, ManifestVersion::V1);
+                assert_eq!(history[0].canonical_digest(), legacy.canonical_digest());
+                assert_eq!(history[1].wire_version, ManifestVersion::V2);
+                assert!(
+                    fs::read(store.history_log_path())
+                        .unwrap()
+                        .starts_with(&legacy_bytes)
+                );
+            } else {
+                assert_eq!(result.unwrap_err().code_num, 251);
+                assert_eq!(fs::read(store.history_log_path()).unwrap(), legacy_bytes);
+                assert!(!store.cas_blob_path(Digest32::blake3(changed)).exists());
+            }
+            assert_eq!(fs::read(legacy_path).unwrap(), legacy_bytes);
+        }
     }
 }
