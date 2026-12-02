@@ -155,6 +155,14 @@
       suppression/no-reidentification/attribution obligations survive canonical reconstruction. Public source
       admission is a fixed subset; T2 never downgrades to public. Source/domain errors 250/252 exit3, corrupt
       crossings251 exit8, and safety/rights255/265 exit7.
+    - `rights::assetbase` (BD-043) supplies bounded v1 core CSV and separate ODbL JSONL crossings, `AssetbaseCatalog`,
+      `CatalogSource`, `CoreSiteRecord`, `AttributeRef`, `AssetbaseCore`, `AssetbaseOdbl`, and deterministic opaque
+      `SiteId`/`OriginId` minting. Core records contain ClaimIds, never caller-assigned knowledge states or values.
+      Opening rehashes manifest, content and catalog, reconstructs the complete `CrossingContract`, and rejects
+      noncanonical metadata. Catalog access, terms, rights and lineage are pinned; ODbL geometry is separately
+      bound to one core digest and joins only through typed opaque site IDs. Refusals include 235 (digest mismatch),
+      253/254 (ODbL taint/non-opaque joins), 250/252 (source/vintage), and 257/260/265 (rights). These proposed
+      assetbase v1 formats have no invented legacy encoding and do not activate additional CLI capabilities.
     - `rights::firewall` (BD-036; pure functions, no I/O): `Sensitivity` (App. F.4 `Public < Internal < Tenant <
       Vault`), `LaneLabel` (`SourceRights` + sensitivity + distribution riders; `join`, `dominates`, `join_labels`),
       `StoragePlacement` (`Lane(LicenceLane)` or `TenantCompartment`), `storage_lane(label, shape)` (first match:

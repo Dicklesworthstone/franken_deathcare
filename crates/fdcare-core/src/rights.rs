@@ -18,6 +18,7 @@ use crate::ids::{Digest32, PolicyRef, SourceId};
 use crate::kernelctl::DeterminismClass;
 use crate::time::{CivilDate, DcInstant};
 
+pub mod assetbase;
 pub mod firewall;
 pub mod vintage;
 
