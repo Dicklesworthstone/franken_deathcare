@@ -1781,12 +1781,7 @@ pub fn why_e2e_script() -> Script {
     let tomb_expect = Expect::ok()
         .with_json_path("/data/why/id", JsonValue::str("FDCARE-REF-181")) // refusal-scan: planted-negative
         .and_then(|e| e.with_json_path("/data/why/status", JsonValue::str("tombstoned")))
-        .and_then(|e| {
-            e.with_json_path(
-                "/data/why/superseded_by",
-                JsonValue::str("FDCARE-REF-533"),
-            )
-        })
+        .and_then(|e| e.with_json_path("/data/why/superseded_by", JsonValue::str("FDCARE-REF-533")))
         .expect("why tombstone expectation");
     steps.push(Step::new(
         "why-tombstone-181",
@@ -1927,7 +1922,10 @@ pub fn why_e2e_script() -> Script {
 #[must_use]
 pub fn scope_status_e2e_script() -> Script {
     let f = |args: &[&str]| -> Vec<String> {
-        std::iter::once("fdcare").chain(args.iter().copied()).map(str::to_owned).collect()
+        std::iter::once("fdcare")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect()
     };
     let status = Expect::ok()
         .with_json_path("/verb", JsonValue::str("scope status"))
@@ -1947,7 +1945,12 @@ pub fn scope_status_e2e_script() -> Script {
             .with_refusal(RefusalCode::from_u16(524))
             .with_json_path("/exit", JsonValue::Int(8))
             .and_then(|e| e.with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-524")))
-            .and_then(|e| e.with_json_path("/refusal/fix_hint", JsonValue::str("wait, or draft an amendment")))
+            .and_then(|e| {
+                e.with_json_path(
+                    "/refusal/fix_hint",
+                    JsonValue::str("wait, or draft an amendment"),
+                )
+            })
             .expect("scope-status 524 expectation")
     };
     let stack = Expect::ok()
@@ -3401,7 +3404,9 @@ pub fn wp03_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/verified_files", JsonValue::Int(17)))
         .and_then(|e| e.with_json_path("/verified_goldens", JsonValue::Int(5)))
         .and_then(|e| e.with_json_path("/remote_fetchable", JsonValue::Bool(false)))
-        .and_then(|e| e.with_json_path("/replica_status", JsonValue::str("LocalOnlyPendingReplica")))
+        .and_then(|e| {
+            e.with_json_path("/replica_status", JsonValue::str("LocalOnlyPendingReplica"))
+        })
         .and_then(|e| e.with_json_path("/replica_leg_status", JsonValue::str("skipped")))
         .map(|e| e.with_evidence(PathPat::Exact("wp03/lifts-handoff.json".to_owned())))
         .expect("wp03-m0 lifts handoff expectation");
@@ -3438,7 +3443,9 @@ pub fn wp03_m0_e2e_script() -> Script {
         .with_refusal(RefusalCode::from_u16(527))
         .with_json_path("/ok", JsonValue::Bool(false))
         .and_then(|e| e.with_json_path("/refusal_code", JsonValue::str("FDCARE-REF-527")))
-        .and_then(|e| e.with_json_path("/refusal_fix", JsonValue::str("a new lift row or analogue")))
+        .and_then(|e| {
+            e.with_json_path("/refusal_fix", JsonValue::str("a new lift row or analogue"))
+        })
         .expect("wp03-m0 lift byte drift 527 expectation");
 
     let neg_stack_rev_expect = Expect::ok()
@@ -3655,12 +3662,8 @@ pub fn cli_parity_e2e_script() -> Script {
 
     let res_acts_expect = Expect::ok()
         .with_json_path("/v", JsonValue::str("1.0"))
-        .and_then(|e| {
-            e.with_json_path("/data/robot_docs/topic", JsonValue::str("reserved-acts"))
-        })
-        .and_then(|e| {
-            e.with_json_path("/data/robot_docs/unique_act_count", JsonValue::str("41"))
-        })
+        .and_then(|e| e.with_json_path("/data/robot_docs/topic", JsonValue::str("reserved-acts")))
+        .and_then(|e| e.with_json_path("/data/robot_docs/unique_act_count", JsonValue::str("41")))
         .and_then(|e| {
             e.with_json_path(
                 "/data/robot_docs/rule",
@@ -3672,9 +3675,7 @@ pub fn cli_parity_e2e_script() -> Script {
     let schema_expect = Expect::ok()
         .with_json_path("/v", JsonValue::str("1.0"))
         .and_then(|e| e.with_json_path("/data/robot_docs/id", JsonValue::str("FMT-VERBS-1")))
-        .and_then(|e| {
-            e.with_json_path("/data/robot_docs/freeze_status", JsonValue::str("frozen"))
-        })
+        .and_then(|e| e.with_json_path("/data/robot_docs/freeze_status", JsonValue::str("frozen")))
         .expect("cli-parity schema FMT-VERBS-1 expectation");
 
     let comp_expect = Expect::ok()
@@ -3894,15 +3895,11 @@ pub fn wp13_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/no_actrecord_ctor_clause", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/reserved_acts_audited", JsonValue::Int(50)))
         .and_then(|e| e.with_json_path("/gate_record_passed", JsonValue::Bool(true)))
-        .and_then(|e| {
-            e.with_json_path("/edition_id", JsonValue::str("ED-US-TX-HOLDING-2026-V1"))
-        })
+        .and_then(|e| e.with_json_path("/edition_id", JsonValue::str("ED-US-TX-HOLDING-2026-V1")))
         .and_then(|e| e.with_json_path("/legal_clock_discharged", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/wait_clock_satisfied_50h", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/kat_3c_discharged", JsonValue::Bool(true)))
-        .and_then(|e| {
-            e.with_json_path("/kat_4_4c_straddle_fail_closed", JsonValue::Bool(true))
-        })
+        .and_then(|e| e.with_json_path("/kat_4_4c_straddle_fail_closed", JsonValue::Bool(true)))
         .and_then(|e| {
             e.with_json_path(
                 "/kat_setpoint_without_reading_fail_closed",
@@ -3972,7 +3969,9 @@ pub fn wp13_m0_e2e_script() -> Script {
         .with_json_path("/ok", JsonValue::Bool(false))
         .and_then(|e| e.with_json_path("/g_objection_blocked_332", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/missing_resolution_blocked_317", JsonValue::Bool(true)))
-        .and_then(|e| e.with_json_path("/unrecognized_authority_blocked_118", JsonValue::Bool(true)))
+        .and_then(|e| {
+            e.with_json_path("/unrecognized_authority_blocked_118", JsonValue::Bool(true))
+        })
         .and_then(|e| e.with_json_path("/non_overridable_custody_refused", JsonValue::Int(6)))
         .expect("wp13-m0 332 expectation is well-formed");
 
@@ -5005,6 +5004,107 @@ pub fn tape_faults_e2e_script() -> Script {
     }
 }
 
+/// BD-047: immutable source capture -> real CLI change diagnostics -> restoration and corruption.
+#[must_use]
+pub fn doctor_law_e2e_script() -> Script {
+    fn step(name: &str, phase: &str, expect: Expect) -> Step {
+        Step::new(
+            name,
+            vec!["xtask".into(), "doctor-law-fixture".into(), phase.into()],
+            expect,
+        )
+    }
+    fn fixture(phase: &str) -> Expect {
+        Expect::ok()
+            .with_json_path("/ok", JsonValue::Bool(true))
+            .and_then(|e| e.with_json_path("/phase", JsonValue::str(phase)))
+            .and_then(|e| e.with_json_path("/provenance", JsonValue::str("Fixture")))
+            .expect("doctor-law fixture expectation")
+    }
+    let healthy = Expect::ok()
+        .with_json_path("/data/doctor/component", JsonValue::str("law_pack"))
+        .and_then(|e| e.with_json_path("/data/doctor/source_checks", JsonValue::str("3")))
+        .and_then(|e| e.with_json_path("/data/doctor/changed_count", JsonValue::str("0")))
+        .and_then(|e| e.with_json_path("/data/doctor/missing_count", JsonValue::str("0")))
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/doctor/original_unavailable_count",
+                JsonValue::str("0"),
+            )
+        })
+        .and_then(|e| e.with_json_path("/data/doctor/changes", JsonValue::Array(Vec::new())))
+        .expect("doctor-law healthy expectation");
+    let changed = Expect::ok()
+        .with_exit(4)
+        .with_json_path("/data/doctor/changed_count", JsonValue::str("1"))
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/doctor/changes/0/source",
+                JsonValue::str(crate::doctor_law::CHANGED_SOURCE),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/doctor/changes/0/pinned_digest",
+                JsonValue::str(
+                    fdcare_core::ids::Digest32::blake3(&crate::doctor_law::original_bytes(1))
+                        .to_hex(),
+                ),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/doctor/changes/0/current_digest",
+                JsonValue::str(
+                    fdcare_core::ids::Digest32::blake3(crate::doctor_law::CHANGED_BYTES).to_hex(),
+                ),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/doctor/changes/0/original_replayable",
+                JsonValue::Bool(true),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/doctor/automatic_edition_review",
+                JsonValue::Bool(false),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/data/doctor/shadow_packets_invalidated",
+                JsonValue::Bool(false),
+            )
+        })
+        .and_then(|e| e.with_json_path("/data/doctor/source_text_returned", JsonValue::Bool(false)))
+        .expect("doctor-law changed-source expectation");
+    let preserved = fixture("audit")
+        .with_evidence(PathPat::Exact(crate::doctor_law::FIXTURE_EDITION.into()))
+        .with_evidence(PathPat::Exact(crate::doctor_law::FIXTURE_HISTORY.into()));
+    Script {
+        name: "doctor-law".into(),
+        description: "BD-047: real law-pack diagnostics over three immutable synthetic source captures, changed digest, restoration, preserved originals and corrupt history refusal".into(),
+        world_id: "sim-doctor-law-001".into(),
+        seed: 47,
+        steps: vec![
+            step("doctor-law-seed-three-sources", "seed", fixture("seed").with_evidence(PathPat::Exact(crate::doctor_law::FIXTURE_HISTORY.into()))),
+            step("doctor-law-unchanged-digests", "doctor", healthy.clone()),
+            step("doctor-law-append-changed-capture", "change", fixture("change")),
+            step("doctor-law-exactly-one-change", "doctor", changed),
+            step("doctor-law-append-restored-capture", "restore", fixture("restore")),
+            step("doctor-law-restored-digest-clears-listing", "doctor", healthy),
+            step("doctor-law-originals-remain-replayable", "audit", preserved.clone()),
+            step("doctor-law-corrupt-historical-capture", "corrupt", fixture("corrupt")),
+            step("doctor-law-corrupt-digest-refuses-251", "doctor", Expect::ok().with_exit(8).with_refusal(RefusalCode::from_u16(251))),
+            step("doctor-law-edition-and-originals-still-unchanged", "audit", preserved),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -5014,6 +5114,7 @@ pub fn registered_scripts() -> Vec<Script> {
         check_envelopes_e2e_script(),
         check_features_e2e_script(),
         cli_parity_e2e_script(),
+        doctor_law_e2e_script(),
         firewall_arm_a_e2e_script(),
         formats_freeze_e2e_script(),
         harness_selftest_script(),

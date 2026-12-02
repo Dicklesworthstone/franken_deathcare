@@ -427,5 +427,13 @@ week-1 replay names its historical producer explicitly and never rewrites the fr
 
 ## Split or Retirement Condition
 
+`doctor_law` drives the registered `e2e:doctor-law` script inside the shared public Sim sandbox.
+Its inputs are three explicitly synthetic source captures and an Assumed holding edition; its
+outputs are actual `fdcare doctor --component law_pack` envelopes and the shared
+`target/test-logs/doctor-law.jsonl` log. The script verifies no changes, exactly one changed source,
+restoration, preservation of original CAS bytes and edition contents, and refusal `251` (exit 8)
+when a retained capture is corrupted. Every source carries `CaptureStatus::Fixture`; the driver
+performs no network fetch, independent legal verification, edition review or packet invalidation.
+
 - **Permanent repository tooling crate:** Never retired and never shipped as a runtime binary. Internal submodules
   expand per WP-02 / WP-05 / e2e harness beads without adding new tooling crates.

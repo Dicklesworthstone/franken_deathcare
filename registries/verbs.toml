@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "7a46a99affaa79a532dc0f63f587d1a34f464c1e9cbcb43cd08ecc4cd4ea10d2"
+digest = "27222ed81a8330102315c2fa85664262fc5783ed411abda352a3280f70a41eba"
 
 [[verb]]
 id = "verb-doctor"
@@ -25,18 +25,18 @@ output_schema = "FMT-ENV-1"
 id_discovery = [{ arg = "component", command = "fdcare robot-docs degraded" }]
 latency = "instant"
 default_timeout_s = 5
-pagination = false
+pagination = true
 batch_stdin = false
-refusals = [239, 325, 346, 510, 513, 524, 618]
+refusals = [110, 239, 248, 250, 251, 257, 325, 346, 510, 513, 524, 618]
 exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--component", "--remote", "--json", "--world"]
-summary = "Inspect substrate, anchor separation, and component health."
-examples = ["fdcare doctor --component anchor --json", "fdcare doctor --component anchor --remote /path/to/anchors.git --json"]
+flags = ["--component", "--remote", "--limit", "--cursor", "--json", "--world"]
+summary = "Inspect substrate, anchor separation, and changes to pinned law sources."
+examples = ["fdcare doctor --component law_pack --json", "fdcare doctor --component anchor --json", "fdcare doctor --component anchor --remote /path/to/anchors.git --json"]
 mistakes = ["passing agent-writable anchor remote causes FDCARE-REF-239 (exit 8)"]
 dont = ["never expose push credentials or write access to the anchor remote"]
 next_action = "fdcare robot-docs degraded"

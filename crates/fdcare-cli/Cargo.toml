@@ -24,3 +24,4 @@ fdcare-core.workspace = true
 fdcare-runtime.workspace = true
 fdcare-world.workspace = true
 fdcare-ledger.workspace = true
+fdcare-law.workspace = true

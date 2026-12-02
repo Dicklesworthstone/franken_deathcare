@@ -1,4 +1,4 @@
-fdcare robot-docs worlds (active_milestone=M0 allowlist_digest=a9f59451326e9fdb7431d8bdbe36477b2b22ba53346ceccc0c2b83baad8715d1)
+fdcare robot-docs worlds (active_milestone=M0 allowlist_digest=a766c32868c99af6e0612e2b0b97d501e720b4b81fcea4c40c264a29ed2567fb)
 WORLD LANES:
   sim     : Synthetic bottom-up simulation world (open at M0; never decision-grade for real operations).
   replay  : Deterministic ledger/tape replay world (open at M0).

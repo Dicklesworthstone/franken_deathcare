@@ -1,4 +1,4 @@
-fdcare robot-docs autonomy (active_milestone=M0 allowlist_digest=a9f59451326e9fdb7431d8bdbe36477b2b22ba53346ceccc0c2b83baad8715d1)
+fdcare robot-docs autonomy (active_milestone=M0 allowlist_digest=a766c32868c99af6e0612e2b0b97d501e720b4b81fcea4c40c264a29ed2567fb)
 BOUNDARY: Agents read, explain, plan, and prepare human packets; humans perform all 41 reserved acts (INV-P8).
 AUTONOMY LEVELS:
   A0 Observe    : read-only / explain verbs in Sim, Replay, Shadow (active at M0).

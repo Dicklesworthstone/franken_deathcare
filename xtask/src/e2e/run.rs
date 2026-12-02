@@ -320,7 +320,10 @@ pub fn run_script(
     };
     let needs_lab = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("xtask")
-            && matches!(s.argv.get(1).map(String::as_str), Some("lab-run" | "wp04-m0"))
+            && matches!(
+                s.argv.get(1).map(String::as_str),
+                Some("lab-run" | "wp04-m0")
+            )
     });
     let lab_bin = if needs_lab {
         crate::wp04::resolve_or_build_fdcare_lab_bin_for_wp04(repo_root).ok()
@@ -348,7 +351,14 @@ pub fn run_script(
             || (s.argv.first().map(String::as_str) == Some("xtask")
                 && matches!(
                     s.argv.get(1).map(String::as_str),
-                    Some("wp03-m0" | "wp05-m0" | "wp06-m0" | "wp13-m0" | "check-parity")
+                    Some(
+                        "wp03-m0"
+                            | "wp05-m0"
+                            | "wp06-m0"
+                            | "wp13-m0"
+                            | "check-parity"
+                            | "doctor-law-fixture"
+                    )
                 ))
     });
     let mut effective_opts = opts.clone();
@@ -1538,6 +1548,15 @@ fn run_xtask_inproc_fallback(
         };
     };
     match sub {
+        "doctor-law-fixture" => {
+            let (exit_code, stdout, stderr) =
+                crate::doctor_law::execute_in_sandbox(&args[1..], &sandbox.public_dir, fdcare_bin);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "e2e-probe" => execute_e2e_probe_captured(
             &args[1..],
             &sandbox.public_dir,

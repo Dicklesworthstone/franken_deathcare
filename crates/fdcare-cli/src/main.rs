@@ -32,6 +32,7 @@ mod forecast_read;
 mod forecast_register;
 mod forecast_resolve;
 mod forecast_score;
+mod law_pack;
 mod store_read;
 mod tape_read;
 mod world_cli;
@@ -101,6 +102,7 @@ impl CliEnv {
             "FDCARE_STORE_ROOT",
             "FDCARE_STORE_KEYS",
             "FDCARE_INGEST_ROOT",
+            "FDCARE_LAW_SNAPSHOT_ROOT",
             "FDCARE_TENANT",
             "FDCARE_WORLD_ID",
             "FDCARE_WORLD",
@@ -123,6 +125,7 @@ impl CliEnv {
                             | "FDCARE_WORLD_ID"
                             | "FDCARE_WORLD_CATALOG"
                             | "FDCARE_SESSION"
+                            | "FDCARE_LAW_SNAPSHOT_ROOT"
                     ))
             {
                 vars.insert(key.to_owned(), val);
@@ -1284,6 +1287,10 @@ fn handle_doctor(
         );
     };
 
+    if comp == "law_pack" {
+        return law_pack::handle(row, parsed, regs, cli_env, as_of);
+    }
+
     if comp != "anchor" {
         return refuse_not_on_allowlist(
             &regs.catalog,
@@ -1431,7 +1438,12 @@ fn strs(items: &[String]) -> JsonValue {
 }
 
 fn bin_pairs(items: &[(String, String)]) -> JsonValue {
-    JsonValue::Array(items.iter().map(|(c, b)| JsonValue::Str(format!("{c}:{b}"))).collect())
+    JsonValue::Array(
+        items
+            .iter()
+            .map(|(c, b)| JsonValue::Str(format!("{c}:{b}")))
+            .collect(),
+    )
 }
 
 /// Counts travel as decimal strings: G-NAKED (494) refuses bare numbers in `data` outside typed claims.
@@ -1460,10 +1472,25 @@ fn refuse_scope(
             ),
         )
         .expect("scope refusal codes are active");
-    build_refusal_cli_result(&regs.catalog, verb, Some(world_id), as_of, &refusal, None, json_mode, None)
+    build_refusal_cli_result(
+        &regs.catalog,
+        verb,
+        Some(world_id),
+        as_of,
+        &refusal,
+        None,
+        json_mode,
+        None,
+    )
 }
 
-fn no_positional(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, as_of: &str) -> Option<CliResult> {
+fn no_positional(
+    row: &VerbRow,
+    rest: &[String],
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    as_of: &str,
+) -> Option<CliResult> {
     (!rest.is_empty()).then(|| {
         refuse_usage_with_cmd(
             &regs.catalog,
@@ -1478,31 +1505,64 @@ fn no_positional(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &Cli
     })
 }
 
-fn ok_result(row: &VerbRow, parsed: &ParsedArgs, regs: &CliRegistries, stdout: String) -> CliResult {
+fn ok_result(
+    row: &VerbRow,
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    stdout: String,
+) -> CliResult {
     CliResult {
         exit_code: 0,
         stdout,
         stderr: String::new(),
-        trace_event: format_trace(&row.name, 0, None, None, &parsed.world_id, regs.catalog.refusals_digest()),
+        trace_event: format_trace(
+            &row.name,
+            0,
+            None,
+            None,
+            &parsed.world_id,
+            regs.catalog.refusals_digest(),
+        ),
     }
 }
 
-fn handle_scope_status(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, as_of: &str) -> CliResult {
+fn handle_scope_status(
+    row: &VerbRow,
+    rest: &[String],
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    as_of: &str,
+) -> CliResult {
     if let Some(r) = no_positional(row, rest, parsed, regs, as_of) {
         return r;
     }
     let s = match scope_status(&regs.docs_sources.allowlist_toml) {
         Ok(s) => s,
-        Err(e) => return refuse_scope(regs, &row.name, &parsed.world_id, as_of, &e, parsed.json_mode),
+        Err(e) => {
+            return refuse_scope(
+                regs,
+                &row.name,
+                &parsed.world_id,
+                as_of,
+                &e,
+                parsed.json_mode,
+            );
+        }
     };
     let active_verbs = regs.verbs.active_rows().len();
     let stdout = if parsed.json_mode {
         let mut o = JsonObject::new();
-        o.insert("active_milestone", JsonValue::Str(s.active_milestone.clone()));
+        o.insert(
+            "active_milestone",
+            JsonValue::Str(s.active_milestone.clone()),
+        );
         o.insert("row", JsonValue::Str(s.row_id.clone()));
         o.insert("max_main_crates", json_count(s.max_main_crates));
         o.insert("main_crates_count", json_count(s.main_crates.len()));
-        o.insert("within_ceiling", JsonValue::Bool(s.main_crates.len() <= s.max_main_crates));
+        o.insert(
+            "within_ceiling",
+            JsonValue::Bool(s.main_crates.len() <= s.max_main_crates),
+        );
         o.insert("main_crates", strs(&s.main_crates));
         o.insert("ingest_crates", strs(&s.ingest_crates));
         o.insert("bins", bin_pairs(&s.bins));
@@ -1539,7 +1599,11 @@ fn handle_scope_status(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs
             active_verbs,
             s.main_crates.join(", "),
             s.ingest_crates.join(", "),
-            s.bins.iter().map(|(c, b)| format!("{c}:{b}")).collect::<Vec<_>>().join(", "),
+            s.bins
+                .iter()
+                .map(|(c, b)| format!("{c}:{b}"))
+                .collect::<Vec<_>>()
+                .join(", "),
             s.other_rows.join(", "),
             s.digest
         )
@@ -1547,7 +1611,13 @@ fn handle_scope_status(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs
     ok_result(row, parsed, regs, stdout)
 }
 
-fn handle_crate_contract(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, as_of: &str) -> CliResult {
+fn handle_crate_contract(
+    row: &VerbRow,
+    rest: &[String],
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    as_of: &str,
+) -> CliResult {
     let [name] = rest else {
         return refuse_usage_with_cmd(
             &regs.catalog,
@@ -1560,10 +1630,20 @@ fn handle_crate_contract(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, re
             parsed.json_mode,
         );
     };
-    let summary = scope_status(&regs.docs_sources.allowlist_toml).and_then(|s| crate_contract(name, &s));
+    let summary =
+        scope_status(&regs.docs_sources.allowlist_toml).and_then(|s| crate_contract(name, &s));
     let c = match summary {
         Ok(c) => c,
-        Err(e) => return refuse_scope(regs, &row.name, &parsed.world_id, as_of, &e, parsed.json_mode),
+        Err(e) => {
+            return refuse_scope(
+                regs,
+                &row.name,
+                &parsed.world_id,
+                as_of,
+                &e,
+                parsed.json_mode,
+            );
+        }
     };
     let stdout = if parsed.json_mode {
         let sections = c
@@ -1600,22 +1680,45 @@ fn handle_crate_contract(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, re
         );
         format!("{}\n", env.to_canonical_json())
     } else {
-        let mut out = format!("crate contract: {} headings={}/9 digest={}\n", c.crate_name, c.sections.len(), c.digest);
+        let mut out = format!(
+            "crate contract: {} headings={}/9 digest={}\n",
+            c.crate_name,
+            c.sections.len(),
+            c.digest
+        );
         for s in &c.sections {
-            out.push_str(&format!("  L{} {} ({} lines): {}\n", s.line, s.heading, s.body_lines, s.first_line));
+            out.push_str(&format!(
+                "  L{} {} ({} lines): {}\n",
+                s.line, s.heading, s.body_lines, s.first_line
+            ));
         }
         out
     };
     ok_result(row, parsed, regs, stdout)
 }
 
-fn handle_stack_show(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, as_of: &str) -> CliResult {
+fn handle_stack_show(
+    row: &VerbRow,
+    rest: &[String],
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    as_of: &str,
+) -> CliResult {
     if let Some(r) = no_positional(row, rest, parsed, regs, as_of) {
         return r;
     }
     let (rows, digest) = match stack_show(PINNED_STACK_LOCK) {
         Ok(x) => x,
-        Err(e) => return refuse_scope(regs, &row.name, &parsed.world_id, as_of, &e, parsed.json_mode),
+        Err(e) => {
+            return refuse_scope(
+                regs,
+                &row.name,
+                &parsed.world_id,
+                as_of,
+                &e,
+                parsed.json_mode,
+            );
+        }
     };
     let stdout = if parsed.json_mode {
         let items = rows
@@ -1653,9 +1756,16 @@ fn handle_stack_show(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: 
         );
         format!("{}\n", env.to_canonical_json())
     } else {
-        let mut out = format!("stack show: rows={} lock_digest={} (read-only)\n", rows.len(), digest);
+        let mut out = format!(
+            "stack show: rows={} lock_digest={} (read-only)\n",
+            rows.len(),
+            digest
+        );
         for r in &rows {
-            out.push_str(&format!("  {} {} {} {} confined_to={}\n", r.id, r.posture, r.pin, r.status, r.confined_to));
+            out.push_str(&format!(
+                "  {} {} {} {} confined_to={}\n",
+                r.id, r.posture, r.pin, r.status, r.confined_to
+            ));
         }
         out
     };
@@ -2313,7 +2423,10 @@ mod tests {
     }
 
     fn scope_data<'a>(env: &'a Envelope, key: &str) -> &'a JsonObject {
-        env.data().get(key).and_then(JsonValue::as_object).unwrap_or_else(|| panic!("data.{key} missing"))
+        env.data()
+            .get(key)
+            .and_then(JsonValue::as_object)
+            .unwrap_or_else(|| panic!("data.{key} missing"))
     }
 
     #[test]
@@ -2322,13 +2435,24 @@ mod tests {
         assert_eq!(r.exit_code, 0, "{}", r.stderr);
         let env = verify_sealed_envelope(&r.stdout);
         let s = scope_data(&env, "scope");
-        assert_eq!(s.get("active_milestone").and_then(JsonValue::as_str), Some("M0"));
+        assert_eq!(
+            s.get("active_milestone").and_then(JsonValue::as_str),
+            Some("M0")
+        );
         assert_eq!(s.get("row").and_then(JsonValue::as_str), Some("allow-M0"));
         assert_eq!(s.get("within_ceiling"), Some(&JsonValue::Bool(true)));
-        assert_eq!(s.get("max_main_crates"), Some(&JsonValue::Str("12".to_owned())));
+        assert_eq!(
+            s.get("max_main_crates"),
+            Some(&JsonValue::Str("12".to_owned()))
+        );
         let text = run(&["scope", "status"]);
         assert_eq!(text.exit_code, 0);
-        assert!(text.stdout.starts_with("scope status: milestone=M0 row=allow-M0 main_crates="), "{}", text.stdout);
+        assert!(
+            text.stdout
+                .starts_with("scope status: milestone=M0 row=allow-M0 main_crates="),
+            "{}",
+            text.stdout
+        );
     }
 
     #[test]
@@ -2338,7 +2462,12 @@ mod tests {
         let env = verify_sealed_envelope(&r.stdout);
         let c = scope_data(&env, "contract");
         assert_eq!(c.get("headings"), Some(&JsonValue::Str("9".to_owned())));
-        assert_eq!(c.get("sections").and_then(JsonValue::as_array).map(<[JsonValue]>::len), Some(9));
+        assert_eq!(
+            c.get("sections")
+                .and_then(JsonValue::as_array)
+                .map(<[JsonValue]>::len),
+            Some(9)
+        );
 
         let off = run(&["crate", "contract", "fdcare-mcp", "--json"]);
         assert_eq!(off.exit_code, 8);
@@ -2349,7 +2478,11 @@ mod tests {
         assert_eq!(refusal.fix_hint, "wait, or draft an amendment");
         assert!(refusal.what.contains("fdcare-mcp"), "{}", refusal.what);
 
-        assert_eq!(run(&["crate", "contract"]).exit_code, 2, "missing crate is a usage refusal (346)");
+        assert_eq!(
+            run(&["crate", "contract"]).exit_code,
+            2,
+            "missing crate is a usage refusal (346)"
+        );
     }
 
     #[test]
@@ -2360,13 +2493,22 @@ mod tests {
         let s = scope_data(&env, "stack");
         assert_eq!(s.get("read_only"), Some(&JsonValue::Bool(true)));
         let rows = s.get("rows").and_then(JsonValue::as_array).expect("rows");
-        assert!(rows.iter().any(|x| x.as_object().and_then(|o| o.get("id")).and_then(JsonValue::as_str) == Some("FD-RUST-00")));
+        assert!(rows.iter().any(|x| {
+            x.as_object()
+                .and_then(|o| o.get("id"))
+                .and_then(JsonValue::as_str)
+                == Some("FD-RUST-00")
+        }));
         assert_eq!(run(&["stack", "show", "extra"]).exit_code, 2);
     }
 
     #[test]
     fn scope_verbs_refuse_real_worlds_325() {
-        for argv in [["scope", "status"].as_slice(), &["crate", "contract", "fdcare-cli"], &["stack", "show"]] {
+        for argv in [
+            ["scope", "status"].as_slice(),
+            &["crate", "contract", "fdcare-cli"],
+            &["stack", "show"],
+        ] {
             let mut full = vec!["--world", "real-prod-001"];
             full.extend_from_slice(argv);
             full.push("--json");

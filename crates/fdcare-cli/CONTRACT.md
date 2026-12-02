@@ -1,5 +1,31 @@
 # CONTRACT — `fdcare-cli`
 
+## M0 statute-source diagnostics (BD-047)
+
+`fdcare doctor --component law_pack [--limit N] [--cursor N]` loads the law editions and watched source rows
+from `FDCARE_REGISTRIES_DIR` (the checked-in registry by default). With `FDCARE_LAW_SNAPSHOT_ROOT` it reads the
+native snapshotter's `snapshot_history.jsonl`, checks each selected immutable manifest's exact canonical JSONL
+bytes and capture date, and verifies its CAS bytes
+against SHA-256 and BLAKE3. Current V2 observations must also bind their rights lineage to the exact
+registered source ID and URL; coherent catalog or edition substitution cannot relabel existing evidence.
+V1 manifests retain their historical lineage and identities. Without that variable it reads the existing BD-005 Texas archive as historical evidence;
+it does not fetch sources or upgrade the archive's original Unconfirmed terms or Synthetic/Assumed editions.
+Historical archive bytes prove original-text replayability only. Without a new source observation, the
+current capture is `Missing` and the diagnostic is degraded; reading the archive does not reset cadence.
+
+The bounded, certificate-verified FMT-ENV-1 response lists original and current source digests, capture times,
+and capture provenance (`HistoricalArchive`, `Captured`, `OperatorProvided`, `Fixture`, or `Missing`),
+per-row cadence, missing/overdue captures, and original-text replayability. Changes and gaps produce degraded
+exit 4; malformed editions refuse 110, missing source bindings/files 250, corruption or unsafe paths 251,
+excluded source rows 257, bad arguments 346, and unavailable clock 248. Lists paginate in edition/source order.
+Reads reject symlinks, traversal, oversized inputs, future observations and inconsistent capture dates.
+An explicitly empty snapshot root refuses instead of falling back to historical evidence.
+Source text is never returned. There is no source capture,
+edition verification, automatic review, Shadow packet invalidation, or other state-changing effect.
+
+Tests exercise unchanged/changed/restored three-source editions, missing latest captures, byte corruption,
+pagination and symlink refusal through the real CLI, with all invented source bytes labelled as fixtures.
+
 ## Purpose, Layer, Closure and Unlock
 
 - **Purpose:** Primary operator and agent command-line surface (`fdcare` binary), rendering deterministic robot

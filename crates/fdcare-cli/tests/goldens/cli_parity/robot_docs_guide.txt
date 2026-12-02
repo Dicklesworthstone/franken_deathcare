@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=7a46a99affaa refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=27222ed81a83 refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
@@ -7,7 +7,7 @@ HARD RULES:
   - Never exit 1; non-TTY never prompts, pages, or emits ANSI color.
 
 ACTIVE VERBS (21, generated from registries/verbs.toml):
-  doctor           Inspect substrate, anchor separation, and component health.
+  doctor           Inspect substrate, anchor separation, and changes to pinned law sources.
   capabilities     List active milestone verbs, limits, flags, exits, and reachable refusals.
   robot-docs       Render the 12 deterministic robot-docs topics generated from registries.
   completions      Generate deterministic bash, zsh, or fish shell completions from verbs.toml.

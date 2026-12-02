@@ -6,6 +6,8 @@
 
 pub mod anchor;
 pub mod asks;
+pub mod docschema;
+pub mod doctor_law;
 pub mod e2e;
 pub mod envelopes;
 pub mod evidence;
@@ -25,7 +27,6 @@ pub mod tape;
 pub mod tape_faults;
 pub mod toml_lite;
 pub mod verifier_route;
-pub mod docschema;
 pub mod workspace;
 pub mod wp03;
 pub mod wp04;
@@ -135,6 +136,7 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         }
         "anchor" => run_captured_subcommand(execute_anchor_subcommand(&args[1..], repo_root)),
         "asks" => run_captured_subcommand(execute_asks_subcommand(&args[1..], repo_root)),
+        "doctor-law-fixture" => run_captured_subcommand(doctor_law::execute_subcommand(&args[1..], repo_root)),
         "evidence-m0" => run_captured_subcommand(evidence::execute_evidence_subcommand(&args[1..], repo_root)),
         "docschema" => run_captured_subcommand(docschema::execute_docschema_subcommand(&args[1..], repo_root)),
         "check-verifier-route" => run_captured_subcommand(
@@ -341,6 +343,7 @@ fn print_usage() {
                                   BD-032 GATE-ANCHOR-01 local bare-repo anchor push and witness fixtures\n\
            asks [check|list]      FMT-ASK-1: check/list upstream asks, --needed-by Mk, and --planted checks\n\
            check-verifier-route   GATE-LAW-VERIFIER-00: M0 evidence route vs registries/editions (ODR-06)\n\
+           doctor-law-fixture <phase> BD-047 offline statute-change composition fixture\n\
            verify-firewall --matrix arm-a | --cell <class> <sink> <encoding> <path>\n\
                                   GATE-DATA-01 arm A: 224 lane x sink cells through the real guards\n\
            docschema [--write]    GATE-DOCSCHEMA-01: generated plan snippets, tables, examples equal source\n\
