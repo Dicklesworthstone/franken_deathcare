@@ -1656,11 +1656,24 @@ mod tests {
         let temp_fmcp = TempRepo::clone_workspace_skeleton("rider-fastmcp-ingest");
         let ingest_toml = temp_fmcp.path().join("closures/ingest/Cargo.toml");
         let mut content = fs::read_to_string(&ingest_toml).expect("read ingest Cargo.toml");
+        // Plant inside `[dependencies]`, right after its `tracing` line: the manifest also has a
+        // `[build-dependencies]` table, so appending at the end would land in the wrong table.
+        let deps_at = content
+            .find("\n[dependencies]\n")
+            .expect("ingest [dependencies] table");
+        let anchor = "\ntracing = \"=0.1.44\"\n";
+        let tracing_at = content[deps_at..]
+            .find(anchor)
+            .map(|i| deps_at + i)
+            .expect("tracing line in ingest Cargo.toml");
+        let next_table = content[deps_at + 1..]
+            .find("\n[")
+            .map_or(content.len(), |i| deps_at + 1 + i);
         assert!(
-            content.trim_end().ends_with("tracing = \"=0.1.44\""),
+            tracing_at < next_table,
             "planted line must land in [dependencies]"
         );
-        content.push_str("\nfastmcp-rust = \"=0.14.0\"\n");
+        content.insert_str(tracing_at + anchor.len(), "fastmcp-rust = \"=0.14.0\"\n");
         fs::write(&ingest_toml, content).expect("write mutated ingest Cargo.toml");
         let errs = check_deps(temp_fmcp.path()).expect_err("candidate fastmcp-rust must fail");
         assert!(
