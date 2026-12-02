@@ -31,6 +31,9 @@
       `verify_stored_cas_body` (streaming chunk-by-chunk + total-size verification; mismatch refuses `235`),
       `expand_pinned_cas_closure`, `gc_unpinned_cas` (`CasGcReport`; objects reachable from committed heads
       stay pinned).
+    - Duplicate-root publication reestablishes `fsync_cas` after exact-byte verification before
+      returning a deduplication receipt;
+      barrier failures propagate and read-only adapters cannot claim a successful publication.
     - `BoundedCasReader` and `read_cas_verified_bounded` add caller-specific payload/chunk budgets
       without changing `Store`, general CAS readers, or persisted formats. The storage boundary
       refuses known oversized bodies before allocation/read, permitting one growth-detection byte.

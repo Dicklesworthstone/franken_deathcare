@@ -702,6 +702,9 @@ pub fn put_cas_chunked_with_size<S: crate::ledger::Store>(
                 quarantined: false,
             });
         }
+        // A prior process may have died after root rename but before its directory barrier.
+        // Duplicate publication must reestablish durability before returning its receipt.
+        store.fsync_cas(world, root)?;
         true
     } else {
         store.put_cas_object(world, root, &manifest_bytes)?;
@@ -1450,6 +1453,35 @@ fn contains_email_address(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_cas_root_requires_a_successful_durability_barrier() {
+        use crate::ledger::{CellId, InMemoryFaultStore, LedgerRefusal, StoreFault, StoreOp};
+        use fdcare_core::ids::WorldKind;
+
+        let mut store = InMemoryFaultStore::new(b"duplicate-root-barrier");
+        let payload = b"retained payload";
+        let original = put_cas_chunked(&mut store, WorldKind::Sim, CellId::Case, payload).unwrap();
+        store.clear_op_log();
+        store.set_fault(Some(StoreFault::FailOn {
+            op: StoreOp::FsyncCas,
+            after_hits: 0,
+        }));
+        let error = put_cas_chunked(&mut store, WorldKind::Sim, CellId::Case, payload)
+            .expect_err("deduplication must not hide a failed publication barrier");
+        assert!(matches!(error, LedgerRefusal::StoreIo { op: "fsync_cas", .. }));
+        assert_eq!(
+            read_cas_verified(&store, WorldKind::Sim, CellId::Case, original.manifest.object.root).unwrap(),
+            payload,
+        );
+
+        store.clear_op_log();
+        let repeated = put_cas_chunked(&mut store, WorldKind::Sim, CellId::Case, payload).unwrap();
+        assert_eq!(repeated.manifest, original.manifest);
+        assert_eq!(repeated.chunks_written, 0);
+        assert!(repeated.root_deduped);
+        assert_eq!(store.op_log(), &[StoreOp::FsyncCas]);
+    }
 
     #[derive(Default)]
     struct CountingBoundedReader {

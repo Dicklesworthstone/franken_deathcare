@@ -2,7 +2,10 @@ use std::process::Command;
 
 use fdcare_core::ids::{CaseId, OperatorId, RoleId, SiteId, TenantDecedentKey, WorldInstance};
 use fdcare_core::time::DcInstant;
-use fdcare_ledger::cas::MetadataContract;
+use fdcare_ledger::cas::{
+    CAS_CHUNK_SIZE, CasObject, MetadataContract, put_cas_chunked, put_cas_chunked_with_size,
+    read_cas_verified,
+};
 use fdcare_ledger::ledger::{
     AppendRequest, LedgerWriter, OperationId, RecordKind, RecordTime, WitnessedState,
 };
@@ -792,6 +795,191 @@ fn uncertain_write_failure_invalidates_old_writer_until_reopen() {
             .seq,
         0
     );
+}
+
+#[test]
+fn chunked_cas_publishes_reopens_deduplicates_and_backs_a_ledger_record() {
+    let (base, mut store) = provision("chunked-cas-reopen");
+    let mut payload = vec![b'a'; CAS_CHUNK_SIZE];
+    payload.push(b'z');
+    let receipt = put_cas_chunked(&mut store, WorldKind::Sim, CellId::Forecast, &payload)
+        .expect("publish canonical chunked body through the production store");
+    let root = receipt.manifest.object.root;
+    let manifest_bytes = receipt.manifest.to_canonical_bytes().expect("manifest");
+    assert_eq!(receipt.chunks_written, 2);
+    assert_eq!(receipt.chunks_deduped, 0);
+    assert!(!receipt.root_deduped);
+    assert_eq!(store.list_cas_digests(WorldKind::Sim).expect("objects").len(), 3);
+    assert_eq!(fs::read(store.cas_path(root)).expect("persisted root"), manifest_bytes);
+    drop(store);
+
+    let mut reopened = FilesystemStore::open_read_write(&base, test_identity(), keys()).expect("reopen");
+    let before_dedup = snapshot(&base);
+    let duplicate = put_cas_chunked(&mut reopened, WorldKind::Sim, CellId::Forecast, &payload)
+        .expect("recognize durable root and children after restart");
+    assert_eq!(duplicate.manifest, receipt.manifest);
+    assert_eq!(duplicate.chunks_written, 0);
+    assert_eq!(duplicate.chunks_deduped, 2);
+    assert!(duplicate.root_deduped);
+    assert_eq!(snapshot(&base), before_dedup);
+
+    let mut writer = LedgerWriter::open(&mut reopened, WorldKind::Sim, CellId::Forecast, 1, &mut NoopTraceSink)
+        .expect("writer");
+    let committed = writer.append_with_prestored_body(&mut reopened, request(b""), root, &mut NoopTraceSink)
+        .expect("commit the verified production CAS root");
+    writer.close(&mut reopened).expect("close writer");
+    drop(reopened);
+
+    let before_reads = snapshot(&base);
+    let mut readonly = FilesystemStore::open_read_only(&base, test_identity(), keys()).expect("read-only reopen");
+    assert!(readonly.has_durable_cas_object(WorldKind::Sim, root).expect("complete root closure"));
+    assert_eq!(read_cas_verified(&readonly, WorldKind::Sim, CellId::Forecast, root).expect("verified chunked read"), payload);
+    let records = LedgerReader::new(WorldKind::Sim)
+        .read_committed_records(&mut readonly, CellId::Forecast, &mut NoopTraceSink)
+        .expect("authenticate committed root after restart");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].body, root);
+    assert_eq!(readonly.read_committed_head(WorldKind::Sim, CellId::Forecast).unwrap().unwrap().digest, committed.digest);
+    assert!(readonly.put_cas_object(WorldKind::Sim, root, &manifest_bytes).is_err());
+    assert!(put_cas_chunked(&mut readonly, WorldKind::Sim, CellId::Forecast, &payload).is_err());
+    assert!(put_cas_chunked(&mut readonly, WorldKind::Sim, CellId::Forecast, b"new-read-only-body").is_err());
+    assert_eq!(snapshot(&base), before_reads);
+}
+
+#[test]
+fn chunked_cas_empty_and_repeated_chunks_keep_exact_logical_totals() {
+    let (_base, mut store) = provision("chunked-cas-empty-repeated");
+    let empty = put_cas_chunked(&mut store, WorldKind::Sim, CellId::Forecast, b"")
+        .expect("empty manifest is a valid root with no children");
+    assert!(empty.manifest.object.chunks.is_empty());
+    assert!(store.has_durable_cas_object(WorldKind::Sim, empty.manifest.object.root).unwrap());
+    assert!(read_cas_verified(&store, WorldKind::Sim, CellId::Forecast, empty.manifest.object.root).unwrap().is_empty());
+    let repeated = put_cas_chunked_with_size(&mut store, WorldKind::Sim, CellId::Forecast, b"abcabc", 3)
+        .expect("duplicate chunk digests retain two logical occurrences");
+    assert_eq!(repeated.chunks_written, 1);
+    assert_eq!(repeated.chunks_deduped, 1);
+    assert_eq!(repeated.manifest.object.chunks[0], repeated.manifest.object.chunks[1]);
+    assert_eq!(read_cas_verified(&store, WorldKind::Sim, CellId::Forecast, repeated.manifest.object.root).unwrap(), b"abcabc");
+    let wrong_total = CasManifest {
+        total_bytes: 5,
+        object: CasObject::from_chunk_digests(repeated.manifest.object.chunks, 5),
+    };
+    let before = snapshot(store.partition_path());
+    assert_eq!(store.put_cas_object(WorldKind::Sim, wrong_total.object.root, &wrong_total.to_canonical_bytes().unwrap())
+        .expect_err("deduplicating reads must not deduplicate logical byte lengths").code(), 235);
+    assert_eq!(snapshot(store.partition_path()), before);
+}
+
+#[test]
+fn direct_cas_manifest_publication_refuses_invalid_child_closures_and_wrong_roots() {
+    for failure in ["missing", "corrupt", "short-total", "long-total", "wrong-root"] {
+        let (base, mut store) = provision(&format!("manifest-{failure}"));
+        let first = compute_cas_digest(b"left");
+        let second = compute_cas_digest(b"right");
+        store.put_cas_object(WorldKind::Sim, first, b"left").expect("first child");
+        if failure != "missing" {
+            store.put_cas_object(WorldKind::Sim, second, b"right").expect("second child");
+        }
+        if failure == "corrupt" {
+            fs::write(store.cas_path(second), b"WRONG").expect("retain corrupted child fixture");
+        }
+        let total_bytes = match failure {
+            "short-total" => 8,
+            "long-total" => 10,
+            _ => 9,
+        };
+        let manifest = CasManifest {
+            total_bytes,
+            object: CasObject::from_chunk_digests(vec![first, second], total_bytes),
+        };
+        let address = if failure == "wrong-root" {
+            compute_cas_digest(b"unrelated-root-address")
+        } else { manifest.object.root };
+        let before = snapshot(&base);
+        assert_eq!(store.put_cas_object(WorldKind::Sim, address, &manifest.to_canonical_bytes().unwrap())
+            .expect_err("no root may be published without a valid complete child closure").code(), 235, "{failure}");
+        assert!(!store.cas_path(address).exists(), "root must remain unpublished: {failure}");
+        assert!(!store.cas_path(manifest.object.root).exists());
+        assert_eq!(snapshot(&base), before, "failed publication must preserve bytes: {failure}");
+    }
+}
+
+#[test]
+fn cas_manifest_durability_and_republication_reject_retained_corruption() {
+    for failure in ["missing-child", "corrupt-child", "corrupt-root"] {
+        let (base, mut store) = provision(&format!("manifest-recheck-{failure}"));
+        let receipt = put_cas_chunked_with_size(&mut store, WorldKind::Sim, CellId::Forecast, b"leftRIGH", 4)
+            .expect("publish complete object");
+        let root = receipt.manifest.object.root;
+        let root_bytes = receipt.manifest.to_canonical_bytes().unwrap();
+        let child_path = store.cas_path(receipt.manifest.object.chunks[0]);
+        match failure {
+            "missing-child" => fs::rename(&child_path, child_path.with_extension("retained-missing")).unwrap(),
+            "corrupt-child" => fs::write(&child_path, b"BAD!").unwrap(),
+            _ => {
+                let mut corrupt = root_bytes.clone();
+                corrupt[0] ^= 1;
+                fs::write(store.cas_path(root), corrupt).unwrap();
+            }
+        }
+        drop(store);
+        let before = snapshot(&base);
+        let mut reopened = FilesystemStore::open_read_write(&base, test_identity(), keys()).unwrap();
+        if failure == "corrupt-root" {
+            assert!(!reopened.has_durable_cas_object(WorldKind::Sim, root).unwrap());
+        } else {
+            assert_eq!(reopened.has_durable_cas_object(WorldKind::Sim, root).unwrap_err().code(), 235);
+        }
+        assert_eq!(reopened.put_cas_object(WorldKind::Sim, root, &root_bytes).unwrap_err().code(), 235);
+        assert_eq!(read_cas_verified(&reopened, WorldKind::Sim, CellId::Forecast, root).unwrap_err().code(), 235);
+        assert_eq!(snapshot(&base), before, "a failed deduplication probe must not repair {failure}");
+    }
+}
+
+#[test]
+fn cas_manifest_publication_cannot_borrow_children_from_another_world_or_tenant() {
+    let (base, mut source) = provision("manifest-partition-isolation");
+    let receipt = put_cas_chunked(&mut source, WorldKind::Sim, CellId::Forecast, b"partition-scoped-body")
+        .expect("source publication");
+    let root = receipt.manifest.object.root;
+    let bytes = receipt.manifest.to_canonical_bytes().unwrap();
+    let source_before = snapshot(source.partition_path());
+    assert_eq!(source.put_cas_object(WorldKind::Shadow, root, &bytes).unwrap_err().code(), 244);
+    for identity in [identity("another-instance", "tenant-test"), identity("filesystem-test", "another-tenant")] {
+        let mut other = FilesystemStore::create(&base, identity, keys()).expect("isolated partition");
+        assert!(!other.has_durable_cas_object(WorldKind::Sim, root).unwrap());
+        let before = snapshot(other.partition_path());
+        assert_eq!(other.put_cas_object(WorldKind::Sim, root, &bytes).unwrap_err().code(), 235);
+        assert_eq!(snapshot(other.partition_path()), before);
+        assert!(!other.cas_path(root).exists());
+    }
+    assert_eq!(snapshot(source.partition_path()), source_before);
+}
+
+#[test]
+fn cas_durability_probe_refuses_before_the_publishers_directory_barrier() {
+    let (base, mut publisher) = provision("manifest-publication-barrier");
+    let body = b"child-before-root";
+    let child = compute_cas_digest(body);
+    publisher.put_cas_object(WorldKind::Sim, child, body).expect("durable child");
+    let manifest = CasManifest::from_bytes(body);
+    let reader = FilesystemStore::open_read_only(&base, test_identity(), keys()).expect("independent reader");
+    let cas_dir = publisher.partition_path().join("cas");
+    let lock = disk::existing_file(&publisher.partition_path().join("cas.lock"), true).unwrap();
+    lock.try_lock().expect("publisher's existing exclusive CAS lock");
+    // Exercise the actual publish protocol's visible-root prefix: staged bytes are fsynced
+    // and renamed, while the same writer lock still covers the pending directory barrier.
+    let pending = cas_dir.join(".pending-barrier-fixture");
+    disk::provision_file(&pending, &manifest.to_canonical_bytes().unwrap()).expect("durable staged root");
+    fs::rename(&pending, publisher.cas_path(manifest.object.root)).expect("root becomes visible");
+    let before_probe = snapshot(&base);
+    assert_eq!(reader.has_durable_cas_object(WorldKind::Sim, manifest.object.root)
+        .expect_err("visible root must not outrun the publisher's directory barrier").code(), 235);
+    assert_eq!(snapshot(&base), before_probe);
+    disk::sync_directory(&cas_dir).expect("complete root publication directory barrier");
+    drop(lock);
+    assert!(reader.has_durable_cas_object(WorldKind::Sim, manifest.object.root).expect("published root"));
+    assert_eq!(read_cas_verified(&reader, WorldKind::Sim, CellId::Forecast, manifest.object.root).unwrap(), body);
 }
 
 #[test]

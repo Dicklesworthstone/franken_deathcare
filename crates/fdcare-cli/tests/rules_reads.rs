@@ -7,7 +7,8 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fdcare_cli::envelope::{Envelope, EnvelopeClaimRepr, JsonObject, JsonValue, VerifyOptions};
-use fdcare_core::ids::{Digest32, EditionId, HumanId, TenantId, WorldKind};
+use fdcare_core::acts::HumanId;
+use fdcare_core::ids::{Digest32, EditionId, TenantId, WorldKind};
 use fdcare_core::kernelctl::KernelRegistry;
 use fdcare_core::registry::Milestone;
 use fdcare_core::time::{CivilDate, DcInstant};
@@ -92,8 +93,8 @@ impl Fixture {
             total_bytes, object: CasObject::from_chunk_digests(chunks, total_bytes),
         };
         let store = FilesystemStore::open_read_write(&self.root.join("ledger"), self.identity(), self.keys()).unwrap();
-        // Retain an offline FMT-CAS-1 format fixture. The ordinary filesystem writer publishes
-        // raw BLAKE3 bodies; the real read-only adapter must also verify retained Merkle roots.
+        // Retain deliberately invalid FMT-CAS-1 fixtures to exercise the reader's own bounds.
+        // The positive chunked-input case below publishes through the real Store API.
         fs::write(store.partition_path().join("cas").join(format!("{}.obj", manifest.object.root)),
             manifest.to_canonical_bytes().unwrap()).unwrap();
         manifest.object.root
@@ -282,7 +283,16 @@ fn bounded_chunked_rules_inputs_compute_and_refuse_corruption_without_writes() {
     let fixture = Fixture::new();
     let raw = input(&["1000000"], "60000", "PurchaserStandard");
     let chunk = Digest32::from_hex(&fixture.put(&raw)).unwrap();
-    let root = fixture.retained_manifest(vec![chunk], raw.len() as u64);
+    let mut writer = FilesystemStore::open_read_write(
+        &fixture.root.join("ledger"), fixture.identity(), fixture.keys(),
+    ).unwrap();
+    let published = fdcare_ledger::cas::put_cas_chunked(
+        &mut writer, WorldKind::Sim, CellId::Case, raw.as_bytes(),
+    ).unwrap();
+    assert_eq!(published.manifest.object.chunks, vec![chunk]);
+    assert!(!published.root_deduped);
+    let root = published.manifest.object.root;
+    drop(writer);
     let before = partition_bytes(&fixture.root.join("ledger"));
     let direct = fixture.evaluate(&chunk.to_hex(), 0);
     let chunked = fixture.evaluate(&root.to_hex(), 0);

@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdcare_core::ids::{Digest32, TenantId, WorldKind, WorldRef};
 use fdcare_ledger::cas::{
-    BoundedCasReadError, BoundedCasReader, MAX_CAS_OBJECT_BYTES, compute_cas_digest,
+    BoundedCasReadError, BoundedCasReader, CasManifest, MAX_CAS_OBJECT_BYTES, compute_cas_digest,
 };
 use fdcare_ledger::ledger::{
     CellId, CellMacKey, CommittedHead, EPOCH_HANDOVER_LEN, EpochHandover, GENESIS_PREV,
@@ -423,6 +423,61 @@ impl FilesystemStore {
             .join(format!("{}.obj", digest.to_hex()))
     }
 
+    fn decode_cas_address(
+        digest: Digest32,
+        bytes: &[u8],
+    ) -> Result<Option<CasManifest>, LedgerRefusal> {
+        if bytes.len() > MAX_CAS_OBJECT_BYTES {
+            return Err(disk::error("verify_cas_address", "CAS object exceeds its format size limit"));
+        }
+        if compute_cas_digest(bytes) == digest {
+            return Ok(None);
+        }
+        let manifest = CasManifest::decode_canonical(bytes)
+            .map_err(|error| disk::error("verify_cas_address", error))?;
+        if manifest.object.root != digest {
+            return Err(disk::error("verify_cas_address", "CAS manifest root does not match its address"));
+        }
+        Ok(Some(manifest))
+    }
+
+    /// Validate a manifest's complete raw-chunk closure without changing storage. Duplicate
+    /// digests are read once, but their lengths count for every occurrence in the logical body.
+    fn verify_cas_children(
+        &self,
+        world: WorldKind,
+        manifest: &CasManifest,
+    ) -> Result<BTreeMap<Digest32, usize>, LedgerRefusal> {
+        let mut remaining = manifest.total_bytes;
+        let mut children = BTreeMap::new();
+        for &digest in &manifest.object.chunks {
+            let size = if let Some(&size) = children.get(&digest) {
+                size
+            } else {
+                let limit = remaining.min(MAX_CAS_OBJECT_BYTES as u64) as usize;
+                let bytes = self.read_cas_object_bounded(world, digest, limit)
+                    .map_err(|error| match error {
+                        BoundedCasReadError::LimitExceeded => disk::error(
+                            "verify_cas_children", "CAS child exceeds the remaining declared size",
+                        ),
+                        BoundedCasReadError::Ledger(error) => error,
+                    })?
+                    .ok_or_else(|| disk::error("verify_cas_children", "CAS manifest child is missing"))?;
+                if compute_cas_digest(&bytes) != digest {
+                    return Err(disk::error("verify_cas_children", "CAS manifest child digest mismatch"));
+                }
+                children.insert(digest, bytes.len());
+                bytes.len()
+            };
+            remaining = remaining.checked_sub(size as u64)
+                .ok_or_else(|| disk::error("verify_cas_children", "CAS children exceed the declared total"))?;
+        }
+        if remaining != 0 {
+            return Err(disk::error("verify_cas_children", "CAS children do not fill the declared total"));
+        }
+        Ok(children)
+    }
+
     fn scope(&self, world: WorldKind) -> Result<(), LedgerRefusal> {
         if world != self.identity.world.kind() {
             return Err(LedgerRefusal::CrossWorldMerge {
@@ -629,24 +684,29 @@ impl Store for FilesystemStore {
         bytes: &[u8],
     ) -> Result<(), LedgerRefusal> {
         self.write_access(world)?;
-        if bytes.len() > MAX_CAS_OBJECT_BYTES || compute_cas_digest(bytes) != digest {
-            return Err(disk::error(
-                "put_cas_object",
-                "CAS digest or size does not match its content",
-            ));
-        }
+        let manifest = Self::decode_cas_address(digest, bytes)?;
         let result = (|| {
             let lock = disk::existing_file(&self.partition.join("cas.lock"), true)?;
             lock.try_lock()
                 .map_err(|error| disk::error("cas_lock", error))?;
             let path = self.cas_path(digest);
-            if let Some(existing) = disk::read(&path, MAX_CAS_OBJECT_BYTES)? {
-                if existing != bytes {
-                    return Err(disk::error(
-                        "put_cas_object",
-                        "existing CAS bytes disagree; preserving corruption",
-                    ));
+            let existing = disk::read(&path, MAX_CAS_OBJECT_BYTES)?;
+            if existing.as_ref().is_some_and(|existing| existing != bytes) {
+                return Err(disk::error(
+                    "put_cas_object",
+                    "existing CAS bytes disagree; preserving corruption",
+                ));
+            }
+            if let Some(manifest) = &manifest {
+                // Direct manifest publication must prove its children too. Keep their validation
+                // and durability barriers under the same CAS lock as immutable root publication.
+                let children = self.verify_cas_children(world, manifest)?;
+                for child in children.keys() {
+                    disk::sync_file(&self.cas_path(*child))?;
                 }
+                disk::sync_directory(&self.partition.join("cas"))?;
+            }
+            if existing.is_some() {
                 // A previous process may have failed after rename but before
                 // its directory barrier. Reestablish durability on duplicate
                 // put as well, rather than trusting mere pathname presence.
@@ -682,9 +742,21 @@ impl Store for FilesystemStore {
         digest: Digest32,
     ) -> Result<bool, LedgerRefusal> {
         self.scope(world)?;
-        Ok(self
-            .read_cas_object(world, digest)?
-            .is_some_and(|bytes| compute_cas_digest(&bytes) == digest))
+        // Publication keeps the exclusive CAS lock through the final directory barrier. A
+        // shared observation must not call a newly renamed root durable before that completes.
+        let lock = disk::existing_file(&self.partition.join("cas.lock"), false)?;
+        lock.try_lock_shared().map_err(|error| disk::error("cas_read_lock", error))?;
+        let Some(bytes) = self.read_cas_object(world, digest)? else { return Ok(false); };
+        match Self::decode_cas_address(digest, &bytes) {
+            Ok(None) => Ok(true),
+            Ok(Some(manifest)) => {
+                self.verify_cas_children(world, &manifest)?;
+                Ok(true)
+            }
+            // Preserve the existing raw-object contract: malformed contents are not durable.
+            // A later put still refuses the collision and never replaces those retained bytes.
+            Err(_) => Ok(false),
+        }
     }
 
     fn append_segment_bytes(

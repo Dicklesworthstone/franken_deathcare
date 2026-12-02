@@ -68,6 +68,18 @@
     write/barrier error invalidates all leases on that store; callers reopen and recover before retrying.
     Missing CAS, corrupt/truncated committed prefixes, and missing/forged heads refuse `235` and retain
     evidence. Only bytes strictly beyond a verified committed prefix may be truncated.
+    The existing `put_cas_chunked` producer now publishes canonical `FMT-CAS-1` manifests through
+    this production adapter: raw bodies retain their BLAKE3 addresses, while a manifest must decode
+    and recompute to its requested Merkle-root address. Under the existing exclusive CAS lock, root
+    publication verifies every referenced raw chunk and the exact logical byte total, fsyncs the
+    unique children and their directory, then publishes/fsyncs the immutable root last. Missing or
+    corrupt children, inconsistent totals, wrong roots and existing-byte collisions refuse 235.
+    `has_durable_cas_object` recognizes complete verified manifests after reopening and verifies
+    child closure again before deduplication. Its read-only observation holds a shared lock on the
+    same CAS lock file, so a root cannot be called durable between rename and the publisher's final
+    directory barrier. Root publication uses private child verification and never recursively takes
+    that shared lock. Empty objects, repeated chunk references and N/N-1 manifest decoding retain
+    the existing format semantics; world/tenant isolation and read-only write denial are unchanged.
   - Read-only opens authenticate existing files and never provision or repair storage. Corruption
     diagnostics remain in memory on read-only handles. Shared OS locks on existing cell lock files
     retain a stable read snapshot for the lifetime of a read-only handle; busy writers return `231`

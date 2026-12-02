@@ -810,7 +810,8 @@ fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fdcare_core::ids::{HumanId, WorldInstance};
+    use fdcare_core::acts::HumanId;
+    use fdcare_core::ids::WorldInstance;
     use fdcare_law::{CoiDeclarationRef, DistinctReview, EditionStatus, VerificationState, VerifierBasis};
 
     fn lifecycle_catalog(status: EditionStatus) -> (LawCatalog, CoverageKey) {
