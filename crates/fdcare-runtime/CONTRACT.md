@@ -101,6 +101,13 @@
       `AsupersyncCancelProbe<'a, Caps>`, `build_compute_kernel_ctl`.
     - Live & lab runtime control: `EpisodeId`, `CloseReceipt`, `close_runtime_root_checked`,
       `close_lab_region_checked`, `LabRegionTree`, `build_in_process_runtime`, `outcome_is_ok`.
+    - Exact read adapter: `run_exact_read` takes a registry-minted kernel, explicit `DcInstant`,
+      deterministic step budget, and a `KernelCtl` callback. It requires the registered Exact class
+      (refusal 241 for weaker classes), uses the production cancellation bridge under zero-capability
+      `ComputeCaps`, and requires bounded drain plus quiescence before returning the callback result.
+      `KernelReadRefusal` preserves runtime refusals; a callback's domain error stays a domain result.
+      Its unused zero Philox key is only for non-stochastic read kernels and confers no sealer seed,
+      verifier upgrade, or authority receipt.
   - `fdcare-runtime::guards`:
     - `RuntimeRefusal` (`510`, `511`, `512`, `513`, `518`, `519`), `RuntimeTraceEvent`, `RuntimeTraceSink`,
       `NoopRuntimeTraceSink`, `VecRuntimeTraceSink`.

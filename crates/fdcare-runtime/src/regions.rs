@@ -728,6 +728,82 @@ pub fn build_in_process_runtime() -> Result<Runtime, RuntimeRefusal> {
         })
 }
 
+/// Failure to enter or quiescently close a bounded, exact, read-only kernel invocation.
+///
+/// Domain errors returned by the callback remain its return value. This adapter reports only
+/// the registered determinism admission and the production runtime's own refusals.
+#[derive(Debug)]
+pub enum KernelReadRefusal {
+    Kernel(fdcare_core::kernelctl::KernelCtlRefusal),
+    Runtime(RuntimeRefusal),
+}
+
+impl KernelReadRefusal {
+    #[must_use]
+    pub fn code(&self) -> u16 {
+        match self {
+            // The only kernel error created by this adapter is require_class(Exact), code 241.
+            Self::Kernel(error) => error.refusal_code().unwrap_or(241),
+            Self::Runtime(error) => error.code(),
+        }
+    }
+}
+
+impl std::fmt::Display for KernelReadRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Kernel(error) => std::fmt::Display::fmt(error, f),
+            Self::Runtime(error) => std::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for KernelReadRefusal {}
+
+/// Execute a registered Exact kernel with the production runtime cancellation bridge.
+///
+/// The caller supplies the clock and deterministic work bound. The callback receives the
+/// zero-capability ComputeRegion control surface and cannot name or widen the runtime context.
+/// The root must drain and become quiescent before a result is released, including a domain
+/// error. This is for non-stochastic read kernels: its unused zero Philox key is not entropy,
+/// a sealer-issued seed, or a substitute for the simulation seed protocol.
+pub fn run_exact_read<T>(
+    kernel: RegisteredKernel,
+    now: DcInstant,
+    max_steps: u64,
+    read: impl FnOnce(&mut KernelCtl<'_>) -> T,
+) -> Result<T, KernelReadRefusal> {
+    kernel
+        .require_class(fdcare_core::kernelctl::DeterminismClass::Exact)
+        .map_err(KernelReadRefusal::Kernel)?;
+    let runtime = build_in_process_runtime().map_err(KernelReadRefusal::Runtime)?;
+    let result = runtime.block_on(async {
+        let full_cx = Cx::current().ok_or_else(|| {
+            KernelReadRefusal::Runtime(RuntimeRefusal::RuntimeIdNotUnique {
+                detail: "exact read runtime did not install its context".to_owned(),
+            })
+        })?;
+        let compute_cx: Cx<ComputeCaps> = full_cx.restrict::<ComputeCaps>();
+        let probe = AsupersyncCancelProbe::new(&compute_cx);
+        let mut ctl = build_compute_kernel_ctl(
+            kernel,
+            PhiloxKey::from_sealer_bytes([0; 32]),
+            now,
+            WorkBudget::new(max_steps),
+            &probe,
+        );
+        Ok(read(&mut ctl))
+    });
+    close_runtime_root_checked(
+        &runtime,
+        Duration::from_secs(2),
+        "ExactReadComputeRegion",
+        &mut crate::guards::NoopRuntimeTraceSink,
+    )
+    .map_err(KernelReadRefusal::Runtime)?;
+    result
+}
+
 /// Classify a kernel outcome explicitly without `?` on `asupersync::types::Outcome` (pin policy `P-5`).
 #[must_use]
 pub fn outcome_is_ok<T, E>(outcome: &Outcome<T, E>) -> bool {
@@ -824,6 +900,64 @@ ProcessRegion(fdcare) [rest_for_one] <1,1,0,1,0>
                 parent.open_child(tree.gym_region, "GymRegion", Some(passed_handles.clone()));
             assert_eq!(gym_child.handles(), Some(&passed_handles));
         });
+    }
+
+    #[test]
+    fn exact_read_runs_registered_kernel_with_bounded_production_context() {
+        let registry = KernelRegistry::from_toml(
+            include_str!("../../../registries/kernels.toml"),
+            include_str!("../../../registries/lifts.toml"),
+            Milestone::M0,
+        )
+        .expect("registered kernels");
+        let now = DcInstant::from_micros(1_700_000_000_123_456);
+        let result = run_exact_read(
+            registry.lookup("kernel-core-exact").expect("exact kernel"),
+            now,
+            3,
+            |ctl| {
+                assert_eq!(ctl.determinism(), DeterminismClass::Exact);
+                assert_eq!(ctl.now, now);
+                assert!(!ctl.is_cancelled());
+                ctl.step_checkpoint(3).expect("three bounded steps");
+                ctl.step_checkpoint(1)
+            },
+        )
+        .expect("production runtime closes after a domain error");
+        assert_eq!(result.expect_err("budget exhausted").name(), "WorkBudgetExhausted");
+        let value = run_exact_read(
+            registry.lookup("kernel-core-exact").expect("exact kernel"),
+            now,
+            1,
+            |ctl| {
+                ctl.step_checkpoint(1).expect("one bounded step");
+                42
+            },
+        )
+        .expect("subsequent production invocation closes");
+        assert_eq!(value, 42);
+    }
+
+    #[test]
+    fn exact_read_refuses_weaker_kernel_before_invoking_reader() {
+        let registry = KernelRegistry::from_toml(
+            include_str!("../../../registries/kernels.toml"),
+            include_str!("../../../registries/lifts.toml"),
+            Milestone::M0,
+        )
+        .expect("registered kernels");
+        let mut called = false;
+        let error = run_exact_read(
+            registry.lookup("kernel-det-l02").expect("weaker kernel"),
+            DcInstant::from_micros(0),
+            1,
+            |_| {
+                called = true;
+            },
+        )
+        .expect_err("non-exact kernels cannot enter this read adapter");
+        assert_eq!(error.code(), 241);
+        assert!(!called);
     }
 
     #[test]
