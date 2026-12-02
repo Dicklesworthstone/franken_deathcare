@@ -161,7 +161,6 @@ use fdcare_core::ids::{
     VintageRef, VintageSplitId, WorldKind,
 };
 use fdcare_core::kernelctl::{DeterminismClass, KernelId};
-use fdcare_core::lift::det;
 use fdcare_core::lift::eproc::BettingEProcess;
 use fdcare_core::lift::hash::Blake3;
 use fdcare_core::refusal::{
@@ -170,6 +169,7 @@ use fdcare_core::refusal::{
 use fdcare_core::time::DcInstant;
 
 mod reopen;
+mod scoring;
 
 use crate::cas::MetadataContract;
 use crate::ledger::{
@@ -1086,10 +1086,10 @@ impl ScoringRule {
                 Ok(())
             }
             Self::Wis { levels_bps } => {
-                if levels_bps.is_empty() {
+                if !(1..=1024).contains(&levels_bps.len()) {
                     return Err(ForecastRefusal::ScoreOutsideLossSpan {
                         field: "scoring_rule.wis.levels_bps".to_string(),
-                        detail: "WIS levels_bps must be non-empty".to_string(),
+                        detail: "WIS levels_bps requires 1..=1024 levels".to_string(),
                     });
                 }
                 let mut prev = 0u16;
@@ -1634,6 +1634,19 @@ impl NullContract {
                 }
             }
         }
+        // Every admitted bet must keep 1 + lambda * (x - mu0) nonnegative
+        // for every x in [0, 1]. Sign checks alone do not ensure a valid e-process.
+        let scale = i128::from(PPM_SCALE);
+        if i128::from(self.lambda.min_ppm) * (scale - i128::from(mu0)) < -scale * scale
+            || i128::from(self.lambda.max_ppm) * i128::from(mu0) > scale * scale
+        {
+            return Err(ForecastRefusal::NullContractInvalid {
+                field: "null_contract.lambda".to_string(),
+                detail:
+                    "lambda range exceeds the nonnegative-wealth bounds for the declared null mean"
+                        .to_string(),
+            });
+        }
         if self.allocation.alpha_bps == 0 || self.allocation.alpha_bps > 5_000 {
             return Err(ForecastRefusal::NullContractInvalid {
                 field: "null_contract.allocation".to_string(),
@@ -1802,10 +1815,10 @@ impl ForecastDistribution {
     pub fn validate(&self) -> Result<(), ForecastRefusal> {
         match self {
             Self::Categorical { probs_ppm } => {
-                if probs_ppm.len() < 2 {
+                if !(2..=4096).contains(&probs_ppm.len()) {
                     return Err(ForecastRefusal::NonCanonicalScalar {
                         field: "distribution.categorical".to_string(),
-                        detail: "Categorical forecast requires at least 2 admissible outcomes"
+                        detail: "Categorical forecast requires 2..=4096 admissible outcomes"
                             .to_string(),
                     });
                 }
@@ -1819,10 +1832,10 @@ impl ForecastDistribution {
                 Ok(())
             }
             Self::Quantiles { pairs } => {
-                if pairs.is_empty() {
+                if !(1..=4096).contains(&pairs.len()) {
                     return Err(ForecastRefusal::NonCanonicalScalar {
                         field: "distribution.quantiles".to_string(),
-                        detail: "Quantiles must be non-empty".to_string(),
+                        detail: "Quantiles require 1..=4096 pairs".to_string(),
                     });
                 }
                 let mut prev_q = 0u16;
@@ -1880,122 +1893,35 @@ impl ForecastDistribution {
         }
     }
 
-    /// Validate compatibility with `ScoringRule` BEFORE registration (`228 ScoreOutsideLossSpan`).
+    /// Validate the distribution/rule contract before registration (`228`).
     ///
-    /// For `ScoringRule::Log { min_mass }`: EVERY admissible outcome probability MUST satisfy
-    /// `p >= min_mass` (for binary `[p, 1-p]`, checks BOTH `p` and `1 - p`!). Zero post-resolution
-    /// probability clipping is ever performed!
+    /// No scoring rule is silently replaced by another. WIS requires the registered
+    /// median and central quantiles; interval scores require their exact coverage.
     pub fn validate_against_scoring_rule(&self, rule: &ScoringRule) -> Result<(), ForecastRefusal> {
-        rule.validate()?;
-        if let ScoringRule::Log { min_mass } = rule {
-            match self {
-                Self::Categorical { probs_ppm } => {
-                    for (idx, &p_ppm) in probs_ppm.iter().enumerate() {
-                        if !min_mass.allows_prob_ppm(p_ppm) {
-                            return Err(ForecastRefusal::ScoreOutsideLossSpan {
-                                field: format!("distribution.categorical[{idx}]"),
-                                detail: format!(
-                                    "Log score refuses outcome[{idx}] mass {p_ppm}ppm < min_mass {}/{} at registration (no post-resolution clipping)",
-                                    min_mass.num, min_mass.den
-                                ),
-                            });
-                        }
-                    }
-                }
-                _ => {
-                    return Err(ForecastRefusal::ScoreOutsideLossSpan {
-                        field: "scoring_rule.log".to_string(),
-                        detail: "Log { min_mass } requires a discrete Categorical distribution with explicit admissible outcome masses"
-                            .to_string(),
-                    });
-                }
-            }
-        }
-        Ok(())
+        scoring::validate(self, rule)
     }
 
-    /// Compute the unclipped proper score for a realized categorical outcome index under `rule`.
+    /// Score a realized category using its registered log, Brier, or ordered-category CRPS rule.
+    /// Arithmetic is integer/fixed-point and rounds once to ppm; losses are never clipped.
     pub fn score_categorical_outcome(
         &self,
         outcome_index: usize,
         rule: &ScoringRule,
     ) -> Result<i64, ForecastRefusal> {
-        let Self::Categorical { probs_ppm } = self else {
-            return Err(ForecastRefusal::ScoreOutsideLossSpan {
-                field: "distribution".to_string(),
-                detail: "categorical outcome resolution requires Categorical distribution"
-                    .to_string(),
-            });
-        };
-        if outcome_index >= probs_ppm.len() {
-            return Err(ForecastRefusal::ScoreOutsideLossSpan {
-                field: "outcome_index".to_string(),
-                detail: format!(
-                    "outcome_index {outcome_index} out of bounds for {} categories",
-                    probs_ppm.len()
-                ),
-            });
-        }
-        match rule {
-            ScoringRule::Log { min_mass } => {
-                // Verify again without EVER clipping!
-                let p_ppm = probs_ppm[outcome_index];
-                if !min_mass.allows_prob_ppm(p_ppm) {
-                    return Err(ForecastRefusal::ScoreOutsideLossSpan {
-                        field: "scoring_rule.log".to_string(),
-                        detail: format!(
-                            "outcome mass {p_ppm}ppm below min_mass {}/{}; clipping forbidden",
-                            min_mass.num, min_mass.den
-                        ),
-                    });
-                }
-                let p = f64::from(p_ppm) / f64::from(PPM_SCALE);
-                let neg_log_loss = -det::ln(p);
-                Ok((neg_log_loss * f64::from(PPM_SCALE)).round() as i64)
-            }
-            ScoringRule::Brier => {
-                let mut sum_sq = 0.0_f64;
-                for (i, &p_ppm) in probs_ppm.iter().enumerate() {
-                    let p = f64::from(p_ppm) / f64::from(PPM_SCALE);
-                    let y = if i == outcome_index { 1.0 } else { 0.0 };
-                    let diff = p - y;
-                    sum_sq += diff * diff;
-                }
-                Ok((sum_sq * f64::from(PPM_SCALE)).round() as i64)
-            }
-            ScoringRule::Crps { span } => {
-                let mut sum_sq = 0.0_f64;
-                let mut cdf = 0.0_f64;
-                for (i, &p_ppm) in probs_ppm.iter().enumerate() {
-                    cdf += f64::from(p_ppm) / f64::from(PPM_SCALE);
-                    let step = if i >= outcome_index { 1.0 } else { 0.0 };
-                    let diff = cdf - step;
-                    sum_sq += diff * diff;
-                }
-                let score_ppm = (sum_sq * f64::from(PPM_SCALE)).round() as i64;
-                if !span.contains_ppm(score_ppm) {
-                    return Err(ForecastRefusal::ScoreOutsideLossSpan {
-                        field: "scoring_rule.crps".to_string(),
-                        detail: format!(
-                            "CRPS {score_ppm}ppm outside declared LossSpan [{}, {}]",
-                            span.lo_ppm, span.hi_ppm
-                        ),
-                    });
-                }
-                Ok(score_ppm)
-            }
-            ScoringRule::Wis { .. } | ScoringRule::Interval { .. } => {
-                // Proper probability-space fallback: Brier loss on categorical indicators.
-                let mut sum_sq = 0.0_f64;
-                for (i, &p_ppm) in probs_ppm.iter().enumerate() {
-                    let p = f64::from(p_ppm) / f64::from(PPM_SCALE);
-                    let y = if i == outcome_index { 1.0 } else { 0.0 };
-                    let diff = p - y;
-                    sum_sq += diff * diff;
-                }
-                Ok((sum_sq * f64::from(PPM_SCALE)).round() as i64)
-            }
-        }
+        scoring::categorical(self, outcome_index, rule)
+    }
+
+    /// Score a numeric observation in the same scaled microunits as this forecast.
+    ///
+    /// Supports interval scores and WIS through the shared exact rational kernels.
+    /// This pure scorer does not provide a source-resolution path: the current operator
+    /// source adapter still accepts categorical forecasts only.
+    pub fn score_numeric_outcome(
+        &self,
+        outcome_ppm: i64,
+        rule: &ScoringRule,
+    ) -> Result<i64, ForecastRefusal> {
+        scoring::numeric(self, outcome_ppm, rule)
     }
 
     pub fn encode_canonical(&self, out: &mut Vec<u8>) -> Result<(), ForecastRefusal> {

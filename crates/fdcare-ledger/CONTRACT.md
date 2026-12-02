@@ -89,6 +89,14 @@
       `Eligibility`, five-field `LaneEvidence` and `CalibrationAssessment` (`ADR-FCST-09`), `Monitor`,
       `validate_skill_claim_wording` (`229`, `ADR-FCST-10`), `evaluate_eligibility`, `ForecastRegistry`
       persisted to `CELL-FCST` + `CELL-TAPE`, `ForecastRegistryProjectionKernel` (`Exact`), `ForecastRefusal`.
+    - Registered scoring dispatch validates the entire distribution/rule combination before admission and
+      again before scoring. Categorical log/Brier/ordered-unit-category CRPS use integer/fixed-point
+      arithmetic; CRPS spans must cover every admitted category. Numeric interval scores and WIS reuse
+      the shared exact rational kernels and require the declared coverage endpoints (plus the median for
+      WIS). Unsupported pairings, absent quantiles and output-range overflow refuse `228`; there is no
+      Brier fallback for WIS/interval labels. Numeric source resolution is not yet provided by the
+      categorical `source_resolver` adapter. `NullContract` checks both signs and nonnegative-wealth
+      magnitude bounds for its entire lambda domain (`247`).
     - `LedgerGuard` (BD-037): `RegisteredBeforeCutoff` (`221`, the pre-cutoff check in `register`) and
       `SingleAuthorLane` (`226`, the author and lane checks in `score_lane_author`), in that order.
   - `fdcare-ledger::tape_faults` (`BD-037`, `GATE-TAPE-01 (f)` forecast-ledger stage): `LedgerFault` (four ids
