@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "060cd0685f194555305a4988ba489c8be24f147d8846a4a1bd06672ba5857c53"
+digest = "f79d300ffea1c70fddf17e89d3fbeefa42c76a4d0133347209477ff800b5f331"
 
 [[verb]]
 id = "verb-doctor"
@@ -1066,21 +1066,88 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [110, 325, 346, 524]
-exits = [0]
+refusals = [110, 111, 113, 114, 116, 117, 235, 241, 242, 248, 325, 345, 346, 490, 494, 524, 526]
+exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--jur", "--topic", "--date", "--json", "--world"]
-summary = "Show jurisdiction statutory edition rules and citations."
-examples = ["fdcare rules show --json"]
-mistakes = ["omitting --json when scripting `rules show`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
+flags = ["--jur","--topic","--date","--json","--world"]
+summary = "Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted."
+examples = ["fdcare rules show --jur US-TX --topic preneed-deposit --world sim:W1 --json"]
+mistakes = ["treating Synthetic or Assumed editions and passing KATs as independently verified law"]
+dont = ["never execute reserved human acts or target Real worlds (325)"]
+next_action = "fdcare rules coverage --jur US-TX --world sim:W1 --json"
 mcp = { cluster = "law", profile = "default" }
-bead = "BD-306"
-status = "proposed"
+bead = "BD-308"
+status = "active"
+
+[[verb]]
+id = "verb-rules-coverage"
+name = "rules coverage"
+aliases = []
+cluster = "law"
+milestone = "M0"
+kind = "read"
+action_class = "ac.law.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.rules.coverage/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = true
+batch_stdin = false
+refusals = [110, 114, 235, 241, 242, 248, 325, 345, 346, 490, 494, 524, 526]
+exits = [0, 4]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = []
+flags = ["--jur","--as-of","--limit","--cursor","--json","--world"]
+summary = "Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate."
+examples = ["fdcare rules coverage --jur US-TX --world sim:W1 --json"]
+mistakes = ["treating Synthetic or Assumed editions and passing KATs as independently verified law"]
+dont = ["never execute reserved human acts or target Real worlds (325)"]
+next_action = "fdcare rules coverage --jur US-TX --world sim:W1 --json"
+mcp = { cluster = "law", profile = "default" }
+bead = "BD-308"
+status = "active"
+
+[[verb]]
+id = "verb-rules-evaluate"
+name = "rules evaluate"
+aliases = []
+cluster = "law"
+milestone = "M0"
+kind = "read"
+action_class = "ac.law.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.rules.evaluate/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = true
+batch_stdin = false
+refusals = [100, 107, 110, 111, 112, 113, 114, 115, 116, 117, 118, 231, 235, 241, 242, 244, 248, 325, 345, 346, 490, 493, 494, 510, 513, 518, 524, 526]
+exits = [0, 4]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = []
+flags = ["--edition","--inputs","--limit","--cursor","--json","--world"]
+summary = "Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world."
+examples = ["fdcare rules evaluate --edition US-TX-PRENEED-2026-SYNTH --inputs abababababababababababababababababababababababababababababababab --world sim:W1 --json"]
+mistakes = ["treating Synthetic or Assumed editions and passing KATs as independently verified law"]
+dont = ["never execute reserved human acts or target Real worlds (325)"]
+next_action = "fdcare rules coverage --jur US-TX --world sim:W1 --json"
+mcp = { cluster = "law", profile = "default" }
+bead = "BD-308"
+status = "active"
 
 [[verb]]
 id = "verb-claim-show"

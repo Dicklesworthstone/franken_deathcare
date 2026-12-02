@@ -17,7 +17,7 @@ use fdcare_core::kernelctl::KernelRegistry;
 use fdcare_core::registry::Milestone;
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::cert::{GitRev, SeedPlanId, TargetTriple, ToolchainId};
-use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerReader, LedgerWriter, NoopTraceSink};
+use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerReader, LedgerWriter, NoopTraceSink, Store};
 use fdcare_ledger::replay::certified::{
     LEDGER_PROJECTION_KERNEL_IDS, ReplayBuild, replay_and_certify, store_replay_certificate,
 };
@@ -117,6 +117,22 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
     altered.output = Digest32::from_bytes(output);
     let tampered = store_replay_certificate(&mut store, WorldKind::Sim, &altered, &anchor_bytes)
         .map_err(err)?;
+    // Immutable input fixtures for the adjacent BD-308 rule reads. These are Synthetic inputs,
+    // not cached answers: the CLI must execute the actual edition/kernel to produce its result.
+    let rule_input = |payments: &str, earnings: &str, cancellation: &str| format!(
+        "schema = \"fdcare.rules_inputs/1\"\nedition = \"US-TX-PRENEED-2026-SYNTH\"\nas_of = \"2026-12-01\"\ncurrency = \"USD\"\ncontract_price_minor = \"1000000\"\npayments_minor = [{payments}]\nearnings_minor = \"{earnings}\"\ncancellation = \"{cancellation}\"\n"
+    );
+    let mut rule_ids = String::new();
+    for (name, bytes) in [
+        ("law08", rule_input("\"1000000\"", "60000", "PurchaserStandard")),
+        ("law09", rule_input("\"100000\", \"50000\", \"50000\"", "0", "PurchaserFirstYear")),
+    ] {
+        let digest = fdcare_ledger::cas::compute_cas_digest(bytes.as_bytes());
+        store.put_cas_object(WorldKind::Sim, digest, bytes.as_bytes()).map_err(err)?;
+        store.fsync_cas(WorldKind::Sim, digest).map_err(err)?;
+        rule_ids.push_str(&format!("{name}={digest}\n"));
+    }
+    fs::write(dir.join("law-ids.txt"), rule_ids).map_err(err)?;
     drop(store);
     let body = committed
         .first()

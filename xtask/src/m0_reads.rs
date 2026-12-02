@@ -25,13 +25,15 @@ const EPOCH: &str = "8640000";
 /// Every `fdcare` call appends its decision trace here (evidence for the e2e log).
 pub const TRACE_LOG: &str = "m0-reads/fdcare-trace.jsonl";
 
-const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|unknown-flag|cas-get|cas-verify|cas-unknown|cert-show|cert-not-certificate|replay-good|replay-tampered|anchor|head-after|audit>\n";
+const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|unknown-flag|cas-get|cas-verify|cas-unknown|cert-show|cert-not-certificate|replay-good|replay-tampered|anchor|rules-show|rules-coverage|rules-evaluate-08|rules-evaluate-09|rules-stale|rules-unknown-topic|rules-invalid-input|head-after|audit>\n";
 
 /// Digests the `seed` phase stored, read back by later phases.
 struct Ids {
     body: String,
     good: String,
     tampered: String,
+    law08: String,
+    law09: String,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -39,7 +41,8 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 fn read_ids(root: &Path) -> Result<Ids, String> {
-    let text = fs::read_to_string(root.join(DIR).join("ids.txt")).map_err(err)?;
+    let mut text = fs::read_to_string(root.join(DIR).join("ids.txt")).map_err(err)?;
+    text.push_str(&fs::read_to_string(root.join(DIR).join("law-ids.txt")).map_err(err)?);
     let map: BTreeMap<&str, &str> = text.lines().filter_map(|l| l.split_once('=')).collect();
     let get = |k: &str| {
         map.get(k)
@@ -51,6 +54,8 @@ fn read_ids(root: &Path) -> Result<Ids, String> {
         body: get("body")?,
         good: get("good")?,
         tampered: get("tampered")?,
+        law08: get("law08")?,
+        law09: get("law09")?,
     })
 }
 
@@ -124,6 +129,13 @@ fn fdcare_argv(phase: &str, ids: &Ids) -> Option<Vec<String>> {
         "replay-good" => vec!["replay", &ids.good],
         "replay-tampered" => vec!["replay", &ids.tampered],
         "anchor" => vec!["ledger", "anchor"],
+        "rules-show" => vec!["rules", "show", "--jur", "US-TX", "--topic", "preneed-deposit", "--date", "2026-12-01"],
+        "rules-coverage" => vec!["rules", "coverage", "--jur", "US-TX", "--as-of", "2026-12-01"],
+        "rules-evaluate-08" => vec!["rules", "evaluate", "--edition", "US-TX-PRENEED-2026-SYNTH", "--inputs", &ids.law08],
+        "rules-evaluate-09" => vec!["rules", "evaluate", "--edition", "US-TX-PRENEED-2026-SYNTH", "--inputs", &ids.law09],
+        "rules-stale" => vec!["rules", "show", "--jur", "US-TX", "--topic", "preneed", "--date", "2027-01-01"],
+        "rules-unknown-topic" => vec!["rules", "show", "--jur", "US-TX", "--topic", "preneeed", "--date", "2026-12-01"],
+        "rules-invalid-input" => vec!["rules", "evaluate", "--edition", "US-TX-PRENEED-2026-SYNTH", "--inputs", &ids.body],
         _ => return None,
     };
     Some(argv.into_iter().map(str::to_owned).collect())
@@ -268,6 +280,8 @@ mod tests {
             body: "0".repeat(64),
             good: "a".repeat(64),
             tampered: "b".repeat(64),
+            law08: "c".repeat(64),
+            law09: "d".repeat(64),
         };
         let near = fdcare_argv("cas-unknown", &ids).unwrap();
         assert_eq!(near[2].len(), 64);

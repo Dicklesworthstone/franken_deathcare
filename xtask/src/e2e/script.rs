@@ -2340,6 +2340,50 @@ pub fn m0_reads_core_e2e_script() -> Script {
                 refuse(524, 8, &[("/verb", s("ledger anchor"))]),
             ),
             step(
+                "rules-show-synthetic",
+                "rules-show",
+                expect(0, &[
+                    ("/verb", s("rules show")),
+                    ("/data/rules/edition", s("US-TX-PRENEED-2026-SYNTH")),
+                    ("/data/rules/verification", s("Synthetic")),
+                    ("/data/rules/world_admission", s("Admitted")),
+                    ("/flags/execution_authorized", JsonValue::Bool(false)),
+                ]),
+            ),
+            step(
+                "rules-coverage-preserves-gaps",
+                "rules-coverage",
+                expect(4, &[
+                    ("/verb", s("rules coverage")),
+                    ("/data/rules/reserved_act_count", s("41")),
+                    ("/flags/regulatory_compliance_claim", JsonValue::Bool(false)),
+                ]),
+            ),
+            step(
+                "rules-kat-08-exact",
+                "rules-evaluate-08",
+                expect(0, &[
+                    ("/data/rules/status", s("Computed")),
+                    ("/data/rules/verification", s("Synthetic")),
+                    ("/data/rules/totals/refund/minor", s("930000")),
+                    ("/data/rules/totals/refund/unit", s("USD-cent")),
+                    ("/flags/trust_funding_claim", JsonValue::Bool(false)),
+                ]),
+            ),
+            step(
+                "rules-kat-09-exact",
+                "rules-evaluate-09",
+                expect(0, &[
+                    ("/data/rules/status", s("Computed")),
+                    ("/data/rules/totals/refund/minor", s("180000")),
+                    ("/data/rules/totals/first_year_floor/minor", s("180000")),
+                    ("/flags/execution_authorized", JsonValue::Bool(false)),
+                ]),
+            ),
+            step("rules-stale-114", "rules-stale", refuse(114, 6, &[])),
+            step("rules-unknown-topic-346", "rules-unknown-topic", refuse(346, 2, &[])),
+            step("rules-wrong-input-schema-346", "rules-invalid-input", refuse(346, 2, &[])),
+            step(
                 "head-unchanged",
                 "head-after",
                 expect(0, &[("/verb", s("ledger head"))]),

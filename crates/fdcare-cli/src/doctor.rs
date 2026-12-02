@@ -151,7 +151,7 @@ impl ComponentReport {
     }
 
     /// The summary plus every fact (`--component C`).
-    fn full(&self) -> JsonObject {
+    pub(super) fn full(&self) -> JsonObject {
         let mut o = self.summary();
         let mut facts = JsonObject::new();
         for (k, v) in &self.facts {
@@ -178,9 +178,9 @@ pub(super) trait ComponentProbe {
     fn probe(&self, ctx: &ProbeContext<'_>) -> ComponentReport;
 }
 
-/// The probes this binary carries, in [`COMPONENTS`] order. `law_pack` is the injectable probe:
-/// BD-308 replaces [`UnwiredLawPack`] with the live §24.7 verifier probe. BD-047's law-source
-/// diagnostic is `doctor --component law_pack`, dispatched before this report.
+/// The probes this binary carries, in [`COMPONENTS`] order. The live law-pack probe checks
+/// verification, exact known answers and persisted coverage. The detailed law-pack component
+/// composes those facts with the existing source/history diagnostic.
 pub(super) fn default_probes() -> Vec<Box<dyn ComponentProbe>> {
     vec![
         Box::new(SealerProbe),
@@ -191,7 +191,7 @@ pub(super) fn default_probes() -> Vec<Box<dyn ComponentProbe>> {
         Box::new(MirrorsProbe),
         Box::new(PinsProbe),
         Box::new(RegistriesProbe),
-        Box::new(UnwiredLawPack),
+        Box::new(LawPackProbe),
         Box::new(EdrsProbe),
         Box::new(ClockAnchorProbe),
         Box::new(SubstrateProbe),
@@ -1096,50 +1096,154 @@ impl ComponentProbe for RegistriesProbe {
 // law_pack (injectable), edrs and clock_anchor
 // ============================================================================
 
-/// The law-pack summary entry until BD-308 wires the live section-24.7 verifier probe (verifier,
-/// KATs, coverage). BD-047's source diagnostic (changed and missing edition sources) is
-/// `doctor --component law_pack`; this summary does not run it, and says so.
-pub(super) struct UnwiredLawPack;
+/// Live law-pack verification, exact known answers and persisted coverage completeness.
+pub(super) struct LawPackProbe;
 
-impl ComponentProbe for UnwiredLawPack {
+impl ComponentProbe for LawPackProbe {
     fn component(&self) -> &'static str {
         "law_pack"
     }
 
     fn probe(&self, ctx: &ProbeContext<'_>) -> ComponentReport {
-        let admitted = scope_status(&ctx.regs.docs_sources.allowlist_toml)
-            .is_ok_and(|s| s.admits_crate("fdcare-law"));
-        let rules = ctx.regs.verbs.by_name("rules show").map_or_else(
-            || "rules show is not registered".to_owned(),
-            |r| {
-                format!(
-                    "`rules show` is {} ({}, {})",
-                    r.status.as_str(),
-                    r.milestone.as_str(),
-                    r.bead
-                )
-            },
-        );
-        ComponentReport::new(
-            "law_pack",
-            Health::Degraded,
-            "probe_not_wired",
-            format!(
-                "fdcare-law is {}admitted, but the law-pack verifier probe (verifier, KATs, coverage) is not wired; changed and missing edition sources are listed by `fdcare doctor --component law_pack`, which this summary does not run; {rules}",
-                if admitted { "" } else { "not " }
-            ),
-        )
-        .owner("BD-308 (law reads) wires the verifier probe; BD-047 owns the source diagnostic")
-        .fallback("requirements render Indeterminate; the agent may read (section 28.10)")
-        .action(
-            "run the law-source diagnostic; treat every requirement as Indeterminate until the verifier probe is wired",
-            Some(fdcare_cmd(
-                "doctor",
-                vec!["--component".to_owned(), "law_pack".to_owned()],
-            )),
-        )
-        .fact("fdcare_law_admitted", JsonValue::Bool(admitted))
+        law_pack_report(ctx)
     }
+}
+
+/// This report is shared by the twelve-component summary and the detailed source diagnostic.
+/// A passing KAT validates arithmetic only; Synthetic/Assumed editions remain unverified.
+pub(super) fn law_pack_report(ctx: &ProbeContext<'_>) -> ComponentReport {
+    let action = || Some(fdcare_cmd(
+        "doctor", vec!["--component".into(), "law_pack".into()],
+    ));
+    let failed = |state: &str, code: u16, detail: &str| {
+        ComponentReport::new("law_pack", Health::Unhealthy, state, detail)
+            .owner("BD-308 law reads and section 24.7 verification")
+            .fallback("requirements with missing or invalid law evidence remain Indeterminate")
+            .hint(code)
+            .action("inspect the persisted law registries and re-run the diagnostic", action())
+    };
+    let admitted = scope_status(&ctx.regs.docs_sources.allowlist_toml)
+        .is_ok_and(|scope| scope.admits_crate("fdcare-law"));
+    if !admitted {
+        return failed("not_admitted", 524, "fdcare-law is not admitted by the loaded allowlist")
+            .fact("fdcare_law_admitted", JsonValue::Bool(false));
+    }
+    let (now, _) = match super::store_read::clock(ctx.env) {
+        Ok(clock) => clock,
+        Err(super::store_read::ReadError(code, _)) => {
+            return failed("clock_unavailable", code, "law verification has no usable UTC clock");
+        }
+    };
+    let date = match fdcare_core::time::CivilDate::from_unix_days(
+        now.as_micros().div_euclid(86_400_000_000),
+    ) {
+        Ok(date) => date,
+        Err(_) => return failed("clock_unavailable", 248, "law verification date is outside its supported range"),
+    };
+    let catalog = match super::rules_read::load_catalog(ctx.env) {
+        Ok(catalog) => catalog,
+        Err(super::store_read::ReadError(code, _)) => {
+            return failed("registry_invalid", code, "persisted law registries are missing, inconsistent or unverifiable")
+                .fact("fdcare_law_admitted", JsonValue::Bool(true));
+        }
+    };
+    let editions = catalog.editions.editions();
+    let verified = editions.iter().filter(|edition| edition.verification.is_verified()).count();
+    let synthetic = editions.iter().filter(|edition| matches!(edition.verification, fdcare_law::VerificationState::Synthetic)).count();
+    let assumed = editions.iter().filter(|edition| matches!(edition.verification, fdcare_law::VerificationState::Assumed)).count();
+    let unverified = editions.len() - verified - synthetic - assumed;
+    let stale = editions.iter().filter(|edition| edition.check_date_admissible(date).is_err()).count();
+    let indeterminate = editions.iter().flat_map(|edition| edition.aspects.values())
+        .filter(|aspect| matches!(aspect, fdcare_law::RuleAspect::Indeterminate { .. })).count();
+    let (expected, persisted) = catalog.coverage_completeness();
+    let missing = expected.saturating_sub(persisted);
+    let mut kat_expected = 0;
+    let mut kat_passed = 0;
+    let mut kat_failed_editions = 0;
+    let mut unsupported_kernels = 0;
+    let mut details = Vec::new();
+    for edition in editions {
+        let Some(kernel_id) = &edition.kernel else { continue; };
+        if kernel_id.as_str() != fdcare_law::TX_PRENEED_KERNEL_ID {
+            unsupported_kernels += 1;
+            continue;
+        }
+        kat_expected += edition.kats.len();
+        let ids: std::collections::BTreeSet<_> = edition.kats.iter().map(|kat| kat.kat_id.as_str()).collect();
+        if !ids.contains("KAT-DC-08") || !ids.contains("KAT-DC-09") || ids.len() != edition.kats.len() {
+            kat_failed_editions += 1;
+            continue;
+        }
+        let registered = match catalog.kernels.lookup(kernel_id.as_str()) {
+            Ok(kernel) => kernel,
+            Err(_) => { kat_failed_editions += 1; continue; }
+        };
+        let mut trace = fdcare_law::VecLawTraceSink::new();
+        let result = fdcare_runtime::regions::run_exact_read(registered, now, 64, |ctl| {
+            fdcare_law::verify_tx_preneed_kats(edition, date, ctl, &mut trace)
+        });
+        match result {
+            Ok(Ok(verified_kats)) => {
+                kat_passed += verified_kats.len();
+                for (id, computation) in verified_kats {
+                    if details.len() < 8 {
+                        let mut item = JsonObject::new();
+                        item.insert("kat", JsonValue::Str(id));
+                        item.insert("edition", JsonValue::Str(edition.id.as_str().to_owned()));
+                        item.insert("verification", JsonValue::Str(edition.verification.label().to_owned()));
+                        item.insert("output_digest", JsonValue::Str(computation.output_digest.to_hex()));
+                        item.insert("status", JsonValue::Str("PassedExact".to_owned()));
+                        details.push(JsonValue::Object(item));
+                    }
+                }
+            }
+            _ => kat_failed_editions += 1,
+        }
+    }
+    let health = if kat_failed_editions > 0 {
+        Health::Unhealthy
+    } else if verified != editions.len() || missing > 0 || stale > 0 || indeterminate > 0 || unsupported_kernels > 0 {
+        Health::Degraded
+    } else {
+        Health::Healthy
+    };
+    let state = if kat_failed_editions > 0 { "kat_failed" }
+        else if missing > 0 { "coverage_incomplete" }
+        else if stale > 0 { "edition_stale" }
+        else if verified != editions.len() { "unverified_editions" }
+        else if indeterminate > 0 { "coverage_indeterminate" }
+        else if unsupported_kernels > 0 { "kernel_probe_unavailable" }
+        else { "verified_pack" };
+    let mut report = ComponentReport::new(
+        "law_pack", health, state,
+        format!("observed {} editions ({} independently verified), {kat_passed}/{kat_expected} exact known answers, and {persisted}/{expected} persisted coverage rows; source/history checks are reported separately",
+            editions.len(), verified),
+    )
+    .fact("fdcare_law_admitted", JsonValue::Bool(true))
+    .fact("as_of_date", JsonValue::Str(date.to_string()))
+    .fact("coverage_digest", JsonValue::Str(catalog.coverage.digest().to_hex()))
+    .fact("reserved_registry_digest", JsonValue::Str(catalog.reserved.digest().to_hex()))
+    .fact("coverage_complete", JsonValue::Bool(missing == 0))
+    .fact("independent_verification_supplied", JsonValue::Bool(false))
+    .fact("kat_results", JsonValue::Array(details))
+    .fact("kat_details_truncated", JsonValue::Bool(kat_passed > 8));
+    for (key, count) in [
+        ("editions", editions.len()), ("verified_editions", verified), ("synthetic_editions", synthetic),
+        ("assumed_editions", assumed), ("unverified_editions", unverified), ("stale_editions", stale),
+        ("indeterminate_aspects", indeterminate), ("coverage_expected_rows", expected),
+        ("coverage_persisted_rows", persisted), ("coverage_missing_rows", missing),
+        ("reserved_acts", catalog.reserved.rows().len()), ("kats_expected", kat_expected),
+        ("kats_passed", kat_passed), ("kat_failed_editions", kat_failed_editions),
+        ("unsupported_kernels", unsupported_kernels),
+    ] {
+        report = report.fact(key, JsonValue::Str(count.to_string()));
+    }
+    if health != Health::Healthy {
+        report = report.owner("section 24.7 law-pack verification")
+            .fallback("Synthetic and Assumed arithmetic is Sim-only; missing law evidence remains Indeterminate")
+            .action("inspect rules coverage and route unverified editions for distinct human verification", action());
+    }
+    report
 }
 
 struct EdrsProbe;
@@ -1494,7 +1598,7 @@ mod tests {
         )
     }
 
-    /// A fixture law-pack probe standing where BD-047/BD-308 plug the live one.
+    /// A fixture probe used only to test report injection and rendering.
     struct FixtureLawPack(Health);
 
     impl ComponentProbe for FixtureLawPack {
@@ -1514,28 +1618,26 @@ mod tests {
     }
 
     #[test]
-    fn law_pack_probe_is_injectable_and_unwired_never_reports_healthy() {
-        let (regs, env, parsed) = ctx_parts();
+    fn law_pack_probe_checks_live_kats_without_promoting_unverified_editions() {
+        let (regs, mut env, parsed) = ctx_parts();
+        env.vars.insert("SOURCE_DATE_EPOCH".into(), "1796083200".into());
         let ctx = ProbeContext {
             regs: &regs,
             env: &env,
             parsed: &parsed,
         };
-        let unwired = UnwiredLawPack.probe(&ctx);
-        assert_eq!(unwired.health, Health::Degraded);
-        assert_eq!(unwired.state, "probe_not_wired");
-        assert!(
-            unwired
-                .fallback
-                .as_deref()
-                .unwrap()
-                .contains("Indeterminate")
-        );
-        // The summary points at BD-047's live source diagnostic instead of claiming none exists.
-        let command = unwired.command.as_ref().expect("law-source diagnostic command");
+        let observed = LawPackProbe.probe(&ctx);
+        assert_eq!(observed.health, Health::Degraded);
+        assert_eq!(observed.state, "unverified_editions");
+        assert!(observed.fallback.as_deref().unwrap().contains("Indeterminate"));
+        let command = observed.command.as_ref().expect("law-source diagnostic command");
         assert_eq!(command.verb, "doctor");
         assert_eq!(command.argv, ["--component", "law_pack"]);
-        assert!(unwired.detail.contains("doctor --component law_pack"));
+        let facts = observed.full();
+        let facts = facts.get("facts").and_then(JsonValue::as_object).unwrap();
+        assert_eq!(facts.get("verified_editions").and_then(JsonValue::as_str), Some("0"));
+        assert_eq!(facts.get("kats_passed").and_then(JsonValue::as_str), Some("3"));
+        assert_eq!(facts.get("coverage_complete"), Some(&JsonValue::Bool(true)));
 
         let mut probes = default_probes();
         let slot = probes

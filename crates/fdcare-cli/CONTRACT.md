@@ -16,7 +16,7 @@ current capture is `Missing` and the diagnostic is degraded; reading the archive
 The bounded, certificate-verified FMT-ENV-1 response lists original and current source digests, capture times,
 and capture provenance (`HistoricalArchive`, `Captured`, `OperatorProvided`, `Fixture`, or `Missing`),
 per-row cadence, missing/overdue captures, and original-text replayability. Changes and gaps produce degraded
-exit 4; malformed editions refuse 110, missing source bindings/files 250, corruption or unsafe paths 251,
+exit 4; the live verification report is composed alongside source health as described below; malformed editions refuse 110, missing source bindings/files 250, corruption or unsafe paths 251,
 excluded source rows 257, bad arguments 346, and unavailable clock 248. Lists paginate in edition/source order.
 Reads reject symlinks, traversal, oversized inputs, future observations and inconsistent capture dates.
 An explicitly empty snapshot root refuses instead of falling back to historical evidence.
@@ -25,6 +25,77 @@ edition verification, automatic review, Shadow packet invalidation, or other sta
 
 Tests exercise unchanged/changed/restored three-source editions, missing latest captures, byte corruption,
 pagination and symlink refusal through the real CLI, with all invented source bytes labelled as fixtures.
+
+## M0 law reads and exact evaluation (BD-308)
+
+The three active read verbs load the persisted edition tree, coverage map, reserved-act rows and
+kernel registry from `FDCARE_REGISTRIES_DIR` (the checked-in directory by default). They require
+a bound world. M0 admits Sim; Replay and Shadow retain their M1/M2 binding gates, and Real remains
+closed with 325. Reading a Synthetic or Assumed edition preserves that label and does not provide
+independent verification, regulatory compliance, payment authority or execution authority.
+
+- `rules show --jur J --topic T [--date YYYY-MM-DD]` resolves the governing edition, retaining
+  its citations, effective interval, verification horizon, lifecycle status, kernel closure,
+  aspect classifications and KAT references. The published topic `preneed` also accepts the
+  documented CLI alias `preneed-deposit`. Imported citation prose is fenced under
+  `x-fdcare-untrusted.citations`. Unknown topics/options refuse 346; stale dates refuse 114
+  (exit 6); a future AdoptedScheduled edition refuses 117 (exit 3).
+- `rules coverage --jur J [--as-of YYYY-MM-DD] [--limit N] [--cursor TOKEN]` reports
+  verified/total editions and Computable, Reserved and Indeterminate aspect counts per topic.
+  It resolves the stored coverage document. A source-backed expected key set detects missing
+  rows without repairing them: deleting a row leaves that aspect Indeterminate(RowMissing).
+  An unsupported jurisdiction remains Indeterminate(JurisdictionUnsupported). The actual complete
+  reserved-act registry is included with basis/persona metadata and zero executing verbs.
+- `rules evaluate --edition ID --inputs DIGEST [--limit N] [--cursor TOKEN]` verifies an
+  immutable CAS input in the bound world's authenticated, read-only partition, checks the edition
+  date and persisted computable coverage row, and invokes the registered exact Texas preneed
+  kernel through the production runtime cancellation/work-budget bridge. It returns retention,
+  deposit allocation, cancellation refund, trust payout and seller funding, with edition,
+  input, output and kernel-closure digests. It never writes a ledger row or pays a refund.
+
+Evaluation uses the existing `FDCARE_STORE_ROOT`, `FDCARE_STORE_KEYS` and `FDCARE_TENANT`
+partition configuration. `--inputs` is exactly a 64-character lowercase CAS digest; a file
+path or inline input document is refused. The verified blob must contain this strict TOML schema:
+
+```toml
+schema = "fdcare.rules_inputs/1"
+edition = "US-TX-PRENEED-2026-SYNTH"
+as_of = "2026-12-01"
+currency = "USD"
+contract_price_minor = "1000000"
+payments_minor = ["1000000"]
+earnings_minor = "60000"
+cancellation = "PurchaserStandard"
+```
+
+All monetary inputs are canonical, non-negative decimal strings in USD cents; calculation uses
+the existing i128 Money/rational kernel with its declared rounding sites. The cancellation enum
+also admits `PurchaserFirstYear` and `SellerSolicited`. Unknown or missing fields, floats,
+noncanonical numbers, mismatched edition/currency, empty payments and more than 256 payments refuse
+346. The input body is bounded to 64 KiB. Exact integer totals outside binary64's contiguous
+integer range refuse 107 instead of silently rounding a typed envelope claim.
+
+Results live under `data.rules`; monetary totals additionally carry typed `data.claims`.
+All 12 no-claim flags remain false. Missing coverage or kernel parameters produce degraded exit 4
+with an Indeterminate result and no numeric claims. Synthetic editions outside Sim remain
+Indeterminate at the law-kernel boundary. Coverage rows and payment schedules use bounded pages;
+continuation cursors bind to the query, world and registry/input/output digests, so a changed
+snapshot or different input cannot reuse an earlier cursor.
+
+The live `doctor` law-pack probe observes verifier-state counts, edition dates, exact
+KAT receipts and persisted coverage completeness. It executes the loaded preneed edition's
+declared KATs and compares both minor-unit outcomes and output digests; KAT-DC-08 and KAT-DC-09
+must be present. Passing those arithmetic checks does not promote an edition to Verified.
+The detailed `doctor --component law_pack` response composes this report in
+`data.doctor.verification` with the existing capture/history checks.
+`source_status` retains the independently observed source health. Either degraded source
+health or a non-healthy verification report makes the combined command exit 4.
+
+Focused CLI tests use actual filesystem partitions and CAS objects, check the $9,300 and $1,800
+known answers against the persisted KAT digests, exercise coverage deletion, strict inputs,
+tampered CAS, stale/future/conflicting editions and admission guards, and compare every partition
+byte before and after reads. Source/history tests retain their source-state assertions while
+requiring the combined diagnostic to remain degraded for their Assumed/Synthetic editions.
 
 ## Purpose, Layer, Closure and Unlock
 
@@ -97,7 +168,7 @@ pagination and symlink refusal through the real CLI, with all invented source by
       - A probe reports `healthy` only for a check it ran in that process. The sealer probe sends an `FMT-SEALER-1`
         Health call to `FDCARE_SEALER_SOCKET`.
       - Components that are unconfigured, not admitted (`authd`, `fa_bridge` and `mcp_sidecar` are absent from
-        `allow-M0`) or not wired (`law_pack`, `edrs`) report `degraded` or `unhealthy` and name their owner.
+        `allow-M0`) or not wired (`edrs`) report `degraded` or `unhealthy` and name their owner.
       - `--component C` returns a single component with its facts. An unknown component refuses `346`, exit `2`, with
         an edit-distance-1 fix. `--component anchor` keeps the BD-032 contract above.
     - `fdcare triage [--focus ops|custody|authority|gym|all] [--actionable]`, also run by a bare `fdcare`:

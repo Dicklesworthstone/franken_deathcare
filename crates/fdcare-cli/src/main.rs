@@ -35,6 +35,7 @@ mod forecast_resolve;
 mod forecast_score;
 mod law_pack;
 mod ledger_read;
+mod rules_read;
 mod store_read;
 mod tape_read;
 mod triage;
@@ -240,6 +241,7 @@ struct ParsedArgs {
     source: Option<String>,
     cell: Option<String>,
     forecast_options: BTreeMap<&'static str, String>,
+    law_options: BTreeMap<&'static str, String>,
     limit: Option<String>,
     cursor: Option<String>,
     /// `triage --focus <subsystem>` (validated by the triage handler).
@@ -257,10 +259,18 @@ struct ParsedArgs {
 }
 
 impl ParsedArgs {
+    fn law_arg(&self, flag: &str) -> Option<&str> {
+        self.law_options.get(flag).map(String::as_str)
+    }
+
     fn forecast_arg(&self, flag: &str) -> Option<&str> {
         self.forecast_options.get(flag).map(String::as_str)
     }
 }
+
+const LAW_VALUE_FLAGS: [&str; 6] = [
+    "--jur", "--topic", "--date", "--as-of", "--edition", "--inputs",
+];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
     "--author",
@@ -285,6 +295,7 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
         source: None,
         cell: None,
         forecast_options: BTreeMap::new(),
+        law_options: BTreeMap::new(),
         limit: None,
         cursor: None,
         focus: None,
@@ -307,6 +318,26 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
         let (flag_name, attached) = arg
             .split_once('=')
             .map_or((arg, None), |(k, v)| (k, Some(v)));
+        if let Some(&flag) = LAW_VALUE_FLAGS.iter().find(|&&name| name == flag_name) {
+            parsed.passed_flags.push(flag.to_owned());
+            let value = attached.or_else(|| {
+                args.get(i + 1)
+                    .map(String::as_str)
+                    .filter(|v| !v.starts_with('-'))
+            });
+            let Some(value) = value.filter(|v| !v.is_empty()) else {
+                parsed.missing_value_flag =
+                    Some((flag, "law option requires a non-empty value"));
+                break;
+            };
+            if parsed.law_options.insert(flag, value.to_owned()).is_some() {
+                parsed.missing_value_flag =
+                    Some((flag, "law option may only be supplied once"));
+                break;
+            }
+            i += if attached.is_some() { 1 } else { 2 };
+            continue;
+        }
         if let Some(&flag) = FORECAST_VALUE_FLAGS.iter().find(|&&name| name == flag_name) {
             parsed.passed_flags.push(flag.to_owned());
             let value = attached.or_else(|| {
@@ -746,6 +777,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-triage" => Some(triage::handle_triage),
         "verb-next" => Some(triage::handle_next),
         "verb-world-list" | "verb-world-open" | "verb-world-show" => Some(world_cli::handle_world),
+        "verb-rules-show" | "verb-rules-coverage" | "verb-rules-evaluate" => Some(rules_read::handle),
         "verb-ledger-head"
         | "verb-tape-show"
         | "verb-tape-status"

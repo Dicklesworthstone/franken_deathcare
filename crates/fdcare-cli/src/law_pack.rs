@@ -483,7 +483,7 @@ fn describe(source: &SourceDiagnostic, captures: &VerifiedCaptures) -> JsonValue
     JsonValue::Object(item)
 }
 
-fn read_report(row: &VerbRow, parsed: &ParsedArgs, env: &CliEnv) -> Result<CliResult, ReadError> {
+fn read_report(row: &VerbRow, parsed: &ParsedArgs, regs: &CliRegistries, env: &CliEnv) -> Result<CliResult, ReadError> {
     if parsed.remote.is_some() {
         return Err(ReadError::usage(
             "--remote applies to the anchor component only",
@@ -554,7 +554,9 @@ fn read_report(row: &VerbRow, parsed: &ParsedArgs, env: &CliEnv) -> Result<CliRe
         .iter()
         .filter(|s| !s.original_replayable)
         .count();
-    let degraded = diagnostics.iter().any(SourceDiagnostic::degraded);
+    let source_degraded = diagnostics.iter().any(SourceDiagnostic::degraded);
+    let pack = super::doctor::law_pack_report(&super::doctor::ProbeContext { regs, env, parsed });
+    let degraded = source_degraded || pack.health != super::doctor::Health::Healthy;
     let exit = if degraded { 4 } else { 0 };
     let mut sources = Vec::new();
     let mut changes = Vec::new();
@@ -598,11 +600,14 @@ fn read_report(row: &VerbRow, parsed: &ParsedArgs, env: &CliEnv) -> Result<CliRe
             source.original_replayable
         ));
     }
+    text.push_str(&format!("law verification: {} ({})\n", pack.state, pack.detail));
     let end = offset + sources.len();
     let more = end < diagnostics.len();
     let mut data = JsonObject::new();
     data.insert("component", JsonValue::Str("law_pack".into()));
     data.insert("capture_origin", JsonValue::Str(origin.into()));
+    data.insert("source_status", JsonValue::Str(if source_degraded { "degraded" } else { "healthy" }.into()));
+    data.insert("verification", JsonValue::Object(pack.full()));
     data.insert(
         "status",
         JsonValue::Str(if degraded { "degraded" } else { "healthy" }.into()),
@@ -705,7 +710,7 @@ pub(super) fn handle(
     env: &CliEnv,
     as_of: &str,
 ) -> CliResult {
-    match read_report(row, parsed, env) {
+    match read_report(row, parsed, regs, env) {
         Ok(report) => report,
         Err(ReadError(code, detail)) => {
             let refusal = regs

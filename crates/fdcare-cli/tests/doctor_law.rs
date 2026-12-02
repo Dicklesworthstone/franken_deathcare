@@ -64,6 +64,20 @@ impl Fixture {
             encode_fmt_edition_1(&edition).unwrap(),
         )
         .unwrap();
+        // The detailed component now also verifies the persisted law pack. Keep this source
+        // fixture Assumed, and provide its actual reserved/kernel/coverage registries.
+        for name in ["reserved_acts.toml", "interlocks.toml", "kernels.toml", "lifts.toml"] {
+            fs::copy(repo.join("registries").join(name), registry.join(name)).unwrap();
+        }
+        let reserved = fdcare_law::ReservedLawRegistry::from_toml(
+            &fs::read_to_string(registry.join("reserved_acts.toml")).unwrap(),
+            &fs::read_to_string(registry.join("interlocks.toml")).unwrap(),
+        ).unwrap();
+        let editions = fdcare_law::EditionSet::from_editions(vec![edition]).unwrap();
+        let coverage = fdcare_law::CoverageMap::build_from_registries(
+            &editions, &reserved, &mut fdcare_law::NullLawTraceSink,
+        ).unwrap();
+        fs::write(registry.join("coverage.toml"), coverage.to_canonical_toml()).unwrap();
         let fixture = Self {
             root,
             registry,
@@ -138,29 +152,28 @@ impl Fixture {
     }
 }
 
-fn doctor(output: &Output, exit: i32) -> JsonObject {
+/// Source health remains an independent assertion. Every fixture edition in this suite is
+/// Assumed/Synthetic, so the combined law-pack diagnostic must stay degraded even when its
+/// source bytes, history and cadence are all healthy.
+fn doctor(output: &Output, source_exit: i32) -> JsonObject {
     assert_eq!(
         output.status.code(),
-        Some(exit),
+        Some(4),
         "{}\n{}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
     let envelope = Envelope::decode_and_verify(
         std::str::from_utf8(&output.stdout).unwrap().trim(),
-        &VerifyOptions {
-            require_certificate: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    envelope
-        .data()
-        .get("doctor")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .clone()
+        &VerifyOptions { require_certificate: true, ..Default::default() },
+    ).unwrap();
+    let report = envelope.data().get("doctor").unwrap().as_object().unwrap().clone();
+    assert_eq!(report.get("source_status").unwrap().as_str(),
+        Some(if source_exit == 0 { "healthy" } else { "degraded" }));
+    let verification = report.get("verification").unwrap().as_object().unwrap();
+    assert_ne!(verification.get("status").unwrap().as_str(), Some("healthy"));
+    assert_eq!(envelope.flags().to_canonical_json().matches(":false").count(), 12);
+    report
 }
 
 #[test]

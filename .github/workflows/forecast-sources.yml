@@ -71,13 +71,51 @@ jobs:
           rch exec -- cargo build --locked -p fdcare-cli -p xtask --bins
           printf 'FDCARE_BIN=%s/debug/fdcare\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
       - name: Check core, world, ledger, CLI and verification sources
-        run: rch exec -- cargo clippy --locked -p fdcare-core -p fdcare-world -p fdcare-ledger -p fdcare-law -p fdcare-cli -p xtask --all-targets -- -D warnings
+        run: rch exec -- cargo clippy --locked -p fdcare-core -p fdcare-world -p fdcare-ledger -p fdcare-law -p fdcare-runtime -p fdcare-cli -p xtask --all-targets -- -D warnings
       - name: Test law source history and diagnostics
         run: rch exec -- cargo test --locked -p fdcare-law -- --test-threads=1
+      - name: Test the production exact-read adapter
+        run: rch exec -- cargo test --locked -p fdcare-runtime regions::tests::exact_read -- --test-threads=1
+      - name: Export real rule envelope candidates for review
+        env:
+          FDCARE_RULES_EXPORT_GOLDENS: "1"
+        run: rch exec -- cargo test --locked -p fdcare-cli --test rules_reads export_rule_envelope_candidates -- --ignored --exact --nocapture
       - name: Verify CLI parity and envelopes
+        id: parity
         run: |
           rch exec -- cargo run --locked -p xtask -- check-parity --json
           rch exec -- cargo run --locked -p xtask -- check-envelopes --json
+      - name: Show native parity changes after drift
+        if: failure() && steps.parity.outcome == 'failure'
+        run: |
+          rch exec -- cargo run --locked -p xtask -- check-parity --emit-goldens --json
+          python3 - <<'PY'
+          import difflib
+          import hashlib
+          import json
+          from pathlib import Path
+          import subprocess
+
+          directory = Path("crates/fdcare-cli/tests/goldens/cli_parity")
+          for path in sorted(directory.iterdir()):
+              if not path.is_file():
+                  continue
+              old = subprocess.check_output(["git", "show", f"HEAD:{path.as_posix()}"])
+              new = path.read_bytes()
+              if old == new:
+                  continue
+              patch = "".join(difflib.unified_diff(
+                  old.decode("utf-8").splitlines(keepends=True),
+                  new.decode("utf-8").splitlines(keepends=True),
+                  fromfile=path.as_posix(), tofile=path.as_posix(),
+              ))
+              print("PARITY_PATCH " + json.dumps({
+                  "path": path.as_posix(),
+                  "before_sha256": hashlib.sha256(old).hexdigest(),
+                  "after_sha256": hashlib.sha256(new).hexdigest(),
+                  "patch": patch,
+              }, ensure_ascii=True))
+          PY
       - name: Test complete CLI suite
         run: rch exec -- cargo test --locked -p fdcare-cli -- --test-threads=1
       - name: Discover exact operator test executable
