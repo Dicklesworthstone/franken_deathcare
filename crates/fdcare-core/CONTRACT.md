@@ -340,6 +340,14 @@
   run by `xtask verify-firewall --matrix arm-a` and `e2e:firewall-arm-a`), `audit:constants` (`planning/audits/constants-2026-11-30.md`,
   `target/test-logs/constants.jsonl`).
 
+## Ingest source-closure fingerprint
+
+`rights::closure` accepts complete repository-relative path/byte pairs and returns a domain-separated
+BLAKE3 v2 source fingerprint. Inputs cover the ingest workspace and lockfile, linked S0 source tree,
+inherited workspace manifest/toolchain, and licence. Order and target artifacts do not affect the
+digest; duplicate paths, ambiguous paths and missing required inputs are errors. The codec performs
+no I/O. It does not attest an executable, witness a build, or admit an airlock.
+
 ## Split or Retirement Condition
 
 - **Permanent spine crate:** Never retired. No split is planned; if any module requires non-std dependencies, that

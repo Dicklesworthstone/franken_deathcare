@@ -416,6 +416,15 @@
   `audit:evidence-bundle-m0` (`evidence-m0`, `evidence/M0.toml`, `target/test-logs/evidence-bundle-m0.jsonl`,
   `gate_records/AUDIT-EVIDENCE-BUNDLE-M0.toml`).
 
+## Ingest producer binding
+
+`stack::compute_ingest_closure_digest` independently reads the complete ingest/S0 source closure
+and uses the same pure S0 fingerprint codec as the ingest build script. Unreadable or missing
+inputs and symlinks fail with `513`; `verify_ingest_crossing_producer` checks a supplied independent
+expected fingerprint against a crossing header and refuses `514` (exit 8) on mismatch. This check
+does not replace the crossing reader's seal/CAS validation or provide airlock admission. Archived
+week-1 replay names its historical producer explicitly and never rewrites the frozen capture.
+
 ## Split or Retirement Condition
 
 - **Permanent repository tooling crate:** Never retired and never shipped as a runtime binary. Internal submodules

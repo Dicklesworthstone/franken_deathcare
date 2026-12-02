@@ -4814,6 +4814,10 @@ pub fn snapshot_day1_e2e_script() -> Script {
             "data/snapshots/week1/week1_manifest.jsonl".to_owned(),
             "--store".to_owned(),
             "data/snapshots/week1".to_owned(),
+            // This frozen capture predates build-bound producers. Pin its archived label
+            // explicitly for replay; it must not be mistaken for a current-build admission.
+            "--expected-producer".to_owned(),
+            fdcare_core::ids::Digest32::blake3(b"fdcare-ingest:live-week1:v1").to_hex(),
         ],
         verify_live_expect,
     ));

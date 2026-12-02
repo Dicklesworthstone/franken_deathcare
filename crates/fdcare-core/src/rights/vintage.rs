@@ -69,41 +69,7 @@ const fn invalid() -> VintageError {
     VintageError::new(251, "invalid or noncanonical source crossing")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FreshnessState {
-    Current,
-    MonthlyBatchPending,
-    Stale { silent_days: u32 },
-}
-
-/// The implemented adapter accepts operator-held aggregate exports only.
-/// Other access modes are named for interoperability but are not admitted by it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AccessState {
-    BulkDownload,
-    PublicIndividualDocument,
-    PublicOnRequest,
-    OperatorControlled,
-    Licensed,
-    RestrictedPartner,
-    NotCollected,
-    UnknownAvailability,
-}
-
-impl AccessState {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::BulkDownload => "bulk-download",
-            Self::PublicIndividualDocument => "public-individual-document",
-            Self::PublicOnRequest => "public-on-request",
-            Self::OperatorControlled => "operator-controlled",
-            Self::Licensed => "licensed",
-            Self::RestrictedPartner => "restricted-partner",
-            Self::NotCollected => "not-collected",
-            Self::UnknownAvailability => "unknown-availability",
-        }
-    }
-}
+pub use super::{AccessState, FreshnessState};
 
 /// Fixed admission rules for the implemented public §10.4 source subset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,7 +289,7 @@ impl SourceManifest {
         let mut text = |key, value: String| {
             values.insert(key, JsonValue::Text(value));
         };
-        text("access", self.access.as_str().into());
+        text("access", "operator-controlled".into());
         text("adapter", self.adapter.clone());
         text("content_blake3", self.content_digest.to_hex());
         text("content_sha256", self.content_sha256.to_hex());

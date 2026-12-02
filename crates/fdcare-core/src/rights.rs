@@ -19,8 +19,10 @@ use crate::kernelctl::DeterminismClass;
 use crate::time::{CivilDate, DcInstant};
 
 pub mod assetbase;
+pub mod closure;
 pub mod firewall;
 pub mod vintage;
+pub mod source_manifest;
 
 pub use firewall::{
     DistributionPolicy, FirewallRefusal, FirewallVerdict, Flow, FlowCheck, LaneLabel, Sensitivity,

@@ -3,7 +3,7 @@
 //! Subcommands:
 //! - `snapshot-live --out <dir> [--sources <registries/sources.toml>]`
 //! - `snapshot-fixture --out <dir> [--sources <registries/sources.toml>] [--terms-drift]`
-//! - `verify --manifest <path> --store <dir> [--sources <registries/sources.toml>]`
+//! - `verify --manifest <path> --store <dir> [--sources <registries/sources.toml>] [--expected-producer <digest>]`
 //! - `read --manifest <path> --source <id> [--as-of <YYYY-MM-DD>] [--threshold-days <u32>] [--gate-eligible]`
 //! - `check-fault <missing|corrupt|unvintaged|backdated|stale-unflagged|cross-domain-pooled|terms-drift|pii|wonder-no-edition> [--sources <path>] [--scratch <dir>]`
 //! - `check-fault tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (`BD-037`
@@ -161,7 +161,7 @@ fn print_usage() {
          Subcommands:\n\
            snapshot-live     --out <dir> [--sources <registries/sources.toml>]\n\
            snapshot-fixture  --out <dir> [--sources <registries/sources.toml>] [--terms-drift]\n\
-           verify            --manifest <path> --store <dir> [--sources <registries/sources.toml>]\n\
+           verify            --manifest <path> --store <dir> [--sources <registries/sources.toml>] [--expected-producer <digest>]\n\
            read              --manifest <path> --source <id> [--as-of <YYYY-MM-DD>] [--threshold-days <u32>] [--gate-eligible]\n\
            check-fault       <kind> [--sources <path>] [--scratch <dir>]\n\
            check-fault       tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]\n\
@@ -310,7 +310,23 @@ fn run(args: &[String]) -> i32 {
                 Ok(c) => c,
                 Err(r) => return emit_refusal(&r),
             };
-            match store.verify_crossing(&crossing, Some(&catalog)) {
+            // Default to this binary's embedded fingerprint. Historical verification requires
+            // an explicitly pinned producer supplied independently of the manifest being read.
+            let expected_producer = match parse_flag(rest, "--expected-producer") {
+                Some(raw) => match fdcare_core::ids::Digest32::from_hex(&raw) {
+                    Ok(digest) => digest,
+                    Err(_) => {
+                        eprintln!("invalid --expected-producer: expected a 64-digit BLAKE3 digest");
+                        return 2;
+                    }
+                },
+                None if has_flag(rest, "--expected-producer") => {
+                    eprintln!("missing --expected-producer <digest>");
+                    return 2;
+                }
+                None => fdcare_ingest::producer::closure_digest(),
+            };
+            match store.verify_crossing_from(&crossing, Some(&catalog), expected_producer) {
                 Ok(rep) => {
                     println!("{}", rep.to_json_line());
                     0

@@ -13,6 +13,7 @@ pub mod assetbase_core;
 pub mod assetbase_odbl;
 mod delimited;
 pub mod lanes;
+pub mod producer;
 pub mod snapshot;
 pub mod statcan;
 pub mod wonder;

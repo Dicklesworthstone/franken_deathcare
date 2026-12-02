@@ -24,33 +24,37 @@
 /// `fdcare_ingest::snapshot::{capture, read_config, ...}` keep their paths.
 pub mod aggregate;
 pub use aggregate::{
-    CaptureReceipt, SnapshotConfig, SnapshotError, capture, read_bounded, read_config, read_verified_manifest,
+    CaptureReceipt, SnapshotConfig, SnapshotError, capture, read_bounded, read_config,
+    read_verified_manifest,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fdcare_core::ids::{Digest32, PolicyRef, Sha256};
+use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::kernelctl::DeterminismClass;
 use fdcare_core::registry::{Milestone, SourceRow, load_sources, parse_toml};
 use fdcare_core::rights::{
-    AccessState, AcquisitionId, CrossingContract, ExclusionGround, ExportForm, FreshnessState,
-    InputRole, LicenceLane, LicenceObligation, LineageNode, OdblClass, Purpose, RetentionRule,
-    ShareAlikeLicence, SourceDisposition, SourceEditionId, SourceRights, TermsStatus,
-    UncertaintyForm, VerificationStatus,
+    AccessState, AcquisitionId, CrossingContract, FreshnessState, InputRole, LicenceLane,
+    LineageNode, OdblClass, SourceEditionId, SourceRights, TermsStatus, UncertaintyForm,
+    VerificationStatus,
 };
 use fdcare_core::time::{CivilDate, DcInstant};
 
-/// Canonical format id for `SourceManifest` JSONL rows (§32.4, App. K.2).
-pub const FMT_VINTAGE_1_ID: &str = "FMT-VINTAGE-1";
-/// Canonical schema tag for `FMT-VINTAGE-1` v1.
-pub const FMT_VINTAGE_1_SCHEMA: &str = "fdcare.vintage/1";
-/// N-1 schema tag accepted by the `FMT-VINTAGE-1` reader (`ADR-LEDGER-03`).
-pub const FMT_VINTAGE_0_SCHEMA: &str = "fdcare.vintage/0";
+pub use fdcare_core::rights::source_manifest::wire::parse_civil_date_iso;
+pub(crate) use fdcare_core::rights::source_manifest::wire::{
+    JsonValue, parse_json, push_json_escaped,
+};
+use fdcare_core::rights::source_manifest::wire::{
+    encode_source_rights_json, push_json_str, req_json_i64, req_json_str, req_json_u64,
+};
+pub use fdcare_core::rights::source_manifest::{
+    CaptureStatus, FMT_VINTAGE_0_SCHEMA, FMT_VINTAGE_1_ID, FMT_VINTAGE_1_SCHEMA,
+    FMT_VINTAGE_1_SCHEMA_SIGNATURE, SnapshotRefusal, SourceManifest,
+};
 
 /// Canonical format id for ingest-to-main crossings (§32.4, App. K.2).
 pub const FMT_CROSS_1_ID: &str = "FMT-CROSS-1";
@@ -58,9 +62,6 @@ pub const FMT_CROSS_1_ID: &str = "FMT-CROSS-1";
 pub const FMT_CROSS_1_SCHEMA: &str = "fdcare.crossing/1";
 /// N-1 schema tag accepted by the `FMT-CROSS-1` reader (`ADR-LEDGER-03`).
 pub const FMT_CROSS_0_SCHEMA: &str = "fdcare.crossing/0";
-
-/// Canonical schema signature hashed into `registries/formats.toml` for `FMT-VINTAGE-1`.
-pub const FMT_VINTAGE_1_SCHEMA_SIGNATURE: &str = "FMT-VINTAGE-1|v1|text-jsonl-strict|schema=fdcare.vintage/1|fields=access,acquisition,capture_status,cas_blake3,content_sha256,data_vintage,domain,edition,fetched_us,format,freshness,lane,pii_stripped_attestation,pop_vintage,pull_date_utc,rights,schema,source_id,tape_lane,terms_sha256,version";
 
 /// Canonical schema signature hashed into `registries/formats.toml` for `FMT-CROSS-1`.
 pub const FMT_CROSS_1_SCHEMA_SIGNATURE: &str = "FMT-CROSS-1|v1|text-jsonl-strict|schema=fdcare.crossing/1|header=contract,format,manifest_count,rows_blake3,schema,version|rows=FMT-VINTAGE-1";
@@ -97,519 +98,6 @@ pub fn sha256_bytes(data: &[u8]) -> Sha256 {
 // Structured Refusals (matching `registries/refusals.toml` & §32.7 / §10.7)
 // ============================================================================
 
-/// Structured snapshotter refusal with exact catalogue code, exit family, and fix hint.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SnapshotRefusal {
-    pub code: &'static str,
-    pub code_num: u16,
-    pub name: &'static str,
-    pub exit_code: i32,
-    pub fix: &'static str,
-    pub source_id: Option<String>,
-    pub detail: String,
-}
-
-impl SnapshotRefusal {
-    #[must_use]
-    pub fn source_missing(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-250",
-            code_num: 250,
-            name: "SourceUnregisteredOrMissing",
-            exit_code: 3,
-            fix: "`fdcare data snapshot --source <id>`",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn manifest_corrupt(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-251",
-            code_num: 251,
-            name: "VintageManifestCorrupt",
-            exit_code: 8,
-            fix: "`fdcare data reconcile --source <id>`",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn pop_vintage_missing(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-252",
-            code_num: 252,
-            name: "PopVintageMissing",
-            exit_code: 3,
-            fix: "`fdcare data status` names the pop vintage",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn registered_after_availability(
-        source_id: Option<String>,
-        detail: impl Into<String>,
-    ) -> Self {
-        Self {
-            code: "FDCARE-REF-221",
-            code_num: 221,
-            name: "RegisteredAfterAvailability",
-            exit_code: 3,
-            fix: "register before the next release (shown)",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn pooled_domains_or_lanes(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-226",
-            code_num: 226,
-            name: "PooledAuthorsOrLanes",
-            exit_code: 3,
-            fix: "`fdcare forecast score <id> --author A` / \"or `--lane L`; never pooled\"",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn source_stale(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-234",
-            code_num: 234,
-            name: "SourceStale",
-            exit_code: 6,
-            fix: "only gate-eligible scoring or resolution refuses; `fdcare tape status --source <id>`",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn excluded_t3(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-257",
-            code_num: 257,
-            name: "ExcludedT3SourceBlocked",
-            exit_code: 7,
-            fix: "Drop T3 source; inspect `fdcare data gaps`",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn pii_at_ingest(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-258",
-            code_num: 258,
-            name: "PiiDetectedAtIngest",
-            exit_code: 7,
-            fix: "Run `G-PII-INGEST` pre-persistence strip",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn pii_in_fixture(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-212",
-            code_num: 212,
-            name: "PiiInSharedFixture",
-            exit_code: 7,
-            fix: "replace the value with a synthetic id; personal data never enter a fixture",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn terms_drift_quarantined(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-260",
-            code_num: 260,
-            name: "UnlicensedSourceQuarantined",
-            exit_code: 7,
-            fix: "Confirm or re-read terms",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn rights_label_weakened(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-265",
-            code_num: 265,
-            name: "RightsLabelWeakened",
-            exit_code: 7,
-            fix: "`fdcare data rights show --artifact <digest>`",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn edition_rule_mismatch(source_id: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code: "FDCARE-REF-271",
-            code_num: 271,
-            name: "EditionRuleMismatch",
-            exit_code: 3,
-            fix: "Re-read the cell under its vintage's edition",
-            source_id,
-            detail: detail.into(),
-        }
-    }
-
-    /// Render deterministic robot JSON line consumable by `xtask e2e` assertions.
-    #[must_use]
-    pub fn to_json_line(&self) -> String {
-        let mut out = String::with_capacity(256);
-        out.push_str("{\"ok\":false,\"refusal_code\":\"");
-        push_json_escaped(&mut out, self.code);
-        out.push_str("\",\"code_num\":");
-        out.push_str(&self.code_num.to_string());
-        out.push_str(",\"refusal_name\":\"");
-        push_json_escaped(&mut out, self.name);
-        out.push_str("\",\"exit_code\":");
-        out.push_str(&self.exit_code.to_string());
-        out.push_str(",\"refusal_fix\":\"");
-        push_json_escaped(&mut out, self.fix);
-        out.push_str("\",\"source_id\":");
-        match self.source_id.as_deref() {
-            Some(s) => {
-                out.push('"');
-                push_json_escaped(&mut out, s);
-                out.push('"');
-            }
-            None => out.push_str("null"),
-        }
-        out.push_str(",\"detail\":\"");
-        push_json_escaped(&mut out, &self.detail);
-        out.push_str("\"}");
-        out
-    }
-}
-
-impl fmt::Display for SnapshotRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.source_id {
-            Some(sid) => write!(
-                f,
-                "{} {} (exit {}, source={sid}): {} [fix: {}]",
-                self.code, self.name, self.exit_code, self.detail, self.fix
-            ),
-            None => write!(
-                f,
-                "{} {} (exit {}): {} [fix: {}]",
-                self.code, self.name, self.exit_code, self.detail, self.fix
-            ),
-        }
-    }
-}
-
-impl std::error::Error for SnapshotRefusal {}
-
-// ============================================================================
-// CaptureStatus, SourceManifest (`FMT-VINTAGE-1`), CrossingManifest (`FMT-CROSS-1`)
-// ============================================================================
-
-/// Explicit provenance distinguishing live fetched bytes, clearly labelled unit/e2e fixtures,
-/// and honest missing lanes (never a silent gap, never a fixture passed off as live).
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum CaptureStatus {
-    /// Real bytes captured from a live public endpoint.
-    Captured {
-        url: String,
-        http_status: u16,
-        byte_len: u64,
-    },
-    /// Recorded fixture bytes used strictly inside unit or offline e2e tests.
-    Fixture { fixture_id: String, byte_len: u64 },
-    /// Explicitly uncaptured lane (e.g., operator WONDER web-form export under BD-003, or
-    /// unreachable endpoint) naming the exact reason.
-    Missing {
-        reason: String,
-        operator_bead: Option<String>,
-    },
-}
-
-impl CaptureStatus {
-    #[must_use]
-    pub const fn kind_str(&self) -> &'static str {
-        match self {
-            Self::Captured { .. } => "Captured",
-            Self::Fixture { .. } => "Fixture",
-            Self::Missing { .. } => "Missing",
-        }
-    }
-
-    #[must_use]
-    pub const fn is_missing(&self) -> bool {
-        matches!(self, Self::Missing { .. })
-    }
-}
-
-/// Immutable first-capture vintage manifest (`FMT-VINTAGE-1`, plan §32.4, R3-S05).
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SourceManifest {
-    pub source_id: String,
-    pub tape_lane: String,
-    pub domain: String,
-    pub lane: LicenceLane,
-    pub pull_date_utc: CivilDate,
-    pub fetched: DcInstant,
-    pub data_vintage: String,
-    pub pop_vintage: Option<String>,
-    pub cas_blake3: Digest32,
-    pub content_sha256: Sha256,
-    pub terms_sha256: Sha256,
-    pub rights: SourceRights,
-    pub edition: Option<SourceEditionId>,
-    pub access: AccessState,
-    pub acquisition: Option<AcquisitionId>,
-    pub pii_stripped_attestation: Option<Digest32>,
-    pub freshness: FreshnessState,
-    pub capture_status: CaptureStatus,
-}
-
-impl SourceManifest {
-    /// Encode as one canonical, deterministic `FMT-VINTAGE-1` JSONL line (keys strictly sorted).
-    #[must_use]
-    pub fn to_canonical_json(&self) -> String {
-        let mut out = String::with_capacity(1024);
-        out.push('{');
-        out.push_str("\"access\":");
-        encode_access_state_json(&self.access, &mut out);
-        out.push_str(",\"acquisition\":");
-        match &self.acquisition {
-            Some(id) => push_json_str(&mut out, id.as_str()),
-            None => out.push_str("null"),
-        }
-        out.push_str(",\"capture_status\":");
-        encode_capture_status_json(&self.capture_status, &mut out);
-        out.push_str(",\"cas_blake3\":");
-        push_json_str(&mut out, &self.cas_blake3.to_hex());
-        out.push_str(",\"content_sha256\":");
-        push_json_str(&mut out, &self.content_sha256.to_hex());
-        out.push_str(",\"data_vintage\":");
-        push_json_str(&mut out, &self.data_vintage);
-        out.push_str(",\"domain\":");
-        push_json_str(&mut out, &self.domain);
-        out.push_str(",\"edition\":");
-        match &self.edition {
-            Some(ed) => {
-                out.push_str("{\"edition\":");
-                push_json_str(&mut out, &ed.edition);
-                out.push_str(",\"source\":");
-                push_json_str(&mut out, &ed.source);
-                out.push('}');
-            }
-            None => out.push_str("null"),
-        }
-        out.push_str(",\"fetched_us\":");
-        out.push_str(&self.fetched.as_micros().to_string());
-        out.push_str(",\"format\":");
-        push_json_str(&mut out, FMT_VINTAGE_1_ID);
-        out.push_str(",\"freshness\":");
-        encode_freshness_json(self.freshness, &mut out);
-        out.push_str(",\"lane\":");
-        push_json_str(&mut out, self.lane.as_str());
-        out.push_str(",\"pii_stripped_attestation\":");
-        match self.pii_stripped_attestation {
-            Some(d) => push_json_str(&mut out, &d.to_hex()),
-            None => out.push_str("null"),
-        }
-        out.push_str(",\"pop_vintage\":");
-        match &self.pop_vintage {
-            Some(pv) => push_json_str(&mut out, pv),
-            None => out.push_str("null"),
-        }
-        out.push_str(",\"pull_date_utc\":");
-        push_json_str(&mut out, &self.pull_date_utc.to_string());
-        out.push_str(",\"rights\":");
-        encode_source_rights_json(&self.rights, &mut out);
-        out.push_str(",\"schema\":");
-        push_json_str(&mut out, FMT_VINTAGE_1_SCHEMA);
-        out.push_str(",\"source_id\":");
-        push_json_str(&mut out, &self.source_id);
-        out.push_str(",\"tape_lane\":");
-        push_json_str(&mut out, &self.tape_lane);
-        out.push_str(",\"terms_sha256\":");
-        push_json_str(&mut out, &self.terms_sha256.to_hex());
-        out.push_str(",\"version\":1}");
-        out
-    }
-
-    /// Canonical BLAKE3 content digest of this manifest's serialized `FMT-VINTAGE-1` JSONL line.
-    #[must_use]
-    pub fn canonical_digest(&self) -> Digest32 {
-        Digest32::blake3(self.to_canonical_json().as_bytes())
-    }
-
-    /// Strict `FMT-VINTAGE-1` v1 parser (rejects malformed JSON or missing fields with `251`).
-    pub fn from_json_line(line: &str) -> Result<Self, SnapshotRefusal> {
-        Self::from_json_line_with_compat(line, false)
-    }
-
-    /// Parse `FMT-VINTAGE-1` v1 (or N-1 `fdcare.vintage/0` when `allow_n_minus_1` is true).
-    pub fn from_json_line_with_compat(
-        line: &str,
-        allow_n_minus_1: bool,
-    ) -> Result<Self, SnapshotRefusal> {
-        let val = parse_json(line.trim()).map_err(|e| {
-            SnapshotRefusal::manifest_corrupt(None, format!("invalid FMT-VINTAGE-1 JSON: {e}"))
-        })?;
-        let obj = val.as_object().ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(None, "FMT-VINTAGE-1 line must be JSON object")
-        })?;
-        let schema = req_json_str(obj, "schema", None)?;
-        let version = req_json_i64(obj, "version", None)?;
-        let valid_ver = (schema == FMT_VINTAGE_1_SCHEMA && version == 1)
-            || (allow_n_minus_1 && schema == FMT_VINTAGE_0_SCHEMA && version == 0);
-        if !valid_ver {
-            return Err(SnapshotRefusal::manifest_corrupt(
-                None,
-                format!("unsupported FMT-VINTAGE-1 schema='{schema}' version={version}"),
-            ));
-        }
-
-        let source_id = req_json_str(obj, "source_id", None)?.to_owned();
-        let sid = Some(source_id.clone());
-        let tape_lane = obj
-            .get("tape_lane")
-            .and_then(JsonValue::as_str)
-            .unwrap_or("unspecified")
-            .to_owned();
-        let domain = obj
-            .get("domain")
-            .and_then(JsonValue::as_str)
-            .unwrap_or("unspecified")
-            .to_owned();
-        let lane = parse_licence_lane(req_json_str(obj, "lane", sid.as_deref())?, sid.as_deref())?;
-        let pull_date_utc = parse_civil_date_iso(
-            req_json_str(obj, "pull_date_utc", sid.as_deref())?,
-            sid.as_deref(),
-        )?;
-        let fetched = DcInstant::from_micros(req_json_i64(obj, "fetched_us", sid.as_deref())?);
-        let data_vintage = req_json_str(obj, "data_vintage", sid.as_deref())?.to_owned();
-        let pop_vintage = opt_json_str(obj, "pop_vintage", sid.as_deref())?;
-        let cas_blake3 = Digest32::from_hex(req_json_str(obj, "cas_blake3", sid.as_deref())?)
-            .map_err(|e| {
-                SnapshotRefusal::manifest_corrupt(
-                    sid.clone(),
-                    format!("invalid cas_blake3 hex: {e}"),
-                )
-            })?;
-        let content_sha256 =
-            Sha256::from_hex(req_json_str(obj, "content_sha256", sid.as_deref())?).map_err(|e| {
-                SnapshotRefusal::manifest_corrupt(
-                    sid.clone(),
-                    format!("invalid content_sha256 hex: {e}"),
-                )
-            })?;
-        let terms_sha256 = Sha256::from_hex(req_json_str(obj, "terms_sha256", sid.as_deref())?)
-            .map_err(|e| {
-                SnapshotRefusal::manifest_corrupt(
-                    sid.clone(),
-                    format!("invalid terms_sha256 hex: {e}"),
-                )
-            })?;
-        let rights = decode_source_rights_json(
-            obj.get("rights").ok_or_else(|| {
-                SnapshotRefusal::manifest_corrupt(sid.clone(), "missing 'rights' object")
-            })?,
-            sid.as_deref(),
-        )?;
-        let edition = match obj.get("edition") {
-            None | Some(JsonValue::Null) => None,
-            Some(JsonValue::Object(ed)) => {
-                let s = req_json_str(ed, "source", sid.as_deref())?;
-                let e = req_json_str(ed, "edition", sid.as_deref())?;
-                Some(SourceEditionId::new(s, e).map_err(|err| {
-                    SnapshotRefusal::manifest_corrupt(sid.clone(), format!("bad edition: {err}"))
-                })?)
-            }
-            _ => {
-                return Err(SnapshotRefusal::manifest_corrupt(
-                    sid,
-                    "'edition' must be null or object",
-                ));
-            }
-        };
-        let access = decode_access_state_json(
-            obj.get("access").ok_or_else(|| {
-                SnapshotRefusal::manifest_corrupt(sid.clone(), "missing 'access' object")
-            })?,
-            sid.as_deref(),
-        )?;
-        let acquisition = match opt_json_str(obj, "acquisition", sid.as_deref())? {
-            Some(s) => Some(AcquisitionId::parse(&s).map_err(|e| {
-                SnapshotRefusal::manifest_corrupt(sid.clone(), format!("bad acquisition id: {e}"))
-            })?),
-            None => None,
-        };
-        let pii_stripped_attestation =
-            match opt_json_str(obj, "pii_stripped_attestation", sid.as_deref())? {
-                Some(hex) => Some(Digest32::from_hex(&hex).map_err(|e| {
-                    SnapshotRefusal::manifest_corrupt(
-                        sid.clone(),
-                        format!("bad pii_stripped_attestation hex: {e}"),
-                    )
-                })?),
-                None => None,
-            };
-        let freshness = decode_freshness_json(
-            obj.get("freshness").ok_or_else(|| {
-                SnapshotRefusal::manifest_corrupt(sid.clone(), "missing 'freshness' object")
-            })?,
-            sid.as_deref(),
-        )?;
-        let capture_status = match obj.get("capture_status") {
-            Some(v) => decode_capture_status_json(v, sid.as_deref())?,
-            None if allow_n_minus_1 => CaptureStatus::Fixture {
-                fixture_id: "n-minus-1-compat".to_owned(),
-                byte_len: 0,
-            },
-            None => {
-                return Err(SnapshotRefusal::manifest_corrupt(
-                    sid,
-                    "missing 'capture_status' object",
-                ));
-            }
-        };
-
-        Ok(Self {
-            source_id,
-            tape_lane,
-            domain,
-            lane,
-            pull_date_utc,
-            fetched,
-            data_vintage,
-            pop_vintage,
-            cas_blake3,
-            content_sha256,
-            terms_sha256,
-            rights,
-            edition,
-            access,
-            acquisition,
-            pii_stripped_attestation,
-            freshness,
-            capture_status,
-        })
-    }
-}
-
 /// Complete `FMT-CROSS-1` crossing manifest wrapping a `CrossingContract` header and one or more
 /// `FMT-VINTAGE-1` `SourceManifest` JSONL rows (plan §32.4, `ADR-DATA-13`, `INV-SUB-1`).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -627,8 +115,10 @@ impl CrossingManifest {
         producer_receipt: Digest32,
         status: VerificationStatus,
     ) -> Self {
-        let manifest_digests: Vec<Digest32> =
-            manifests.iter().map(SourceManifest::canonical_digest).collect();
+        let manifest_digests: Vec<Digest32> = manifests
+            .iter()
+            .map(SourceManifest::canonical_digest)
+            .collect();
         let rights_digest = if manifests.is_empty() {
             Digest32::blake3(b"fdcare:rights:empty:v1")
         } else {
@@ -1915,6 +1405,18 @@ impl SnapshotStore {
         crossing: &CrossingManifest,
         catalog: Option<&SourceCatalog>,
     ) -> Result<VerifyCrossingReport, SnapshotRefusal> {
+        self.verify_crossing_from(crossing, catalog, crate::producer::closure_digest())
+    }
+
+    /// Verify an archived crossing against its independently pinned producer receipt.
+    /// The expected receipt must come from the admission record, never the input crossing.
+    pub fn verify_crossing_from(
+        &self,
+        crossing: &CrossingManifest,
+        catalog: Option<&SourceCatalog>,
+        expected_producer: Digest32,
+    ) -> Result<VerifyCrossingReport, SnapshotRefusal> {
+        crate::producer::verify_producer(crossing, expected_producer)?;
         let mut verified_blobs = 0usize;
         let mut missing_lanes = 0usize;
         for m in &crossing.manifests {
@@ -1999,11 +1501,14 @@ pub fn inspect_readonly_sqlite_index(
             format!("SQLite snapshot index missing at {}", db_path.display()),
         ));
     }
-    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(
-        |e| {
+    let conn =
+        Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| {
             SnapshotRefusal::manifest_corrupt(
                 None,
-                format!("fsqlite read-only open failed for {}: {e}", db_path.display()),
+                format!(
+                    "fsqlite read-only open failed for {}: {e}",
+                    db_path.display()
+                ),
             )
         })?;
     conn.execute_batch("PRAGMA query_only = ON;").map_err(|e| {
@@ -2255,11 +1760,7 @@ fn fetch_live_http_bytes(
         ));
     }
     let marker = b"\nFDCARE_HTTP_STATUS:";
-    let Some(pos) = out
-        .stdout
-        .windows(marker.len())
-        .rposition(|w| w == marker)
-    else {
+    let Some(pos) = out.stdout.windows(marker.len()).rposition(|w| w == marker) else {
         return Err(format!("missing HTTP status marker from curl for {url}"));
     };
     let body_bytes = out.stdout[..pos].to_vec();
@@ -2306,9 +1807,10 @@ pub fn run_live_week1_capture(
             .default_edition
             .map(|(s, e)| SourceEditionId::new(s, e).expect("static live edition spec valid"));
 
-        let (raw_bytes_opt, capture_status, data_vintage, freshness) =
-            if spec.requires_operator_wonder {
-                (
+        let (raw_bytes_opt, capture_status, data_vintage, freshness) = if spec
+            .requires_operator_wonder
+        {
+            (
                     None,
                     CaptureStatus::Missing {
                         reason: "operator WONDER web-form export performed under BD-003 (zero scraping, E321)".to_owned(),
@@ -2417,7 +1919,7 @@ pub fn run_live_week1_capture(
         manifests.push(manifest);
     }
 
-    let producer_receipt = Digest32::blake3(b"fdcare-ingest:live-week1:v1");
+    let producer_receipt = crate::producer::closure_digest();
     let crossing = CrossingManifest::build(
         manifests,
         producer_receipt,
@@ -2548,7 +2050,8 @@ pub fn run_fixture_snapshot_set(
             _ => SourceRights::public_core(lineage, terms_b3),
         };
         let edition = ed_opt.map(|(s, e)| SourceEditionId::new(s, e).expect("fixture edition"));
-        let pii_att = Digest32::blake3(format!("fixture:pii-ok:{sid}:{}", cas_b3.to_hex()).as_bytes());
+        let pii_att =
+            Digest32::blake3(format!("fixture:pii-ok:{sid}:{}", cas_b3.to_hex()).as_bytes());
         let manifest = SourceManifest {
             source_id: sid.to_owned(),
             tape_lane: tape_lane.to_owned(),
@@ -2578,7 +2081,8 @@ pub fn run_fixture_snapshot_set(
 
     if trigger_terms_drift {
         // Second pull for 2.04 with changed terms_sha256 -> MUST hold & refuse 260 (G-TERMS-DRIFT).
-        let payload2 = b"{\"seriesID\":\"CUUR0000SEGD02\",\"period\":\"M11\",\"value\":\"333.1\"}\n";
+        let payload2 =
+            b"{\"seriesID\":\"CUUR0000SEGD02\",\"period\":\"M11\",\"value\":\"333.1\"}\n";
         let drifted_terms = "BLS Public API v2 DRIFTED TERMS (requires human review)";
         let terms_b3 = Digest32::blake3(drifted_terms.as_bytes());
         let cas_b3 = Digest32::blake3(payload2);
@@ -2608,7 +2112,7 @@ pub fn run_fixture_snapshot_set(
         store.admit_snapshot(&drifted, Some(payload2), Some(&catalog), false)?;
     }
 
-    let producer_receipt = Digest32::blake3(b"fdcare-ingest:fixture-day1:v1");
+    let producer_receipt = crate::producer::closure_digest();
     let crossing =
         CrossingManifest::build(manifests, producer_receipt, VerificationStatus::FaultTested);
     let out_manifest_path = out_dir.join("day1_fixture_manifest.jsonl");
@@ -2757,920 +2261,6 @@ pub fn run_fault_probe(
 // ============================================================================
 // Minimal Deterministic JSON Parser & Canonical JSON Encoders (Zero Serde)
 // ============================================================================
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) enum JsonValue {
-    Null,
-    Bool(bool),
-    Int(i64),
-    Str(String),
-    Array(Vec<Self>),
-    Object(BTreeMap<String, Self>),
-}
-
-impl JsonValue {
-    pub(crate) fn as_str(&self) -> Option<&str> {
-        match self {
-            Self::Str(s) => Some(s.as_str()),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_i64(&self) -> Option<i64> {
-        match self {
-            Self::Int(n) => Some(*n),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_array(&self) -> Option<&[Self]> {
-        match self {
-            Self::Array(a) => Some(a.as_slice()),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_object(&self) -> Option<&BTreeMap<String, Self>> {
-        match self {
-            Self::Object(m) => Some(m),
-            _ => None,
-        }
-    }
-}
-
-struct JsonParser<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    depth: usize,
-    nodes: usize,
-}
-
-impl<'a> JsonParser<'a> {
-    fn new(input: &'a str) -> Self {
-        Self {
-            bytes: input.as_bytes(),
-            pos: 0,
-            depth: 0,
-            nodes: 0,
-        }
-    }
-
-    fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len()
-            && matches!(self.bytes[self.pos], b' ' | b'\n' | b'\r' | b'\t')
-        {
-            self.pos += 1;
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.pos).copied()
-    }
-
-    fn parse_value(&mut self) -> Result<JsonValue, String> {
-        if self.depth >= 32 || self.nodes >= 100_000 {
-            return Err("JSON nesting or value limit exceeded".to_owned());
-        }
-        self.nodes += 1;
-        self.depth += 1;
-        self.skip_ws();
-        let Some(b) = self.peek() else {
-            return Err("unexpected EOF".to_owned());
-        };
-        let result = match b {
-            b'{' => self.parse_object(),
-            b'[' => self.parse_array(),
-            b'"' => self.parse_string().map(JsonValue::Str),
-            b't' => self.expect_lit(b"true").map(|()| JsonValue::Bool(true)),
-            b'f' => self.expect_lit(b"false").map(|()| JsonValue::Bool(false)),
-            b'n' => self.expect_lit(b"null").map(|()| JsonValue::Null),
-            b'-' | b'0'..=b'9' => self.parse_int(),
-            other => Err(format!(
-                "unexpected byte '{}' at {}",
-                other as char, self.pos
-            )),
-        };
-        self.depth -= 1;
-        result
-    }
-
-    fn expect_lit(&mut self, lit: &[u8]) -> Result<(), String> {
-        if self.bytes[self.pos..].starts_with(lit) {
-            self.pos += lit.len();
-            Ok(())
-        } else {
-            Err(format!("expected literal at {}", self.pos))
-        }
-    }
-
-    fn parse_int(&mut self) -> Result<JsonValue, String> {
-        let start = self.pos;
-        if self.peek() == Some(b'-') {
-            self.pos += 1;
-        }
-        let digit_start = self.pos;
-        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
-            self.pos += 1;
-        }
-        if self.pos == digit_start {
-            return Err(format!("invalid integer at {start}"));
-        }
-        if self.pos - digit_start > 1 && self.bytes[digit_start] == b'0' {
-            return Err("leading zero in JSON integer".to_owned());
-        }
-        let slice = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|e| format!("utf8 int error: {e}"))?;
-        let n = slice
-            .parse::<i64>()
-            .map_err(|e| format!("i64 parse error '{slice}': {e}"))?;
-        Ok(JsonValue::Int(n))
-    }
-
-    fn parse_string(&mut self) -> Result<String, String> {
-        if self.peek() != Some(b'"') {
-            return Err(format!("expected '\"' at {}", self.pos));
-        }
-        self.pos += 1;
-        let mut out = String::new();
-        while self.pos < self.bytes.len() {
-            if out.len() > 65_536 {
-                return Err("JSON string limit exceeded".to_owned());
-            }
-            let b = self.bytes[self.pos];
-            self.pos += 1;
-            match b {
-                b'"' => return Ok(out),
-                b'\\' => {
-                    if self.pos >= self.bytes.len() {
-                        return Err("unterminated escape".to_owned());
-                    }
-                    let esc = self.bytes[self.pos];
-                    self.pos += 1;
-                    match esc {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'b' => out.push('\u{0008}'),
-                        b'f' => out.push('\u{000c}'),
-                        b'u' => {
-                            if self.pos + 4 > self.bytes.len() {
-                                return Err("truncated \\u escape".to_owned());
-                            }
-                            let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
-                                .map_err(|_| "invalid \\u utf8".to_owned())?;
-                            let code = u32::from_str_radix(hex, 16)
-                                .map_err(|_| format!("invalid \\u hex '{hex}'"))?;
-                            let ch = char::from_u32(code)
-                                .ok_or_else(|| format!("invalid unicode scalar {code:#x}"))?;
-                            out.push(ch);
-                            self.pos += 4;
-                        }
-                        other => return Err(format!("invalid escape '\\{}'", other as char)),
-                    }
-                }
-                0..=0x1f => return Err("unescaped control byte in JSON string".to_owned()),
-                _ => {
-                    let start = self.pos - 1;
-                    let rest = std::str::from_utf8(&self.bytes[start..])
-                        .map_err(|e| format!("invalid utf-8 in string: {e}"))?;
-                    let ch = rest.chars().next().ok_or_else(|| "eof in str".to_owned())?;
-                    out.push(ch);
-                    self.pos = start + ch.len_utf8();
-                }
-            }
-        }
-        Err("unterminated string".to_owned())
-    }
-
-    fn parse_array(&mut self) -> Result<JsonValue, String> {
-        self.pos += 1; // '['
-        let mut items = Vec::new();
-        self.skip_ws();
-        if self.peek() == Some(b']') {
-            self.pos += 1;
-            return Ok(JsonValue::Array(items));
-        }
-        loop {
-            items.push(self.parse_value()?);
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => self.pos += 1,
-                Some(b']') => {
-                    self.pos += 1;
-                    return Ok(JsonValue::Array(items));
-                }
-                _ => return Err(format!("expected ',' or ']' at {}", self.pos)),
-            }
-        }
-    }
-
-    fn parse_object(&mut self) -> Result<JsonValue, String> {
-        self.pos += 1; // '{'
-        let mut map = BTreeMap::new();
-        self.skip_ws();
-        if self.peek() == Some(b'}') {
-            self.pos += 1;
-            return Ok(JsonValue::Object(map));
-        }
-        loop {
-            self.skip_ws();
-            let key = self.parse_string()?;
-            self.skip_ws();
-            if self.peek() != Some(b':') {
-                return Err(format!("expected ':' at {}", self.pos));
-            }
-            self.pos += 1;
-            let val = self.parse_value()?;
-            if map.insert(key.clone(), val).is_some() {
-                return Err(format!("duplicate JSON key '{key}'"));
-            }
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => self.pos += 1,
-                Some(b'}') => {
-                    self.pos += 1;
-                    return Ok(JsonValue::Object(map));
-                }
-                _ => return Err(format!("expected ',' or '}}' at {}", self.pos)),
-            }
-        }
-    }
-}
-
-pub(crate) fn parse_json(input: &str) -> Result<JsonValue, String> {
-    if input.len() > 1024 * 1024 {
-        return Err("JSON byte limit exceeded".to_owned());
-    }
-    let mut p = JsonParser::new(input);
-    let val = p.parse_value()?;
-    p.skip_ws();
-    if p.pos != p.bytes.len() {
-        return Err(format!("trailing bytes at offset {}", p.pos));
-    }
-    Ok(val)
-}
-
-pub(crate) fn push_json_escaped(out: &mut String, s: &str) {
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let code = c as u32;
-                out.push_str(&format!("\\u{code:04x}"));
-            }
-            c => out.push(c),
-        }
-    }
-}
-
-fn push_json_str(out: &mut String, s: &str) {
-    out.push('"');
-    push_json_escaped(out, s);
-    out.push('"');
-}
-
-fn req_json_str<'a>(
-    obj: &'a BTreeMap<String, JsonValue>,
-    key: &str,
-    sid: Option<&str>,
-) -> Result<&'a str, SnapshotRefusal> {
-    obj.get(key).and_then(JsonValue::as_str).ok_or_else(|| {
-        SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("missing required string field '{key}'"),
-        )
-    })
-}
-
-fn opt_json_str(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-    sid: Option<&str>,
-) -> Result<Option<String>, SnapshotRefusal> {
-    match obj.get(key) {
-        None | Some(JsonValue::Null) => Ok(None),
-        Some(JsonValue::Str(s)) => Ok(Some(s.clone())),
-        _ => Err(SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("optional field '{key}' must be string or null"),
-        )),
-    }
-}
-
-fn req_json_i64(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-    sid: Option<&str>,
-) -> Result<i64, SnapshotRefusal> {
-    obj.get(key).and_then(JsonValue::as_i64).ok_or_else(|| {
-        SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("missing required integer field '{key}'"),
-        )
-    })
-}
-
-fn req_json_u64(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-    sid: Option<&str>,
-) -> Result<u64, SnapshotRefusal> {
-    let n = req_json_i64(obj, key, sid)?;
-    u64::try_from(n).map_err(|_| {
-        SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("field '{key}' must be non-negative, got {n}"),
-        )
-    })
-}
-
-fn parse_licence_lane(raw: &str, sid: Option<&str>) -> Result<LicenceLane, SnapshotRefusal> {
-    match raw {
-        "CoreT0T1" => Ok(LicenceLane::CoreT0T1),
-        "OdblT1Sa" => Ok(LicenceLane::OdblT1Sa),
-        "WonderSuppressed" => Ok(LicenceLane::WonderSuppressed),
-        "InternalT2" => Ok(LicenceLane::InternalT2),
-        other => Err(SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("unknown LicenceLane '{other}'"),
-        )),
-    }
-}
-
-/// Parse ISO `YYYY-MM-DD` civil date into S0 `CivilDate`.
-pub fn parse_civil_date_iso(raw: &str, sid: Option<&str>) -> Result<CivilDate, SnapshotRefusal> {
-    let parts: Vec<&str> = raw.split('-').collect();
-    if parts.len() != 3 {
-        return Err(SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("invalid ISO CivilDate '{raw}'"),
-        ));
-    }
-    let y = parts[0].parse::<i16>().map_err(|_| {
-        SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("invalid year in '{raw}'"),
-        )
-    })?;
-    let m = parts[1].parse::<u8>().map_err(|_| {
-        SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("invalid month in '{raw}'"),
-        )
-    })?;
-    let d = parts[2].parse::<u8>().map_err(|_| {
-        SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), format!("invalid day in '{raw}'"))
-    })?;
-    CivilDate::new(y, m, d).map_err(|e| {
-        SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("bad CivilDate '{raw}': {e}"),
-        )
-    })
-}
-
-fn encode_freshness_json(f: FreshnessState, out: &mut String) {
-    match f {
-        FreshnessState::Current => out.push_str("{\"state\":\"Current\"}"),
-        FreshnessState::MonthlyBatchPending => out.push_str("{\"state\":\"MonthlyBatchPending\"}"),
-        FreshnessState::Stale { silent_days } => {
-            out.push_str("{\"silent_days\":");
-            out.push_str(&silent_days.to_string());
-            out.push_str(",\"state\":\"Stale\"}");
-        }
-    }
-}
-
-fn decode_freshness_json(
-    val: &JsonValue,
-    sid: Option<&str>,
-) -> Result<FreshnessState, SnapshotRefusal> {
-    let obj = val.as_object().ok_or_else(|| {
-        SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "freshness must be object")
-    })?;
-    match req_json_str(obj, "state", sid)? {
-        "Current" => Ok(FreshnessState::Current),
-        "MonthlyBatchPending" => Ok(FreshnessState::MonthlyBatchPending),
-        "Stale" => {
-            let days = req_json_u64(obj, "silent_days", sid)?;
-            let silent_days = u32::try_from(days).map_err(|_| {
-                SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "silent_days overflow")
-            })?;
-            Ok(FreshnessState::Stale { silent_days })
-        }
-        other => Err(SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("unknown freshness state '{other}'"),
-        )),
-    }
-}
-
-fn encode_access_state_json(access: &AccessState, out: &mut String) {
-    match access {
-        AccessState::Forbidden { policy } => {
-            out.push_str("{\"kind\":\"Forbidden\",\"policy\":");
-            push_json_str(out, policy.as_str());
-            out.push('}');
-        }
-        other => {
-            out.push_str("{\"kind\":");
-            push_json_str(out, other.as_str());
-            out.push('}');
-        }
-    }
-}
-
-fn decode_access_state_json(
-    val: &JsonValue,
-    sid: Option<&str>,
-) -> Result<AccessState, SnapshotRefusal> {
-    let obj = val.as_object().ok_or_else(|| {
-        SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "access must be object")
-    })?;
-    match req_json_str(obj, "kind", sid)? {
-        "BulkDownload" => Ok(AccessState::BulkDownload),
-        "PublicIndividualDocument" => Ok(AccessState::PublicIndividualDocument),
-        "PublicOnRequest" => Ok(AccessState::PublicOnRequest),
-        "OperatorControlled" => Ok(AccessState::OperatorControlled),
-        "Licensed" => Ok(AccessState::Licensed),
-        "RestrictedPartner" => Ok(AccessState::RestrictedPartner),
-        "NotCollected" => Ok(AccessState::NotCollected),
-        "UnknownAvailability" => Ok(AccessState::UnknownAvailability),
-        "Forbidden" => {
-            let p = req_json_str(obj, "policy", sid)?;
-            let pref = PolicyRef::mint(p).map_err(|e| {
-                SnapshotRefusal::manifest_corrupt(
-                    sid.map(str::to_owned),
-                    format!("bad policy ref: {e}"),
-                )
-            })?;
-            Ok(AccessState::Forbidden { policy: pref })
-        }
-        other => Err(SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("unknown AccessState '{other}'"),
-        )),
-    }
-}
-
-fn encode_capture_status_json(status: &CaptureStatus, out: &mut String) {
-    match status {
-        CaptureStatus::Captured {
-            url,
-            http_status,
-            byte_len,
-        } => {
-            out.push_str("{\"byte_len\":");
-            out.push_str(&byte_len.to_string());
-            out.push_str(",\"http_status\":");
-            out.push_str(&http_status.to_string());
-            out.push_str(",\"kind\":\"Captured\",\"url\":");
-            push_json_str(out, url);
-            out.push('}');
-        }
-        CaptureStatus::Fixture {
-            fixture_id,
-            byte_len,
-        } => {
-            out.push_str("{\"byte_len\":");
-            out.push_str(&byte_len.to_string());
-            out.push_str(",\"fixture_id\":");
-            push_json_str(out, fixture_id);
-            out.push_str(",\"kind\":\"Fixture\"}");
-        }
-        CaptureStatus::Missing {
-            reason,
-            operator_bead,
-        } => {
-            out.push_str("{\"kind\":\"Missing\",\"operator_bead\":");
-            match operator_bead {
-                Some(b) => push_json_str(out, b),
-                None => out.push_str("null"),
-            }
-            out.push_str(",\"reason\":");
-            push_json_str(out, reason);
-            out.push('}');
-        }
-    }
-}
-
-fn decode_capture_status_json(
-    val: &JsonValue,
-    sid: Option<&str>,
-) -> Result<CaptureStatus, SnapshotRefusal> {
-    let obj = val.as_object().ok_or_else(|| {
-        SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "capture_status must be object")
-    })?;
-    match req_json_str(obj, "kind", sid)? {
-        "Captured" => {
-            let url = req_json_str(obj, "url", sid)?.to_owned();
-            let http_status = u16::try_from(req_json_u64(obj, "http_status", sid)?).map_err(|_| {
-                SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "bad http_status")
-            })?;
-            let byte_len = req_json_u64(obj, "byte_len", sid)?;
-            Ok(CaptureStatus::Captured {
-                url,
-                http_status,
-                byte_len,
-            })
-        }
-        "Fixture" => {
-            let fixture_id = req_json_str(obj, "fixture_id", sid)?.to_owned();
-            let byte_len = req_json_u64(obj, "byte_len", sid)?;
-            Ok(CaptureStatus::Fixture {
-                fixture_id,
-                byte_len,
-            })
-        }
-        "Missing" => {
-            let reason = req_json_str(obj, "reason", sid)?.to_owned();
-            let operator_bead = opt_json_str(obj, "operator_bead", sid)?;
-            Ok(CaptureStatus::Missing {
-                reason,
-                operator_bead,
-            })
-        }
-        other => Err(SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("unknown capture_status kind '{other}'"),
-        )),
-    }
-}
-
-fn encode_source_rights_json(r: &SourceRights, out: &mut String) {
-    out.push_str("{\"disposition\":");
-    match &r.disposition {
-        SourceDisposition::Admitted => out.push_str("{\"kind\":\"Admitted\"}"),
-        SourceDisposition::Excluded { ground } => {
-            out.push_str("{\"ground\":");
-            match ground {
-                ExclusionGround::PolicyForbidden { reason } => {
-                    out.push_str("{\"kind\":\"PolicyForbidden\",\"reason\":");
-                    push_json_str(out, reason);
-                    out.push('}');
-                }
-                ExclusionGround::LicenceRequired { licensor } => {
-                    out.push_str("{\"kind\":\"LicenceRequired\",\"licensor\":");
-                    push_json_str(out, licensor);
-                    out.push('}');
-                }
-            }
-            out.push_str(",\"kind\":\"Excluded\"}");
-        }
-    }
-    out.push_str(",\"export\":[");
-    for (idx, ef) in r.export.iter().enumerate() {
-        if idx > 0 {
-            out.push(',');
-        }
-        let s = match ef {
-            ExportForm::Raw => "Raw",
-            ExportForm::ReleaseView => "ReleaseView",
-            ExportForm::Aggregates => "Aggregates",
-            ExportForm::Moments => "Moments",
-        };
-        push_json_str(out, s);
-    }
-    out.push_str("],\"lineage\":");
-    push_json_str(out, &r.lineage.to_hex());
-    out.push_str(",\"obligations\":[");
-    for (idx, ob) in r.obligations.iter().enumerate() {
-        if idx > 0 {
-            out.push(',');
-        }
-        match ob {
-            LicenceObligation::Attribution { text } => {
-                out.push_str("{\"kind\":\"Attribution\",\"text\":");
-                push_json_str(out, &text.to_hex());
-                out.push('}');
-            }
-            LicenceObligation::ShareAlike { licence } => {
-                let l = match licence {
-                    ShareAlikeLicence::Odbl10 => "Odbl10",
-                };
-                out.push_str("{\"kind\":\"ShareAlike\",\"licence\":");
-                push_json_str(out, l);
-                out.push('}');
-            }
-            LicenceObligation::Suppression { rule } => {
-                out.push_str("{\"kind\":\"Suppression\",\"rule\":");
-                push_json_str(out, rule);
-                out.push('}');
-            }
-            LicenceObligation::NoReidentification => {
-                out.push_str("{\"kind\":\"NoReidentification\"}");
-            }
-            LicenceObligation::NoRedistribution => {
-                out.push_str("{\"kind\":\"NoRedistribution\"}");
-            }
-            LicenceObligation::NoMarketingUse => {
-                out.push_str("{\"kind\":\"NoMarketingUse\"}");
-            }
-            LicenceObligation::NoAiTraining => {
-                out.push_str("{\"kind\":\"NoAiTraining\"}");
-            }
-            LicenceObligation::AgreementTerms { agreement } => {
-                out.push_str("{\"agreement\":");
-                push_json_str(out, &agreement.to_hex());
-                out.push_str(",\"kind\":\"AgreementTerms\"}");
-            }
-        }
-    }
-    out.push_str("],\"purposes\":[");
-    for (idx, p) in r.purposes.iter().enumerate() {
-        if idx > 0 {
-            out.push(',');
-        }
-        match p {
-            Purpose::Any => out.push_str("{\"kind\":\"Any\"}"),
-            Purpose::StatisticalReportingAnalysis => {
-                out.push_str("{\"kind\":\"StatisticalReportingAnalysis\"}");
-            }
-            Purpose::Calibration => out.push_str("{\"kind\":\"Calibration\"}"),
-            Purpose::LicensingSpotCheck => out.push_str("{\"kind\":\"LicensingSpotCheck\"}"),
-            Purpose::Declared(id) => {
-                out.push_str("{\"id\":");
-                push_json_str(out, id);
-                out.push_str(",\"kind\":\"Declared\"}");
-            }
-        }
-    }
-    out.push_str("],\"retention\":[");
-    for (idx, rr) in r.retention.iter().enumerate() {
-        if idx > 0 {
-            out.push(',');
-        }
-        match rr {
-            RetentionRule::Indefinite => out.push_str("{\"kind\":\"Indefinite\"}"),
-            RetentionRule::CurrentVintageOnly => {
-                out.push_str("{\"kind\":\"CurrentVintageOnly\"}");
-            }
-            RetentionRule::UntilAgreementEnds(d) => {
-                out.push_str("{\"agreement\":");
-                push_json_str(out, &d.to_hex());
-                out.push_str(",\"kind\":\"UntilAgreementEnds\"}");
-            }
-            RetentionRule::ErasableOnRequest => {
-                out.push_str("{\"kind\":\"ErasableOnRequest\"}");
-            }
-        }
-    }
-    out.push_str("],\"terms\":");
-    match r.terms {
-        TermsStatus::Confirmed(d) => {
-            out.push_str("{\"digest\":");
-            push_json_str(out, &d.to_hex());
-            out.push_str(",\"kind\":\"Confirmed\"}");
-        }
-        TermsStatus::Unconfirmed => out.push_str("{\"kind\":\"Unconfirmed\"}"),
-        TermsStatus::Held { since } => {
-            out.push_str("{\"kind\":\"Held\",\"since_us\":");
-            out.push_str(&since.as_micros().to_string());
-            out.push('}');
-        }
-    }
-    out.push('}');
-}
-
-fn decode_source_rights_json(
-    val: &JsonValue,
-    sid: Option<&str>,
-) -> Result<SourceRights, SnapshotRefusal> {
-    let obj = val.as_object().ok_or_else(|| {
-        SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "rights must be JSON object")
-    })?;
-    let lineage = Digest32::from_hex(req_json_str(obj, "lineage", sid)?).map_err(|e| {
-        SnapshotRefusal::manifest_corrupt(
-            sid.map(str::to_owned),
-            format!("bad rights.lineage: {e}"),
-        )
-    })?;
-
-    let mut obligations = BTreeSet::new();
-    let raw_obs = obj
-        .get("obligations")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "missing rights.obligations")
-        })?;
-    for item in raw_obs {
-        let m = item.as_object().ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "obligation must be object")
-        })?;
-        let ob = match req_json_str(m, "kind", sid)? {
-            "Attribution" => LicenceObligation::Attribution {
-                text: Digest32::from_hex(req_json_str(m, "text", sid)?).map_err(|e| {
-                    SnapshotRefusal::manifest_corrupt(
-                        sid.map(str::to_owned),
-                        format!("bad hex: {e}"),
-                    )
-                })?,
-            },
-            "ShareAlike" => match req_json_str(m, "licence", sid)? {
-                "Odbl10" => LicenceObligation::ShareAlike {
-                    licence: ShareAlikeLicence::Odbl10,
-                },
-                other => {
-                    return Err(SnapshotRefusal::manifest_corrupt(
-                        sid.map(str::to_owned),
-                        format!("unknown share-alike '{other}'"),
-                    ));
-                }
-            },
-            "Suppression" => LicenceObligation::Suppression {
-                rule: req_json_str(m, "rule", sid)?.to_owned(),
-            },
-            "NoReidentification" => LicenceObligation::NoReidentification,
-            "NoRedistribution" => LicenceObligation::NoRedistribution,
-            "NoMarketingUse" => LicenceObligation::NoMarketingUse,
-            "NoAiTraining" => LicenceObligation::NoAiTraining,
-            "AgreementTerms" => LicenceObligation::AgreementTerms {
-                agreement: Digest32::from_hex(req_json_str(m, "agreement", sid)?).map_err(|e| {
-                    SnapshotRefusal::manifest_corrupt(
-                        sid.map(str::to_owned),
-                        format!("bad hex: {e}"),
-                    )
-                })?,
-            },
-            other => {
-                return Err(SnapshotRefusal::manifest_corrupt(
-                    sid.map(str::to_owned),
-                    format!("unknown obligation '{other}'"),
-                ));
-            }
-        };
-        obligations.insert(ob);
-    }
-
-    let mut purposes = BTreeSet::new();
-    let raw_p = obj
-        .get("purposes")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "missing rights.purposes")
-        })?;
-    for item in raw_p {
-        let m = item.as_object().ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "purpose must be object")
-        })?;
-        let p = match req_json_str(m, "kind", sid)? {
-            "Any" => Purpose::Any,
-            "StatisticalReportingAnalysis" => Purpose::StatisticalReportingAnalysis,
-            "Calibration" => Purpose::Calibration,
-            "LicensingSpotCheck" => Purpose::LicensingSpotCheck,
-            "Declared" => Purpose::Declared(req_json_str(m, "id", sid)?.to_owned()),
-            other => {
-                return Err(SnapshotRefusal::manifest_corrupt(
-                    sid.map(str::to_owned),
-                    format!("unknown purpose '{other}'"),
-                ));
-            }
-        };
-        purposes.insert(p);
-    }
-
-    let mut export = BTreeSet::new();
-    let raw_e = obj
-        .get("export")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "missing rights.export")
-        })?;
-    for item in raw_e {
-        let s = item.as_str().ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "export entry must be string")
-        })?;
-        let ef = match s {
-            "Raw" => ExportForm::Raw,
-            "ReleaseView" => ExportForm::ReleaseView,
-            "Aggregates" => ExportForm::Aggregates,
-            "Moments" => ExportForm::Moments,
-            other => {
-                return Err(SnapshotRefusal::manifest_corrupt(
-                    sid.map(str::to_owned),
-                    format!("unknown export form '{other}'"),
-                ));
-            }
-        };
-        export.insert(ef);
-    }
-
-    let mut retention = BTreeSet::new();
-    let raw_r = obj
-        .get("retention")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "missing rights.retention")
-        })?;
-    for item in raw_r {
-        let m = item.as_object().ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "retention must be object")
-        })?;
-        let rr = match req_json_str(m, "kind", sid)? {
-            "Indefinite" => RetentionRule::Indefinite,
-            "CurrentVintageOnly" => RetentionRule::CurrentVintageOnly,
-            "UntilAgreementEnds" => RetentionRule::UntilAgreementEnds(
-                Digest32::from_hex(req_json_str(m, "agreement", sid)?).map_err(|e| {
-                    SnapshotRefusal::manifest_corrupt(
-                        sid.map(str::to_owned),
-                        format!("bad hex: {e}"),
-                    )
-                })?,
-            ),
-            "ErasableOnRequest" => RetentionRule::ErasableOnRequest,
-            other => {
-                return Err(SnapshotRefusal::manifest_corrupt(
-                    sid.map(str::to_owned),
-                    format!("unknown retention '{other}'"),
-                ));
-            }
-        };
-        retention.insert(rr);
-    }
-
-    let t_obj = obj
-        .get("terms")
-        .and_then(JsonValue::as_object)
-        .ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "missing rights.terms")
-        })?;
-    let terms = match req_json_str(t_obj, "kind", sid)? {
-        "Confirmed" => TermsStatus::Confirmed(
-            Digest32::from_hex(req_json_str(t_obj, "digest", sid)?).map_err(|e| {
-                SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), format!("bad hex: {e}"))
-            })?,
-        ),
-        "Unconfirmed" => TermsStatus::Unconfirmed,
-        "Held" => TermsStatus::Held {
-            since: DcInstant::from_micros(req_json_i64(t_obj, "since_us", sid)?),
-        },
-        other => {
-            return Err(SnapshotRefusal::manifest_corrupt(
-                sid.map(str::to_owned),
-                format!("unknown terms status '{other}'"),
-            ));
-        }
-    };
-
-    let d_obj = obj
-        .get("disposition")
-        .and_then(JsonValue::as_object)
-        .ok_or_else(|| {
-            SnapshotRefusal::manifest_corrupt(sid.map(str::to_owned), "missing rights.disposition")
-        })?;
-    let disposition = match req_json_str(d_obj, "kind", sid)? {
-        "Admitted" => SourceDisposition::Admitted,
-        "Excluded" => {
-            let g_obj = d_obj
-                .get("ground")
-                .and_then(JsonValue::as_object)
-                .ok_or_else(|| {
-                    SnapshotRefusal::manifest_corrupt(
-                        sid.map(str::to_owned),
-                        "Excluded missing ground",
-                    )
-                })?;
-            let ground = match req_json_str(g_obj, "kind", sid)? {
-                "PolicyForbidden" => ExclusionGround::PolicyForbidden {
-                    reason: req_json_str(g_obj, "reason", sid)?.to_owned(),
-                },
-                "LicenceRequired" => ExclusionGround::LicenceRequired {
-                    licensor: req_json_str(g_obj, "licensor", sid)?.to_owned(),
-                },
-                other => {
-                    return Err(SnapshotRefusal::manifest_corrupt(
-                        sid.map(str::to_owned),
-                        format!("unknown exclusion ground '{other}'"),
-                    ));
-                }
-            };
-            SourceDisposition::Excluded { ground }
-        }
-        other => {
-            return Err(SnapshotRefusal::manifest_corrupt(
-                sid.map(str::to_owned),
-                format!("unknown disposition '{other}'"),
-            ));
-        }
-    };
-
-    Ok(SourceRights {
-        obligations,
-        purposes,
-        export,
-        retention,
-        terms,
-        lineage,
-        disposition,
-    })
-}
 
 fn encode_crossing_contract_json(c: &CrossingContract, out: &mut String) {
     let det_str = match c.determinism {
@@ -4517,7 +3107,10 @@ mod tests {
             let err = run_fault_probe(kind, &src, &sub)
                 .expect_err(&format!("fault '{kind}' must refuse {exp_code}"));
             assert_eq!(err.code, exp_code, "fault '{kind}' code mismatch: {err}");
-            assert_eq!(err.exit_code, exp_exit, "fault '{kind}' exit mismatch: {err}");
+            assert_eq!(
+                err.exit_code, exp_exit,
+                "fault '{kind}' exit mismatch: {err}"
+            );
         }
     }
 

@@ -22,3 +22,7 @@ path = "src/main.rs"
 fdcare-core = { path = "../../crates/fdcare-core" }
 fsqlite = { version = "=0.5.1", default-features = false, features = ["native"] }
 tracing = "=0.1.44"
+
+[build-dependencies]
+# The source fingerprint is the same pure S0 codec used by the independent stack checker.
+fdcare-core = { path = "../../crates/fdcare-core" }

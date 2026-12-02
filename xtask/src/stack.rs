@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fdcare_core::ids::Digest32;
+use fdcare_core::rights::closure::{
+    INGEST_ROOT_INPUTS, INGEST_TREE_INPUTS, ingest_closure_digest, is_ingest_closure_input,
+};
 
 use crate::e2e::log::{JsonValue, parse_json};
 use crate::toml_lite::{self, Document, Value};
@@ -2297,7 +2300,9 @@ pub fn check_closure(
 
     // 6. Compute deterministic BLAKE3 digest of the `closures/ingest` closure inputs
     //    and optionally build + digest the `fdcare-ingest` binary.
-    let ingest_closure_digest = compute_ingest_closure_digest(repo_root).to_hex();
+    let ingest_closure_digest = compute_ingest_closure_digest(repo_root)
+        .map_err(|failure| vec![failure])?
+        .to_hex();
     let ingest_bin_digest = if build_ingest {
         match build_and_digest_ingest_binary(repo_root) {
             Ok(d) => Some(d),
@@ -2563,32 +2568,99 @@ fn inspect_closure_metadata_or_lock(
     }
 }
 
-/// Deterministic BLAKE3 digest over the `closures/ingest` workspace manifest, lock, toolchain,
-/// contract, and source files.
-#[must_use]
-pub fn compute_ingest_closure_digest(repo_root: &Path) -> Digest32 {
-    let ingest_dir = repo_root.join("closures/ingest");
-    let mut files = Vec::new();
-    collect_all_files_sorted(&ingest_dir, &mut files);
-    let mut buf = Vec::new();
-    buf.extend_from_slice(b"fdcare:ingest-closure:v1\0");
-    for file in files {
-        let rel = file
-            .strip_prefix(&ingest_dir)
-            .unwrap_or(&file)
-            .to_string_lossy()
+/// Recompute the source fingerprint embedded by the ingest build script, including linked S0
+/// sources and inherited workspace inputs. Missing files, symlinks and read errors fail closed.
+/// This fingerprint alone does not assert binary verification or airlock admission.
+pub fn compute_ingest_closure_digest(repo_root: &Path) -> Result<Digest32, StackFailure> {
+    fn collect(
+        root: &Path,
+        path: &Path,
+        inputs: &mut Vec<(String, Vec<u8>)>,
+    ) -> Result<(), StackFailure> {
+        let failure = |detail: String| StackFailure::stack_lock_drift(None, detail);
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|error| failure(error.to_string()))?;
+        let relative = relative
+            .to_str()
+            .ok_or_else(|| failure("non-UTF-8 closure input path".to_owned()))?
             .replace('\\', "/");
-        if rel.starts_with("target/") || rel.starts_with(".rch-target") {
-            continue;
+        if relative
+            .split('/')
+            .any(|part| matches!(part, "target" | ".git") || part.starts_with(".rch-target"))
+        {
+            return Ok(());
         }
-        if let Ok(bytes) = fs::read(&file) {
-            buf.extend_from_slice(rel.as_bytes());
-            buf.push(0);
-            buf.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-            buf.extend_from_slice(&bytes);
+        let metadata = fs::symlink_metadata(path).map_err(|error| {
+            failure(format!("cannot inspect closure input {relative}: {error}"))
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(failure(format!("symlink in closure input: {relative}")));
         }
+        if metadata.is_dir() {
+            for entry in fs::read_dir(path).map_err(|error| failure(error.to_string()))? {
+                let entry = entry.map_err(|error| failure(error.to_string()))?;
+                collect(root, &entry.path(), inputs)?;
+            }
+        } else if metadata.is_file() && is_ingest_closure_input(&relative) {
+            let bytes = fs::read(path).map_err(|error| {
+                failure(format!("cannot read closure input {relative}: {error}"))
+            })?;
+            inputs.push((relative, bytes));
+        } else {
+            return Err(failure(format!("unsupported closure input: {relative}")));
+        }
+        Ok(())
     }
-    Digest32::blake3(&buf)
+
+    let mut inputs = Vec::new();
+    for path in INGEST_ROOT_INPUTS.iter().chain(INGEST_TREE_INPUTS) {
+        collect(repo_root, &repo_root.join(path), &mut inputs)?;
+    }
+    ingest_closure_digest(
+        inputs
+            .iter()
+            .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
+    )
+    .map_err(|error| StackFailure::stack_lock_drift(None, error.to_string()))
+}
+
+/// Check only the producer binding of a crossing against an independently selected closure.
+/// The owning snapshot reader must still validate the crossing seal and stored source bytes.
+pub fn verify_ingest_crossing_producer(
+    crossing_jsonl: &str,
+    expected: Digest32,
+) -> Result<(), StackFailure> {
+    let failure = |detail: &str| StackFailure {
+        code: "FDCARE-REF-514",
+        name: "AirlockDigestMismatch",
+        exit_code: 8,
+        fix: "rebuild at the pin",
+        row_id: None,
+        detail: detail.to_owned(),
+    };
+    let header = crossing_jsonl
+        .lines()
+        .next()
+        .ok_or_else(|| failure("crossing header missing"))?;
+    let header = parse_json(header).map_err(|_| failure("invalid crossing header"))?;
+    let JsonValue::Object(header) = header else {
+        return Err(failure("crossing header is not an object"));
+    };
+    if header.get("format") != Some(&JsonValue::String("FMT-CROSS-1".to_owned())) {
+        return Err(failure("crossing header format mismatch"));
+    }
+    let Some(JsonValue::Object(contract)) = header.get("contract") else {
+        return Err(failure("crossing contract missing"));
+    };
+    let Some(JsonValue::String(producer)) = contract.get("producer") else {
+        return Err(failure("crossing producer missing"));
+    };
+    let actual = Digest32::from_hex(producer).map_err(|_| failure("invalid crossing producer"))?;
+    if actual != expected {
+        return Err(failure("crossing producer differs from expected closure"));
+    }
+    Ok(())
 }
 
 fn digest_existing_ingest_binary(repo_root: &Path) -> Option<String> {

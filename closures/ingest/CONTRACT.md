@@ -320,6 +320,17 @@ from the selected first marker and never infer first capture from directory orde
   (clause (a), the BD-009 clause (f) hooks, and the BD-037 clause (f) ingest stage driven by `xtask tape-faults`),
   `GATE-DATA-01`, `GATE-DATA-02`, `GATE-PUB-01`.
 
+## Build-bound crossing producers
+
+The build script hashes ingest and linked S0 inputs through `fdcare_core::rights::closure` and embeds
+the source fingerprint. Live and fixture crossing writers use `producer::closure_digest()`; they
+never use a fixed producer label or recompute a fingerprint from mutable files at runtime.
+`SnapshotStore::verify_crossing` requires the current build's fingerprint. An explicitly pinned
+historical producer can be checked with `verify_crossing_from` or
+`verify --expected-producer <digest>`; a mismatch refuses `514 AirlockDigestMismatch` (exit 8).
+Historical decoding and immutable source data remain unchanged. Fingerprint equality is not an
+independent binary receipt or admission: the missing BD-225 airlock row must supply that boundary.
+
 ## Split or Retirement Condition
 
 - **Closure exit condition (§29.4):** Remains an isolated workspace until `UA-FSQL-1` releases an `fsqlite` compatible
