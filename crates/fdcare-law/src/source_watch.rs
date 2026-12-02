@@ -5,6 +5,12 @@
 //! Observations after the requested time do not participate in the report, and a
 //! missing capture is an explicit gap rather than evidence that nothing changed.
 
+mod registry;
+pub use registry::{
+    SourceDiagnostic, SourceSnapshot, SourceWatchCatalog, SourceWatchError, WatchedEdition,
+    WatchedSource,
+};
+
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -91,6 +97,7 @@ pub struct LawSourceSnapshot {
     digest: Digest32,
     content: Vec<u8>,
     archive_only: bool,
+    missing: bool,
 }
 
 impl LawSourceSnapshot {
@@ -126,6 +133,7 @@ impl LawSourceSnapshot {
             digest: expected_digest,
             content,
             archive_only: false,
+            missing: false,
         })
     }
 
@@ -141,6 +149,31 @@ impl LawSourceSnapshot {
         let mut snapshot = Self::new(source_id, fetched, expected_digest, content)?;
         snapshot.archive_only = true;
         Ok(snapshot)
+    }
+
+    /// A recorded failed pull supersedes earlier observations without inventing
+    /// content or erasing the original replay bytes. Its digest is the reserved
+    /// all-zero marker, which successful captures cannot use.
+    pub fn missing(source_id: String, fetched: DcInstant) -> Result<Self, LawSourceError> {
+        if !valid_source_id(&source_id) {
+            return Err(LawSourceError::new(
+                251,
+                "invalid unavailable law source identity",
+            ));
+        }
+        Ok(Self {
+            source_id,
+            fetched,
+            digest: Digest32::from_bytes([0; 32]),
+            content: Vec::new(),
+            archive_only: false,
+            missing: true,
+        })
+    }
+
+    #[must_use]
+    pub const fn is_missing(&self) -> bool {
+        self.missing
     }
 
     #[must_use]
@@ -242,7 +275,7 @@ struct Binding {
 pub struct LawSourceWatch {
     editions: Vec<Edition>,
     bindings: Vec<Binding>,
-    history: BTreeMap<String, BTreeMap<DcInstant, Digest32>>,
+    history: BTreeMap<String, BTreeMap<DcInstant, Option<Digest32>>>,
     archives: BTreeMap<String, BTreeMap<Digest32, DcInstant>>,
     objects: BTreeMap<Digest32, Vec<u8>>,
 }
@@ -342,7 +375,7 @@ impl LawSourceWatch {
                 .then_with(|| left.row.source_id.cmp(&right.row.source_id))
         });
 
-        let mut history: BTreeMap<String, BTreeMap<DcInstant, Digest32>> = BTreeMap::new();
+        let mut history: BTreeMap<String, BTreeMap<DcInstant, Option<Digest32>>> = BTreeMap::new();
         let mut archives: BTreeMap<String, BTreeMap<Digest32, DcInstant>> = BTreeMap::new();
         let mut objects = BTreeMap::new();
         let mut total_bytes = 0usize;
@@ -353,6 +386,7 @@ impl LawSourceWatch {
                     "law source capture has no registered source row",
                 ));
             }
+            let observed_digest = (!snapshot.missing).then_some(snapshot.digest);
             if snapshot.archive_only {
                 archives
                     .entry(snapshot.source_id)
@@ -363,13 +397,16 @@ impl LawSourceWatch {
             } else if let Some(prior) = history
                 .entry(snapshot.source_id)
                 .or_default()
-                .insert(snapshot.fetched, snapshot.digest)
-                && prior != snapshot.digest
+                .insert(snapshot.fetched, observed_digest)
+                && prior != observed_digest
             {
                 return Err(LawSourceError::new(
                     235,
                     "different law source captures claim the same source and instant",
                 ));
+            }
+            if snapshot.missing {
+                continue;
             }
             match objects.entry(snapshot.digest) {
                 std::collections::btree_map::Entry::Occupied(entry) => {
@@ -425,9 +462,9 @@ impl LawSourceWatch {
                 || history.is_some_and(|items| {
                     items
                         .range(..=as_of)
-                        .any(|(_, digest)| *digest == binding.pinned_digest)
+                        .any(|(_, digest)| *digest == Some(binding.pinned_digest))
                 });
-            let latest_digest = latest.map(|(_, digest)| *digest);
+            let latest_digest = latest.and_then(|(_, digest)| *digest);
             let latest_fetched = latest.map(|(fetched, _)| *fetched);
             let changed = latest_digest.is_some_and(|digest| digest != binding.pinned_digest);
             let overdue = latest_fetched.is_some_and(|fetched| {
@@ -438,7 +475,7 @@ impl LawSourceWatch {
             if !original_available {
                 diagnostics.push(LawSourceDiagnostic::OriginalUnavailable);
             }
-            if latest.is_none() {
+            if latest_digest.is_none() {
                 diagnostics.push(LawSourceDiagnostic::Missing);
             } else if overdue {
                 diagnostics.push(LawSourceDiagnostic::Overdue);
@@ -495,7 +532,7 @@ impl LawSourceWatch {
         let observed = self
             .history
             .get(source_id)
-            .is_some_and(|items| items.values().any(|candidate| *candidate == digest));
+            .is_some_and(|items| items.values().any(|candidate| *candidate == Some(digest)));
         let archived = self
             .archives
             .get(source_id)

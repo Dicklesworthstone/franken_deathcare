@@ -25,13 +25,20 @@ impl SourceWatchRow {
     /// cadence changes do not rewrite the identity of previously captured bytes.
     #[must_use]
     pub fn source_identity(&self) -> Digest32 {
-        let mut bytes = b"fdcare:law-source:v1\0".to_vec();
-        for value in [&self.source_id, &self.source_url] {
-            bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(value.as_bytes());
-        }
-        Digest32::blake3(&bytes)
+        source_identity(&self.source_id, &self.source_url)
     }
+}
+
+/// Digest an already validated source ID and exact endpoint with the same identity
+/// used by `SourceWatchRow`. This is provenance binding, not source admission.
+#[must_use]
+pub fn source_identity(source_id: &str, source_url: &str) -> Digest32 {
+    let mut bytes = b"fdcare:law-source:v1\0".to_vec();
+    for value in [source_id, source_url] {
+        bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(value.as_bytes());
+    }
+    Digest32::blake3(&bytes)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,18 +56,26 @@ fn identifier(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && s.bytes().any(|b| b.is_ascii_alphanumeric())
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
 fn public_url(s: &str) -> bool {
     if s.len() > 2048 || !s.is_ascii() || s.bytes().any(|b| b <= 0x20 || b == 0x7f) {
         return false;
     }
-    let Some(rest) = s.strip_prefix("https://") else { return false };
+    let Some(rest) = s.strip_prefix("https://") else {
+        return false;
+    };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !authority.is_empty() && !authority.starts_with('.') && !authority.ends_with('.')
-        && authority.contains('.') && !s.contains('#')
-        && authority.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
+    !authority.is_empty()
+        && !authority.starts_with('.')
+        && !authority.ends_with('.')
+        && authority.contains('.')
+        && !s.contains('#')
+        && authority
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
 }
 
 /// Parse a narrow snapshotter configuration: format = "fdcare.law_sources/1" and [[source]]
@@ -76,7 +91,11 @@ pub fn parse_source_watch_rows(raw: &str) -> Result<Vec<SourceWatchRow>, SourceW
     {
         return Err(SourceWatchError);
     }
-    let entries = doc.root.get("source").and_then(TomlValue::as_array).ok_or(SourceWatchError)?;
+    let entries = doc
+        .root
+        .get("source")
+        .and_then(TomlValue::as_array)
+        .ok_or(SourceWatchError)?;
     if entries.is_empty() || entries.len() > MAX_SOURCE_WATCH_ROWS {
         return Err(SourceWatchError);
     }
@@ -89,23 +108,42 @@ pub fn parse_source_watch_rows(raw: &str) -> Result<Vec<SourceWatchRow>, SourceW
         if table.len() != 4 {
             return Err(SourceWatchError);
         }
-        let string = |key| table.get(key).and_then(TomlValue::as_str).ok_or(SourceWatchError);
+        let string = |key| {
+            table
+                .get(key)
+                .and_then(TomlValue::as_str)
+                .ok_or(SourceWatchError)
+        };
         let source_id = string("source_id")?;
         let source_url = string("source_url")?;
         let topic = string("topic")?;
-        let cadence_days = table.get("cadence_days").and_then(TomlValue::as_i128)
-            .and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0).ok_or(SourceWatchError)?;
-        if !identifier(source_id) || !identifier(topic)
-            || !topic.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
+        let cadence_days = table
+            .get("cadence_days")
+            .and_then(TomlValue::as_i128)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .ok_or(SourceWatchError)?;
+        if !identifier(source_id)
+            || !identifier(topic)
+            || !topic
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
             || !public_url(source_url)
             || !keys.insert((source_id, topic))
-            || identities.insert(source_id, source_url).is_some_and(|prior| prior != source_url)
-            || urls.insert(source_url, source_id).is_some_and(|prior| prior != source_id)
+            || identities
+                .insert(source_id, source_url)
+                .is_some_and(|prior| prior != source_url)
+            || urls
+                .insert(source_url, source_id)
+                .is_some_and(|prior| prior != source_id)
         {
             return Err(SourceWatchError);
         }
         rows.push(SourceWatchRow {
-            source_id: source_id.into(), source_url: source_url.into(), topic: topic.into(), cadence_days,
+            source_id: source_id.into(),
+            source_url: source_url.into(),
+            topic: topic.into(),
+            cadence_days,
         });
     }
     rows.sort_by(|a, b| (&a.source_id, &a.topic).cmp(&(&b.source_id, &b.topic)));
@@ -120,12 +158,23 @@ mod tests {
 
     #[test]
     fn shared_source_topics_keep_one_identity_and_distinct_cadence() {
-        let raw = format!("{ROW}[[source]]{}", ROW.split_once("[[source]]").unwrap().1.replace("waiting", "holding").replace("= 7", "= 30"));
+        let raw = format!(
+            "{ROW}[[source]]{}",
+            ROW.split_once("[[source]]")
+                .unwrap()
+                .1
+                .replace("waiting", "holding")
+                .replace("= 7", "= 30")
+        );
         let rows = parse_source_watch_rows(&raw).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].cadence_days, 30);
         assert_eq!(rows[1].cadence_days, 7);
         assert_eq!(rows[0].source_identity(), rows[1].source_identity());
+        assert_eq!(
+            source_identity(&rows[0].source_id, &rows[0].source_url),
+            rows[0].source_identity(),
+        );
         let mut changed = rows[0].clone();
         changed.source_url.push_str("/other");
         assert_ne!(changed.source_identity(), rows[0].source_identity());
@@ -134,14 +183,32 @@ mod tests {
     #[test]
     fn bad_or_ambiguous_source_watch_rows_fail_closed() {
         for raw in [
-            ROW.replace("= 7", "= 0"), ROW.replace("= 7", "= -1"),
-            ROW.replace("https://", "http://"), ROW.replace("example.gov", "user@example.gov"),
-            ROW.replace("source-1", "../source"), ROW.replace("source-1", "."),
-            ROW.replace("source-1", ".."), ROW.replace("waiting", "Waiting"),
-            ROW.replace("waiting", "waiting.period"), format!("{ROW}unknown = true\n"),
+            ROW.replace("= 7", "= 0"),
+            ROW.replace("= 7", "= -1"),
+            ROW.replace("https://", "http://"),
+            ROW.replace("example.gov", "user@example.gov"),
+            ROW.replace("source-1", "../source"),
+            ROW.replace("source-1", "."),
+            ROW.replace("source-1", ".."),
+            ROW.replace("waiting", "Waiting"),
+            ROW.replace("waiting", "waiting.period"),
+            format!("{ROW}unknown = true\n"),
             format!("{ROW}[[source]]{}", ROW.split_once("[[source]]").unwrap().1),
-            format!("{ROW}[[source]]{}", ROW.split_once("[[source]]").unwrap().1.replace("waiting", "holding").replace("/statute", "/other")),
-            format!("{ROW}[[source]]{}", ROW.split_once("[[source]]").unwrap().1.replace("source-1", "source-2")),
+            format!(
+                "{ROW}[[source]]{}",
+                ROW.split_once("[[source]]")
+                    .unwrap()
+                    .1
+                    .replace("waiting", "holding")
+                    .replace("/statute", "/other")
+            ),
+            format!(
+                "{ROW}[[source]]{}",
+                ROW.split_once("[[source]]")
+                    .unwrap()
+                    .1
+                    .replace("source-1", "source-2")
+            ),
             " ".repeat(MAX_SOURCE_WATCH_BYTES + 1),
         ] {
             assert_eq!(parse_source_watch_rows(&raw), Err(SourceWatchError));

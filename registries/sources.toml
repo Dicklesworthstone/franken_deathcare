@@ -6,7 +6,7 @@ schema = "fdcare.sources/1"
 owner = "§32.3"
 edit = "curated"
 milestone = "M0"
-digest = "37380e5f4f5da40a63fa924299f48e7512b40841184d83f9e4f530cf566f8b60"
+digest = "7f42dacbf006970d42f750d887891264ecc4760dddf99bbfe734289778923166"
 
 [[source]]
 id = "1.01"
@@ -1884,5 +1884,105 @@ exclusion_ground = "LicenceRequired"
 exclusion_basis = "Copyrighted association directories (NFDA/ICCFA/CANA/FSAC); spot only (App. F.3, E368)."
 fact = true
 anchors = ["E370", "R6_public_data_catalog.csv"]
+status = "active"
+milestone = "M0"
+
+# BD-047 / ADR-LAW-02: every pinned edition source has a snapshotter row.
+# Weekly capture cadence is an explicit monitoring policy, not a legal deadline.
+# Source availability never changes an edition's Synthetic/Assumed verification state.
+
+[[source]]
+id = "tx-statute-hs-716"
+name = "Texas Health and Safety Code chapter 716"
+publisher = "Texas Legislature"
+tier = "T0"
+disposition = "Admitted"
+access = "public individual document; operator capture"
+verification = "V"
+fact = true
+anchors = ["§24.3", "data/law/tx/manifest.jsonl:1"]
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.716.htm"
+cadence_days = 7
+watched_by = ["US-TX-HOLDING-2026-ASSUMED", "US-TX-WAITING-2026-SYNTH", "US-TX-SIGNERS-2026-SYNTH"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "tx-statute-oc-651"
+name = "Texas Occupations Code chapter 651"
+publisher = "Texas Legislature"
+tier = "T0"
+disposition = "Admitted"
+access = "public individual document; operator capture"
+verification = "V"
+fact = true
+anchors = ["§24.3", "data/law/tx/manifest.jsonl:3"]
+source_url = "https://tcss.legis.texas.gov/resources/OC/htm/OC.651.htm"
+cadence_days = 7
+watched_by = ["US-TX-HOLDING-2026-ASSUMED", "US-TX-SIGNERS-2026-SYNTH"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "tx-statute-hs-193"
+name = "Texas Health and Safety Code chapter 193"
+publisher = "Texas Legislature"
+tier = "T0"
+disposition = "Admitted"
+access = "public individual document; operator capture"
+verification = "V"
+fact = true
+anchors = ["§24.3", "data/law/tx/manifest.jsonl:4"]
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.193.htm"
+cadence_days = 7
+watched_by = ["US-TX-HOLDING-2026-ASSUMED"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "tx-statute-hs-711"
+name = "Texas Health and Safety Code chapter 711"
+publisher = "Texas Legislature"
+tier = "T0"
+disposition = "Admitted"
+access = "public individual document; operator capture"
+verification = "V"
+fact = true
+anchors = ["§24.3", "data/law/tx/manifest.jsonl:2"]
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.711.htm"
+cadence_days = 7
+watched_by = ["US-TX-SIGNERS-2026-SYNTH"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "tx-statute-fi-154"
+name = "Texas Finance Code chapter 154"
+publisher = "Texas Legislature"
+tier = "T0"
+disposition = "Admitted"
+access = "public individual document; operator capture"
+verification = "V"
+fact = true
+anchors = ["§24.3", "data/law/tx/manifest.jsonl:5"]
+source_url = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm"
+cadence_days = 7
+watched_by = ["US-TX-PRENEED-2026-SYNTH"]
+status = "active"
+milestone = "M0"
+
+[[source]]
+id = "tx-statute-oc-154"
+name = "Texas Occupations Code chapter 154 (preneed disambiguation)"
+publisher = "Texas Legislature"
+tier = "T0"
+disposition = "Admitted"
+access = "public individual document; operator capture"
+verification = "V"
+fact = true
+anchors = ["§24.3", "data/law/tx/manifest.jsonl:6"]
+source_url = "https://tcss.legis.texas.gov/resources/OC/htm/OC.154.htm"
+cadence_days = 7
+watched_by = ["US-TX-PRENEED-2026-SYNTH"]
 status = "active"
 milestone = "M0"

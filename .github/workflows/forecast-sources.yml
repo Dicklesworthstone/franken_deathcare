@@ -25,7 +25,7 @@ permissions:
 env:
   # Normally empty. An initial verification may pin an existing review commit;
   # clear this override when that tested source is integrated into main.
-  FDCARE_REVIEW_COMMIT: "18743346b9ad8a8a86cd956f7970eaab9c199c51"
+  FDCARE_REVIEW_COMMIT: ""
   RUSTUP_TOOLCHAIN: nightly-2026-08-31
   CARGO_BUILD_JOBS: "1"
   RUST_TEST_THREADS: "1"

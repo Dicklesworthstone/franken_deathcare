@@ -2811,7 +2811,7 @@ mod tests {
         assert_eq!(compiled.refusal_families.len(), 71);
         assert_eq!(compiled.refusals.len(), 360);
         assert_eq!(compiled.no_claim_words.len(), 14);
-        assert_eq!(compiled.sources.len(), 143);
+        assert_eq!(compiled.sources.len(), 149);
         assert_eq!(compiled.excluded_sources.len(), 10);
         assert_eq!(compiled.distribution_targets.len(), 0);
         assert_eq!(compiled.lifts.len(), 5);

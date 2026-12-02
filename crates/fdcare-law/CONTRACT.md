@@ -204,3 +204,26 @@
   and restored sources; superseded replay; M0 absence of mutation; archive-only evidence; missing
   originals; historical reads; exact per-topic cadence; input permutations and duplicate sections;
   digest tampering, same-instant conflicts, invalid rows, budgets and shared-content provenance.
+
+### Registry-backed current diagnostics
+
+The `SourceWatchCatalog` adapter reads optional `source_url`, positive `cadence_days`, and explicit
+`watched_by` edition IDs from admitted active M0 `sources.toml` rows. Inactive or later-milestone rows
+cannot borrow another active row's identity. Every edition citation must resolve to a named watching row;
+missing bindings refuse 250, excluded rows 257, and malformed inputs 251. URL and source identity
+validation also follows the shared kernel's unambiguous source rules.
+
+`SourceSnapshot::verify` authenticates both SHA-256 and BLAKE3 before creating a shared kernel capture;
+`verify_archived` preserves historical replay evidence without creating a current observation.
+`LawSourceSnapshot::missing` and `SourceSnapshot::missing` retain failed pulls as explicit observations,
+so a later failure cannot silently restore an earlier healthy source. Missing observations have no content
+object; their reserved zero digest is not a successful content identity.
+
+`WatchedEdition::diagnose` delegates source selection, cadence, replayability, superseded filtering and
+comparison to `LawSourceWatch`. It is a current diagnostic and refuses future observations with 251;
+callers needing historical as-of queries use `LawSourceWatch::report`, which excludes later observations.
+The adapter maps shared digest-conflict refusals to its existing CLI corruption code 251. The kernel's
+historical API retains refusal 235. Neither path mutates legal state, upgrades terms or performs a review.
+The adapter additionally bounds its registry text to 2 MiB and its per-source cadence to 1..=3650 days.
+Its tests retain registry admission, explicit binding, dual-hash, future-clock and conflicting-capture
+regressions and exercise missing-pull recovery and archive-only evidence through the shared implementation.
