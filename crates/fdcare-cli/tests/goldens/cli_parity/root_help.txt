@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=bb52dbf17156)
+fdcare (M0 CLI surface; verbs_digest=060cd0685f19)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -25,9 +25,14 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   forecast ledger  List immutable forecast registrations and their recorded resolution status.
   forecast register Register or preview a distribution for a provisioned Sim forecast slot.
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
+  ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
   forecast due     List unresolved registrations whose committed cutoff has passed.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
   forecast resolve Resolve a registered Sim forecast from an isolated authenticated source capture.
+  cas get          Read a content-addressed object after re-verifying its BLAKE3 digest.
+  cas verify       Re-verify a content-addressed object's digest, chunks and length without returning its bytes.
+  cert show        Show a stored FMT-CERT-1 run certificate: inputs, build, class, kernels and output.
+  replay           Re-run a stored replay certificate at its anchor; match, or 236 naming the kernels and class.
 
 GLOBAL OPTIONS:
   --json            Emit sealed FMT-ENV-1 JSON envelope

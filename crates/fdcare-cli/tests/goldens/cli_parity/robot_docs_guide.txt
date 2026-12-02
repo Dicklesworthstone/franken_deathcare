@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=bb52dbf17156 refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=060cd0685f19 refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
@@ -6,7 +6,7 @@ HARD RULES:
   - Every --json output is a sealed FMT-ENV-1 envelope (12 §S12 flags false).
   - Never exit 1; non-TTY never prompts, pages, or emits ANSI color.
 
-ACTIVE VERBS (23, generated from registries/verbs.toml):
+ACTIVE VERBS (28, generated from registries/verbs.toml):
   doctor           Inspect substrate, anchor separation, and changes to pinned law sources.
   capabilities     List active milestone verbs, limits, flags, exits, and reachable refusals.
   robot-docs       Render the 12 deterministic robot-docs topics generated from registries.
@@ -27,9 +27,14 @@ ACTIVE VERBS (23, generated from registries/verbs.toml):
   forecast ledger  List immutable forecast registrations and their recorded resolution status.
   forecast register Register or preview a distribution for a provisioned Sim forecast slot.
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
+  ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
   forecast due     List unresolved registrations whose committed cutoff has passed.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
   forecast resolve Resolve a registered Sim forecast from an isolated authenticated source capture.
+  cas get          Read a content-addressed object after re-verifying its BLAKE3 digest.
+  cas verify       Re-verify a content-addressed object's digest, chunks and length without returning its bytes.
+  cert show        Show a stored FMT-CERT-1 run certificate: inputs, build, class, kernels and output.
+  replay           Re-run a stored replay certificate at its anchor; match, or 236 naming the kernels and class.
 
 ROBOT-DOCS TOPICS (12): guide, schema, exit-codes, refusals, lexicon, interlocks, flags, autonomy, reserved-acts, worlds, degraded, examples
 EXIT CODES: 0 ok | 2 usage (346) | 3 input | 4 partial | 5 temp | 6 stale | 7 policy/safety | 8 verify/allowlist | 9 unknown-effect (reconcile)

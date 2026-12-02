@@ -4,11 +4,19 @@
 //! Built with `fdcare-runtime`'s exact `ADR-SUB-02` `asupersync =0.7.0` feature set
 //! (`default-features = false`, `["slim-runtime-profile", "process"]`); never shipped,
 //! never installed, never uses `#[lab_test]`.
+//!
+//! `--m0-reads-seed <dir> <registries>` provisions the Sim partition `e2e:m0-reads-core` reads
+//! (`BD-058`), because `xtask` never links `fdcare-runtime`.
 
 #![forbid(unsafe_code)]
 
+mod m0_reads;
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--m0-reads-seed") {
+        std::process::exit(m0_reads::run(&args[1..]));
+    }
     let code = fdcare_runtime::lab::run_lab_cli(&args);
     std::process::exit(code);
 }

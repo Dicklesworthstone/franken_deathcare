@@ -2064,6 +2064,9 @@ the `[[kernel]]` rows of `registries/kernels.toml`._
 | kernel-core-exact | Exact | BitwisePortable | L-01 | aarch64-darwin | active | M0 |
 | kernel-det-l02 | DeterministicPerIsa | BitwisePortable | L-02 | aarch64-darwin | active | M0 |
 | kernel-law-preneed-tx | Exact | BitwisePortable | L-01 | aarch64-darwin | active | M0 |
+| kernel-ledger-custody-proj | Exact | BitwisePortable | L-01 | aarch64-darwin | active | M0 |
+| kernel-ledger-forecast-proj | Exact | BitwisePortable | L-01 | aarch64-darwin | active | M0 |
+| kernel-ledger-ops-proj | Exact | BitwisePortable | L-01 | aarch64-darwin | active | M0 |
 
 <!-- DOCSCHEMA:END kernels-table -->
 

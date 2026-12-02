@@ -1,4 +1,4 @@
-fdcare robot-docs degraded (verbs_digest=bb52dbf171568a6521434779f9596f52be95454dca5fdc49d71be35ef78934db)
+fdcare robot-docs degraded (verbs_digest=060cd0685f194555305a4988ba489c8be24f147d8846a4a1bd06672ba5857c53)
 DEGRADED & RECOVERY MODES:
   exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
   exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.
@@ -13,4 +13,9 @@ ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
   tape show        Display vintage tape captures for a forecast lane.
   tape status      Check vintage tape freshness and paused-source state.
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
+  ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
+  cas get          Read a content-addressed object after re-verifying its BLAKE3 digest.
+  cas verify       Re-verify a content-addressed object's digest, chunks and length without returning its bytes.
+  cert show        Show a stored FMT-CERT-1 run certificate: inputs, build, class, kernels and output.
+  replay           Re-run a stored replay certificate at its anchor; match, or 236 naming the kernels and class.

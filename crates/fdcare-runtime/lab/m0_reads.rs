@@ -1,0 +1,210 @@
+//! `fdcare-lab --m0-reads-seed <dir> <registries>`: provision the Sim partition `e2e:m0-reads-core`
+//! reads (BD-058, plan §12.6). `xtask` never links `fdcare-runtime` (`INV-CX-1`), so the shared
+//! e2e harness reaches `FilesystemStore` through this never-shipped binary, as WP-04 does.
+//!
+//! `<dir>` receives `catalog.toml` (world `sim:W-reads`), `keys.toml`, the partition under
+//! `ledger/`, and `ids.txt` with the digests later phases read. The partition holds the real
+//! §10.4 week-1 tape in `CELL-TAPE`, an empty `CELL-CASE`, and two replay certificates stored as
+//! CAS objects: one minted from a real replay of that tape, and the same certificate with one bit
+//! of its certified output flipped. Nothing here fetches data or claims a real-world fact.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use fdcare_core::ids::{Digest32, TenantId, WorldKind};
+use fdcare_core::kernelctl::KernelRegistry;
+use fdcare_core::registry::Milestone;
+use fdcare_core::time::DcInstant;
+use fdcare_ledger::cert::{GitRev, SeedPlanId, TargetTriple, ToolchainId};
+use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerReader, LedgerWriter, NoopTraceSink};
+use fdcare_ledger::replay::certified::{
+    LEDGER_PROJECTION_KERNEL_IDS, ReplayBuild, replay_and_certify, store_replay_certificate,
+};
+use fdcare_ledger::tape::{TapeRegistry, populate_section_10_4_week_1_tape};
+use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
+use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
+
+/// Catalog world the partition belongs to.
+pub const WORLD: &str = "sim:W-reads";
+/// Tenant the partition is provisioned for (an operator account, not a person).
+pub const TENANT: &str = "operator-reads";
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Provision `dir` and return the one-line JSON summary printed on success.
+pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
+    if dir.join("ledger").exists() {
+        return Err("partition already provisioned in this directory".into());
+    }
+    fs::create_dir_all(dir).map_err(err)?;
+    let selector = WorldSelector::parse(WORLD).map_err(err)?;
+    let catalog = WorldCatalog::new(vec![
+        WorldDescriptor::new(selector.clone(), Digest32::blake3(b"bundle")).map_err(err)?,
+    ])
+    .map_err(err)?;
+    fs::write(dir.join("catalog.toml"), catalog.to_toml()).map_err(err)?;
+    fs::write(
+        dir.join("keys.toml"),
+        format!(
+            "tape = \"{}\"\ncase = \"{}\"\n",
+            "57".repeat(32),
+            "58".repeat(32)
+        ),
+    )
+    .map_err(err)?;
+    let keys = BTreeMap::from([
+        (CellId::Tape, CellMacKey::from_bytes([0x57; 32])),
+        (CellId::Case, CellMacKey::from_bytes([0x58; 32])),
+    ]);
+    let identity = StoreIdentity::new(
+        selector.world().clone(),
+        TenantId::mint(TENANT).map_err(err)?,
+    );
+    let mut store = FilesystemStore::create(&dir.join("ledger"), identity, keys).map_err(err)?;
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Tape,
+        1,
+        &mut NoopTraceSink,
+    )
+    .map_err(err)?;
+    let committed = populate_section_10_4_week_1_tape(
+        &mut TapeRegistry::new(WorldKind::Sim),
+        &mut store,
+        &mut writer,
+        DcInstant::from_secs(8_600_000).map_err(err)?,
+        DcInstant::EPOCH,
+        &mut NoopTraceSink,
+    )
+    .map_err(err)?;
+    writer.close(&mut store).map_err(err)?;
+
+    let registry = KernelRegistry::from_toml(
+        &fs::read_to_string(registries.join("kernels.toml")).map_err(err)?,
+        &fs::read_to_string(registries.join("lifts.toml")).map_err(err)?,
+        Milestone::M0,
+    )
+    .map_err(err)?;
+    let anchor = LedgerReader::new(WorldKind::Sim)
+        .snapshot_closed_anchor(&mut store, &[CellId::Case, CellId::Tape], &mut NoopTraceSink)
+        .map_err(err)?;
+    // The certificate names no git revision or host target this fixture cannot vouch for.
+    let build = ReplayBuild {
+        code_rev: GitRev::parse("fixture-unrecorded").map_err(err)?,
+        toolchain: ToolchainId::parse("nightly-2026-08-31").map_err(err)?,
+        target: TargetTriple::parse("fixture-unrecorded").map_err(err)?,
+        seed_plan: SeedPlanId::parse("no-draws").map_err(err)?,
+    };
+    let (replayed, certificate, anchor_bytes) = replay_and_certify(
+        &mut store,
+        WorldKind::Sim,
+        &anchor,
+        &LEDGER_PROJECTION_KERNEL_IDS,
+        &registry,
+        &build,
+        &mut NoopTraceSink,
+    )
+    .map_err(err)?;
+    let good = store_replay_certificate(&mut store, WorldKind::Sim, &certificate, &anchor_bytes)
+        .map_err(err)?;
+    let mut altered = certificate;
+    let mut output = altered.output.into_bytes();
+    output[0] ^= 1;
+    altered.output = Digest32::from_bytes(output);
+    let tampered = store_replay_certificate(&mut store, WorldKind::Sim, &altered, &anchor_bytes)
+        .map_err(err)?;
+    drop(store);
+    let body = committed
+        .first()
+        .ok_or("week-1 tape committed no entries")?
+        .body_digest;
+    fs::write(
+        dir.join("ids.txt"),
+        format!(
+            "body={}\ngood={}\ntampered={}\n",
+            body.to_hex(),
+            good.to_hex(),
+            tampered.to_hex()
+        ),
+    )
+    .map_err(err)?;
+    Ok(format!(
+        "{{\"ok\":true,\"phase\":\"seed\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"tape_entries\":{},\"replayed_records\":{},\"certificates\":2}}",
+        committed.len(),
+        replayed.replayed_records
+    ))
+}
+
+/// Entry point for `--m0-reads-seed <dir> <registries>`; returns the process exit code.
+pub fn run(args: &[String]) -> i32 {
+    let [dir, registries] = args else {
+        eprintln!("Usage: fdcare-lab --m0-reads-seed <dir> <registries-dir>");
+        return 2;
+    };
+    match seed(Path::new(dir), Path::new(registries)) {
+        Ok(summary) => {
+            println!("{summary}");
+            0
+        }
+        Err(e) => {
+            eprintln!("m0-reads seed failed: {e}");
+            5
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fdcare_ledger::ledger::Store;
+
+    use super::*;
+
+    #[test]
+    fn seed_provisions_a_partition_with_two_distinct_certificates_once() {
+        // The store refuses a root with `..` components, as the xtask fixture's canonical root has none.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let dir = root.join("target/test-tmp").join(format!(
+            "lab-m0-reads-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let summary = seed(&dir, &root.join("registries")).unwrap_or_else(|e| panic!("seed: {e}"));
+        assert!(summary.contains("\"certificates\":2"));
+        let ids = fs::read_to_string(dir.join("ids.txt")).unwrap();
+        let digests: Vec<&str> = ids
+            .lines()
+            .map(|l| l.split_once('=').unwrap().1)
+            .collect();
+        assert_eq!(digests.len(), 3);
+        assert_ne!(digests[1], digests[2]);
+        let store = FilesystemStore::open_read_only(
+            &dir.join("ledger"),
+            StoreIdentity::new(
+                WorldSelector::parse(WORLD).unwrap().world().clone(),
+                TenantId::mint(TENANT).unwrap(),
+            ),
+            BTreeMap::from([
+                (CellId::Tape, CellMacKey::from_bytes([0x57; 32])),
+                (CellId::Case, CellMacKey::from_bytes([0x58; 32])),
+            ]),
+        )
+        .unwrap();
+        for d in &digests {
+            let digest = Digest32::from_hex(d).unwrap();
+            let bytes = store.read_cas_object(WorldKind::Sim, digest).unwrap().unwrap();
+            assert_eq!(Digest32::blake3(&bytes), digest);
+        }
+        assert!(seed(&dir, &root.join("registries")).is_err());
+        assert_eq!(run(&["only-one".to_owned()]), 2);
+    }
+}

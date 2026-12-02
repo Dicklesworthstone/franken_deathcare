@@ -10,7 +10,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "27e12ec41c20b289ed06b5e72c212eba7846b0466629e8a07f152ac393f6db69"
+digest = "3eb24f92540f69f80be74455866fe449cfc426af8c4870fb04b4f1a7ebce28de"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -31,6 +31,9 @@ golden_dir = "crates/fdcare-cli/tests/goldens/envelopes"
 golden_manifest_digest = "de0c027c9211c6faeecd303dd5447689c310f50a61e4c1a499fd58bf6e8375a5"
 golden_digests = [
     "capabilities.golden.json:b2950af8457280b6645ffa990e78d8e0a987b1333a22944f77a9837bc1ca2c49",
+    "cas_get.golden.json:c8107caef129bdef34f4753ca4d4ca4d7eb181ae72b690e72c43fca842644e1f",
+    "cas_verify.golden.json:b51b616f46071427984ed55ce1efc21ca82f1a8ffbff206be80be16e1097173a",
+    "cert_show.golden.json:6a22d44364d494c57e20ba4a65e2de254382501e2dc723b501bcf0c4ee00ae7a",
     "completions.golden.json:ec1880b80b380c0026544428875240e297a3bf54af201f643c26f9ce42cdfea9",
     "crate_contract.golden.json:a9f3d53ad7af28c410c418c7f59be2239b1a7d28f7b0a291d55b9b091c321ca1",
     "doctor.golden.json:864b975dca485ea585eb280a3c7e50b40e2ac122d7b4d8aa7ffc3337586614c4",
@@ -48,14 +51,17 @@ golden_digests = [
     "forecast_resolve.golden.json:314a8d90fc40d37d4ea8c792eedf4923d5eb8fcf100cf4d5cd3ec8a2c33fb9f7",
     "forecast_score.golden.json:eb6aba8380fb48ccaa42330a1a0f47a61c1db328e7a9ac37ae6ee9bb2321e0be",
     "key_show.golden.json:333719132d5e16882db4d8607d57bd961ad45bb8c5e9628242a39f36f0ebff6b",
+    "ledger_anchor.golden.json:372feb247040ef0935e6700979f083c71219fb03b41b28b31fa90a61d930c2fe",
     "ledger_head.golden.json:a0aacfef00c4f6b16f9fdd4d66538e4d3addf9381f40c6b95fd2714ed9ce4492",
-    "next.golden.json:592532135c36fe59836b562208b092d11de4d7d4ef12d1b80e5815a964851722",
+    "ledger_verify.golden.json:ea4ccee44696dfae003e88b4a5b2e743f37c537b0e0bc58a1e796a132f3adb38",
+    "next.golden.json:a16cb68af480a3b30dc35b9c7482e157ae6a77512a018888e4e5c0052f159cbc",
+    "replay.golden.json:ebf5b203ad9bb792d447b9af286a12dee12a2165ee47a6cd61789b37eadca165",
     "robot_docs.golden.json:1e4b63d7ee21c492844a89d231081b46c800b3d60e711bba48c7b5c7034de1e6",
     "scope_status.golden.json:61fcbdc84664a92af3a4b9693dba5146ab31d2da6b1387bf669fad5960078058",
     "stack_show.golden.json:8f3fe554c006a573f3b688b4a3ac4f976330050dff441f9ad33eda0a368a1ab1",
     "tape_show.golden.json:c081db28fa5a6815bb34ed399fb5178bef0c0cfb059ecc447028f64457d8d427",
     "tape_status.golden.json:5fc62aae13e84116134ab27c387541b989e722143cbb0ffb52169e7b50fdb0c7",
-    "triage.golden.json:81cf4adb8252819e1c799f847226757335aa0c4896f72799f7fe78968a8f1025",
+    "triage.golden.json:aa6463917fcaeacb2193e983215e31df60db83ae5e4da13fae4582eec4eef02b",
     "why.golden.json:f40258e0f70961e2b8ddd85a0c49303a8f0987af3fc05d154459296d4852296f",
     "world_list.golden.json:32dca200b93b2d3380b0e3ff9ff7aa48aa89aa70d19939fbb0c38a0ad153d238",
     "world_open.golden.json:2bf5e95980a6b412692212d366e99c2ebacc217063c69d918ae1a8cb434a6752",

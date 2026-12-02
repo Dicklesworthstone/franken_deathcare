@@ -168,6 +168,11 @@
       `ProcessRegion(fdcare)` `Cx<ProcessCaps>` with explicit `sec_variant` `"full"` / `"offline_net_denied"`).
     - `fdcare-lab` WP-04 composed step & cross-component negative CLI driver: `run_wp04_lab_cli` (`--wp04-step`,
       `--wp04-neg` covering `510`, `511`, `513`, `518`, `519`, `235`, and `325`).
+  - `fdcare-lab --m0-reads-seed <dir> <registries>` (BD-058, binary-private module `lab/m0_reads.rs`): provisions
+    the Sim partition `e2e:m0-reads-core` reads, since `xtask` never links this crate (`INV-CX-1`). It writes
+    `catalog.toml` (`sim:W-reads`), `keys.toml`, a `FilesystemStore` partition holding the real §10.4 week-1 tape
+    and an empty `CELL-CASE`, two stored replay certificates (minted from a real replay, and the same with one
+    certified-output bit flipped) and `ids.txt`. It fetches nothing and refuses an already-provisioned directory.
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).

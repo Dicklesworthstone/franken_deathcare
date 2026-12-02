@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 1
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "2540f8d64832ca1d2292fdc0e43869dc055695d98ba527952f96be8eb1cb3292"
+digest = "965774b93e0df1613a4d37fdb9267a90d3d84d3d8340905052dcdb2f48fdea65"
 
 [[file]]
 path = "Cargo.lock"
@@ -276,12 +276,12 @@ blake3 = "44908f9e63d82cf7a868d84b0af4477b82408974494dc054a6a5c8694bdc17cb"
 [[file]]
 path = "registries/formats.toml"
 kind = "schema"
-blake3 = "304ba2ecfc0d3c74480907363318e27125aa7de769643647033fbeaf88952570"
+blake3 = "8eb79601320255296dd0fed12926d58a7a02fe054581bfd09f7c956d089f5d16"
 
 [[file]]
 path = "registries/kernels.toml"
 kind = "schema"
-blake3 = "a8432da00b56c20c6d1c3ceef87b8518e0d8a95f3ac3959006019c9aacd1489f"
+blake3 = "34fb93100bba44fd90e61d94b71fc3b8e3106f901b50b722fc86c478cf37236f"
 
 [[file]]
 path = "registries/no_claim_words.toml"
@@ -291,7 +291,7 @@ blake3 = "073de382751fc17f6293b9d402a237f5c556e833816787b81a5c9141675273d5"
 [[file]]
 path = "registries/verbs.toml"
 kind = "schema"
-blake3 = "46935a9af8784f72f67c9c85fb35f4c1bc41ceb5fb9436f8787428e23b12a07b"
+blake3 = "2da42518d63ddb8334a4e1ccc3a89914f73133a827135c8f844eb2657b622b00"
 
 [[file]]
 path = "rust-toolchain.toml"
@@ -558,7 +558,7 @@ missing = [
 id = "EXIT-M0-2"
 criterion = "The §12.4 formats are frozen with golden vectors (ADR-LEDGER-03)."
 evidence = [
-    "304ba2ecfc0d3c74480907363318e27125aa7de769643647033fbeaf88952570",
+    "8eb79601320255296dd0fed12926d58a7a02fe054581bfd09f7c956d089f5d16",
     "ad39d5212c0ae422041dfb990c49a649e5f26a5adcc8ad2f0e9a1ccd444abf79",
 ]
 missing = [
@@ -577,8 +577,8 @@ id = "EXIT-M0-3"
 criterion = "`fdcare robot-docs` and `fdcare capabilities` describe every M0 verb, and a fresh shell binds a Sim world with `fdcare world open`."
 evidence = [
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
+    "2da42518d63ddb8334a4e1ccc3a89914f73133a827135c8f844eb2657b622b00",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
-    "46935a9af8784f72f67c9c85fb35f4c1bc41ceb5fb9436f8787428e23b12a07b",
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
 ]
 missing = [
@@ -590,8 +590,8 @@ missing = [
 id = "EXIT-M0-4"
 criterion = "The verifier route, OPEN-DET-2's `isas` entry and the M0 owner rulings are recorded."
 evidence = [
+    "34fb93100bba44fd90e61d94b71fc3b8e3106f901b50b722fc86c478cf37236f",
     "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70",
-    "a8432da00b56c20c6d1c3ceef87b8518e0d8a95f3ac3959006019c9aacd1489f",
 ]
 missing = [
     "AUDIT-OWNER-M0: no M0 record in gate_records/ (audit:owner-m0, BD-018)",

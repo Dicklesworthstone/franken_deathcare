@@ -21,6 +21,8 @@ use fdcare_core::ids::{AnchorRef, Digest32, WorldKind};
 use fdcare_core::kernelctl::{DeterminismClass, KernelId};
 use fdcare_core::lift::hash::Blake3;
 
+pub mod certified;
+
 use crate::cas::read_cas_verified;
 use crate::ledger::{
     Anchor, CellId, CommitDecision, LedgerReader, LedgerRecord, LedgerRefusal, LedgerTraceEvent,

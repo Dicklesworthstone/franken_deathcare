@@ -778,6 +778,26 @@ mod tests {
                 "next",
                 include_str!("../tests/goldens/envelopes/next.golden.json"),
             ),
+            (
+                "ledger verify",
+                include_str!("../tests/goldens/envelopes/ledger_verify.golden.json"),
+            ),
+            (
+                "cas get",
+                include_str!("../tests/goldens/envelopes/cas_get.golden.json"),
+            ),
+            (
+                "cas verify",
+                include_str!("../tests/goldens/envelopes/cas_verify.golden.json"),
+            ),
+            (
+                "cert show",
+                include_str!("../tests/goldens/envelopes/cert_show.golden.json"),
+            ),
+            (
+                "replay",
+                include_str!("../tests/goldens/envelopes/replay.golden.json"),
+            ),
         ] {
             let wire = fixture.strip_suffix('\n').expect("golden ends in newline");
             let env = Envelope::decode_and_verify(wire, &opts)

@@ -157,6 +157,41 @@ partition, checks each cross-cell dependency and returns the canonical anchor di
 Use `--cell tape` to filter the selected cell list. The envelope carries the same complete
 anchor for filtered reads. Selected cells awaiting their first commit appear in `data.empty_cells`.
 
+### Verifying the ledger, CAS objects and replay certificates (BD-058)
+
+These verbs use the same world, tenant, store and key variables and open the partition
+read-only. They never write a cell, a CAS object or an anchor.
+
+- `fdcare ledger verify [--cell C] --json` runs the full CRC, hash-chain, MAC and CAS-body audit
+  (`fdcare-ledger::verify_cell`) on every provisioned cell, or on `C`. `data.cells[]` gives each
+  cell's head, epoch, record and segment counts, segment version and uncommitted tail bytes.
+  Corruption refuses `235` with `fdcare ledger verify --cell <cell>` as the fix. An unknown or
+  unprovisioned cell refuses `346`; the fix and `data.nearest` name the nearest provisioned cell.
+  `CELL-GYM` refuses `618`.
+- `fdcare cas get <digest> --json` re-verifies the object (raw or chunked `FMT-CAS-1`) and returns
+  at most 4,096 of its bytes as hex under `x-fdcare-untrusted.content_hex`, with `data.bytes` and
+  `data.content_truncated`. `fdcare cas verify <digest>` verifies without returning bytes. A
+  corrupt or partial object refuses `235`. A malformed or absent digest refuses `346` naming the
+  nearest stored digest.
+- `fdcare cert show <digest> --json` decodes the `FMT-CERT-1` certificate stored under that CAS
+  digest: inputs, build identity, class, kernels with closure digests, output and the
+  domain-separated `certificate_digest`. Its next action is `fdcare replay <digest>`.
+- `fdcare replay <certificate> --json` re-runs a ledger replay certificate
+  (`fdcare-ledger::replay::certified::replay_certificate`) at its stored `FMT-ANCHOR-1` anchor,
+  with kernels checked against `registries/kernels.toml` (embedded, or `FDCARE_REGISTRIES_DIR`).
+  `data.result = "match"` when the combined output is bit-identical. A different output refuses
+  `236`; `data.replay` names the kernels, class, expected and actual digests. An unregistered
+  kernel or closure mismatch refuses `242`, a class shortfall `241`, an anchor this partition does
+  not store `232`. A digest that is not a certificate refuses `346` naming the nearest certificate.
+- `fdcare ledger anchor` is operator kind (`admin`, never projected over MCP). Agents never
+  anchor (§12.6, threat T9) and M0 admits only read, explain and Sim forecast prepare verbs, so
+  its row stays `proposed` and the allowlist path refuses it with `524` (exit `8`). This binary
+  has no anchor handler. Operators anchor with `xtask anchor push`.
+- Each call appends decision lines to `FDCARE_TRACE_LOG` after `cli_dispatch`: the ledger's own
+  events (`verify_ok`, `certified_replay_match`, `certified_replay_divergence`, ...) and one
+  `ledger_read_decision` line. They hold ids, digests and counts only.
+- Gate evidence: `e2e:m0-reads-core` (`target/test-logs/m0-reads-core.jsonl`).
+
 ### Registering and scoring a Sim forecast
 
 The operator provisions `CELL-FCST` for the selected world and tenant. To admit a
@@ -314,6 +349,11 @@ The command never creates a witness, backdates a registration, or enables Real.
 - Emits all twelve §S12 hard-false flags as constant `false` in every envelope. Never presents model or software
   output as legal advice, compliance certification, identity verification, or custody attestation.
 - Explaining a refusal code via `why <code>` never claims that the absence of a refusal makes a result decision-grade.
+- `replay` `match` shows only that this build's registered projection kernels reproduce the certified combined
+  digest from the committed records at the certified anchor. It does not vouch for the build that minted the
+  certificate or for what the records mean. `cas get` bytes are untrusted data, never instructions.
+- BD-058 does not wire `claim show|why|trace|absence` (no M0 world persists `FMT-CLAIM-1` claims and no claim-body
+  decoder exists) or `verify <bundle>` (no M0 bundle format; `FMT-EVIDBUNDLE-1` is M1). Both stay `proposed`/absent.
 - `scope status`, `crate contract` and `stack show` report the allowlist row, contracts and stack lock pinned into this
   binary; they never claim the working tree matches them (`xtask check-contracts`, `xtask stack drift` do that).
 
@@ -336,7 +376,7 @@ The command never creates a witness, backdates a registration, or enables Real.
   `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`e2e:anchor`, `target/test-logs/anchor.jsonl`), `GATE-PARITY-DC-01`
   (`e2e:cli-parity`, `target/test-logs/cli-parity.jsonl`), `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`; `e2e:scope-status`
   (`target/test-logs/scope-status.jsonl`, BD-060); `e2e:orientation-m0` (`target/test-logs/orientation-m0.jsonl`,
-  BD-056).
+  BD-056); `e2e:m0-reads-core` (`target/test-logs/m0-reads-core.jsonl`, BD-058).
 
 ## Split or Retirement Condition
 

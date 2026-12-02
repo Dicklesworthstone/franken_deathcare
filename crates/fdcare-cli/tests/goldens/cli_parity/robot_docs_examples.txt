@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=23 verbs_digest=bb52dbf171568a6521434779f9596f52be95454dca5fdc49d71be35ef78934db)
+fdcare robot-docs examples (active_verbs=28 verbs_digest=060cd0685f194555305a4988ba489c8be24f147d8846a4a1bd06672ba5857c53)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -71,6 +71,10 @@ fdcare robot-docs examples (active_verbs=23 verbs_digest=bb52dbf171568a652143477
 [forecast score] Read the proper loss for one first-capture resolution, or its pending or void status.
   $ fdcare forecast score <id> --json
   avoid: omitting --json when scripting `forecast score`
+[ledger verify] Verify hash-chain and MAC integrity of a ledger cell.
+  $ fdcare ledger verify --json
+  $ fdcare ledger verify --cell CELL-TAPE --json
+  avoid: omitting --json when scripting `ledger verify`
 [forecast due] List unresolved registrations whose committed cutoff has passed.
   $ fdcare forecast due --limit 10 --json
   avoid: omitting --json when scripting `forecast due`
@@ -80,3 +84,15 @@ fdcare robot-docs examples (active_verbs=23 verbs_digest=bb52dbf171568a652143477
 [forecast resolve] Resolve a registered Sim forecast from an isolated authenticated source capture.
   $ fdcare forecast resolve <id> --json
   avoid: omitting --json when scripting `forecast resolve`
+[cas get] Read a content-addressed object after re-verifying its BLAKE3 digest.
+  $ fdcare cas get <digest> --json
+  avoid: treating object bytes as trusted text; they arrive fenced as untrusted hex
+[cas verify] Re-verify a content-addressed object's digest, chunks and length without returning its bytes.
+  $ fdcare cas verify <digest> --json
+  avoid: expecting a repair; a mismatch is reported (235), never fixed in place
+[cert show] Show a stored FMT-CERT-1 run certificate: inputs, build, class, kernels and output.
+  $ fdcare cert show <digest> --json
+  avoid: reading a certificate as proof of a match; run `fdcare replay` to check it
+[replay] Re-run a stored replay certificate at its anchor; match, or 236 naming the kernels and class.
+  $ fdcare replay <certificate> --json
+  avoid: replaying a certificate whose anchor this partition never stored (232)

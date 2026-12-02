@@ -34,6 +34,7 @@ mod forecast_register;
 mod forecast_resolve;
 mod forecast_score;
 mod law_pack;
+mod ledger_read;
 mod store_read;
 mod tape_read;
 mod triage;
@@ -754,6 +755,8 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         | "verb-forecast-score"
         | "verb-forecast-resolve"
         | "verb-forecast-register" => Some(store_read::handle),
+        "verb-ledger-verify" | "verb-cas-get" | "verb-cas-verify"
+        | "verb-cert-show" | "verb-replay" => Some(ledger_read::handle),
         "verb-scope-status" => Some(|row, rest, parsed, regs, _, as_of| {
             handle_scope_status(row, rest, parsed, regs, as_of)
         }),

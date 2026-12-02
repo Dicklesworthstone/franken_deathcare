@@ -17,6 +17,7 @@ pub mod firewall;
 pub mod formats;
 pub mod lab;
 pub mod lifts;
+pub mod m0_reads;
 pub mod parity;
 pub mod refusals;
 pub mod registries;
@@ -141,6 +142,7 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "anchor" => run_captured_subcommand(execute_anchor_subcommand(&args[1..], repo_root)),
         "asks" => run_captured_subcommand(execute_asks_subcommand(&args[1..], repo_root)),
         "doctor-law-fixture" => run_captured_subcommand(doctor_law::execute_subcommand(&args[1..], repo_root)),
+        "m0-reads-fixture" => run_captured_subcommand(m0_reads::execute_subcommand(&args[1..], repo_root)),
         "evidence-m0" => run_captured_subcommand(evidence::execute_evidence_subcommand(&args[1..], repo_root)),
         "docschema" => run_captured_subcommand(docschema::execute_docschema_subcommand(&args[1..], repo_root)),
         "check-verifier-route" => run_captured_subcommand(
@@ -350,6 +352,7 @@ fn print_usage() {
            asks [check|list]      FMT-ASK-1: check/list upstream asks, --needed-by Mk, and --planted checks\n\
            check-verifier-route   GATE-LAW-VERIFIER-00: M0 evidence route vs registries/editions (ODR-06)\n\
            doctor-law-fixture <phase> BD-047 offline statute-change composition fixture\n\
+           m0-reads-fixture <phase> BD-058 offline ledger-read fixture (fdcare-lab seeds, fdcare reads)\n\
            verify-firewall --matrix arm-a | --cell <class> <sink> <encoding> <path>\n\
                                   GATE-DATA-01 arm A: 224 lane x sink cells through the real guards\n\
            verify-firewall --matrix arm-b|arm-c|arm-d | --class-cell <R-nn> <sink> <enc> <path>\n\

@@ -2816,7 +2816,7 @@ mod tests {
         assert_eq!(compiled.distribution_targets.len(), 0);
         assert_eq!(compiled.lifts.len(), 5);
         assert_eq!(compiled.analogues.len(), 5);
-        assert_eq!(compiled.kernels.len(), 3);
+        assert_eq!(compiled.kernels.len(), 6);
         let mut kernel_ids: Vec<&str> = compiled.kernels.iter().map(|k| k.id.as_str()).collect();
         kernel_ids.sort_unstable();
         assert_eq!(
@@ -2825,11 +2825,15 @@ mod tests {
                 "kernel-core-exact",
                 "kernel-det-l02",
                 "kernel-law-preneed-tx",
+                "kernel-ledger-custody-proj",
+                "kernel-ledger-forecast-proj",
+                "kernel-ledger-ops-proj",
             ]
         );
         // 12 seed rows plus `world show` (BD-057), `tape show`, `tape status`,
-        // `forecast register|score|ledger|due|lanes|resolve` (BD-061) and `triage`, `next` (BD-056).
-        assert_eq!(compiled.verbs.len(), 23);
+        // `forecast register|score|ledger|due|lanes|resolve` (BD-061), `triage`, `next` (BD-056)
+        // and `ledger verify`, `cas get|verify`, `cert show`, `replay` (BD-058).
+        assert_eq!(compiled.verbs.len(), 28);
     }
 
     #[test]

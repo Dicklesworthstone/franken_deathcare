@@ -6,7 +6,7 @@ schema = "fdcare.kernels/1"
 owner = "§12.4"
 edit = "curated"
 milestone = "M0"
-digest = "d932ea3421d7cc3c593abbc2a59f52aac19e9702ebd71418071ca8e70e6d49c1"
+digest = "4a3c638a325867f92385f3a62f51df81075167d9dfa789a431719efe8047c625"
 
 [host]
 # M0 week-1 build-host ISA recorded here; OPEN-DET-2 adds a second-ISA host (e.g. x86_64-linux).
@@ -41,6 +41,41 @@ target = "BitwisePortable"
 closure = ["L-01"]
 simd = "scalar"
 reduction = "fixed-order-chunks"
+isas = ["aarch64-darwin"]
+status = "active"
+milestone = "M0"
+
+# BD-058: fdcare-ledger replay projections (`fdcare replay <certificate>`, §12.4, §12.6). Each folds
+# committed records in (cell, seq) order into integer counters and BLAKE3 digests (L-01); no floats.
+[[kernel]]
+id = "kernel-ledger-custody-proj"
+class = "Exact"
+target = "BitwisePortable"
+closure = ["L-01"]
+simd = "scalar"
+reduction = "sequential-seq-order"
+isas = ["aarch64-darwin"]
+status = "active"
+milestone = "M0"
+
+[[kernel]]
+id = "kernel-ledger-forecast-proj"
+class = "Exact"
+target = "BitwisePortable"
+closure = ["L-01"]
+simd = "scalar"
+reduction = "sequential-seq-order"
+isas = ["aarch64-darwin"]
+status = "active"
+milestone = "M0"
+
+[[kernel]]
+id = "kernel-ledger-ops-proj"
+class = "Exact"
+target = "BitwisePortable"
+closure = ["L-01"]
+simd = "scalar"
+reduction = "sequential-seq-order"
 isas = ["aarch64-darwin"]
 status = "active"
 milestone = "M0"

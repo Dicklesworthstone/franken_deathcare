@@ -358,6 +358,7 @@ pub fn run_script(
                             | "wp13-m0"
                             | "check-parity"
                             | "doctor-law-fixture"
+                            | "m0-reads-fixture"
                     )
                 ))
     });
@@ -1551,6 +1552,19 @@ fn run_xtask_inproc_fallback(
         "doctor-law-fixture" => {
             let (exit_code, stdout, stderr) =
                 crate::doctor_law::execute_in_sandbox(&args[1..], &sandbox.public_dir, fdcare_bin);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "m0-reads-fixture" => {
+            let (exit_code, stdout, stderr) = crate::m0_reads::execute_in_sandbox(
+                &args[1..],
+                &sandbox.public_dir,
+                repo_root,
+                fdcare_bin,
+            );
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),

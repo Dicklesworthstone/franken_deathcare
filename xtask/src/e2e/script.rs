@@ -2184,6 +2184,188 @@ pub fn orientation_m0_e2e_script() -> Script {
     }
 }
 
+/// Built-in e2e script `m0-reads-core` (`BD-058`, plan §12.6, `GATE-ENV-DC-01`).
+///
+/// `fdcare-lab` provisions a Sim partition with the real week-1 tape and two stored replay
+/// certificates (minted, and one certified-output bit flipped). The real `fdcare` binary then
+/// runs `ledger verify`, `cas get|verify`, `cert show` and `replay` (match, then 236 for the
+/// altered certificate), refuses `ledger anchor` for the agent (524: an operator-kind verb whose
+/// row stays `proposed` at M0), and answers an unknown cell,
+/// flag, digest and certificate with 346 and the nearest match. The head envelope and every
+/// partition byte are unchanged afterwards, and every envelope passes `check-envelopes`.
+#[must_use]
+pub fn m0_reads_core_e2e_script() -> Script {
+    let step = |name: &str, phase: &str, expect: Expect| {
+        Step::new(
+            name,
+            vec!["xtask".into(), "m0-reads-fixture".into(), phase.into()],
+            expect,
+        )
+    };
+    let expect = |exit: i32, paths: &[(&str, JsonValue)]| -> Expect {
+        paths
+            .iter()
+            .try_fold(Expect::ok().with_exit(exit), |e, (ptr, v)| {
+                e.with_json_path(ptr, v.clone())
+            })
+            .expect("m0-reads-core expectation")
+    };
+    let refuse = |code: u16, exit: i32, paths: &[(&str, JsonValue)]| -> Expect {
+        let mut all = vec![
+            ("/exit", JsonValue::Int(exit.into())),
+            (
+                "/refusal/code",
+                JsonValue::str(format!("FDCARE-REF-{code:03}")),
+            ),
+        ];
+        all.extend(paths.iter().cloned());
+        expect(exit, &all).with_refusal(RefusalCode::from_u16(code))
+    };
+    let s = JsonValue::str;
+    let t = JsonValue::Bool(true);
+    let kernels = "kernel-ledger-custody-proj+kernel-ledger-forecast-proj+kernel-ledger-ops-proj";
+    Script {
+        name: "m0-reads-core".to_owned(),
+        description: "BD-058 ledger reads on a provisioned Sim partition: ledger verify (all and --cell), cas get (bytes fenced untrusted) and cas verify, cert show, replay match, replay of a certificate with an altered output 236, ledger anchor refused for agents 524, unknown cell/flag/digest/certificate 346 with nearest match, head and partition bytes unchanged, check-envelopes".to_owned(),
+        world_id: "sim-m0-reads-core-001".to_owned(),
+        seed: 58,
+        steps: vec![
+            step(
+                "seed-partition",
+                "seed",
+                expect(0, &[
+                    ("/ok", t.clone()),
+                    ("/provenance", s("Sim")),
+                    ("/world", s("sim:W-reads")),
+                    ("/certificates", JsonValue::Int(2)),
+                ]),
+            ),
+            step(
+                "head-baseline",
+                "head-baseline",
+                expect(0, &[
+                    ("/verb", s("ledger head")),
+                    ("/anchor/heads/0/cell", s("CELL-TAPE")),
+                ]),
+            ),
+            step(
+                "ledger-verify",
+                "verify",
+                expect(0, &[
+                    ("/verb", s("ledger verify")),
+                    ("/data/verified", t.clone()),
+                    ("/data/cells/0/cell", s("CELL-CASE")),
+                    ("/data/cells/0/head_seq", JsonValue::Null),
+                    ("/data/cells/1/cell", s("CELL-TAPE")),
+                    ("/data/cells/1/uncommitted_tail_bytes", s("0")),
+                    ("/data/empty_cells/0", s("CELL-CASE")),
+                ]),
+            ),
+            step(
+                "ledger-verify-cell",
+                "verify-cell",
+                expect(0, &[("/data/cells/0/cell", s("CELL-TAPE"))]),
+            ),
+            step(
+                "unknown-cell-346",
+                "verify-unknown-cell",
+                refuse(346, 2, &[
+                    ("/refusal/fix_cmd/verb", s("ledger verify")),
+                    ("/refusal/fix_cmd/argv/1", s("CELL-TAPE")),
+                    ("/data/nearest", s("CELL-TAPE")),
+                ]),
+            ),
+            step(
+                "unknown-flag-346",
+                "unknown-flag",
+                refuse(346, 2, &[("/refusal/fix_cmd/verb", s("cas verify"))]),
+            ),
+            step(
+                "cas-get",
+                "cas-get",
+                expect(0, &[
+                    ("/verb", s("cas get")),
+                    ("/data/verified", t.clone()),
+                    ("/data/content_truncated", JsonValue::Bool(false)),
+                ]),
+            ),
+            step(
+                "cas-verify",
+                "cas-verify",
+                expect(0, &[("/verb", s("cas verify")), ("/data/verified", t.clone())]),
+            ),
+            step(
+                "unknown-digest-346",
+                "cas-unknown",
+                refuse(346, 2, &[("/refusal/fix_cmd/verb", s("cas get"))]),
+            ),
+            step(
+                "cert-show",
+                "cert-show",
+                expect(0, &[
+                    ("/verb", s("cert show")),
+                    ("/data/class", s("Exact")),
+                    ("/data/kernels/2/id", s("kernel-ledger-ops-proj")),
+                    ("/next_actions/0/command/verb", s("replay")),
+                ]),
+            ),
+            step(
+                "not-a-certificate-346",
+                "cert-not-certificate",
+                refuse(346, 2, &[("/refusal/fix_cmd/verb", s("cert show"))]),
+            ),
+            step(
+                "replay-match",
+                "replay-good",
+                expect(0, &[
+                    ("/verb", s("replay")),
+                    ("/data/result", s("match")),
+                    ("/data/class", s("Exact")),
+                    ("/data/anchor_is_current", t.clone()),
+                ]),
+            ),
+            step(
+                "replay-tampered-236",
+                "replay-tampered",
+                refuse(236, 8, &[
+                    ("/data/replay/result", s("diverged")),
+                    ("/data/replay/kernels", s(kernels)),
+                    ("/data/replay/class", s("Exact")),
+                    ("/refusal/fix_cmd/verb", s("cert show")),
+                ]),
+            ),
+            step(
+                "ledger-anchor-agent-524",
+                "anchor",
+                refuse(524, 8, &[("/verb", s("ledger anchor"))]),
+            ),
+            step(
+                "head-unchanged",
+                "head-after",
+                expect(0, &[("/verb", s("ledger head"))]),
+            ),
+            step(
+                "audit-no-writes",
+                "audit",
+                expect(0, &[
+                    ("/partition_unchanged", t.clone()),
+                    ("/replay_match_traced", t.clone()),
+                    ("/replay_divergence_traced", t.clone()),
+                    ("/anchor_refusal_traced", t),
+                ])
+                .with_evidence(PathPat::Exact(crate::m0_reads::TRACE_LOG.to_owned())),
+            ),
+            Step::new(
+                "check-envelopes",
+                vec!["xtask".to_owned(), "check-envelopes".to_owned()],
+                Expect::ok(),
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Built-in e2e script `tape-register` (`BD-033`, `GATE-TAPE-01 (a), (d), (e)`):
 ///
 /// Exercises forecast registration on a Sim lane, week-1 seven-lane tape manifest (`(a)`),
@@ -5624,6 +5806,7 @@ pub fn registered_scripts() -> Vec<Script> {
         ingest_airlock_e2e_script(),
         lab_run_e2e_script(),
         lift_check_e2e_script(),
+        m0_reads_core_e2e_script(),
         orientation_m0_e2e_script(),
         registries_e2e_script(),
         scalar_goldens_e2e_script(),

@@ -1,0 +1,299 @@
+//! Offline `e2e:m0-reads-core` fixture for the BD-058 ledger reads (plan §12.6).
+//!
+//! `xtask` never links `fdcare-runtime` (`INV-CX-1`, `GATE-SUB-01`), so `seed` provisions the Sim
+//! partition through the never-shipped `fdcare-lab --m0-reads-seed` mode, inside the shared e2e
+//! public sandbox: the real §10.4 week-1 tape in `CELL-TAPE`, an empty `CELL-CASE`, and two replay
+//! certificates stored as CAS objects (one minted from a real replay of that tape, one with a
+//! single certified-output bit flipped). Every other phase runs the real `fdcare` binary with an
+//! explicit environment and forwards its envelope unchanged; `head-after` and `audit` fail if any
+//! read changed the head envelope or a single partition byte.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use fdcare_core::ids::Digest32;
+
+use crate::lab::{LAB_BIN_NAME, lab_subbuild_target_dir};
+
+/// Catalog world `fdcare-lab --m0-reads-seed` provisions and every `fdcare` call binds.
+pub const WORLD: &str = "sim:W-reads";
+const TENANT: &str = "operator-reads";
+const DIR: &str = "m0-reads";
+const EPOCH: &str = "8640000";
+/// Every `fdcare` call appends its decision trace here (evidence for the e2e log).
+pub const TRACE_LOG: &str = "m0-reads/fdcare-trace.jsonl";
+
+const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|unknown-flag|cas-get|cas-verify|cas-unknown|cert-show|cert-not-certificate|replay-good|replay-tampered|anchor|head-after|audit>\n";
+
+/// Digests the `seed` phase stored, read back by later phases.
+struct Ids {
+    body: String,
+    good: String,
+    tampered: String,
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn read_ids(root: &Path) -> Result<Ids, String> {
+    let text = fs::read_to_string(root.join(DIR).join("ids.txt")).map_err(err)?;
+    let map: BTreeMap<&str, &str> = text.lines().filter_map(|l| l.split_once('=')).collect();
+    let get = |k: &str| {
+        map.get(k)
+            .filter(|v| Digest32::from_hex(v).is_ok())
+            .map(|v| (*v).to_owned())
+            .ok_or_else(|| format!("seed did not record a '{k}' digest"))
+    };
+    Ok(Ids {
+        body: get("body")?,
+        good: get("good")?,
+        tampered: get("tampered")?,
+    })
+}
+
+/// `FDCARE_LAB_BIN` when given; otherwise build `fdcare-lab` into the shared lab sub-build target
+/// directory, letting cargo decide freshness (offline, locked, one job).
+fn lab_binary(repo_root: &Path) -> Result<PathBuf, String> {
+    if let Some(bin) = std::env::var_os("FDCARE_LAB_BIN")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
+        return Ok(bin);
+    }
+    let target = lab_subbuild_target_dir(repo_root);
+    let out = Command::new("cargo")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .args(["build", "--offline", "--locked", "-j", "1", "--target-dir"])
+        .arg(&target)
+        .args(["-p", "fdcare-runtime", "--bin", LAB_BIN_NAME])
+        .current_dir(repo_root)
+        .output()
+        .map_err(err)?;
+    if !out.status.success() {
+        return Err(format!(
+            "`cargo build -p fdcare-runtime --bin {LAB_BIN_NAME}` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let bin = target.join("debug").join(LAB_BIN_NAME);
+    if bin.is_file() {
+        Ok(bin)
+    } else {
+        Err(format!("built {LAB_BIN_NAME} not found at {}", bin.display()))
+    }
+}
+
+fn seed(root: &Path, repo_root: &Path) -> Result<(i32, String, String), String> {
+    let lab = lab_binary(repo_root)?;
+    let out = Command::new(lab)
+        .env_clear()
+        .arg("--m0-reads-seed")
+        .arg(root.join(DIR))
+        .arg(repo_root.join("registries"))
+        .output()
+        .map_err(err)?;
+    Ok((
+        out.status.code().unwrap_or(5),
+        String::from_utf8(out.stdout).map_err(err)?,
+        String::from_utf8(out.stderr).map_err(err)?,
+    ))
+}
+
+/// `argv` for the `fdcare` call a phase makes (without `--json`), or `None` for fixture phases.
+fn fdcare_argv(phase: &str, ids: &Ids) -> Option<Vec<String>> {
+    let near = {
+        let mut bytes = ids.body.clone().into_bytes();
+        bytes[10] = if bytes[10] == b'0' { b'1' } else { b'0' };
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let argv: Vec<&str> = match phase {
+        "head-baseline" | "head-after" => vec!["ledger", "head"],
+        "verify" => vec!["ledger", "verify"],
+        "verify-cell" => vec!["ledger", "verify", "--cell", "CELL-TAPE"],
+        "verify-unknown-cell" => vec!["ledger", "verify", "--cell", "CELL-TAPX"],
+        "unknown-flag" => vec!["cas", "verify", &ids.body, "--wrld"],
+        "cas-get" => vec!["cas", "get", &ids.body],
+        "cas-verify" => vec!["cas", "verify", &ids.body],
+        "cas-unknown" => vec!["cas", "get", &near],
+        "cert-show" => vec!["cert", "show", &ids.good],
+        "cert-not-certificate" => vec!["cert", "show", &ids.body],
+        "replay-good" => vec!["replay", &ids.good],
+        "replay-tampered" => vec!["replay", &ids.tampered],
+        "anchor" => vec!["ledger", "anchor"],
+        _ => return None,
+    };
+    Some(argv.into_iter().map(str::to_owned).collect())
+}
+
+fn invoke(root: &Path, binary: &Path, argv: &[String]) -> Result<(i32, String, String), String> {
+    let dir = root.join(DIR);
+    let output = Command::new(binary)
+        .env_clear()
+        .args(argv)
+        .arg("--json")
+        .env("FDCARE_WORLD", WORLD)
+        .env("FDCARE_WORLD_CATALOG", dir.join("catalog.toml"))
+        .env("FDCARE_STORE_ROOT", dir.join("ledger"))
+        .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
+        .env("FDCARE_TENANT", TENANT)
+        .env("FDCARE_TRACE_LOG", root.join(TRACE_LOG))
+        .env("SOURCE_DATE_EPOCH", EPOCH)
+        .output()
+        .map_err(err)?;
+    Ok((
+        output.status.code().unwrap_or(5),
+        String::from_utf8(output.stdout).map_err(err)?,
+        String::from_utf8(output.stderr).map_err(err)?,
+    ))
+}
+
+/// BLAKE3 over every partition file's relative path and bytes, in path order.
+fn partition_digest(root: &Path) -> Result<String, String> {
+    let base = root.join(DIR).join("ledger");
+    let mut files = Vec::new();
+    let mut stack = vec![base.clone()];
+    while let Some(next) = stack.pop() {
+        for entry in fs::read_dir(&next).map_err(err)? {
+            let path = entry.map_err(err)?.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    let mut preimage = Vec::new();
+    for path in files {
+        let rel = path.strip_prefix(&base).map_err(err)?;
+        let bytes = fs::read(&path).map_err(err)?;
+        preimage.extend_from_slice(rel.to_string_lossy().as_bytes());
+        preimage.push(0);
+        preimage.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        preimage.extend_from_slice(&bytes);
+    }
+    Ok(Digest32::blake3(&preimage).to_hex())
+}
+
+fn audit(root: &Path) -> Result<String, String> {
+    let before = fs::read_to_string(root.join(DIR).join("partition-baseline.txt")).map_err(err)?;
+    let partition_unchanged = before == partition_digest(root)?;
+    let trace = fs::read_to_string(root.join(TRACE_LOG)).map_err(err)?;
+    let matched = trace.contains("\"event\":\"certified_replay_match\"");
+    let diverged = trace.contains("\"decision\":\"refused\",\"code\":\"FDCARE-REF-236\"");
+    let anchor_refused = trace.contains("\"verb\":\"ledger anchor\",\"exit\":8");
+    if !partition_unchanged {
+        return Err("a read changed partition bytes".into());
+    }
+    if !(matched && diverged && anchor_refused) {
+        return Err("decision trace is missing the replay match, the 236 or the anchor refusal".into());
+    }
+    Ok(format!(
+        "{{\"ok\":true,\"phase\":\"audit\",\"provenance\":\"Sim\",\"partition_unchanged\":{partition_unchanged},\"replay_match_traced\":{matched},\"replay_divergence_traced\":{diverged},\"anchor_refusal_traced\":{anchor_refused}}}\n"
+    ))
+}
+
+/// Execute a fixture phase against an explicit e2e sandbox, without modifying process globals.
+pub fn execute_in_sandbox(
+    args: &[String],
+    world_dir: &Path,
+    repo_root: &Path,
+    fdcare_bin: Option<&Path>,
+) -> (i32, String, String) {
+    let [phase] = args else {
+        return (2, String::new(), USAGE.to_owned());
+    };
+    let root = match world_dir.canonicalize() {
+        Ok(root) => root,
+        Err(e) => return (5, String::new(), format!("m0-reads fixture: sandbox: {e}\n")),
+    };
+    let result = match phase.as_str() {
+        "seed" => seed(&root, repo_root),
+        "audit" => audit(&root).map(|out| (0, out, String::new())),
+        _ => run_phase(&root, phase, fdcare_bin),
+    };
+    result.unwrap_or_else(|e| (5, String::new(), format!("m0-reads fixture failed: {e}\n")))
+}
+
+fn run_phase(
+    root: &Path,
+    phase: &str,
+    fdcare_bin: Option<&Path>,
+) -> Result<(i32, String, String), String> {
+    let ids = read_ids(root)?;
+    let argv = fdcare_argv(phase, &ids).ok_or_else(|| format!("unknown phase\n{USAGE}"))?;
+    let binary = fdcare_bin.ok_or("the real fdcare binary is required (FDCARE_BIN)")?;
+    let (exit, stdout, stderr) = invoke(root, binary, &argv)?;
+    let dir = root.join(DIR);
+    match phase {
+        "head-baseline" => {
+            fs::write(dir.join("head-baseline.json"), &stdout).map_err(err)?;
+            fs::write(dir.join("partition-baseline.txt"), partition_digest(root)?).map_err(err)?;
+        }
+        "head-after" => {
+            let before = fs::read_to_string(dir.join("head-baseline.json")).map_err(err)?;
+            if before != stdout {
+                return Err("ledger head changed across the reads".into());
+            }
+        }
+        _ => {}
+    }
+    Ok((exit, stdout, stderr))
+}
+
+/// Driver entry point used by the real xtask executable inside the shared harness.
+#[must_use]
+pub fn execute_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
+    let world_dir = std::env::var_os("FDCARE_WORLD_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_root.join("target/test-logs/m0-reads-standalone"));
+    if let Err(e) = fs::create_dir_all(&world_dir) {
+        return (5, String::new(), format!("m0-reads fixture: sandbox: {e}\n"));
+    }
+    let fdcare = std::env::var_os("FDCARE_BIN").map(PathBuf::from);
+    execute_in_sandbox(args, &world_dir, repo_root, fdcare.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argv_covers_every_fdcare_phase_and_mutates_one_digit_for_the_near_miss() {
+        let ids = Ids {
+            body: "0".repeat(64),
+            good: "a".repeat(64),
+            tampered: "b".repeat(64),
+        };
+        let near = fdcare_argv("cas-unknown", &ids).unwrap();
+        assert_eq!(near[2].len(), 64);
+        assert_eq!(
+            near[2].bytes().zip(ids.body.bytes()).filter(|(a, b)| a != b).count(),
+            1
+        );
+        assert_eq!(
+            fdcare_argv("replay-tampered", &ids).unwrap(),
+            vec!["replay".to_owned(), "b".repeat(64)]
+        );
+        assert!(fdcare_argv("seed", &ids).is_none());
+        assert!(fdcare_argv("audit", &ids).is_none());
+    }
+
+    #[test]
+    fn phases_refuse_without_a_seed_or_binary() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test-tmp")
+            .join(format!("m0-reads-unit-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (code, _, stderr) = execute_in_sandbox(&["verify".to_owned()], &dir, &dir, None);
+        assert_eq!(code, 5);
+        assert!(stderr.contains("seed did not record") || stderr.contains("No such file"));
+        let (code, _, usage) = execute_in_sandbox(&[], &dir, &dir, None);
+        assert_eq!(code, 2);
+        assert!(usage.contains("m0-reads-fixture"));
+    }
+}

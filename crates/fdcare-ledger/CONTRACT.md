@@ -68,7 +68,16 @@
     - Authority guards (`INV-LEDGER-2`): `ProjectionHandle`, `ProjectionView<T>`, `AuthorityBasis`,
       `require_ledger_authority` (`243 ProjectionAsAuthority`).
     - Built-in `Exact` projection kernels: `CustodyProjectionKernel`, `ForecastProjectionKernel`,
-      `OperationsProjectionKernel`.
+      `OperationsProjectionKernel`, registered in `registries/kernels.toml` as `kernel-ledger-custody-proj`,
+      `kernel-ledger-forecast-proj` and `kernel-ledger-ops-proj` (BD-058).
+    - `replay::certified` (BD-058, `replay <certificate>`): `replay_and_certify` mints an `FMT-CERT-1`
+      certificate for one replay (single input = the `AnchorRef` of the replayed anchor, kernels = registered
+      refs with their closure digests, class = weakest registered class, output = combined digest);
+      `store_replay_certificate` writes the `FMT-ANCHOR-1` bytes and the certificate as raw CAS objects (operator
+      write); `read_certificate` reads one back by CAS digest; `replay_certificate` re-runs it on a store and
+      returns the replay on a bit-identical match or `236` otherwise. `CertifiedReplayRefusal` carries `241`/`242`
+      (kernel registry), `232` (anchor not stored), `235` (CAS corruption), `236` (divergence) and
+      `NotLedgerReplay` (well-formed certificate of another shape; no catalogue code).
   - `fdcare-ledger::tape` (`BD-033`, `GATE-TAPE-01 (a), (d)`):
     - `FMT-TAPE-1` (`b"FDTP"` v1) `TapeEntry` (all `INV-TAPE-1` fields: pull time `captured`, data `vintage`,
       `population_vintage`, `content_digest`, `terms_digest`, `manifest_digest` referencing `SourceManifest`
@@ -320,7 +329,11 @@
   `EpochHandover` MAC, missing CAS root, torn committed prefix, or unsupported segment header version; quarantines
   cell and keeps bytes untouched; fix: `never repaired in place; fdcare ledger verify --cell <cell>`.
 - `FDCARE-REF-236` (`ReplayDivergence`, exit `8`): replay output digest diverged at the same anchor; fix:
-  `shows the first diverging kernel and its class`.
+  `shows the first diverging kernel and its class`. A certified replay binds only the combined output, so its
+  divergence names every certified kernel (joined by `+`) and the certified class.
+- `FDCARE-REF-242` (`KernelUnregistered`, exit `3`): a replay certificate names a kernel with no active
+  `registries/kernels.toml` row, a closure digest other than the row's, or no fdcare-ledger replay implementation;
+  fix: `add the registries/kernels.toml row by bead`.
 - `FDCARE-REF-241` (`DeterminismClassInsufficient`, exit `3`): `FMT-CERT-1` certificate constructed or decoded with
   `DeterminismClass::ThreadVariant` (`INV-DET-1`); fix: `re-run in the required class, or use stored outputs`.
 - `FDCARE-REF-243` (`ProjectionAsAuthority`, exit `3`): rebuildable projection consulted directly as truth; fix:
@@ -352,6 +365,10 @@
   zero eligible registrations after or overlapping cutoff under Philox4x32-10 (`L-03`) seeds `0..3000`, and
   bit-identical `CELL-FCST`/`CELL-TAPE` replay (`ADR-LEDGER-10`); it makes no claim about live public-source
   forecasting skill or statistical accuracy on future external releases.
+- A certified replay match (BD-058) shows that this build's registered projection kernels reproduce the certified
+  combined digest over the committed records at the certified anchor. It says nothing about the producing build
+  beyond the bytes it recorded, and nothing about the meaning of the replayed records. At M0 no runtime component
+  mints replay certificates; `fdcare-lab --m0-reads-seed` mints them from a real replay for `e2e:m0-reads-core`.
 - `GATE-ANCHOR-01` (`BD-032`) certifies strict pre-cutoff ordering (`accepted.hi() < cutoff_lower`), non-eligibility
   of the four descriptive fixtures (`early-release`, `delayed-pull`, `tampered-token`, `overlapping-interval`),
   host-date-only refusal (`239`), byte-level token tamper detection (`239`), real BD-031 anchor head / stale /
@@ -389,7 +406,8 @@
 
 ## Verbs and Gates
 
-- **Verbs:** None directly (library crate; surfaced by `fdcare-cli` ledger/tape/replay verbs in BD-058).
+- **Verbs:** None directly (library crate; surfaced by `fdcare-cli` `ledger head|verify|anchor`, `cas get|verify`,
+  `cert show` and `replay` in BD-058).
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-LEDGER-01`, `GATE-ANCHOR-01`,
   `GATE-TAPE-01`, `GATE-SCORE-01`, `GATE-SCALAR-01`, `GATE-AS-RUN-01(a)`, `golden:formats-m0` (`xtask freeze-formats --check`).
 
