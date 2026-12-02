@@ -49,7 +49,7 @@
 //! - **Per-refusal negative steps:** One live negative step per refusal code introduced by the 5
 //!   covered beads (`100..=109`, `246`, `255`, `341`, `200..=209`, `238`, `240`, `244`, `248`,
 //!   `257`, `490`, `491`, `493..=498`), asserting exact exit code, refusal code, and catalog fix
-//!   text, plus live compiled `fdcare` probes for unwired M0 `units cards` (`524`), reserved act
+//!   text, plus live compiled `fdcare` probes for an unwired M0 verb (`refclass show`, `524`), reserved act
 //!   unrepresentability (`524`), and Real lane closure (`325`).
 
 #![forbid(unsafe_code)]

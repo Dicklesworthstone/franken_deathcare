@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 1
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "965774b93e0df1613a4d37fdb9267a90d3d84d3d8340905052dcdb2f48fdea65"
+digest = "167001b52dec5adb50ce2a5426cf1553b52731017b07cbb2687a5d80108fcb2d"
 
 [[file]]
 path = "Cargo.lock"
@@ -276,7 +276,7 @@ blake3 = "44908f9e63d82cf7a868d84b0af4477b82408974494dc054a6a5c8694bdc17cb"
 [[file]]
 path = "registries/formats.toml"
 kind = "schema"
-blake3 = "8eb79601320255296dd0fed12926d58a7a02fe054581bfd09f7c956d089f5d16"
+blake3 = "5cce8c572d8e3b8aed624bed561890426623140e8bd96036ca860f51157df46d"
 
 [[file]]
 path = "registries/kernels.toml"
@@ -291,7 +291,7 @@ blake3 = "073de382751fc17f6293b9d402a237f5c556e833816787b81a5c9141675273d5"
 [[file]]
 path = "registries/verbs.toml"
 kind = "schema"
-blake3 = "2da42518d63ddb8334a4e1ccc3a89914f73133a827135c8f844eb2657b622b00"
+blake3 = "23b11502fd2d250e2053435766db50ad96a7ba8159583ae687beb88f55181ea0"
 
 [[file]]
 path = "rust-toolchain.toml"
@@ -558,7 +558,7 @@ missing = [
 id = "EXIT-M0-2"
 criterion = "The §12.4 formats are frozen with golden vectors (ADR-LEDGER-03)."
 evidence = [
-    "8eb79601320255296dd0fed12926d58a7a02fe054581bfd09f7c956d089f5d16",
+    "5cce8c572d8e3b8aed624bed561890426623140e8bd96036ca860f51157df46d",
     "ad39d5212c0ae422041dfb990c49a649e5f26a5adcc8ad2f0e9a1ccd444abf79",
 ]
 missing = [
@@ -577,7 +577,7 @@ id = "EXIT-M0-3"
 criterion = "`fdcare robot-docs` and `fdcare capabilities` describe every M0 verb, and a fresh shell binds a Sim world with `fdcare world open`."
 evidence = [
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
-    "2da42518d63ddb8334a4e1ccc3a89914f73133a827135c8f844eb2657b622b00",
+    "23b11502fd2d250e2053435766db50ad96a7ba8159583ae687beb88f55181ea0",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
 ]

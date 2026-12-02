@@ -7,7 +7,7 @@
 //!    `target/test-logs/wp-06-m0.jsonl`, and verifies all 45 steps pass (BD-305 -> BD-025 ->
 //!    BD-030 -> BD-026 -> BD-027 composed handoffs, live `fdcare why 101/498`, all 36 refusal codes
 //!    `100..=109`, `246`, `255`, `341`, `200..=209`, `238`, `240`, `244`, `248`, `257`, `490`,
-//!    `491`, `493..=498`, unwired M0 `units cards` -> `524`, reserved act -> `524`, Real -> `325`).
+//!    `491`, `493..=498`, unwired M0 `refclass show` -> `524`, reserved act -> `524`, Real -> `325`).
 //! 2. Running twice produces byte-identical JSONL logs after `zero_timing_fields`, and
 //!    `xtask e2e --replay wp-06-m0` matches `summary.log_digest` bit-for-bit.
 //! 3. Missing-output self-test:
@@ -179,7 +179,7 @@ fn cli_e2e_wp06_m0_passes_and_writes_complete_jsonl_log() {
             "neg-refusal-496-counterfactual-as-observed",
             "neg-refusal-497-requirement-as-number",
             "neg-refusal-498-observational-as-interventional",
-            "hard-rule-unwired-units-verb-524",
+            "hard-rule-unwired-verb-524",
             "hard-rule-fdcare-no-agent-reserved-act-524",
             "hard-rule-real-lane-closed-325",
         ]

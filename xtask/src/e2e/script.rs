@@ -4772,7 +4772,7 @@ pub fn wp13_m0_e2e_script() -> Script {
 /// `0` `as_of_decision` leaks) -> `BD-027` (`fdcare-claim` NL-1..NL-20, L-05 bit-exact goldens,
 /// `GATE-CLAIM-01`) -> live compiled `fdcare why 101/498` -> all 36 refusal steps (`100..=109`,
 /// `246`, `255`, `341`, `200..=209`, `238`, `240`, `244`, `248`, `257`, `490`, `491`, `493..=498`)
-/// -> live `fdcare` probes for unwired M0 `units cards` (`524`), reserved act (`524`), and Real
+/// -> live `fdcare` probes for an unwired M0 verb (`refclass show`, `524`), reserved act (`524`), and Real
 /// lane closure (`325`).
 #[must_use]
 pub fn wp06_m0_e2e_script() -> Script {
@@ -5031,12 +5031,13 @@ pub fn wp06_m0_e2e_script() -> Script {
             neg_step("neg-refusal-496-counterfactual-as-observed", "neg-refusal-496", 7, 496),
             neg_step("neg-refusal-497-requirement-as-number", "neg-refusal-497", 7, 497),
             neg_step("neg-refusal-498-observational-as-interventional", "neg-refusal-498", 7, 498),
+            // `units cards` is wired since BD-058; `refclass show` stays proposed at M0.
             Step::new(
-                "hard-rule-unwired-units-verb-524",
+                "hard-rule-unwired-verb-524",
                 vec![
                     "fdcare".to_owned(),
-                    "units".to_owned(),
-                    "cards".to_owned(),
+                    "refclass".to_owned(),
+                    "show".to_owned(),
                     "--json".to_owned(),
                 ],
                 hard_524_expect.clone(),
