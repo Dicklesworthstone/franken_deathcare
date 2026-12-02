@@ -1,0 +1,249 @@
+# audit:data-open-m0 — Data OPENs due in M0 (BD-062, fdc-program-upi.1.64; plan §39.2, §38.6, §32.10)
+#
+# Checked by `python3 -I scripts/audit_data_open_m0.py` (log: target/test-logs/data-open-m0.jsonl).
+# The BLAKE3 of this file is pinned in data-open-m0-2026-12-02.toml.b3; any edit requires a re-audit.
+
+schema = "audit-data-open-m0/v1"
+bead = "fdc-program-upi.1.64"
+audit = "audit:data-open-m0"
+milestone = "M0"
+ruler = "owner-delegate:FrostyBrook"
+ruler_basis = """The owner delegated all owner decisions to the orchestrating agent's judgement (recorded with \
+ODR-01..ODR-08; precedent: BD-018 audit:owner-m0). The owner is the sole owner of the project; no signature step \
+applies (ODR-08)."""
+scope = "No ruling in this record opens external distribution, Real deployment, or agent performance of a reserved act."
+# The repository records no explicit M0 start date. Plan §39.1 counts the calendar "from the first commit"
+# (planning/plan_parts/P7_lead.md); the first commit is dated 2026-11-29, the same day as the BD-018 owner-m0 record
+# (planning/audits/owner-m0-2026-11-29.md). The M0 start is therefore 2026-11-29. A register due of "wk N" is
+# start + 7N days; "mo N" is the same day-of-month N months on (clamped to month end).
+m0_start = "2026-11-29"
+m0_start_basis = "No explicit M0 start is recorded; first commit and the BD-018 owner-m0 record are both dated 2026-11-29."
+
+# Each [[item]] carries the agent-prepared input (marked `prepared`, never `performed`) and the ruling made on it.
+# kind = "ruling": the ruler chose an answer; kind = "fail-closed-default": the register default is adopted verbatim
+# (ruling == default). `detail` states what the default means in force. `source` pins the exact OPEN-register rows
+# by BLAKE3 of the row's bytes. `due` is the register's due token resolved against m0_start.
+
+[[item]]
+id = "OPEN-DATA-1"
+date = "2026-12-02"
+due = "2026-12-13"
+question = "The WONDER page states a suppression rule of 1-9 in one place and 0-9 in another, and its form carries data-use terms: which interval is stored, and how are the terms recorded?"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = [
+  "store [0, 9]; record the page's [1, 9] lane rule apart as stated support (plan default)",
+  "store [1, 9] as the page's lane rule states",
+  "store [0, 9] and drop the page's stated rule",
+]
+default = "Store [0, 9]; support apart"
+impact = "INV-SUP-2 and FMT-SUPP-CELL-1 (Suppressed { lo: 0, hi: 9 }), the CDC adapter editions (BD-222) and the lane firewall's 255 guard; no consumer needs a different interval."
+kind = "fail-closed-default"
+ruling = "Store [0, 9]; support apart"
+detail = """A suppressed sub-national WONDER count is stored as the interval [0, 9] (INV-SUP-2; ADR-SUP-02, plan §9.3-§9.4). \
+The page's historical [1, 9] lane rule is recorded apart as the stated support and never narrows the stored interval. \
+The WONDER form's data-use terms are recorded per edition on the source edition's label."""
+rationale = """[0, 9] is the conservative interval: the page itself states both ranges, so narrowing the stored cell to [1, 9] \
+would assert a lower bound the source does not secure. Keeping the stated rule as support preserves the evidence without \
+letting it tighten the stored cell. Terms per edition keep a terms change visible (guard 260 on drift)."""
+stored_interval = [0, 9]
+stated_support = [1, 9]
+consumers = ["fdc-program-upi.1.96"]
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-DATA-1 |"
+row_blake3 = "0acfab98c4b3f102bd14b24987a224bbecdd89b56911b3fc921f0b8a0fad8019"
+
+[[item.source]]
+path = "planning/plan_parts/P5B.md"
+row_match = "| `OPEN-DATA-1` |"
+row_blake3 = "d4098b276c1d67c3a08ea2842e392eb71df7b2e215bec3c8591e593407c5fff9"
+
+[[item]]
+id = "OPEN-DATA-2"
+date = "2026-12-02"
+due = "2026-12-13"
+question = "Does sub-national mortality come from the VSRR/ViSER/Socrata sources or the Delphi archive, or from the national API plus monthly county TSVs?"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = [
+  "national API + monthly county TSVs (plan default)",
+  "ViSER dashboard as a fetch source",
+  "adopt the Delphi archive",
+]
+default = "Nat API + monthly cty TSVs"
+impact = "BD-064 (M0 exit record) reads the source list; the tape lanes keep WONDER 1.01 and 1.02 as the fetch sources and take VSRR as history only."
+kind = "ruling"
+ruling = "National API + monthly county TSVs."
+detail = """NCHS VSRR was archived 2026-11-18 and its weekly files were frozen 2023-09-27 (E323; plan P3A), so it is history \
+only. ViSER (source 1.04: access "dashboard", verification "P") is not a fetch source: a dashboard is read by hand \
+and never scraped. The Delphi archive is not adopted. WONDER 1.01 and 1.02 stay the T1 Admitted sources."""
+rationale = """The default is confirmed. A dashboard-only source cannot be fetched without automated web-form scraping, which \
+the plan forbids (E321), and an archive of a frozen feed adds no edition the tape lacks. The ruling matches the default's \
+substance, spelled out in full."""
+consumers = ["fdc-program-upi.1.96"]
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-DATA-2 |"
+row_blake3 = "db5418e771edba87bd99f03067f9562b1195bdcb9e71769c38de813abc1b9c06"
+
+[[item.source]]
+path = "planning/plan_parts/P5B.md"
+row_match = "| `OPEN-DATA-2` |"
+row_blake3 = "f35037e4a3609a0e4cefc03b236f9167a86faec2fb3c35e35770f375ab72e93e"
+
+[[item]]
+id = "OPEN-DATA-3"
+date = "2026-12-02"
+due = "2027-01-29"
+question = "What reuse terms apply to Texas Historical Commission Atlas data (source 4.14), and may anything derived from it leave the store?"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = [
+  "T1 internal use; no export (refusal 260) (lead ruling, ADJ-12)",
+  "quarantine 4.14 until written reuse terms are obtained (P5B's earlier position)",
+  "treat 4.14 as freely redistributable",
+]
+default = "T1 internal use; no export (260)"
+impact = "BD-262 (acquisition opportunities), BD-178 (registry graph and routing) and BD-312 (atlas reconcile) read THC rows internally; none exports them."
+kind = "ruling"
+ruling = """T1 internal use; no export (refusal 260). Reaffirms planning/plan_parts/LEAD_RULINGS.md row 25 (OPEN-DATA-3: THC is \
+T1 internal, ADJ-12): P5B's quarantine is withdrawn."""
+rationale = """The lead ruling already settled this and the register default states it. No licence is stated on the THC Atlas \
+(E353), so internal use is the only lawful reading; export waits for a licence read, never for a guess. Reaffirmed here so \
+the M0 data record carries it with the other Data OPENs."""
+reaffirms = "planning/plan_parts/LEAD_RULINGS.md"
+enforcement_gap = """Export of THC-derived data is refused by the firewall as external distribution (259, ODR-07) for every lane, not by \
+a THC-specific 260. Refusal 260 fires only where a label's terms are Unconfirmed or Held (guard_260_terms_unconfirmed in \
+crates/fdcare-core/src/rights/firewall.rs); no registry row sets source 4.14's terms or marks it no-export, \
+registries/sources.toml has no terms field for it, and the L-CORE public_release and upstream_patch cells all carry \
+259. The only 260 cell that names THC is cell-L-CORE-fixture-raw-ingest (a plan_gap whose gap_note asks the data lead to \
+confirm). Open finding: encode 4.14's terms status so a THC export flow raises 260; until then the export block rests on 259."""
+consumers = ["fdc-program-upi.3.16", "fdc-program-upi.3.61", "fdc-program-upi.2.102", "fdc-program-upi.1.96"]
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-DATA-3 |"
+row_blake3 = "e9a00cd475bb79270b50235781910c32f98065fd3534602df3a0168c60ed9146"
+
+[[item.source]]
+path = "planning/plan_parts/P5B.md"
+row_match = "| `OPEN-DATA-3` |"
+row_blake3 = "df7503be44be908175f81bdc26a193f6ce35ccd97f421ce1969bb82c2e427903"
+
+[[item.source]]
+path = "planning/plan_parts/LEAD_RULINGS.md"
+row_match = "| 25 | OPEN-DATA-3:"
+row_blake3 = "ddb185b530bde6eae444a8870e10c3afab4b363d5c85af3fe7a27fe7b9e2aa64"
+
+[[item]]
+id = "OPEN-DATA-6"
+date = "2026-12-02"
+due = "2027-01-29"
+question = "The Florida DFS licensee lookup URL retires 2027-01-26: is an official replacement published, and how is it pinned?"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = [
+  "pin the official replacement URL; manual checks only (plan default, when one is published)",
+  "automate the lookup against the replacement",
+  "drop source 3.11",
+]
+default = "Pin new URL; manual checks"
+impact = "Source 3.11 (FL DFS Division of Funeral, Cemetery and Consumer Services search) stays Admitted for manual lookups; the tape lane enters `Moved` on retirement (RISK-06). BD-064 reads the pinned URL."
+kind = "ruling"
+ruling = """The official replacement is published and is pinned: https://fccslicenseesearch.MyFloridaCFO.gov. Manual checks only; \
+no automated scraping. A recheck is due before 2027-01-26; if the pinned URL moves or the old address is gone without a \
+working replacement, the tape enters the `Moved` state (RISK-06) and the source is not fetched."""
+rationale = """The old page (https://www.myfloridacfo.com/DATA/PNSLicenseSearch/) now reads "Licensee Search Has Moved", names \
+the new URL and says its redirect page will be removed on January 26, 2027, so a replacement exists and the fail-closed \
+default is not needed. The replacement page states no terms on automated access and directs list requests to division \
+staff, so the plan's no-scraping rule stands and lookups stay manual."""
+replacement_url = "https://fccslicenseesearch.MyFloridaCFO.gov"
+replacement_page_title = "Licensee Search | Florida Department of Financial Services"
+replacement_page_heading = "Funeral, Cemetery, And Consumer Services - Licensee Search"
+old_url = "https://www.myfloridacfo.com/DATA/PNSLicenseSearch/"
+old_page_heading = "Licensee Search Has Moved"
+old_url_retires = "2027-01-26"
+retrieved = "2026-12-02"
+recheck_due = "2027-01-25"
+automated_access = false
+state_on_retirement = "Moved"
+consumers = ["fdc-program-upi.1.96"]
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-DATA-6 |"
+row_blake3 = "40c8dc8314d5e65d5dc2c6458ad6541f5b68979774adf25a0e4b1df51c2e4d19"
+
+[[item.source]]
+path = "planning/plan_parts/P5B.md"
+row_match = "| `OPEN-DATA-6` |"
+row_blake3 = "8d9faa87f6fa58fd495f8969a9d85f1e2e2f7bd2d056b7a2ab9e779d4fe17e4f"
+
+[[item]]
+id = "OPEN-DATA-7"
+date = "2026-12-02"
+due = "2027-02-28"
+question = "USGS WaterServices ends in Q1 2027: which host may the groundwater lane use?"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = [
+  "ban the legacy host; the OGC API host only (plan default)",
+  "keep WaterServices until it is switched off",
+]
+default = "Ban legacy; OGC API host only"
+impact = "Source 5.04 (USGS Water Data OGC API) is the only USGS water source; no registry, crate, closure or xtask file may reference the legacy host."
+kind = "fail-closed-default"
+ruling = "Ban legacy; OGC API host only"
+detail = """Only the OGC API host api.waterdata.usgs.gov is used (plan P5B). The legacy host waterservices.usgs.gov appears in no \
+file under registries/, crates/, closures/ or xtask/."""
+rationale = """The legacy service retires in Q1 2027 (E355); a fetch against it would fail on a known date, so the fail-closed \
+default bans it now rather than at the cut-off."""
+banned_host = "waterservices.usgs.gov"
+allowed_host = "api.waterdata.usgs.gov"
+consumers = ["fdc-program-upi.1.96"]
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-DATA-7 |"
+row_blake3 = "31eead9f89059552ef65121ac2d7ed6d9c12961f83944581654f1d2b3b8cd983"
+
+[[item.source]]
+path = "planning/plan_parts/P5B.md"
+row_match = "| `OPEN-DATA-7` |"
+row_blake3 = "b729bcb69d86ee4aaa88c912c2db55cdfb7fb2a65407e8cd3c3ae121e10157b3"
+
+[[item]]
+id = "OPEN-DATA-9"
+date = "2026-12-02"
+due = "2026-12-29"
+question = "Does the NCHS/WONDER purpose clause (statistical reporting and analysis; no re-identification; no presenting counts of nine or fewer) permit the uses FDC makes of WONDER data? (counsel item)"
+prepared_by = "FrostyBrook"
+prepared_status = "prepared"
+options = [
+  "Sim/gym calibration only (plan default)",
+  "also permit release views and public outputs",
+]
+default = "Sim/gym calibration only"
+impact = "The L-SUP rows of registries/lane_sink_matrix.toml (WONDER suppressed counts) and G-LANE's purpose check; counsel's reading stays open and the default holds until counsel rules."
+kind = "fail-closed-default"
+ruling = "Sim/gym calibration only"
+detail = """WONDER suppressed counts (class L-SUP) flow only to simulation and gym calibration and to internal non-export reads. \
+Counsel's reading of the purpose clause is not in hand; this record is the owner delegate's default, never counsel's \
+opinion."""
+rationale = """The clause limits use to statistical reporting and analysis and forbids re-identification and presenting small \
+counts; calibration of a simulation is the use furthest from each prohibition, and every external sink stays closed."""
+allowed_internal_sinks = ["mcp_payload", "agent_context"]
+consumers = ["fdc-program-upi.1.96"]
+
+[[item.source]]
+path = "planning/plan_parts/P6_lead.md"
+row_match = "| OPEN-DATA-9 |"
+row_blake3 = "5a848286e4e8eb2d8c9957ccc020c10b51e68d851398629a499348d962a1a853"
+
+[[item.source]]
+path = "planning/plan_parts/P5B.md"
+row_match = "| `OPEN-DATA-9` |"
+row_blake3 = "c257235d9543a9f859b974726a0b3ca79ab0713a9a8c97b81ad667efc8aeaeda"
