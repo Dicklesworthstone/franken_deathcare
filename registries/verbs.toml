@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "f79d300ffea1c70fddf17e89d3fbeefa42c76a4d0133347209477ff800b5f331"
+digest = "0ac1b28e8a5ddcf97e43098396997d70f0ec5f13d120e052062d73a9ae470d04"
 
 [[verb]]
 id = "verb-doctor"
@@ -1293,7 +1293,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [325, 346, 524]
+refusals = [308, 325, 345, 346, 524]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -1301,12 +1301,44 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--json", "--world"]
-summary = "List registered epistemic reference classes."
+summary = "List the registered REFCLASS- reference classes an epsilon UU term may cite, and whether epsilon is admissible."
 examples = ["fdcare refclass list --json"]
-mistakes = ["omitting --json when scripting `refclass list`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
+mistakes = ["citing a REFCLASS id this list does not show; G-UU refuses it (491)"]
+dont = ["never attach an epsilon UU term that cites no listed reference class (INV-CLAIM-2)"]
 mcp = { cluster = "claim", profile = "default" }
-bead = "BD-307"
+bead = "BD-058"
+status = "active"
+
+[[verb]]
+id = "verb-refclass-show"
+name = "refclass show"
+aliases = []
+cluster = "claim"
+milestone = "M0"
+kind = "read"
+action_class = "ac.claim.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.refclass.show/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = false
+batch_stdin = false
+refusals = [308, 325, 345, 346, 524]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = ["<id>"]
+flags = ["--json", "--world"]
+summary = "Show one registered reference class: population, n, period, inclusion rule, status and epsilon."
+examples = ["fdcare refclass show <id> --json"]
+mistakes = ["passing an id `refclass list` does not show (346)"]
+dont = ["never cite an unverified reference class on a disclosure-facing claim"]
+mcp = { cluster = "claim", profile = "default" }
+bead = "BD-058"
 status = "proposed"
 
 [[verb]]
@@ -1357,21 +1389,21 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [100, 325, 346, 524]
+refusals = [100, 104, 308, 325, 345, 346, 524]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--json", "--world"]
-summary = "List canonical unit definitions and dimensional cards."
-examples = ["fdcare units cards --json"]
-mistakes = ["omitting --json when scripting `units cards`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
+flags = ["--card", "--json", "--world"]
+summary = "List the registered conversion cards (exact definitional constants) with their laws, sources and admission."
+examples = ["fdcare units cards --json", "fdcare units cards --card CONST-DEG-F-TO-C --json"]
+mistakes = ["typing in a conversion factor; only a listed card converts (104)"]
+dont = ["never convert through a factor that no listed card carries (INV-UNIT-2)"]
 mcp = { cluster = "claim", profile = "default" }
-bead = "BD-307"
-status = "proposed"
+bead = "BD-058"
+status = "active"
 
 [[verb]]
 id = "verb-units-dialect-show"
@@ -1389,7 +1421,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [100, 325, 346, 524]
+refusals = [100, 308, 325, 345, 346, 524]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -1397,13 +1429,13 @@ confirm_digest = false
 grant_flags = []
 args = ["<src>"]
 flags = ["--json", "--world"]
-summary = "Inspect source unit-dialect mappings."
-examples = ["fdcare units dialect show --json"]
-mistakes = ["omitting --json when scripting `units dialect show`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
+summary = "Show a source's declared unit dialect: vintage dimensions per resolver lane and which columns stay UNREGISTERED (100)."
+examples = ["fdcare units dialect show <src> --json", "fdcare units dialect show 1.02 --json"]
+mistakes = ["combining a column this dialect leaves UNREGISTERED (100)"]
+dont = ["never type in a unit, basis or zone the dialect does not declare"]
 mcp = { cluster = "claim", profile = "default" }
-bead = "BD-307"
-status = "proposed"
+bead = "BD-058"
+status = "active"
 
 [[verb]]
 id = "verb-calendar-show"
@@ -1421,21 +1453,21 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [108, 109, 325, 346, 524]
+refusals = [108, 109, 308, 325, 345, 346, 524]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--site", "--json", "--world"]
-summary = "Show jurisdiction holiday and statutory clock calendar."
-examples = ["fdcare calendar show --json"]
-mistakes = ["omitting --json when scripting `calendar show`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
+flags = ["--site", "--source", "--mmwr", "--json", "--world"]
+summary = "Show one calendar: the pinned MMWR week table (--mmwr), a source's release calendar (--source) or a site calendar (--site)."
+examples = ["fdcare calendar show --mmwr --json", "fdcare calendar show --source 1.02 --json"]
+mistakes = ["summing MMWR weeks into months; weeks never aggregate to months (102)"]
+dont = ["never compute a week label a source did not publish when the MMWR pin is absent (109)"]
 mcp = { cluster = "law", profile = "default" }
-bead = "BD-306"
-status = "proposed"
+bead = "BD-058"
+status = "active"
 
 [[verb]]
 id = "verb-brief"
@@ -4292,5 +4324,69 @@ mistakes = ["replaying a certificate whose anchor this partition never stored (2
 dont = ["never accept a diverged output (236) as the certified one"]
 next_action = "fdcare cert show <certificate> --json"
 mcp = { cluster = "ledger", profile = "default" }
+bead = "BD-058"
+status = "active"
+
+[[verb]]
+id = "verb-clock-explain"
+name = "clock explain"
+aliases = []
+cluster = "law"
+milestone = "M0"
+kind = "explain"
+action_class = "ac.law.explain"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.clock.explain/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = false
+batch_stdin = false
+refusals = [109, 110, 114, 117, 308, 325, 345, 346, 524]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = ["<rule>"]
+flags = ["--from", "--json", "--world"]
+summary = "Explain a registered legal clock from a start time: the elapsed and wall-clock deadlines and which one binds."
+examples = ["fdcare clock explain <rule> --from <t> --json", "fdcare clock explain US-TX-WAITING-2026-SYNTH --from 2026-03-07T22:00 --json"]
+mistakes = ["passing a local time that a DST change skips or repeats without an offset (109)"]
+dont = ["never schedule from the reading that does not bind"]
+mcp = { cluster = "law", profile = "default" }
+bead = "BD-058"
+status = "active"
+
+[[verb]]
+id = "verb-verify"
+name = "verify"
+aliases = []
+cluster = "ledger"
+milestone = "M0"
+kind = "read"
+action_class = "ac.ledger.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.verify/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = false
+batch_stdin = false
+refusals = [232, 235, 308, 325, 345, 346, 524]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = ["<bundle>"]
+flags = ["--json", "--world"]
+summary = "Verify an FMT-EVIDBUNDLE-1 evidence bundle offline: every listed digest is recomputed from the bytes it names."
+examples = ["fdcare verify <bundle> --json", "fdcare verify evidence/M0.toml --json"]
+mistakes = ["verifying a bundle outside its <root>/evidence/ directory; listed paths resolve against <root>"]
+dont = ["never repair a listed file or the bundle to make it verify (235)"]
+mcp = { cluster = "ledger", profile = "extended" }
 bead = "BD-058"
 status = "active"

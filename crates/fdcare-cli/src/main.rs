@@ -35,6 +35,7 @@ mod forecast_resolve;
 mod forecast_score;
 mod law_pack;
 mod ledger_read;
+mod reference_read;
 mod rules_read;
 mod store_read;
 mod tape_read;
@@ -242,6 +243,8 @@ struct ParsedArgs {
     cell: Option<String>,
     forecast_options: BTreeMap<&'static str, String>,
     law_options: BTreeMap<&'static str, String>,
+    /// `--site`, `--from` and `--card` values for the BD-058 reference reads.
+    read_options: BTreeMap<&'static str, String>,
     limit: Option<String>,
     cursor: Option<String>,
     /// `triage --focus <subsystem>` (validated by the triage handler).
@@ -271,6 +274,8 @@ impl ParsedArgs {
 const LAW_VALUE_FLAGS: [&str; 6] = [
     "--jur", "--topic", "--date", "--as-of", "--edition", "--inputs",
 ];
+/// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`).
+const READ_VALUE_FLAGS: [&str; 3] = ["--site", "--from", "--card"];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
     "--author",
@@ -299,6 +304,7 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
         cell: None,
         forecast_options: BTreeMap::new(),
         law_options: BTreeMap::new(),
+        read_options: BTreeMap::new(),
         limit: None,
         cursor: None,
         focus: None,
@@ -336,6 +342,24 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
             if parsed.law_options.insert(flag, value.to_owned()).is_some() {
                 parsed.missing_value_flag =
                     Some((flag, "law option may only be supplied once"));
+                break;
+            }
+            i += if attached.is_some() { 1 } else { 2 };
+            continue;
+        }
+        if let Some(&flag) = READ_VALUE_FLAGS.iter().find(|&&name| name == flag_name) {
+            parsed.passed_flags.push(flag.to_owned());
+            let value = attached.or_else(|| {
+                args.get(i + 1)
+                    .map(String::as_str)
+                    .filter(|v| !v.starts_with('-'))
+            });
+            let Some(value) = value.filter(|v| !v.is_empty()) else {
+                parsed.missing_value_flag = Some((flag, "this flag requires a non-empty value"));
+                break;
+            };
+            if parsed.read_options.insert(flag, value.to_owned()).is_some() {
+                parsed.missing_value_flag = Some((flag, "this flag may only be supplied once"));
                 break;
             }
             i += if attached.is_some() { 1 } else { 2 };
@@ -792,6 +816,10 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         | "verb-forecast-register" => Some(store_read::handle),
         "verb-ledger-verify" | "verb-cas-get" | "verb-cas-verify"
         | "verb-cert-show" | "verb-replay" => Some(ledger_read::handle),
+        "verb-refclass-list" | "verb-units-cards" | "verb-units-dialect-show"
+        | "verb-calendar-show" | "verb-clock-explain" | "verb-verify" => {
+            Some(reference_read::handle)
+        }
         "verb-scope-status" => Some(|row, rest, parsed, regs, _, as_of| {
             handle_scope_status(row, rest, parsed, regs, as_of)
         }),

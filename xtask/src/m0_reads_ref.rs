@@ -1,0 +1,328 @@
+//! `e2e:m0-reads-core` phases and steps for the BD-058 reference reads (plan §7–§12).
+//!
+//! The real `fdcare` binary runs `refclass list`, `units cards`, `units dialect show`, `calendar
+//! show --mmwr|--source|--site`, `clock explain` and `verify <bundle>` in the shared `sim:W-reads`
+//! sandbox, through [`crate::m0_reads::invoke`] (same environment and trace log as the ledger
+//! reads). Unknown ids refuse 346 with the nearest match and a spring-gap stamp refuses 109.
+//!
+//! `bundle-seed` builds a fresh `FMT-EVIDBUNDLE-1` bundle from this tree with `xtask::evidence`
+//! (the format's registered decoder accepts it before it is written) and lays it out under
+//! `m0-reads/bundle/` with a copy of every file it lists, so the filed `evidence/M0.toml` is never
+//! touched. `bundle-verify` checks it offline; `bundle-tampered` changes one byte of one listed
+//! file and expects 235; `bundle-unknown` names a missing bundle and expects the nearest one.
+
+use std::fs;
+use std::path::Path;
+
+use crate::e2e::{Expect, JsonValue, RefusalCode, Step};
+
+/// The bundle root inside the sandbox; `fdcare` runs with the sandbox root as working directory.
+const BUNDLE_ROOT: &str = "m0-reads/bundle";
+const BUNDLE: &str = "m0-reads/bundle/evidence/M0.toml";
+const MISSING_BUNDLE: &str = "m0-reads/bundle/evidence/M1.toml";
+const WAITING: &str = "US-TX-WAITING-2026-SYNTH";
+const HOLDING: &str = "US-TX-HOLDING-2026-ASSUMED";
+/// Custody or death at 22:00 CST the evening before the 2026 spring change (plan §8.5 fixture).
+const FROM: &str = "2026-03-07T22:00";
+
+/// `argv` (without `--json`) of the `fdcare` call a reference phase makes.
+fn fdcare_argv(phase: &str) -> Option<Vec<String>> {
+    let argv: Vec<&str> = match phase {
+        "refclass-list" => vec!["refclass", "list"],
+        "units-cards" => vec!["units", "cards"],
+        "units-card-unknown" => vec!["units", "cards", "--card", "CONST-FT-TO-MM"],
+        "units-dialect" => vec!["units", "dialect", "show", "1.02"],
+        "units-dialect-unknown" => vec!["units", "dialect", "show", "1.02x"],
+        "calendar-mmwr" => vec!["calendar", "show", "--mmwr"],
+        "calendar-source" => vec!["calendar", "show", "--source", "1.02"],
+        "calendar-site" => vec!["calendar", "show", "--site", "America/Chicago"],
+        "calendar-site-unknown" => vec!["calendar", "show", "--site", "America/Chicgo"],
+        "clock-waiting" => vec!["clock", "explain", WAITING, "--from", FROM],
+        "clock-holding" => vec!["clock", "explain", HOLDING, "--from", FROM],
+        "clock-gap" => vec!["clock", "explain", HOLDING, "--from", "2026-03-08T02:30"],
+        "clock-unknown-rule" => vec!["clock", "explain", "US-TX-WAITING-2026-SYNT", "--from", FROM],
+        "bundle-verify" | "bundle-tampered" => vec!["verify", BUNDLE],
+        "bundle-unknown" => vec!["verify", MISSING_BUNDLE],
+        _ => return None,
+    };
+    Some(argv.into_iter().map(str::to_owned).collect())
+}
+
+/// Whether `phase` is one of this module's phases.
+#[must_use]
+pub fn handles(phase: &str) -> bool {
+    phase == "bundle-seed" || fdcare_argv(phase).is_some()
+}
+
+/// Run one reference phase in the sandbox rooted at `root`.
+pub fn run(
+    root: &Path,
+    repo_root: &Path,
+    phase: &str,
+    fdcare_bin: Option<&Path>,
+) -> Result<(i32, String, String), String> {
+    if phase == "bundle-seed" {
+        return seed_bundle(root, repo_root).map(|out| (0, out, String::new()));
+    }
+    let argv = fdcare_argv(phase).ok_or_else(|| format!("unknown reference phase {phase}"))?;
+    let binary = fdcare_bin.ok_or("the real fdcare binary is required (FDCARE_BIN)")?;
+    if phase == "bundle-tampered" {
+        change_one_listed_byte(root)?;
+    }
+    crate::m0_reads::invoke(root, binary, &argv)
+}
+
+/// Build this tree's bundle, check it with the registered decoder, and lay it out with copies of
+/// every file it lists.
+fn seed_bundle(root: &Path, repo_root: &Path) -> Result<String, String> {
+    let bundle = crate::evidence::build(repo_root).map_err(|violations| {
+        let first = violations
+            .first()
+            .map_or_else(String::new, |v| format!("{} {}: {}", v.code, v.path, v.detail));
+        format!("evidence bundle build failed ({} violations; {first})", violations.len())
+    })?;
+    let text = crate::evidence::render(&bundle);
+    crate::evidence::validate_payload(&text, false)?;
+    let base = root.join(BUNDLE_ROOT);
+    for file in &bundle.files {
+        let to = base.join(&file.path);
+        if let Some(dir) = to.parent() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        fs::copy(repo_root.join(&file.path), &to).map_err(|e| format!("{}: {e}", file.path))?;
+    }
+    fs::create_dir_all(base.join("evidence")).map_err(|e| e.to_string())?;
+    fs::write(root.join(BUNDLE), &text).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "{{\"ok\":true,\"phase\":\"bundle-seed\",\"format\":\"{}\",\"decoder_accepts\":true,\"files\":{},\"scripts\":{}}}\n",
+        crate::evidence::FORMAT,
+        bundle.files.len(),
+        bundle.scripts.len()
+    ))
+}
+
+/// Flip the low bit of the first byte of the bundle's plan file copy.
+fn change_one_listed_byte(root: &Path) -> Result<(), String> {
+    let path = root.join(BUNDLE_ROOT).join(crate::evidence::PLAN_PART);
+    let mut bytes = fs::read(&path).map_err(|e| e.to_string())?;
+    let first = bytes.first_mut().ok_or("the plan file copy is empty")?;
+    *first ^= 1;
+    fs::write(&path, bytes).map_err(|e| e.to_string())
+}
+
+/// The reference-read steps, run after the ledger reads and before `head-unchanged`.
+#[must_use]
+pub fn steps() -> Vec<Step> {
+    let step = |name: &str, phase: &str, expect: Expect| {
+        Step::new(
+            name,
+            vec!["xtask".into(), "m0-reads-fixture".into(), phase.into()],
+            expect,
+        )
+    };
+    let expect = |exit: i32, paths: &[(&str, JsonValue)]| -> Expect {
+        paths
+            .iter()
+            .try_fold(Expect::ok().with_exit(exit), |e, (ptr, v)| {
+                e.with_json_path(ptr, v.clone())
+            })
+            .expect("m0-reads-core reference expectation")
+    };
+    let refuse = |code: u16, exit: i32, paths: &[(&str, JsonValue)]| -> Expect {
+        let mut all = vec![
+            ("/exit", JsonValue::Int(exit.into())),
+            ("/refusal/code", JsonValue::str(format!("FDCARE-REF-{code:03}"))),
+        ];
+        all.extend(paths.iter().cloned());
+        expect(exit, &all).with_refusal(RefusalCode::from_u16(code))
+    };
+    let s = JsonValue::str;
+    let t = JsonValue::Bool(true);
+    vec![
+        step(
+            "refclass-list",
+            "refclass-list",
+            expect(0, &[
+                ("/verb", s("refclass list")),
+                ("/data/count", s("0")),
+                ("/data/epsilon_admissible", JsonValue::Bool(false)),
+                ("/data/open", s("OPEN-CLAIM-2")),
+            ]),
+        ),
+        step(
+            "units-cards",
+            "units-cards",
+            expect(0, &[
+                ("/verb", s("units cards")),
+                ("/data/count", s("4")),
+                ("/data/cards/0/id", s("CONST-FT-TO-M")),
+                ("/data/cards/0/factor", s("381/1250")),
+                ("/data/cards/2/law", s("Affine")),
+                ("/data/cards/3/admitted_for_conversion", t.clone()),
+            ]),
+        ),
+        step(
+            "unknown-card-346",
+            "units-card-unknown",
+            refuse(346, 2, &[
+                ("/refusal/fix_cmd/verb", s("units cards")),
+                ("/refusal/fix_cmd/argv/1", s("CONST-FT-TO-M")),
+                ("/data/nearest", s("CONST-FT-TO-M")),
+            ]),
+        ),
+        step(
+            "units-dialect-show",
+            "units-dialect",
+            expect(0, &[
+                ("/verb", s("units dialect show")),
+                ("/data/source/id", s("1.02")),
+                ("/data/lanes/0/lane", s("wonder-provisional-residence")),
+                ("/data/lanes/1/lane", s("wonder-provisional-occurrence")),
+                ("/data/registered_columns", s("0")),
+            ]),
+        ),
+        step(
+            "unknown-source-346",
+            "units-dialect-unknown",
+            refuse(346, 2, &[
+                ("/refusal/fix_cmd/verb", s("units dialect show")),
+                ("/data/nearest", s("1.02")),
+            ]),
+        ),
+        step(
+            "calendar-mmwr",
+            "calendar-mmwr",
+            expect(0, &[
+                ("/verb", s("calendar show")),
+                ("/data/calendar", s("mmwr")),
+                ("/data/first_year", s("2000")),
+                ("/data/last_year", s("2030")),
+                ("/data/years/25/year", s("2025")),
+                ("/data/years/25/weeks", s("53")),
+            ]),
+        ),
+        step(
+            "calendar-source",
+            "calendar-source",
+            expect(0, &[
+                ("/data/calendar", s("source")),
+                ("/data/lanes/0/outcome_vintage_rule", s("first provisional release 4 weeks after period end")),
+                ("/data/lanes/0/max_age_days", s("45")),
+            ]),
+        ),
+        step(
+            "calendar-site",
+            "calendar-site",
+            expect(0, &[
+                ("/data/calendar", s("site")),
+                ("/data/year", s("1970")),
+                ("/data/transitions/0/kind", s("gap")),
+                ("/data/transitions/1/kind", s("fold")),
+            ]),
+        ),
+        step(
+            "unknown-site-346",
+            "calendar-site-unknown",
+            refuse(346, 2, &[
+                ("/refusal/fix_cmd/argv/1", s("America/Chicago")),
+                ("/data/nearest", s("America/Chicago")),
+            ]),
+        ),
+        step(
+            "clock-waiting-elapsed-binds",
+            "clock-waiting",
+            expect(0, &[
+                ("/verb", s("clock explain")),
+                ("/data/clock/kind", s("MinimumWait")),
+                ("/data/binding/reading", s("Elapsed")),
+                ("/data/binding/local", s("2026-03-09T23:00:00-05:00 CDT")),
+                ("/data/readings/wall_clock/local", s("2026-03-09T22:00:00-05:00 CDT")),
+                ("/data/world_admission", s("Admitted(Synthetic)")),
+            ]),
+        ),
+        step(
+            "clock-holding-wall-binds",
+            "clock-holding",
+            expect(0, &[
+                ("/data/clock/kind", s("Limit")),
+                ("/data/clock/semantics_status", s("UnreadFailClosed")),
+                ("/data/binding/reading", s("WallClock")),
+                ("/data/binding/local", s("2026-03-08T22:00:00-05:00 CDT")),
+                ("/data/readings/wall_clock_hours", s("23")),
+            ]),
+        ),
+        step(
+            "clock-spring-gap-109",
+            "clock-gap",
+            refuse(109, 3, &[
+                ("/refusal/fix_cmd/verb", s("calendar show")),
+                ("/refusal/fix_cmd/argv/1", s("America/Chicago")),
+            ]),
+        ),
+        step(
+            "unknown-rule-346",
+            "clock-unknown-rule",
+            refuse(346, 2, &[
+                ("/refusal/fix_cmd/argv/0", s(WAITING)),
+                ("/data/nearest", s(WAITING)),
+            ]),
+        ),
+        step(
+            "bundle-seed",
+            "bundle-seed",
+            expect(0, &[("/ok", t.clone()), ("/decoder_accepts", t.clone())]),
+        ),
+        step(
+            "verify-bundle",
+            "bundle-verify",
+            expect(0, &[
+                ("/verb", s("verify")),
+                ("/data/verified", t),
+                ("/data/format", s("FMT-EVIDBUNDLE-1")),
+                ("/data/network", s("none")),
+            ]),
+        ),
+        step(
+            "verify-unknown-bundle-346",
+            "bundle-unknown",
+            refuse(346, 2, &[("/refusal/fix_cmd/argv/0", s(BUNDLE))]),
+        ),
+        step(
+            "verify-tampered-byte-235",
+            "bundle-tampered",
+            refuse(235, 8, &[
+                ("/data/path", s(crate::evidence::PLAN_PART)),
+                ("/refusal/fix_cmd/verb", s("why")),
+            ]),
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_step_phase_is_a_reference_phase_and_names_are_unique() {
+        let steps = steps();
+        let mut names = std::collections::BTreeSet::new();
+        for step in &steps {
+            assert!(names.insert(step.name.clone()), "duplicate step {}", step.name);
+            assert!(handles(&step.argv[2]), "{} has no phase", step.name);
+        }
+        assert!(!handles("seed"));
+        assert!(!handles("head-after"));
+        assert_eq!(fdcare_argv("bundle-tampered"), fdcare_argv("bundle-verify"));
+    }
+
+    #[test]
+    fn phases_without_a_binary_or_seed_fail_closed() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test-tmp")
+            .join(format!("m0-reads-ref-unit-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(run(&dir, &dir, "units-cards", None).unwrap_err().contains("FDCARE_BIN"));
+        assert!(run(&dir, &dir, "no-such-phase", None).unwrap_err().contains("unknown"));
+        assert!(change_one_listed_byte(&dir).is_err());
+    }
+}

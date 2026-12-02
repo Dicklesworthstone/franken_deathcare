@@ -2194,7 +2194,8 @@ pub fn orientation_m0_e2e_script() -> Script {
 /// altered certificate), refuses `ledger anchor` for the agent (524: an operator-kind verb whose
 /// row stays `proposed` at M0), and answers an unknown cell,
 /// flag, digest and certificate with 346 and the nearest match. The head envelope and every
-/// partition byte are unchanged afterwards, and every envelope passes `check-envelopes`.
+/// partition byte are unchanged afterwards, and every envelope passes `check-envelopes`. The
+/// reference reads of `xtask::m0_reads_ref` run before the head and partition checks.
 #[must_use]
 pub fn m0_reads_core_e2e_script() -> Script {
     let step = |name: &str, phase: &str, expect: Expect| {
@@ -2226,9 +2227,9 @@ pub fn m0_reads_core_e2e_script() -> Script {
     let s = JsonValue::str;
     let t = JsonValue::Bool(true);
     let kernels = "kernel-ledger-custody-proj+kernel-ledger-forecast-proj+kernel-ledger-ops-proj";
-    Script {
+    let mut script = Script {
         name: "m0-reads-core".to_owned(),
-        description: "BD-058 ledger reads on a provisioned Sim partition: ledger verify (all and --cell), cas get (bytes fenced untrusted) and cas verify, cert show, replay match, replay of a certificate with an altered output 236, ledger anchor refused for agents 524, unknown cell/flag/digest/certificate 346 with nearest match, head and partition bytes unchanged, check-envelopes".to_owned(),
+        description: "BD-058 ledger reads on a provisioned Sim partition: ledger verify (all and --cell), cas get (bytes fenced untrusted) and cas verify, cert show, replay match, replay of a certificate with an altered output 236, ledger anchor refused for agents 524, unknown cell/flag/digest/certificate 346 with nearest match; refclass list, units cards and dialect show, calendar show (mmwr, source, site), clock explain both readings and a spring-gap 109, verify of a fresh evidence bundle and a one-byte tamper 235, unknown card/source/site/rule/bundle 346; head and partition bytes unchanged, check-envelopes".to_owned(),
         world_id: "sim-m0-reads-core-001".to_owned(),
         seed: 58,
         steps: vec![
@@ -2410,7 +2411,15 @@ pub fn m0_reads_core_e2e_script() -> Script {
         ],
         expected_failed_steps: 0,
         golden_log_relpath: None,
-    }
+    };
+    // BD-058 reference reads (`xtask::m0_reads_ref`) run before the head and partition checks.
+    let at = script
+        .steps
+        .iter()
+        .position(|step| step.name == "head-unchanged")
+        .expect("m0-reads-core has a head-unchanged step");
+    script.steps.splice(at..at, crate::m0_reads_ref::steps());
+    script
 }
 
 /// Built-in e2e script `tape-register` (`BD-033`, `GATE-TAPE-01 (a), (d), (e)`):

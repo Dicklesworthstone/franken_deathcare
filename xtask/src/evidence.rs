@@ -32,8 +32,9 @@
 //! a digest the bundle does not list; criterion wording that fails the no-claim lexicon (490); and a bundle that
 //! differs from the one the tree rebuilds (stale, or a hand-edited claim map).
 //!
-//! The plan's `fdcare verify <bundle>` verb has no `registries/verbs.toml` row at any milestone, so it is not
-//! admitted; the offline verifier is this module, FMT-EVIDBUNDLE-1's registered decoder (`xtask::evidence`).
+//! This module is FMT-EVIDBUNDLE-1's registered decoder (`xtask::evidence`). The plan's `fdcare verify <bundle>`
+//! (BD-058) re-checks a bundle's digests offline from the CLI, which cannot link xtask; `e2e:m0-reads-core` runs it
+//! on a bundle this module built.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

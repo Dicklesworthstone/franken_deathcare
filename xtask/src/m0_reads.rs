@@ -25,7 +25,7 @@ const EPOCH: &str = "8640000";
 /// Every `fdcare` call appends its decision trace here (evidence for the e2e log).
 pub const TRACE_LOG: &str = "m0-reads/fdcare-trace.jsonl";
 
-const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|unknown-flag|cas-get|cas-verify|cas-unknown|cert-show|cert-not-certificate|replay-good|replay-tampered|anchor|rules-show|rules-coverage|rules-evaluate-08|rules-evaluate-09|rules-stale|rules-unknown-topic|rules-invalid-input|head-after|audit>\n";
+const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|unknown-flag|cas-get|cas-verify|cas-unknown|cert-show|cert-not-certificate|replay-good|replay-tampered|anchor|rules-show|rules-coverage|rules-evaluate-08|rules-evaluate-09|rules-stale|rules-unknown-topic|rules-invalid-input|head-after|audit> (reference-read phases: xtask::m0_reads_ref)\n";
 
 /// Digests the `seed` phase stored, read back by later phases.
 struct Ids {
@@ -141,10 +141,17 @@ fn fdcare_argv(phase: &str, ids: &Ids) -> Option<Vec<String>> {
     Some(argv.into_iter().map(str::to_owned).collect())
 }
 
-fn invoke(root: &Path, binary: &Path, argv: &[String]) -> Result<(i32, String, String), String> {
+/// Run `fdcare <argv> --json` in the sandbox: bound to [`WORLD`], with the sandbox root as the
+/// working directory so path arguments stay sandbox-relative.
+pub(crate) fn invoke(
+    root: &Path,
+    binary: &Path,
+    argv: &[String],
+) -> Result<(i32, String, String), String> {
     let dir = root.join(DIR);
     let output = Command::new(binary)
         .env_clear()
+        .current_dir(root)
         .args(argv)
         .arg("--json")
         .env("FDCARE_WORLD", WORLD)
@@ -226,6 +233,9 @@ pub fn execute_in_sandbox(
     let result = match phase.as_str() {
         "seed" => seed(&root, repo_root),
         "audit" => audit(&root).map(|out| (0, out, String::new())),
+        _ if crate::m0_reads_ref::handles(phase) => {
+            crate::m0_reads_ref::run(&root, repo_root, phase, fdcare_bin)
+        }
         _ => run_phase(&root, phase, fdcare_bin),
     };
     result.unwrap_or_else(|e| (5, String::new(), format!("m0-reads fixture failed: {e}\n")))

@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=31 verbs_digest=f79d300ffea1c70fddf17e89d3fbeefa42c76a4d0133347209477ff800b5f331)
+fdcare robot-docs examples (active_verbs=37 verbs_digest=0ac1b28e8a5ddcf97e43098396997d70f0ec5f13d120e052062d73a9ae470d04)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -84,6 +84,21 @@ fdcare robot-docs examples (active_verbs=31 verbs_digest=f79d300ffea1c70fddf17e8
 [rules evaluate] Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
   $ fdcare rules evaluate --edition US-TX-PRENEED-2026-SYNTH --inputs abababababababababababababababababababababababababababababababab --world sim:W1 --json
   avoid: treating Synthetic or Assumed editions and passing KATs as independently verified law
+[refclass list] List the registered REFCLASS- reference classes an epsilon UU term may cite, and whether epsilon is admissible.
+  $ fdcare refclass list --json
+  avoid: citing a REFCLASS id this list does not show; G-UU refuses it (491)
+[units cards] List the registered conversion cards (exact definitional constants) with their laws, sources and admission.
+  $ fdcare units cards --json
+  $ fdcare units cards --card CONST-DEG-F-TO-C --json
+  avoid: typing in a conversion factor; only a listed card converts (104)
+[units dialect show] Show a source's declared unit dialect: vintage dimensions per resolver lane and which columns stay UNREGISTERED (100).
+  $ fdcare units dialect show <src> --json
+  $ fdcare units dialect show 1.02 --json
+  avoid: combining a column this dialect leaves UNREGISTERED (100)
+[calendar show] Show one calendar: the pinned MMWR week table (--mmwr), a source's release calendar (--source) or a site calendar (--site).
+  $ fdcare calendar show --mmwr --json
+  $ fdcare calendar show --source 1.02 --json
+  avoid: summing MMWR weeks into months; weeks never aggregate to months (102)
 [forecast due] List unresolved registrations whose committed cutoff has passed.
   $ fdcare forecast due --limit 10 --json
   avoid: omitting --json when scripting `forecast due`
@@ -105,3 +120,11 @@ fdcare robot-docs examples (active_verbs=31 verbs_digest=f79d300ffea1c70fddf17e8
 [replay] Re-run a stored replay certificate at its anchor; match, or 236 naming the kernels and class.
   $ fdcare replay <certificate> --json
   avoid: replaying a certificate whose anchor this partition never stored (232)
+[clock explain] Explain a registered legal clock from a start time: the elapsed and wall-clock deadlines and which one binds.
+  $ fdcare clock explain <rule> --from <t> --json
+  $ fdcare clock explain US-TX-WAITING-2026-SYNTH --from 2026-03-07T22:00 --json
+  avoid: passing a local time that a DST change skips or repeats without an offset (109)
+[verify] Verify an FMT-EVIDBUNDLE-1 evidence bundle offline: every listed digest is recomputed from the bytes it names.
+  $ fdcare verify <bundle> --json
+  $ fdcare verify evidence/M0.toml --json
+  avoid: verifying a bundle outside its <root>/evidence/ directory; listed paths resolve against <root>

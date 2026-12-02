@@ -810,6 +810,30 @@ mod tests {
                 "rules evaluate",
                 include_str!("../tests/goldens/envelopes/rules_evaluate.golden.json"),
             ),
+            (
+                "refclass list",
+                include_str!("../tests/goldens/envelopes/refclass_list.golden.json"),
+            ),
+            (
+                "units cards",
+                include_str!("../tests/goldens/envelopes/units_cards.golden.json"),
+            ),
+            (
+                "units dialect show",
+                include_str!("../tests/goldens/envelopes/units_dialect_show.golden.json"),
+            ),
+            (
+                "calendar show",
+                include_str!("../tests/goldens/envelopes/calendar_show.golden.json"),
+            ),
+            (
+                "clock explain",
+                include_str!("../tests/goldens/envelopes/clock_explain.golden.json"),
+            ),
+            (
+                "verify",
+                include_str!("../tests/goldens/envelopes/verify.golden.json"),
+            ),
         ] {
             let wire = fixture.strip_suffix('\n').expect("golden ends in newline");
             let env = Envelope::decode_and_verify(wire, &opts)

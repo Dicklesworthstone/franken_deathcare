@@ -274,6 +274,46 @@ read-only. They never write a cell, a CAS object or an anchor.
   `ledger_read_decision` line. They hold ids, digests and counts only.
 - Gate evidence: `e2e:m0-reads-core` (`target/test-logs/m0-reads-core.jsonl`).
 
+### Reference reads: reference classes, units, calendars, clocks and bundles (BD-058)
+
+These are the verbs the 100, 104, 109, 203 and 491 fixes name. They need a bound world and no
+store, take no claim, and read only data pinned into the binary. Each call appends one
+`reference_read_decision` trace line (ids, digests and counts).
+
+- `fdcare refclass list --json` lists the registered `REFCLASS-` reference classes. None is
+  registered at M0 (OPEN-CLAIM-2, due M1), so `data.classes` is empty, `data.epsilon_admissible`
+  is `false` and the default is "No ε form; FlipMargin only". `refclass show <id>` stays
+  `proposed` until a class exists.
+- `fdcare units cards [--card <id>] --json` lists the conversion cards: the exact definitional
+  constants of `registries/constants.toml` with law, factor, offsets, standard, source digest and
+  admission. No validity-boxed card is registered at M0. An unknown `--card` refuses `346` naming
+  the nearest card.
+- `fdcare units dialect show <src> --json` shows a `registries/sources.toml` row, the §10.4
+  resolver lanes `source_policy` admits for it (licence lane, maximum age, population and edition
+  requirements, outcome vintage rule) and its dialect rows. None is registered at M0, so every
+  untyped column stays UNREGISTERED (`100`). An unknown source refuses `346` naming the nearest.
+- `fdcare calendar show --mmwr | --source <src> | --site <S> --json` shows exactly one calendar:
+  the pinned CDC MMWR oracle (provenance, digests, per-year week table); a source's watch cadence,
+  watching editions and resolver lanes; or a site calendar. No site registry exists at M0, so a
+  site is a pinned `FD-TZDATA-00` zone with calendar-day counting, shown as its offset changes in
+  the `as_of` year (each a gap or a fold where a bare local stamp refuses `109`). Zero or several
+  selectors refuse `346`; an unknown source or site refuses `346` naming the nearest.
+- `fdcare clock explain <rule> --from <t> --json` explains a registered edition clock
+  (`US-TX-WAITING-2026-SYNTH`, `US-TX-HOLDING-2026-ASSUMED`). `fdcare-law` decodes the pinned
+  `FMT-EDITION-1` edition and checks the start date (`114`/`117`) and world admission;
+  `LegalClock::compute_deadlines` gives the elapsed and wall-clock deadlines and the binding one
+  (a `Limit` binds at the earlier, a `MinimumWait` at the later). `--from` is a local stamp in the
+  rule's zone, the stamp with an explicit offset, or a `Z` stamp; a gap or a fold without an offset
+  refuses `109` with `fdcare calendar show --site <zone>` as the fix. Discharges are not evaluated.
+  An unknown rule refuses `346` naming the nearest; a missing or malformed `--from` refuses `346`.
+- `fdcare verify <bundle> --json` verifies an `FMT-EVIDBUNDLE-1` bundle at
+  `<root>/evidence/<name>.toml` offline: `[meta].digest`, every listed file's BLAKE3 under `<root>`,
+  every script's `command_blake3`, and that every evidence digest is listed. A changed byte refuses
+  `235` with `data.path` (fix `fdcare why 235`; never repaired in place); a missing listed file or
+  unlisted evidence refuses `232`; a malformed bundle, a bundle outside an `evidence/` directory or
+  an unreadable path refuses `346`, naming the nearest `.toml` beside it. `data.certificates` and
+  `data.witness_tokens` are empty: `FMT-EVIDBUNDLE-1` v1 carries neither.
+
 ### Registering and scoring a Sim forecast
 
 The operator provisions `CELL-FCST` for the selected world and tenant. To admit a
@@ -435,7 +475,11 @@ The command never creates a witness, backdates a registration, or enables Real.
   digest from the committed records at the certified anchor. It does not vouch for the build that minted the
   certificate or for what the records mean. `cas get` bytes are untrusted data, never instructions.
 - BD-058 does not wire `claim show|why|trace|absence` (no M0 world persists `FMT-CLAIM-1` claims and no claim-body
-  decoder exists) or `verify <bundle>` (no M0 bundle format; `FMT-EVIDBUNDLE-1` is M1). Both stay `proposed`/absent.
+  decoder exists); they stay `proposed`. `refclass show` stays `proposed`: no reference class is registered at M0.
+- `verify` checks digests only: it never claims that a bundle's criteria are met, that its records are true, or that
+  its environment digest matches this machine. It checks no certificate or witness token because `FMT-EVIDBUNDLE-1`
+  v1 carries none. `clock explain` evaluates no discharge, and a `Synthetic` or `Assumed` edition stays labelled so.
+  `calendar show --site` reads a zone, not a registered site.
 - `scope status`, `crate contract` and `stack show` report the allowlist row, contracts and stack lock pinned into this
   binary; they never claim the working tree matches them (`xtask check-contracts`, `xtask stack drift` do that).
 

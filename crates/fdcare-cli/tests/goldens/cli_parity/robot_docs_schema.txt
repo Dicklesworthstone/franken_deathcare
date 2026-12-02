@@ -1,4 +1,4 @@
-fdcare robot-docs schema (formats_total=63 active_verbs=31)
+fdcare robot-docs schema (formats_total=63 active_verbs=37)
 Use `fdcare robot-docs schema <FMT-ID|verb>` for full details.
 
 FROZEN/KEY M0 FORMATS:
@@ -51,6 +51,10 @@ ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
   rules show       in=fdcare.in.rules.show/1 out=FMT-ENV-1 kind=read bead=BD-308
   rules coverage   in=fdcare.in.rules.coverage/1 out=FMT-ENV-1 kind=read bead=BD-308
   rules evaluate   in=fdcare.in.rules.evaluate/1 out=FMT-ENV-1 kind=read bead=BD-308
+  refclass list    in=fdcare.in.refclass.list/1 out=FMT-ENV-1 kind=read bead=BD-058
+  units cards      in=fdcare.in.units.cards/1 out=FMT-ENV-1 kind=read bead=BD-058
+  units dialect show in=fdcare.in.units.dialect.show/1 out=FMT-ENV-1 kind=read bead=BD-058
+  calendar show    in=fdcare.in.calendar.show/1 out=FMT-ENV-1 kind=read bead=BD-058
   forecast due     in=fdcare.in.forecast.due/1 out=FMT-ENV-1 kind=read bead=BD-061
   forecast lanes   in=fdcare.in.forecast.lanes/1 out=FMT-ENV-1 kind=read bead=BD-061
   forecast resolve in=fdcare.in.forecast.resolve/1 out=FMT-ENV-1 kind=prepare bead=BD-061
@@ -58,3 +62,5 @@ ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
   cas verify       in=fdcare.in.cas.verify/1 out=FMT-ENV-1 kind=read bead=BD-058
   cert show        in=fdcare.in.cert.show/1 out=FMT-ENV-1 kind=read bead=BD-058
   replay           in=fdcare.in.replay/1 out=FMT-ENV-1 kind=read bead=BD-058
+  clock explain    in=fdcare.in.clock.explain/1 out=FMT-ENV-1 kind=explain bead=BD-058
+  verify           in=fdcare.in.verify/1 out=FMT-ENV-1 kind=read bead=BD-058

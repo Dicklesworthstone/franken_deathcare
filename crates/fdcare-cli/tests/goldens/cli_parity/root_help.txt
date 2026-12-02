@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=f79d300ffea1)
+fdcare (M0 CLI surface; verbs_digest=0ac1b28e8a5d)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -29,6 +29,10 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
   rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
+  refclass list    List the registered REFCLASS- reference classes an epsilon UU term may cite, and whether epsilon is admissible.
+  units cards      List the registered conversion cards (exact definitional constants) with their laws, sources and admission.
+  units dialect show Show a source's declared unit dialect: vintage dimensions per resolver lane and which columns stay UNREGISTERED (100).
+  calendar show    Show one calendar: the pinned MMWR week table (--mmwr), a source's release calendar (--source) or a site calendar (--site).
   forecast due     List unresolved registrations whose committed cutoff has passed.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
   forecast resolve Resolve a registered Sim forecast from an isolated authenticated source capture.
@@ -36,6 +40,8 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   cas verify       Re-verify a content-addressed object's digest, chunks and length without returning its bytes.
   cert show        Show a stored FMT-CERT-1 run certificate: inputs, build, class, kernels and output.
   replay           Re-run a stored replay certificate at its anchor; match, or 236 naming the kernels and class.
+  clock explain    Explain a registered legal clock from a start time: the elapsed and wall-clock deadlines and which one binds.
+  verify           Verify an FMT-EVIDBUNDLE-1 evidence bundle offline: every listed digest is recomputed from the bytes it names.
 
 GLOBAL OPTIONS:
   --json            Emit sealed FMT-ENV-1 JSON envelope
