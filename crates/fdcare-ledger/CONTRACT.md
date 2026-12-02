@@ -80,8 +80,12 @@
       `TapeRefusal`.
   - `fdcare-ledger::forecast` (`BD-033`, `GATE-TAPE-01 (e)`):
     - `FMT-FCST-1` (`b"FDFC"` v1) `ForecastRecord`, `FMT-WITN-1` (`b"FDWT"` v1) `WitnessTimeBound`,
-      `FMT-FASM-1` (`b"FDFA"` v1) encapsulated `ForecastAssessment` (all fields private, zero public
+      `FMT-FASM-1` (`b"FDFA"` v2) encapsulated `ForecastAssessment` (all fields private, zero public
       constructors/setters, wire decode recomputes at cut and refuses forged computed fields with `238`).
+      Derived assessment v2 gives each power, sequential and calibration measurement an explicit
+      absent/present tag; zero is a measurement, never a substitute for missing evidence. The v1
+      reader preserves legacy numeric claims and refuses them when they disagree with recomputation.
+      Registered forecast and tape formats retain their frozen versions.
     - §10.6 domain types: `SlotId`, `PrincipalKind`, `Principal`, `SegmentKey`, `WitnessReceiptId`,
       `RegistrationRule`, `CutoffRule`, `Ratio`, `LossSpan`, `ScoringRule` (`Log { min_mass }` refuses `< min_mass`
       at registration with `228`, zero post-resolution clipping), `TestRegime`, `ForecastPurpose`,
@@ -97,6 +101,17 @@
       Brier fallback for WIS/interval labels. Numeric source resolution is not yet provided by the
       categorical `source_resolver` adapter. `NullContract` checks both signs and nonnegative-wealth
       magnitude bounds for its entire lambda domain (`247`).
+    - `ForecastRegistry::open_at_anchor`, `TapeRegistry::open_at_anchor` and
+      `ForecastRegistry::assess_at_verified_cut` reconstruct authenticated historical prefixes,
+      verify every named cell and transitive dependency, and keep later captures, witnesses and
+      outcomes out of earlier assessments. A bare `AnchorRef` is accepted by `assess_at_cut` only
+      for the forecast's own registration receipt; other opaque cuts refuse `232`.
+    - Descriptive scoring reports actual proper losses, scored slots, distinct release epochs and
+      regions. Void and legacy unscored outcomes do not supply precision information. Meeting a
+      count policy never mints calibration. Power, sequential e-values and the five calibration
+      measurements remain `None` with `LaneEvidence::unavailable_evidence` diagnostics until the
+      corresponding registered, executable studies are bound to this cohort. No loss clipping,
+      assumed power/coverage, loss-as-sharpness or fabricated zero skill/value is published.
     - `LedgerGuard` (BD-037): `RegisteredBeforeCutoff` (`221`, the pre-cutoff check in `register`) and
       `SingleAuthorLane` (`226`, the author and lane checks in `score_lane_author`), in that order.
   - `fdcare-ledger::tape_faults` (`BD-037`, `GATE-TAPE-01 (f)` forecast-ledger stage): `LedgerFault` (four ids

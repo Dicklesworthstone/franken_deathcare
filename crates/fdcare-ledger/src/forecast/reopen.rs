@@ -49,12 +49,42 @@ impl ForecastRegistry {
     ) -> Result<Self, ForecastRefusal> {
         let records =
             LedgerReader::new(world).read_committed_records(store, CellId::Forecast, sink)?;
+        Self::rebuild_records(store, world, &records, None, sink)
+    }
+
+    /// Rebuild registrations, witnesses and scored outcomes visible at an authenticated
+    /// historical cut. Linked tape outcomes are reconstructed at that same cut, never
+    /// from today's tape head. All cells in the anchor must be dependency-closed.
+    pub fn open_at_anchor<S: Store>(
+        store: &mut S,
+        world: WorldKind,
+        anchor: &Anchor,
+        sink: &mut dyn TraceSink,
+    ) -> Result<Self, ForecastRefusal> {
+        anchor.encode_canonical(&mut Vec::new())?;
+        let reader = LedgerReader::new(world);
+        let records = reader.read_at_anchor(store, CellId::Forecast, anchor, sink)?;
+        for &(cell, _, _) in &anchor.0 {
+            if cell != CellId::Forecast {
+                reader.read_at_anchor(store, cell, anchor, sink)?;
+            }
+        }
+        Self::rebuild_records(store, world, &records, Some(anchor), sink)
+    }
+
+    fn rebuild_records<S: Store>(
+        store: &mut S,
+        world: WorldKind,
+        records: &[LedgerRecord],
+        anchor: Option<&Anchor>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<Self, ForecastRefusal> {
         let mut registry = Self::new(world);
         let mut tape = None;
         let mut source_assessments = BTreeMap::new();
-        for r in &records {
+        for r in records {
             match r.kind {
-                RecordKind::Registration => registry.restore_registration(store, &records, r)?,
+                RecordKind::Registration => registry.restore_registration(store, records, r)?,
                 RecordKind::Witness => {
                     let bytes = read_cas_verified(store, world, CellId::Forecast, r.body)?;
                     if bytes.starts_with(&FMT_WITN_MAGIC) {
@@ -78,9 +108,14 @@ impl ForecastRegistry {
                 RecordKind::Resolution => {
                     let tape = match &mut tape {
                         Some(t) => t,
-                        None => tape.insert(TapeRegistry::open(store, world, sink)?),
+                        None => tape.insert(match anchor {
+                            Some(anchor) => {
+                                TapeRegistry::open_at_anchor(store, world, anchor, sink)?
+                            }
+                            None => TapeRegistry::open(store, world, sink)?,
+                        }),
                     };
-                    registry.restore_outcome(store, &records, r, tape, &mut source_assessments)?;
+                    registry.restore_outcome(store, records, r, tape, &mut source_assessments)?;
                 }
                 _ => {}
             }

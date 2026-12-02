@@ -161,15 +161,17 @@ use fdcare_core::ids::{
     VintageRef, VintageSplitId, WorldKind,
 };
 use fdcare_core::kernelctl::{DeterminismClass, KernelId};
-use fdcare_core::lift::eproc::BettingEProcess;
 use fdcare_core::lift::hash::Blake3;
 use fdcare_core::refusal::{
     Locator, RaiseContext, Refusal, RefusalBasis, RefusalCatalog, RefusalCode,
 };
 use fdcare_core::time::DcInstant;
 
+mod evidence;
 mod reopen;
 mod scoring;
+
+pub use evidence::{CalibrationAssessment, LaneEvidence};
 
 use crate::cas::MetadataContract;
 use crate::ledger::{
@@ -197,8 +199,10 @@ pub const FMT_WITN_VERSION: u16 = 1;
 
 /// Canonical magic bytes for `FMT-FASM-1` wire-encoded [`ForecastAssessment`].
 pub const FMT_FASM_MAGIC: [u8; 4] = *b"FDFA";
-/// Canonical version for `FMT-FASM-1`.
-pub const FMT_FASM_VERSION: u16 = 1;
+/// Derived-assessment wire version. Version 2 distinguishes unavailable evidence from zero.
+pub const FMT_FASM_VERSION: u16 = 2;
+/// Version 1 is parsed for verification only; its numeric claims must match recomputation.
+pub const FMT_FASM_VERSION_PREV: u16 = 1;
 
 /// Scale denominator for exact parts-per-million (`1_000_000` = `1.0`).
 pub const PPM_SCALE: u32 = 1_000_000;
@@ -2531,112 +2535,6 @@ impl Eligibility {
     }
 }
 
-/// Five-field calibration assessment (`ADR-FCST-09`, plan §10.6).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CalibrationAssessment {
-    pub marginal_coverage_bps: u16,
-    pub conditional_pit_deviation_bps: u16,
-    pub sharpness_width_ppm: i64,
-    pub skill_vs_baseline_ppm: i64,
-    pub decision_value_ppm: i64,
-}
-
-impl CalibrationAssessment {
-    #[must_use]
-    pub const fn initial() -> Self {
-        Self {
-            marginal_coverage_bps: 0,
-            conditional_pit_deviation_bps: 0,
-            sharpness_width_ppm: 0,
-            skill_vs_baseline_ppm: 0,
-            decision_value_ppm: 0,
-        }
-    }
-
-    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.marginal_coverage_bps.to_le_bytes());
-        out.extend_from_slice(&self.conditional_pit_deviation_bps.to_le_bytes());
-        out.extend_from_slice(&self.sharpness_width_ppm.to_le_bytes());
-        out.extend_from_slice(&self.skill_vs_baseline_ppm.to_le_bytes());
-        out.extend_from_slice(&self.decision_value_ppm.to_le_bytes());
-    }
-
-    pub fn decode_canonical(input: &[u8]) -> Result<(Self, &[u8]), ForecastRefusal> {
-        let (marginal_coverage_bps, rest) =
-            decode_u16_le(input, "calib.marginal").map_err(map_tape_decode)?;
-        let (conditional_pit_deviation_bps, rest) =
-            decode_u16_le(rest, "calib.conditional").map_err(map_tape_decode)?;
-        let (sharpness_width_ppm, rest) =
-            decode_i64_le(rest, "calib.sharpness").map_err(map_tape_decode)?;
-        let (skill_vs_baseline_ppm, rest) =
-            decode_i64_le(rest, "calib.skill").map_err(map_tape_decode)?;
-        let (decision_value_ppm, rest) =
-            decode_i64_le(rest, "calib.decision_value").map_err(map_tape_decode)?;
-        Ok((
-            Self {
-                marginal_coverage_bps,
-                conditional_pit_deviation_bps,
-                sharpness_width_ppm,
-                skill_vs_baseline_ppm,
-                decision_value_ppm,
-            },
-            rest,
-        ))
-    }
-}
-
-/// Five-field lane evidence block (`ADR-FCST-09`, plan §10.6).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct LaneEvidence {
-    pub expected_power_bps: u16,
-    pub information_resolved_epochs: u32,
-    pub sequential_log_e_value_ppm: i64,
-    pub precision_met: bool,
-    pub calibration: CalibrationAssessment,
-}
-
-impl LaneEvidence {
-    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.expected_power_bps.to_le_bytes());
-        out.extend_from_slice(&self.information_resolved_epochs.to_le_bytes());
-        out.extend_from_slice(&self.sequential_log_e_value_ppm.to_le_bytes());
-        out.push(u8::from(self.precision_met));
-        self.calibration.encode_canonical(out);
-    }
-
-    pub fn decode_canonical(input: &[u8]) -> Result<(Self, &[u8]), ForecastRefusal> {
-        let (expected_power_bps, rest) =
-            decode_u16_le(input, "lane_evidence.power").map_err(map_tape_decode)?;
-        let (information_resolved_epochs, rest) =
-            decode_u32_le(rest, "lane_evidence.info").map_err(map_tape_decode)?;
-        let (sequential_log_e_value_ppm, rest) =
-            decode_i64_le(rest, "lane_evidence.log_e").map_err(map_tape_decode)?;
-        let (pm, rest) =
-            decode_u8_le(rest, "lane_evidence.precision_met").map_err(map_tape_decode)?;
-        let precision_met = match pm {
-            0 => false,
-            1 => true,
-            other => {
-                return Err(ForecastRefusal::NonCanonicalScalar {
-                    field: "lane_evidence.precision_met".to_string(),
-                    detail: format!("invalid boolean tag {other}"),
-                });
-            }
-        };
-        let (calibration, rest) = CalibrationAssessment::decode_canonical(rest)?;
-        Ok((
-            Self {
-                expected_power_bps,
-                information_resolved_epochs,
-                sequential_log_e_value_ppm,
-                precision_met,
-                calibration,
-            },
-            rest,
-        ))
-    }
-}
-
 /// Encapsulated forecast assessment derived strictly from a committed ledger record at a cut
 /// anchor (`INV-FCST-1`, `INV-FCST-5`, `INV-FCST-6`, refusal `238 ForgedComputedField`).
 ///
@@ -2690,7 +2588,8 @@ impl ForecastAssessment {
         self.record_digest
     }
 
-    /// Encode this assessment to canonical `FMT-FASM-1` wire bytes (`b"FDFA" || v1 || ...`).
+    /// Encode this derived assessment as `FMT-FASM-1` version 2 with explicit evidence availability.
+    /// Registered forecasts and vintage tape bytes retain their frozen versions.
     pub fn to_wire_bytes(&self) -> Result<Vec<u8>, ForecastRefusal> {
         let mut out = Vec::with_capacity(256);
         out.extend_from_slice(&FMT_FASM_MAGIC);
@@ -2717,7 +2616,7 @@ impl ForecastAssessment {
             });
         }
         let (ver, rest) = decode_u16_le(&wire[4..], "fmt_fasm_version").map_err(map_tape_decode)?;
-        if ver != FMT_FASM_VERSION {
+        if ver != FMT_FASM_VERSION && ver != FMT_FASM_VERSION_PREV {
             return Err(ForecastRefusal::NonCanonicalScalar {
                 field: "fmt_fasm_version".to_string(),
                 detail: format!("unsupported FMT-FASM-1 version {ver}"),
@@ -2732,7 +2631,11 @@ impl ForecastAssessment {
             })?;
         let (eligible, rest) = Eligibility::decode_canonical(rest)?;
         let (calibration, rest) = decode_calibration_flag(rest)?;
-        let (lane_evidence, rest) = LaneEvidence::decode_canonical(rest)?;
+        let (lane_evidence, rest) = if ver == FMT_FASM_VERSION {
+            LaneEvidence::decode_canonical(rest)?
+        } else {
+            LaneEvidence::decode_legacy(rest)?
+        };
         let (anchor_d, rest) =
             decode_digest32_le(rest, "assessment.cut_anchor").map_err(map_tape_decode)?;
         let cut_anchor = AnchorRef::from_digest(anchor_d);
@@ -2876,7 +2779,7 @@ fn decode_calibration_flag(input: &[u8]) -> Result<(CalibrationFlag, &[u8]), For
 }
 
 // ============================================================================
-// §10.6 Monitor Enum (Staleness active at M0; e-process Race wired to L-04)
+// §10.6 Monitor Enum (Staleness active at M0; statistical monitors require bound studies)
 // ============================================================================
 
 /// Mondrian conformal group monitor configuration (plan §10.6).
@@ -2888,8 +2791,8 @@ pub struct MondrianConformal {
 
 /// Monitoring family declared on forecast lanes (plan §10.6).
 ///
-/// `Monitor::Staleness` is active at M0 (`GATE-TAPE-01 (d)`); the sequential racing monitor
-/// delegates to lifted `fdcare_core::lift::eproc::BettingEProcess` (`L-04`).
+/// `Monitor::Staleness` is active at M0 (`GATE-TAPE-01 (d)`). Statistical variants describe
+/// requested monitors; a declaration alone does not execute or certify a sequential study.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Monitor {
     Coverage { target_bps: u16, window: u32 },
@@ -3000,7 +2903,9 @@ pub struct LaneScoreReport {
     pub void_slot_count: u32,
     pub distinct_clusters: u32,
     pub mean_proper_loss_ppm: i64,
-    pub sequential_log_e_value_ppm: i64,
+    /// Unavailable until an executable transform, frozen cohort, release cuts and void policy
+    /// are bound to the registered null. A descriptive loss is not sequential evidence.
+    pub sequential_log_e_value_ppm: Option<i64>,
     pub lane_evidence: LaneEvidence,
 }
 
@@ -3521,14 +3426,58 @@ impl ForecastRegistry {
         Err(err)
     }
 
-    /// Derive an encapsulated [`ForecastAssessment`] strictly from the committed ledger record
-    /// at `cut_anchor` (`INV-FCST-1`, `INV-FCST-5`, `INV-FCST-6`).
+    /// Assess the registration receipt at its own single-cell cut. An opaque digest cannot
+    /// establish a different historical state: other cuts refuse `232`. Use
+    /// [`Self::assess_at_verified_cut`] with the full anchor to include subsequent evidence.
     pub fn assess_at_cut(
         &self,
         forecast_id: &ForecastId,
         cut_anchor: AnchorRef,
         sink: &mut dyn TraceSink,
     ) -> Result<ForecastAssessment, ForecastRefusal> {
+        let committed = self.assessment_registration(forecast_id, sink)?;
+        let registration_cut = Anchor(vec![(
+            CellId::Forecast,
+            committed.reg_seq,
+            committed.reg_record_digest,
+        )])
+        .to_anchor_ref()?;
+        if registration_cut != cut_anchor {
+            let err = ForecastRefusal::Ledger(LedgerRefusal::DanglingReference {
+                cell: CellId::Forecast,
+                seq: committed.reg_seq,
+                anchor_ref: cut_anchor.to_string(),
+                detail: "opaque cut is not this registration receipt; use assess_at_verified_cut with the full authenticated anchor".into(),
+            });
+            self.emit_fcst_refusal(sink, 0, Some(committed.content_digest), &err);
+            return Err(err);
+        }
+        self.derive_assessment(forecast_id, cut_anchor, committed.reg_seq, sink)
+    }
+
+    /// Derive an assessment from the authenticated, dependency-closed ledger prefix at
+    /// `anchor` (`INV-FCST-1`, `INV-FCST-5`, `INV-FCST-6`). Reopens both forecast and tape
+    /// evidence at that cut, so later witnesses, outcomes and restatements cannot leak in.
+    /// A count policy alone never establishes calibration or sequential validity.
+    pub fn assess_at_verified_cut<S: Store>(
+        &self,
+        store: &mut S,
+        forecast_id: &ForecastId,
+        anchor: &Anchor,
+        sink: &mut dyn TraceSink,
+    ) -> Result<ForecastAssessment, ForecastRefusal> {
+        let historical = Self::open_at_anchor(store, self.world, anchor, sink)?;
+        let (cut_seq, _) = historical
+            .head
+            .expect("authenticated forecast cut has a head");
+        historical.derive_assessment(forecast_id, anchor.to_anchor_ref()?, cut_seq, sink)
+    }
+
+    fn assessment_registration(
+        &self,
+        forecast_id: &ForecastId,
+        sink: &mut dyn TraceSink,
+    ) -> Result<&CommittedForecast, ForecastRefusal> {
         let Some(committed) = self.forecasts_by_id.get(forecast_id) else {
             let err = ForecastRefusal::UnregisteredForecast {
                 target: forecast_id.as_str().to_string(),
@@ -3537,42 +3486,47 @@ impl ForecastRegistry {
             self.emit_fcst_refusal(sink, 0, None, &err);
             return Err(err);
         };
+        Ok(committed)
+    }
 
+    fn derive_assessment(
+        &self,
+        forecast_id: &ForecastId,
+        cut_anchor: AnchorRef,
+        cut_seq: u64,
+        sink: &mut dyn TraceSink,
+    ) -> Result<ForecastAssessment, ForecastRefusal> {
+        let committed = self.assessment_registration(forecast_id, sink)?;
+        let witness = committed
+            .witness_seq
+            .filter(|seq| *seq <= cut_seq)
+            .and(committed.witness.as_ref());
         let eligible = evaluate_eligibility(
             committed.record.world,
             &committed.record.purpose,
             committed.record.cutoff_rule,
             committed.record.registered_at,
             committed.recorded_upper,
-            committed.witness.as_ref(),
+            witness,
         );
 
-        let resolved_count = u32::from(self.outcomes_by_id.contains_key(forecast_id));
+        let resolved_count = u32::from(self.outcome(forecast_id).is_some_and(|outcome| {
+            outcome.fcst_resolution_seq <= cut_seq
+                && matches!(outcome.kind, ResolutionKind::First)
+                && outcome.proper_loss_ppm.is_some()
+        }));
+        let resolved_clusters = u32::from(resolved_count > 0);
         let precision_met = resolved_count >= committed.record.min_resolved_epochs_for_precision
-            && 1 >= committed.record.min_clusters_for_precision;
+            && resolved_clusters >= committed.record.min_clusters_for_precision;
 
         let calibration = match &committed.record.purpose {
             ForecastPurpose::Hindcast { split } => CalibrationFlag::HindcastOnly {
                 split: split.clone(),
             },
-            _ if eligible.is_eligible() && precision_met => CalibrationFlag::Calibrated {
-                record: CalibRecordId::mint(&format!(
-                    "calib:{}",
-                    committed.content_digest.to_hex()
-                ))
-                .expect("calib id valid"),
-                epochs: resolved_count,
-            },
             _ => CalibrationFlag::Uncalibrated,
         };
 
-        let lane_evidence = LaneEvidence {
-            expected_power_bps: 8_000,
-            information_resolved_epochs: resolved_count,
-            sequential_log_e_value_ppm: 0,
-            precision_met,
-            calibration: CalibrationAssessment::initial(),
-        };
+        let lane_evidence = LaneEvidence::descriptive(resolved_count, precision_met);
 
         sink.emit(LedgerTraceEvent {
             event: "forecast_assessed_at_cut",
@@ -3964,7 +3918,10 @@ impl ForecastRegistry {
     /// - Non-stale lane at `now` (`234 SourceStale`, no waiver!).
     /// - Witnessed & eligible (`225 UnwitnessedForGate` / `221`).
     /// - Registered precision floor met (`223 PrecisionPolicyUnmet`).
-    /// - Anytime-valid sequential e-value via lifted `fdcare_core::lift::eproc::BettingEProcess` (`L-04`).
+    ///
+    /// Returns observed proper loss and release/cluster counts. Power, sequential inference
+    /// and calibration stay explicitly unavailable until their registered, executable
+    /// studies are bound to this cohort; see [`LaneEvidence::unavailable_evidence`].
     pub fn score_lane_author(
         &self,
         tape: &TapeRegistry,
@@ -4146,34 +4103,12 @@ impl ForecastRegistry {
             return Err(err);
         }
 
-        // Compute mean proper loss and lifted `L-04` BettingEProcess log e-value.
+        // Actual proper loss is descriptive evidence, not a sequential study. A symbolic
+        // loss-transform name does not bind executable observations or a release/void schedule.
         let scored_count: u64 = by_release.values().map(|(_, count)| count).sum();
         let sum_loss: i128 = by_release.values().map(|(sum, _)| sum).sum();
         let mean_proper_loss_ppm = (sum_loss / i128::from(scored_count.max(1))) as i64;
-
-        let mut eproc = BettingEProcess::new(0.5);
-        // Observe one block per release, in committed tape order.
-        for &(sum, count) in by_release.values() {
-            let block_mean = sum as f64 / count as f64;
-            let norm = (block_mean / (4.0 * f64::from(PPM_SCALE))).clamp(0.0, 1.0);
-            eproc.observe(norm);
-        }
-        let sequential_log_e_value_ppm =
-            (eproc.log_e_value() * f64::from(PPM_SCALE)).round() as i64;
-
-        let lane_evidence = LaneEvidence {
-            expected_power_bps: 8_000,
-            information_resolved_epochs: actual_epochs,
-            sequential_log_e_value_ppm,
-            precision_met: true,
-            calibration: CalibrationAssessment {
-                marginal_coverage_bps: 9_000,
-                conditional_pit_deviation_bps: 250,
-                sharpness_width_ppm: mean_proper_loss_ppm,
-                skill_vs_baseline_ppm: 0,
-                decision_value_ppm: 0,
-            },
-        };
+        let lane_evidence = LaneEvidence::descriptive(actual_epochs, true);
 
         Ok(LaneScoreReport {
             author,
@@ -4182,7 +4117,7 @@ impl ForecastRegistry {
             void_slot_count,
             distinct_clusters: actual_clusters,
             mean_proper_loss_ppm,
-            sequential_log_e_value_ppm,
+            sequential_log_e_value_ppm: None,
             lane_evidence,
         })
     }
@@ -4406,6 +4341,8 @@ impl Blake3BoolExt for Blake3 {
 
 #[cfg(test)]
 mod tests {
+    mod assessment;
+
     use super::*;
     use crate::ledger::{InMemoryFaultStore, LedgerReader, NoopTraceSink, VecTraceSink};
     use crate::replay::{ForecastProjectionKernel, replay_at_anchor, verify_replay_match};
@@ -5447,6 +5384,17 @@ mod tests {
         assert_eq!(outcome.kind, ResolutionKind::First);
         assert!(outcome.proper_loss_ppm.is_none());
         assert!(reopened.due(now).is_empty());
+        let cut = LedgerReader::new(world)
+            .snapshot_closed_anchor(&mut store, &[CellId::Forecast, CellId::Tape], &mut sink)
+            .unwrap();
+        let assessment = reopened
+            .assess_at_verified_cut(&mut store, &registered.forecast_id, &cut, &mut sink)
+            .unwrap();
+        assert_eq!(
+            assessment.lane_evidence(),
+            LaneEvidence::descriptive(0, false)
+        );
+        assert_eq!(assessment.calibration(), &CalibrationFlag::Uncalibrated);
         assert_eq!(
             reopened
                 .score_lane_author(&tape, &[registered.forecast_id], now, monitor, &mut sink)

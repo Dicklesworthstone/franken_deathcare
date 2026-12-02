@@ -37,7 +37,7 @@ use fdcare_core::time::{DcInstant, Duration};
 
 use crate::cas::{MetadataContract, read_cas_verified};
 use crate::ledger::{
-    AppendRequest, CellId, CommittedRecord, LedgerReader, LedgerRecord, LedgerRefusal,
+    Anchor, AppendRequest, CellId, CommittedRecord, LedgerReader, LedgerRecord, LedgerRefusal,
     LedgerTraceEvent, LedgerWriter, RecordKind, RecordTime, Store, TraceSink,
 };
 use crate::replay::ReplayKernel;
@@ -1381,13 +1381,41 @@ impl TapeRegistry {
         world: WorldKind,
         sink: &mut dyn TraceSink,
     ) -> Result<Self, TapeRefusal> {
-        let mut tape = Self::new(world);
         let records = LedgerReader::new(world).read_committed_records(store, CellId::Tape, sink)?;
-        for record in &records {
+        Self::rebuild_records(store, world, &records)
+    }
+
+    /// Rebuild exactly the authenticated tape prefix in a dependency-closed historical cut.
+    /// Later captures and resolutions cannot enter this view. Every cell named by the
+    /// cut is authenticated and checked for dependency closure, including transitive links.
+    pub fn open_at_anchor<S: Store>(
+        store: &mut S,
+        world: WorldKind,
+        anchor: &Anchor,
+        sink: &mut dyn TraceSink,
+    ) -> Result<Self, TapeRefusal> {
+        anchor.encode_canonical(&mut Vec::new())?;
+        let reader = LedgerReader::new(world);
+        let records = reader.read_at_anchor(store, CellId::Tape, anchor, sink)?;
+        for &(cell, _, _) in &anchor.0 {
+            if cell != CellId::Tape {
+                reader.read_at_anchor(store, cell, anchor, sink)?;
+            }
+        }
+        Self::rebuild_records(store, world, &records)
+    }
+
+    fn rebuild_records<S: Store>(
+        store: &S,
+        world: WorldKind,
+        records: &[LedgerRecord],
+    ) -> Result<Self, TapeRefusal> {
+        let mut tape = Self::new(world);
+        for record in records {
             let digest = record.digest()?;
             if record.kind == RecordKind::TapeEntry {
                 let body = read_cas_verified(store, world, CellId::Tape, record.body)?;
-                tape.restore_record(store, record, digest, &body, &records)?;
+                tape.restore_record(store, record, digest, &body, records)?;
             }
             tape.head = Some((record.seq, digest));
         }
@@ -2615,21 +2643,39 @@ mod tests {
             monitor.evaluate_for_lane(&lane, captured, &LaneState::Live, first_stale),
             LaneState::Stale { since: first_stale }
         );
-        assert!(monitor.evaluate_for_lane(&lane, captured, &LaneState::Live, day_46).is_stale());
         assert!(
             monitor
-                .evaluate_for_lane(&lane, captured, &LaneState::Stale { since: captured }, captured)
+                .evaluate_for_lane(&lane, captured, &LaneState::Live, day_46)
+                .is_stale()
+        );
+        assert!(
+            monitor
+                .evaluate_for_lane(
+                    &lane,
+                    captured,
+                    &LaneState::Stale { since: captured },
+                    captured
+                )
                 .is_stale()
         );
         // Generic and other-lane policies retain their existing inclusive expiry.
-        assert!(monitor.evaluate(captured, &LaneState::Live, boundary).is_stale());
         assert!(
             monitor
-                .evaluate_for_lane(&Section10Lane::CpiSegd02.lane_id(), captured, &LaneState::Live, boundary)
+                .evaluate(captured, &LaneState::Live, boundary)
                 .is_stale()
         );
-        let legacy = StalenessMonitor::new(Duration::from_days(35).expect("35d"))
-            .expect("legacy monitor");
+        assert!(
+            monitor
+                .evaluate_for_lane(
+                    &Section10Lane::CpiSegd02.lane_id(),
+                    captured,
+                    &LaneState::Live,
+                    boundary
+                )
+                .is_stale()
+        );
+        let legacy =
+            StalenessMonitor::new(Duration::from_days(35).expect("35d")).expect("legacy monitor");
         let legacy_boundary = captured
             .checked_add_micros(legacy.max_age.as_micros())
             .expect("legacy boundary");
