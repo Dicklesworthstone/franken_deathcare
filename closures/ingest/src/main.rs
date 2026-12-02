@@ -13,6 +13,8 @@
 //! - `wonder-read --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt`
 //! - `snapshot --root <abs dir> --config <toml> --data <aggregate.csv> --terms <terms.txt>` (operator aggregate
 //!   capture, `fdcare_ingest::snapshot::aggregate`)
+//! - `law-snapshot --root DIR --sources REGISTRY --config CONFIG --data TEXT --terms TERMS`
+//!   (operator-provided statutory source capture; `BD-047`)
 
 #![forbid(unsafe_code)]
 
@@ -168,7 +170,8 @@ fn print_usage() {
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
            wonder-read       --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt\n\
-           snapshot          --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt"
+           snapshot          --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt\n\
+           law-snapshot      --root DIR --sources REGISTRY --config CONFIG --data TEXT --terms TERMS"
     );
 }
 
@@ -182,8 +185,10 @@ fn run_aggregate_snapshot(rest: &[String]) -> i32 {
         return 2;
     }
     for pair in rest.as_chunks::<2>().0 {
-        if !matches!(pair[0].as_str(), "--root" | "--config" | "--data" | "--terms")
-            || options.insert(pair[0].as_str(), pair[1].as_str()).is_some()
+        if !matches!(
+            pair[0].as_str(),
+            "--root" | "--config" | "--data" | "--terms"
+        ) || options.insert(pair[0].as_str(), pair[1].as_str()).is_some()
         {
             eprintln!("{AGGREGATE_USAGE}");
             return 2;
@@ -226,6 +231,7 @@ fn run(args: &[String]) -> i32 {
             0
         }
         "snapshot" => run_aggregate_snapshot(rest),
+        "law-snapshot" => fdcare_ingest::law_source::run_cli(rest),
         "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
         "wonder-read" => fdcare_ingest::wonder::run_cli(rest),
         "snapshot-live" => {

@@ -230,6 +230,54 @@
   availability and stripped aggregate declarations; the program validates the schema and pins the declaration
   to the exact content. It cannot prove arbitrary opaque identifiers contain no personal information.
 
+## Operator law-source capture
+
+```text
+fdcare-ingest law-snapshot --root /absolute/trusted/law-sources --sources registries/sources.toml --config law-source.toml --data statute.txt --terms terms.txt
+```
+
+This bounded text importer records operator-supplied statutory bytes for the law-pack change monitor.
+The selected registry row must be admitted T0 and name an HTTPS `source_url`, a positive
+`cadence_days`, and nonempty `watched_by` bindings. The importer performs no network fetch and makes
+no claim that the operator's file came from that URL. Both source and terms inputs must be valid
+UTF-8. Maximum sizes are 16 MiB source text, 1 MiB terms, 16 KiB configuration and 2 MiB registry.
+Personal-data patterns and credential markers refuse 258 before output storage is touched.
+
+The strict flat configuration contains exactly these five fields:
+
+```toml
+source_id = "tx-statute-hs-716"
+data_vintage = "2026-12-01"
+expected_terms_sha256 = "<64 lowercase hex characters of the accepted terms file>"
+terms_confirmed = true
+pii_stripped = true
+```
+
+Both declarations are mandatory. The supplied terms must match the confirmed SHA-256, and any
+later change from that source's admitted terms refuses 260 even when the operator edits the
+checksum or supplies another vintage. No new source/terms CAS blob or history entry is published
+for a refused terms change; earlier captures remain intact. The process clock supplies the capture
+instant and UTC pull date. A repeated source/lane/pull-date/vintage tuple refuses 251; later
+independent revisions require a distinct vintage or pull date.
+
+The root must be absolute with no symlink components and no group/world write access. Capture
+admission is serialized by `law-source.lock`. Staging and CAS bucket directories follow the same
+private-directory checks as aggregate capture. Successful captures append the shared native
+`FMT-VINTAGE-1` v2 manifest to `snapshot_history.jsonl` and retain its exact canonical bytes under
+`manifests/<source-id>/<manifest-digest>.jsonl`. Source and confirmed terms bytes are immutable
+objects at `cas/blake3/<first-two-hex>/<digest>`. The manifest records `OperatorProvided` provenance,
+`OperatorControlled` access, the source and terms hashes, attribution, and only the declared
+`RegulatoryRuleCuration` purpose. Export permissions are empty and resolver metadata is null.
+Rights lineage binds the exact registered source ID and URL through S0's existing source-watch
+identity digest. A current source ID cannot be redirected to another URL while reusing its stored
+history; capture refuses 251 before publishing new bytes. This binding records the declared source
+identity and does not independently prove where the operator obtained the supplied text.
+
+Set `FDCARE_LAW_SNAPSHOT_ROOT` to this native store and `FDCARE_REGISTRIES_DIR` to the matching
+registry directory when running `fdcare doctor --component law_pack --json`. Capture does not review or approve a
+law-pack edition, interpret a legal change, invalidate shadow packets, produce a binary closure
+receipt, admit a production crossing, or enable external distribution.
+
 ## Operator Aggregate Capture
 
 ```text

@@ -13,6 +13,7 @@ pub mod assetbase_core;
 pub mod assetbase_odbl;
 mod delimited;
 pub mod lanes;
+pub mod law_source;
 pub mod producer;
 pub mod snapshot;
 pub mod statcan;
@@ -21,7 +22,7 @@ pub mod wonder;
 /// `GATE-TAPE-01 (f)` planted snapshot faults, ingest stage (`BD-037`; `check-fault tape`).
 pub mod faults;
 
-/// Alias matching `registries/formats.toml` `decoder_module = "fdcare_ingest::vintage"` (FMT-VINTAGE-1, BD-009).
+/// Compatibility alias for native snapshot APIs and the re-exported shared S0 vintage codec.
 pub use snapshot as vintage;
 
 /// Alias matching `registries/formats.toml` `decoder_module = "fdcare_ingest::crossing"` (FMT-CROSS-1, BD-009).
