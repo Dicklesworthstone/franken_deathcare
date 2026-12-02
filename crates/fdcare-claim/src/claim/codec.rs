@@ -28,11 +28,9 @@
 //! leaf body's label is taken as stored; its integrity is the ledger's (content address plus the
 //! MAC'd `CELL-CLAIM` chain). A derived claim's label is the join of its parents' and is checked.
 //!
-//! Parent order: the body records parent ids sorted, and the decoder re-derives with the parents
-//! in that order. `Claim::derive` folds the confidentiality join in argument order, and the rights
-//! lineage join is commutative but not associative, so a derived claim whose parents were passed
-//! out of id order can carry a label (and id) that this decoder does not reproduce; it refuses
-//! `238` on `id`. Writers therefore derive with parents sorted by id.
+//! Parent order: the body records parent ids sorted and deduplicated, and `Claim::derive` folds
+//! every order-sensitive step (the non-associative confidentiality join among them) over its
+//! parents in that same id order, so any argument order derives the claim this decoder rebuilds.
 
 use std::collections::BTreeSet;
 
@@ -1556,19 +1554,24 @@ mod tests {
     }
 
     #[test]
-    fn a_derivation_folded_out_of_parent_id_order_does_not_re_derive() {
-        // The body records parents sorted by id and the decoder re-derives in that order. The
-        // label join's lineage hash is commutative but not associative, so a claim whose
-        // parents with distinct lineages were folded in another order carries a label the
-        // body's parent set does not reproduce: it refuses 238 rather than verifying.
+    fn every_parent_order_derives_the_same_claim_and_each_round_trips() {
+        // Three parents with distinct lineages (the pairwise lineage join is not associative),
+        // derived in all six argument orders: one id, one label, and every result re-derives.
         let (ctx, claims) = fixture();
-        let mut sorted = [&claims[0], &claims[1], &claims[2]];
-        sorted.sort_by_key(|p| p.id());
-        let reversed = [sorted[2], sorted[1], sorted[0]];
-        let out_of_order = derived(&reversed, 8_600_000.0);
-        assert_ne!(out_of_order.id(), claims[3].id());
-        let err = Claim::decode_fmt_claim_1(&out_of_order.canonical_body_bytes(), &ctx).unwrap_err();
-        assert_eq!(code(&err), (238, Some("id".to_owned())));
+        let [a, b, c] = [&claims[0], &claims[1], &claims[2]];
+        let lineages: BTreeSet<Digest32> =
+            [a, b, c].iter().map(|p| p.confidentiality().rights.lineage).collect();
+        assert_eq!(lineages.len(), 3);
+        let orders = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+        for order in orders {
+            let d = derived(&order, 8_600_000.0);
+            assert_eq!(d.id(), claims[3].id());
+            assert_eq!(d.confidentiality(), claims[3].confidentiality());
+            let decoded = Claim::decode_fmt_claim_1(&d.canonical_body_bytes(), &ctx).unwrap();
+            assert_eq!(decoded, d);
+        }
+        // A parent passed twice counts once, as the body's deduplicated parent ids record it.
+        assert_eq!(derived(&[c, a, b, a], 8_600_000.0).id(), claims[3].id());
     }
 
     #[test]

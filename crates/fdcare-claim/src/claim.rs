@@ -900,6 +900,14 @@ impl Claim {
                 "Claim::derive requires at least one parent claim",
             ));
         }
+        // Every fold below runs over the parents in id order, each once: the body records the
+        // sorted, deduplicated parent ids, and the confidentiality join is not associative (the
+        // lineage is a pairwise hash; `Excluded` keeps the first ground), nor is "first refused
+        // parent" order-free. Argument order must never reach the bytes or the id.
+        let mut by_id: Vec<&Claim> = parents.to_vec();
+        by_id.sort_by_key(|p| p.id);
+        by_id.dedup_by_key(|p| p.id);
+        let parents = by_id.as_slice();
 
         // NL-10 (`G-WORLD`): WorldKind is absorbing — Sim|Replay|Shadow|Real NEVER merge (`244` / `208`).
         for p in parents {

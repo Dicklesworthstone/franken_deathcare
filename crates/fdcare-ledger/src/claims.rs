@@ -726,8 +726,8 @@ pub fn seed_week_1_claims<S: Store>(
             -over_us / MICROS_PER_SECOND
         )
     };
-    // Parents go to `derive` in id order: the body records them sorted, the decoder re-derives
-    // in that order, and the label join's lineage hash is commutative but not associative.
+    // `derive` folds its parents in id order whatever order they arrive in; sorting here only
+    // keeps the seed's own iteration deterministic.
     let mut parents: Vec<&Claim> = leaves.iter().map(|l| &l.0).collect();
     parents.sort_by_key(|c| c.id());
     let manifests: Vec<Digest32> = lanes.iter().map(|l| l.entry.entry.manifest_digest).collect();

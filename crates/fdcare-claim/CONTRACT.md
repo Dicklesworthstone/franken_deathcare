@@ -38,9 +38,11 @@
     claims, transform `TransformSpec`, assignment records, human acts, walls; unresolved ->
     `ClaimDecodeError::Unresolved`), and rebuilds the claim through `Claim::leaf` / `Claim::derive`. Any forged
     evidence class, colour, state, confidentiality or id refuses `238` naming the field. `Projected`
-    representations and terminal-ended `ContractLife` supports are `NotInvertible`. A derived claim re-derives
-    only when its parents were derived in parent-id order: `derive` folds confidentiality in argument order and
-    the lineage join is commutative but not associative, while the body records parent ids sorted.
+    representations and terminal-ended `ContractLife` supports are `NotInvertible`.
+  - `Claim::derive` folds every order-sensitive step (the confidentiality join, whose lineage is a pairwise hash
+    and so not associative; NL-19 identification; the first refused parent; the class, colour, state and
+    epistemic meets) over its parents sorted and deduplicated by id, as the body records them. Argument order
+    never reaches a derived claim's bytes or id (BD-058).
 - **Measurands & representations (`measurand`):**
   - `MeasurandFamily` (`World`, `Contract`, `Counterfactual`, `Requirement`, `Effect`, `Scenario`),
   - `InterventionalEstimand` (private derived `Identification`, constructed only via `InterventionalEstimand::new`;
