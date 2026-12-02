@@ -19,7 +19,7 @@ format = "FMT-AIRLOCK-1"
 owner = "§29.7, §29.12"
 edit = "curated"
 milestone = "M0"
-digest = "30a6777cbdc6c47bf8f940156713a989001c29fd789b7e9b2dff4ea19c2befe1"
+digest = "d6f2304fefafcf44d7766d5340a9c6d013843cb50b938c37fbbaebe54d53e03a"
 
 [[airlock]]
 id = "airlock-fdcare-ingest"
@@ -30,11 +30,11 @@ operation = "snapshot, reconcile and assetbase builds (bin-level row)"
 component = "FD-FSQL-00"
 bin = "fdcare-ingest"
 effect_class = "Pure"
-closure = "d923897bc4558ea70a46ca53013e2e47a9afc7ad44cc205a440280f8a5fe9165"
-producer = "d923897bc4558ea70a46ca53013e2e47a9afc7ad44cc205a440280f8a5fe9165"
-sibling_trees = [{ path = "crates/fdcare-core", digest = "50a5962e8f0fdad0a38f1b97538e40ad0f6d2c9bde5644f6037bcea96aea3083" }]
-binary = "e3c1bc790efde1eb583230064691aa1066b4f8dc76c9728e4563c19cc79bc301"
-build_env = "x86_64-unknown-linux-gnu rustc-1.100.0-nightly 908501772 cc[cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0] ld[GNU ld (GNU Binutils for Ubuntu) 2.46] libc[ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43] debug locked remap-v2"
-build_hosts = ["hetzner2"]
+closure = "4ffd3c08266b863a220f7030e75f55e9cc932a331904e736d7081598c18bb97c"
+producer = "4ffd3c08266b863a220f7030e75f55e9cc932a331904e736d7081598c18bb97c"
+sibling_trees = [{ path = "crates/fdcare-core", digest = "87008f60222a3ea125e97d01b25419fb03763cdbd82e4e965ee799bb2a1548de" }]
+binary = "8ae06fac0971668563c18ef2502d09364330b561e65ec60d303f579a32b3b4ba"
+build_env = "x86_64-unknown-linux-gnu rustc-1.100.0-nightly 908501772 cc[cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0] ld[GNU ld (GNU Binutils for Ubuntu) 2.42] libc[ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39] debug locked remap-v2"
+build_hosts = ["ip-10-0-140-73"]
 budget = { stdout_max_bytes = 1048576, stderr_max_bytes = 262144, line_max_bytes = 262144, max_lines = 1024, schema = "ndjson-object", required_keys = [], cpu_ms = 60000, memory_bytes = 536870912, deadline_ms = 120000 }
 receipts = []

@@ -707,7 +707,40 @@ mod tests {
         let root = repo_root();
         let tmp = TempLogDir::new("all-index");
         let all = run_all(&root, &opts_with_dir(tmp.path())).expect("run_all");
-        assert_eq!(all.exit_code, 0, "all registered scripts must pass");
+        let failed_scripts: Vec<_> = all.outcomes.iter()
+            .filter(|outcome| outcome.effective_exit_code != 0)
+            .map(|outcome| {
+                // Keep diagnostics limited to harness metadata and bounded expected assertions.
+                // Raw child stdout, stderr, and complete JSONL logs are intentionally omitted.
+                let failed_steps: Vec<_> = outcome.steps.iter()
+                    .filter(|step| step.result == StepResult::Fail)
+                    .take(8)
+                    .map(|step| {
+                        let expectations: Vec<_> = step.assertions.iter()
+                            .filter(|assertion| !assertion.ok)
+                            .take(4)
+                            .map(|assertion| assertion.expect.to_canonical_json()
+                                .chars().take(384).collect::<String>())
+                            .collect();
+                        format!(
+                            "{}: exit={}, refusal={:?}, failed_expectations={expectations:?}",
+                            step.step, step.exit_code, step.refusal_code,
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{}: effective_exit={}, failed_steps={}/{}, golden_verified={}, first_failed_steps=[{}]",
+                    outcome.script_name, outcome.effective_exit_code,
+                    outcome.summary.failed, outcome.summary.steps, outcome.golden_verified,
+                    failed_steps.join("; "),
+                )
+            })
+            .collect();
+        assert_eq!(
+            all.exit_code, 0,
+            "all registered scripts must pass; failed script diagnostics:\n{}",
+            failed_scripts.join("\n"),
+        );
 
         let expected_names = registered_script_names();
         let observed_names: Vec<String> = all.entries.iter().map(|e| e.name.clone()).collect();

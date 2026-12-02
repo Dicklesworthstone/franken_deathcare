@@ -168,6 +168,8 @@ jobs:
           printf 'FDCARE_LAB_BIN=%s/debug/fdcare-lab\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
           printf 'FDCARE_SEALER_BIN=%s/debug/fdcare-sealer\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
           printf 'FDCARE_INGEST_BIN=%s/debug/fdcare-ingest\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+      - name: Test selected ingest artifact verification with the real binary
+        run: rch exec -- cargo test --locked -p xtask --test ingest_artifact_admission -- --test-threads=1
       - name: Test core, world, ledger and remaining integration gates
         run: rch exec -- cargo test --locked -p fdcare-core -p fdcare-world -p fdcare-ledger -p fdcare-law -p xtask -- --test-threads=1
       - name: Verify all frozen formats
