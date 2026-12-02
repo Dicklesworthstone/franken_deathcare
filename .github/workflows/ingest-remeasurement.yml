@@ -1,0 +1,147 @@
+name: Ingest binary remeasurement
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/ingest-remeasurement.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: nightly-2026-08-31
+  CARGO_BUILD_JOBS: "1"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  NO_COLOR: "1"
+
+jobs:
+  remeasure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Bind measurement to the exact source revision
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          printf 'BUILD_SSD=%s/fdcare-remeasurement\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'BIG_SCRATCH=%s/fdcare-remeasurement/scratch\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'CARGO_TARGET_DIR=%s/fdcare-remeasurement/driver-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'MEASURED_COMMIT=%s\n' "$EXPECTED_COMMIT" >> "$GITHUB_ENV"
+      - name: Install pinned Rust and rch
+        run: |
+          rustup toolchain install nightly-2026-08-31 --profile minimal
+          mkdir -p "$BUILD_SSD/rch" "$BIG_SCRATCH"
+          curl --fail --location --retry 3 --connect-timeout 20 \
+            --output "$BUILD_SSD/rch.tar.gz" \
+            https://github.com/Dicklesworthstone/remote_compilation_helper/releases/download/v2.1.37/rch-v2.1.37-x86_64-unknown-linux-gnu.tar.gz
+          printf '%s  %s\n' b5456fc28e6a738961c9631fb8dc3435270044914e7376fe828a9b398107c745 "$BUILD_SSD/rch.tar.gz" | sha256sum --check --strict
+          tar -xzf "$BUILD_SSD/rch.tar.gz" -C "$BUILD_SSD/rch"
+          printf '%s\n' "$BUILD_SSD/rch" >> "$GITHUB_PATH"
+          "$BUILD_SSD/rch/rch" --version
+      - name: Measure real source and two independently built executable paths
+        run: |
+          rch exec -- cargo run --locked -p xtask -- check-airlock --measure --alt-target > "$BUILD_SSD/measurement.json"
+      - name: Verify reproduction, producer binding and genuine stored control
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+          import tarfile
+          import tomllib
+
+          root = Path.cwd().resolve(strict=True)
+          build = Path(os.environ["BUILD_SSD"]).resolve(strict=True)
+          scratch = Path(os.environ["BIG_SCRATCH"]).resolve(strict=True)
+          facts = json.loads((build / "measurement.json").read_text())
+          if facts.get("verification_scope") != "build-measurement" or facts.get("producer_kind") != "source-fingerprint":
+              raise SystemExit("unexpected measurement scope")
+          for key in ("artifact_admission", "binary_pin_verified", "closure_receipt_verified", "independent_receipts_verified"):
+              if facts.get(key) is not False:
+                  raise SystemExit(f"measurement must not claim {key}")
+          for key in ("closure", "binary", "binary_alt_target"):
+              if not re.fullmatch(r"[0-9a-f]{64}", facts.get(key, "")):
+                  raise SystemExit(f"invalid measured {key}")
+          if facts["binary"] != facts["binary_alt_target"]:
+              raise SystemExit("two actual executable builds did not reproduce")
+          if not facts.get("build_env") or not facts.get("build_host") or facts["build_host"] == "unknown":
+              raise SystemExit("actual build environment and host are required")
+          if len(facts.get("siblings", [])) != 1 or facts["siblings"][0].get("path") != "crates/fdcare-core":
+              raise SystemExit("unexpected source sibling closure")
+          if not re.fullmatch(r"[0-9a-f]{64}", facts["siblings"][0].get("digest", "")):
+              raise SystemExit("invalid measured sibling digest")
+          control = facts["control"]
+          if control.get("exit") != 0 or control.get("lines") != 1 or control.get("stdout_bytes", 0) <= 0:
+              raise SystemExit("genuine measurement control did not succeed")
+          registry = tomllib.loads((root / "registries/airlocks.toml").read_text())
+          rows = [row for row in registry["airlock"] if row["bin"] == "fdcare-ingest" and row["status"] == "active"]
+          if len(rows) != 1:
+              raise SystemExit("expected one active ingest row")
+          for observed, bound in (
+              ("stdout_bytes", "stdout_max_bytes"),
+              ("peak_cpu_ms", "cpu_ms"),
+              ("peak_rss_bytes", "memory_bytes"),
+              ("elapsed_ms", "deadline_ms"),
+          ):
+              value = control.get(observed)
+              if not isinstance(value, int) or value < 0 or value > rows[0]["budget"][bound]:
+                  raise SystemExit(f"measured control exceeds the current {bound} budget")
+          manifests = list(scratch.glob("fdcare-airlock-*-measure-*/tape/gate/tape_gate_manifest.jsonl"))
+          if len(manifests) != 1:
+              raise SystemExit(f"expected one genuine control crossing, found {len(manifests)}")
+          manifest = manifests[0].resolve(strict=True)
+          if not manifest.is_relative_to(scratch):
+              raise SystemExit("control crossing escaped measurement scratch")
+          binary = root / "closures/ingest/target/debug/fdcare-ingest"
+          selected = binary.resolve(strict=True)
+          if binary.is_symlink() or not selected.is_relative_to(root / "closures/ingest/target"):
+              raise SystemExit("unexpected measured executable path")
+          result = subprocess.run(
+              [str(selected), "verify", "--manifest", str(manifest),
+               "--store", str(manifest.parent), "--sources", str(root / "registries/sources.toml"),
+               "--expected-producer", facts["closure"]],
+              cwd=root, env={"PATH": os.environ["PATH"]},
+              check=True, capture_output=True, timeout=120,
+          )
+          verification = json.loads(result.stdout)
+          if verification.get("ok") is not True or verification.get("command") != "verify":
+              raise SystemExit("native control verification did not succeed")
+          for key, expected in (("total_rows", 4), ("verified_blobs", 4), ("missing_lanes", 0)):
+              if verification.get(key) != expected:
+                  raise SystemExit(f"unexpected native control count {key}")
+          header = json.loads(manifest.read_text().splitlines()[0])
+          if header["contract"]["producer"] != facts["closure"]:
+              raise SystemExit("stored crossing producer differs from measured source closure")
+          destination = build / "retained"
+          destination.mkdir()
+          shutil.copy2(selected, destination / "fdcare-ingest")
+          shutil.copy2(build / "measurement.json", destination / "measurement.json")
+          shutil.copytree(manifest.parent, destination / "control-store")
+          (destination / "verification.json").write_bytes(result.stdout)
+          (destination / "source_revision.txt").write_text(os.environ["MEASURED_COMMIT"] + "\n")
+          with tarfile.open(build / "fdcare-ingest-measured.tar.gz", "x:gz") as archive:
+              for path in sorted(destination.iterdir()):
+                  archive.add(path, arcname=path.name)
+          print("INGEST_MEASUREMENT " + json.dumps(facts, sort_keys=True))
+          print("INGEST_CONTROL_VERIFICATION " + json.dumps(verification, sort_keys=True))
+          subprocess.run(["git", "diff", "--exit-code"], check=True)
+          PY
+      - name: Retain exact measured executable and source-bound evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ingest-measurement-${{ github.sha }}
+          path: ${{ env.BUILD_SSD }}/fdcare-ingest-measured.tar.gz
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
