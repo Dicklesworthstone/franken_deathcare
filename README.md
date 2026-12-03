@@ -11,25 +11,33 @@ its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and f
 uses only free government sources (Census, CDC WONDER and NCHS, Statistics Canada, BLS, state and provincial
 regulators).
 
-**Status: plan of record final; no code yet.** The plan went through four review rounds and was converted into a
-dependency graph of beads. Implementation starts at milestone M0.
+**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 46 active M0 verbs, and `xtask` verification harness are live; 3 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml`, with remaining M0 gates, format freezes, and Walking Skeleton v0 in flight).
 
-## What is in this repository
+## Workspace & implementation overview
 
 | Path | What it is |
 |---|---|
+| [`Cargo.toml`](Cargo.toml) | Cargo workspace (toolchain `nightly-2026-08-31`; `fdcare-core` also verified on stable 1.100) with 10 M0 main crates + `xtask` |
+| [`crates/fdcare-core/`](crates/fdcare-core/) | S0 std-only spine: IDs, `CountCell`, `i128` money & exact-rational units, legal clocks & MMWR/Gregorian calendars, refusal catalog, registry parsers, rights & lane × sink firewall (`GATE-TIME-01`, `GATE-UNIT-01`, `GATE-DATA-01`) |
+| [`crates/fdcare-claim/`](crates/fdcare-claim/) | Claim algebra (`FMT-CLAIM-1`), `NL-1..NL-20` monotonic provenance laws, `FMT-ENV-1` sealed envelopes, no-claim lexicon (`GATE-CLAIM-01`, `GATE-ENV-DC-01`) |
+| [`crates/fdcare-law/`](crates/fdcare-law/) | Statutory edition kernel (`FMT-EDITION-1`), Texas assumed/synthetic editions, coverage map, verifier route, source watch (`GATE-LAW-VERIFIER-00`) |
+| [`crates/fdcare-ledger/`](crates/fdcare-ledger/) | Append-only MAC-chained ledger (`FMT-LEDGER-1`), chunked CAS, anchors, witnesses, forecast registry (`FMT-FCST-1`), §10.4 vintage tape (`FMT-TAPE-1`), replay kernel (`GATE-LEDGER-01`, `GATE-ANCHOR-01`, `GATE-SCALAR-01`) |
+| [`crates/fdcare-world/`](crates/fdcare-world/) | World binding (`345`/`308`/`325`/`329`/`524`), bilateral custody chain & zero-margin schedules (`GATE-CUSTODY-00`, `KA-DC-8`), operations & known-answer kernels (`GATE-OPS-01`) |
+| [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
+| [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
+| [`crates/fdcare-gym/`](crates/fdcare-gym/) | Sim scoring domain, exploit-resistance scaffolding, scorecards (`GATE-SCORE-01`) |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (46 active M0 verbs generated/checked against `registries/verbs.toml` under `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show` |
+| [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
+| [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
+| [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |
+| [`xtask/`](xtask/) | Verification runner, shared deterministic JSONL E2E harness (`target/test-logs/*.jsonl`), parity/envelope/firewall/scope/owner-m0/evidence checkers |
 | [`COMPREHENSIVE_PLAN_FOR_FRANKEN_DEATHCARE.md`](COMPREHENSIVE_PLAN_FOR_FRANKEN_DEATHCARE.md) | The plan of record (≈ 20,700 lines, §0–§41 + Appendices A–L). **Generated: do not edit by hand.** |
 | [`planning/plan_parts/`](planning/plan_parts/) | The source of the plan: part files, `tools/` (assembler and checkers), `snapshots/` (r0, r1, r2, r4) |
 | [`planning/PLAN_SPINE.md`](planning/PLAN_SPINE.md) | The spine: shared types, crate map, refusal-code blocks |
 | [`planning/STATE.md`](planning/STATE.md) | Operator status log: what was done, when, and with which checks |
-| [`planning/reviews/`](planning/reviews/) | Review rounds R1–R4 and how each change was disposed |
-| [`planning/research/`](planning/research/) | Phase-1 study notes R1–R8 and the public-data catalog |
-| [`planning/brenner/`](planning/brenner/) | Brenner-style hypothesis passes B1–B7, cross-exams, adjudication, distillations |
-| [`planning/idea_wizard/`](planning/idea_wizard/) | Idea-wizard 30 → 5 → 15 outcomes (IW-01…IW-15) |
+| [`planning/reviews/`](planning/reviews/), [`planning/research/`](planning/research/), [`planning/brenner/`](planning/brenner/), [`planning/idea_wizard/`](planning/idea_wizard/) | Review rounds R1–R4, Phase-1 research digests R1–R8, Brenner passes, idea-wizard distillations |
 | [`MOR_CASE.md`](MOR_CASE.md), [`MOR_CLAIMS.jsonl`](MOR_CLAIMS.jsonl), [`MODES_OF_REASONING_REPORT_AND_ANALYSIS_OF_PROJECT.md`](MODES_OF_REASONING_REPORT_AND_ANALYSIS_OF_PROJECT.md), [`.mor/`](.mor/) | Modes-of-reasoning analysis: evidence case (E-ids), 128 audited claims, report, run artifacts |
-| [`planning/beads_build/`](planning/beads_build/) | Plan → beads conversion: spec, per-bead bodies, polishing marching order and logs |
-| [`.beads/issues.jsonl`](.beads/) | The beads (br, prefix `fdc`): the implementation task graph |
-| `deep-research-results-chatgpt.md`, `deep_research_prompt.md` | Pre-plan inputs (see plan §0.2 on the prompt file) |
+| [`.beads/issues.jsonl`](.beads/) | The beads (`br`, prefix `fdc`): the implementation task graph |
 
 ## The plan in one screen
 

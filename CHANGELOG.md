@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes to FrankenDeathcare are recorded here. The project is in **plan space**: no code, no tags, no
-GitHub Releases yet. Until the first code lands, the "versions" below are planning stages: review rounds, each with
-a parts snapshot, plus the bead conversion.
+All notable changes to FrankenDeathcare are recorded here. Milestone M0 implementation is actively underway on `main`
+(mirrored to `master`); no external releases or git tags exist through M4 (`ODR-07`). The planning stages (r0…r4) below
+are archived under `planning/plan_parts/snapshots/`.
 
 ## Scope and method
 
@@ -38,6 +38,7 @@ a parts snapshot, plus the bead conversion.
 | ODR-08 correction | 2026-11-29 ~17:00 | [`planning/STATE.md`][state] | The licence-rider permission gate was withdrawn (the owner is the licensor); 1,436 edges; 20,746 lines |
 | Repository | 2026-11-29 | [`6d265e8`](https://github.com/Dicklesworthstone/franken_deathcare/commit/6d265e874ae6cb9887b3a5ab7384ababaaa70987) | Private GitHub repository; README, .gitignore, this changelog |
 | Bead polish M1–M4 | 2026-11-29 evening | [`planning/beads_build/`][bb] (`polish_r1_m1*.md` … `polish_r2_m234.md`) | All milestones polished to steady state (M2–M4 round 2 changed 14 of 184); refusal-code cross-check tool reports 0 findings |
+| M0 implementation (in progress) | 2026-11-30 → 2026-12-03 | [`Cargo.toml`](Cargo.toml), [`evidence/M0.toml`](evidence/M0.toml), [`gate_records/`](gate_records/) | 10 M0 main crates + `closures/ingest` + `xtask`; 46 active M0 CLI verbs (`GATE-PARITY-DC-01` bidirectional parity); `GATE-CUSTODY-00` (zero-margin schedule, cross-site transfer conservation, fail-closed interlocks), `GATE-UNIT-01`, `GATE-OPS-01`, `GATE-CLAIM-01` (behavioral NL-13..19 + 10k multi-hop DAGs), `AUDIT-OWNER-M0`, `E2E-ORIENTATION-M0`, `E2E-WORLD-BINDING`, `e2e:forecast-register`, `e2e:statcan-stale`, `e2e:doctor-law`; 3/6 §39.2 M0 exit criteria met |
 
 ## Evidence base and analysis (2026-11-25 → 2026-11-28)
 
