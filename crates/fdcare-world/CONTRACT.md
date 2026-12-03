@@ -146,6 +146,9 @@
 - **INV-OPS-1 / INV-OPS-3 / INV-OPS-4:** No overlapping retort cycles on a single chamber; trade routing uses
   marginal consolidated costs; infeasible trade instances return an explicit `InfeasibilityWitness` (`FDCARE-REF-153`)
   rather than a synthetic cost number.
+  Initial retort warmth expires after the configured hold window measured from time zero; a first job at the
+  exact boundary remains hot. A delayed first job uses the ordinary cold-start preheat and fuel accounting,
+  without a between-cycle turnaround before the first cycle.
 - **INV-P8:** Reserved human acts are unrepresentable as agent actions.
 - **INV-P9 / ADJ-10:** Every consumer-facing byte comes exclusively from `utter` template + typed-slot rendering over
   a published GPL; no per-family price discrimination, grief targeting, or voice cloning.

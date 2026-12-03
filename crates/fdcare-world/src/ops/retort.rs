@@ -50,6 +50,7 @@ pub struct RetortConfig {
     pub hot_load_turnaround_min: u32,
     /// Maximum idle gap (minutes) after a cycle finishes during which the retort stays `Warm`;
     /// any longer idle gap lets the retort cool to `Cold` and requires another cold preheat.
+    /// An initially warm retort has the same hold window measured from time `0`.
     pub warm_hold_window_min: u32,
     /// Whether this retort can accept bariatric cases (`INV-OPS-1` / capability matching).
     pub bariatric_capable: bool,
@@ -192,6 +193,10 @@ pub fn evaluate_single_retort(
                 state = ThermalState::Cold;
             }
             clock_min = clock_min.max(earliest_after_turnaround);
+        } else if job.ready_at_min > retort.warm_hold_window_min {
+            // Initial warmth is available at time zero, not indefinitely until the first
+            // arrival. Use the ordinary cold-start path once that initial hold expires.
+            state = ThermalState::Cold;
         }
 
         let (preheat_start, cycle_start, hot_loaded, therms) = match state {
@@ -617,5 +622,89 @@ mod tests {
         assert_eq!(timeline[1].preheat_start_min, Some(255));
         assert_eq!(timeline[1].cycle_start_min, 300);
         assert_eq!(makespan, 420);
+    }
+
+    #[test]
+    fn initially_warm_retort_cools_before_delayed_first_job() {
+        let retort = RetortConfig {
+            initial_state: ThermalState::Warm,
+            ..RetortConfig::default_cold(true)
+        };
+        for ready in [61, 600] {
+            let jobs = [
+                CremationJob::standard("DELAYED", ready),
+                CremationJob::standard("NEXT", 0),
+            ];
+            let evaluated = evaluate_single_retort(0, retort, &jobs, &[0, 1]).unwrap();
+            let (makespan, therms, hot_loaded, cold_starts, timeline) = &evaluated;
+            assert_eq!(*makespan, ready + 2 * STANDARD_CYCLE_MIN);
+            assert_eq!(
+                *therms,
+                COLD_PREHEAT_THERMS + COLD_CYCLE_THERMS + WARM_CYCLE_THERMS
+            );
+            assert_eq!((*hot_loaded, *cold_starts), (1, 1));
+            assert_eq!(timeline[0].preheat_start_min, Some(ready - COLD_PREHEAT_MIN));
+            assert_eq!(timeline[0].cycle_start_min, ready);
+            assert!(!timeline[0].hot_loaded);
+            assert_eq!(timeline[1].preheat_start_min, None);
+            assert!(timeline[1].hot_loaded);
+            assert_eq!(timeline[1].cycle_start_min, timeline[0].cycle_end_min);
+            // Initial warmth has expired: exactly one preheat, just as for an initially
+            // cold retort, followed by an ordinary hot load after the completed cycle.
+            assert_eq!(
+                evaluated,
+                evaluate_single_retort(0, RetortConfig::default_cold(true), &jobs, &[0, 1])
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn initial_warmth_includes_exact_hold_boundary_and_no_first_job_turnaround() {
+        let retort = RetortConfig {
+            initial_state: ThermalState::Warm,
+            hot_load_turnaround_min: 90,
+            ..RetortConfig::default_cold(true)
+        };
+        for ready in [0, 59, 60] {
+            let jobs = [CremationJob::standard("FIRST", ready)];
+            let (makespan, therms, hot_loaded, cold_starts, timeline) =
+                evaluate_single_retort(0, retort, &jobs, &[0]).unwrap();
+            assert_eq!(makespan, ready + STANDARD_CYCLE_MIN);
+            assert_eq!(therms, WARM_CYCLE_THERMS);
+            assert_eq!((hot_loaded, cold_starts), (1, 0));
+            assert_eq!(timeline[0].preheat_start_min, None);
+            assert_eq!(timeline[0].cycle_start_min, ready);
+            assert!(timeline[0].hot_loaded);
+        }
+        let no_hold = RetortConfig {
+            warm_hold_window_min: 0,
+            ..retort
+        };
+        let jobs = [CremationJob::standard("IMMEDIATE", 0)];
+        assert_eq!(
+            evaluate_single_retort(0, no_hold, &jobs, &[0]).unwrap().1,
+            WARM_CYCLE_THERMS
+        );
+    }
+
+    #[test]
+    fn two_retort_solver_accounts_for_expired_initial_warmth() {
+        let retort = RetortConfig {
+            initial_state: ThermalState::Warm,
+            warm_hold_window_min: 0,
+            ..RetortConfig::default_cold(true)
+        };
+        // Both chambers cool before the first arrival. Only one is used, and the
+        // preheat cannot finish before minute 45 even though the job is ready at 1.
+        let jobs = [CremationJob::standard("FIRST", 1)];
+        let solution = solve_two_retort_hot_loading([retort; 2], &jobs).unwrap();
+        assert_eq!(solution.makespan_min, COLD_PREHEAT_MIN + STANDARD_CYCLE_MIN);
+        assert_eq!(solution.total_therms, COLD_PREHEAT_THERMS + COLD_CYCLE_THERMS);
+        assert_eq!(solution.cold_starts, 1);
+        assert_eq!(solution.hot_loaded_cycles, 0);
+        assert_eq!(solution.schedule.len(), 1);
+        assert_eq!(solution.schedule[0].preheat_start_min, Some(0));
+        assert_eq!(solution.schedule[0].cycle_start_min, COLD_PREHEAT_MIN);
     }
 }
