@@ -247,7 +247,7 @@ fn run_key_show_and_audit(root: &Path, fdcare_bin: &Path) -> Result<(i32, String
         .unwrap_or("");
 
     let secret = "WDK-SEALER-SECRET-999";
-    let (c_wdk, o_wdk, _) =
+    let (c_wdk, o_wdk, e_wdk) =
         invoke_fdcare(root, fdcare_bin, &["key", "show", secret], FRESH_EPOCH)?;
     let v_wdk = parse_json(o_wdk.trim()).map_err(|e| e.to_string())?;
     let wdk_code = v_wdk
@@ -257,7 +257,7 @@ fn run_key_show_and_audit(root: &Path, fdcare_bin: &Path) -> Result<(i32, String
         .and_then(|o| o.get("code"))
         .and_then(JsonValue::as_str)
         .unwrap_or("");
-    let zero_echo = !o_wdk.contains(secret);
+    let zero_echo = !o_wdk.contains(secret) && !e_wdk.contains(secret);
 
     let baseline_tape = fs::read_to_string(dir.join("tape_digest.txt")).map_err(err)?;
     let current_tape = tape_cell_digest(&dir)?;
@@ -319,10 +319,14 @@ pub fn execute_in_sandbox(
         let code = out.status.code().unwrap_or(5);
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        if code == 0
-            && let Ok(d) = tape_cell_digest(&dir)
-        {
-            let _ = fs::write(dir.join("tape_digest.txt"), format!("{d}\n"));
+        if code == 0 {
+            let d = match tape_cell_digest(&dir) {
+                Ok(d) => d,
+                Err(e) => return (5, String::new(), format!("hash CELL-TAPE after seed: {e}\n")),
+            };
+            if let Err(e) = fs::write(dir.join("tape_digest.txt"), format!("{d}\n")) {
+                return (5, String::new(), format!("write tape_digest.txt: {e}\n"));
+            }
         }
         return (code, stdout, stderr);
     }

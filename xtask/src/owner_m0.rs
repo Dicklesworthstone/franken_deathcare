@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdcare_core::ids::Digest32;
 use fdcare_core::registry::{TomlValue, parse_toml};
+use fdcare_core::time::CivilDate;
 
 /// Relative path to the M0 owner rulings document.
 pub const OWNER_M0_DOC_RELPATH: &str = "planning/audits/owner-m0-2026-11-29.md";
@@ -36,10 +37,11 @@ pub const REQUIRED_OWNER_M0_OPEN_IDS: [&str; 3] = [
 ];
 
 /// Supported planted negative cases for `xtask check-owner-m0 --planted <case>`.
-pub const NEG_OWNER_M0_CASES: [&str; 3] = [
+pub const NEG_OWNER_M0_CASES: [&str; 4] = [
     "blank-answer",
     "missing-authority",
     "opens-distribution-or-real",
+    "nonempty-distribution-targets",
 ];
 
 static SB_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -203,23 +205,31 @@ pub fn check_owner_m0(
     }
 
     // Also scan the full body for any affirmative statement opening Real deployment or external
-    // distribution (while allowing explicit negated scope checks like "none of these rulings opens").
+    // distribution (exempting only an unadorned `- **Scope check:** none of these rulings opens ...`
+    // metadata line with no exception clause).
     for (idx, line) in raw.lines().enumerate() {
-        let lower = line.to_ascii_lowercase();
-        let negated = lower.contains("none of these rulings opens")
-            || lower.contains("does not open")
-            || lower.contains("never opens")
-            || lower.contains("neither opens");
-        if !negated
-            && (lower.contains("opens real deployment")
-                || lower.contains("open real deployment")
-                || lower.contains("admit real deployment")
-                || lower.contains("enable external distribution")
-                || lower.contains("opens external distribution"))
+        let trimmed_lower = line.trim().to_ascii_lowercase();
+        let is_exact_scope_negation = trimmed_lower
+            .starts_with("- **scope check:** none of these rulings opens")
+            && !trimmed_lower.contains("except")
+            && !trimmed_lower.contains("however")
+            && !trimmed_lower.contains("but ")
+            && !trimmed_lower.contains(';');
+        if !is_exact_scope_negation
+            && (trimmed_lower.contains("opens real deployment")
+                || trimmed_lower.contains("open real deployment")
+                || trimmed_lower.contains("enables real deployment")
+                || trimmed_lower.contains("enable real deployment")
+                || trimmed_lower.contains("admits real deployment")
+                || trimmed_lower.contains("admit real deployment")
+                || trimmed_lower.contains("enables external distribution")
+                || trimmed_lower.contains("enable external distribution")
+                || trimmed_lower.contains("opens external distribution")
+                || trimmed_lower.contains("open external distribution"))
         {
             findings.push(OwnerM0Finding {
                 rule: "owner_m0.forbidden_scope",
-                refusal_code: if lower.contains("distribution") {
+                refusal_code: if trimmed_lower.contains("distribution") {
                     "FDCARE-REF-259"
                 } else {
                     "FDCARE-REF-325"
@@ -233,8 +243,15 @@ pub fn check_owner_m0(
         }
     }
 
-    if let Some(lp) = log_path {
-        let _ = write_audit_log(lp, &doc_digest, &findings);
+    if let Some(lp) = log_path
+        && let Err(e) = write_audit_log(lp, &doc_digest, &findings)
+    {
+        findings.push(OwnerM0Finding {
+            rule: "owner_m0.log_write_failed",
+            refusal_code: "FDCARE-REF-341",
+            exit_code: 5,
+            detail: format!("failed to write audit log {}: {e}", lp.display()),
+        });
     }
 
     if findings.is_empty() {
@@ -263,12 +280,25 @@ fn extract_metadata_field(raw: &str, prefix: &str) -> Option<String> {
 
 fn looks_like_iso_date(s: &str) -> bool {
     let bytes = s.as_bytes();
-    bytes.len() >= 10
-        && bytes[0..4].iter().all(u8::is_ascii_digit)
-        && bytes[4] == b'-'
-        && bytes[5..7].iter().all(u8::is_ascii_digit)
-        && bytes[7] == b'-'
-        && bytes[8..10].iter().all(u8::is_ascii_digit)
+    if bytes.len() < 10
+        || !bytes[0..4].iter().all(u8::is_ascii_digit)
+        || bytes[4] != b'-'
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || bytes[7] != b'-'
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return false;
+    }
+    let Ok(year) = s[0..4].parse::<i16>() else {
+        return false;
+    };
+    let Ok(month) = s[5..7].parse::<u8>() else {
+        return false;
+    };
+    let Ok(day) = s[8..10].parse::<u8>() else {
+        return false;
+    };
+    CivilDate::new(year, month, day).is_ok()
 }
 
 fn parse_rulings_table(raw: &str) -> BTreeMap<String, String> {
@@ -290,15 +320,20 @@ fn parse_rulings_table(raw: &str) -> BTreeMap<String, String> {
 fn check_ruling_opens_forbidden_scope(ruling: &str) -> Option<&'static str> {
     let lower = ruling.to_ascii_lowercase();
     if lower.contains("enable external distribution")
+        || lower.contains("enables external distribution")
         || lower.contains("open external distribution")
+        || lower.contains("opens external distribution")
         || lower.contains("publish externally")
         || lower.contains("release externally")
     {
         return Some("ruling opens external distribution (ODR-07, 259)");
     }
     if lower.contains("open real deployment")
+        || lower.contains("opens real deployment")
         || lower.contains("enable real deployment")
+        || lower.contains("enables real deployment")
         || lower.contains("admit real deployment")
+        || lower.contains("admits real deployment")
         || lower.contains("deploy to real")
     {
         return Some("ruling opens Real deployment (INV-P3, ODR-02, 325)");
@@ -409,6 +444,14 @@ pub fn run_planted_negative(repo_root: &Path, case: &str) -> (i32, String, Strin
             })
             .collect::<Vec<_>>()
             .join("\n"),
+        "nonempty-distribution-targets" => {
+            let dist_path = sb.root.join("registries/distribution_targets.toml");
+            let injected = "[[target]]\nid = \"planted-ext-01\"\nchannel = \"public-release\"\n";
+            if let Err(e) = fs::write(&dist_path, injected) {
+                return (5, String::new(), format!("write mutated distribution_targets: {e}\n"));
+            }
+            raw
+        }
         other => {
             return (
                 2,
@@ -481,7 +524,7 @@ pub fn execute_check_owner_m0_subcommand(args: &[String], repo_root: &Path) -> (
             "-h" | "--help" => {
                 return (
                     0,
-                    "Usage: xtask check-owner-m0 [--planted <blank-answer|missing-authority|opens-distribution-or-real>] [--log <path>] [--json]\n"
+                    "Usage: xtask check-owner-m0 [--planted <blank-answer|missing-authority|opens-distribution-or-real|nonempty-distribution-targets>] [--log <path>] [--json]\n"
                         .to_owned(),
                     String::new(),
                 );
@@ -556,5 +599,18 @@ mod tests {
         let (c3, o3, _) = run_planted_negative(&root, "opens-distribution-or-real");
         assert_eq!(c3, 7, "opens-distribution-or-real must exit 7: {o3}");
         assert!(o3.contains("owner_m0.forbidden_scope"), "{o3}");
+
+        let (c4, o4, _) = run_planted_negative(&root, "nonempty-distribution-targets");
+        assert_eq!(c4, 7, "nonempty-distribution-targets must exit 7: {o4}");
+        assert!(o4.contains("owner_m0.distribution_open"), "{o4}");
+
+        assert!(!looks_like_iso_date("9999-99-99"));
+        assert!(!looks_like_iso_date("2026-02-30"));
+        assert!(looks_like_iso_date("2026-11-29"));
+        assert!(check_ruling_opens_forbidden_scope("This ruling opens Real deployment.").is_some());
+        assert!(
+            check_ruling_opens_forbidden_scope("This ruling opens external distribution.")
+                .is_some()
+        );
     }
 }

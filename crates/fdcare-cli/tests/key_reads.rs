@@ -63,15 +63,20 @@ fn key_show_classifies_active_and_typed_handles_and_refuses_246_without_secret_e
         );
     }
 
-    // 3. Sealer-private WorldDecedentKey, salts, tag values, and raw 64-hex digests refuse 246
+    // 3. Sealer-private WorldDecedentKey, salts, tag values, and raw hex digests refuse 246
     //    (exit 3) and NEVER echo any secret/handle/salt/hex token in stdout or stderr.
-    let raw_hex_secret = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    let raw_hex_64 = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    let raw_hex_32 = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
     for (forbidden, must_not_appear) in [
         ("WDK-SEALER-999999", true),
+        ("WDK_99", true),
+        ("wdk:01", true),
         ("WorldDecedentKey", false),
         ("TAG-SECRET-42", true),
+        ("tag:internal-7", true),
         ("salt-tenant-01", true),
-        (raw_hex_secret, true),
+        (raw_hex_64, true),
+        (raw_hex_32, true),
     ] {
         let (stdout, stderr, env) = run_key_show(&["key", "show", forbidden], 3);
         assert_eq!(env.refusal().unwrap().code.as_u16(), 246);
@@ -83,7 +88,23 @@ fn key_show_classifies_active_and_typed_handles_and_refuses_246_without_secret_e
         }
     }
 
-    // 4. Missing arg and unknown handle refuse 346 (exit 2) with fix_cmd; Real refuses 325 (exit 7).
+    // 4. Empty-suffix handles, oversized/control inputs, missing arg, and unknown handle refuse 346
+    //    (exit 2); Real refuses 325 (exit 7).
+    for empty_suffix in ["TDK-", "TPK-", "S-", "SITE-", "ORIG-", "C-", "U-", "CASE-"] {
+        let (_, _, env) = run_key_show(&["key", "show", empty_suffix], 2);
+        assert_eq!(
+            env.refusal().unwrap().code.as_u16(),
+            346,
+            "empty-suffix handle '{empty_suffix}' must refuse 346"
+        );
+    }
+    let long_input = "A".repeat(200);
+    let (long_out, long_err, long_env) = run_key_show(&["key", "show", &long_input], 2);
+    assert_eq!(long_env.refusal().unwrap().code.as_u16(), 346);
+    assert!(!long_out.contains(&long_input) && !long_err.contains(&long_input));
+
+    let (_, _, ctrl_env) = run_key_show(&["key", "show", "TDK-1\n2"], 2);
+    assert_eq!(ctrl_env.refusal().unwrap().code.as_u16(), 346);
     let (_, _, missing) = run_key_show(&["key", "show"], 2);
     assert_eq!(missing.refusal().unwrap().code.as_u16(), 346);
 

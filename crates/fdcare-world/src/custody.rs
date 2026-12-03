@@ -2906,6 +2906,10 @@ pub fn check_custody_schedule(
                         ..
                     } => {
                         intake += 1;
+                        if units.contains_key(unit) {
+                            flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
+                            refusal_codes.push(121);
+                        }
                         units.insert(
                             *unit,
                             UnitTrack {
@@ -2933,25 +2937,35 @@ pub fn check_custody_schedule(
                                 refusal_codes.push(121);
                             }
                             if let Some(since) = track.ambient_since {
-                                let elapsed_micros =
-                                    at.as_micros().saturating_sub(since.as_micros());
-                                let limit_micros = i64::from(*holding_limit_hours)
-                                    .saturating_mul(MICROS_PER_HOUR);
-                                if elapsed_micros > limit_micros {
-                                    let elapsed_h = u64::try_from(elapsed_micros)
-                                        .unwrap_or(u64::MAX)
-                                        .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
-                                    ex1_body_hours = ex1_body_hours.saturating_add(elapsed_h);
+                                if at.as_micros() < since.as_micros() {
                                     flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
                                     refusal_codes.push(122);
+                                } else {
+                                    let elapsed_micros =
+                                        at.as_micros().saturating_sub(since.as_micros());
+                                    let limit_micros = i64::from(*holding_limit_hours)
+                                        .saturating_mul(MICROS_PER_HOUR);
+                                    if elapsed_micros > limit_micros {
+                                        let elapsed_h = u64::try_from(elapsed_micros)
+                                            .unwrap_or(u64::MAX)
+                                            .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
+                                        ex1_body_hours = ex1_body_hours.saturating_add(elapsed_h);
+                                        flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
+                                        refusal_codes.push(122);
+                                    }
                                 }
                             }
                             track.refrigerated = to_location.refrigerated;
+                            // Moving between two unrefrigerated locations MUST NOT reset the
+                            // ambient holding clock; only refrigeration clears `ambient_since`.
                             track.ambient_since = if to_location.refrigerated {
                                 None
                             } else {
-                                Some(*at)
+                                Some(track.ambient_since.unwrap_or(*at))
                             };
+                        } else {
+                            flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
+                            refusal_codes.push(121);
                         }
                     }
                     CustodyEvent::ReleaseToDisposition {
@@ -2968,19 +2982,27 @@ pub fn check_custody_schedule(
                                 refusal_codes.push(121);
                             }
                             if let Some(since) = track.ambient_since {
-                                let elapsed_micros =
-                                    at.as_micros().saturating_sub(since.as_micros());
-                                let limit_micros = i64::from(*holding_limit_hours)
-                                    .saturating_mul(MICROS_PER_HOUR);
-                                if elapsed_micros > limit_micros {
-                                    let elapsed_h = u64::try_from(elapsed_micros)
-                                        .unwrap_or(u64::MAX)
-                                        .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
-                                    ex1_body_hours = ex1_body_hours.saturating_add(elapsed_h);
+                                if at.as_micros() < since.as_micros() {
                                     flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
                                     refusal_codes.push(122);
+                                } else {
+                                    let elapsed_micros =
+                                        at.as_micros().saturating_sub(since.as_micros());
+                                    let limit_micros = i64::from(*holding_limit_hours)
+                                        .saturating_mul(MICROS_PER_HOUR);
+                                    if elapsed_micros > limit_micros {
+                                        let elapsed_h = u64::try_from(elapsed_micros)
+                                            .unwrap_or(u64::MAX)
+                                            .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
+                                        ex1_body_hours = ex1_body_hours.saturating_add(elapsed_h);
+                                        flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
+                                        refusal_codes.push(122);
+                                    }
                                 }
                             }
+                        } else {
+                            flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
+                            refusal_codes.push(121);
                         }
                     }
                     _ => {}
@@ -4189,5 +4211,207 @@ mod tests {
         assert_eq!(fault.law, "F-DC-1");
         assert_eq!(fault.residual, -1);
         assert_eq!(fault.refusal_code, 120);
+    }
+
+    #[test]
+    fn schedule_checker_catches_ambient_move_clock_reset_backwards_time_and_unknown_unit() {
+        use crate::registers::ScheduleDayEvents;
+
+        let t0 = DcInstant::from_micros(1_700_000_000_000_000);
+        let amb_a = sample_loc(1, 1, false);
+        let amb_b = sample_loc(1, 2, false);
+        let refrig = sample_loc(1, 3, true);
+        let unit = RemainsUnitId::mint(701);
+        let dec = sample_decedent(70);
+        let case_id = ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(701));
+        let tag = sample_tag(70);
+        let holder = sample_role("licensed_director");
+        let mut sink = VecCustodyTraceSink::new();
+
+        // 1. Ambient -> ambient move at +20h MUST NOT reset ambient_since; moving to refrig at +25h
+        //    has total ambient dwell 25h > 24h and MUST trigger ClockBreach (122).
+        let amb_move_sched = CustodyCounterexampleSchedule {
+            id: CounterexampleScheduleId::S1Ambient30hBreach,
+            days: vec![ScheduleDayEvents {
+                day: 0,
+                events: vec![
+                    RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                        event_id: LineageEventId::mint(701),
+                        unit,
+                        decedent: dec,
+                        provider_case: case_id,
+                        form: RemainsForm::Body,
+                        tag,
+                        holder: holder.clone(),
+                        location: amb_a,
+                        destination_digest: Some(Digest32::blake3(b"DEST-701")),
+                        stage1_act_ref: Digest32::blake3(b"ACT-701"),
+                        at: t0,
+                    }),
+                    RegisterPayload::Custody(CustodyEvent::MoveStorage {
+                        unit,
+                        tag,
+                        holder: holder.clone(),
+                        to_location: amb_b,
+                        holding_limit_hours: 24,
+                        at: DcInstant::from_micros(t0.as_micros() + 20 * MICROS_PER_HOUR),
+                    }),
+                    RegisterPayload::Custody(CustodyEvent::MoveStorage {
+                        unit,
+                        tag,
+                        holder: holder.clone(),
+                        to_location: refrig,
+                        holding_limit_hours: 24,
+                        at: DcInstant::from_micros(t0.as_micros() + 25 * MICROS_PER_HOUR),
+                    }),
+                ],
+            }],
+        };
+        let v_amb = check_custody_schedule(&amb_move_sched, &mut sink);
+        assert!(!v_amb.passed, "ambient->ambient move must not reset holding clock");
+        assert!(v_amb.flagged_discrepancies.contains(&DiscrepancyKind::ClockBreach));
+        assert!(v_amb.refusal_codes.contains(&122));
+        assert_eq!(v_amb.ex1_body_hours, 25);
+
+        // 2. Backwards timestamp (MoveStorage.at < IntakeUnit.at) MUST trigger ClockBreach (122).
+        let backwards_sched = CustodyCounterexampleSchedule {
+            id: CounterexampleScheduleId::S1Ambient30hBreach,
+            days: vec![ScheduleDayEvents {
+                day: 0,
+                events: vec![
+                    RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                        event_id: LineageEventId::mint(702),
+                        unit,
+                        decedent: dec,
+                        provider_case: case_id,
+                        form: RemainsForm::Body,
+                        tag,
+                        holder: holder.clone(),
+                        location: amb_a,
+                        destination_digest: Some(Digest32::blake3(b"DEST-702")),
+                        stage1_act_ref: Digest32::blake3(b"ACT-702"),
+                        at: t0,
+                    }),
+                    RegisterPayload::Custody(CustodyEvent::MoveStorage {
+                        unit,
+                        tag,
+                        holder: holder.clone(),
+                        to_location: refrig,
+                        holding_limit_hours: 24,
+                        at: DcInstant::from_micros(t0.as_micros() - 1),
+                    }),
+                ],
+            }],
+        };
+        let v_back = check_custody_schedule(&backwards_sched, &mut sink);
+        assert!(!v_back.passed, "backwards timestamp must fail schedule check");
+        assert!(v_back.flagged_discrepancies.contains(&DiscrepancyKind::ClockBreach));
+        assert!(v_back.refusal_codes.contains(&122));
+
+        // 3. Unknown unit in ReleaseToDisposition MUST trigger IdentityMismatch (121).
+        let unknown_sched = CustodyCounterexampleSchedule {
+            id: CounterexampleScheduleId::S2TokenSwap,
+            days: vec![ScheduleDayEvents {
+                day: 0,
+                events: vec![RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+                    unit: RemainsUnitId::mint(9999),
+                    tag,
+                    to_role: sample_role("authorizing_agent"),
+                    destination_digest: Digest32::blake3(b"DEST-9999"),
+                    release_act_ref: Digest32::blake3(b"REL-9999"),
+                    holding_limit_hours: 24,
+                    at: t0,
+                })],
+            }],
+        };
+        let v_unk = check_custody_schedule(&unknown_sched, &mut sink);
+        assert!(!v_unk.passed, "releasing an unknown unit must fail schedule check");
+        assert!(v_unk.flagged_discrepancies.contains(&DiscrepancyKind::IdentityMismatch));
+        assert!(v_unk.refusal_codes.contains(&121));
+    }
+
+    #[test]
+    fn cross_site_transfer_then_release_and_consume_preserve_zero_residual_conservation() {
+        let mut ledger = BilateralCustodyLedger::new();
+        let mut sink = VecCustodyTraceSink::new();
+        let site_a = SiteId::mint(11);
+        let site_b = SiteId::mint(22);
+        let loc_a = sample_loc(11, 1, true);
+        let loc_b = sample_loc(22, 1, true);
+        let giver = sample_role("licensed_director");
+        let receiver = sample_role("crematory_operator");
+        let t0 = DcInstant::from_micros(1_700_000_000_000_000);
+        let t1 = DcInstant::from_micros(t0.as_micros() + MICROS_PER_HOUR);
+        let t2 = DcInstant::from_micros(t1.as_micros() + MICROS_PER_HOUR);
+        let t_win = DcInstant::from_micros(t1.as_micros() + 4 * MICROS_PER_HOUR);
+
+        for (idx, do_release) in [(801_u64, true), (802_u64, false)] {
+            let unit = RemainsUnitId::mint(idx);
+            let tag = sample_tag(idx as u8);
+            let occ = OccurrenceId::mint(9000 + idx);
+            ledger
+                .intake_unit(
+                    unit,
+                    sample_decedent(idx as u8),
+                    ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(idx)),
+                    RemainsForm::Body,
+                    tag,
+                    giver.clone(),
+                    loc_a,
+                    t0,
+                    &mut sink,
+                )
+                .expect("intake at A");
+            let give = GiveLegEvidence::new_signed(
+                unit,
+                occ,
+                giver.clone(),
+                receiver.clone(),
+                tag,
+                loc_a,
+                t1,
+                t_win,
+            );
+            let receive = ReceiveLegEvidence::new_signed(
+                unit,
+                occ,
+                giver.clone(),
+                receiver.clone(),
+                tag,
+                loc_b,
+                t2,
+                give.leg_digest,
+            );
+            ledger
+                .apply_two_leg_transfer(BilateralLegPair { give, receive }, &mut sink)
+                .expect("transfer A -> B");
+            if do_release {
+                ledger
+                    .release_unit(
+                        unit,
+                        tag,
+                        sample_role("authorizing_agent"),
+                        Digest32::blake3(b"FINAL-REL"),
+                        &mut sink,
+                    )
+                    .expect("release at B");
+            } else {
+                ledger
+                    .consume_unit(unit, LineageEventId::mint(9802), &mut sink)
+                    .expect("consume at B");
+            }
+        }
+
+        let rec_a = ledger
+            .audit_conservation(site_a, None, &mut sink)
+            .expect("site A conservation passes");
+        assert_eq!(rec_a.active_units, 0);
+        assert_eq!(rec_a.residual, 0);
+
+        let rec_b = ledger
+            .audit_conservation(site_b, None, &mut sink)
+            .expect("site B conservation passes after release + consume");
+        assert_eq!(rec_b.active_units, 0);
+        assert_eq!(rec_b.residual, 0);
     }
 }

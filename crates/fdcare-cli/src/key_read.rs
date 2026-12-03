@@ -186,7 +186,7 @@ fn execute(
         }));
     }
 
-    // Reject sealer-private world keys, salts, tag values, and raw 64-hex digests with 246
+    // Reject sealer-private world keys, salts, tag values, and raw hex digests with 246
     // (`KeySpaceMismatch`) without echoing the sensitive token into any output or trace field.
     if is_forbidden_secret_or_sealer_key(raw_target) {
         return Err(Box::new(Refuse {
@@ -194,6 +194,20 @@ fn execute(
             detail: "sealer-private WorldDecedentKey, salts, and raw tag values never leave the sealer boundary (INV-ID-2, §9.5); inspect public key-space metadata instead".to_owned(),
             fix: Some(fdcare_cmd("key show", vec!["TenantDecedentKey".to_owned()])),
             extra: Some(("forbidden_key_space", JsonValue::Str("WorldSealer".to_owned()))),
+        }));
+    }
+
+    if raw_target.len() > MAX_KEY_TARGET_LEN
+        || !raw_target.is_ascii()
+        || raw_target.bytes().any(|b| b.is_ascii_control())
+    {
+        return Err(Box::new(Refuse {
+            code: 346,
+            detail: format!(
+                "invalid <id>: must be printable ASCII of at most {MAX_KEY_TARGET_LEN} bytes"
+            ),
+            fix: Some(fdcare_cmd("key show", vec!["active".to_owned()])),
+            extra: None,
         }));
     }
 
@@ -314,10 +328,17 @@ fn execute(
     })
 }
 
+const MAX_KEY_TARGET_LEN: usize = 128;
+
 fn is_forbidden_secret_or_sealer_key(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
-    if lower.starts_with("wdk-")
+    if lower == "wdk"
+        || lower.starts_with("wdk-")
+        || lower.starts_with("wdk_")
+        || lower.starts_with("wdk:")
         || lower.starts_with("tag-")
+        || lower.starts_with("tag_")
+        || lower.starts_with("tag:")
         || lower.starts_with("salt")
         || lower.contains("worlddecedent")
         || lower.contains("world_decedent")
@@ -330,8 +351,14 @@ fn is_forbidden_secret_or_sealer_key(raw: &str) -> bool {
     {
         return true;
     }
-    // Any 64-character hex string may be a raw salt, tag digest, or key byte dump.
-    raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit())
+    // Any 32-, 64-, or 128-character pure hex string may be a raw salt, tag digest, or key dump.
+    matches!(raw.len(), 32 | 64 | 128) && raw.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn has_nonempty_suffix(raw: &str, prefixes: &[&str]) -> bool {
+    prefixes
+        .iter()
+        .any(|p| raw.strip_prefix(p).is_some_and(|rest| !rest.is_empty()))
 }
 
 fn classify_handle_or_space(raw: &str) -> Option<ClassifiedSpace> {
@@ -348,17 +375,13 @@ fn classify_handle_or_space(raw: &str) -> Option<ClassifiedSpace> {
     {
         return None;
     }
-    if raw.starts_with("TDK-") && raw.len() > 4 {
+    if has_nonempty_suffix(raw, &["TDK-"]) {
         Some(ClassifiedSpace::TenantDecedent)
-    } else if raw.starts_with("TPK-") && raw.len() > 4 {
+    } else if has_nonempty_suffix(raw, &["TPK-"]) {
         Some(ClassifiedSpace::TenantParty)
-    } else if (raw.starts_with("S-") || raw.starts_with("SITE-") || raw.starts_with("ORIG-"))
-        && raw.len() > 2
-    {
+    } else if has_nonempty_suffix(raw, &["S-", "SITE-", "ORIG-"]) {
         Some(ClassifiedSpace::AtlasOpaque)
-    } else if (raw.starts_with("C-") || raw.starts_with("U-") || raw.starts_with("CASE-"))
-        && raw.len() > 2
-    {
+    } else if has_nonempty_suffix(raw, &["C-", "U-", "CASE-"]) {
         Some(ClassifiedSpace::RegisterId)
     } else {
         None

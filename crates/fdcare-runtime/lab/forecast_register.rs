@@ -13,7 +13,7 @@
 //!   forecast resolved against that capture, and a second unresolved prospective registration so
 //!   `e2e:statcan-stale` can advance the synthetic clock past the 45-day threshold (`Stale` exit 4,
 //!   scoring refused `234`, registrations render `Stale` with `n_eff = 0`).
-//! - `--statcan-stale-release <dir>`: appends a fresh StatCan `13-10-0768` capture (`T1 = 12_600_000s`,
+//! - `--statcan-stale-release <dir>`: appends a fresh StatCan `13-10-0768` capture (`T1 = 12_660_800s`,
 //!   cube end vintage `statcan-cube-2026-05-02`) to an existing `statcan-stale` partition so the
 //!   lane transitions cleanly back to `Live` (exit 0) without rewriting prior entries (`INV-TAPE-1`).
 
@@ -100,7 +100,11 @@ fn make_record(spec: RecordSpec<'_>) -> Result<ForecastRecord, String> {
             horizon_days: 30,
             author: spec.author,
         },
-        measurand: MeasurandId::mint("deaths.provisional.residence").map_err(err)?,
+        measurand: MeasurandId::mint(match spec.lane {
+            Section10Lane::StatCan13100768 => "deaths.statcan.weekly",
+            _ => "deaths.provisional.residence",
+        })
+        .map_err(err)?,
         world: WorldKind::Sim,
         purpose: spec.purpose,
         test_regime: TestRegime::SequentialEProcess,

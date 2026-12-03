@@ -73,13 +73,14 @@ fn cli_check_owner_m0_passes_and_writes_decision_log() {
 }
 
 #[test]
-fn cli_check_owner_m0_refuses_all_three_planted_negatives() {
+fn cli_check_owner_m0_refuses_all_four_planted_negatives() {
     for case in NEG_OWNER_M0_CASES {
         let (code, stdout, stderr) = run_xtask(&["check-owner-m0", "--planted", case]);
         let (want_exit, want_code, want_rule) = match case {
             "blank-answer" => (8, "FDCARE-REF-526", "owner_m0.blank_ruling"),
             "missing-authority" => (8, "FDCARE-REF-526", "owner_m0.missing_authority"),
             "opens-distribution-or-real" => (7, "FDCARE-REF-259", "owner_m0.forbidden_scope"),
+            "nonempty-distribution-targets" => (7, "FDCARE-REF-259", "owner_m0.distribution_open"),
             other => panic!("unexpected planted case {other}"),
         };
         assert_eq!(
