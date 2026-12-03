@@ -555,6 +555,131 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
     parsed
 }
 
+fn flag_takes_value(flag: &str, verb_name: &str) -> bool {
+    if flag == "--card" && verb_name == "claim show" {
+        return false;
+    }
+    LAW_VALUE_FLAGS.contains(&flag)
+        || READ_VALUE_FLAGS.contains(&flag)
+        || FORECAST_VALUE_FLAGS.contains(&flag)
+        || matches!(
+            flag,
+            "--world"
+                | "--cell"
+                | "--source"
+                | "--component"
+                | "--remote"
+                | "--limit"
+                | "--cursor"
+                | "--focus"
+                | "--count"
+        )
+}
+
+/// Build a runnable non-mutating `fix_cmd` for a 346 unknown-flag refusal (`fdc-n7lk`, §28.7).
+///
+/// Rewrites the mistyped flag in-place while preserving valid sibling flags, positional args, and
+/// any value attached to or following a value-taking flag. When a value-taking suggestion has no
+/// value in `args` (and no safe env value for `--world`), falls back to `<verb> --help` so the
+/// suggested command never refuses `346` again.
+fn build_unknown_flag_fix_cmd(
+    raw_args: &[String],
+    row: &VerbRow,
+    matched_alias: Option<&str>,
+    bad: &str,
+    suggestion: &str,
+    cli_env: &CliEnv,
+) -> CommandTemplate {
+    let verb_words: Vec<&str> = matched_alias
+        .unwrap_or(&row.name)
+        .split_whitespace()
+        .collect();
+    let needs_value = flag_takes_value(suggestion, &row.name);
+    let mut fix_argv = Vec::with_capacity(raw_args.len() + 1);
+    let mut seen_verb_words = 0usize;
+    let mut after_double_dash = false;
+    let mut replaced_once = false;
+    let mut carried_value = false;
+    let mut i = 0usize;
+
+    while i < raw_args.len() {
+        let token = raw_args[i].as_str();
+        if after_double_dash {
+            fix_argv.push(token.to_owned());
+            i += 1;
+            continue;
+        }
+        if token == "--" {
+            after_double_dash = true;
+            fix_argv.push("--".to_owned());
+            i += 1;
+            continue;
+        }
+        let (tok_flag, tok_attached) = token
+            .split_once('=')
+            .map_or((token, None), |(k, v)| (k, Some(v)));
+
+        if !replaced_once && tok_flag == bad {
+            replaced_once = true;
+            fix_argv.push(suggestion.to_owned());
+            if needs_value {
+                if let Some(val) = tok_attached.filter(|v| !v.is_empty()) {
+                    fix_argv.push(val.to_owned());
+                    carried_value = true;
+                } else if let Some(next) = raw_args.get(i + 1).map(String::as_str)
+                    && !next.starts_with('-')
+                    && (seen_verb_words >= verb_words.len() || next != verb_words[seen_verb_words])
+                {
+                    fix_argv.push(next.to_owned());
+                    carried_value = true;
+                    i += 1;
+                } else if suggestion == "--world"
+                    && let Some(env_world) = cli_env
+                        .get("FDCARE_WORLD")
+                        .or_else(|| cli_env.get("FDCARE_WORLD_ID"))
+                        .filter(|w| !w.is_empty() && !is_real_world(w) && !w.starts_with("real:"))
+                {
+                    fix_argv.push(env_world.to_owned());
+                    carried_value = true;
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        if token.starts_with('-') {
+            // Omit `--json` from fix_argv unless the suggestion itself is `--json` (already pushed).
+            if token == "--json" {
+                i += 1;
+                continue;
+            }
+            fix_argv.push(token.to_owned());
+            if tok_attached.is_none()
+                && flag_takes_value(tok_flag, &row.name)
+                && let Some(val) = raw_args.get(i + 1)
+            {
+                fix_argv.push(val.clone());
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        if seen_verb_words < verb_words.len() && token == verb_words[seen_verb_words] {
+            seen_verb_words += 1;
+        } else {
+            fix_argv.push(token.to_owned());
+        }
+        i += 1;
+    }
+
+    if needs_value && !carried_value {
+        return fdcare_cmd(&row.name, vec!["--help".to_owned()]);
+    }
+    fdcare_cmd(&row.name, fix_argv)
+}
+
 fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) -> CliResult {
     let mut parsed = parse_raw_args(args);
     let as_of = cli_env.as_of_timestamp();
@@ -666,18 +791,21 @@ fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) ->
                     valid_flags,
                 } = regs.verbs.validate_flag(Some(row), flag)
                 {
-                    let mut fix_argv = rest.clone();
                     let (fix_cmd, detail) = match suggestion {
-                        Some(s) => {
-                            fix_argv.push(s.clone());
-                            (
-                                fdcare_cmd(&row.name, fix_argv),
-                                format!(
-                                    "unknown flag '{bad}' for verb '{}'; did you mean `{s}`?",
-                                    row.name
-                                ),
-                            )
-                        }
+                        Some(s) => (
+                            build_unknown_flag_fix_cmd(
+                                args,
+                                row,
+                                matched_alias.as_deref(),
+                                &bad,
+                                &s,
+                                cli_env,
+                            ),
+                            format!(
+                                "unknown flag '{bad}' for verb '{}'; did you mean `{s}`?",
+                                row.name
+                            ),
+                        ),
                         None => (
                             fdcare_cmd("robot-docs", vec!["schema".to_owned(), row.name.clone()]),
                             format!(

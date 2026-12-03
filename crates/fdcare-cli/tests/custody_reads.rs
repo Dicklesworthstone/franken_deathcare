@@ -373,10 +373,67 @@ fn custody_reads_show_the_s0_registers_and_refuse_without_writing() {
             Some("cooler-bay".to_owned())
         )
     );
-    let (_, flag) = call(&world, &["ops", "snapshot", "--wrld"], 2);
-    let (fix_verb, fix_argv, _) = refusal(&flag, 346);
-    assert_eq!(fix_verb, "ops snapshot");
-    assert!(fix_argv.contains(&"--world".to_owned()));
+    // Unknown flag fixes (fdc-n7lk): value-taking flags carry their value so `fix_cmd` runs!
+    for bad_args in [
+        vec!["ops", "snapshot", "--wrld", WORLD],
+        vec!["ops", "snapshot", "--wrld=sim:W-custody"],
+        vec!["ops", "snapshot", "--wrld"],
+        vec!["ops", "capacity", "show", "--site", "S-10", "--clas", "cooler-bay"],
+    ] {
+        let (_, flag_env) = call(&world, &bad_args, 2);
+        let (fix_verb, fix_argv, _) = refusal(&flag_env, 346);
+        let mut replay_args: Vec<String> = fix_verb
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        replay_args.extend(fix_argv.iter().cloned());
+        let replay_refs: Vec<&str> = replay_args.iter().map(String::as_str).collect();
+        if bad_args[0] == "ops" && bad_args[1] == "snapshot" {
+            assert_eq!(fix_verb, "ops snapshot");
+            assert_eq!(fix_argv, vec!["--world".to_owned(), WORLD.to_owned()]);
+        } else {
+            assert_eq!(fix_verb, "ops capacity show");
+            assert_eq!(
+                fix_argv,
+                vec![
+                    "--site".to_owned(),
+                    "S-10".to_owned(),
+                    "--class".to_owned(),
+                    "cooler-bay".to_owned()
+                ]
+            );
+        }
+        // Executing the returned fix_cmd MUST succeed (exit 0, never 346 again).
+        let _ = call(&world, &replay_refs, 0);
+    }
+
+    // Without FDCARE_WORLD or an inline value, `--wrld` falls back to runnable `--help` (exit 0).
+    let no_val_out = Command::new(env!("CARGO_BIN_EXE_fdcare"))
+        .env_clear()
+        .env("SOURCE_DATE_EPOCH", EPOCH)
+        .args(["ops", "snapshot", "--wrld", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(no_val_out.status.code(), Some(2));
+    let no_val_env = Envelope::decode_and_verify(
+        std::str::from_utf8(&no_val_out.stdout).unwrap().trim(),
+        &VerifyOptions {
+            require_certificate: true,
+            ..VerifyOptions::default()
+        },
+    )
+    .unwrap();
+    let (nv_verb, nv_argv, _) = refusal(&no_val_env, 346);
+    assert_eq!(nv_verb, "ops snapshot");
+    assert_eq!(nv_argv, vec!["--help".to_owned()]);
+    let nv_run = Command::new(env!("CARGO_BIN_EXE_fdcare"))
+        .env_clear()
+        .env("SOURCE_DATE_EPOCH", EPOCH)
+        .args(["ops", "snapshot", "--help"])
+        .output()
+        .unwrap();
+    assert_eq!(nv_run.status.code(), Some(0));
+
     let (_, missing) = call(&world, &["case", "show"], 2);
     assert_eq!(refusal(&missing, 346).0, "ops snapshot");
 

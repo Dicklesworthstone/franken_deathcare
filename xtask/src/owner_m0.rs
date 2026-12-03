@@ -281,6 +281,7 @@ fn extract_metadata_field(raw: &str, prefix: &str) -> Option<String> {
 fn looks_like_iso_date(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.len() < 10
+        || (bytes.len() > 10 && !bytes[10].is_ascii_whitespace() && bytes[10] != b'(')
         || !bytes[0..4].iter().all(u8::is_ascii_digit)
         || bytes[4] != b'-'
         || !bytes[5..7].iter().all(u8::is_ascii_digit)
@@ -606,7 +607,9 @@ mod tests {
 
         assert!(!looks_like_iso_date("9999-99-99"));
         assert!(!looks_like_iso_date("2026-02-30"));
+        assert!(!looks_like_iso_date("2026-11-299"));
         assert!(looks_like_iso_date("2026-11-29"));
+        assert!(looks_like_iso_date("2026-11-29 (EST)"));
         assert!(check_ruling_opens_forbidden_scope("This ruling opens Real deployment.").is_some());
         assert!(
             check_ruling_opens_forbidden_scope("This ruling opens external distribution.")

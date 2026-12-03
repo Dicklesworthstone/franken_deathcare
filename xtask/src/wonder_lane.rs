@@ -99,8 +99,8 @@ fn seed_fixtures(dir: &Path, repo_root: &Path) -> Result<(i32, String, String), 
     )
     .map_err(err)?;
 
-    // v1 residence: Observed(12), Suppressed{0,9} + Withheld pop, Observed(0), Missing, Observed(10)
-    // Wait: omit 01005 in v1 so v2 can exercise NewlyPublished, while 01009 exercises Missing!
+    // v1 residence: Observed(12) on 01001, Suppressed{0,9} + Withheld pop on 01003,
+    // Observed(0) on 01007, Missing on 01009; 01005 is omitted so v2 exercises NewlyPublished.
     let rows_v1 = [
         row("01001", "12", "100,000", "Unreliable"),
         row("01003", "Suppressed", "Suppressed", "Suppressed"),
@@ -239,27 +239,60 @@ fn run_read_residence(bin: &Path, dir: &Path) -> Result<(i32, String, String), S
         == Some(false);
     let permutation_invariant = !d1.is_empty() && d1 == d2;
 
-    // Verify exact cell typing across the 4 rows (sorted by county_fips).
-    let rows_joined = lines1[1..].join("\n");
-    let has_observed_zero = rows_joined.contains("\"county_fips\":\"01007\"")
-        && rows_joined.contains("\"deaths\":{\"kind\":\"observed\",\"value\":\"0\"}");
-    let has_suppressed_0_9 = rows_joined.contains("\"county_fips\":\"01003\"")
-        && rows_joined.contains("\"deaths\":{\"kind\":\"suppressed\",\"lo\":\"0\",\"hi\":\"9\"}");
-    let has_withheld_pop = rows_joined.contains("\"population\":{\"kind\":\"withheld\"}");
-    let has_missing = rows_joined.contains("\"county_fips\":\"01009\"")
-        && rows_joined.contains("\"deaths\":{\"kind\":\"missing\"}");
+    // Verify exact per-row cell typing across all 4 rows (never substring across rows).
+    let mut observed_12_ok = false;
+    let mut suppressed_0_9_and_withheld_ok = false;
+    let mut observed_zero_ok = false;
+    let mut missing_ok = false;
+    for row_line in &lines1[1..] {
+        let rv = parse_json(row_line).map_err(err)?;
+        let county = json_str(&rv, "county_fips").unwrap_or("");
+        let deaths = rv.as_object().and_then(|o| o.get("deaths"));
+        let pop = rv.as_object().and_then(|o| o.get("population"));
+        let rate = rv.as_object().and_then(|o| o.get("crude_rate"));
+        let d_kind = deaths.and_then(|v| json_str(v, "kind")).unwrap_or("");
+        let p_kind = pop.and_then(|v| json_str(v, "kind")).unwrap_or("");
+        let r_kind = rate.and_then(|v| json_str(v, "kind")).unwrap_or("");
+        match county {
+            "01001" => {
+                observed_12_ok = d_kind == "observed"
+                    && deaths.and_then(|v| json_str(v, "value")) == Some("12")
+                    && p_kind == "observed"
+                    && r_kind == "unreliable";
+            }
+            "01003" => {
+                suppressed_0_9_and_withheld_ok = d_kind == "suppressed"
+                    && deaths.and_then(|v| json_str(v, "lo")) == Some("0")
+                    && deaths.and_then(|v| json_str(v, "hi")) == Some("9")
+                    && p_kind == "withheld"
+                    && r_kind == "suppressed";
+            }
+            "01007" => {
+                observed_zero_ok = d_kind == "observed"
+                    && deaths.and_then(|v| json_str(v, "value")) == Some("0")
+                    && p_kind == "observed"
+                    && pop.and_then(|v| json_str(v, "value")) == Some("100000");
+            }
+            "01009" => {
+                missing_ok = d_kind == "missing"
+                    && p_kind == "not-applicable"
+                    && r_kind == "not-applicable";
+            }
+            other => return Err(format!("unexpected county_fips '{other}' in wonder-read")),
+        }
+    }
 
     fs::write(dir.join("res_v1_digest.txt"), format!("{d1}\n")).map_err(err)?;
 
     let ok = lane == "wonder-provisional-residence"
         && witnessed
         && permutation_invariant
-        && has_observed_zero
-        && has_suppressed_0_9
-        && has_withheld_pop
-        && has_missing;
+        && observed_12_ok
+        && observed_zero_ok
+        && suppressed_0_9_and_withheld_ok
+        && missing_ok;
     let out = format!(
-        "{{\"ok\":{ok},\"phase\":\"read-residence\",\"lane\":\"{lane}\",\"permutation_invariant\":{permutation_invariant},\"observed_zero\":{has_observed_zero},\"suppressed_0_9\":{has_suppressed_0_9},\"withheld_pop\":{has_withheld_pop},\"missing\":{has_missing},\"witnessed\":false,\"normalized_digest\":\"{d1}\"}}\n"
+        "{{\"ok\":{ok},\"phase\":\"read-residence\",\"lane\":\"{lane}\",\"permutation_invariant\":{permutation_invariant},\"observed_zero\":{observed_zero_ok},\"suppressed_0_9\":{suppressed_0_9_and_withheld_ok},\"withheld_pop\":{suppressed_0_9_and_withheld_ok},\"missing\":{missing_ok},\"witnessed\":false,\"normalized_digest\":\"{d1}\"}}\n"
     );
     Ok((if ok { 0 } else { 8 }, out, String::new()))
 }
@@ -342,12 +375,23 @@ fn capture_snapshot(
 }
 
 fn run_snapshot_and_revisions(bin: &Path, dir: &Path) -> Result<(i32, String, String), String> {
-    let (res1_m, _res1_n) = capture_snapshot(bin, dir, "meta_res_v1.toml", "res_v1.tsv")?;
+    let (res1_m, res1_n) = capture_snapshot(bin, dir, "meta_res_v1.toml", "res_v1.tsv")?;
     // Ensure strictly increasing microsecond capture clock between sequential snapshots.
     std::thread::sleep(std::time::Duration::from_millis(2));
     let (res2_m, _res2_n) = capture_snapshot(bin, dir, "meta_res_v2.toml", "res_v2.tsv")?;
     std::thread::sleep(std::time::Duration::from_millis(2));
-    let (occ1_m, _occ1_n) = capture_snapshot(bin, dir, "meta_occ_v1.toml", "occ_v1.tsv")?;
+    let (occ1_m, occ1_n) = capture_snapshot(bin, dir, "meta_occ_v1.toml", "occ_v1.tsv")?;
+
+    let read_res_digest = fs::read_to_string(dir.join("res_v1_digest.txt")).map_err(err)?;
+    if res1_n != read_res_digest.trim() {
+        return Err(format!(
+            "wonder-snapshot normalized_digest ({res1_n}) diverged from wonder-read ({})",
+            read_res_digest.trim()
+        ));
+    }
+    if res1_n == occ1_n {
+        return Err("residence and occurrence snapshots must not share normalized_digest".into());
+    }
 
     let store = dir.join("store");
     let src = dir.join("sources.toml");
@@ -371,12 +415,27 @@ fn run_snapshot_and_revisions(bin: &Path, dir: &Path) -> Result<(i32, String, St
         ));
     }
 
+    let rev_lines: Vec<&str> = out_same.lines().collect();
+    if rev_lines.len() != 6 {
+        return Err(format!(
+            "expected 1 revision header + 5 rows, got {}",
+            rev_lines.len()
+        ));
+    }
+    let rev_hdr = parse_json(rev_lines[0]).map_err(err)?;
+    let rev_hdr_ok = rev_hdr
+        .as_object()
+        .and_then(|o| o.get("witnessed"))
+        .and_then(JsonValue::as_bool)
+        == Some(false)
+        && rev_hdr.as_object().and_then(|o| o.get("row_count")) == Some(&JsonValue::Int(5));
+
     let mut delta_01001_ok = false;
     let mut protected_01003_ok = false;
     let mut newly_01005_ok = false;
     let mut removed_01007_ok = false;
     let mut protected_01009_ok = false;
-    for line in out_same.lines().skip(1) {
+    for line in &rev_lines[1..] {
         let v = parse_json(line).map_err(err)?;
         let county = json_str(&v, "county_fips").unwrap_or("");
         let kind = json_str(&v, "kind").unwrap_or("");
@@ -386,7 +445,7 @@ fn run_snapshot_and_revisions(bin: &Path, dir: &Path) -> Result<(i32, String, St
             "01005" => newly_01005_ok = kind == "newly_published",
             "01007" => removed_01007_ok = kind == "no_longer_published",
             "01009" => protected_01009_ok = kind == "protected_or_missing",
-            _ => {}
+            other => return Err(format!("unexpected county_fips '{other}' in wonder-revisions")),
         }
     }
 
@@ -409,7 +468,8 @@ fn run_snapshot_and_revisions(bin: &Path, dir: &Path) -> Result<(i32, String, St
     let cross_code = json_str(&cross_v, "refusal_code").unwrap_or("");
     let cross_basis_refused_101 = rc_cross == 3 && cross_code == "FDCARE-REF-101";
 
-    let ok = delta_01001_ok
+    let ok = rev_hdr_ok
+        && delta_01001_ok
         && protected_01003_ok
         && newly_01005_ok
         && removed_01007_ok

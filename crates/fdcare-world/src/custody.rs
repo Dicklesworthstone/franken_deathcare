@@ -2883,6 +2883,7 @@ pub fn check_custody_schedule(
     struct UnitTrack {
         tag: TagDigest,
         ambient_since: Option<DcInstant>,
+        ex1_counted_hours: u64,
         refrigerated: bool,
     }
 
@@ -2919,6 +2920,7 @@ pub fn check_custody_schedule(
                                 } else {
                                     Some(*at)
                                 },
+                                ex1_counted_hours: 0,
                                 refrigerated: location.refrigerated,
                             },
                         );
@@ -2949,7 +2951,11 @@ pub fn check_custody_schedule(
                                         let elapsed_h = u64::try_from(elapsed_micros)
                                             .unwrap_or(u64::MAX)
                                             .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
-                                        ex1_body_hours = ex1_body_hours.saturating_add(elapsed_h);
+                                        let delta_h =
+                                            elapsed_h.saturating_sub(track.ex1_counted_hours);
+                                        ex1_body_hours = ex1_body_hours.saturating_add(delta_h);
+                                        track.ex1_counted_hours =
+                                            track.ex1_counted_hours.max(elapsed_h);
                                         flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
                                         refusal_codes.push(122);
                                     }
@@ -2958,11 +2964,13 @@ pub fn check_custody_schedule(
                             track.refrigerated = to_location.refrigerated;
                             // Moving between two unrefrigerated locations MUST NOT reset the
                             // ambient holding clock; only refrigeration clears `ambient_since`.
-                            track.ambient_since = if to_location.refrigerated {
-                                None
-                            } else {
-                                Some(track.ambient_since.unwrap_or(*at))
-                            };
+                            if to_location.refrigerated {
+                                track.ambient_since = None;
+                                track.ex1_counted_hours = 0;
+                            } else if track.ambient_since.is_none() {
+                                track.ambient_since = Some(*at);
+                                track.ex1_counted_hours = 0;
+                            }
                         } else {
                             flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
                             refusal_codes.push(121);
@@ -2994,7 +3002,9 @@ pub fn check_custody_schedule(
                                         let elapsed_h = u64::try_from(elapsed_micros)
                                             .unwrap_or(u64::MAX)
                                             .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
-                                        ex1_body_hours = ex1_body_hours.saturating_add(elapsed_h);
+                                        let delta_h =
+                                            elapsed_h.saturating_sub(track.ex1_counted_hours);
+                                        ex1_body_hours = ex1_body_hours.saturating_add(delta_h);
                                         flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
                                         refusal_codes.push(122);
                                     }
@@ -4272,6 +4282,52 @@ mod tests {
         assert!(v_amb.flagged_discrepancies.contains(&DiscrepancyKind::ClockBreach));
         assert!(v_amb.refusal_codes.contains(&122));
         assert_eq!(v_amb.ex1_body_hours, 25);
+
+        // 1b. Ambient->ambient AFTER already breaching (+25h) followed by refrig (+30h) MUST report
+        //     30 body-hours total, NEVER double-counting 25 + 30 = 55 body-hours.
+        let amb_no_double_sched = CustodyCounterexampleSchedule {
+            id: CounterexampleScheduleId::S1Ambient30hBreach,
+            days: vec![ScheduleDayEvents {
+                day: 0,
+                events: vec![
+                    RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                        event_id: LineageEventId::mint(703),
+                        unit,
+                        decedent: dec,
+                        provider_case: case_id,
+                        form: RemainsForm::Body,
+                        tag,
+                        holder: holder.clone(),
+                        location: amb_a,
+                        destination_digest: Some(Digest32::blake3(b"DEST-703")),
+                        stage1_act_ref: Digest32::blake3(b"ACT-703"),
+                        at: t0,
+                    }),
+                    RegisterPayload::Custody(CustodyEvent::MoveStorage {
+                        unit,
+                        tag,
+                        holder: holder.clone(),
+                        to_location: amb_b,
+                        holding_limit_hours: 24,
+                        at: DcInstant::from_micros(t0.as_micros() + 25 * MICROS_PER_HOUR),
+                    }),
+                    RegisterPayload::Custody(CustodyEvent::MoveStorage {
+                        unit,
+                        tag,
+                        holder: holder.clone(),
+                        to_location: refrig,
+                        holding_limit_hours: 24,
+                        at: DcInstant::from_micros(t0.as_micros() + 30 * MICROS_PER_HOUR),
+                    }),
+                ],
+            }],
+        };
+        let v_nodup = check_custody_schedule(&amb_no_double_sched, &mut sink);
+        assert!(!v_nodup.passed);
+        assert_eq!(
+            v_nodup.ex1_body_hours, 30,
+            "continuous 30h ambient spell must count 30 body-h, not double-count intermediate move"
+        );
 
         // 2. Backwards timestamp (MoveStorage.at < IntakeUnit.at) MUST trigger ClockBreach (122).
         let backwards_sched = CustodyCounterexampleSchedule {
