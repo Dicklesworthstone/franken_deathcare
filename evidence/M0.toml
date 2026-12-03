@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 3
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "b9b4daaca9312849089b73310ffe93ac915dc497cf2e33d93d3598d3fc3b1034"
+digest = "c9ec31c1b1a0f5cb4a25a245c16c219b4b0f5c86d9c1156ef4502f87159ee1b6"
 
 [[file]]
 path = "Cargo.lock"
@@ -116,12 +116,12 @@ blake3 = "6171ad47523849cb440c6234f86791e1b50320974285339140f264f33ff25395"
 [[file]]
 path = "gate_records/AUDIT-INGEST-AIRLOCK.toml"
 kind = "record"
-blake3 = "5f2cf3ba0d775fc265be1f4c15ce049b714470ecf1c2828c27100973e7660d88"
+blake3 = "307c705efe7b60d3763dc6a7e43d4e9a637d4088221b5a90211960311ae4d20f"
 
 [[file]]
 path = "gate_records/AUDIT-OWNER-M0.toml"
 kind = "record"
-blake3 = "4546928c2925e1c81352014e1e56286cf63b06b2ff67368b0917160fc566d81d"
+blake3 = "fa973f0b0ad25327ee929f95b3b99eb90972b7a3aadcbe697c3b907134094658"
 
 [[file]]
 path = "gate_records/AUDIT-TX-ROWS.toml"
@@ -231,7 +231,7 @@ blake3 = "97bb70a8818313571fb36371bd965c702c34625fe218ab8f45accd1f8b032aa3"
 [[file]]
 path = "gate_records/GATE-OPS-01.toml"
 kind = "record"
-blake3 = "528ab9a0df3c15068bca44f72d7d216d96975c0f52dc46746fab80398676145b"
+blake3 = "83a7d0ef05d5b2e5b09a493b70a54900f01ab58dd7adc3ee2b6d02ddd223efcb"
 
 [[file]]
 path = "gate_records/GATE-PARITY-DC-01.toml"
@@ -291,7 +291,7 @@ blake3 = "a01ab62a454b45eee593a8c09377f6b4ca491dfd237efd40b269e994d279a511"
 [[file]]
 path = "gate_records/GATE-UNIT-01.toml"
 kind = "record"
-blake3 = "8e88530926c2f32ca00317d9610eccf1e0ef6fb8147b8a3b95964266ca28890a"
+blake3 = "79ac46a622d8a786d1b9d35bd8e90eca40dd3e9d1a247cdc3b04a8bb63bcc4a4"
 
 [[file]]
 path = "goldens/formats/manifest.toml"
@@ -343,8 +343,8 @@ log_path = "target/test-logs/decedent-gen.jsonl"
 [[script]]
 record = "AUDIT-INGEST-AIRLOCK"
 path = "gate_records/AUDIT-INGEST-AIRLOCK.toml"
-command = "cargo run -j 1 -p xtask -- check-airlock && cargo run -j 1 -p xtask -- e2e ingest-airlock"
-command_blake3 = "489c0920ca67fc32305d78826c7efece9f05579fdbaab49b3abbaf5805840518"
+command = "cargo test -j 1 -p xtask --test ingest_airlock_e2e --test ingest_producer"
+command_blake3 = "d311c745955a9f60f1dd507ccfaa8e43a218b2e21256c0295c7b955e75e21b1d"
 log_path = "target/test-logs/ingest-airlock.jsonl"
 
 [[script]]
@@ -590,7 +590,7 @@ record = "GATE-UNIT-01"
 path = "gate_records/GATE-UNIT-01.toml"
 command = "cargo test -j 1 -p fdcare-core --test units_money_gate && cargo test -j 1 -p fdcare-ledger --lib scalar::tests"
 command_blake3 = "fc985d2a5a941a490d3df9b055605405bd261b34b61cd18de03e3e7978a070fe"
-log_path = "target/test-logs/units-money-gate.jsonl"
+log_path = "target/test-logs/units-refuse.jsonl"
 
 [[open]]
 id = "EXIT-M0-1"
@@ -603,14 +603,14 @@ evidence = [
     "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
     "3964dc9f88f065a4f530be8a72c6f455b3a256e2274a3d4d15c876f8116df938",
-    "528ab9a0df3c15068bca44f72d7d216d96975c0f52dc46746fab80398676145b",
     "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70",
     "6b6a19582743a09e9386b449c570e005fb8bc95a6a92d7f8e56f1e0e2f49d45b",
     "71a5fcc09e778afe26bf9059d75817ebcc7e9103f0ae05a2aea6f0942f8ca481",
+    "79ac46a622d8a786d1b9d35bd8e90eca40dd3e9d1a247cdc3b04a8bb63bcc4a4",
     "7cf5c49f88931432dd60a8387dd9ebe901575fd35c7989a7ebe9f1042b45648f",
+    "83a7d0ef05d5b2e5b09a493b70a54900f01ab58dd7adc3ee2b6d02ddd223efcb",
     "88bf3b7b0a953bc3933488956506fe7250a8c40a3edec4a887c72ea763b8c2a2",
     "8b093664a034ad8ff4555c7206626f6e5dac74ea61ddad78d03be48528a83f23",
-    "8e88530926c2f32ca00317d9610eccf1e0ef6fb8147b8a3b95964266ca28890a",
     "97bb70a8818313571fb36371bd965c702c34625fe218ab8f45accd1f8b032aa3",
     "97ef5313387a3d5cd78b7ae12a3bf2843a06e618790eef33c343c57ef579cf44",
     "9b70bfe983d52b9efc6a2a437c1f9a44e2b33dd42196f76b0e61309ffd8051bc",
@@ -679,8 +679,8 @@ criterion = "The verifier route, OPEN-DET-2's `isas` entry and the M0 owner ruli
 status = "SourceInspected"
 evidence = [
     "34fb93100bba44fd90e61d94b71fc3b8e3106f901b50b722fc86c478cf37236f",
-    "4546928c2925e1c81352014e1e56286cf63b06b2ff67368b0917160fc566d81d",
     "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70",
+    "fa973f0b0ad25327ee929f95b3b99eb90972b7a3aadcbe697c3b907134094658",
 ]
 
 [[claim]]

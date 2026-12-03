@@ -17,7 +17,7 @@ regulators).
 
 | Path | What it is |
 |---|---|
-| [`Cargo.toml`](Cargo.toml) | Cargo workspace (toolchain `nightly-2026-08-31`; `fdcare-core` also verified on stable 1.100) with 10 M0 main crates + `xtask` |
+| [`Cargo.toml`](Cargo.toml) | Cargo workspace (toolchain `nightly-2026-08-31`; `fdcare-core` targets stable 1.100 under `GATE-TOOLCHAIN-01`) with 10 M0 main crates + `xtask` |
 | [`crates/fdcare-core/`](crates/fdcare-core/) | S0 std-only spine: IDs, `CountCell`, `i128` money & exact-rational units, legal clocks & MMWR/Gregorian calendars, refusal catalog, registry parsers, rights & lane × sink firewall (`GATE-TIME-01`, `GATE-UNIT-01`, `GATE-DATA-01`) |
 | [`crates/fdcare-claim/`](crates/fdcare-claim/) | Claim algebra (`FMT-CLAIM-1`), `NL-1..NL-20` monotonic provenance laws, `FMT-ENV-1` sealed envelopes, no-claim lexicon (`GATE-CLAIM-01`, `GATE-ENV-DC-01`) |
 | [`crates/fdcare-law/`](crates/fdcare-law/) | Statutory edition kernel (`FMT-EDITION-1`), Texas assumed/synthetic editions, coverage map, verifier route, source watch (`GATE-LAW-VERIFIER-00`) |
