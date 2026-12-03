@@ -1,0 +1,631 @@
+//! Offline `e2e:wonder-lane` fixture for `BD-038` (`WONDER county × month TSV lane`).
+//!
+//! Exercises the real compiled `fdcare-ingest` binary (`wonder-read`, `wonder-snapshot`,
+//! `wonder-revisions`) in an isolated sandbox without linking `fdcare-ingest` into the main
+//! closure (`INV-CX-1`). Verifies:
+//! - `Observed(0)` vs `Suppressed { lo: 0, hi: 9 }` vs `Missing` vs `Withheld` population;
+//! - row-permutation digest invariance (`normalized_digest` identical under reordered rows);
+//! - residence (`wonder-provisional-residence`) and occurrence (`wonder-provisional-occurrence`)
+//!   bases kept strictly as separate lanes (distinct lane names, distinct digests, and cross-basis
+//!   revision refusal `FDCARE-REF-101`);
+//! - refusal guards: `255` (raw small count `1..=9` and numeric rate leaking suppressed cell),
+//!   `252` (missing population vintage), `260` (terms pin drift), `258` (PII in notes), and
+//!   `101` (invalid basis);
+//! - signed revisions across two captured vintages (`12 -> 11` gives `observed_delta = "-1"`,
+//!   suppressed/missing cells stay `protected_or_missing`, newly/no-longer published cells stay
+//!   typed, and `witnessed` remains `false`).
+//!
+//! Note: these are synthetic operator-declared fixtures (`witnessed = false`); live
+//! `GATE-TAPE-01 (b)` requires >= 3 real monthly WONDER exports witnessed before cutoff and is
+//! never closed with fixtures.
+
+#![forbid(unsafe_code)]
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use fdcare_core::ids::Sha256;
+
+use crate::e2e::run::resolve_or_build_fdcare_ingest_bin;
+use crate::e2e::{Expect, JsonValue, RefusalCode, Script, Step, parse_json};
+
+const DIR: &str = "wonder-lane";
+const COUNTIES: &[u8] = b"01001\n01003\n01005\n01007\n01009\n";
+const TERMS: &[u8] = b"Synthetic statistical-use terms for e2e:wonder-lane; not a live capture.";
+const HEADER: &str = "Notes\tCounty\tCounty Code\tMonth\tMonth Code\tDeaths\tPopulation\tCrude Rate\n";
+const QUERY: &str = "---\nQuery Parameters:\nGroup By: County; Month\nAll Causes\n";
+
+const USAGE: &str = "Usage: xtask wonder-lane-fixture <seed|read-residence|read-occurrence|refuse-255-small-cell|refuse-255-rate-leak|refuse-252-missing-vintage|refuse-260-terms-drift|refuse-258-pii|refuse-101-invalid-basis|snapshot-and-revisions>\n";
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn row(county: &str, deaths: &str, pop: &str, rate: &str) -> String {
+    format!("\tSynthetic County\t{county}\tJanuary\t2025/01\t{deaths}\t{pop}\t{rate}\n")
+}
+
+fn meta_toml(basis: &str, data_vintage: &str, include_pop: bool) -> String {
+    let pop_line = if include_pop {
+        "pop_vintage = \"synthetic-pop-2024\"\n"
+    } else {
+        ""
+    };
+    format!(
+        "basis = \"{basis}\"\nedition = \"synthetic-provisional-v1\"\ndata_vintage = \"{data_vintage}\"\n{pop_line}terms_sha256 = \"{}\"\ncounty_catalog_sha256 = \"{}\"\n",
+        Sha256::digest(TERMS),
+        Sha256::digest(COUNTIES),
+    )
+}
+
+fn seed_fixtures(dir: &Path, repo_root: &Path) -> Result<(i32, String, String), String> {
+    if dir.exists() {
+        fs::remove_dir_all(dir).map_err(err)?;
+    }
+    fs::create_dir_all(dir).map_err(err)?;
+    fs::write(dir.join("counties.txt"), COUNTIES).map_err(err)?;
+    fs::write(dir.join("terms.txt"), TERMS).map_err(err)?;
+    fs::write(dir.join("bad_terms.txt"), b"Drifted terms bytes for refusal 260.").map_err(err)?;
+    fs::copy(
+        repo_root.join("registries/sources.toml"),
+        dir.join("sources.toml"),
+    )
+    .map_err(err)?;
+
+    fs::write(
+        dir.join("meta_res_v1.toml"),
+        meta_toml("residence", "2025-01-15", true),
+    )
+    .map_err(err)?;
+    fs::write(
+        dir.join("meta_res_v2.toml"),
+        meta_toml("residence", "2025-02-15", true),
+    )
+    .map_err(err)?;
+    fs::write(
+        dir.join("meta_occ_v1.toml"),
+        meta_toml("occurrence", "2025-01-15", true),
+    )
+    .map_err(err)?;
+    fs::write(
+        dir.join("meta_no_pop.toml"),
+        meta_toml("residence", "2025-01-15", false),
+    )
+    .map_err(err)?;
+    fs::write(
+        dir.join("meta_bad_basis.toml"),
+        meta_toml("mixed", "2025-01-15", true),
+    )
+    .map_err(err)?;
+
+    // v1 residence: Observed(12), Suppressed{0,9} + Withheld pop, Observed(0), Missing, Observed(10)
+    // Wait: omit 01005 in v1 so v2 can exercise NewlyPublished, while 01009 exercises Missing!
+    let rows_v1 = [
+        row("01001", "12", "100,000", "Unreliable"),
+        row("01003", "Suppressed", "Suppressed", "Suppressed"),
+        row("01007", "0", "100,000", "0.0"),
+        row("01009", "Missing", "Not Applicable", "Not Applicable"),
+    ];
+    let res_v1 = format!("{HEADER}{}{QUERY}", rows_v1.concat());
+    let res_v1_perm = format!(
+        "{HEADER}{}{}{}{}{QUERY}",
+        rows_v1[3], rows_v1[1], rows_v1[2], rows_v1[0]
+    );
+    fs::write(dir.join("res_v1.tsv"), &res_v1).map_err(err)?;
+    fs::write(dir.join("res_v1_perm.tsv"), &res_v1_perm).map_err(err)?;
+
+    // v2 residence: 01001 revised 12->11 (ObservedDelta -1), 01003 Suppressed->10 (ProtectedOrMissing),
+    // 01005 newly published Observed(0), 01007 omitted (NoLongerPublished), 01009 Missing->14 (ProtectedOrMissing).
+    let res_v2 = format!(
+        "{HEADER}{}{}{}{}{QUERY}",
+        row("01001", "11", "100,000", "Unreliable"),
+        row("01003", "10", "100,000", "Unreliable"),
+        row("01005", "0", "100,000", "0.0"),
+        row("01009", "14", "100,000", "Unreliable"),
+    );
+    fs::write(dir.join("res_v2.tsv"), &res_v2).map_err(err)?;
+
+    // Occurrence lane uses the same TSV structure under basis="occurrence".
+    fs::write(dir.join("occ_v1.tsv"), &res_v1).map_err(err)?;
+
+    // Planted refusal inputs.
+    fs::write(
+        dir.join("bad_small_cell.tsv"),
+        format!("{HEADER}{}{QUERY}", row("01001", "5", "100,000", "Unreliable")),
+    )
+    .map_err(err)?;
+    fs::write(
+        dir.join("bad_rate_leak.tsv"),
+        format!(
+            "{HEADER}{}{QUERY}",
+            row("01001", "Suppressed", "100,000", "7")
+        ),
+    )
+    .map_err(err)?;
+    fs::write(
+        dir.join("bad_pii.tsv"),
+        format!(
+            "{HEADER}{}---\nNotes: contact 123-45-6789\n",
+            row("01001", "12", "100,000", "Unreliable")
+        ),
+    )
+    .map_err(err)?;
+
+    Ok((
+        0,
+        "{\"ok\":true,\"phase\":\"seed\",\"lanes\":[\"wonder-provisional-residence\",\"wonder-provisional-occurrence\"],\"witnessed\":false}\n"
+            .to_owned(),
+        String::new(),
+    ))
+}
+
+fn invoke_ingest(bin: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
+    let out = Command::new(bin)
+        .env_clear()
+        .args(args)
+        .output()
+        .map_err(err)?;
+    Ok((
+        out.status.code().unwrap_or(5),
+        String::from_utf8(out.stdout).map_err(err)?,
+        String::from_utf8(out.stderr).map_err(err)?,
+    ))
+}
+
+fn path_str(p: &Path) -> Result<&str, String> {
+    p.to_str().ok_or_else(|| "non-utf8 path".to_owned())
+}
+
+fn run_wonder_read(
+    bin: &Path,
+    dir: &Path,
+    config: &str,
+    data: &str,
+    terms: &str,
+) -> Result<(i32, String, String), String> {
+    let cfg = dir.join(config);
+    let dat = dir.join(data);
+    let cnt = dir.join("counties.txt");
+    let trm = dir.join(terms);
+    invoke_ingest(
+        bin,
+        &[
+            "wonder-read",
+            "--config",
+            path_str(&cfg)?,
+            "--data",
+            path_str(&dat)?,
+            "--counties",
+            path_str(&cnt)?,
+            "--terms",
+            path_str(&trm)?,
+        ],
+    )
+}
+
+fn json_str<'a>(v: &'a JsonValue, key: &str) -> Option<&'a str> {
+    v.as_object().and_then(|o| o.get(key)).and_then(JsonValue::as_str)
+}
+
+fn run_read_residence(bin: &Path, dir: &Path) -> Result<(i32, String, String), String> {
+    let (c1, o1, e1) = run_wonder_read(bin, dir, "meta_res_v1.toml", "res_v1.tsv", "terms.txt")?;
+    if c1 != 0 {
+        return Err(format!("wonder-read residence failed ({c1}): {o1} {e1}"));
+    }
+    let (c2, o2, e2) =
+        run_wonder_read(bin, dir, "meta_res_v1.toml", "res_v1_perm.tsv", "terms.txt")?;
+    if c2 != 0 {
+        return Err(format!("wonder-read permuted failed ({c2}): {o2} {e2}"));
+    }
+    let lines1: Vec<&str> = o1.lines().collect();
+    let lines2: Vec<&str> = o2.lines().collect();
+    if lines1.len() != 5 || lines2.len() != 5 {
+        return Err(format!(
+            "expected 1 header + 4 rows, got {} and {}",
+            lines1.len(),
+            lines2.len()
+        ));
+    }
+    let hdr1 = parse_json(lines1[0]).map_err(err)?;
+    let hdr2 = parse_json(lines2[0]).map_err(err)?;
+    let lane = json_str(&hdr1, "lane").unwrap_or("");
+    let d1 = json_str(&hdr1, "normalized_digest").unwrap_or("");
+    let d2 = json_str(&hdr2, "normalized_digest").unwrap_or("");
+    let witnessed = hdr1
+        .as_object()
+        .and_then(|o| o.get("witnessed"))
+        .and_then(JsonValue::as_bool)
+        == Some(false);
+    let permutation_invariant = !d1.is_empty() && d1 == d2;
+
+    // Verify exact cell typing across the 4 rows (sorted by county_fips).
+    let rows_joined = lines1[1..].join("\n");
+    let has_observed_zero = rows_joined.contains("\"county_fips\":\"01007\"")
+        && rows_joined.contains("\"deaths\":{\"kind\":\"observed\",\"value\":\"0\"}");
+    let has_suppressed_0_9 = rows_joined.contains("\"county_fips\":\"01003\"")
+        && rows_joined.contains("\"deaths\":{\"kind\":\"suppressed\",\"lo\":\"0\",\"hi\":\"9\"}");
+    let has_withheld_pop = rows_joined.contains("\"population\":{\"kind\":\"withheld\"}");
+    let has_missing = rows_joined.contains("\"county_fips\":\"01009\"")
+        && rows_joined.contains("\"deaths\":{\"kind\":\"missing\"}");
+
+    fs::write(dir.join("res_v1_digest.txt"), format!("{d1}\n")).map_err(err)?;
+
+    let ok = lane == "wonder-provisional-residence"
+        && witnessed
+        && permutation_invariant
+        && has_observed_zero
+        && has_suppressed_0_9
+        && has_withheld_pop
+        && has_missing;
+    let out = format!(
+        "{{\"ok\":{ok},\"phase\":\"read-residence\",\"lane\":\"{lane}\",\"permutation_invariant\":{permutation_invariant},\"observed_zero\":{has_observed_zero},\"suppressed_0_9\":{has_suppressed_0_9},\"withheld_pop\":{has_withheld_pop},\"missing\":{has_missing},\"witnessed\":false,\"normalized_digest\":\"{d1}\"}}\n"
+    );
+    Ok((if ok { 0 } else { 8 }, out, String::new()))
+}
+
+fn run_read_occurrence(bin: &Path, dir: &Path) -> Result<(i32, String, String), String> {
+    let (code, stdout, stderr) =
+        run_wonder_read(bin, dir, "meta_occ_v1.toml", "occ_v1.tsv", "terms.txt")?;
+    if code != 0 {
+        return Err(format!("wonder-read occurrence failed ({code}): {stdout} {stderr}"));
+    }
+    let first = stdout.lines().next().ok_or("empty wonder-read output")?;
+    let hdr = parse_json(first).map_err(err)?;
+    let lane = json_str(&hdr, "lane").unwrap_or("");
+    let occ_digest = json_str(&hdr, "normalized_digest").unwrap_or("");
+    let res_digest = fs::read_to_string(dir.join("res_v1_digest.txt")).map_err(err)?;
+    let separate_from_residence = !occ_digest.is_empty() && occ_digest != res_digest.trim();
+    let ok = lane == "wonder-provisional-occurrence" && separate_from_residence;
+    let out = format!(
+        "{{\"ok\":{ok},\"phase\":\"read-occurrence\",\"lane\":\"{lane}\",\"separate_from_residence\":{separate_from_residence},\"witnessed\":false,\"normalized_digest\":\"{occ_digest}\"}}\n"
+    );
+    Ok((if ok { 0 } else { 8 }, out, String::new()))
+}
+
+fn capture_snapshot(
+    bin: &Path,
+    dir: &Path,
+    config: &str,
+    data: &str,
+) -> Result<(String, String), String> {
+    let store = dir.join("store");
+    let src = dir.join("sources.toml");
+    let cfg = dir.join(config);
+    let dat = dir.join(data);
+    let cnt = dir.join("counties.txt");
+    let trm = dir.join("terms.txt");
+    let (code, stdout, stderr) = invoke_ingest(
+        bin,
+        &[
+            "wonder-snapshot",
+            "--root",
+            path_str(&store)?,
+            "--sources",
+            path_str(&src)?,
+            "--config",
+            path_str(&cfg)?,
+            "--data",
+            path_str(&dat)?,
+            "--counties",
+            path_str(&cnt)?,
+            "--terms",
+            path_str(&trm)?,
+            "--terms-confirmed",
+            "--pii-stripped",
+        ],
+    )?;
+    if code != 0 {
+        return Err(format!("wonder-snapshot {config} failed ({code}): {stdout} {stderr}"));
+    }
+    // Enforce zero raw county/cell leakage on snapshot stdout.
+    if stdout.contains("\"county_fips\"") || stdout.contains("Synthetic County") {
+        return Err(format!("wonder-snapshot leaked cell data: {stdout}"));
+    }
+    let v = parse_json(stdout.trim()).map_err(err)?;
+    let manifest = json_str(&v, "manifest_digest")
+        .filter(|s| s.len() == 64)
+        .ok_or("missing 64-hex manifest_digest")?
+        .to_owned();
+    let norm = json_str(&v, "normalized_digest")
+        .filter(|s| s.len() == 64)
+        .ok_or("missing 64-hex normalized_digest")?
+        .to_owned();
+    let witnessed = v
+        .as_object()
+        .and_then(|o| o.get("witnessed"))
+        .and_then(JsonValue::as_bool);
+    if witnessed != Some(false) {
+        return Err(format!("wonder-snapshot must report witnessed=false: {stdout}"));
+    }
+    Ok((manifest, norm))
+}
+
+fn run_snapshot_and_revisions(bin: &Path, dir: &Path) -> Result<(i32, String, String), String> {
+    let (res1_m, _res1_n) = capture_snapshot(bin, dir, "meta_res_v1.toml", "res_v1.tsv")?;
+    // Ensure strictly increasing microsecond capture clock between sequential snapshots.
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let (res2_m, _res2_n) = capture_snapshot(bin, dir, "meta_res_v2.toml", "res_v2.tsv")?;
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let (occ1_m, _occ1_n) = capture_snapshot(bin, dir, "meta_occ_v1.toml", "occ_v1.tsv")?;
+
+    let store = dir.join("store");
+    let src = dir.join("sources.toml");
+    let (rc_same, out_same, err_same) = invoke_ingest(
+        bin,
+        &[
+            "wonder-revisions",
+            "--root",
+            path_str(&store)?,
+            "--sources",
+            path_str(&src)?,
+            "--from",
+            &res1_m,
+            "--to",
+            &res2_m,
+        ],
+    )?;
+    if rc_same != 0 {
+        return Err(format!(
+            "wonder-revisions residence failed ({rc_same}): {out_same} {err_same}"
+        ));
+    }
+
+    let mut delta_01001_ok = false;
+    let mut protected_01003_ok = false;
+    let mut newly_01005_ok = false;
+    let mut removed_01007_ok = false;
+    let mut protected_01009_ok = false;
+    for line in out_same.lines().skip(1) {
+        let v = parse_json(line).map_err(err)?;
+        let county = json_str(&v, "county_fips").unwrap_or("");
+        let kind = json_str(&v, "kind").unwrap_or("");
+        match county {
+            "01001" => delta_01001_ok = kind == "observed_delta" && json_str(&v, "delta") == Some("-1"),
+            "01003" => protected_01003_ok = kind == "protected_or_missing",
+            "01005" => newly_01005_ok = kind == "newly_published",
+            "01007" => removed_01007_ok = kind == "no_longer_published",
+            "01009" => protected_01009_ok = kind == "protected_or_missing",
+            _ => {}
+        }
+    }
+
+    // Cross-basis revision (residence -> occurrence) MUST refuse 101 (BasisMismatch, exit 3).
+    let (rc_cross, out_cross, _err_cross) = invoke_ingest(
+        bin,
+        &[
+            "wonder-revisions",
+            "--root",
+            path_str(&store)?,
+            "--sources",
+            path_str(&src)?,
+            "--from",
+            &res1_m,
+            "--to",
+            &occ1_m,
+        ],
+    )?;
+    let cross_v = parse_json(out_cross.trim()).map_err(err)?;
+    let cross_code = json_str(&cross_v, "refusal_code").unwrap_or("");
+    let cross_basis_refused_101 = rc_cross == 3 && cross_code == "FDCARE-REF-101";
+
+    let ok = delta_01001_ok
+        && protected_01003_ok
+        && newly_01005_ok
+        && removed_01007_ok
+        && protected_01009_ok
+        && cross_basis_refused_101;
+    let out = format!(
+        "{{\"ok\":{ok},\"phase\":\"snapshot-and-revisions\",\"observed_delta_neg1\":{delta_01001_ok},\"suppressed_protected\":{protected_01003_ok},\"missing_protected\":{protected_01009_ok},\"newly_published\":{newly_01005_ok},\"no_longer_published\":{removed_01007_ok},\"cross_basis_refused_101\":{cross_basis_refused_101},\"witnessed\":false}}\n"
+    );
+    Ok((if ok { 0 } else { 8 }, out, String::new()))
+}
+
+/// CLI entrypoint for `xtask wonder-lane-fixture <phase>`.
+#[must_use]
+pub fn execute_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
+    let world_dir = std::env::var_os("FDCARE_WORLD_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| repo_root.join("target/test-tmp/wonder-lane"));
+    execute_in_sandbox(args, &world_dir, repo_root)
+}
+
+/// Sandbox entrypoint invoked by `xtask e2e` (`e2e:wonder-lane`).
+#[must_use]
+pub fn execute_in_sandbox(
+    args: &[String],
+    sandbox_root: &Path,
+    repo_root: &Path,
+) -> (i32, String, String) {
+    let Some(phase) = args.first().map(String::as_str) else {
+        return (2, String::new(), USAGE.to_owned());
+    };
+    if args.len() > 1 {
+        return (2, String::new(), USAGE.to_owned());
+    }
+    let dir = sandbox_root.join(DIR);
+    if phase == "seed" {
+        return match seed_fixtures(&dir, repo_root) {
+            Ok(t) => t,
+            Err(e) => (5, String::new(), format!("{e}\n")),
+        };
+    }
+
+    let bin = match resolve_or_build_fdcare_ingest_bin(repo_root) {
+        Ok(b) => b,
+        Err(e) => return (5, String::new(), format!("resolve fdcare-ingest: {e}\n")),
+    };
+
+    let res = match phase {
+        "read-residence" => run_read_residence(&bin, &dir),
+        "read-occurrence" => run_read_occurrence(&bin, &dir),
+        "refuse-255-small-cell" => {
+            run_wonder_read(&bin, &dir, "meta_res_v1.toml", "bad_small_cell.tsv", "terms.txt")
+        }
+        "refuse-255-rate-leak" => {
+            run_wonder_read(&bin, &dir, "meta_res_v1.toml", "bad_rate_leak.tsv", "terms.txt")
+        }
+        "refuse-252-missing-vintage" => {
+            run_wonder_read(&bin, &dir, "meta_no_pop.toml", "res_v1.tsv", "terms.txt")
+        }
+        "refuse-260-terms-drift" => {
+            run_wonder_read(&bin, &dir, "meta_res_v1.toml", "res_v1.tsv", "bad_terms.txt")
+        }
+        "refuse-258-pii" => {
+            run_wonder_read(&bin, &dir, "meta_res_v1.toml", "bad_pii.tsv", "terms.txt")
+        }
+        "refuse-101-invalid-basis" => {
+            run_wonder_read(&bin, &dir, "meta_bad_basis.toml", "res_v1.tsv", "terms.txt")
+        }
+        "snapshot-and-revisions" => run_snapshot_and_revisions(&bin, &dir),
+        other => {
+            return (
+                2,
+                String::new(),
+                format!("FDCARE-REF-346: unknown phase '{other}'\n{USAGE}"),
+            );
+        }
+    };
+    match res {
+        Ok(triple) => triple,
+        Err(e) => (5, String::new(), format!("{e}\n")),
+    }
+}
+
+fn expect_paths(base: Expect, checks: &[(&str, JsonValue)]) -> Expect {
+    checks.iter().fold(base, |acc, (ptr, val)| {
+        acc.with_json_path(ptr, val.clone())
+            .expect("valid json pointer")
+    })
+}
+
+/// Build the registered `e2e:wonder-lane` script (`BD-038`).
+#[must_use]
+pub fn e2e_script() -> Script {
+    let step = |name: &str, phase: &str, expect: Expect| {
+        Step::new(
+            name,
+            vec![
+                "xtask".to_owned(),
+                "wonder-lane-fixture".to_owned(),
+                phase.to_owned(),
+            ],
+            expect,
+        )
+    };
+    let s = |v: &str| JsonValue::str(v);
+    let t = JsonValue::Bool(true);
+    let f = JsonValue::Bool(false);
+
+    Script {
+        name: "wonder-lane".to_owned(),
+        description: "BD-038 WONDER county x month TSV lane end-to-end: Observed(0) vs Suppressed{0,9} vs Missing vs Withheld, row-permutation digest invariance, residence vs occurrence separate lanes, refusals 255/252/260/258/101, and signed revisions".to_owned(),
+        world_id: "sim-wonder-lane-001".to_owned(),
+        seed: 38,
+        steps: vec![
+            step(
+                "wonder-lane-seed",
+                "seed",
+                expect_paths(Expect::ok(), &[("/ok", t.clone()), ("/witnessed", f.clone())]),
+            ),
+            step(
+                "wonder-lane-read-residence-and-permutation-invariance",
+                "read-residence",
+                expect_paths(
+                    Expect::ok(),
+                    &[
+                        ("/ok", t.clone()),
+                        ("/lane", s("wonder-provisional-residence")),
+                        ("/permutation_invariant", t.clone()),
+                        ("/observed_zero", t.clone()),
+                        ("/suppressed_0_9", t.clone()),
+                        ("/withheld_pop", t.clone()),
+                        ("/missing", t.clone()),
+                        ("/witnessed", f.clone()),
+                    ],
+                ),
+            ),
+            step(
+                "wonder-lane-read-occurrence-separate",
+                "read-occurrence",
+                expect_paths(
+                    Expect::ok(),
+                    &[
+                        ("/ok", t.clone()),
+                        ("/lane", s("wonder-provisional-occurrence")),
+                        ("/separate_from_residence", t.clone()),
+                        ("/witnessed", f.clone()),
+                    ],
+                ),
+            ),
+            step(
+                "wonder-lane-refuse-255-small-cell",
+                "refuse-255-small-cell",
+                expect_paths(
+                    Expect::ok().with_exit(7).with_refusal(RefusalCode::from_u16(255)),
+                    &[("/refusal_code", s("FDCARE-REF-255"))],
+                ),
+            ),
+            step(
+                "wonder-lane-refuse-255-rate-leak",
+                "refuse-255-rate-leak",
+                expect_paths(
+                    Expect::ok().with_exit(7).with_refusal(RefusalCode::from_u16(255)),
+                    &[("/refusal_code", s("FDCARE-REF-255"))],
+                ),
+            ),
+            step(
+                "wonder-lane-refuse-252-missing-vintage",
+                "refuse-252-missing-vintage",
+                expect_paths(
+                    Expect::ok().with_exit(3).with_refusal(RefusalCode::from_u16(252)),
+                    &[("/refusal_code", s("FDCARE-REF-252"))],
+                ),
+            ),
+            step(
+                "wonder-lane-refuse-260-terms-drift",
+                "refuse-260-terms-drift",
+                expect_paths(
+                    Expect::ok().with_exit(7).with_refusal(RefusalCode::from_u16(260)),
+                    &[("/refusal_code", s("FDCARE-REF-260"))],
+                ),
+            ),
+            step(
+                "wonder-lane-refuse-258-pii",
+                "refuse-258-pii",
+                expect_paths(
+                    Expect::ok().with_exit(7).with_refusal(RefusalCode::from_u16(258)),
+                    &[("/refusal_code", s("FDCARE-REF-258"))],
+                ),
+            ),
+            step(
+                "wonder-lane-refuse-101-invalid-basis",
+                "refuse-101-invalid-basis",
+                expect_paths(
+                    Expect::ok().with_exit(3).with_refusal(RefusalCode::from_u16(101)),
+                    &[("/refusal_code", s("FDCARE-REF-101"))],
+                ),
+            ),
+            step(
+                "wonder-lane-snapshot-and-revisions",
+                "snapshot-and-revisions",
+                expect_paths(
+                    Expect::ok(),
+                    &[
+                        ("/ok", t.clone()),
+                        ("/observed_delta_neg1", t.clone()),
+                        ("/suppressed_protected", t.clone()),
+                        ("/missing_protected", t.clone()),
+                        ("/newly_published", t.clone()),
+                        ("/no_longer_published", t.clone()),
+                        ("/cross_basis_refused_101", t),
+                        ("/witnessed", f),
+                    ],
+                ),
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}

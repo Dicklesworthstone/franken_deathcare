@@ -36,6 +36,7 @@ pub mod tape;
 pub mod tape_faults;
 pub mod toml_lite;
 pub mod verifier_route;
+pub mod wonder_lane;
 pub mod workspace;
 pub mod world_binding;
 pub mod wp02;
@@ -169,6 +170,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         }
         "statcan-stale-fixture" => {
             run_captured_subcommand(statcan_stale::execute_subcommand(&args[1..], repo_root))
+        }
+        "wonder-lane-fixture" => {
+            run_captured_subcommand(wonder_lane::execute_subcommand(&args[1..], repo_root))
         }
         "check-owner-m0" => {
             run_captured_subcommand(owner_m0::execute_check_owner_m0_subcommand(&args[1..], repo_root))

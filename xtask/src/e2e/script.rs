@@ -6363,6 +6363,7 @@ pub fn registered_scripts() -> Vec<Script> {
         tape_faults_e2e_script(),
         tape_register_e2e_script(),
         why_e2e_script(),
+        crate::wonder_lane::e2e_script(),
         crate::world_binding::e2e_script(),
         workspace_checks_e2e_script(),
         wp02_m0_e2e_script(),

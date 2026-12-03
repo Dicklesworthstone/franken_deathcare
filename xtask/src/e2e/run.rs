@@ -1632,6 +1632,18 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "wonder-lane-fixture" => {
+            let (exit_code, stdout, stderr) = crate::wonder_lane::execute_in_sandbox(
+                &args[1..],
+                &sandbox.public_dir,
+                repo_root,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "check-owner-m0" => {
             let (exit_code, stdout, stderr) =
                 crate::owner_m0::execute_check_owner_m0_subcommand(&args[1..], repo_root);
