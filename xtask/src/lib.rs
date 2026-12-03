@@ -31,6 +31,7 @@ pub mod registries;
 pub mod reserved_acts;
 pub mod scalar;
 pub mod scope;
+pub mod sealer_redteam;
 pub mod skeleton_m0;
 pub mod stack;
 pub mod statcan_stale;
@@ -46,9 +47,11 @@ pub mod wp03;
 pub mod wp04;
 pub mod wp05;
 pub mod wp06;
+pub mod wp11;
 pub mod wp13;
 pub mod wp14;
 pub mod wp37;
+pub mod wp38;
 
 use std::path::{Path, PathBuf};
 
@@ -82,9 +85,11 @@ use crate::wp03::execute_wp03_subcommand;
 use crate::wp04::execute_wp04_subcommand;
 use crate::wp05::execute_wp05_subcommand;
 use crate::wp06::execute_wp06_subcommand;
+use crate::wp11::execute_wp11_subcommand;
 use crate::wp13::execute_wp13_subcommand;
 use crate::wp14::execute_wp14_subcommand;
 use crate::wp37::execute_wp37_subcommand;
+use crate::wp38::execute_wp38_subcommand;
 
 /// Execute an `xtask` CLI invocation and return its process exit code (never 1; plan §S10).
 pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
@@ -199,9 +204,14 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "wp04-m0" => run_captured_subcommand(execute_wp04_subcommand(&args[1..], repo_root)),
         "wp05-m0" => run_captured_subcommand(execute_wp05_subcommand(&args[1..], repo_root)),
         "wp06-m0" => run_captured_subcommand(execute_wp06_subcommand(&args[1..], repo_root)),
+        "wp11-m0" => run_captured_subcommand(execute_wp11_subcommand(&args[1..], repo_root)),
         "wp13-m0" => run_captured_subcommand(execute_wp13_subcommand(&args[1..], repo_root)),
         "wp14-m0" => run_captured_subcommand(execute_wp14_subcommand(&args[1..], repo_root)),
         "wp37-m0" => run_captured_subcommand(execute_wp37_subcommand(&args[1..], repo_root)),
+        "wp38-m0" => run_captured_subcommand(execute_wp38_subcommand(&args[1..], repo_root)),
+        "sealer-redteam-prep" => run_captured_subcommand(
+            sealer_redteam::execute_sealer_redteam_prep_subcommand(&args[1..], repo_root),
+        ),
         "tape-register" => {
             run_captured_subcommand(execute_tape_register_subcommand(&args[1..], repo_root))
         }
@@ -417,9 +427,12 @@ fn print_usage() {
            wp04-m0 <step>         WP-04 M0 composed driver (single Cx -> features -> sec -> lab/a1/a2/b)\n\
            wp05-m0 <step>         WP-05 M0 composed driver (registries -> refusals/fdcare why -> no-claim lexicon)\n\
            wp06-m0 <step>         WP-06 M0 composed driver (ids/count -> units/money -> constants/MMWR -> time -> claims/L-05)\n\
+           wp11-m0 <step>         WP-11 M0 composed driver (BD-008 reserved acts -> BD-057 world binding & refusal probes)\n\
            wp13-m0 <step>         WP-13 M0 composed driver (5 register cells -> two-leg custody, clocks & interlocks)\n\
            wp14-m0 <step>         WP-14 M0 composed driver (sealer -> ops -> authz -> ledger cold replay)\n\
            wp37-m0 <step>         WP-37 M0 composed driver (docschema regions -> evidence bundle -> fdcare verify)\n\
+           wp38-m0 <step>         WP-38 M0 composed driver (BD-226 Walking Skeleton v0 -> gate record & fdcare verify)\n\
+           sealer-redteam-prep    [H] BD-053 / GATE-SEAL-01 agent-prepared 26-attack sealer red-team harness (human sign-off required)\n\
            stack <drift|show|pin-bump-dry-run>\n\
                                   FMT-STACK-1 lock inspection, drift check (513), and GATE-PIN-BUMP dry run\n\
            check-toolchain        Verify FD-RUST-00 channel pin in root and ingest closures\n\

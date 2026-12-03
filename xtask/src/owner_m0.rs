@@ -248,8 +248,8 @@ pub fn check_owner_m0(
     {
         findings.push(OwnerM0Finding {
             rule: "owner_m0.log_write_failed",
-            refusal_code: "FDCARE-REF-341",
-            exit_code: 5,
+            refusal_code: "FDCARE-REF-526",
+            exit_code: 8,
             detail: format!("failed to write audit log {}: {e}", lp.display()),
         });
     }
@@ -404,8 +404,8 @@ impl Drop for OwnerSandbox {
     }
 }
 
-/// Run one isolated planted negative case for `audit:owner-m0`.
-pub fn run_planted_negative(repo_root: &Path, case: &str) -> (i32, String, String) {
+/// Run one isolated negative case for `audit:owner-m0`.
+pub fn run_negative_case(repo_root: &Path, case: &str) -> (i32, String, String) {
     let sb = match OwnerSandbox::clone_from(repo_root, case) {
         Ok(s) => s,
         Err(e) => return (5, String::new(), format!("sandbox error: {e}\n")),
@@ -541,7 +541,7 @@ pub fn execute_check_owner_m0_subcommand(args: &[String], repo_root: &Path) -> (
     }
 
     if let Some(case) = planted {
-        return run_planted_negative(repo_root, &case);
+        return run_negative_case(repo_root, &case);
     }
 
     let lp = log_path.unwrap_or_else(|| repo_root.join(DEFAULT_OWNER_M0_LOG_RELPATH));
@@ -589,19 +589,19 @@ mod tests {
         assert!(rep.distribution_targets_empty);
         assert!(rep.scope_closed);
 
-        let (c1, o1, _) = run_planted_negative(&root, "blank-answer");
+        let (c1, o1, _) = run_negative_case(&root, "blank-answer");
         assert_eq!(c1, 8, "blank-answer must exit 8: {o1}");
         assert!(o1.contains("owner_m0.blank_ruling"), "{o1}");
 
-        let (c2, o2, _) = run_planted_negative(&root, "missing-authority");
+        let (c2, o2, _) = run_negative_case(&root, "missing-authority");
         assert_eq!(c2, 8, "missing-authority must exit 8: {o2}");
         assert!(o2.contains("owner_m0.missing_authority"), "{o2}");
 
-        let (c3, o3, _) = run_planted_negative(&root, "opens-distribution-or-real");
+        let (c3, o3, _) = run_negative_case(&root, "opens-distribution-or-real");
         assert_eq!(c3, 7, "opens-distribution-or-real must exit 7: {o3}");
         assert!(o3.contains("owner_m0.forbidden_scope"), "{o3}");
 
-        let (c4, o4, _) = run_planted_negative(&root, "nonempty-distribution-targets");
+        let (c4, o4, _) = run_negative_case(&root, "nonempty-distribution-targets");
         assert_eq!(c4, 7, "nonempty-distribution-targets must exit 7: {o4}");
         assert!(o4.contains("owner_m0.distribution_open"), "{o4}");
 

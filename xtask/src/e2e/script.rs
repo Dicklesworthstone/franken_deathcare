@@ -6373,9 +6373,11 @@ pub fn registered_scripts() -> Vec<Script> {
         wp04_m0_e2e_script(),
         wp05_m0_e2e_script(),
         wp06_m0_e2e_script(),
+        crate::wp11::e2e_script(),
         wp13_m0_e2e_script(),
         wp14_m0_e2e_script(),
         wp37_m0_e2e_script(),
+        crate::wp38::e2e_script(),
     ];
     scripts.sort_by(|a, b| a.name.cmp(&b.name));
     scripts

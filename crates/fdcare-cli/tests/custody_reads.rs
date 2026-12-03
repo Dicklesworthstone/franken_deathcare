@@ -407,6 +407,39 @@ fn custody_reads_show_the_s0_registers_and_refuse_without_writing() {
         let _ = call(&world, &replay_refs, 0);
     }
 
+    // Fresh-eyes edge cases for fdc-n7lk:
+    // 1. `--wrld=` (empty attached value) before positional `C-1-3` never steals `C-1-3`.
+    // 2. `--wrld` before positional `C-1-3` never steals `C-1-3` as `--world C-1-3`.
+    // 3. A second unknown flag `--bogus` falls back to `<verb> --help` instead of returning a broken fix_cmd.
+    for edge in [
+        vec!["case", "show", "--wrld=", "C-1-3"],
+        vec!["case", "show", "--wrld", "C-1-3"],
+    ] {
+        let (_, env) = call(&world, &edge, 2);
+        let (fix_verb, fix_argv, _) = refusal(&env, 346);
+        assert_eq!(fix_verb, "case show");
+        assert_eq!(
+            fix_argv,
+            vec!["--world".to_owned(), WORLD.to_owned(), "C-1-3".to_owned()],
+            "positional C-1-3 must not be stolen as --world value for {edge:?}"
+        );
+        let mut replay = vec!["case".to_owned(), "show".to_owned()];
+        replay.extend(fix_argv);
+        let refs: Vec<&str> = replay.iter().map(String::as_str).collect();
+        let _ = call(&world, &refs, 0);
+    }
+    let (_, multi_env) = call(&world, &["ops", "snapshot", "--wrld", WORLD, "--bogus"], 2);
+    let (multi_verb, multi_argv, _) = refusal(&multi_env, 346);
+    assert_eq!(multi_verb, "ops snapshot");
+    assert_eq!(multi_argv, vec!["--help".to_owned()]);
+    let multi_help = Command::new(env!("CARGO_BIN_EXE_fdcare"))
+        .env_clear()
+        .env("SOURCE_DATE_EPOCH", EPOCH)
+        .args(["ops", "snapshot", "--help"])
+        .output()
+        .unwrap();
+    assert_eq!(multi_help.status.code(), Some(0));
+
     // Without FDCARE_WORLD or an inline value, `--wrld` falls back to runnable `--help` (exit 0).
     let no_val_out = Command::new(env!("CARGO_BIN_EXE_fdcare"))
         .env_clear()

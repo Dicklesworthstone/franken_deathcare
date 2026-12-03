@@ -356,8 +356,10 @@ pub fn run_script(
                             | "wp03-m0"
                             | "wp05-m0"
                             | "wp06-m0"
+                            | "wp11-m0"
                             | "wp13-m0"
                             | "wp37-m0"
+                            | "wp38-m0"
                             | "check-parity"
                             | "doctor-law-fixture"
                             | "m0-reads-fixture"
@@ -2087,6 +2089,32 @@ fn run_xtask_inproc_fallback(
                 &sandbox.public_dir,
                 &sandbox.world_id,
                 sandbox.seed,
+                fdcare_bin,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "wp11-m0" => {
+            let (exit_code, stdout, stderr) = crate::wp11::execute_in_sandbox(
+                &args[1..],
+                &sandbox.public_dir,
+                repo_root,
+                fdcare_bin,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "wp38-m0" => {
+            let (exit_code, stdout, stderr) = crate::wp38::execute_in_sandbox(
+                &args[1..],
+                &sandbox.public_dir,
+                repo_root,
                 fdcare_bin,
             );
             ExecOutput {

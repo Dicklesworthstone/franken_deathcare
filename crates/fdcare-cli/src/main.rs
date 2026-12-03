@@ -576,18 +576,32 @@ fn flag_takes_value(flag: &str, verb_name: &str) -> bool {
         )
 }
 
+fn looks_like_non_real_world_selector(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    !token.is_empty()
+        && !is_real_world(token)
+        && !lower.starts_with("real:")
+        && (token.contains(':')
+            || lower.starts_with("sim-")
+            || lower.starts_with("world-sim-")
+            || lower.starts_with("replay-")
+            || lower.starts_with("shadow-"))
+}
+
 /// Build a runnable non-mutating `fix_cmd` for a 346 unknown-flag refusal (`fdc-n7lk`, §28.7).
 ///
 /// Rewrites the mistyped flag in-place while preserving valid sibling flags, positional args, and
-/// any value attached to or following a value-taking flag. When a value-taking suggestion has no
-/// value in `args` (and no safe env value for `--world`), falls back to `<verb> --help` so the
-/// suggested command never refuses `346` again.
+/// any value attached to or following a value-taking flag. Falls back to `<verb> --help` when:
+/// - a value-taking suggestion has no safe value in `args` (or safe non-Real env for `--world`),
+/// - another unfixed unknown flag (or duplicate mistyped flag) remains in `args`.
+#[allow(clippy::too_many_arguments)]
 fn build_unknown_flag_fix_cmd(
     raw_args: &[String],
     row: &VerbRow,
     matched_alias: Option<&str>,
     bad: &str,
     suggestion: &str,
+    valid_flags: &[String],
     cli_env: &CliEnv,
 ) -> CommandTemplate {
     let verb_words: Vec<&str> = matched_alias
@@ -623,17 +637,26 @@ fn build_unknown_flag_fix_cmd(
             replaced_once = true;
             fix_argv.push(suggestion.to_owned());
             if needs_value {
-                if let Some(val) = tok_attached.filter(|v| !v.is_empty()) {
-                    fix_argv.push(val.to_owned());
-                    carried_value = true;
+                if let Some(attached) = tok_attached {
+                    if !attached.is_empty()
+                        && (suggestion != "--world" || looks_like_non_real_world_selector(attached))
+                    {
+                        fix_argv.push(attached.to_owned());
+                        carried_value = true;
+                    }
+                    // When the user explicitly wrote `--bad=` (empty attached value),
+                    // never steal the following positional token as the flag value.
                 } else if let Some(next) = raw_args.get(i + 1).map(String::as_str)
                     && !next.starts_with('-')
                     && (seen_verb_words >= verb_words.len() || next != verb_words[seen_verb_words])
+                    && (suggestion != "--world" || looks_like_non_real_world_selector(next))
                 {
                     fix_argv.push(next.to_owned());
                     carried_value = true;
                     i += 1;
-                } else if suggestion == "--world"
+                }
+                if !carried_value
+                    && suggestion == "--world"
                     && let Some(env_world) = cli_env
                         .get("FDCARE_WORLD")
                         .or_else(|| cli_env.get("FDCARE_WORLD_ID"))
@@ -652,6 +675,11 @@ fn build_unknown_flag_fix_cmd(
             if token == "--json" {
                 i += 1;
                 continue;
+            }
+            // If another unknown flag (or a second occurrence of `bad`) remains, never emit a
+            // broken fix_cmd that will refuse `346` again; fall back to `<verb> --help`.
+            if !valid_flags.iter().any(|v| v == tok_flag) {
+                return fdcare_cmd(&row.name, vec!["--help".to_owned()]);
             }
             fix_argv.push(token.to_owned());
             if tok_attached.is_none()
@@ -799,6 +827,7 @@ fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) ->
                                 matched_alias.as_deref(),
                                 &bad,
                                 &s,
+                                &valid_flags,
                                 cli_env,
                             ),
                             format!(
