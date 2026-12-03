@@ -29,6 +29,17 @@ Rust, on asupersync and the franken suite. The plan is final; **implementation s
 - Custody-harm margin is 0.
 - A crate, verb, bin or capability is usable only when its allowlist row admits it (readiness is not admission).
 
+## Git & branch discipline (NO WORKTREES EVER)
+
+- **Never create or use git worktrees (`git worktree add`) in this repository for any reason.** All agents work
+  directly in `/Users/jemanuel/projects/franken_deathcare` on the single canonical `main` branch.
+- **Always commit and push on `main`, never on feature branches or detached HEADs.** Keep `master` mirrored to
+  `main` (`git branch -f master main` and `git push origin main master`) so local and remote `main` and `master`
+  always point to the exact same canonical commit.
+- Never run destructive git commands (`git reset --hard`, `git checkout --`, `git clean -fd`, `git push --force`)
+  or mix `git reset origin/main` over a dirty working tree. Coordinate file edits cleanly via narrow Agent Mail
+  file reservations and explicit `git add <your files>`.
+
 ## How to work (code-first)
 
 1. **Register with Agent Mail** (project key `/Users/jemanuel/projects/franken_deathcare`) and read your inbox.
