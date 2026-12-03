@@ -252,6 +252,20 @@ pub fn check_gate_parity_dc_01(
             });
         }
     }
+    for aid in &active_ids {
+        if !wired_ids.contains(*aid) {
+            findings.push(ParityFinding {
+                rule: "parity.verb_row_without_cli_leaf",
+                path: main_rel.to_owned(),
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                fix: "wire a real handler in dispatch_active_verb in crates/fdcare-cli/src/main.rs or keep the verb row proposed",
+                detail: format!(
+                    "active M0 verb row '{aid}' in registries/verbs.toml has no wired CLI handler in {main_rel}"
+                ),
+            });
+        }
+    }
 
     // 4. Compute deterministic MCP projection manifest from `registries/verbs.toml` and verify caps.
     let (mcp_manifest, mcp_default_tools, mcp_max_cluster) =
@@ -764,7 +778,7 @@ fn apply_neg_parity_defect(sb_root: &Path, case_name: &str) -> Result<(), String
                  examples = [\"fdcare extra-unwired --json\"]\n\
                  mistakes = []\n\
                  dont = []\n\
-                 mcp = { cluster = \"ops\", profile = \"default\" }\n\
+                 mcp = { cluster = \"ops\", profile = \"extended\" }\n\
                  bead = \"BD-055\"\n\
                  status = \"active\"\n",
             );

@@ -343,6 +343,10 @@ carries a forecast).
   convert its unit (none for `s` or `1`; nothing converts silently).
 - `fdcare time show <claim> --json`: valid, collected, available and recorded times, vintage, validity,
   the `CELL-CLAIM` record time and whether the claim is available at the decision cut (`INV-TIME-2`).
+- `fdcare key show <id> --json` (`§9.5`–`§9.6`, `G-KEY`, `BD-061`): reports key-space classification
+  (`TenantDecedentKey`, `TenantPartyKey`, `AtlasOpaque`, `RegisterId`, or `active` catalog) and
+  cross-tenant bridge policy; refuses `246` on sealer-private `WorldDecedentKey`, salts, raw tag
+  values, or 64-hex digests without echoing sensitive inputs.
 - `units map` and `money show` stay `proposed`: no M0 claim carries a unit a registered card converts,
   and no claim representation carries an exact money amount (`INV-MONEY-1`).
 - MCP: `units show`, `units dialect show` and `time show` project in the `extended` profile so the

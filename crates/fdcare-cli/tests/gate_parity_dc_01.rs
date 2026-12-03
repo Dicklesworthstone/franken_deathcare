@@ -239,6 +239,13 @@ fn gate_parity_dc_01_goldens_bijection_determinism_and_no_mcp_crate_at_m0() {
             lp.display()
         );
     }
+    for aid in &active_ids {
+        assert!(
+            wired_ids.contains(aid),
+            "active M0 verb '{aid}' in registries/verbs.toml has no wired handler in main.rs (log: {})",
+            lp.display()
+        );
+    }
 
     let bash = &gen_a["completions.bash"];
     let zsh = &gen_a["completions.zsh"];

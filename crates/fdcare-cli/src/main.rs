@@ -35,6 +35,7 @@ mod forecast_read;
 mod forecast_register;
 mod forecast_resolve;
 mod forecast_score;
+mod key_read;
 mod law_pack;
 mod ledger_read;
 mod reference_read;
@@ -827,6 +828,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         | "verb-forecast-register" => Some(store_read::handle),
         "verb-ledger-verify" | "verb-cas-get" | "verb-cas-verify"
         | "verb-cert-show" | "verb-replay" => Some(ledger_read::handle),
+        "verb-key-show" => Some(key_read::handle),
         "verb-refclass-list" | "verb-units-cards" | "verb-units-dialect-show"
         | "verb-calendar-show" | "verb-clock-explain" | "verb-verify" => {
             Some(reference_read::handle)
