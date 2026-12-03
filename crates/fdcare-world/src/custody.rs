@@ -1512,13 +1512,29 @@ impl InterlockOverridePacket {
     }
 }
 
-/// Runtime guard refusing any override attempt against `121` or `125`–`129` (`§15.5`, `§15.8`).
+/// Runtime guard refusing any override attempt except explicitly allowlisted overridable
+/// interlocks (`122` `ClockExceededReview`; §15.5, §15.8). Fails closed on `120`, `121`, `123`,
+/// `124`, `125`–`129`, `325`, `340`, and every unrecognized code.
 pub fn check_interlock_override(refusal_code: u16) -> Result<(), CustodyRefusal> {
     let unit = RemainsUnitId::mint(0);
     match refusal_code {
+        122 => Ok(()),
+        120 => Err(CustodyRefusal::CustodyConservation {
+            detail: "no override path exists for 120 CustodyConservation".to_owned(),
+        }),
         121 => Err(CustodyRefusal::IdentityChainBroken {
             unit,
             detail: "no override path exists for 121 IdentityChainBroken".to_owned(),
+        }),
+        123 => Err(CustodyRefusal::CoolerOverCapacity {
+            site: SiteId::mint(0),
+            occupied: 0,
+            rated_bays: 0,
+        }),
+        124 => Err(CustodyRefusal::DispositionPreconditionIndeterminate {
+            unit,
+            detail: "no override path exists for 124 DispositionPreconditionIndeterminate"
+                .to_owned(),
         }),
         125 => Err(CustodyRefusal::DispositionMethodNotLawful {
             detail: "no override path exists for 125 DispositionMethodNotLawful".to_owned(),
@@ -1538,7 +1554,11 @@ pub fn check_interlock_override(refusal_code: u16) -> Result<(), CustodyRefusal>
             unit,
             detail: "no override path exists for 129 OpenIdentityDiscrepancy".to_owned(),
         }),
-        _ => Ok(()),
+        other => Err(CustodyRefusal::CustodyConservation {
+            detail: format!(
+                "no override path exists for refusal code {other}; interlock overrides are fail-closed allowlist only"
+            ),
+        }),
     }
 }
 
@@ -2126,6 +2146,8 @@ impl TrackedCustodyUnit {
 pub struct BilateralCustodyLedger {
     pub units: BTreeMap<RemainsUnitId, TrackedCustodyUnit>,
     pub intake_count_by_site: BTreeMap<SiteId, usize>,
+    pub transferred_in_by_site: BTreeMap<SiteId, usize>,
+    pub transferred_out_by_site: BTreeMap<SiteId, usize>,
     pub released_count_by_site: BTreeMap<SiteId, usize>,
     pub consumed_count_by_site: BTreeMap<SiteId, usize>,
     pub next_discrepancy_id: u64,
@@ -2137,6 +2159,8 @@ impl BilateralCustodyLedger {
         Self {
             units: BTreeMap::new(),
             intake_count_by_site: BTreeMap::new(),
+            transferred_in_by_site: BTreeMap::new(),
+            transferred_out_by_site: BTreeMap::new(),
             released_count_by_site: BTreeMap::new(),
             consumed_count_by_site: BTreeMap::new(),
             next_discrepancy_id: 1,
@@ -2345,20 +2369,21 @@ impl BilateralCustodyLedger {
             });
         };
 
-        let (from, to, occurrence, give_digest, give_signed_at, countersign_by, give_tag) =
+        let (from, to, from_location, occurrence, give_digest, give_signed_at, countersign_by, give_tag) =
             match &rec.state {
                 BilateralCustodyState::InTransfer {
                     from,
                     to,
+                    from_location,
                     occurrence,
                     give_leg_digest,
                     give_signed_at,
                     countersign_by,
                     give_tag,
-                    ..
                 } => (
                     from.clone(),
                     to.clone(),
+                    *from_location,
                     *occurrence,
                     *give_leg_digest,
                     *give_signed_at,
@@ -2439,6 +2464,16 @@ impl BilateralCustodyLedger {
             holder: receive.to_role,
             location: receive.to_location,
         };
+        if from_location.site != receive.to_location.site {
+            *self
+                .transferred_out_by_site
+                .entry(from_location.site)
+                .or_insert(0) += 1;
+            *self
+                .transferred_in_by_site
+                .entry(receive.to_location.site)
+                .or_insert(0) += 1;
+        }
         sink.emit(CustodyTraceEvent {
             event: "custody_two_leg_transfer_completed",
             subject: receive.unit.to_string(),
@@ -2653,12 +2688,23 @@ impl BilateralCustodyLedger {
         sink: &mut dyn CustodyTraceSink,
     ) -> Result<ConservationReceipt, StudyFault> {
         let intakes = self.intake_count_by_site.get(&site).copied().unwrap_or(0);
+        let transferred_in = self.transferred_in_by_site.get(&site).copied().unwrap_or(0);
+        let transferred_out = self.transferred_out_by_site.get(&site).copied().unwrap_or(0);
         let released = self.released_count_by_site.get(&site).copied().unwrap_or(0);
         let consumed = self.consumed_count_by_site.get(&site).copied().unwrap_or(0);
-        let computed_expected = intakes
-            .saturating_sub(released)
-            .saturating_sub(consumed);
-        let expected_active = expected_active_override.unwrap_or(computed_expected);
+        let computed_expected_i64 = i64::try_from(intakes)
+            .unwrap_or(i64::MAX)
+            .saturating_add(i64::try_from(transferred_in).unwrap_or(i64::MAX))
+            .saturating_sub(i64::try_from(released).unwrap_or(i64::MAX))
+            .saturating_sub(i64::try_from(consumed).unwrap_or(i64::MAX))
+            .saturating_sub(i64::try_from(transferred_out).unwrap_or(i64::MAX));
+        let (expected_active, expected_active_i64) = match expected_active_override {
+            Some(ov) => (ov, i64::try_from(ov).unwrap_or(i64::MAX)),
+            None => (
+                usize::try_from(computed_expected_i64).unwrap_or(0),
+                computed_expected_i64,
+            ),
+        };
 
         let observed_active = self.site_occupancy(site);
         let open_leg_count = self
@@ -2677,8 +2723,7 @@ impl BilateralCustodyLedger {
             .filter(|u| u.is_active_on_site() && (u.accountable_holder().is_none() || u.occupied_location().is_none()))
             .count();
 
-        let residual = i64::try_from(observed_active).unwrap_or(i64::MAX)
-            - i64::try_from(expected_active).unwrap_or(i64::MAX);
+        let residual = i64::try_from(observed_active).unwrap_or(i64::MAX) - expected_active_i64;
 
         if residual != 0 || unaccounted > 0 {
             let fault = StudyFault {
@@ -2888,13 +2933,14 @@ pub fn check_custody_schedule(
                                 refusal_codes.push(121);
                             }
                             if let Some(since) = track.ambient_since {
-                                let elapsed_h = u64::try_from(
-                                    at.as_micros()
-                                        .saturating_sub(since.as_micros())
-                                        / MICROS_PER_HOUR,
-                                )
-                                .unwrap_or(0);
-                                if elapsed_h > u64::from(*holding_limit_hours) {
+                                let elapsed_micros =
+                                    at.as_micros().saturating_sub(since.as_micros());
+                                let limit_micros = i64::from(*holding_limit_hours)
+                                    .saturating_mul(MICROS_PER_HOUR);
+                                if elapsed_micros > limit_micros {
+                                    let elapsed_h = u64::try_from(elapsed_micros)
+                                        .unwrap_or(u64::MAX)
+                                        .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
                                     ex1_body_hours = ex1_body_hours.saturating_add(elapsed_h);
                                     flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
                                     refusal_codes.push(122);
@@ -2922,13 +2968,14 @@ pub fn check_custody_schedule(
                                 refusal_codes.push(121);
                             }
                             if let Some(since) = track.ambient_since {
-                                let elapsed_h = u64::try_from(
-                                    at.as_micros()
-                                        .saturating_sub(since.as_micros())
-                                        / MICROS_PER_HOUR,
-                                )
-                                .unwrap_or(0);
-                                if elapsed_h > u64::from(*holding_limit_hours) {
+                                let elapsed_micros =
+                                    at.as_micros().saturating_sub(since.as_micros());
+                                let limit_micros = i64::from(*holding_limit_hours)
+                                    .saturating_mul(MICROS_PER_HOUR);
+                                if elapsed_micros > limit_micros {
+                                    let elapsed_h = u64::try_from(elapsed_micros)
+                                        .unwrap_or(u64::MAX)
+                                        .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
                                     ex1_body_hours = ex1_body_hours.saturating_add(elapsed_h);
                                     flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
                                     refusal_codes.push(122);
@@ -3972,5 +4019,175 @@ mod tests {
             assert!(err.to_catalog_refusal().is_some());
         }
         assert!(check_interlock_override(122).is_ok());
+    }
+
+    #[test]
+    fn check_interlock_override_fails_closed_for_non_allowlisted_codes() {
+        for code in [120u16, 121, 123, 124, 125, 126, 127, 128, 129, 325, 340, 999] {
+            let err = check_interlock_override(code)
+                .expect_err("every non-allowlisted refusal code MUST fail closed");
+            assert_eq!(err.exit_code(), 3);
+            if matches!(code, 120 | 121 | 123 | 124 | 125..=129) {
+                assert_eq!(err.code(), code);
+            }
+        }
+        assert!(check_interlock_override(122).is_ok());
+    }
+
+    #[test]
+    fn schedule_checker_enforces_zero_margin_on_subhour_overrun() {
+        use crate::registers::ScheduleDayEvents;
+
+        let t0 = DcInstant::from_micros(1_700_000_000_000_000);
+        let site = SiteId::mint(10);
+        let ambient = CustodyLocation {
+            site,
+            bay: ResourceId::mint(99),
+            refrigerated: false,
+        };
+        let refrig = CustodyLocation {
+            site,
+            bay: ResourceId::mint(1),
+            refrigerated: true,
+        };
+        let unit = RemainsUnitId::mint(501);
+        let dec = sample_decedent(50);
+        let case_id = ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(501));
+        let tag = sample_tag(50);
+        let holder = sample_role("licensed_director");
+
+        let make_sched = |move_at: DcInstant| CustodyCounterexampleSchedule {
+            id: CounterexampleScheduleId::S0Clean,
+            days: vec![ScheduleDayEvents {
+                day: 0,
+                events: vec![
+                    RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                        event_id: LineageEventId::mint(501),
+                        unit,
+                        decedent: dec,
+                        provider_case: case_id,
+                        form: RemainsForm::Body,
+                        tag,
+                        holder: holder.clone(),
+                        location: ambient,
+                        destination_digest: Some(Digest32::blake3(b"DEST-501")),
+                        stage1_act_ref: Digest32::blake3(b"ACT-501"),
+                        at: t0,
+                    }),
+                    RegisterPayload::Custody(CustodyEvent::MoveStorage {
+                        unit,
+                        tag,
+                        holder: holder.clone(),
+                        to_location: refrig,
+                        holding_limit_hours: 24,
+                        at: move_at,
+                    }),
+                ],
+            }],
+        };
+
+        let mut sink = VecCustodyTraceSink::new();
+        // Exactly 24h 0us passes (limit is inclusive).
+        let exact_24h = DcInstant::from_micros(t0.as_micros() + 24 * MICROS_PER_HOUR);
+        let ok_verdict = check_custody_schedule(&make_sched(exact_24h), &mut sink);
+        assert!(ok_verdict.passed, "exact 24h 0us must pass: {ok_verdict:?}");
+        assert_eq!(ok_verdict.ex1_body_hours, 0);
+
+        // 24h + 1 microsecond MUST fail (ODR-03 zero custody-harm margin; no truncation to 24h).
+        let plus_1us = DcInstant::from_micros(t0.as_micros() + 24 * MICROS_PER_HOUR + 1);
+        let breach_1us = check_custody_schedule(&make_sched(plus_1us), &mut sink);
+        assert!(!breach_1us.passed, "24h + 1us MUST fail zero-margin clock check");
+        assert!(breach_1us.flagged_discrepancies.contains(&DiscrepancyKind::ClockBreach));
+        assert!(breach_1us.refusal_codes.contains(&122));
+        assert_eq!(breach_1us.ex1_body_hours, 25);
+
+        // 24h 30m MUST also fail (previously truncated to 24h and passed!).
+        let plus_30m = DcInstant::from_micros(t0.as_micros() + 24 * MICROS_PER_HOUR + MICROS_PER_HOUR / 2);
+        let breach_30m = check_custody_schedule(&make_sched(plus_30m), &mut sink);
+        assert!(!breach_30m.passed, "24h 30m MUST fail zero-margin clock check");
+        assert!(breach_30m.flagged_discrepancies.contains(&DiscrepancyKind::ClockBreach));
+        assert!(breach_30m.refusal_codes.contains(&122));
+        assert_eq!(breach_30m.ex1_body_hours, 25);
+    }
+
+    #[test]
+    fn cross_site_two_leg_transfer_preserves_conservation_and_genuine_corruption_trips_ka_dc_8() {
+        let mut ledger = BilateralCustodyLedger::new();
+        let mut sink = VecCustodyTraceSink::new();
+        let unit = RemainsUnitId::mint(601);
+        let site_a = SiteId::mint(10);
+        let site_b = SiteId::mint(20);
+        let loc_a = sample_loc(10, 1, true);
+        let loc_b = sample_loc(20, 3, true);
+        let giver = sample_role("licensed_director");
+        let receiver = sample_role("crematory_operator");
+        let tag = sample_tag(60);
+        let t0 = DcInstant::from_micros(1_700_000_000_000_000);
+        let t1 = DcInstant::from_micros(t0.as_micros() + MICROS_PER_HOUR);
+        let t2 = DcInstant::from_micros(t1.as_micros() + MICROS_PER_HOUR);
+        let t_win = DcInstant::from_micros(t1.as_micros() + 4 * MICROS_PER_HOUR);
+        let occ = OccurrenceId::mint(9601);
+
+        ledger
+            .intake_unit(
+                unit,
+                sample_decedent(60),
+                ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(601)),
+                RemainsForm::Body,
+                tag,
+                giver.clone(),
+                loc_a,
+                t0,
+                &mut sink,
+            )
+            .expect("intake at site A");
+
+        let give = GiveLegEvidence::new_signed(
+            unit,
+            occ,
+            giver.clone(),
+            receiver.clone(),
+            tag,
+            loc_a,
+            t1,
+            t_win,
+        );
+        let receive = ReceiveLegEvidence::new_signed(
+            unit,
+            occ,
+            giver,
+            receiver,
+            tag,
+            loc_b,
+            t2,
+            give.leg_digest,
+        );
+        ledger
+            .apply_two_leg_transfer(BilateralLegPair { give, receive }, &mut sink)
+            .expect("cross-site two-leg transfer succeeds");
+
+        // Conservation MUST hold with ZERO residual at BOTH origin and destination sites.
+        let rec_a = ledger
+            .audit_conservation(site_a, None, &mut sink)
+            .expect("origin site A conservation passes with 0 active");
+        assert_eq!(rec_a.active_units, 0);
+        assert_eq!(rec_a.residual, 0);
+
+        let rec_b = ledger
+            .audit_conservation(site_b, None, &mut sink)
+            .expect("destination site B conservation passes with 1 active");
+        assert_eq!(rec_b.active_units, 1);
+        assert_eq!(rec_b.residual, 0);
+
+        // Genuine state corruption (without expected_active_override): remove the unit from the
+        // map without recording release/consumption -> KA-DC-8 StudyFault MUST fire!
+        ledger.units.remove(&unit);
+        let fault = ledger
+            .audit_conservation(site_b, None, &mut sink)
+            .expect_err("genuine missing unit MUST trigger KA-DC-8 StudyFault without override");
+        assert_eq!(fault.fault_id, "KA-DC-8");
+        assert_eq!(fault.law, "F-DC-1");
+        assert_eq!(fault.residual, -1);
+        assert_eq!(fault.refusal_code, 120);
     }
 }

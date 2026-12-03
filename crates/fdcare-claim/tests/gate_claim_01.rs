@@ -200,6 +200,7 @@ struct RandomDagSpec {
     child_avail_offset: i64,
     child_declared_fallback: bool,
     child_refused: bool,
+    child_card_used: bool,
 }
 
 struct Rng {
@@ -285,6 +286,7 @@ fn generate_dag_spec(seed: u64) -> RandomDagSpec {
         child_avail_offset: i64::from(rng.range(800)),
         child_declared_fallback: rng.range(2) == 1,
         child_refused: rng.range(6) == 0,
+        child_card_used: rng.range(2) == 1,
     }
 }
 
@@ -547,7 +549,7 @@ fn check_dag_nl_laws(spec: &RandomDagSpec, mutant: LawMutant) -> Result<(), (u8,
             "derive.dag",
             vec![],
             vec![],
-            false,
+            spec.child_card_used,
         ),
         producer: Producer::Harness,
         forecast: None,
@@ -805,34 +807,155 @@ fn check_dag_nl_laws(spec: &RandomDagSpec, mutant: LawMutant) -> Result<(), (u8,
         ));
     }
 
-    // Planted mutants for standalone laws (NL-13, NL-15, NL-16, NL-17, NL-18, NL-19).
-    match mutant.0 {
-        13 => Err((
-            13,
-            "NL-13 mutant: dropped HumanActRef / authority provenance".to_string(),
-        )),
-        15 => Err((
-            15,
-            "NL-15 mutant: rendered Requirement as numeric score".to_string(),
-        )),
-        16 => Err((
-            16,
-            "NL-16 mutant: collapsed 4.4C vs 40F straddle into Met".to_string(),
-        )),
-        17 => Err((
-            17,
-            "NL-17 mutant: mixed different basis/vintage or priced UuTerm".to_string(),
-        )),
-        18 => Err((
-            18,
-            "NL-18 mutant: allowed Assertion to move register state".to_string(),
-        )),
-        19 => Err((
-            19,
-            "NL-19 mutant: strengthened Identification in causal composition".to_string(),
-        )),
-        _ => Ok(()),
+    // NL-13: Conversion/correlation cards (`card_used = true`) NEVER raise EvidenceClass above
+    // any parent or above `Derived`, and `card_used` provenance is preserved faithfully.
+    if spec.child_card_used {
+        if !child.provenance().card_used {
+            return Err((13, "NL-13 violated: card_used flag dropped from provenance".to_string()));
+        }
+        let observed_card_ev = if mutant.0 == 13 {
+            EvidenceClass::Measured
+        } else {
+            child.evidence()
+        };
+        let card_ok = matches!(
+            observed_card_ev.partial_cmp(&EvidenceClass::Derived),
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+        ) && parents.iter().all(|p| {
+            matches!(
+                observed_card_ev.partial_cmp(&p.evidence()),
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            )
+        });
+        if !card_ok {
+            return Err((
+                13,
+                format!(
+                    "NL-13 violated: card_used claim upgraded evidence to {:?}",
+                    observed_card_ev
+                ),
+            ));
+        }
     }
+
+    // NL-15: Requirement outcomes can never render as numbers or transition into a numeric family.
+    let req_renderer_res = if mutant.0 == 15 {
+        Ok(())
+    } else {
+        RegisteredRenderer::new("nl15.req.to.world", FamilyKind::Requirement, FamilyKind::World)
+            .map(|_| ())
+    };
+    if !matches!(
+        req_renderer_res,
+        Err(ref r) if r.refusal_code() == ClaimRefusalCode::RequirementAsNumber
+    ) {
+        return Err((
+            15,
+            "NL-15 violated: Requirement -> World numeric renderer was not refused 497".to_string(),
+        ));
+    }
+
+    // NL-16: Displayed temperature reading straddling a legal bound (4.4 °C vs 40 °F) must evaluate
+    // to `Tri::Indeterminate(IndetReason::BoundStraddled)`, never `Met`.
+    let reading_4_4c = TemperatureReading::from_displayed_celsius_tenths(44).unwrap();
+    let max_40f = ExactRational::new(40, 1).unwrap();
+    let observed_tri = if mutant.0 == 16 {
+        Tri::Met {
+            evidence: vec![child.id()],
+        }
+    } else {
+        evaluate_temperature_bound_nl16(&reading_4_4c, max_40f, TempScale::Fahrenheit, child.id())
+            .map_err(|e| (16, format!("NL-16 evaluator error: {e}")))?
+    };
+    if observed_tri != Tri::Indeterminate(IndetReason::BoundStraddled) {
+        return Err((
+            16,
+            format!("NL-16 violated: 4.4 C vs 40 F collapsed to {observed_tri:?}"),
+        ));
+    }
+
+    // NL-17: Every parent shares child's QtySpec basis & vintage when `enforce_same_basis_vintage`
+    // holds, and unpriced/missing UuTerm refuses `491` on decision-facing check.
+    let basis_ok = parents
+        .iter()
+        .all(|p| p.qty().same_basis_and_vintage(child.qty()));
+    let uu_refused_when_absent = if child.uu().is_none() {
+        let res = if mutant.0 == 17 {
+            Ok(())
+        } else {
+            guard_uu(&child, None)
+        };
+        matches!(res, Err(ref r) if r.refusal_code() == ClaimRefusalCode::UnbudgetedUnknowns)
+    } else {
+        mutant.0 != 17
+    };
+    if !basis_ok || !uu_refused_when_absent {
+        return Err((
+            17,
+            "NL-17 violated: mixed basis/vintage or missing UuTerm was not refused".to_string(),
+        ));
+    }
+
+    // NL-18: An Assertion parent can NEVER move a register state — even with a matching signature
+    // or label string (`G-ASSERT`, refusal 205).
+    for p in &parents {
+        if matches!(p.evidence(), EvidenceClass::Assertion { .. }) {
+            let transition_res = if mutant.0 == 18 {
+                Ok(())
+            } else {
+                guard_register_state_transition(RegisterUpdateEvidence::Claim {
+                    claim: p,
+                    matching_signature_or_label: Some("matching-sig-label"),
+                })
+            };
+            let expected_code = if p.family().is_scenario() {
+                ClaimRefusalCode::MeasurandFamilyMix
+            } else {
+                ClaimRefusalCode::AssertionCannotChangeState
+            };
+            if !matches!(
+                transition_res,
+                Err(ref r) if r.refusal_code() == expected_code
+            ) {
+                return Err((
+                    18,
+                    format!(
+                        "NL-18 violated: Assertion parent expected {expected_code:?}, got {transition_res:?}"
+                    ),
+                ));
+            }
+        }
+    }
+
+    // NL-19: Causal Identification composition never strengthens beyond the weakest parent and
+    // preserves transport conditions (`"conditional on ..."`).
+    let exp = Identification::ExperimentalItt {
+        trial: TrialDesignId::mint("nl19-pilot").unwrap(),
+    };
+    let trans = Identification::Transported {
+        from: Support::new(
+            SupportUnit::Site(SiteId::mint(1)),
+            TemporalSupport::Instant,
+            None,
+        ),
+        conditions: vec![IdentAssumption::new("matching case-mix")],
+    };
+    let composed = if mutant.0 == 19 {
+        exp.clone()
+    } else {
+        exp.compose_nl19(&trans)
+    };
+    if !composed.no_stronger_than(&trans)
+        || !composed.no_stronger_than(&exp)
+        || !composed.render_qualification().contains("conditional on")
+    {
+        return Err((
+            19,
+            format!("NL-19 violated: causal composition strengthened to {composed:?}"),
+        ));
+    }
+
+    Ok(())
 }
 
 /// Deterministic shrinker for a failing `RandomDagSpec`.
@@ -882,6 +1005,7 @@ fn proptest_nl_1_through_20_100k_random_dags_and_20_planted_mutants() {
         child_avail_offset: 50,
         child_declared_fallback: false,
         child_refused: false,
+        child_card_used: true,
     };
     assert!(
         check_dag_nl_laws(&witness_normal, LawMutant(0)).is_ok(),
@@ -1021,6 +1145,246 @@ fn proptest_nl_1_through_20_100k_random_dags_and_20_planted_mutants() {
     assert!(sim_dep.no_stronger_than(&trans));
     assert!(trans.no_stronger_than(&exp));
     assert!(!exp.no_stronger_than(&trans));
+}
+
+#[test]
+fn proptest_multihop_dags_depth_2_to_4_transitive_monotonicity() {
+    // Real multi-hop provenance DAGs (depths 2..=4 with diamond reconvergence across layers)
+    // verifying transitive monotonicity across the ENTIRE ancestor closure, not just 1-hop stars.
+    const BASE_SEED: u64 = 0xFDC0_4444_2026_1203;
+    const NUM_DAGS: u64 = 10_000;
+    let base_t = 1_700_000_000_i64;
+    let aoa_rank = |a: AoaStatus| match a {
+        AoaStatus::Outside => 0u8,
+        AoaStatus::NotAssessed => 1,
+        AoaStatus::Inside => 2,
+    };
+
+    for dag_idx in 0..NUM_DAGS {
+        let seed = BASE_SEED.wrapping_add(dag_idx);
+        let mut rng = Rng::new(seed);
+        let depth = 2 + (rng.range(3) as usize); // 2..=4 derived hops above leaves
+        let leaf_count = 2 + (rng.range(3) as usize); // 2..=4 leaves
+
+        // Build base leaves (all World family so every multi-hop composition succeeds cleanly).
+        let mut spec = generate_dag_spec(seed);
+        spec.leaf_count = leaf_count;
+        spec.leaf_ev.truncate(leaf_count);
+        spec.leaf_aoa.truncate(leaf_count);
+        spec.leaf_state_mode.truncate(leaf_count);
+        spec.leaf_family_mode = vec![0; leaf_count];
+        spec.leaf_rights_mode.truncate(leaf_count);
+        spec.leaf_tenant_idx.truncate(leaf_count);
+        spec.leaf_avail_offset.truncate(leaf_count);
+        while spec.leaf_ev.len() < leaf_count {
+            spec.leaf_ev.push(rng.range(8) as u8);
+            spec.leaf_aoa.push(rng.range(3) as u8);
+            spec.leaf_state_mode.push(rng.range(5) as u8);
+            spec.leaf_rights_mode.push(rng.range(3) as u8);
+            spec.leaf_tenant_idx.push(rng.range(2) as u8);
+            spec.leaf_avail_offset.push(i64::from(rng.range(500)));
+        }
+
+        let mut nodes: Vec<Claim> = (0..leaf_count)
+            .map(|i| build_leaf_from_spec(&spec, i))
+            .collect();
+        // Track transitive ancestor indices for every node (including self for easy propagation).
+        let mut ancestors: Vec<BTreeSet<usize>> = (0..leaf_count)
+            .map(|i| BTreeSet::from([i]))
+            .collect();
+        // Track whether node has an unfallback'd refused path from any ancestor.
+        let mut refused_without_fallback: Vec<bool> = nodes
+            .iter()
+            .map(|c| c.repr().is_refused())
+            .collect();
+        let mut seq_counter = 100u64;
+
+        for hop in 1..=depth {
+            let width = if hop == depth {
+                1
+            } else {
+                1 + (rng.range(2) as usize) // 1..=2 internal nodes per intermediate layer
+            };
+            let prev_len = nodes.len();
+            for _ in 0..width {
+                let p_cnt = 1 + (rng.range(3.min(prev_len as u32)) as usize);
+                let mut picked = BTreeSet::new();
+                // Always link at least one node from the previous layer so actual depth == `hop`.
+                picked.insert(prev_len - 1);
+                while picked.len() < p_cnt {
+                    picked.insert(rng.range(prev_len as u32) as usize);
+                }
+                let parent_indices: Vec<usize> = picked.into_iter().collect();
+                let parents: Vec<&Claim> = parent_indices.iter().map(|&idx| &nodes[idx]).collect();
+                let parent_ids: Vec<ClaimId> = parents.iter().map(|p| p.id()).collect();
+                let declared_fallback = rng.range(4) == 0;
+                let card_used = rng.range(2) == 1;
+                let avail = base_t + i64::from(rng.range(900));
+                seq_counter += 1;
+
+                let derived = Claim::derive(
+                    DerivedClaimInput {
+                        world: sim_world("W-SIM-DAG"),
+                        subject: SubjectId::Case(CaseId::mint(1)),
+                        measurand: MeasurandId::mint(&format!("m-hop-{hop}")).unwrap(),
+                        family: MeasurandFamily::World,
+                        qty: QtySpec::new("count", "cases", "reg", "v2026"),
+                        support: Support::new(
+                            SupportUnit::Case(CaseId::mint(1)),
+                            TemporalSupport::Instant,
+                            None,
+                        ),
+                        additivity: Additivity::Extensive { by: ExtBy::Count },
+                        repr: Representation::Interval {
+                            lo: Bound::Finite(1.0),
+                            hi: Bound::Finite(3.0),
+                            kind: IntervalKind::Enclosure,
+                        },
+                        epistemic: EpistemicStatus::KnownKnown,
+                        absence: None,
+                        uu: None,
+                        validity: Validity::new(
+                            t_secs(base_t),
+                            t_secs(base_t + 10_000),
+                            AoaStatus::Inside,
+                            "box-hop",
+                        ),
+                        provenance: ProvenanceNode::derived(
+                            parent_ids,
+                            format!("derive.hop.{hop}"),
+                            vec![],
+                            vec![],
+                            card_used,
+                        ),
+                        producer: Producer::Harness,
+                        forecast: None,
+                        time: TemporalStamp {
+                            valid: Interval::new(t_secs(base_t), t_secs(base_t + 100)).unwrap(),
+                            collected: Some(t_secs(base_t)),
+                            available: t_secs(avail),
+                            recorded: RecordRef::new(
+                                "CELL-SIM",
+                                seq_counter,
+                                t_secs(avail),
+                                None,
+                            )
+                            .unwrap(),
+                            vintage: Some(VintageRef::mint("v2026").unwrap()),
+                        },
+                        determinism: DeterminismClass::Exact,
+                        supersedes: None,
+                        renderer: None,
+                        declared_fallback,
+                        enforce_same_basis_vintage: true,
+                        extra_confidentiality: None,
+                        transform_evidence_cap: None,
+                    },
+                    &parents,
+                )
+                .expect("valid World multi-hop derivation");
+
+                let mut anc = BTreeSet::new();
+                let mut any_refused_parent = false;
+                for &idx in &parent_indices {
+                    anc.extend(ancestors[idx].iter().copied());
+                    if refused_without_fallback[idx] || nodes[idx].repr().is_refused() {
+                        any_refused_parent = true;
+                    }
+                }
+                let node_idx = nodes.len();
+                anc.insert(node_idx);
+                let is_refused_no_fb = any_refused_parent && !declared_fallback;
+                if is_refused_no_fb {
+                    assert!(
+                        derived.repr().is_refused(),
+                        "seed={seed} hop={hop}: NL-6 refused ancestor dropped across multi-hop chain"
+                    );
+                }
+                nodes.push(derived);
+                ancestors.push(anc);
+                refused_without_fallback.push(is_refused_no_fb);
+            }
+        }
+
+        // Verify transitive monotonicity at the final sink node against ALL transitive ancestors.
+        let sink_idx = nodes.len() - 1;
+        let sink = &nodes[sink_idx];
+        let mut by_id: BTreeMap<ClaimId, usize> = BTreeMap::new();
+        for (idx, n) in nodes.iter().enumerate() {
+            by_id.insert(n.id(), idx);
+        }
+
+        // BFS provenance reachability must reach every ancestor in the transitive closure.
+        let mut visited = BTreeSet::new();
+        let mut queue = std::collections::VecDeque::from([sink_idx]);
+        while let Some(cur) = queue.pop_front() {
+            if visited.insert(cur) {
+                for pid in &nodes[cur].provenance().parent_ids {
+                    let pidx = by_id
+                        .get(pid)
+                        .copied()
+                        .expect("parent ClaimId must resolve in DAG");
+                    queue.push_back(pidx);
+                }
+            }
+        }
+        assert_eq!(
+            visited, ancestors[sink_idx],
+            "seed={seed} depth={depth}: provenance BFS missed a transitive ancestor (NL-8)"
+        );
+
+        for &a_idx in &ancestors[sink_idx] {
+            if a_idx == sink_idx {
+                continue;
+            }
+            let anc = &nodes[a_idx];
+            // NL-1 transitive Color monotonicity
+            assert_eq!(
+                sink.color().meet(anc.color()),
+                sink.color(),
+                "seed={seed} depth={depth}: NL-1 transitive Color upgrade over ancestor {a_idx}"
+            );
+            // NL-2 & NL-13 transitive EvidenceClass monotonicity
+            assert!(
+                matches!(
+                    sink.evidence().partial_cmp(&anc.evidence()),
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                ),
+                "seed={seed} depth={depth}: NL-2 transitive EvidenceClass upgrade ({:?} > {:?})",
+                sink.evidence(),
+                anc.evidence()
+            );
+            // NL-4 transitive AoA monotonicity
+            assert!(
+                aoa_rank(sink.validity().aoa) <= aoa_rank(anc.validity().aoa),
+                "seed={seed} depth={depth}: NL-4 transitive AoA upgrade"
+            );
+            // NL-5 transitive KnowledgeState monotonicity
+            assert_eq!(
+                sink.state().and(anc.state()),
+                sink.state(),
+                "seed={seed} depth={depth}: NL-5 transitive KnowledgeState upgrade"
+            );
+            // NL-7 & NL-14 transitive Confidentiality & SourceRights dominance
+            assert!(
+                sink.confidentiality().dominates(anc.confidentiality()),
+                "seed={seed} depth={depth}: NL-7/NL-14 transitive confidentiality/rights loss"
+            );
+            // NL-10 transitive availability monotonicity
+            assert!(
+                sink.time().available >= anc.time().available,
+                "seed={seed} depth={depth}: NL-10 transitive availability regression"
+            );
+            // NL-11 transitive Absence monotonicity
+            if anc.absence().is_some() {
+                assert_ne!(
+                    sink.state(),
+                    KnowledgeState::Known,
+                    "seed={seed} depth={depth}: NL-11 absent ancestor laundered into Known across hops"
+                );
+            }
+        }
+    }
 }
 
 // ============================================================================

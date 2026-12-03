@@ -262,11 +262,13 @@ impl SupportBounds {
         }
     }
 
-    /// Physical Celsius temperature support `[-273.15, +∞)`.
+    /// Physical Celsius temperature support `[-5463/20, +∞)` derived from exact `ADR-UNIT-02`
+    /// [`fdcare_core::units::constants::kelvin_offset_c`] (zero hardcoded float literals).
     #[must_use]
     pub const fn celsius_physical() -> Self {
+        let k = fdcare_core::units::constants::kelvin_offset_c();
         Self {
-            lo: Some(-273.15),
+            lo: Some(-(k.num() as f64) / (k.den() as f64)),
             hi: None,
             quantity: "temperature_c",
         }
@@ -3366,5 +3368,27 @@ mod tests {
             rep_div.cross_isa_status,
             CrossIsaStatus::Diverged { .. }
         ));
+    }
+
+    #[test]
+    fn celsius_physical_support_derives_exact_kelvin_offset_and_rejects_below_absolute_zero() {
+        let sup = SupportBounds::celsius_physical();
+        let abs_zero = CanonicalF64::from_f64(
+            -5463.0 / 20.0,
+            SignedZeroPolicy::CanonicalizeToPlusZero,
+            "temp_c",
+        )
+        .expect("absolute zero is finite");
+        assert!(sup.check(abs_zero, "temp_c").is_ok());
+        let below = CanonicalF64::from_f64(
+            -5464.0 / 20.0,
+            SignedZeroPolicy::CanonicalizeToPlusZero,
+            "temp_c",
+        )
+        .expect("below absolute zero is finite");
+        let err = sup
+            .check(below, "temp_c")
+            .expect_err("temperature below -5463/20 C MUST refuse 248");
+        assert_eq!(err.code(), 248);
     }
 }
