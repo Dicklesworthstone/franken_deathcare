@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 1
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "495727ed354ce078b63b6fbd787dac70368bb74244125cf556e5dba4d7201793"
+digest = "b89838d0f41bc87743eb5c836972fb4c30425cfd895614f0bae58444bf13cbff"
 
 [[file]]
 path = "Cargo.lock"
@@ -174,9 +174,14 @@ kind = "record"
 blake3 = "a3880515cae9be074973e5b78566b498d6a16ba160b7faeb397db50fc995f47c"
 
 [[file]]
+path = "gate_records/GATE-ENV-DC-01-custody.toml"
+kind = "record"
+blake3 = "ef0a2d888ea7884700e77db76d1b4e398eddc2301212092888a34a49223da55c"
+
+[[file]]
 path = "gate_records/GATE-ENV-DC-01-m0-reads.toml"
 kind = "record"
-blake3 = "2275439b9bdd9de6496e057cdc71cb16e702a4c71aebdd5e2e4d8c44cf03f695"
+blake3 = "7cf5c49f88931432dd60a8387dd9ebe901575fd35c7989a7ebe9f1042b45648f"
 
 [[file]]
 path = "gate_records/GATE-ENV-DC-01-orientation.toml"
@@ -396,6 +401,13 @@ log_path = "target/test-logs/docschema.jsonl"
 
 [[script]]
 record = "GATE-ENV-DC-01"
+path = "gate_records/GATE-ENV-DC-01-custody.toml"
+command = "cargo run -j 1 -p xtask -- check-envelopes && cargo run -j 1 -p xtask -- check-parity && cargo run -j 1 -p xtask -- e2e m0-reads-custody && cargo run -j 1 -p xtask -- e2e m0-reads-core"
+command_blake3 = "1b79dcc0bb19729801454b39c26bbf90f2bc38b41db0226898104c54e65e2abb"
+log_path = "target/test-logs/m0-reads-custody.jsonl"
+
+[[script]]
+record = "GATE-ENV-DC-01"
 path = "gate_records/GATE-ENV-DC-01-m0-reads.toml"
 command = "cargo run -j 1 -p xtask -- check-envelopes && cargo run -j 1 -p xtask -- check-parity && cargo run -j 1 -p xtask -- e2e m0-reads-core"
 command_blake3 = "52235863c20bdfde2e37b7fef127c0afdff9a63ff5dd298ce061715643ac7f65"
@@ -527,13 +539,13 @@ evidence = [
     "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a",
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
     "1f21a5102781b7b9d6dd7d18c148d34cb99464ee3d1e9b30edb9e53678aafedd",
-    "2275439b9bdd9de6496e057cdc71cb16e702a4c71aebdd5e2e4d8c44cf03f695",
     "25a32e88fc6a4fd1690ed353639986afc18157c7de12d667cd8b13d113abc32c",
     "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
     "3964dc9f88f065a4f530be8a72c6f455b3a256e2274a3d4d15c876f8116df938",
     "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70",
     "71a5fcc09e778afe26bf9059d75817ebcc7e9103f0ae05a2aea6f0942f8ca481",
+    "7cf5c49f88931432dd60a8387dd9ebe901575fd35c7989a7ebe9f1042b45648f",
     "7dc9be148c552b6800e1910141cf5922f0137da26e280f231c0549b2e6fd7fd9",
     "88bf3b7b0a953bc3933488956506fe7250a8c40a3edec4a887c72ea763b8c2a2",
     "8b093664a034ad8ff4555c7206626f6e5dac74ea61ddad78d03be48528a83f23",
@@ -552,6 +564,7 @@ evidence = [
     "e4408a6147e35aabc27af7f7b0401837e0c05fc6870fbfdb4ac0e367d7a5ad9d",
     "ee1751fcd0aef134710fe99bf782e281aaf479e6c12858cca5710722a8d8b4b8",
     "ee6b6d20fce800a6b39d1ccce1d071134b73044f7f2a2d8ef055da9cc8c0a243",
+    "ef0a2d888ea7884700e77db76d1b4e398eddc2301212092888a34a49223da55c",
     "f1a73bd17083030a4944344effd40076ee8e677708f10527c702248a0a768284",
 ]
 missing = [
@@ -590,9 +603,10 @@ id = "EXIT-M0-3"
 criterion = "`fdcare robot-docs` and `fdcare capabilities` describe every M0 verb, and a fresh shell binds a Sim world with `fdcare world open`."
 evidence = [
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
-    "2275439b9bdd9de6496e057cdc71cb16e702a4c71aebdd5e2e4d8c44cf03f695",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
+    "7cf5c49f88931432dd60a8387dd9ebe901575fd35c7989a7ebe9f1042b45648f",
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
+    "ef0a2d888ea7884700e77db76d1b4e398eddc2301212092888a34a49223da55c",
     "f4a5676b9438ef3191d5d4027511b49b20aeb9b472c23254c14ab2e7c4d17e81",
 ]
 missing = [

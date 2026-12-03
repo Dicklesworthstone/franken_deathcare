@@ -1,0 +1,17 @@
+# Gate record for GATE-ENV-DC-01, M0 custody and ops reads (plan §15.7, §15.8, §16.12, §28.13, §39.2; BD-307).
+# GATE-ENV-DC-01 coverage grows with each verb bead (see GATE-ENV-DC-01.toml, BD-054;
+# GATE-ENV-DC-01-orientation.toml, BD-056; GATE-ENV-DC-01-m0-reads.toml, BD-058). This record attests the gate
+# with BD-307's three reads active, measured at 8264192.
+
+[gate]
+id = "GATE-ENV-DC-01"
+version = 1
+milestone = "M0"
+owner = "§28.13"
+bead = "fdc-program-upi.1.79"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo run -j 1 -p xtask -- check-envelopes && cargo run -j 1 -p xtask -- check-parity && cargo run -j 1 -p xtask -- e2e m0-reads-custody && cargo run -j 1 -p xtask -- e2e m0-reads-core"
+log_path = "target/test-logs/m0-reads-custody.jsonl"
+arithmetic = "active_m0_verbs_with_envelope_goldens=46 (BD-307 adds 3: case show, ops snapshot, ops capacity show; ops capacity show moved from M1/BD-134 to M0/BD-307 by the owner-delegate ruling, plan §16.12 lists it as an M0 read), freeze_vectors=7, n_minus_1=true, r3_m22_pages=4, fuzz_cases=1000, check_envelopes_receipt=07444bd428c4e214b416f830ab2d9813131977d743a4ad0bc59c2f7390cb3fa6, parity active_m0_verbs=46 total_rows=142 wired_leaves=45 mcp_default=40 drift=0 verbs_digest=23c310e927b8675afb4a516bc182f7e5024190036293cc10ca71a729d22b3817 (units dialect show moved to the MCP extended profile to keep the default profile at the 40-tool ceiling), e2e:m0-reads-custody 18/18 on a Sim partition holding the §15.2 S0 schedule through a full four-bay cooler at site S-10 (the real GATE-CUSTODY-00 checker flags S1, EX-1 30 body-h, and S2, IdentityMismatch, while the count-only control passes all three; ops snapshot register digests and cooler counts equal an in-memory fold of the same S0 prefix; ops capacity show by site and by class, the class form being 152's fix; refusal 123's fix_cmd from registries/refusals.toml run on the full site; case show; unknown case, site, class and flag = 346 naming the nearest; every verb next offers and every next action and fix the reads print is a read or explain row and no reserved act; ledger head and partition bytes unchanged across every read), e2e_log_digest=c1a30852cd3bf38dce879977afd9ab1e5c193dd6f54b1d48f4de4b711ba8c95b, e2e:m0-reads-core still 56/56 at 8264192 (digest eaa432a183927a2c9c6551da9c650495d96b529a9150770a49d1625034b3f5db)"
+licenses = "Envelope conformance (FMT-ENV-1 goldens, N-1 reader, fuzz) of the 46 active M0 verbs, and the BD-307 case, custody and ops reads asserted by e2e:m0-reads-custody on a Sim partition. The reads display register state only: none records an act, moves custody, holds a bay or reserves capacity. Does not license: a reservation register or arrival forecast in ops snapshot (FMT-RESERVATION-1 and forecasts start at M1; the snapshot says they are absent); capacity classes other than cooler-bay (the only class the M0 custody register records); any write, hold or reservation verb."
