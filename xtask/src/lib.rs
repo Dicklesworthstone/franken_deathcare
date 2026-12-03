@@ -15,6 +15,7 @@ pub mod envelopes;
 pub mod evidence;
 pub mod features;
 pub mod firewall;
+pub mod forecast_register;
 pub mod formats;
 pub mod lab;
 pub mod lifts;
@@ -22,6 +23,7 @@ pub mod m0_reads;
 pub mod m0_reads_claims;
 pub mod m0_reads_custody;
 pub mod m0_reads_ref;
+pub mod owner_m0;
 pub mod parity;
 pub mod refusals;
 pub mod registries;
@@ -29,11 +31,13 @@ pub mod reserved_acts;
 pub mod scalar;
 pub mod scope;
 pub mod stack;
+pub mod statcan_stale;
 pub mod tape;
 pub mod tape_faults;
 pub mod toml_lite;
 pub mod verifier_route;
 pub mod workspace;
+pub mod world_binding;
 pub mod wp02;
 pub mod wp03;
 pub mod wp04;
@@ -156,6 +160,18 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "m0-reads-fixture" => run_captured_subcommand(m0_reads::execute_subcommand(&args[1..], repo_root)),
         "m0-reads-custody-fixture" => {
             run_captured_subcommand(m0_reads_custody::execute_subcommand(&args[1..], repo_root))
+        }
+        "world-binding-fixture" => {
+            run_captured_subcommand(world_binding::execute_subcommand(&args[1..], repo_root))
+        }
+        "forecast-register-fixture" => {
+            run_captured_subcommand(forecast_register::execute_subcommand(&args[1..], repo_root))
+        }
+        "statcan-stale-fixture" => {
+            run_captured_subcommand(statcan_stale::execute_subcommand(&args[1..], repo_root))
+        }
+        "check-owner-m0" => {
+            run_captured_subcommand(owner_m0::execute_check_owner_m0_subcommand(&args[1..], repo_root))
         }
         "evidence-m0" => run_captured_subcommand(evidence::execute_evidence_subcommand(&args[1..], repo_root)),
         "docschema" => run_captured_subcommand(docschema::execute_docschema_subcommand(&args[1..], repo_root)),

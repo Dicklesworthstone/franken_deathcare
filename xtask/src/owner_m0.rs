@@ -1,0 +1,560 @@
+//! `audit:owner-m0` verifier (`xtask check-owner-m0`, `BD-018`, plan §29.10, §39.2, ODR-07).
+//!
+//! Verifies `planning/audits/owner-m0-2026-11-29.md`:
+//! - All required M0 owner OPEN items (`OPEN-SUB-4`, `OPEN-DEMAND-1`, `OPEN-SUB-5`) are answered
+//!   with non-empty rulings.
+//! - Ruling authority (`- **Ruled by:**`) and ISO date (`- **Date:**`) are present and non-empty.
+//! - `registries/distribution_targets.toml` stays empty (`ODR-07`, refusal `259`).
+//! - No ruling opens external distribution, Real deployment (`325`), or any reserved human act.
+//! - Re-derives the canonical BLAKE3 digest of the audit document, writes structured JSONL to
+//!   `target/test-logs/owner-m0.jsonl`, and supports isolated planted negatives (`blank-answer`,
+//!   `missing-authority`, `opens-distribution-or-real`).
+
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use fdcare_core::ids::Digest32;
+use fdcare_core::registry::{TomlValue, parse_toml};
+
+/// Relative path to the M0 owner rulings document.
+pub const OWNER_M0_DOC_RELPATH: &str = "planning/audits/owner-m0-2026-11-29.md";
+
+/// Default JSONL decision log path (`BD-018`).
+pub const DEFAULT_OWNER_M0_LOG_RELPATH: &str = "target/test-logs/owner-m0.jsonl";
+
+/// Required M0 owner OPEN ids answered by `audit:owner-m0`.
+pub const REQUIRED_OWNER_M0_OPEN_IDS: [&str; 3] = [
+    "OPEN-SUB-4",
+    "OPEN-DEMAND-1",
+    "OPEN-SUB-5",
+];
+
+/// Supported planted negative cases for `xtask check-owner-m0 --planted <case>`.
+pub const NEG_OWNER_M0_CASES: [&str; 3] = [
+    "blank-answer",
+    "missing-authority",
+    "opens-distribution-or-real",
+];
+
+static SB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Structured violation produced by `audit:owner-m0`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OwnerM0Finding {
+    pub rule: &'static str,
+    pub refusal_code: &'static str,
+    pub exit_code: i32,
+    pub detail: String,
+}
+
+impl fmt::Display for OwnerM0Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} [{}] (exit {}): {}",
+            self.refusal_code, self.rule, self.exit_code, self.detail
+        )
+    }
+}
+
+/// Deterministic pass report for `audit:owner-m0`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OwnerM0Report {
+    pub doc_path: String,
+    pub doc_digest: String,
+    pub date: String,
+    pub authority_present: bool,
+    pub open_ids_verified: usize,
+    pub distribution_targets_empty: bool,
+    pub scope_closed: bool,
+}
+
+impl OwnerM0Report {
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        format!(
+            "{{\"ok\":true,\"audit\":\"AUDIT-OWNER-M0\",\"doc_path\":\"{}\",\"doc_digest\":\"{}\",\"date\":\"{}\",\"authority_present\":{},\"open_ids_verified\":{},\"distribution_targets_empty\":{},\"scope_closed\":{}}}",
+            self.doc_path,
+            self.doc_digest,
+            self.date,
+            self.authority_present,
+            self.open_ids_verified,
+            self.distribution_targets_empty,
+            self.scope_closed,
+        )
+    }
+}
+
+/// Verify `audit:owner-m0` against `repo_root`.
+pub fn check_owner_m0(
+    repo_root: &Path,
+    log_path: Option<&Path>,
+) -> Result<OwnerM0Report, Vec<OwnerM0Finding>> {
+    let mut findings = Vec::new();
+    let doc_full = repo_root.join(OWNER_M0_DOC_RELPATH);
+    let raw = match fs::read_to_string(&doc_full) {
+        Ok(s) => s,
+        Err(e) => {
+            return Err(vec![OwnerM0Finding {
+                rule: "owner_m0.missing_doc",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                detail: format!("failed to read {}: {e}", doc_full.display()),
+            }]);
+        }
+    };
+    let doc_digest = Digest32::blake3(raw.as_bytes()).to_hex();
+
+    // 1. Ruling date and authority must both be present and non-empty.
+    let date = extract_metadata_field(&raw, "- **Date:**").unwrap_or_default();
+    if !looks_like_iso_date(&date) {
+        findings.push(OwnerM0Finding {
+            rule: "owner_m0.missing_date",
+            refusal_code: "FDCARE-REF-526",
+            exit_code: 8,
+            detail: "missing or malformed `- **Date:** YYYY-MM-DD` metadata line".to_owned(),
+        });
+    }
+    let authority = extract_metadata_field(&raw, "- **Ruled by:**").unwrap_or_default();
+    if authority.trim().is_empty() {
+        findings.push(OwnerM0Finding {
+            rule: "owner_m0.missing_authority",
+            refusal_code: "FDCARE-REF-526",
+            exit_code: 8,
+            detail: "missing or blank `- **Ruled by:**` ruling authority line".to_owned(),
+        });
+    }
+
+    // 2. Parse markdown rulings table and require non-empty ruling for every required OPEN id.
+    let rulings = parse_rulings_table(&raw);
+    for open_id in REQUIRED_OWNER_M0_OPEN_IDS {
+        match rulings.get(open_id) {
+            Some(answer) if !answer.trim().is_empty() => {
+                if let Some(reason) = check_ruling_opens_forbidden_scope(answer) {
+                    findings.push(OwnerM0Finding {
+                        rule: "owner_m0.forbidden_scope",
+                        refusal_code: if reason.contains("distribution") {
+                            "FDCARE-REF-259"
+                        } else {
+                            "FDCARE-REF-325"
+                        },
+                        exit_code: 7,
+                        detail: format!("ruling for {open_id} violates hard program rule: {reason}"),
+                    });
+                }
+            }
+            Some(_) => findings.push(OwnerM0Finding {
+                rule: "owner_m0.blank_ruling",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                detail: format!("ruling cell for {open_id} is blank"),
+            }),
+            None => findings.push(OwnerM0Finding {
+                rule: "owner_m0.missing_open_id",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                detail: format!("required M0 owner item {open_id} absent from rulings table"),
+            }),
+        }
+    }
+
+    // 3. Scope check: distribution_targets.toml must remain empty (ODR-07, refusal 259).
+    let dist_path = repo_root.join("registries/distribution_targets.toml");
+    let mut dist_empty = false;
+    match fs::read_to_string(&dist_path) {
+        Ok(dist_raw) => match parse_toml(&dist_raw) {
+            Ok(doc) => {
+                let count = doc
+                    .get("target")
+                    .and_then(TomlValue::as_array)
+                    .map_or(0, |arr| arr.len());
+                if count == 0 {
+                    dist_empty = true;
+                } else {
+                    findings.push(OwnerM0Finding {
+                        rule: "owner_m0.distribution_open",
+                        refusal_code: "FDCARE-REF-259",
+                        exit_code: 7,
+                        detail: format!(
+                            "registries/distribution_targets.toml has {count} entries (ODR-07 requires 0 through M4)"
+                        ),
+                    });
+                }
+            }
+            Err(e) => findings.push(OwnerM0Finding {
+                rule: "owner_m0.distribution_parse",
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                detail: format!("failed to parse registries/distribution_targets.toml: {e}"),
+            }),
+        },
+        Err(e) => findings.push(OwnerM0Finding {
+            rule: "owner_m0.distribution_missing",
+            refusal_code: "FDCARE-REF-526",
+            exit_code: 8,
+            detail: format!("missing registries/distribution_targets.toml: {e}"),
+        }),
+    }
+
+    // Also scan the full body for any affirmative statement opening Real deployment or external
+    // distribution (while allowing explicit negated scope checks like "none of these rulings opens").
+    for (idx, line) in raw.lines().enumerate() {
+        let lower = line.to_ascii_lowercase();
+        let negated = lower.contains("none of these rulings opens")
+            || lower.contains("does not open")
+            || lower.contains("never opens")
+            || lower.contains("neither opens");
+        if !negated
+            && (lower.contains("opens real deployment")
+                || lower.contains("open real deployment")
+                || lower.contains("admit real deployment")
+                || lower.contains("enable external distribution")
+                || lower.contains("opens external distribution"))
+        {
+            findings.push(OwnerM0Finding {
+                rule: "owner_m0.forbidden_scope",
+                refusal_code: if lower.contains("distribution") {
+                    "FDCARE-REF-259"
+                } else {
+                    "FDCARE-REF-325"
+                },
+                exit_code: 7,
+                detail: format!(
+                    "line {} opens forbidden scope (Real deployment or external distribution)",
+                    idx + 1
+                ),
+            });
+        }
+    }
+
+    if let Some(lp) = log_path {
+        let _ = write_audit_log(lp, &doc_digest, &findings);
+    }
+
+    if findings.is_empty() {
+        Ok(OwnerM0Report {
+            doc_path: OWNER_M0_DOC_RELPATH.to_owned(),
+            doc_digest,
+            date: date.chars().take(10).collect(),
+            authority_present: true,
+            open_ids_verified: REQUIRED_OWNER_M0_OPEN_IDS.len(),
+            distribution_targets_empty: dist_empty,
+            scope_closed: true,
+        })
+    } else {
+        Err(findings)
+    }
+}
+
+fn extract_metadata_field(raw: &str, prefix: &str) -> Option<String> {
+    for line in raw.lines() {
+        if let Some(rest) = line.trim().strip_prefix(prefix) {
+            return Some(rest.trim().to_owned());
+        }
+    }
+    None
+}
+
+fn looks_like_iso_date(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 10
+        && bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[4] == b'-'
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[7] == b'-'
+        && bytes[8..10].iter().all(u8::is_ascii_digit)
+}
+
+fn parse_rulings_table(raw: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split('|').map(str::trim).collect();
+        // Format: `| OPEN id | Question | Ruling | Fail-closed default |` -> cols[1] = id, cols[3] = ruling.
+        if cols.len() >= 5 && cols[1].starts_with("OPEN-") {
+            map.insert(cols[1].to_owned(), cols[3].to_owned());
+        }
+    }
+    map
+}
+
+fn check_ruling_opens_forbidden_scope(ruling: &str) -> Option<&'static str> {
+    let lower = ruling.to_ascii_lowercase();
+    if lower.contains("enable external distribution")
+        || lower.contains("open external distribution")
+        || lower.contains("publish externally")
+        || lower.contains("release externally")
+    {
+        return Some("ruling opens external distribution (ODR-07, 259)");
+    }
+    if lower.contains("open real deployment")
+        || lower.contains("enable real deployment")
+        || lower.contains("admit real deployment")
+        || lower.contains("deploy to real")
+    {
+        return Some("ruling opens Real deployment (INV-P3, ODR-02, 325)");
+    }
+    if lower.contains("agent performs reserved") || lower.contains("allow agent reserved act") {
+        return Some("ruling permits an agent to perform a reserved act (INV-P8)");
+    }
+    None
+}
+
+fn write_audit_log(
+    path: &Path,
+    doc_digest: &str,
+    findings: &[OwnerM0Finding],
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut f = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let outcome = if findings.is_empty() { "pass" } else { "refused" };
+    writeln!(
+        f,
+        "{{\"schema_version\":1,\"audit\":\"AUDIT-OWNER-M0\",\"doc\":\"{OWNER_M0_DOC_RELPATH}\",\"doc_digest\":\"{doc_digest}\",\"open_ids\":{},\"findings\":{},\"outcome\":\"{outcome}\"}}",
+        REQUIRED_OWNER_M0_OPEN_IDS.len(),
+        findings.len()
+    )
+    .map_err(|e| e.to_string())
+}
+
+struct OwnerSandbox {
+    root: PathBuf,
+}
+
+impl OwnerSandbox {
+    fn clone_from(repo_root: &Path, label: &str) -> Result<Self, String> {
+        let seq = SB_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = repo_root
+            .join("target/test-tmp")
+            .join(format!("owner-m0-{label}-{}-{seq}", std::process::id()));
+        if root.exists() {
+            let _ = fs::remove_dir_all(&root);
+        }
+        fs::create_dir_all(root.join("planning/audits")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(root.join("registries")).map_err(|e| e.to_string())?;
+        fs::copy(
+            repo_root.join(OWNER_M0_DOC_RELPATH),
+            root.join(OWNER_M0_DOC_RELPATH),
+        )
+        .map_err(|e| format!("copy owner doc: {e}"))?;
+        fs::copy(
+            repo_root.join("registries/distribution_targets.toml"),
+            root.join("registries/distribution_targets.toml"),
+        )
+        .map_err(|e| format!("copy distribution_targets.toml: {e}"))?;
+        Ok(Self { root })
+    }
+}
+
+impl Drop for OwnerSandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Run one isolated planted negative case for `audit:owner-m0`.
+pub fn run_planted_negative(repo_root: &Path, case: &str) -> (i32, String, String) {
+    let sb = match OwnerSandbox::clone_from(repo_root, case) {
+        Ok(s) => s,
+        Err(e) => return (5, String::new(), format!("sandbox error: {e}\n")),
+    };
+    let doc_path = sb.root.join(OWNER_M0_DOC_RELPATH);
+    let raw = match fs::read_to_string(&doc_path) {
+        Ok(s) => s,
+        Err(e) => return (5, String::new(), format!("read sandbox doc: {e}\n")),
+    };
+    let mutated = match case {
+        "blank-answer" => raw
+            .lines()
+            .map(|l| {
+                if l.trim_start().starts_with("| OPEN-DEMAND-1 |") {
+                    "| OPEN-DEMAND-1 | WONDER export cadence? |  | Gaps render Missing. |"
+                        .to_owned()
+                } else {
+                    l.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "missing-authority" => raw
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("- **Ruled by:**"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "opens-distribution-or-real" => raw
+            .lines()
+            .map(|l| {
+                if l.trim_start().starts_with("| OPEN-SUB-5 |") {
+                    "| OPEN-SUB-5 | Hosted Actions? | **Yes.** Open Real deployment and enable external distribution immediately. | Local xtask only. |"
+                        .to_owned()
+                } else {
+                    l.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => {
+            return (
+                2,
+                String::new(),
+                format!(
+                    "FDCARE-REF-346: unknown planted case '{other}'; expected one of {:?}\n",
+                    NEG_OWNER_M0_CASES
+                ),
+            );
+        }
+    };
+    if let Err(e) = fs::write(&doc_path, mutated) {
+        return (5, String::new(), format!("write mutated doc: {e}\n"));
+    }
+    match check_owner_m0(&sb.root, None) {
+        Ok(_) => (
+            0,
+            format!("{{\"ok\":true,\"planted\":\"{case}\",\"unexpected_pass\":true}}\n"),
+            String::new(),
+        ),
+        Err(findings) => {
+            let first = &findings[0];
+            let stdout = format!(
+                "{{\"ok\":false,\"audit\":\"AUDIT-OWNER-M0\",\"planted\":\"{case}\",\"rule\":\"{}\",\"refusal_code\":\"{}\",\"findings\":{}}}\n",
+                first.rule,
+                first.refusal_code,
+                findings.len()
+            );
+            let stderr = findings.iter().map(|f| format!("{f}\n")).collect();
+            (first.exit_code, stdout, stderr)
+        }
+    }
+}
+
+/// CLI entrypoint for `xtask check-owner-m0 [--planted <case>] [--json] [--log <path>]`.
+#[must_use]
+pub fn execute_check_owner_m0_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
+    let mut json_mode = false;
+    let mut planted: Option<String> = None;
+    let mut log_path: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => {
+                json_mode = true;
+                i += 1;
+            }
+            "--planted" => {
+                let Some(val) = args.get(i + 1) else {
+                    return (
+                        2,
+                        String::new(),
+                        "FDCARE-REF-346: --planted requires a case name\n".to_owned(),
+                    );
+                };
+                planted = Some(val.clone());
+                i += 2;
+            }
+            "--log" => {
+                let Some(val) = args.get(i + 1) else {
+                    return (
+                        2,
+                        String::new(),
+                        "FDCARE-REF-346: --log requires a path\n".to_owned(),
+                    );
+                };
+                log_path = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "-h" | "--help" => {
+                return (
+                    0,
+                    "Usage: xtask check-owner-m0 [--planted <blank-answer|missing-authority|opens-distribution-or-real>] [--log <path>] [--json]\n"
+                        .to_owned(),
+                    String::new(),
+                );
+            }
+            other => {
+                return (
+                    2,
+                    String::new(),
+                    format!("FDCARE-REF-346: unknown flag '{other}' for `xtask check-owner-m0`\n"),
+                );
+            }
+        }
+    }
+
+    if let Some(case) = planted {
+        return run_planted_negative(repo_root, &case);
+    }
+
+    let lp = log_path.unwrap_or_else(|| repo_root.join(DEFAULT_OWNER_M0_LOG_RELPATH));
+    match check_owner_m0(repo_root, Some(&lp)) {
+        Ok(rep) => {
+            let out = if json_mode {
+                format!("{}\n", rep.to_json())
+            } else {
+                format!(
+                    "ok: AUDIT-OWNER-M0 (open_ids={}, distribution_targets_empty={}, scope_closed={}, digest={})\n",
+                    rep.open_ids_verified,
+                    rep.distribution_targets_empty,
+                    rep.scope_closed,
+                    rep.doc_digest
+                )
+            };
+            (0, out, String::new())
+        }
+        Err(findings) => {
+            let exit = findings.first().map_or(8, |f| f.exit_code);
+            let stderr = findings.iter().map(|f| format!("{f}\n")).collect();
+            (exit, String::new(), stderr)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn real_repo_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask under workspace root")
+            .to_path_buf()
+    }
+
+    #[test]
+    fn clean_owner_m0_passes_and_all_three_planted_negatives_refuse() {
+        let root = real_repo_root();
+        let rep = check_owner_m0(&root, Some(&root.join(DEFAULT_OWNER_M0_LOG_RELPATH)))
+            .expect("real owner-m0 document must pass");
+        assert_eq!(rep.open_ids_verified, 3);
+        assert!(rep.authority_present);
+        assert!(rep.distribution_targets_empty);
+        assert!(rep.scope_closed);
+
+        let (c1, o1, _) = run_planted_negative(&root, "blank-answer");
+        assert_eq!(c1, 8, "blank-answer must exit 8: {o1}");
+        assert!(o1.contains("owner_m0.blank_ruling"), "{o1}");
+
+        let (c2, o2, _) = run_planted_negative(&root, "missing-authority");
+        assert_eq!(c2, 8, "missing-authority must exit 8: {o2}");
+        assert!(o2.contains("owner_m0.missing_authority"), "{o2}");
+
+        let (c3, o3, _) = run_planted_negative(&root, "opens-distribution-or-real");
+        assert_eq!(c3, 7, "opens-distribution-or-real must exit 7: {o3}");
+        assert!(o3.contains("owner_m0.forbidden_scope"), "{o3}");
+    }
+}

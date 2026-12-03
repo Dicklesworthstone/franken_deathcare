@@ -205,6 +205,10 @@
     §15.2 `S0` schedule (`fdcare_world::registers::build_s0_s1_s2_schedules`), committed event by event through
     `RegisterLedgerEngine`, up to the move that fills site 10's four-bay cooler (10 events, 4 cases, 4 units, all
     refrigerated). It invents no event, fetches nothing and refuses an already-provisioned directory.
+  - `fdcare-lab --forecast-register-seed <dir>`, `--statcan-stale-seed <dir>`, `--statcan-stale-release <dir>`
+    (BD-061 / BD-039, binary-private module `lab/forecast_register.rs`): provisions Sim forecast and vintage-tape
+    `FilesystemStore` partitions (`CELL-FCST` + `CELL-TAPE`) and appends follow-on StatCan releases for
+    `e2e:forecast-register` and `e2e:statcan-stale`, since `xtask` never links `fdcare-runtime` (`INV-CX-1`).
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).

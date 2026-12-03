@@ -362,6 +362,9 @@ pub fn run_script(
                             | "doctor-law-fixture"
                             | "m0-reads-fixture"
                             | "m0-reads-custody-fixture"
+                            | "world-binding-fixture"
+                            | "forecast-register-fixture"
+                            | "statcan-stale-fixture"
                     )
                 ))
     });
@@ -1584,6 +1587,54 @@ fn run_xtask_inproc_fallback(
                 repo_root,
                 fdcare_bin,
             );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "world-binding-fixture" => {
+            let (exit_code, stdout, stderr) = crate::world_binding::execute_in_sandbox(
+                &args[1..],
+                &sandbox.public_dir,
+                repo_root,
+                fdcare_bin,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "forecast-register-fixture" => {
+            let (exit_code, stdout, stderr) = crate::forecast_register::execute_in_sandbox(
+                &args[1..],
+                &sandbox.public_dir,
+                repo_root,
+                fdcare_bin,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "statcan-stale-fixture" => {
+            let (exit_code, stdout, stderr) = crate::statcan_stale::execute_in_sandbox(
+                &args[1..],
+                &sandbox.public_dir,
+                repo_root,
+                fdcare_bin,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "check-owner-m0" => {
+            let (exit_code, stdout, stderr) =
+                crate::owner_m0::execute_check_owner_m0_subcommand(&args[1..], repo_root);
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),

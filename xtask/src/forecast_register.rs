@@ -1,0 +1,574 @@
+//! Offline `e2e:forecast-register` fixture for `BD-061` (`forecast register|resolve|score|ledger|due|lanes`,
+//! `tape show|status`, `key show`; `221`, `222`, `226`, `228`, `234`, `246`).
+//!
+//! Seeds a real Sim `FilesystemStore` partition (`CELL-FCST` + `CELL-TAPE`) through
+//! `fdcare-lab --forecast-register-seed` (`xtask` never links `fdcare-runtime` per `INV-CX-1`),
+//! then invokes the compiled `fdcare` binary across every acceptance path of `BD-061`:
+//! - idempotent historical retry AND live double registration (identical digest, single ledger entry);
+//! - late registration (`221`), missing baseline (`222`), below-`min_mass` probability (`228`) before resolution;
+//! - cross-lane pooled scoring refusal (`226`) vs fresh single-lane score (`0`);
+//! - `tape show` & `tape status` read-only with vintage/digests (`0` fresh, exit `4` `Stale` when past max age);
+//! - gate-eligible scoring on a stale lane refused `234` (`SourceStale`, exit `6`);
+//! - `key show` classification (`0`) and sealed `WorldDecedentKey` / `WDK-*` refusal (`246`, zero echo);
+//! - `CELL-TAPE` byte-level immutability across all read-only verbs.
+
+#![forbid(unsafe_code)]
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use fdcare_core::ids::Digest32;
+use fdcare_core::registry::{TomlValue, parse_toml};
+
+use crate::e2e::{Expect, JsonValue, RefusalCode, Script, Step, parse_json};
+
+const DIR: &str = "forecast-register";
+const WORLD: &str = "sim:W-fcst-e2e";
+const TENANT: &str = "operator-fcst";
+/// Fresh clock (`T0 + 40_000s`, well inside 45-day max age).
+const FRESH_EPOCH: &str = "8640000";
+/// Stale clock (`T0 + 10_000_000s` ≈ 115.7 days, past 45-day max age).
+const STALE_EPOCH: &str = "18600000";
+
+const USAGE: &str = "Usage: xtask forecast-register-fixture <seed|hist-retry-1|hist-retry-2|late-221|no-baseline-222|low-mass-228|live-idempotent|pooled-score-226|score-fresh|tape-show-live|tape-status-stale|score-stale-234|key-show-and-audit>\n";
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+struct Fixtures {
+    question: String,
+    resolved_forecast_id: String,
+    old_template: String,
+    late_template: String,
+    live_base_template: String,
+    live_primary_template: String,
+}
+
+fn load_fixtures(dir: &Path) -> Result<Fixtures, String> {
+    let raw = fs::read_to_string(dir.join("fixtures.toml")).map_err(err)?;
+    let doc = parse_toml(&raw).map_err(err)?;
+    let get = |k: &str| {
+        doc.get(k)
+            .and_then(TomlValue::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("fixtures.toml missing '{k}'"))
+    };
+    Ok(Fixtures {
+        question: get("question")?,
+        resolved_forecast_id: get("resolved_forecast_id")?,
+        old_template: get("old_template")?,
+        late_template: get("late_template")?,
+        live_base_template: get("live_base_template")?,
+        live_primary_template: get("live_primary_template")?,
+    })
+}
+
+fn invoke_fdcare(
+    root: &Path,
+    fdcare_bin: &Path,
+    argv: &[&str],
+    epoch: &str,
+) -> Result<(i32, String, String), String> {
+    let dir = root.join(DIR);
+    let out = Command::new(fdcare_bin)
+        .env_clear()
+        .current_dir(root)
+        .args(argv)
+        .arg("--json")
+        .env("FDCARE_WORLD", WORLD)
+        .env("FDCARE_WORLD_CATALOG", dir.join("catalog.toml"))
+        .env("FDCARE_STORE_ROOT", dir.join("ledger"))
+        .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
+        .env("FDCARE_TENANT", TENANT)
+        .env("FDCARE_TRACE_LOG", dir.join("fdcare-trace.jsonl"))
+        .env("SOURCE_DATE_EPOCH", epoch)
+        .output()
+        .map_err(err)?;
+    Ok((
+        out.status.code().unwrap_or(5),
+        String::from_utf8(out.stdout).map_err(err)?,
+        String::from_utf8(out.stderr).map_err(err)?,
+    ))
+}
+
+fn tape_cell_digest(dir: &Path) -> Result<String, String> {
+    let mut files = Vec::new();
+    let base = dir.join("ledger");
+    let mut stack = vec![base.clone()];
+    while let Some(next) = stack.pop() {
+        for entry in fs::read_dir(&next).map_err(err)? {
+            let p = entry.map_err(err)?.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.to_string_lossy().contains("tape") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut pre = Vec::new();
+    for p in files {
+        let rel = p.strip_prefix(&base).map_err(err)?;
+        pre.extend_from_slice(rel.to_string_lossy().as_bytes());
+        pre.push(0);
+        pre.extend_from_slice(&fs::read(&p).map_err(err)?);
+        pre.push(0);
+    }
+    Ok(Digest32::blake3(&pre).to_hex())
+}
+
+fn register_call(
+    root: &Path,
+    fdcare_bin: &Path,
+    template: &str,
+    question: &str,
+    dist_file: &str,
+) -> Result<(i32, String, String), String> {
+    let dist_path = root.join(DIR).join(dist_file);
+    let dist_str = dist_path.to_str().ok_or("non-utf8 dist path")?;
+    invoke_fdcare(
+        root,
+        fdcare_bin,
+        &[
+            "forecast",
+            "register",
+            "--template",
+            template,
+            "--question",
+            question,
+            "--dist",
+            dist_str,
+            "--rule",
+            "strict",
+            "--baseline",
+            "seasonal-naive",
+        ],
+        FRESH_EPOCH,
+    )
+}
+
+fn run_live_idempotent(root: &Path, fdcare_bin: &Path, fx: &Fixtures) -> Result<(i32, String, String), String> {
+    let (c_base, o_base, e_base) = register_call(
+        root,
+        fdcare_bin,
+        &fx.live_base_template,
+        &fx.question,
+        "dist_ok.json",
+    )?;
+    if c_base != 0 {
+        return Err(format!("live baseline register failed ({c_base}): {o_base} {e_base}"));
+    }
+
+    let (c1, o1, e1) = register_call(
+        root,
+        fdcare_bin,
+        &fx.live_primary_template,
+        &fx.question,
+        "dist_primary.json",
+    )?;
+    if c1 != 0 {
+        return Err(format!("live primary register #1 failed ({c1}): {o1} {e1}"));
+    }
+    let (c2, o2, e2) = register_call(
+        root,
+        fdcare_bin,
+        &fx.live_primary_template,
+        &fx.question,
+        "dist_primary.json",
+    )?;
+    if c2 != 0 {
+        return Err(format!("live primary register #2 failed ({c2}): {o2} {e2}"));
+    }
+
+    let byte_identical = o1 == o2;
+    let v1 = parse_json(o1.trim()).map_err(|e| e.to_string())?;
+    let v2 = parse_json(o2.trim()).map_err(|e| e.to_string())?;
+    let reg1 = v1
+        .as_object()
+        .and_then(|o| o.get("data"))
+        .and_then(JsonValue::as_object)
+        .and_then(|o| o.get("registration"))
+        .and_then(JsonValue::as_object)
+        .ok_or("missing data.registration in #1")?;
+    let reg2 = v2
+        .as_object()
+        .and_then(|o| o.get("data"))
+        .and_then(JsonValue::as_object)
+        .and_then(|o| o.get("registration"))
+        .and_then(JsonValue::as_object)
+        .ok_or("missing data.registration in #2")?;
+
+    let same_id = reg1.get("forecast_id") == reg2.get("forecast_id") && reg1.get("forecast_id").is_some();
+    let same_digest =
+        reg1.get("record_digest") == reg2.get("record_digest") && reg1.get("record_digest").is_some();
+    let eligible = reg1
+        .get("eligible_at_registration")
+        .and_then(JsonValue::as_bool)
+        == Some(true);
+
+    let (cl, ol, el) = invoke_fdcare(root, fdcare_bin, &["forecast", "ledger"], FRESH_EPOCH)?;
+    if cl != 0 {
+        return Err(format!("forecast ledger read failed ({cl}): {ol} {el}"));
+    }
+    let vl = parse_json(ol.trim()).map_err(|e| e.to_string())?;
+    let ledger_count = vl
+        .as_object()
+        .and_then(|o| o.get("data"))
+        .and_then(JsonValue::as_object)
+        .and_then(|o| o.get("registrations"))
+        .and_then(JsonValue::as_array)
+        .map_or(0, <[JsonValue]>::len);
+
+    let ok = byte_identical && same_id && same_digest && eligible && ledger_count == 3;
+    let summary = format!(
+        "{{\"ok\":{ok},\"phase\":\"live-idempotent\",\"byte_identical\":{byte_identical},\"same_forecast_id\":{same_id},\"same_record_digest\":{same_digest},\"eligible\":{eligible},\"ledger_entries\":{ledger_count}}}\n"
+    );
+    Ok((if ok { 0 } else { 8 }, summary, String::new()))
+}
+
+fn run_key_show_and_audit(root: &Path, fdcare_bin: &Path) -> Result<(i32, String, String), String> {
+    let dir = root.join(DIR);
+    let (c_tdk, o_tdk, e_tdk) =
+        invoke_fdcare(root, fdcare_bin, &["key", "show", "TDK-0001"], FRESH_EPOCH)?;
+    if c_tdk != 0 {
+        return Err(format!("key show TDK-0001 failed ({c_tdk}): {o_tdk} {e_tdk}"));
+    }
+    let v_tdk = parse_json(o_tdk.trim()).map_err(|e| e.to_string())?;
+    let tdk_kind = v_tdk
+        .as_object()
+        .and_then(|o| o.get("data"))
+        .and_then(JsonValue::as_object)
+        .and_then(|o| o.get("key"))
+        .and_then(JsonValue::as_object)
+        .and_then(|o| o.get("key_space"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+
+    let secret = "WDK-SEALER-SECRET-999";
+    let (c_wdk, o_wdk, _) =
+        invoke_fdcare(root, fdcare_bin, &["key", "show", secret], FRESH_EPOCH)?;
+    let v_wdk = parse_json(o_wdk.trim()).map_err(|e| e.to_string())?;
+    let wdk_code = v_wdk
+        .as_object()
+        .and_then(|o| o.get("refusal"))
+        .and_then(JsonValue::as_object)
+        .and_then(|o| o.get("code"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let zero_echo = !o_wdk.contains(secret);
+
+    let baseline_tape = fs::read_to_string(dir.join("tape_digest.txt")).map_err(err)?;
+    let current_tape = tape_cell_digest(&dir)?;
+    let tape_unchanged = baseline_tape.trim() == current_tape;
+
+    let ok = tdk_kind == "TenantDecedentKey"
+        && c_wdk == 3
+        && wdk_code == "FDCARE-REF-246"
+        && zero_echo
+        && tape_unchanged;
+    let out = format!(
+        "{{\"ok\":{ok},\"phase\":\"key-show-and-audit\",\"tdk_kind\":\"{tdk_kind}\",\"wdk_exit\":{c_wdk},\"wdk_code\":\"{wdk_code}\",\"zero_echo\":{zero_echo},\"tape_unchanged\":{tape_unchanged}}}\n"
+    );
+    Ok((if ok { 0 } else { 8 }, out, String::new()))
+}
+
+/// CLI entrypoint for `xtask forecast-register-fixture <phase>`.
+#[must_use]
+pub fn execute_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
+    let world_dir = std::env::var_os("FDCARE_WORLD_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| repo_root.join("target/test-tmp/forecast-register"));
+    let fdcare_bin = std::env::var_os("FDCARE_BIN")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
+    execute_in_sandbox(args, &world_dir, repo_root, fdcare_bin.as_deref())
+}
+
+/// Sandbox entrypoint invoked by `xtask e2e` (`e2e:forecast-register`).
+#[must_use]
+pub fn execute_in_sandbox(
+    args: &[String],
+    sandbox_root: &Path,
+    repo_root: &Path,
+    fdcare_bin: Option<&Path>,
+) -> (i32, String, String) {
+    let Some(phase) = args.first().map(String::as_str) else {
+        return (2, String::new(), USAGE.to_owned());
+    };
+    if args.len() > 1 {
+        return (2, String::new(), USAGE.to_owned());
+    }
+    let dir = sandbox_root.join(DIR);
+    if phase == "seed" {
+        let lab = match crate::m0_reads::lab_binary(repo_root) {
+            Ok(b) => b,
+            Err(e) => return (5, String::new(), format!("resolve fdcare-lab: {e}\n")),
+        };
+        let out = match Command::new(lab)
+            .env_clear()
+            .arg("--forecast-register-seed")
+            .arg(&dir)
+            .output()
+        {
+            Ok(o) => o,
+            Err(e) => return (5, String::new(), format!("spawn fdcare-lab: {e}\n")),
+        };
+        let code = out.status.code().unwrap_or(5);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        if code == 0
+            && let Ok(d) = tape_cell_digest(&dir)
+        {
+            let _ = fs::write(dir.join("tape_digest.txt"), format!("{d}\n"));
+        }
+        return (code, stdout, stderr);
+    }
+
+    let Some(bin) = fdcare_bin else {
+        return (
+            5,
+            String::new(),
+            "FDCARE_BIN is required for forecast-register-fixture phases\n".to_owned(),
+        );
+    };
+    let fx = match load_fixtures(&dir) {
+        Ok(f) => f,
+        Err(e) => return (5, String::new(), format!("{e}\n")),
+    };
+
+    let res = match phase {
+        "hist-retry-1" | "hist-retry-2" => register_call(
+            sandbox_root,
+            bin,
+            &fx.old_template,
+            &fx.question,
+            "dist_ok.json",
+        ),
+        "late-221" => register_call(
+            sandbox_root,
+            bin,
+            &fx.late_template,
+            &fx.question,
+            "dist_ok.json",
+        ),
+        "no-baseline-222" => register_call(
+            sandbox_root,
+            bin,
+            &fx.live_primary_template,
+            &fx.question,
+            "dist_primary.json",
+        ),
+        "low-mass-228" => register_call(
+            sandbox_root,
+            bin,
+            &fx.live_primary_template,
+            &fx.question,
+            "dist_low_mass.json",
+        ),
+        "live-idempotent" => run_live_idempotent(sandbox_root, bin, &fx),
+        "pooled-score-226" => invoke_fdcare(
+            sandbox_root,
+            bin,
+            &[
+                "forecast",
+                "score",
+                fx.resolved_forecast_id.as_str(),
+                "--lane",
+                "statcan-13-10-0768",
+            ],
+            FRESH_EPOCH,
+        ),
+        "score-fresh" => invoke_fdcare(
+            sandbox_root,
+            bin,
+            &["forecast", "score", fx.resolved_forecast_id.as_str()],
+            FRESH_EPOCH,
+        ),
+        "tape-show-live" => invoke_fdcare(
+            sandbox_root,
+            bin,
+            &["tape", "show", "--source", "cdc-wonder-1.02"],
+            FRESH_EPOCH,
+        ),
+        "tape-status-stale" => invoke_fdcare(
+            sandbox_root,
+            bin,
+            &["tape", "status", "--source", "cdc-wonder-1.02"],
+            STALE_EPOCH,
+        ),
+        "score-stale-234" => invoke_fdcare(
+            sandbox_root,
+            bin,
+            &["forecast", "score", fx.resolved_forecast_id.as_str()],
+            STALE_EPOCH,
+        ),
+        "key-show-and-audit" => run_key_show_and_audit(sandbox_root, bin),
+        other => {
+            return (
+                2,
+                String::new(),
+                format!("FDCARE-REF-346: unknown phase '{other}'\n{USAGE}"),
+            );
+        }
+    };
+    match res {
+        Ok(triple) => triple,
+        Err(e) => (5, String::new(), format!("{e}\n")),
+    }
+}
+
+fn expect_paths(base: Expect, checks: &[(&str, JsonValue)]) -> Expect {
+    checks.iter().fold(base, |acc, (ptr, val)| {
+        acc.with_json_path(ptr, val.clone())
+            .expect("valid json pointer")
+    })
+}
+
+/// Build the registered `e2e:forecast-register` script (`BD-061`).
+#[must_use]
+pub fn e2e_script() -> Script {
+    let step = |name: &str, phase: &str, expect: Expect| {
+        Step::new(
+            name,
+            vec![
+                "xtask".to_owned(),
+                "forecast-register-fixture".to_owned(),
+                phase.to_owned(),
+            ],
+            expect,
+        )
+    };
+    let s = |v: &str| JsonValue::str(v);
+    let t = JsonValue::Bool(true);
+
+    Script {
+        name: "forecast-register".to_owned(),
+        description: "BD-061 forecast register|score|ledger, tape show|status, and key show end-to-end: idempotent per slot, 221 late, 222 missing baseline, 228 below min_mass, 226 pooled scoring, tape show/status read-only + stale exit 4 + 234 stale scoring, and key show / 246 sealed refusal".to_owned(),
+        world_id: "sim-forecast-register-001".to_owned(),
+        seed: 61,
+        steps: vec![
+            step(
+                "forecast-register-seed",
+                "seed",
+                expect_paths(Expect::ok(), &[("/ok", t.clone()), ("/tape_entries", JsonValue::Int(7))]),
+            ),
+            step(
+                "forecast-register-historical-retry-1",
+                "hist-retry-1",
+                expect_paths(
+                    Expect::ok(),
+                    &[("/verb", s("forecast register")), ("/data/registration/registered", t.clone())],
+                ),
+            ),
+            step(
+                "forecast-register-historical-retry-2",
+                "hist-retry-2",
+                expect_paths(
+                    Expect::ok(),
+                    &[("/verb", s("forecast register")), ("/data/registration/registered", t.clone())],
+                ),
+            ),
+            step(
+                "forecast-register-late-221",
+                "late-221",
+                expect_paths(
+                    Expect::ok().with_exit(3).with_refusal(RefusalCode::from_u16(221)),
+                    &[("/refusal/code", s("FDCARE-REF-221"))],
+                ),
+            ),
+            step(
+                "forecast-register-no-baseline-222",
+                "no-baseline-222",
+                expect_paths(
+                    Expect::ok().with_exit(3).with_refusal(RefusalCode::from_u16(222)),
+                    &[("/refusal/code", s("FDCARE-REF-222"))],
+                ),
+            ),
+            step(
+                "forecast-register-below-min-mass-228",
+                "low-mass-228",
+                expect_paths(
+                    Expect::ok().with_exit(3).with_refusal(RefusalCode::from_u16(228)),
+                    &[("/refusal/code", s("FDCARE-REF-228"))],
+                ),
+            ),
+            step(
+                "forecast-register-pooled-score-226",
+                "pooled-score-226",
+                expect_paths(
+                    Expect::ok().with_exit(3).with_refusal(RefusalCode::from_u16(226)),
+                    &[("/refusal/code", s("FDCARE-REF-226"))],
+                ),
+            ),
+            step(
+                "forecast-register-score-fresh-ok",
+                "score-fresh",
+                expect_paths(
+                    Expect::ok(),
+                    &[("/verb", s("forecast score")), ("/data/score_status", s("scored"))],
+                ),
+            ),
+            step(
+                "forecast-register-tape-show-live",
+                "tape-show-live",
+                expect_paths(
+                    Expect::ok(),
+                    &[
+                        ("/verb", s("tape show")),
+                        ("/data/lanes/0/state", s("Live")),
+                        ("/data/captures/0/vintage", s("2026-W01-wonder-provisional-residence")),
+                    ],
+                ),
+            ),
+            step(
+                "forecast-register-tape-status-stale-4",
+                "tape-status-stale",
+                expect_paths(
+                    Expect::ok().with_exit(4),
+                    &[("/verb", s("tape status")), ("/data/lanes/0/state", s("Stale"))],
+                ),
+            ),
+            step(
+                "forecast-register-score-stale-234",
+                "score-stale-234",
+                expect_paths(
+                    Expect::ok().with_exit(6).with_refusal(RefusalCode::from_u16(234)),
+                    &[("/refusal/code", s("FDCARE-REF-234"))],
+                ),
+            ),
+            step(
+                "forecast-register-live-idempotent",
+                "live-idempotent",
+                expect_paths(
+                    Expect::ok(),
+                    &[
+                        ("/ok", t.clone()),
+                        ("/byte_identical", t.clone()),
+                        ("/same_forecast_id", t.clone()),
+                        ("/same_record_digest", t.clone()),
+                        ("/ledger_entries", JsonValue::Int(3)),
+                    ],
+                ),
+            ),
+            step(
+                "forecast-register-key-show-and-audit",
+                "key-show-and-audit",
+                expect_paths(
+                    Expect::ok(),
+                    &[
+                        ("/ok", t.clone()),
+                        ("/tdk_kind", s("TenantDecedentKey")),
+                        ("/wdk_code", s("FDCARE-REF-246")),
+                        ("/zero_echo", t.clone()),
+                        ("/tape_unchanged", t),
+                    ],
+                ),
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
