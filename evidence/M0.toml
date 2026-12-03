@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 1
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "167001b52dec5adb50ce2a5426cf1553b52731017b07cbb2687a5d80108fcb2d"
+digest = "3e78dbb00fbcb60338482f91f27ac3e009fc9ee114ad34a19c57580df7c8a3e1"
 
 [[file]]
 path = "Cargo.lock"
@@ -174,6 +174,11 @@ kind = "record"
 blake3 = "a3880515cae9be074973e5b78566b498d6a16ba160b7faeb397db50fc995f47c"
 
 [[file]]
+path = "gate_records/GATE-ENV-DC-01-m0-reads.toml"
+kind = "record"
+blake3 = "2275439b9bdd9de6496e057cdc71cb16e702a4c71aebdd5e2e4d8c44cf03f695"
+
+[[file]]
 path = "gate_records/GATE-ENV-DC-01-orientation.toml"
 kind = "record"
 blake3 = "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d"
@@ -276,7 +281,7 @@ blake3 = "44908f9e63d82cf7a868d84b0af4477b82408974494dc054a6a5c8694bdc17cb"
 [[file]]
 path = "registries/formats.toml"
 kind = "schema"
-blake3 = "5cce8c572d8e3b8aed624bed561890426623140e8bd96036ca860f51157df46d"
+blake3 = "26fe4ce2a0de7b5e99af7de602c1509f12caa06b51d950d6d809cdbe3c973c95"
 
 [[file]]
 path = "registries/kernels.toml"
@@ -291,7 +296,7 @@ blake3 = "073de382751fc17f6293b9d402a237f5c556e833816787b81a5c9141675273d5"
 [[file]]
 path = "registries/verbs.toml"
 kind = "schema"
-blake3 = "23b11502fd2d250e2053435766db50ad96a7ba8159583ae687beb88f55181ea0"
+blake3 = "834c36b6874783d8253dffeb97fed313d212f2bb9186c682ff0a2d634c9131a3"
 
 [[file]]
 path = "rust-toolchain.toml"
@@ -388,6 +393,13 @@ path = "gate_records/GATE-DOCSCHEMA-01.toml"
 command = "cargo run -p xtask -- docschema && cargo test -p xtask --lib docschema:: && cargo test -p fdcare-core --doc"
 command_blake3 = "2bee1e11bbc1cf7208ad7cfa7597558ff1e6d9b1e69736c200a25e68fcd43e5d"
 log_path = "target/test-logs/docschema.jsonl"
+
+[[script]]
+record = "GATE-ENV-DC-01"
+path = "gate_records/GATE-ENV-DC-01-m0-reads.toml"
+command = "cargo run -j 1 -p xtask -- check-envelopes && cargo run -j 1 -p xtask -- check-parity && cargo run -j 1 -p xtask -- e2e m0-reads-core"
+command_blake3 = "52235863c20bdfde2e37b7fef127c0afdff9a63ff5dd298ce061715643ac7f65"
+log_path = "target/test-logs/m0-reads-core.jsonl"
 
 [[script]]
 record = "GATE-ENV-DC-01"
@@ -515,6 +527,7 @@ evidence = [
     "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a",
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
     "1f21a5102781b7b9d6dd7d18c148d34cb99464ee3d1e9b30edb9e53678aafedd",
+    "2275439b9bdd9de6496e057cdc71cb16e702a4c71aebdd5e2e4d8c44cf03f695",
     "25a32e88fc6a4fd1690ed353639986afc18157c7de12d667cd8b13d113abc32c",
     "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
@@ -558,7 +571,7 @@ missing = [
 id = "EXIT-M0-2"
 criterion = "The §12.4 formats are frozen with golden vectors (ADR-LEDGER-03)."
 evidence = [
-    "5cce8c572d8e3b8aed624bed561890426623140e8bd96036ca860f51157df46d",
+    "26fe4ce2a0de7b5e99af7de602c1509f12caa06b51d950d6d809cdbe3c973c95",
     "ad39d5212c0ae422041dfb990c49a649e5f26a5adcc8ad2f0e9a1ccd444abf79",
 ]
 missing = [
@@ -577,8 +590,9 @@ id = "EXIT-M0-3"
 criterion = "`fdcare robot-docs` and `fdcare capabilities` describe every M0 verb, and a fresh shell binds a Sim world with `fdcare world open`."
 evidence = [
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
-    "23b11502fd2d250e2053435766db50ad96a7ba8159583ae687beb88f55181ea0",
+    "2275439b9bdd9de6496e057cdc71cb16e702a4c71aebdd5e2e4d8c44cf03f695",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
+    "834c36b6874783d8253dffeb97fed313d212f2bb9186c682ff0a2d634c9131a3",
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
 ]
 missing = [
