@@ -1,0 +1,14 @@
+# Gate record for GATE-OPS-01 (plan §16.1–§16.13, §34.3, §39.2; BD-051).
+
+[gate]
+id = "GATE-OPS-01"
+version = 1
+milestone = "M0"
+owner = "§16.13"
+bead = "fdc-program-upi.1.53"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo test -j 1 -p fdcare-world --test gate_ops_01"
+log_path = "target/test-logs/gate-ops-01.jsonl"
+arithmetic = "gate_ops_01_tests=1/1 (KA-DC-1 Erlang-C/M/M/c queue within 1e-5; KA-DC-30 trade/cooler balance within 1e-5; KA-DC-31 $80 optimal and Infeasible witness; B4 cooler capacity and trust paths; zero-margin custody schedule and cross-site transfer conservation verified alongside gate_custody_00 13/13)"
+licenses = "ExactFixtures verifying KA-DC-1, KA-DC-30, and KA-DC-31 ($80 optimum and Infeasible witness) plus B4 cooler and trust known-answer paths in std-only Cx-free fdcare-world."

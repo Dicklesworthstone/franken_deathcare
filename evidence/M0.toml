@@ -8,10 +8,10 @@ format = "FMT-EVIDBUNDLE-1"
 milestone = "M0"
 plan_part = "planning/plan_parts/P7_lead.md"
 criteria = 6
-claims_met = 1
+claims_met = 3
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "b89838d0f41bc87743eb5c836972fb4c30425cfd895614f0bae58444bf13cbff"
+digest = "b9b4daaca9312849089b73310ffe93ac915dc497cf2e33d93d3598d3fc3b1034"
 
 [[file]]
 path = "Cargo.lock"
@@ -119,9 +119,24 @@ kind = "record"
 blake3 = "5f2cf3ba0d775fc265be1f4c15ce049b714470ecf1c2828c27100973e7660d88"
 
 [[file]]
+path = "gate_records/AUDIT-OWNER-M0.toml"
+kind = "record"
+blake3 = "4546928c2925e1c81352014e1e56286cf63b06b2ff67368b0917160fc566d81d"
+
+[[file]]
 path = "gate_records/AUDIT-TX-ROWS.toml"
 kind = "record"
 blake3 = "b022bffcebc17f3a2008a30019c1648d112bcf9a18fcad015d8d8b96cf1677bf"
+
+[[file]]
+path = "gate_records/E2E-ORIENTATION-M0.toml"
+kind = "record"
+blake3 = "ce1d655bffaf55d6c8b5854700b5dd70873555544a2678656c67850767b59a8e"
+
+[[file]]
+path = "gate_records/E2E-WORLD-BINDING.toml"
+kind = "record"
+blake3 = "06089c00df1b584520393ce83db1066380e7a56efd078f150cbfb60d42145c80"
 
 [[file]]
 path = "gate_records/GATE-ANCHOR-01.toml"
@@ -146,7 +161,7 @@ blake3 = "f1a73bd17083030a4944344effd40076ee8e677708f10527c702248a0a768284"
 [[file]]
 path = "gate_records/GATE-CLAIM-01.toml"
 kind = "record"
-blake3 = "7dc9be148c552b6800e1910141cf5922f0137da26e280f231c0549b2e6fd7fd9"
+blake3 = "6b6a19582743a09e9386b449c570e005fb8bc95a6a92d7f8e56f1e0e2f49d45b"
 
 [[file]]
 path = "gate_records/GATE-CONTRACT-01.toml"
@@ -214,6 +229,11 @@ kind = "record"
 blake3 = "97bb70a8818313571fb36371bd965c702c34625fe218ab8f45accd1f8b032aa3"
 
 [[file]]
+path = "gate_records/GATE-OPS-01.toml"
+kind = "record"
+blake3 = "528ab9a0df3c15068bca44f72d7d216d96975c0f52dc46746fab80398676145b"
+
+[[file]]
 path = "gate_records/GATE-PARITY-DC-01.toml"
 kind = "record"
 blake3 = "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2"
@@ -267,6 +287,11 @@ blake3 = "97ef5313387a3d5cd78b7ae12a3bf2843a06e618790eef33c343c57ef579cf44"
 path = "gate_records/GATE-TIME-01.toml"
 kind = "record"
 blake3 = "a01ab62a454b45eee593a8c09377f6b4ca491dfd237efd40b269e994d279a511"
+
+[[file]]
+path = "gate_records/GATE-UNIT-01.toml"
+kind = "record"
+blake3 = "8e88530926c2f32ca00317d9610eccf1e0ef6fb8147b8a3b95964266ca28890a"
 
 [[file]]
 path = "goldens/formats/manifest.toml"
@@ -323,11 +348,32 @@ command_blake3 = "489c0920ca67fc32305d78826c7efece9f05579fdbaab49b3abbaf58058405
 log_path = "target/test-logs/ingest-airlock.jsonl"
 
 [[script]]
+record = "AUDIT-OWNER-M0"
+path = "gate_records/AUDIT-OWNER-M0.toml"
+command = "cargo test -j 1 -p xtask --test owner_m0_e2e"
+command_blake3 = "747cd226c890f4045936dcd788c0cb70b34c967c064268b78b67221e0b09fb30"
+log_path = "target/test-logs/owner-m0.jsonl"
+
+[[script]]
 record = "AUDIT-TX-ROWS"
 path = "gate_records/AUDIT-TX-ROWS.toml"
 command = "cargo clippy -j 1 -p fdcare-law --all-targets -- -D warnings && cargo test -j 1 -p fdcare-law && cargo test -j 1 -p xtask"
 command_blake3 = "d3da19fce60ee6a07063feb0aceda433168aeef07e7ab851ef5474e83bd30274"
 log_path = "target/test-logs/tx-rows.jsonl"
+
+[[script]]
+record = "E2E-ORIENTATION-M0"
+path = "gate_records/E2E-ORIENTATION-M0.toml"
+command = "cargo test -j 1 -p xtask --test orientation_m0_e2e"
+command_blake3 = "470ed26d98de2aa21e316bb786a35693b16231a469767ff5aac5e056d6d4a586"
+log_path = "target/test-logs/orientation-m0.jsonl"
+
+[[script]]
+record = "E2E-WORLD-BINDING"
+path = "gate_records/E2E-WORLD-BINDING.toml"
+command = "cargo test -j 1 -p fdcare-cli --test world_binding && cargo test -j 1 -p xtask --test world_binding_e2e"
+command_blake3 = "3b422b8bb4afc7fdc58a52a1a890813cfad148b47f327770f9a8db0a2ca99ce9"
+log_path = "target/test-logs/world-binding.jsonl"
 
 [[script]]
 record = "GATE-ANCHOR-01"
@@ -456,6 +502,13 @@ command_blake3 = "aea5df75de8e8d1f6019c5cd7a954a0e31681eac7c1649541628142861692c
 log_path = "target/test-logs/lift-check.jsonl"
 
 [[script]]
+record = "GATE-OPS-01"
+path = "gate_records/GATE-OPS-01.toml"
+command = "cargo test -j 1 -p fdcare-world --test gate_ops_01"
+command_blake3 = "f93300c55fde7f5fdf57e3fddd9556d52da6f7f6fbd4e4a680c535da44554da2"
+log_path = "target/test-logs/gate-ops-01.jsonl"
+
+[[script]]
 record = "GATE-PARITY-DC-01"
 path = "gate_records/GATE-PARITY-DC-01.toml"
 command = "cargo clippy -j 1 -p fdcare-cli --all-targets -- -D warnings && cargo test -j 1 -p fdcare-cli && cargo clippy -j 1 -p xtask --all-targets -- -D warnings && cargo test -j 1 -p xtask --test cli_parity_e2e --test refusals_e2e --test check_envelopes_e2e --test formats_freeze_e2e --test wp05_m0_e2e"
@@ -532,6 +585,13 @@ command = "cargo test -j 1 -p fdcare-core --test gate_time_01 && cargo test -j 1
 command_blake3 = "d52ed72e28154d2276dcdb3248156eea257e6b67c8ee01e229b2e48f40927188"
 log_path = "target/test-logs/time-clocks.jsonl"
 
+[[script]]
+record = "GATE-UNIT-01"
+path = "gate_records/GATE-UNIT-01.toml"
+command = "cargo test -j 1 -p fdcare-core --test units_money_gate && cargo test -j 1 -p fdcare-ledger --lib scalar::tests"
+command_blake3 = "fc985d2a5a941a490d3df9b055605405bd261b34b61cd18de03e3e7978a070fe"
+log_path = "target/test-logs/units-money-gate.jsonl"
+
 [[open]]
 id = "EXIT-M0-1"
 criterion = "Every gate in the table passes with a record."
@@ -543,12 +603,14 @@ evidence = [
     "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
     "3964dc9f88f065a4f530be8a72c6f455b3a256e2274a3d4d15c876f8116df938",
+    "528ab9a0df3c15068bca44f72d7d216d96975c0f52dc46746fab80398676145b",
     "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70",
+    "6b6a19582743a09e9386b449c570e005fb8bc95a6a92d7f8e56f1e0e2f49d45b",
     "71a5fcc09e778afe26bf9059d75817ebcc7e9103f0ae05a2aea6f0942f8ca481",
     "7cf5c49f88931432dd60a8387dd9ebe901575fd35c7989a7ebe9f1042b45648f",
-    "7dc9be148c552b6800e1910141cf5922f0137da26e280f231c0549b2e6fd7fd9",
     "88bf3b7b0a953bc3933488956506fe7250a8c40a3edec4a887c72ea763b8c2a2",
     "8b093664a034ad8ff4555c7206626f6e5dac74ea61ddad78d03be48528a83f23",
+    "8e88530926c2f32ca00317d9610eccf1e0ef6fb8147b8a3b95964266ca28890a",
     "97bb70a8818313571fb36371bd965c702c34625fe218ab8f45accd1f8b032aa3",
     "97ef5313387a3d5cd78b7ae12a3bf2843a06e618790eef33c343c57ef579cf44",
     "9b70bfe983d52b9efc6a2a437c1f9a44e2b33dd42196f76b0e61309ffd8051bc",
@@ -569,14 +631,12 @@ evidence = [
 ]
 missing = [
     "GATE-TOOLCHAIN-01: no M0 record in gate_records/ (§39.2 gate table)",
-    "GATE-UNIT-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-TAPE-01: gate_records/GATE-TAPE-01-f.toml leaves clauses a, b, c, d, e, g open",
     "GATE-TAPE-01: gate_records/GATE-TAPE-01.toml leaves clauses b, c, g open",
     "GATE-DATA-02: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-PUB-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-ATLAS-00: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-DEMAND-00: no M0 record in gate_records/ (§39.2 gate table)",
-    "GATE-OPS-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-SEAL-01: no M0 record in gate_records/ (§39.2 gate table)",
 ]
 
@@ -598,31 +658,29 @@ missing = [
     "FMT-TRUSTBASE-1: freeze_status pending in registries/formats.toml (owning bead BD-064)",
 ]
 
-[[open]]
+[[claim]]
 id = "EXIT-M0-3"
 criterion = "`fdcare robot-docs` and `fdcare capabilities` describe every M0 verb, and a fresh shell binds a Sim world with `fdcare world open`."
+status = "SourceInspected"
 evidence = [
+    "06089c00df1b584520393ce83db1066380e7a56efd078f150cbfb60d42145c80",
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
     "7cf5c49f88931432dd60a8387dd9ebe901575fd35c7989a7ebe9f1042b45648f",
+    "ce1d655bffaf55d6c8b5854700b5dd70873555544a2678656c67850767b59a8e",
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
     "ef0a2d888ea7884700e77db76d1b4e398eddc2301212092888a34a49223da55c",
     "f4a5676b9438ef3191d5d4027511b49b20aeb9b472c23254c14ab2e7c4d17e81",
 ]
-missing = [
-    "E2E-ORIENTATION-M0: no M0 record in gate_records/ (e2e:orientation-m0, BD-056)",
-    "E2E-WORLD-BINDING: no M0 record in gate_records/ (e2e:world-binding, BD-057)",
-]
 
-[[open]]
+[[claim]]
 id = "EXIT-M0-4"
 criterion = "The verifier route, OPEN-DET-2's `isas` entry and the M0 owner rulings are recorded."
+status = "SourceInspected"
 evidence = [
     "34fb93100bba44fd90e61d94b71fc3b8e3106f901b50b722fc86c478cf37236f",
+    "4546928c2925e1c81352014e1e56286cf63b06b2ff67368b0917160fc566d81d",
     "693a7f232111fb40a6772274926cd00bd719cac46c835e386cc2472a0432cb70",
-]
-missing = [
-    "AUDIT-OWNER-M0: no M0 record in gate_records/ (audit:owner-m0, BD-018)",
 ]
 
 [[claim]]

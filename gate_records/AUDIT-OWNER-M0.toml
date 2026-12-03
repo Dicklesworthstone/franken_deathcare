@@ -1,0 +1,16 @@
+# Audit record for audit:owner-m0 (plan §0.3a, §39.2; BD-018).
+
+[gate]
+id = "AUDIT-OWNER-M0"
+version = 1
+milestone = "M0"
+owner = "§39.2"
+bead = "fdc-program-upi.1.19"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo test -j 1 -p xtask --test owner_m0_e2e"
+log_path = "target/test-logs/owner-m0.jsonl"
+doc_path = "planning/audits/owner-m0-2026-11-29.md"
+doc_digest = "77585edf54ea627445f85b9602e2102a2fa2e4f11d305b1c0f1ecaf860055581"
+arithmetic = "open_ids_verified=3/3 (OPEN-SUB-4, OPEN-DEMAND-1, OPEN-SUB-5 non-blank rulings in planning/audits/owner-m0-2026-11-29.md), authority_and_date_present=true, distribution_targets_entries=0 (ODR-07), forbidden_scope_statements=0, planted_negatives_refused=3/3 (blank-answer -> 526 exit 8; missing-authority -> 526 exit 8; opens-distribution-or-real -> 259 exit 7), cli_e2e_tests=2/2"
+licenses = "Exact audit of the M0 owner rulings document (planning/audits/owner-m0-2026-11-29.md), empty registries/distribution_targets.toml (ODR-07), closed Real and reserved-act scope, and three isolated planted negatives via `xtask check-owner-m0`."

@@ -1,0 +1,14 @@
+# Gate record for e2e:orientation-m0 (plan §28.5, §28.13, §39.2; BD-056).
+
+[gate]
+id = "E2E-ORIENTATION-M0"
+version = 1
+milestone = "M0"
+owner = "§28.13"
+bead = "fdc-program-upi.1.58"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo test -j 1 -p xtask --test orientation_m0_e2e"
+log_path = "target/test-logs/orientation-m0.jsonl"
+arithmetic = "e2e_orientation_m0_steps=14/14 (bare fdcare and triage five-tier shape under --focus/--actionable; capabilities active ceiling and zero verbs above M0; 524 above-row refusal; doctor 12 components exit 4 degraded and unknown component 346; next proposes zero reserved acts; unbound orientation vs domain verb 345; ledger head byte-identical across orientation calls), byte_identical_replay=true"
+licenses = "ExactFixtures through the real compiled fdcare binary and shared xtask e2e harness verifying M0 orientation verbs (triage, next, capabilities, doctor) on a fresh unbound shell and deterministic timing-zeroed replay."
