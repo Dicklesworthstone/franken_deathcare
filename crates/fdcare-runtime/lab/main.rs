@@ -14,12 +14,16 @@
 //! `--forecast-register-seed <dir>`, `--statcan-stale-seed <dir>`, and `--statcan-stale-release <dir>`
 //! provision Sim forecast/tape partitions for `e2e:forecast-register` (`BD-061`) and `e2e:statcan-stale`
 //! (`BD-039`).
+//!
+//! `--skeleton-m0-run <dir> <registries>` provisions and runs the Walking Skeleton v0 trace
+//! (`e2e:skeleton-m0`, `BD-226`, plan §39.1) across all eight stages in a sealed Sim world.
 
 #![forbid(unsafe_code)]
 
 mod forecast_register;
 mod m0_reads;
 mod m0_reads_custody;
+mod skeleton_m0;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,6 +41,9 @@ fn main() {
     }
     if args.first().map(String::as_str) == Some("--statcan-stale-release") {
         std::process::exit(forecast_register::run_statcan_stale_release(&args[1..]));
+    }
+    if args.first().map(String::as_str) == Some("--skeleton-m0-run") {
+        std::process::exit(skeleton_m0::run(&args[1..]));
     }
     let code = fdcare_runtime::lab::run_lab_cli(&args);
     std::process::exit(code);

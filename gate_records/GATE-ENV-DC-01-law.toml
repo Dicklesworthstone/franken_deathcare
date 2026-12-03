@@ -1,0 +1,17 @@
+# Gate record for GATE-ENV-DC-01, M0 law and rules reads (plan §24, §27, §28.5, §28.13, §39.2; BD-308).
+# GATE-ENV-DC-01 coverage grows with each verb bead (see GATE-ENV-DC-01.toml, BD-054;
+# GATE-ENV-DC-01-orientation.toml, BD-056; GATE-ENV-DC-01-m0-reads.toml, BD-058;
+# GATE-ENV-DC-01-custody.toml, BD-307). This record attests the dedicated BD-308 law-reads suite.
+
+[gate]
+id = "GATE-ENV-DC-01"
+version = 1
+milestone = "M0"
+owner = "§28.13"
+bead = "fdc-program-upi.1.76"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo test -j 1 -p xtask --lib m0_reads_law::tests && cargo test -j 1 -p xtask --test m0_reads_law_e2e"
+log_path = "target/test-logs/m0-reads-law.jsonl"
+arithmetic = "e2e_m0_reads_law_steps=18/18 (rules show US-TX preneed-deposit -> US-TX-PRENEED-2026-SYNTH Synthetic with kernel-law-preneed-tx and KAT-DC-08/KAT-DC-09 refs, execution_authorized=false; rules evaluate reproduces KAT-DC-08=930000 USD-cent and KAT-DC-09=180000 USD-cent with first_year_floor=180000 exact in Sim; Synthetic outside Sim in Shadow resolves Indeterminate WorldNotAdmitted in both evaluate_tx_preneed and CoverageMap; CLI replay:W-r1 refused 524 exit 8; rules show outside effective interval 2027-01-01 refused 114 EditionStale exit 6; rules coverage US-TX returns non-zero topics with 0 verified_editions; deleting 1 persisted row cov:US-TX:preneed:preneed_retention_deposit_cancellation flips ONLY that row Computable->Indeterminate RowMissing; robot-docs reserved-acts and rules coverage list all 41 unique reserved acts / 50 rows with basis, persona, and 0 executing verbs; doctor --component law_pack reports live M0 unverified_editions with 0 verified and 0 failed KAT editions; unknown topic preneeed refused 346 exit 2; mistyped flag --jurs US-TX refused 346 exit 2 with runnable fix_cmd executing exit 0; ledger head and partition bytes unchanged across all reads; xtask check-envelopes ok), byte_identical_replay=true, xtask_unit_tests=1/1"
+licenses = "ExactFixtures and ByteIdenticalReplay through the real compiled fdcare binary and shared xtask e2e harness for M0 read-only law/rules surfaces (rules show, rules coverage, rules evaluate, robot-docs reserved-acts, doctor --component law_pack) under M0 Synthetic/Assumed editions. Does not supply independent legal verification (verified_editions=0 at M0; ODR-06) or authorize execution (execution_authorized=false)."

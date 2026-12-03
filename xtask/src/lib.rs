@@ -22,6 +22,7 @@ pub mod lifts;
 pub mod m0_reads;
 pub mod m0_reads_claims;
 pub mod m0_reads_custody;
+pub mod m0_reads_law;
 pub mod m0_reads_ref;
 pub mod owner_m0;
 pub mod parity;
@@ -30,6 +31,7 @@ pub mod registries;
 pub mod reserved_acts;
 pub mod scalar;
 pub mod scope;
+pub mod skeleton_m0;
 pub mod stack;
 pub mod statcan_stale;
 pub mod tape;
@@ -161,6 +163,12 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "m0-reads-fixture" => run_captured_subcommand(m0_reads::execute_subcommand(&args[1..], repo_root)),
         "m0-reads-custody-fixture" => {
             run_captured_subcommand(m0_reads_custody::execute_subcommand(&args[1..], repo_root))
+        }
+        "m0-reads-law-fixture" => {
+            run_captured_subcommand(m0_reads_law::execute_subcommand(&args[1..], repo_root))
+        }
+        "skeleton-m0-fixture" => {
+            run_captured_subcommand(skeleton_m0::execute_subcommand(&args[1..], repo_root))
         }
         "world-binding-fixture" => {
             run_captured_subcommand(world_binding::execute_subcommand(&args[1..], repo_root))
@@ -392,6 +400,8 @@ fn print_usage() {
            doctor-law-fixture <phase> BD-047 offline statute-change composition fixture\n\
            m0-reads-fixture <phase> BD-058 offline ledger-read fixture (fdcare-lab seeds, fdcare reads)\n\
            m0-reads-custody-fixture <phase> BD-307 offline case/custody/ops-read fixture (S0 registers)\n\
+           m0-reads-law-fixture <phase> BD-308 offline law/rules-read fixture (TX Synthetic + coverage + reserved acts)\n\
+           skeleton-m0-fixture <phase> BD-226 offline Walking Skeleton v0 fixture (8 stages + replay + negatives)\n\
            verify-firewall --matrix arm-a | --cell <class> <sink> <encoding> <path>\n\
                                   GATE-DATA-01 arm A: 224 lane x sink cells through the real guards\n\
            verify-firewall --matrix arm-b|arm-c|arm-d | --class-cell <R-nn> <sink> <enc> <path>\n\

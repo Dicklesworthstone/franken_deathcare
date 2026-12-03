@@ -8,10 +8,10 @@ format = "FMT-EVIDBUNDLE-1"
 milestone = "M0"
 plan_part = "planning/plan_parts/P7_lead.md"
 criteria = 6
-claims_met = 3
+claims_met = 4
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "c9ec31c1b1a0f5cb4a25a245c16c219b4b0f5c86d9c1156ef4502f87159ee1b6"
+digest = "6bf5dc6f1931176d8b09e53be1b403b4406ddfa03202281521ed2c8797ad192b"
 
 [[file]]
 path = "Cargo.lock"
@@ -134,6 +134,11 @@ kind = "record"
 blake3 = "ce1d655bffaf55d6c8b5854700b5dd70873555544a2678656c67850767b59a8e"
 
 [[file]]
+path = "gate_records/E2E-SKELETON-M0.toml"
+kind = "record"
+blake3 = "eec9506effc40f2fabae1f0565048401318d1a122bac90fac07de19428e03910"
+
+[[file]]
 path = "gate_records/E2E-WORLD-BINDING.toml"
 kind = "record"
 blake3 = "06089c00df1b584520393ce83db1066380e7a56efd078f150cbfb60d42145c80"
@@ -192,6 +197,11 @@ blake3 = "a3880515cae9be074973e5b78566b498d6a16ba160b7faeb397db50fc995f47c"
 path = "gate_records/GATE-ENV-DC-01-custody.toml"
 kind = "record"
 blake3 = "ef0a2d888ea7884700e77db76d1b4e398eddc2301212092888a34a49223da55c"
+
+[[file]]
+path = "gate_records/GATE-ENV-DC-01-law.toml"
+kind = "record"
+blake3 = "d307ed8e2592d541a71859c617509133360e816e5eae0dadb2dd0f3c37367d2a"
 
 [[file]]
 path = "gate_records/GATE-ENV-DC-01-m0-reads.toml"
@@ -369,6 +379,13 @@ command_blake3 = "470ed26d98de2aa21e316bb786a35693b16231a469767ff5aac5e056d6d4a5
 log_path = "target/test-logs/orientation-m0.jsonl"
 
 [[script]]
+record = "E2E-SKELETON-M0"
+path = "gate_records/E2E-SKELETON-M0.toml"
+command = "cargo test -j 1 -p fdcare-runtime --bin fdcare-lab skeleton_m0::tests && cargo test -j 1 -p xtask --test skeleton_m0_e2e"
+command_blake3 = "38d9d049230e4ec8495276600db5a5dcc06d4a5ed8ebc16bb8fc10f8e0120c33"
+log_path = "target/test-logs/skeleton-m0.jsonl"
+
+[[script]]
 record = "E2E-WORLD-BINDING"
 path = "gate_records/E2E-WORLD-BINDING.toml"
 command = "cargo test -j 1 -p fdcare-cli --test world_binding && cargo test -j 1 -p xtask --test world_binding_e2e"
@@ -451,6 +468,13 @@ path = "gate_records/GATE-ENV-DC-01-custody.toml"
 command = "cargo run -j 1 -p xtask -- check-envelopes && cargo run -j 1 -p xtask -- check-parity && cargo run -j 1 -p xtask -- e2e m0-reads-custody && cargo run -j 1 -p xtask -- e2e m0-reads-core"
 command_blake3 = "1b79dcc0bb19729801454b39c26bbf90f2bc38b41db0226898104c54e65e2abb"
 log_path = "target/test-logs/m0-reads-custody.jsonl"
+
+[[script]]
+record = "GATE-ENV-DC-01"
+path = "gate_records/GATE-ENV-DC-01-law.toml"
+command = "cargo test -j 1 -p xtask --lib m0_reads_law::tests && cargo test -j 1 -p xtask --test m0_reads_law_e2e"
+command_blake3 = "4c3f39530bdc86941d47e58ab55e34b33a192962ce0bf8af98af10d6a3b60de0"
+log_path = "target/test-logs/m0-reads-law.jsonl"
 
 [[script]]
 record = "GATE-ENV-DC-01"
@@ -620,6 +644,7 @@ evidence = [
     "b71364f82f0a24db9b20b1413b1ddaffcd01aacb0ec3cb19c35027275f7cd410",
     "bf5996b6e768f65adc2eb3f7f708bbb36ccbdf6f053b411bf3fe2147efb99047",
     "ca695ac6603ca1c56f48df7753135b616c01a25dd48160f11bb581659eb705c5",
+    "d307ed8e2592d541a71859c617509133360e816e5eae0dadb2dd0f3c37367d2a",
     "d3c8512c1e6b2d656e0ec6c8b1f87d46cd1f6735fba62318f0e2b5c04ebb905c",
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
     "db0830523b1ef90ce3ede978566018f6cdc5529e3c760cb0c5642983f150e8f2",
@@ -668,6 +693,7 @@ evidence = [
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
     "7cf5c49f88931432dd60a8387dd9ebe901575fd35c7989a7ebe9f1042b45648f",
     "ce1d655bffaf55d6c8b5854700b5dd70873555544a2678656c67850767b59a8e",
+    "d307ed8e2592d541a71859c617509133360e816e5eae0dadb2dd0f3c37367d2a",
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
     "ef0a2d888ea7884700e77db76d1b4e398eddc2301212092888a34a49223da55c",
     "f4a5676b9438ef3191d5d4027511b49b20aeb9b472c23254c14ab2e7c4d17e81",
@@ -692,10 +718,10 @@ evidence = [
     "b71364f82f0a24db9b20b1413b1ddaffcd01aacb0ec3cb19c35027275f7cd410",
 ]
 
-[[open]]
+[[claim]]
 id = "EXIT-M0-6"
 criterion = "Trace v0 replays, labelled a demonstration, and the M0 evidence bundle is filed (§39.1)."
-evidence = []
-missing = [
-    "E2E-SKELETON-M0: no M0 record in gate_records/ (e2e:skeleton-m0, BD-226)",
+status = "ContractTested"
+evidence = [
+    "eec9506effc40f2fabae1f0565048401318d1a122bac90fac07de19428e03910",
 ]

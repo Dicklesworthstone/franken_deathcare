@@ -1,0 +1,15 @@
+# Gate record for e2e:skeleton-m0 — Walking Skeleton v0 on stubs (plan §35.6, §39.1, §39.2; BD-226, WP-38).
+# Labelled a demonstration until M1/M2 machinery gates pass; never replaces a machinery gate.
+
+[gate]
+id = "E2E-SKELETON-M0"
+version = 1
+milestone = "M0"
+owner = "§35.6"
+bead = "fdc-program-upi.1.73"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo test -j 1 -p fdcare-runtime --bin fdcare-lab skeleton_m0::tests && cargo test -j 1 -p xtask --test skeleton_m0_e2e"
+log_path = "target/test-logs/skeleton-m0.jsonl"
+arithmetic = "e2e_skeleton_m0_steps=21/21, stages=8/8 (5 stub: first-call, reservation, modeled-human-act via sealer stand-in, service-completion, cash-and-obligation on US-TX-PRENEED-2026-SYNTH; 3 real: two-leg custody movement with KA-DC-8 conservation residual=0 and CUSTODY_HARM_MARGIN=0, immutable certified CLI replay matching Exact output digest, demonstration receipt), reserved_acts_validated=41/41 (0 agent paths), consumer_facing_bytes=0, law_class=Synthetic, demonstration=true, replaces_machinery_gate=false, negatives=4/4 (agent Assertion register update refused 205 exit 3; CLI act attest refused 524 exit 8; next reserved_acts_proposed=0; unilateral Give leg release refused 126 exit 3 and escalated past countersign_by to CustodyUnknown 127), partition_unchanged_after_reads=true, check_envelopes=ok, byte_identical_replay=true, fdcare_lab_skeleton_unit_tests=1/1"
+licenses = "ExactFixtures and ByteIdenticalReplay for M0 Walking Skeleton v0 (demonstration trace crossing all 8 §39.1 stages on stubs behind real interfaces in sealed Sim world sim:W-skel-m0 under explicitly Synthetic law, zero consumer-facing bytes, zero custody conservation residual). Labelled demonstration=true; does not replace any machinery gate (M1 real-kernel trace v1 belongs to BD-251)."
