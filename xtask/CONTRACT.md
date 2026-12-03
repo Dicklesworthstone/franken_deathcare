@@ -24,11 +24,12 @@
   `GATE-SUB-01` / `GATE-PIN-BUMP`, BD-021 `xtask::features` / `check-features` / `e2e:check-features` /
   `GATE-AS-RUN-01` feature-parity clause, BD-022 `check-lifts` / `e2e:lift-check` / `GATE-LIFT-01`, BD-024
   `xtask::asks` / `asks` / `e2e:asks` (`FMT-ASK-1`, `ADR-UA-01`, `INV-UA-1`), BD-013 `lab-run` / `e2e:lab-run`,
+  `fdc-program-upi.1.80` `xtask::wp02` / `wp02-m0` / `e2e:wp-02-m0`,
   `fdc-program-upi.1.82` `xtask::wp04` / `wp04-m0` / `e2e:wp-04-m0`,
   `fdc-program-upi.1.83` `xtask::wp05` / `wp05-m0` / `e2e:wp-05-m0`, `fdc-program-upi.1.84` `xtask::wp06` /
   `wp06-m0` / `e2e:wp-06-m0`, `fdc-program-upi.1.91` `xtask::wp13` /
   `wp13-m0` / `e2e:wp-13-m0`, `fdc-program-upi.1.92` `xtask::wp14` / `wp14-m0` /
-  `e2e:wp-14-m0`, BD-009 `e2e:snapshot-day1` & `FMT-VINTAGE-1`/`FMT-CROSS-1` freeze, BD-036 `xtask::firewall` /
+  `e2e:wp-14-m0`, `fdc-program-upi.1.94` `xtask::wp37` / `wp37-m0` / `e2e:wp-37-m0`, BD-009 `e2e:snapshot-day1` & `FMT-VINTAGE-1`/`FMT-CROSS-1` freeze, BD-036 `xtask::firewall` /
   `verify-firewall` / `e2e:firewall-arm-a`, BD-223 `verify-firewall --matrix arm-b|arm-c|arm-d` /
   `e2e:firewall-arms-bcd`, BD-037 `xtask::tape_faults` / `tape-faults` / `e2e:tape-faults`;
   expanded by BD-225).
@@ -43,7 +44,7 @@
   harnesses (`asks`, `e2e:asks`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
   invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-04 M0 driver (`wp04-m0`,
   `e2e:wp-04-m0`), the composed WP-05 M0 driver (`wp05-m0`,
-  `e2e:wp-05-m0`), the composed WP-06 M0 driver (`wp06-m0`, `e2e:wp-06-m0`), the composed WP-13 M0 driver (`wp13-m0`, `e2e:wp-13-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), `e2e:scope-status` (BD-060: drives the `fdcare scope status`, `crate contract` and `stack show` read verbs), the GATE-DATA-01 arm A runner (`verify-firewall`, `e2e:firewall-arm-a`, BD-036) and arms B, C, D runners (`verify-firewall --matrix arm-b|arm-c|arm-d`, `e2e:firewall-arms-bcd`, BD-223), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
+  `e2e:wp-05-m0`), the composed WP-02 M0 driver (`wp02-m0`, `e2e:wp-02-m0`), the composed WP-06 M0 driver (`wp06-m0`, `e2e:wp-06-m0`), the composed WP-13 M0 driver (`wp13-m0`, `e2e:wp-13-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), the composed WP-37 M0 driver (`wp37-m0`, `e2e:wp-37-m0`), `e2e:scope-status` (BD-060: drives the `fdcare scope status`, `crate contract` and `stack show` read verbs), the BD-307 custody read fixture (`m0-reads-custody-fixture`, `e2e:m0-reads-custody`: seeds the §15.2 `S0` registers through `fdcare-lab --m0-reads-custody-seed`, runs the real `GATE-CUSTODY-00` checker over `S0`/`S1`/`S2`, drives `fdcare case show`, `ops snapshot` and `ops capacity show`, cross-checks the snapshot against an in-memory fold, and screens every offered verb against `verbs.toml` and `reserved_acts.toml`), the GATE-DATA-01 arm A runner (`verify-firewall`, `e2e:firewall-arm-a`, BD-036) and arms B, C, D runners (`verify-firewall --matrix arm-b|arm-c|arm-d`, `e2e:firewall-arms-bcd`, BD-223), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
   schema, the airlock row audit (`check-airlock`, `audit:ingest-airlock`, `registries/airlocks.toml`, BD-225: `airlock` module and `ResourceBudget` supervisor; future crossing checks), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
   `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-AS-RUN-01` feature-parity clause).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
@@ -51,7 +52,7 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
-- **Public Rust API (`xtask::workspace`, `xtask::evidence`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp03`, `xtask::wp04`, `xtask::wp05`, `xtask::wp06`, `xtask::wp13`, `xtask::wp14`, `xtask::e2e`, `xtask::toml_lite`):**
+- **Public Rust API (`xtask::workspace`, `xtask::evidence`, `xtask::scope`, `xtask::registries`, `xtask::stack`, `xtask::features`, `xtask::formats`, `xtask::lifts`, `xtask::asks`, `xtask::lab`, `xtask::wp02`, `xtask::wp03`, `xtask::wp04`, `xtask::wp05`, `xtask::wp06`, `xtask::wp13`, `xtask::wp14`, `xtask::wp37`, `xtask::e2e`, `xtask::toml_lite`):**
   - `scope` (`xtask/src/scope.rs`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, BD-019): `ClosureId`,
     `CrateName`, `BinName`, `MilestoneAllowlist`, `AtlasCrateRow`, `SplitModuleSpec`, `ParsedAllowlist`,
     `AllowlistCheckReport`, `Layer`, `ModuleId`, `ModuleEdge`, `ModuleGraph`, `GraphViolation`, `ViolationKind`,
@@ -127,6 +128,13 @@
     `execute_wp03_subcommand`, `execute_wp03_subcommand_in_sandbox`, `extract_lift_id_refs` (composes BD-022
     `GATE-LIFT-01` & P-9 receipt with honest skipped local-only replica leg -> BD-024 `FMT-ASK-1` cross-references ->
     compiled `fdcare why 527/513` + `527`/`513`/`526`/`524`/`325` refusals).
+  - `wp02` (`xtask/src/wp02.rs`, `fdc-program-upi.1.80`, `e2e:wp-02-m0`): `WP02_DEFAULT_WORLD_ID`,
+    `WP02_DEFAULT_SEED`, `wp02_usage`, `execute_wp02_subcommand`, `execute_wp02_subcommand_in_sandbox` (composes
+    BD-002 workspace members, `FD-RUST-00` toolchain files & `rustc`, `check-deps` -> BD-019 `GATE-SCOPE-01`/
+    `GATE-LAYER-01`/`GATE-CONTRACT-01` -> BD-020 `stack drift`, `GATE-SUB-01` (ingest binary not built),
+    `GATE-PIN-BUMP` dry run -> BD-060 compiled `fdcare scope status`/`stack show`/`crate contract` against the tree's
+    digests -> BD-225 ingest airlock row shape & recomputed closure digest (host-bound binary digest not compared) +
+    `510`-`515`/`524`-`526` checks on sandbox copies whose pristine state passes first & `524`/`325` probes).
   - `wp04` (`xtask/src/wp04.rs`, `fdc-program-upi.1.82`, `e2e:wp-04-m0`): `resolve_or_build_fdcare_lab_bin_for_wp04`,
     `execute_wp04_subcommand`, `execute_wp04_subcommand_in_sandbox` (composes BD-011 single-`Cx`/`KernelCtl` -> BD-021
     `check-features` -> BD-023 `GATE-AS-SEC-01` -> BD-013 `fdcare-lab` 12 fed oracles -> BD-014 `a1` -> BD-015 `a2` ->
@@ -153,6 +161,12 @@
     `DecodedSyntheticDecedent`, `decode_syndec_batch`, `resolve_or_build_fdcare_sealer_bin`,
     `execute_wp14_subcommand`, `execute_wp14_subcommand_in_sandbox` (composes out-of-process `fdcare-sealer`
     `decedent-gen`, `fdcare-world::ops`, `fdcare-world::authz`, and real on-disk `fdcare-ledger` cold replay).
+  - `wp37` (`xtask/src/wp37.rs`, `fdc-program-upi.1.94`, `e2e:wp-37-m0`): `WP37_DEFAULT_WORLD_ID`,
+    `WP37_DEFAULT_SEED`, `wp37_usage`, `execute_wp37_subcommand`, `execute_wp37_subcommand_in_sandbox` (composes
+    BD-221 `GATE-DOCSCHEMA-01` generated plan regions vs their sources -> BD-227 M0 `FMT-EVIDBUNDLE-1` bundle
+    rebuilt, claim map checked, laid out & verified offline in the sandbox -> compiled `fdcare verify` + docschema
+    hand-edit/source-edit negatives & `235`/`232`/`490` bundle negatives on sandbox copies whose pristine state
+    passes first, restamped claim map, `524`/`325` probes).
   - `tape` (`xtask/src/tape.rs`, `BD-033`, `GATE-TAPE-01 (a), (d), (e)`, `e2e:tape-register`):
     `execute_tape_register_subcommand` (exercises `fdcare-ledger::{forecast, tape, ledger, replay}` across all 7
     §10.4 lanes, paused StatCan `Stale` read exit `4`, synthetic release resolution from first capture, bit-identical
@@ -495,8 +509,8 @@ measurement reports. These tests select/build the real ingest binary through the
   `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-ENV-DC-01`
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
   `gate_records/GATE-ENV-DC-01.toml`), `GATE-PARITY-DC-01` (`check-parity`, `e2e:cli-parity`,
-  `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-06-m0` (`wp06-m0`, `target/test-logs/wp-06-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
-  (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `GATE-SUB-01`,
+  `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-02-m0` (`wp02-m0`, `target/test-logs/wp-02-m0.jsonl`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-06-m0` (`wp06-m0`, `target/test-logs/wp-06-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
+  (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `e2e:wp-37-m0` (`wp37-m0`, `target/test-logs/wp-37-m0.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`; `verify-firewall --matrix
   arm-a`, `e2e:firewall-arm-a`, `target/test-logs/firewall-arm-a.jsonl`; no gate record is written), `GATE-DATA-01`
   Arms B, C, D (`verify-firewall --matrix arm-b|arm-c|arm-d`, `e2e:firewall-arms-bcd`,

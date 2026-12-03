@@ -2834,8 +2834,9 @@ mod tests {
         // `forecast register|score|ledger|due|lanes|resolve` (BD-061), `triage`, `next` (BD-056)
         // and `ledger verify`, `cas get|verify`, `cert show`, `replay`, `refclass list`, `units cards`,
         // `units dialect show`, `calendar show`, `clock explain`, `verify`, `claim show|why|trace|absence`,
-        // `units show`, `time show` (BD-058) and `rules show|coverage|evaluate` (BD-308).
-        assert_eq!(compiled.verbs.len(), 43);
+        // `units show`, `time show` (BD-058), `rules show|coverage|evaluate` (BD-308), and
+        // `case show`, `ops snapshot` and `ops capacity show` (BD-307).
+        assert_eq!(compiled.verbs.len(), 46);
     }
 
     #[test]

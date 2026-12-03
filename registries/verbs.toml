@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "3c4c3c4b10cdd35445461a38f4911ab217d7de5e879792359196b44bbe081b05"
+digest = "23c310e927b8675afb4a516bc182f7e5024190036293cc10ca71a729d22b3817"
 
 [[verb]]
 id = "verb-doctor"
@@ -1567,7 +1567,7 @@ summary = "Show a source's declared unit dialect: vintage dimensions per resolve
 examples = ["fdcare units dialect show <src> --json", "fdcare units dialect show 1.02 --json"]
 mistakes = ["combining a column this dialect leaves UNREGISTERED (100)"]
 dont = ["never type in a unit, basis or zone the dialect does not declare"]
-mcp = { cluster = "claim", profile = "default" }
+mcp = { cluster = "claim", profile = "extended" }
 bead = "BD-058"
 status = "active"
 
@@ -2277,6 +2277,38 @@ bead = "BD-146"
 status = "proposed"
 
 [[verb]]
+id = "verb-case-show"
+name = "case show"
+aliases = []
+cluster = "custody"
+milestone = "M0"
+kind = "read"
+action_class = "ac.custody.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.case.show/1"
+output_schema = "FMT-ENV-1"
+id_discovery = [{ arg = "case", command = "fdcare ops snapshot" }]
+latency = "instant"
+default_timeout_s = 5
+pagination = false
+batch_stdin = false
+refusals = [231, 232, 233, 235, 244, 248, 308, 325, 345, 346, 524, 618]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = ["<case>"]
+flags = ["--json", "--world"]
+summary = "Show one case episode and the custody state, bay and environment of each of its remains units."
+examples = ["fdcare case show C-1-1 --json"]
+mistakes = ["passing a decedent name or tag instead of the case id; ids come from `ops snapshot`"]
+dont = ["never pass raw personal data or target Real worlds (325)"]
+mcp = { cluster = "custody", profile = "default" }
+bead = "BD-307"
+status = "active"
+
+[[verb]]
 id = "verb-custody-show"
 name = "custody show"
 aliases = []
@@ -2533,22 +2565,54 @@ bead = "BD-134"
 status = "proposed"
 
 [[verb]]
-id = "verb-ops-capacity-show"
-name = "ops capacity show"
+id = "verb-ops-snapshot"
+name = "ops snapshot"
 aliases = []
 cluster = "ops"
-milestone = "M1"
+milestone = "M0"
 kind = "read"
 action_class = "ac.ops.read"
 worlds = ["sim", "replay", "shadow"]
-input_schema = "fdcare.in.ops.capacity.show/1"
+input_schema = "fdcare.in.ops.snapshot/1"
 output_schema = "FMT-ENV-1"
 id_discovery = []
 latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [152, 325, 346, 524]
+refusals = [231, 232, 233, 235, 244, 248, 308, 325, 345, 346, 524, 618]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = []
+flags = ["--json", "--world"]
+summary = "Show the planning snapshot: its version, register state digests, holding clocks and cooler capacity per site."
+examples = ["fdcare ops snapshot --json"]
+mistakes = ["planning against a snapshot without naming its version"]
+dont = ["never read a snapshot as a reservation; no reservation register exists before M1"]
+mcp = { cluster = "ops", profile = "default" }
+bead = "BD-307"
+status = "active"
+
+[[verb]]
+id = "verb-ops-capacity-show"
+name = "ops capacity show"
+aliases = []
+cluster = "ops"
+milestone = "M0"
+kind = "read"
+action_class = "ac.ops.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.ops.capacity.show/1"
+output_schema = "FMT-ENV-1"
+id_discovery = [{ arg = "site", command = "fdcare ops snapshot" }]
+latency = "instant"
+default_timeout_s = 5
+pagination = false
+batch_stdin = false
+refusals = [152, 231, 232, 233, 235, 244, 248, 308, 325, 345, 346, 524, 618]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -2556,13 +2620,13 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--class", "--site", "--json", "--world"]
-summary = "Read `ops capacity show` in cluster `ops` (M1, BD-134)."
-examples = ["fdcare ops capacity show --json"]
-mistakes = ["omitting --json when scripting `ops capacity show`"]
+summary = "Show cooler capacity per site: rated bays, refrigerated occupancy, free bays and whether the next admission refuses 123."
+examples = ["fdcare ops capacity show --site S-10 --json", "fdcare ops capacity show --class cooler-bay --json"]
+mistakes = ["reading free bays as a reservation; capacity show holds nothing"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "ops", profile = "default" }
-bead = "BD-134"
-status = "proposed"
+bead = "BD-307"
+status = "active"
 
 [[verb]]
 id = "verb-ops-card"

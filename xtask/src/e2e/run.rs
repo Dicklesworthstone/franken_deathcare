@@ -352,13 +352,16 @@ pub fn run_script(
                 && matches!(
                     s.argv.get(1).map(String::as_str),
                     Some(
-                        "wp03-m0"
+                        "wp02-m0"
+                            | "wp03-m0"
                             | "wp05-m0"
                             | "wp06-m0"
                             | "wp13-m0"
+                            | "wp37-m0"
                             | "check-parity"
                             | "doctor-law-fixture"
                             | "m0-reads-fixture"
+                            | "m0-reads-custody-fixture"
                     )
                 ))
     });
@@ -1574,6 +1577,19 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "m0-reads-custody-fixture" => {
+            let (exit_code, stdout, stderr) = crate::m0_reads_custody::execute_in_sandbox(
+                &args[1..],
+                &sandbox.public_dir,
+                repo_root,
+                fdcare_bin,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "e2e-probe" => execute_e2e_probe_captured(
             &args[1..],
             &sandbox.public_dir,
@@ -1914,6 +1930,21 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "wp02-m0" => {
+            let (exit_code, stdout, stderr) = crate::wp02::execute_wp02_subcommand_in_sandbox(
+                &args[1..],
+                repo_root,
+                &sandbox.public_dir,
+                &sandbox.world_id,
+                sandbox.seed,
+                fdcare_bin,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "wp06-m0" => {
             let (exit_code, stdout, stderr) = crate::wp06::execute_wp06_subcommand_in_sandbox(
                 &args[1..],
@@ -1951,6 +1982,21 @@ fn run_xtask_inproc_fallback(
                 &sandbox.public_dir,
                 &sandbox.world_id,
                 sandbox.seed,
+            );
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "wp37-m0" => {
+            let (exit_code, stdout, stderr) = crate::wp37::execute_wp37_subcommand_in_sandbox(
+                &args[1..],
+                repo_root,
+                &sandbox.public_dir,
+                &sandbox.world_id,
+                sandbox.seed,
+                fdcare_bin,
             );
             ExecOutput {
                 exit_code,

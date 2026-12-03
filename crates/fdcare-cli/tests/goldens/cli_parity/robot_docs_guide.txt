@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=3c4c3c4b10cd refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=23c310e927b8 refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
@@ -6,7 +6,7 @@ HARD RULES:
   - Every --json output is a sealed FMT-ENV-1 envelope (12 §S12 flags false).
   - Never exit 1; non-TTY never prompts, pages, or emits ANSI color.
 
-ACTIVE VERBS (43, generated from registries/verbs.toml):
+ACTIVE VERBS (46, generated from registries/verbs.toml):
   doctor           Inspect substrate, anchor separation, and changes to pinned law sources.
   capabilities     List active milestone verbs, limits, flags, exits, and reachable refusals.
   robot-docs       Render the 12 deterministic robot-docs topics generated from registries.
@@ -41,6 +41,9 @@ ACTIVE VERBS (43, generated from registries/verbs.toml):
   units cards      List the registered conversion cards (exact definitional constants) with their laws, sources and admission.
   units dialect show Show a source's declared unit dialect: vintage dimensions per resolver lane and which columns stay UNREGISTERED (100).
   calendar show    Show one calendar: the pinned MMWR week table (--mmwr), a source's release calendar (--source) or a site calendar (--site).
+  case show        Show one case episode and the custody state, bay and environment of each of its remains units.
+  ops snapshot     Show the planning snapshot: its version, register state digests, holding clocks and cooler capacity per site.
+  ops capacity show Show cooler capacity per site: rated bays, refrigerated occupancy, free bays and whether the next admission refuses 123.
   forecast due     List unresolved registrations whose committed cutoff has passed.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
   forecast resolve Resolve a registered Sim forecast from an isolated authenticated source capture.

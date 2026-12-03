@@ -61,7 +61,7 @@ fn read_ids(root: &Path) -> Result<Ids, String> {
 
 /// `FDCARE_LAB_BIN` when given; otherwise build `fdcare-lab` into the shared lab sub-build target
 /// directory, letting cargo decide freshness (offline, locked, one job).
-fn lab_binary(repo_root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn lab_binary(repo_root: &Path) -> Result<PathBuf, String> {
     if let Some(bin) = std::env::var_os("FDCARE_LAB_BIN")
         .map(PathBuf::from)
         .filter(|p| p.is_file())

@@ -693,3 +693,32 @@ fn real_fdcare_binary_enforces_envelopes_refusals_aliases_hygiene_and_pagination
     assert!(fuzz.valid_roundtrips >= 3);
     assert!(fuzz.rejected_malformed >= 20);
 }
+
+/// Opt-in exporter for drifted `cli_parity` golden candidates (prints to stdout for remote-build
+/// workflows; never mutates checked-in files).
+#[test]
+#[ignore = "opt-in native export of drifted GATE-PARITY-DC-01 golden candidates"]
+fn export_parity_golden_candidates() {
+    assert_eq!(
+        std::env::var("FDCARE_PARITY_EXPORT_GOLDENS").as_deref(),
+        Ok("1"),
+        "set FDCARE_PARITY_EXPORT_GOLDENS=1 for explicit candidate export"
+    );
+    let root = repo_root();
+    let verbs = VerbRegistry::embedded_m0();
+    let catalog = RefusalCatalog::embedded_m0();
+    let sources = RobotDocsSources::embedded();
+    let generated = generate_all_parity_artifacts(verbs, catalog, &sources);
+    let gdir = parity_goldens_dir(&root);
+    for (fname, want) in &generated {
+        let current = fs::read_to_string(gdir.join(fname)).ok();
+        if current.as_deref() != Some(want.as_str()) {
+            println!("PARITY_GOLDEN_BEGIN {fname}");
+            print!("{want}");
+            if !want.ends_with('\n') {
+                println!();
+            }
+            println!("PARITY_GOLDEN_END {fname}");
+        }
+    }
+}

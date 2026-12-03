@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 1
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "3e78dbb00fbcb60338482f91f27ac3e009fc9ee114ad34a19c57580df7c8a3e1"
+digest = "495727ed354ce078b63b6fbd787dac70368bb74244125cf556e5dba4d7201793"
 
 [[file]]
 path = "Cargo.lock"
@@ -281,7 +281,7 @@ blake3 = "44908f9e63d82cf7a868d84b0af4477b82408974494dc054a6a5c8694bdc17cb"
 [[file]]
 path = "registries/formats.toml"
 kind = "schema"
-blake3 = "26fe4ce2a0de7b5e99af7de602c1509f12caa06b51d950d6d809cdbe3c973c95"
+blake3 = "28d28aff3469105fe02011d7e9e51999ab40afc1057325f6fcccf63b0dcb6d2c"
 
 [[file]]
 path = "registries/kernels.toml"
@@ -296,7 +296,7 @@ blake3 = "073de382751fc17f6293b9d402a237f5c556e833816787b81a5c9141675273d5"
 [[file]]
 path = "registries/verbs.toml"
 kind = "schema"
-blake3 = "834c36b6874783d8253dffeb97fed313d212f2bb9186c682ff0a2d634c9131a3"
+blake3 = "f4a5676b9438ef3191d5d4027511b49b20aeb9b472c23254c14ab2e7c4d17e81"
 
 [[file]]
 path = "rust-toolchain.toml"
@@ -571,7 +571,7 @@ missing = [
 id = "EXIT-M0-2"
 criterion = "The §12.4 formats are frozen with golden vectors (ADR-LEDGER-03)."
 evidence = [
-    "26fe4ce2a0de7b5e99af7de602c1509f12caa06b51d950d6d809cdbe3c973c95",
+    "28d28aff3469105fe02011d7e9e51999ab40afc1057325f6fcccf63b0dcb6d2c",
     "ad39d5212c0ae422041dfb990c49a649e5f26a5adcc8ad2f0e9a1ccd444abf79",
 ]
 missing = [
@@ -592,8 +592,8 @@ evidence = [
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
     "2275439b9bdd9de6496e057cdc71cb16e702a4c71aebdd5e2e4d8c44cf03f695",
     "316bbbb88bb9b8683df97982e03824272cca9ac70d52bdcca9d7a91572b86a94",
-    "834c36b6874783d8253dffeb97fed313d212f2bb9186c682ff0a2d634c9131a3",
     "d7351e8b278638d26516a96db16789de3e76da394e94fce2f4aacf6dbc80a4c2",
+    "f4a5676b9438ef3191d5d4027511b49b20aeb9b472c23254c14ab2e7c4d17e81",
 ]
 missing = [
     "E2E-ORIENTATION-M0: no M0 record in gate_records/ (e2e:orientation-m0, BD-056)",

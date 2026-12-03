@@ -3901,6 +3901,230 @@ pub fn wp04_m0_e2e_script() -> Script {
     }
 }
 
+/// Composed WP-02 M0 end-to-end script (`fdc-program-upi.1.80`, `e2e:wp-02-m0`).
+///
+/// BD-002 (workspace members, `FD-RUST-00` toolchain files and `rustc`, `check-deps`) ->
+/// BD-019 (`GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`) and BD-020 (`stack drift`,
+/// `GATE-SUB-01` without building the ingest binary, `GATE-PIN-BUMP` dry run) -> BD-060 (compiled
+/// `fdcare scope status`, `stack show`, `crate contract <each admitted crate>` agreeing with the
+/// tree digests BD-019/BD-020 recorded) and BD-225 (the `fdcare-ingest` airlock row's shape and its
+/// recomputed closure digest; the host-bound binary digest is not compared). One negative step per
+/// refusal the beads introduce (`510`–`515`, `524`–`526`), each on a sandbox copy whose pristine
+/// state passes first, plus the BD-060 `524` refusals and the `524`/`325` hard-rule probes.
+#[must_use]
+pub fn wp02_m0_e2e_script() -> Script {
+    let x = |args: &[&str]| -> Vec<String> {
+        ["xtask", "wp02-m0"]
+            .iter()
+            .chain(args.iter())
+            .map(|s| (*s).to_owned())
+            .collect()
+    };
+    let f = |args: &[&str]| -> Vec<String> {
+        std::iter::once("fdcare")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect()
+    };
+    let with = |base: Expect, paths: &[(&str, JsonValue)]| -> Expect {
+        paths
+            .iter()
+            .try_fold(base, |e, (p, v)| e.with_json_path(p, v.clone()))
+            .expect("wp02-m0 expectation is well-formed")
+    };
+    let positive = |bead: &str, out: &str, paths: &[(&str, JsonValue)]| -> Expect {
+        let base = with(
+            Expect::ok(),
+            &[("/ok", JsonValue::Bool(true)), ("/bead", JsonValue::str(bead))],
+        );
+        with(base, paths).with_evidence(PathPat::Exact(out.to_owned()))
+    };
+    let neg = |name: &str, step: &str, bead: &str, exit: i32, code: u16| -> Step {
+        let base = Expect::ok()
+            .with_exit(exit)
+            .with_refusal(RefusalCode::from_u16(code));
+        Step::new(
+            name,
+            x(&[step]),
+            with(
+                base,
+                &[
+                    ("/ok", JsonValue::Bool(false)),
+                    ("/bead", JsonValue::str(bead)),
+                    ("/control_passed", JsonValue::Bool(true)),
+                    ("/exit_code", JsonValue::Int(i128::from(exit))),
+                ],
+            ),
+        )
+    };
+    let fdcare_524 = |extra: &[(&str, JsonValue)]| -> Expect {
+        let base = with(
+            Expect::ok()
+                .with_exit(8)
+                .with_refusal(RefusalCode::from_u16(524)),
+            &[
+                ("/status", JsonValue::str("refused")),
+                ("/refusal/code", JsonValue::str("FDCARE-REF-524")),
+                ("/refusal/family", JsonValue::str("SCOPE-VERIFY")),
+            ],
+        );
+        with(base, extra)
+    };
+    let fix_524 = [(
+        "/refusal/fix_hint",
+        JsonValue::str("wait, or draft an amendment"),
+    )];
+
+    let bd002 = "wp02/bd002-workspace-toolchain.json";
+    let bd019 = "wp02/bd019-scope-layer-contract.json";
+    let bd020 = "wp02/bd020-stack-lock-drift.json";
+    let bd060 = "wp02/bd060-scope-stack-verbs.json";
+    let bd225 = "wp02/bd225-ingest-airlock-row.json";
+
+    Script {
+        name: "wp-02-m0".to_owned(),
+        description: "WP-02 M0 composed e2e: BD-002 workspace/toolchain/deps -> BD-019 scope, layer, contract gates -> BD-020 stack drift, GATE-SUB-01, pin-bump dry run -> BD-060 fdcare scope/stack/contract reads agree with the tree -> BD-225 ingest airlock row and closure digest (binary digest host-bound, not compared) + 510-515/524-526 negatives on sandbox copies & 524/325 probes".to_owned(),
+        world_id: "sim-wp02-m0-001".to_owned(),
+        seed: 2,
+        steps: vec![
+            Step::new(
+                "bd002-workspace-toolchain",
+                x(&["bd002-workspace-toolchain", "--out", bd002]),
+                positive(
+                    "BD-002",
+                    bd002,
+                    &[
+                        ("/toolchain_channel", JsonValue::str("nightly-2026-08-31")),
+                        ("/ingest_toolchain_channel", JsonValue::str("nightly-2026-08-31")),
+                        ("/rustc_release", JsonValue::str("1.100.0-nightly")),
+                        ("/main_member_count", JsonValue::Int(10)),
+                        ("/main_members_match_m0", JsonValue::Bool(true)),
+                        ("/ingest_crates/0", JsonValue::str("fdcare-ingest")),
+                        ("/ingest_separate_workspace", JsonValue::Bool(true)),
+                        ("/ingest_excluded", JsonValue::Bool(true)),
+                        ("/core_dependency_count", JsonValue::Int(0)),
+                        ("/deny_bans_verified", JsonValue::Int(13)),
+                        ("/cargo_check_run", JsonValue::Bool(false)),
+                    ],
+                ),
+            ),
+            Step::new(
+                "bd019-scope-layer-contract",
+                x(&["bd019-scope-layer-contract", "--workspace", bd002, "--out", bd019]),
+                positive(
+                    "BD-019",
+                    bd019,
+                    &[
+                        ("/active_milestone", JsonValue::str("M0")),
+                        ("/max_main_crates", JsonValue::Int(12)),
+                        ("/main_crate_count", JsonValue::Int(10)),
+                        ("/ingest_crates/0", JsonValue::str("fdcare-ingest")),
+                        ("/core_dependency_count", JsonValue::Int(0)),
+                        ("/contract_checked_crates", JsonValue::Int(11)),
+                        ("/upstream_members_agree", JsonValue::Bool(true)),
+                    ],
+                ),
+            ),
+            Step::new(
+                "bd020-stack-lock-drift",
+                x(&["bd020-stack-lock-drift", "--workspace", bd002, "--out", bd020]),
+                positive(
+                    "BD-020",
+                    bd020,
+                    &[
+                        ("/drift_findings", JsonValue::Int(0)),
+                        ("/fd_rust_00_pin", JsonValue::str("nightly-2026-08-31")),
+                        ("/toolchain_agrees_with_bd002", JsonValue::Bool(true)),
+                        ("/main_asupersync_ids", JsonValue::Int(1)),
+                        ("/banned_crates", JsonValue::Int(0)),
+                        ("/stray_cx", JsonValue::Int(0)),
+                        ("/pin_bump_row", JsonValue::str("FD-AS-00")),
+                        ("/pin_bump_within_budget", JsonValue::Bool(true)),
+                        ("/live_lock_untouched", JsonValue::Bool(true)),
+                    ],
+                ),
+            ),
+            Step::new(
+                "bd060-scope-stack-verbs",
+                x(&["bd060-scope-stack-verbs", "--scope", bd019, "--stack", bd020, "--out", bd060]),
+                positive(
+                    "BD-060",
+                    bd060,
+                    &[
+                        ("/active_milestone", JsonValue::str("M0")),
+                        ("/allowlist_digest_agrees", JsonValue::Bool(true)),
+                        ("/main_crates_agree", JsonValue::Bool(true)),
+                        ("/lock_digest_agrees", JsonValue::Bool(true)),
+                        ("/row_ids_agree", JsonValue::Bool(true)),
+                        ("/read_only", JsonValue::Bool(true)),
+                        ("/contracts_read", JsonValue::Int(11)),
+                        ("/contract_digests_agree", JsonValue::Int(11)),
+                        ("/lock_unchanged", JsonValue::Bool(true)),
+                    ],
+                ),
+            ),
+            Step::new(
+                "bd225-ingest-airlock-row",
+                x(&["bd225-ingest-airlock-row", "--workspace", bd002, "--stack", bd020, "--out", bd225]),
+                positive(
+                    "BD-225",
+                    bd225,
+                    &[
+                        ("/row_id", JsonValue::str("airlock-fdcare-ingest")),
+                        ("/bins/0", JsonValue::str("fdcare-ingest")),
+                        ("/effect_class", JsonValue::str("Pure")),
+                        ("/closure_equals_producer", JsonValue::Bool(true)),
+                        ("/closure_agrees_with_bd020", JsonValue::Bool(true)),
+                        ("/build_env_names_pinned_rustc", JsonValue::Bool(true)),
+                        ("/binary_digest_compared", JsonValue::Bool(false)),
+                    ],
+                ),
+            ),
+            neg("neg-512-rider-crate-in-main", "neg-512-rider-crate", "BD-002", 8, 512),
+            neg("neg-513-toolchain-drift", "neg-513-toolchain-drift", "BD-020", 6, 513),
+            neg("neg-524-extra-crate-dir", "neg-524-extra-crate", "BD-019", 8, 524),
+            neg("neg-525-layer-back-edge", "neg-525-back-edge", "BD-019", 8, 525),
+            neg("neg-526-contract-heading-missing", "neg-526-missing-heading", "BD-019", 8, 526),
+            neg("neg-510-second-runtime-id", "neg-510-second-runtime-id", "BD-020", 8, 510),
+            neg("neg-511-stray-cx", "neg-511-stray-cx", "BD-020", 8, 511),
+            Step::new(
+                "neg-524-crate-contract-not-admitted",
+                f(&["crate", "contract", "fdcare-mcp", "--json"]),
+                fdcare_524(&fix_524),
+            ),
+            Step::new(
+                "neg-524-verb-above-milestone",
+                f(&["mandate", "show", "--json"]),
+                fdcare_524(&fix_524),
+            ),
+            neg("neg-514-closure-changed", "neg-514-closure-changed", "BD-225", 8, 514),
+            neg("neg-524-second-ingest-bin", "neg-524-second-bin", "BD-225", 8, 524),
+            neg("neg-515-admitted-binary-absent", "neg-515-binary-absent", "BD-225", 5, 515),
+            Step::new(
+                "hard-rule-no-agent-reserved-act-524",
+                f(&["act", "attest", "DispositionReleased", "--json"]),
+                fdcare_524(&[("/exit", JsonValue::Int(8))]),
+            ),
+            Step::new(
+                "hard-rule-real-lane-closed-325",
+                f(&["--world", "real-prod-001", "scope", "status", "--json"]),
+                with(
+                    Expect::ok()
+                        .with_exit(7)
+                        .with_refusal(RefusalCode::from_u16(325)),
+                    &[
+                        ("/status", JsonValue::str("refused")),
+                        ("/refusal/code", JsonValue::str("FDCARE-REF-325")),
+                        ("/refusal/fix_cmd/verb", JsonValue::str("world list")),
+                    ],
+                ),
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Composed WP-03 M0 end-to-end script (`fdc-program-upi.1.81`, `e2e:wp-03-m0`):
 ///
 /// Drives BD-022 (`GATE-LIFT-01`, `L-01..L-05` blobs/goldens, P-9 receipt with honest skipped
@@ -5860,6 +6084,254 @@ pub fn doctor_law_e2e_script() -> Script {
     }
 }
 
+/// Composed WP-37 M0 end-to-end script (`fdc-program-upi.1.94`, `e2e:wp-37-m0`).
+///
+/// BD-221 (`GATE-DOCSCHEMA-01`: every generated plan region equals its source, in its part and in
+/// the plan of record) -> BD-227 (the M0 `FMT-EVIDBUNDLE-1` bundle rebuilt byte-identically, its
+/// claim map checked, BD-221's region sources listed as schema files with BD-221's digests, laid
+/// out in the sandbox and verified there by the `xtask` decoder) -> the compiled `fdcare verify`
+/// of that bundle. Negatives on sandbox copies whose pristine state passes first: hand edits of
+/// each generated region and of the plan of record, a source edit without regeneration, a changed
+/// region-source byte (`235`), a withheld gate record (`232`), banned criterion wording (`490`), a
+/// restamped claim map (stale), plus the `524`/`325` hard-rule probes.
+#[must_use]
+pub fn wp37_m0_e2e_script() -> Script {
+    let x = |args: &[&str]| -> Vec<String> {
+        ["xtask", "wp37-m0"]
+            .iter()
+            .chain(args.iter())
+            .map(|s| (*s).to_owned())
+            .collect()
+    };
+    let f = |args: &[&str]| -> Vec<String> {
+        std::iter::once("fdcare")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect()
+    };
+    let with = |base: Expect, paths: &[(&str, JsonValue)]| -> Expect {
+        paths
+            .iter()
+            .try_fold(base, |e, (p, v)| e.with_json_path(p, v.clone()))
+            .expect("wp37-m0 expectation is well-formed")
+    };
+    let positive = |bead: &str, out: &str, paths: &[(&str, JsonValue)]| -> Expect {
+        let base = with(
+            Expect::ok(),
+            &[
+                ("/ok", JsonValue::Bool(true)),
+                ("/bead", JsonValue::str(bead)),
+            ],
+        );
+        with(base, paths).with_evidence(PathPat::Exact(out.to_owned()))
+    };
+    let docschema_neg = |name: &str, step: &str, case: &str, codes: &[(&str, &str)]| -> Step {
+        let mut paths = vec![
+            ("/ok".to_owned(), JsonValue::Bool(false)),
+            ("/bead".to_owned(), JsonValue::str("BD-221")),
+            ("/case".to_owned(), JsonValue::str(case)),
+            ("/control_passed".to_owned(), JsonValue::Bool(true)),
+            (
+                "/violations".to_owned(),
+                JsonValue::Int(i128::try_from(codes.len()).unwrap_or(0)),
+            ),
+            (
+                "/parts_repaired_by_regeneration".to_owned(),
+                JsonValue::Bool(true),
+            ),
+        ];
+        for (i, (code, path)) in codes.iter().enumerate() {
+            paths.push((format!("/codes/{i}"), JsonValue::str(*code)));
+            paths.push((format!("/paths/{i}"), JsonValue::str(*path)));
+        }
+        let paths: Vec<(&str, JsonValue)> =
+            paths.iter().map(|(p, v)| (p.as_str(), v.clone())).collect();
+        Step::new(name, x(&[step]), with(Expect::ok().with_exit(1), &paths))
+    };
+    let bundle_neg = |name: &str, step: &str, exit: i32, code: u16, extra: &[(&str, JsonValue)]| {
+        let base = with(
+            Expect::ok()
+                .with_exit(exit)
+                .with_refusal(RefusalCode::from_u16(code)),
+            &[
+                ("/ok", JsonValue::Bool(false)),
+                ("/bead", JsonValue::str("BD-227")),
+                ("/control_passed", JsonValue::Bool(true)),
+                ("/exit_code", JsonValue::Int(i128::from(exit))),
+            ],
+        );
+        Step::new(name, x(&[step]), with(base, extra))
+    };
+
+    let bd221 = "wp37/bd221-docschema.json";
+    let bd227 = "wp37/bd227-evidence-bundle.json";
+    let verify = "wp37/bd227-fdcare-verify.json";
+    let plan = "COMPREHENSIVE_PLAN_FOR_FRANKEN_DEATHCARE.md";
+    let p2 = "planning/plan_parts/P2.md";
+    let kernelctl = "crates/fdcare-core/src/kernelctl.rs";
+
+    Script {
+        name: "wp-37-m0".to_owned(),
+        description: "WP-37 M0 composed e2e: BD-221 GATE-DOCSCHEMA-01 (generated plan regions equal their sources) -> BD-227 M0 evidence bundle rebuilt, claim map checked, laid out and verified offline in the sandbox -> compiled fdcare verify + docschema hand-edit/source-edit negatives, 235/232/490 bundle negatives, restamped claim map, 524/325 probes".to_owned(),
+        world_id: "sim-wp37-m0-001".to_owned(),
+        seed: 37,
+        steps: vec![
+            Step::new(
+                "bd221-docschema",
+                x(&["bd221-docschema", "--out", bd221]),
+                positive(
+                    "BD-221",
+                    bd221,
+                    &[
+                        ("/gate", JsonValue::str("GATE-DOCSCHEMA-01")),
+                        ("/violations", JsonValue::Int(0)),
+                        ("/regions", JsonValue::Int(3)),
+                        ("/region_ids/0", JsonValue::str("kernelctl-struct")),
+                        ("/region_ids/1", JsonValue::str("kernelctl-example")),
+                        ("/region_ids/2", JsonValue::str("kernels-table")),
+                        ("/part_current", JsonValue::Int(3)),
+                        ("/plan_current", JsonValue::Int(3)),
+                        ("/render_idempotent", JsonValue::Int(3)),
+                    ],
+                ),
+            ),
+            Step::new(
+                "bd227-evidence-bundle",
+                x(&["bd227-evidence-bundle", "--docschema", bd221, "--out", bd227]),
+                positive(
+                    "BD-227",
+                    bd227,
+                    &[
+                        ("/audit", JsonValue::str("AUDIT-EVIDENCE-BUNDLE-M0")),
+                        ("/format", JsonValue::str("FMT-EVIDBUNDLE-1")),
+                        ("/render_identical", JsonValue::Bool(true)),
+                        ("/reader_accepts", JsonValue::Bool(true)),
+                        ("/criteria", JsonValue::Int(6)),
+                        ("/region_sources_listed", JsonValue::Int(2)),
+                        ("/sandbox_violations", JsonValue::Int(0)),
+                        ("/bundle", JsonValue::str("wp37/bundle/evidence/M0.toml")),
+                        ("/filed_reader_accepts", JsonValue::Bool(true)),
+                    ],
+                ),
+            ),
+            Step::new(
+                "bd227-fdcare-verify",
+                x(&["bd227-fdcare-verify", "--bundle", bd227, "--out", verify]),
+                positive(
+                    "BD-227",
+                    verify,
+                    &[
+                        ("/verb", JsonValue::str("verify")),
+                        ("/verified", JsonValue::Bool(true)),
+                        ("/criteria", JsonValue::Int(6)),
+                        ("/network", JsonValue::str("none")),
+                    ],
+                ),
+            ),
+            docschema_neg(
+                "neg-docschema-struct-hand-edit",
+                "neg-docschema-struct",
+                "struct-hand-edit",
+                &[("drift", p2)],
+            ),
+            docschema_neg(
+                "neg-docschema-example-hand-edit",
+                "neg-docschema-example",
+                "example-hand-edit",
+                &[("drift", p2)],
+            ),
+            docschema_neg(
+                "neg-docschema-table-hand-edit",
+                "neg-docschema-table",
+                "table-hand-edit",
+                &[("drift", p2)],
+            ),
+            docschema_neg(
+                "neg-docschema-plan-of-record-hand-edit",
+                "neg-docschema-plan",
+                "plan-of-record-hand-edit",
+                &[("plan_stale", plan)],
+            ),
+            docschema_neg(
+                "neg-docschema-source-not-regenerated",
+                "neg-docschema-source",
+                "source-edit-not-regenerated",
+                &[("drift", p2), ("plan_stale", plan)],
+            ),
+            bundle_neg(
+                "neg-235-region-source-byte",
+                "neg-235-region-source",
+                8,
+                235,
+                &[
+                    ("/path", JsonValue::str(kernelctl)),
+                    ("/fix_verb", JsonValue::str("why")),
+                ],
+            ),
+            bundle_neg(
+                "neg-232-gate-record-withheld",
+                "neg-232-record-withheld",
+                6,
+                232,
+                &[("/path", JsonValue::str("gate_records/GATE-DOCSCHEMA-01.toml"))],
+            ),
+            bundle_neg(
+                "neg-490-banned-criterion-wording",
+                "neg-490-claim-wording",
+                7,
+                490,
+                &[
+                    ("/edited", JsonValue::str("EXIT-M0-1")),
+                    ("/restamped_reader_accepts", JsonValue::Bool(true)),
+                ],
+            ),
+            Step::new(
+                "neg-claim-map-restamped-stale",
+                x(&["neg-claim-map-restamped"]),
+                with(
+                    Expect::ok().with_exit(1),
+                    &[
+                        ("/ok", JsonValue::Bool(false)),
+                        ("/bead", JsonValue::str("BD-227")),
+                        ("/control_passed", JsonValue::Bool(true)),
+                        ("/restamped_reader_accepts", JsonValue::Bool(true)),
+                        ("/codes/0", JsonValue::str("bundle.stale")),
+                    ],
+                ),
+            ),
+            Step::new(
+                "hard-rule-no-agent-reserved-act-524",
+                f(&["act", "attest", "DispositionReleased", "--json"]),
+                with(
+                    Expect::ok()
+                        .with_exit(8)
+                        .with_refusal(RefusalCode::from_u16(524)),
+                    &[
+                        ("/status", JsonValue::str("refused")),
+                        ("/refusal/code", JsonValue::str("FDCARE-REF-524")),
+                    ],
+                ),
+            ),
+            Step::new(
+                "hard-rule-real-lane-closed-325",
+                f(&["--world", "real-prod-001", "scope", "status", "--json"]),
+                with(
+                    Expect::ok()
+                        .with_exit(7)
+                        .with_refusal(RefusalCode::from_u16(325)),
+                    &[
+                        ("/status", JsonValue::str("refused")),
+                        ("/refusal/code", JsonValue::str("FDCARE-REF-325")),
+                        ("/refusal/fix_cmd/verb", JsonValue::str("world list")),
+                    ],
+                ),
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -5878,6 +6350,7 @@ pub fn registered_scripts() -> Vec<Script> {
         lab_run_e2e_script(),
         lift_check_e2e_script(),
         m0_reads_core_e2e_script(),
+        crate::m0_reads_custody::e2e_script(),
         orientation_m0_e2e_script(),
         registries_e2e_script(),
         scalar_goldens_e2e_script(),
@@ -5889,12 +6362,14 @@ pub fn registered_scripts() -> Vec<Script> {
         tape_register_e2e_script(),
         why_e2e_script(),
         workspace_checks_e2e_script(),
+        wp02_m0_e2e_script(),
         wp03_m0_e2e_script(),
         wp04_m0_e2e_script(),
         wp05_m0_e2e_script(),
         wp06_m0_e2e_script(),
         wp13_m0_e2e_script(),
         wp14_m0_e2e_script(),
+        wp37_m0_e2e_script(),
     ];
     scripts.sort_by(|a, b| a.name.cmp(&b.name));
     scripts

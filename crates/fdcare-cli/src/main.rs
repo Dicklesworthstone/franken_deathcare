@@ -28,6 +28,7 @@
 
 mod capabilities;
 mod claim_read;
+mod custody_read;
 mod doctor;
 mod forecast_queries;
 mod forecast_read;
@@ -275,8 +276,9 @@ impl ParsedArgs {
 const LAW_VALUE_FLAGS: [&str; 6] = [
     "--jur", "--topic", "--date", "--as-of", "--edition", "--inputs",
 ];
-/// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`).
-const READ_VALUE_FLAGS: [&str; 3] = ["--site", "--from", "--card"];
+/// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
+/// and the BD-307 capacity read (`ops capacity show --site S --class C`).
+const READ_VALUE_FLAGS: [&str; 4] = ["--site", "--from", "--card", "--class"];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
     "--author",
@@ -831,6 +833,9 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         }
         "verb-claim-show" | "verb-claim-why" | "verb-claim-trace" | "verb-claim-absence"
         | "verb-units-show" | "verb-time-show" => Some(claim_read::handle),
+        "verb-case-show" | "verb-ops-snapshot" | "verb-ops-capacity-show" => {
+            Some(custody_read::handle)
+        }
         "verb-scope-status" => Some(|row, rest, parsed, regs, _, as_of| {
             handle_scope_status(row, rest, parsed, regs, as_of)
         }),

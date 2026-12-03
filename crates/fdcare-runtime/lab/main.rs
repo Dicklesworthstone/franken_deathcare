@@ -7,15 +7,22 @@
 //!
 //! `--m0-reads-seed <dir> <registries>` provisions the Sim partition `e2e:m0-reads-core` reads
 //! (`BD-058`), because `xtask` never links `fdcare-runtime`.
+//!
+//! `--m0-reads-custody-seed <dir>` provisions the Sim partition `e2e:m0-reads-custody` reads
+//! (`BD-307`): the §15.2 `S0` schedule in the case and custody register cells.
 
 #![forbid(unsafe_code)]
 
 mod m0_reads;
+mod m0_reads_custody;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--m0-reads-seed") {
         std::process::exit(m0_reads::run(&args[1..]));
+    }
+    if args.first().map(String::as_str) == Some("--m0-reads-custody-seed") {
+        std::process::exit(m0_reads_custody::run(&args[1..]));
     }
     let code = fdcare_runtime::lab::run_lab_cli(&args);
     std::process::exit(code);

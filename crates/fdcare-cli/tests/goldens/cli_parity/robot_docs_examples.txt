@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=43 verbs_digest=3c4c3c4b10cdd35445461a38f4911ab217d7de5e879792359196b44bbe081b05)
+fdcare robot-docs examples (active_verbs=46 verbs_digest=23c310e927b8675afb4a516bc182f7e5024190036293cc10ca71a729d22b3817)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -120,6 +120,16 @@ fdcare robot-docs examples (active_verbs=43 verbs_digest=3c4c3c4b10cdd35445461a3
   $ fdcare calendar show --mmwr --json
   $ fdcare calendar show --source 1.02 --json
   avoid: summing MMWR weeks into months; weeks never aggregate to months (102)
+[case show] Show one case episode and the custody state, bay and environment of each of its remains units.
+  $ fdcare case show C-1-1 --json
+  avoid: passing a decedent name or tag instead of the case id; ids come from `ops snapshot`
+[ops snapshot] Show the planning snapshot: its version, register state digests, holding clocks and cooler capacity per site.
+  $ fdcare ops snapshot --json
+  avoid: planning against a snapshot without naming its version
+[ops capacity show] Show cooler capacity per site: rated bays, refrigerated occupancy, free bays and whether the next admission refuses 123.
+  $ fdcare ops capacity show --site S-10 --json
+  $ fdcare ops capacity show --class cooler-bay --json
+  avoid: reading free bays as a reservation; capacity show holds nothing
 [forecast due] List unresolved registrations whose committed cutoff has passed.
   $ fdcare forecast due --limit 10 --json
   avoid: omitting --json when scripting `forecast due`

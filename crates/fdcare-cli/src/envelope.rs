@@ -858,6 +858,18 @@ mod tests {
                 "time show",
                 include_str!("../tests/goldens/envelopes/time_show.golden.json"),
             ),
+            (
+                "case show",
+                include_str!("../tests/goldens/envelopes/case_show.golden.json"),
+            ),
+            (
+                "ops snapshot",
+                include_str!("../tests/goldens/envelopes/ops_snapshot.golden.json"),
+            ),
+            (
+                "ops capacity show",
+                include_str!("../tests/goldens/envelopes/ops_capacity_show.golden.json"),
+            ),
         ] {
             let wire = fixture.strip_suffix('\n').expect("golden ends in newline");
             let env = Envelope::decode_and_verify(wire, &opts)

@@ -199,6 +199,12 @@
     It also commits `CELL-CLAIM` through `fdcare_ledger::claims::seed_week_1_claims` with `registries/sources.toml`
     rows (six lane leaves, the derived claim, an A2 none-found claim and a forged copy; Texas skipped `265`) and
     records the leaf, derived, absence and forged claim ids in `ids.txt`.
+  - `fdcare-lab --m0-reads-custody-seed <dir>` (BD-307, binary-private module `lab/m0_reads_custody.rs`): provisions
+    the Sim partition `e2e:m0-reads-custody` reads. It writes `catalog.toml` (`sim:W-custody`), `keys.toml`
+    (`CELL-OPJ` and the five register cells) and a `FilesystemStore` partition whose case and custody cells hold the
+    §15.2 `S0` schedule (`fdcare_world::registers::build_s0_s1_s2_schedules`), committed event by event through
+    `RegisterLedgerEngine`, up to the move that fills site 10's four-bay cooler (10 events, 4 cases, 4 units, all
+    refrigerated). It invents no event, fetches nothing and refuses an already-provisioned directory.
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).

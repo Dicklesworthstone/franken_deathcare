@@ -20,6 +20,7 @@ pub mod lab;
 pub mod lifts;
 pub mod m0_reads;
 pub mod m0_reads_claims;
+pub mod m0_reads_custody;
 pub mod m0_reads_ref;
 pub mod parity;
 pub mod refusals;
@@ -33,12 +34,14 @@ pub mod tape_faults;
 pub mod toml_lite;
 pub mod verifier_route;
 pub mod workspace;
+pub mod wp02;
 pub mod wp03;
 pub mod wp04;
 pub mod wp05;
 pub mod wp06;
 pub mod wp13;
 pub mod wp14;
+pub mod wp37;
 
 use std::path::{Path, PathBuf};
 
@@ -67,12 +70,14 @@ use crate::tape_faults::execute_tape_faults_subcommand;
 use crate::workspace::{
     CheckFailure, check_deps, check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
 };
+use crate::wp02::execute_wp02_subcommand;
 use crate::wp03::execute_wp03_subcommand;
 use crate::wp04::execute_wp04_subcommand;
 use crate::wp05::execute_wp05_subcommand;
 use crate::wp06::execute_wp06_subcommand;
 use crate::wp13::execute_wp13_subcommand;
 use crate::wp14::execute_wp14_subcommand;
+use crate::wp37::execute_wp37_subcommand;
 
 /// Execute an `xtask` CLI invocation and return its process exit code (never 1; plan §S10).
 pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
@@ -149,6 +154,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "asks" => run_captured_subcommand(execute_asks_subcommand(&args[1..], repo_root)),
         "doctor-law-fixture" => run_captured_subcommand(doctor_law::execute_subcommand(&args[1..], repo_root)),
         "m0-reads-fixture" => run_captured_subcommand(m0_reads::execute_subcommand(&args[1..], repo_root)),
+        "m0-reads-custody-fixture" => {
+            run_captured_subcommand(m0_reads_custody::execute_subcommand(&args[1..], repo_root))
+        }
         "evidence-m0" => run_captured_subcommand(evidence::execute_evidence_subcommand(&args[1..], repo_root)),
         "docschema" => run_captured_subcommand(docschema::execute_docschema_subcommand(&args[1..], repo_root)),
         "check-verifier-route" => run_captured_subcommand(
@@ -158,12 +166,14 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
             firewall::execute_verify_firewall_subcommand(&args[1..], repo_root),
         ),
         "lab-run" => run_captured_subcommand(execute_lab_run_subcommand(&args[1..], repo_root)),
+        "wp02-m0" => run_captured_subcommand(execute_wp02_subcommand(&args[1..], repo_root)),
         "wp03-m0" => run_captured_subcommand(execute_wp03_subcommand(&args[1..], repo_root)),
         "wp04-m0" => run_captured_subcommand(execute_wp04_subcommand(&args[1..], repo_root)),
         "wp05-m0" => run_captured_subcommand(execute_wp05_subcommand(&args[1..], repo_root)),
         "wp06-m0" => run_captured_subcommand(execute_wp06_subcommand(&args[1..], repo_root)),
         "wp13-m0" => run_captured_subcommand(execute_wp13_subcommand(&args[1..], repo_root)),
         "wp14-m0" => run_captured_subcommand(execute_wp14_subcommand(&args[1..], repo_root)),
+        "wp37-m0" => run_captured_subcommand(execute_wp37_subcommand(&args[1..], repo_root)),
         "tape-register" => {
             run_captured_subcommand(execute_tape_register_subcommand(&args[1..], repo_root))
         }
@@ -361,6 +371,7 @@ fn print_usage() {
            check-verifier-route   GATE-LAW-VERIFIER-00: M0 evidence route vs registries/editions (ODR-06)\n\
            doctor-law-fixture <phase> BD-047 offline statute-change composition fixture\n\
            m0-reads-fixture <phase> BD-058 offline ledger-read fixture (fdcare-lab seeds, fdcare reads)\n\
+           m0-reads-custody-fixture <phase> BD-307 offline case/custody/ops-read fixture (S0 registers)\n\
            verify-firewall --matrix arm-a | --cell <class> <sink> <encoding> <path>\n\
                                   GATE-DATA-01 arm A: 224 lane x sink cells through the real guards\n\
            verify-firewall --matrix arm-b|arm-c|arm-d | --class-cell <R-nn> <sink> <enc> <path>\n\
@@ -371,12 +382,14 @@ fn print_usage() {
            evidence-m0 [--write|--golden]\n\
                                   audit:evidence-bundle-m0: M0 evidence bundle and claim map (FMT-EVIDBUNDLE-1)\n\
            lab-run [flags]        Run never-shipped LabRuntime harness (fdcare-lab) with 12 fed oracles\n\
+           wp02-m0 <step>         WP-02 M0 composed driver (workspace/toolchain -> scope gates & stack lock -> scope/stack verbs & ingest airlock row)\n\
            wp03-m0 <step>         WP-03 M0 composed driver (BD-022 lifts/P-9 receipt -> BD-024 FMT-ASK-1)\n\
            wp04-m0 <step>         WP-04 M0 composed driver (single Cx -> features -> sec -> lab/a1/a2/b)\n\
            wp05-m0 <step>         WP-05 M0 composed driver (registries -> refusals/fdcare why -> no-claim lexicon)\n\
            wp06-m0 <step>         WP-06 M0 composed driver (ids/count -> units/money -> constants/MMWR -> time -> claims/L-05)\n\
            wp13-m0 <step>         WP-13 M0 composed driver (5 register cells -> two-leg custody, clocks & interlocks)\n\
            wp14-m0 <step>         WP-14 M0 composed driver (sealer -> ops -> authz -> ledger cold replay)\n\
+           wp37-m0 <step>         WP-37 M0 composed driver (docschema regions -> evidence bundle -> fdcare verify)\n\
            stack <drift|show|pin-bump-dry-run>\n\
                                   FMT-STACK-1 lock inspection, drift check (513), and GATE-PIN-BUMP dry run\n\
            check-toolchain        Verify FD-RUST-00 channel pin in root and ingest closures\n\

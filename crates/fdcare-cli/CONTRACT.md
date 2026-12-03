@@ -345,9 +345,43 @@ carries a forecast).
   the `CELL-CLAIM` record time and whether the claim is available at the decision cut (`INV-TIME-2`).
 - `units map` and `money show` stay `proposed`: no M0 claim carries a unit a registered card converts,
   and no claim representation carries an exact money amount (`INV-MONEY-1`).
-- MCP: `units show` and `time show` project in the `extended` profile. The `claim` cluster's default
-  profile holds the four `claim` reads and the three reference reads, which is its cap of 7 (§28.9).
+- MCP: `units show`, `units dialect show` and `time show` project in the `extended` profile so the
+  `claim` cluster stays within its 7-tool cap and the global default profile stays within the
+  40-tool ceiling (`§28.4`, `§28.9`, `ADR-SURF-02`) with `BD-307`'s custody/ops reads active.
 - Each call appends the ledger trace events and one `claim_read_decision` line (ids, digests, counts).
+
+### Case, custody and ops reads (BD-307)
+
+These three reads open the bound world's partition read-only and rebuild the five-register
+projection with `FilesystemStore::register_projection` (`CELL-OPJ` and the five register cells
+must be provisioned; the ledger verifies every record it replays). They record no act, move no
+custody, hold no bay and reserve nothing. Case, unit, site and bay ids are shown as `C-<operator>-<case>`,
+`U-<id>`, `S-<id>` and `B-<id>`; tag digests and tenant decedent keys never leave the projection.
+Each call appends a `custody_read_decision` line holding counts, register digests, the anchor
+reference and, for `case show`, a digest of the case reference; no case or unit label.
+
+- `fdcare case show <case> --json` (§15.7): `data.case` is the episode (site, status, channel,
+  opened, authorizing role, linked transfers); `data.custody.units` gives each remains unit's custody
+  state, holder role, site, bay, environment (`Refrigerated`/`Ambient`), and whether a stage-2
+  identity act and a destination are recorded. Open discrepancies, objections and `CustodyUnknown`
+  become `holds`. An ambient unit's holding clock is a `deadlines` entry marked `Estimated`: the
+  register stores when the clock started, not the limit the next custody event will carry, so the
+  due instant uses the §15.2 24-hour default. Its next action is `ops capacity show --site <site>`.
+  An unknown case refuses `346` naming the nearest case; ids come from `ops snapshot`.
+- `fdcare ops snapshot --json` (§16.4 `PlanningSnapshot` at M0): `version` is the `CELL-OPJ`
+  high-water sequence; `registers` holds the five register state digests and `state_digest` the
+  combined one; `clocks` digests the running holding clocks; `counts`, per-site cooler capacity and
+  the case list follow. No reservation register (`FMT-RESERVATION-1`) or arrival forecast exists
+  before M1, so `reservations.provisioned` is `false` and `arrivals` is `null`. A full site raises a
+  `G-HOLD:<site>` interlock hold and an `ops capacity show --site <site>` next action.
+- `fdcare ops capacity show [--site S] [--class C] --json` (§16.12; the fix that `123` and `152`
+  name): rated bays (`RegisterCoolerCapacity`), refrigerated occupancy, free bays, ambient units
+  held, and `g_hold = "refuses-next"` with `FDCARE-REF-123` when the next refrigerated admission
+  would exceed the rating. `--site` is optional so that `152`'s `--class C` fix runs as written. The
+  M0 custody register records one class, `cooler-bay`; an unknown class or site refuses `346`
+  naming the nearest, with a runnable fix. Relief at capacity (trade or surge option, §16.7) is an
+  M1 verb and is named, not offered.
+- Gate evidence: `e2e:m0-reads-custody` (`target/test-logs/m0-reads-custody.jsonl`).
 
 ### Registering and scoring a Sim forecast
 
@@ -531,6 +565,9 @@ The command never creates a witness, backdates a registration, or enables Real.
   its environment digest matches this machine. It checks no certificate or witness token because `FMT-EVIDBUNDLE-1`
   v1 carries none. `clock explain` evaluates no discharge, and a `Synthetic` or `Assumed` edition stays labelled so.
   `calendar show --site` reads a zone, not a registered site.
+- `case show`, `ops snapshot` and `ops capacity show` display register state. They never claim custody is correct,
+  that a unit's identity was checked (only that a stage-2 act is recorded), or that a free bay is held for anyone;
+  a holding-clock due instant is an estimate at the §15.2 default limit.
 - `scope status`, `crate contract` and `stack show` report the allowlist row, contracts and stack lock pinned into this
   binary; they never claim the working tree matches them (`xtask check-contracts`, `xtask stack drift` do that).
 
@@ -553,7 +590,8 @@ The command never creates a witness, backdates a registration, or enables Real.
   `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`e2e:anchor`, `target/test-logs/anchor.jsonl`), `GATE-PARITY-DC-01`
   (`e2e:cli-parity`, `target/test-logs/cli-parity.jsonl`), `GATE-ENV-DC-01`, `GATE-AGENT-01-DC`; `e2e:scope-status`
   (`target/test-logs/scope-status.jsonl`, BD-060); `e2e:orientation-m0` (`target/test-logs/orientation-m0.jsonl`,
-  BD-056); `e2e:m0-reads-core` (`target/test-logs/m0-reads-core.jsonl`, BD-058).
+  BD-056); `e2e:m0-reads-core` (`target/test-logs/m0-reads-core.jsonl`, BD-058); `e2e:m0-reads-custody`
+  (`target/test-logs/m0-reads-custody.jsonl`, BD-307).
 
 ## Split or Retirement Condition
 
