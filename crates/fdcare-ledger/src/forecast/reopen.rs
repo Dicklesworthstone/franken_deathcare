@@ -3,11 +3,6 @@ use super::*;
 use crate::cas::read_cas_verified;
 use crate::ledger::LedgerReader;
 
-// FDRS v1 pins the tape resolution but omits the realized scoring category.
-// A new non-void resolution depends on this observation in addition to its
-// registration and tape resolution. Unreferenced staged observations have no effect.
-pub(super) const CATEGORY_V1: &[u8; 6] = b"FDCO\x01\x00";
-
 fn invalid(seq: u64, detail: &str) -> ForecastRefusal {
     ForecastRefusal::Ledger(LedgerRefusal::DigestMismatch {
         cell: CellId::Forecast,
@@ -281,7 +276,7 @@ impl ForecastRegistry {
                 "resolution fields, anchors or dependencies do not match",
             ));
         }
-        let category = match &r.deps[2..] {
+        let observed = match &r.deps[2..] {
             [] => None,
             [(CellId::Forecast, seq)]
                 if !matches!(taped.resolution.kind, ResolutionKind::Void(_)) =>
@@ -293,22 +288,28 @@ impl ForecastRegistry {
                 {
                     return Err(invalid(
                         r.seq,
-                        "category observation has mismatched dependencies",
+                        "scoring observation has mismatched dependencies",
                     ));
                 }
                 let bytes =
                     read_cas_verified(store, self.world, CellId::Forecast, observation.body)?;
-                let category = bytes
-                    .strip_prefix(CATEGORY_V1.as_slice())
-                    .and_then(|v| v.try_into().ok())
-                    .map(u64::from_le_bytes)
-                    .and_then(|i| usize::try_from(i).ok())
-                    .ok_or_else(|| invalid(r.seq, "invalid scoring category"))?;
-                Some(category)
+                Some(
+                    ForecastObservation::decode_canonical(&bytes)
+                        .ok_or_else(|| invalid(r.seq, "invalid scoring observation"))?,
+                )
             }
             _ => return Err(invalid(r.seq, "invalid scoring evidence")),
         };
-        if let Some((binding, manifest)) = tape.source_evidence(tape_seq) {
+        let source_evidence = tape.source_evidence(tape_seq);
+        if matches!(observed, Some(ForecastObservation::NumericMicrounits(_)))
+            && source_evidence.is_none()
+        {
+            return Err(invalid(
+                r.seq,
+                "numeric observation lacks authenticated source evidence",
+            ));
+        }
+        if let Some((binding, manifest)) = source_evidence {
             let assessment = match source_assessments.entry(tape_seq) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
@@ -332,7 +333,7 @@ impl ForecastRegistry {
             crate::source_resolver::validate_baselines(self, receipt, assessment)
                 .map_err(|_| invalid(r.seq, "source resolver differs from the prior baselines"))?;
             if assessment.kind != taped.resolution.kind
-                || assessment.category != category
+                || assessment.observation != observed
                 || assessment.outcome != taped.resolution.outcome
                 || tape
                     .get_entry(taped.resolution.entry)
@@ -348,15 +349,10 @@ impl ForecastRegistry {
                 ));
             }
         }
-        let proper_loss_ppm = category
-            .map(|i| {
-                receipt
-                    .record
-                    .distribution
-                    .score_categorical_outcome(i, &receipt.record.scoring_rule)
-            })
+        let proper_loss_ppm = observed
+            .map(|value| value.score(&receipt.record))
             .transpose()?;
-        self.check_category(tape_seq, category, taped.resolution.kind)?;
+        self.check_observation(tape_seq, observed, taped.resolution.kind)?;
         self.index_outcome(
             ForecastOutcomeRecord {
                 forecast_id: receipt.forecast_id.clone(),
@@ -367,26 +363,29 @@ impl ForecastRegistry {
                 kind: taped.resolution.kind,
                 proper_loss_ppm,
             },
-            category,
+            observed,
         );
         Ok(())
     }
 
-    /// Categorical realizations of a shared tape resolution must agree across competing
-    /// forecasts, even when two categories happen to produce the same numerical loss.
-    pub(super) fn check_category(
+    /// Typed realizations of a shared tape resolution must agree across competing
+    /// forecasts, including distinct observations with the same numerical loss.
+    pub(super) fn check_observation(
         &self,
         seq: u64,
-        category: Option<usize>,
+        observation: Option<ForecastObservation>,
         kind: ResolutionKind,
     ) -> Result<(), ForecastRefusal> {
         if !matches!(kind, ResolutionKind::Void(_))
             && self
-                .categories
+                .observations
                 .get(&seq)
-                .is_some_and(|observed| *observed != category)
+                .is_some_and(|observed| *observed != observation)
         {
-            return Err(ForecastRefusal::ScoreOutsideLossSpan{field:"outcome_category_index".into(),detail:"realized category differs from the existing tape resolution, or its historical category was never recorded".into()});
+            return Err(ForecastRefusal::ScoreOutsideLossSpan {
+                field: "source_observation".into(),
+                detail: "realized observation differs from the existing tape resolution, or its historical observation was never recorded".into(),
+            });
         }
         Ok(())
     }
@@ -394,7 +393,7 @@ impl ForecastRegistry {
     pub(super) fn index_outcome(
         &mut self,
         outcome: ForecastOutcomeRecord,
-        category: Option<usize>,
+        observation: Option<ForecastObservation>,
     ) {
         let id = &outcome.forecast_id;
         if self
@@ -404,9 +403,9 @@ impl ForecastRegistry {
             self.outcomes_by_id
                 .insert(id.clone(), outcome.tape_resolution_seq);
         }
-        self.categories
+        self.observations
             .entry(outcome.tape_resolution_seq)
-            .or_insert(category);
+            .or_insert(observation);
         self.applied_resolutions
             .insert((id.clone(), outcome.tape_resolution_seq), outcome);
     }

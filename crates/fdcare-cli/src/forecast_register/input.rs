@@ -10,6 +10,7 @@ use fdcare_ledger::forecast::{
     CutoffRule, ForecastDistribution, ForecastPurpose, ForecastRecord, PrincipalKind,
     RegistrationRule,
 };
+use fdcare_ledger::source_resolver::SourceResolverBinding;
 use fdcare_ledger::tape::Section10Lane;
 
 use crate::{ParsedArgs, store_read::ReadError};
@@ -32,6 +33,33 @@ fn read_file(path: &Path) -> Result<Vec<u8>, ReadError> {
         return Err(invalid());
     }
     Ok(bytes)
+}
+
+/// Generic forecast configurations need not name a source resolver. If the operator
+/// has provisioned one, validate it before publication and bind baseline selection
+/// to that exact policy. Resolution still performs its separate credential checks.
+pub(super) fn validate_source_binding(
+    partition: &Path,
+    record: &ForecastRecord,
+) -> Result<bool, ReadError> {
+    let path = partition
+        .join("forecast-resolvers")
+        .join(format!("{}.json", record.config_digest.to_hex()));
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => {
+            return Err(ReadError::usage(
+                "the provisioned source resolver binding is unreadable",
+            ));
+        }
+        Ok(_) => {}
+    }
+    let binding = SourceResolverBinding::decode_canonical(&read_file(&path)?)
+        .map_err(|error| ReadError(error.code(), error.to_string()))?;
+    binding
+        .validate_forecast(record)
+        .map_err(|error| ReadError(error.code(), error.to_string()))?;
+    Ok(true)
 }
 
 fn distribution(path: &Path) -> Result<ForecastDistribution, ReadError> {

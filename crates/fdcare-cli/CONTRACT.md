@@ -346,6 +346,10 @@ current UTC clock. Repeating the original submission after a restart or after
 the cutoff returns the original ID and registration anchor. Changing the
 committed distribution for that slot returns refusal 230. A dry run performs
 the same admission checks without appending a registration.
+If the operator has provisioned a source resolver for the slot's configuration,
+registration validates that binding and requires each baseline to share its exact
+digest. A baseline for a different source policy refuses 222 before any registration
+is appended. Generic model configurations without a source binding remain independent.
 
 `forecast ledger` lists registration sequences and resolution status. Pass its
 continuation cursor with the same filters to read the next page. `forecast score`
@@ -380,7 +384,17 @@ clock override. Its frozen `config_digest` identifies a canonical
 `SourceResolverBinding` stored at
 `forecast-resolvers/<digest>.json` in the world and tenant partition. The binding
 pins the source, resolver lane, data and population vintages, terms, measurement
-selector, and category cutpoints before registration.
+selector, and outcome domain before registration. Existing categorical bindings retain
+their v1 encoding and ordered cutpoints. Numeric bindings use v2 with
+`outcome_kind = "numeric_microunits"`; they retain the source's exact signed integer
+microunits for interval and quantile/WIS forecasts. For an 80% interval, a distribution
+file may contain `{"lo_ppm":300000000,"hi_ppm":301000000,"level_bps":8000}`.
+Quantile files use integer basis-point/value pairs, for example
+`{"pairs":[[1000,300000000],[5000,300500000],[9000,301000000]]}` for an 80% WIS
+interval and its median. The provisioned template fixes the matching scoring rule.
+Observed zero and negative measurements stay numeric; suppressed or withdrawn outcomes
+remain typed voids. Proper losses are recomputed from authenticated numeric evidence
+on every reopened history, and score envelopes retain their exact-number range check.
 
 The operator provisions `source-resolver.toml` beside the partition identity,
 containing exactly `ingest_root = "/absolute/operator/capture/root"`. This root

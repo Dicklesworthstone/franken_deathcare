@@ -1,4 +1,4 @@
-//! Resolve a frozen categorical forecast from an operator's immutable public-data capture.
+//! Resolve a frozen categorical or numeric forecast from an operator's immutable public-data capture.
 //!
 //! The resolver policy is committed by `ForecastRecord::config_digest`. Measurements,
 //! terms and the source manifest are supplied only by the ingest boundary, persisted on
@@ -19,9 +19,9 @@ use crate::cas::{
     validate_metadata_contract,
 };
 use crate::forecast::{
-    CommittedForecast, DescriptiveReason, Eligibility, ForecastDistribution, ForecastOutcomeRecord,
-    ForecastPurpose, ForecastRecord, ForecastRefusal, ForecastRegistry, PrincipalKind,
-    evaluate_eligibility,
+    CommittedForecast, DescriptiveReason, Eligibility, ForecastDistribution, ForecastObservation,
+    ForecastOutcomeRecord, ForecastPurpose, ForecastRecord, ForecastRefusal, ForecastRegistry,
+    PrincipalKind, evaluate_eligibility,
 };
 use crate::ledger::{
     AppendRequest, CellId, LedgerReader, LedgerRefusal, LedgerWriter, RecordKind, RecordTime,
@@ -33,6 +33,7 @@ use crate::tape::{
 };
 
 const BINDING_FORMAT: &str = "fdcare-source-resolver-v1";
+const NUMERIC_BINDING_FORMAT: &str = "fdcare-source-resolver-v2";
 pub const MAX_BINDING_BYTES: usize = 128 * 1024;
 const ADAPTER: &str = "aggregate-measurements-v1";
 pub(crate) const SOURCE_EVIDENCE_MAGIC: &[u8] = b"FDCARE-SOURCE-OBSERVATION-V1\0";
@@ -120,8 +121,19 @@ fn mismatch() -> SourceResolutionRefusal {
     )
 }
 
-/// The public measurement selector and category boundaries frozen before registration.
-/// Category `i` contains values at least the first `i` cutpoints and below the next one.
+/// How a frozen source measurement becomes a scoring observation.
+/// Numeric observations retain the source's exact signed microunits. Categorical
+/// observations apply the ordered, pre-registered cutpoints without rounding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceOutcomeDomain {
+    /// Category `i` contains values at least the first `i` cutpoints and below the next one.
+    Categorical { cutpoints_microunits: Vec<i64> },
+    /// An interval or quantile forecast scored against the unbinned measurement.
+    NumericMicrounits,
+}
+
+/// The public measurement selector and outcome domain frozen before registration.
+/// Categorical bindings retain their v1 encoding; numeric bindings require v2.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceResolverBinding {
     pub source_id: String,
@@ -135,7 +147,7 @@ pub struct SourceResolverBinding {
     pub measurand: String,
     pub region: String,
     pub horizon_days: u32,
-    pub cutpoints_microunits: Vec<i64>,
+    pub outcome: SourceOutcomeDomain,
 }
 
 impl SourceResolverBinding {
@@ -156,13 +168,18 @@ impl SourceResolverBinding {
                 .is_some_and(|s| !valid_identifier(s))
             || self.adapter != ADAPTER
             || self.horizon_days == 0
-            || self.cutpoints_microunits.is_empty()
-            || self.cutpoints_microunits.len() > 1023
-            || self
-                .cutpoints_microunits
-                .windows(2)
-                .any(|pair| pair[0] >= pair[1])
             || self.terms_sha256 == Sha256::from_bytes([0; 32])
+        {
+            return Err(invalid_binding());
+        }
+        if let SourceOutcomeDomain::Categorical {
+            cutpoints_microunits,
+        } = &self.outcome
+            && (cutpoints_microunits.is_empty()
+                || cutpoints_microunits.len() > 1023
+                || cutpoints_microunits
+                    .windows(2)
+                    .any(|pair| pair[0] >= pair[1]))
         {
             return Err(invalid_binding());
         }
@@ -176,7 +193,11 @@ impl SourceResolverBinding {
     pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, SourceResolutionRefusal> {
         self.validate()?;
         let mut object = JsonObject::new();
-        object.insert("format", JsonValue::Str(BINDING_FORMAT.into()));
+        let format = match &self.outcome {
+            SourceOutcomeDomain::Categorical { .. } => BINDING_FORMAT,
+            SourceOutcomeDomain::NumericMicrounits => NUMERIC_BINDING_FORMAT,
+        };
+        object.insert("format", JsonValue::Str(format.into()));
         object.insert("source_id", JsonValue::Str(self.source_id.clone()));
         object.insert("lane", JsonValue::Str(self.lane.clone()));
         object.insert("data_vintage", JsonValue::Str(self.data_vintage.clone()));
@@ -193,16 +214,25 @@ impl SourceResolverBinding {
         object.insert("measurand", JsonValue::Str(self.measurand.clone()));
         object.insert("region", JsonValue::Str(self.region.clone()));
         object.insert("horizon_days", JsonValue::Int(i64::from(self.horizon_days)));
-        object.insert(
-            "cutpoints_microunits",
-            JsonValue::Array(
-                self.cutpoints_microunits
-                    .iter()
-                    .copied()
-                    .map(JsonValue::Int)
-                    .collect(),
-            ),
-        );
+        match &self.outcome {
+            SourceOutcomeDomain::Categorical {
+                cutpoints_microunits,
+            } => {
+                object.insert(
+                    "cutpoints_microunits",
+                    JsonValue::Array(
+                        cutpoints_microunits
+                            .iter()
+                            .copied()
+                            .map(JsonValue::Int)
+                            .collect(),
+                    ),
+                );
+            }
+            SourceOutcomeDomain::NumericMicrounits => {
+                object.insert("outcome_kind", JsonValue::Str("numeric_microunits".into()));
+            }
+        }
         Ok(format!("{}\n", JsonValue::Object(object).to_canonical_json()).into_bytes())
     }
 
@@ -220,9 +250,21 @@ impl SourceResolverBinding {
                 .map(str::to_owned)
                 .ok_or_else(invalid_binding)
         };
-        if string("format")? != BINDING_FORMAT {
-            return Err(invalid_binding());
-        }
+        let outcome = match string("format")?.as_str() {
+            BINDING_FORMAT => SourceOutcomeDomain::Categorical {
+                cutpoints_microunits: object
+                    .get("cutpoints_microunits")
+                    .and_then(JsonValue::as_array)
+                    .ok_or_else(invalid_binding)?
+                    .iter()
+                    .map(|v| v.as_i64().ok_or_else(invalid_binding))
+                    .collect::<Result<_, _>>()?,
+            },
+            NUMERIC_BINDING_FORMAT if string("outcome_kind")? == "numeric_microunits" => {
+                SourceOutcomeDomain::NumericMicrounits
+            }
+            _ => return Err(invalid_binding()),
+        };
         let binding = Self {
             source_id: string("source_id")?,
             lane: string("lane")?,
@@ -244,13 +286,7 @@ impl SourceResolverBinding {
                 .and_then(JsonValue::as_u64)
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or_else(invalid_binding)?,
-            cutpoints_microunits: object
-                .get("cutpoints_microunits")
-                .and_then(JsonValue::as_array)
-                .ok_or_else(invalid_binding)?
-                .iter()
-                .map(|v| v.as_i64().ok_or_else(invalid_binding))
-                .collect::<Result<_, _>>()?,
+            outcome,
         };
         if binding.to_canonical_bytes()? != bytes {
             return Err(invalid_binding());
@@ -267,15 +303,31 @@ impl SourceResolverBinding {
         record: &ForecastRecord,
     ) -> Result<(), SourceResolutionRefusal> {
         self.validate()?;
-        let dimensions = match &record.distribution {
-            ForecastDistribution::Categorical { probs_ppm } => probs_ppm.len(),
+        match (&self.outcome, &record.distribution) {
+            (
+                SourceOutcomeDomain::Categorical {
+                    cutpoints_microunits,
+                },
+                ForecastDistribution::Categorical { probs_ppm },
+            ) => {
+                if probs_ppm.len() != cutpoints_microunits.len() + 1 {
+                    return Err(mismatch());
+                }
+            }
+            (
+                SourceOutcomeDomain::NumericMicrounits,
+                ForecastDistribution::Interval { .. } | ForecastDistribution::Quantiles { .. },
+            ) => {}
             _ => {
                 return Err(SourceResolutionRefusal::new(
                     228,
-                    "source resolver requires a categorical forecast",
+                    "source outcome domain does not match the registered forecast representation",
                 ));
             }
-        };
+        }
+        record
+            .distribution
+            .validate_against_scoring_rule(&record.scoring_rule)?;
         if self.digest()? != record.config_digest
             || self.question != record.question.as_str()
             || self.slot != record.slot.as_str()
@@ -283,7 +335,6 @@ impl SourceResolverBinding {
             || self.measurand != record.measurand.as_str()
             || self.region != record.segment.region
             || self.horizon_days != record.segment.horizon_days
-            || dimensions != self.cutpoints_microunits.len() + 1
         {
             return Err(mismatch());
         }
@@ -308,7 +359,7 @@ pub struct SourceSnapshot<'a> {
 pub(crate) struct SourceAssessment {
     pub(crate) binding: SourceResolverBinding,
     manifest: SourceManifest,
-    pub(crate) category: Option<usize>,
+    pub(crate) observation: Option<ForecastObservation>,
     pub(crate) kind: ResolutionKind,
     pub(crate) outcome: ClaimId,
 }
@@ -350,15 +401,20 @@ impl SourceAssessment {
         {
             return Err(mismatch());
         }
-        let (category, kind) = match row.value {
-            ObservationValue::Observed(value) => (
-                Some(
-                    binding
-                        .cutpoints_microunits
-                        .partition_point(|cut| *cut <= value),
-                ),
-                ResolutionKind::First,
-            ),
+        let (observation, kind) = match row.value {
+            ObservationValue::Observed(value) => {
+                let observation = match &binding.outcome {
+                    SourceOutcomeDomain::Categorical {
+                        cutpoints_microunits,
+                    } => ForecastObservation::Category(
+                        cutpoints_microunits.partition_point(|cut| *cut <= value),
+                    ),
+                    SourceOutcomeDomain::NumericMicrounits => {
+                        ForecastObservation::NumericMicrounits(value)
+                    }
+                };
+                (Some(observation), ResolutionKind::First)
+            }
             ObservationValue::Suppressed => (None, ResolutionKind::Void(VoidReason::Suppressed)),
             ObservationValue::Withdrawn => (None, ResolutionKind::Void(VoidReason::Withdrawn)),
             ObservationValue::SourceGone => (None, ResolutionKind::Void(VoidReason::SourceGone)),
@@ -367,7 +423,7 @@ impl SourceAssessment {
         Ok(Self {
             binding,
             manifest,
-            category,
+            observation,
             kind,
             outcome: ClaimId::from_digest(Digest32::blake3(&proof)),
         })
@@ -640,11 +696,8 @@ pub fn resolve_source_snapshot<S: Store>(
             "capture time lies beyond the resolution clock",
         ));
     }
-    if let Some(index) = assessment.category {
-        committed
-            .record
-            .distribution
-            .score_categorical_outcome(index, &committed.record.scoring_rule)?;
+    if let Some(observation) = assessment.observation {
+        observation.score(&committed.record)?;
     }
     if let Some(first) = tape.first_capture_entry(&entry.lane, &entry.vintage)
         && (first.entry_id != entry_id || !tape.has_source_documents(entry_id))
@@ -799,7 +852,7 @@ pub fn resolve_source_snapshot<S: Store>(
         )?;
     }
     forecasts
-        .resolve_from_tape(
+        .resolve_observed_from_tape(
             store,
             forecast_writer,
             tape_writer,
@@ -808,7 +861,7 @@ pub fn resolve_source_snapshot<S: Store>(
             &entry.vintage,
             capture.entry_id,
             assessment.outcome,
-            assessment.category,
+            assessment.observation,
             assessment.kind,
             now,
             monitor,

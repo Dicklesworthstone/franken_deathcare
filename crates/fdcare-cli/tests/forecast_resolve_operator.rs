@@ -36,7 +36,7 @@ use fdcare_ledger::{
         WitnessTimeBound,
     },
     ledger::{CellId, CellMacKey, LedgerReader, LedgerWriter, NoopTraceSink, RecordTime},
-    source_resolver::SourceResolverBinding,
+    source_resolver::{SourceOutcomeDomain, SourceResolverBinding},
     tape::{QuestionId, Section10Lane},
     witness::{
         AcceptedTimeSource, AnchorFreshness, GitAnchorMintInput, GitAnchorToken,
@@ -48,6 +48,76 @@ use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
 use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
 
 const ACTOR: u32 = 65_534;
+
+#[derive(Clone, Copy, Debug)]
+enum Prediction {
+    Categorical,
+    Interval,
+    Quantiles,
+}
+
+impl Prediction {
+    fn outcome(self) -> SourceOutcomeDomain {
+        match self {
+            Self::Categorical => SourceOutcomeDomain::Categorical {
+                cutpoints_microunits: vec![300_000_000],
+            },
+            Self::Interval | Self::Quantiles => SourceOutcomeDomain::NumericMicrounits,
+        }
+    }
+
+    fn rule(self) -> ScoringRule {
+        match self {
+            Self::Categorical => ScoringRule::Brier,
+            Self::Interval => ScoringRule::Interval { level_bps: 8_000 },
+            Self::Quantiles => ScoringRule::Wis {
+                levels_bps: vec![8_000],
+            },
+        }
+    }
+
+    fn distribution(self, baseline: bool) -> ForecastDistribution {
+        match self {
+            Self::Categorical => ForecastDistribution::categorical_ppm(if baseline {
+                vec![500_000, 500_000]
+            } else {
+                vec![600_000, 400_000]
+            })
+            .unwrap(),
+            Self::Interval => ForecastDistribution::Interval {
+                lo_ppm: if baseline { 298_000_000 } else { 300_000_000 },
+                hi_ppm: if baseline { 302_000_000 } else { 301_000_000 },
+                level_bps: 8_000,
+            },
+            Self::Quantiles => ForecastDistribution::Quantiles {
+                pairs: if baseline {
+                    vec![
+                        (1_000, 298_000_000),
+                        (5_000, 300_000_000),
+                        (9_000, 302_000_000),
+                    ]
+                } else {
+                    vec![
+                        (1_000, 300_000_000),
+                        (5_000, 300_500_000),
+                        (9_000, 301_000_000),
+                    ]
+                },
+            },
+        }
+    }
+
+    fn losses(self) -> (f64, f64) {
+        // Independent known answers at y=301.25: the 80% interval score is
+        // width + 10 * outside distance; WIS weights median by 1/2 and IS by 1/10,
+        // divides by 3/2, then rounds once to the nearest integer microunit.
+        match self {
+            Self::Categorical => (720_000.0, 500_000.0),
+            Self::Interval => (3_500_000.0, 4_000_000.0),
+            Self::Quantiles => (483_333.0, 683_333.0),
+        }
+    }
+}
 
 fn instant(seconds: i64) -> DcInstant {
     DcInstant::from_secs(seconds).unwrap()
@@ -91,7 +161,11 @@ fn grant_actor(path: &Path) {
     }
 }
 
-fn baseline_record(binding: &SourceResolverBinding, start: i64) -> ForecastRecord {
+fn baseline_record(
+    binding: &SourceResolverBinding,
+    start: i64,
+    prediction: Prediction,
+) -> ForecastRecord {
     let lane = Section10Lane::CpiSegd02;
     let author = Principal::new(PrincipalKind::Baseline, "synthetic-seasonal-naive").unwrap();
     ForecastRecord {
@@ -116,7 +190,7 @@ fn baseline_record(binding: &SourceResolverBinding, start: i64) -> ForecastRecor
         registration_rule: RegistrationRule::Strict,
         cutoff_rule: CutoffRule::StrictValidStart(instant(start + 100)),
         outcome_rule: lane.default_outcome_rule(),
-        scoring_rule: ScoringRule::Brier,
+        scoring_rule: prediction.rule(),
         null_contract: NullContract {
             filtration: FiltrationSpec::conditional("synthetic prior releases only").unwrap(),
             direction: NullDirection::AtMost { mu0_ppm: 500_000 },
@@ -129,7 +203,7 @@ fn baseline_record(binding: &SourceResolverBinding, start: i64) -> ForecastRecor
         required_baselines: vec![],
         min_resolved_epochs_for_precision: 1,
         min_clusters_for_precision: 1,
-        distribution: ForecastDistribution::categorical_ppm(vec![500_000, 500_000]).unwrap(),
+        distribution: prediction.distribution(true),
         registered_at: instant(start + 10),
         code_digest: Digest32::blake3(b"synthetic-operator-test-code"),
         config_digest: binding.digest().unwrap(),
@@ -253,7 +327,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    fn new(prediction: Prediction) -> Self {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let start = i64::try_from(now.as_secs()).unwrap() - 300;
         let root = PathBuf::from(format!(
@@ -303,7 +377,7 @@ impl Fixture {
             measurand: "cpi.index".into(),
             region: "US".into(),
             horizon_days: 30,
-            cutpoints_microunits: vec![300_000_000],
+            outcome: prediction.outcome(),
         };
         let mut writer = LedgerWriter::open(
             &mut store,
@@ -314,7 +388,7 @@ impl Fixture {
         )
         .unwrap();
         let mut registry = ForecastRegistry::new(WorldKind::Sim);
-        let mut record = baseline_record(&binding, start);
+        let mut record = baseline_record(&binding, start, prediction);
         let baseline = registry
             .register(
                 &mut store,
@@ -330,8 +404,7 @@ impl Fixture {
         record.segment.author = record.author.clone();
         record.purpose = ForecastPurpose::ProspectivePrimary;
         record.required_baselines = vec!["seasonal-naive".into()];
-        record.distribution =
-            ForecastDistribution::categorical_ppm(vec![600_000, 400_000]).unwrap();
+        record.distribution = prediction.distribution(false);
         record.registered_at = instant(start + 11);
         let witness = witnessed_primary(&mut store, &record, &root, start);
         let primary = registry
@@ -539,7 +612,17 @@ fn operator_capture_resolves_through_cli_without_caller_authority() {
         "child retained root's supplementary group"
     );
 
-    let fixture = Fixture::new();
+    for prediction in [
+        Prediction::Categorical,
+        Prediction::Interval,
+        Prediction::Quantiles,
+    ] {
+        check_operator_round_trip(prediction);
+    }
+}
+
+fn check_operator_round_trip(prediction: Prediction) {
+    let fixture = Fixture::new(prediction);
     let args = ["forecast", "resolve", fixture.primary.as_str()];
     for (uid, override_root) in [(0, None), (ACTOR, Some(fixture.root.join("logs")))] {
         let refusal = fixture.invoke(uid, &args, override_root.as_deref(), 7);
@@ -588,9 +671,10 @@ fn operator_capture_resolves_through_cli_without_caller_authority() {
             .find(|head| head.cell == "CELL-TAPE"),
         "baseline resolution duplicated the immutable source tape entry"
     );
+    let (primary_loss, baseline_loss) = prediction.losses();
     for (id, loss) in [
-        (&fixture.primary, 720_000.0),
-        (&fixture.baseline, 500_000.0),
+        (&fixture.primary, primary_loss),
+        (&fixture.baseline, baseline_loss),
     ] {
         let score = fixture.invoke(ACTOR, &["forecast", "score", id.as_str()], None, 0);
         assert_eq!(

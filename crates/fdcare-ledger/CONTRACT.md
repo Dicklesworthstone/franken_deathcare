@@ -117,8 +117,8 @@
       arithmetic; CRPS spans must cover every admitted category. Numeric interval scores and WIS reuse
       the shared exact rational kernels and require the declared coverage endpoints (plus the median for
       WIS). Unsupported pairings, absent quantiles and output-range overflow refuse `228`; there is no
-      Brier fallback for WIS/interval labels. Numeric source resolution is not yet provided by the
-      categorical `source_resolver` adapter. `NullContract` checks both signs and nonnegative-wealth
+      Brier fallback for WIS/interval labels. Numeric source resolution preserves signed integer
+      microunits through interval/WIS scoring and authenticated replay. `NullContract` checks both signs and nonnegative-wealth
       magnitude bounds for its entire lambda domain (`247`).
     - `ForecastRegistry::open_at_anchor`, `TapeRegistry::open_at_anchor` and
       `ForecastRegistry::assess_at_verified_cut` reconstruct authenticated historical prefixes,
@@ -145,12 +145,19 @@
     Refusals are rendered through `RefusalCatalog::embedded_m0`. Deterministic (`Exact`): fixed clocks, no I/O.
   - `fdcare-ledger::source_resolver` accepts an operator-selected `SourceSnapshot` containing canonical
     S0 `SourceManifest` JSONL, aggregate measurement CSV and its original terms. `SourceResolverBinding`
-    serializes canonical `fdcare-source-resolver-v1` JSON with a terminating newline. Its BLAKE3 digest must
-    equal the forecast's immutable `config_digest`. It fixes the source, lane, vintage, population vintage,
-    adapter, terms SHA-256, question, slot, measurand, region, horizon and increasing integer cutpoints.
-    Values at or above a cutpoint enter the next category. The Sim-only `resolve_source_snapshot` requires
-    leased forecast and tape writers, verifies the bytes and prior baseline bindings, derives the category
-    or typed void, and returns the durable `ForecastOutcomeRecord`. Payloads, terms, manifests, bindings and
+    serializes canonical JSON with a terminating newline. `SourceOutcomeDomain::Categorical` retains
+    byte-identical `fdcare-source-resolver-v1` bindings and increasing integer cutpoints; values at or above
+    a cutpoint enter the next category. `NumericMicrounits` uses `fdcare-source-resolver-v2` with an explicit
+    numeric outcome kind and no cutpoints, retaining the exact signed source measurement for an admitted
+    interval or quantile forecast. The BLAKE3 binding digest must equal the immutable `config_digest`.
+    Both versions fix source, lane, vintage, population vintage, adapter, terms SHA-256, question, slot,
+    measurand, region and horizon. The Sim-only `resolve_source_snapshot` requires leased forecast and
+    tape writers, verifies bytes and prior baseline bindings, derives the typed observation or void,
+    preflights the proper score before publishing, and returns the durable `ForecastOutcomeRecord`.
+    Numeric observations use tagged `FDCO` v2 evidence and require source provenance; categorical `FDCO`
+    v1 remains readable. Replay rederives the exact observation, not only its loss, so different values
+    with equal interval scores cannot substitute for each other. Observed zero is distinct from void.
+    Payloads, terms, manifests, bindings and
     observation proofs are authenticated ledger bodies with dependencies, so restarted readers can repeat
     the derivation. Publication retries reuse the original capture and resolution, including after epoch
     handover. Source-backed lifecycles use the frozen slot. Imported tape vintages qualify the publisher's

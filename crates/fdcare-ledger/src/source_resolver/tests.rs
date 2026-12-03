@@ -3,7 +3,7 @@ use fdcare_core::ids::MeasurandId;
 use fdcare_core::rights::vintage::{ADAPTER_ID, AccessState, OBSERVATION_HEADER};
 use fdcare_core::time::CivilDate;
 
-use crate::forecast::{CutoffRule, Principal, SlotId};
+use crate::forecast::{CutoffRule, Principal, ScoringRule, SlotId};
 use crate::ledger::{InMemoryFaultStore, NoopTraceSink, StoreFault, StoreOp, handover_cell_epoch};
 use crate::tape::{QuestionId, Section10Lane};
 
@@ -35,6 +35,16 @@ fn register_binding(
     binding: &SourceResolverBinding,
     baseline_mismatch: bool,
 ) -> (ForecastId, ForecastId) {
+    register_predictions(store, forecast_writer, binding, baseline_mismatch, None)
+}
+
+fn register_predictions(
+    store: &mut InMemoryFaultStore,
+    forecast_writer: &mut LedgerWriter,
+    binding: &SourceResolverBinding,
+    baseline_mismatch: bool,
+    predictions: Option<(ForecastDistribution, ForecastDistribution, ScoringRule)>,
+) -> (ForecastId, ForecastId) {
     let spec = Section10Lane::from_slug(&binding.lane).unwrap();
     let mut baseline = base_record();
     baseline.question = QuestionId::parse(&binding.question).unwrap();
@@ -52,6 +62,14 @@ fn register_binding(
     if baseline_mismatch {
         baseline.config_digest = Digest32::blake3(b"a-different-fixed-resolver");
     }
+    let primary_distribution =
+        if let Some((baseline_prediction, primary_prediction, rule)) = predictions {
+            baseline.distribution = baseline_prediction;
+            baseline.scoring_rule = rule;
+            primary_prediction
+        } else {
+            ForecastDistribution::categorical_ppm(vec![600_000, 400_000]).unwrap()
+        };
     let mut registry = ForecastRegistry::new(WorldKind::Sim);
     let committed_baseline = registry
         .register(
@@ -68,7 +86,7 @@ fn register_binding(
     primary.segment.author = primary.author.clone();
     primary.purpose = ForecastPurpose::ProspectivePrimary;
     primary.required_baselines = vec!["seasonal-naive".into()];
-    primary.distribution = ForecastDistribution::categorical_ppm(vec![600_000, 400_000]).unwrap();
+    primary.distribution = primary_distribution;
     primary.registered_at = instant(11);
     primary.config_digest = binding.digest().unwrap();
     let primary = registry
@@ -99,6 +117,14 @@ struct Fixture {
 
 impl Fixture {
     fn new(observation: &str, baseline_mismatch: bool) -> Self {
+        Self::with_predictions(observation, baseline_mismatch, None)
+    }
+
+    fn with_predictions(
+        observation: &str,
+        baseline_mismatch: bool,
+        predictions: Option<(ForecastDistribution, ForecastDistribution, ScoringRule)>,
+    ) -> Self {
         let mut store = InMemoryFaultStore::new(b"trusted-public-source-fixture");
         let mut forecast_writer = LedgerWriter::open(
             &mut store,
@@ -130,7 +156,13 @@ impl Fixture {
             measurand: "cpi.index".into(),
             region: "US".into(),
             horizon_days: 30,
-            cutpoints_microunits: vec![300_000_000],
+            outcome: if predictions.is_some() {
+                SourceOutcomeDomain::NumericMicrounits
+            } else {
+                SourceOutcomeDomain::Categorical {
+                    cutpoints_microunits: vec![300_000_000],
+                }
+            },
         };
         let policy = source_policy(&binding.source_id, &binding.lane).unwrap();
         let content_digest = Digest32::blake3(&content);
@@ -160,11 +192,12 @@ impl Fixture {
             freshness: FreshnessState::Current,
             max_age_seconds: policy.max_age_seconds,
         };
-        let (primary, baseline) = register_binding(
+        let (primary, baseline) = register_predictions(
             &mut store,
             &mut forecast_writer,
             &binding,
             baseline_mismatch,
+            predictions,
         );
         Self {
             store,
@@ -276,9 +309,19 @@ fn source_denials_publish_no_tape_or_forecast_records() {
     f.content[0] ^= 1;
     assert_eq!(f.resolve(&primary, 121).unwrap_err().code(), 251);
     f.content[0] ^= 1;
-    f.binding.cutpoints_microunits[0] += 1;
+    if let SourceOutcomeDomain::Categorical {
+        cutpoints_microunits,
+    } = &mut f.binding.outcome
+    {
+        cutpoints_microunits[0] += 1;
+    }
     assert_eq!(f.resolve(&primary, 121).unwrap_err().code(), 234);
-    f.binding.cutpoints_microunits[0] -= 1;
+    if let SourceOutcomeDomain::Categorical {
+        cutpoints_microunits,
+    } = &mut f.binding.outcome
+    {
+        cutpoints_microunits[0] -= 1;
+    }
     f.manifest.release_available_lo = instant(10);
     assert_eq!(f.resolve(&primary, 121).unwrap_err().code(), 221);
     f.manifest.release_available_lo = instant(110);
@@ -405,9 +448,13 @@ fn policy_requires_canonical_bytes_and_strict_ordered_cutpoints() {
     );
     assert!(SourceResolverBinding::decode_canonical(&bytes[..bytes.len() - 1]).is_err());
     let mut invalid = f.binding.clone();
-    invalid.cutpoints_microunits = vec![30, 30];
+    invalid.outcome = SourceOutcomeDomain::Categorical {
+        cutpoints_microunits: vec![30, 30],
+    };
     assert!(invalid.to_canonical_bytes().is_err());
-    invalid.cutpoints_microunits = vec![30, 20];
+    invalid.outcome = SourceOutcomeDomain::Categorical {
+        cutpoints_microunits: vec![30, 20],
+    };
     assert!(invalid.to_canonical_bytes().is_err());
 }
 
@@ -446,7 +493,9 @@ fn wonder_fixture(observation: &str) -> Fixture {
     f.binding.question = "q-wonder-release".into();
     f.binding.measurand = "deaths.provisional.residence".into();
     f.binding.population_vintage = Some("2025-vintage".into());
-    f.binding.cutpoints_microunits = vec![1_000_000];
+    f.binding.outcome = SourceOutcomeDomain::Categorical {
+        cutpoints_microunits: vec![1_000_000],
+    };
     f.manifest.pop_vintage = f.binding.population_vintage.clone();
     f.manifest.edition = Some("provisional-2026-11".into());
     f.manifest.endpoint_url = "https://wonder.cdc.gov/mcd-icd10-provisional.html".into();
@@ -477,7 +526,10 @@ fn wonder_released_zero_is_scored_from_authenticated_source_and_reopens() {
         let assessment =
             reopen_source_assessment(&f.store, WorldKind::Sim, binding_digest, manifest_digest)
                 .unwrap();
-        assert_eq!(assessment.category, Some(category));
+        assert_eq!(
+            assessment.observation,
+            Some(ForecastObservation::Category(category))
+        );
         assert_eq!(assessment.kind, ResolutionKind::First);
         f.restart(1);
         let registry =
@@ -649,7 +701,7 @@ fn native_capture_codec_resolves_and_reopens_with_the_shared_manifest_identity()
         digest,
     )
     .unwrap();
-    assert_eq!(replay.category, Some(1));
+    assert_eq!(replay.observation, Some(ForecastObservation::Category(1)));
     assert_eq!(replay.manifest.digest().unwrap(), digest);
 }
 
@@ -675,4 +727,341 @@ fn legacy_aggregate_capture_reopens_without_rewriting_its_proof() {
         original_bytes
     );
     assert_eq!(replay.manifest.digest().unwrap(), original_digest);
+}
+
+fn interval_prediction(lo: i64, hi: i64) -> ForecastDistribution {
+    ForecastDistribution::Interval {
+        lo_ppm: lo,
+        hi_ppm: hi,
+        level_bps: 8000,
+    }
+}
+
+fn numeric_interval_fixture(observation: &str) -> Fixture {
+    Fixture::with_predictions(
+        observation,
+        false,
+        Some((
+            interval_prediction(298_000_000, 302_000_000),
+            interval_prediction(300_000_000, 301_000_000),
+            ScoringRule::Interval { level_bps: 8000 },
+        )),
+    )
+}
+
+#[test]
+fn numeric_interval_sources_score_baselines_independently_and_reopen_across_epochs() {
+    let mut f = numeric_interval_fixture("301250000,observed");
+    let primary = f.primary.clone();
+    let baseline = f.baseline.clone();
+    let result = f.resolve(&primary, 121).unwrap();
+    // Width 1 + (2 / 0.2) * 0.25 = 3.5; the baseline's in-band loss is its width 4.
+    assert_eq!(result.proper_loss_ppm, Some(3_500_000));
+    let tape_head = f.tape_head();
+    let baseline_result = f.resolve(&baseline, 122).unwrap();
+    assert_eq!(baseline_result.proper_loss_ppm, Some(4_000_000));
+    assert_eq!(result.outcome_claim, baseline_result.outcome_claim);
+    assert_eq!(
+        result.tape_resolution_seq,
+        baseline_result.tape_resolution_seq
+    );
+    assert_eq!(f.tape_head(), tape_head);
+
+    f.store.simulate_restart();
+    for cell in [CellId::Forecast, CellId::Tape] {
+        handover_cell_epoch(&mut f.store, WorldKind::Sim, cell, 1, 2, &mut NoopTraceSink).unwrap();
+    }
+    f.restart(2);
+    // An exact retry returns the old result even after its source freshness window.
+    assert_eq!(f.resolve(&primary, 10_000_000).unwrap(), result);
+    let registry =
+        ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+    assert_eq!(registry.outcome(&primary), Some(&result));
+    assert_eq!(registry.outcome(&baseline), Some(&baseline_result));
+}
+
+#[test]
+fn numeric_quantile_source_uses_registered_wis_with_exact_final_rounding() {
+    let quantiles = |lo, median, hi| ForecastDistribution::Quantiles {
+        pairs: vec![(1000, lo), (5000, median), (9000, hi)],
+    };
+    let mut f = Fixture::with_predictions(
+        "303000000,observed",
+        false,
+        Some((
+            quantiles(298_000_000, 300_000_000, 302_000_000),
+            quantiles(300_000_000, 301_000_000, 302_000_000),
+            ScoringRule::Wis {
+                levels_bps: vec![8000],
+            },
+        )),
+    );
+    let primary = f.primary.clone();
+    let baseline = f.baseline.clone();
+    let primary_result = f.resolve(&primary, 121).unwrap();
+    let baseline_result = f.resolve(&baseline, 122).unwrap();
+    // WIS = (0.5 * |y - median| + 0.1 * interval_score) / 1.5.
+    assert_eq!(primary_result.proper_loss_ppm, Some(1_466_667));
+    assert_eq!(baseline_result.proper_loss_ppm, Some(1_933_333));
+    f.restart(1);
+    let registry =
+        ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+    assert_eq!(registry.outcome(&primary), Some(&primary_result));
+    assert_eq!(registry.outcome(&baseline), Some(&baseline_result));
+}
+
+#[test]
+fn numeric_zero_and_signed_observations_remain_distinct_from_voids() {
+    for (input, value, kind) in [
+        ("0,observed", Some(0), ResolutionKind::First),
+        ("-250000,observed", Some(-250_000), ResolutionKind::First),
+        (
+            ",suppressed",
+            None,
+            ResolutionKind::Void(VoidReason::Suppressed),
+        ),
+        (
+            ",withdrawn",
+            None,
+            ResolutionKind::Void(VoidReason::Withdrawn),
+        ),
+        (
+            ",source-gone",
+            None,
+            ResolutionKind::Void(VoidReason::SourceGone),
+        ),
+    ] {
+        let mut f = Fixture::with_predictions(
+            input,
+            false,
+            Some((
+                interval_prediction(-2_000_000, 2_000_000),
+                interval_prediction(-1_000_000, 1_000_000),
+                ScoringRule::Interval { level_bps: 8000 },
+            )),
+        );
+        let primary = f.primary.clone();
+        let result = f.resolve(&primary, 121).unwrap();
+        assert_eq!(result.kind, kind);
+        assert_eq!(result.proper_loss_ppm, value.map(|_| 2_000_000));
+        let observed = reopen_source_assessment(
+            &f.store,
+            WorldKind::Sim,
+            f.binding.digest().unwrap(),
+            f.manifest.digest().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            observed.observation,
+            value.map(ForecastObservation::NumericMicrounits)
+        );
+        f.restart(1);
+        let registry =
+            ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+        assert_eq!(registry.outcome(&primary), Some(&result));
+    }
+}
+
+#[test]
+fn numeric_loss_overflow_and_stale_sources_publish_no_evidence() {
+    let mut f = numeric_interval_fixture(&format!("{},observed", i64::MAX));
+    let primary = f.primary.clone();
+    let forecast_head = f.forecast_writer.committed_head();
+    assert_eq!(f.resolve(&primary, 121).unwrap_err().code(), 228);
+    assert_eq!(f.forecast_writer.committed_head(), forecast_head);
+    assert_eq!(f.tape_head(), None);
+
+    let mut stale = numeric_interval_fixture("301250000,observed");
+    let primary = stale.primary.clone();
+    let forecast_head = stale.forecast_writer.committed_head();
+    assert_eq!(stale.resolve(&primary, 10_000_000).unwrap_err().code(), 234);
+    assert_eq!(stale.forecast_writer.committed_head(), forecast_head);
+    assert_eq!(stale.tape_head(), None);
+}
+
+#[test]
+fn numeric_publication_recovers_at_every_head_boundary_without_duplicate_outcomes() {
+    for after_hits in 0..9 {
+        let mut f = numeric_interval_fixture("301250000,observed");
+        let primary = f.primary.clone();
+        f.store.set_fault(Some(StoreFault::FailOn {
+            op: StoreOp::FsyncHead,
+            after_hits,
+        }));
+        assert!(
+            f.resolve(&primary, 121).is_err(),
+            "fault after {after_hits} publications"
+        );
+        f.restart(1);
+        let result = f.resolve(&primary, 122).unwrap();
+        assert_eq!(result.proper_loss_ppm, Some(3_500_000));
+        let tape_head = f.tape_head();
+        f.restart(1);
+        assert_eq!(f.resolve(&primary, 123).unwrap(), result);
+        assert_eq!(f.tape_head(), tape_head);
+        let tape = TapeRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+        assert_eq!(tape.tape_show(&Section10Lane::CpiSegd02.lane_id()).len(), 1);
+        assert_eq!(
+            tape.resolutions_for_question(&QuestionId::parse(&f.binding.question).unwrap())
+                .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn numeric_binding_requires_v2_and_cannot_reinterpret_categorical_v1() {
+    let categorical = Fixture::new("301250000,observed", false);
+    let legacy = String::from_utf8(categorical.binding.to_canonical_bytes().unwrap()).unwrap();
+    assert!(legacy.contains("\"format\":\"fdcare-source-resolver-v1\""));
+    assert!(legacy.contains("\"cutpoints_microunits\":[300000000]"));
+    assert!(!legacy.contains("outcome_kind"));
+    assert_eq!(
+        SourceResolverBinding::decode_canonical(legacy.as_bytes()).unwrap(),
+        categorical.binding
+    );
+
+    let f = numeric_interval_fixture("301250000,observed");
+    let bytes = f.binding.to_canonical_bytes().unwrap();
+    assert_eq!(
+        SourceResolverBinding::decode_canonical(&bytes).unwrap(),
+        f.binding
+    );
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.contains("\"format\":\"fdcare-source-resolver-v2\""));
+    assert!(text.contains("\"outcome_kind\":\"numeric_microunits\""));
+    for invalid in [
+        text.replace("fdcare-source-resolver-v2", "fdcare-source-resolver-v1"),
+        text.replace("numeric_microunits", "categorical"),
+        text.replace(
+            "\"outcome_kind\"",
+            "\"cutpoints_microunits\":[],\"outcome_kind\"",
+        ),
+        legacy.replace("fdcare-source-resolver-v1", "fdcare-source-resolver-v2"),
+    ] {
+        assert_eq!(
+            SourceResolverBinding::decode_canonical(invalid.as_bytes())
+                .unwrap_err()
+                .code(),
+            248
+        );
+    }
+    let mut record = base_record();
+    record.config_digest = f.binding.digest().unwrap();
+    assert_eq!(
+        f.binding.validate_forecast(&record).unwrap_err().code(),
+        228
+    );
+}
+
+#[test]
+fn equal_loss_numeric_forgery_is_rejected_before_publication_and_during_replay() {
+    use crate::ledger::{Anchor, ResolutionPayload};
+    let mut f = Fixture::with_predictions(
+        "500000,observed",
+        false,
+        Some((
+            interval_prediction(0, 2_000_000),
+            interval_prediction(0, 2_000_000),
+            ScoringRule::Interval { level_bps: 8000 },
+        )),
+    );
+    let primary = f.primary.clone();
+    // Interrupt after the tape proof commits but before any forecast observation does.
+    f.store.set_fault(Some(StoreFault::FailOn {
+        op: StoreOp::PutCas,
+        after_hits: 7,
+    }));
+    assert!(f.resolve(&primary, 121).is_err());
+    f.restart(1);
+    let mut forecasts =
+        ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+    assert!(forecasts.outcome(&primary).is_none());
+    let registered = forecasts.get(&primary).unwrap().clone();
+    let mut tape = TapeRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+    let taped = tape.resolutions_for_question(&registered.record.question)[0].clone();
+    let forged = ForecastObservation::NumericMicrounits(1_500_000);
+    assert_eq!(
+        forged.score(&registered.record).unwrap(),
+        ForecastObservation::NumericMicrounits(500_000)
+            .score(&registered.record)
+            .unwrap()
+    );
+    let before = f.forecast_writer.committed_head();
+    let refusal = forecasts
+        .resolve_observed_from_tape(
+            &mut f.store,
+            &mut f.forecast_writer,
+            &mut f.tape_writer,
+            &mut tape,
+            &primary,
+            &VintageRef::mint("2.04:2026-11").unwrap(),
+            taped.resolution.entry,
+            taped.resolution.outcome,
+            Some(forged),
+            ResolutionKind::First,
+            instant(122),
+            StalenessMonitor::new(Section10Lane::CpiSegd02.default_max_age()).unwrap(),
+            record_time(122),
+            &mut NoopTraceSink,
+        )
+        .unwrap_err();
+    assert_eq!(refusal.code(), 228);
+    assert_eq!(f.forecast_writer.committed_head(), before);
+
+    // Even a well-formed, MAC-authenticated ledger append must rederive the actual
+    // observation from the source bytes rather than accepting its unchanged loss.
+    let deps = vec![
+        (CellId::Forecast, registered.reg_seq),
+        (CellId::Tape, taped.seq),
+    ];
+    let observation = f
+        .forecast_writer
+        .append(
+            &mut f.store,
+            AppendRequest {
+                world: WorldKind::Sim,
+                kind: RecordKind::ClaimCommit,
+                recorded: record_time(122),
+                body_bytes: forged.to_canonical_bytes().unwrap(),
+                deps: deps.clone(),
+                metadata: MetadataContract::non_personal(),
+                expected_seq: None,
+            },
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    let payload = ResolutionPayload {
+        question_id: registered.record.question.to_string(),
+        forecast_id: Some(primary.to_string()),
+        availability_cutoff_lo_us: registered.record.cutoff_rule.lower_bound().as_micros(),
+        outcome_digest: taped.resolution_digest,
+        resolution_anchor: Anchor(vec![
+            (CellId::Forecast, observation.record.seq, observation.digest),
+            (CellId::Tape, taped.seq, taped.record_digest),
+        ]),
+    };
+    let mut deps = deps;
+    deps.push((CellId::Forecast, observation.record.seq));
+    f.forecast_writer
+        .append(
+            &mut f.store,
+            AppendRequest {
+                world: WorldKind::Sim,
+                kind: RecordKind::Resolution,
+                recorded: record_time(122),
+                body_bytes: payload.to_canonical_bytes().unwrap(),
+                deps,
+                metadata: MetadataContract::non_personal(),
+                expected_seq: None,
+            },
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    assert_eq!(
+        ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink)
+            .unwrap_err()
+            .code(),
+        235
+    );
 }

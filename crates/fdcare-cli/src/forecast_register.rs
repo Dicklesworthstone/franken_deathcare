@@ -63,7 +63,12 @@ fn same_prediction_domain(a: &ForecastDistribution, b: &ForecastDistribution) ->
 }
 
 // A baseline from another release, estimand, schedule or scoring domain cannot discharge this slot.
-fn matching_baseline(prior: &CommittedForecast, record: &ForecastRecord, name: &str) -> bool {
+fn matching_baseline(
+    prior: &CommittedForecast,
+    record: &ForecastRecord,
+    name: &str,
+    source_bound: bool,
+) -> bool {
     let b = &prior.record;
     matches!(&b.purpose, ForecastPurpose::Baseline { baseline_name } if baseline_name == name)
         && b.author.kind == PrincipalKind::Baseline
@@ -79,6 +84,7 @@ fn matching_baseline(prior: &CommittedForecast, record: &ForecastRecord, name: &
         && b.outcome_rule == record.outcome_rule
         && b.scoring_rule == record.scoring_rule
         && b.test_regime == record.test_regime
+        && (!source_bound || b.config_digest == record.config_digest)
         && same_prediction_domain(&b.distribution, &record.distribution)
         && prior.recorded_upper < b.cutoff_rule.lower_bound()
         && prior
@@ -177,6 +183,7 @@ pub(super) fn register(
         ));
     }
     let mut record = input::load(store.partition_path(), parsed)?;
+    let source_bound = input::validate_source_binding(store.partition_path(), &record)?;
     let mut sink = NoopTraceSink;
     let mut writer = if dry {
         None
@@ -235,7 +242,7 @@ pub(super) fn register(
             for name in &record.required_baselines {
                 if !history
                     .iter()
-                    .any(|prior| matching_baseline(prior, &record, name))
+                    .any(|prior| matching_baseline(prior, &record, name, source_bound))
                 {
                     return Err(ReadError(
                         222,

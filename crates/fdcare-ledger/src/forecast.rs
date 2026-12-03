@@ -168,8 +168,11 @@ use fdcare_core::refusal::{
 use fdcare_core::time::DcInstant;
 
 mod evidence;
+mod observation;
 mod reopen;
 mod scoring;
+
+pub(crate) use observation::ForecastObservation;
 
 pub use evidence::{CalibrationAssessment, LaneEvidence};
 
@@ -1918,8 +1921,8 @@ impl ForecastDistribution {
     /// Score a numeric observation in the same scaled microunits as this forecast.
     ///
     /// Supports interval scores and WIS through the shared exact rational kernels.
-    /// This pure scorer does not provide a source-resolution path: the current operator
-    /// source adapter still accepts categorical forecasts only.
+    /// Source resolution derives these values from an authenticated operator capture;
+    /// this pure kernel alone makes no provenance or eligibility claim.
     pub fn score_numeric_outcome(
         &self,
         outcome_ppm: i64,
@@ -3066,7 +3069,7 @@ pub struct ForecastRegistry {
     /// Resolved outcomes indexed by `ForecastId`.
     outcomes_by_id: BTreeMap<ForecastId, u64>,
     applied_resolutions: BTreeMap<(ForecastId, u64), ForecastOutcomeRecord>,
-    categories: BTreeMap<u64, Option<usize>>,
+    observations: BTreeMap<u64, Option<ForecastObservation>>,
 }
 
 impl ForecastRegistry {
@@ -3084,7 +3087,7 @@ impl ForecastRegistry {
             registered_baselines: BTreeMap::new(),
             outcomes_by_id: BTreeMap::new(),
             applied_resolutions: BTreeMap::new(),
-            categories: BTreeMap::new(),
+            observations: BTreeMap::new(),
         }
     }
 
@@ -3575,6 +3578,46 @@ impl ForecastRegistry {
         recorded: RecordTime,
         sink: &mut dyn TraceSink,
     ) -> Result<ForecastOutcomeRecord, ForecastRefusal> {
+        self.resolve_observed_from_tape(
+            store,
+            fcst_writer,
+            tape_writer,
+            tape,
+            forecast_id,
+            vintage,
+            tape_entry_id,
+            outcome_claim,
+            outcome_category_index
+                .filter(|_| !matches!(kind, ResolutionKind::Void(_)))
+                .map(ForecastObservation::Category),
+            kind,
+            now,
+            monitor,
+            recorded,
+            sink,
+        )
+    }
+
+    /// Apply a typed observation after the source adapter has authenticated its capture.
+    /// Kept inside the crate so callers cannot submit numeric outcomes directly.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resolve_observed_from_tape<S: Store>(
+        &mut self,
+        store: &mut S,
+        fcst_writer: &mut LedgerWriter,
+        tape_writer: &mut LedgerWriter,
+        tape: &mut TapeRegistry,
+        forecast_id: &ForecastId,
+        vintage: &VintageRef,
+        tape_entry_id: TapeEntryId,
+        outcome_claim: ClaimId,
+        observation: Option<ForecastObservation>,
+        kind: ResolutionKind,
+        now: DcInstant,
+        monitor: StalenessMonitor,
+        recorded: RecordTime,
+        sink: &mut dyn TraceSink,
+    ) -> Result<ForecastOutcomeRecord, ForecastRefusal> {
         self.sync_writer(store, fcst_writer, sink)?;
         if tape.world() != self.world || tape_writer.world() != self.world {
             return Err(ForecastRefusal::Ledger(LedgerRefusal::CrossWorldMerge {
@@ -3671,24 +3714,19 @@ impl ForecastRegistry {
         }
 
         // Compute proper score without clipping (`None` for Void slots per ADR-FCST-10).
-        let proper_loss_ppm = match kind {
-            ResolutionKind::Void(_) => None,
-            ResolutionKind::First | ResolutionKind::Restated(_) => {
-                let idx = outcome_category_index.ok_or_else(|| {
-                    ForecastRefusal::ScoreOutsideLossSpan {
-                        field: "outcome_category_index".to_string(),
-                        detail: "non-void resolution requires realized outcome category index"
-                            .to_string(),
-                    }
-                })?;
-                Some(
-                    committed
-                        .record
-                        .distribution
-                        .score_categorical_outcome(idx, &committed.record.scoring_rule)?,
-                )
-            }
-        };
+        let proper_loss_ppm =
+            match (kind, observation) {
+                (ResolutionKind::Void(_), None) => None,
+                (ResolutionKind::First | ResolutionKind::Restated(_), Some(observed)) => {
+                    Some(observed.score(&committed.record)?)
+                }
+                _ => return Err(ForecastRefusal::ScoreOutsideLossSpan {
+                    field: "source_observation".into(),
+                    detail:
+                        "non-void resolutions require an observation; void resolutions must omit it"
+                            .into(),
+                }),
+            };
 
         // Commit tape resolution onto `CELL-TAPE` (enforces `G-TAPE` first-capture + staleness `234`).
         let tape_res = Resolution {
@@ -3715,6 +3753,15 @@ impl ForecastRegistry {
                 lane: committed.record.lane.to_string(),
                 source: captured.entry.source.as_str().into(),
                 detail: "resolution cites another lane or vintage".into(),
+            });
+        }
+        if matches!(observation, Some(ForecastObservation::NumericMicrounits(_)))
+            && !tape.has_source_documents(tape_entry_id)
+        {
+            return Err(ForecastRefusal::SourceStale {
+                lane: committed.record.lane.to_string(),
+                source: captured.entry.source.as_str().into(),
+                detail: "numeric observations require authenticated source documents".into(),
             });
         }
         let committed_tape_res = if let Some(prior) = tape
@@ -3744,7 +3791,7 @@ impl ForecastRegistry {
                     .map_err(|_| source_invalid())?;
                 crate::source_resolver::validate_baselines(self, &committed, &observed)
                     .map_err(|_| source_invalid())?;
-                if observed.category != outcome_category_index
+                if observed.observation != observation
                     || observed.kind != kind
                     || observed.outcome != outcome_claim
                     || observed
@@ -3754,12 +3801,12 @@ impl ForecastRegistry {
                     return Err(ForecastRefusal::ScoreOutsideLossSpan {
                         field: "source_observation".into(),
                         detail:
-                            "supplied category differs from the authenticated source measurement"
+                            "supplied observation differs from the authenticated source measurement"
                                 .into(),
                     });
                 }
             }
-            self.check_category(prior.seq, outcome_category_index, kind)?;
+            self.check_observation(prior.seq, observation, kind)?;
             if let Some(applied) = self
                 .applied_resolutions
                 .get(&(forecast_id.clone(), prior.seq))
@@ -3815,14 +3862,8 @@ impl ForecastRegistry {
             (CellId::Forecast, committed.reg_seq),
             (CellId::Tape, committed_tape_res.seq),
         ];
-        if let Some(index) = outcome_category_index.filter(|_| proper_loss_ppm.is_some()) {
-            let index =
-                u64::try_from(index).map_err(|_| ForecastRefusal::ScoreOutsideLossSpan {
-                    field: "outcome_category_index".into(),
-                    detail: "category does not fit the storage format".into(),
-                })?;
-            let mut bytes = reopen::CATEGORY_V1.to_vec();
-            bytes.extend_from_slice(&index.to_le_bytes());
+        if let Some(observed) = observation.filter(|_| proper_loss_ppm.is_some()) {
+            let bytes = observed.to_canonical_bytes()?;
             let observation = fcst_writer.append(
                 store,
                 AppendRequest {
@@ -3887,7 +3928,7 @@ impl ForecastRegistry {
             kind,
             proper_loss_ppm,
         };
-        self.index_outcome(outcome_rec.clone(), outcome_category_index);
+        self.index_outcome(outcome_rec.clone(), observation);
 
         sink.emit(LedgerTraceEvent {
             event: "forecast_resolved_from_tape",

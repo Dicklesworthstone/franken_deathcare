@@ -6,7 +6,8 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fdcare_claim::envelope::{Envelope, JsonObject, VerifyOptions};
-use fdcare_core::ids::{Digest32, TenantId, WorldKind};
+use fdcare_core::ids::{Digest32, MeasurandId, Sha256, TenantId, WorldKind};
+use fdcare_core::rights::vintage::ADAPTER_ID;
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::cas::MetadataContract;
 use fdcare_ledger::forecast::{
@@ -14,8 +15,11 @@ use fdcare_ledger::forecast::{
     PrincipalKind, SlotId, WitnessReceiptId, WitnessTimeBound,
 };
 use fdcare_ledger::ledger::{
-    AppendRequest, CellId, CellMacKey, LedgerWriter, NoopTraceSink, RecordKind, RecordTime,
+    AppendRequest, CellId, CellMacKey, LedgerReader, LedgerWriter, NoopTraceSink, RecordKind,
+    RecordTime,
 };
+use fdcare_ledger::source_resolver::{SourceOutcomeDomain, SourceResolverBinding};
+use fdcare_ledger::tape::Section10Lane;
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
 use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
 
@@ -190,6 +194,8 @@ fn operator_slot_registers_once_across_processes_with_frozen_cutoffs_and_baselin
     primary.author = Principal::new(PrincipalKind::Agent, "simulation-forecaster").unwrap();
     primary.segment.author = primary.author.clone();
     primary.required_baselines = vec!["seasonal-naive".into()];
+    // Generic model configurations may differ; only source-bound comparisons share a policy.
+    primary.config_digest = Digest32::blake3(b"independent-model-configuration");
     let candidate = admit(&partition, &primary);
     assert_eq!(
         call(&dir, &candidate, &q, &[], 3)
@@ -326,5 +332,124 @@ fn operator_slot_registers_once_across_processes_with_frozen_cutoffs_and_baselin
     assert_eq!(
         saved.record.distribution,
         ForecastDistribution::categorical_ppm(vec![600000, 400000]).unwrap()
+    );
+}
+
+#[test]
+fn source_bound_registration_requires_the_same_baseline_policy_without_writes() {
+    let micros = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_micros();
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-logs")
+        .join(format!(
+            "forecast-source-binding-{}-{micros}",
+            std::process::id()
+        ));
+    fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let selector = WorldSelector::parse("sim:W-registration").unwrap();
+    fs::write(
+        dir.join("catalog.toml"),
+        WorldCatalog::new(vec![
+            WorldDescriptor::new(selector.clone(), Digest32::blake3(b"sim")).unwrap(),
+        ])
+        .unwrap()
+        .to_toml(),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("keys.toml"),
+        format!("forecast = \"{}\"\n", "27".repeat(32)),
+    )
+    .unwrap();
+    let identity = StoreIdentity::new(
+        selector.world().clone(),
+        TenantId::mint("test-tenant").unwrap(),
+    );
+    let keys = BTreeMap::from([(CellId::Forecast, CellMacKey::from_bytes([0x27; 32]))]);
+    let store =
+        FilesystemStore::create(&dir.join("store"), identity.clone(), keys.clone()).unwrap();
+    let partition = store.partition_path().to_owned();
+    drop(store);
+    fs::create_dir(partition.join("forecast-templates")).unwrap();
+    fs::create_dir(partition.join("forecast-resolvers")).unwrap();
+    fs::write(dir.join("dist.json"), r#"{"probs_ppm":[500000,500000]}"#).unwrap();
+
+    let mut baseline = fixture_baseline();
+    let lane = Section10Lane::CpiSegd02;
+    baseline.lane = lane.lane_id();
+    baseline.segment.lane = lane.lane_id();
+    baseline.measurand = MeasurandId::mint("cpi.index").unwrap();
+    baseline.segment.estimand = "cpi.index".into();
+    baseline.segment.region = "US".into();
+    baseline.segment.horizon_days = 30;
+    baseline.outcome_rule = lane.default_outcome_rule();
+    baseline.cutoff_rule = CutoffRule::StrictValidStart(DcInstant::from_micros(
+        i64::try_from(micros).unwrap() + 86_400_000_000,
+    ));
+    let question = baseline.question.as_str().to_owned();
+    call(&dir, &admit(&partition, &baseline), &question, &[], 0);
+
+    let binding = SourceResolverBinding {
+        source_id: "2.04".into(),
+        lane: lane.slug().into(),
+        data_vintage: "synthetic-month".into(),
+        population_vintage: None,
+        adapter: ADAPTER_ID.into(),
+        terms_sha256: Sha256::digest(b"synthetic aggregate test terms"),
+        question: question.clone(),
+        slot: baseline.slot.as_str().into(),
+        measurand: "cpi.index".into(),
+        region: "US".into(),
+        horizon_days: 30,
+        outcome: SourceOutcomeDomain::Categorical {
+            cutpoints_microunits: vec![300_000_000],
+        },
+    };
+    let binding_digest = binding.digest().unwrap();
+    fs::write(
+        partition
+            .join("forecast-resolvers")
+            .join(format!("{binding_digest}.json")),
+        binding.to_canonical_bytes().unwrap(),
+    )
+    .unwrap();
+    let mut primary = baseline.clone();
+    primary.purpose = ForecastPurpose::ProspectivePrimary;
+    primary.author = Principal::new(PrincipalKind::Agent, "source-forecaster").unwrap();
+    primary.segment.author = primary.author.clone();
+    primary.required_baselines = vec!["seasonal-naive".into()];
+    primary.config_digest = binding_digest;
+    let candidate = admit(&partition, &primary);
+    let anchor = || {
+        let mut store =
+            FilesystemStore::open_read_only(&dir.join("store"), identity.clone(), keys.clone())
+                .unwrap();
+        LedgerReader::new(WorldKind::Sim)
+            .snapshot_closed_anchor(&mut store, &[CellId::Forecast], &mut NoopTraceSink)
+            .unwrap()
+    };
+    let before = anchor();
+    for extra in [&["--dry-run"][..], &[][..]] {
+        let refusal = call(&dir, &candidate, &question, extra, 3);
+        assert_eq!(refusal.refusal().unwrap().code.as_u16(), 222);
+        assert_eq!(
+            anchor(),
+            before,
+            "refused source registration changed the ledger"
+        );
+    }
+
+    // A genuinely matching independently registered baseline makes the slot usable.
+    baseline.author = Principal::new(PrincipalKind::Baseline, "source-seasonal").unwrap();
+    baseline.segment.author = baseline.author.clone();
+    baseline.config_digest = binding_digest;
+    call(&dir, &admit(&partition, &baseline), &question, &[], 0);
+    let accepted = call(&dir, &candidate, &question, &[], 0);
+    assert_eq!(
+        info(&accepted).get("registered").unwrap().as_bool(),
+        Some(true)
     );
 }
