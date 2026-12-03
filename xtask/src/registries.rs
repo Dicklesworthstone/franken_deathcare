@@ -2833,9 +2833,9 @@ mod tests {
         // 12 seed rows plus `world show` (BD-057), `tape show`, `tape status`,
         // `forecast register|score|ledger|due|lanes|resolve` (BD-061), `triage`, `next` (BD-056)
         // and `ledger verify`, `cas get|verify`, `cert show`, `replay`, `refclass list`, `units cards`,
-        // `units dialect show`, `calendar show`, `clock explain`, `verify` (BD-058) and
-        // `rules show|coverage|evaluate` (BD-308).
-        assert_eq!(compiled.verbs.len(), 37);
+        // `units dialect show`, `calendar show`, `clock explain`, `verify`, `claim show|why|trace|absence`,
+        // `units show`, `time show` (BD-058) and `rules show|coverage|evaluate` (BD-308).
+        assert_eq!(compiled.verbs.len(), 43);
     }
 
     #[test]

@@ -20,6 +20,7 @@
 
 pub mod cas;
 pub mod cert;
+pub mod claims;
 pub mod forecast;
 pub mod formats;
 pub mod ledger;

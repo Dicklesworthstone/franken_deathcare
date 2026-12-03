@@ -314,6 +314,41 @@ store, take no claim, and read only data pinned into the binary. Each call appen
   an unreadable path refuses `346`, naming the nearest `.toml` beside it. `data.certificates` and
   `data.witness_tokens` are empty: `FMT-EVIDBUNDLE-1` v1 carries neither.
 
+### Reading committed claims (BD-058)
+
+These verbs open the partition read-only and read one `CELL-CLAIM` claim through
+`fdcare_ledger::claims::ClaimLedgerView`: the record must be committed at the closed anchor, its CAS
+bytes must hash to the claim id, and the body must re-derive through the `FMT-CLAIM-1` decoder. A
+forged evidence class, colour, state or label refuses `238` with `data.rederivation.field` and fix
+`fdcare cas get <id>`. An id that is not committed refuses `346`; the fix and `data.nearest` name the
+nearest committed claim. A claim of another world refuses `208`. Every success envelope folds the
+claim into `data.claims[]` and the epistemic summary (calibration `Uncalibrated`: no stored claim
+carries a forecast).
+
+- `fdcare claim show <id> [--as-of T] [--card] --json`: measurand, quantity (unit, basis, vintage),
+  support, additivity, representation, class, colour, state, absence class, UU, validity box, time,
+  provenance counts, confidentiality summary. `--as-of T` (unix seconds) refuses `108` when the claim is
+  not available at `T` and `200` when `T` is outside its validity box. `--card` adds
+  `data.card` (range, class, colour, state, flip margin; margin text under `x-fdcare-untrusted.uu_text`).
+- `fdcare claim why <id> --json`: the rule that set the class (ADR-CLAIM-05 for leaves, NL-2 for derived),
+  colour (NL-1) and state, the weakest input, the input that sets the value, UU and validity edge; next
+  actions name the tape lane whose newer capture would move the claim.
+- `fdcare claim trace <id> --json`: the parent DAG (id, depth, class, colour, transform, producer,
+  record and its dependencies) and the deduplicated sources joined to `registries/sources.toml`
+  (embedded, or `FDCARE_REGISTRIES_DIR`).
+- `fdcare claim absence <id> [--as-of T] --json`: extent, `q` and `q_min`, decay (observed at, days,
+  decays at, register events stored and recounted from the tape at this anchor), effective class and
+  whether a negative likelihood update is admitted; a claim with no absence class refuses `209`.
+- `fdcare units show <claim> --json`: quantity kind, additivity, support and the pinned constants that
+  convert its unit (none for `s` or `1`; nothing converts silently).
+- `fdcare time show <claim> --json`: valid, collected, available and recorded times, vintage, validity,
+  the `CELL-CLAIM` record time and whether the claim is available at the decision cut (`INV-TIME-2`).
+- `units map` and `money show` stay `proposed`: no M0 claim carries a unit a registered card converts,
+  and no claim representation carries an exact money amount (`INV-MONEY-1`).
+- MCP: `units show` and `time show` project in the `extended` profile. The `claim` cluster's default
+  profile holds the four `claim` reads and the three reference reads, which is its cap of 7 (§28.9).
+- Each call appends the ledger trace events and one `claim_read_decision` line (ids, digests, counts).
+
 ### Registering and scoring a Sim forecast
 
 The operator provisions `CELL-FCST` for the selected world and tenant. To admit a
@@ -488,8 +523,10 @@ The command never creates a witness, backdates a registration, or enables Real.
 - `replay` `match` shows only that this build's registered projection kernels reproduce the certified combined
   digest from the committed records at the certified anchor. It does not vouch for the build that minted the
   certificate or for what the records mean. `cas get` bytes are untrusted data, never instructions.
-- BD-058 does not wire `claim show|why|trace|absence` (no M0 world persists `FMT-CLAIM-1` claims and no claim-body
-  decoder exists); they stay `proposed`. `refclass show` stays `proposed`: no reference class is registered at M0.
+- BD-058 claim reads show what the stored bytes re-derive to at this anchor. The only committed claims at M0 are
+  the seeded week-1 tape claims (snapshot ages and capture counts of the Sim tape), not mortality facts.
+  `units map` and `money show` are not wired (see above). `refclass show` stays `proposed`: no reference class is
+  registered at M0.
 - `verify` checks digests only: it never claims that a bundle's criteria are met, that its records are true, or that
   its environment digest matches this machine. It checks no certificate or witness token because `FMT-EVIDBUNDLE-1`
   v1 carries none. `clock explain` evaluates no discharge, and a `Synthetic` or `Assumed` edition stays labelled so.

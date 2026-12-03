@@ -10,7 +10,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "01b591ec251036219c0a33560160d252d752055da206c6f0039cfa8511b8c7cb"
+digest = "fd38d214802307adfd925a2630afe9edf451e3f0e7ebc2a42f05d8aa61e3b99c"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -35,6 +35,10 @@ golden_digests = [
     "cas_get.golden.json:c8107caef129bdef34f4753ca4d4ca4d7eb181ae72b690e72c43fca842644e1f",
     "cas_verify.golden.json:b51b616f46071427984ed55ce1efc21ca82f1a8ffbff206be80be16e1097173a",
     "cert_show.golden.json:6a22d44364d494c57e20ba4a65e2de254382501e2dc723b501bcf0c4ee00ae7a",
+    "claim_absence.golden.json:7ef5adc267dcc1f54013350ebfc4eaf72c98ea8cb3fece8f360a65f7abddab8a",
+    "claim_show.golden.json:9442a380b52ef56e3c9b499054f4c299f71898aee466cc45cd3c3dd1bf9a0350",
+    "claim_trace.golden.json:6bcca6bda5dae9aaa8bba3c17ad386811fd1bf228a9656dbc7557f718fcfaf83",
+    "claim_why.golden.json:3a829f7fa2168506aae0cd5128e5324ec93b7da24bc575ce79137472b8d43467",
     "clock_explain.golden.json:eb53a2b89c5b50410c359f1bd9796503a84aca2f0f8dadda142c40b7a231ad50",
     "completions.golden.json:ec1880b80b380c0026544428875240e297a3bf54af201f643c26f9ce42cdfea9",
     "crate_contract.golden.json:a9f3d53ad7af28c410c418c7f59be2239b1a7d28f7b0a291d55b9b091c321ca1",
@@ -56,7 +60,7 @@ golden_digests = [
     "ledger_anchor.golden.json:372feb247040ef0935e6700979f083c71219fb03b41b28b31fa90a61d930c2fe",
     "ledger_head.golden.json:a0aacfef00c4f6b16f9fdd4d66538e4d3addf9381f40c6b95fd2714ed9ce4492",
     "ledger_verify.golden.json:ea4ccee44696dfae003e88b4a5b2e743f37c537b0e0bc58a1e796a132f3adb38",
-    "next.golden.json:d0cafd1b060ab8519392cf1f5267ce12a39f7211e29c16a3a5eda130e753bef7",
+    "next.golden.json:320db0ded20f4bd59c1a867dcf1ebfa35eec96f555a37cf634c95823015f15ca",
     "refclass_list.golden.json:6fe57068c2e306d544bbd4ba8626da3ea7077cf531cf7894630e01d66bd81af2",
     "replay.golden.json:ebf5b203ad9bb792d447b9af286a12dee12a2165ee47a6cd61789b37eadca165",
     "robot_docs.golden.json:1e4b63d7ee21c492844a89d231081b46c800b3d60e711bba48c7b5c7034de1e6",
@@ -69,9 +73,11 @@ golden_digests = [
     "stack_show.golden.json:8f3fe554c006a573f3b688b4a3ac4f976330050dff441f9ad33eda0a368a1ab1",
     "tape_show.golden.json:c081db28fa5a6815bb34ed399fb5178bef0c0cfb059ecc447028f64457d8d427",
     "tape_status.golden.json:5fc62aae13e84116134ab27c387541b989e722143cbb0ffb52169e7b50fdb0c7",
-    "triage.golden.json:979d2f4e8cce26e82f2846b6d5734b1c729443f2443966998f366e69734195dc",
+    "time_show.golden.json:53054caa52623d0a8fa374210175c38fa7aa8eafa2c09c75adb09ce56a886297",
+    "triage.golden.json:807bd3d057d07db91d6792e1574d6fe0d73251991e892070a2eedf2d263993cc",
     "units_cards.golden.json:b3c3efbc285e62ad44bf10aa19ea09a2829354dc44f48c13799baa04d2bfaa54",
     "units_dialect_show.golden.json:5a13ff06990eba088c1948e28a821e0146c5890979ad39b13f33f5a003290853",
+    "units_show.golden.json:a0ea8dcfaeca3bfb6515c1b54c2084c5d187ef689c2bfc48aa758ceac4379fa1",
     "verify.golden.json:2e7e745816d9def9085baab168b853dcea1a9704c8dd3e7756fd9b03f56c58f0",
     "why.golden.json:f40258e0f70961e2b8ddd85a0c49303a8f0987af3fc05d154459296d4852296f",
     "world_list.golden.json:32dca200b93b2d3380b0e3ff9ff7aa48aa89aa70d19939fbb0c38a0ad153d238",

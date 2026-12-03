@@ -25,7 +25,7 @@ const EPOCH: &str = "8640000";
 /// Every `fdcare` call appends its decision trace here (evidence for the e2e log).
 pub const TRACE_LOG: &str = "m0-reads/fdcare-trace.jsonl";
 
-const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|unknown-flag|cas-get|cas-verify|cas-unknown|cert-show|cert-not-certificate|replay-good|replay-tampered|anchor|rules-show|rules-coverage|rules-evaluate-08|rules-evaluate-09|rules-stale|rules-unknown-topic|rules-invalid-input|head-after|audit> (reference-read phases: xtask::m0_reads_ref)\n";
+const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|unknown-flag|cas-get|cas-verify|cas-unknown|cert-show|cert-not-certificate|replay-good|replay-tampered|anchor|rules-show|rules-coverage|rules-evaluate-08|rules-evaluate-09|rules-stale|rules-unknown-topic|rules-invalid-input|claim-show|claim-show-card|claim-show-as-of|claim-show-not-available|claim-show-outside-validity|claim-why|claim-why-absence|claim-trace|claim-absence|claim-absence-decayed|claim-absence-none|claim-forged|claim-unknown|units-show|time-show|head-after|audit> (reference-read phases: xtask::m0_reads_ref)\n";
 
 /// Digests the `seed` phase stored, read back by later phases.
 struct Ids {
@@ -247,7 +247,11 @@ fn run_phase(
     fdcare_bin: Option<&Path>,
 ) -> Result<(i32, String, String), String> {
     let ids = read_ids(root)?;
-    let argv = fdcare_argv(phase, &ids).ok_or_else(|| format!("unknown phase\n{USAGE}"))?;
+    let argv = match fdcare_argv(phase, &ids) {
+        Some(argv) => argv,
+        None => crate::m0_reads_claims::claim_argv(phase, &root.join(DIR))?
+            .ok_or_else(|| format!("unknown phase\n{USAGE}"))?,
+    };
     let binary = fdcare_bin.ok_or("the real fdcare binary is required (FDCARE_BIN)")?;
     let (exit, stdout, stderr) = invoke(root, binary, &argv)?;
     let dir = root.join(DIR);

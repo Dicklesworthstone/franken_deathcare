@@ -2248,7 +2248,8 @@ pub fn m0_reads_core_e2e_script() -> Script {
                 "head-baseline",
                 expect(0, &[
                     ("/verb", s("ledger head")),
-                    ("/anchor/heads/0/cell", s("CELL-TAPE")),
+                    ("/anchor/heads/0/cell", s("CELL-CLAIM")),
+                    ("/anchor/heads/1/cell", s("CELL-TAPE")),
                 ]),
             ),
             step(
@@ -2259,8 +2260,10 @@ pub fn m0_reads_core_e2e_script() -> Script {
                     ("/data/verified", t.clone()),
                     ("/data/cells/0/cell", s("CELL-CASE")),
                     ("/data/cells/0/head_seq", JsonValue::Null),
-                    ("/data/cells/1/cell", s("CELL-TAPE")),
+                    ("/data/cells/1/cell", s("CELL-CLAIM")),
                     ("/data/cells/1/uncommitted_tail_bytes", s("0")),
+                    ("/data/cells/2/cell", s("CELL-TAPE")),
+                    ("/data/cells/2/uncommitted_tail_bytes", s("0")),
                     ("/data/empty_cells/0", s("CELL-CASE")),
                 ]),
             ),
@@ -2419,6 +2422,7 @@ pub fn m0_reads_core_e2e_script() -> Script {
         .position(|step| step.name == "head-unchanged")
         .expect("m0-reads-core has a head-unchanged step");
     script.steps.splice(at..at, crate::m0_reads_ref::steps());
+    crate::m0_reads_claims::splice_claim_steps(&mut script);
     script
 }
 

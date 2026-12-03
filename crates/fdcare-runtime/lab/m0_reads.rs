@@ -4,9 +4,13 @@
 //!
 //! `<dir>` receives `catalog.toml` (world `sim:W-reads`), `keys.toml`, the partition under
 //! `ledger/`, and `ids.txt` with the digests later phases read. The partition holds the real
-//! §10.4 week-1 tape in `CELL-TAPE`, an empty `CELL-CASE`, and two replay certificates stored as
-//! CAS objects: one minted from a real replay of that tape, and the same certificate with one bit
-//! of its certified output flipped. Nothing here fetches data or claims a real-world fact.
+//! §10.4 week-1 tape in `CELL-TAPE`, an empty `CELL-CASE`, two replay certificates stored as CAS
+//! objects (one minted from a real replay of that tape, and the same certificate with one bit of
+//! its certified output flipped), and `CELL-CLAIM`: claims derived from that tape through
+//! `fdcare_ledger::claims::seed_week_1_claims` with source metadata from
+//! `registries/sources.toml` (snapshot-age leaves, their oldest-age derived claim, an A2
+//! none-found claim, and one forged copy whose colour byte was raised). Nothing here fetches data
+//! or claims a real-world fact.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,9 +18,10 @@ use std::path::Path;
 
 use fdcare_core::ids::{Digest32, TenantId, WorldKind};
 use fdcare_core::kernelctl::KernelRegistry;
-use fdcare_core::registry::Milestone;
+use fdcare_core::registry::{Milestone, load_sources, parse_toml};
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::cert::{GitRev, SeedPlanId, TargetTriple, ToolchainId};
+use fdcare_ledger::claims::{SeededRole, seed_week_1_claims};
 use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerReader, LedgerWriter, NoopTraceSink, Store};
 use fdcare_ledger::replay::certified::{
     LEDGER_PROJECTION_KERNEL_IDS, ReplayBuild, replay_and_certify, store_replay_certificate,
@@ -49,15 +54,17 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
     fs::write(
         dir.join("keys.toml"),
         format!(
-            "tape = \"{}\"\ncase = \"{}\"\n",
+            "tape = \"{}\"\ncase = \"{}\"\nclaim = \"{}\"\n",
             "57".repeat(32),
-            "58".repeat(32)
+            "58".repeat(32),
+            "59".repeat(32)
         ),
     )
     .map_err(err)?;
     let keys = BTreeMap::from([
         (CellId::Tape, CellMacKey::from_bytes([0x57; 32])),
         (CellId::Case, CellMacKey::from_bytes([0x58; 32])),
+        (CellId::Claim, CellMacKey::from_bytes([0x59; 32])),
     ]);
     let identity = StoreIdentity::new(
         selector.world().clone(),
@@ -82,6 +89,39 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
     )
     .map_err(err)?;
     writer.close(&mut store).map_err(err)?;
+    let sources = load_sources(
+        &parse_toml(&fs::read_to_string(registries.join("sources.toml")).map_err(err)?)
+            .map_err(err)?,
+        Milestone::M0,
+    )
+    .map_err(err)?;
+    let claims = seed_week_1_claims(
+        &mut store,
+        selector.world(),
+        &committed,
+        &sources,
+        &mut NoopTraceSink,
+    )
+    .map_err(err)?;
+    let claim_id = |role: SeededRole, lane: Option<&str>| {
+        claims
+            .claims
+            .iter()
+            .find(|c| c.role == role && (lane.is_none() || c.lane.as_deref() == lane))
+            .map(|c| c.id.as_digest().to_hex())
+            .ok_or_else(|| format!("seed committed no {role:?} claim"))
+    };
+    let absence_lane = claims
+        .first(SeededRole::Absence)
+        .and_then(|c| c.lane.clone())
+        .ok_or("seed committed no absence claim")?;
+    let claim_ids = format!(
+        "claim_leaf={}\nclaim_derived={}\nclaim_absence={}\nclaim_forged={}\n",
+        claim_id(SeededRole::Leaf, Some(&absence_lane))?,
+        claim_id(SeededRole::Derived, None)?,
+        claim_id(SeededRole::Absence, None)?,
+        claim_id(SeededRole::Forged, None)?,
+    );
 
     let registry = KernelRegistry::from_toml(
         &fs::read_to_string(registries.join("kernels.toml")).map_err(err)?,
@@ -141,7 +181,7 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
     fs::write(
         dir.join("ids.txt"),
         format!(
-            "body={}\ngood={}\ntampered={}\n",
+            "body={}\ngood={}\ntampered={}\n{claim_ids}",
             body.to_hex(),
             good.to_hex(),
             tampered.to_hex()
@@ -149,9 +189,11 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
     )
     .map_err(err)?;
     Ok(format!(
-        "{{\"ok\":true,\"phase\":\"seed\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"tape_entries\":{},\"replayed_records\":{},\"certificates\":2}}",
+        "{{\"ok\":true,\"phase\":\"seed\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"tape_entries\":{},\"replayed_records\":{},\"certificates\":2,\"claims\":{},\"claim_lanes_skipped\":{}}}",
         committed.len(),
-        replayed.replayed_records
+        replayed.replayed_records,
+        claims.claims.len(),
+        claims.skipped.len()
     ))
 }
 
@@ -196,13 +238,17 @@ mod tests {
         ));
         let summary = seed(&dir, &root.join("registries")).unwrap_or_else(|e| panic!("seed: {e}"));
         assert!(summary.contains("\"certificates\":2"));
+        // Six admitted lane leaves, the derived claim, one absence and the forged copy; the
+        // Texas lane (3.03) has no admitted source policy (265).
+        assert!(summary.contains("\"claims\":9,\"claim_lanes_skipped\":1"));
         let ids = fs::read_to_string(dir.join("ids.txt")).unwrap();
         let digests: Vec<&str> = ids
             .lines()
             .map(|l| l.split_once('=').unwrap().1)
             .collect();
-        assert_eq!(digests.len(), 3);
+        assert_eq!(digests.len(), 7);
         assert_ne!(digests[1], digests[2]);
+        assert_ne!(digests[5], digests[6], "the forged claim has its own address");
         let store = FilesystemStore::open_read_only(
             &dir.join("ledger"),
             StoreIdentity::new(
@@ -212,6 +258,7 @@ mod tests {
             BTreeMap::from([
                 (CellId::Tape, CellMacKey::from_bytes([0x57; 32])),
                 (CellId::Case, CellMacKey::from_bytes([0x58; 32])),
+                (CellId::Claim, CellMacKey::from_bytes([0x59; 32])),
             ]),
         )
         .unwrap();

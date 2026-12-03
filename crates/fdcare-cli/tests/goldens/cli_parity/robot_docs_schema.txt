@@ -1,4 +1,4 @@
-fdcare robot-docs schema (formats_total=63 active_verbs=37)
+fdcare robot-docs schema (formats_total=63 active_verbs=43)
 Use `fdcare robot-docs schema <FMT-ID|verb>` for full details.
 
 FROZEN/KEY M0 FORMATS:
@@ -51,6 +51,12 @@ ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
   rules show       in=fdcare.in.rules.show/1 out=FMT-ENV-1 kind=read bead=BD-308
   rules coverage   in=fdcare.in.rules.coverage/1 out=FMT-ENV-1 kind=read bead=BD-308
   rules evaluate   in=fdcare.in.rules.evaluate/1 out=FMT-ENV-1 kind=read bead=BD-308
+  claim show       in=fdcare.in.claim.show/1 out=FMT-ENV-1 kind=read bead=BD-058
+  claim why        in=fdcare.in.claim.why/1 out=FMT-ENV-1 kind=explain bead=BD-058
+  claim trace      in=fdcare.in.claim.trace/1 out=FMT-ENV-1 kind=explain bead=BD-058
+  claim absence    in=fdcare.in.claim.absence/1 out=FMT-ENV-1 kind=explain bead=BD-058
+  units show       in=fdcare.in.units.show/1 out=FMT-ENV-1 kind=read bead=BD-058
+  time show        in=fdcare.in.time.show/1 out=FMT-ENV-1 kind=read bead=BD-058
   refclass list    in=fdcare.in.refclass.list/1 out=FMT-ENV-1 kind=read bead=BD-058
   units cards      in=fdcare.in.units.cards/1 out=FMT-ENV-1 kind=read bead=BD-058
   units dialect show in=fdcare.in.units.dialect.show/1 out=FMT-ENV-1 kind=read bead=BD-058

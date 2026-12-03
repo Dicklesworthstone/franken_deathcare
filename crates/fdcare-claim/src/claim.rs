@@ -145,6 +145,10 @@ use crate::refusal::{ClaimRefusal, ClaimRefusalCode};
 use crate::support::{Additivity, QtySpec, Support, encode_str};
 use crate::uu::UuTerm;
 
+mod codec;
+
+pub use codec::{ClaimDecodeContext, ClaimDecodeError, TransformSpec};
+
 /// Domain separator for `FMT-CLAIM-1` canonical body BLAKE3 hashing.
 pub const FMT_CLAIM_1_DOMAIN: &[u8] = b"fdcare:FMT-CLAIM-1:v1\0";
 

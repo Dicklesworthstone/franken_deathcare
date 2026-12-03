@@ -19,9 +19,10 @@ pub mod uu;
 
 pub use absence::{AbsenceClass, DEFAULT_A2_DECAY_DAYS};
 pub use claim::{
-    Authority, CalibrationFlag, Claim, ClaimConfidentiality, ClaimView, Color, DerivedClaimInput,
-    FMT_CLAIM_1_DOMAIN, FmtClaim1Wire, ForecastLedger, ForecastLedgerEntry, LeafClaimInput,
-    LeafEvidenceSource, NotCalibReason, Producer, ProvenanceNode, SensitivityTier, Validity,
+    Authority, CalibrationFlag, Claim, ClaimConfidentiality, ClaimDecodeContext, ClaimDecodeError,
+    ClaimView, Color, DerivedClaimInput, FMT_CLAIM_1_DOMAIN, FmtClaim1Wire, ForecastLedger,
+    ForecastLedgerEntry, LeafClaimInput, LeafEvidenceSource, NotCalibReason, Producer,
+    ProvenanceNode, SensitivityTier, TransformSpec, Validity,
 };
 pub use lift::epistemic::{
     AoaStatus, AssertionSource, EpistemicStatus, EvidenceClass, KnowledgeState,

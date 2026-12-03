@@ -196,6 +196,9 @@
     `catalog.toml` (`sim:W-reads`), `keys.toml`, a `FilesystemStore` partition holding the real §10.4 week-1 tape
     and an empty `CELL-CASE`, two stored replay certificates (minted from a real replay, and the same with one
     certified-output bit flipped) and `ids.txt`. It fetches nothing and refuses an already-provisioned directory.
+    It also commits `CELL-CLAIM` through `fdcare_ledger::claims::seed_week_1_claims` with `registries/sources.toml`
+    rows (six lane leaves, the derived claim, an A2 none-found claim and a forged copy; Texas skipped `265`) and
+    records the leaf, derived, absence and forged claim ids in `ids.txt`.
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).

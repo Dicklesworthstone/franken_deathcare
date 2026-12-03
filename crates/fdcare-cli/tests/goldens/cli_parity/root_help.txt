@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=0ac1b28e8a5d)
+fdcare (M0 CLI surface; verbs_digest=3c4c3c4b10cd)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -29,6 +29,12 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
   rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
+  claim show       Show a committed Claim, verified by re-derivation: value with unit, basis and vintage, class, colour, state, validity and provenance; --card gives range · class · flip margin.
+  claim why        Explain a Claim: the weakest input, the rule that set its class, colour and state, its UU term and validity edge, and the cheapest move that would change it.
+  claim trace      Trace a Claim through its parents to its sources (registries/sources.toml rows, document digests and licence lanes).
+  claim absence    Show a none-found Claim's absence class: extent, q and q_min, decay, register events since the probe, and whether a negative update is admitted now.
+  units show       Show a committed Claim's quantity kind (quantity, unit, basis, vintage), additivity and support, and which registered constants convert its unit.
+  time show        Show a committed Claim's quad-temporal stamp (valid, collected, available, recorded), vintage and validity box, and whether it is available at the decision cut.
   refclass list    List the registered REFCLASS- reference classes an epsilon UU term may cite, and whether epsilon is admissible.
   units cards      List the registered conversion cards (exact definitional constants) with their laws, sources and admission.
   units dialect show Show a source's declared unit dialect: vintage dimensions per resolver lane and which columns stay UNREGISTERED (100).

@@ -834,6 +834,30 @@ mod tests {
                 "verify",
                 include_str!("../tests/goldens/envelopes/verify.golden.json"),
             ),
+            (
+                "claim show",
+                include_str!("../tests/goldens/envelopes/claim_show.golden.json"),
+            ),
+            (
+                "claim why",
+                include_str!("../tests/goldens/envelopes/claim_why.golden.json"),
+            ),
+            (
+                "claim trace",
+                include_str!("../tests/goldens/envelopes/claim_trace.golden.json"),
+            ),
+            (
+                "claim absence",
+                include_str!("../tests/goldens/envelopes/claim_absence.golden.json"),
+            ),
+            (
+                "units show",
+                include_str!("../tests/goldens/envelopes/units_show.golden.json"),
+            ),
+            (
+                "time show",
+                include_str!("../tests/goldens/envelopes/time_show.golden.json"),
+            ),
         ] {
             let wire = fixture.strip_suffix('\n').expect("golden ends in newline");
             let env = Envelope::decode_and_verify(wire, &opts)

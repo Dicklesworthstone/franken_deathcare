@@ -88,6 +88,18 @@
       returns the replay on a bit-identical match or `236` otherwise. `CertifiedReplayRefusal` carries `241`/`242`
       (kernel registry), `232` (anchor not stored), `235` (CAS corruption), `236` (divergence) and
       `NotLedgerReplay` (well-formed certificate of another shape; no catalogue code).
+    - `claims` (BD-058, `claim show|why|trace|absence`, `units show`, `time show`): `commit_claim` appends one
+      `ClaimCommit` record whose CAS body is exactly the claim's canonical `FMT-CLAIM-1` body, so the claim id
+      is the content address (operator/seed write; agents never write). `ClaimLedgerView::open` snapshots a
+      closed anchor and indexes `CELL-CLAIM` claims; `read` checks the raw CAS bytes hash to the id and
+      re-derives the claim through the decoder, resolving register sources against the anchored cells, parents
+      recursively (depth <= 64) and transforms through `m0_transform`. `ClaimReadError` maps to `346` (not
+      committed), `235` (body), the decoder's `238`, or `232` (unresolved). `seed_week_1_claims` derives claims
+      from the committed §10.4 week-1 tape with source metadata from `registries/sources.toml` (via
+      `source_policy`): one snapshot-age leaf per admitted lane (`AuthenticatedRegisterLog` over `CELL-TAPE`),
+      the oldest-age derived claim (parents in id order, `FlipMargin` UU), an `A2SensitiveNoneFound` claim for
+      each lane with no capture inside its max-age window, and one forged copy of that body with its colour byte
+      raised (committed raw for the tamper check). A lane without an admitted policy is skipped (`265`, Texas).
   - `fdcare-ledger::tape` (`BD-033`, `GATE-TAPE-01 (a), (d)`):
     - `FMT-TAPE-1` (`b"FDTP"` v1) `TapeEntry` (all `INV-TAPE-1` fields: pull time `captured`, data `vintage`,
       `population_vintage`, `content_digest`, `terms_digest`, `manifest_digest` referencing `SourceManifest`
@@ -386,6 +398,8 @@
   combined digest over the committed records at the certified anchor. It says nothing about the producing build
   beyond the bytes it recorded, and nothing about the meaning of the replayed records. At M0 no runtime component
   mints replay certificates; `fdcare-lab --m0-reads-seed` mints them from a real replay for `e2e:m0-reads-core`.
+- The seeded week-1 claims (BD-058) are facts about the Sim tape (snapshot ages at the cut, captures in a window),
+  not about mortality or any real-world quantity. No M0 runtime path commits claims; only the seed does.
 - `GATE-ANCHOR-01` (`BD-032`) certifies strict pre-cutoff ordering (`accepted.hi() < cutoff_lower`), non-eligibility
   of the four descriptive fixtures (`early-release`, `delayed-pull`, `tampered-token`, `overlapping-interval`),
   host-date-only refusal (`239`), byte-level token tamper detection (`239`), real BD-031 anchor head / stale /
@@ -424,7 +438,7 @@
 ## Verbs and Gates
 
 - **Verbs:** None directly (library crate; surfaced by `fdcare-cli` `ledger head|verify|anchor`, `cas get|verify`,
-  `cert show` and `replay` in BD-058).
+  `cert show`, `replay`, `claim show|why|trace|absence`, `units show` and `time show` in BD-058).
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-LEDGER-01`, `GATE-ANCHOR-01`,
   `GATE-TAPE-01`, `GATE-SCORE-01`, `GATE-SCALAR-01`, `GATE-AS-RUN-01(a)`, `golden:formats-m0` (`xtask freeze-formats --check`).
 

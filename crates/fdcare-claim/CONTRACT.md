@@ -32,6 +32,15 @@
   - `LeafClaimInput`, `DerivedClaimInput`, `LeafEvidenceSource`,
   - `FmtClaim1Wire` (`FMT-CLAIM-1`, domain tag `FMT_CLAIM_1_DOMAIN = "fdcare:fmt-claim-1:v1\0"`; decodes only by
     re-deriving computed fields and verifying BLAKE3 digest, refusing caller-set fields with `238`).
+  - `Claim::decode_fmt_claim_1(body, &dyn ClaimDecodeContext)` (BD-058, `claim/codec.rs`): the bytes-to-Claim
+    decoder. It parses the canonical body strictly (bounded counts, strict tags, no trailing bytes; `238` naming
+    the field), resolves what the body only references through `ClaimDecodeContext` (leaf evidence source, parent
+    claims, transform `TransformSpec`, assignment records, human acts, walls; unresolved ->
+    `ClaimDecodeError::Unresolved`), and rebuilds the claim through `Claim::leaf` / `Claim::derive`. Any forged
+    evidence class, colour, state, confidentiality or id refuses `238` naming the field. `Projected`
+    representations and terminal-ended `ContractLife` supports are `NotInvertible`. A derived claim re-derives
+    only when its parents were derived in parent-id order: `derive` folds confidentiality in argument order and
+    the lineage join is commutative but not associative, while the body records parent ids sorted.
 - **Measurands & representations (`measurand`):**
   - `MeasurandFamily` (`World`, `Contract`, `Counterfactual`, `Requirement`, `Effect`, `Scenario`),
   - `InterventionalEstimand` (private derived `Identification`, constructed only via `InterventionalEstimand::new`;
@@ -122,6 +131,8 @@
 - Never equates `AbsenceClass::A0..A4` with zero (`209`), never attaches a price to `UuTerm` (`491`), never permits
   `Assertion` to corroborate (`205`), never turns observational differences into causal `Effect` (`498`), and never
   allows a `Scenario` overlay to overwrite or masquerade as a factual claim (`207`).
+- A decoded claim (BD-058) is only as good as the context that resolved its references: the decoder proves the
+  stored bytes re-derive under that context, not that the resolved source or parents are true.
 
 ## Stack Rows and Lifts
 

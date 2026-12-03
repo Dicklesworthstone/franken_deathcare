@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=37 verbs_digest=0ac1b28e8a5ddcf97e43098396997d70f0ec5f13d120e052062d73a9ae470d04)
+fdcare robot-docs examples (active_verbs=43 verbs_digest=3c4c3c4b10cdd35445461a38f4911ab217d7de5e879792359196b44bbe081b05)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -84,6 +84,27 @@ fdcare robot-docs examples (active_verbs=37 verbs_digest=0ac1b28e8a5ddcf97e43098
 [rules evaluate] Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
   $ fdcare rules evaluate --edition US-TX-PRENEED-2026-SYNTH --inputs abababababababababababababababababababababababababababababababab --world sim:W1 --json
   avoid: treating Synthetic or Assumed editions and passing KATs as independently verified law
+[claim show] Show a committed Claim, verified by re-derivation: value with unit, basis and vintage, class, colour, state, validity and provenance; --card gives range · class · flip margin.
+  $ fdcare claim show <id> --json
+  $ fdcare claim show <id> --card --json
+  $ fdcare claim show <id> --as-of <unix-seconds> --json
+  avoid: reading the value without its unit, basis and vintage; treating a decoded claim as current outside its validity box (200)
+[claim why] Explain a Claim: the weakest input, the rule that set its class, colour and state, its UU term and validity edge, and the cheapest move that would change it.
+  $ fdcare claim why <id> --json
+  avoid: reading the colour as a probability
+[claim trace] Trace a Claim through its parents to its sources (registries/sources.toml rows, document digests and licence lanes).
+  $ fdcare claim trace <id> --json
+  avoid: treating a listed source as corroboration of an Assertion (205)
+[claim absence] Show a none-found Claim's absence class: extent, q and q_min, decay, register events since the probe, and whether a negative update is admitted now.
+  $ fdcare claim absence <id> --json
+  $ fdcare claim absence <id> --as-of <unix-seconds> --json
+  avoid: reading A0 or A1 (not_observable) as absent
+[units show] Show a committed Claim's quantity kind (quantity, unit, basis, vintage), additivity and support, and which registered constants convert its unit.
+  $ fdcare units show <claim> --json
+  avoid: treating two quantities with different basis or vintage as one kind (101)
+[time show] Show a committed Claim's quad-temporal stamp (valid, collected, available, recorded), vintage and validity box, and whether it is available at the decision cut.
+  $ fdcare time show <claim> --json
+  avoid: using a record whose available time is after the decision time (108)
 [refclass list] List the registered REFCLASS- reference classes an epsilon UU term may cite, and whether epsilon is admissible.
   $ fdcare refclass list --json
   avoid: citing a REFCLASS id this list does not show; G-UU refuses it (491)

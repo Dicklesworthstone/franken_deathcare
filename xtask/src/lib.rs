@@ -19,6 +19,7 @@ pub mod formats;
 pub mod lab;
 pub mod lifts;
 pub mod m0_reads;
+pub mod m0_reads_claims;
 pub mod m0_reads_ref;
 pub mod parity;
 pub mod refusals;
