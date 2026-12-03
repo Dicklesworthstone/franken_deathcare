@@ -44,7 +44,7 @@ fn required_string<'a>(
         .ok_or_else(|| invalid("StatCan metadata is missing a required string field"))
 }
 
-fn parse_date(value: &str) -> Result<CivilDate, SnapshotRefusal> {
+pub(crate) fn parse_date(value: &str) -> Result<CivilDate, SnapshotRefusal> {
     let bytes = value.as_bytes();
     if bytes.len() != 10
         || bytes[4] != b'-'

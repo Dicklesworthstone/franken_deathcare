@@ -126,6 +126,34 @@
   while gate-eligible use refuses 234/exit 6 before any rows. Changed cube identity refuses 250; it cannot mutate
   this lane. This read-only command creates no capture, witness, forecast registration or scoreable epoch.
   Native CSV observations are not automatically converted into the distinct `aggregate-measurements-v1` format.
+- **Durable native StatCan captures (`statcan_capture`, BD-039):** `statcan-snapshot --root DIR --sources
+  REGISTRY --metadata WDS.json --data TABLE.csv --terms TERMS.txt --pop-vintage VINTAGE --terms-confirmed
+  --pii-stripped` validates the entire native batch before admitting an immutable `FMT-VINTAGE-1` V2 manifest.
+  Source `1.22` must be registered, admitted and T1. The capture clock comes from the running process; a future
+  publisher release refuses. The manifest carries `OperatorProvided`, `resolver = null`, the native cube-end and
+  release vintage, the source-clock freshness and an attribution obligation. The required population vintage is an
+  explicit operator declaration retained to satisfy the shared mortality-manifest guard; this adapter emits counts
+  and makes no population or rate claim. Missing terms confirmation refuses `260`; missing PII declaration refuses
+  `258`. Personal or credential data in the supplied source/metadata/terms refuse before publication.
+  Its existing `FMT-LINEAGE-1` node binds the exact CSV (`ValueSource`), WDS metadata (`Selection`), terms
+  (`Selection`) and source registry (`Selection`), in that order, with transform BLAKE3 of
+  `fdcare:statcan-native-capture:v1\0` and `NotDerived` ODbL class. All four inputs and the node remain in CAS.
+  This is a profile of existing formats, with no new persisted schema or alteration to the WONDER capture profile.
+  The store-wide `SnapshotAdmissionGuard` spans complete-source-history validation, CAS publication and admission.
+  Every retained native capture is reopened and authenticated before a new append or selected read. Corrupt or
+  symlinked inputs, source identity changes, duplicate vintages and terms drift refuse before new payload bytes are
+  published. Unrelated administrative registry edits do not invalidate earlier captures. History is bounded to
+  4,096 records / 8 MiB, with a 512 MiB replay budget; CSV, metadata, terms and registry bounds are respectively
+  64, 1, 1 and 2 MiB. Each append reserves its own future replay cost before admission.
+  `statcan-replay --root DIR --sources REGISTRY --manifest DIGEST --as-of YYYY-MM-DD [--gate-eligible]`
+  reopens retained inputs without accepting replacement interpretation files. An as-of date before the actual
+  capture date refuses `234`. Cube coverage remains current through day 45 and stale thereafter (read exit 4);
+  gate-eligible stale use refuses `234`/exit 6 without partial observation output. Reads do not rewrite manifest
+  freshness. `statcan-revisions --root DIR --sources REGISTRY --from DIGEST --to DIGEST` requires increasing
+  capture and source-release clocks and unchanged series support. It emits signed differences only for observed
+  pairs, preserving confidentiality, missingness and absent weeks outside arithmetic. Captures, replays and
+  comparisons create no witnesses, forecast registrations, forecast resolutions or scoreable epochs; live batch
+  and GATE-TAPE-01 completion claims remain separate.
 - **Other crossings:** EDGAR document extraction, Parquet/GeoParquet, routing and full lineage
   crossings remain unimplemented. They are not accepted by the aggregate adapter.
 - **Determinism class:** `Exact` canonical JSONL byte encoding and BLAKE3 crossing digests; external publisher bytes

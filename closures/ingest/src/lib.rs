@@ -18,6 +18,7 @@ pub mod mortality_capture;
 pub mod producer;
 pub mod snapshot;
 pub mod statcan;
+pub mod statcan_capture;
 pub mod wonder;
 
 /// `GATE-TAPE-01 (f)` planted snapshot faults, ingest stage (`BD-037`; `check-fault tape`).

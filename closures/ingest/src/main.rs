@@ -169,6 +169,9 @@ fn print_usage() {
            check-fault       tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]\n\
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
+           statcan-snapshot  --root DIR --sources REGISTRY --metadata WDS.json --data TABLE.csv --terms TERMS.txt --pop-vintage VINTAGE --terms-confirmed --pii-stripped\n\
+           statcan-replay    --root DIR --sources REGISTRY --manifest DIGEST --as-of YYYY-MM-DD [--gate-eligible]\n\
+           statcan-revisions --root DIR --sources REGISTRY --from DIGEST --to DIGEST\n\
            wonder-read       --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt\n\
            wonder-snapshot   --root DIR --sources REGISTRY --config META.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt --terms-confirmed --pii-stripped\n\
            wonder-revisions  --root DIR --sources REGISTRY --from MANIFEST_B3 --to MANIFEST_B3\n\
@@ -235,6 +238,9 @@ fn run(args: &[String]) -> i32 {
         "snapshot" => run_aggregate_snapshot(rest),
         "law-snapshot" => fdcare_ingest::law_source::run_cli(rest),
         "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
+        "statcan-snapshot" => fdcare_ingest::statcan_capture::run_snapshot_cli(rest),
+        "statcan-replay" => fdcare_ingest::statcan_capture::run_replay_cli(rest),
+        "statcan-revisions" => fdcare_ingest::statcan_capture::run_revisions_cli(rest),
         "wonder-read" => fdcare_ingest::wonder::run_cli(rest),
         "wonder-snapshot" => fdcare_ingest::mortality_capture::run_wonder_snapshot_cli(rest),
         "wonder-revisions" => fdcare_ingest::mortality_capture::run_wonder_revisions_cli(rest),
