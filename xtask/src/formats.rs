@@ -31,6 +31,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::e2e::log::{JsonValue, parse_json};
+use crate::stack::{
+    ClosureReceipt, ClosureWireVersion, FMT_CLOSURE_1_SCHEMA_SIGNATURE, RebuildAttestation,
+    RetrievalReceipt, SiblingTreeDigest,
+};
 use fdcare_core::acts::{HumanId, HumanRoleKey};
 use fdcare_core::ids::{Digest32, RoleId, Sha256, TenantId};
 use fdcare_core::registry::{TomlValue, canonical_digest, load_meta, parse_toml};
@@ -57,9 +61,9 @@ pub const FORMATS_GOLDENS_RELDIR: &str = "goldens/formats";
 /// Relative path to the `golden:formats-m0` manifest recording inputs and source digests.
 pub const FORMATS_MANIFEST_RELPATH: &str = "goldens/formats/manifest.toml";
 
-/// The 10 text/registry/JSONL M0 formats frozen directly (`BD-034`, `BD-055` `FMT-VERBS-1`,
-/// `BD-009` `FMT-VINTAGE-1` + `FMT-CROSS-1`, fdc-97uu `FMT-TERMS-1`; plus `FMT-ENV-1` frozen by
-/// `BD-054`).
+/// The 11 text/registry/JSONL M0 formats frozen directly (`BD-034`, `BD-055` `FMT-VERBS-1`,
+/// `BD-009` `FMT-VINTAGE-1` + `FMT-CROSS-1`, fdc-97uu `FMT-TERMS-1`, `BD-225` `FMT-CLOSURE-1`;
+/// plus `FMT-ENV-1` frozen by `BD-054` and `FMT-EVIDBUNDLE-1` frozen by `BD-227`).
 pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-STACK-1",
     "FMT-ALLOW-1",
@@ -71,6 +75,7 @@ pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-VINTAGE-1",
     "FMT-CROSS-1",
     "FMT-TERMS-1",
+    "FMT-CLOSURE-1",
 ];
 
 /// Binary-format crates where `serde` is unconditionally forbidden (`ADR-LEDGER-03`).
@@ -771,6 +776,11 @@ pub fn validate_text_format_payload(
     if format_id == "FMT-TERMS-1" {
         return TermsDocument::decode_with_compat(payload, allow_n_minus_1)
             .map(|(_, version)| version == TermsWireVersion::V0)
+            .map_err(|e| e.to_string());
+    }
+    if format_id == "FMT-CLOSURE-1" {
+        return ClosureReceipt::decode_with_compat(payload, allow_n_minus_1)
+            .map(|(_, version)| version == ClosureWireVersion::V0)
             .map_err(|e| e.to_string());
     }
     let doc = parse_toml(payload).map_err(|e| format!("TOML parse error: {e}"))?;
@@ -2562,18 +2572,269 @@ pub fn fmt_terms_1_golden_toml() -> Result<String, String> {
     Ok(out)
 }
 
+/// Path of the `FMT-CLOSURE-1` golden fixture.
+pub const FMT_CLOSURE_1_GOLDEN_RELPATH: &str = "goldens/formats/FMT-CLOSURE-1.golden.toml";
+
+/// The receipts `FMT-CLOSURE-1`'s valid golden vectors render: `(minimal, typical, boundary)`.
+pub fn fmt_closure_1_golden_receipts()
+-> Result<(ClosureReceipt, ClosureReceipt, ClosureReceipt), String> {
+    let min_out = Digest32::blake3(b"fdcare:formats:fmt-closure-1:minimal:output");
+    let minimal = ClosureReceipt {
+        row: "FD-AS-00".to_owned(),
+        source_tree: Digest32::blake3(b"fdcare:formats:fmt-closure-1:minimal:source"),
+        dependency_closure: Digest32::blake3(b"fdcare:formats:fmt-closure-1:minimal:deps"),
+        command_env: Digest32::blake3(b"fdcare:formats:fmt-closure-1:minimal:env"),
+        output: min_out,
+        sibling_trees: Vec::new(),
+        retrieval: RetrievalReceipt {
+            origin: "https://crates.io/crates/asupersync".to_owned(),
+            commit: "0000000000000000000000000000000000000001".to_owned(),
+            retrieved_by: "cargo-vendor-check".to_owned(),
+            retrieved_at: "2026-11-30T00:00:00Z".to_owned(),
+            remote_fetchable: true,
+            archive_blake3: Digest32::blake3(b"fdcare:formats:fmt-closure-1:minimal:archive"),
+        },
+        rebuilt_on: RebuildAttestation {
+            host: "vmi1152480".to_owned(),
+            os_arch: "x86_64-unknown-linux-gnu".to_owned(),
+            rebuilt_at: "2026-11-30T00:05:00Z".to_owned(),
+            clean_dir: true,
+            output_blake3: min_out,
+        },
+    };
+    let typ_out = Digest32::blake3(b"fdcare:formats:fmt-closure-1:typical:output");
+    let typical = ClosureReceipt {
+        row: "airlock-fdcare-ingest".to_owned(),
+        source_tree: Digest32::blake3(b"fdcare:formats:fmt-closure-1:typical:source"),
+        dependency_closure: Digest32::blake3(b"fdcare:formats:fmt-closure-1:typical:deps"),
+        command_env: Digest32::blake3(b"fdcare:formats:fmt-closure-1:typical:env"),
+        output: typ_out,
+        sibling_trees: vec![SiblingTreeDigest {
+            name: "crates/fdcare-core".to_owned(),
+            blake3: Digest32::blake3(b"fdcare:formats:fmt-closure-1:typical:sibling:fdcare-core"),
+        }],
+        retrieval: RetrievalReceipt {
+            origin: "https://github.com/Dicklesworthstone/franken_deathcare.git".to_owned(),
+            commit: "b6672c860c7988b465b743a13747d68bbe96f0c5".to_owned(),
+            retrieved_by: "airlock-rebuilder".to_owned(),
+            retrieved_at: "2026-12-03T23:54:04Z".to_owned(),
+            remote_fetchable: true,
+            archive_blake3: Digest32::blake3(b"fdcare:formats:fmt-closure-1:typical:archive"),
+        },
+        rebuilt_on: RebuildAttestation {
+            host: "vmi1152480".to_owned(),
+            os_arch: "x86_64-unknown-linux-gnu".to_owned(),
+            rebuilt_at: "2026-12-03T23:55:12Z".to_owned(),
+            clean_dir: true,
+            output_blake3: typ_out,
+        },
+    };
+    let bnd_out = Digest32::blake3(b"fdcare:formats:fmt-closure-1:boundary:output");
+    let boundary = ClosureReceipt {
+        row: "FD-FSIM-BIN".to_owned(),
+        source_tree: Digest32::blake3(b"fdcare:formats:fmt-closure-1:boundary:source"),
+        dependency_closure: Digest32::blake3(b"fdcare:formats:fmt-closure-1:boundary:deps"),
+        command_env: Digest32::blake3(b"fdcare:formats:fmt-closure-1:boundary:env"),
+        output: bnd_out,
+        sibling_trees: vec![
+            SiblingTreeDigest {
+                name: "crates/fdcare-core".to_owned(),
+                blake3: Digest32::blake3(b"fdcare:formats:fmt-closure-1:boundary:sib:a"),
+            },
+            SiblingTreeDigest {
+                name: "siblings/fs-det-math \"v1\" \\ résumé".to_owned(),
+                blake3: Digest32::blake3(b"fdcare:formats:fmt-closure-1:boundary:sib:b"),
+            },
+        ],
+        retrieval: RetrievalReceipt {
+            origin: "local-archive://owner/frankensim (P-9 local-only commit)".to_owned(),
+            commit: "abcdef0123456789abcdef0123456789abcdef01".to_owned(),
+            retrieved_by: "steward \"q\" \\ résumé".to_owned(),
+            retrieved_at: "2024-02-29T23:59:59Z".to_owned(),
+            remote_fetchable: false,
+            archive_blake3: Digest32::blake3(b"fdcare:formats:fmt-closure-1:boundary:archive"),
+        },
+        rebuilt_on: RebuildAttestation {
+            host: "clean-builder-02.internal".to_owned(),
+            os_arch: "aarch64-apple-darwin".to_owned(),
+            rebuilt_at: "2026-12-04T00:00:00Z".to_owned(),
+            clean_dir: true,
+            output_blake3: bnd_out,
+        },
+    };
+    for r in [&minimal, &typical, &boundary] {
+        r.validate().map_err(|e| e.to_string())?;
+    }
+    Ok((minimal, typical, boundary))
+}
+
+/// `FMT-CLOSURE-1`'s golden vectors (minimal, typical, boundary, N-1, plus 10 single-defect
+/// malformed vectors covering 529 rebuild mismatch/dirty dir, P-9 short commit, ordering, unknown
+/// keys, duplicate keys, uppercase hex, and N+1 version refusal).
+pub fn fmt_closure_1_golden_vectors() -> Result<Vec<TextGoldenVector>, String> {
+    let (minimal, typical, boundary) = fmt_closure_1_golden_receipts()?;
+    let min = minimal.to_canonical_toml();
+    let typ = typical.to_canonical_toml();
+    let bnd = boundary.to_canonical_toml();
+    let n_minus_1 = minimal.to_v0_toml_for_compat_test();
+    let mutate = |src: &str, from: &str, to: &str| -> Result<String, String> {
+        if from == to {
+            return Err(format!("FMT-CLOSURE-1 golden mutation is a no-op on {from:?}"));
+        }
+        if src.contains(from) {
+            Ok(src.replacen(from, to, 1))
+        } else {
+            Err(format!("FMT-CLOSURE-1 golden mutation target {from:?} absent"))
+        }
+    };
+    let min_out = minimal.output.to_hex();
+    let bad_out = Digest32::blake3(b"fdcare:formats:fmt-closure-1:rebuilt-mismatch").to_hex();
+    let sib_a = format!(
+        "{{ name = {}, blake3 = \"{}\" }}",
+        toml_basic_string(&boundary.sibling_trees[0].name),
+        boundary.sibling_trees[0].blake3.to_hex()
+    );
+    let sib_b = format!(
+        "{{ name = {}, blake3 = \"{}\" }}",
+        toml_basic_string(&boundary.sibling_trees[1].name),
+        boundary.sibling_trees[1].blake3.to_hex()
+    );
+    let bnd_sib_list = format!("[{sib_a}, {sib_b}]");
+    Ok(vec![
+        ("minimal", "minimal", true, min.clone(), "single closure row with empty sibling_trees"),
+        ("typical", "typical", true, typ, "airlock-fdcare-ingest closure binding fdcare-core sibling tree"),
+        ("boundary", "boundary", true, bnd.clone(), "multiple sibling trees with escaped/UTF-8 names, leap-day timestamp, remote_fetchable=false"),
+        ("n_minus_1", "n_minus_1", true, n_minus_1, "N-1 FMT-CLOSURE-0 header"),
+        (
+            "malformed_rebuild_mismatch_529",
+            "malformed",
+            false,
+            mutate(
+                &min,
+                &format!("output_blake3 = \"{min_out}\""),
+                &format!("output_blake3 = \"{bad_out}\""),
+            )?,
+            "rebuilt_on.output_blake3 disagrees with receipt.output (refuses 529)",
+        ),
+        (
+            "malformed_dirty_rebuild_529",
+            "malformed",
+            false,
+            mutate(&min, "clean_dir = true", "clean_dir = false")?,
+            "clean_dir = false violates ADR-SUB-08 clean-directory rebuild (refuses 529)",
+        ),
+        (
+            "malformed_short_commit_p9",
+            "malformed",
+            false,
+            mutate(&min, "commit = \"0000000000000000000000000000000000000001\"", "commit = \"0000001\"")?,
+            "short git commit SHA violates P-9 40-char pin rule (refuses 513)",
+        ),
+        (
+            "malformed_unsorted_siblings",
+            "malformed",
+            false,
+            mutate(&bnd, &bnd_sib_list, &format!("[{sib_b}, {sib_a}]"))?,
+            "sibling_trees out of ascending name order",
+        ),
+        (
+            "malformed_duplicate_sibling",
+            "malformed",
+            false,
+            mutate(&bnd, &bnd_sib_list, &format!("[{sib_a}, {sib_a}]"))?,
+            "duplicate sibling tree name",
+        ),
+        (
+            "malformed_unknown_key",
+            "malformed",
+            false,
+            mutate(&min, "row = ", "extra_key = \"nope\"\nrow = ")?,
+            "unknown key in [receipt]",
+        ),
+        (
+            "malformed_missing_key",
+            "malformed",
+            false,
+            mutate(&min, &format!("command_env = \"{}\"\n", minimal.command_env.to_hex()), "")?,
+            "command_env digest absent",
+        ),
+        (
+            "malformed_uppercase_hex",
+            "malformed",
+            false,
+            mutate(&min, &min_out, &min_out.to_ascii_uppercase())?,
+            "non-canonical uppercase hex digest",
+        ),
+        (
+            "malformed_duplicate_toml_key",
+            "malformed",
+            false,
+            mutate(&min, "row = ", "row = \"DUP\"\nrow = ")?,
+            "duplicate TOML key",
+        ),
+        (
+            "malformed_unknown_version",
+            "malformed",
+            false,
+            mutate(
+                &mutate(&min, "fdcare.closure/1", "fdcare.closure/2")?,
+                "\"FMT-CLOSURE-1\"",
+                "\"FMT-CLOSURE-2\"",
+            )?,
+            "N+1 version refused",
+        ),
+    ])
+}
+
+/// `FMT-CLOSURE-1`'s golden fixture text (the file at [`FMT_CLOSURE_1_GOLDEN_RELPATH`] must equal it).
+pub fn fmt_closure_1_golden_toml() -> Result<String, String> {
+    let vectors = fmt_closure_1_golden_vectors()?;
+    let schema_digest = Digest32::blake3(FMT_CLOSURE_1_SCHEMA_SIGNATURE.as_bytes()).to_hex();
+    let source_digest = vectors
+        .iter()
+        .find(|v| v.1 == "typical")
+        .map(|v| Digest32::blake3(v.3.as_bytes()).to_hex())
+        .ok_or_else(|| "FMT-CLOSURE-1 has no typical vector".to_owned())?;
+    let mut out = String::new();
+    out.push_str("# Frozen text-toml-strict format golden fixture (`golden:formats-m0`, ADR-LEDGER-03, BD-225).\n");
+    out.push_str("# Generated by `cargo run -p xtask -- freeze-formats --emit-golden FMT-CLOSURE-1` from the real\n");
+    out.push_str("# xtask::stack ClosureReceipt encoder; each malformed vector is its output with one defect.\n\n");
+    out.push_str("[format]\nid = \"FMT-CLOSURE-1\"\nowner_section = \"§29.5\"\nowning_bead = \"BD-225\"\n");
+    out.push_str("version = 1\nn_minus_1_version = 0\nkind = \"text_toml\"\n");
+    out.push_str("decoder_crate = \"xtask\"\ndecoder_module = \"xtask::stack\"\n");
+    out.push_str(&format!(
+        "schema_signature = {}\nschema_digest = \"{schema_digest}\"\nsource_digest = \"{source_digest}\"\nvector_count = {}\n",
+        toml_basic_string(FMT_CLOSURE_1_SCHEMA_SIGNATURE),
+        vectors.len()
+    ));
+    for (name, kind, expect_ok, payload, note) in &vectors {
+        let bytes = payload.as_bytes();
+        out.push_str(&format!(
+            "\n[[vector]]\nname = \"{name}\"\nkind = \"{kind}\"\nexpect_ok = {expect_ok}\nbyte_len = {}\nblake3 = \"{}\"\nhex = \"{}\"\nnote = {}\n",
+            bytes.len(),
+            Digest32::blake3(bytes).to_hex(),
+            bytes_to_hex(bytes),
+            toml_basic_string(note)
+        ));
+    }
+    Ok(out)
+}
+
 /// The golden fixture text for `format_id` from its live generator: a frozen binary bundle's
-/// `render_golden_toml`, or [`fmt_terms_1_golden_toml`].
+/// `render_golden_toml`, [`fmt_terms_1_golden_toml`], or [`fmt_closure_1_golden_toml`].
 pub fn render_format_golden(format_id: &str) -> Result<String, String> {
     if format_id == "FMT-TERMS-1" {
         return fmt_terms_1_golden_toml();
+    }
+    if format_id == "FMT-CLOSURE-1" {
+        return fmt_closure_1_golden_toml();
     }
     build_all_frozen_binary_bundles()?
         .iter()
         .find(|b| b.format_id == format_id)
         .map(FrozenFormatBundle::render_golden_toml)
         .ok_or_else(|| {
-            format!("no golden generator for '{format_id}' (frozen binary formats and FMT-TERMS-1)")
+            format!("no golden generator for '{format_id}' (frozen binary formats, FMT-TERMS-1, FMT-CLOSURE-1)")
         })
 }
 
@@ -3143,7 +3404,7 @@ mod tests {
             .expect("live repository must pass xtask freeze-formats --check");
         assert_eq!(report.total_formats, APPENDIX_K_FORMAT_IDS.len());
         assert_eq!(report.frozen_binary_formats, 13);
-        assert_eq!(report.frozen_text_formats, 12);
+        assert_eq!(report.frozen_text_formats, 13);
         assert_eq!(report.binary_fuzz_targets_verified, 13);
         assert!(report.scalar_fixtures_verified);
         assert_eq!(report.serde_free_binary_crates, BINARY_FORMAT_CRATES.len());
@@ -3172,10 +3433,11 @@ mod tests {
         let strict_err = check_frozen_formats(&root, &strict_opts)
             .expect_err("--strict-no-pending must reject pending M0 formats");
         assert_eq!(strict_err.rule, "formats.pending.strict_m0_exit");
-        // BD-009 froze FMT-VINTAGE-1/FMT-CROSS-1 and fdc-97uu froze BD-223's FMT-LINEAGE-1 and
-        // FMT-TERMS-1, so neither bead owns a pending M0 format; BD-040 (FMT-ISSUER-MIRROR-1) does.
+        // BD-009 froze FMT-VINTAGE-1/FMT-CROSS-1, fdc-97uu froze BD-223's FMT-LINEAGE-1 and
+        // FMT-TERMS-1, and BD-225's FMT-CLOSURE-1 is frozen; BD-040 (FMT-ISSUER-MIRROR-1) remains pending.
         assert!(strict_err.detail.contains("BD-040"));
         assert!(!strict_err.detail.contains("BD-223"));
+        assert!(!strict_err.detail.contains("BD-225"));
         assert!(!strict_err.detail.contains("BD-009"));
     }
 
@@ -3333,6 +3595,34 @@ mod tests {
             .expect("FMT-LINEAGE-1 golden");
         assert_eq!(lineage, render_format_golden("FMT-LINEAGE-1").expect("render"));
         assert!(lineage.contains("n_minus_1_version = \"none-initial-freeze\""));
+        let closure = fs::read_to_string(root.join(FMT_CLOSURE_1_GOLDEN_RELPATH))
+            .expect("FMT-CLOSURE-1 golden");
+        assert_eq!(
+            closure,
+            fmt_closure_1_golden_toml().expect("generate closure"),
+            "regenerate with `cargo run -p xtask -- freeze-formats --emit-golden FMT-CLOSURE-1`"
+        );
+    }
+
+    #[test]
+    fn unit_xtask_formats_closure_validator_reads_n_and_gated_n_minus_1() {
+        let (minimal, typical, boundary) = fmt_closure_1_golden_receipts().expect("receipts");
+        for rec in [&minimal, &typical, &boundary] {
+            let text = rec.to_canonical_toml();
+            assert_eq!(validate_text_format_payload("FMT-CLOSURE-1", &text, false), Ok(false));
+            assert_eq!(ClosureReceipt::decode_canonical(&text).as_ref(), Ok(rec));
+        }
+        let v0 = minimal.to_v0_toml_for_compat_test();
+        assert_eq!(validate_text_format_payload("FMT-CLOSURE-1", &v0, true), Ok(true));
+        assert!(validate_text_format_payload("FMT-CLOSURE-1", &v0, false).is_err());
+        let vectors = fmt_closure_1_golden_vectors().expect("vectors");
+        let mut malformed = 0usize;
+        for (name, _kind, expect_ok, payload, _note) in &vectors {
+            let res = validate_text_format_payload("FMT-CLOSURE-1", payload, true);
+            assert_eq!(res.is_ok(), *expect_ok, "{name}: {res:?}");
+            malformed += usize::from(!expect_ok);
+        }
+        assert_eq!(malformed, 10);
     }
 
     #[test]
@@ -3360,7 +3650,7 @@ mod tests {
     fn unit_xtask_formats_emit_golden_writes_absent_and_never_rewrites() {
         let sb = make_temp_sandbox("emit-golden");
         let args = |id: &str| vec!["--emit-golden".to_owned(), id.to_owned()];
-        for id in ["FMT-TERMS-1", "FMT-LINEAGE-1"] {
+        for id in ["FMT-TERMS-1", "FMT-LINEAGE-1", "FMT-CLOSURE-1"] {
             let (code, out, err) = execute_freeze_formats_subcommand(&args(id), &sb);
             assert_eq!(code, 0, "{err}");
             let wrote = format!("freeze-formats: wrote goldens/formats/{id}.golden.toml (blake3=");

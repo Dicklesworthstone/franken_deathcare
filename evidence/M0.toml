@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 4
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "91b1dfa23ec303f505d8bd0ca968bab5cf62e8df1886fecd57ba25f78df8eebc"
+digest = "ba5d2f79694b848fe0462a48cddf66b4164dcfd5fca943995a4d6430f9e88ac1"
 
 [[file]]
 path = "Cargo.lock"
@@ -299,6 +299,11 @@ kind = "record"
 blake3 = "a01ab62a454b45eee593a8c09377f6b4ca491dfd237efd40b269e994d279a511"
 
 [[file]]
+path = "gate_records/GATE-TOOLCHAIN-01.toml"
+kind = "record"
+blake3 = "1cf116a0ddff0d7dd39c31d8b6151969b747d2348165a055a8eec1c7974c5d0f"
+
+[[file]]
 path = "gate_records/GATE-UNIT-01.toml"
 kind = "record"
 blake3 = "79ac46a622d8a786d1b9d35bd8e90eca40dd3e9d1a247cdc3b04a8bb63bcc4a4"
@@ -306,7 +311,7 @@ blake3 = "79ac46a622d8a786d1b9d35bd8e90eca40dd3e9d1a247cdc3b04a8bb63bcc4a4"
 [[file]]
 path = "goldens/formats/manifest.toml"
 kind = "schema"
-blake3 = "8aa60f4f1cf8e07fe12993ed4710af626cd3ecdd0801ee1886bfb224594e6143"
+blake3 = "0d353a1df4919bf39c774c5f6dbf1109aa92dbd356bb585e601cdb532604d0ee"
 
 [[file]]
 path = "planning/plan_parts/P7_lead.md"
@@ -321,7 +326,7 @@ blake3 = "44908f9e63d82cf7a868d84b0af4477b82408974494dc054a6a5c8694bdc17cb"
 [[file]]
 path = "registries/formats.toml"
 kind = "schema"
-blake3 = "e921d7639f1df835889e9c2e9732d9a1ae7f06ed53d87c869d564ba7ce298ff9"
+blake3 = "3d07c5e92330179461ae1ad24f62ceb37375aac21a06c58e2c77733710ea9991"
 
 [[file]]
 path = "registries/kernels.toml"
@@ -610,6 +615,13 @@ command_blake3 = "d52ed72e28154d2276dcdb3248156eea257e6b67c8ee01e229b2e48f409271
 log_path = "target/test-logs/time-clocks.jsonl"
 
 [[script]]
+record = "GATE-TOOLCHAIN-01"
+path = "gate_records/GATE-TOOLCHAIN-01.toml"
+command = "cargo check -j 1 --workspace --all-targets && cargo +1.100.0 check -j 1 -p fdcare-core && cargo check -j 1 --manifest-path closures/ingest/Cargo.toml --all-targets"
+command_blake3 = "4dda07164d57efd3eff5e5f403a495956bb6ec3d9a9e38e369bedacff235956d"
+log_path = "target/test-logs/toolchain-01.jsonl"
+
+[[script]]
 record = "GATE-UNIT-01"
 path = "gate_records/GATE-UNIT-01.toml"
 command = "cargo test -j 1 -p fdcare-core --test units_money_gate && cargo test -j 1 -p fdcare-ledger --lib scalar::tests"
@@ -622,6 +634,7 @@ criterion = "Every gate in the table passes with a record."
 evidence = [
     "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a",
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
+    "1cf116a0ddff0d7dd39c31d8b6151969b747d2348165a055a8eec1c7974c5d0f",
     "1f21a5102781b7b9d6dd7d18c148d34cb99464ee3d1e9b30edb9e53678aafedd",
     "25a32e88fc6a4fd1690ed353639986afc18157c7de12d667cd8b13d113abc32c",
     "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
@@ -655,7 +668,6 @@ evidence = [
     "f1a73bd17083030a4944344effd40076ee8e677708f10527c702248a0a768284",
 ]
 missing = [
-    "GATE-TOOLCHAIN-01: no M0 record in gate_records/ (§39.2 gate table)",
     "GATE-TAPE-01: gate_records/GATE-TAPE-01-f.toml leaves clauses a, b, c, d, e, g open",
     "GATE-TAPE-01: gate_records/GATE-TAPE-01.toml leaves clauses b, c, g open",
     "GATE-DATA-02: no M0 record in gate_records/ (§39.2 gate table)",
@@ -669,15 +681,14 @@ missing = [
 id = "EXIT-M0-2"
 criterion = "The §12.4 formats are frozen with golden vectors (ADR-LEDGER-03)."
 evidence = [
-    "8aa60f4f1cf8e07fe12993ed4710af626cd3ecdd0801ee1886bfb224594e6143",
-    "e921d7639f1df835889e9c2e9732d9a1ae7f06ed53d87c869d564ba7ce298ff9",
+    "0d353a1df4919bf39c774c5f6dbf1109aa92dbd356bb585e601cdb532604d0ee",
+    "3d07c5e92330179461ae1ad24f62ceb37375aac21a06c58e2c77733710ea9991",
 ]
 missing = [
     "FMT-ISSUER-MIRROR-1: freeze_status pending in registries/formats.toml (owning bead BD-040)",
     "FMT-ASSETBASE-CORE-1: freeze_status pending in registries/formats.toml (owning bead BD-043)",
     "FMT-ASSETBASE-ODBL-1: freeze_status pending in registries/formats.toml (owning bead BD-043)",
     "FMT-ATLAS-2: freeze_status pending in registries/formats.toml (owning bead BD-044)",
-    "FMT-CLOSURE-1: freeze_status pending in registries/formats.toml (owning bead BD-225)",
     "FMT-TRUSTBASE-1: freeze_status pending in registries/formats.toml (owning bead BD-064)",
 ]
 

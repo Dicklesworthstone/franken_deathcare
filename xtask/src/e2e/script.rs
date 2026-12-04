@@ -3035,7 +3035,7 @@ pub fn formats_freeze_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/command", JsonValue::str("freeze-formats")))
         .and_then(|e| e.with_json_path("/total_formats", JsonValue::Int(63)))
         .and_then(|e| e.with_json_path("/frozen_binary_formats", JsonValue::Int(13)))
-        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(13)))
         .and_then(|e| e.with_json_path("/binary_fuzz_targets_verified", JsonValue::Int(13)))
         .and_then(|e| e.with_json_path("/scalar_fixtures_verified", JsonValue::Bool(true)))
         .expect("formats-freeze clean expectation");

@@ -1,0 +1,14 @@
+# Gate record for GATE-TOOLCHAIN-01 (plan §29.5, §29.9, §34.3, §39.2; BD-002).
+
+[gate]
+id = "GATE-TOOLCHAIN-01"
+version = 1
+milestone = "M0"
+owner = "§29.9"
+bead = "fdc-program-upi.1.1"
+effect = "Blocks"
+outcome = "Passed"
+command = "cargo check -j 1 --workspace --all-targets && cargo +1.100.0 check -j 1 -p fdcare-core && cargo check -j 1 --manifest-path closures/ingest/Cargo.toml --all-targets"
+log_path = "target/test-logs/toolchain-01.jsonl"
+arithmetic = "checks_passed=3/3; nightly_workspace_all_targets=ok (FD-RUST-00 nightly-2026-08-31, 148 crates incl. all 10 M0 main crates + tests/bins, worker=vmi1149989, job=j-30137924515266860); stable_1_100_s0_fdcare_core=ok (rustc 1.100.0-x86_64-unknown-linux-gnu, 1 crate, 0 external deps, worker=vmi1149989, job=j-30137924515266839); ingest_closure_all_targets=ok (closures/ingest/Cargo.toml excluded workspace, 190 crates, worker=vmi1167313)"
+licenses = "Compilation and type-check receipt across all 10 M0 main workspace crates and targets on FD-RUST-00 (nightly-2026-08-31), S0 fdcare-core on stable 1.100.0 with zero external dependencies, and the excluded closures/ingest workspace via rch remote offload. Does not substitute for runtime, behavioral, or cryptographic test gates."

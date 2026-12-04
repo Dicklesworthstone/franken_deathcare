@@ -45,6 +45,13 @@ fn at<'a>(value: &'a JsonValue, path: &[&str]) -> Option<&'a JsonValue> {
 }
 
 fn validate_bin_stem(bin: &Path, expected_stem: &str) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(bin)
+        .map_err(|_| format!("{expected_stem} binary path is unreadable"))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!(
+            "refusing to invoke symlink or non-file {expected_stem} binary path"
+        ));
+    }
     let resolved = bin
         .canonicalize()
         .map_err(|e| format!("canonicalize {expected_stem} binary: {e}"))?;

@@ -160,8 +160,21 @@ fn seed_fixtures(dir: &Path, repo_root: &Path) -> Result<(i32, String, String), 
     ))
 }
 
+fn validate_ingest_bin(bin: &Path) -> Result<std::path::PathBuf, String> {
+    let meta = fs::symlink_metadata(bin).map_err(|_| "fdcare-ingest binary path is unreadable")?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("refusing to invoke symlink or non-file fdcare-ingest binary path".into());
+    }
+    let resolved = bin.canonicalize().map_err(err)?;
+    if resolved.file_stem().and_then(|s| s.to_str()) != Some("fdcare-ingest") {
+        return Err("refusing to invoke non-fdcare-ingest binary path".into());
+    }
+    Ok(resolved)
+}
+
 fn invoke_ingest(bin: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
-    let out = Command::new(bin)
+    let resolved = validate_ingest_bin(bin)?;
+    let out = Command::new(&resolved)
         .env_clear()
         .args(args)
         .output()

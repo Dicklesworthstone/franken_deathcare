@@ -3694,6 +3694,585 @@ fn copy_dir_shallow_skip_target(src: &Path, dst: &Path) {
 }
 
 // ============================================================================
+// FMT-CLOSURE-1: ClosureReceipt strict TOML codec (§29.5, App. H.24, ADR-SUB-08)
+// ============================================================================
+
+/// `[meta].schema` of frozen `FMT-CLOSURE-1`.
+pub const FMT_CLOSURE_1_SCHEMA: &str = "fdcare.closure/1";
+/// `[meta].format` of frozen `FMT-CLOSURE-1`.
+pub const FMT_CLOSURE_1_FORMAT: &str = "FMT-CLOSURE-1";
+/// `[meta].schema` of the `N−1` compatibility header.
+pub const FMT_CLOSURE_0_SCHEMA: &str = "fdcare.closure/0";
+/// `[meta].format` of the `N−1` compatibility header.
+pub const FMT_CLOSURE_0_FORMAT: &str = "FMT-CLOSURE-0";
+/// Domain separation prefix for [`ClosureReceipt::canonical_digest`].
+pub const FMT_CLOSURE_1_DOMAIN: &[u8] = b"fdcare:closure-receipt:v1\0";
+/// Maximum byte length accepted for text fields in `FMT-CLOSURE-1`.
+pub const MAX_CLOSURE_FIELD_LEN: usize = 256;
+
+/// Frozen schema signature of `FMT-CLOSURE-1`; its BLAKE3 is `registries/formats.toml`'s `schema_digest`.
+pub const FMT_CLOSURE_1_SCHEMA_SIGNATURE: &str = "FMT-CLOSURE-1|v1|text-toml-strict|schema=fdcare.closure/1\
+|meta=schema,format|receipt=row,source_tree,dependency_closure,command_env,output,sibling_trees\
+|sibling=name,blake3|retrieval=origin,commit,retrieved_by,retrieved_at,remote_fetchable,archive_blake3\
+|rebuilt_on=host,os_arch,rebuilt_at,clean_dir,output_blake3\
+|invariant=rebuilt_on.clean_dir==true&&rebuilt_on.output_blake3==receipt.output(529)\
+|order=sibling_trees strictly ascending by name";
+
+/// Wire version decoded from a `FMT-CLOSURE-1` / `FMT-CLOSURE-0` document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClosureWireVersion {
+    V1,
+    V0,
+}
+
+/// One path-based sibling source tree bound into a [`ClosureReceipt`] (§29.5, App. H.24).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SiblingTreeDigest {
+    pub name: String,
+    pub blake3: Digest32,
+}
+
+/// P-9 source-availability receipt bound into a [`ClosureReceipt`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetrievalReceipt {
+    pub origin: String,
+    pub commit: String,
+    pub retrieved_by: String,
+    pub retrieved_at: String,
+    pub remote_fetchable: bool,
+    pub archive_blake3: Digest32,
+}
+
+/// Clean-directory rebuild attestation bound into a [`ClosureReceipt`] (`ADR-SUB-08`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebuildAttestation {
+    pub host: String,
+    pub os_arch: String,
+    pub rebuilt_at: String,
+    pub clean_dir: bool,
+    pub output_blake3: Digest32,
+}
+
+/// Structured error returned by `FMT-CLOSURE-1` decoding and verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosureReceiptError {
+    pub code: &'static str,
+    pub exit_code: i32,
+    pub fix: &'static str,
+    pub detail: String,
+}
+
+impl ClosureReceiptError {
+    fn contract(detail: impl Into<String>) -> Self {
+        Self {
+            code: "FDCARE-REF-526",
+            exit_code: 8,
+            fix: "xtask freeze-formats --check",
+            detail: detail.into(),
+        }
+    }
+
+    fn pin_drift(detail: impl Into<String>) -> Self {
+        Self {
+            code: "FDCARE-REF-513",
+            exit_code: 6,
+            fix: "xtask stack drift",
+            detail: detail.into(),
+        }
+    }
+
+    fn not_reproducible(detail: impl Into<String>) -> Self {
+        Self {
+            code: "FDCARE-REF-529",
+            exit_code: 8,
+            fix: "archive the gap",
+            detail: detail.into(),
+        }
+    }
+}
+
+impl fmt::Display for ClosureReceiptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} (exit {}): {} [fix: {}]",
+            self.code, self.exit_code, self.detail, self.fix
+        )
+    }
+}
+
+/// `FMT-CLOSURE-1` (`ClosureReceipt`, §29.5, App. H.24, `ADR-SUB-08`): binds the four closure
+/// digests (`source_tree`, `dependency_closure`, `command_env`, `output`), reached sibling trees,
+/// the P-9 `retrieval` source-availability receipt, and the clean-rebuild `rebuilt_on` attestation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosureReceipt {
+    pub row: String,
+    pub source_tree: Digest32,
+    pub dependency_closure: Digest32,
+    pub command_env: Digest32,
+    pub output: Digest32,
+    pub sibling_trees: Vec<SiblingTreeDigest>,
+    pub retrieval: RetrievalReceipt,
+    pub rebuilt_on: RebuildAttestation,
+}
+
+fn is_lower_hex_len(raw: &str, expected_len: usize) -> bool {
+    raw.len() == expected_len
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn validate_closure_text_field(
+    field: &str,
+    val: &str,
+    max_len: usize,
+) -> Result<(), ClosureReceiptError> {
+    if val.trim().is_empty() || val != val.trim() {
+        return Err(ClosureReceiptError::contract(format!(
+            "FMT-CLOSURE-1 field '{field}' must be non-empty without leading/trailing whitespace"
+        )));
+    }
+    if val.len() > max_len {
+        return Err(ClosureReceiptError::contract(format!(
+            "FMT-CLOSURE-1 field '{field}' exceeds {max_len} bytes ({})",
+            val.len()
+        )));
+    }
+    if val.chars().any(char::is_control) {
+        return Err(ClosureReceiptError::contract(format!(
+            "FMT-CLOSURE-1 field '{field}' must not contain control characters"
+        )));
+    }
+    Ok(())
+}
+
+fn is_valid_utc_timestamp(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    if b.len() != 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+        || b[19] != b'Z'
+    {
+        return false;
+    }
+    let digit_positions = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18];
+    if !digit_positions.iter().all(|&i| b[i].is_ascii_digit()) {
+        return false;
+    }
+    let (Ok(year), Ok(month), Ok(day), Ok(hour), Ok(min), Ok(sec)) = (
+        raw[0..4].parse::<u32>(),
+        raw[5..7].parse::<u32>(),
+        raw[8..10].parse::<u32>(),
+        raw[11..13].parse::<u32>(),
+        raw[14..16].parse::<u32>(),
+        raw[17..19].parse::<u32>(),
+    ) else {
+        return false;
+    };
+    if !(1970..=2100).contains(&year)
+        || !(1..=12).contains(&month)
+        || day == 0
+        || hour > 23
+        || min > 59
+        || sec > 59
+    {
+        return false;
+    }
+    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    day <= max_day
+}
+
+fn escape_closure_toml_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn check_allowed_toml_keys(
+    section: &str,
+    tbl: &BTreeMap<String, fdcare_core::registry::TomlValue>,
+    allowed: &[&str],
+) -> Result<(), ClosureReceiptError> {
+    for k in tbl.keys() {
+        if !allowed.contains(&k.as_str()) {
+            return Err(ClosureReceiptError::contract(format!(
+                "FMT-CLOSURE-1 unexpected key '{k}' in {section}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn req_core_str<'a>(
+    section: &str,
+    tbl: &'a BTreeMap<String, fdcare_core::registry::TomlValue>,
+    key: &str,
+) -> Result<&'a str, ClosureReceiptError> {
+    tbl.get(key)
+        .and_then(fdcare_core::registry::TomlValue::as_str)
+        .ok_or_else(|| {
+            ClosureReceiptError::contract(format!(
+                "FMT-CLOSURE-1 missing or non-string '{section}.{key}'"
+            ))
+        })
+}
+
+fn req_core_bool(
+    section: &str,
+    tbl: &BTreeMap<String, fdcare_core::registry::TomlValue>,
+    key: &str,
+) -> Result<bool, ClosureReceiptError> {
+    tbl.get(key)
+        .and_then(fdcare_core::registry::TomlValue::as_bool)
+        .ok_or_else(|| {
+            ClosureReceiptError::contract(format!(
+                "FMT-CLOSURE-1 missing or non-bool '{section}.{key}'"
+            ))
+        })
+}
+
+fn req_core_digest32(
+    section: &str,
+    tbl: &BTreeMap<String, fdcare_core::registry::TomlValue>,
+    key: &str,
+) -> Result<Digest32, ClosureReceiptError> {
+    let raw = req_core_str(section, tbl, key)?;
+    if !is_lower_hex_len(raw, 64) {
+        return Err(ClosureReceiptError::contract(format!(
+            "FMT-CLOSURE-1 '{section}.{key}' must be 64 lowercase hex characters, got '{raw}'"
+        )));
+    }
+    Digest32::from_hex(raw).map_err(|e| {
+        ClosureReceiptError::contract(format!("FMT-CLOSURE-1 invalid digest '{section}.{key}': {e}"))
+    })
+}
+
+impl ClosureReceipt {
+    /// Validate every `FMT-CLOSURE-1` structural, P-9, canonical-ordering, and reproducibility
+    /// (`FDCARE-REF-529`) invariant.
+    pub fn validate(&self) -> Result<(), ClosureReceiptError> {
+        validate_closure_text_field("receipt.row", &self.row, 128)?;
+        validate_closure_text_field("retrieval.origin", &self.retrieval.origin, MAX_CLOSURE_FIELD_LEN)?;
+        if !is_lower_hex_len(&self.retrieval.commit, 40) {
+            return Err(ClosureReceiptError::pin_drift(format!(
+                "FMT-CLOSURE-1 retrieval.commit must be a full 40-char lowercase git commit id (P-9), got '{}'",
+                self.retrieval.commit
+            )));
+        }
+        validate_closure_text_field("retrieval.retrieved_by", &self.retrieval.retrieved_by, 128)?;
+        if !is_valid_utc_timestamp(&self.retrieval.retrieved_at) {
+            return Err(ClosureReceiptError::contract(format!(
+                "FMT-CLOSURE-1 retrieval.retrieved_at must be ISO-8601 UTC YYYY-MM-DDTHH:MM:SSZ, got '{}'",
+                self.retrieval.retrieved_at
+            )));
+        }
+        validate_closure_text_field("rebuilt_on.host", &self.rebuilt_on.host, 128)?;
+        validate_closure_text_field("rebuilt_on.os_arch", &self.rebuilt_on.os_arch, 64)?;
+        if !is_valid_utc_timestamp(&self.rebuilt_on.rebuilt_at) {
+            return Err(ClosureReceiptError::contract(format!(
+                "FMT-CLOSURE-1 rebuilt_on.rebuilt_at must be ISO-8601 UTC YYYY-MM-DDTHH:MM:SSZ, got '{}'",
+                self.rebuilt_on.rebuilt_at
+            )));
+        }
+        if self.rebuilt_on.rebuilt_at < self.retrieval.retrieved_at {
+            return Err(ClosureReceiptError::contract(format!(
+                "FMT-CLOSURE-1 rebuilt_on.rebuilt_at '{}' precedes retrieval.retrieved_at '{}'",
+                self.rebuilt_on.rebuilt_at, self.retrieval.retrieved_at
+            )));
+        }
+        let mut prev_name: Option<&str> = None;
+        for sib in &self.sibling_trees {
+            validate_closure_text_field("receipt.sibling_trees.name", &sib.name, 128)?;
+            if let Some(prev) = prev_name
+                && sib.name.as_str() <= prev
+            {
+                return Err(ClosureReceiptError::contract(format!(
+                    "FMT-CLOSURE-1 sibling_trees must be strictly ascending with unique names ('{}' after '{prev}')",
+                    sib.name
+                )));
+            }
+            prev_name = Some(sib.name.as_str());
+        }
+        if !self.rebuilt_on.clean_dir {
+            return Err(ClosureReceiptError::not_reproducible(format!(
+                "closure row '{}' was not rebuilt in a clean directory (ADR-SUB-08)",
+                self.row
+            )));
+        }
+        self.verify_rebuild_output(self.rebuilt_on.output_blake3)
+    }
+
+    /// Verify a clean rebuild produced bit-for-bit identical output (`FDCARE-REF-529`, exit `8`).
+    pub fn verify_rebuild_output(&self, rebuilt_output: Digest32) -> Result<(), ClosureReceiptError> {
+        if rebuilt_output != self.output {
+            return Err(ClosureReceiptError::not_reproducible(format!(
+                "closure row '{}' rebuild output mismatch: expected={}, rebuilt={}",
+                self.row,
+                self.output.to_hex(),
+                rebuilt_output.to_hex()
+            )));
+        }
+        Ok(())
+    }
+
+    fn render_toml(&self, schema: &str, format: &str) -> String {
+        let siblings = if self.sibling_trees.is_empty() {
+            "[]".to_owned()
+        } else {
+            let items: Vec<String> = self
+                .sibling_trees
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{{ name = {}, blake3 = \"{}\" }}",
+                        escape_closure_toml_str(&s.name),
+                        s.blake3.to_hex()
+                    )
+                })
+                .collect();
+            format!("[{}]", items.join(", "))
+        };
+        format!(
+            "[meta]\n\
+             schema = \"{schema}\"\n\
+             format = \"{format}\"\n\
+             \n\
+             [receipt]\n\
+             row = {}\n\
+             source_tree = \"{}\"\n\
+             dependency_closure = \"{}\"\n\
+             command_env = \"{}\"\n\
+             output = \"{}\"\n\
+             sibling_trees = {siblings}\n\
+             \n\
+             [retrieval]\n\
+             origin = {}\n\
+             commit = {}\n\
+             retrieved_by = {}\n\
+             retrieved_at = {}\n\
+             remote_fetchable = {}\n\
+             archive_blake3 = \"{}\"\n\
+             \n\
+             [rebuilt_on]\n\
+             host = {}\n\
+             os_arch = {}\n\
+             rebuilt_at = {}\n\
+             clean_dir = {}\n\
+             output_blake3 = \"{}\"\n",
+            escape_closure_toml_str(&self.row),
+            self.source_tree.to_hex(),
+            self.dependency_closure.to_hex(),
+            self.command_env.to_hex(),
+            self.output.to_hex(),
+            escape_closure_toml_str(&self.retrieval.origin),
+            escape_closure_toml_str(&self.retrieval.commit),
+            escape_closure_toml_str(&self.retrieval.retrieved_by),
+            escape_closure_toml_str(&self.retrieval.retrieved_at),
+            self.retrieval.remote_fetchable,
+            self.retrieval.archive_blake3.to_hex(),
+            escape_closure_toml_str(&self.rebuilt_on.host),
+            escape_closure_toml_str(&self.rebuilt_on.os_arch),
+            escape_closure_toml_str(&self.rebuilt_on.rebuilt_at),
+            self.rebuilt_on.clean_dir,
+            self.rebuilt_on.output_blake3.to_hex(),
+        )
+    }
+
+    /// Canonical `FMT-CLOSURE-1` TOML serialization (deterministic, bit-stable).
+    #[must_use]
+    pub fn to_canonical_toml(&self) -> String {
+        self.render_toml(FMT_CLOSURE_1_SCHEMA, FMT_CLOSURE_1_FORMAT)
+    }
+
+    /// `N−1` compatibility (`FMT-CLOSURE-0`) TOML rendering for golden/reader testing.
+    #[must_use]
+    pub fn to_v0_toml_for_compat_test(&self) -> String {
+        self.render_toml(FMT_CLOSURE_0_SCHEMA, FMT_CLOSURE_0_FORMAT)
+    }
+
+    /// Domain-separated canonical BLAKE3 digest of this `ClosureReceipt` (§32.4
+    /// `CrossingContract.producer`, §29.12 `BoundaryContract.closure`).
+    #[must_use]
+    pub fn canonical_digest(&self) -> Digest32 {
+        let body = self.to_canonical_toml();
+        let mut preimage = Vec::with_capacity(FMT_CLOSURE_1_DOMAIN.len() + body.len());
+        preimage.extend_from_slice(FMT_CLOSURE_1_DOMAIN);
+        preimage.extend_from_slice(body.as_bytes());
+        Digest32::blake3(&preimage)
+    }
+
+    /// Strictly decode a `FMT-CLOSURE-1` document (refuses `N−1`).
+    pub fn decode_canonical(raw: &str) -> Result<Self, ClosureReceiptError> {
+        let (receipt, _) = Self::decode_with_compat(raw, false)?;
+        Ok(receipt)
+    }
+
+    /// Strictly decode a `FMT-CLOSURE-1` document, optionally accepting `N−1` (`FMT-CLOSURE-0`).
+    pub fn decode_with_compat(
+        raw: &str,
+        allow_n_minus_1: bool,
+    ) -> Result<(Self, ClosureWireVersion), ClosureReceiptError> {
+        let doc = fdcare_core::registry::parse_toml(raw).map_err(|e| {
+            ClosureReceiptError::contract(format!("FMT-CLOSURE-1 TOML parse error: {e}"))
+        })?;
+        check_allowed_toml_keys(
+            "root",
+            &doc.root,
+            &["meta", "receipt", "retrieval", "rebuilt_on"],
+        )?;
+
+        let meta = doc
+            .root
+            .get("meta")
+            .and_then(fdcare_core::registry::TomlValue::as_table)
+            .ok_or_else(|| ClosureReceiptError::contract("FMT-CLOSURE-1 missing [meta] table"))?;
+        check_allowed_toml_keys("[meta]", meta, &["schema", "format"])?;
+        let schema = req_core_str("[meta]", meta, "schema")?;
+        let format = req_core_str("[meta]", meta, "format")?;
+        let version = match (schema, format) {
+            (FMT_CLOSURE_1_SCHEMA, FMT_CLOSURE_1_FORMAT) => ClosureWireVersion::V1,
+            (FMT_CLOSURE_0_SCHEMA, FMT_CLOSURE_0_FORMAT) if allow_n_minus_1 => {
+                ClosureWireVersion::V0
+            }
+            _ => {
+                return Err(ClosureReceiptError::contract(format!(
+                    "FMT-CLOSURE-1 unsupported [meta] schema='{schema}' format='{format}' (allow_n_minus_1={allow_n_minus_1})"
+                )));
+            }
+        };
+
+        let rec = doc
+            .root
+            .get("receipt")
+            .and_then(fdcare_core::registry::TomlValue::as_table)
+            .ok_or_else(|| ClosureReceiptError::contract("FMT-CLOSURE-1 missing [receipt] table"))?;
+        check_allowed_toml_keys(
+            "[receipt]",
+            rec,
+            &[
+                "row",
+                "source_tree",
+                "dependency_closure",
+                "command_env",
+                "output",
+                "sibling_trees",
+            ],
+        )?;
+        let row = req_core_str("[receipt]", rec, "row")?.to_owned();
+        let source_tree = req_core_digest32("[receipt]", rec, "source_tree")?;
+        let dependency_closure = req_core_digest32("[receipt]", rec, "dependency_closure")?;
+        let command_env = req_core_digest32("[receipt]", rec, "command_env")?;
+        let output = req_core_digest32("[receipt]", rec, "output")?;
+        let sib_arr = rec
+            .get("sibling_trees")
+            .and_then(fdcare_core::registry::TomlValue::as_array)
+            .ok_or_else(|| {
+                ClosureReceiptError::contract("FMT-CLOSURE-1 missing or non-array [receipt].sibling_trees")
+            })?;
+        let mut sibling_trees = Vec::with_capacity(sib_arr.len());
+        for (idx, item) in sib_arr.iter().enumerate() {
+            let tbl = item.as_table().ok_or_else(|| {
+                ClosureReceiptError::contract(format!(
+                    "FMT-CLOSURE-1 [receipt].sibling_trees[{idx}] must be an inline table"
+                ))
+            })?;
+            let sec = format!("[receipt].sibling_trees[{idx}]");
+            check_allowed_toml_keys(&sec, tbl, &["name", "blake3"])?;
+            let name = req_core_str(&sec, tbl, "name")?.to_owned();
+            let blake3 = req_core_digest32(&sec, tbl, "blake3")?;
+            sibling_trees.push(SiblingTreeDigest { name, blake3 });
+        }
+
+        let ret = doc
+            .root
+            .get("retrieval")
+            .and_then(fdcare_core::registry::TomlValue::as_table)
+            .ok_or_else(|| {
+                ClosureReceiptError::contract("FMT-CLOSURE-1 missing [retrieval] table")
+            })?;
+        check_allowed_toml_keys(
+            "[retrieval]",
+            ret,
+            &[
+                "origin",
+                "commit",
+                "retrieved_by",
+                "retrieved_at",
+                "remote_fetchable",
+                "archive_blake3",
+            ],
+        )?;
+        let retrieval = RetrievalReceipt {
+            origin: req_core_str("[retrieval]", ret, "origin")?.to_owned(),
+            commit: req_core_str("[retrieval]", ret, "commit")?.to_owned(),
+            retrieved_by: req_core_str("[retrieval]", ret, "retrieved_by")?.to_owned(),
+            retrieved_at: req_core_str("[retrieval]", ret, "retrieved_at")?.to_owned(),
+            remote_fetchable: req_core_bool("[retrieval]", ret, "remote_fetchable")?,
+            archive_blake3: req_core_digest32("[retrieval]", ret, "archive_blake3")?,
+        };
+
+        let reb = doc
+            .root
+            .get("rebuilt_on")
+            .and_then(fdcare_core::registry::TomlValue::as_table)
+            .ok_or_else(|| {
+                ClosureReceiptError::contract("FMT-CLOSURE-1 missing [rebuilt_on] table")
+            })?;
+        check_allowed_toml_keys(
+            "[rebuilt_on]",
+            reb,
+            &["host", "os_arch", "rebuilt_at", "clean_dir", "output_blake3"],
+        )?;
+        let rebuilt_on = RebuildAttestation {
+            host: req_core_str("[rebuilt_on]", reb, "host")?.to_owned(),
+            os_arch: req_core_str("[rebuilt_on]", reb, "os_arch")?.to_owned(),
+            rebuilt_at: req_core_str("[rebuilt_on]", reb, "rebuilt_at")?.to_owned(),
+            clean_dir: req_core_bool("[rebuilt_on]", reb, "clean_dir")?,
+            output_blake3: req_core_digest32("[rebuilt_on]", reb, "output_blake3")?,
+        };
+
+        let receipt = Self {
+            row,
+            source_tree,
+            dependency_closure,
+            command_env,
+            output,
+            sibling_trees,
+            retrieval,
+            rebuilt_on,
+        };
+        receipt.validate()?;
+        Ok((receipt, version))
+    }
+}
+
+// ============================================================================
 // Unit Tests (`unit:xtask::stack`, BD-020)
 // ============================================================================
 
@@ -4059,5 +4638,69 @@ notes = "Candidate row before lock checksum is recorded."
         assert_eq!(closure.banned_crates, 0);
         assert_eq!(closure.stray_cx, 0);
         assert_eq!(closure.ingest_closure_digest.len(), 64);
+    }
+
+    #[test]
+    fn closure_receipt_fmt_closure_1_round_trips_and_enforces_529_and_p9() {
+        let out = Digest32::blake3(b"fdcare:closure:test:output");
+        let receipt = ClosureReceipt {
+            row: "airlock-fdcare-ingest".to_owned(),
+            source_tree: Digest32::blake3(b"fdcare:closure:test:source"),
+            dependency_closure: Digest32::blake3(b"fdcare:closure:test:deps"),
+            command_env: Digest32::blake3(b"fdcare:closure:test:env"),
+            output: out,
+            sibling_trees: vec![SiblingTreeDigest {
+                name: "crates/fdcare-core".to_owned(),
+                blake3: Digest32::blake3(b"fdcare:closure:test:core"),
+            }],
+            retrieval: RetrievalReceipt {
+                origin: "https://github.com/Dicklesworthstone/franken_deathcare.git".to_owned(),
+                commit: "b6672c860c7988b465b743a13747d68bbe96f0c5".to_owned(),
+                retrieved_by: "operator-build-check".to_owned(),
+                retrieved_at: "2026-12-03T23:54:04Z".to_owned(),
+                remote_fetchable: true,
+                archive_blake3: Digest32::blake3(b"fdcare:closure:test:archive"),
+            },
+            rebuilt_on: RebuildAttestation {
+                host: "vmi1152480".to_owned(),
+                os_arch: "x86_64-unknown-linux-gnu".to_owned(),
+                rebuilt_at: "2026-12-03T23:55:00Z".to_owned(),
+                clean_dir: true,
+                output_blake3: out,
+            },
+        };
+        let toml = receipt.to_canonical_toml();
+        let decoded = ClosureReceipt::decode_canonical(&toml).expect("round-trip FMT-CLOSURE-1");
+        assert_eq!(decoded, receipt);
+        assert_eq!(decoded.canonical_digest(), receipt.canonical_digest());
+
+        // N-1 header accepted only when allow_n_minus_1 = true.
+        let v0 = receipt.to_v0_toml_for_compat_test();
+        assert!(ClosureReceipt::decode_canonical(&v0).is_err());
+        let (d0, ver) = ClosureReceipt::decode_with_compat(&v0, true).expect("N-1 decode");
+        assert_eq!(ver, ClosureWireVersion::V0);
+        assert_eq!(d0, receipt);
+
+        // Rebuild output mismatch refuses FDCARE-REF-529 (exit 8, fix "archive the gap").
+        let mismatch = receipt
+            .verify_rebuild_output(Digest32::blake3(b"different-binary"))
+            .expect_err("mismatch must refuse 529");
+        assert_eq!(mismatch.code, "FDCARE-REF-529");
+        assert_eq!(mismatch.exit_code, 8);
+        assert_eq!(mismatch.fix, "archive the gap");
+
+        // Dirty rebuild (clean_dir = false) refuses FDCARE-REF-529.
+        let dirty = toml.replace("clean_dir = true", "clean_dir = false");
+        let dirty_err = ClosureReceipt::decode_canonical(&dirty).expect_err("dirty must refuse 529");
+        assert_eq!(dirty_err.code, "FDCARE-REF-529");
+
+        // Short git commit (P-9 violation) refuses FDCARE-REF-513.
+        let short_sha = toml.replace(
+            "b6672c860c7988b465b743a13747d68bbe96f0c5",
+            "b6672c8",
+        );
+        let p9_err = ClosureReceipt::decode_canonical(&short_sha).expect_err("short sha -> 513");
+        assert_eq!(p9_err.code, "FDCARE-REF-513");
+        assert_eq!(p9_err.exit_code, 6);
     }
 }

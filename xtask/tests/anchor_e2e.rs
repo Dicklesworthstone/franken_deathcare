@@ -43,14 +43,30 @@ fn xtask_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_xtask"))
 }
 
-fn test_scratch_dir(tag: &str) -> PathBuf {
+struct ScratchDir(PathBuf);
+
+impl std::ops::Deref for ScratchDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn test_scratch_dir(tag: &str) -> ScratchDir {
     let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = repo_root()
-        .join("target")
-        .join("test-tmp")
-        .join(format!("anchor-e2e-{tag}-{}-{seq}", std::process::id()));
-    fs::create_dir_all(&dir).expect("create scratch dir under target/test-tmp");
-    dir
+    let dir = std::env::temp_dir().join(format!(
+        "fdcare-anchor-e2e-{tag}-{}-{seq}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("create isolated temp scratch dir");
+    ScratchDir(dir)
 }
 
 fn run_xtask(args: &[&str], fdcare_bin: Option<&Path>) -> (i32, String, String) {

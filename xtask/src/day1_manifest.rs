@@ -296,9 +296,22 @@ fn is_hex64_lower(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn is_agent_identity(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower == "agent"
+        || lower.starts_with("agent:")
+        || lower.starts_with("agent-")
+        || lower.starts_with("agent_")
+        || lower.starts_with("agent ")
+}
+
 fn is_valid_iso_date(raw: &str) -> bool {
     let b = raw.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+    if b.len() != 10
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || ![0, 1, 2, 3, 5, 6, 8, 9].iter().all(|&i| b[i].is_ascii_digit())
+    {
         return false;
     }
     let Ok(year) = raw[0..4].parse::<u32>() else {
@@ -448,7 +461,24 @@ fn parse_witness_file(path: &Path) -> Result<ParsedWitness, Day1Finding> {
             format!("witness audit field must be 'audit:day1-manifest', got '{audit}'"),
         ));
     }
+    let bead = req_str("bead")?;
+    if bead != "fdc-program-upi.1.4" {
+        return Err(Day1Finding::new(
+            "day1.witness.bead",
+            "FDCARE-REF-526",
+            8,
+            format!("witness bead field must be 'fdc-program-upi.1.4', got '{bead}'"),
+        ));
+    }
     let prepared_by = req_str("prepared_by")?;
+    if prepared_by.trim().is_empty() {
+        return Err(Day1Finding::new(
+            "day1.witness.prepared_by",
+            "FDCARE-REF-526",
+            8,
+            "witness prepared_by must be non-empty",
+        ));
+    }
     let performed_raw = req_str("performed_by")?;
     let performed_by = if performed_raw.trim().is_empty() {
         None
@@ -674,6 +704,7 @@ pub fn validate_day1_manifest(
         .map(|s| (s.tape_lane, s))
         .collect();
     let mut seen_required_lanes: BTreeSet<String> = BTreeSet::new();
+    let mut seen_lanes: BTreeSet<String> = BTreeSet::new();
     let mut prev_pull_date: Option<String> = None;
     let mut prev_fetched_us: Option<i128> = None;
 
@@ -750,6 +781,14 @@ pub fn validate_day1_manifest(
                 "FDCARE-REF-250",
                 3,
                 "row missing non-empty tape_lane or source_id",
+            ));
+        } else if !seen_lanes.insert(lane.clone()) {
+            row_ok = false;
+            findings.push(Day1Finding::new(
+                format!("{row_prefix}.duplicate_lane"),
+                "FDCARE-REF-251",
+                8,
+                format!("duplicate tape_lane '{lane}' in Day-1 manifest"),
             ));
         }
         let lane_spec = spec_by_lane.get(lane.as_str()).copied();
@@ -942,6 +981,28 @@ pub fn validate_day1_manifest(
                         ),
                     ));
                 }
+                if is_wonder && capture_kind == "OperatorProvided" && access_kind != "OperatorControlled" {
+                    row_ok = false;
+                    findings.push(Day1Finding::new(
+                        format!("{row_prefix}.wonder_operator_access_required"),
+                        "FDCARE-REF-260",
+                        7,
+                        format!(
+                            "WONDER lane '{lane}' with capture_status='OperatorProvided' must have access.kind='OperatorControlled', got '{access_kind}'"
+                        ),
+                    ));
+                }
+                if access_kind == "Unavailable" {
+                    row_ok = false;
+                    findings.push(Day1Finding::new(
+                        format!("{row_prefix}.captured_cannot_have_unavailable_access"),
+                        "FDCARE-REF-260",
+                        7,
+                        format!(
+                            "lane '{lane}' with capture_status='{capture_kind}' cannot declare access.kind='Unavailable'"
+                        ),
+                    ));
+                }
                 if at(&row, &["rights", "terms", "kind"]).and_then(JsonValue::as_str)
                     != Some("Confirmed")
                 {
@@ -1021,9 +1082,8 @@ pub fn validate_day1_manifest(
                             } else {
                                 digest_verified = true;
                             }
-                            if let Ok(payload_str) = std::str::from_utf8(&payload)
-                                && let Some(hit) = detect_pii_indicator(payload_str)
-                            {
+                            let payload_str = String::from_utf8_lossy(&payload);
+                            if let Some(hit) = detect_pii_indicator(&payload_str) {
                                 row_ok = false;
                                 findings.push(Day1Finding::new(
                                     format!("{row_prefix}.payload_pii"),
@@ -1217,12 +1277,17 @@ pub fn validate_day1_manifest(
             match parse_witness_file(wpath) {
                 Ok(w) => {
                     prepared_by = w.prepared_by;
-                    if w.performed_by.is_some() || !w.human_signoff_required {
+                    if w.performed_by.is_some()
+                        || !w.human_signoff_required
+                        || !w.date.trim().is_empty()
+                        || !w.manifest_blake3.trim().is_empty()
+                        || w.wonder_unavailable_approved
+                    {
                         findings.push(Day1Finding::new(
                             "day1.witness.prep_must_not_claim_performed",
                             "FDCARE-REF-526",
                             8,
-                            "--prep-check witness template must keep performed_by=\"\" and human_signoff_required=true",
+                            "--prep-check witness template must keep performed_by/date/manifest_blake3 empty, human_signoff_required=true, and wonder_unavailable_approved=false",
                         ));
                     }
                 }
@@ -1251,6 +1316,17 @@ pub fn validate_day1_manifest(
                             8,
                             "witness record is still unsigned (performed_by empty or human_signoff_required=true); human operator must sign after WONDER export",
                         ));
+                    } else if let Some(ref performer) = w.performed_by
+                        && is_agent_identity(performer)
+                    {
+                        findings.push(Day1Finding::new(
+                            "day1.witness.agent_self_signoff",
+                            "FDCARE-REF-526",
+                            8,
+                            format!(
+                                "witness performed_by='{performer}' names an agent identity; human operator sign-off is required"
+                            ),
+                        ));
                     }
                     if !is_valid_iso_date(&w.date) {
                         findings.push(Day1Finding::new(
@@ -1271,13 +1347,23 @@ pub fn validate_day1_manifest(
                             ),
                         ));
                     }
-                    if missing_rows > 0 && !w.wonder_unavailable_approved {
+                    if missing_rows > 0 {
                         findings.push(Day1Finding::new(
                             "day1.witness.pending_missing_lanes",
                             "FDCARE-REF-526",
                             8,
                             format!(
-                                "{missing_rows} lane(s) are still capture_status=Missing; operator must export WONDER TSVs or explicitly attest Unavailable"
+                                "{missing_rows} lane(s) are still capture_status=Missing; operator must export WONDER TSVs or record explicit capture_status=Unavailable rows"
+                            ),
+                        ));
+                    }
+                    if unavailable_rows > 0 && !w.wonder_unavailable_approved {
+                        findings.push(Day1Finding::new(
+                            "day1.witness.unapproved_unavailable_lanes",
+                            "FDCARE-REF-526",
+                            8,
+                            format!(
+                                "{unavailable_rows} lane(s) are capture_status=Unavailable; witness must explicitly set wonder_unavailable_approved=true"
                             ),
                         ));
                     }
@@ -1368,7 +1454,11 @@ fn rewrite_cross_header(header_line: &str, row_lines: &[String]) -> Result<Strin
     let old_count = at(&hdr, &["manifest_count"])
         .and_then(JsonValue::as_i128)
         .ok_or("header missing manifest_count")?;
-    let mut updated = header_line.replace(old_b3, &new_b3);
+    let mut updated = header_line.replacen(
+        &format!("\"rows_blake3\":\"{old_b3}\""),
+        &format!("\"rows_blake3\":\"{new_b3}\""),
+        1,
+    );
     updated = updated.replace(
         &format!("\"manifest_count\":{old_count}"),
         &format!("\"manifest_count\":{}", row_lines.len()),
@@ -1866,8 +1956,12 @@ pub fn execute_check_day1_manifest_subcommand(
     };
 
     if json_mode {
+        let first_refusal = report
+            .findings
+            .first()
+            .map_or_else(|| "null".to_owned(), |f| format!("\"{}\"", f.refusal_code));
         let out = format!(
-            "{{\"audit\":\"audit:day1-manifest\",\"mode\":\"{}\",\"prepared_by\":\"{}\",\"performed_by\":{},\"human_signoff_required\":{},\"lanes_required\":{},\"lanes_present\":{},\"captured_rows\":{},\"missing_rows\":{},\"digest_mismatches\":{},\"negatives_run\":{},\"negatives_passed\":{},\"manifest_blake3\":\"{}\",\"log_path\":\"{}\",\"ok\":{}}}\n",
+            "{{\"audit\":\"audit:day1-manifest\",\"mode\":\"{}\",\"prepared_by\":\"{}\",\"performed_by\":{},\"human_signoff_required\":{},\"lanes_required\":{},\"lanes_present\":{},\"captured_rows\":{},\"missing_rows\":{},\"unavailable_rows\":{},\"digest_mismatches\":{},\"findings\":{},\"first_refusal\":{},\"exit_code\":{},\"negatives_run\":{},\"negatives_passed\":{},\"manifest_blake3\":\"{}\",\"log_path\":\"{}\",\"ok\":{}}}\n",
             json_escape(&report.mode),
             json_escape(&report.prepared_by),
             report
@@ -1879,7 +1973,11 @@ pub fn execute_check_day1_manifest_subcommand(
             report.lanes_present,
             report.captured_rows,
             report.missing_rows,
+            report.unavailable_rows,
             report.digest_mismatches,
+            report.findings.len(),
+            first_refusal,
+            exit_code,
             negatives.len(),
             negatives.iter().filter(|n| n.ok).count(),
             json_escape(&report.manifest_blake3),
@@ -1891,12 +1989,13 @@ pub fn execute_check_day1_manifest_subcommand(
 
     if exit_code == 0 {
         let out = format!(
-            "ok: audit:day1-manifest (mode={}, lanes={}/{}, captured={}, missing={}, digest_mismatches={}, negatives={}/{}, prepared_by={}, performed_by={}, human_signoff_required={}, log={})\n",
+            "ok: audit:day1-manifest (mode={}, lanes={}/{}, captured={}, missing={}, unavailable={}, digest_mismatches={}, negatives={}/{}, prepared_by={}, performed_by={}, human_signoff_required={}, log={})\n",
             report.mode,
             report.lanes_present,
             report.lanes_required,
             report.captured_rows,
             report.missing_rows,
+            report.unavailable_rows,
             report.digest_mismatches,
             negatives.iter().filter(|n| n.ok).count(),
             negatives.len(),
@@ -2147,6 +2246,7 @@ mod tests {
             &w4,
             "schema = \"audit-day1-manifest-witness/v1\"\n\
              audit = \"audit:day1-manifest\"\n\
+             bead = \"fdc-program-upi.1.4\"\n\
              prepared_by = \"agent\"\n\
              performed_by = \"someone\"\n\
              human_signoff_required = false\n\
@@ -2161,6 +2261,131 @@ mod tests {
             r4.findings
                 .iter()
                 .any(|f| f.check == "day1.witness.prep_must_not_claim_performed")
+        );
+    }
+
+    #[test]
+    fn fresh_eyes_pass2_enforces_missing_vs_unavailable_agent_self_signoff_dup_lane_and_non_utf8_pii() {
+        let root = repo_root();
+        let src_manifest = fs::read_to_string(root.join(DEFAULT_MANIFEST_REL)).expect("read");
+        let lines: Vec<String> = src_manifest
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
+        let cas_src = root.join(DEFAULT_CAS_REL);
+        let manifest_b3 = Digest32::blake3(src_manifest.as_bytes()).to_hex();
+
+        // 1. Strict mode MUST refuse Missing rows EVEN when wonder_unavailable_approved = true.
+        let s1 = TempScratch::new("missing-not-waived").expect("s1");
+        let w1 = s1.path().join("w.toml");
+        fs::write(
+            &w1,
+            format!(
+                "schema = \"audit-day1-manifest-witness/v1\"\n\
+                 audit = \"audit:day1-manifest\"\n\
+                 bead = \"fdc-program-upi.1.4\"\n\
+                 prepared_by = \"agent\"\n\
+                 performed_by = \"human-operator\"\n\
+                 human_signoff_required = false\n\
+                 date = \"2026-12-04\"\n\
+                 manifest_blake3 = \"{manifest_b3}\"\n\
+                 wonder_unavailable_approved = true\n"
+            ),
+        )
+        .expect("w1");
+        let r1 = validate_day1_manifest(&root.join(DEFAULT_MANIFEST_REL), &cas_src, Some(&w1), false);
+        assert!(!r1.ok);
+        assert_eq!(r1.exit_code(), 8);
+        assert!(
+            r1.findings
+                .iter()
+                .any(|f| f.check == "day1.witness.pending_missing_lanes"),
+            "{:?}",
+            r1.findings
+        );
+
+        // 2. Agent self-signoff (performed_by = "agent") MUST refuse 526.
+        let w2 = s1.path().join("w_agent.toml");
+        fs::write(
+            &w2,
+            format!(
+                "schema = \"audit-day1-manifest-witness/v1\"\n\
+                 audit = \"audit:day1-manifest\"\n\
+                 bead = \"fdc-program-upi.1.4\"\n\
+                 prepared_by = \"agent\"\n\
+                 performed_by = \"agent\"\n\
+                 human_signoff_required = false\n\
+                 date = \"2026-12-04\"\n\
+                 manifest_blake3 = \"{manifest_b3}\"\n\
+                 wonder_unavailable_approved = false\n"
+            ),
+        )
+        .expect("w2");
+        let r2 = validate_day1_manifest(&root.join(DEFAULT_MANIFEST_REL), &cas_src, Some(&w2), false);
+        assert!(!r2.ok);
+        assert!(
+            r2.findings
+                .iter()
+                .any(|f| f.check == "day1.witness.agent_self_signoff"),
+            "{:?}",
+            r2.findings
+        );
+
+        // 3. Duplicate tape_lane row MUST refuse 251 (exit 8).
+        let mut dup_rows = lines[1..].to_vec();
+        dup_rows.push(dup_rows.last().cloned().expect("last row"));
+        let dup_hdr = rewrite_cross_header(&lines[0], &dup_rows).expect("dup hdr");
+        let m_dup = s1.path().join("dup.jsonl");
+        fs::write(&m_dup, format!("{dup_hdr}\n{}\n", dup_rows.join("\n"))).expect("w dup");
+        let r3 = validate_day1_manifest(&m_dup, &cas_src, None, true);
+        assert!(!r3.ok);
+        assert_eq!(r3.exit_code(), 8);
+        assert!(
+            r3.findings
+                .iter()
+                .any(|f| f.check.ends_with(".duplicate_lane")),
+            "{:?}",
+            r3.findings
+        );
+
+        // 4. Non-UTF-8 CAS payload carrying an SSN MUST STILL trigger 258 PII refusal.
+        let s4 = TempScratch::new("non-utf8-pii").expect("s4");
+        let cas4 = s4.path().join("cas/blake3");
+        copy_dir_ordinary(&cas_src, &cas4).expect("copy cas");
+        let pii_bytes: &[u8] = b"\xff\xfeWindows-1252-header\n123-45-6789\n";
+        let pii_b3 = Digest32::blake3(pii_bytes).to_hex();
+        let pii_sha = sha256_hex(pii_bytes);
+        let shard4 = cas4.join(&pii_b3[0..2]);
+        fs::create_dir_all(&shard4).expect("shard4");
+        fs::write(shard4.join(&pii_b3), pii_bytes).expect("write pii blob");
+        let mut rows4 = lines[1..].to_vec();
+        for r in &mut rows4 {
+            if r.contains("\"tape_lane\":\"cpi-segd02\"") {
+                let parsed = parse_json(r).expect("parse cpi");
+                let old_b3 = at(&parsed, &["cas_blake3"]).and_then(JsonValue::as_str).expect("b3");
+                let old_sha = at(&parsed, &["content_sha256"]).and_then(JsonValue::as_str).expect("sha");
+                let old_len = at(&parsed, &["capture_status", "byte_len"]).and_then(JsonValue::as_i128).expect("len");
+                *r = r
+                    .replace(old_b3, &pii_b3)
+                    .replace(old_sha, &pii_sha)
+                    .replace(
+                        &format!("\"byte_len\":{old_len}"),
+                        &format!("\"byte_len\":{}", pii_bytes.len()),
+                    );
+            }
+        }
+        let h4 = rewrite_cross_header(&lines[0], &rows4).expect("h4");
+        let m4 = s4.path().join("pii_non_utf8.jsonl");
+        fs::write(&m4, format!("{h4}\n{}\n", rows4.join("\n"))).expect("w m4");
+        let r4 = validate_day1_manifest(&m4, &cas4, None, true);
+        assert!(!r4.ok);
+        assert!(
+            r4.findings
+                .iter()
+                .any(|f| f.refusal_code == "FDCARE-REF-258" && f.check.ends_with(".payload_pii")),
+            "{:?}",
+            r4.findings
         );
     }
 

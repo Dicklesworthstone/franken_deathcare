@@ -67,6 +67,10 @@ fn at<'a>(value: &'a JsonValue, path: &[&str]) -> Option<&'a JsonValue> {
 }
 
 fn validate_fdcare_bin(fdcare_bin: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(fdcare_bin).map_err(|_| "fdcare binary path is unreadable")?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("refusing to invoke symlink or non-file fdcare binary path".into());
+    }
     let resolved = fdcare_bin
         .canonicalize()
         .map_err(|e| format!("canonicalize fdcare binary: {e}"))?;

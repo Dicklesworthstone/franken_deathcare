@@ -238,9 +238,22 @@ fn is_hex64_lower(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn is_agent_identity(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower == "agent"
+        || lower.starts_with("agent:")
+        || lower.starts_with("agent-")
+        || lower.starts_with("agent_")
+        || lower.starts_with("agent ")
+}
+
 fn is_valid_iso_date(raw: &str) -> bool {
     let b = raw.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+    if b.len() != 10
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || ![0, 1, 2, 3, 5, 6, 8, 9].iter().all(|&i| b[i].is_ascii_digit())
+    {
         return false;
     }
     let Ok(year) = raw[0..4].parse::<u32>() else {
@@ -307,6 +320,13 @@ fn verify_cas_digest(cas_dir: &Path, digest: &str) -> Result<(), (&'static str, 
     };
     let bytes = read_ordinary_file(&target, MAX_CAS_BYTES)
         .map_err(|e| ("FDCARE-REF-251", 8, e))?;
+    if bytes.is_empty() {
+        return Err((
+            "FDCARE-REF-251",
+            8,
+            format!("CAS statutory source object '{}' must be non-empty", target.display()),
+        ));
+    }
     let actual_b3 = Digest32::blake3(&bytes).to_hex();
     let actual_sha = sha256_hex(&bytes);
     if actual_b3 != digest && actual_sha != digest {
@@ -541,17 +561,34 @@ pub fn validate_pool_read(
             8,
             "strict audit:pool-read requires human curator sign-off (non-empty performed_by and human_signoff_required=false)",
         ));
+    } else if let Some(ref performer) = performed_by
+        && is_agent_identity(performer)
+    {
+        findings.push(PoolReadFinding::new(
+            "pool_read.agent_self_signoff",
+            "FDCARE-REF-526",
+            8,
+            format!(
+                "performed_by='{performer}' names an agent identity; BD-017 requires a human law curator"
+            ),
+        ));
     }
 
     // Validate CAS directory if supplied.
     if let Some(cdir) = cas_dir {
         match fs::symlink_metadata(cdir) {
             Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
-            _ => findings.push(PoolReadFinding::new(
+            Ok(_) => findings.push(PoolReadFinding::new(
+                "pool_read.cas_dir",
+                "FDCARE-REF-251",
+                8,
+                format!("CAS directory '{}' must be an ordinary directory (no symlinks)", cdir.display()),
+            )),
+            Err(e) => findings.push(PoolReadFinding::new(
                 "pool_read.cas_dir",
                 "FDCARE-REF-250",
                 3,
-                format!("CAS directory '{}' missing or not ordinary dir", cdir.display()),
+                format!("CAS directory '{}' unreadable: {e}", cdir.display()),
             )),
         }
     }
@@ -626,7 +663,15 @@ pub fn validate_pool_read(
                         format!("unsupported or blank jurisdiction '{jurisdiction}'"),
                     ));
                 }
-                if !seen_slots.insert((jurisdiction.clone(), question.clone())) {
+                if question.trim().is_empty() {
+                    row_ok = false;
+                    findings.push(PoolReadFinding::new(
+                        format!("{row_prefix}.question"),
+                        "FDCARE-REF-110",
+                        3,
+                        format!("row '{id}' missing statutory question slug"),
+                    ));
+                } else if !seen_slots.insert((jurisdiction.clone(), question.clone())) {
                     row_ok = false;
                     findings.push(PoolReadFinding::new(
                         format!("{row_prefix}.duplicate_slot"),
@@ -794,6 +839,16 @@ pub fn validate_pool_read(
                             "FDCARE-REF-526",
                             8,
                             format!("row '{id}' missing curator identifier"),
+                        ));
+                    } else if is_agent_identity(&curator) {
+                        row_ok = false;
+                        findings.push(PoolReadFinding::new(
+                            format!("{row_prefix}.curator_cannot_be_agent"),
+                            "FDCARE-REF-526",
+                            8,
+                            format!(
+                                "row '{id}' curator='{curator}' names an agent identity; human law curator required"
+                            ),
                         ));
                     }
                     if reading.trim().is_empty() {
@@ -1375,8 +1430,12 @@ pub fn execute_check_pool_read_subcommand(
     };
 
     if json_mode {
+        let first_refusal = report
+            .findings
+            .first()
+            .map_or_else(|| "null".to_owned(), |f| format!("\"{}\"", f.refusal_code));
         let out = format!(
-            "{{\"audit\":\"audit:pool-read\",\"mode\":\"{}\",\"prepared_by\":\"{}\",\"performed_by\":{},\"human_signoff_required\":{},\"jurisdictions_present\":{},\"total_rows\":{},\"assumed_rows\":{},\"unread_rows\":{},\"verified_rows\":{},\"verifier_recheck_bead\":\"{}\",\"verifier_route_bead\":\"{}\",\"negatives_run\":{},\"negatives_passed\":{},\"record_blake3\":\"{}\",\"log_path\":\"{}\",\"ok\":{}}}\n",
+            "{{\"audit\":\"audit:pool-read\",\"mode\":\"{}\",\"prepared_by\":\"{}\",\"performed_by\":{},\"human_signoff_required\":{},\"jurisdictions_present\":{},\"total_rows\":{},\"assumed_rows\":{},\"unread_rows\":{},\"verified_rows\":{},\"findings\":{},\"first_refusal\":{},\"exit_code\":{},\"verifier_recheck_bead\":\"{}\",\"verifier_route_bead\":\"{}\",\"negatives_run\":{},\"negatives_passed\":{},\"record_blake3\":\"{}\",\"log_path\":\"{}\",\"ok\":{}}}\n",
             json_escape(&report.mode),
             json_escape(&report.prepared_by),
             report
@@ -1389,6 +1448,9 @@ pub fn execute_check_pool_read_subcommand(
             report.assumed_rows,
             report.unread_rows,
             report.verified_rows,
+            report.findings.len(),
+            first_refusal,
+            exit_code,
             json_escape(&report.verifier_recheck_bead),
             json_escape(&report.verifier_route_bead),
             negatives.len(),
@@ -1559,6 +1621,56 @@ mod tests {
         assert!(!r4.ok);
         assert_eq!(r4.exit_code(), 8);
         assert!(r4.findings.iter().any(|f| f.check.ends_with(".duplicate_slot")));
+    }
+
+    #[test]
+    fn fresh_eyes_pass2_refuses_agent_self_signoff_empty_cas_and_blank_question() {
+        let scratch = TempScratch::new("pass2").expect("scratch");
+        let (rec_path, cas_dir, tx_digest) =
+            build_synthetic_curator_fixture(scratch.path()).expect("build fixture");
+        let base = fs::read_to_string(&rec_path).expect("read base");
+
+        // 1. Agent self-signoff (performed_by="agent" and curator="agent") must refuse 526.
+        let p1 = scratch.path().join("agent_self.toml");
+        fs::write(
+            &p1,
+            base.replace("performed_by = \"synthetic-test-curator\"", "performed_by = \"agent\"")
+                .replace("curator = \"synthetic-test-curator\"", "curator = \"agent\""),
+        )
+        .expect("w1");
+        let r1 = validate_pool_read(&p1, Some(&cas_dir), false);
+        assert!(!r1.ok);
+        assert_eq!(r1.exit_code(), 8);
+        assert!(r1.findings.iter().any(|f| f.check == "pool_read.agent_self_signoff"));
+        assert!(
+            r1.findings
+                .iter()
+                .any(|f| f.check.ends_with(".curator_cannot_be_agent"))
+        );
+
+        // 2. Empty 0-byte CAS object matching blake3(b"") must refuse 251 (exit 8).
+        let empty_b3 = Digest32::blake3(b"").to_hex();
+        let empty_shard = cas_dir.join(&empty_b3[0..2]);
+        fs::create_dir_all(&empty_shard).expect("empty shard");
+        fs::write(empty_shard.join(&empty_b3), b"").expect("write empty cas");
+        let p2 = scratch.path().join("empty_cas.toml");
+        fs::write(&p2, base.replace(&tx_digest, &empty_b3)).expect("w2");
+        let r2 = validate_pool_read(&p2, Some(&cas_dir), false);
+        assert!(!r2.ok);
+        assert_eq!(r2.exit_code(), 8);
+        assert!(r2.findings.iter().any(|f| f.refusal_code == "FDCARE-REF-251"));
+
+        // 3. Blank question slug must refuse 110 (exit 3).
+        let p3 = scratch.path().join("blank_q.toml");
+        fs::write(
+            &p3,
+            base.replacen("question = \"perpetual-care-fund\"", "question = \"\"", 1),
+        )
+        .expect("w3");
+        let r3 = validate_pool_read(&p3, Some(&cas_dir), false);
+        assert!(!r3.ok);
+        assert_eq!(r3.exit_code(), 3);
+        assert!(r3.findings.iter().any(|f| f.check.ends_with(".question")));
     }
 
     #[test]

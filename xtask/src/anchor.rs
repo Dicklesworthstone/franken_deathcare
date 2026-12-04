@@ -449,14 +449,23 @@ fn run_git_isolated(cwd: &Path, args: &[&str]) -> Result<String, String> {
 // CLI Entry Points (`xtask anchor ...`)
 // ============================================================================
 
-/// Execute `xtask anchor ...` standalone (uses a scratch directory under `target/test-tmp`).
+/// RAII cleanup guard for tiny local bare/working git fixtures so nested `.git`
+/// directories are never left inside the repository checkout (which would block `rch` sync).
+struct AnchorScratchGuard(PathBuf);
+
+impl Drop for AnchorScratchGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Execute `xtask anchor ...` standalone using an isolated temp scratch directory cleaned up on exit.
 pub fn execute_anchor_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
     let seq = ANCHOR_SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let scratch = repo_root
-        .join("target")
-        .join("test-tmp")
-        .join(format!("xtask-anchor-{}-{seq}", std::process::id()));
-    execute_anchor_subcommand_in_sandbox(args, repo_root, &scratch)
+    let scratch = AnchorScratchGuard(
+        std::env::temp_dir().join(format!("fdcare-xtask-anchor-{}-{seq}", std::process::id())),
+    );
+    execute_anchor_subcommand_in_sandbox(args, repo_root, &scratch.0)
 }
 
 /// Execute `xtask anchor ...` inside an isolated `sandbox_dir` (called by `xtask e2e anchor`).
@@ -1577,11 +1586,10 @@ mod tests {
 
     #[test]
     fn local_bare_repo_push_binds_real_bd031_anchor_and_is_deterministic() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("target")
-            .join("test-tmp")
-            .join(format!("xtask-anchor-unit-{}", std::process::id()));
+        let scratch = AnchorScratchGuard(
+            std::env::temp_dir().join(format!("fdcare-xtask-anchor-unit-{}", std::process::id())),
+        );
+        let root = &scratch.0;
         let key = sim_shim_verifier_key();
         let (mut store, reader, anchor, batch) =
             build_real_ledger_for_batch(WorldKind::Shadow, "unit-det-push")

@@ -1,9 +1,9 @@
 # Persisted & wire format freeze registry (ADR-LEDGER-03, App. K.2, BD-034, BD-054, BD-055).
-# Lists all 63 Appendix K.2 FMT-* formats: 13 frozen M0 binary formats, 12 frozen M0 text/registry
-# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), 6 pending M0 formats with
+# Lists all 63 Appendix K.2 FMT-* formats: 13 frozen M0 binary formats, 13 frozen M0 text/registry
+# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), 5 pending M0 formats with
 # owning beads (BD-064 exit must find zero pending under `--strict-no-pending`), and 32 draft M1+
 # formats. Rows frozen after BD-034 stay where they were listed (FMT-VINTAGE-1, FMT-CROSS-1,
-# FMT-LINEAGE-1, FMT-TERMS-1, FMT-EVIDBUNDLE-1).
+# FMT-LINEAGE-1, FMT-TERMS-1, FMT-CLOSURE-1, FMT-EVIDBUNDLE-1).
 
 [meta]
 schema = "fdcare.formats/1"
@@ -11,7 +11,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "3621c5c07f43f6fc9ae10983e57f1cf102448e85b1e10e5e680729e7cf4903f6"
+digest = "e0c3601d34ff48e594175b222e7b2e13c584b71cae3aae5ec96eec2601c910ef"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -617,15 +617,20 @@ id = "FMT-CLOSURE-1"
 owner_section = "§29.5"
 owning_bead = "BD-225"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "0"
 codec = "text-toml-strict"
 serde_permitted = true
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
 decoder_crate = "xtask"
 decoder_module = "xtask::stack"
 fuzz_target = ""
+schema_digest = "0d20bceb5ebf5766de20e2ffb3b0aeb5f94ea7cab6cdac8f6dcb86a84c539861"
+golden_path = "goldens/formats/FMT-CLOSURE-1.golden.toml"
+golden_digests = [
+    "FMT-CLOSURE-1.golden.toml:6d210ce9788dd5942bfd50f953dfa77a1d2a94f5b76b14ec343c2bf23c7d647c",
+]
 
 [[format]]
 id = "FMT-EVIDBUNDLE-1"

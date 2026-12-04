@@ -44,7 +44,7 @@
   harnesses (`asks`, `e2e:asks`), `registries/seals.toml` (`FMT-SEALS-1`) call-site enforcement, the `lab-run` command
   invoking the never-shipped `fdcare-lab` binary (`e2e:lab-run`), the composed WP-04 M0 driver (`wp04-m0`,
   `e2e:wp-04-m0`), the composed WP-05 M0 driver (`wp05-m0`,
-  `e2e:wp-05-m0`), the composed WP-02 M0 driver (`wp02-m0`, `e2e:wp-02-m0`), the composed WP-06 M0 driver (`wp06-m0`, `e2e:wp-06-m0`), the composed WP-13 M0 driver (`wp13-m0`, `e2e:wp-13-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), the composed WP-37 M0 driver (`wp37-m0`, `e2e:wp-37-m0`), `e2e:scope-status` (BD-060: drives the `fdcare scope status`, `crate contract` and `stack show` read verbs), `world-binding-fixture` (`e2e:world-binding`, BD-057: drives `fdcare world list|open|show` through `345`, `308`, `325`, `524`, catalog drift, and the `329` Replay/Shadow execute guard), `forecast-register-fixture` (`e2e:forecast-register`, BD-061: seeds a Sim forecast/tape partition via `fdcare-lab --forecast-register-seed` and drives `fdcare forecast register|score|ledger`, `tape show|status`, and `key show` through idempotent registration, `221`, `222`, `228`, `226`, stale exit `4`/`234`, and sealed key `246`), `statcan-stale-fixture` (`e2e:statcan-stale`, BD-039: drives StatCan `13-10-0768` across day-45 `Live`, day-46 `Stale` exit `4`, `234` scoring refusal, stale registration rendering, and new-release recovery to `Live`), `check-owner-m0` (`audit:owner-m0`, BD-018: verifies `planning/audits/owner-m0-2026-11-29.md` OPEN rulings, authority/date, `ODR-07` empty distribution targets, closed Real/reserved scope, and three planted negatives), the BD-307 custody read fixture (`m0-reads-custody-fixture`, `e2e:m0-reads-custody`: seeds the §15.2 `S0` registers through `fdcare-lab --m0-reads-custody-seed`, runs the real `GATE-CUSTODY-00` checker over `S0`/`S1`/`S2`, drives `fdcare case show`, `ops snapshot` and `ops capacity show`, cross-checks the snapshot against an in-memory fold, and screens every offered verb against `verbs.toml` and `reserved_acts.toml`), the GATE-DATA-01 arm A runner (`verify-firewall`, `e2e:firewall-arm-a`, BD-036) and arms B, C, D runners (`verify-firewall --matrix arm-b|arm-c|arm-d`, `e2e:firewall-arms-bcd`, BD-223), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
+  `e2e:wp-05-m0`), the composed WP-02 M0 driver (`wp02-m0`, `e2e:wp-02-m0`), the composed WP-06 M0 driver (`wp06-m0`, `e2e:wp-06-m0`), the composed WP-11 M0 driver (`wp11-m0`, `e2e:wp-11-m0`), the composed WP-13 M0 driver (`wp13-m0`, `e2e:wp-13-m0`), the composed WP-14 M0 driver (`wp14-m0`, `e2e:wp-14-m0`), the composed WP-37 M0 driver (`wp37-m0`, `e2e:wp-37-m0`), the composed WP-38 M0 driver (`wp38-m0`, `e2e:wp-38-m0`), `m0-reads-law-fixture` (`e2e:m0-reads-law`, BD-308), `skeleton-m0-fixture` (`e2e:skeleton-m0`, BD-226), `wonder-lane-fixture` (`e2e:wonder-lane`, BD-038), agent-prepared fail-closed `[H]` validators/harnesses (`check-day1-manifest` for BD-003, `check-pool-read` for BD-017, `sealer-redteam-prep` for BD-053), `e2e:scope-status` (BD-060: drives the `fdcare scope status`, `crate contract` and `stack show` read verbs), `world-binding-fixture` (`e2e:world-binding`, BD-057: drives `fdcare world list|open|show` through `345`, `308`, `325`, `524`, catalog drift, and the `329` Replay/Shadow execute guard), `forecast-register-fixture` (`e2e:forecast-register`, BD-061: seeds a Sim forecast/tape partition via `fdcare-lab --forecast-register-seed` and drives `fdcare forecast register|score|ledger`, `tape show|status`, and `key show` through idempotent registration, `221`, `222`, `228`, `226`, stale exit `4`/`234`, and sealed key `246`), `statcan-stale-fixture` (`e2e:statcan-stale`, BD-039: drives StatCan `13-10-0768` across day-45 `Live`, day-46 `Stale` exit `4`, `234` scoring refusal, stale registration rendering, and new-release recovery to `Live`), `check-owner-m0` (`audit:owner-m0`, BD-018: verifies `planning/audits/owner-m0-2026-11-29.md` OPEN rulings, authority/date, `ODR-07` empty distribution targets, closed Real/reserved scope, and three planted negatives), the BD-307 custody read fixture (`m0-reads-custody-fixture`, `e2e:m0-reads-custody`: seeds the §15.2 `S0` registers through `fdcare-lab --m0-reads-custody-seed`, runs the real `GATE-CUSTODY-00` checker over `S0`/`S1`/`S2`, drives `fdcare case show`, `ops snapshot` and `ops capacity show`, cross-checks the snapshot against an in-memory fold, and screens every offered verb against `verbs.toml` and `reserved_acts.toml`), the GATE-DATA-01 arm A runner (`verify-firewall`, `e2e:firewall-arm-a`, BD-036) and arms B, C, D runners (`verify-firewall --matrix arm-b|arm-c|arm-d`, `e2e:firewall-arms-bcd`, BD-223), the shared `xtask e2e` harness and frozen `FMT-E2E-LOG-1` (`schema_version = 1`) JSONL test-log
   schema, the airlock row audit (`check-airlock`, `audit:ingest-airlock`, `registries/airlocks.toml`, BD-225: `airlock` module and `ResourceBudget` supervisor; future crossing checks), and gate records (`GATE-SCOPE-01`, `GATE-LAYER-01`,
   `GATE-CONTRACT-01`, `GATE-SUB-01`, `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-AS-RUN-01` feature-parity clause).
 - **Does not own:** Runtime production services (`fdcare-runtime`), domain simulation/law kernels, sealed truth
@@ -74,8 +74,12 @@
     `LaneSinkGoldenSnapshot`, `check_registries`, `check_registry_owners`, `generate_registries`, `digest_registries`,
     `compile_active_registries`, `lint_lane_sink_matrix_docs`, `render_lane_sink_matrix_golden_toml`,
     `verify_lane_sink_matrix_golden`, `run_e2e_registries`.
-  - `stack` (`xtask/src/stack.rs`, `FMT-STACK-1`, BD-020): `Posture`, `RowStatus`, `StackMeta`, `StackRow`,
-    `StackLock` (`parse`, `to_canonical_toml`, `canonical_digest`, `row`, `row_mut`), `StackFailure`,
+  - `stack` (`xtask/src/stack.rs`, `FMT-STACK-1`, `FMT-CLOSURE-1`, BD-020, BD-225): `Posture`, `RowStatus`, `StackMeta`, `StackRow`,
+    `StackLock` (`parse`, `to_canonical_toml`, `canonical_digest`, `row`, `row_mut`), `ClosureWireVersion`,
+    `SiblingTreeDigest`, `RetrievalReceipt`, `RebuildAttestation`, `ClosureReceiptError`, `ClosureReceipt`
+    (`validate`, `verify_rebuild_output`, `to_canonical_toml`, `canonical_digest`, `decode_canonical`,
+    `decode_with_compat`), `FMT_CLOSURE_1_SCHEMA`, `FMT_CLOSURE_1_FORMAT`, `FMT_CLOSURE_0_SCHEMA`,
+    `FMT_CLOSURE_0_FORMAT`, `FMT_CLOSURE_1_DOMAIN`, `FMT_CLOSURE_1_SCHEMA_SIGNATURE`, `StackFailure`,
     `StackTraceEvent`, `StackDriftReport`, `CxCheckReport`, `MetadataClosureReport`, `ClosureCheckReport`,
     `PinBumpDryRunPlan`, `PinBumpDryRunReport`, `validate_row_pin_policy`, `check_stack_drift`, `check_cx_strict`,
     `check_metadata_json`, `check_cargo_lock_closure`, `check_manifests_and_ci`, `check_ci_script_for_all_features`,
@@ -167,6 +171,16 @@
     rebuilt, claim map checked, laid out & verified offline in the sandbox -> compiled `fdcare verify` + docschema
     hand-edit/source-edit negatives & `235`/`232`/`490` bundle negatives on sandbox copies whose pristine state
     passes first, restamped claim map, `524`/`325` probes).
+  - `wp11` (`xtask/src/wp11.rs`, `fdc-program-upi.1.89`, `e2e:wp-11-m0`), `wp38` (`xtask/src/wp38.rs`,
+    `fdc-program-upi.1.95`, `e2e:wp-38-m0`), `m0_reads_law` (`xtask/src/m0_reads_law.rs`, BD-308,
+    `e2e:m0-reads-law`), `skeleton_m0` (`xtask/src/skeleton_m0.rs`, BD-226, `e2e:skeleton-m0`), and `wonder_lane`
+    (`xtask/src/wonder_lane.rs`, BD-038, `e2e:wonder-lane`): composed and offline sandbox fixtures driving compiled
+    `fdcare`, `fdcare-lab`, and `fdcare-ingest` binaries.
+  - `day1_manifest` (`xtask/src/day1_manifest.rs`, `[H] BD-003`, `check-day1-manifest`), `pool_read`
+    (`xtask/src/pool_read.rs`, `[H] BD-017`, `check-pool-read`), and `sealer_redteam`
+    (`xtask/src/sealer_redteam.rs`, `[H] BD-053`, `sealer-redteam-prep`): agent-prepared fail-closed validators and
+    red-team prep harness enforcing explicit `human_signoff_required` / `performed_by` boundaries without ever
+    performing human sign-off.
   - `tape` (`xtask/src/tape.rs`, `BD-033`, `GATE-TAPE-01 (a), (d), (e)`, `e2e:tape-register`):
     `execute_tape_register_subcommand` (exercises `fdcare-ledger::{forecast, tape, ledger, replay}` across all 7
     §10.4 lanes, paused StatCan `Stale` read exit `4`, synthetic release resolution from first capture, bit-identical
@@ -197,9 +211,12 @@
     types, `--strict-no-pending` for BD-064 M0 exit, and structured JSONL to `target/test-logs/formats-freeze.jsonl`).
     fdc-97uu adds `FMT_TERMS_1_GOLDEN_RELPATH`, `TextGoldenVector`, `fmt_terms_1_golden_documents`,
     `fmt_terms_1_golden_vectors`, `fmt_terms_1_golden_toml` (`FMT-TERMS-1`, decoded by `fdcare_core::rights::terms`)
-    and `render_format_golden`; `freeze-formats --emit-golden <FMT-ID>` writes a missing
-    `goldens/formats/<FMT-ID>.golden.toml` from its live generator (a frozen binary bundle or `FMT-TERMS-1`), reports
-    an equal filed golden unchanged, and refuses (exit `8`, `formats.golden.emit_refused`) to rewrite one that differs.
+    and `render_format_golden`; `FMT-CLOSURE-1` adds `FMT_CLOSURE_1_GOLDEN_RELPATH`,
+    `fmt_closure_1_golden_receipts`, `fmt_closure_1_golden_vectors`, and `fmt_closure_1_golden_toml` (decoded by
+    `xtask::stack::ClosureReceipt`); `freeze-formats --emit-golden <FMT-ID>` writes a missing
+    `goldens/formats/<FMT-ID>.golden.toml` from its live generator (a frozen binary bundle, `FMT-TERMS-1`, or
+    `FMT-CLOSURE-1`), reports an equal filed golden unchanged, and refuses (exit `8`, `formats.golden.emit_refused`)
+    to rewrite one that differs.
   - `scalar` (`xtask/src/scalar.rs`, `BD-220`, `GATE-SCALAR-01`, `FMT-SCALAR-1`, `OPEN-DET-2`,
     `e2e:scalar-goldens`): `execute_check_scalar_subcommand` (executes the `fdcare-ledger::scalar` cross-decoder
     golden corpus on the live host, cross-checks real `aarch64-darwin` and `x86_64-linux` golden snapshots, verifies
@@ -427,6 +444,9 @@
 - `FDCARE-REF-527` (`LiftDrift`, exit 8): lifted file edited in place (differs from archived origin blob or BLAKE3),
   missing/corrupted origin archive or P-9 source-availability receipt, stale golden vector, or excluded `fs_obs` /
   `fs_surrogate` reference in L-04; fix: `a new lift row or analogue`.
+- `FDCARE-REF-529` (`ClosureNotReproducible`, exit 8): `FMT-CLOSURE-1` (`ClosureReceipt`) clean-directory rebuild
+  attestation failed (`clean_dir = false` or `rebuilt_on.output_blake3 != receipt.output`, ADR-SUB-08); fix:
+  `archive the gap`.
 - `FDCARE-REF-601` (`TruthAccessDenied`, exit 7): e2e step attempts direct sealed-truth access or leaks sealed truth
   canary; fix: `ask the sealer for scores; e2e tests never read sealed truth directly`.
 
@@ -493,6 +513,9 @@ measurement reports. These tests select/build the real ingest binary through the
   passing runs are evidence for GATE-DATA-01, not its record. Arm B's meet is only as strong as its cited component
   rules and the matrix lane rows; arm C's codes follow INV-DATA-9 and the owner ruling, not §32.9's "each refuses
   265"; arm D claims no ODbL ruling, terms reading or release.
+- `check-day1-manifest`, `check-pool-read`, and `sealer-redteam-prep` prepare and validate inputs for human `[H]`
+  beads (`BD-003`, `BD-017`, `BD-053`); they never perform WONDER exports, legal readings, or independent human
+  red-team sign-off, and strict closing modes refuse agent self-signoff (`FDCARE-REF-526`, exit `8`).
 
 ## Stack Rows and Lifts
 
@@ -514,8 +537,8 @@ measurement reports. These tests select/build the real ingest binary through the
   `target/test-logs/check-features.jsonl`, `gate_records/GATE-AS-RUN-01-features.toml`), `GATE-ENV-DC-01`
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
   `gate_records/GATE-ENV-DC-01.toml`), `GATE-PARITY-DC-01` (`check-parity`, `e2e:cli-parity`,
-  `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-02-m0` (`wp02-m0`, `target/test-logs/wp-02-m0.jsonl`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-06-m0` (`wp06-m0`, `target/test-logs/wp-06-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
-  (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `e2e:wp-37-m0` (`wp37-m0`, `target/test-logs/wp-37-m0.jsonl`), `GATE-SUB-01`,
+  `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-02-m0` (`wp02-m0`, `target/test-logs/wp-02-m0.jsonl`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-06-m0` (`wp06-m0`, `target/test-logs/wp-06-m0.jsonl`), `e2e:wp-11-m0` (`wp11-m0`, `target/test-logs/wp-11-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
+  (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `e2e:wp-37-m0` (`wp37-m0`, `target/test-logs/wp-37-m0.jsonl`), `e2e:wp-38-m0` (`wp38-m0`, `target/test-logs/wp-38-m0.jsonl`), `e2e:m0-reads-law` (`m0-reads-law-fixture`, `target/test-logs/m0-reads-law.jsonl`, `gate_records/GATE-ENV-DC-01-law.toml`), `e2e:skeleton-m0` (`skeleton-m0-fixture`, `target/test-logs/skeleton-m0.jsonl`, `gate_records/E2E-SKELETON-M0.toml`), `e2e:wonder-lane` (`wonder-lane-fixture`, `target/test-logs/wonder-lane.jsonl`), `e2e:statcan-stale` (`statcan-stale-fixture`, `target/test-logs/statcan-stale.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`; `verify-firewall --matrix
   arm-a`, `e2e:firewall-arm-a`, `target/test-logs/firewall-arm-a.jsonl`; no gate record is written), `GATE-DATA-01`
   Arms B, C, D (`verify-firewall --matrix arm-b|arm-c|arm-d`, `e2e:firewall-arms-bcd`,
