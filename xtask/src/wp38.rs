@@ -44,16 +44,24 @@ fn at<'a>(value: &'a JsonValue, path: &[&str]) -> Option<&'a JsonValue> {
         .try_fold(value, |v, key| v.as_object().and_then(|o| o.get(*key)))
 }
 
+fn validate_bin_stem(bin: &Path, expected_stem: &str) -> Result<PathBuf, String> {
+    let resolved = bin
+        .canonicalize()
+        .map_err(|e| format!("canonicalize {expected_stem} binary: {e}"))?;
+    if !resolved.is_file() || resolved.file_stem().and_then(|s| s.to_str()) != Some(expected_stem) {
+        return Err(format!("refusing to invoke non-{expected_stem} binary path"));
+    }
+    Ok(resolved)
+}
+
 fn invoke_fdcare(
     cwd: &Path,
     skel_dir: &Path,
-    binary: &Path,
+    fdcare_bin: &Path,
     argv: &[String],
 ) -> Result<(i32, String, String), String> {
-    if !binary.is_file() || binary.file_stem().and_then(|s| s.to_str()) != Some("fdcare") {
-        return Err("refusing to invoke non-fdcare binary path".into());
-    }
-    let out = Command::new(binary)
+    let resolved_fdcare = validate_bin_stem(fdcare_bin, "fdcare")?;
+    let out = Command::new(&resolved_fdcare)
         .env_clear()
         .current_dir(cwd)
         .args(argv)
@@ -84,8 +92,8 @@ fn step_bd226(
     let skel_dir = dir.join("skeleton");
     fs::create_dir_all(&dir).map_err(err)?;
 
-    let lab = crate::m0_reads::lab_binary(repo_root)?;
-    let lab_out = Command::new(lab)
+    let lab = validate_bin_stem(&crate::m0_reads::lab_binary(repo_root)?, "fdcare-lab")?;
+    let lab_out = Command::new(&lab)
         .env_clear()
         .arg("--skeleton-m0-run")
         .arg(&skel_dir)
@@ -122,6 +130,20 @@ fn step_bd226(
         || at(&rep_json, &["data", "class"]).and_then(JsonValue::as_str) != Some("Exact")
     {
         return Err("fdcare replay output disagreed with skeleton-m0 certified output".into());
+    }
+
+    let (rc_ops, out_ops, err_ops) =
+        invoke_fdcare(root, &skel_dir, fdcare_bin, &["ops".into(), "snapshot".into()])?;
+    if rc_ops != 0 {
+        return Err(format!("fdcare ops snapshot failed ({rc_ops}): {err_ops}"));
+    }
+    let ops_json = parse_json(out_ops.trim()).map_err(err)?;
+    if at(&ops_json, &["data", "snapshot", "counts", "cases"]).and_then(JsonValue::as_str)
+        != Some("1")
+        || at(&ops_json, &["flags", "execution_authorized"]).and_then(JsonValue::as_bool)
+            != Some(false)
+    {
+        return Err("ops snapshot disagreed with BD-226 skeleton partition".into());
     }
 
     let (rc_case, out_case, err_case) = invoke_fdcare(
@@ -164,7 +186,7 @@ fn step_bd226(
     }
 
     let payload = format!(
-        "{{\"ok\":true,\"bead\":\"BD-226\",\"demonstration\":true,\"replaces_machinery_gate\":false,\"law_class\":\"Synthetic\",\"consumer_facing_bytes\":0,\"stages\":8,\"cli_replay_match\":true,\"cert_digest\":\"{cert_digest}\",\"replay_output_digest\":\"{replay_output}\",\"receipt_digest\":\"{stage8_digest}\"}}\n"
+        "{{\"ok\":true,\"bead\":\"BD-226\",\"demonstration\":true,\"replaces_machinery_gate\":false,\"law_class\":\"Synthetic\",\"consumer_facing_bytes\":0,\"stages\":8,\"ops_snapshot_cases\":\"1\",\"cli_replay_match\":true,\"cert_digest\":\"{cert_digest}\",\"replay_output_digest\":\"{replay_output}\",\"receipt_digest\":\"{stage8_digest}\"}}\n"
     );
     if !omit_output {
         fs::write(root.join(BD226_HANDOFF), &payload).map_err(err)?;
@@ -211,6 +233,45 @@ fn step_verify_gate_and_bundle(
     }
     let gate_digest = Digest32::blake3(gate_raw.as_bytes()).to_hex();
 
+    // Verify evidence/M0.toml cryptographically binds the exact gate_records/E2E-SKELETON-M0.toml
+    // digest and cites E2E-SKELETON-M0 under EXIT-M0-6.
+    let bundle_raw = fs::read_to_string(repo_root.join("evidence/M0.toml")).map_err(err)?;
+    let bundle_doc = parse_toml(&bundle_raw).map_err(err)?;
+    let gate_bound_in_bundle = bundle_doc
+        .get("file")
+        .and_then(TomlValue::as_array)
+        .is_some_and(|files| {
+            files.iter().any(|entry| {
+                let Some(t) = entry.as_table() else {
+                    return false;
+                };
+                t.get("path").and_then(TomlValue::as_str) == Some("gate_records/E2E-SKELETON-M0.toml")
+                    && t.get("blake3").and_then(TomlValue::as_str) == Some(gate_digest.as_str())
+            })
+        });
+    let claim_cites_skeleton = bundle_doc
+        .get("claim")
+        .and_then(TomlValue::as_array)
+        .is_some_and(|claims| {
+            claims.iter().any(|entry| {
+                let Some(t) = entry.as_table() else {
+                    return false;
+                };
+                t.get("id").and_then(TomlValue::as_str) == Some("EXIT-M0-6")
+                    && t.get("evidence")
+                        .and_then(TomlValue::as_array)
+                        .is_some_and(|ev| {
+                            ev.iter()
+                                .any(|v| v.as_str() == Some(gate_digest.as_str()))
+                        })
+            })
+        });
+    if !(gate_bound_in_bundle && claim_cites_skeleton) {
+        return Err(format!(
+            "evidence/M0.toml does not cryptographically bind gate_records/E2E-SKELETON-M0.toml to EXIT-M0-6 (bound={gate_bound_in_bundle}, cited={claim_cites_skeleton})"
+        ));
+    }
+
     // Run real compiled `fdcare verify evidence/M0.toml --json` offline against the repo bundle.
     let skel_dir = root.join(DIR).join("skeleton");
     let (rc_ver, out_ver, err_ver) = invoke_fdcare(
@@ -240,7 +301,7 @@ fn step_verify_gate_and_bundle(
     }
 
     let payload = format!(
-        "{{\"ok\":true,\"step\":\"wp38-verify-gate-and-bundle\",\"upstream_bd226_ok\":true,\"gate_id\":\"E2E-SKELETON-M0\",\"gate_outcome\":\"Passed\",\"gate_digest\":\"{gate_digest}\",\"fdcare_verify_exit\":0,\"exit_m0_6_contract_tested\":true}}\n"
+        "{{\"ok\":true,\"step\":\"wp38-verify-gate-and-bundle\",\"upstream_bd226_ok\":true,\"gate_id\":\"E2E-SKELETON-M0\",\"gate_outcome\":\"Passed\",\"gate_digest\":\"{gate_digest}\",\"bundle_digest_bound\":true,\"fdcare_verify_exit\":0,\"exit_m0_6_contract_tested\":true}}\n"
     );
     if !omit_output {
         fs::write(root.join(WP38_VERIFIED), &payload).map_err(err)?;
@@ -259,7 +320,18 @@ pub fn execute_in_sandbox(
     let Some(phase) = args.first().map(String::as_str) else {
         return (2, String::new(), USAGE.to_owned());
     };
-    let omit_output = args.iter().skip(1).any(|a| a == "--omit-output");
+    let mut omit_output = false;
+    for extra in &args[1..] {
+        if extra == "--omit-output" {
+            omit_output = true;
+        } else {
+            return (
+                2,
+                String::new(),
+                format!("unknown flag '{extra}'\n{USAGE}"),
+            );
+        }
+    }
     let root = match world_dir.canonicalize() {
         Ok(r) => r,
         Err(e) => return (5, String::new(), format!("wp38-m0 sandbox: {e}\n")),
@@ -347,6 +419,7 @@ pub fn e2e_script() -> Script {
                         ("/law_class", s("Synthetic")),
                         ("/consumer_facing_bytes", JsonValue::Int(0)),
                         ("/stages", JsonValue::Int(8)),
+                        ("/ops_snapshot_cases", s("1")),
                         ("/cli_replay_match", t.clone()),
                     ],
                 ),
@@ -361,6 +434,7 @@ pub fn e2e_script() -> Script {
                         ("/upstream_bd226_ok", t.clone()),
                         ("/gate_id", s("E2E-SKELETON-M0")),
                         ("/gate_outcome", s("Passed")),
+                        ("/bundle_digest_bound", t.clone()),
                         ("/fdcare_verify_exit", JsonValue::Int(0)),
                         ("/exit_m0_6_contract_tested", t.clone()),
                     ],

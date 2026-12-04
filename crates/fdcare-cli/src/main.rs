@@ -576,12 +576,21 @@ fn flag_takes_value(flag: &str, verb_name: &str) -> bool {
         )
 }
 
-fn looks_like_non_real_world_selector(token: &str) -> bool {
-    let lower = token.to_ascii_lowercase();
-    !token.is_empty()
-        && !is_real_world(token)
+fn is_safe_non_real_world_value(token: &str) -> bool {
+    let trimmed = token.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    !trimmed.is_empty()
+        && !is_real_world(trimmed)
         && !lower.starts_with("real:")
-        && (token.contains(':')
+        && !lower.starts_with("prod:")
+}
+
+fn looks_like_non_real_world_selector(token: &str) -> bool {
+    let lower = token.trim().to_ascii_lowercase();
+    is_safe_non_real_world_value(token)
+        && (lower.starts_with("sim:")
+            || lower.starts_with("replay:")
+            || lower.starts_with("shadow:")
             || lower.starts_with("sim-")
             || lower.starts_with("world-sim-")
             || lower.starts_with("replay-")
@@ -592,8 +601,11 @@ fn looks_like_non_real_world_selector(token: &str) -> bool {
 ///
 /// Rewrites the mistyped flag in-place while preserving valid sibling flags, positional args, and
 /// any value attached to or following a value-taking flag. Falls back to `<verb> --help` when:
-/// - a value-taking suggestion has no safe value in `args` (or safe non-Real env for `--world`),
-/// - another unfixed unknown flag (or duplicate mistyped flag) remains in `args`.
+/// - a value-taking suggestion has no safe non-Real value in `args` (or safe non-Real env for `--world`),
+/// - an explicit non-empty `--world` value is a Real/prod world selector,
+/// - a valid value-taking sibling flag is missing its value,
+/// - another unfixed unknown flag (or duplicate mistyped flag) remains in `args`,
+/// - or `bad` was not actually rewritten.
 #[allow(clippy::too_many_arguments)]
 fn build_unknown_flag_fix_cmd(
     raw_args: &[String],
@@ -638,9 +650,12 @@ fn build_unknown_flag_fix_cmd(
             fix_argv.push(suggestion.to_owned());
             if needs_value {
                 if let Some(attached) = tok_attached {
-                    if !attached.is_empty()
-                        && (suggestion != "--world" || looks_like_non_real_world_selector(attached))
-                    {
+                    if !attached.is_empty() {
+                        if suggestion == "--world" && !looks_like_non_real_world_selector(attached) {
+                            // Never silently rewrite an explicit non-empty Real/malformed attached
+                            // `--world=` value into a different env world; fall back to `--help`.
+                            return fdcare_cmd(&row.name, vec!["--help".to_owned()]);
+                        }
                         fix_argv.push(attached.to_owned());
                         carried_value = true;
                     }
@@ -649,18 +664,24 @@ fn build_unknown_flag_fix_cmd(
                 } else if let Some(next) = raw_args.get(i + 1).map(String::as_str)
                     && !next.starts_with('-')
                     && (seen_verb_words >= verb_words.len() || next != verb_words[seen_verb_words])
-                    && (suggestion != "--world" || looks_like_non_real_world_selector(next))
                 {
-                    fix_argv.push(next.to_owned());
-                    carried_value = true;
-                    i += 1;
+                    if suggestion == "--world" && !is_safe_non_real_world_value(next) {
+                        // Never leave an explicit Real/prod world selector dangling as a bogus
+                        // positional argument or suggest a Real world; fall back to `--help`.
+                        return fdcare_cmd(&row.name, vec!["--help".to_owned()]);
+                    }
+                    if suggestion != "--world" || looks_like_non_real_world_selector(next) {
+                        fix_argv.push(next.to_owned());
+                        carried_value = true;
+                        i += 1;
+                    }
                 }
                 if !carried_value
                     && suggestion == "--world"
                     && let Some(env_world) = cli_env
                         .get("FDCARE_WORLD")
                         .or_else(|| cli_env.get("FDCARE_WORLD_ID"))
-                        .filter(|w| !w.is_empty() && !is_real_world(w) && !w.starts_with("real:"))
+                        .filter(|w| is_safe_non_real_world_value(w))
                 {
                     fix_argv.push(env_world.to_owned());
                     carried_value = true;
@@ -672,7 +693,7 @@ fn build_unknown_flag_fix_cmd(
 
         if token.starts_with('-') {
             // Omit `--json` from fix_argv unless the suggestion itself is `--json` (already pushed).
-            if token == "--json" {
+            if tok_flag == "--json" {
                 i += 1;
                 continue;
             }
@@ -681,11 +702,21 @@ fn build_unknown_flag_fix_cmd(
             if !valid_flags.iter().any(|v| v == tok_flag) {
                 return fdcare_cmd(&row.name, vec!["--help".to_owned()]);
             }
-            fix_argv.push(token.to_owned());
-            if tok_attached.is_none()
-                && flag_takes_value(tok_flag, &row.name)
-                && let Some(val) = raw_args.get(i + 1)
+            if tok_flag == "--world"
+                && let Some(attached) = tok_attached
+                && !is_safe_non_real_world_value(attached)
             {
+                return fdcare_cmd(&row.name, vec!["--help".to_owned()]);
+            }
+            fix_argv.push(token.to_owned());
+            if tok_attached.is_none() && flag_takes_value(tok_flag, &row.name) {
+                let Some(val) = raw_args.get(i + 1).filter(|v| !v.starts_with('-')) else {
+                    // Valid sibling value flag is missing its value (followed by EOF or another flag).
+                    return fdcare_cmd(&row.name, vec!["--help".to_owned()]);
+                };
+                if tok_flag == "--world" && !is_safe_non_real_world_value(val) {
+                    return fdcare_cmd(&row.name, vec!["--help".to_owned()]);
+                }
                 fix_argv.push(val.clone());
                 i += 2;
                 continue;
@@ -702,7 +733,7 @@ fn build_unknown_flag_fix_cmd(
         i += 1;
     }
 
-    if needs_value && !carried_value {
+    if !replaced_once || (needs_value && !carried_value) {
         return fdcare_cmd(&row.name, vec!["--help".to_owned()]);
     }
     fdcare_cmd(&row.name, fix_argv)

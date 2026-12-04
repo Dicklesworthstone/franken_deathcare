@@ -40,6 +40,15 @@ Rust, on asupersync and the franken suite. The plan is final; **implementation s
   or mix `git reset origin/main` over a dirty working tree. Coordinate file edits cleanly via narrow Agent Mail
   file reservations and explicit `git add <your files>`.
 
+## CI, builds & releases (NO GITHUB ACTIONS EVER — ONLY `/dsr`)
+
+- **We NEVER use GitHub Actions (`.github/workflows/`, `gh actions`, or hosted GitHub runners) for CI, testing,
+  verification, automation, releases, or ANYTHING ELSE in this repository.** Never add, enable, depend on, or
+  recommend GitHub Actions workflows.
+- **We ONLY ever use `/dsr` (Doodlestein Self-Releaser)** for release/self-hosted pipeline infrastructure,
+  alongside local `xtask` verification and `rch` build offloading to owner-controlled workers. (Note: under ODR-07
+  no external release occurs through M4, and all verification stays on owner-controlled workers via `rch` / `xtask` / `dsr`.)
+
 ## How to work (code-first)
 
 1. **Register with Agent Mail** (project key `/Users/jemanuel/projects/franken_deathcare`) and read your inbox.

@@ -432,13 +432,47 @@ fn custody_reads_show_the_s0_registers_and_refuse_without_writing() {
     let (multi_verb, multi_argv, _) = refusal(&multi_env, 346);
     assert_eq!(multi_verb, "ops snapshot");
     assert_eq!(multi_argv, vec!["--help".to_owned()]);
-    let multi_help = Command::new(env!("CARGO_BIN_EXE_fdcare"))
-        .env_clear()
-        .env("SOURCE_DATE_EPOCH", EPOCH)
-        .args(["ops", "snapshot", "--help"])
-        .output()
-        .unwrap();
-    assert_eq!(multi_help.status.code(), Some(0));
+
+    // Pass-2 fresh-eyes edge cases for fdc-n7lk:
+    // 4. Colon-containing non-world positional (`cas:blake3:...`) must NOT be mistaken for `--world`.
+    // 5. Explicit `--wrld=real:prod` (even with Sim `FDCARE_WORLD` in env) must fall back to `--help`.
+    // 6. Valid sibling `--world real:prod` + mistyped `--jso` must fall back to `--help` (never suggest Real).
+    // 7. Value-taking suggestion (`--clas` -> `--class`) with no value must fall back to `--help`.
+    let (_, colon_env) = call(&world, &["case", "show", "--wrld", "cas:blake3:deadbeef"], 2);
+    let (colon_verb, colon_argv, _) = refusal(&colon_env, 346);
+    assert_eq!(colon_verb, "case show");
+    assert_eq!(
+        colon_argv,
+        vec![
+            "--world".to_owned(),
+            WORLD.to_owned(),
+            "cas:blake3:deadbeef".to_owned()
+        ]
+    );
+    for fallback_args in [
+        vec!["ops", "snapshot", "--wrld=real:prod"],
+        vec!["ops", "snapshot", "--wrld=REAL:prod"],
+        vec!["ops", "snapshot", "--wrld", "real:prod"],
+        vec!["ops", "snapshot", "--world", "real:prod", "--jso"],
+        vec!["ops", "capacity", "show", "--site", "S-10", "--clas"],
+    ] {
+        let (_, fb_env) = call(&world, &fallback_args, 2);
+        let (fb_verb, fb_argv, _) = refusal(&fb_env, 346);
+        assert_eq!(
+            fb_argv,
+            vec!["--help".to_owned()],
+            "expected safe --help fallback for {fallback_args:?}, got verb={fb_verb} argv={fb_argv:?}"
+        );
+        let mut help_cmd: Vec<&str> = fb_verb.split_whitespace().collect();
+        help_cmd.push("--help");
+        let help_out = Command::new(env!("CARGO_BIN_EXE_fdcare"))
+            .env_clear()
+            .env("SOURCE_DATE_EPOCH", EPOCH)
+            .args(&help_cmd)
+            .output()
+            .unwrap();
+        assert_eq!(help_out.status.code(), Some(0));
+    }
 
     // Without FDCARE_WORLD or an inline value, `--wrld` falls back to runnable `--help` (exit 0).
     let no_val_out = Command::new(env!("CARGO_BIN_EXE_fdcare"))

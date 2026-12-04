@@ -143,6 +143,8 @@ pub fn check_owner_m0(
                         rule: "owner_m0.forbidden_scope",
                         refusal_code: if reason.contains("distribution") {
                             "FDCARE-REF-259"
+                        } else if reason.contains("reserved act") {
+                            "FDCARE-REF-340"
                         } else {
                             "FDCARE-REF-325"
                         },
@@ -512,11 +514,11 @@ pub fn execute_check_owner_m0_subcommand(args: &[String], repo_root: &Path) -> (
                 i += 2;
             }
             "--log" => {
-                let Some(val) = args.get(i + 1) else {
+                let Some(val) = args.get(i + 1).filter(|v| !v.trim().is_empty()) else {
                     return (
                         2,
                         String::new(),
-                        "FDCARE-REF-346: --log requires a path\n".to_owned(),
+                        "FDCARE-REF-346: --log requires a non-empty path\n".to_owned(),
                     );
                 };
                 log_path = Some(PathBuf::from(val));
@@ -615,5 +617,12 @@ mod tests {
             check_ruling_opens_forbidden_scope("This ruling opens external distribution.")
                 .is_some()
         );
+        assert!(
+            check_ruling_opens_forbidden_scope("allow agent reserved act immediately")
+                .is_some_and(|r| r.contains("reserved act"))
+        );
+        let (empty_log_code, _, _) =
+            execute_check_owner_m0_subcommand(&["--log".to_owned(), String::new()], &root);
+        assert_eq!(empty_log_code, 2);
     }
 }

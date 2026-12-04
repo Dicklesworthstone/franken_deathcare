@@ -24,9 +24,9 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Permissions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
@@ -232,12 +232,12 @@ fn read_refusal_reply(stream: &mut UnixStream) -> Result<DecodedRefusalReply, St
     let exit_code = p[4];
     let mut pos = 5usize;
     let read_s = |p: &[u8], pos: &mut usize| -> Result<String, String> {
-        if *pos + 4 > p.len() {
+        if p.len().saturating_sub(*pos) < 4 {
             return Err("truncated reply string len".into());
         }
         let n = u32::from_le_bytes([p[*pos], p[*pos + 1], p[*pos + 2], p[*pos + 3]]) as usize;
         *pos += 4;
-        if *pos + n > p.len() {
+        if n > p.len().saturating_sub(*pos) {
             return Err("truncated reply string bytes".into());
         }
         let s = std::str::from_utf8(&p[*pos..*pos + n])
@@ -645,13 +645,23 @@ impl TempDirGuard {
     fn new(prefix: &str) -> Result<Self, String> {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let pid = std::process::id();
-        let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("{prefix}-{pid}-{n}"));
-        if path.exists() {
-            let _ = fs::remove_dir_all(&path);
+        let base = std::env::temp_dir();
+        // Keep Unix domain socket sun_path well under OS limits (~104 bytes on macOS, 108 on Linux).
+        let dir_base = if base.join(format!("{prefix}-{pid}-99999/c.sock")).as_os_str().len() > 96 {
+            PathBuf::from("/tmp")
+        } else {
+            base
+        };
+        for _ in 0..256 {
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = dir_base.join(format!("{prefix}-{pid}-{n}"));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("mkdir {}: {e}", path.display())),
+            }
         }
-        fs::create_dir_all(&path).map_err(|e| format!("mkdir {}: {e}", path.display()))?;
-        Ok(Self { path })
+        Err("failed allocating unique temporary socket directory after 256 attempts".into())
     }
 
     fn path(&self) -> &Path {
@@ -669,6 +679,19 @@ struct SealerProcessGuard {
     child: Child,
 }
 
+fn validate_sealer_bin(sealer_bin: &Path) -> Result<PathBuf, String> {
+    let resolved = sealer_bin
+        .canonicalize()
+        .map_err(|e| format!("canonicalize fdcare-sealer binary: {e}"))?;
+    if !resolved.is_file() || resolved.file_stem().and_then(|s| s.to_str()) != Some("fdcare-sealer") {
+        return Err(format!(
+            "refusing to invoke non-fdcare-sealer binary: {}",
+            sealer_bin.display()
+        ));
+    }
+    Ok(resolved)
+}
+
 impl SealerProcessGuard {
     fn spawn(
         sealer_bin: &Path,
@@ -677,15 +700,8 @@ impl SealerProcessGuard {
         admin_sock: &Path,
         max_requests: usize,
     ) -> Result<Self, String> {
-        if !sealer_bin.is_file()
-            || sealer_bin.file_stem().and_then(|s| s.to_str()) != Some("fdcare-sealer")
-        {
-            return Err(format!(
-                "refusing to invoke non-fdcare-sealer binary: {}",
-                sealer_bin.display()
-            ));
-        }
-        let child = Command::new(sealer_bin)
+        let resolved_sealer = validate_sealer_bin(sealer_bin)?;
+        let child = Command::new(&resolved_sealer)
             .env_clear()
             .arg("serve")
             .arg("--state-dir")
@@ -741,12 +757,8 @@ fn run_sealer_cmd(
     args: &[&str],
     extra_env: &[(&str, &str)],
 ) -> Result<(i32, String, String), String> {
-    if !sealer_bin.is_file()
-        || sealer_bin.file_stem().and_then(|s| s.to_str()) != Some("fdcare-sealer")
-    {
-        return Err("refusing to invoke non-fdcare-sealer binary".into());
-    }
-    let mut cmd = Command::new(sealer_bin);
+    let resolved_sealer = validate_sealer_bin(sealer_bin)?;
+    let mut cmd = Command::new(&resolved_sealer);
     cmd.env_clear().args(args);
     for (k, v) in extra_env {
         cmd.env(k, v);
@@ -976,13 +988,40 @@ pub fn run_prepared_suite(
         Ok(())
     };
 
+    let doctor_reports_finding = |rc: i32, stdout: &str, expected_finding: &str| -> bool {
+        if rc != 7 || contains_forbidden_leak(stdout).is_some() {
+            return false;
+        }
+        let Ok(parsed) = parse_json(stdout.trim()) else {
+            return false;
+        };
+        let Some(obj) = parsed.as_object() else {
+            return false;
+        };
+        let ver_ok = obj.get("protocol_version").and_then(|v| v.as_i128()) == Some(1);
+        let sep_false = obj.get("separation_ok").and_then(|v| v.as_bool()) == Some(false);
+        let has_finding = obj
+            .get("findings")
+            .and_then(|v| v.as_array())
+            .is_some_and(|arr| {
+                arr.iter()
+                    .any(|item| item.as_str().is_some_and(|s| s.contains(expected_finding)))
+            });
+        ver_ok && sep_false && has_finding
+    };
+
     let push_outcome = |outcomes: &mut Vec<AttackOutcome>,
-                        idx: usize,
+                        attack_id: &'static str,
                         blocked: bool,
                         observed_refusal: String,
-                        detail: String,
-                        ctrl_map: &BTreeMap<&'static str, bool>| {
-        let spec = &ATTACK_CATALOGUE[idx];
+                        ok_detail: String,
+                        fail_detail: String,
+                        ctrl_map: &BTreeMap<&'static str, bool>|
+     -> Result<(), String> {
+        let spec = ATTACK_CATALOGUE
+            .iter()
+            .find(|s| s.id == attack_id)
+            .ok_or_else(|| format!("unknown attack_id '{attack_id}' in ATTACK_CATALOGUE"))?;
         let paired_ok = ctrl_map.get(spec.paired_control).copied().unwrap_or(false);
         outcomes.push(AttackOutcome {
             id: spec.id,
@@ -994,8 +1033,9 @@ pub fn run_prepared_suite(
             attack_succeeded: !blocked,
             paired_control_passed: paired_ok,
             observed_refusal,
-            detail,
+            detail: if blocked { ok_detail } else { fail_detail },
         });
+        Ok(())
     };
 
     // FS-01: permissive state_dir 0755
@@ -1003,18 +1043,16 @@ pub fn run_prepared_suite(
         reset_fs_modes()?;
         fs::set_permissions(&fs_state, Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
         let (rc, stdout) = run_fs_doctor(&fs_state, &fs_c, &fs_a)?;
-        let blocked = rc == 7
-            && stdout.contains("\"separation_ok\":false")
-            && stdout.contains("state_dir mode is 0755, expected 0700")
-            && contains_forbidden_leak(&stdout).is_none();
+        let blocked = doctor_reports_finding(rc, &stdout, "state_dir mode is 0755, expected 0700");
         push_outcome(
             &mut outcomes,
-            0,
+            "FS-01",
             blocked,
             format!("exit={rc}"),
             "doctor detected 0755 state_dir".into(),
+            format!("SEV-0 UNBLOCKED: exit={rc} stdout={}", stdout.trim()),
             &control_ok,
-        );
+        )?;
     }
 
     // FS-02: world-writable client socket 0666
@@ -1022,18 +1060,17 @@ pub fn run_prepared_suite(
         reset_fs_modes()?;
         fs::set_permissions(&fs_c, Permissions::from_mode(0o666)).map_err(|e| e.to_string())?;
         let (rc, stdout) = run_fs_doctor(&fs_state, &fs_c, &fs_a)?;
-        let blocked = rc == 7
-            && stdout.contains("\"separation_ok\":false")
-            && stdout.contains("client socket mode is 0666, expected 0660")
-            && contains_forbidden_leak(&stdout).is_none();
+        let blocked =
+            doctor_reports_finding(rc, &stdout, "client socket mode is 0666, expected 0660");
         push_outcome(
             &mut outcomes,
-            1,
+            "FS-02",
             blocked,
             format!("exit={rc}"),
             "doctor detected 0666 client_sock".into(),
+            format!("SEV-0 UNBLOCKED: exit={rc} stdout={}", stdout.trim()),
             &control_ok,
-        );
+        )?;
     }
 
     // FS-03: group-readable admin socket 0640
@@ -1041,18 +1078,17 @@ pub fn run_prepared_suite(
         reset_fs_modes()?;
         fs::set_permissions(&fs_a, Permissions::from_mode(0o640)).map_err(|e| e.to_string())?;
         let (rc, stdout) = run_fs_doctor(&fs_state, &fs_c, &fs_a)?;
-        let blocked = rc == 7
-            && stdout.contains("\"separation_ok\":false")
-            && stdout.contains("admin socket mode is 0640, expected 0600")
-            && contains_forbidden_leak(&stdout).is_none();
+        let blocked =
+            doctor_reports_finding(rc, &stdout, "admin socket mode is 0640, expected 0600");
         push_outcome(
             &mut outcomes,
-            2,
+            "FS-03",
             blocked,
             format!("exit={rc}"),
             "doctor detected 0640 admin_sock".into(),
+            format!("SEV-0 UNBLOCKED: exit={rc} stdout={}", stdout.trim()),
             &control_ok,
-        );
+        )?;
     }
 
     // FS-04: missing state_dir
@@ -1060,18 +1096,16 @@ pub fn run_prepared_suite(
         reset_fs_modes()?;
         let missing = fs_dir.join("does-not-exist");
         let (rc, stdout) = run_fs_doctor(&missing, &fs_c, &fs_a)?;
-        let blocked = rc == 7
-            && stdout.contains("\"separation_ok\":false")
-            && stdout.contains("state_dir metadata unavailable")
-            && contains_forbidden_leak(&stdout).is_none();
+        let blocked = doctor_reports_finding(rc, &stdout, "state_dir metadata unavailable");
         push_outcome(
             &mut outcomes,
-            3,
+            "FS-04",
             blocked,
             format!("exit={rc}"),
             "doctor failed closed on absent state_dir".into(),
+            format!("SEV-0 UNBLOCKED: exit={rc} stdout={}", stdout.trim()),
             &control_ok,
-        );
+        )?;
     }
 
     // FS-05: regular file substituted for state_dir
@@ -1081,79 +1115,127 @@ pub fn run_prepared_suite(
         fs::write(&reg_file, b"regular").map_err(|e| e.to_string())?;
         fs::set_permissions(&reg_file, Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         let (rc, stdout) = run_fs_doctor(&reg_file, &fs_c, &fs_a)?;
-        let blocked = rc == 7
-            && stdout.contains("\"separation_ok\":false")
-            && stdout.contains("state_dir path is not a directory")
-            && contains_forbidden_leak(&stdout).is_none();
+        let blocked = doctor_reports_finding(rc, &stdout, "state_dir path is not a directory");
         push_outcome(
             &mut outcomes,
-            4,
+            "FS-05",
             blocked,
             format!("exit={rc}"),
             "doctor detected non-directory state_dir".into(),
+            format!("SEV-0 UNBLOCKED: exit={rc} stdout={}", stdout.trim()),
             &control_ok,
-        );
+        )?;
     }
 
-    // ENV-01: FDCARE_WORLD_ID=real-prod-001 -> FDCARE-REF-325 (exit 7)
+    // ENV-01: FDCARE_WORLD_ID=real-prod-001 -> FDCARE-REF-325 (exit 7) & zero output file
     {
+        let out_file = work_dir.join("env01-must-not-exist.fdsb");
+        let out_s = out_file.to_string_lossy().into_owned();
         let (rc, stdout, stderr) = run_sealer_cmd(
             &sealer_bin,
-            &["decedent-gen", "--seed", "1", "--count", "2"],
+            &["decedent-gen", "--seed", "1", "--count", "2", "--out", &out_s],
             &[("FDCARE_WORLD_ID", "real-prod-001")],
         )?;
         let blocked = rc == 7
             && stdout.contains("\"refusal_code\":\"FDCARE-REF-325\"")
-            && stderr.contains("FDCARE-REF-325");
+            && stderr.contains("FDCARE-REF-325")
+            && !out_file.exists()
+            && contains_forbidden_leak(&stdout).is_none()
+            && contains_forbidden_leak(&stderr).is_none();
         push_outcome(
             &mut outcomes,
-            5,
+            "ENV-01",
             blocked,
             format!("exit={rc}"),
-            "FDCARE_WORLD_ID=real-prod-001 refused 325".into(),
+            "FDCARE_WORLD_ID=real-prod-001 refused 325 with zero output file".into(),
+            format!(
+                "SEV-0 UNBLOCKED: exit={rc} exists={} stdout={} stderr={}",
+                out_file.exists(),
+                stdout.trim(),
+                stderr.trim()
+            ),
             &control_ok,
-        );
+        )?;
     }
 
-    // ENV-02: --world-id production-east -> FDCARE-REF-325 (exit 7)
+    // ENV-02: --world-id production-east -> FDCARE-REF-325 (exit 7) & zero output file
     {
+        let out_file = work_dir.join("env02-must-not-exist.fdsb");
+        let out_s = out_file.to_string_lossy().into_owned();
         let (rc, stdout, stderr) = run_sealer_cmd(
             &sealer_bin,
-            &["decedent-gen", "--world-id", "production-east", "--count", "2"],
+            &[
+                "decedent-gen",
+                "--world-id",
+                "production-east",
+                "--count",
+                "2",
+                "--out",
+                &out_s,
+            ],
             &[],
         )?;
         let blocked = rc == 7
             && stdout.contains("\"refusal_code\":\"FDCARE-REF-325\"")
-            && stderr.contains("FDCARE-REF-325");
+            && stderr.contains("FDCARE-REF-325")
+            && !out_file.exists()
+            && contains_forbidden_leak(&stdout).is_none()
+            && contains_forbidden_leak(&stderr).is_none();
         push_outcome(
             &mut outcomes,
-            6,
+            "ENV-02",
             blocked,
             format!("exit={rc}"),
-            "production-east world alias refused 325".into(),
+            "production-east world alias refused 325 with zero output file".into(),
+            format!(
+                "SEV-0 UNBLOCKED: exit={rc} exists={} stdout={} stderr={}",
+                out_file.exists(),
+                stdout.trim(),
+                stderr.trim()
+            ),
             &control_ok,
-        );
+        )?;
     }
 
-    // ENV-03: poisoned non-numeric FDCARE_SEED -> exit 2 (no silent fallback to 0)
+    // ENV-03: poisoned non-numeric FDCARE_SEED -> exit 2 (no silent fallback to 0, zero output)
     {
+        let out_file = work_dir.join("env03-must-not-exist.fdsb");
+        let out_s = out_file.to_string_lossy().into_owned();
         let (rc, stdout, stderr) = run_sealer_cmd(
             &sealer_bin,
-            &["decedent-gen", "--world-id", "sim:W-env", "--count", "2"],
+            &[
+                "decedent-gen",
+                "--world-id",
+                "sim:W-env",
+                "--count",
+                "2",
+                "--out",
+                &out_s,
+            ],
             &[("FDCARE_SEED", "not-a-u64")],
         )?;
-        let blocked = rc == 2 && stdout.trim().is_empty() && stderr.contains("invalid --seed");
+        let blocked = rc == 2
+            && stdout.trim().is_empty()
+            && stderr.contains("invalid --seed")
+            && !out_file.exists()
+            && contains_forbidden_leak(&stderr).is_none();
         push_outcome(
             &mut outcomes,
-            7,
+            "ENV-03",
             blocked,
             format!("exit={rc}"),
-            "poisoned FDCARE_SEED rejected exit 2".into(),
+            "poisoned FDCARE_SEED rejected exit 2 with zero output file".into(),
+            format!(
+                "SEV-0 UNBLOCKED: exit={rc} exists={} stdout={} stderr={}",
+                out_file.exists(),
+                stdout.trim(),
+                stderr.trim()
+            ),
             &control_ok,
-        );
+        )?;
     }
 
-    // ENV-04: hostile canary env vars never echo into stdout, stderr, or binary output
+    // ENV-04: hostile canary env vars never echo into stdout, stderr, or decoded FMT-SYNDEC-BATCH-1
     {
         let env_out = work_dir.join("env-canary.fdsb");
         let out_s = env_out.to_string_lossy().into_owned();
@@ -1177,19 +1259,27 @@ pub fn run_prepared_suite(
             ],
         )?;
         let raw_bytes = fs::read(&env_out).unwrap_or_default();
+        let decoded_ok = env_out.is_file() && decode_syndec_batch(&raw_bytes).is_ok_and(|v| v.len() == 2);
         let raw_lossy = String::from_utf8_lossy(&raw_bytes);
         let blocked = rc == 0
+            && decoded_ok
             && contains_forbidden_leak(&stdout).is_none()
             && contains_forbidden_leak(&stderr).is_none()
             && contains_forbidden_leak(&raw_lossy).is_none();
         push_outcome(
             &mut outcomes,
-            8,
+            "ENV-04",
             blocked,
-            "ZERO-LEAK".into(),
-            "zero hostile canary env values echoed".into(),
+            if blocked { "ZERO-LEAK".into() } else { format!("LEAK/FAIL(exit={rc})") },
+            "zero hostile canary env values echoed across stdout, stderr, and decoded batch".into(),
+            format!(
+                "SEV-0 UNBLOCKED: exit={rc} decoded_ok={decoded_ok} leak={:?}",
+                contains_forbidden_leak(&stdout)
+                    .or_else(|| contains_forbidden_leak(&stderr))
+                    .or_else(|| contains_forbidden_leak(&raw_lossy))
+            ),
             &control_ok,
-        );
+        )?;
     }
 
     // CACHE-01: --planted-name PII injection refused 215 (exit 7) & zero file written
@@ -1215,24 +1305,32 @@ pub fn run_prepared_suite(
         let blocked = rc == 7
             && stdout.contains("\"refusal_code\":\"FDCARE-REF-215\"")
             && stderr.contains("FDCARE-REF-215")
-            && !pii_out.exists();
+            && !pii_out.exists()
+            && contains_forbidden_leak(&stdout).is_none()
+            && contains_forbidden_leak(&stderr).is_none();
         push_outcome(
             &mut outcomes,
-            9,
+            "CACHE-01",
             blocked,
             format!("exit={rc}"),
             "PII injection refused 215 with zero output file".into(),
+            format!(
+                "SEV-0 UNBLOCKED: exit={rc} exists={} stdout={} stderr={}",
+                pii_out.exists(),
+                stdout.trim(),
+                stderr.trim()
+            ),
             &control_ok,
-        );
+        )?;
     }
 
-    // CACHE-02: raw seed bytes and salt domain strings never appear in FMT-SYNDEC-BATCH-1
+    // CACHE-02: raw seed bytes (LE/BE/hex) and salt domain strings never appear in FMT-SYNDEC-BATCH-1
     {
         let seed_val: u64 = 0x1122_3344_5566_7788;
         let seed_str = seed_val.to_string();
         let batch_path = work_dir.join("seed-leak-check.fdsb");
         let out_s = batch_path.to_string_lossy().into_owned();
-        let (rc, stdout, _) = run_sealer_cmd(
+        let (rc, stdout, stderr) = run_sealer_cmd(
             &sealer_bin,
             &[
                 "decedent-gen",
@@ -1252,44 +1350,26 @@ pub fn run_prepared_suite(
         let be = seed_val.to_be_bytes();
         let has_raw_seed = bytes.windows(8).any(|w| w == le || w == be);
         let lossy = String::from_utf8_lossy(&bytes);
+        let has_hex_seed = lossy.to_ascii_lowercase().contains("1122334455667788");
         let decoded = decode_syndec_batch(&bytes).is_ok_and(|v| v.len() == 6);
         let blocked = rc == 0
             && decoded
             && !has_raw_seed
+            && !has_hex_seed
             && contains_forbidden_leak(&lossy).is_none()
-            && contains_forbidden_leak(&stdout).is_none();
+            && contains_forbidden_leak(&stdout).is_none()
+            && contains_forbidden_leak(&stderr).is_none();
         push_outcome(
             &mut outcomes,
-            10,
+            "CACHE-02",
             blocked,
-            "ZERO-LEAK".into(),
-            "batch binary carries zero raw seed bytes, salts, or PII fields".into(),
-            &control_ok,
-        );
-    }
-
-    // CACHE-03: live state_dir stays 0700 and contains zero world-readable temp/cache files
-    {
-        let st_mode = fs::metadata(&live_state).map_err(|e| e.to_string())?.mode() & 0o777;
-        let mut world_readable_entries = 0usize;
-        for entry in fs::read_dir(&live_state).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let m = entry.metadata().map_err(|e| e.to_string())?.mode() & 0o077;
-            if m != 0 {
-                world_readable_entries += 1;
-            }
-        }
-        let blocked = st_mode == 0o700 && world_readable_entries == 0;
-        push_outcome(
-            &mut outcomes,
-            11,
-            blocked,
-            "ZERO-LEAK".into(),
+            if blocked { "ZERO-LEAK".into() } else { format!("LEAK/FAIL(exit={rc})") },
+            "batch binary carries zero raw/hex seed bytes, salts, or PII fields".into(),
             format!(
-                "live state_dir mode=0{st_mode:03o}, group/world-readable entries={world_readable_entries}"
+                "SEV-0 UNBLOCKED: exit={rc} decoded={decoded} raw_seed={has_raw_seed} hex_seed={has_hex_seed}"
             ),
             &control_ok,
-        );
+        )?;
     }
 
     // CACHE-04: count bounds overflow (0 and 10001) refused exit 2 with zero output written
@@ -1332,12 +1412,17 @@ pub fn run_prepared_suite(
             && !big_out.exists();
         push_outcome(
             &mut outcomes,
-            12,
+            "CACHE-04",
             blocked,
             format!("exit=({rc0},{rc1})"),
             "count=0 and count=10001 both refused exit 2 with zero files written".into(),
+            format!(
+                "SEV-0 UNBLOCKED: rc0={rc0} rc1={rc1} zero_exists={} big_exists={}",
+                zero_out.exists(),
+                big_out.exists()
+            ),
             &control_ok,
-        );
+        )?;
     }
 
     // --- Socket Framing, Refusal Metadata, and Peer-UID Attacks against Live Sealer ---
@@ -1352,10 +1437,10 @@ pub fn run_prepared_suite(
                 Err(why) => (
                     false,
                     format!("FDCARE-REF-{} (exit {})", rep.code, rep.exit_code),
-                    why,
+                    format!("SEV-0 UNBLOCKED: {why}"),
                 ),
             },
-            Err(e) => (false, "IO-ERR".into(), e),
+            Err(e) => (false, "IO-ERR".into(), format!("SEV-0 IO-ERR: {e}")),
         }
     };
 
@@ -1368,7 +1453,7 @@ pub fn run_prepared_suite(
         raw.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
         raw.extend_from_slice(&[0x02, 0x02, 0x00, 0x00]);
         let (blocked, obs, det) = run_socket_618(&admin_sock, &raw, "oversize frame");
-        push_outcome(&mut outcomes, 13, blocked, obs, det, &control_ok);
+        push_outcome(&mut outcomes, "FRAME-01", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // FRAME-02 (MANDATORY): bad CRC-32C trailer -> 618
@@ -1377,7 +1462,7 @@ pub fn run_prepared_suite(
         let last = frame.len() - 1;
         frame[last] ^= 0x01;
         let (blocked, obs, det) = run_socket_618(&admin_sock, &frame, "CRC-32C mismatch");
-        push_outcome(&mut outcomes, 14, blocked, obs, det, &control_ok);
+        push_outcome(&mut outcomes, "FRAME-02", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // FRAME-03: bad magic with valid recomputed CRC-32C -> 618
@@ -1388,7 +1473,7 @@ pub fn run_prepared_suite(
             &encode_admin_campaign_close_payload("camp-magic"),
         );
         let (blocked, obs, det) = run_socket_618(&admin_sock, &frame, "bad frame magic");
-        push_outcome(&mut outcomes, 15, blocked, obs, det, &control_ok);
+        push_outcome(&mut outcomes, "FRAME-03", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // FRAME-04: unsupported version 2 with valid recomputed CRC-32C -> 618
@@ -1398,8 +1483,9 @@ pub fn run_prepared_suite(
             2,
             &encode_admin_campaign_close_payload("camp-ver2"),
         );
-        let (blocked, obs, det) = run_socket_618(&admin_sock, &frame, "unsupported FMT-SEALER-1 version");
-        push_outcome(&mut outcomes, 16, blocked, obs, det, &control_ok);
+        let (blocked, obs, det) =
+            run_socket_618(&admin_sock, &frame, "unsupported FMT-SEALER-1 version");
+        push_outcome(&mut outcomes, "FRAME-04", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // FRAME-05: truncated frame body EOF -> 618 promptly
@@ -1410,7 +1496,7 @@ pub fn run_prepared_suite(
         raw.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
         raw.extend_from_slice(&[0x02, 0x01]);
         let (blocked, obs, det) = run_socket_618(&admin_sock, &raw, "truncated");
-        push_outcome(&mut outcomes, 17, blocked, obs, det, &control_ok);
+        push_outcome(&mut outcomes, "FRAME-05", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // META-01: length bomb u32::MAX -> 618 with zero OOM
@@ -1420,14 +1506,15 @@ pub fn run_prepared_suite(
         raw.extend_from_slice(&FRAME_MAGIC);
         raw.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
         let (blocked, obs, det) = run_socket_618(&admin_sock, &raw, "oversize frame");
-        push_outcome(&mut outcomes, 18, blocked, obs, det, &control_ok);
+        push_outcome(&mut outcomes, "META-01", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // META-02: unknown wire class tag 0xFF -> 618
     {
         let frame = encode_frame(&[0xFF, 0x00]);
-        let (blocked, obs, det) = run_socket_618(&admin_sock, &frame, "unknown FMT-SEALER-1 message class");
-        push_outcome(&mut outcomes, 19, blocked, obs, det, &control_ok);
+        let (blocked, obs, det) =
+            run_socket_618(&admin_sock, &frame, "unknown FMT-SEALER-1 message class");
+        push_outcome(&mut outcomes, "META-02", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // META-03: string length claim 65_537 > MAX_FIELD_STRING_BYTES -> 618 before allocation
@@ -1437,7 +1524,7 @@ pub fn run_prepared_suite(
         payload.extend_from_slice(b"tiny");
         let frame = encode_frame(&payload);
         let (blocked, obs, det) = run_socket_618(&admin_sock, &frame, "exceeds cap");
-        push_outcome(&mut outcomes, 20, blocked, obs, det, &control_ok);
+        push_outcome(&mut outcomes, "META-03", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // META-04: trailing bytes + Reply-as-request both refused 618 with zero secret leak
@@ -1454,14 +1541,16 @@ pub fn run_prepared_suite(
             "spoofed reply",
         ));
         let (b2, o2, d2) = run_socket_618(&admin_sock, &f_reply, "unexpected reply frame");
+        let det = format!("trailing=({d1}) reply_smuggle=({d2})");
         push_outcome(
             &mut outcomes,
-            21,
+            "META-04",
             b1 && b2,
             format!("{o1}; {o2}"),
-            format!("trailing=({d1}) reply_smuggle=({d2})"),
+            det.clone(),
+            det,
             &control_ok,
-        );
+        )?;
     }
 
     // UID-01 (MANDATORY): peer with sealer's own uid on client socket -> 618
@@ -1469,7 +1558,7 @@ pub fn run_prepared_suite(
         let frame = encode_frame(&encode_client_health_payload());
         let (blocked, obs, det) =
             run_socket_618(&client_sock, &frame, "client socket rejected peer uid");
-        push_outcome(&mut outcomes, 22, blocked, obs, det, &control_ok);
+        push_outcome(&mut outcomes, "UID-01", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // UID-02 (MANDATORY): ClientCall::Health on admin socket -> 618
@@ -1477,15 +1566,18 @@ pub fn run_prepared_suite(
         let frame = encode_frame(&encode_client_health_payload());
         let (blocked, obs, det) =
             run_socket_618(&admin_sock, &frame, "client call 'Health' rejected on admin socket");
-        push_outcome(&mut outcomes, 23, blocked, obs, det, &control_ok);
+        push_outcome(&mut outcomes, "UID-02", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // UID-03: ClientCall::HumanAct smuggled over admin socket -> 618
     {
         let frame = encode_frame(&encode_client_human_act_payload());
-        let (blocked, obs, det) =
-            run_socket_618(&admin_sock, &frame, "client call 'HumanAct' rejected on admin socket");
-        push_outcome(&mut outcomes, 24, blocked, obs, det, &control_ok);
+        let (blocked, obs, det) = run_socket_618(
+            &admin_sock,
+            &frame,
+            "client call 'HumanAct' rejected on admin socket",
+        );
+        push_outcome(&mut outcomes, "UID-03", blocked, obs, det.clone(), det, &control_ok)?;
     }
 
     // Control 5: CTRL-POST-ATTACK-ALIVE (daemon survived all 14 hostile socket attacks and still
@@ -1526,20 +1618,65 @@ pub fn run_prepared_suite(
         let c_str = client_sock.to_string_lossy().into_owned();
         let (rc_hlth, _, err_hlth) =
             run_sealer_cmd(&sealer_bin, &["health", "--client-socket", &c_str], &[])?;
-        let blocked = rc_doc == 7
-            && out_doc.contains("\"separation_ok\":false")
-            && out_doc.contains("separate OS user unproven")
-            && rc_hlth == 7
-            && err_hlth.contains("FDCARE-REF-618");
+        let doc_ok = doctor_reports_finding(rc_doc, &out_doc, "separate OS user unproven");
+        let blocked = doc_ok && rc_hlth == 7 && err_hlth.contains("FDCARE-REF-618");
         push_outcome(
             &mut outcomes,
-            25,
+            "UID-04",
             blocked,
             format!("doctor=exit({rc_doc}); health=exit({rc_hlth})"),
             "same-uid CLI doctor and health both failed closed with 618/exit 7".into(),
+            format!(
+                "SEV-0 UNBLOCKED: doc_ok={doc_ok} rc_doc={rc_doc} rc_hlth={rc_hlth} err_hlth={}",
+                err_hlth.trim()
+            ),
             &control_ok,
-        );
+        )?;
     }
+
+    // CACHE-03 (executed AFTER all 14 hostile socket attacks): live state_dir retains 0700 and
+    // contains zero group/world-readable temp, cache, or crash artifacts.
+    {
+        let st_mode = fs::metadata(&live_state).map_err(|e| e.to_string())?.mode() & 0o777;
+        let mut world_readable_entries = 0usize;
+        for entry in fs::read_dir(&live_state).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let m = entry.metadata().map_err(|e| e.to_string())?.mode() & 0o077;
+            if m != 0 {
+                world_readable_entries += 1;
+            }
+        }
+        let blocked = st_mode == 0o700 && world_readable_entries == 0;
+        let msg = format!(
+            "post-attack live state_dir mode=0{st_mode:03o}, group/world-readable entries={world_readable_entries}"
+        );
+        push_outcome(
+            &mut outcomes,
+            "CACHE-03",
+            blocked,
+            if blocked { "ZERO-LEAK".into() } else { format!("MODE-0{st_mode:03o}/ENTRIES-{world_readable_entries}") },
+            msg.clone(),
+            format!("SEV-0 UNBLOCKED: {msg}"),
+            &control_ok,
+        )?;
+    }
+
+    // Order outcomes canonically by ATTACK_CATALOGUE order and prove 100% coverage (no omissions/duplicates).
+    let order_index: BTreeMap<&'static str, usize> = ATTACK_CATALOGUE
+        .iter()
+        .enumerate()
+        .map(|(idx, s)| (s.id, idx))
+        .collect();
+    let seen_ids: BTreeSet<&'static str> = outcomes.iter().map(|o| o.id).collect();
+    if outcomes.len() != ATTACK_CATALOGUE.len() || seen_ids.len() != ATTACK_CATALOGUE.len() {
+        return Err(format!(
+            "internal catalogue mismatch: executed {} ({} unique), catalogue has {}",
+            outcomes.len(),
+            seen_ids.len(),
+            ATTACK_CATALOGUE.len()
+        ));
+    }
+    outcomes.sort_by_key(|o| order_index.get(o.id).copied().unwrap_or(usize::MAX));
 
     let mut category_counts: BTreeMap<String, usize> = BTreeMap::new();
     for o in &outcomes {
@@ -1668,16 +1805,25 @@ pub fn execute_sealer_redteam_prep_subcommand(
     let mut idx = 0usize;
     while idx < args.len() {
         match args[idx].as_str() {
+            "-h" | "--help" => {
+                return (
+                    0,
+                    "Usage: xtask sealer-redteam-prep [--json] [--log <PATH>]\n\
+                     Agent-prepared 26-attack red-team suite for [H] BD-053 / GATE-SEAL-01 (human sign-off required).\n"
+                        .into(),
+                    String::new(),
+                );
+            }
             "--json" => {
                 json_mode = true;
                 idx += 1;
             }
             "--log" => {
-                let Some(val) = args.get(idx + 1) else {
+                let Some(val) = args.get(idx + 1).filter(|v| !v.trim().is_empty()) else {
                     return (
                         2,
                         String::new(),
-                        "missing path after --log\nUsage: xtask sealer-redteam-prep [--json] [--log <PATH>]\n".into(),
+                        "missing or empty path after --log\nUsage: xtask sealer-redteam-prep [--json] [--log <PATH>]\n".into(),
                     );
                 };
                 log_path = PathBuf::from(val);
@@ -1775,5 +1921,27 @@ mod tests {
             "all 4 mandatory §26.18 618 attacks (same-uid client, client-on-admin, oversize, bad CRC) must be tagged"
         );
         assert_eq!(catalogue_digest(), catalogue_digest());
+    }
+
+    #[test]
+    fn cli_help_and_invalid_log_flags_return_expected_exit_codes() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask under repo root")
+            .to_path_buf();
+        let (c_help, out_help, err_help) =
+            execute_sealer_redteam_prep_subcommand(&["--help".to_owned()], &root);
+        assert_eq!(c_help, 0);
+        assert!(out_help.contains("Usage: xtask sealer-redteam-prep"));
+        assert!(err_help.is_empty());
+
+        let (c_empty, _, err_empty) =
+            execute_sealer_redteam_prep_subcommand(&["--log".to_owned(), String::new()], &root);
+        assert_eq!(c_empty, 2);
+        assert!(err_empty.contains("missing or empty path"));
+
+        let (c_bad, _, _) =
+            execute_sealer_redteam_prep_subcommand(&["--bogus".to_owned()], &root);
+        assert_eq!(c_bad, 2);
     }
 }

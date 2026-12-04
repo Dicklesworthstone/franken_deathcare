@@ -26,7 +26,7 @@ use fdcare_core::acts::{AgentActionClass, AgentEffect, ReservedActRegistry};
 use fdcare_core::ids::{
     CaseId, Digest32, RemainsUnitId, SubjectId, WorldInstance, WorldKind, WorldRef,
 };
-use fdcare_core::registry::Milestone;
+use fdcare_core::registry::{Milestone, canonical_digest, parse_toml};
 use fdcare_world::authz::{ActPacketRequest, AuthzEngine, ObjectionCheckInput, VecAuthzTraceSink};
 use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldOperation, WorldSelector};
 
@@ -42,23 +42,50 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+fn json_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 8);
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn at<'a>(value: &'a JsonValue, path: &[&str]) -> Option<&'a JsonValue> {
     path.iter()
         .try_fold(value, |v, key| v.as_object().and_then(|o| o.get(*key)))
 }
 
+fn validate_fdcare_bin(fdcare_bin: &Path) -> Result<PathBuf, String> {
+    let resolved = fdcare_bin
+        .canonicalize()
+        .map_err(|e| format!("canonicalize fdcare binary: {e}"))?;
+    if !resolved.is_file() || resolved.file_stem().and_then(|s| s.to_str()) != Some("fdcare") {
+        return Err("refusing to invoke non-fdcare binary path".into());
+    }
+    Ok(resolved)
+}
+
 fn invoke_fdcare(
     root: &Path,
-    binary: &Path,
+    fdcare_bin: &Path,
     argv: &[&str],
     world_env: Option<&str>,
     session_file: &Path,
 ) -> Result<(i32, String, String), String> {
-    if !binary.is_file() || binary.file_stem().and_then(|s| s.to_str()) != Some("fdcare") {
-        return Err("refusing to invoke non-fdcare binary path".into());
-    }
+    let resolved_fdcare = validate_fdcare_bin(fdcare_bin)?;
     let dir = root.join(DIR);
-    let mut cmd = Command::new(binary);
+    let mut cmd = Command::new(&resolved_fdcare);
     cmd.env_clear()
         .current_dir(root)
         .args(argv)
@@ -78,22 +105,24 @@ fn invoke_fdcare(
     ))
 }
 
-fn load_authz_engine(repo_root: &Path) -> Result<(AuthzEngine, Digest32), String> {
+fn load_authz_engine(repo_root: &Path) -> Result<(AuthzEngine, Digest32, Digest32), String> {
     let acts_raw =
         fs::read_to_string(repo_root.join("registries/reserved_acts.toml")).map_err(err)?;
     let interlocks_raw =
         fs::read_to_string(repo_root.join("registries/interlocks.toml")).map_err(err)?;
+    let acts_doc = parse_toml(&acts_raw).map_err(err)?;
+    let canonical_acts_digest = canonical_digest(&acts_doc);
     let reg = ReservedActRegistry::from_toml(&acts_raw, &interlocks_raw).map_err(err)?;
     let engine = AuthzEngine::new(reg)
         .map_err(|errs| format!("GATE-RESERVED-01 validation failed ({} errors)", errs.len()))?;
-    let digest = Digest32::blake3(acts_raw.as_bytes());
-    Ok((engine, digest))
+    let file_digest = Digest32::blake3(acts_raw.as_bytes());
+    Ok((engine, file_digest, canonical_acts_digest))
 }
 
 fn step_bd008(root: &Path, repo_root: &Path, omit_output: bool) -> Result<(i32, String, String), String> {
     let dir = root.join(DIR);
     fs::create_dir_all(&dir).map_err(err)?;
-    let (engine, acts_digest) = load_authz_engine(repo_root)?;
+    let (engine, acts_digest, acts_canonical_digest) = load_authz_engine(repo_root)?;
     let unique_acts: BTreeSet<&str> = engine
         .registry()
         .rows()
@@ -123,14 +152,15 @@ fn step_bd008(root: &Path, repo_root: &Path, omit_output: bool) -> Result<(i32, 
         )
         .map_err(err)?;
     let payload = format!(
-        "{{\"ok\":true,\"bead\":\"BD-008\",\"unique_acts\":{},\"rows\":{},\"world_ceiling\":\"Sim\",\"objection_guard\":\"{}\",\"objection_overridable\":{},\"packet_act\":\"{}\",\"packet_digest\":\"{}\",\"acts_file_digest\":\"{}\"}}\n",
+        "{{\"ok\":true,\"bead\":\"BD-008\",\"unique_acts\":{},\"rows\":{},\"world_ceiling\":\"Sim\",\"objection_guard\":\"{}\",\"objection_overridable\":{},\"packet_act\":\"{}\",\"packet_digest\":\"{}\",\"acts_file_digest\":\"{}\",\"acts_canonical_digest\":\"{}\"}}\n",
         unique_acts.len(),
         engine.registry().rows().len(),
-        objection.guard,
+        json_escape(&objection.guard),
         objection.overridable,
-        draft.act_id,
+        json_escape(&draft.act_id),
         draft.packet_digest.to_hex(),
         acts_digest.to_hex(),
+        acts_canonical_digest.to_hex(),
     );
     if !omit_output {
         fs::write(root.join(BD008_HANDOFF), &payload).map_err(err)?;
@@ -154,8 +184,16 @@ fn step_bd057(
     }
     let upstream_raw = fs::read_to_string(&handoff_path).map_err(err)?;
     let upstream = parse_json(upstream_raw.trim()).map_err(err)?;
+    let upstream_canonical_digest = at(&upstream, &["acts_canonical_digest"])
+        .and_then(JsonValue::as_str)
+        .ok_or("upstream BD-008 handoff missing acts_canonical_digest")?
+        .to_owned();
+    let upstream_rows = at(&upstream, &["rows"])
+        .and_then(JsonValue::as_i128)
+        .ok_or("upstream BD-008 handoff missing rows")?;
     if at(&upstream, &["world_ceiling"]).and_then(JsonValue::as_str) != Some("Sim")
         || at(&upstream, &["unique_acts"]).and_then(JsonValue::as_i128) != Some(41)
+        || upstream_rows != 50
     {
         return Err("upstream BD-008 handoff failed invariant check".into());
     }
@@ -186,6 +224,11 @@ fn step_bd057(
         .and_then(JsonValue::as_str)
         .ok_or("world list returned no worlds")?
         .to_owned();
+    if first_world != "sim:W-other" {
+        return Err(format!(
+            "world list was not sorted deterministically: expected first sim:W-other, got {first_world}"
+        ));
+    }
 
     let (c_open, out_open, err_open) = invoke_fdcare(
         root,
@@ -226,14 +269,25 @@ fn step_bd057(
         return Err(format!("robot-docs reserved-acts failed ({c_docs}): {err_docs}"));
     }
     let docs_json = parse_json(out_docs.trim()).map_err(err)?;
-    if at(&docs_json, &["data", "robot_docs", "unique_act_count"]).and_then(JsonValue::as_str)
-        != Some("41")
+    let cli_unique = at(&docs_json, &["data", "robot_docs", "unique_act_count"])
+        .and_then(JsonValue::as_str);
+    let cli_rows = at(&docs_json, &["data", "robot_docs", "registry_row_count"])
+        .and_then(JsonValue::as_str);
+    let cli_digest = at(&docs_json, &["data", "robot_docs", "reserved_acts_digest"])
+        .and_then(JsonValue::as_str);
+    if cli_unique != Some("41")
+        || cli_rows != Some("50")
+        || cli_digest != Some(upstream_canonical_digest.as_str())
     {
-        return Err("robot-docs reserved-acts unique_act_count != 41".into());
+        return Err(format!(
+            "robot-docs reserved-acts disagreed with BD-008 handoff: unique={cli_unique:?} rows={cli_rows:?} digest={cli_digest:?} expected={upstream_canonical_digest}"
+        ));
     }
 
     let payload = format!(
-        "{{\"ok\":true,\"bead\":\"BD-057\",\"upstream_bd008_ok\":true,\"first_listed_world\":\"{first_world}\",\"opened_world\":\"sim:W-wp11\",\"session_source\":\"{source}\",\"cli_unique_reserved_acts\":\"41\"}}\n"
+        "{{\"ok\":true,\"bead\":\"BD-057\",\"upstream_bd008_ok\":true,\"first_listed_world\":\"{}\",\"opened_world\":\"sim:W-wp11\",\"session_source\":\"{}\",\"cli_unique_reserved_acts\":\"41\",\"cli_registry_rows\":\"50\",\"reserved_acts_digest_match\":true}}\n",
+        json_escape(&first_world),
+        json_escape(source),
     );
     if !omit_output {
         fs::write(root.join(BD057_HANDOFF), &payload).map_err(err)?;
@@ -242,7 +296,7 @@ fn step_bd057(
 }
 
 fn step_neg_340(repo_root: &Path) -> Result<(i32, String, String), String> {
-    let (engine, _) = load_authz_engine(repo_root)?;
+    let (engine, _, _) = load_authz_engine(repo_root)?;
     let world = WorldRef::new(WorldKind::Sim, WorldInstance::mint("W-wp11").map_err(err)?);
     let eff = AgentEffect {
         effect_id: Digest32::blake3(b"wp11-neg-340"),
@@ -267,7 +321,7 @@ fn step_neg_340(repo_root: &Path) -> Result<(i32, String, String), String> {
         format!(
             "{{\"ok\":false,\"refusal_code\":\"FDCARE-REF-{:03}\",\"refusal_fix\":\"{}\"}}\n",
             refusal.code(),
-            refusal.fix()
+            json_escape(&refusal.fix())
         ),
         String::new(),
     ))
@@ -281,7 +335,7 @@ fn step_neg_objection(
     resolution_verified: bool,
     resolver_recognized: bool,
 ) -> Result<(i32, String, String), String> {
-    let (engine, _) = load_authz_engine(repo_root)?;
+    let (engine, _, _) = load_authz_engine(repo_root)?;
     let world = WorldRef::new(WorldKind::Sim, WorldInstance::mint("W-wp11").map_err(err)?);
     let mut sink = VecAuthzTraceSink::new();
     let Err(refusal) = engine.check_objection_interlock(
@@ -304,7 +358,7 @@ fn step_neg_objection(
         format!(
             "{{\"ok\":false,\"refusal_code\":\"FDCARE-REF-{:03}\",\"refusal_fix\":\"{}\"}}\n",
             refusal.code(),
-            refusal.fix()
+            json_escape(&refusal.fix())
         ),
         String::new(),
     ))
@@ -341,7 +395,18 @@ pub fn execute_in_sandbox(
     let Some(phase) = args.first().map(String::as_str) else {
         return (2, String::new(), USAGE.to_owned());
     };
-    let omit_output = args.iter().skip(1).any(|a| a == "--omit-output");
+    let mut omit_output = false;
+    for extra in &args[1..] {
+        if extra == "--omit-output" {
+            omit_output = true;
+        } else {
+            return (
+                2,
+                String::new(),
+                format!("unknown flag '{extra}'\n{USAGE}"),
+            );
+        }
+    }
     let root = match world_dir.canonicalize() {
         Ok(r) => r,
         Err(e) => return (5, String::new(), format!("wp11-m0 sandbox: {e}\n")),
@@ -460,10 +525,13 @@ pub fn e2e_script() -> Script {
                     &[
                         ("/ok", t.clone()),
                         ("/bead", s("BD-057")),
-                        ("/upstream_bd008_ok", t),
+                        ("/upstream_bd008_ok", t.clone()),
+                        ("/first_listed_world", s("sim:W-other")),
                         ("/opened_world", s("sim:W-wp11")),
                         ("/session_source", s("session")),
                         ("/cli_unique_reserved_acts", s("41")),
+                        ("/cli_registry_rows", s("50")),
+                        ("/reserved_acts_digest_match", t),
                     ],
                 ),
             ),
