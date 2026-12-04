@@ -1003,6 +1003,7 @@ pub fn select_stable_s0_channel(rustup_list_output: &str) -> String {
             || lower.contains("-beta")
             || lower.contains("-rc")
             || lower.contains("-alpha")
+            || lower.contains("-dev")
         {
             continue;
         }
@@ -1147,6 +1148,7 @@ pub fn run_toolchain_01_with_jobs(
     };
 
     let full_log_path = repo_root.join(&log_rel);
+    crate::stack::validate_writable_output_path(&full_log_path)?;
     if let Some(parent) = full_log_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
@@ -1171,10 +1173,16 @@ pub fn execute_toolchain_01_subcommand(
         match args[i].as_str() {
             "-h" | "--help" | "help" => return (0, USAGE.to_owned(), String::new()),
             "--json" => {
+                if json_mode {
+                    return (2, String::new(), format!("duplicate --json\n{USAGE}"));
+                }
                 json_mode = true;
                 i += 1;
             }
             "--jobs" | "-j" => {
+                if jobs.is_some() {
+                    return (2, String::new(), format!("duplicate --jobs/-j\n{USAGE}"));
+                }
                 let Some(raw) = args.get(i + 1) else {
                     return (
                         2,
@@ -2070,6 +2078,7 @@ nightly-2026-08-31-x86_64-unknown-linux-gnu (active)
 1.100.0-nightly-x86_64-unknown-linux-gnu
 1.100.0-beta.1-x86_64-unknown-linux-gnu
 1.100-nightly-x86_64-unknown-linux-gnu
+1.100.0-dev-x86_64-unknown-linux-gnu
 ";
         assert_eq!(select_stable_s0_channel(nightly_only), "1.100");
 
@@ -2096,6 +2105,18 @@ nightly-2026-08-31-x86_64-unknown-linux-gnu (active)
         );
         assert_eq!(
             execute_toolchain_01_subcommand(&["-j".to_owned()], &root).0,
+            2
+        );
+        assert_eq!(
+            execute_toolchain_01_subcommand(
+                &["-j".to_owned(), "1".to_owned(), "-j".to_owned(), "2".to_owned()],
+                &root
+            )
+            .0,
+            2
+        );
+        assert_eq!(
+            execute_toolchain_01_subcommand(&["--json".to_owned(), "--json".to_owned()], &root).0,
             2
         );
     }

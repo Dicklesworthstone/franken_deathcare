@@ -454,13 +454,15 @@
 
 ## Selected ingest artifact verification (fdc-2ukj)
 
-`xtask verify-ingest-artifact --binary ABS_PATH --manifest PATH --store PATH [--sources PATH] [--json]`
-loads the one active ingest airlock row from the repository's independent registry. It verifies the
+`xtask verify-ingest-artifact --binary ABS_PATH --manifest PATH --store PATH [--sources PATH] [--closure-receipt PATH [--allow-n-minus-1]] [--json]`
+loads the one active ingest airlock row from the repository's independent registry (`verify_ingest_artifact`,
+`verify_ingest_artifact_with_receipt`). It verifies the
 selected executable's BLAKE3 against `row.binary` on every host, requires the row's producer and
 source fingerprint to agree, and checks the submitted crossing against that expected producer.
 Neither the input crossing nor the current hostname chooses the expected pins. This command does
 not rebuild or replace the selected executable, and it does not require mutable local source files
-to match a historical artifact.
+to match a historical artifact. When `--closure-receipt` is supplied, the `FMT-CLOSURE-1` receipt
+is decoded and cross-verified against the active airlock row (`529`/`513`/`514`/`524`/`526`).
 
 The verifier creates bounded private checked copies of the hash-matched executable, canonical
 crossing, source catalog and referenced CAS objects. The actual selected ingest executable runs
@@ -472,11 +474,14 @@ resource-limit violations refuse. Ordinary private readonly files are not a kern
 another hostile process running as the same user.
 
 `ArtifactReport` reports the actual binary, producer, crossing, source-catalog and verifier-output
-digests and verified counts. Its scope is `pinned-artifact`; artifact admission, full ClosureReceipt
-verification and independent-receipt verification remain false. The older `check-airlock` report
-continues to measure source/build state and now explicitly reports `build-measurement` scope,
-whether its comparable-host binary pin was checked, and those same unclaimed admission properties.
-The airlock registry's trusted pins and independent-receipt requirements are not changed.
+digests and verified counts (`closure_receipt_verified` flips to `true` with `closure_receipt_digest`
+only when `--closure-receipt` is supplied and verified). Its scope is `pinned-artifact`; artifact
+admission and independent multi-builder receipt verification remain false. The older `check-airlock`
+report continues to measure source/build state (`build_closure_receipt_from_measurement`,
+`measure_facts_with_receipt`, `--measure --alt-target --emit-closure-receipt <FILE>`) and explicitly
+reports `build-measurement` scope, whether its comparable-host binary pin was checked, and those same
+unclaimed admission properties. The airlock registry's trusted pins and independent-receipt
+requirements are not changed.
 
 Validation is defined in `xtask/tests/ingest_artifact_admission.rs`: genuine fixture capture and
 genuine ingest verification on an intentionally unmatched host; deterministic repeated reports and

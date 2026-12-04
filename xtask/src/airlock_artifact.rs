@@ -4,7 +4,9 @@
 //! cannot be compared. It does not build a replacement, infer a producer from the submission,
 //! or turn source/build measurements into admission receipts. The actual pinned ingest
 //! executable verifies private checked copies of the crossing, source catalog, and CAS bytes.
-//! Full ClosureReceipt and independent receipt verification remain explicitly unclaimed.
+//! When `--closure-receipt` is supplied, the `FMT-CLOSURE-1` receipt is also strictly verified
+//! against the active airlock row (`closure_receipt_verified = true`); independent multi-builder
+//! receipt verification and artifact admission remain explicitly unclaimed (`false`).
 
 #![forbid(unsafe_code)]
 
@@ -28,10 +30,14 @@ use crate::airlock::{
     run_airlocked,
 };
 use crate::e2e::log::{JsonValue, parse_json};
+use crate::stack::{ClosureReceipt, ClosureReceiptError, SiblingTreeDigest};
 
-const MAX_BINARY_BYTES: u64 = 512 << 20;
+// Linux x86_64 ELF debug builds of the 190-crate `fdcare-ingest` closure embed full DWARF
+// debuginfo and exceed 512 MiB (macOS Mach-O leaves DWARF in object files); keep a hard 1 GiB cap.
+const MAX_BINARY_BYTES: u64 = 1 << 30;
 const MAX_CROSSING_BYTES: u64 = 16 << 20;
 const MAX_REGISTRY_BYTES: u64 = 2 << 20;
+const MAX_RECEIPT_BYTES: u64 = 1 << 20;
 const MAX_HEADER_BYTES: usize = 1 << 20;
 const MAX_MANIFEST_BYTES: usize = 64 << 10;
 const MAX_ROWS: usize = 10_000;
@@ -81,6 +87,24 @@ impl ArtifactFailure {
             fix: value.fix.to_owned(),
             stage: stage.to_owned(),
             detail: value.detail.into_boxed_str(),
+        }
+    }
+
+    fn from_closure_receipt(error: ClosureReceiptError) -> Self {
+        let name = match error.code {
+            "FDCARE-REF-529" => "ClosureNotReproducible",
+            "FDCARE-REF-513" => "StackLockDrift",
+            "FDCARE-REF-514" => "AirlockDigestMismatch",
+            "FDCARE-REF-524" => "NotOnAllowlist",
+            _ => "ContractIncomplete",
+        };
+        Self {
+            code: error.code.to_owned(),
+            name: name.to_owned(),
+            exit_code: error.exit_code,
+            fix: error.fix.to_owned(),
+            stage: "closure-receipt".to_owned(),
+            detail: error.detail.into_boxed_str(),
         }
     }
 
@@ -137,6 +161,8 @@ pub struct ArtifactReport {
     pub missing_lanes: usize,
     pub unique_cas_objects: usize,
     pub copied_cas_bytes: u64,
+    pub closure_receipt_verified: bool,
+    pub closure_receipt_digest: Option<String>,
 }
 
 impl ArtifactReport {
@@ -152,10 +178,16 @@ impl ArtifactReport {
             ("producer_kind".to_owned(), JsonValue::str("source-fingerprint")),
             ("crossing_integrity_verified".to_owned(), JsonValue::Bool(true)),
             ("cas_content_verified".to_owned(), JsonValue::Bool(true)),
-            ("closure_receipt_verified".to_owned(), JsonValue::Bool(false)),
+            (
+                "closure_receipt_verified".to_owned(),
+                JsonValue::Bool(self.closure_receipt_verified),
+            ),
             ("independent_receipts_verified".to_owned(), JsonValue::Bool(false)),
             ("input_snapshot".to_owned(), JsonValue::str("private-checked-copy")),
         ]);
+        if let Some(ref digest) = self.closure_receipt_digest {
+            fields.insert("closure_receipt_digest".to_owned(), JsonValue::str(digest));
+        }
         for (key, value) in [
             ("row", &self.row),
             ("row_digest", &self.row_digest),
@@ -185,15 +217,20 @@ impl ArtifactReport {
 
     #[must_use]
     pub fn summary_line(&self) -> String {
+        let receipt_part = match self.closure_receipt_digest {
+            Some(ref d) => format!(", closure_receipt_digest={d}"),
+            None => String::new(),
+        };
         format!(
-            "ok: verify-ingest-artifact (row={}, binary={}, producer={}, crossing={}, rows={}, verified_blobs={}, missing_lanes={}, artifact_admission=false, closure_receipt_verified=false, independent_receipts_verified=false)",
+            "ok: verify-ingest-artifact (row={}, binary={}, producer={}, crossing={}, rows={}, verified_blobs={}, missing_lanes={}, artifact_admission=false, closure_receipt_verified={}{receipt_part}, independent_receipts_verified=false)",
             self.row,
             self.binary_digest,
             self.producer,
             self.crossing_digest,
             self.total_rows,
             self.verified_blobs,
-            self.missing_lanes
+            self.missing_lanes,
+            self.closure_receipt_verified
         )
     }
 }
@@ -657,6 +694,77 @@ fn path_arg(path: &Path) -> Result<String, ArtifactFailure> {
         .ok_or_else(|| limit("path", "verifier arguments require UTF-8 paths"))
 }
 
+fn verify_closure_receipt_for_row(
+    row: &AirlockRow,
+    receipt_path: &Path,
+    allow_n_minus_1: bool,
+) -> Result<String, ArtifactFailure> {
+    let resolved = absolute(receipt_path)?;
+    let bytes = read_input(&resolved, MAX_RECEIPT_BYTES, "closure-receipt")?;
+    let raw = std::str::from_utf8(&bytes).map_err(|e| {
+        ArtifactFailure::corrupt("closure-receipt", format!("closure receipt is not UTF-8: {e}"))
+    })?;
+    let (receipt, _) = ClosureReceipt::decode_with_compat(raw, allow_n_minus_1)
+        .map_err(ArtifactFailure::from_closure_receipt)?;
+    if receipt.row != row.id {
+        return Err(limit(
+            "closure-receipt",
+            format!(
+                "closure receipt row '{}' does not match active airlock row '{}'",
+                receipt.row, row.id
+            ),
+        ));
+    }
+    if receipt.source_tree.to_hex() != row.closure {
+        return Err(mismatch(
+            "closure-receipt",
+            format!(
+                "closure receipt source_tree={} disagrees with row '{}' closure={}",
+                receipt.source_tree.to_hex(),
+                row.id,
+                row.closure
+            ),
+        ));
+    }
+    if receipt.output.to_hex() != row.binary {
+        return Err(mismatch(
+            "closure-receipt",
+            format!(
+                "closure receipt output={} disagrees with row '{}' binary={}",
+                receipt.output.to_hex(),
+                row.id,
+                row.binary
+            ),
+        ));
+    }
+    let mut expected_siblings = Vec::with_capacity(row.sibling_trees.len());
+    for sib in &row.sibling_trees {
+        let blake3 = Digest32::from_hex(&sib.digest).map_err(|e| {
+            limit(
+                "row",
+                format!("invalid sibling digest '{}' on row '{}': {e}", sib.digest, row.id),
+            )
+        })?;
+        expected_siblings.push(SiblingTreeDigest {
+            name: sib.path.clone(),
+            blake3,
+        });
+    }
+    expected_siblings.sort();
+    if receipt.sibling_trees != expected_siblings {
+        return Err(mismatch(
+            "closure-receipt",
+            format!(
+                "closure receipt sibling_trees ({}) disagree with row '{}' ({})",
+                receipt.sibling_trees.len(),
+                row.id,
+                expected_siblings.len()
+            ),
+        ));
+    }
+    Ok(receipt.canonical_digest().to_hex())
+}
+
 /// Verify a real selected binary and a submitted crossing/store against independently trusted pins.
 ///
 /// The input tree is never passed to the child. A bounded private copy of the hash-matched
@@ -668,7 +776,24 @@ pub fn verify_ingest_artifact(
     request: &ArtifactRequest,
     work_root: &Path,
 ) -> Result<ArtifactReport, ArtifactFailure> {
+    verify_ingest_artifact_with_receipt(row, request, None, false, work_root)
+}
+
+/// Verify a real selected binary, submitted crossing/store, and an optional `FMT-CLOSURE-1`
+/// closure receipt bound to the same active airlock row.
+pub fn verify_ingest_artifact_with_receipt(
+    row: &AirlockRow,
+    request: &ArtifactRequest,
+    closure_receipt: Option<&Path>,
+    allow_n_minus_1: bool,
+    work_root: &Path,
+) -> Result<ArtifactReport, ArtifactFailure> {
     validate_row(row)?;
+    let closure_receipt_digest = match closure_receipt {
+        Some(path) => Some(verify_closure_receipt_for_row(row, path, allow_n_minus_1)?),
+        None => None,
+    };
+    let closure_receipt_verified = closure_receipt_digest.is_some();
     if !request.binary.is_absolute() {
         return Err(limit("binary", "select an absolute --binary path"));
     }
@@ -772,6 +897,8 @@ pub fn verify_ingest_artifact(
         missing_lanes: crossing.missing_lanes,
         unique_cas_objects: seen.len(),
         copied_cas_bytes,
+        closure_receipt_verified,
+        closure_receipt_digest,
     })
 }
 
@@ -813,7 +940,7 @@ pub fn load_ingest_row(repo_root: &Path) -> Result<AirlockRow, ArtifactFailure> 
     Ok(row)
 }
 
-const USAGE: &str = "Usage: xtask verify-ingest-artifact --binary ABS_PATH --manifest PATH --store PATH [--sources PATH] [--json]\n";
+const USAGE: &str = "Usage: xtask verify-ingest-artifact --binary ABS_PATH --manifest PATH --store PATH [--sources PATH] [--closure-receipt PATH [--allow-n-minus-1]] [--json]\n";
 
 /// Execute the additive, strict artifact verifier. Producer pins cannot be set by CLI input.
 pub fn execute_verify_ingest_artifact_subcommand(
@@ -826,6 +953,7 @@ pub fn execute_verify_ingest_artifact_subcommand(
     let bad_args = |detail: &str| (2, String::new(), format!("{detail}\n{USAGE}"));
     let mut values = BTreeMap::new();
     let mut json = false;
+    let mut allow_n_minus_1 = false;
     let mut index = 0;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -837,7 +965,18 @@ pub fn execute_verify_ingest_artifact_subcommand(
             index += 1;
             continue;
         }
-        if !matches!(flag, "--binary" | "--manifest" | "--store" | "--sources") {
+        if flag == "--allow-n-minus-1" {
+            if allow_n_minus_1 {
+                return bad_args("duplicate --allow-n-minus-1");
+            }
+            allow_n_minus_1 = true;
+            index += 1;
+            continue;
+        }
+        if !matches!(
+            flag,
+            "--binary" | "--manifest" | "--store" | "--sources" | "--closure-receipt"
+        ) {
             return bad_args(&format!("unknown option {flag}"));
         }
         let Some(value) = args.get(index + 1).filter(|value| !value.starts_with("--")) else {
@@ -848,6 +987,9 @@ pub fn execute_verify_ingest_artifact_subcommand(
         }
         index += 2;
     }
+    if allow_n_minus_1 && !values.contains_key("--closure-receipt") {
+        return bad_args("--allow-n-minus-1 requires --closure-receipt");
+    }
     let (Some(binary), Some(manifest), Some(store)) = (
         values.get("--binary"), values.get("--manifest"), values.get("--store"),
     ) else {
@@ -856,6 +998,7 @@ pub fn execute_verify_ingest_artifact_subcommand(
     if !Path::new(binary).is_absolute() {
         return bad_args("--binary must be an absolute path");
     }
+    let closure_receipt = values.get("--closure-receipt").map(PathBuf::from);
     let request = ArtifactRequest {
         binary: PathBuf::from(*binary),
         manifest: PathBuf::from(*manifest),
@@ -869,8 +1012,15 @@ pub fn execute_verify_ingest_artifact_subcommand(
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root.join("target"))
         .join("ingest-artifact-verification");
-    let result = load_ingest_row(repo_root)
-        .and_then(|row| verify_ingest_artifact(&row, &request, &work_root));
+    let result = load_ingest_row(repo_root).and_then(|row| {
+        verify_ingest_artifact_with_receipt(
+            &row,
+            &request,
+            closure_receipt.as_deref(),
+            allow_n_minus_1,
+            &work_root,
+        )
+    });
     match result {
         Ok(report) => (
             0,

@@ -206,13 +206,30 @@ pub fn parse_record(text: &str) -> Result<VerifierRouteRecord, String> {
     let doc = toml_lite::parse(text).map_err(|e| e.to_string())?;
     let gate = doc.get("gate").ok_or("missing [gate] table")?;
     let rerecord = doc.get("rerecord");
-    let verifier = doc.get("verifier").map(|v| NamedVerifier {
-        name: s(v.get("name")),
-        bar_state: s(v.get("bar_state")),
-        bar_number: s(v.get("bar_number")),
-        engaged_on: s(v.get("engaged_on")),
-        non_author: v.get("non_author").and_then(Value::as_bool).unwrap_or(false),
-    });
+    let verifier = match doc.get("verifier") {
+        None => None,
+        Some(v) => {
+            let non_author = match v.get("non_author") {
+                None => false,
+                Some(raw) => raw
+                    .as_bool()
+                    .ok_or("verifier.non_author must be a boolean")?,
+            };
+            Some(NamedVerifier {
+                name: s(v.get("name")),
+                bar_state: s(v.get("bar_state")),
+                bar_number: s(v.get("bar_number")),
+                engaged_on: s(v.get("engaged_on")),
+                non_author,
+            })
+        }
+    };
+    let verifier_engaged = match gate.get("verifier_engaged") {
+        None => false,
+        Some(raw) => raw
+            .as_bool()
+            .ok_or("gate.verifier_engaged must be a boolean")?,
+    };
     let tables = |key: &str| -> Vec<Value> {
         doc.get(key).and_then(Value::as_array).map(<[Value]>::to_vec).unwrap_or_default()
     };
@@ -232,7 +249,7 @@ pub fn parse_record(text: &str) -> Result<VerifierRouteRecord, String> {
         ruler: s(gate.get("ruler")),
         ruled_on: s(gate.get("ruled_on")),
         command: s(gate.get("command")),
-        verifier_engaged: gate.get("verifier_engaged").and_then(Value::as_bool).unwrap_or(false),
+        verifier_engaged,
         verifier,
         packs,
         lanes,
@@ -405,20 +422,45 @@ fn json_escape(input: &str) -> String {
 /// `xtask check-verifier-route [--record <path>] [--log <path>]`.
 /// Exit 0 when the record holds, 1 on any violation, 2 on usage or read/parse errors.
 pub fn execute_check_verifier_route_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
-    let mut record_path = repo_root.join(RECORD_PATH);
-    let mut log_path = repo_root.join(LOG_PATH);
+    let mut record_path: Option<PathBuf> = None;
+    let mut log_path: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
-        match (args[i].as_str(), args.get(i + 1)) {
-            ("--record", Some(p)) => record_path = PathBuf::from(p),
-            ("--log", Some(p)) => log_path = PathBuf::from(p),
-            ("-h" | "--help", _) => {
+        match args[i].as_str() {
+            "--record" => {
+                if record_path.is_some() {
+                    return (2, String::new(), "check-verifier-route: duplicate --record\n".into());
+                }
+                let Some(p) = args
+                    .get(i + 1)
+                    .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                else {
+                    return (2, String::new(), "check-verifier-route: missing path after --record\n".into());
+                };
+                record_path = Some(PathBuf::from(p));
+                i += 2;
+            }
+            "--log" => {
+                if log_path.is_some() {
+                    return (2, String::new(), "check-verifier-route: duplicate --log\n".into());
+                }
+                let Some(p) = args
+                    .get(i + 1)
+                    .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                else {
+                    return (2, String::new(), "check-verifier-route: missing path after --log\n".into());
+                };
+                log_path = Some(PathBuf::from(p));
+                i += 2;
+            }
+            "-h" | "--help" | "help" => {
                 return (0, "Usage: xtask check-verifier-route [--record <path>] [--log <path>]\n".into(), String::new());
             }
-            (other, _) => return (2, String::new(), format!("check-verifier-route: unexpected argument '{other}'\n")),
+            other => return (2, String::new(), format!("check-verifier-route: unexpected argument '{other}'\n")),
         }
-        i += 2;
     }
+    let record_path = record_path.unwrap_or_else(|| repo_root.join(RECORD_PATH));
+    let log_path = log_path.unwrap_or_else(|| repo_root.join(LOG_PATH));
     let text = match fs::read_to_string(&record_path) {
         Ok(t) => t,
         Err(e) => return (2, String::new(), format!("check-verifier-route: {}: {e}\n", record_path.display())),
@@ -466,8 +508,14 @@ pub fn execute_check_verifier_route_subcommand(args: &[String], repo_root: &Path
         rec.lanes.len(),
         violations.len()
     ));
-    if let Some(dir) = log_path.parent() {
-        let _ = fs::create_dir_all(dir);
+    if let Err(e) = crate::stack::validate_writable_output_path(&log_path) {
+        return (2, String::new(), format!("check-verifier-route: {e}\n"));
+    }
+    if let Some(dir) = log_path.parent()
+        && !dir.as_os_str().is_empty()
+        && let Err(e) = fs::create_dir_all(dir)
+    {
+        return (2, String::new(), format!("check-verifier-route: create {}: {e}\n", dir.display()));
     }
     if let Err(e) = fs::write(&log_path, log) {
         return (2, String::new(), format!("check-verifier-route: write {}: {e}\n", log_path.display()));
@@ -666,5 +714,51 @@ mod tests {
 
         let (code, _, _) = execute_check_verifier_route_subcommand(&["--bogus".into()], &root);
         assert_eq!(code, 2);
+        let (c_dup, _, _) = execute_check_verifier_route_subcommand(
+            &[
+                "--record".into(),
+                "a".into(),
+                "--record".into(),
+                "b".into(),
+            ],
+            &root,
+        );
+        assert_eq!(c_dup, 2);
+
+        // Non-boolean verifier_engaged or non_author must fail closed during parse_record.
+        let bad_engaged = fs::read_to_string(root.join(RECORD_PATH))
+            .expect("record")
+            .replace("verifier_engaged = false", "verifier_engaged = \"true\"");
+        let perr = parse_record(&bad_engaged).expect_err("non-bool verifier_engaged must fail");
+        assert!(perr.contains("verifier_engaged"), "{perr}");
+
+        let bad_non_author = format!(
+            "{}\n[verifier]\nname = \"Jane\"\nbar_state = \"TX\"\nbar_number = \"1\"\nengaged_on = \"2026-12-01\"\nnon_author = \"true\"\n",
+            fs::read_to_string(root.join(RECORD_PATH)).expect("record")
+        );
+        let nerr = parse_record(&bad_non_author).expect_err("non-bool non_author must fail");
+        assert!(nerr.contains("non_author"), "{nerr}");
+
+        #[cfg(unix)]
+        {
+            let target = dir.join("symlink-target.jsonl");
+            let link = dir.join("symlink-log.jsonl");
+            let _ = fs::remove_file(&link);
+            fs::write(&target, "preserve\n").expect("write target");
+            std::os::unix::fs::symlink(&target, &link).expect("symlink log");
+            let (c_sym, _, err_sym) = execute_check_verifier_route_subcommand(
+                &[
+                    "--record".into(),
+                    root.join(RECORD_PATH).display().to_string(),
+                    "--log".into(),
+                    link.display().to_string(),
+                ],
+                &root,
+            );
+            assert_eq!(c_sym, 2);
+            assert!(err_sym.contains("symlink"), "{err_sym}");
+            assert_eq!(fs::read_to_string(&target).expect("target intact"), "preserve\n");
+            let _ = fs::remove_file(&link);
+        }
     }
 }

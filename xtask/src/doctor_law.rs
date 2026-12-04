@@ -207,7 +207,8 @@ fn audit_originals(root: &Path) -> Result<(), String> {
 }
 
 fn invoke_doctor(root: &Path, binary: &Path) -> Result<(i32, String, String), String> {
-    let output = Command::new(binary)
+    let resolved_fdcare = crate::m0_reads::validate_fdcare_bin(binary)?;
+    let output = Command::new(&resolved_fdcare)
         .env_clear()
         .env("FDCARE_REGISTRIES_DIR", root.join("doctor-law/registries"))
         .env(

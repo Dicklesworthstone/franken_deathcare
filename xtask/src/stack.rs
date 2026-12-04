@@ -9,7 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use fdcare_core::ids::Digest32;
@@ -3101,7 +3102,13 @@ pub fn execute_stack_subcommand(args: &[String], repo_root: &Path) -> (i32, Stri
             while i < args.len() {
                 match args[i].as_str() {
                     "--planted" => {
-                        let Some(val) = args.get(i + 1).filter(|s| !s.trim().is_empty()) else {
+                        if planted.is_some() {
+                            return (2, String::new(), format!("duplicate --planted\n{USAGE}"));
+                        }
+                        let Some(val) = args
+                            .get(i + 1)
+                            .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                        else {
                             return (2, String::new(), format!("missing value after --planted\n{USAGE}"));
                         };
                         planted = Some(val.as_str());
@@ -3142,7 +3149,13 @@ pub fn execute_stack_subcommand(args: &[String], repo_root: &Path) -> (i32, Stri
             while i < args.len() {
                 match args[i].as_str() {
                     "--row" => {
-                        let Some(val) = args.get(i + 1).filter(|s| !s.trim().is_empty()) else {
+                        if row_filter.is_some() {
+                            return (2, String::new(), format!("duplicate --row\n{USAGE}"));
+                        }
+                        let Some(val) = args
+                            .get(i + 1)
+                            .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                        else {
                             return (2, String::new(), format!("missing value after --row\n{USAGE}"));
                         };
                         row_filter = Some(val.as_str());
@@ -3190,7 +3203,12 @@ pub fn execute_stack_subcommand(args: &[String], repo_root: &Path) -> (i32, Stri
             let mut write_record = false;
             for arg in &args[1..] {
                 match arg.as_str() {
-                    "--write-record" => write_record = true,
+                    "--write-record" => {
+                        if write_record {
+                            return (2, String::new(), format!("duplicate --write-record\n{USAGE}"));
+                        }
+                        write_record = true;
+                    }
                     "-h" | "--help" => return (0, USAGE.to_owned(), String::new()),
                     other => {
                         return (
@@ -3211,6 +3229,9 @@ pub fn execute_stack_subcommand(args: &[String], repo_root: &Path) -> (i32, Stri
                             "target/test-logs/stack-drift.jsonl",
                         );
                         let p = repo_root.join("gate_records/GATE-PIN-BUMP.toml");
+                        if let Err(e) = validate_writable_output_path(&p) {
+                            return (5, String::new(), format!("{e}\n"));
+                        }
                         if let Some(parent) = p.parent()
                             && let Err(e) = fs::create_dir_all(parent)
                         {
@@ -3274,15 +3295,27 @@ pub fn execute_check_closure_subcommand(
         match args[i].as_str() {
             "-h" | "--help" | "help" => return (0, USAGE.to_owned(), String::new()),
             "--build-ingest" => {
+                if build_ingest {
+                    return (2, String::new(), format!("duplicate --build-ingest\n{USAGE}"));
+                }
                 build_ingest = true;
                 i += 1;
             }
             "--write-record" => {
+                if write_record {
+                    return (2, String::new(), format!("duplicate --write-record\n{USAGE}"));
+                }
                 write_record = true;
                 i += 1;
             }
             "--verify-receipt" => {
-                let Some(val) = args.get(i + 1).filter(|s| !s.trim().is_empty()) else {
+                if verify_receipt.is_some() {
+                    return (2, String::new(), format!("duplicate --verify-receipt\n{USAGE}"));
+                }
+                let Some(val) = args
+                    .get(i + 1)
+                    .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                else {
                     return (
                         2,
                         String::new(),
@@ -3293,7 +3326,13 @@ pub fn execute_check_closure_subcommand(
                 i += 2;
             }
             "--expected-output" => {
-                let Some(val) = args.get(i + 1).filter(|s| !s.trim().is_empty()) else {
+                if expected_output_raw.is_some() {
+                    return (2, String::new(), format!("duplicate --expected-output\n{USAGE}"));
+                }
+                let Some(val) = args
+                    .get(i + 1)
+                    .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                else {
                     return (
                         2,
                         String::new(),
@@ -3304,14 +3343,23 @@ pub fn execute_check_closure_subcommand(
                 i += 2;
             }
             "--check-airlock" => {
+                if check_airlock {
+                    return (2, String::new(), format!("duplicate --check-airlock\n{USAGE}"));
+                }
                 check_airlock = true;
                 i += 1;
             }
             "--allow-n-minus-1" => {
+                if allow_n_minus_1 {
+                    return (2, String::new(), format!("duplicate --allow-n-minus-1\n{USAGE}"));
+                }
                 allow_n_minus_1 = true;
                 i += 1;
             }
             "--json" => {
+                if json_mode {
+                    return (2, String::new(), format!("duplicate --json\n{USAGE}"));
+                }
                 json_mode = true;
                 i += 1;
             }
@@ -3408,6 +3456,9 @@ pub fn execute_check_closure_subcommand(
                     "target/test-logs/stack-drift.jsonl",
                 );
                 let p = repo_root.join("gate_records/GATE-SUB-01.toml");
+                if let Err(e) = validate_writable_output_path(&p) {
+                    return (5, String::new(), format!("{e}\n"));
+                }
                 if let Some(parent) = p.parent()
                     && let Err(e) = fs::create_dir_all(parent)
                 {
@@ -3450,7 +3501,13 @@ pub fn execute_check_cx_subcommand(args: &[String], repo_root: &Path) -> (i32, S
         match args[i].as_str() {
             "-h" | "--help" | "help" => return (0, USAGE.to_owned(), String::new()),
             "--planted" => {
-                let Some(val) = args.get(i + 1) else {
+                if planted.is_some() {
+                    return (2, String::new(), format!("duplicate --planted\n{USAGE}"));
+                }
+                let Some(val) = args
+                    .get(i + 1)
+                    .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                else {
                     return (2, String::new(), format!("missing value after --planted\n{USAGE}"));
                 };
                 planted = Some(val.as_str());
@@ -4588,7 +4645,101 @@ impl ClosureReceiptVerification {
     }
 }
 
+fn is_macos_os_root_symlink(path: &Path) -> bool {
+    cfg!(target_os = "macos")
+        && matches!(
+            path.to_str(),
+            Some("/tmp" | "/var" | "/etc")
+        )
+}
+
+fn validate_no_symlink_components(path: &Path, label: &str) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err(format!("{label} path must not be empty"));
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(format!(
+            "{label} '{}' must not contain '..' components",
+            path.display()
+        ));
+    }
+    let mut current = PathBuf::new();
+    for part in path.components() {
+        current.push(part.as_os_str());
+        if matches!(part, Component::RootDir | Component::Prefix(_) | Component::CurDir) {
+            continue;
+        }
+        if is_macos_os_root_symlink(&current) {
+            continue;
+        }
+        let meta = fs::symlink_metadata(&current).map_err(|e| {
+            format!("cannot stat {label} component '{}': {e}", current.display())
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "{label} '{}' traverses symlink component '{}' (no symlinks)",
+                path.display(),
+                current.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_writable_output_path(path: &Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("output path must not be empty".to_owned());
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(format!(
+            "refusing output path '{}' containing '..'",
+            path.display()
+        ));
+    }
+    let mut current = PathBuf::new();
+    let total = path.components().count();
+    for (idx, part) in path.components().enumerate() {
+        current.push(part.as_os_str());
+        if matches!(part, Component::RootDir | Component::Prefix(_) | Component::CurDir) {
+            continue;
+        }
+        let is_leaf = idx + 1 == total;
+        if !is_leaf && is_macos_os_root_symlink(&current) {
+            continue;
+        }
+        if let Ok(meta) = fs::symlink_metadata(&current) {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing to write through symlink '{}'",
+                    current.display()
+                ));
+            }
+            if is_leaf && meta.is_dir() {
+                return Err(format!(
+                    "refusing to overwrite directory '{}'",
+                    current.display()
+                ));
+            }
+            if !is_leaf && !meta.is_dir() {
+                return Err(format!(
+                    "non-directory parent component '{}'",
+                    current.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn read_ordinary_toml_file(path: &Path, label: &str) -> Result<String, ClosureReceiptError> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    validate_no_symlink_components(path, label).map_err(ClosureReceiptError::contract)?;
     let meta = fs::symlink_metadata(path).map_err(|e| {
         ClosureReceiptError::contract(format!("cannot stat {label} '{}': {e}", path.display()))
     })?;
@@ -4598,15 +4749,39 @@ fn read_ordinary_toml_file(path: &Path, label: &str) -> Result<String, ClosureRe
             path.display()
         )));
     }
-    if meta.len() > 1024 * 1024 {
+    let file = fs::File::open(path).map_err(|e| {
+        ClosureReceiptError::contract(format!("cannot open {label} '{}': {e}", path.display()))
+    })?;
+    let fmeta = file.metadata().map_err(|e| {
+        ClosureReceiptError::contract(format!("cannot fstat {label} '{}': {e}", path.display()))
+    })?;
+    if !fmeta.is_file() {
+        return Err(ClosureReceiptError::contract(format!(
+            "{label} '{}' is not a regular file",
+            path.display()
+        )));
+    }
+    if fmeta.len() > MAX_BYTES {
         return Err(ClosureReceiptError::contract(format!(
             "{label} '{}' exceeds 1 MiB bound ({} bytes)",
             path.display(),
-            meta.len()
+            fmeta.len()
         )));
     }
-    fs::read_to_string(path).map_err(|e| {
-        ClosureReceiptError::contract(format!("cannot read {label} '{}': {e}", path.display()))
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| {
+            ClosureReceiptError::contract(format!("cannot read {label} '{}': {e}", path.display()))
+        })?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(ClosureReceiptError::contract(format!(
+            "{label} '{}' exceeds 1 MiB bound while reading",
+            path.display()
+        )));
+    }
+    String::from_utf8(bytes).map_err(|e| {
+        ClosureReceiptError::contract(format!("{label} '{}' is not UTF-8: {e}", path.display()))
     })
 }
 
@@ -4624,6 +4799,13 @@ fn verify_receipt_against_airlock_registry(
         .get("meta")
         .and_then(fdcare_core::registry::TomlValue::as_table)
         .ok_or_else(|| ClosureReceiptError::contract("registries/airlocks.toml missing [meta]"))?;
+    let schema = req_core_str("[meta]", meta, "schema")?;
+    let format = req_core_str("[meta]", meta, "format")?;
+    if schema != "fdcare.airlocks/1" || format != "FMT-AIRLOCK-1" {
+        return Err(ClosureReceiptError::contract(format!(
+            "registries/airlocks.toml unexpected [meta] schema='{schema}' format='{format}'"
+        )));
+    }
     let recorded_digest = req_core_str("[meta]", meta, "digest")?;
     let computed_digest = fdcare_core::registry::canonical_digest(&doc).to_hex();
     if recorded_digest != computed_digest {
@@ -4644,8 +4826,13 @@ fn verify_receipt_against_airlock_registry(
             && tbl.get("id").and_then(fdcare_core::registry::TomlValue::as_str)
                 == Some(receipt.row.as_str())
         {
+            if matched.is_some() {
+                return Err(ClosureReceiptError::contract(format!(
+                    "duplicate [[airlock]] row id '{}' in registries/airlocks.toml",
+                    receipt.row
+                )));
+            }
             matched = Some(tbl);
-            break;
         }
     }
     let Some(row) = matched else {
@@ -4654,7 +4841,23 @@ fn verify_receipt_against_airlock_registry(
             receipt.row
         )));
     };
+    let row_status = req_core_str("[[airlock]]", row, "status")?;
+    if row_status != "active" {
+        return Err(ClosureReceiptError::airlock_missing_row(format!(
+            "[[airlock]] row '{}' has status '{row_status}' (must be 'active' for admission)",
+            receipt.row
+        )));
+    }
     let row_closure = req_core_digest32("[[airlock]]", row, "closure")?;
+    let row_producer = req_core_digest32("[[airlock]]", row, "producer")?;
+    if row_producer != row_closure {
+        return Err(ClosureReceiptError::contract(format!(
+            "registries/airlocks.toml row '{}' producer={} != closure={}",
+            receipt.row,
+            row_producer.to_hex(),
+            row_closure.to_hex()
+        )));
+    }
     if receipt.source_tree != row_closure {
         return Err(ClosureReceiptError::airlock_mismatch(format!(
             "closure receipt source_tree={} disagrees with registries/airlocks.toml row '{}' closure={}",
@@ -5345,16 +5548,119 @@ notes = "Candidate row before lock checksum is recorded."
             assert!(err_sym.contains("no symlinks"), "{err_sym}");
         }
 
-        // 6. Unknown & conflicting flags refuse with exit 2.
+        // 6. Unknown, duplicate, & conflicting flags refuse with exit 2.
         let (c_unk, _, _) =
             execute_check_closure_subcommand(&["--bogus-flag".to_owned()], &root);
         assert_eq!(c_unk, 2);
+        let (c_dup, _, _) = execute_check_closure_subcommand(
+            &[
+                "--verify-receipt".to_owned(),
+                valid_path.to_string_lossy().into_owned(),
+                "--verify-receipt".to_owned(),
+                valid_path.to_string_lossy().into_owned(),
+            ],
+            &root,
+        );
+        assert_eq!(c_dup, 2);
+        let (c_swallow, _, _) = execute_check_closure_subcommand(
+            &["--verify-receipt".to_owned(), "--json".to_owned()],
+            &root,
+        );
+        assert_eq!(c_swallow, 2);
         let (c_cx_unk, _, _) =
             execute_check_cx_subcommand(&["--bogus-flag".to_owned()], &root);
         assert_eq!(c_cx_unk, 2);
+        let (c_cx_dup, _, _) = execute_check_cx_subcommand(
+            &[
+                "--planted".to_owned(),
+                "stray-cx".to_owned(),
+                "--planted".to_owned(),
+                "stray-cx".to_owned(),
+            ],
+            &root,
+        );
+        assert_eq!(c_cx_dup, 2);
         let (c_help, out_help, _) =
             execute_check_closure_subcommand(&["--help".to_owned()], &root);
         assert_eq!(c_help, 0);
         assert!(out_help.contains("--verify-receipt"), "{out_help}");
+
+        // 7. Ancestor directory symlink must be refused (526, exit 8).
+        #[cfg(unix)]
+        {
+            let real_sub = scratch.join("real-sub");
+            fs::create_dir_all(&real_sub).expect("mkdir real-sub");
+            let inner = real_sub.join("receipt.closure.toml");
+            fs::write(&inner, receipt.to_canonical_toml()).expect("write inner");
+            let link_sub = scratch.join("link-sub");
+            std::os::unix::fs::symlink(&real_sub, &link_sub).expect("symlink dir");
+            let via_link = link_sub.join("receipt.closure.toml");
+            let (c_dir_sym, _, err_dir_sym) = execute_check_closure_subcommand(
+                &[
+                    "--verify-receipt".to_owned(),
+                    via_link.to_string_lossy().into_owned(),
+                ],
+                &root,
+            );
+            assert_eq!(c_dir_sym, 8);
+            assert!(err_dir_sym.contains("symlink"), "{err_dir_sym}");
+        }
+
+        // 8. Inactive (status = "proposed") airlock row refuses 524; duplicate row id refuses 526.
+        let orig_meta_digest = doc
+            .root
+            .get("meta")
+            .and_then(fdcare_core::registry::TomlValue::as_table)
+            .and_then(|m| m.get("digest"))
+            .and_then(fdcare_core::registry::TomlValue::as_str)
+            .expect("meta digest")
+            .to_owned();
+        let stamp_airlocks = |body: &str| -> String {
+            let zero = "0".repeat(64);
+            let tmp = body.replacen(
+                &format!("digest = \"{orig_meta_digest}\""),
+                &format!("digest = \"{zero}\""),
+                1,
+            );
+            let parsed = fdcare_core::registry::parse_toml(&tmp).expect("parse synthetic airlocks");
+            let d = fdcare_core::registry::canonical_digest(&parsed).to_hex();
+            tmp.replacen(&format!("digest = \"{zero}\""), &format!("digest = \"{d}\""), 1)
+        };
+        let fake_root = scratch.join("fake-repo");
+        fs::create_dir_all(fake_root.join("registries")).expect("mkdir fake registries");
+
+        let proposed_toml =
+            stamp_airlocks(&airlocks_raw.replacen("status = \"active\"", "status = \"proposed\"", 1));
+        fs::write(fake_root.join("registries/airlocks.toml"), &proposed_toml)
+            .expect("write proposed airlocks");
+        let (c_prop, out_prop, err_prop) = execute_check_closure_subcommand(
+            &[
+                "--verify-receipt".to_owned(),
+                valid_path.to_string_lossy().into_owned(),
+                "--check-airlock".to_owned(),
+                "--json".to_owned(),
+            ],
+            &fake_root,
+        );
+        assert_eq!(c_prop, 8);
+        assert!(out_prop.contains("FDCARE-REF-524"), "{out_prop}");
+        assert!(err_prop.contains("status 'proposed'"), "{err_prop}");
+
+        let (_, row_tail) = airlocks_raw.split_once("[[airlock]]").expect("row tail");
+        let dup_toml = stamp_airlocks(&format!("{airlocks_raw}\n[[airlock]]{row_tail}"));
+        fs::write(fake_root.join("registries/airlocks.toml"), &dup_toml)
+            .expect("write dup airlocks");
+        let (c_duprow, out_duprow, err_duprow) = execute_check_closure_subcommand(
+            &[
+                "--verify-receipt".to_owned(),
+                valid_path.to_string_lossy().into_owned(),
+                "--check-airlock".to_owned(),
+                "--json".to_owned(),
+            ],
+            &fake_root,
+        );
+        assert_eq!(c_duprow, 8);
+        assert!(out_duprow.contains("FDCARE-REF-526"), "{out_duprow}");
+        assert!(err_duprow.contains("duplicate"), "{err_duprow}");
     }
 }

@@ -50,8 +50,9 @@ fn invoke_fdcare(
     argv: &[&str],
     world_env: Option<&str>,
 ) -> Result<(i32, String, String), String> {
+    let resolved_fdcare = crate::m0_reads::validate_fdcare_bin(fdcare_bin)?;
     let dir = root.join(DIR);
-    let mut cmd = Command::new(fdcare_bin);
+    let mut cmd = Command::new(&resolved_fdcare);
     cmd.env_clear()
         .current_dir(root)
         .env("SOURCE_DATE_EPOCH", EPOCH)

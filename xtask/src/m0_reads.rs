@@ -153,7 +153,7 @@ fn fdcare_argv(phase: &str, ids: &Ids) -> Option<Vec<String>> {
     Some(argv.into_iter().map(str::to_owned).collect())
 }
 
-fn validate_fdcare_bin(binary: &Path) -> Result<PathBuf, String> {
+pub(crate) fn validate_fdcare_bin(binary: &Path) -> Result<PathBuf, String> {
     let meta = fs::symlink_metadata(binary).map_err(|_| "fdcare binary path is unreadable")?;
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err("refusing to invoke symlink or non-file fdcare binary path".into());

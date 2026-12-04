@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdcare_core::ids::{Digest32, Sha256};
@@ -16,11 +17,15 @@ use xtask::airlock::{
     AirlockReport, AirlockRow, BuildEnv, INGEST_BIN, RunOutcome, parse_airlock_rows, row_digest,
 };
 use xtask::airlock_artifact::{
-    ArtifactRequest, execute_verify_ingest_artifact_subcommand, load_ingest_row, verify_ingest_artifact,
+    ArtifactRequest, execute_verify_ingest_artifact_subcommand, load_ingest_row,
+    verify_ingest_artifact, verify_ingest_artifact_with_receipt,
 };
 use xtask::e2e::log::{JsonValue, parse_json};
 use xtask::e2e::run::resolve_or_build_fdcare_ingest_bin;
-use xtask::stack::compute_ingest_closure_digest;
+use xtask::stack::{
+    ClosureReceipt, RebuildAttestation, RetrievalReceipt, SiblingTreeDigest,
+    compute_ingest_closure_digest,
+};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -72,7 +77,13 @@ fn fresh_directory() -> PathBuf {
 }
 
 fn clean_command(binary: &Path, cwd: &Path) -> Command {
-    let mut command = Command::new(binary);
+    let resolved = binary.canonicalize().expect("canonical ingest executable");
+    assert_eq!(
+        resolved.file_stem().and_then(|s| s.to_str()),
+        Some(INGEST_BIN),
+        "test helper only invokes {INGEST_BIN}"
+    );
+    let mut command = Command::new(&resolved);
     command.current_dir(cwd).env_clear();
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", path);
@@ -102,12 +113,17 @@ struct Fixture {
 }
 
 fn real_fixture() -> Fixture {
+    static INGEST_BIN_ONCE: OnceLock<PathBuf> = OnceLock::new();
     let repo = repo_root();
     let root = fresh_directory();
-    let binary = resolve_or_build_fdcare_ingest_bin(&repo)
-        .expect("build or select the actual fdcare-ingest")
-        .canonicalize()
-        .expect("canonical actual executable");
+    let binary = INGEST_BIN_ONCE
+        .get_or_init(|| {
+            resolve_or_build_fdcare_ingest_bin(&repo)
+                .expect("build or select the actual fdcare-ingest")
+                .canonicalize()
+                .expect("canonical actual executable")
+        })
+        .clone();
     let mut row = parse_airlock_rows(&repo)
         .expect("real row parses")
         .into_iter()
@@ -399,5 +415,159 @@ fn forged_rights_and_lineage_are_rejected_by_native_and_before_any_wrapper_child
         let error = verify_ingest_artifact(&fixture.row, &submitted, &work).unwrap_err();
         assert_eq!((error.code.as_str(), error.stage.as_str()), ("FDCARE-REF-251", "crossing-contract"));
         assert!(!work.exists());
+    }
+}
+
+#[test]
+fn closure_receipt_binding_verifies_valid_receipt_and_refuses_dirty_drifted_and_unadmitted() {
+    let fixture = real_fixture();
+    let binary_d32 = Digest32::from_hex(&fixture.row.binary).expect("binary digest32");
+    let closure_d32 = Digest32::from_hex(&fixture.row.closure).expect("closure digest32");
+    let mut sibling_trees: Vec<SiblingTreeDigest> = fixture
+        .row
+        .sibling_trees
+        .iter()
+        .map(|s| SiblingTreeDigest {
+            name: s.path.clone(),
+            blake3: Digest32::from_hex(&s.digest).expect("sib digest"),
+        })
+        .collect();
+    sibling_trees.sort();
+
+    let receipt = ClosureReceipt {
+        row: fixture.row.id.clone(),
+        source_tree: closure_d32,
+        dependency_closure: Digest32::blake3(b"fdcare:e2e:ingest-lock"),
+        command_env: Digest32::blake3(fixture.row.build_env.as_bytes()),
+        output: binary_d32,
+        sibling_trees,
+        retrieval: RetrievalReceipt {
+            origin: "https://github.com/Dicklesworthstone/franken_deathcare.git".to_owned(),
+            commit: "8f6820d536fe133fc39d75f9eb3e970caf51fa48".to_owned(),
+            retrieved_by: "ingest-artifact-e2e".to_owned(),
+            retrieved_at: "2026-12-04T09:00:00Z".to_owned(),
+            remote_fetchable: true,
+            archive_blake3: closure_d32,
+        },
+        rebuilt_on: RebuildAttestation {
+            host: "test-host".to_owned(),
+            os_arch: "x86_64-unknown-linux-gnu".to_owned(),
+            rebuilt_at: "2026-12-04T09:01:00Z".to_owned(),
+            clean_dir: true,
+            output_blake3: binary_d32,
+        },
+    };
+    let expected_digest = receipt.canonical_digest().to_hex();
+    let valid_path = fixture.root.join("valid.closure.toml");
+    fs::write(&valid_path, receipt.to_canonical_toml()).expect("write valid receipt");
+
+    // 1. Valid FMT-CLOSURE-1 receipt verifies and honestly flips only closure_receipt_verified.
+    let report = verify_ingest_artifact_with_receipt(
+        &fixture.row,
+        &fixture.request,
+        Some(&valid_path),
+        false,
+        &fixture.root.join("verification-receipt-ok"),
+    )
+    .expect("valid receipt must pass artifact verification");
+    assert!(report.closure_receipt_verified);
+    assert_eq!(report.closure_receipt_digest.as_deref(), Some(expected_digest.as_str()));
+    let json = parse_json(&report.to_json()).expect("report json");
+    assert_eq!(object(&json).get("closure_receipt_verified"), Some(&JsonValue::Bool(true)));
+    assert_eq!(
+        object(&json).get("closure_receipt_digest").and_then(JsonValue::as_str),
+        Some(expected_digest.as_str())
+    );
+    assert_eq!(object(&json).get("artifact_admission"), Some(&JsonValue::Bool(false)));
+    assert_eq!(object(&json).get("independent_receipts_verified"), Some(&JsonValue::Bool(false)));
+    assert!(report.summary_line().contains("closure_receipt_verified=true"));
+    assert!(report.summary_line().contains(&expected_digest));
+
+    // 2. Dirty rebuild refuses 529 before creating workspace or running the child.
+    let dirty_path = fixture.root.join("dirty.closure.toml");
+    fs::write(
+        &dirty_path,
+        receipt.to_canonical_toml().replace("clean_dir = true", "clean_dir = false"),
+    )
+    .expect("write dirty");
+    let dirty_work = fixture.root.join("must-not-run-dirty");
+    let dirty_err = verify_ingest_artifact_with_receipt(
+        &fixture.row,
+        &fixture.request,
+        Some(&dirty_path),
+        false,
+        &dirty_work,
+    )
+    .expect_err("dirty receipt must refuse 529");
+    assert_eq!((dirty_err.code.as_str(), dirty_err.exit_code, dirty_err.fix.as_str()), ("FDCARE-REF-529", 8, "archive the gap"));
+    assert!(!dirty_work.exists());
+
+    // 3. Drifted closure digest refuses 514 before running child.
+    let mut drifted = receipt.clone();
+    drifted.source_tree = Digest32::blake3(b"drifted-closure");
+    let drifted_path = fixture.root.join("drifted.closure.toml");
+    fs::write(&drifted_path, drifted.to_canonical_toml()).expect("write drifted");
+    let drifted_work = fixture.root.join("must-not-run-drifted");
+    let drift_err = verify_ingest_artifact_with_receipt(
+        &fixture.row,
+        &fixture.request,
+        Some(&drifted_path),
+        false,
+        &drifted_work,
+    )
+    .expect_err("drifted closure must refuse 514");
+    assert_eq!((drift_err.code.as_str(), drift_err.exit_code), ("FDCARE-REF-514", 8));
+    assert!(!drifted_work.exists());
+
+    // 4. Wrong row id refuses 524 before running child.
+    let mut wrong_row = receipt.clone();
+    wrong_row.row = "airlock-other-bin".to_owned();
+    let wrong_row_path = fixture.root.join("wrong-row.closure.toml");
+    fs::write(&wrong_row_path, wrong_row.to_canonical_toml()).expect("write wrong row");
+    let wrong_work = fixture.root.join("must-not-run-wrong-row");
+    let row_err = verify_ingest_artifact_with_receipt(
+        &fixture.row,
+        &fixture.request,
+        Some(&wrong_row_path),
+        false,
+        &wrong_work,
+    )
+    .expect_err("mismatched row must refuse 524");
+    assert_eq!((row_err.code.as_str(), row_err.exit_code), ("FDCARE-REF-524", 8));
+    assert!(!wrong_work.exists());
+
+    // 5. N-1 (FMT-CLOSURE-0) refused without allow_n_minus_1, accepted with it.
+    let v0_path = fixture.root.join("v0.closure.toml");
+    fs::write(&v0_path, receipt.to_v0_toml_for_compat_test()).expect("write v0");
+    let v0_deny = verify_ingest_artifact_with_receipt(
+        &fixture.row,
+        &fixture.request,
+        Some(&v0_path),
+        false,
+        &fixture.root.join("must-not-run-v0"),
+    )
+    .expect_err("v0 without compat flag must fail");
+    assert_eq!(v0_deny.code.as_str(), "FDCARE-REF-526");
+    let v0_ok = verify_ingest_artifact_with_receipt(
+        &fixture.row,
+        &fixture.request,
+        Some(&v0_path),
+        true,
+        &fixture.root.join("verification-v0-ok"),
+    )
+    .expect("v0 with allow_n_minus_1 must pass");
+    assert!(v0_ok.closure_receipt_verified);
+
+    // 6. CLI rejects --allow-n-minus-1 without --closure-receipt and duplicate --closure-receipt.
+    for bad in [
+        vec!["--binary", "/abs", "--manifest", "m", "--store", "s", "--allow-n-minus-1"],
+        vec![
+            "--binary", "/abs", "--manifest", "m", "--store", "s",
+            "--closure-receipt", "a.toml", "--closure-receipt", "b.toml",
+        ],
+    ] {
+        let args: Vec<String> = bad.into_iter().map(ToOwned::to_owned).collect();
+        let (code, _, _) = execute_verify_ingest_artifact_subcommand(&args, &repo_root());
+        assert_eq!(code, 2);
     }
 }

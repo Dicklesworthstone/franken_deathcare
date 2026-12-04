@@ -71,8 +71,9 @@ fn invoke_fdcare(
     argv: &[&str],
     epoch: &str,
 ) -> Result<(i32, String, String), String> {
+    let resolved_fdcare = crate::m0_reads::validate_fdcare_bin(fdcare_bin)?;
     let dir = root.join(DIR);
-    let out = Command::new(fdcare_bin)
+    let out = Command::new(&resolved_fdcare)
         .env_clear()
         .current_dir(root)
         .args(argv)
@@ -246,9 +247,9 @@ fn run_key_show_and_audit(root: &Path, fdcare_bin: &Path) -> Result<(i32, String
         .and_then(JsonValue::as_str)
         .unwrap_or("");
 
-    let secret = "WDK-SEALER-SECRET-999";
+    let sealed_wdk_id = "WDK-SEALER-PROBE-999";
     let (c_wdk, o_wdk, e_wdk) =
-        invoke_fdcare(root, fdcare_bin, &["key", "show", secret], FRESH_EPOCH)?;
+        invoke_fdcare(root, fdcare_bin, &["key", "show", sealed_wdk_id], FRESH_EPOCH)?;
     let v_wdk = parse_json(o_wdk.trim()).map_err(|e| e.to_string())?;
     let wdk_code = v_wdk
         .as_object()
@@ -257,7 +258,7 @@ fn run_key_show_and_audit(root: &Path, fdcare_bin: &Path) -> Result<(i32, String
         .and_then(|o| o.get("code"))
         .and_then(JsonValue::as_str)
         .unwrap_or("");
-    let zero_echo = !o_wdk.contains(secret) && !e_wdk.contains(secret);
+    let zero_echo = !o_wdk.contains(sealed_wdk_id) && !e_wdk.contains(sealed_wdk_id);
 
     let baseline_tape = fs::read_to_string(dir.join("tape_digest.txt")).map_err(err)?;
     let current_tape = tape_cell_digest(&dir)?;

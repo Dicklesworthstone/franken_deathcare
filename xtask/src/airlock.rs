@@ -44,11 +44,14 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fdcare_core::ids::Digest32;
 
 use crate::e2e::log::parse_json;
+use crate::stack::{
+    ClosureReceipt, ClosureReceiptError, RebuildAttestation, RetrievalReceipt, SiblingTreeDigest,
+};
 use crate::toml_lite::{self, Value};
 
 /// Registry holding the airlock rows (App. H.23).
@@ -220,6 +223,25 @@ impl AirlockFailure {
             fix: "the lane default",
             limit: "start",
             detail: detail.into(),
+        }
+    }
+
+    /// `FDCARE-REF-529` / `FMT-CLOSURE-1` failure mapped cleanly onto an `AirlockFailure`.
+    pub fn from_closure_receipt(error: ClosureReceiptError) -> Self {
+        let name = match error.code {
+            "FDCARE-REF-529" => "ClosureNotReproducible",
+            "FDCARE-REF-513" => "StackLockDrift",
+            "FDCARE-REF-514" => "AirlockDigestMismatch",
+            "FDCARE-REF-524" => "NotOnAllowlist",
+            _ => "ContractIncomplete",
+        };
+        Self {
+            code: error.code,
+            name,
+            exit_code: error.exit_code,
+            fix: error.fix,
+            limit: "closure-receipt",
+            detail: error.detail,
         }
     }
 
@@ -728,9 +750,8 @@ pub fn current_build_env(repo_root: &Path) -> BuildEnv {
         command_stdout(&mut Command::new("hostname")).unwrap_or_else(|| "unknown".to_owned());
     // The linker records the symbol versions of the libc it links against, so the libc version is
     // part of the environment (`ldd --version` prints it; musl's prints to stderr).
-    let tool = |program: &str| {
-        Command::new(program)
-            .arg("--version")
+    let tool = |mut cmd: Command| {
+        cmd.arg("--version")
             .output()
             .ok()
             .and_then(|o| {
@@ -751,9 +772,9 @@ pub fn current_build_env(repo_root: &Path) -> BuildEnv {
             "{} rustc-{} {short} cc[{}] ld[{}] libc[{}] debug locked remap-v2",
             field("host:"),
             field("release:"),
-            tool("cc"),
-            tool("ld"),
-            tool("ldd")
+            tool(Command::new("cc")),
+            tool(Command::new("ld")),
+            tool(Command::new("ldd"))
         ),
         hostname,
     }
@@ -1732,10 +1753,134 @@ pub fn run_negative_case(repo_root: &Path, case: &str) -> Result<(), AirlockFail
 // CLI
 // ============================================================================
 
+/// Format a Unix epoch second count as `YYYY-MM-DDTHH:MM:SSZ` (Howard Hinnant's civil-from-days).
+fn utc_iso8601_from_unix_secs(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn current_utc_timestamp() -> String {
+    let secs = std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs())
+        });
+    utc_iso8601_from_unix_secs(secs)
+}
+
+/// Inputs required to synthesize a validated `FMT-CLOSURE-1` [`ClosureReceipt`] from a clean-dir
+/// `--measure --alt-target` measurement.
+#[derive(Clone, Debug)]
+pub struct ClosureReceiptBuildInput<'a> {
+    pub row_id: &'a str,
+    pub source_tree_hex: &'a str,
+    pub dependency_closure: Digest32,
+    pub command_env_key: &'a str,
+    pub primary_binary_hex: &'a str,
+    pub alt_binary_hex: &'a str,
+    pub siblings: &'a [SiblingTree],
+    pub origin: &'a str,
+    pub commit: &'a str,
+    pub retrieved_by: &'a str,
+    pub timestamp_utc: &'a str,
+    pub remote_fetchable: bool,
+    pub host: &'a str,
+    pub os_arch: &'a str,
+}
+
+/// Construct and strictly validate a `FMT-CLOSURE-1` [`ClosureReceipt`] from a primary + clean-dir
+/// `--alt-target` measurement. Refuses `FDCARE-REF-529` (`ClosureNotReproducible`, fix
+/// `"archive the gap"`) if the clean-directory rebuild differs from the primary binary.
+pub fn build_closure_receipt_from_measurement(
+    input: &ClosureReceiptBuildInput<'_>,
+) -> Result<ClosureReceipt, AirlockFailure> {
+    let source_tree = Digest32::from_hex(input.source_tree_hex)
+        .map_err(|e| AirlockFailure::unavailable(format!("invalid source_tree digest: {e}")))?;
+    let primary_binary = Digest32::from_hex(input.primary_binary_hex)
+        .map_err(|e| AirlockFailure::unavailable(format!("invalid binary digest: {e}")))?;
+    let alt_binary = Digest32::from_hex(input.alt_binary_hex)
+        .map_err(|e| AirlockFailure::unavailable(format!("invalid alt-target binary digest: {e}")))?;
+    let mut sibling_trees = Vec::with_capacity(input.siblings.len());
+    for s in input.siblings {
+        let blake3 = Digest32::from_hex(&s.digest)
+            .map_err(|e| AirlockFailure::unavailable(format!("invalid sibling digest: {e}")))?;
+        sibling_trees.push(SiblingTreeDigest {
+            name: s.path.clone(),
+            blake3,
+        });
+    }
+    sibling_trees.sort();
+    let receipt = ClosureReceipt {
+        row: input.row_id.to_owned(),
+        source_tree,
+        dependency_closure: input.dependency_closure,
+        command_env: Digest32::blake3(input.command_env_key.as_bytes()),
+        output: primary_binary,
+        sibling_trees,
+        retrieval: RetrievalReceipt {
+            origin: input.origin.to_owned(),
+            commit: input.commit.to_owned(),
+            retrieved_by: input.retrieved_by.to_owned(),
+            retrieved_at: input.timestamp_utc.to_owned(),
+            remote_fetchable: input.remote_fetchable,
+            archive_blake3: source_tree,
+        },
+        rebuilt_on: RebuildAttestation {
+            host: input.host.to_owned(),
+            os_arch: input.os_arch.to_owned(),
+            rebuilt_at: input.timestamp_utc.to_owned(),
+            clean_dir: true,
+            output_blake3: alt_binary,
+        },
+    };
+    receipt
+        .validate()
+        .map_err(AirlockFailure::from_closure_receipt)?;
+    Ok(receipt)
+}
+
 /// `xtask check-airlock --measure`: print the facts a row must record, computed from the live tree
 /// (closure and sibling digests, the built binary's digest and build environment, and one control
 /// call run under a deliberately generous budget so its measurements can size the row's budget).
 pub fn measure_facts(repo_root: &Path, alt_target: bool) -> Result<String, AirlockFailure> {
+    measure_facts_with_receipt(repo_root, alt_target, None)
+}
+
+/// `xtask check-airlock --measure [--alt-target [--emit-closure-receipt PATH]]`: measure the live
+/// ingest closure and optionally emit a clean-dir validated `FMT-CLOSURE-1` receipt TOML.
+pub fn measure_facts_with_receipt(
+    repo_root: &Path,
+    alt_target: bool,
+    emit_receipt: Option<&Path>,
+) -> Result<String, AirlockFailure> {
+    if let Some(receipt_path) = emit_receipt {
+        if !alt_target {
+            return Err(AirlockFailure::not_on_allowlist(
+                "closure-receipt",
+                "--emit-closure-receipt requires --alt-target for a clean-directory rebuild",
+            ));
+        }
+        crate::stack::validate_writable_output_path(receipt_path)
+            .map_err(|e| AirlockFailure::not_on_allowlist("closure-receipt", e))?;
+    }
     let closure = crate::stack::compute_ingest_closure_digest(repo_root)
         .map_err(|f| AirlockFailure::unavailable(format!("source closure: {}", f.detail)))?
         .to_hex();
@@ -1743,12 +1888,85 @@ pub fn measure_facts(repo_root: &Path, alt_target: bool) -> Result<String, Airlo
     let bin = build_admitted_binary(repo_root)?;
     let env = current_build_env(repo_root);
     let digest = file_digest_hex(&bin)?;
-    let alt = if alt_target {
+    let alt_digest = if alt_target {
         let dir = scratch_dir("alt-target");
         let alt_bin = build_admitted_binary_into(repo_root, &dir)?;
-        format!(",\"binary_alt_target\":\"{}\"", file_digest_hex(&alt_bin)?)
+        Some(file_digest_hex(&alt_bin)?)
+    } else {
+        None
+    };
+    let receipt_json_extra = if let Some(receipt_path) = emit_receipt {
+        let alt_hex = alt_digest.as_deref().ok_or_else(|| {
+            AirlockFailure::unavailable("missing --alt-target digest for closure receipt")
+        })?;
+        let rows = parse_airlock_rows(repo_root)?;
+        let row = rows
+            .iter()
+            .find(|r| r.bin == INGEST_BIN)
+            .ok_or_else(|| row_failure("no active airlock row for fdcare-ingest"))?;
+        let lock_bytes = fs::read(repo_root.join("closures/ingest/Cargo.lock")).map_err(|e| {
+            AirlockFailure::unavailable(format!("cannot read closures/ingest/Cargo.lock: {e}"))
+        })?;
+        let dependency_closure = Digest32::blake3(&lock_bytes);
+        let commit = command_stdout(
+            Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(repo_root),
+        )
+        .unwrap_or_default();
+        let origin_raw = command_stdout(
+            Command::new("git")
+                .args(["remote", "get-url", "origin"])
+                .current_dir(repo_root),
+        );
+        let (origin, remote_fetchable) = match origin_raw.filter(|s| !s.is_empty()) {
+            Some(url) => (url, true),
+            None => (repo_root.display().to_string(), false),
+        };
+        let os_arch = env
+            .name
+            .split_whitespace()
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown");
+        let ts = current_utc_timestamp();
+        let receipt = build_closure_receipt_from_measurement(&ClosureReceiptBuildInput {
+            row_id: &row.id,
+            source_tree_hex: &closure,
+            dependency_closure,
+            command_env_key: &env.key(),
+            primary_binary_hex: &digest,
+            alt_binary_hex: alt_hex,
+            siblings: &siblings,
+            origin: &origin,
+            commit: &commit,
+            retrieved_by: "xtask-check-airlock-measure",
+            timestamp_utc: &ts,
+            remote_fetchable,
+            host: &env.hostname,
+            os_arch,
+        })?;
+        if let Some(parent) = receipt_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| {
+                AirlockFailure::unavailable(format!("cannot create {}: {e}", parent.display()))
+            })?;
+        }
+        fs::write(receipt_path, receipt.to_canonical_toml()).map_err(|e| {
+            AirlockFailure::unavailable(format!("cannot write {}: {e}", receipt_path.display()))
+        })?;
+        format!(
+            ",\"closure_receipt_path\":\"{}\",\"closure_receipt_digest\":\"{}\"",
+            json_escape(&receipt_path.display().to_string()),
+            receipt.canonical_digest().to_hex()
+        )
     } else {
         String::new()
+    };
+    let alt = match alt_digest {
+        Some(ref d) => format!(",\"binary_alt_target\":\"{d}\""),
+        None => String::new(),
     };
     let wide = ResourceBudget {
         stdout_max_bytes: 64 << 20,
@@ -1766,7 +1984,7 @@ pub fn measure_facts(repo_root: &Path, alt_target: bool) -> Result<String, Airlo
     let mut s = String::new();
     let _ = write!(
         s,
-        "{{\"verification_scope\":\"build-measurement\",\"artifact_admission\":false,\"binary_pin_verified\":false,\"producer_kind\":\"source-fingerprint\",\"closure_receipt_verified\":false,\"independent_receipts_verified\":false,\"closure\":\"{closure}\",\"siblings\":[{}],\"binary\":\"{digest}\"{alt},\"build_env\":\"{}\",\"build_host\":\"{}\",\"control\":{{\"exit\":{},\"stdout_bytes\":{},\"lines\":{},\"elapsed_ms\":{},\"peak_rss_bytes\":{},\"peak_cpu_ms\":{},\"samples\":{}}}}}",
+        "{{\"verification_scope\":\"build-measurement\",\"artifact_admission\":false,\"binary_pin_verified\":false,\"producer_kind\":\"source-fingerprint\",\"closure_receipt_verified\":false,\"independent_receipts_verified\":false,\"closure\":\"{closure}\",\"siblings\":[{}],\"binary\":\"{digest}\"{alt}{receipt_json_extra},\"build_env\":\"{}\",\"build_host\":\"{}\",\"control\":{{\"exit\":{},\"stdout_bytes\":{},\"lines\":{},\"elapsed_ms\":{},\"peak_rss_bytes\":{},\"peak_cpu_ms\":{},\"samples\":{}}}}}",
         siblings
             .iter()
             .map(|t| format!("{{\"path\":\"{}\",\"digest\":\"{}\"}}", t.path, t.digest))
@@ -1785,7 +2003,7 @@ pub fn measure_facts(repo_root: &Path, alt_target: bool) -> Result<String, Airlo
     Ok(s)
 }
 
-/// Execute `xtask check-airlock [--json] [--planted <case>]`.
+/// Execute `xtask check-airlock [--json [--stable]] [--planted <case>] [--measure [--alt-target [--emit-closure-receipt <FILE>]]]`.
 pub fn execute_check_airlock_subcommand(
     args: &[String],
     repo_root: &Path,
@@ -1795,27 +2013,63 @@ pub fn execute_check_airlock_subcommand(
     let mut measure = false;
     let mut stable = false;
     let mut alt_target = false;
+    let mut emit_receipt: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--measure" => {
+                if measure {
+                    return (2, String::new(), "duplicate --measure\n".to_owned());
+                }
                 measure = true;
                 i += 1;
             }
             "--alt-target" => {
+                if alt_target {
+                    return (2, String::new(), "duplicate --alt-target\n".to_owned());
+                }
                 alt_target = true;
                 i += 1;
             }
+            "--emit-closure-receipt" => {
+                if emit_receipt.is_some() {
+                    return (2, String::new(), "duplicate --emit-closure-receipt\n".to_owned());
+                }
+                let Some(path) = args
+                    .get(i + 1)
+                    .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                else {
+                    return (
+                        2,
+                        String::new(),
+                        "missing output file path after --emit-closure-receipt\n".to_owned(),
+                    );
+                };
+                emit_receipt = Some(PathBuf::from(path));
+                i += 2;
+            }
             "--stable" => {
+                if stable {
+                    return (2, String::new(), "duplicate --stable\n".to_owned());
+                }
                 stable = true;
                 i += 1;
             }
             "--json" => {
+                if json {
+                    return (2, String::new(), "duplicate --json\n".to_owned());
+                }
                 json = true;
                 i += 1;
             }
             "--planted" => {
-                let Some(case) = args.get(i + 1) else {
+                if planted.is_some() {
+                    return (2, String::new(), "duplicate --planted\n".to_owned());
+                }
+                let Some(case) = args
+                    .get(i + 1)
+                    .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                else {
                     return (
                         2,
                         String::new(),
@@ -1832,7 +2086,7 @@ pub fn execute_check_airlock_subcommand(
                 return (
                     0,
                     format!(
-                        "Usage: xtask check-airlock [--json [--stable]] [--planted <{}>]\n",
+                        "Usage: xtask check-airlock [--json [--stable]] [--planted <{}>] [--measure [--alt-target [--emit-closure-receipt <FILE>]]]\n",
                         PLANTED_AIRLOCK_CASES.join("|")
                     ),
                     String::new(),
@@ -1847,8 +2101,44 @@ pub fn execute_check_airlock_subcommand(
             }
         }
     }
+    if emit_receipt.is_some() && (!measure || !alt_target) {
+        return (
+            2,
+            String::new(),
+            "--emit-closure-receipt requires --measure --alt-target\n".to_owned(),
+        );
+    }
+    if emit_receipt.is_some() && planted.is_some() {
+        return (
+            2,
+            String::new(),
+            "--emit-closure-receipt cannot be combined with --planted\n".to_owned(),
+        );
+    }
+    if alt_target && !measure {
+        return (
+            2,
+            String::new(),
+            "--alt-target requires --measure\n".to_owned(),
+        );
+    }
+    if measure && planted.is_some() {
+        return (
+            2,
+            String::new(),
+            "--measure cannot be combined with --planted\n".to_owned(),
+        );
+    }
     if measure {
-        return match measure_facts(repo_root, alt_target) {
+        let resolved_receipt = emit_receipt.map(|p| {
+            if p.is_absolute() {
+                p
+            } else {
+                repo_root.join(p)
+            }
+        });
+        return match measure_facts_with_receipt(repo_root, alt_target, resolved_receipt.as_deref())
+        {
             Ok(j) => (0, format!("{j}\n"), String::new()),
             Err(f) => (
                 f.exit_code,
@@ -2361,5 +2651,89 @@ mod tests {
             &repo_root(),
         );
         assert_eq!(code, 8, "{err}");
+    }
+
+    #[test]
+    fn closure_receipt_builder_and_emit_cli_enforce_529_and_flags() {
+        assert_eq!(utc_iso8601_from_unix_secs(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc_iso8601_from_unix_secs(1_796_342_400), "2026-12-04T00:00:00Z");
+
+        let row = live_row();
+        let good = build_closure_receipt_from_measurement(&ClosureReceiptBuildInput {
+            row_id: &row.id,
+            source_tree_hex: &row.closure,
+            dependency_closure: Digest32::blake3(b"fdcare:test:ingest-lock"),
+            command_env_key: &row.build_env,
+            primary_binary_hex: &row.binary,
+            alt_binary_hex: &row.binary,
+            siblings: &row.sibling_trees,
+            origin: "https://github.com/Dicklesworthstone/franken_deathcare.git",
+            commit: "8f6820d536fe133fc39d75f9eb3e970caf51fa48",
+            retrieved_by: "xtask-check-airlock-measure",
+            timestamp_utc: "2026-12-04T09:00:00Z",
+            remote_fetchable: true,
+            host: "vmi1152480",
+            os_arch: "x86_64-unknown-linux-gnu",
+        })
+        .expect("matching alt-target must build valid FMT-CLOSURE-1 receipt");
+        let canonical = good.to_canonical_toml();
+        assert_eq!(ClosureReceipt::decode_canonical(&canonical), Ok(good));
+
+        let mismatched_alt = Digest32::blake3(b"non-reproducible-alt-build").to_hex();
+        let err = build_closure_receipt_from_measurement(&ClosureReceiptBuildInput {
+            row_id: &row.id,
+            source_tree_hex: &row.closure,
+            dependency_closure: Digest32::blake3(b"fdcare:test:ingest-lock"),
+            command_env_key: &row.build_env,
+            primary_binary_hex: &row.binary,
+            alt_binary_hex: &mismatched_alt,
+            siblings: &row.sibling_trees,
+            origin: "https://github.com/Dicklesworthstone/franken_deathcare.git",
+            commit: "8f6820d536fe133fc39d75f9eb3e970caf51fa48",
+            retrieved_by: "xtask-check-airlock-measure",
+            timestamp_utc: "2026-12-04T09:00:00Z",
+            remote_fetchable: true,
+            host: "vmi1152480",
+            os_arch: "x86_64-unknown-linux-gnu",
+        })
+        .expect_err("mismatched alt-target rebuild must refuse 529");
+        assert_eq!(
+            (err.code, err.name, err.exit_code, err.fix),
+            ("FDCARE-REF-529", "ClosureNotReproducible", 8, "archive the gap")
+        );
+
+        let root = repo_root();
+        assert_eq!(
+            execute_check_airlock_subcommand(
+                &["--emit-closure-receipt".to_owned(), "out.toml".to_owned()],
+                &root
+            )
+            .0,
+            2
+        );
+        assert_eq!(
+            execute_check_airlock_subcommand(
+                &[
+                    "--measure".to_owned(),
+                    "--emit-closure-receipt".to_owned(),
+                    "out.toml".to_owned()
+                ],
+                &root
+            )
+            .0,
+            2
+        );
+        assert_eq!(
+            execute_check_airlock_subcommand(&["--alt-target".to_owned()], &root).0,
+            2
+        );
+        assert_eq!(
+            execute_check_airlock_subcommand(&["--json".to_owned(), "--json".to_owned()], &root).0,
+            2
+        );
+        let (c_help, out_help, _) =
+            execute_check_airlock_subcommand(&["--help".to_owned()], &root);
+        assert_eq!(c_help, 0);
+        assert!(out_help.contains("--emit-closure-receipt"), "{out_help}");
     }
 }
