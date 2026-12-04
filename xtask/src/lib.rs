@@ -8,6 +8,7 @@ pub mod airlock;
 pub mod airlock_artifact;
 pub mod anchor;
 pub mod asks;
+pub mod day1_manifest;
 pub mod docschema;
 pub mod doctor_law;
 pub mod e2e;
@@ -26,6 +27,7 @@ pub mod m0_reads_law;
 pub mod m0_reads_ref;
 pub mod owner_m0;
 pub mod parity;
+pub mod pool_read;
 pub mod refusals;
 pub mod registries;
 pub mod reserved_acts;
@@ -190,6 +192,12 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "check-owner-m0" => {
             run_captured_subcommand(owner_m0::execute_check_owner_m0_subcommand(&args[1..], repo_root))
         }
+        "check-day1-manifest" => run_captured_subcommand(
+            day1_manifest::execute_check_day1_manifest_subcommand(&args[1..], repo_root),
+        ),
+        "check-pool-read" => run_captured_subcommand(
+            pool_read::execute_check_pool_read_subcommand(&args[1..], repo_root),
+        ),
         "evidence-m0" => run_captured_subcommand(evidence::execute_evidence_subcommand(&args[1..], repo_root)),
         "docschema" => run_captured_subcommand(docschema::execute_docschema_subcommand(&args[1..], repo_root)),
         "check-verifier-route" => run_captured_subcommand(
@@ -433,6 +441,8 @@ fn print_usage() {
            wp37-m0 <step>         WP-37 M0 composed driver (docschema regions -> evidence bundle -> fdcare verify)\n\
            wp38-m0 <step>         WP-38 M0 composed driver (BD-226 Walking Skeleton v0 -> gate record & fdcare verify)\n\
            sealer-redteam-prep    [H] BD-053 / GATE-SEAL-01 agent-prepared 26-attack sealer red-team harness (human sign-off required)\n\
+           check-day1-manifest    [H] BD-003 audit:day1-manifest validator & 7 negatives (7/7 §10.4 lanes, CAS SHA-256/BLAKE3; human sign-off required)\n\
+           check-pool-read        [H] BD-017 audit:pool-read validator & 7 negatives (ON §53(2), FL 497, TX 712; 0 Verified; human sign-off required)\n\
            stack <drift|show|pin-bump-dry-run>\n\
                                   FMT-STACK-1 lock inspection, drift check (513), and GATE-PIN-BUMP dry run\n\
            check-toolchain        Verify FD-RUST-00 channel pin in root and ingest closures\n\

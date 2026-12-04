@@ -104,6 +104,19 @@ fn cli_e2e_wp38_m0_passes_replays_and_catches_missing_handoff() {
     assert_eq!(summary.steps, 6);
     assert_eq!(summary.passed, 6);
     assert_eq!(summary.failed, 0);
+    assert_eq!(
+        summary.replay_command,
+        vec![
+            "xtask".to_owned(),
+            "e2e".to_owned(),
+            NAME.to_owned(),
+            "--world".to_owned(),
+            WORLD.to_owned(),
+            "--seed".to_owned(),
+            "38".to_owned(),
+        ],
+        "summary must print exact replay command for {NAME}"
+    );
     assert!(steps.iter().all(|s| s.result == StepResult::Pass));
     assert_eq!(
         zero_timing_fields(&raw1).expect("z1"),
@@ -112,6 +125,16 @@ fn cli_e2e_wp38_m0_passes_replays_and_catches_missing_handoff() {
 
     let rep = run_xtask_cmd(&["e2e", "--replay", NAME, "--log-dir", d1.arg()]);
     assert_eq!(rep.status.code(), Some(0));
+
+    // Also run once into the default canonical log path `target/test-logs/wp-38-m0.jsonl`.
+    let std_run = run_xtask_cmd(&["e2e", NAME]);
+    assert_eq!(
+        std_run.status.code(),
+        Some(0),
+        "canonical log run failed: {}",
+        String::from_utf8_lossy(&std_run.stderr)
+    );
+    assert!(repo_root().join("target/test-logs/wp-38-m0.jsonl").is_file());
 
     // Missing-output self-test: omitting BD-226 handoff fails step 0 and step 1 (exit 3).
     let tmp_omit = TempDir::new("omit");

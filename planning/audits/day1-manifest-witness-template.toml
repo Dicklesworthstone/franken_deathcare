@@ -1,0 +1,80 @@
+# Agent-prepared witness template & operator lane checklist for [H] BD-003 (fdc-program-upi.1.4).
+#
+# STATUS: PREPARED BY AGENT — NOT PERFORMED.
+# Strict `xtask check-day1-manifest --witness <this-file>` FAILS CLOSED (FDCARE-REF-526, exit 8)
+# until the human data operator:
+#   1. Exports the 3 WONDER lanes via the official CDC WONDER web form (ZERO automated scraping, E321).
+#   2. Places the untouched raw TSVs in the capture drop directory and updates `data/snapshots/week1/week1_manifest.jsonl`
+#      (or explicitly marks a lane Unavailable with a recorded reason).
+#   3. Copies this template to a dated witness file (e.g. `planning/audits/day1-manifest-witness-YYYY-MM-DD.toml`),
+#      fills `performed_by`, `date`, `manifest_blake3`, sets `human_signoff_required = false`, and verifies:
+#      `cargo run -p xtask -- check-day1-manifest --witness planning/audits/day1-manifest-witness-YYYY-MM-DD.toml --run-negatives`
+
+schema = "audit-day1-manifest-witness/v1"
+audit = "audit:day1-manifest"
+bead = "fdc-program-upi.1.4"
+milestone = "M0"
+prepared_by = "agent"
+performed_by = ""
+human_signoff_required = true
+date = ""
+manifest_path = "data/snapshots/week1/week1_manifest.jsonl"
+manifest_blake3 = ""
+wonder_unavailable_approved = false
+notes = "Agent-prepared checklist & validator input only. Human operator must export WONDER TSVs and sign."
+
+[[lane_checklist]]
+lane = "wonder-provisional-residence"
+source_id = "1.02"
+mode = "OperatorControlled (CDC WONDER web-form TSV export; zero scraping, E321)"
+url = "https://wonder.cdc.gov/mcd-icd10-provisional.html"
+requires_pop_vintage = true
+week1_status = "Missing (awaiting operator export)"
+
+[[lane_checklist]]
+lane = "wonder-provisional-occurrence"
+source_id = "1.02"
+mode = "OperatorControlled (CDC WONDER web-form TSV export; occurrence basis; never summed with residence)"
+url = "https://wonder.cdc.gov/mcd-icd10-provisional.html"
+requires_pop_vintage = true
+week1_status = "Missing (awaiting operator export)"
+
+[[lane_checklist]]
+lane = "statcan-13-10-0768"
+source_id = "1.22"
+mode = "BulkDownload (StatCan WDS table 13-10-0768-01; revision history 13-10-0783)"
+url = "https://www150.statcan.gc.ca/t1/wds/rest/getCubeMetadata"
+requires_pop_vintage = true
+week1_status = "Captured in week1_manifest.jsonl (CAS verified)"
+
+[[lane_checklist]]
+lane = "issuer-kpi-sci-carriage"
+source_id = "7.02"
+mode = "BulkDownload (SEC EDGAR CIK 0000089089 SCI & Carriage EX-99.1 / XBRL)"
+url = "https://data.sec.gov/api/xbrl/companyconcept/CIK0000089089/us-gaap/Revenues.json"
+requires_pop_vintage = false
+week1_status = "Captured in week1_manifest.jsonl (CAS verified)"
+
+[[lane_checklist]]
+lane = "cpi-segd02"
+source_id = "2.04"
+mode = "BulkDownload (BLS CPI series CUUR0000SEGD02 funeral expenses monthly)"
+url = "https://api.bls.gov/publicAPI/v1/timeseries/data/CUUR0000SEGD02"
+requires_pop_vintage = false
+week1_status = "Captured in week1_manifest.jsonl (CAS verified)"
+
+[[lane_checklist]]
+lane = "tx-crematory-annual"
+source_id = "3.03"
+mode = "PublicIndividualDocument (Texas TFSC annual crematory reports)"
+url = "https://tfsc.texas.gov/wp-json/wp/v2/pages?slug=agency-reports-plans"
+requires_pop_vintage = false
+week1_status = "Captured in week1_manifest.jsonl (CAS verified)"
+
+[[lane_checklist]]
+lane = "wonder-final-annual"
+source_id = "1.01"
+mode = "OperatorControlled (CDC WONDER Final county x year export; zero scraping, E321)"
+url = "https://wonder.cdc.gov/mcd-icd10.html"
+requires_pop_vintage = true
+week1_status = "Missing (awaiting operator export)"

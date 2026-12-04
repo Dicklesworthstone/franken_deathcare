@@ -1,0 +1,92 @@
+# Agent-prepared template for [H] BD-017 (fdc-program-upi.1.18): Curator's pooled-care reads.
+#
+# STATUS: PREPARED BY AGENT — NOT PERFORMED.
+# Agents prepare inputs only (fetch attempt records, row template, and validator); agents DO NOT
+# make legal readings. Strict `xtask check-pool-read --file <this-file>` FAILS CLOSED
+# (FDCARE-REF-526, exit 8) until the human law curator:
+#   1. Copies this file to a dated audit record (`planning/audits/pool-read-YYYY-MM-DD.toml`).
+#   2. Reads the primary statutory texts for CA-ON §53(2), FL ch. 497 (§497.268 fund meaning &
+#      Part II cemetery licensing), and TX HSC ch. 712 (depositing fetched primary texts in CAS
+#      and recording their 64-hex BLAKE3 digests in `source_digest_or_none`, or keeping `"none"`
+#      and `status = "Unread"` where a source returns HTTP 403 such as Ontario FBCSA §53(2)).
+#   3. Fills `performed_by`, `human_signoff_required = false`, and each row's `as_of`, `reading`,
+#      `reading_class`, `confidence_note`, `status` ("Assumed" or "Unread" ONLY — NEVER "Verified"),
+#      `curator`, and `date`.
+#   4. Runs `cargo run -p xtask -- check-pool-read --file planning/audits/pool-read-YYYY-MM-DD.toml --cas <cas-dir> --run-negatives`
+#      and confirms `target/test-logs/pool-read.jsonl` passes with 0 Verified rows.
+
+schema = "audit-pool-read/v1"
+audit = "audit:pool-read"
+bead = "fdc-program-upi.1.18"
+milestone = "M0"
+prepared_by = "agent"
+performed_by = ""
+human_signoff_required = true
+open_trust_1_disposition = "per-cemetery-default-retained (One care instrument per cemetery stays in force until a distinct verifier confirms otherwise under BD-309)"
+verifier_recheck_bead = "BD-309"
+verifier_route_bead = "BD-004"
+verifier_route = "Synthetic/Assumed until verifier engagement (ODR-06, ODR-11)"
+
+[[row]]
+id = "CA-ON-FBCSA-53-2"
+jurisdiction = "CA-ON"
+provision = "Ontario Funeral, Burial and Cremation Services Act, 2002, s. 53(2) & O. Reg. 30/11"
+question = "pooled-care-fund"
+citation = "S.O. 2002, c. 33, s. 53(2); O. Reg. 30/11"
+source_url = "https://www.ontario.ca/laws/statute/02f33 (and https://www.ontario.ca/laws/regulation/110030; prior automated fetches returned HTTP 403 twice, RISK-03)"
+as_of = ""
+source_digest_or_none = "none"
+reading = ""
+reading_class = "unread"
+confidence_note = "Prior direct fetches of ontario.ca returned HTTP 403 twice (RISK-03 / DS05). If still unreachable, keep source_digest_or_none='none' and status='Unread' ([U]) per ODR-11."
+status = "Unread"
+curator = ""
+date = ""
+
+[[row]]
+id = "US-FL-497-268-FUND"
+jurisdiction = "US-FL"
+provision = "Florida Statutes ch. 497, s. 497.268 (Care and maintenance trust fund; meaning of 'its' fund)"
+question = "its-fund-meaning"
+citation = "Fla. Stat. § 497.268 (2026)"
+source_url = "https://www.leg.state.fl.us/Statutes/index.cfm?App_mode=Display_Statute&URL=0400-0499/0497/Sections/0497.268.html"
+as_of = ""
+source_digest_or_none = "none"
+reading = ""
+reading_class = "unread"
+confidence_note = "Awaiting primary-text curator read on whether 'its' fund in §497.268 permits cross-cemetery pooling or requires per-cemetery segregation."
+status = "Unread"
+curator = ""
+date = ""
+
+[[row]]
+id = "US-FL-497-LICENSING"
+jurisdiction = "US-FL"
+provision = "Florida Statutes ch. 497, Part II (ss. 497.260-497.287; cemetery licensing)"
+question = "cemetery-licensing"
+citation = "Fla. Stat. ch. 497, Part II (§§ 497.260-497.287, e.g. § 497.263) (2026)"
+source_url = "https://www.flsenate.gov/Laws/Statutes/2026/497.263"
+as_of = ""
+source_digest_or_none = "none"
+reading = ""
+reading_class = "unread"
+confidence_note = "Awaiting primary-text curator read on whether each Florida cemetery is licensed separately under ch. 497."
+status = "Unread"
+curator = ""
+date = ""
+
+[[row]]
+id = "US-TX-HSC-712"
+jurisdiction = "US-TX"
+provision = "Texas Health & Safety Code ch. 712 (ss. 712.021-712.041; perpetual care trust fund)"
+question = "perpetual-care-fund"
+citation = "Tex. Health & Safety Code ch. 712 (§§ 712.021-712.041)"
+source_url = "https://tcss.legis.texas.gov/resources/HS/htm/HS.712.htm"
+as_of = ""
+source_digest_or_none = "none"
+reading = ""
+reading_class = "unread"
+confidence_note = "Awaiting primary-text curator read on ch. 712 perpetual-care fund pooling vs per-cemetery fund requirement."
+status = "Unread"
+curator = ""
+date = ""

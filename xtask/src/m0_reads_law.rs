@@ -36,9 +36,9 @@ use fdcare_core::kernelctl::{KernelCtl, KernelRegistry, NeverCancelProbe, Philox
 use fdcare_core::registry::Milestone;
 use fdcare_core::time::{CivilDate, DcInstant};
 use fdcare_law::{
-    CoverageGap, CoverageKey, CoverageMap, Jurisdiction, LawTopic, NullLawTraceSink, RuleAspect,
-    TxPreneedEvaluation, build_tx_synthetic_preneed_edition_from_registry, evaluate_tx_preneed,
-    kat_dc_08_query,
+    CoverageGap, CoverageKey, CoverageMap, Jurisdiction, LawRefusal, LawTopic, NullLawTraceSink,
+    RuleAspect, TxPreneedEvaluation, build_tx_synthetic_preneed_edition_from_registry,
+    evaluate_tx_preneed, kat_dc_08_query,
 };
 
 use crate::e2e::{Expect, JsonValue, PathPat, RefusalCode, Script, Step, parse_json};
@@ -101,6 +101,34 @@ fn seed(root: &Path, repo_root: &Path) -> Result<(i32, String, String), String> 
     ))
 }
 
+fn json_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn validate_fdcare_bin(binary: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(binary).map_err(|_| "fdcare binary path is unreadable")?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("refusing to invoke symlink or non-file fdcare binary path".into());
+    }
+    let canon = binary.canonicalize().map_err(err)?;
+    if canon.file_stem().and_then(|s| s.to_str()) != Some("fdcare") {
+        return Err("refusing to invoke non-fdcare binary path".into());
+    }
+    Ok(canon)
+}
+
 fn invoke_fdcare(
     root: &Path,
     binary: &Path,
@@ -108,11 +136,9 @@ fn invoke_fdcare(
     world_override: Option<&str>,
     registries_dir_override: Option<&Path>,
 ) -> Result<(i32, String, String), String> {
-    if !binary.is_file() || binary.file_stem().and_then(|s| s.to_str()) != Some("fdcare") {
-        return Err("refusing to invoke non-fdcare binary path".into());
-    }
+    let resolved_fdcare = validate_fdcare_bin(binary)?;
     let dir = root.join(DIR);
-    let mut cmd = Command::new(binary);
+    let mut cmd = Command::new(&resolved_fdcare);
     cmd.env_clear()
         .current_dir(root)
         .args(argv)
@@ -143,9 +169,13 @@ fn partition_digest(root: &Path) -> Result<String, String> {
     while let Some(next) = stack.pop() {
         for entry in fs::read_dir(&next).map_err(err)? {
             let path = entry.map_err(err)?.path();
-            if path.is_dir() {
+            let meta = fs::symlink_metadata(&path).map_err(err)?;
+            if meta.file_type().is_symlink() {
+                return Err(format!("unexpected symlink in ledger partition: {}", path.display()));
+            }
+            if meta.is_dir() {
                 stack.push(path);
-            } else {
+            } else if meta.is_file() {
                 files.push(path);
             }
         }
@@ -208,7 +238,7 @@ fn rules_outside_sim_indeterminate(repo_root: &Path) -> Result<String, String> {
     );
     let probe = NeverCancelProbe;
     let mut ctl = KernelCtl::new(
-        tx_kernel,
+        tx_kernel.clone(),
         PhiloxKey::from_sealer_bytes([0x38; 32]),
         DcInstant::from_secs(1_796_126_400).map_err(err)?,
         WorkBudget::new(1_000),
@@ -256,8 +286,36 @@ fn rules_outside_sim_indeterminate(repo_root: &Path) -> Result<String, String> {
             "Synthetic outside Sim failed to resolve Indeterminate: eval={eval_indeterminate} cov={cov_indeterminate}"
         ));
     }
+    // Also prove `evaluate_tx_preneed` refuses `114 EditionStale` (exit 6) outside effective interval.
+    let sim_world = WorldRef::new(
+        WorldKind::Sim,
+        WorldInstance::mint("W-reads").map_err(err)?,
+    );
+    let mut stale_ctl = KernelCtl::new(
+        tx_kernel,
+        PhiloxKey::from_sealer_bytes([0x39; 32]),
+        DcInstant::from_secs(1_796_126_400).map_err(err)?,
+        WorkBudget::new(1_000),
+        &probe,
+    );
+    let stale_eval = evaluate_tx_preneed(
+        &tx_edition,
+        &sim_world,
+        &kat_dc_08_query(CivilDate::new(2027, 1, 1).map_err(err)?),
+        &mut stale_ctl,
+        &mut NullLawTraceSink,
+    );
+    let stale_eval_refused_114 = matches!(
+        stale_eval,
+        Err(ref e @ LawRefusal::EditionStale { .. }) if e.code() == 114 && e.exit_code() == 6
+    );
+    if !stale_eval_refused_114 {
+        return Err(format!(
+            "expected evaluate_tx_preneed on 2027-01-01 to refuse 114 EditionStale (exit 6), got {stale_eval:?}"
+        ));
+    }
     Ok(
-        "{\"ok\":true,\"phase\":\"rules-outside-sim-indeterminate\",\"provenance\":\"Sim\",\"shadow_eval_indeterminate\":true,\"shadow_coverage_indeterminate\":true,\"reason\":\"WorldNotAdmitted\"}\n"
+        "{\"ok\":true,\"phase\":\"rules-outside-sim-indeterminate\",\"provenance\":\"Sim\",\"shadow_eval_indeterminate\":true,\"shadow_coverage_indeterminate\":true,\"stale_eval_refused_114\":true,\"reason\":\"WorldNotAdmitted\"}\n"
             .to_owned(),
     )
 }
@@ -472,6 +530,11 @@ fn unknown_flag_and_runnable_fix(root: &Path, binary: &Path) -> Result<(i32, Str
     if code != Some("FDCARE-REF-346") || verb != Some("rules show") {
         return Err(format!("unexpected 346 refusal: code={code:?} verb={verb:?}"));
     }
+    if !fix_argv.iter().any(|a| a == "--jur") || fix_argv.iter().any(|a| a == "--jurs") {
+        return Err(format!(
+            "346 fix_cmd did not rewrite --jurs to --jur: fix_argv={fix_argv:?}"
+        ));
+    }
     let mut replay_argv: Vec<String> = verb
         .unwrap_or_default()
         .split_whitespace()
@@ -490,10 +553,13 @@ fn unknown_flag_and_runnable_fix(root: &Path, binary: &Path) -> Result<(i32, Str
     if edition != Some("US-TX-PRENEED-2026-SYNTH") {
         return Err(format!("fix_cmd did not return expected edition: {edition:?}"));
     }
+    let fix_display = format!("fdcare {}", replay_argv.join(" "));
+    let fix_display_escaped = json_escape(&fix_display);
     Ok((
         2,
-        "{\"ok\":false,\"phase\":\"unknown-flag-346-and-fix\",\"provenance\":\"Sim\",\"refusal_code\":\"FDCARE-REF-346\",\"refusal_fix\":\"fdcare rules show --jur US-TX --topic preneed-deposit --date 2026-12-01\",\"fix_cmd_exit\":0,\"fix_cmd_edition\":\"US-TX-PRENEED-2026-SYNTH\"}\n"
-            .to_owned(),
+        format!(
+            "{{\"ok\":false,\"phase\":\"unknown-flag-346-and-fix\",\"provenance\":\"Sim\",\"refusal_code\":\"FDCARE-REF-346\",\"refusal_fix\":\"{fix_display_escaped}\",\"fix_cmd_exit\":0,\"fix_cmd_edition\":\"US-TX-PRENEED-2026-SYNTH\"}}\n"
+        ),
         String::new(),
     ))
 }
@@ -660,6 +726,30 @@ fn run_cli_phase(
     };
 
     let (exit, stdout, stderr) = invoke_fdcare(root, binary, &argv, world_override, None)?;
+    if matches!(phase, "rules-show" | "rules-evaluate-08" | "rules-evaluate-09") && exit == 0 {
+        let doc = parse_json(stdout.trim()).map_err(err)?;
+        let flags = at(&doc, &["flags"])
+            .and_then(JsonValue::as_object)
+            .ok_or_else(|| format!("{phase}: envelope missing /flags object"))?;
+        if flags.len() != 12 || flags.values().any(|v| v != &JsonValue::Bool(false)) {
+            return Err(format!(
+                "{phase}: expected all 12 no-claim flags false, got count={}",
+                flags.len()
+            ));
+        }
+        if phase == "rules-show" {
+            let citations = at(&doc, &["x-fdcare-untrusted", "citations"])
+                .and_then(JsonValue::as_array)
+                .ok_or("rules-show: missing fenced /x-fdcare-untrusted/citations array")?;
+            if citations.is_empty()
+                || citations
+                    .iter()
+                    .any(|c| c.as_str().map(str::trim).unwrap_or("").is_empty())
+            {
+                return Err("rules-show: /x-fdcare-untrusted/citations must be non-empty strings".into());
+            }
+        }
+    }
     let dir = root.join(DIR);
     match phase {
         "head-baseline" => {
@@ -816,6 +906,7 @@ pub fn e2e_script() -> Script {
                         ("/ok", t.clone()),
                         ("/shadow_eval_indeterminate", t.clone()),
                         ("/shadow_coverage_indeterminate", t.clone()),
+                        ("/stale_eval_refused_114", t.clone()),
                         ("/reason", s("WorldNotAdmitted")),
                     ],
                 ),

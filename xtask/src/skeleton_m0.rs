@@ -92,17 +92,64 @@ fn seed_and_run(root: &Path, repo_root: &Path) -> Result<(i32, String, String), 
     ))
 }
 
+fn json_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn validate_fdcare_bin(binary: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(binary).map_err(|_| "fdcare binary path is unreadable")?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("refusing to invoke symlink or non-file fdcare binary path".into());
+    }
+    let canon = binary.canonicalize().map_err(err)?;
+    if canon.file_stem().and_then(|s| s.to_str()) != Some("fdcare") {
+        return Err("refusing to invoke non-fdcare binary path".into());
+    }
+    Ok(canon)
+}
+
+fn req_u64_stage(stages: &BTreeMap<String, String>, key: &str) -> Result<u64, String> {
+    let raw = req_stage(stages, key)?;
+    raw.parse::<u64>()
+        .map_err(|_| format!("stages.txt key '{key}' is not a u64: '{raw}'"))
+}
+
+fn req_bool_stage(stages: &BTreeMap<String, String>, key: &str, expected: bool) -> Result<bool, String> {
+    let raw = req_stage(stages, key)?;
+    let parsed = match raw {
+        "true" => true,
+        "false" => false,
+        other => return Err(format!("stages.txt key '{key}' is not boolean: '{other}'")),
+    };
+    if parsed != expected {
+        return Err(format!(
+            "stages.txt key '{key}' expected {expected}, observed {parsed}"
+        ));
+    }
+    Ok(parsed)
+}
+
 fn invoke_fdcare(
     root: &Path,
     binary: &Path,
     argv: &[String],
     bind_env_world: bool,
 ) -> Result<(i32, String, String), String> {
-    if !binary.is_file() || binary.file_stem().and_then(|s| s.to_str()) != Some("fdcare") {
-        return Err("refusing to invoke non-fdcare binary path".into());
-    }
+    let resolved_fdcare = validate_fdcare_bin(binary)?;
     let dir = root.join(DIR);
-    let mut cmd = Command::new(binary);
+    let mut cmd = Command::new(&resolved_fdcare);
     cmd.env_clear()
         .current_dir(root)
         .args(argv)
@@ -133,9 +180,13 @@ fn partition_digest(root: &Path) -> Result<String, String> {
     while let Some(next) = stack.pop() {
         for entry in fs::read_dir(&next).map_err(err)? {
             let path = entry.map_err(err)?.path();
-            if path.is_dir() {
+            let meta = fs::symlink_metadata(&path).map_err(err)?;
+            if meta.file_type().is_symlink() {
+                return Err(format!("unexpected symlink in ledger partition: {}", path.display()));
+            }
+            if meta.is_dir() {
                 stack.push(path);
-            } else {
+            } else if meta.is_file() {
                 files.push(path);
             }
         }
@@ -162,23 +213,80 @@ fn stage_report(
     extra_json: &str,
 ) -> Result<String, String> {
     let stages = read_stages(root)?;
+    let world = req_stage(&stages, "world")?;
+    if world != WORLD {
+        return Err(format!("stages.txt world mismatch: got '{world}', expected '{WORLD}'"));
+    }
     let digest = req_stage(&stages, digest_key)?;
     let _ = Digest32::from_hex(digest).map_err(err)?;
     let law_class = req_stage(&stages, "law_class")?;
+    if law_class != "Synthetic" {
+        return Err(format!("stages.txt law_class must be Synthetic at M0, got '{law_class}'"));
+    }
+    let demonstration = req_bool_stage(&stages, "demonstration", true)?;
+    let replaces_machinery_gate = req_bool_stage(&stages, "replaces_machinery_gate", false)?;
+    let consumer_facing_bytes = req_u64_stage(&stages, "consumer_facing_bytes")?;
+    if consumer_facing_bytes != 0 {
+        return Err(format!(
+            "stages.txt consumer_facing_bytes must be 0, got {consumer_facing_bytes}"
+        ));
+    }
     Ok(format!(
-        "{{\"ok\":true,\"phase\":\"stage-{stage_num}-{name}\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"stage\":{stage_num},\"stage_name\":\"{name}\",\"impl_kind\":\"{impl_kind}\",\"demonstration\":true,\"replaces_machinery_gate\":false,\"law_class\":\"{law_class}\",\"consumer_facing_bytes\":0,\"stage_digest\":\"{digest}\"{extra_json}}}\n"
+        "{{\"ok\":true,\"phase\":\"stage-{stage_num}-{name}\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"stage\":{stage_num},\"stage_name\":\"{name}\",\"impl_kind\":\"{impl_kind}\",\"demonstration\":{demonstration},\"replaces_machinery_gate\":{replaces_machinery_gate},\"law_class\":\"{}\",\"consumer_facing_bytes\":{consumer_facing_bytes},\"stage_digest\":\"{digest}\"{extra_json}}}\n",
+        json_escape(law_class)
     ))
 }
 
 fn receipt_phase(root: &Path) -> Result<String, String> {
     let stages = read_stages(root)?;
+    if req_stage(&stages, "world")? != WORLD {
+        return Err("stages.txt world mismatch in receipt".into());
+    }
+    let demonstration = req_bool_stage(&stages, "demonstration", true)?;
+    let replaces_machinery_gate = req_bool_stage(&stages, "replaces_machinery_gate", false)?;
+    let law_class = req_stage(&stages, "law_class")?;
+    if law_class != "Synthetic" {
+        return Err(format!("stages.txt law_class expected Synthetic, got '{law_class}'"));
+    }
+    let consumer_facing_bytes = req_u64_stage(&stages, "consumer_facing_bytes")?;
+    let conservation_residual = req_u64_stage(&stages, "conservation_residual")?;
+    let custody_harm_margin = req_u64_stage(&stages, "custody_harm_margin")?;
+    if consumer_facing_bytes != 0
+        || conservation_residual != 0
+        || custody_harm_margin != CUSTODY_HARM_MARGIN
+    {
+        return Err(format!(
+            "stages.txt invariant violation: consumer_facing_bytes={consumer_facing_bytes} conservation_residual={conservation_residual} custody_harm_margin={custody_harm_margin}"
+        ));
+    }
     let cert_digest = req_stage(&stages, "cert_digest")?;
     let replay_output = req_stage(&stages, "replay_output_digest")?;
     let register_state = req_stage(&stages, "register_state_digest")?;
     let stage8_digest = req_stage(&stages, "stage8_digest")?;
+    for (k, d) in [
+        ("cert_digest", cert_digest),
+        ("replay_output_digest", replay_output),
+        ("register_state_digest", register_state),
+        ("stage8_digest", stage8_digest),
+    ] {
+        Digest32::from_hex(d).map_err(|e| format!("invalid hex digest for {k}: {e}"))?;
+    }
+    let mut stage_digests = Vec::with_capacity(7);
+    for idx in 1..=7 {
+        let key = format!("stage{idx}_digest");
+        let val = req_stage(&stages, &key)?;
+        Digest32::from_hex(val).map_err(|e| format!("invalid hex digest for {key}: {e}"))?;
+        stage_digests.push(val);
+    }
+    let expected_stage8 = Digest32::blake3(stage_digests.join(":").as_bytes()).to_hex();
+    if stage8_digest != expected_stage8 {
+        return Err(format!(
+            "stage8_digest chain mismatch: recorded={stage8_digest} recomputed={expected_stage8}"
+        ));
+    }
     let edition_id = req_stage(&stages, "edition_id")?;
-    let committed_events = req_stage(&stages, "committed_events")?;
-    let replayed_records = req_stage(&stages, "replayed_records")?;
+    let committed_events = req_u64_stage(&stages, "committed_events")?;
+    let replayed_records = req_u64_stage(&stages, "replayed_records")?;
 
     // Cross-check the real `fdcare replay` envelope saved by stage-7-immutable-replay.
     let replay_raw =
@@ -203,7 +311,9 @@ fn receipt_phase(root: &Path) -> Result<String, String> {
     }
 
     Ok(format!(
-        "{{\"ok\":true,\"phase\":\"stage-8-receipt\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"stage\":8,\"stage_name\":\"receipt\",\"impl_kind\":\"real\",\"demonstration\":true,\"replaces_machinery_gate\":false,\"law_class\":\"Synthetic\",\"edition_id\":\"{edition_id}\",\"consumer_facing_bytes\":0,\"stages_total\":8,\"stub_stages\":5,\"real_stages\":3,\"committed_events\":\"{committed_events}\",\"replayed_records\":\"{replayed_records}\",\"custody_harm_margin\":{CUSTODY_HARM_MARGIN},\"conservation_residual\":0,\"replay_verified_by_cli\":true,\"cert_digest\":\"{cert_digest}\",\"replay_output_digest\":\"{replay_output}\",\"register_state_digest\":\"{register_state}\",\"receipt_digest\":\"{stage8_digest}\"}}\n"
+        "{{\"ok\":true,\"phase\":\"stage-8-receipt\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"stage\":8,\"stage_name\":\"receipt\",\"impl_kind\":\"real\",\"demonstration\":{demonstration},\"replaces_machinery_gate\":{replaces_machinery_gate},\"law_class\":\"{}\",\"edition_id\":\"{}\",\"consumer_facing_bytes\":{consumer_facing_bytes},\"stages_total\":8,\"stub_stages\":5,\"real_stages\":3,\"committed_events\":\"{committed_events}\",\"replayed_records\":\"{replayed_records}\",\"custody_harm_margin\":{custody_harm_margin},\"conservation_residual\":{conservation_residual},\"replay_verified_by_cli\":true,\"cert_digest\":\"{cert_digest}\",\"replay_output_digest\":\"{replay_output}\",\"register_state_digest\":\"{register_state}\",\"receipt_digest\":\"{stage8_digest}\"}}\n",
+        json_escape(law_class),
+        json_escape(edition_id)
     ))
 }
 
@@ -281,7 +391,7 @@ fn neg_agent_reserved_act() -> Result<(i32, String, String), String> {
     }
     let code = refusal.code();
     let exit = i32::from(refusal.exit_code());
-    let fix = refusal.fix();
+    let fix = json_escape(refusal.fix());
     Ok((
         exit,
         format!(
@@ -448,7 +558,7 @@ pub fn execute_in_sandbox(
         "stage-1-first-call" => stage_report(&root, 1, "first-call", "stub", "stage1_digest", "").map(ok),
         "stage-2-reservation" => read_stages(&root)
             .and_then(|s| {
-                let bps = req_stage(&s, "blocking_bps")?.to_owned();
+                let bps = req_u64_stage(&s, "blocking_bps")?;
                 stage_report(
                     &root,
                     2,
@@ -461,7 +571,7 @@ pub fn execute_in_sandbox(
             .map(ok),
         "stage-3-modeled-human-act" => read_stages(&root)
             .and_then(|s| {
-                let count = req_stage(&s, "reserved_acts_validated")?.to_owned();
+                let count = req_u64_stage(&s, "reserved_acts_validated")?;
                 stage_report(
                     &root,
                     3,
@@ -474,29 +584,50 @@ pub fn execute_in_sandbox(
                 )
             })
             .map(ok),
-        "stage-4-custody-movement" => stage_report(
-            &root,
-            4,
-            "custody-movement",
-            "real",
-            "stage4_digest",
-            ",\"two_leg_verified\":true,\"conservation_residual\":0,\"custody_harm_margin\":0",
-        )
-        .map(ok),
-        "stage-5-service-completion" => stage_report(
-            &root,
-            5,
-            "service-completion",
-            "stub",
-            "stage5_digest",
-            ",\"stage2_identity_verified\":true,\"released_to_disposition\":true,\"conservation_residual\":0",
-        )
-        .map(ok),
+        "stage-4-custody-movement" => read_stages(&root)
+            .and_then(|s| {
+                let residual = req_u64_stage(&s, "conservation_residual")?;
+                let margin = req_u64_stage(&s, "custody_harm_margin")?;
+                if residual != 0 || margin != CUSTODY_HARM_MARGIN {
+                    return Err(format!(
+                        "stage 4 conservation/margin violation: residual={residual} margin={margin}"
+                    ));
+                }
+                stage_report(
+                    &root,
+                    4,
+                    "custody-movement",
+                    "real",
+                    "stage4_digest",
+                    &format!(
+                        ",\"two_leg_verified\":true,\"conservation_residual\":{residual},\"custody_harm_margin\":{margin}"
+                    ),
+                )
+            })
+            .map(ok),
+        "stage-5-service-completion" => read_stages(&root)
+            .and_then(|s| {
+                let residual = req_u64_stage(&s, "conservation_residual")?;
+                if residual != 0 {
+                    return Err(format!("stage 5 non-zero conservation residual: {residual}"));
+                }
+                stage_report(
+                    &root,
+                    5,
+                    "service-completion",
+                    "stub",
+                    "stage5_digest",
+                    &format!(
+                        ",\"stage2_identity_verified\":true,\"released_to_disposition\":true,\"conservation_residual\":{residual}"
+                    ),
+                )
+            })
+            .map(ok),
         "stage-6-cash-and-obligation" => read_stages(&root)
             .and_then(|s| {
-                let dep = req_stage(&s, "tx_deposited_minor")?.to_owned();
-                let refund = req_stage(&s, "tx_refund_minor")?.to_owned();
-                let ed = req_stage(&s, "edition_id")?.to_owned();
+                let dep = req_u64_stage(&s, "tx_deposited_minor")?;
+                let refund = req_u64_stage(&s, "tx_refund_minor")?;
+                let ed = json_escape(req_stage(&s, "edition_id")?);
                 stage_report(
                     &root,
                     6,

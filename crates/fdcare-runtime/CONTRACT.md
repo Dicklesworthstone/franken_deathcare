@@ -209,6 +209,14 @@
     (BD-061 / BD-039, binary-private module `lab/forecast_register.rs`): provisions Sim forecast and vintage-tape
     `FilesystemStore` partitions (`CELL-FCST` + `CELL-TAPE`) and appends follow-on StatCan releases for
     `e2e:forecast-register` and `e2e:statcan-stale`, since `xtask` never links `fdcare-runtime` (`INV-CX-1`).
+  - `fdcare-lab --skeleton-m0-run <dir> <registries>` (BD-226, binary-private module `lab/skeleton_m0.rs`): runs
+    the M0 Walking Skeleton v0 demonstration trace (`e2e:skeleton-m0`) across all eight §39.1 stages inside the
+    sealed Sim world `sim:W-skel-m0` under explicitly `Synthetic` law (`US-TX-PRENEED-2026-SYNTH`), committing
+    register events through `RegisterLedgerEngine`, exercising real two-leg `BilateralCustodyLedger` conservation
+    (`CUSTODY_HARM_MARGIN == 0`, residual `0`), minting a real `FMT-CERT-1` `Exact` replay certificate stored in
+    CAS, and writing `stages.txt` (`demonstration=true`, `replaces_machinery_gate=false`, `consumer_facing_bytes=0`).
+    It fetches nothing, writes zero consumer-facing bytes, refuses an already-provisioned directory, and replaces
+    no machinery gate.
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
 - **Determinism class:** Deterministic under seeded `LabRuntime` for GATE-AS-RUN-01; episode/replay identity always
   uses FDC's own BLAKE3 digests (`EpisodeId`), never `asupersync::trace_fingerprint` (`INV-CX-8`).
