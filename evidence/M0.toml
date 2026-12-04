@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 4
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "ba5d2f79694b848fe0462a48cddf66b4164dcfd5fca943995a4d6430f9e88ac1"
+digest = "b4d41f6f480fe1bdbd200cfe640650a35dcfdbda23875160defaeb053c2fe793"
 
 [[file]]
 path = "Cargo.lock"
@@ -301,7 +301,7 @@ blake3 = "a01ab62a454b45eee593a8c09377f6b4ca491dfd237efd40b269e994d279a511"
 [[file]]
 path = "gate_records/GATE-TOOLCHAIN-01.toml"
 kind = "record"
-blake3 = "1cf116a0ddff0d7dd39c31d8b6151969b747d2348165a055a8eec1c7974c5d0f"
+blake3 = "fa1bd537fc1d472566f6c13ab1e8a27c34e7ec30387b13bf0485086587f0363d"
 
 [[file]]
 path = "gate_records/GATE-UNIT-01.toml"
@@ -617,8 +617,8 @@ log_path = "target/test-logs/time-clocks.jsonl"
 [[script]]
 record = "GATE-TOOLCHAIN-01"
 path = "gate_records/GATE-TOOLCHAIN-01.toml"
-command = "cargo check -j 1 --workspace --all-targets && cargo +1.100.0 check -j 1 -p fdcare-core && cargo check -j 1 --manifest-path closures/ingest/Cargo.toml --all-targets"
-command_blake3 = "4dda07164d57efd3eff5e5f403a495956bb6ec3d9a9e38e369bedacff235956d"
+command = "cargo run -j 1 -q -p xtask -- toolchain-01 --jobs 1 && cargo +1.100.0 test -j 1 -p fdcare-core"
+command_blake3 = "7f79a4b0877a0c6c90de906fc6332db4b12c6151c749673a9290c88631f52bbf"
 log_path = "target/test-logs/toolchain-01.jsonl"
 
 [[script]]
@@ -634,7 +634,6 @@ criterion = "Every gate in the table passes with a record."
 evidence = [
     "02b57c17e8ad2ccaa8dbb100bba634fea0174c3ebef73a697430161b2a08232a",
     "1c99dad1c13fbf1516f76223fae0eed744e30ea151e934533669bc397c9ce79d",
-    "1cf116a0ddff0d7dd39c31d8b6151969b747d2348165a055a8eec1c7974c5d0f",
     "1f21a5102781b7b9d6dd7d18c148d34cb99464ee3d1e9b30edb9e53678aafedd",
     "25a32e88fc6a4fd1690ed353639986afc18157c7de12d667cd8b13d113abc32c",
     "2fea25ac5b36a7fb6a4bcd1faf9e1271868cd41154a12aec193d90d847317271",
@@ -666,6 +665,7 @@ evidence = [
     "ee6b6d20fce800a6b39d1ccce1d071134b73044f7f2a2d8ef055da9cc8c0a243",
     "ef0a2d888ea7884700e77db76d1b4e398eddc2301212092888a34a49223da55c",
     "f1a73bd17083030a4944344effd40076ee8e677708f10527c702248a0a768284",
+    "fa1bd537fc1d472566f6c13ab1e8a27c34e7ec30387b13bf0485086587f0363d",
 ]
 missing = [
     "GATE-TAPE-01: gate_records/GATE-TAPE-01-f.toml leaves clauses a, b, c, d, e, g open",
