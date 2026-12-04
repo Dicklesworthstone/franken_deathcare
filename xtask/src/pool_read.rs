@@ -453,6 +453,14 @@ pub fn validate_pool_read(
             format!("expected audit='audit:pool-read', got '{}'", get_str("audit")),
         ));
     }
+    if get_str("bead") != "fdc-program-upi.1.18" {
+        findings.push(PoolReadFinding::new(
+            "pool_read.bead",
+            "FDCARE-REF-526",
+            8,
+            format!("expected bead='fdc-program-upi.1.18', got '{}'", get_str("bead")),
+        ));
+    }
 
     let prepared_by = get_str("prepared_by");
     if prepared_by.trim().is_empty() {
@@ -550,6 +558,7 @@ pub fn validate_pool_read(
 
     let rows_val = doc.get("row").and_then(TomlValue::as_array);
     let mut seen_jurisdictions = BTreeSet::new();
+    let mut seen_ids = BTreeSet::new();
     let mut seen_slots = BTreeSet::new();
     let mut assumed_rows = 0usize;
     let mut unread_rows = 0usize;
@@ -583,9 +592,28 @@ pub fn validate_pool_read(
                 let source_digest = rstr("source_digest_or_none");
                 let reading = rstr("reading");
                 let reading_class = rstr("reading_class");
+                let confidence_note = rstr("confidence_note");
                 let status = rstr("status");
                 let curator = rstr("curator");
                 let date = rstr("date");
+
+                if id.trim().is_empty() {
+                    row_ok = false;
+                    findings.push(PoolReadFinding::new(
+                        format!("{row_prefix}.id"),
+                        "FDCARE-REF-526",
+                        8,
+                        "row missing non-empty id",
+                    ));
+                } else if !seen_ids.insert(id.clone()) {
+                    row_ok = false;
+                    findings.push(PoolReadFinding::new(
+                        format!("{row_prefix}.duplicate_id"),
+                        "FDCARE-REF-526",
+                        8,
+                        format!("duplicate row id '{id}'"),
+                    ));
+                }
 
                 if REQUIRED_JURISDICTIONS.contains(&jurisdiction.as_str()) {
                     seen_jurisdictions.insert(jurisdiction.clone());
@@ -598,7 +626,15 @@ pub fn validate_pool_read(
                         format!("unsupported or blank jurisdiction '{jurisdiction}'"),
                     ));
                 }
-                seen_slots.insert((jurisdiction.clone(), question.clone()));
+                if !seen_slots.insert((jurisdiction.clone(), question.clone())) {
+                    row_ok = false;
+                    findings.push(PoolReadFinding::new(
+                        format!("{row_prefix}.duplicate_slot"),
+                        "FDCARE-REF-526",
+                        8,
+                        format!("duplicate statutory question slot '{jurisdiction}/{question}'"),
+                    ));
+                }
 
                 if provision.trim().is_empty() {
                     row_ok = false;
@@ -687,8 +723,17 @@ pub fn validate_pool_read(
                                 ));
                             }
                         }
-                    } else {
-                        digest_verified = true;
+                    } else if !prep_check {
+                        // Never claim digest_verified=true without re-deriving from CAS!
+                        row_ok = false;
+                        findings.push(PoolReadFinding::new(
+                            format!("{row_prefix}.cas_dir_required"),
+                            "FDCARE-REF-250",
+                            3,
+                            format!(
+                                "row '{id}' declares source_digest_or_none='{source_digest}' but --cas <dir> was not provided to re-derive it"
+                            ),
+                        ));
                     }
                 } else {
                     row_ok = false;
@@ -703,11 +748,13 @@ pub fn validate_pool_read(
                 }
 
                 if prep_check {
-                    // Agent template MUST NOT fabricate curator readings, curator name, dates, or Assumed status.
+                    // Agent template MUST NOT fabricate curator readings, curator name, dates, digests, or Assumed status.
                     if !reading.trim().is_empty()
                         || !curator.trim().is_empty()
                         || !as_of.trim().is_empty()
                         || !date.trim().is_empty()
+                        || source_digest != "none"
+                        || reading_class != "unread"
                         || status != "Unread"
                     {
                         row_ok = false;
@@ -716,12 +763,12 @@ pub fn validate_pool_read(
                             "FDCARE-REF-526",
                             8,
                             format!(
-                                "agent-prepared template row '{id}' must leave reading/curator/as_of/date blank and status='Unread'"
+                                "agent-prepared template row '{id}' must leave reading/curator/as_of/date blank, source_digest_or_none='none', reading_class='unread', and status='Unread'"
                             ),
                         ));
                     }
                 } else {
-                    // Strict curator-signed mode requires complete dates, curator, and reading.
+                    // Strict curator-signed mode requires complete dates, curator, confidence note, and reading.
                     if !is_valid_iso_date(&as_of) {
                         row_ok = false;
                         findings.push(PoolReadFinding::new(
@@ -758,6 +805,15 @@ pub fn validate_pool_read(
                             format!("row '{id}' missing curator one-sentence reading"),
                         ));
                     }
+                    if confidence_note.trim().is_empty() {
+                        row_ok = false;
+                        findings.push(PoolReadFinding::new(
+                            format!("{row_prefix}.confidence_note"),
+                            "FDCARE-REF-526",
+                            8,
+                            format!("row '{id}' missing curator confidence_note"),
+                        ));
+                    }
                     if !matches!(
                         reading_class.as_str(),
                         "pooled_allowed" | "per_cemetery_only" | "unclear" | "unread"
@@ -778,6 +834,17 @@ pub fn validate_pool_read(
                             3,
                             format!(
                                 "row '{id}' has status='Unread' so reading_class must be 'unread', got '{reading_class}'"
+                            ),
+                        ));
+                    }
+                    if status == "Assumed" && reading_class == "unread" {
+                        row_ok = false;
+                        findings.push(PoolReadFinding::new(
+                            format!("{row_prefix}.assumed_cannot_be_unread"),
+                            "FDCARE-REF-110",
+                            3,
+                            format!(
+                                "row '{id}' has status='Assumed' and cannot carry reading_class='unread'"
                             ),
                         ));
                     }
@@ -1066,34 +1133,47 @@ pub fn run_negative_case(repo_root: &Path, case: &str) -> PoolNegativeResult {
         }
     };
 
+    let before = content.clone();
+    let mut mutated = false;
     match case_static {
         "verified-label" => {
             content = content.replacen("status = \"Assumed\"", "status = \"Verified\"", 1);
-            let _ = fs::write(&rec_path, content);
+            mutated = content != before && fs::write(&rec_path, &content).is_ok();
         }
         "missing-citation" => {
             content = content.replace("citation = \"Fla. Stat. § 497.268 (2026)\"", "citation = \"\"");
-            let _ = fs::write(&rec_path, content);
+            mutated = content != before && fs::write(&rec_path, &content).is_ok();
         }
         "missing-jurisdiction" => {
             if let Some(pos) = content.find("[[row]]\nid = \"US-TX-HSC-712\"") {
                 content.truncate(pos);
+                mutated = content != before && fs::write(&rec_path, &content).is_ok();
             }
-            let _ = fs::write(&rec_path, content);
         }
         "on-unread-marked-assumed" => {
             content = content.replacen("status = \"Unread\"", "status = \"Assumed\"", 1);
-            let _ = fs::write(&rec_path, content);
+            mutated = content != before && fs::write(&rec_path, &content).is_ok();
         }
         "missing-bd309-recheck" => {
             content = content.replace("verifier_recheck_bead = \"BD-309\"", "verifier_recheck_bead = \"\"");
-            let _ = fs::write(&rec_path, content);
+            mutated = content != before && fs::write(&rec_path, &content).is_ok();
         }
         "cas-digest-mismatch" => {
             let cas_file = cas_dir.join(&tx_digest[0..2]).join(&tx_digest);
-            let _ = fs::write(&cas_file, b"TAMPERED TX STATUTE TEXT");
+            mutated = fs::write(&cas_file, b"TAMPERED TX STATUTE TEXT").is_ok();
         }
         _ => {}
+    }
+    if !mutated {
+        return PoolNegativeResult {
+            case: case_static,
+            expected_refusal,
+            expected_exit,
+            observed_refusal: None,
+            observed_exit: 5,
+            ok: false,
+            detail: format!("negative mutator '{case_static}' was a no-op"),
+        };
     }
 
     let report = validate_pool_read(&rec_path, Some(&cas_dir), false);
@@ -1413,6 +1493,72 @@ mod tests {
         assert_eq!(report.verified_rows, 0);
         assert_eq!(report.performed_by.as_deref(), Some("synthetic-test-curator"));
         assert!(!report.human_signoff_required);
+    }
+
+    #[test]
+    fn fresh_eyes_regressions_refuse_unverified_cas_duplicates_contradictory_class_and_blank_confidence() {
+        let scratch = TempScratch::new("regressions").expect("scratch");
+        let (rec_path, cas_dir, _) =
+            build_synthetic_curator_fixture(scratch.path()).expect("build fixture");
+        let base = fs::read_to_string(&rec_path).expect("read base");
+
+        // 1. Strict mode with 64-hex source digests but NO --cas dir must refuse 250 (never lie digest_verified=true).
+        let no_cas = validate_pool_read(&rec_path, None, false);
+        assert!(!no_cas.ok);
+        assert_eq!(no_cas.exit_code(), 3);
+        assert!(no_cas.findings.iter().any(|f| f.refusal_code == "FDCARE-REF-250"));
+        assert!(
+            no_cas
+                .rows
+                .iter()
+                .filter(|r| r.source_digest_or_none != "none")
+                .all(|r| !r.digest_verified),
+            "must never stamp digest_verified=true without CAS verification"
+        );
+
+        // 2. Contradictory status=Assumed with reading_class=unread must refuse 110 (exit 3).
+        let p2 = scratch.path().join("contradictory.toml");
+        fs::write(
+            &p2,
+            base.replacen("reading_class = \"per_cemetery_only\"", "reading_class = \"unread\"", 1),
+        )
+        .expect("w2");
+        let r2 = validate_pool_read(&p2, Some(&cas_dir), false);
+        assert!(!r2.ok);
+        assert_eq!(r2.exit_code(), 3);
+        assert!(
+            r2.findings
+                .iter()
+                .any(|f| f.check.ends_with(".assumed_cannot_be_unread"))
+        );
+
+        // 3. Blank confidence_note in strict mode must refuse 526 (exit 8).
+        let p3 = scratch.path().join("blank_conf.toml");
+        fs::write(
+            &p3,
+            base.replacen("confidence_note = \"Synthetic test fixture only.\"", "confidence_note = \"\"", 1),
+        )
+        .expect("w3");
+        let r3 = validate_pool_read(&p3, Some(&cas_dir), false);
+        assert!(!r3.ok);
+        assert_eq!(r3.exit_code(), 8);
+        assert!(r3.findings.iter().any(|f| f.check.ends_with(".confidence_note")));
+
+        // 4. Duplicate statutory question slot must refuse 526 (exit 8).
+        let p4 = scratch.path().join("dup_slot.toml");
+        let dup_row = base
+            .split("[[row]]\nid = \"US-TX-HSC-712\"")
+            .nth(1)
+            .expect("tx row");
+        fs::write(
+            &p4,
+            format!("{base}\n[[row]]\nid = \"US-TX-HSC-712-DUP\"{dup_row}"),
+        )
+        .expect("w4");
+        let r4 = validate_pool_read(&p4, Some(&cas_dir), false);
+        assert!(!r4.ok);
+        assert_eq!(r4.exit_code(), 8);
+        assert!(r4.findings.iter().any(|f| f.check.ends_with(".duplicate_slot")));
     }
 
     #[test]

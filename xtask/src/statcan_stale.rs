@@ -17,7 +17,7 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fdcare_core::registry::{TomlValue, parse_toml};
@@ -49,14 +49,27 @@ fn resolved_forecast_id(dir: &Path) -> Result<String, String> {
         .ok_or_else(|| "fixtures.toml missing resolved_forecast_id".to_owned())
 }
 
+fn validate_fdcare_bin(fdcare_bin: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(fdcare_bin).map_err(|_| "fdcare binary path is unreadable")?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("refusing to invoke symlink or non-file fdcare binary path".into());
+    }
+    let resolved = fdcare_bin.canonicalize().map_err(err)?;
+    if resolved.file_stem().and_then(|s| s.to_str()) != Some("fdcare") {
+        return Err("refusing to invoke non-fdcare binary path".into());
+    }
+    Ok(resolved)
+}
+
 fn invoke_fdcare(
     root: &Path,
     fdcare_bin: &Path,
     argv: &[&str],
     epoch: &str,
 ) -> Result<(i32, String, String), String> {
+    let resolved_fdcare = validate_fdcare_bin(fdcare_bin)?;
     let dir = root.join(DIR);
-    let out = Command::new(fdcare_bin)
+    let out = Command::new(&resolved_fdcare)
         .env_clear()
         .current_dir(root)
         .args(argv)
@@ -321,5 +334,31 @@ pub fn e2e_script() -> Script {
         ],
         expected_failed_steps: 0,
         golden_log_relpath: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::e2e::{validate_argv, validate_world_id};
+
+    #[test]
+    fn statcan_stale_script_and_usage_errors_are_well_formed() {
+        let script = e2e_script();
+        assert_eq!(script.name, "statcan-stale");
+        assert_eq!(script.steps.len(), 9);
+        validate_world_id(&script.world_id).unwrap();
+        for step in &script.steps {
+            validate_argv(&step.argv).unwrap();
+        }
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let (code, _, stderr) = execute_in_sandbox(
+            &["bogus-phase".to_owned()],
+            &repo,
+            &repo,
+            Some(Path::new("/nonexistent/fdcare")),
+        );
+        assert_eq!(code, 2);
+        assert!(stderr.contains("FDCARE-REF-346"), "{stderr}");
     }
 }

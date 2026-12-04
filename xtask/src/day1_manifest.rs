@@ -31,6 +31,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdcare_core::ids::Digest32;
+use fdcare_core::rights::source_manifest::{
+    SourceManifest, ingest_crossing_lineage_digest, ingest_crossing_rights_digest,
+};
 
 use crate::e2e::{JsonValue, parse_json};
 use crate::toml_lite::{self, Value as TomlValue};
@@ -596,14 +599,14 @@ pub fn validate_day1_manifest(
         };
     }
 
-    // 1. Validate FMT-CROSS-1 header & recompute rows_blake3.
+    // 1. Validate FMT-CROSS-1 header & recompute rows_blake3 (+ S0 contract.manifests/rights/lineage).
     let mut rows_body = String::new();
     for row_line in &lines[1..] {
         rows_body.push_str(row_line);
         rows_body.push('\n');
     }
     let actual_rows_blake3 = Digest32::blake3(rows_body.as_bytes()).to_hex();
-    match parse_json(lines[0]) {
+    let parsed_header = match parse_json(lines[0]) {
         Ok(hdr) => {
             if at(&hdr, &["format"]).and_then(JsonValue::as_str) != Some("FMT-CROSS-1")
                 || at(&hdr, &["schema"]).and_then(JsonValue::as_str) != Some("fdcare.crossing/1")
@@ -652,14 +655,18 @@ pub fn validate_day1_manifest(
                     "FMT-CROSS-1 contract.manifests count or 64-hex digests invalid",
                 )),
             }
+            Some(hdr)
         }
-        Err(e) => findings.push(Day1Finding::new(
-            "day1.header.json",
-            "FDCARE-REF-251",
-            8,
-            format!("FMT-CROSS-1 header JSON invalid: {e}"),
-        )),
-    }
+        Err(e) => {
+            findings.push(Day1Finding::new(
+                "day1.header.json",
+                "FDCARE-REF-251",
+                8,
+                format!("FMT-CROSS-1 header JSON invalid: {e}"),
+            ));
+            None
+        }
+    };
 
     // Build lookup for required §10.4 lanes.
     let spec_by_lane: BTreeMap<&str, &Day1LaneSpec> = REQUIRED_DAY1_LANES
@@ -674,12 +681,15 @@ pub fn validate_day1_manifest(
     let mut missing_rows = 0usize;
     let mut unavailable_rows = 0usize;
     let mut digest_mismatches = 0usize;
+    let mut s0_manifests: Vec<SourceManifest> = Vec::with_capacity(lines.len() - 1);
+    let mut all_rows_s0_parsed = true;
 
-    // 2. Validate every FMT-VINTAGE-1 row.
+    // 2. Validate every FMT-VINTAGE-1 row (both v1 archive & v2 current schema).
     for (idx, raw_line) in lines[1..].iter().enumerate() {
         let row_num = idx + 1;
         let row_prefix = format!("day1.row[{row_num}]");
         let mut row_ok = true;
+        let findings_before_row = findings.len();
 
         if let Some(hit) = detect_pii_indicator(raw_line) {
             row_ok = false;
@@ -694,6 +704,7 @@ pub fn validate_day1_manifest(
         let row = match parse_json(raw_line) {
             Ok(v) => v,
             Err(e) => {
+                all_rows_s0_parsed = false;
                 findings.push(Day1Finding::new(
                     format!("{row_prefix}.json"),
                     "FDCARE-REF-251",
@@ -704,16 +715,23 @@ pub fn validate_day1_manifest(
             }
         };
 
-        if at(&row, &["format"]).and_then(JsonValue::as_str) != Some("FMT-VINTAGE-1")
-            || at(&row, &["schema"]).and_then(JsonValue::as_str) != Some("fdcare.vintage/1")
-            || at(&row, &["version"]).and_then(JsonValue::as_i128) != Some(1)
-        {
+        let row_format = at(&row, &["format"]).and_then(JsonValue::as_str);
+        let row_schema = at(&row, &["schema"]).and_then(JsonValue::as_str);
+        let row_version = at(&row, &["version"]).and_then(JsonValue::as_i128);
+        let valid_vintage_version = row_format == Some("FMT-VINTAGE-1")
+            && matches!(
+                (row_schema, row_version),
+                (Some("fdcare.vintage/1"), Some(1)) | (Some("fdcare.vintage/2"), Some(2))
+            );
+        if !valid_vintage_version {
             row_ok = false;
             findings.push(Day1Finding::new(
                 format!("{row_prefix}.format"),
                 "FDCARE-REF-251",
                 8,
-                "row must be FMT-VINTAGE-1 (schema fdcare.vintage/1, version 1)",
+                format!(
+                    "row must be FMT-VINTAGE-1 (fdcare.vintage/1 v1 or fdcare.vintage/2 v2), got format={row_format:?} schema={row_schema:?} version={row_version:?}"
+                ),
             ));
         }
 
@@ -735,8 +753,21 @@ pub fn validate_day1_manifest(
             ));
         }
         let lane_spec = spec_by_lane.get(lane.as_str()).copied();
-        if lane_spec.is_some() {
-            seen_required_lanes.insert(lane.clone());
+        if let Some(spec) = lane_spec {
+            if source_id != spec.source_id {
+                row_ok = false;
+                findings.push(Day1Finding::new(
+                    format!("{row_prefix}.source_id_mismatch"),
+                    "FDCARE-REF-250",
+                    3,
+                    format!(
+                        "lane '{}' must bind source_id='{}', got '{}'",
+                        spec.tape_lane, spec.source_id, source_id
+                    ),
+                ));
+            } else {
+                seen_required_lanes.insert(lane.clone());
+            }
         }
 
         // Date and timestamp monotonicity.
@@ -898,8 +929,19 @@ pub fn validate_day1_manifest(
         let mut digest_verified = false;
 
         match capture_kind.as_str() {
-            "Captured" => {
+            "Captured" | "OperatorProvided" => {
                 captured_rows += 1;
+                if is_wonder && capture_kind == "Captured" {
+                    row_ok = false;
+                    findings.push(Day1Finding::new(
+                        format!("{row_prefix}.wonder_must_be_operator_provided"),
+                        "FDCARE-REF-260",
+                        7,
+                        format!(
+                            "WONDER lane '{lane}' cannot use HTTP capture_status='Captured' (E321 forbids scraping; use OperatorProvided)"
+                        ),
+                    ));
+                }
                 if at(&row, &["rights", "terms", "kind"]).and_then(JsonValue::as_str)
                     != Some("Confirmed")
                 {
@@ -938,6 +980,16 @@ pub fn validate_day1_manifest(
                     let cas_file = cas_root.join(shard).join(&cas_blake3);
                     match read_ordinary_file(&cas_file, MAX_CAS_OBJECT_BYTES) {
                         Ok(payload) => {
+                            if payload.is_empty() {
+                                row_ok = false;
+                                digest_mismatches += 1;
+                                findings.push(Day1Finding::new(
+                                    format!("{row_prefix}.empty_capture"),
+                                    "FDCARE-REF-251",
+                                    8,
+                                    format!("captured lane '{lane}' CAS payload must be non-empty"),
+                                ));
+                            }
                             let expected_len = at(&row, &["capture_status", "byte_len"])
                                 .and_then(JsonValue::as_i128);
                             if expected_len != Some(payload.len() as i128) {
@@ -1013,23 +1065,32 @@ pub fn validate_day1_manifest(
                     ));
                 }
                 file_rel = format!("<{}>", capture_kind.to_ascii_lowercase());
-                // Empty-payload sentinel hashes are expected on pending/unavailable rows; reject malformed digests.
+                // Empty-payload sentinel hashes are REQUIRED on pending/unavailable rows.
                 let empty_b3 = Digest32::blake3(b"").to_hex();
                 let empty_sha = sha256_hex(b"");
                 if cas_blake3 == empty_b3 && content_sha256 == empty_sha {
                     digest_verified = true;
-                } else if !is_hex64_lower(&cas_blake3) || !is_hex64_lower(&content_sha256) {
+                } else {
                     row_ok = false;
                     digest_mismatches += 1;
                     findings.push(Day1Finding::new(
-                        format!("{row_prefix}.missing_digest_format"),
+                        format!("{row_prefix}.missing_digest_sentinel"),
                         "FDCARE-REF-251",
                         8,
                         format!(
-                            "lane '{lane}' with status '{capture_kind}' has malformed cas_blake3 or content_sha256"
+                            "lane '{lane}' with status '{capture_kind}' must carry empty-payload sentinel digests (blake3={empty_b3}, sha256={empty_sha})"
                         ),
                     ));
                 }
+            }
+            "Fixture" => {
+                row_ok = false;
+                findings.push(Day1Finding::new(
+                    format!("{row_prefix}.fixture_disallowed"),
+                    "FDCARE-REF-251",
+                    8,
+                    format!("lane '{lane}' carries capture_status='Fixture', which cannot satisfy audit:day1-manifest"),
+                ));
             }
             other => {
                 row_ok = false;
@@ -1039,6 +1100,22 @@ pub fn validate_day1_manifest(
                     8,
                     format!("lane '{lane}' has unknown capture_status.kind '{other}'"),
                 ));
+            }
+        }
+
+        match SourceManifest::from_json_line(raw_line) {
+            Ok(parsed) => s0_manifests.push(parsed),
+            Err(e) => {
+                all_rows_s0_parsed = false;
+                if findings.len() == findings_before_row {
+                    row_ok = false;
+                    findings.push(Day1Finding::new(
+                        format!("{row_prefix}.s0_manifest_decode"),
+                        "FDCARE-REF-251",
+                        8,
+                        format!("row {row_num} failed S0 FMT-VINTAGE-1 decode: {}", e.detail),
+                    ));
+                }
             }
         }
 
@@ -1055,6 +1132,62 @@ pub fn validate_day1_manifest(
             digest_verified,
             ok: row_ok,
         });
+    }
+
+    // 2b. Cryptographically verify FMT-CROSS-1 contract bindings (manifests, rights, lineage)
+    //     against S0 `SourceManifest` derivations whenever all rows decoded cleanly.
+    if all_rows_s0_parsed
+        && let Some(ref hdr) = parsed_header
+    {
+        let expected_refs: Vec<Digest32> = s0_manifests
+            .iter()
+            .map(SourceManifest::canonical_digest)
+            .collect();
+        let supplied_refs = at(hdr, &["contract", "manifests"]).and_then(JsonValue::as_array);
+        let refs_match = supplied_refs.is_some_and(|arr| {
+            arr.len() == expected_refs.len()
+                && arr.iter().zip(&expected_refs).all(|(raw, exp)| {
+                    raw.as_str().and_then(|s| Digest32::from_hex(s).ok()) == Some(*exp)
+                })
+        });
+        if !refs_match {
+            findings.push(Day1Finding::new(
+                "day1.header.contract_manifests_digest",
+                "FDCARE-REF-251",
+                8,
+                "FMT-CROSS-1 contract.manifests digests do not match S0 SourceManifest::canonical_digest(rows)",
+            ));
+        }
+        let expected_rights = ingest_crossing_rights_digest(&s0_manifests);
+        let supplied_rights = at(hdr, &["contract", "rights"])
+            .and_then(JsonValue::as_str)
+            .and_then(|s| Digest32::from_hex(s).ok());
+        if supplied_rights != Some(expected_rights) {
+            findings.push(Day1Finding::new(
+                "day1.header.contract_rights_digest",
+                "FDCARE-REF-251",
+                8,
+                format!(
+                    "FMT-CROSS-1 contract.rights mismatch: recorded={supplied_rights:?} actual={}",
+                    expected_rights.to_hex()
+                ),
+            ));
+        }
+        let expected_lineage = ingest_crossing_lineage_digest(&expected_refs);
+        let supplied_lineage = at(hdr, &["contract", "lineage"])
+            .and_then(JsonValue::as_str)
+            .and_then(|s| Digest32::from_hex(s).ok());
+        if supplied_lineage != Some(expected_lineage) {
+            findings.push(Day1Finding::new(
+                "day1.header.contract_lineage_digest",
+                "FDCARE-REF-251",
+                8,
+                format!(
+                    "FMT-CROSS-1 contract.lineage mismatch: recorded={supplied_lineage:?} actual={}",
+                    expected_lineage.to_hex()
+                ),
+            ));
+        }
     }
 
     // 3. Require all 7 §10.4 lanes present.
@@ -1077,7 +1210,26 @@ pub fn validate_day1_manifest(
     let mut performed_by: Option<String> = None;
     let mut human_signoff_required = true;
 
-    if !prep_check {
+    if prep_check {
+        // If a witness file is explicitly supplied alongside --prep-check, verify it is a clean
+        // unperformed template rather than silently ignoring it.
+        if let Some(wpath) = witness_path {
+            match parse_witness_file(wpath) {
+                Ok(w) => {
+                    prepared_by = w.prepared_by;
+                    if w.performed_by.is_some() || !w.human_signoff_required {
+                        findings.push(Day1Finding::new(
+                            "day1.witness.prep_must_not_claim_performed",
+                            "FDCARE-REF-526",
+                            8,
+                            "--prep-check witness template must keep performed_by=\"\" and human_signoff_required=true",
+                        ));
+                    }
+                }
+                Err(f) => findings.push(f),
+            }
+        }
+    } else {
         match witness_path {
             None => {
                 findings.push(Day1Finding::new(
@@ -1199,8 +1351,9 @@ fn copy_dir_ordinary(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Recompute the `FMT-CROSS-1` header line's `rows_blake3` and `manifest_count` so a negative
-/// test isolates ONLY its intended fault rather than failing earlier on the crossing header.
+/// Recompute the `FMT-CROSS-1` header line's `rows_blake3`, `manifest_count`, and (whenever rows
+/// decode cleanly as S0 `SourceManifest`) `contract.manifests`, `contract.rights`, and
+/// `contract.lineage` so isolated negative tests and synthetic positive fixtures have genuine seals.
 fn rewrite_cross_header(header_line: &str, row_lines: &[String]) -> Result<String, String> {
     let mut rows_body = String::new();
     for r in row_lines {
@@ -1220,15 +1373,41 @@ fn rewrite_cross_header(header_line: &str, row_lines: &[String]) -> Result<Strin
         &format!("\"manifest_count\":{old_count}"),
         &format!("\"manifest_count\":{}", row_lines.len()),
     );
-    if row_lines.len() as i128 != old_count {
-        // Trim contract.manifests array to match row_lines.len() cleanly.
-        let manifests = at(&hdr, &["contract", "manifests"])
-            .and_then(JsonValue::as_array)
-            .ok_or("header missing contract.manifests")?;
-        let old_arr: Vec<String> = manifests
-            .iter()
-            .filter_map(|v| v.as_str().map(|s| format!("\"{s}\"")))
-            .collect();
+
+    let manifests_arr = at(&hdr, &["contract", "manifests"])
+        .and_then(JsonValue::as_array)
+        .ok_or("header missing contract.manifests")?;
+    let old_arr: Vec<String> = manifests_arr
+        .iter()
+        .filter_map(|v| v.as_str().map(|s| format!("\"{s}\"")))
+        .collect();
+
+    let s0_parsed: Result<Vec<SourceManifest>, _> = row_lines
+        .iter()
+        .map(|l| SourceManifest::from_json_line(l))
+        .collect();
+    if let Ok(parsed) = s0_parsed {
+        let refs: Vec<Digest32> = parsed.iter().map(SourceManifest::canonical_digest).collect();
+        let new_arr: Vec<String> = refs.iter().map(|d| format!("\"{}\"", d.to_hex())).collect();
+        updated = updated.replace(
+            &format!("\"manifests\":[{}]", old_arr.join(",")),
+            &format!("\"manifests\":[{}]", new_arr.join(",")),
+        );
+        if let Some(old_rights) = at(&hdr, &["contract", "rights"]).and_then(JsonValue::as_str) {
+            let new_rights = ingest_crossing_rights_digest(&parsed).to_hex();
+            updated = updated.replace(
+                &format!("\"rights\":\"{old_rights}\""),
+                &format!("\"rights\":\"{new_rights}\""),
+            );
+        }
+        if let Some(old_lin) = at(&hdr, &["contract", "lineage"]).and_then(JsonValue::as_str) {
+            let new_lin = ingest_crossing_lineage_digest(&refs).to_hex();
+            updated = updated.replace(
+                &format!("\"lineage\":\"{old_lin}\""),
+                &format!("\"lineage\":\"{new_lin}\""),
+            );
+        }
+    } else if row_lines.len() as i128 != old_count {
         let new_arr: Vec<String> = old_arr.iter().take(row_lines.len()).cloned().collect();
         updated = updated.replace(
             &format!("\"manifests\":[{}]", old_arr.join(",")),
@@ -1236,6 +1415,19 @@ fn rewrite_cross_header(header_line: &str, row_lines: &[String]) -> Result<Strin
         );
     }
     Ok(updated)
+}
+
+fn replace_json_str_field(row: &str, field: &str, new_val: &str) -> Result<String, String> {
+    let parsed = parse_json(row).map_err(|e| e.to_string())?;
+    let old_val = at(&parsed, &[field])
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| format!("row missing string field '{field}'"))?;
+    let needle = format!("\"{field}\":\"{}\"", json_escape(old_val));
+    let replacement = format!("\"{field}\":\"{}\"", json_escape(new_val));
+    if !row.contains(&needle) {
+        return Err(format!("could not locate canonical field '{field}' in row"));
+    }
+    Ok(row.replacen(&needle, &replacement, 1))
 }
 
 /// Execute one isolated negative control on a scratch copy of the Day-1 manifest and CAS.
@@ -1335,69 +1527,95 @@ pub fn run_negative_case(repo_root: &Path, case: &str) -> NegativeCaseResult {
     let mut prep_check = true;
     let mut witness_path: Option<PathBuf> = None;
 
+    let mut mutated = false;
     match case_static {
         "missing-terms-sha256" => {
-            // Strip terms_sha256 on the CPI lane row.
             for r in &mut rows {
-                if r.contains("\"tape_lane\":\"cpi-segd02\"") {
-                    *r = r.replace(
-                        "\"terms_sha256\":\"408e194f18ae5740513b53b15ae1d142fe799a0b85f1cea211b4d8f8bfd70616\"",
-                        "\"terms_sha256\":\"\"",
-                    );
+                if r.contains("\"tape_lane\":\"cpi-segd02\"")
+                    && let Ok(next) = replace_json_str_field(r, "terms_sha256", "")
+                {
+                    *r = next;
+                    mutated = true;
                 }
             }
         }
         "edited-payload" => {
-            // Flip 1 byte in the copied CPI SEGD02 CAS payload after capture.
-            let target = dst_cas
-                .join("05")
-                .join("0573697d642bb482fa7c1335ff445de6d8f9c6d672325fdb618e124f2ef3971b");
-            if let Ok(mut bytes) = fs::read(&target)
-                && !bytes.is_empty()
-            {
-                bytes[0] ^= 0x01;
-                let _ = fs::write(&target, bytes);
+            // Locate the real CPI SEGD02 CAS digest dynamically from the manifest and flip 1 byte.
+            for r in &rows {
+                if r.contains("\"tape_lane\":\"cpi-segd02\"")
+                    && let Ok(parsed) = parse_json(r)
+                    && let Some(b3) = at(&parsed, &["cas_blake3"]).and_then(JsonValue::as_str)
+                    && is_hex64_lower(b3)
+                {
+                    let target = dst_cas.join(&b3[0..2]).join(b3);
+                    if let Ok(mut bytes) = fs::read(&target)
+                        && !bytes.is_empty()
+                    {
+                        bytes[0] ^= 0x01;
+                        if fs::write(&target, bytes).is_ok() {
+                            mutated = true;
+                        }
+                    }
+                }
             }
         }
         "unvintaged-row" => {
-            // Blank data_vintage on the StatCan lane row.
             for r in &mut rows {
-                if r.contains("\"tape_lane\":\"statcan-13-10-0768\"") {
-                    *r = r.replace(
-                        "\"data_vintage\":\"statcan-release-2026-07-09\"",
-                        "\"data_vintage\":\"\"",
-                    );
+                if r.contains("\"tape_lane\":\"statcan-13-10-0768\"")
+                    && let Ok(next) = replace_json_str_field(r, "data_vintage", "")
+                {
+                    *r = next;
+                    mutated = true;
                 }
             }
         }
         "missing-lane" => {
+            let before = rows.len();
             rows.retain(|r| !r.contains("\"tape_lane\":\"cpi-segd02\""));
+            mutated = rows.len() < before;
         }
         "pii-injected" => {
+            // Inject synthetic SSN inside an existing valid string field so S0 JSON schema stays intact.
             for r in &mut rows {
-                if r.contains("\"tape_lane\":\"tx-crematory-annual\"") {
-                    *r = r.replace(
-                        "\"domain\":\"cremation-mix\"",
-                        "\"domain\":\"cremation-mix\",\"decedent_ssn\":\"123-45-6789\"",
-                    );
+                if r.contains("\"tape_lane\":\"tx-crematory-annual\"")
+                    && let Ok(next) = replace_json_str_field(r, "data_vintage", "live-2026-11-30-123-45-6789")
+                {
+                    *r = next;
+                    mutated = true;
                 }
             }
         }
         "wonder-scrape-disallowed" => {
             for r in &mut rows {
                 if r.contains("\"tape_lane\":\"wonder-provisional-residence\"") {
+                    let before = r.clone();
                     *r = r.replace(
                         "\"access\":{\"kind\":\"OperatorControlled\"}",
                         "\"access\":{\"kind\":\"AutomatedScrape\"}",
                     );
+                    if *r != before {
+                        mutated = true;
+                    }
                 }
             }
         }
         "unsigned-strict" => {
             prep_check = false;
             witness_path = Some(repo_root.join(DEFAULT_WITNESS_TEMPLATE_REL));
+            mutated = true;
         }
         _ => {}
+    }
+    if !mutated {
+        return NegativeCaseResult {
+            case: case_static,
+            expected_refusal,
+            expected_exit,
+            observed_refusal: None,
+            observed_exit: 5,
+            ok: false,
+            detail: format!("negative mutator '{case_static}' was a no-op on source manifest"),
+        };
     }
 
     let rewritten_header = match rewrite_cross_header(header, &rows) {
@@ -1768,8 +1986,8 @@ mod tests {
         let cas_dir = scratch.path().join("cas/blake3");
         copy_dir_ordinary(&root.join(DEFAULT_CAS_REL), &cas_dir).expect("copy cas");
 
-        // Replace the 3 Missing WONDER rows with synthetic operator-exported Captured rows
-        // backed by real CAS blobs so strict human sign-off passes end-to-end.
+        // Replace the 3 Missing WONDER rows with v2 OperatorProvided rows backed by real CAS
+        // blobs (exact S0 CaptureStatus::OperatorProvided contract) so strict sign-off passes.
         let wonder_payload = b"County\tCounty Code\tMonth\tDeaths\nHarris County, TX\t48201\t2026-10\t2410\n";
         let w_b3 = Digest32::blake3(wonder_payload).to_hex();
         let w_sha = sha256_hex(wonder_payload);
@@ -1793,7 +2011,7 @@ mod tests {
                     .replace(
                         "{\"kind\":\"Missing\",\"operator_bead\":\"BD-003\",\"reason\":\"operator WONDER web-form export performed under BD-003 (zero scraping, E321)\"}",
                         &format!(
-                            "{{\"byte_len\":{},\"http_status\":null,\"kind\":\"Captured\",\"url\":\"operator-drop://wonder-synthetic.tsv\"}}",
+                            "{{\"byte_len\":{},\"kind\":\"OperatorProvided\"}}",
                             wonder_payload.len()
                         ),
                     )
@@ -1802,7 +2020,13 @@ mod tests {
                     .replace(
                         "\"pii_stripped_attestation\":null",
                         &format!("\"pii_stripped_attestation\":\"{pii_att}\""),
-                    );
+                    )
+                    .replace(
+                        "\"pull_date_utc\":\"2026-11-30\",\"rights\":",
+                        "\"pull_date_utc\":\"2026-11-30\",\"resolver\":null,\"rights\":",
+                    )
+                    .replace("\"schema\":\"fdcare.vintage/1\"", "\"schema\":\"fdcare.vintage/2\"")
+                    .replace("\"version\":1}", "\"version\":2}");
             }
         }
         let header = rewrite_cross_header(&lines[0], &rows).expect("rewrite header");
@@ -1854,6 +2078,89 @@ mod tests {
         assert_eq!(
             detect_pii_indicator("{\"decedent_name\":\"Jane Doe\"}"),
             Some("decedent_name")
+        );
+    }
+
+    #[test]
+    fn fresh_eyes_regressions_reject_bogus_missing_digest_wrong_source_id_tampered_contract_and_bad_prep_witness() {
+        let root = repo_root();
+        let src_manifest = fs::read_to_string(root.join(DEFAULT_MANIFEST_REL)).expect("read");
+        let lines: Vec<String> = src_manifest
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
+        let cas_src = root.join(DEFAULT_CAS_REL);
+
+        // 1. Missing row with non-empty bogus 64-hex digest must refuse 251 (never pass silently).
+        let s1 = TempScratch::new("bogus-missing").expect("s1");
+        let mut rows1 = lines[1..].to_vec();
+        let empty_b3 = Digest32::blake3(b"").to_hex();
+        let fake_b3 = Digest32::blake3(b"bogus-non-empty").to_hex();
+        rows1[0] = rows1[0].replace(&empty_b3, &fake_b3);
+        let h1 = rewrite_cross_header(&lines[0], &rows1).expect("h1");
+        let m1 = s1.path().join("m.jsonl");
+        fs::write(&m1, format!("{h1}\n{}\n", rows1.join("\n"))).expect("w1");
+        let r1 = validate_day1_manifest(&m1, &cas_src, None, true);
+        assert!(!r1.ok);
+        assert_eq!(r1.exit_code(), 8);
+        assert!(r1.findings.iter().any(|f| f.refusal_code == "FDCARE-REF-251"));
+
+        // 2. Lane bound to wrong source_id must refuse 250 (exit 3).
+        let s2 = TempScratch::new("wrong-source").expect("s2");
+        let mut rows2 = lines[1..].to_vec();
+        for r in &mut rows2 {
+            if r.contains("\"tape_lane\":\"cpi-segd02\"") {
+                *r = replace_json_str_field(r, "source_id", "9.99").expect("replace sid");
+            }
+        }
+        let h2 = rewrite_cross_header(&lines[0], &rows2).expect("h2");
+        let m2 = s2.path().join("m.jsonl");
+        fs::write(&m2, format!("{h2}\n{}\n", rows2.join("\n"))).expect("w2");
+        let r2 = validate_day1_manifest(&m2, &cas_src, None, true);
+        assert!(!r2.ok);
+        assert_eq!(r2.exit_code(), 3);
+        assert!(r2.findings.iter().any(|f| f.refusal_code == "FDCARE-REF-250"));
+
+        // 3. Tampering contract.rights in FMT-CROSS-1 header must refuse 251 (exit 8).
+        let s3 = TempScratch::new("tampered-rights").expect("s3");
+        let hdr_json = parse_json(&lines[0]).expect("hdr");
+        let old_rights = at(&hdr_json, &["contract", "rights"])
+            .and_then(JsonValue::as_str)
+            .expect("rights");
+        let h3 = lines[0].replace(old_rights, &fake_b3);
+        let m3 = s3.path().join("m.jsonl");
+        fs::write(&m3, format!("{h3}\n{}\n", lines[1..].join("\n"))).expect("w3");
+        let r3 = validate_day1_manifest(&m3, &cas_src, None, true);
+        assert!(!r3.ok);
+        assert_eq!(r3.exit_code(), 8);
+        assert!(
+            r3.findings
+                .iter()
+                .any(|f| f.check == "day1.header.contract_rights_digest")
+        );
+
+        // 4. --prep-check with an already-signed witness must refuse 526 (not ignore --witness).
+        let s4 = TempScratch::new("prep-witness-bad").expect("s4");
+        let w4 = s4.path().join("w.toml");
+        fs::write(
+            &w4,
+            "schema = \"audit-day1-manifest-witness/v1\"\n\
+             audit = \"audit:day1-manifest\"\n\
+             prepared_by = \"agent\"\n\
+             performed_by = \"someone\"\n\
+             human_signoff_required = false\n\
+             date = \"2026-12-03\"\n\
+             manifest_blake3 = \"\"\n",
+        )
+        .expect("w4");
+        let r4 = validate_day1_manifest(&root.join(DEFAULT_MANIFEST_REL), &cas_src, Some(&w4), true);
+        assert!(!r4.ok);
+        assert_eq!(r4.exit_code(), 8);
+        assert!(
+            r4.findings
+                .iter()
+                .any(|f| f.check == "day1.witness.prep_must_not_claim_performed")
         );
     }
 
