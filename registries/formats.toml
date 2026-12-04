@@ -1,8 +1,9 @@
 # Persisted & wire format freeze registry (ADR-LEDGER-03, App. K.2, BD-034, BD-054, BD-055).
-# Lists all 63 Appendix K.2 FMT-* formats: 12 frozen M0 binary formats, 8 frozen M0 text/registry
-# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), 11 pending M0 formats with
+# Lists all 63 Appendix K.2 FMT-* formats: 13 frozen M0 binary formats, 12 frozen M0 text/registry
+# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), 6 pending M0 formats with
 # owning beads (BD-064 exit must find zero pending under `--strict-no-pending`), and 32 draft M1+
-# formats.
+# formats. Rows frozen after BD-034 stay where they were listed (FMT-VINTAGE-1, FMT-CROSS-1,
+# FMT-LINEAGE-1, FMT-TERMS-1, FMT-EVIDBUNDLE-1).
 
 [meta]
 schema = "fdcare.formats/1"
@@ -10,7 +11,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "390b70f80e3b2870bbf21c5becfe028f830e3ea84a4ee0901423e86e3bfd3c2a"
+digest = "3621c5c07f43f6fc9ae10983e57f1cf102448e85b1e10e5e680729e7cf4903f6"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -496,30 +497,40 @@ id = "FMT-LINEAGE-1"
 owner_section = "§32.4"
 owning_bead = "BD-223"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "none-initial-freeze"
 codec = "binary-le-handwritten"
 serde_permitted = false
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
-decoder_crate = "fdcare-ingest"
-decoder_module = "fdcare_ingest::lineage"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights"
 fuzz_target = "fuzz:fmt-lineage-1"
+schema_digest = "53a4f222221a160f54bb6e9cbd7f4e1525e53693e72254fa62094d740f6f86da"
+golden_path = "goldens/formats/FMT-LINEAGE-1.golden.toml"
+golden_digests = [
+    "FMT-LINEAGE-1.golden.toml:99f52b74c4d951cbd7991d97c57c9b720d8967458bf72269eacdda213fb496d7",
+]
 
 [[format]]
 id = "FMT-TERMS-1"
 owner_section = "§32.4"
 owning_bead = "BD-223"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "0"
 codec = "text-toml-strict"
 serde_permitted = true
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
-decoder_crate = "fdcare-ingest"
-decoder_module = "fdcare_ingest::terms"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights::terms"
 fuzz_target = ""
+schema_digest = "9a524a27db4aec3451645862461b197f8b2dbd97c23f6f24779f5b817d7ba7b0"
+golden_path = "goldens/formats/FMT-TERMS-1.golden.toml"
+golden_digests = [
+    "FMT-TERMS-1.golden.toml:9ad045c1aad6e22b757fdb12e0882499b772826dea19ed2d921c484008d7682b",
+]
 
 [[format]]
 id = "FMT-ISSUER-MIRROR-1"

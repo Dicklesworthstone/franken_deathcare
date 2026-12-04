@@ -191,10 +191,15 @@
     `FormatMigrationRow`, `FormatFreezeLogRecord`, `FreezeFormatsOptions`, `FreezeFormatsReport`,
     `validate_text_format_payload`, `check_serde_absent_from_binary_crates`, `check_no_sibling_persisted_types`,
     `check_frozen_formats`, `render_formats_table`, `execute_freeze_formats_subcommand`,
-    `execute_formats_subcommand` (verifies all 63 Appendix K `FMT-*` entries in `registries/formats.toml`, 12
-    frozen binary + 7 frozen text/registry goldens, `N+1` migration rules, exact binary-decoder <-> `fuzz:<format>`
+    `execute_formats_subcommand` (verifies all 63 Appendix K `FMT-*` entries in `registries/formats.toml`, 13
+    frozen binary + 12 frozen text/registry goldens, `N+1` migration rules, exact binary-decoder <-> `fuzz:<format>`
     list equality, bounded fuzzing, `FMT-SCALAR-1` fixtures, zero `serde` in binary crates, zero sibling persisted
     types, `--strict-no-pending` for BD-064 M0 exit, and structured JSONL to `target/test-logs/formats-freeze.jsonl`).
+    fdc-97uu adds `FMT_TERMS_1_GOLDEN_RELPATH`, `TextGoldenVector`, `fmt_terms_1_golden_documents`,
+    `fmt_terms_1_golden_vectors`, `fmt_terms_1_golden_toml` (`FMT-TERMS-1`, decoded by `fdcare_core::rights::terms`)
+    and `render_format_golden`; `freeze-formats --emit-golden <FMT-ID>` writes a missing
+    `goldens/formats/<FMT-ID>.golden.toml` from its live generator (a frozen binary bundle or `FMT-TERMS-1`), reports
+    an equal filed golden unchanged, and refuses (exit `8`, `formats.golden.emit_refused`) to rewrite one that differs.
   - `scalar` (`xtask/src/scalar.rs`, `BD-220`, `GATE-SCALAR-01`, `FMT-SCALAR-1`, `OPEN-DET-2`,
     `e2e:scalar-goldens`): `execute_check_scalar_subcommand` (executes the `fdcare-ledger::scalar` cross-decoder
     golden corpus on the live host, cross-checks real `aarch64-darwin` and `x86_64-linux` golden snapshots, verifies

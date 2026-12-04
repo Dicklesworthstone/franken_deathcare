@@ -1,10 +1,10 @@
 //! Frozen M0 binary format golden verification (`golden:formats-m0`, `ADR-LEDGER-03`, `BD-034`).
 //!
-//! Strictly verifies all 12 frozen M0 binary format goldens under `goldens/formats/*.golden.toml`
+//! Strictly verifies all 13 frozen M0 binary format goldens under `goldens/formats/*.golden.toml`
 //! against the **real** encoders and decoders in `fdcare-ledger`, `fdcare-claim`, `fdcare-core`,
 //! and `FMT-SEALER-1`:
 //! - Never auto-regenerates goldens silently (a drift fails the test loudly naming the format).
-//! - Runs all 12 bounded zero-panic binary decoder fuzz targets (`fuzz:fmt-*-1`, 500 iterations each).
+//! - Runs all 13 bounded zero-panic binary decoder fuzz targets (`fuzz:fmt-*-1`, 500 iterations each).
 //! - Verifies all mandatory `BD-034` `FMT-SCALAR-1` fixtures (NaN, ±inf, -0, unordered quantiles,
 //!   1.01 probability sum, subnormal bit-exact preservation, i128 decimal strings, oversized length
 //!   bomb -> 248, lossless hex-float text round-trip).
@@ -27,8 +27,8 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
-fn golden_formats_m0_all_12_binary_formats_match_real_encoders_and_decoders() {
-    let bundles = build_all_frozen_binary_bundles().expect("build all 12 frozen binary bundles");
+fn golden_formats_m0_all_13_binary_formats_match_real_encoders_and_decoders() {
+    let bundles = build_all_frozen_binary_bundles().expect("build all 13 frozen binary bundles");
     assert_eq!(bundles.len(), FROZEN_M0_BINARY_FORMATS.len());
 
     let root = repo_root();
@@ -52,7 +52,7 @@ fn golden_formats_m0_all_12_binary_formats_match_real_encoders_and_decoders() {
             )
         });
     }
-    assert_eq!(sink.events.len(), 12);
+    assert_eq!(sink.events.len(), 13);
 }
 
 #[test]
@@ -61,11 +61,11 @@ fn bd034_fmt_scalar_1_required_fixtures_pass() {
 }
 
 #[test]
-fn all_12_binary_decoder_fuzz_targets_run_bounded_zero_panic() {
+fn all_13_binary_decoder_fuzz_targets_run_bounded_zero_panic() {
     let mut sink = VecFormatTraceSink::new();
     let reports = run_all_binary_fuzzers(500, 0xBD34_2026, &mut sink)
-        .expect("all 12 binary fuzzers must succeed without panicking");
-    assert_eq!(reports.len(), 12);
+        .expect("all 13 binary fuzzers must succeed without panicking");
+    assert_eq!(reports.len(), 13);
     for (rep, &(expected_id, expected_target)) in
         reports.iter().zip(FROZEN_M0_BINARY_FORMATS.iter())
     {

@@ -23,6 +23,8 @@ FROZEN/KEY M0 FORMATS:
   FMT-EDITION-1      v=1 codec=text-toml-strict freeze=frozen bead=BD-046
   FMT-VINTAGE-1      v=2 codec=text-jsonl-strict freeze=frozen bead=BD-009
   FMT-CROSS-1        v=1 codec=text-jsonl-strict freeze=frozen bead=BD-009
+  FMT-LINEAGE-1      v=1 codec=binary-le-handwritten freeze=frozen bead=BD-223
+  FMT-TERMS-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-223
   FMT-VERBS-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-055
   FMT-EVIDBUNDLE-1   v=1 codec=text-toml-strict freeze=frozen bead=BD-227
 

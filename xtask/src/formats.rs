@@ -3,14 +3,18 @@
 //! Enforces the M0 persisted & wire format freeze:
 //! - Validates `registries/formats.toml` covers all 63 Appendix K `FMT-*` entries with canonical
 //!   H.1 `[meta]` BLAKE3 digest and zero duplicates.
-//! - Verifies all 12 frozen M0 binary formats (`goldens/formats/<FMT>.golden.toml`) against the
+//! - Verifies all 13 frozen M0 binary formats (`goldens/formats/<FMT>.golden.toml`) against the
 //!   **real** hand-written little-endian encoders and decoders in `fdcare-ledger::formats`
 //!   (`golden:formats-m0`), plus exact binary-decoder <-> `fuzz:<format>` list equality and
 //!   bounded zero-panic fuzz execution.
 //! - Verifies `FMT-SCALAR-1` mandatory `BD-034` / `ADR-LEDGER-09` fixtures.
 //! - Verifies all 7 frozen M0 text/registry formats (`FMT-ENV-1`, `FMT-STACK-1`, `FMT-ALLOW-1`,
 //!   `FMT-LIFT-1`, `FMT-ASK-1`, `FMT-RESACT-1`, `FMT-EDITION-1`) against their pinned goldens
-//!   and real TOML/schema validators (minimal, typical, boundary, N-1, malformed).
+//!   and real TOML/schema validators (minimal, typical, boundary, N-1, malformed); later beads
+//!   add their text formats to the same check (`FMT-TERMS-1`, fdc-97uu, decoded by
+//!   `fdcare_core::rights::terms`).
+//! - `--emit-golden <FMT-ID>` writes a missing golden from its live generator and refuses to
+//!   rewrite a filed golden whose bytes differ.
 //! - Verifies version bumps (`N+1`) require an explicit `[[migration]]` record keeping historic
 //!   bytes/proofs and an N-1 reader.
 //! - Enforces `ADR-LEDGER-03` dependency lints: zero `serde` in binary-format crates, and zero
@@ -27,11 +31,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::e2e::log::{JsonValue, parse_json};
-use fdcare_core::ids::Digest32;
+use fdcare_core::acts::{HumanId, HumanRoleKey};
+use fdcare_core::ids::{Digest32, RoleId, Sha256, TenantId};
 use fdcare_core::registry::{TomlValue, canonical_digest, load_meta, parse_toml};
+use fdcare_core::rights::lineage::{ARM_D_OVERTURE_RELEASE, OvertureLicence, OvertureTheme};
+use fdcare_core::rights::terms::{
+    FMT_TERMS_1_SCHEMA_SIGNATURE, TermsDocument, TermsError, TermsRow, TermsWireVersion,
+};
+use fdcare_core::rights::{LicenceObligation, ShareAlikeLicence};
 use fdcare_ledger::formats::{
-    FROZEN_M0_BINARY_FORMATS, VecFormatTraceSink, build_all_frozen_binary_bundles,
-    run_all_binary_fuzzers, verify_bd034_scalar_fixtures, verify_pinned_golden_toml,
+    FROZEN_M0_BINARY_FORMATS, FrozenFormatBundle, VecFormatTraceSink,
+    build_all_frozen_binary_bundles, bytes_to_hex, run_all_binary_fuzzers,
+    verify_bd034_scalar_fixtures, verify_pinned_golden_toml,
 };
 
 /// Default JSONL log path for `xtask freeze-formats` and `e2e:formats-freeze`.
@@ -46,8 +57,9 @@ pub const FORMATS_GOLDENS_RELDIR: &str = "goldens/formats";
 /// Relative path to the `golden:formats-m0` manifest recording inputs and source digests.
 pub const FORMATS_MANIFEST_RELPATH: &str = "goldens/formats/manifest.toml";
 
-/// The 9 text/registry/JSONL M0 formats frozen directly (`BD-034`, `BD-055` `FMT-VERBS-1`,
-/// `BD-009` `FMT-VINTAGE-1` + `FMT-CROSS-1`; plus `FMT-ENV-1` frozen by `BD-054`).
+/// The 10 text/registry/JSONL M0 formats frozen directly (`BD-034`, `BD-055` `FMT-VERBS-1`,
+/// `BD-009` `FMT-VINTAGE-1` + `FMT-CROSS-1`, fdc-97uu `FMT-TERMS-1`; plus `FMT-ENV-1` frozen by
+/// `BD-054`).
 pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-STACK-1",
     "FMT-ALLOW-1",
@@ -58,6 +70,7 @@ pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-VERBS-1",
     "FMT-VINTAGE-1",
     "FMT-CROSS-1",
+    "FMT-TERMS-1",
 ];
 
 /// Binary-format crates where `serde` is unconditionally forbidden (`ADR-LEDGER-03`).
@@ -754,6 +767,11 @@ pub fn validate_text_format_payload(
     }
     if format_id == "FMT-EVIDBUNDLE-1" {
         return crate::evidence::validate_payload(payload, allow_n_minus_1);
+    }
+    if format_id == "FMT-TERMS-1" {
+        return TermsDocument::decode_with_compat(payload, allow_n_minus_1)
+            .map(|(_, version)| version == TermsWireVersion::V0)
+            .map_err(|e| e.to_string());
     }
     let doc = parse_toml(payload).map_err(|e| format!("TOML parse error: {e}"))?;
     let meta = doc
@@ -1810,10 +1828,7 @@ pub fn check_frozen_formats(
                             ),
                         ));
                     }
-                    let expected_n_minus_1 = bundle
-                        .n_minus_1_version
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| "none-initial-week1-freeze".to_owned());
+                    let expected_n_minus_1 = bundle.n_minus_1_token();
                     if row.n_minus_1_version != expected_n_minus_1 {
                         return Err(finish_err(
                             &mut logs,
@@ -2151,7 +2166,7 @@ pub fn check_frozen_formats(
         ));
     }
 
-    // Run bounded zero-panic fuzz targets for all 12 binary decoders.
+    // Run bounded zero-panic fuzz targets for all 13 binary decoders.
     let mut binary_fuzz_iterations_total = 0usize;
     if options.run_fuzzers {
         match run_all_binary_fuzzers(options.fuzz_iterations, 0xBD34_2026, &mut ledger_sink) {
@@ -2274,6 +2289,349 @@ fn live_workspace_file_for_text_format(format_id: &str) -> Option<&'static str> 
         "FMT-CROSS-1" => Some("data/snapshots/week1/week1_manifest.jsonl"),
         "FMT-EVIDBUNDLE-1" => Some(crate::evidence::BUNDLE_PATH),
         _ => None,
+    }
+}
+
+// ============================================================================
+// FMT-TERMS-1 golden generator and `freeze-formats --emit-golden` (fdc-97uu)
+// ============================================================================
+
+/// Path of the `FMT-TERMS-1` golden fixture.
+pub const FMT_TERMS_1_GOLDEN_RELPATH: &str = "goldens/formats/FMT-TERMS-1.golden.toml";
+
+fn terms_admitted_by(human: u64) -> Result<HumanRoleKey, String> {
+    Ok(HumanRoleKey {
+        human: HumanId::mint(human),
+        role: RoleId::mint("data-steward").map_err(|e| e.to_string())?,
+        tenant: TenantId::mint("T-PROGRAM").map_err(|e| e.to_string())?,
+    })
+}
+
+/// A synthetic, labelled terms-text digest (the golden pins the codec, not a publisher's page).
+fn terms_text_sha256(tag: &str) -> Sha256 {
+    Sha256::digest(format!("fdcare:formats:fmt-terms-1:terms-text:{tag}").as_bytes())
+}
+
+fn attribution(tag: &str) -> LicenceObligation {
+    LicenceObligation::Attribution {
+        text: Digest32::blake3(format!("fdcare:formats:fmt-terms-1:attribution:{tag}").as_bytes()),
+    }
+}
+
+fn terms_row(
+    source_id: &str,
+    theme: Option<&str>,
+    release: Option<&str>,
+    licence: &str,
+    obligations: Vec<LicenceObligation>,
+    human: u64,
+) -> Result<TermsRow, String> {
+    Ok(TermsRow {
+        source_id: source_id.to_owned(),
+        theme: theme.map(str::to_owned),
+        provider: None,
+        region: None,
+        release: release.map(str::to_owned),
+        licence: licence.to_owned(),
+        obligations: obligations.into_iter().collect(),
+        terms_sha256: terms_text_sha256(&format!(
+            "{source_id}:{}:{}",
+            theme.unwrap_or("-"),
+            release.unwrap_or("-")
+        )),
+        admitted_by: terms_admitted_by(human)?,
+    })
+}
+
+/// The documents `FMT-TERMS-1`'s valid golden vectors render: `(minimal, typical, boundary)`.
+///
+/// Minimal is one public-domain row with no optional axis and no obligation. Typical is the six
+/// Overture themes of the arm-D release (Places and Addresses attribution only, the other four
+/// ODbL share-alike), OpenStreetMap, and CDC WONDER's suppression terms. Boundary fills every
+/// axis with escaped and non-ASCII text, carries all eight obligations and the largest TOML
+/// `human`, beside a row of the same source and theme with absent axes (which sorts first).
+pub fn fmt_terms_1_golden_documents()
+-> Result<(TermsDocument, TermsDocument, TermsDocument), String> {
+    let err = |e: TermsError| e.to_string();
+    let minimal = TermsDocument::new(vec![terms_row(
+        "4.02",
+        None,
+        None,
+        "LicenseRef-us-public-domain",
+        Vec::new(),
+        1,
+    )?])
+    .map_err(err)?;
+
+    let mut typical_rows = Vec::new();
+    for theme in OvertureTheme::ALL {
+        let (licence, mut obligations) = match theme.licence() {
+            OvertureLicence::AttributionOnly => ("CDLA-Permissive-2.0", Vec::new()),
+            OvertureLicence::Odbl => (
+                "ODbL-1.0",
+                vec![LicenceObligation::ShareAlike {
+                    licence: ShareAlikeLicence::Odbl10,
+                }],
+            ),
+        };
+        obligations.push(attribution(&format!("overture:{}", theme.as_str())));
+        typical_rows.push(terms_row(
+            "4.16",
+            Some(theme.as_str()),
+            Some(ARM_D_OVERTURE_RELEASE),
+            licence,
+            obligations,
+            2,
+        )?);
+    }
+    typical_rows.push(terms_row(
+        "4.03",
+        None,
+        None,
+        "ODbL-1.0",
+        vec![
+            attribution("osm"),
+            LicenceObligation::ShareAlike {
+                licence: ShareAlikeLicence::Odbl10,
+            },
+        ],
+        2,
+    )?);
+    typical_rows.push(terms_row(
+        "1.02",
+        None,
+        None,
+        "LicenseRef-cdc-wonder-dua",
+        vec![
+            LicenceObligation::Suppression {
+                rule: "NCHS-suppress-1-9".to_owned(),
+            },
+            LicenceObligation::NoReidentification,
+        ],
+        3,
+    )?);
+    let typical = TermsDocument::new(typical_rows).map_err(err)?;
+
+    let mut full = terms_row(
+        "4.16",
+        Some("places"),
+        Some(ARM_D_OVERTURE_RELEASE),
+        "LicenseRef-boundary.v1+",
+        vec![
+            attribution("boundary"),
+            LicenceObligation::ShareAlike {
+                licence: ShareAlikeLicence::Odbl10,
+            },
+            LicenceObligation::Suppression {
+                rule: "rule with \"quotes\", a backslash \\ and \u{e9}".to_owned(),
+            },
+            LicenceObligation::NoReidentification,
+            LicenceObligation::NoRedistribution,
+            LicenceObligation::NoMarketingUse,
+            LicenceObligation::NoAiTraining,
+            LicenceObligation::AgreementTerms {
+                agreement: Digest32::blake3(b"fdcare:formats:fmt-terms-1:agreement:boundary"),
+            },
+        ],
+        u64::try_from(i64::MAX).map_err(|e| e.to_string())?,
+    )?;
+    full.provider = Some("provider \"q\" \\ r\u{e9}sum\u{e9}".to_owned());
+    full.region = Some("US-TX".to_owned());
+    let absent_axes = terms_row(
+        "4.16",
+        Some("places"),
+        None,
+        "CDLA-Permissive-2.0",
+        vec![attribution("overture:places")],
+        4,
+    )?;
+    let boundary = TermsDocument::new(vec![full, absent_axes]).map_err(err)?;
+    Ok((minimal, typical, boundary))
+}
+
+fn mutate(text: &str, from: &str, to: &str) -> Result<String, String> {
+    if text.contains(from) {
+        Ok(text.replacen(from, to, 1))
+    } else {
+        Err(format!("FMT-TERMS-1 golden mutation target {from:?} absent"))
+    }
+}
+
+/// One golden vector: `(name, kind, expect_ok, payload, note)`.
+pub type TextGoldenVector = (&'static str, &'static str, bool, String, &'static str);
+
+/// `FMT-TERMS-1`'s golden vectors: the valid ones are [`TermsDocument::to_canonical_toml`] output
+/// (and its `N-1` header form), the malformed ones that output with one defect each.
+pub fn fmt_terms_1_golden_vectors() -> Result<Vec<TextGoldenVector>, String> {
+    let (minimal, typical, boundary) = fmt_terms_1_golden_documents()?;
+    let min = minimal.to_canonical_toml();
+    let typ = typical.to_canonical_toml();
+    let bnd = boundary.to_canonical_toml();
+    let LicenceObligation::Attribution { text: osm_text } = attribution("osm") else {
+        return Err("attribution() must build an Attribution".to_owned());
+    };
+    let osm_attr = format!(
+        "{{ kind = \"Attribution\", text = \"{}\" }}",
+        osm_text.to_hex()
+    );
+    let share = "{ kind = \"ShareAlike\", licence = \"Odbl10\" }";
+    let osm_list = format!("[{osm_attr}, {share}]");
+    let (head, row) = min
+        .split_once("\n[[terms]]")
+        .ok_or_else(|| "minimal render has no [[terms]] row".to_owned())?;
+    let min_sha = minimal
+        .rows()
+        .first()
+        .map(|r| r.terms_sha256.to_hex())
+        .ok_or_else(|| "minimal document has no row".to_owned())?;
+    // Move the first row (1.02, the smallest key) to the end.
+    let (lead, rest) = typ
+        .split_once("\n[[terms]]")
+        .ok_or_else(|| "typical render has no [[terms]] row".to_owned())?;
+    let (first_row, others) = rest
+        .split_once("\n[[terms]]")
+        .ok_or_else(|| "typical render has one row".to_owned())?;
+    let reordered = format!("{lead}\n[[terms]]{others}\n[[terms]]{first_row}");
+    Ok(vec![
+        ("minimal", "minimal", true, min.clone(), "one public-domain row, no optional axis, no obligation"),
+        ("typical", "typical", true, typ.clone(), "six Overture themes of one release, OpenStreetMap and CDC WONDER"),
+        ("boundary", "boundary", true, bnd, "every axis with escaped and non-ASCII text, all eight obligations, human = i64::MAX, beside the same source and theme with absent axes"),
+        ("n_minus_1", "n_minus_1", true, minimal.to_v0_toml_for_compat_test(), "N-1 FMT-TERMS-0 header"),
+        ("malformed_unsorted_obligations", "malformed", false, mutate(&typ, &osm_list, &format!("[{share}, {osm_attr}]"))?, "obligations out of canonical order"),
+        ("malformed_duplicate_obligation", "malformed", false, mutate(&typ, &osm_list, &format!("[{osm_attr}, {osm_attr}, {share}]"))?, "the same obligation twice"),
+        ("malformed_unsorted_rows", "malformed", false, reordered, "rows out of canonical key order"),
+        ("malformed_duplicate_row_key", "malformed", false, format!("{head}\n[[terms]]{row}\n[[terms]]{row}"), "two rows for one source x theme x provider x region x release"),
+        ("malformed_unknown_key", "malformed", false, mutate(&min, "licence = ", "license = \"CC0-1.0\"\nlicence = ")?, "a key the format does not define"),
+        ("malformed_missing_key", "malformed", false, mutate(&min, &format!("terms_sha256 = \"{min_sha}\"\n"), "")?, "terms_sha256 absent"),
+        ("malformed_uppercase_hex", "malformed", false, mutate(&min, &min_sha, &min_sha.to_ascii_uppercase())?, "non-canonical uppercase hex"),
+        ("malformed_duplicate_toml_key", "malformed", false, mutate(&min, "licence = ", "licence = \"CC0-1.0\"\nlicence = ")?, "a TOML key twice"),
+        ("malformed_unknown_obligation_kind", "malformed", false, mutate(&typ, "kind = \"NoReidentification\"", "kind = \"NoReidentify\"")?, "unknown obligation kind"),
+        ("malformed_unknown_version", "malformed", false, mutate(&mutate(&min, "fdcare.terms/1", "fdcare.terms/2")?, "\"FMT-TERMS-1\"", "\"FMT-TERMS-2\"")?, "N+1 version refused"),
+    ])
+}
+
+fn toml_basic_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `FMT-TERMS-1`'s golden fixture text (the file at [`FMT_TERMS_1_GOLDEN_RELPATH`] must equal it).
+pub fn fmt_terms_1_golden_toml() -> Result<String, String> {
+    let vectors = fmt_terms_1_golden_vectors()?;
+    let schema_digest = Digest32::blake3(FMT_TERMS_1_SCHEMA_SIGNATURE.as_bytes()).to_hex();
+    let source_digest = vectors
+        .iter()
+        .find(|v| v.1 == "typical")
+        .map(|v| Digest32::blake3(v.3.as_bytes()).to_hex())
+        .ok_or_else(|| "FMT-TERMS-1 has no typical vector".to_owned())?;
+    let mut out = String::new();
+    out.push_str("# Frozen text-toml-strict format golden fixture (`golden:formats-m0`, ADR-LEDGER-03, fdc-97uu).\n");
+    out.push_str("# Generated by `cargo run -p xtask -- freeze-formats --emit-golden FMT-TERMS-1` from the real\n");
+    out.push_str("# fdcare_core::rights::terms encoder; each malformed vector is its output with one defect.\n\n");
+    out.push_str("[format]\nid = \"FMT-TERMS-1\"\nowner_section = \"§32.4\"\nowning_bead = \"BD-223\"\n");
+    out.push_str("version = 1\nn_minus_1_version = 0\nkind = \"text_toml\"\n");
+    out.push_str("decoder_crate = \"fdcare-core\"\ndecoder_module = \"fdcare_core::rights::terms\"\n");
+    out.push_str(&format!(
+        "schema_signature = {}\nschema_digest = \"{schema_digest}\"\nsource_digest = \"{source_digest}\"\nvector_count = {}\n",
+        toml_basic_string(FMT_TERMS_1_SCHEMA_SIGNATURE),
+        vectors.len()
+    ));
+    for (name, kind, expect_ok, payload, note) in &vectors {
+        let bytes = payload.as_bytes();
+        out.push_str(&format!(
+            "\n[[vector]]\nname = \"{name}\"\nkind = \"{kind}\"\nexpect_ok = {expect_ok}\nbyte_len = {}\nblake3 = \"{}\"\nhex = \"{}\"\nnote = {}\n",
+            bytes.len(),
+            Digest32::blake3(bytes).to_hex(),
+            bytes_to_hex(bytes),
+            toml_basic_string(note)
+        ));
+    }
+    Ok(out)
+}
+
+/// The golden fixture text for `format_id` from its live generator: a frozen binary bundle's
+/// `render_golden_toml`, or [`fmt_terms_1_golden_toml`].
+pub fn render_format_golden(format_id: &str) -> Result<String, String> {
+    if format_id == "FMT-TERMS-1" {
+        return fmt_terms_1_golden_toml();
+    }
+    build_all_frozen_binary_bundles()?
+        .iter()
+        .find(|b| b.format_id == format_id)
+        .map(FrozenFormatBundle::render_golden_toml)
+        .ok_or_else(|| {
+            format!("no golden generator for '{format_id}' (frozen binary formats and FMT-TERMS-1)")
+        })
+}
+
+/// `freeze-formats --emit-golden <FMT-ID>`: write `goldens/formats/<FMT-ID>.golden.toml` from its
+/// live generator when the file is absent; report it unchanged when the filed bytes are equal;
+/// refuse (exit 8) when a filed golden differs, since a frozen golden is never rewritten in place.
+fn emit_format_golden(repo_root: &Path, format_id: &str) -> (i32, String, String) {
+    let text = match render_format_golden(format_id) {
+        Ok(t) => t,
+        Err(e) => return (2, String::new(), format!("freeze-formats --emit-golden: {e}\n")),
+    };
+    let rel = format!("{FORMATS_GOLDENS_RELDIR}/{format_id}.golden.toml");
+    let path = repo_root.join(&rel);
+    let header = parse_toml(&text)
+        .ok()
+        .and_then(|d| d.get("format").and_then(TomlValue::as_table).cloned())
+        .unwrap_or_default();
+    let field = |k: &str| match header.get(k) {
+        Some(TomlValue::Str(s)) => s.clone(),
+        Some(TomlValue::Int(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let summary = format!(
+        "blake3={}, schema_digest={}, source_digest={}, vectors={}, n_minus_1_version={}",
+        Digest32::blake3(text.as_bytes()).to_hex(),
+        field("schema_digest"),
+        field("source_digest"),
+        field("vector_count"),
+        field("n_minus_1_version")
+    );
+    match fs::read_to_string(&path) {
+        Ok(filed) if filed == text => (
+            0,
+            format!("freeze-formats: unchanged {rel} ({summary})\n"),
+            String::new(),
+        ),
+        Ok(_) => (
+            8,
+            String::new(),
+            format!(
+                "formats.golden.emit_refused: {rel} is filed with different bytes; a frozen golden is never rewritten in place (a wire change is N+1 with a [[migration]])\n"
+            ),
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let written = path
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(&path, &text));
+            match written {
+                Ok(()) => (
+                    0,
+                    format!("freeze-formats: wrote {rel} ({summary})\n"),
+                    String::new(),
+                ),
+                Err(e) => (2, String::new(), format!("freeze-formats: {}: {e}\n", path.display())),
+            }
+        }
+        Err(e) => (2, String::new(), format!("freeze-formats: {}: {e}\n", path.display())),
     }
 }
 
@@ -2531,7 +2889,8 @@ fn execute_negative_defect_case(
     }
 }
 
-/// Execute `xtask freeze-formats [--check] [--strict-no-pending] [--json] [--no-fuzz] [--defect-case <case>] [--log-file <path>]`.
+/// Execute `xtask freeze-formats [--check] [--strict-no-pending] [--json] [--no-fuzz] [--defect-case <case>] [--log-file <path>]`
+/// or `xtask freeze-formats --emit-golden <FMT-ID>`.
 pub fn execute_freeze_formats_subcommand(
     args: &[String],
     repo_root: &Path,
@@ -2541,6 +2900,7 @@ pub fn execute_freeze_formats_subcommand(
     let mut run_fuzzers = true;
     let mut log_path: Option<PathBuf> = None;
     let mut defect_case: Option<String> = None;
+    let mut emit_golden: Option<String> = None;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -2558,6 +2918,17 @@ pub fn execute_freeze_formats_subcommand(
                     );
                 };
                 defect_case = Some(val.clone());
+                i += 1;
+            }
+            "--emit-golden" => {
+                let Some(val) = args.get(i + 1) else {
+                    return (
+                        2,
+                        String::new(),
+                        "missing value for --emit-golden\n".to_owned(),
+                    );
+                };
+                emit_golden = Some(val.clone());
                 i += 1;
             }
             "--log-file" => {
@@ -2579,7 +2950,7 @@ pub fn execute_freeze_formats_subcommand(
             "-h" | "--help" => {
                 return (
                     0,
-                    "Usage: xtask freeze-formats --check [--strict-no-pending] [--json] [--no-fuzz] [--defect-case <case>] [--log-file <path>]\n".to_owned(),
+                    "Usage: xtask freeze-formats --check [--strict-no-pending] [--json] [--no-fuzz] [--defect-case <case>] [--log-file <path>]\n       xtask freeze-formats --emit-golden <FMT-ID>   (writes a missing golden; never rewrites a filed one)\n".to_owned(),
                     String::new(),
                 );
             }
@@ -2594,6 +2965,9 @@ pub fn execute_freeze_formats_subcommand(
         i += 1;
     }
 
+    if let Some(format_id) = emit_golden {
+        return emit_format_golden(repo_root, &format_id);
+    }
     if let Some(case) = defect_case {
         return execute_negative_defect_case(repo_root, &case, json_mode);
     }
@@ -2768,9 +3142,9 @@ mod tests {
         let report = check_frozen_formats(&root, &opts)
             .expect("live repository must pass xtask freeze-formats --check");
         assert_eq!(report.total_formats, APPENDIX_K_FORMAT_IDS.len());
-        assert_eq!(report.frozen_binary_formats, 12);
-        assert_eq!(report.frozen_text_formats, 11);
-        assert_eq!(report.binary_fuzz_targets_verified, 12);
+        assert_eq!(report.frozen_binary_formats, 13);
+        assert_eq!(report.frozen_text_formats, 12);
+        assert_eq!(report.binary_fuzz_targets_verified, 13);
         assert!(report.scalar_fixtures_verified);
         assert_eq!(report.serde_free_binary_crates, BINARY_FORMAT_CRATES.len());
         assert_eq!(
@@ -2798,8 +3172,10 @@ mod tests {
         let strict_err = check_frozen_formats(&root, &strict_opts)
             .expect_err("--strict-no-pending must reject pending M0 formats");
         assert_eq!(strict_err.rule, "formats.pending.strict_m0_exit");
-        // BD-009 froze FMT-VINTAGE-1/FMT-CROSS-1, so it no longer owns a pending M0 format.
-        assert!(strict_err.detail.contains("BD-223"));
+        // BD-009 froze FMT-VINTAGE-1/FMT-CROSS-1 and fdc-97uu froze BD-223's FMT-LINEAGE-1 and
+        // FMT-TERMS-1, so neither bead owns a pending M0 format; BD-040 (FMT-ISSUER-MIRROR-1) does.
+        assert!(strict_err.detail.contains("BD-040"));
+        assert!(!strict_err.detail.contains("BD-223"));
         assert!(!strict_err.detail.contains("BD-009"));
     }
 
@@ -2940,7 +3316,73 @@ mod tests {
             .map(|&(id, target)| (id.to_owned(), target.to_owned()))
             .collect();
         assert_eq!(reg_pairs, live_pairs);
-        assert_eq!(reg_pairs.len(), 12);
+        assert_eq!(reg_pairs.len(), 13);
+    }
+
+    #[test]
+    fn unit_xtask_formats_terms_and_lineage_goldens_equal_their_generators() {
+        let root = repo_root();
+        let filed = fs::read_to_string(root.join(FMT_TERMS_1_GOLDEN_RELPATH))
+            .expect("FMT-TERMS-1 golden");
+        assert_eq!(
+            filed,
+            fmt_terms_1_golden_toml().expect("generate"),
+            "regenerate with `cargo run -p xtask -- freeze-formats --emit-golden FMT-TERMS-1`"
+        );
+        let lineage = fs::read_to_string(root.join("goldens/formats/FMT-LINEAGE-1.golden.toml"))
+            .expect("FMT-LINEAGE-1 golden");
+        assert_eq!(lineage, render_format_golden("FMT-LINEAGE-1").expect("render"));
+        assert!(lineage.contains("n_minus_1_version = \"none-initial-freeze\""));
+    }
+
+    #[test]
+    fn unit_xtask_formats_terms_validator_reads_n_and_gated_n_minus_1() {
+        let (minimal, typical, boundary) = fmt_terms_1_golden_documents().expect("documents");
+        for doc in [&minimal, &typical, &boundary] {
+            let text = doc.to_canonical_toml();
+            assert_eq!(validate_text_format_payload("FMT-TERMS-1", &text, false), Ok(false));
+            assert_eq!(TermsDocument::decode_canonical(&text).as_ref(), Ok(doc));
+        }
+        let v0 = minimal.to_v0_toml_for_compat_test();
+        assert_eq!(validate_text_format_payload("FMT-TERMS-1", &v0, true), Ok(true));
+        assert!(validate_text_format_payload("FMT-TERMS-1", &v0, false).is_err());
+        let vectors = fmt_terms_1_golden_vectors().expect("vectors");
+        let mut malformed = 0usize;
+        for (name, _kind, expect_ok, payload, _note) in &vectors {
+            let res = validate_text_format_payload("FMT-TERMS-1", payload, true);
+            assert_eq!(res.is_ok(), *expect_ok, "{name}: {res:?}");
+            malformed += usize::from(!expect_ok);
+        }
+        assert_eq!(malformed, 10);
+    }
+
+    #[test]
+    fn unit_xtask_formats_emit_golden_writes_absent_and_never_rewrites() {
+        let sb = make_temp_sandbox("emit-golden");
+        let args = |id: &str| vec!["--emit-golden".to_owned(), id.to_owned()];
+        for id in ["FMT-TERMS-1", "FMT-LINEAGE-1"] {
+            let (code, out, err) = execute_freeze_formats_subcommand(&args(id), &sb);
+            assert_eq!(code, 0, "{err}");
+            let wrote = format!("freeze-formats: wrote goldens/formats/{id}.golden.toml (blake3=");
+            assert!(out.starts_with(&wrote), "{out}");
+            let path = sb.join(format!("goldens/formats/{id}.golden.toml"));
+            let written = fs::read_to_string(&path).expect("written golden");
+            assert_eq!(written, render_format_golden(id).expect("render"));
+            let (code, out, _) = execute_freeze_formats_subcommand(&args(id), &sb);
+            assert_eq!(code, 0);
+            assert!(out.starts_with("freeze-formats: unchanged "), "{out}");
+            let tampered = written.replacen("hex = \"", "hex = \"00", 1);
+            fs::write(&path, &tampered).expect("tamper");
+            let (code, _, err) = execute_freeze_formats_subcommand(&args(id), &sb);
+            assert_eq!(code, 8);
+            assert!(err.starts_with("formats.golden.emit_refused:"), "{err}");
+            assert_eq!(fs::read_to_string(&path).expect("kept"), tampered);
+        }
+        let (code, _, err) = execute_freeze_formats_subcommand(&args("FMT-ATLAS-2"), &sb);
+        assert_eq!(code, 2);
+        assert!(err.contains("no golden generator for 'FMT-ATLAS-2'"), "{err}");
+        let (code, _, err) = execute_freeze_formats_subcommand(&["--emit-golden".to_owned()], &sb);
+        assert_eq!((code, err.as_str()), (2, "missing value for --emit-golden\n"));
     }
 
     #[test]

@@ -212,6 +212,16 @@
       `RulingPending`), `guard_266_lineage(LineageArtifact)` (`G-LINEAGE`), `guard_267_public_use(PublicUse)`
       (`G-LINEAGE-BUNDLE`, `OdblReleaseBundle`), `route_overture(rows, theme, release, shape)` (`OvertureTheme`,
       `OvertureTermsRow`), arm D: `arm_d_fixtures`, `arm_d_record`, `evaluate_arm_d()` -> `ArmDReport`.
+    - `FMT-LINEAGE-1` codec (fdc-97uu; frozen at version 1, which has no `N-1` version; `Exact`):
+      `FMT_LINEAGE_1_DOMAIN`, `FMT_LINEAGE_1_VERSION`, `InputRole::from_tag`, `OdblClass::decode_canonical`,
+      `LineageNode::to_canonical_bytes`, `LineageNode::decode_canonical` (the exact inverse of `encode_canonical`),
+      `LineageDecodeError` (truncation, a bad or other-version domain, an input count the remaining bytes cannot
+      hold, refused before allocation, an unknown role or class tag, trailing bytes).
+    - `rights::terms` (fdc-97uu; `FMT-TERMS-1` frozen at version 1 with an `N-1` header reader; pure,
+      `BitwisePortable` text): `TermsRow` (plan §32.4), `TermsDocument` (`new`, `rows`, `to_canonical_toml`,
+      `to_v0_toml_for_compat_test`, `decode_canonical`, `decode_with_compat`), `TermsWireVersion`, `TermsError`,
+      `FMT_TERMS_1_SCHEMA`, `FMT_TERMS_1_FORMAT`, `FMT_TERMS_0_SCHEMA`, `FMT_TERMS_0_FORMAT`,
+      `FMT_TERMS_1_SCHEMA_SIGNATURE`, `MAX_TERMS_FIELD_LEN`; strict decode over `registry::parse_toml`.
 - **Remaining shell modules (populated by later M0 beads):** none in `rights`. (`lift` L-01..L-04 by BD-012/BD-022;
   `units` and `money` by BD-025; `refusal` by BD-028; `units::constants` and `MmwrWeek` by BD-030.)
 - **Determinism class:** `Exact` / `BitwisePortable` for all S0 pure types and lifts (ADR-DET-01); zero clock/entropy reads.
@@ -270,6 +280,11 @@
   label (`ShareAlike`) and never placed in `L-CORE` (`266`); its public use, or that of a Produced Work from it,
   needs the complete FMT-RELEASE-1 bundle for the same database (`267`); an Overture theme x release without an
   admitted FMT-TERMS-1 row is held (`260`).
+- **FMT-LINEAGE-1 / FMT-TERMS-1 codecs (fdc-97uu):** each decoder is the exact inverse of its encoder (an accepted
+  lineage byte string re-encodes to itself; a decoded terms document re-renders to its canonical text). Lineage
+  inputs are positional, so order and repetition are part of the content address and are never normalized; terms
+  obligations and rows are sets in canonical order, so unsorted or repeated entries are refused, as are unknown or
+  missing keys, non-lowercase hex and the `N-1` header unless the caller accepts it.
 - **Layer invariant (§30.5):** `fdcare-core` has zero Cargo dependencies (`unit:xtask::workspace`, GATE-LAYER-01).
 - **Pin policy P-5:** No `#![feature(...)]` attributes.
 

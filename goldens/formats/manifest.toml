@@ -5,7 +5,7 @@ schema = "fdcare.formats_manifest/1"
 format = "golden:formats-m0"
 owner = "§12.4"
 milestone = "M0"
-digest = "7322679f49c34944e4ef9e6ad6b59b08bbb278c62ed75b9c3357482a26dbe6c5"
+digest = "8ce470aba1b8c03167084d8d7ea655cd56c095f2e0011d7edc4fad5d1eb1a7b6"
 
 [[golden]]
 format_id = "FMT-LEDGER-1"
@@ -128,6 +128,16 @@ vector_count = 10
 fuzz_target = "fuzz:fmt-supp-cell-1"
 
 [[golden]]
+format_id = "FMT-LINEAGE-1"
+kind = "binary"
+path = "goldens/formats/FMT-LINEAGE-1.golden.toml"
+blake3 = "99f52b74c4d951cbd7991d97c57c9b720d8967458bf72269eacdda213fb496d7"
+schema_digest = "53a4f222221a160f54bb6e9cbd7f4e1525e53693e72254fa62094d740f6f86da"
+source_digest = "8fc2be88f02f09b1f5c6f32b7ed44b67b7cc13c4c575e0a539b4db86073f2420"
+vector_count = 13
+fuzz_target = "fuzz:fmt-lineage-1"
+
+[[golden]]
 format_id = "FMT-STACK-1"
 kind = "text_toml"
 path = "goldens/formats/FMT-STACK-1.golden.toml"
@@ -206,3 +216,11 @@ path = "goldens/formats/FMT-EVIDBUNDLE-1.golden.toml"
 blake3 = "b7cdc4ed63f60c3ab1bf5937a19ff9546ad78137047dc1ede5445d3ffe952e07"
 schema_digest = "94d5c364d0c5ed762a92873e7e4741ed8a8161d23fe0dcd93b2cee1740172e5c"
 source_digest = "3f29e5507ab0dcf439651a3fca81abbd3e8f51f48052ebe147f926e18f1e5f60"
+
+[[golden]]
+format_id = "FMT-TERMS-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-TERMS-1.golden.toml"
+blake3 = "9ad045c1aad6e22b757fdb12e0882499b772826dea19ed2d921c484008d7682b"
+schema_digest = "9a524a27db4aec3451645862461b197f8b2dbd97c23f6f24779f5b817d7ba7b0"
+source_digest = "71585d72701586c354a353f5c4e13ebe07ad2c0c852785a7cc6aef7f5b6a20ab"

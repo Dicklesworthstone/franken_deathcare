@@ -1,0 +1,134 @@
+# Frozen format golden fixture (`golden:formats-m0`, ADR-LEDGER-03, BD-034).
+# Generated from the real encoder. Never edit bytes in place; a wire change requires N+1 + migration.
+
+[format]
+id = "FMT-LINEAGE-1"
+owner_section = "§32.4"
+owning_bead = "BD-223"
+version = 1
+n_minus_1_version = "none-initial-freeze"
+kind = "binary"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights"
+fuzz_target = "fuzz:fmt-lineage-1"
+schema_signature = "LineageNode(domain=fdcare:lineage-node:v1+NUL,count:u64le<=remaining/33,inputs=(digest:32,role:u8 0..=7)*count positional,transform:32,odbl:u8 0..=4,ProducedWork+from:32;no trailing bytes)"
+schema_digest = "53a4f222221a160f54bb6e9cbd7f4e1525e53693e72254fa62094d740f6f86da"
+source_digest = "8fc2be88f02f09b1f5c6f32b7ed44b67b7cc13c4c575e0a539b4db86073f2420"
+vector_count = 13
+
+[[vector]]
+name = "minimal"
+kind = "minimal"
+expect_ok = true
+byte_len = 64
+blake3 = "0267df9d70bd2397aa4b1b2f605f8ea67979f5c9aeca4bf48e82ad941a110a3b"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000000000000000000d4f43076196e000faaa514a620dc6dbc9f84bbf3f2675c02ec1d956e51730d2500"
+note = "no inputs, NotDerived"
+
+[[vector]]
+name = "typical"
+kind = "typical"
+expect_ok = true
+byte_len = 130
+blake3 = "300df0db68d7ca64144d90c6c8e92820df44594dc29cabdc7cd1dd072f088447"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000200000000000000239969f24f14b37a2c62d3eeda3cc5bc06478d50501376ee5e327e468e0f9c9a04f83ee938ea92ae5e54ca8cf8c7841d7609f4c90fe0cbb2ed68e0a48e95beedea0307ec9c7761d4035c0b3d262dae34e3e646c12e81bf1588d0eccd79b174b15cb602"
+note = "arm-D DerivativeDatabase: NSD ValueSource + OSM CoordinateCorrection"
+
+[[vector]]
+name = "typical_produced_work"
+kind = "typical"
+expect_ok = true
+byte_len = 129
+blake3 = "ff35c611243633a7c77ed3510595ba70ef53379d186dd326fe2067dc6416e0b8"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000100000000000000300df0db68d7ca64144d90c6c8e92820df44594dc29cabdc7cd1dd072f08844707adff457922c531ef97d3fdcc82c759e5eb8754f88313ac3864d79120921ca6e803300df0db68d7ca64144d90c6c8e92820df44594dc29cabdc7cd1dd072f088447"
+note = "arm-D public map: ProducedWork rendered from the DerivativeDatabase"
+
+[[vector]]
+name = "boundary"
+kind = "boundary"
+expect_ok = true
+byte_len = 393
+blake3 = "bae2d76cc0c54591c31d3024bd5c93b17e6bb2c5336d471db3bd113c6d64365d"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000900000000000000ab69418956e33f3b5360f85ae3203daa5cd38b7990ab4357aa7252084f26dce800eb5970280132d6345e9e7ecdd3f03496caa3642ec86f121f15c07937c162c9bc01b0f92581618acc51d772a9e879ec8d1b2c5cfab205c37d394f58361e3fc4b38c02318d9951d794670d9d795f77237b352373e1df520736d5faf476c1c3010c75d603e4c82a4e8ff13fcd4f470b287fdf12a59118e6676ab4be54a040e680aa0d5f6304c65718dfc2d478a0e0f06641183c171890b092e16246ef1711bcd5cfca3fe75205f1965aa15c8ce3993fed0b29baa34df53241b8e147ca658ae368259d0e5f75a90645077e4ec98f5f5d010641c9026411f11d288b3dc0f964a1f2ddee0d191e5a3b07ab69418956e33f3b5360f85ae3203daa5cd38b7990ab4357aa7252084f26dce8001cd22343f5a08267436bca219d7a233a7eca66c777571a716a53e68e720c858103300df0db68d7ca64144d90c6c8e92820df44594dc29cabdc7cd1dd072f088447"
+note = "all 8 roles in tag order plus a repeated positional input, ProducedWork"
+
+[[vector]]
+name = "malformed_bad_magic"
+kind = "malformed"
+expect_ok = false
+byte_len = 130
+blake3 = "93ddcfd1119a701d0c01a2dfa4888f41fa99ff40b8280bbf6593778702516987"
+hex = "4241442172653a6c696e656167652d6e6f64653a7631000200000000000000239969f24f14b37a2c62d3eeda3cc5bc06478d50501376ee5e327e468e0f9c9a04f83ee938ea92ae5e54ca8cf8c7841d7609f4c90fe0cbb2ed68e0a48e95beedea0307ec9c7761d4035c0b3d262dae34e3e646c12e81bf1588d0eccd79b174b15cb602"
+note = "bad domain prefix"
+
+[[vector]]
+name = "malformed_unknown_version"
+kind = "malformed"
+expect_ok = false
+byte_len = 130
+blake3 = "7633c9c3482d184d7d47fafcb29ec74e1b6bbce4c8ca3e2031034b19ee249d7a"
+hex = "6664636172653a6c696e656167652d6e6f64653a7632000200000000000000239969f24f14b37a2c62d3eeda3cc5bc06478d50501376ee5e327e468e0f9c9a04f83ee938ea92ae5e54ca8cf8c7841d7609f4c90fe0cbb2ed68e0a48e95beedea0307ec9c7761d4035c0b3d262dae34e3e646c12e81bf1588d0eccd79b174b15cb602"
+note = "unknown version N+1 (lineage-node:v2 domain)"
+
+[[vector]]
+name = "malformed_truncated"
+kind = "malformed"
+expect_ok = false
+byte_len = 51
+blake3 = "550d2c31eaf88959f079f53a5dd176dc37dbd31c7ec3617f02f9b58bd67c4c96"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000200000000000000239969f24f14b37a2c62d3eeda3cc5bc06478d50"
+note = "truncated inside the first input digest"
+
+[[vector]]
+name = "malformed_trailing_byte"
+kind = "malformed"
+expect_ok = false
+byte_len = 131
+blake3 = "c7a1b46c4c37e7978cfaf65fded145a461d6b78bbf5fca9556369c8effe240db"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000200000000000000239969f24f14b37a2c62d3eeda3cc5bc06478d50501376ee5e327e468e0f9c9a04f83ee938ea92ae5e54ca8cf8c7841d7609f4c90fe0cbb2ed68e0a48e95beedea0307ec9c7761d4035c0b3d262dae34e3e646c12e81bf1588d0eccd79b174b15cb60200"
+note = "trailing byte"
+
+[[vector]]
+name = "malformed_single_byte_flip_role"
+kind = "malformed"
+expect_ok = false
+byte_len = 130
+blake3 = "1faa52a5cc67c1c7b8177de07211d4c2416537648bacd6f7b40850c6f6259634"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000200000000000000239969f24f14b37a2c62d3eeda3cc5bc06478d50501376ee5e327e468e0f9c9a08f83ee938ea92ae5e54ca8cf8c7841d7609f4c90fe0cbb2ed68e0a48e95beedea0307ec9c7761d4035c0b3d262dae34e3e646c12e81bf1588d0eccd79b174b15cb602"
+note = "unknown InputRole tag 8"
+
+[[vector]]
+name = "malformed_single_byte_flip_class"
+kind = "malformed"
+expect_ok = false
+byte_len = 130
+blake3 = "4c33492f00f7e6f6577ddd047058c59a936f73b0611880e08c67580a13c591c9"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000200000000000000239969f24f14b37a2c62d3eeda3cc5bc06478d50501376ee5e327e468e0f9c9a04f83ee938ea92ae5e54ca8cf8c7841d7609f4c90fe0cbb2ed68e0a48e95beedea0307ec9c7761d4035c0b3d262dae34e3e646c12e81bf1588d0eccd79b174b15cb605"
+note = "unknown OdblClass tag 5"
+
+[[vector]]
+name = "malformed_count_bomb"
+kind = "malformed"
+expect_ok = false
+byte_len = 130
+blake3 = "d2c8fe2030df090028f465bb38af19c26f5c0b46a559d38a192e9dddbcb73cba"
+hex = "6664636172653a6c696e656167652d6e6f64653a763100ffffffffffffffff239969f24f14b37a2c62d3eeda3cc5bc06478d50501376ee5e327e468e0f9c9a04f83ee938ea92ae5e54ca8cf8c7841d7609f4c90fe0cbb2ed68e0a48e95beedea0307ec9c7761d4035c0b3d262dae34e3e646c12e81bf1588d0eccd79b174b15cb602"
+note = "u64::MAX input count refused before allocation"
+
+[[vector]]
+name = "malformed_count_overstated"
+kind = "malformed"
+expect_ok = false
+byte_len = 130
+blake3 = "c2bd12d385bb79c7d056243d7b897d1723f69957242604eebcf1b2792e5ce37e"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000300000000000000239969f24f14b37a2c62d3eeda3cc5bc06478d50501376ee5e327e468e0f9c9a04f83ee938ea92ae5e54ca8cf8c7841d7609f4c90fe0cbb2ed68e0a48e95beedea0307ec9c7761d4035c0b3d262dae34e3e646c12e81bf1588d0eccd79b174b15cb602"
+note = "3 inputs declared, bytes hold 2"
+
+[[vector]]
+name = "malformed_truncated_produced_work"
+kind = "malformed"
+expect_ok = false
+byte_len = 128
+blake3 = "850f76611eb00d9d159f0a41b4deada6a1917e68942d15328256115a089a69e7"
+hex = "6664636172653a6c696e656167652d6e6f64653a7631000100000000000000300df0db68d7ca64144d90c6c8e92820df44594dc29cabdc7cd1dd072f08844707adff457922c531ef97d3fdcc82c759e5eb8754f88313ac3864d79120921ca6e803300df0db68d7ca64144d90c6c8e92820df44594dc29cabdc7cd1dd072f0884"
+note = "ProducedWork source digest one byte short"

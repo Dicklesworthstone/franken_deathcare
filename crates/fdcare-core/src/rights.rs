@@ -10,7 +10,9 @@
 //! `storage_lane(label, shape)`, the lane × sink guard functions (one condition, one code) and the
 //! GATE-DATA-01 arm-A evaluator. BD-223 adds [`label_classes`] (App. F.2's twelve label classes,
 //! arms B and C) and [`lineage`] (FMT-LINEAGE-1 classification, `266`/`267`, Overture routing,
-//! arm D); still pure functions, no I/O.
+//! arm D); still pure functions, no I/O. fdc-97uu freezes the two §32.4 formats these types carry:
+//! [`LineageNode::decode_canonical`] is the `FMT-LINEAGE-1` binary decoder next to its encoder, and
+//! [`terms`] is the `FMT-TERMS-1` strict-TOML `TermsRow` codec.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -27,6 +29,7 @@ pub mod label_classes;
 pub mod lineage;
 pub mod vintage;
 pub mod source_manifest;
+pub mod terms;
 
 pub use firewall::{
     DistributionPolicy, FirewallRefusal, FirewallVerdict, Flow, FlowCheck, LaneLabel, Sensitivity,
@@ -794,6 +797,22 @@ impl InputRole {
     pub const fn tag(self) -> u8 {
         self as u8
     }
+
+    /// The role a canonical tag names; `None` for a tag outside `0..=7`.
+    #[must_use]
+    pub const fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            0 => Some(Self::Selection),
+            1 => Some(Self::Deduplication),
+            2 => Some(Self::EntityMatch),
+            3 => Some(Self::CoordinateCorrection),
+            4 => Some(Self::ValueSource),
+            5 => Some(Self::Routing),
+            6 => Some(Self::KeyOnlyJoin),
+            7 => Some(Self::Rendering),
+            _ => None,
+        }
+    }
 }
 
 /// ODbL 1.0 derivation classification recorded in `LineageNode` (plan §32.4, `ADR-DATA-07`).
@@ -832,9 +851,101 @@ impl OdblClass {
             Self::RulingPending => out.push(4),
         }
     }
+
+    /// Read one canonical class (tag, plus the 32-byte source digest for `ProducedWork`) and return
+    /// it with the bytes after it.
+    pub fn decode_canonical(input: &[u8]) -> Result<(Self, &[u8]), LineageDecodeError> {
+        let (&tag, rest) = input
+            .split_first()
+            .ok_or(LineageDecodeError::Truncated { field: "odbl class" })?;
+        match tag {
+            0 => Ok((Self::NotDerived, rest)),
+            1 => Ok((Self::CollectiveComponent, rest)),
+            2 => Ok((Self::DerivativeDatabase, rest)),
+            3 => {
+                let (from, rest) = take_digest(rest, "produced-work source")?;
+                Ok((Self::ProducedWork { from }, rest))
+            }
+            4 => Ok((Self::RulingPending, rest)),
+            _ => Err(LineageDecodeError::BadOdblTag { tag }),
+        }
+    }
+}
+
+/// Domain prefix of canonical `FMT-LINEAGE-1` node bytes (version 1, the frozen version).
+pub const FMT_LINEAGE_1_DOMAIN: &[u8] = b"fdcare:lineage-node:v1\0";
+
+/// The frozen `FMT-LINEAGE-1` version.
+pub const FMT_LINEAGE_1_VERSION: u16 = 1;
+
+/// Domain stem shared by every `FMT-LINEAGE-*` version (`fdcare:lineage-node:v<N>\0`).
+const FMT_LINEAGE_DOMAIN_STEM: &[u8] = b"fdcare:lineage-node:v";
+
+/// Bytes per encoded input: a 32-byte digest and a 1-byte role tag.
+const LINEAGE_INPUT_LEN: usize = 33;
+
+/// Fewest bytes after the inputs: the 32-byte transform and the 1-byte class tag.
+const LINEAGE_TRAILER_MIN_LEN: usize = 33;
+
+/// Why bytes were refused as a canonical `FMT-LINEAGE-1` node ([`LineageNode::decode_canonical`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LineageDecodeError {
+    /// The input ends inside the named field.
+    Truncated { field: &'static str },
+    /// The input does not start with the `fdcare:lineage-node:` domain.
+    BadDomain,
+    /// A `fdcare:lineage-node:v<N>` domain other than the frozen `v1` (an N+1 or unknown version).
+    UnsupportedVersion,
+    /// The declared input count needs more bytes than remain; refused before anything is allocated.
+    InputCountExceedsInput { declared: u64, max: u64 },
+    /// An input role tag outside `0..=7`.
+    BadRoleTag { index: usize, tag: u8 },
+    /// An `OdblClass` tag outside `0..=4`.
+    BadOdblTag { tag: u8 },
+    /// Bytes remain after the class.
+    TrailingBytes { count: usize },
+}
+
+impl fmt::Display for LineageDecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Truncated { field } => write!(f, "FMT-LINEAGE-1 truncated in {field}"),
+            Self::BadDomain => f.write_str("FMT-LINEAGE-1 bad domain (expected fdcare:lineage-node:v1)"),
+            Self::UnsupportedVersion => {
+                f.write_str("FMT-LINEAGE-1 unsupported version domain (only v1 is frozen)")
+            }
+            Self::InputCountExceedsInput { declared, max } => write!(
+                f,
+                "FMT-LINEAGE-1 declares {declared} inputs but the remaining bytes hold at most {max}; refused before allocation"
+            ),
+            Self::BadRoleTag { index, tag } => {
+                write!(f, "FMT-LINEAGE-1 input {index} has unknown role tag {tag}")
+            }
+            Self::BadOdblTag { tag } => write!(f, "FMT-LINEAGE-1 unknown OdblClass tag {tag}"),
+            Self::TrailingBytes { count } => {
+                write!(f, "FMT-LINEAGE-1 has {count} trailing byte(s) after the node")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LineageDecodeError {}
+
+fn take_digest<'a>(
+    input: &'a [u8],
+    field: &'static str,
+) -> Result<(Digest32, &'a [u8]), LineageDecodeError> {
+    let Some((head, rest)) = input.split_first_chunk::<32>() else {
+        return Err(LineageDecodeError::Truncated { field });
+    };
+    Ok((Digest32::from_bytes(*head), rest))
 }
 
 /// Content-addressed lineage node (`FMT-LINEAGE-1`, plan §32.4, `INV-DATA-10`).
+///
+/// `inputs` is an ordered sequence, not a set: adapter profiles bind each role to a position and
+/// `ingest_crossing_lineage_digest` binds ordered manifest references, so order and repetition are
+/// part of the content address and the codec never reorders or deduplicates them.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct LineageNode {
     pub inputs: Vec<(Digest32, InputRole)>,
@@ -843,9 +954,10 @@ pub struct LineageNode {
 }
 
 impl LineageNode {
-    /// Append canonical binary representation (domain-separated for `FMT-LINEAGE-1`).
+    /// Append canonical binary representation (domain-separated for `FMT-LINEAGE-1`):
+    /// `domain || count:u64le || (digest:32 || role:u8)*count || transform:32 || class`.
     pub fn encode_canonical(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(b"fdcare:lineage-node:v1\0");
+        out.extend_from_slice(FMT_LINEAGE_1_DOMAIN);
         out.extend_from_slice(&(self.inputs.len() as u64).to_le_bytes());
         for (digest, role) in &self.inputs {
             out.extend_from_slice(digest.as_bytes());
@@ -853,6 +965,69 @@ impl LineageNode {
         }
         out.extend_from_slice(self.transform.as_bytes());
         self.odbl.encode_canonical(out);
+    }
+
+    /// The canonical `FMT-LINEAGE-1` bytes of this node.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        let mut buf = Vec::with_capacity(
+            FMT_LINEAGE_1_DOMAIN.len() + 8 + self.inputs.len() * LINEAGE_INPUT_LEN + 65,
+        );
+        self.encode_canonical(&mut buf);
+        buf
+    }
+
+    /// Decode one whole canonical `FMT-LINEAGE-1` node, the exact inverse of
+    /// [`encode_canonical`](Self::encode_canonical): every accepted input re-encodes to itself.
+    ///
+    /// Refuses a missing or other-version domain, truncation, an input count the remaining bytes
+    /// cannot hold (checked before the input vector is allocated), unknown role or class tags and
+    /// trailing bytes.
+    pub fn decode_canonical(input: &[u8]) -> Result<Self, LineageDecodeError> {
+        let Some(rest) = input.strip_prefix(FMT_LINEAGE_1_DOMAIN) else {
+            if FMT_LINEAGE_1_DOMAIN.starts_with(input) {
+                return Err(LineageDecodeError::Truncated { field: "domain" });
+            }
+            if input.starts_with(FMT_LINEAGE_DOMAIN_STEM) {
+                return Err(LineageDecodeError::UnsupportedVersion);
+            }
+            return Err(LineageDecodeError::BadDomain);
+        };
+        let Some((count_bytes, rest)) = rest.split_first_chunk::<8>() else {
+            return Err(LineageDecodeError::Truncated {
+                field: "input count",
+            });
+        };
+        let declared = u64::from_le_bytes(*count_bytes);
+        let max_inputs = rest.len().saturating_sub(LINEAGE_TRAILER_MIN_LEN) / LINEAGE_INPUT_LEN;
+        let max = u64::try_from(max_inputs).unwrap_or(u64::MAX);
+        if declared > max {
+            return Err(LineageDecodeError::InputCountExceedsInput { declared, max });
+        }
+        // `declared <= max_inputs`, so it fits in usize and the reservation is bounded by the input.
+        let count = usize::try_from(declared).unwrap_or(max_inputs);
+        let mut inputs = Vec::with_capacity(count);
+        let mut rest = rest;
+        for index in 0..count {
+            let (digest, after_digest) = take_digest(rest, "input digest")?;
+            let (&tag, after_role) = after_digest
+                .split_first()
+                .ok_or(LineageDecodeError::Truncated { field: "input role" })?;
+            let role =
+                InputRole::from_tag(tag).ok_or(LineageDecodeError::BadRoleTag { index, tag })?;
+            inputs.push((digest, role));
+            rest = after_role;
+        }
+        let (transform, rest) = take_digest(rest, "transform")?;
+        let (odbl, rest) = OdblClass::decode_canonical(rest)?;
+        if !rest.is_empty() {
+            return Err(LineageDecodeError::TrailingBytes { count: rest.len() });
+        }
+        Ok(Self {
+            inputs,
+            transform,
+            odbl,
+        })
     }
 
     /// Compute canonical BLAKE3 content digest of this lineage node.
@@ -1336,5 +1511,196 @@ mod tests {
             policy: PolicyRef::mint("pol-t3-excluded").expect("valid policy ref"),
         };
         assert_eq!(forbidden.as_str(), "Forbidden");
+    }
+
+    fn lineage_samples() -> Vec<LineageNode> {
+        let d = |tag: &str| Digest32::blake3(tag.as_bytes());
+        let all_roles: Vec<(Digest32, InputRole)> = (0u8..8)
+            .map(|t| {
+                (
+                    d(&format!("role-{t}")),
+                    InputRole::from_tag(t).expect("tag in range"),
+                )
+            })
+            .collect();
+        vec![
+            LineageNode {
+                inputs: Vec::new(),
+                transform: d("xform-empty"),
+                odbl: OdblClass::NotDerived,
+            },
+            LineageNode {
+                inputs: vec![
+                    (d("nsd"), InputRole::ValueSource),
+                    (d("osm"), InputRole::CoordinateCorrection),
+                ],
+                transform: d("xform-fill"),
+                odbl: OdblClass::DerivativeDatabase,
+            },
+            LineageNode {
+                inputs: all_roles,
+                transform: d("xform-all-roles"),
+                odbl: OdblClass::ProducedWork { from: d("db") },
+            },
+            // Order and repetition are content: the same pair twice, out of digest order.
+            LineageNode {
+                inputs: vec![
+                    (d("z"), InputRole::Selection),
+                    (d("a"), InputRole::Selection),
+                    (d("z"), InputRole::Selection),
+                ],
+                transform: d("xform-positional"),
+                odbl: OdblClass::RulingPending,
+            },
+            LineageNode {
+                inputs: vec![(d("keys"), InputRole::KeyOnlyJoin)],
+                transform: d("xform-join"),
+                odbl: OdblClass::CollectiveComponent,
+            },
+        ]
+    }
+
+    #[test]
+    fn fmt_lineage_1_round_trips_every_role_and_class_and_keeps_order() {
+        for node in lineage_samples() {
+            let bytes = node.to_canonical_bytes();
+            let mut via_append = Vec::new();
+            node.encode_canonical(&mut via_append);
+            assert_eq!(bytes, via_append);
+            assert!(bytes.starts_with(FMT_LINEAGE_1_DOMAIN));
+            let decoded = LineageNode::decode_canonical(&bytes).expect("canonical node decodes");
+            assert_eq!(decoded, node);
+            assert_eq!(decoded.to_canonical_bytes(), bytes);
+            assert_eq!(decoded.digest(), node.digest());
+            assert_eq!(Digest32::blake3(&bytes), node.digest());
+        }
+        for t in 0u8..=255 {
+            match InputRole::from_tag(t) {
+                Some(role) => assert_eq!(role.tag(), t),
+                None => assert!(t > 7),
+            }
+        }
+    }
+
+    #[test]
+    fn fmt_lineage_1_refuses_domain_version_truncation_tags_and_trailing_bytes() {
+        let nodes = lineage_samples();
+        let two = nodes[1].to_canonical_bytes();
+        let produced = nodes[2].to_canonical_bytes();
+        let empty = nodes[0].to_canonical_bytes();
+        let head = FMT_LINEAGE_1_DOMAIN.len();
+
+        let mut bad_domain = two.clone();
+        bad_domain[..6].copy_from_slice(b"NOPE!!");
+        assert_eq!(
+            LineageNode::decode_canonical(&bad_domain),
+            Err(LineageDecodeError::BadDomain)
+        );
+        let mut v2 = b"fdcare:lineage-node:v2\0".to_vec();
+        v2.extend_from_slice(&two[head..]);
+        assert_eq!(
+            LineageNode::decode_canonical(&v2),
+            Err(LineageDecodeError::UnsupportedVersion)
+        );
+        let mut v10 = b"fdcare:lineage-node:v10\0".to_vec();
+        v10.extend_from_slice(&two[head..]);
+        assert_eq!(
+            LineageNode::decode_canonical(&v10),
+            Err(LineageDecodeError::UnsupportedVersion)
+        );
+        assert_eq!(
+            LineageNode::decode_canonical(&[]),
+            Err(LineageDecodeError::Truncated { field: "domain" })
+        );
+        assert_eq!(
+            LineageNode::decode_canonical(&two[..head - 1]),
+            Err(LineageDecodeError::Truncated { field: "domain" })
+        );
+        assert_eq!(
+            LineageNode::decode_canonical(&two[..head + 4]),
+            Err(LineageDecodeError::Truncated {
+                field: "input count"
+            })
+        );
+        // Every strict prefix past the count is refused (count check or a truncated field).
+        for cut in head + 8..two.len() {
+            assert!(LineageNode::decode_canonical(&two[..cut]).is_err(), "cut {cut}");
+        }
+        assert_eq!(
+            LineageNode::decode_canonical(&produced[..produced.len() - 1]),
+            Err(LineageDecodeError::Truncated {
+                field: "produced-work source"
+            })
+        );
+
+        let mut trailing = two.clone();
+        trailing.push(0);
+        assert_eq!(
+            LineageNode::decode_canonical(&trailing),
+            Err(LineageDecodeError::TrailingBytes { count: 1 })
+        );
+
+        let mut bad_role = two.clone();
+        bad_role[head + 8 + 32] = 8;
+        assert_eq!(
+            LineageNode::decode_canonical(&bad_role),
+            Err(LineageDecodeError::BadRoleTag { index: 0, tag: 8 })
+        );
+        let mut bad_class = empty.clone();
+        let last = bad_class.len() - 1;
+        bad_class[last] = 5;
+        assert_eq!(
+            LineageNode::decode_canonical(&bad_class),
+            Err(LineageDecodeError::BadOdblTag { tag: 5 })
+        );
+    }
+
+    #[test]
+    fn fmt_lineage_1_refuses_oversized_counts_before_allocation() {
+        let empty = lineage_samples()[0].to_canonical_bytes();
+        let head = FMT_LINEAGE_1_DOMAIN.len();
+        for declared in [1u64, 2, 1 << 32, u64::MAX / 33, u64::MAX] {
+            let mut bomb = empty.clone();
+            bomb[head..head + 8].copy_from_slice(&declared.to_le_bytes());
+            assert_eq!(
+                LineageNode::decode_canonical(&bomb),
+                Err(LineageDecodeError::InputCountExceedsInput { declared, max: 0 }),
+                "declared {declared}"
+            );
+        }
+        // One more input than the bytes hold is refused with the exact capacity.
+        let two = lineage_samples()[1].to_canonical_bytes();
+        let mut overstated = two.clone();
+        overstated[head..head + 8].copy_from_slice(&3u64.to_le_bytes());
+        assert_eq!(
+            LineageNode::decode_canonical(&overstated),
+            Err(LineageDecodeError::InputCountExceedsInput {
+                declared: 3,
+                max: 2
+            })
+        );
+    }
+
+    #[test]
+    fn fmt_lineage_1_every_single_bit_flip_is_refused_or_reencodes_identically() {
+        // Exhaustive over one node of every class: an accepted mutant must be the canonical
+        // encoding of what it decodes to (no second encoding of any node is accepted).
+        for node in lineage_samples() {
+            let bytes = node.to_canonical_bytes();
+            for pos in 0..bytes.len() {
+                for bit in 0..8 {
+                    let mut m = bytes.clone();
+                    m[pos] ^= 1 << bit;
+                    if let Ok(decoded) = LineageNode::decode_canonical(&m) {
+                        assert_eq!(decoded.to_canonical_bytes(), m, "pos {pos} bit {bit}");
+                    }
+                }
+            }
+            for extra in 1..=40usize {
+                let mut longer = bytes.clone();
+                longer.extend(std::iter::repeat_n(0xA5u8, extra));
+                assert!(LineageNode::decode_canonical(&longer).is_err());
+            }
+        }
     }
 }

@@ -229,10 +229,12 @@
       `Certificate::encode_canonical`, `to_canonical_bytes`, `to_v0_bytes_for_compat_test`, `decode_canonical`
       (bounded allocation verified before `Vec::with_capacity`, sorted unique kernels), `certificate_digest`.
   - `fdcare-ledger::formats` (`BD-034`, `golden:formats-m0`, `ADR-LEDGER-03`, `ADR-LEDGER-09`, sans-I/O `Exact`):
-    - `FROZEN_M0_BINARY_FORMATS` (12 binary M0 formats and their 12 `fuzz:fmt-*-1` targets: `FMT-LEDGER-1`,
+    - `FROZEN_M0_BINARY_FORMATS` (13 binary M0 formats and their 13 `fuzz:fmt-*-1` targets: `FMT-LEDGER-1`,
       `FMT-CAS-1`, `FMT-ANCHOR-1`, `FMT-WITNESS-1`, `FMT-CERT-1`, `FMT-OPJ-1`, `FMT-FCST-1`, `FMT-TAPE-1`,
-      `FMT-SCALAR-1`, `FMT-SEALER-1`, `FMT-CLAIM-1`, `FMT-SUPP-CELL-1`), `FormatVector`, `FormatGoldenBundle`
-      (`render_golden_toml`, `source_digest`, `schema_digest`), `build_all_frozen_binary_bundles`,
+      `FMT-SCALAR-1`, `FMT-SEALER-1`, `FMT-CLAIM-1`, `FMT-SUPP-CELL-1`, `FMT-LINEAGE-1`), `FormatVector`,
+      `FormatGoldenBundle` (`render_golden_toml`, `n_minus_1_token`, `source_digest`, `schema_digest`),
+      `N_MINUS_1_NONE_WEEK1_TOKEN`, `N_MINUS_1_NONE_TOKEN`, `build_fmt_lineage_1_bundle` (fdc-97uu; decoder
+      `fdcare_core::rights::LineageNode::decode_canonical`, no `N-1` version), `build_all_frozen_binary_bundles`,
       `verify_pinned_golden_toml`, `verify_bd034_scalar_fixtures`, `FuzzReport`, `run_all_binary_fuzzers`
       (Philox4x32-10 bounded zero-panic fuzzer per binary decoder), `FormatTraceEvent`, `FormatTraceSink`,
       `VecFormatTraceSink`, `FormatVerifyError`.
@@ -417,9 +419,9 @@
   wording (`229`); it makes no claim about all-county forecasting skill where any cell is void/suppressed.
 - `golden:formats-m0` (`BD-034`, `ADR-LEDGER-03`) certifies byte-exact canonical encoding, N/N-1 decoding,
   malformed-input refusal, bounded allocation, zero `serde` in binary-format crates, and zero-panic bounded Philox
-  fuzzing across the 12 frozen M0 binary formats (`FMT-LEDGER-1`, `FMT-CAS-1`, `FMT-ANCHOR-1`, `FMT-WITNESS-1`,
+  fuzzing across the 13 frozen M0 binary formats (`FMT-LEDGER-1`, `FMT-CAS-1`, `FMT-ANCHOR-1`, `FMT-WITNESS-1`,
   `FMT-CERT-1`, `FMT-OPJ-1`, `FMT-FCST-1`, `FMT-TAPE-1`, `FMT-SCALAR-1`, `FMT-SEALER-1`, `FMT-CLAIM-1`,
-  `FMT-SUPP-CELL-1`); it does not certify formats marked `pending` or `draft` in `registries/formats.toml` until
+  `FMT-SUPP-CELL-1`, `FMT-LINEAGE-1`); it does not certify formats marked `pending` or `draft` in `registries/formats.toml` until
   their owning beads register and freeze them.
 - `GATE-TAPE-01 (f)` (`BD-037`) licenses exactly the twelve enumerated planted faults (four of them in
   `tape_faults`) on the fixed Day-1 fixture and Sim timeline (`ADR-LEDGER-10`); it does not claim that every ingest

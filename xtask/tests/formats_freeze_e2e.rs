@@ -98,6 +98,6 @@ fn e2e_formats_freeze_runs_through_shared_harness_and_replays_byte_identically()
     );
     assert!(check_out.contains("\"ok\":true"));
     assert!(check_out.contains("\"total_formats\":63"));
-    assert!(check_out.contains("\"frozen_binary_formats\":12"));
-    assert!(check_out.contains("\"frozen_text_formats\":11"));
+    assert!(check_out.contains("\"frozen_binary_formats\":13"));
+    assert!(check_out.contains("\"frozen_text_formats\":12"));
 }

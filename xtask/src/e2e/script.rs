@@ -3034,9 +3034,9 @@ pub fn formats_freeze_e2e_script() -> Script {
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/command", JsonValue::str("freeze-formats")))
         .and_then(|e| e.with_json_path("/total_formats", JsonValue::Int(63)))
-        .and_then(|e| e.with_json_path("/frozen_binary_formats", JsonValue::Int(12)))
-        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(11)))
-        .and_then(|e| e.with_json_path("/binary_fuzz_targets_verified", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/frozen_binary_formats", JsonValue::Int(13)))
+        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/binary_fuzz_targets_verified", JsonValue::Int(13)))
         .and_then(|e| e.with_json_path("/scalar_fixtures_verified", JsonValue::Bool(true)))
         .expect("formats-freeze clean expectation");
 
@@ -3084,7 +3084,7 @@ pub fn formats_freeze_e2e_script() -> Script {
 
     Script {
         name: "formats-freeze".to_owned(),
-        description: "BD-034 ADR-LEDGER-03: verify golden:formats-m0 (12 binary + 7 text formats, 63 Appendix K rows, 12 fuzz targets, ADR-LEDGER-03 dep lints) and 5 negative temp-copy defect checks".to_owned(),
+        description: "BD-034 ADR-LEDGER-03: verify golden:formats-m0 (13 binary + 12 text formats, 63 Appendix K rows, 13 fuzz targets, ADR-LEDGER-03 dep lints) and 5 negative temp-copy defect checks".to_owned(),
         world_id: "sim-formats-001".to_owned(),
         seed: 34,
         steps,

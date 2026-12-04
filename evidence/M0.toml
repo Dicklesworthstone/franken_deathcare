@@ -11,7 +11,7 @@ criteria = 6
 claims_met = 4
 exit_ready = false
 environment = "5cdf09aeca0dadcc34f87b3f434fb3339e9e10de47a9e11e5bc7ef5d9e5a100b"
-digest = "6bf5dc6f1931176d8b09e53be1b403b4406ddfa03202281521ed2c8797ad192b"
+digest = "91b1dfa23ec303f505d8bd0ca968bab5cf62e8df1886fecd57ba25f78df8eebc"
 
 [[file]]
 path = "Cargo.lock"
@@ -116,7 +116,7 @@ blake3 = "6171ad47523849cb440c6234f86791e1b50320974285339140f264f33ff25395"
 [[file]]
 path = "gate_records/AUDIT-INGEST-AIRLOCK.toml"
 kind = "record"
-blake3 = "307c705efe7b60d3763dc6a7e43d4e9a637d4088221b5a90211960311ae4d20f"
+blake3 = "fd151388cb3571a7646ce5a88bf2b33cd3441e8b21307cb74803338f9cd060d7"
 
 [[file]]
 path = "gate_records/AUDIT-OWNER-M0.toml"
@@ -306,7 +306,7 @@ blake3 = "79ac46a622d8a786d1b9d35bd8e90eca40dd3e9d1a247cdc3b04a8bb63bcc4a4"
 [[file]]
 path = "goldens/formats/manifest.toml"
 kind = "schema"
-blake3 = "ad39d5212c0ae422041dfb990c49a649e5f26a5adcc8ad2f0e9a1ccd444abf79"
+blake3 = "8aa60f4f1cf8e07fe12993ed4710af626cd3ecdd0801ee1886bfb224594e6143"
 
 [[file]]
 path = "planning/plan_parts/P7_lead.md"
@@ -321,7 +321,7 @@ blake3 = "44908f9e63d82cf7a868d84b0af4477b82408974494dc054a6a5c8694bdc17cb"
 [[file]]
 path = "registries/formats.toml"
 kind = "schema"
-blake3 = "28d28aff3469105fe02011d7e9e51999ab40afc1057325f6fcccf63b0dcb6d2c"
+blake3 = "e921d7639f1df835889e9c2e9732d9a1ae7f06ed53d87c869d564ba7ce298ff9"
 
 [[file]]
 path = "registries/kernels.toml"
@@ -669,12 +669,10 @@ missing = [
 id = "EXIT-M0-2"
 criterion = "The §12.4 formats are frozen with golden vectors (ADR-LEDGER-03)."
 evidence = [
-    "28d28aff3469105fe02011d7e9e51999ab40afc1057325f6fcccf63b0dcb6d2c",
-    "ad39d5212c0ae422041dfb990c49a649e5f26a5adcc8ad2f0e9a1ccd444abf79",
+    "8aa60f4f1cf8e07fe12993ed4710af626cd3ecdd0801ee1886bfb224594e6143",
+    "e921d7639f1df835889e9c2e9732d9a1ae7f06ed53d87c869d564ba7ce298ff9",
 ]
 missing = [
-    "FMT-LINEAGE-1: freeze_status pending in registries/formats.toml (owning bead BD-223)",
-    "FMT-TERMS-1: freeze_status pending in registries/formats.toml (owning bead BD-223)",
     "FMT-ISSUER-MIRROR-1: freeze_status pending in registries/formats.toml (owning bead BD-040)",
     "FMT-ASSETBASE-CORE-1: freeze_status pending in registries/formats.toml (owning bead BD-043)",
     "FMT-ASSETBASE-ODBL-1: freeze_status pending in registries/formats.toml (owning bead BD-043)",

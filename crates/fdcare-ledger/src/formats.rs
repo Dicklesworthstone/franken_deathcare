@@ -32,7 +32,10 @@ use fdcare_core::ids::{
 use fdcare_core::kernelctl::{DeterminismClass, KernelId};
 use fdcare_core::lift::philox::philox4x32_10;
 use fdcare_core::registry::{TomlValue, parse_toml};
-use fdcare_core::rights::SourceRights;
+use fdcare_core::rights::lineage::{ArmDCase, arm_d_derivative_database, arm_d_fixtures};
+use fdcare_core::rights::{
+    FMT_LINEAGE_1_DOMAIN, FMT_LINEAGE_1_VERSION, InputRole, LineageNode, OdblClass, SourceRights,
+};
 use fdcare_core::time::{DcInstant, Interval, RecordRef, TemporalStamp};
 
 use crate::cas::{CasManifest, FMT_CAS_MAGIC, FMT_CAS_VERSION};
@@ -77,7 +80,8 @@ pub const FMT_SEALER_VERSION: u16 = 1;
 /// Frozen 1 MiB body limit for `FMT-SEALER-1`.
 pub const FMT_SEALER_MAX_FRAME_LEN: usize = 1024 * 1024;
 
-/// Exact canonical roster of all 12 M0 binary formats frozen in BD-034 and their fuzz targets.
+/// Exact canonical roster of all 13 frozen M0 binary formats and their fuzz targets (12 frozen in
+/// BD-034 and its successors, `FMT-LINEAGE-1` by fdc-97uu).
 pub const FROZEN_M0_BINARY_FORMATS: &[(&str, &str)] = &[
     ("FMT-LEDGER-1", "fuzz:fmt-ledger-1"),
     ("FMT-CAS-1", "fuzz:fmt-cas-1"),
@@ -91,7 +95,19 @@ pub const FROZEN_M0_BINARY_FORMATS: &[(&str, &str)] = &[
     ("FMT-SEALER-1", "fuzz:fmt-sealer-1"),
     ("FMT-CLAIM-1", "fuzz:fmt-claim-1"),
     ("FMT-SUPP-CELL-1", "fuzz:fmt-supp-cell-1"),
+    ("FMT-LINEAGE-1", "fuzz:fmt-lineage-1"),
 ];
+
+/// `n_minus_1_version` token of a frozen format with no `N−1` wire version that was frozen at M0
+/// week 1 (`FMT-SEALER-1`, plan §26.4).
+pub const N_MINUS_1_NONE_WEEK1_TOKEN: &str = "none-initial-week1-freeze";
+
+/// `n_minus_1_version` token of any other frozen format with no `N−1` wire version: its first
+/// version is the frozen one, so there are no older bytes to read.
+pub const N_MINUS_1_NONE_TOKEN: &str = "none-initial-freeze";
+
+/// Formats frozen at M0 week 1 without an `N−1` version (they keep [`N_MINUS_1_NONE_WEEK1_TOKEN`]).
+const WEEK1_FROZEN_WITHOUT_N_MINUS_1: &[&str] = &["FMT-SEALER-1"];
 
 // ============================================================================
 // Structured Non-PII Tracing
@@ -276,6 +292,19 @@ impl FrozenFormatBundle {
         }
     }
 
+    /// The registry and golden `n_minus_1_version` value: the `N−1` version number, or the token
+    /// that says the format has none ([`N_MINUS_1_NONE_WEEK1_TOKEN`] or [`N_MINUS_1_NONE_TOKEN`]).
+    #[must_use]
+    pub fn n_minus_1_token(&self) -> String {
+        match self.n_minus_1_version {
+            Some(prev) => prev.to_string(),
+            None if WEEK1_FROZEN_WITHOUT_N_MINUS_1.contains(&self.format_id) => {
+                N_MINUS_1_NONE_WEEK1_TOKEN.to_owned()
+            }
+            None => N_MINUS_1_NONE_TOKEN.to_owned(),
+        }
+    }
+
     /// Render deterministic pinned TOML golden file (`goldens/formats/<FMT>.golden.toml`).
     #[must_use]
     pub fn render_golden_toml(&self) -> String {
@@ -289,7 +318,10 @@ impl FrozenFormatBundle {
         out.push_str(&format!("version = {}\n", self.version));
         match self.n_minus_1_version {
             Some(prev) => out.push_str(&format!("n_minus_1_version = {prev}\n")),
-            None => out.push_str("n_minus_1_version = \"none-initial-week1-freeze\"\n"),
+            None => out.push_str(&format!(
+                "n_minus_1_version = \"{}\"\n",
+                self.n_minus_1_token()
+            )),
         }
         out.push_str(&format!("kind = \"{}\"\n", self.kind));
         out.push_str(&format!("decoder_crate = \"{}\"\n", self.decoder_crate));
@@ -634,7 +666,7 @@ pub fn decode_fmt_claim_1_wire_bytes(input: &[u8]) -> Result<(u16, Vec<u8>, Dige
 }
 
 // ============================================================================
-// Canonical Builders for All 12 Frozen M0 Binary Formats
+// Canonical Builders for All 13 Frozen M0 Binary Formats
 // ============================================================================
 
 fn deterministic_mac_key() -> CellMacKey {
@@ -2045,7 +2077,111 @@ pub fn build_fmt_supp_cell_1_bundle() -> Result<FrozenFormatBundle, String> {
     Ok(bundle)
 }
 
-/// Build all 12 frozen M0 binary format bundles in canonical order.
+/// Build `FMT-LINEAGE-1` (§32.4 `LineageNode`, fdc-97uu): the content-addressed lineage node,
+/// encoded and decoded by `fdcare_core::rights::LineageNode`.
+///
+/// Version 1 is the only version ever written (its domain is `fdcare:lineage-node:v1\0`), so there
+/// is no `N−1` vector. Inputs are positional and may repeat; the boundary vector carries all eight
+/// roles in tag order plus a repeated input.
+pub fn build_fmt_lineage_1_bundle() -> Result<FrozenFormatBundle, String> {
+    let n_min = LineageNode {
+        inputs: Vec::new(),
+        transform: Digest32::blake3(b"fdcare:formats:fmt-lineage-1:transform:identity"),
+        odbl: OdblClass::NotDerived,
+    };
+    let b_min = n_min.to_canonical_bytes();
+
+    // GATE-DATA-01 arm D (§32.9): NSD sites with OSM-corrected coordinates.
+    let n_typ = arm_d_derivative_database();
+    let b_typ = n_typ.to_canonical_bytes();
+
+    // The arm-D public map: a Produced Work rendered from that Derivative Database.
+    let n_map = arm_d_fixtures()
+        .into_iter()
+        .find_map(|f| match f.case {
+            ArmDCase::PublicUse { node, .. } => Some(node),
+            _ => None,
+        })
+        .ok_or_else(|| "arm-D fixtures carry no public-use lineage node".to_owned())?;
+    let b_map = n_map.to_canonical_bytes();
+
+    let mut all_roles = Vec::with_capacity(9);
+    for tag in 0..=7u8 {
+        let role = InputRole::from_tag(tag).ok_or_else(|| format!("role tag {tag} unmapped"))?;
+        let digest = Digest32::blake3(format!("fdcare:formats:fmt-lineage-1:input:{tag}").as_bytes());
+        all_roles.push((digest, role));
+    }
+    all_roles.push(all_roles[0]);
+    let n_bnd = LineageNode {
+        inputs: all_roles,
+        transform: Digest32::blake3(b"fdcare:formats:fmt-lineage-1:transform:all-roles"),
+        odbl: OdblClass::ProducedWork {
+            from: n_typ.digest(),
+        },
+    };
+    let b_bnd = n_bnd.to_canonical_bytes();
+
+    let head = FMT_LINEAGE_1_DOMAIN.len();
+    let mut bad_domain = b_typ.clone();
+    bad_domain[0..4].copy_from_slice(b"BAD!");
+
+    let mut bad_ver = b"fdcare:lineage-node:v2\0".to_vec();
+    bad_ver.extend_from_slice(&b_typ[head..]);
+
+    let truncated = b_typ[..head + 8 + 20].to_vec();
+
+    let mut trailing = b_typ.clone();
+    trailing.push(0x00);
+
+    let mut bad_role = b_typ.clone();
+    bad_role[head + 8 + 32] = 0x08;
+
+    let mut bad_class = b_typ.clone();
+    let class_at = bad_class.len() - 1;
+    bad_class[class_at] = 0x05;
+
+    let mut count_bomb = b_typ.clone();
+    count_bomb[head..head + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+
+    let mut overstated = b_typ.clone();
+    overstated[head..head + 8].copy_from_slice(&3_u64.to_le_bytes());
+
+    let truncated_work = b_map[..b_map.len() - 1].to_vec();
+
+    let vectors = vec![
+        FormatGoldenVector::valid("minimal", FormatVectorKind::Minimal, b_min, "no inputs, NotDerived"),
+        FormatGoldenVector::valid("typical", FormatVectorKind::Typical, b_typ, "arm-D DerivativeDatabase: NSD ValueSource + OSM CoordinateCorrection"),
+        FormatGoldenVector::valid("typical_produced_work", FormatVectorKind::Typical, b_map, "arm-D public map: ProducedWork rendered from the DerivativeDatabase"),
+        FormatGoldenVector::valid("boundary", FormatVectorKind::Boundary, b_bnd, "all 8 roles in tag order plus a repeated positional input, ProducedWork"),
+        FormatGoldenVector::malformed("malformed_bad_magic", bad_domain, "bad domain prefix"),
+        FormatGoldenVector::malformed("malformed_unknown_version", bad_ver, "unknown version N+1 (lineage-node:v2 domain)"),
+        FormatGoldenVector::malformed("malformed_truncated", truncated, "truncated inside the first input digest"),
+        FormatGoldenVector::malformed("malformed_trailing_byte", trailing, "trailing byte"),
+        FormatGoldenVector::malformed("malformed_single_byte_flip_role", bad_role, "unknown InputRole tag 8"),
+        FormatGoldenVector::malformed("malformed_single_byte_flip_class", bad_class, "unknown OdblClass tag 5"),
+        FormatGoldenVector::malformed("malformed_count_bomb", count_bomb, "u64::MAX input count refused before allocation"),
+        FormatGoldenVector::malformed("malformed_count_overstated", overstated, "3 inputs declared, bytes hold 2"),
+        FormatGoldenVector::malformed("malformed_truncated_produced_work", truncated_work, "ProducedWork source digest one byte short"),
+    ];
+
+    let bundle = FrozenFormatBundle::new(
+        "FMT-LINEAGE-1",
+        "§32.4",
+        "BD-223",
+        FMT_LINEAGE_1_VERSION,
+        None,
+        "binary",
+        "fdcare-core",
+        "fdcare_core::rights",
+        Some("fuzz:fmt-lineage-1"),
+        "LineageNode(domain=fdcare:lineage-node:v1+NUL,count:u64le<=remaining/33,inputs=(digest:32,role:u8 0..=7)*count positional,transform:32,odbl:u8 0..=4,ProducedWork+from:32;no trailing bytes)",
+        vectors,
+    );
+    verify_bundle_live(&bundle)?;
+    Ok(bundle)
+}
+
+/// Build all 13 frozen M0 binary format bundles in canonical order.
 pub fn build_all_frozen_binary_bundles() -> Result<Vec<FrozenFormatBundle>, String> {
     Ok(vec![
         build_fmt_ledger_1_bundle()?,
@@ -2060,6 +2196,7 @@ pub fn build_all_frozen_binary_bundles() -> Result<Vec<FrozenFormatBundle>, Stri
         build_fmt_sealer_1_bundle()?,
         build_fmt_claim_1_bundle()?,
         build_fmt_supp_cell_1_bundle()?,
+        build_fmt_lineage_1_bundle()?,
     ])
 }
 
@@ -2108,6 +2245,9 @@ pub fn run_real_binary_decoder(format_id: &str, bytes: &[u8], vector_name: &str)
         "FMT-SEALER-1" => decode_sealer_1_frame(bytes).map(|_| ()),
         "FMT-CLAIM-1" => decode_fmt_claim_1_wire_bytes(bytes).map(|_| ()),
         "FMT-SUPP-CELL-1" => CountCell::from_canonical_bytes_for_lane(bytes, CountLane::Wonder)
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        "FMT-LINEAGE-1" => LineageNode::decode_canonical(bytes)
             .map(|_| ())
             .map_err(|e| e.to_string()),
         other => Err(format!("unknown binary format_id '{other}'")),
@@ -2646,6 +2786,8 @@ pub fn run_binary_fuzzer(
         "FMT-SEALER-1" => FMT_SEALER_MAGIC,
         "FMT-CLAIM-1" => *b"fdca",
         "FMT-SUPP-CELL-1" => FMT_SUPP_CELL_MAGIC,
+        // The first four bytes of the `fdcare:lineage-node:v1\0` domain.
+        "FMT-LINEAGE-1" => *b"fdca",
         other => return Err(format!("no binary fuzzer registered for '{other}'")),
     };
     let seed_vecs: Vec<&[u8]> = bundle
@@ -2675,7 +2817,7 @@ pub fn run_binary_fuzzer(
     Ok(rep)
 }
 
-/// Run ALL 12 frozen M0 binary fuzzers (`fuzz:fmt-*-1`), proving zero panics and bounded
+/// Run ALL 13 frozen M0 binary fuzzers (`fuzz:fmt-*-1`), proving zero panics and bounded
 /// allocations across every single decoder.
 pub fn run_all_binary_fuzzers(
     iterations_per_decoder: usize,
@@ -2704,8 +2846,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_12_frozen_binary_bundles_encode_decode_n_and_n_minus_1_and_refuse_negatives() {
-        let bundles = build_all_frozen_binary_bundles().expect("build all 12 bundles");
+    fn all_13_frozen_binary_bundles_encode_decode_n_and_n_minus_1_and_refuse_negatives() {
+        let bundles = build_all_frozen_binary_bundles().expect("build all 13 bundles");
         assert_eq!(bundles.len(), FROZEN_M0_BINARY_FORMATS.len());
 
         let mut sink = VecFormatTraceSink::new();
@@ -2764,7 +2906,7 @@ mod tests {
             assert_eq!(err_s.format_id, bundle.format_id);
             assert_eq!(err_s.rule, "fmt.golden.schema_drift");
         }
-        assert_eq!(sink.events.len(), 12);
+        assert_eq!(sink.events.len(), 13);
     }
 
     #[test]
@@ -2773,11 +2915,11 @@ mod tests {
     }
 
     #[test]
-    fn all_12_binary_fuzzers_run_bounded_with_zero_panics() {
+    fn all_13_binary_fuzzers_run_bounded_with_zero_panics() {
         let mut sink = VecFormatTraceSink::new();
         let reports = run_all_binary_fuzzers(200, 0xBD34_0001, &mut sink)
-            .expect("all 12 binary fuzzers must complete cleanly");
-        assert_eq!(reports.len(), 12);
+            .expect("all 13 binary fuzzers must complete cleanly");
+        assert_eq!(reports.len(), 13);
         for rep in &reports {
             assert_eq!(rep.iterations, 200);
             assert!(
