@@ -3088,24 +3088,35 @@ pub fn run_stack_cli(args: &[String], repo_root: &Path) -> i32 {
 
 /// Captured execution of `xtask stack ...` shared by CLI and in-process e2e harness.
 pub fn execute_stack_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
+    const USAGE: &str = "Usage: xtask stack <drift [--planted <kind>]|show [--row <id>]|pin-bump-dry-run [--write-record]>\n";
     let Some(sub) = args.first().map(String::as_str) else {
-        return (
-            2,
-            String::new(),
-            "Usage: xtask stack <drift [--planted <kind>]|show [--row <id>]|pin-bump-dry-run [--write-record]>\n"
-                .to_owned(),
-        );
+        return (2, String::new(), USAGE.to_owned());
     };
 
     match sub {
+        "-h" | "--help" | "help" => (0, USAGE.to_owned(), String::new()),
         "drift" => {
-            let planted = args.windows(2).find_map(|w| {
-                if w[0] == "--planted" {
-                    Some(w[1].as_str())
-                } else {
-                    None
+            let mut planted: Option<&str> = None;
+            let mut i = 1usize;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--planted" => {
+                        let Some(val) = args.get(i + 1).filter(|s| !s.trim().is_empty()) else {
+                            return (2, String::new(), format!("missing value after --planted\n{USAGE}"));
+                        };
+                        planted = Some(val.as_str());
+                        i += 2;
+                    }
+                    "-h" | "--help" => return (0, USAGE.to_owned(), String::new()),
+                    other => {
+                        return (
+                            2,
+                            String::new(),
+                            format!("unknown flag '{other}' for `xtask stack drift`\n{USAGE}"),
+                        );
+                    }
                 }
-            });
+            }
             let res = match planted {
                 Some(kind) => run_planted_stack_drift(repo_root, kind),
                 None => check_stack_drift(repo_root),
@@ -3126,13 +3137,27 @@ pub fn execute_stack_subcommand(args: &[String], repo_root: &Path) -> (i32, Stri
             }
         }
         "show" => {
-            let row_filter = args.windows(2).find_map(|w| {
-                if w[0] == "--row" {
-                    Some(w[1].as_str())
-                } else {
-                    None
+            let mut row_filter: Option<&str> = None;
+            let mut i = 1usize;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--row" => {
+                        let Some(val) = args.get(i + 1).filter(|s| !s.trim().is_empty()) else {
+                            return (2, String::new(), format!("missing value after --row\n{USAGE}"));
+                        };
+                        row_filter = Some(val.as_str());
+                        i += 2;
+                    }
+                    "-h" | "--help" => return (0, USAGE.to_owned(), String::new()),
+                    other => {
+                        return (
+                            2,
+                            String::new(),
+                            format!("unknown flag '{other}' for `xtask stack show`\n{USAGE}"),
+                        );
+                    }
                 }
-            });
+            }
             let raw = match fs::read_to_string(repo_root.join("franken-stack.lock")) {
                 Ok(s) => s,
                 Err(e) => {
@@ -3162,7 +3187,22 @@ pub fn execute_stack_subcommand(args: &[String], repo_root: &Path) -> (i32, Stri
             }
         }
         "pin-bump-dry-run" => {
-            let write_record = args.iter().any(|a| a == "--write-record");
+            let mut write_record = false;
+            for arg in &args[1..] {
+                match arg.as_str() {
+                    "--write-record" => write_record = true,
+                    "-h" | "--help" => return (0, USAGE.to_owned(), String::new()),
+                    other => {
+                        return (
+                            2,
+                            String::new(),
+                            format!(
+                                "unknown flag '{other}' for `xtask stack pin-bump-dry-run`\n{USAGE}"
+                            ),
+                        );
+                    }
+                }
+            }
             match run_repo_pin_bump_dry_run(repo_root) {
                 Ok(rep) => {
                     if write_record {
@@ -3171,10 +3211,22 @@ pub fn execute_stack_subcommand(args: &[String], repo_root: &Path) -> (i32, Stri
                             "target/test-logs/stack-drift.jsonl",
                         );
                         let p = repo_root.join("gate_records/GATE-PIN-BUMP.toml");
-                        if let Some(parent) = p.parent() {
-                            let _ = fs::create_dir_all(parent);
+                        if let Some(parent) = p.parent()
+                            && let Err(e) = fs::create_dir_all(parent)
+                        {
+                            return (
+                                5,
+                                String::new(),
+                                format!("failed creating {}: {e}\n", parent.display()),
+                            );
                         }
-                        let _ = fs::write(p, rec);
+                        if let Err(e) = fs::write(&p, rec) {
+                            return (
+                                5,
+                                String::new(),
+                                format!("failed writing {}: {e}\n", p.display()),
+                            );
+                        }
                     }
                     (0, format!("{}\n", rep.to_json()), String::new())
                 }
@@ -3194,18 +3246,160 @@ pub fn execute_stack_subcommand(args: &[String], repo_root: &Path) -> (i32, Stri
         other => (
             2,
             String::new(),
-            format!("unknown `xtask stack` subcommand '{other}'\n"),
+            format!("unknown `xtask stack` subcommand '{other}'\n{USAGE}"),
         ),
     }
 }
 
-/// Captured execution of `xtask check-closure [--build-ingest] [--write-record]`.
+/// Captured execution of:
+/// - `xtask check-closure [--build-ingest] [--write-record]`
+/// - `xtask check-closure --verify-receipt <FILE> [--expected-output <64-hex>] [--check-airlock] [--allow-n-minus-1] [--json]`
 pub fn execute_check_closure_subcommand(
     args: &[String],
     repo_root: &Path,
 ) -> (i32, String, String) {
-    let build_ingest = args.iter().any(|a| a == "--build-ingest");
-    let write_record = args.iter().any(|a| a == "--write-record");
+    const USAGE: &str = "Usage:\n  \
+        xtask check-closure [--build-ingest] [--write-record]\n  \
+        xtask check-closure --verify-receipt <FILE> [--expected-output <64-hex>] [--check-airlock] [--allow-n-minus-1] [--json]\n";
+    let mut build_ingest = false;
+    let mut write_record = false;
+    let mut verify_receipt: Option<PathBuf> = None;
+    let mut expected_output_raw: Option<String> = None;
+    let mut check_airlock = false;
+    let mut allow_n_minus_1 = false;
+    let mut json_mode = false;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" | "help" => return (0, USAGE.to_owned(), String::new()),
+            "--build-ingest" => {
+                build_ingest = true;
+                i += 1;
+            }
+            "--write-record" => {
+                write_record = true;
+                i += 1;
+            }
+            "--verify-receipt" => {
+                let Some(val) = args.get(i + 1).filter(|s| !s.trim().is_empty()) else {
+                    return (
+                        2,
+                        String::new(),
+                        format!("missing file path after --verify-receipt\n{USAGE}"),
+                    );
+                };
+                verify_receipt = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--expected-output" => {
+                let Some(val) = args.get(i + 1).filter(|s| !s.trim().is_empty()) else {
+                    return (
+                        2,
+                        String::new(),
+                        format!("missing 64-hex digest after --expected-output\n{USAGE}"),
+                    );
+                };
+                expected_output_raw = Some(val.clone());
+                i += 2;
+            }
+            "--check-airlock" => {
+                check_airlock = true;
+                i += 1;
+            }
+            "--allow-n-minus-1" => {
+                allow_n_minus_1 = true;
+                i += 1;
+            }
+            "--json" => {
+                json_mode = true;
+                i += 1;
+            }
+            other => {
+                return (
+                    2,
+                    String::new(),
+                    format!("unknown flag '{other}' for `xtask check-closure`\n{USAGE}"),
+                );
+            }
+        }
+    }
+
+    if let Some(ref receipt_path) = verify_receipt {
+        if build_ingest || write_record {
+            return (
+                2,
+                String::new(),
+                format!(
+                    "--verify-receipt cannot be combined with --build-ingest or --write-record\n{USAGE}"
+                ),
+            );
+        }
+        let expected_output = match expected_output_raw.as_deref() {
+            None => None,
+            Some(hex) => {
+                if !is_lower_hex_len(hex, 64) {
+                    return (
+                        2,
+                        String::new(),
+                        format!(
+                            "--expected-output must be 64 lowercase hex characters, got '{hex}'\n{USAGE}"
+                        ),
+                    );
+                }
+                match Digest32::from_hex(hex) {
+                    Ok(d) => Some(d),
+                    Err(e) => {
+                        return (
+                            2,
+                            String::new(),
+                            format!("invalid --expected-output digest: {e}\n{USAGE}"),
+                        );
+                    }
+                }
+            }
+        };
+        let resolved_path = if receipt_path.is_absolute() {
+            receipt_path.clone()
+        } else {
+            repo_root.join(receipt_path)
+        };
+        return match verify_closure_receipt_file(
+            repo_root,
+            &resolved_path,
+            expected_output,
+            check_airlock,
+            allow_n_minus_1,
+        ) {
+            Ok(rep) => {
+                let out = if json_mode {
+                    format!("{}\n", rep.to_json())
+                } else {
+                    format!("{}\n", rep.summary_line())
+                };
+                (0, out, String::new())
+            }
+            Err(err) => {
+                let out = if json_mode {
+                    format!("{}\n", err.to_json())
+                } else {
+                    String::new()
+                };
+                (err.exit_code, out, format!("{err}\n"))
+            }
+        };
+    }
+
+    if expected_output_raw.is_some() || check_airlock || allow_n_minus_1 {
+        return (
+            2,
+            String::new(),
+            format!(
+                "--expected-output, --check-airlock, and --allow-n-minus-1 require --verify-receipt <FILE>\n{USAGE}"
+            ),
+        );
+    }
+
     match check_closure(repo_root, build_ingest) {
         Ok(rep) => {
             if write_record {
@@ -3214,10 +3408,22 @@ pub fn execute_check_closure_subcommand(
                     "target/test-logs/stack-drift.jsonl",
                 );
                 let p = repo_root.join("gate_records/GATE-SUB-01.toml");
-                if let Some(parent) = p.parent() {
-                    let _ = fs::create_dir_all(parent);
+                if let Some(parent) = p.parent()
+                    && let Err(e) = fs::create_dir_all(parent)
+                {
+                    return (
+                        5,
+                        String::new(),
+                        format!("failed creating {}: {e}\n", parent.display()),
+                    );
                 }
-                let _ = fs::write(p, rec);
+                if let Err(e) = fs::write(&p, rec) {
+                    return (
+                        5,
+                        String::new(),
+                        format!("failed writing {}: {e}\n", p.display()),
+                    );
+                }
             }
             (0, format!("{}\n", rep.to_json()), String::new())
         }
@@ -3237,13 +3443,28 @@ pub fn execute_check_closure_subcommand(
 
 /// Captured execution of `xtask check-cx [--planted stray-cx]`.
 pub fn execute_check_cx_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
-    let planted = args.windows(2).find_map(|w| {
-        if w[0] == "--planted" {
-            Some(w[1].as_str())
-        } else {
-            None
+    const USAGE: &str = "Usage: xtask check-cx [--planted stray-cx]\n";
+    let mut planted: Option<&str> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" | "help" => return (0, USAGE.to_owned(), String::new()),
+            "--planted" => {
+                let Some(val) = args.get(i + 1) else {
+                    return (2, String::new(), format!("missing value after --planted\n{USAGE}"));
+                };
+                planted = Some(val.as_str());
+                i += 2;
+            }
+            other => {
+                return (
+                    2,
+                    String::new(),
+                    format!("unknown flag '{other}' for `xtask check-cx`\n{USAGE}"),
+                );
+            }
         }
-    });
+    }
     let res = match planted {
         Some("stray-cx") => run_planted_stray_cx(repo_root),
         Some(other) => Err(vec![StackFailure::cx_outside_runtime(format!(
@@ -3789,6 +4010,39 @@ impl ClosureReceiptError {
             detail: detail.into(),
         }
     }
+
+    fn airlock_mismatch(detail: impl Into<String>) -> Self {
+        Self {
+            code: "FDCARE-REF-514",
+            exit_code: 8,
+            fix: "rebuild at the pin",
+            detail: detail.into(),
+        }
+    }
+
+    fn airlock_missing_row(detail: impl Into<String>) -> Self {
+        Self {
+            code: "FDCARE-REF-524",
+            exit_code: 8,
+            fix: "wait, or draft an amendment",
+            detail: detail.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        let mut out = String::with_capacity(192);
+        out.push_str("{\"ok\":false,\"refusal_code\":\"");
+        push_json_escaped(&mut out, self.code);
+        out.push_str("\",\"exit_code\":");
+        out.push_str(&self.exit_code.to_string());
+        out.push_str(",\"refusal_fix\":\"");
+        push_json_escaped(&mut out, self.fix);
+        out.push_str("\",\"detail\":\"");
+        push_json_escaped(&mut out, &self.detail);
+        out.push_str("\"}");
+        out
+    }
 }
 
 impl fmt::Display for ClosureReceiptError {
@@ -4272,6 +4526,223 @@ impl ClosureReceipt {
     }
 }
 
+/// Structured summary returned by [`verify_closure_receipt_file`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosureReceiptVerification {
+    pub path: String,
+    pub wire_version: ClosureWireVersion,
+    pub row: String,
+    pub receipt_digest: Digest32,
+    pub source_tree: Digest32,
+    pub output: Digest32,
+    pub sibling_count: usize,
+    pub expected_output_verified: bool,
+    pub airlock_row_verified: bool,
+}
+
+impl ClosureReceiptVerification {
+    #[must_use]
+    pub fn summary_line(&self) -> String {
+        let ver = match self.wire_version {
+            ClosureWireVersion::V1 => "v1",
+            ClosureWireVersion::V0 => "v0",
+        };
+        format!(
+            "ok: check-closure --verify-receipt (format=FMT-CLOSURE-1, version={ver}, row={}, receipt_digest={}, output={}, siblings={}, expected_output_verified={}, airlock_row_verified={})",
+            self.row,
+            self.receipt_digest.to_hex(),
+            self.output.to_hex(),
+            self.sibling_count,
+            self.expected_output_verified,
+            self.airlock_row_verified,
+        )
+    }
+
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        let ver = match self.wire_version {
+            ClosureWireVersion::V1 => "v1",
+            ClosureWireVersion::V0 => "v0",
+        };
+        let mut out = String::with_capacity(320);
+        out.push_str("{\"ok\":true,\"command\":\"check-closure\",\"mode\":\"verify-receipt\",\"format\":\"FMT-CLOSURE-1\",\"wire_version\":\"");
+        out.push_str(ver);
+        out.push_str("\",\"path\":\"");
+        push_json_escaped(&mut out, &self.path);
+        out.push_str("\",\"row\":\"");
+        push_json_escaped(&mut out, &self.row);
+        out.push_str("\",\"receipt_digest\":\"");
+        out.push_str(&self.receipt_digest.to_hex());
+        out.push_str("\",\"source_tree\":\"");
+        out.push_str(&self.source_tree.to_hex());
+        out.push_str("\",\"output\":\"");
+        out.push_str(&self.output.to_hex());
+        out.push_str("\",\"sibling_count\":");
+        out.push_str(&self.sibling_count.to_string());
+        out.push_str(",\"expected_output_verified\":");
+        out.push_str(if self.expected_output_verified { "true" } else { "false" });
+        out.push_str(",\"airlock_row_verified\":");
+        out.push_str(if self.airlock_row_verified { "true" } else { "false" });
+        out.push('}');
+        out
+    }
+}
+
+fn read_ordinary_toml_file(path: &Path, label: &str) -> Result<String, ClosureReceiptError> {
+    let meta = fs::symlink_metadata(path).map_err(|e| {
+        ClosureReceiptError::contract(format!("cannot stat {label} '{}': {e}", path.display()))
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(ClosureReceiptError::contract(format!(
+            "{label} '{}' must be an ordinary file (no symlinks)",
+            path.display()
+        )));
+    }
+    if meta.len() > 1024 * 1024 {
+        return Err(ClosureReceiptError::contract(format!(
+            "{label} '{}' exceeds 1 MiB bound ({} bytes)",
+            path.display(),
+            meta.len()
+        )));
+    }
+    fs::read_to_string(path).map_err(|e| {
+        ClosureReceiptError::contract(format!("cannot read {label} '{}': {e}", path.display()))
+    })
+}
+
+fn verify_receipt_against_airlock_registry(
+    repo_root: &Path,
+    receipt: &ClosureReceipt,
+) -> Result<(), ClosureReceiptError> {
+    let airlocks_path = repo_root.join("registries/airlocks.toml");
+    let raw = read_ordinary_toml_file(&airlocks_path, "registries/airlocks.toml")?;
+    let doc = fdcare_core::registry::parse_toml(&raw).map_err(|e| {
+        ClosureReceiptError::contract(format!("registries/airlocks.toml parse error: {e}"))
+    })?;
+    let meta = doc
+        .root
+        .get("meta")
+        .and_then(fdcare_core::registry::TomlValue::as_table)
+        .ok_or_else(|| ClosureReceiptError::contract("registries/airlocks.toml missing [meta]"))?;
+    let recorded_digest = req_core_str("[meta]", meta, "digest")?;
+    let computed_digest = fdcare_core::registry::canonical_digest(&doc).to_hex();
+    if recorded_digest != computed_digest {
+        return Err(ClosureReceiptError::contract(format!(
+            "registries/airlocks.toml [meta].digest mismatch: recorded={recorded_digest}, computed={computed_digest}"
+        )));
+    }
+    let rows = doc
+        .root
+        .get("airlock")
+        .and_then(fdcare_core::registry::TomlValue::as_array)
+        .ok_or_else(|| {
+            ClosureReceiptError::contract("registries/airlocks.toml missing [[airlock]] array")
+        })?;
+    let mut matched = None;
+    for item in rows {
+        if let Some(tbl) = item.as_table()
+            && tbl.get("id").and_then(fdcare_core::registry::TomlValue::as_str)
+                == Some(receipt.row.as_str())
+        {
+            matched = Some(tbl);
+            break;
+        }
+    }
+    let Some(row) = matched else {
+        return Err(ClosureReceiptError::airlock_missing_row(format!(
+            "no [[airlock]] row '{}' in registries/airlocks.toml",
+            receipt.row
+        )));
+    };
+    let row_closure = req_core_digest32("[[airlock]]", row, "closure")?;
+    if receipt.source_tree != row_closure {
+        return Err(ClosureReceiptError::airlock_mismatch(format!(
+            "closure receipt source_tree={} disagrees with registries/airlocks.toml row '{}' closure={}",
+            receipt.source_tree.to_hex(),
+            receipt.row,
+            row_closure.to_hex()
+        )));
+    }
+    let row_binary = req_core_digest32("[[airlock]]", row, "binary")?;
+    if receipt.output != row_binary {
+        return Err(ClosureReceiptError::airlock_mismatch(format!(
+            "closure receipt output={} disagrees with registries/airlocks.toml row '{}' binary={}",
+            receipt.output.to_hex(),
+            receipt.row,
+            row_binary.to_hex()
+        )));
+    }
+
+    let mut expected_siblings = Vec::new();
+    if let Some(sib_val) = row.get("sibling_trees") {
+        let sib_arr = sib_val.as_array().ok_or_else(|| {
+            ClosureReceiptError::contract(
+                "registries/airlocks.toml sibling_trees must be an array",
+            )
+        })?;
+        for (idx, item) in sib_arr.iter().enumerate() {
+            let tbl = item.as_table().ok_or_else(|| {
+                ClosureReceiptError::contract(format!(
+                    "registries/airlocks.toml sibling_trees[{idx}] must be an inline table"
+                ))
+            })?;
+            let path = req_core_str("[[airlock]].sibling_trees", tbl, "path")?.to_owned();
+            let digest = req_core_digest32("[[airlock]].sibling_trees", tbl, "digest")?;
+            expected_siblings.push(SiblingTreeDigest {
+                name: path,
+                blake3: digest,
+            });
+        }
+    }
+    expected_siblings.sort();
+    if receipt.sibling_trees != expected_siblings {
+        return Err(ClosureReceiptError::airlock_mismatch(format!(
+            "closure receipt sibling_trees ({}) disagree with registries/airlocks.toml row '{}' ({})",
+            receipt.sibling_trees.len(),
+            receipt.row,
+            expected_siblings.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Strictly decode and verify a `FMT-CLOSURE-1` receipt file from disk, enforcing symlink refusal,
+/// `FDCARE-REF-529` clean-directory rebuild reproducibility, P-9 commit pin (`513`), optional
+/// `expected_output` match (`529`), and optional `registries/airlocks.toml` row cross-check (`514`/`524`).
+pub fn verify_closure_receipt_file(
+    repo_root: &Path,
+    receipt_path: &Path,
+    expected_output: Option<Digest32>,
+    check_airlock: bool,
+    allow_n_minus_1: bool,
+) -> Result<ClosureReceiptVerification, ClosureReceiptError> {
+    let raw = read_ordinary_toml_file(receipt_path, "closure receipt")?;
+    let (receipt, wire_version) = ClosureReceipt::decode_with_compat(&raw, allow_n_minus_1)?;
+    let expected_output_verified = if let Some(exp) = expected_output {
+        receipt.verify_rebuild_output(exp)?;
+        true
+    } else {
+        false
+    };
+    let airlock_row_verified = if check_airlock {
+        verify_receipt_against_airlock_registry(repo_root, &receipt)?;
+        true
+    } else {
+        false
+    };
+    Ok(ClosureReceiptVerification {
+        path: receipt_path.display().to_string(),
+        wire_version,
+        row: receipt.row.clone(),
+        receipt_digest: receipt.canonical_digest(),
+        source_tree: receipt.source_tree,
+        output: receipt.output,
+        sibling_count: receipt.sibling_trees.len(),
+        expected_output_verified,
+        airlock_row_verified,
+    })
+}
+
 // ============================================================================
 // Unit Tests (`unit:xtask::stack`, BD-020)
 // ============================================================================
@@ -4702,5 +5173,188 @@ notes = "Candidate row before lock checksum is recorded."
         let p9_err = ClosureReceipt::decode_canonical(&short_sha).expect_err("short sha -> 513");
         assert_eq!(p9_err.code, "FDCARE-REF-513");
         assert_eq!(p9_err.exit_code, 6);
+    }
+
+    #[test]
+    fn check_closure_verify_receipt_cli_validates_airlock_and_refuses_defects_and_unknown_flags() {
+        let root = repo_root();
+        struct CleanDir(PathBuf);
+        impl Drop for CleanDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let guard = CleanDir(std::env::temp_dir().join(format!(
+            "fdcare-closure-receipt-unit-{}",
+            std::process::id()
+        )));
+        let scratch = &guard.0;
+        let _ = fs::remove_dir_all(scratch);
+        fs::create_dir_all(scratch).expect("mkdir scratch");
+
+        // Parse live registries/airlocks.toml so this test stays synchronized with admitted digests.
+        let airlocks_raw =
+            fs::read_to_string(root.join("registries/airlocks.toml")).expect("read airlocks.toml");
+        let doc = fdcare_core::registry::parse_toml(&airlocks_raw).expect("parse airlocks.toml");
+        let row = doc
+            .root
+            .get("airlock")
+            .and_then(fdcare_core::registry::TomlValue::as_array)
+            .and_then(|a| a.first())
+            .and_then(fdcare_core::registry::TomlValue::as_table)
+            .expect("first [[airlock]] row");
+        let closure_hex = row
+            .get("closure")
+            .and_then(fdcare_core::registry::TomlValue::as_str)
+            .expect("closure");
+        let binary_hex = row
+            .get("binary")
+            .and_then(fdcare_core::registry::TomlValue::as_str)
+            .expect("binary");
+        let sib = row
+            .get("sibling_trees")
+            .and_then(fdcare_core::registry::TomlValue::as_array)
+            .and_then(|a| a.first())
+            .and_then(fdcare_core::registry::TomlValue::as_table)
+            .expect("first sibling");
+        let sib_path = sib
+            .get("path")
+            .and_then(fdcare_core::registry::TomlValue::as_str)
+            .expect("sib path");
+        let sib_digest = sib
+            .get("digest")
+            .and_then(fdcare_core::registry::TomlValue::as_str)
+            .expect("sib digest");
+
+        let binary = Digest32::from_hex(binary_hex).expect("binary digest");
+        let receipt = ClosureReceipt {
+            row: "airlock-fdcare-ingest".to_owned(),
+            source_tree: Digest32::from_hex(closure_hex).expect("closure digest"),
+            dependency_closure: Digest32::blake3(b"fdcare:test:deps"),
+            command_env: Digest32::blake3(b"fdcare:test:env"),
+            output: binary,
+            sibling_trees: vec![SiblingTreeDigest {
+                name: sib_path.to_owned(),
+                blake3: Digest32::from_hex(sib_digest).expect("sib digest32"),
+            }],
+            retrieval: RetrievalReceipt {
+                origin: "https://github.com/Dicklesworthstone/franken_deathcare.git".to_owned(),
+                commit: "b6672c860c7988b465b743a13747d68bbe96f0c5".to_owned(),
+                retrieved_by: "unit-test-verifier".to_owned(),
+                retrieved_at: "2026-12-03T23:54:04Z".to_owned(),
+                remote_fetchable: true,
+                archive_blake3: Digest32::blake3(b"fdcare:test:archive"),
+            },
+            rebuilt_on: RebuildAttestation {
+                host: "vmi1152480".to_owned(),
+                os_arch: "x86_64-unknown-linux-gnu".to_owned(),
+                rebuilt_at: "2026-12-03T23:55:00Z".to_owned(),
+                clean_dir: true,
+                output_blake3: binary,
+            },
+        };
+        let valid_path = scratch.join("valid.closure.toml");
+        fs::write(&valid_path, receipt.to_canonical_toml()).expect("write valid");
+
+        // 1. Valid receipt + --expected-output + --check-airlock + --json passes exit 0.
+        let (code, stdout, stderr) = execute_check_closure_subcommand(
+            &[
+                "--verify-receipt".to_owned(),
+                valid_path.to_string_lossy().into_owned(),
+                "--expected-output".to_owned(),
+                binary_hex.to_owned(),
+                "--check-airlock".to_owned(),
+                "--json".to_owned(),
+            ],
+            &root,
+        );
+        assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+        assert!(stdout.contains("\"ok\":true"), "{stdout}");
+        assert!(stdout.contains("\"airlock_row_verified\":true"), "{stdout}");
+        assert!(stdout.contains("\"expected_output_verified\":true"), "{stdout}");
+
+        // 2. --expected-output mismatch refuses FDCARE-REF-529 (exit 8, fix "archive the gap").
+        let wrong_out = Digest32::blake3(b"different-rebuild").to_hex();
+        let (c_529, out_529, err_529) = execute_check_closure_subcommand(
+            &[
+                "--verify-receipt".to_owned(),
+                valid_path.to_string_lossy().into_owned(),
+                "--expected-output".to_owned(),
+                wrong_out,
+                "--json".to_owned(),
+            ],
+            &root,
+        );
+        assert_eq!(c_529, 8);
+        assert!(out_529.contains("FDCARE-REF-529"), "{out_529}");
+        assert!(err_529.contains("archive the gap"), "{err_529}");
+
+        // 3. Tampered source_tree vs airlocks.toml refuses FDCARE-REF-514 (exit 8).
+        let mut bad_src = receipt.clone();
+        bad_src.source_tree = Digest32::blake3(b"drifted-closure-tree");
+        let bad_src_path = scratch.join("bad_src.closure.toml");
+        fs::write(&bad_src_path, bad_src.to_canonical_toml()).expect("write bad src");
+        let (c_514, out_514, _) = execute_check_closure_subcommand(
+            &[
+                "--verify-receipt".to_owned(),
+                bad_src_path.to_string_lossy().into_owned(),
+                "--check-airlock".to_owned(),
+                "--json".to_owned(),
+            ],
+            &root,
+        );
+        assert_eq!(c_514, 8);
+        assert!(out_514.contains("FDCARE-REF-514"), "{out_514}");
+
+        // 4. N-1 receipt refused without --allow-n-minus-1, accepted with it.
+        let v0_path = scratch.join("v0.closure.toml");
+        fs::write(&v0_path, receipt.to_v0_toml_for_compat_test()).expect("write v0");
+        let (c_v0_deny, _, _) = execute_check_closure_subcommand(
+            &[
+                "--verify-receipt".to_owned(),
+                v0_path.to_string_lossy().into_owned(),
+            ],
+            &root,
+        );
+        assert_eq!(c_v0_deny, 8);
+        let (c_v0_ok, out_v0_ok, _) = execute_check_closure_subcommand(
+            &[
+                "--verify-receipt".to_owned(),
+                v0_path.to_string_lossy().into_owned(),
+                "--allow-n-minus-1".to_owned(),
+                "--json".to_owned(),
+            ],
+            &root,
+        );
+        assert_eq!(c_v0_ok, 0);
+        assert!(out_v0_ok.contains("\"wire_version\":\"v0\""), "{out_v0_ok}");
+
+        // 5. Symlinked receipt file refused (526, exit 8).
+        #[cfg(unix)]
+        {
+            let link_path = scratch.join("link.closure.toml");
+            std::os::unix::fs::symlink(&valid_path, &link_path).expect("symlink");
+            let (c_sym, _, err_sym) = execute_check_closure_subcommand(
+                &[
+                    "--verify-receipt".to_owned(),
+                    link_path.to_string_lossy().into_owned(),
+                ],
+                &root,
+            );
+            assert_eq!(c_sym, 8);
+            assert!(err_sym.contains("no symlinks"), "{err_sym}");
+        }
+
+        // 6. Unknown & conflicting flags refuse with exit 2.
+        let (c_unk, _, _) =
+            execute_check_closure_subcommand(&["--bogus-flag".to_owned()], &root);
+        assert_eq!(c_unk, 2);
+        let (c_cx_unk, _, _) =
+            execute_check_cx_subcommand(&["--bogus-flag".to_owned()], &root);
+        assert_eq!(c_cx_unk, 2);
+        let (c_help, out_help, _) =
+            execute_check_closure_subcommand(&["--help".to_owned()], &root);
+        assert_eq!(c_help, 0);
+        assert!(out_help.contains("--verify-receipt"), "{out_help}");
     }
 }

@@ -680,6 +680,14 @@ struct SealerProcessGuard {
 }
 
 fn validate_sealer_bin(sealer_bin: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(sealer_bin)
+        .map_err(|e| format!("stat fdcare-sealer binary {}: {e}", sealer_bin.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!(
+            "refusing to invoke symlink or non-file fdcare-sealer binary: {}",
+            sealer_bin.display()
+        ));
+    }
     let resolved = sealer_bin
         .canonicalize()
         .map_err(|e| format!("canonicalize fdcare-sealer binary: {e}"))?;
@@ -1732,7 +1740,20 @@ fn json_escape(input: &str) -> String {
     out
 }
 
+fn validate_writable_log_path(path: &Path) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && (meta.file_type().is_symlink() || meta.is_dir())
+    {
+        return Err(format!(
+            "refusing to overwrite symlink or directory log path: {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn write_prep_jsonl(report: &RedTeamPrepReport) -> Result<(), String> {
+    validate_writable_log_path(&report.log_path)?;
     if let Some(parent) = report.log_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -1943,5 +1964,31 @@ mod tests {
         let (c_bad, _, _) =
             execute_sealer_redteam_prep_subcommand(&["--bogus".to_owned()], &root);
         assert_eq!(c_bad, 2);
+    }
+
+    #[test]
+    fn validate_sealer_bin_and_log_path_refuse_symlinks_and_wrong_stem() {
+        let dir = TempDirGuard::new("fdcare-rt-unit").expect("temp dir");
+        let real_bin = dir.path().join("fdcare-sealer");
+        let wrong_bin = dir.path().join("other-tool");
+        fs::write(&real_bin, b"#!/bin/sh\n").expect("write real_bin");
+        fs::write(&wrong_bin, b"#!/bin/sh\n").expect("write wrong_bin");
+        assert!(validate_sealer_bin(&real_bin).is_ok());
+        assert!(validate_sealer_bin(&wrong_bin).is_err());
+
+        #[cfg(unix)]
+        {
+            let link_bin = dir.path().join("fdcare-sealer-link");
+            std::os::unix::fs::symlink(&real_bin, &link_bin).expect("symlink bin");
+            let err = validate_sealer_bin(&link_bin).expect_err("symlink bin must fail");
+            assert!(err.contains("symlink"), "{err}");
+
+            let log_target = dir.path().join("target.jsonl");
+            let log_link = dir.path().join("link.jsonl");
+            fs::write(&log_target, b"").expect("write log_target");
+            std::os::unix::fs::symlink(&log_target, &log_link).expect("symlink log");
+            let lerr = validate_writable_log_path(&log_link).expect_err("symlink log must fail");
+            assert!(lerr.contains("symlink"), "{lerr}");
+        }
     }
 }

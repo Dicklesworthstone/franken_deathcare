@@ -488,13 +488,27 @@ fn parse_witness_file(path: &Path) -> Result<ParsedWitness, Day1Finding> {
     let human_signoff_required = doc
         .get("human_signoff_required")
         .and_then(TomlValue::as_bool)
-        .unwrap_or(true);
+        .ok_or_else(|| {
+            Day1Finding::new(
+                "day1.witness.human_signoff_required",
+                "FDCARE-REF-526",
+                8,
+                "witness file missing boolean field 'human_signoff_required'",
+            )
+        })?;
     let date = req_str("date")?;
     let manifest_blake3 = req_str("manifest_blake3")?;
-    let wonder_unavailable_approved = doc
-        .get("wonder_unavailable_approved")
-        .and_then(TomlValue::as_bool)
-        .unwrap_or(false);
+    let wonder_unavailable_approved = match doc.get("wonder_unavailable_approved") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| {
+            Day1Finding::new(
+                "day1.witness.wonder_unavailable_approved",
+                "FDCARE-REF-526",
+                8,
+                "witness field 'wonder_unavailable_approved' must be a boolean",
+            )
+        })?,
+    };
     Ok(ParsedWitness {
         prepared_by,
         performed_by,
@@ -2395,5 +2409,67 @@ mod tests {
             execute_check_day1_manifest_subcommand(&["--bogus".to_owned()], &repo_root());
         assert_eq!(code, 2);
         assert!(stderr.contains("FDCARE-REF-346"), "{stderr}");
+    }
+
+    #[test]
+    fn witness_refuses_non_boolean_flags() {
+        let scratch = TempScratch::new("bad-bool").expect("scratch");
+        let root = repo_root();
+        let manifest = root.join(DEFAULT_MANIFEST_REL);
+        let cas = root.join(DEFAULT_CAS_REL);
+        let manifest_b3 =
+            Digest32::blake3(&fs::read(&manifest).expect("read live manifest")).to_hex();
+
+        let bad_signoff = scratch.path().join("bad_signoff.toml");
+        fs::write(
+            &bad_signoff,
+            format!(
+                "schema = \"audit-day1-manifest-witness/v1\"\n\
+                 audit = \"audit:day1-manifest\"\n\
+                 bead = \"fdc-program-upi.1.4\"\n\
+                 prepared_by = \"agent\"\n\
+                 performed_by = \"human-operator\"\n\
+                 human_signoff_required = \"false\"\n\
+                 date = \"2026-12-04\"\n\
+                 manifest_blake3 = \"{manifest_b3}\"\n\
+                 wonder_unavailable_approved = false\n"
+            ),
+        )
+        .expect("write bad_signoff");
+        let r1 = validate_day1_manifest(&manifest, &cas, Some(&bad_signoff), false);
+        assert!(!r1.ok);
+        assert!(
+            r1.findings
+                .iter()
+                .any(|f| f.check == "day1.witness.human_signoff_required"),
+            "{:?}",
+            r1.findings
+        );
+
+        let bad_wonder = scratch.path().join("bad_wonder.toml");
+        fs::write(
+            &bad_wonder,
+            format!(
+                "schema = \"audit-day1-manifest-witness/v1\"\n\
+                 audit = \"audit:day1-manifest\"\n\
+                 bead = \"fdc-program-upi.1.4\"\n\
+                 prepared_by = \"agent\"\n\
+                 performed_by = \"human-operator\"\n\
+                 human_signoff_required = false\n\
+                 date = \"2026-12-04\"\n\
+                 manifest_blake3 = \"{manifest_b3}\"\n\
+                 wonder_unavailable_approved = \"true\"\n"
+            ),
+        )
+        .expect("write bad_wonder");
+        let r2 = validate_day1_manifest(&manifest, &cas, Some(&bad_wonder), false);
+        assert!(!r2.ok);
+        assert!(
+            r2.findings
+                .iter()
+                .any(|f| f.check == "day1.witness.wonder_unavailable_approved"),
+            "{:?}",
+            r2.findings
+        );
     }
 }

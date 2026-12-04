@@ -983,39 +983,112 @@ impl ToolchainReceipt {
     }
 }
 
+/// Select the installed stable 1.100 channel from `rustup toolchain list` output.
+///
+/// Prefers the exact `1.100` channel if present, else `1.100.0` (standard on Linux workers),
+/// else the highest installed `1.100.<patch>` stable release, strictly rejecting `-nightly`,
+/// `-beta`, `-rc`, and `-alpha` prereleases. Falls back to [`STABLE_S0_TOOLCHAIN`] when none match.
+#[must_use]
+pub fn select_stable_s0_channel(rustup_list_output: &str) -> String {
+    let mut has_minor = false;
+    let mut has_patch_zero = false;
+    let mut best_patch: Option<u32> = None;
+
+    for line in rustup_list_output.lines() {
+        let Some(token) = line.split_whitespace().next() else {
+            continue;
+        };
+        let lower = token.to_ascii_lowercase();
+        if lower.contains("-nightly")
+            || lower.contains("-beta")
+            || lower.contains("-rc")
+            || lower.contains("-alpha")
+        {
+            continue;
+        }
+        if token == STABLE_S0_TOOLCHAIN || token.starts_with(&format!("{STABLE_S0_TOOLCHAIN}-")) {
+            has_minor = true;
+        } else if token == "1.100.0" || token.starts_with("1.100.0-") {
+            has_patch_zero = true;
+        } else if let Some(rest) = token.strip_prefix("1.100.") {
+            let digits_end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            let digits = &rest[..digits_end];
+            let tail = &rest[digits_end..];
+            if !digits.is_empty()
+                && (tail.is_empty() || tail.starts_with('-'))
+                && let Ok(patch) = digits.parse::<u32>()
+            {
+                best_patch = Some(best_patch.map_or(patch, |prev| prev.max(patch)));
+            }
+        }
+    }
+
+    if has_minor {
+        STABLE_S0_TOOLCHAIN.to_owned()
+    } else if has_patch_zero {
+        "1.100.0".to_owned()
+    } else if let Some(patch) = best_patch {
+        format!("1.100.{patch}")
+    } else {
+        STABLE_S0_TOOLCHAIN.to_owned()
+    }
+}
+
+/// Resolve the installed stable 1.100 toolchain channel via `rustup toolchain list`.
+#[must_use]
+pub fn resolve_stable_s0_channel() -> String {
+    match Command::new("rustup").args(["toolchain", "list"]).output() {
+        Ok(out) if out.status.success() => {
+            select_stable_s0_channel(&String::from_utf8_lossy(&out.stdout))
+        }
+        _ => STABLE_S0_TOOLCHAIN.to_owned(),
+    }
+}
+
 /// Execute `GATE-TOOLCHAIN-01` checks via `cargo` (through the `rch` shim on `PATH`),
 /// writing `target/test-logs/toolchain-01.jsonl` and returning the structured receipt.
 pub fn run_toolchain_01(repo_root: &Path) -> Result<ToolchainReceipt, String> {
+    run_toolchain_01_with_jobs(repo_root, None)
+}
+
+/// Execute `GATE-TOOLCHAIN-01` checks with an optional `-j <jobs>` concurrency bound.
+pub fn run_toolchain_01_with_jobs(
+    repo_root: &Path,
+    jobs: Option<u32>,
+) -> Result<ToolchainReceipt, String> {
+    let stable_channel = resolve_stable_s0_channel();
+    let push_jobs = |argv: &mut Vec<String>| {
+        if let Some(j) = jobs {
+            argv.push("-j".to_owned());
+            argv.push(j.to_string());
+        }
+    };
+    let mut cmd_nightly = vec!["cargo".to_owned(), "check".to_owned()];
+    push_jobs(&mut cmd_nightly);
+    cmd_nightly.push("--workspace".to_owned());
+    cmd_nightly.push("--all-targets".to_owned());
+
+    let mut cmd_stable = vec![
+        "cargo".to_owned(),
+        format!("+{stable_channel}"),
+        "check".to_owned(),
+    ];
+    push_jobs(&mut cmd_stable);
+    cmd_stable.push("-p".to_owned());
+    cmd_stable.push("fdcare-core".to_owned());
+
+    let mut cmd_ingest = vec!["cargo".to_owned(), "check".to_owned()];
+    push_jobs(&mut cmd_ingest);
+    cmd_ingest.push("--manifest-path".to_owned());
+    cmd_ingest.push("closures/ingest/Cargo.toml".to_owned());
+    cmd_ingest.push("--all-targets".to_owned());
+
     let commands: Vec<(&str, Vec<String>)> = vec![
-        (
-            "nightly-workspace-check",
-            vec![
-                "cargo".to_owned(),
-                "check".to_owned(),
-                "--workspace".to_owned(),
-                "--all-targets".to_owned(),
-            ],
-        ),
-        (
-            "stable-1.100-s0-check",
-            vec![
-                "cargo".to_owned(),
-                format!("+{STABLE_S0_TOOLCHAIN}"),
-                "check".to_owned(),
-                "-p".to_owned(),
-                "fdcare-core".to_owned(),
-            ],
-        ),
-        (
-            "ingest-closure-check",
-            vec![
-                "cargo".to_owned(),
-                "check".to_owned(),
-                "--manifest-path".to_owned(),
-                "closures/ingest/Cargo.toml".to_owned(),
-                "--all-targets".to_owned(),
-            ],
-        ),
+        ("nightly-workspace-check", cmd_nightly),
+        ("stable-1.100-s0-check", cmd_stable),
+        ("ingest-closure-check", cmd_ingest),
     ];
 
     let mut steps = Vec::with_capacity(commands.len());
@@ -1065,7 +1138,7 @@ pub fn run_toolchain_01(repo_root: &Path) -> Result<ToolchainReceipt, String> {
         effect_class: "Blocks",
         verification_claim: "ExactFixtures",
         arithmetic: format!(
-            "{passed}/{total} checks exited 0 (FD-RUST-00 workspace, stable {STABLE_S0_TOOLCHAIN} S0, ingest closure)"
+            "{passed}/{total} checks exited 0 (FD-RUST-00 workspace, stable {stable_channel} S0, ingest closure)"
         ),
         outcome,
         steps,
@@ -1082,6 +1155,102 @@ pub fn run_toolchain_01(repo_root: &Path) -> Result<ToolchainReceipt, String> {
         .map_err(|e| format!("failed to write {}: {e}", full_log_path.display()))?;
 
     Ok(receipt)
+}
+
+/// Captured CLI execution of `xtask toolchain-01 [--jobs <N>|-j <N>] [--json]`.
+#[must_use]
+pub fn execute_toolchain_01_subcommand(
+    args: &[String],
+    repo_root: &Path,
+) -> (i32, String, String) {
+    const USAGE: &str = "Usage: xtask toolchain-01 [--jobs <N>|-j <N>] [--json]\n";
+    let mut jobs: Option<u32> = None;
+    let mut json_mode = false;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" | "help" => return (0, USAGE.to_owned(), String::new()),
+            "--json" => {
+                json_mode = true;
+                i += 1;
+            }
+            "--jobs" | "-j" => {
+                let Some(raw) = args.get(i + 1) else {
+                    return (
+                        2,
+                        String::new(),
+                        format!("missing positive integer after {}\n{USAGE}", args[i]),
+                    );
+                };
+                match raw {
+                    s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => {
+                        match s.parse::<u32>() {
+                            Ok(n) if (1..=64).contains(&n) => {
+                                jobs = Some(n);
+                                i += 2;
+                            }
+                            _ => {
+                                return (
+                                    2,
+                                    String::new(),
+                                    format!("invalid jobs count '{raw}' (expected 1..=64)\n{USAGE}"),
+                                );
+                            }
+                        }
+                    }
+                    _ => {
+                        return (
+                            2,
+                            String::new(),
+                            format!("invalid jobs count '{raw}' (expected 1..=64)\n{USAGE}"),
+                        );
+                    }
+                }
+            }
+            other => {
+                return (
+                    2,
+                    String::new(),
+                    format!("unknown flag '{other}' for `xtask toolchain-01`\n{USAGE}"),
+                );
+            }
+        }
+    }
+
+    match run_toolchain_01_with_jobs(repo_root, jobs) {
+        Ok(receipt) => {
+            let code = if receipt.outcome == "Passed" { 0 } else { 8 };
+            let out = if json_mode {
+                format!(
+                    "{{\"ok\":{},\"gate_id\":\"{}\",\"outcome\":\"{}\",\"arithmetic\":\"{}\",\"log_path\":\"{}\",\"log_digest\":\"{}\"}}\n",
+                    code == 0,
+                    receipt.gate_id,
+                    receipt.outcome,
+                    json_escape(&receipt.arithmetic),
+                    json_escape(&receipt.log_path),
+                    json_escape(&receipt.log_digest),
+                )
+            } else {
+                format!(
+                    "GATE-TOOLCHAIN-01 outcome={} arithmetic=\"{}\" log={} digest={}\n",
+                    receipt.outcome, receipt.arithmetic, receipt.log_path, receipt.log_digest
+                )
+            };
+            let mut err = String::new();
+            for step in &receipt.steps {
+                if step.exit_code != 0 {
+                    err.push_str(&format!(
+                        "GATE-TOOLCHAIN-01 step '{}' failed (exit {}): {}\n",
+                        step.step,
+                        step.exit_code,
+                        step.command.join(" ")
+                    ));
+                }
+            }
+            (code, out, err)
+        }
+        Err(err) => (5, String::new(), format!("GATE-TOOLCHAIN-01 runner error: {err}\n")),
+    }
 }
 
 fn current_unix_secs() -> u64 {
@@ -1876,6 +2045,59 @@ mod tests {
         assert!(lines[1].contains("\"stable-1.100-s0-check\""));
         assert!(lines[2].contains("\"gate_id\":\"GATE-TOOLCHAIN-01\""));
         assert!(lines[2].contains("\"outcome\":\"Passed\""));
+    }
+
+    #[test]
+    fn select_stable_s0_channel_handles_linux_patch_and_excludes_prereleases() {
+        // Linux rch workers typically install `1.100.0-x86_64-unknown-linux-gnu` without `1.100`.
+        let linux_list = "\
+nightly-2026-08-31-x86_64-unknown-linux-gnu (active)
+1.100.0-nightly-x86_64-unknown-linux-gnu
+1.100.0-x86_64-unknown-linux-gnu
+1.99.0-x86_64-unknown-linux-gnu
+";
+        assert_eq!(select_stable_s0_channel(linux_list), "1.100.0");
+
+        // macOS hosts with both `1.100` and `1.100.0` prefer exact `1.100`.
+        let mac_list = "\
+1.100-aarch64-apple-darwin
+1.100.0-aarch64-apple-darwin
+";
+        assert_eq!(select_stable_s0_channel(mac_list), "1.100");
+
+        // Prereleases alone must NEVER match stable 1.100; fall back to `1.100`.
+        let nightly_only = "\
+1.100.0-nightly-x86_64-unknown-linux-gnu
+1.100.0-beta.1-x86_64-unknown-linux-gnu
+1.100-nightly-x86_64-unknown-linux-gnu
+";
+        assert_eq!(select_stable_s0_channel(nightly_only), "1.100");
+
+        // Patch > 0 when 1.100 and 1.100.0 are absent picks the highest stable patch.
+        let patched = "1.100.1-x86_64-unknown-linux-gnu\n1.100.3-x86_64-unknown-linux-gnu\n";
+        assert_eq!(select_stable_s0_channel(patched), "1.100.3");
+
+        // CLI flag hygiene on execute_toolchain_01_subcommand.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask under repo root")
+            .to_path_buf();
+        let (c_help, out_help, _) =
+            execute_toolchain_01_subcommand(&["--help".to_owned()], &root);
+        assert_eq!(c_help, 0);
+        assert!(out_help.contains("toolchain-01"), "{out_help}");
+        assert_eq!(
+            execute_toolchain_01_subcommand(&["--bogus".to_owned()], &root).0,
+            2
+        );
+        assert_eq!(
+            execute_toolchain_01_subcommand(&["--jobs".to_owned(), "0".to_owned()], &root).0,
+            2
+        );
+        assert_eq!(
+            execute_toolchain_01_subcommand(&["-j".to_owned()], &root).0,
+            2
+        );
     }
 
     /// Regression test (fdc-program-upi.1.8 rework): scanning Rust source with multi-byte UTF-8

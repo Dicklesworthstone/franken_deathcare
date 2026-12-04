@@ -80,7 +80,8 @@ use crate::stack::{execute_check_closure_subcommand, execute_check_cx_subcommand
 use crate::tape::execute_tape_register_subcommand;
 use crate::tape_faults::execute_tape_faults_subcommand;
 use crate::workspace::{
-    CheckFailure, check_deps, check_toolchain, check_workspace, close_reason_lint, run_toolchain_01,
+    CheckFailure, check_deps, check_toolchain, check_workspace, close_reason_lint,
+    execute_toolchain_01_subcommand,
 };
 use crate::wp02::execute_wp02_subcommand;
 use crate::wp03::execute_wp03_subcommand;
@@ -246,19 +247,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
                 }
             }
         }
-        "toolchain-01" => match run_toolchain_01(repo_root) {
-            Ok(receipt) => {
-                println!(
-                    "GATE-TOOLCHAIN-01 outcome={} arithmetic=\"{}\" log={} digest={}",
-                    receipt.outcome, receipt.arithmetic, receipt.log_path, receipt.log_digest
-                );
-                if receipt.outcome == "Passed" { 0 } else { 8 }
-            }
-            Err(err) => {
-                eprintln!("GATE-TOOLCHAIN-01 runner error: {err}");
-                5
-            }
-        },
+        "toolchain-01" => {
+            run_captured_subcommand(execute_toolchain_01_subcommand(&args[1..], repo_root))
+        }
         "check-registry-owners" => report_registry_result(check_registry_owners(repo_root).map(|r| {
             println!(
                 "ok: check-registry-owners (codeowners={}, protected_verified={})",
@@ -395,7 +386,7 @@ fn print_usage() {
            check-seals            GATE-LAYER-01: verify utter::seal call sites against registries/seals.toml (525)\n\
            check-deps             GATE-SUB-01: verify deny.toml and zero banned/rider crates\n\
            check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types (511)\n\
-           check-closure          GATE-SUB-01: verify main & ingest closures (510/511/512/513)\n\
+           check-closure          GATE-SUB-01 / FMT-CLOSURE-1: verify closures or --verify-receipt <FILE> (510/511/512/513/514/529)\n\
            check-features         GATE-AS-RUN-01: verify asupersync feature parity across prod/lab/test (512)\n\
            verify-ingest-artifact --binary ABS_PATH --manifest PATH --store PATH [--sources PATH] [--json]\n\
                                   Verify an exact pinned ingest executable and its submitted crossing/CAS\n\
@@ -420,6 +411,11 @@ fn print_usage() {
            m0-reads-custody-fixture <phase> BD-307 offline case/custody/ops-read fixture (S0 registers)\n\
            m0-reads-law-fixture <phase> BD-308 offline law/rules-read fixture (TX Synthetic + coverage + reserved acts)\n\
            skeleton-m0-fixture <phase> BD-226 offline Walking Skeleton v0 fixture (8 stages + replay + negatives)\n\
+           world-binding-fixture <phase> BD-057 offline world binding & refusal probe fixture\n\
+           forecast-register-fixture <phase> BD-061 offline forecast register/resolve/score & tape fixture\n\
+           statcan-stale-fixture <phase> BD-039 offline StatCan 13-10-0768 stale/resume fixture\n\
+           wonder-lane-fixture <phase> BD-038 offline WONDER county x month TSV lane fixture\n\
+           check-owner-m0         BD-229 verify owner M0 rulings & open-items registry\n\
            verify-firewall --matrix arm-a | --cell <class> <sink> <encoding> <path>\n\
                                   GATE-DATA-01 arm A: 224 lane x sink cells through the real guards\n\
            verify-firewall --matrix arm-b|arm-c|arm-d | --class-cell <R-nn> <sink> <enc> <path>\n\
@@ -451,6 +447,6 @@ fn print_usage() {
            e2e <name|--all|--replay <name>|--list>\n\
                                   Shared deterministic e2e harness (writes target/test-logs/<name>.jsonl)\n\
            close-reason-lint      Lint a bead close reason for a gate record or test-log path\n\
-           toolchain-01           Run GATE-TOOLCHAIN-01 commands and write target/test-logs/toolchain-01.jsonl"
+           toolchain-01           Run GATE-TOOLCHAIN-01 checks [--jobs N] [--json] -> target/test-logs/toolchain-01.jsonl"
     );
 }

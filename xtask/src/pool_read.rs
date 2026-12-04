@@ -497,10 +497,19 @@ pub fn validate_pool_read(
     } else {
         Some(performed_raw)
     };
-    let human_signoff_required = doc
-        .get("human_signoff_required")
-        .and_then(TomlValue::as_bool)
-        .unwrap_or(true);
+    let human_signoff_required = match doc.get("human_signoff_required").and_then(TomlValue::as_bool)
+    {
+        Some(v) => v,
+        None => {
+            findings.push(PoolReadFinding::new(
+                "pool_read.human_signoff_required_type",
+                "FDCARE-REF-526",
+                8,
+                "record missing boolean field 'human_signoff_required'",
+            ));
+            true
+        }
+    };
 
     let open_trust_1_disposition = get_str("open_trust_1_disposition");
     if !open_trust_1_disposition
@@ -1671,6 +1680,28 @@ mod tests {
         assert!(!r3.ok);
         assert_eq!(r3.exit_code(), 3);
         assert!(r3.findings.iter().any(|f| f.check.ends_with(".question")));
+
+        // 4. Non-boolean human_signoff_required must refuse 526 explicitly.
+        let p4 = scratch.path().join("bad_bool.toml");
+        fs::write(
+            &p4,
+            base.replacen(
+                "human_signoff_required = false",
+                "human_signoff_required = \"false\"",
+                1,
+            ),
+        )
+        .expect("w4");
+        let r4 = validate_pool_read(&p4, Some(&cas_dir), false);
+        assert!(!r4.ok);
+        assert_eq!(r4.exit_code(), 8);
+        assert!(
+            r4.findings
+                .iter()
+                .any(|f| f.check == "pool_read.human_signoff_required_type"),
+            "{:?}",
+            r4.findings
+        );
     }
 
     #[test]

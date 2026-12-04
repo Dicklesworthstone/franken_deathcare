@@ -68,8 +68,9 @@
     `golden_vectors`, `golden_toml`, `execute_evidence_subcommand`; files `evidence/M0.toml` (the filed bundle) and
     `goldens/formats/FMT-EVIDBUNDLE-1.golden.toml`.
   - `workspace`: `CheckFailure` (`code`, `name`, `exit_code`, `fix`, `detail`), `WorkspaceSummary`, `ToolchainReceipt`,
-    `check_allowlist`, `check_contracts`, `check_layers`, `check_deps`, `check_cx`, `check_toolchain`,
-    `check_workspace`, `close_reason_lint`.
+    `select_stable_s0_channel`, `resolve_stable_s0_channel`, `run_toolchain_01`, `run_toolchain_01_with_jobs`,
+    `execute_toolchain_01_subcommand`, `check_allowlist`, `check_contracts`, `check_layers`, `check_deps`, `check_cx`,
+    `check_toolchain`, `check_workspace`, `close_reason_lint`.
   - `registries`: `RegistryLintFinding`, `RegistryCheckReport`, `OwnersReport`, `GenerateReport`, `CompiledRegistries`,
     `LaneSinkGoldenSnapshot`, `check_registries`, `check_registry_owners`, `generate_registries`, `digest_registries`,
     `compile_active_registries`, `lint_lane_sink_matrix_docs`, `render_lane_sink_matrix_golden_toml`,
@@ -78,8 +79,9 @@
     `StackLock` (`parse`, `to_canonical_toml`, `canonical_digest`, `row`, `row_mut`), `ClosureWireVersion`,
     `SiblingTreeDigest`, `RetrievalReceipt`, `RebuildAttestation`, `ClosureReceiptError`, `ClosureReceipt`
     (`validate`, `verify_rebuild_output`, `to_canonical_toml`, `canonical_digest`, `decode_canonical`,
-    `decode_with_compat`), `FMT_CLOSURE_1_SCHEMA`, `FMT_CLOSURE_1_FORMAT`, `FMT_CLOSURE_0_SCHEMA`,
-    `FMT_CLOSURE_0_FORMAT`, `FMT_CLOSURE_1_DOMAIN`, `FMT_CLOSURE_1_SCHEMA_SIGNATURE`, `StackFailure`,
+    `decode_with_compat`), `ClosureReceiptVerification`, `verify_closure_receipt_file`, `FMT_CLOSURE_1_SCHEMA`,
+    `FMT_CLOSURE_1_FORMAT`, `FMT_CLOSURE_0_SCHEMA`, `FMT_CLOSURE_0_FORMAT`, `FMT_CLOSURE_1_DOMAIN`,
+    `FMT_CLOSURE_1_SCHEMA_SIGNATURE`, `StackFailure`,
     `StackTraceEvent`, `StackDriftReport`, `CxCheckReport`, `MetadataClosureReport`, `ClosureCheckReport`,
     `PinBumpDryRunPlan`, `PinBumpDryRunReport`, `validate_row_pin_policy`, `check_stack_drift`, `check_cx_strict`,
     `check_metadata_json`, `check_cargo_lock_closure`, `check_manifests_and_ci`, `check_ci_script_for_all_features`,

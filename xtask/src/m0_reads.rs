@@ -59,14 +59,30 @@ fn read_ids(root: &Path) -> Result<Ids, String> {
     })
 }
 
+fn validate_lab_bin(bin: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(bin)
+        .map_err(|e| format!("stat {LAB_BIN_NAME} binary {}: {e}", bin.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!(
+            "refusing to invoke symlink or non-file {LAB_BIN_NAME} binary: {}",
+            bin.display()
+        ));
+    }
+    let resolved = bin.canonicalize().map_err(err)?;
+    if resolved.file_stem().and_then(|s| s.to_str()) != Some(LAB_BIN_NAME) {
+        return Err(format!(
+            "refusing to invoke non-{LAB_BIN_NAME} binary: {}",
+            bin.display()
+        ));
+    }
+    Ok(resolved)
+}
+
 /// `FDCARE_LAB_BIN` when given; otherwise build `fdcare-lab` into the shared lab sub-build target
 /// directory, letting cargo decide freshness (offline, locked, one job).
 pub(crate) fn lab_binary(repo_root: &Path) -> Result<PathBuf, String> {
-    if let Some(bin) = std::env::var_os("FDCARE_LAB_BIN")
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-    {
-        return Ok(bin);
+    if let Some(raw) = std::env::var_os("FDCARE_LAB_BIN").filter(|v| !v.is_empty()) {
+        return validate_lab_bin(&PathBuf::from(raw));
     }
     let target = lab_subbuild_target_dir(repo_root);
     let out = Command::new("cargo")
@@ -85,11 +101,7 @@ pub(crate) fn lab_binary(repo_root: &Path) -> Result<PathBuf, String> {
         ));
     }
     let bin = target.join("debug").join(LAB_BIN_NAME);
-    if bin.is_file() {
-        Ok(bin)
-    } else {
-        Err(format!("built {LAB_BIN_NAME} not found at {}", bin.display()))
-    }
+    validate_lab_bin(&bin)
 }
 
 fn seed(root: &Path, repo_root: &Path) -> Result<(i32, String, String), String> {
@@ -141,6 +153,18 @@ fn fdcare_argv(phase: &str, ids: &Ids) -> Option<Vec<String>> {
     Some(argv.into_iter().map(str::to_owned).collect())
 }
 
+fn validate_fdcare_bin(binary: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(binary).map_err(|_| "fdcare binary path is unreadable")?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("refusing to invoke symlink or non-file fdcare binary path".into());
+    }
+    let resolved = binary.canonicalize().map_err(err)?;
+    if resolved.file_stem().and_then(|s| s.to_str()) != Some("fdcare") {
+        return Err("refusing to invoke non-fdcare binary path".into());
+    }
+    Ok(resolved)
+}
+
 /// Run `fdcare <argv> --json` in the sandbox: bound to [`WORLD`], with the sandbox root as the
 /// working directory so path arguments stay sandbox-relative.
 pub(crate) fn invoke(
@@ -148,8 +172,9 @@ pub(crate) fn invoke(
     binary: &Path,
     argv: &[String],
 ) -> Result<(i32, String, String), String> {
+    let resolved_fdcare = validate_fdcare_bin(binary)?;
     let dir = root.join(DIR);
-    let output = Command::new(binary)
+    let output = Command::new(&resolved_fdcare)
         .env_clear()
         .current_dir(root)
         .args(argv)
@@ -323,5 +348,34 @@ mod tests {
         let (code, _, usage) = execute_in_sandbox(&[], &dir, &dir, None);
         assert_eq!(code, 2);
         assert!(usage.contains("m0-reads-fixture"));
+    }
+
+    #[test]
+    fn validate_lab_bin_rejects_symlinks_and_non_lab_binaries() {
+        struct CleanDir(PathBuf);
+        impl Drop for CleanDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let guard = CleanDir(
+            std::env::temp_dir().join(format!("fdcare-lab-bin-unit-{}", std::process::id())),
+        );
+        let dir = &guard.0;
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).expect("mkdir");
+        let good = dir.join("fdcare-lab");
+        let wrong = dir.join("sh");
+        fs::write(&good, b"#!/bin/sh\n").expect("write good");
+        fs::write(&wrong, b"#!/bin/sh\n").expect("write wrong");
+        assert!(validate_lab_bin(&good).is_ok());
+        assert!(validate_lab_bin(&wrong).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.join("fdcare-lab-sym");
+            std::os::unix::fs::symlink(&good, &link).expect("symlink");
+            let err = validate_lab_bin(&link).expect_err("symlink must fail");
+            assert!(err.contains("symlink"), "{err}");
+        }
     }
 }
