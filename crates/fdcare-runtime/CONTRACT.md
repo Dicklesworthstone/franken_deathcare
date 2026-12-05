@@ -48,6 +48,27 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
+- **Authenticated atlas reads (`fdcare-runtime::atlas`, BD-043/BD-044):**
+  `AtlasReadRequest`, `LoadedAtlas`, `AtlasReadError`, and `load_atlas` open the existing
+  `core/manifests/<digest>.json` and `core/csv/<digest>.csv` crossing layout. Inputs are an
+  already read-only `FilesystemStore`, its anchor cells, an absolute artifact root, explicit
+  snapshot vintage, independently supplied manifest and admitted-producer pins, and a trusted
+  `AssetbaseCatalog`. The adapter authenticates the canonical crossing before resolving its
+  claim references through `ClaimLedgerView`, then applies the world's site, source, vintage,
+  rights and evidence checks. Outputs include the atlas and its exact anchor, manifest,
+  content and catalog digests. This adds no persisted format or authority.
+  - Reads reject writable handles (346), missing/uncommitted/corrupt artifacts or claims (235),
+    malformed or oversized inputs (251), and an absent or mismatched producer (514); other
+    ledger and atlas refusals retain their code. Symlinked paths, traversal and changed file
+    identities fail closed. Canonical loaded claim bodies have a 256 MiB aggregate bound.
+  - Store locks remain shared during the complete load; corruption reporting cannot persist
+    quarantine or repair files. The reader never provisions cells, captures sources or mints
+    claims, and does not broaden the claim decoder's admitted producer types. Operator-owned
+    directory ancestry remains a prerequisite; this is not a hostile-owner filesystem sandbox.
+  - Determinism is exact at the selected artifact and ledger anchor. Integration tests use
+    actual MAC-chained registers and claims and compare every stored byte before and after
+    successful and failed reads. Public-source leaf admission, atlas refresh and publication
+    remain separate work.
 - **Durable data storage prerequisite for BD-061:** `fdcare-runtime::filesystem` exports
   `StoreIdentity`, `FilesystemStore`, `FilesystemStoreError`, and `MAX_FILESYSTEM_SEGMENT_BYTES`.
   `create`, `open_read_write`, and `open_read_only` require an explicit absolute base path, complete

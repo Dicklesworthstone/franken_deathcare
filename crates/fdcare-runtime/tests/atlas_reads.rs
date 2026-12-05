@@ -1,0 +1,668 @@
+//! The read path uses actual filesystem ledger records, claim re-derivation and
+//! the shared crossing codec. Every source and site here is explicitly synthetic.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use fdcare_claim::guards::RenderSink;
+use fdcare_claim::lift::epistemic::KuKind;
+use fdcare_claim::{
+    Additivity, AoaStatus, Bound, Claim, ClaimConfidentiality, CodeClass, EpistemicStatus, ExtBy,
+    IntervalKind, KnowledgeState, LeafClaimInput, LeafEvidenceSource, MeasurandFamily, Producer,
+    ProvenanceNode, QtySpec, Representation, SensitivityTier, Support, SupportUnit,
+    TemporalSupport, Validity,
+};
+use fdcare_core::ids::{
+    Digest32, MeasurandId, RegisterRef, SiteId, SourceId, SubjectId, TenantId, VintageRef,
+    WorldInstance, WorldKind, WorldRef,
+};
+use fdcare_core::kernelctl::DeterminismClass;
+use fdcare_core::rights::assetbase::{
+    AssetbaseCatalog, AssetbaseCore, AttributeRef, CatalogSource, CoreSiteRecord, SiteKindTag,
+};
+use fdcare_core::rights::{AccessState, InputRole, LineageNode, OdblClass, SourceRights};
+use fdcare_core::time::{DcInstant, Interval, RecordRef, TemporalStamp};
+use fdcare_ledger::cas::MetadataContract;
+use fdcare_ledger::claims::commit_claim;
+use fdcare_ledger::ledger::{
+    AppendRequest, CellId, CellMacKey, LedgerWriter, NoopTraceSink, RecordKind, RecordTime,
+};
+use fdcare_runtime::atlas::{
+    AtlasReadError, AtlasReadRequest, LoadedAtlas, MAX_ATLAS_MANIFEST_BYTES, load_atlas,
+};
+use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
+use fdcare_world::atlas::AttributeValue;
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+const CELLS: [CellId; 2] = [CellId::Site, CellId::Claim];
+const AT_SECONDS: i64 = 1_700_000_000;
+
+fn instant(seconds: i64) -> DcInstant {
+    DcInstant::from_secs(seconds).unwrap()
+}
+
+fn world(instance: &str) -> WorldRef {
+    WorldRef::new(WorldKind::Sim, WorldInstance::mint(instance).unwrap())
+}
+
+fn keys() -> BTreeMap<CellId, CellMacKey> {
+    BTreeMap::from([
+        (CellId::Site, CellMacKey::from_bytes([0x61; 32])),
+        (CellId::Claim, CellMacKey::from_bytes([0x62; 32])),
+    ])
+}
+
+fn scratch() -> PathBuf {
+    loop {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-tmp/atlas-runtime")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+        if !root.exists() {
+            fs::create_dir_all(&root).unwrap();
+            return root.canonicalize().unwrap();
+        }
+    }
+}
+
+fn leaf(
+    site: SiteId,
+    attribute: &str,
+    source: &CatalogSource,
+    claim_world: WorldRef,
+    public_producer: bool,
+) -> LeafClaimInput {
+    let at = instant(AT_SECONDS);
+    let mut site_bytes = Vec::new();
+    site.encode_canonical(&mut site_bytes);
+    LeafClaimInput {
+        world: claim_world,
+        subject: SubjectId::Manifest(Digest32::blake3(&site_bytes)),
+        measurand: MeasurandId::mint(attribute).unwrap(),
+        family: MeasurandFamily::World,
+        qty: QtySpec::new(
+            "capacity",
+            "count",
+            "synthetic-register",
+            source.vintage.as_str(),
+        ),
+        support: Support::new(SupportUnit::Site(site), TemporalSupport::Instant, None),
+        additivity: Additivity::Extensive { by: ExtBy::Count },
+        repr: Representation::Interval {
+            lo: Bound::Finite(40.0),
+            hi: Bound::Finite(40.0),
+            kind: IntervalKind::Enclosure,
+        },
+        epistemic: EpistemicStatus::KnownKnown,
+        source_kind: LeafEvidenceSource::AuthenticatedRegisterLog,
+        absence: None,
+        uu: None,
+        validity: Validity::new(
+            at,
+            instant(AT_SECONDS + 86400),
+            AoaStatus::Inside,
+            "synthetic-atlas",
+        ),
+        provenance: ProvenanceNode::leaf("synthetic.atlas.register", vec![], vec![]),
+        confidentiality: ClaimConfidentiality::new(
+            source.rights.clone(),
+            BTreeSet::new(),
+            SensitivityTier::Public,
+            BTreeSet::new(),
+        ),
+        producer: if public_producer {
+            Producer::Public {
+                source: source.source.clone(),
+                vintage: source.vintage.clone(),
+            }
+        } else {
+            Producer::Register(RegisterRef::mint("CELL-SITE").unwrap())
+        },
+        forecast: None,
+        time: TemporalStamp {
+            valid: Interval::new(at, at).unwrap(),
+            collected: Some(at),
+            available: at,
+            recorded: RecordRef::new("CELL-SITE", 0, at, None).unwrap(),
+            vintage: Some(source.vintage.clone()),
+        },
+        determinism: DeterminismClass::Exact,
+        supersedes: None,
+    }
+}
+
+struct Fixture {
+    root: PathBuf,
+    identity: StoreIdentity,
+    catalog: AssetbaseCatalog,
+    source: CatalogSource,
+    core: AssetbaseCore,
+    vintage: VintageRef,
+    producer: Digest32,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::with_inputs(true, world("atlas-read"), false)
+    }
+
+    fn with_inputs(commit_capacity: bool, claim_world: WorldRef, public_producer: bool) -> Self {
+        let root = scratch();
+        let identity = StoreIdentity::new(
+            world("atlas-read"),
+            TenantId::mint("atlas-operator").unwrap(),
+        );
+        let mut store =
+            FilesystemStore::create(&root.join("ledger"), identity.clone(), keys()).unwrap();
+        let vintage = VintageRef::mint("synthetic-atlas-v1").unwrap();
+        let source_root = Digest32::blake3(b"synthetic-atlas-source");
+        let source = CatalogSource {
+            source: SourceId::mint("synthetic-atlas-catalog").unwrap(),
+            vintage: vintage.clone(),
+            manifest: Digest32::blake3(b"synthetic-atlas-manifest"),
+            rights: SourceRights::public_core(
+                source_root,
+                Digest32::blake3(b"synthetic-atlas-terms"),
+            ),
+            access: AccessState::PublicOnRequest,
+            lineage: LineageNode {
+                inputs: vec![(source_root, InputRole::ValueSource)],
+                transform: Digest32::blake3(b"synthetic-atlas-catalog-transform"),
+                odbl: OdblClass::NotDerived,
+            },
+        };
+        let catalog = AssetbaseCatalog::new(vec![source.clone()]).unwrap();
+        let producer = Digest32::blake3(b"synthetic-admitted-atlas-closure");
+        let mut writer = LedgerWriter::open(
+            &mut store,
+            WorldKind::Sim,
+            CellId::Site,
+            1,
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+        let recorded =
+            RecordTime::new(instant(AT_SECONDS).as_micros(), "synthetic-clock", 0).unwrap();
+        let record = writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    // A witnessed source snapshot is not a forecast registration.
+                    kind: RecordKind::Witness,
+                    body_bytes: b"synthetic site-register snapshot".to_vec(),
+                    deps: Vec::new(),
+                    recorded: recorded.clone(),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: None,
+                },
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+        writer.close(&mut store).unwrap();
+        let mut writer = LedgerWriter::open(
+            &mut store,
+            WorldKind::Sim,
+            CellId::Claim,
+            1,
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+        let mut sites = Vec::new();
+        for index in 1..=2 {
+            let site = SiteId::mint(index);
+            let mut location = leaf(
+                site,
+                "location",
+                &source,
+                claim_world.clone(),
+                public_producer,
+            );
+            location.repr = Representation::Category(CodeClass::new(
+                "synthetic-location",
+                format!("site-{index}"),
+            ));
+            let location = Claim::derive_leaf(location).unwrap();
+            let loc = location.id();
+            let mut capacity = leaf(
+                site,
+                "capacity",
+                &source,
+                claim_world.clone(),
+                public_producer,
+            );
+            if index == 2 {
+                capacity.epistemic = EpistemicStatus::KnownUnknown(KuKind::Parametric);
+                capacity.repr = Representation::Interval {
+                    lo: Bound::Finite(3_000.0),
+                    hi: Bound::Finite(9_000.0),
+                    kind: IntervalKind::Manski,
+                };
+            }
+            let capacity = Claim::derive_leaf(capacity).unwrap();
+            let capacity_id = capacity.id();
+            let mut jurisdiction = leaf(
+                site,
+                "jurisdiction",
+                &source,
+                claim_world.clone(),
+                public_producer,
+            );
+            jurisdiction.repr =
+                Representation::Category(CodeClass::new("jurisdiction", "US-TX"));
+            let jurisdiction = Claim::derive_leaf(jurisdiction).unwrap();
+            let jurisdiction_id = jurisdiction.id();
+            let mut committed = vec![location, jurisdiction];
+            if commit_capacity {
+                committed.push(capacity);
+            }
+            for claim in committed {
+                commit_claim(
+                    &mut store,
+                    &mut writer,
+                    &claim,
+                    vec![(CellId::Site, record.record.seq)],
+                    recorded.clone(),
+                    &mut NoopTraceSink,
+                )
+                .unwrap();
+            }
+            sites.push(CoreSiteRecord {
+                id: site,
+                kind: SiteKindTag::FuneralEstablishment,
+                loc,
+                operator: None,
+                attrs: BTreeMap::from([
+                    (
+                        "capacity".to_owned(),
+                        AttributeRef {
+                            claim: capacity_id,
+                            source: source.source.clone(),
+                        },
+                    ),
+                    (
+                        "jurisdiction".to_owned(),
+                        AttributeRef {
+                            claim: jurisdiction_id,
+                            source: source.source.clone(),
+                        },
+                    ),
+                ]),
+                source: source.source.clone(),
+                source_vintage: vintage.clone(),
+            });
+        }
+        writer.close(&mut store).unwrap();
+        drop(store);
+        let core = AssetbaseCore::build(sites, &catalog, producer).unwrap();
+        let fixture = Self {
+            root,
+            identity,
+            catalog,
+            source,
+            core,
+            vintage,
+            producer,
+        };
+        fixture.publish();
+        fixture
+    }
+
+    fn artifact_root(&self) -> PathBuf {
+        self.root.join("artifacts")
+    }
+
+    fn manifest_path(&self) -> PathBuf {
+        self.artifact_root()
+            .join("core/manifests")
+            .join(format!("{}.json", self.core.digest().to_hex()))
+    }
+
+    fn content_path(&self) -> PathBuf {
+        self.artifact_root().join("core/csv").join(format!(
+            "{}.csv",
+            Digest32::blake3(self.core.content()).to_hex()
+        ))
+    }
+
+    fn publish(&self) {
+        fs::create_dir_all(self.manifest_path().parent().unwrap()).unwrap();
+        fs::create_dir_all(self.content_path().parent().unwrap()).unwrap();
+        fs::write(self.manifest_path(), self.core.manifest_bytes()).unwrap();
+        fs::write(self.content_path(), self.core.content()).unwrap();
+    }
+
+    fn read(&self) -> Result<LoadedAtlas, AtlasReadError> {
+        self.read_at(
+            &self.artifact_root(),
+            self.core.digest(),
+            self.producer,
+            &self.catalog,
+            &CELLS,
+        )
+    }
+
+    fn read_at(
+        &self,
+        artifact_root: &Path,
+        manifest: Digest32,
+        producer: Digest32,
+        catalog: &AssetbaseCatalog,
+        cells: &[CellId],
+    ) -> Result<LoadedAtlas, AtlasReadError> {
+        let mut store = FilesystemStore::open_read_only(
+            &self.root.join("ledger"),
+            self.identity.clone(),
+            keys(),
+        )
+        .unwrap();
+        load_atlas(
+            &mut store,
+            cells,
+            AtlasReadRequest {
+                artifact_root,
+                vintage: self.vintage.clone(),
+                manifest,
+                producer,
+                catalog,
+            },
+            &mut NoopTraceSink,
+        )
+    }
+}
+
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn visit(path: &Path, output: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        if metadata.is_dir() {
+            for child in fs::read_dir(path).unwrap() {
+                visit(&child.unwrap().path(), output);
+            }
+        } else if metadata.is_file() {
+            output.insert(path.to_path_buf(), fs::read(path).unwrap());
+        }
+    }
+    let mut output = BTreeMap::new();
+    visit(root, &mut output);
+    output
+}
+
+#[test]
+fn atlas_load_rederives_committed_claims_and_preserves_every_stored_byte() {
+    let fixture = Fixture::new();
+    let before = snapshot(&fixture.root);
+    let loaded = fixture.read().unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(loaded.manifest, fixture.core.digest());
+    assert_eq!(loaded.content, Digest32::blake3(fixture.core.content()));
+    assert_eq!(loaded.catalog, fixture.catalog.digest());
+    assert_eq!(
+        loaded.anchor.hwm(CellId::Claim).map(|(seq, _)| seq),
+        Some(5)
+    );
+    assert_eq!(loaded.atlas.sites(&fixture.vintage).unwrap().len(), 2);
+    assert_eq!(
+        loaded
+            .atlas
+            .known_number(
+                &fixture.vintage,
+                SiteId::mint(1),
+                "capacity",
+                instant(AT_SECONDS),
+                RenderSink::StaffConsole,
+            )
+            .unwrap(),
+        40.0
+    );
+    let unknown = loaded
+        .atlas
+        .render_attribute(
+            &fixture.vintage,
+            SiteId::mint(2),
+            "capacity",
+            instant(AT_SECONDS),
+            RenderSink::StaffConsole,
+        )
+        .unwrap();
+    assert_eq!(unknown.state, KnowledgeState::Unknown);
+    assert_eq!(unknown.value, AttributeValue::State(KnowledgeState::Unknown));
+    let gaps = loaded
+        .atlas
+        .gaps(&fixture.vintage, instant(AT_SECONDS), &BTreeSet::new())
+        .unwrap();
+    let capacity = gaps
+        .iter()
+        .find(|cell| cell.attribute == "capacity")
+        .unwrap();
+    assert_eq!(capacity.jurisdiction.as_deref(), Some("US-TX"));
+    assert_eq!(capacity.counts.known, 1);
+    assert_eq!(capacity.counts.unknown, 1);
+    assert_eq!(capacity.by_access.get(&AccessState::PublicOnRequest), Some(&1));
+    let second = fixture.read().unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(loaded.anchor, second.anchor);
+    assert_eq!(snapshot(&fixture.root), before);
+}
+
+#[test]
+fn manifest_content_and_catalog_tampering_fail_closed_without_writes() {
+    let fixture = Fixture::new();
+    let mut bytes = fixture.core.manifest_bytes();
+    bytes.push(b' ');
+    fs::write(fixture.manifest_path(), bytes).unwrap();
+    let before = snapshot(&fixture.root);
+    assert_eq!(fixture.read().err().unwrap().code(), 235);
+    assert_eq!(snapshot(&fixture.root), before);
+
+    let fixture = Fixture::new();
+    let mut bytes = fixture.core.content().to_vec();
+    bytes.push(b' ');
+    fs::write(fixture.content_path(), bytes).unwrap();
+    let before = snapshot(&fixture.root);
+    assert_eq!(fixture.read().err().unwrap().code(), 235);
+    assert_eq!(snapshot(&fixture.root), before);
+
+    let fixture = Fixture::new();
+    let mut source = fixture.source.clone();
+    source.access = AccessState::OperatorControlled;
+    let forged_catalog = AssetbaseCatalog::new(vec![source]).unwrap();
+    let error = fixture
+        .read_at(
+            &fixture.artifact_root(),
+            fixture.core.digest(),
+            fixture.producer,
+            &forged_catalog,
+            &CELLS,
+        )
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), 235);
+}
+
+#[test]
+fn wrong_or_absent_producer_and_missing_manifests_are_not_admitted() {
+    let fixture = Fixture::new();
+    for producer in [
+        Digest32::blake3(b"different-closure"),
+        Digest32::from_bytes([0; 32]),
+    ] {
+        let error = fixture
+            .read_at(
+                &fixture.artifact_root(),
+                fixture.core.digest(),
+                producer,
+                &fixture.catalog,
+                &CELLS,
+            )
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), 514);
+        assert_eq!(error.exit_code(), 8);
+    }
+    let missing_manifest = fixture
+        .read_at(
+            &fixture.artifact_root(),
+            Digest32::blake3(b"missing"),
+            fixture.producer,
+            &fixture.catalog,
+            &CELLS,
+        )
+        .err()
+        .unwrap();
+    assert_eq!(missing_manifest.code(), 235);
+    for (cells, code) in [([CellId::Site], 235), ([CellId::Claim], 232)] {
+        let missing_cell = fixture
+            .read_at(
+                &fixture.artifact_root(),
+                fixture.core.digest(),
+                fixture.producer,
+                &fixture.catalog,
+                &cells,
+            )
+            .err()
+            .unwrap();
+        assert_eq!(missing_cell.code(), code);
+    }
+}
+
+#[test]
+fn corrupt_claim_bodies_and_ledger_prefixes_preserve_disk_evidence() {
+    let fixture = Fixture::new();
+    let claim = fixture.core.sites()[0].attrs["capacity"].claim;
+    let suffix = format!("{}.obj", claim.as_digest().to_hex());
+    let files = snapshot(&fixture.root);
+    let (path, body) = files
+        .iter()
+        .find(|(path, _)| path.file_name().is_some_and(|name| name == suffix.as_str()))
+        .unwrap();
+    let mut corrupt_body = body.clone();
+    *corrupt_body.last_mut().unwrap() ^= 1;
+    fs::write(path, corrupt_body).unwrap();
+    let before = snapshot(&fixture.root);
+    assert_eq!(fixture.read().err().unwrap().code(), 235);
+    assert_eq!(snapshot(&fixture.root), before);
+
+    let fixture = Fixture::new();
+    let files = snapshot(&fixture.root);
+    let (path, bytes) = files
+        .iter()
+        .find(|(path, bytes)| path.extension().is_some_and(|ext| ext == "fdlg") && !bytes.is_empty())
+        .unwrap();
+    let mut corrupt_segment = bytes.clone();
+    *corrupt_segment.last_mut().unwrap() ^= 1;
+    fs::write(path, corrupt_segment).unwrap();
+    let before = snapshot(&fixture.root);
+    assert_eq!(fixture.read().err().unwrap().code(), 235);
+    assert_eq!(snapshot(&fixture.root), before);
+}
+
+#[test]
+fn uncommitted_cross_world_and_unverified_public_claims_refuse() {
+    let fixture = Fixture::with_inputs(false, world("atlas-read"), false);
+    assert_eq!(fixture.read().err().unwrap().code(), 235);
+    let fixture = Fixture::with_inputs(true, world("another-world"), false);
+    assert_eq!(fixture.read().err().unwrap().code(), 308);
+    let fixture = Fixture::with_inputs(true, world("atlas-read"), true);
+    let error = fixture.read().err().unwrap();
+    assert_eq!(error.code(), 232);
+    assert_eq!(error.exit_code(), 6);
+}
+
+#[test]
+fn writable_store_and_lexical_escape_cannot_enter_the_read_path() {
+    let fixture = Fixture::new();
+    let mut store = FilesystemStore::open_read_write(
+        &fixture.root.join("ledger"),
+        fixture.identity.clone(),
+        keys(),
+    )
+    .unwrap();
+    let before = snapshot(&fixture.root);
+    let error = load_atlas(
+        &mut store,
+        &CELLS,
+        AtlasReadRequest {
+            artifact_root: &fixture.artifact_root(),
+            vintage: fixture.vintage.clone(),
+            manifest: fixture.core.digest(),
+            producer: fixture.producer,
+            catalog: &fixture.catalog,
+        },
+        &mut NoopTraceSink,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.code(), 346);
+    assert_eq!(error.exit_code(), 2);
+    assert_eq!(snapshot(&fixture.root), before);
+    drop(store);
+    for path in [PathBuf::from("relative"), fixture.artifact_root().join("../artifacts")] {
+        let error = fixture
+            .read_at(&path, fixture.core.digest(), fixture.producer, &fixture.catalog, &CELLS)
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), 346);
+    }
+}
+
+#[test]
+fn oversized_and_path_bearing_manifests_refuse_before_payload_lookup() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.manifest_path(),
+        vec![b' '; MAX_ATLAS_MANIFEST_BYTES + 1],
+    )
+    .unwrap();
+    assert_eq!(fixture.read().err().unwrap().code(), 251);
+
+    let fixture = Fixture::new();
+    let bytes = b"{\"content_blake3\":\"../../outside\"}\n";
+    let digest = Digest32::blake3(bytes);
+    let path = fixture
+        .artifact_root()
+        .join("core/manifests")
+        .join(format!("{}.json", digest.to_hex()));
+    fs::write(path, bytes).unwrap();
+    let error = fixture
+        .read_at(&fixture.artifact_root(), digest, fixture.producer, &fixture.catalog, &CELLS)
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), 251);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_roots_directories_and_manifests_are_refused() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let linked_root = fixture.root.join("linked-root");
+    symlink(fixture.artifact_root(), &linked_root).unwrap();
+
+    let linked_component = fixture.root.join("linked-component");
+    fs::create_dir_all(&linked_component).unwrap();
+    symlink(
+        fixture.artifact_root().join("core"),
+        linked_component.join("core"),
+    )
+    .unwrap();
+
+    let linked_file = fixture.root.join("linked-file");
+    fs::create_dir_all(linked_file.join("core/manifests")).unwrap();
+    symlink(
+        fixture.manifest_path(),
+        linked_file
+            .join("core/manifests")
+            .join(format!("{}.json", fixture.core.digest().to_hex())),
+    )
+    .unwrap();
+    for root in [linked_root, linked_component, linked_file] {
+        let error = fixture
+            .read_at(&root, fixture.core.digest(), fixture.producer, &fixture.catalog, &CELLS)
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), 235);
+    }
+}
