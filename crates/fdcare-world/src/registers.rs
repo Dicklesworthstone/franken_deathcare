@@ -1766,7 +1766,8 @@ impl WorldRegisterProjection {
         }
     }
 
-    /// Count currently refrigerated active units at `site` (for `G-HOLD` cooler capacity).
+    /// Count refrigerated occupancy at `site`, retaining the last attested location of
+    /// unresolved units until reconciliation supplies evidence of a move (`G-HOLD`).
     #[must_use]
     pub fn refrigerated_occupancy(&self, site: SiteId) -> u32 {
         let mut count = 0u32;
@@ -1774,6 +1775,7 @@ impl WorldRegisterProjection {
             let loc = match &u.custody {
                 CustodyState::InCustody { location, .. }
                 | CustodyState::InTransfer { location, .. } => Some(*location),
+                CustodyState::CustodyUnknown { last_location, .. } => Some(*last_location),
                 _ => None,
             };
             if let Some(l) = loc
@@ -2759,33 +2761,30 @@ impl WorldRegisterProjection {
                 if matches!(kind, DiscrepancyKind::RestoreGap)
                     && let Some(u) = self.units.get_mut(unit)
                 {
-                    let (last_holder, last_loc, last_leg) = match &u.custody {
+                    let last_attested = match &u.custody {
                         CustodyState::InCustody {
                             holder, location, ..
-                        } => (holder.clone(), *location, CustodyLegId::mint(0)),
+                        } => Some((holder.clone(), *location, CustodyLegId::mint(0))),
                         CustodyState::InTransfer {
                             from_holder,
                             location,
                             give_leg,
                             ..
-                        } => (from_holder.clone(), *location, *give_leg),
-                        _ => (
-                            RoleId::mint("unknown").expect("valid slug"),
-                            CustodyLocation {
-                                site: SiteId::mint(0),
-                                bay: ResourceId::mint(0),
-                                refrigerated: false,
-                            },
-                            CustodyLegId::mint(0),
-                        ),
+                        } => Some((from_holder.clone(), *location, *give_leg)),
+                        // Additional evidence must not replace an unresolved unit's last
+                        // attested holder/location, nor resurrect a consumed or released unit.
+                        // The discrepancy itself remains appended for investigation.
+                        _ => None,
                     };
-                    u.custody = CustodyState::CustodyUnknown {
-                        since: *at,
-                        last_holder,
-                        last_location: last_loc,
-                        last_leg,
-                        investigation: *discrepancy_id,
-                    };
+                    if let Some((last_holder, last_location, last_leg)) = last_attested {
+                        u.custody = CustodyState::CustodyUnknown {
+                            since: *at,
+                            last_holder,
+                            last_location,
+                            last_leg,
+                            investigation: *discrepancy_id,
+                        };
+                    }
                 }
                 Ok("custody_discrepancy_opened")
             }
@@ -2797,7 +2796,7 @@ impl WorldRegisterProjection {
                 act_ref,
                 at,
             } => {
-                let d = self.discrepancies.get_mut(discrepancy_id).ok_or_else(|| {
+                let d = self.discrepancies.get(discrepancy_id).ok_or_else(|| {
                     RegisterRefusal::CustodyConservation {
                         cell: RegisterCellKind::Custody,
                         detail: format!("cannot close unknown discrepancy {discrepancy_id}"),
@@ -2811,23 +2810,56 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                d.closed_by_act = Some(*act_ref);
-                if let Some(u) = self.units.get_mut(unit)
+                let recovered_custody = if let Some(u) = self.units.get(unit)
                     && let CustodyState::CustodyUnknown {
+                        since,
                         investigation,
                         last_holder,
                         last_location,
-                        ..
+                        last_leg,
                     } = &u.custody
                     && *investigation == *discrepancy_id
                 {
                     let holder = restored_holder.clone().unwrap_or_else(|| last_holder.clone());
                     let loc = restored_location.unwrap_or(*last_location);
-                    u.custody = CustodyState::InCustody {
-                        holder,
-                        location: loc,
-                        ambient_since: if loc.refrigerated { None } else { Some(*at) },
-                    };
+                    let already_refrig_same_site =
+                        last_location.refrigerated && last_location.site == loc.site;
+                    self.check_cooler_capacity_for_admission(loc, already_refrig_same_site)?;
+
+                    // One closure never discharges a second unresolved custody gap. Keep the
+                    // reconciled last evidence, and require a performed closure for each gap.
+                    let next_gap = self.discrepancies.values().find(|other| {
+                        other.unit == *unit
+                            && other.id != *discrepancy_id
+                            && other.closed_by_act.is_none()
+                            && matches!(
+                                other.kind,
+                                DiscrepancyKind::RestoreGap | DiscrepancyKind::UnilateralLeg
+                            )
+                    });
+                    Some(match next_gap {
+                        Some(other) => CustodyState::CustodyUnknown {
+                            since: *since,
+                            last_holder: holder,
+                            last_location: loc,
+                            last_leg: *last_leg,
+                            investigation: other.id,
+                        },
+                        None => CustodyState::InCustody {
+                            holder,
+                            location: loc,
+                            ambient_since: if loc.refrigerated { None } else { Some(*at) },
+                        },
+                    })
+                } else {
+                    None
+                };
+                self.discrepancies
+                    .get_mut(discrepancy_id)
+                    .expect("checked")
+                    .closed_by_act = Some(*act_ref);
+                if let Some(custody) = recovered_custody {
+                    self.units.get_mut(unit).expect("checked").custody = custody;
                 }
                 Ok("custody_discrepancy_closed")
             }
