@@ -4,15 +4,23 @@
 //! since filters run. A revision is an adjacent archived comparison, not a claim
 //! about missing publisher releases, gross correction causes or a live lane.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use fdcare_claim::envelope::ListPage;
+use fdcare_claim::claim::{CalibrationFlag, Color};
+use fdcare_claim::envelope::{EnvelopeClaim, EnvelopeClaimProvenance, ListPage};
+use fdcare_claim::lift::epistemic::{EvidenceClass, KnowledgeState};
+use fdcare_claim::measurand::FamilyKind;
 use fdcare_cli::verbs::fdcare_cmd;
-use fdcare_core::ids::TenantId;
+use fdcare_core::count::CountCell;
+use fdcare_core::ids::{TenantId, WorldKind};
 use fdcare_core::rights::FreshnessState;
 use fdcare_core::rights::vintage::{SourceManifest, valid_identifier};
 use fdcare_core::time::DcInstant;
-use fdcare_world::demand::{DemandArchive, DemandSnapshot, DemandSource, RevisionChange, RevisionStep};
+use fdcare_world::demand::{
+    DemandArchive, DemandCount, DemandSeries, DemandSnapshot, DemandSource, RevisionChange,
+    RevisionStep,
+};
 
 use super::store_read::{ReadError, clock};
 use super::{
@@ -33,6 +41,9 @@ pub(super) fn handle(
     env: &CliEnv,
     as_of: &str,
 ) -> CliResult {
+    if parsed.read_options.contains_key("--from") || parsed.read_options.contains_key("--to") {
+        return super::demand_tape_read::handle(row, rest, parsed, regs, env, as_of);
+    }
     match read(row, rest, parsed, regs, env) {
         Ok(result) => result,
         Err(ReadError(code, detail)) => {
@@ -102,7 +113,9 @@ fn cursor(raw: &str) -> Result<Cursor, ReadError> {
 }
 
 fn query_pin(archive: Digest32, world_data: Digest32, world: &str, tenant: Option<&str>, at: DcInstant, parsed: &ParsedArgs) -> Digest32 {
-    let mut bytes = b"fdcare:demand-revisions-query:v1\0".to_vec();
+    // The pin includes the release policy version, so a continuation cannot
+    // resume an older per-key-only view after the whole-lane protection change.
+    let mut bytes = b"fdcare:demand-revisions-query:v2\0whole-lane-protection;typed-net-claims\0".to_vec();
     bytes.extend_from_slice(archive.as_bytes());
     bytes.extend_from_slice(world_data.as_bytes());
     bytes.extend_from_slice(&at.as_micros().to_le_bytes());
@@ -148,12 +161,11 @@ fn manifest_json(pin: Digest32, manifest: &SourceManifest) -> JsonValue {
     ])
 }
 
-fn change_json(change: RevisionChange) -> JsonValue {
+fn change_json(change: RevisionChange, claim_refs: JsonObject) -> JsonValue {
     match change {
-        RevisionChange::DerivedNet { added, removed, .. } => object([
+        RevisionChange::DerivedNet { .. } => object([
             ("state", string("DerivedNet")),
-            ("added", string(added)),
-            ("removed", string(removed)),
+            ("claim_refs", JsonValue::Object(claim_refs)),
             ("cause", string("Unattributed")),
             ("evidence_class", string("Derived")),
         ]),
@@ -164,8 +176,62 @@ fn change_json(change: RevisionChange) -> JsonValue {
     }
 }
 
-fn step_json(step: &RevisionStep, earlier: &DemandSnapshot, later: &DemandSnapshot) -> JsonValue {
-    object([
+fn render_step(
+    step: &RevisionStep,
+    earlier: &DemandSnapshot,
+    later: &DemandSnapshot,
+    archive: Digest32,
+    query: Digest32,
+    as_of: &str,
+    synthetic: bool,
+) -> Result<(JsonValue, Vec<EnvelopeClaim>), ReadError> {
+    let population_vintage = earlier.manifest().pop_vintage.clone()
+        .ok_or_else(|| ReadError(726, "demand revision lacks its population vintage".into()))?;
+    let selector = DemandSeries {
+        source: earlier.source(), population_vintage, key: step.cell.clone(),
+    }.digest();
+    let mut claims = Vec::new();
+    let mut claim_refs = JsonObject::new();
+    if let RevisionChange::DerivedNet { added, removed, .. } = step.change {
+        let first = earlier.manifest();
+        let last = later.manifest();
+        for (name, number) in [("added", added), ("removed", removed)] {
+            // The aggregate codec stores i64 microunits, so admitted integral
+            // counts fit this range. Keep the exact envelope boundary explicit.
+            if number > (1_u64 << 53) {
+                return Err(ReadError(526, "demand revision exceeds the exact count representation".into()));
+            }
+            let mut identity = b"fdcare:demand-archive-net-claim:v1\0".to_vec();
+            for digest in [query, selector, step.from, step.to] {
+                identity.extend_from_slice(digest.as_bytes());
+            }
+            identity.extend_from_slice(name.as_bytes());
+            let id = format!("demand-{}", Digest32::blake3(&identity));
+            let mut provenance = EnvelopeClaimProvenance::observed(
+                vec![
+                    format!("archive:{archive}"),
+                    format!("manifest:{}", step.from), format!("manifest:{}", step.to),
+                    format!("content:{}", first.content_digest), format!("content:{}", last.content_digest),
+                    format!("terms:{}", first.terms_digest), format!("terms:{}", last.terms_digest),
+                ],
+                if first.edition == last.edition { first.edition.clone() } else { None },
+                vec![first.resolver_lane.clone(), first.lane.as_str().to_owned(), last.lane.as_str().to_owned()],
+            );
+            // Match kernel claim projection: Sim carries a synthetic marker;
+            // other worlds retain pinned-input provenance without a publisher attestation.
+            provenance.synthetic = synthetic;
+            let claim = EnvelopeClaim::new_interval(
+                &id, "count:deaths", format!("declared-source-selector:{selector}"), as_of,
+                EvidenceClass::Derived, Color::Amber, KnowledgeState::Known, FamilyKind::World,
+                CalibrationFlag::Uncalibrated, None, None, Some(number as f64), Some(number as f64),
+                "Enclosure", provenance,
+            ).map_err(|error| ReadError(error.code(), "demand revision cannot be represented as a typed claim".into()))?;
+            claim_refs.insert(name, string(id));
+            claims.push(claim);
+        }
+    }
+    Ok((object([
+        ("selector_digest", string(selector)),
         ("lane", string(earlier.source().lane())),
         ("basis", string(match earlier.source() {
             DemandSource::WonderProvisionalResidence => "Residence",
@@ -178,8 +244,8 @@ fn step_json(step: &RevisionStep, earlier: &DemandSnapshot, later: &DemandSnapsh
         ("horizon_days", string(step.cell.horizon_days)),
         ("from", manifest_json(step.from, earlier.manifest())),
         ("to", manifest_json(step.to, later.manifest())),
-        ("change", change_json(step.change)),
-    ])
+        ("change", change_json(step.change, claim_refs)),
+    ]), claims))
 }
 
 fn step_text(step: &RevisionStep, earlier: &DemandSnapshot, later: &DemandSnapshot) -> String {
@@ -199,25 +265,40 @@ fn step_text(step: &RevisionStep, earlier: &DemandSnapshot, later: &DemandSnapsh
 
 struct SelectedPage {
     values: Vec<JsonValue>,
+    claims: Vec<EnvelopeClaim>,
     text: String,
     pairs: usize,
     matching: usize,
 }
 
 /// Retain only one bounded display page; never materialize every pair's rendered
-/// rows. The importer supplies the complete protected-key mask for every pair.
-fn select(archive: &DemandArchive, filter: &Filter<'_>, offset: usize, limit: usize) -> Result<SelectedPage, ReadError> {
+/// rows. Protection covers each complete lane before filters: this aggregate
+/// profile has no overlap model that could prove totals or complements safe.
+fn select(
+    archive: &DemandArchive,
+    filter: &Filter<'_>,
+    offset: usize,
+    limit: usize,
+    query: Digest32,
+    as_of: &str,
+    synthetic: bool,
+) -> Result<SelectedPage, ReadError> {
     let mut snapshots: Vec<_> = archive.manifest_index().into_iter()
         .map(|pin| archive.snapshot(pin).expect("archive index resolves to its immutable capture"))
-        .filter(|snapshot| filter.lane.is_none_or(|source| source == snapshot.source()))
         .collect();
+    let protected: BTreeSet<_> = snapshots.iter()
+        .filter(|snapshot| snapshot.cells().values().any(|value|
+            matches!(value, DemandCount::Count(CountCell::Suppressed { .. }))))
+        .map(|snapshot| snapshot.source()).collect();
+    snapshots.retain(|snapshot| filter.lane.is_none_or(|source| source == snapshot.source()));
     snapshots.sort_by_key(|snapshot| (snapshot.source(), snapshot.manifest().release_available_lo));
     let since = filter.since.map(|vintage| {
         snapshots.iter().find(|snapshot| snapshot.manifest().data_vintage == vintage)
             .map(|snapshot| snapshot.manifest().release_available_lo)
             .ok_or_else(|| ReadError::usage("--since does not name a configured vintage in this lane"))
     }).transpose()?;
-    let mut page = SelectedPage { values: Vec::new(), text: String::new(), pairs: 0, matching: 0 };
+    let mut page = SelectedPage { values: Vec::new(), claims: Vec::new(), text: String::new(), pairs: 0, matching: 0 };
+    let archive_digest = archive.replay_digest();
     let mut bytes = 0;
     let mut full = false;
     for pair in snapshots.windows(2) {
@@ -230,13 +311,19 @@ fn select(archive: &DemandArchive, filter: &Filter<'_>, offset: usize, limit: us
         page.pairs += 1;
         let revisions = archive.revisions(earlier.digest(), later.digest())
             .map_err(|error| ReadError(error.code(), error.to_string()))?;
-        for step in revisions {
+        for mut step in revisions {
+            if protected.contains(&earlier.source()) && matches!(step.change, RevisionChange::DerivedNet { .. }) {
+                step.change = RevisionChange::Protected;
+            }
             if filter.geo.is_some_and(|geo| step.cell.region != geo) { continue; }
             let index = page.matching;
             page.matching += 1;
             if index < offset || full { continue; }
-            let value = step_json(&step, earlier, later);
-            let size = value.to_canonical_json().len();
+            let (value, claims) = render_step(&step, earlier, later, archive_digest, query, as_of, synthetic)?;
+            // Charge actual typed claims as well as row metadata and separators.
+            // Half the envelope remains available for its fixed context and seals.
+            let size = value.to_canonical_json().len() + 1 + claims.iter()
+                .map(|claim| claim.to_json_value().to_canonical_json().len() + 1).sum::<usize>();
             if size > PAGE_BYTES {
                 return Err(ReadError(526, "demand revision exceeds the bounded display size".into()));
             }
@@ -247,6 +334,7 @@ fn select(archive: &DemandArchive, filter: &Filter<'_>, offset: usize, limit: us
             bytes += size;
             page.text.push_str(&step_text(&step, earlier, later));
             page.values.push(value);
+            page.claims.extend(claims);
         }
     }
     if offset > page.matching {
@@ -289,7 +377,8 @@ fn read(
         return Err(ReadError::usage("demand cursor belongs to a different world, query, or archive"));
     }
     let offset = cursor.as_ref().map_or(0, |cursor| cursor.offset);
-    let page = select(&archive, &filter, offset, limit as usize)?;
+    let page = select(&archive, &filter, offset, limit as usize, pin, &as_of,
+        bound.world().kind() == WorldKind::Sim)?;
     let returned = page.values.len();
     let end = offset + returned;
     let more = end < page.matching;
@@ -297,6 +386,7 @@ fn read(
     let pagination = ListPage::new(limit, parsed.cursor.clone(), next.clone(), more)
         .map_err(|error| ReadError(error.code(), error.to_string()))?;
     let data = object([
+        ("source_mode", string("pinned_archive")),
         ("archive_digest", string(digest.to_hex())),
         ("world_data_digest", string(world_data.to_hex())),
         ("as_of", string(&as_of)),
@@ -305,7 +395,7 @@ fn read(
         ("observation_basis", string("pinned source bytes and terms; no live capture or witness attestation")),
         ("comparison_basis", string("adjacent configured captures; missing publisher releases are not inferred")),
         ("revision_basis", string("minimal nonnegative split of the net change; gross additions, removals and causes are not observed")),
-        ("protection_basis", string("every configured capture contributes to protection before display filters")),
+        ("protection_basis", string("any suppressed count in a lane's complete configured history withholds all numeric revisions for that lane before display filters")),
         ("use", string("internal read; no publication, released counts, rates or nowcast")),
         ("configured_snapshots", string(archive.manifest_index().len())),
         ("compared_pairs", string(page.pairs)),
@@ -322,7 +412,18 @@ fn read(
         // A file archive has no authenticated ledger head or live freshness.
         .anchor(EnvelopeAnchor::empty(AnchorFreshness::Unknown, Some(&as_of)))
         .data_extension("demand", data)
+        .data_extension("reliability", object([
+            ("state", string("Unavailable")),
+            ("reason", string("the aggregate profile has no source-edition rate reliability rule or confidence interval; no assessment is inferred")),
+        ]))
+        .data_extension("world_support", object([
+            ("state", string("Unavailable")),
+            ("world", string(&parsed.world_id)),
+            ("world_data_digest", string(world_data)),
+            ("reason", string("the bound world catalog does not attest Ordinary or Stressed support")),
+        ]))
         .list_page(pagination);
+    for claim in page.claims { builder = builder.add_claim(claim); }
     if let Some(next) = &next {
         let mut argv = vec!["--world".to_owned(), parsed.world_id.clone(), "--json".to_owned()];
         if let Some(lane) = parsed.forecast_arg("--lane") {
@@ -345,7 +446,7 @@ fn read(
     let mut text = format!("demand revisions: {} matching steps across {} archived pairs, showing {offset}..{end}\n{}",
         page.matching, page.pairs, page.text);
     if let Some(next) = next { let _ = writeln!(text, "next cursor: {next}"); }
-    text.push_str("Derived internal comparisons of pinned aggregate captures. Protected cells expose no values or deltas.\n");
+    text.push_str("Derived internal comparisons of pinned aggregate captures. Any protected count withholds all numeric revisions in its lane.\n");
     Ok(CliResult {
         exit_code: 0,
         stdout: if parsed.json_mode { format!("{}\n", envelope.to_canonical_json()) } else { text },

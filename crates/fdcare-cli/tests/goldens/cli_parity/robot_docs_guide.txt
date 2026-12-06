@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=a29ef266866f refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=b206e1cbe2fa refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
@@ -29,7 +29,7 @@ ACTIVE VERBS (48, generated from registries/verbs.toml):
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
   ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
   atlas gaps       Read authenticated atlas gaps with exact jurisdiction, attribute and access filters.
-  demand revisions Compare authenticated mortality captures with signed revisions and protected history.
+  demand revisions Compare pinned archive or authenticated tape mortality captures with typed signed revisions and protected history.
   rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
   rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.

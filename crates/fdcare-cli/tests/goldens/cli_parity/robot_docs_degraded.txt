@@ -1,4 +1,4 @@
-fdcare robot-docs degraded (verbs_digest=a29ef266866f48b8fd61d0d0b6fc50b2a698ef57bcac3024f61e6a0ee6ed8857)
+fdcare robot-docs degraded (verbs_digest=b206e1cbe2faf64011601ba44e2c8ccd4e42700dd375540ed1e5a1c3e541fa11)
 DEGRADED & RECOVERY MODES:
   exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
   exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.
@@ -14,6 +14,7 @@ ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
   tape status      Check vintage tape freshness and paused-source state.
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
   ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
+  demand revisions Compare pinned archive or authenticated tape mortality captures with typed signed revisions and protected history.
   rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
   rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.

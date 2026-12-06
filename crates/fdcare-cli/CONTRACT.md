@@ -674,8 +674,12 @@ configuration fields, duplicate pins, missing inputs, and captures later than th
 query's observation time. The archive is bounded at 1,024 captures and 128 MiB of
 source inputs; individual reads retain the shared codec's tighter limits.
 
-All configured vintages enter the archive before display filters. An older suppressed
-cell therefore remains Protected even when `--since` omits that vintage. Revisions
+All configured vintages enter the archive before display filters. A suppressed cell
+in any configured snapshot withholds every numeric comparison on its lane, including
+other selectors and comparisons whose endpoint counts were observed. The aggregate
+profile has no overlap or margin hierarchy with which to prove that other rows cannot
+disclose complements. This protection runs before `--geo`, `--since` and pagination.
+Revisions
 compare adjacent configured releases in source release-time order, without inferring
 missing publisher releases. A 12-to-11 change reports zero additions and one removal;
 the split is Derived and its cause Unattributed. NewlyPublished, NoLongerPublished,
@@ -686,11 +690,16 @@ population exposures.
 `--lane` accepts the provisional residence or occurrence lane. `--geo` selects an
 exact source region. `--since` requires one lane and names an actual configured
 vintage; comparisons start with that vintage. Pagination bounds encoded page bytes
-as well as row count. Continuations pin the complete archive, world data digest,
+as well as row count, including the full typed claim payload for each rendered step.
+Added and removed counts are Derived claims referenced by each step, with units,
+declared selector support, source clocks and pinned source provenance; decimal
+strings in arbitrary data fields do not stand in for quantitative claims.
+Continuations pin the complete archive, world data digest,
 world identity, optional tenant, all filters and original observation time. Changing
 a bound input refuses 346. The next action preserves these query arguments.
 
-Sealed FMT-ENV-1 output carries the archive identity, exact source support, manifest,
+Sealed FMT-ENV-1 output identifies `data.demand.source_mode = "pinned_archive"`
+and carries the archive identity, exact source support, manifest,
 edition, population vintage, capture/release clocks and rights digests. Capture-time
 freshness remains explicitly historical. A file archive supplies no authenticated
 ledger head, so the anchor is empty with Unknown freshness. This read creates no
@@ -703,3 +712,70 @@ incompatible source basis 101, exposure mixing 726, and protected exact source c
 255. Source terms and rights checks retain 260/265. Invalid invocations use 346 and
 configuration for a different world uses 308. Every success/refusal is read-only;
 integration tests exercise real snapshot files and compare bytes before and after.
+
+### Authenticated tape comparisons
+
+`demand revisions --from tape:<entry-digest> --to tape:<entry-digest>` selects the
+committed captures discovered by `tape show`. Supplying either flag selects this
+mode and requires both. It uses the existing `FDCARE_STORE_ROOT`,
+`FDCARE_STORE_KEYS`, `FDCARE_TENANT` and resolved world catalog; no archive
+configuration is needed. Archive display filters `--lane`, `--geo` and `--since`
+cannot be combined with the explicit tape pair. Both modes share `--limit`,
+`--cursor`, `--json` and `--world`.
+
+The reader opens the provisioned filesystem store read-only, closes one anchor
+over every configured cell and authenticates the tape at that anchor. Each capture
+on the selected lane must retain its original content and terms documents as
+authenticated dependencies of its manifest and tape record. All of those documents
+are reopened, bounded, rehashed and decoded with the shared source codec. The full
+tape entry must match the retained manifest, including population vintage, snapshot,
+capture time, release availability, endpoint and source state. Metadata-only tape
+entries are not measurement evidence and cause refusal even outside the chosen pair.
+This read creates no claim commits, imports, captures, witness attestations or seeding.
+
+The verified original byte triples enter the same `DemandArchive` as the file mode.
+The two captures must share source, provisional WONDER residence/occurrence basis
+and population vintage, and be adjacent in authenticated release-availability order.
+Both sequence and capture time must increase. Full selected-lane history participates
+in protection before comparison or pagination, including captures outside the pair.
+The current adapter admits neither StatCan nor a native publisher payload. A source
+manifest hash alone does not authenticate an outcome or establish publisher assent.
+
+In `data.demand.source_mode = "authenticated_tape"`, an observed 12-to-11 comparison
+has four typed `data.claims` intervals: before 12, after 11, minimal net added 0 and
+minimal net removed 1. Rows reference those claims by ID. Claims carry units, exact
+declared selector support, source clocks, Derived evidence, Amber color, Uncalibrated
+status and the actual record, manifest, content, terms and complete-history digests.
+Sim provenance remains explicitly synthetic. The minimal net split does not identify
+gross corrections or a physical cause. Exact zero stays observed zero. Missing,
+withdrawn and source-gone values are never imputed, and NewlyPublished,
+NoLongerPublished and Unavailable remain distinct. Protected numeric comparisons
+carry no claims, intervals, original counts or deltas.
+
+Output carries the actual closed anchor, archive/history/world-data identities and
+source edition/population context. Freshness uses authenticated release availability
+as a conservative lower bound, together with the recorded lane state; recapturing
+an old release does not refresh its age. Stale or protected/unavailable comparisons
+return a valid Degraded envelope with exit 4. The read does not infer a publisher's
+exact release date, reporting lag or rate reliability. Both modes expose
+`data.reliability` as unavailable without source rate metadata, and `data.world_support`
+as unavailable because the bound catalog does not attest Ordinary or Stressed support.
+World identity and its data digest remain explicit; missing support metadata never
+defaults to Ordinary.
+
+Tape history is bounded at 64 captures, 128 MiB of original input bytes and 250,000
+observations. Display pages count both row bytes and all typed claim bytes toward
+their budget. Continuations bind the pair, complete history, every closed anchor
+head, world identity/data digest, tenant, release policy and original observation
+time. No cursor bypasses changed protection or omits remaining rows. Boundedness and
+missing/corrupt retained source documents use 235; inconsistent tape/manifest metadata
+or reversed capture chronology use 234; absent captures use 250; non-adjacent releases
+use 251; mixed basis uses 101 and mixed population uses 726. Source count, terms and
+rights refusals retain 255/260/265. Malformed or mixed-mode inputs and changed cursors
+use 346, and the existing Real guard remains 325.
+
+Binary integration fixtures construct actual durable content/terms/manifest dependencies
+and tape records, then verify typed signed/zero counts, complete-history suppression,
+missing-value states, capture integrity refusals, bounded continuation and stale releases.
+They compare every input and ledger byte before and after a read. These are synthetic
+mechanism fixtures and are not live source captures or gate records.

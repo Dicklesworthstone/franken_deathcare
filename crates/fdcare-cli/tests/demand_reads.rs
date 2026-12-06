@@ -6,7 +6,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use fdcare_cli::envelope::{AnchorFreshness, Envelope, JsonObject, JsonValue, VerifyOptions};
+use fdcare_claim::claim::Color;
+use fdcare_claim::lift::epistemic::{EvidenceClass, KnowledgeState};
+use fdcare_claim::measurand::FamilyKind;
+use fdcare_cli::envelope::{
+    AnchorFreshness, Envelope, EnvelopeClaimRepr, JsonObject, JsonValue, VerifyOptions,
+};
 use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::rights::source_manifest::ManifestVersion;
 use fdcare_core::rights::vintage::{ADAPTER_ID, OBSERVATION_HEADER, SourceManifest, source_policy};
@@ -144,6 +149,15 @@ fn fixture() -> Fixture {
     ])
 }
 
+fn exact_fixture() -> Fixture {
+    use DemandSource::WonderProvisionalResidence as Residence;
+    Fixture::new(vec![
+        Capture::new(Residence, "v10", 100, &[("A", "12000000,observed"), ("B", "0,observed")]),
+        Capture::new(Residence, "v2", 200, &[("A", "11000000,observed"), ("B", "0,observed")]),
+        Capture::new(Residence, "v1", 300, &[("A", "15000000,observed"), ("B", "0,observed")]),
+    ])
+}
+
 fn verified(output: Output) -> (Output, Envelope) {
     let text = std::str::from_utf8(&output.stdout).unwrap();
     let envelope = Envelope::decode_and_verify(text.trim(), &VerifyOptions {
@@ -157,6 +171,28 @@ fn text<'a>(value: &'a JsonObject, key: &str) -> &'a str { value.get(key).and_th
 fn demand(envelope: &Envelope) -> &JsonObject { object(envelope.data().get("demand").unwrap()) }
 fn steps(envelope: &Envelope) -> &[JsonValue] { demand(envelope).get("steps").and_then(JsonValue::as_array).unwrap() }
 fn change(step: &JsonValue) -> &JsonObject { object(object(step).get("change").unwrap()) }
+
+fn revision_count(envelope: &Envelope, step: &JsonValue, direction: &str) -> u64 {
+    let refs = object(change(step).get("claim_refs").expect("typed count references"));
+    let id = text(refs, direction);
+    let claim = envelope.claims().iter().find(|claim| claim.id == id).expect("referenced typed claim");
+    assert_eq!(claim.evidence_class, EvidenceClass::Derived);
+    assert_eq!(claim.color, Color::Amber);
+    assert_eq!(claim.state, KnowledgeState::Known);
+    assert_eq!(claim.family, FamilyKind::World);
+    assert_eq!(claim.unit, "count:deaths");
+    assert_eq!(claim.calibration, "Uncalibrated");
+    assert!(claim.provenance.synthetic, "Sim claim provenance must retain its world marker");
+    assert_eq!(claim.support, format!("declared-source-selector:{}", text(object(step), "selector_digest")));
+    assert!(change(step).get(direction).is_none(), "domain counts must live in typed claims");
+    let EnvelopeClaimRepr::Interval { lo: Some(lo), hi: Some(hi), kind } = &claim.repr else {
+        panic!("revision count is not a complete exact interval");
+    };
+    assert_eq!(lo, hi);
+    assert_eq!(kind, "Enclosure");
+    assert!(*lo >= 0.0 && *lo <= (1_u64 << 53) as f64 && lo.fract() == 0.0);
+    *lo as u64
+}
 
 fn expect_refusal(output: &Output, envelope: &Envelope, code: u16) {
     assert!(!output.status.success(), "unexpected success");
@@ -180,7 +216,7 @@ fn fingerprint(path: &Path) -> BTreeMap<PathBuf, Digest32> {
 
 #[test]
 fn signed_revisions_follow_release_time_and_replay_without_writes() {
-    let fixture = fixture();
+    let fixture = exact_fixture();
     let before = fingerprint(&fixture.root.join("captures"));
     let (out, envelope) = fixture.call(&["--geo", "A"]);
     assert!(out.status.success());
@@ -191,11 +227,36 @@ fn signed_revisions_follow_release_time_and_replay_without_writes() {
     let rows = steps(&envelope);
     assert_eq!(text(object(object(&rows[0]).get("from").unwrap()), "vintage"), "v10");
     assert_eq!(text(object(object(&rows[0]).get("to").unwrap()), "vintage"), "v2");
-    assert_eq!(text(change(&rows[0]), "added"), "0");
-    assert_eq!(text(change(&rows[0]), "removed"), "1");
+    assert_eq!(revision_count(&envelope, &rows[0], "added"), 0);
+    assert_eq!(revision_count(&envelope, &rows[0], "removed"), 1);
     assert_eq!(text(change(&rows[0]), "cause"), "Unattributed");
-    assert_eq!(text(change(&rows[1]), "added"), "4");
-    assert_eq!(text(change(&rows[1]), "removed"), "0");
+    assert_eq!(revision_count(&envelope, &rows[1], "added"), 4);
+    assert_eq!(revision_count(&envelope, &rows[1], "removed"), 0);
+    assert_eq!(envelope.claims().len(), 4);
+    assert_eq!(envelope.epistemic().weakest_class.as_deref(), Some("Derived"));
+    assert_eq!(envelope.epistemic().weakest_color.as_deref(), Some("Amber"));
+    for claim in envelope.claims() {
+        assert_eq!(claim.as_of, "1970-01-01T00:16:40Z");
+        assert_eq!(claim.provenance.edition.as_deref(), Some("source-edition-a"));
+        assert!(claim.provenance.lanes.iter().any(|lane| lane == LANE));
+        assert!(claim.provenance.evidence_refs.contains(&format!("archive:{}", fixture.archive)));
+        let index = if claim.id == text(object(change(&rows[0]).get("claim_refs").unwrap()), "added")
+            || claim.id == text(object(change(&rows[0]).get("claim_refs").unwrap()), "removed") { 0 } else { 1 };
+        for capture in &fixture.captures[index..=index + 1] {
+            for pin in [format!("manifest:{}", capture.digest()),
+                format!("content:{}", capture.manifest.content_digest),
+                format!("terms:{}", capture.manifest.terms_digest)]
+            {
+                assert!(claim.provenance.evidence_refs.contains(&pin), "missing evidence {pin}");
+            }
+        }
+    }
+    assert_eq!(text(demand(&envelope), "source_mode"), "pinned_archive");
+    assert_eq!(text(object(envelope.data().get("reliability").unwrap()), "state"), "Unavailable");
+    let support = object(envelope.data().get("world_support").unwrap());
+    assert_eq!(text(support, "state"), "Unavailable");
+    assert_eq!(text(support, "world"), WORLD);
+    assert_eq!(text(support, "world_data_digest"), text(demand(&envelope), "world_data_digest"));
     assert_eq!(out.stdout, fixture.call(&["--geo", "A"]).0.stdout);
     assert_eq!(before, fingerprint(&fixture.root.join("captures")));
     let mut reverse: Vec<_> = fixture.captures.iter().map(Capture::digest).collect();
@@ -218,20 +279,116 @@ fn protected_keys_remain_opaque_before_and_after_since_filters() {
         assert_eq!(steps(&envelope).len(), 1);
         assert_eq!(text(change(&steps(&envelope)[0]), "state"), "Protected");
         assert_eq!(change(&steps(&envelope)[0]).len(), 1);
+        assert!(envelope.claims().is_empty());
         let rendered = String::from_utf8(out.stdout).unwrap();
         for secret in ["25000000", "26000000", "27000000", "\"added\"", "\"removed\"", "\"lower\"", "\"upper\""] {
             assert!(!rendered.contains(secret), "protected payload leaked {secret}");
         }
     }
-    let (_, zero) = fixture.call(&["--geo", "B"]);
+    let (_, protected_zero) = fixture.call(&["--geo", "B"]);
+    assert!(steps(&protected_zero).iter().all(|row| text(change(row), "state") == "Protected"));
+    assert!(protected_zero.claims().is_empty());
+    let (_, zero) = exact_fixture().call(&["--geo", "B"]);
     assert!(steps(&zero).iter().all(|row| text(change(row), "state") == "DerivedNet"
-        && text(change(row), "added") == "0" && text(change(row), "removed") == "0"));
+        && revision_count(&zero, row, "added") == 0 && revision_count(&zero, row, "removed") == 0));
     let (_, lost) = fixture.call(&["--geo", "E"]);
     assert_eq!(text(change(&steps(&lost)[0]), "state"), "NoLongerPublished");
     assert_eq!(change(&steps(&lost)[0]).len(), 1);
     let (_, new) = fixture.call(&["--geo", "F"]);
     assert_eq!(text(change(&steps(&new)[0]), "state"), "NewlyPublished");
     assert_eq!(change(&steps(&new)[0]).len(), 1);
+}
+
+#[test]
+fn history_protection_covers_totals_and_complements_before_every_display_filter() {
+    use DemandSource::WonderProvisionalResidence as Residence;
+    let fixture = Fixture::new(vec![
+        Capture::new(Residence, "old-protected", 100, &[
+            ("A-total", "100000000,observed"), ("B-rest", "95000000,observed"),
+            ("C-protected", ",suppressed"),
+        ]),
+        Capture::new(Residence, "later", 200, &[
+            ("A-total", "120000000,observed"), ("B-rest", "100000000,observed"),
+            ("C-protected", "20000000,observed"),
+        ]),
+        Capture::new(Residence, "latest", 300, &[
+            ("A-total", "122000000,observed"), ("B-rest", "101000000,observed"),
+            ("C-protected", "21000000,observed"),
+        ]),
+    ]);
+    // Neither selected endpoint contains suppression. The unseen old vintage
+    // still prevents revealing a protected revision by subtracting two other
+    // selectors, because the aggregate adapter has no verified overlap model.
+    for geo in ["A-total", "B-rest", "C-protected"] {
+        let (_, envelope) = fixture.call(&["--lane", LANE, "--since", "later", "--geo", geo]);
+        assert_eq!(steps(&envelope).len(), 1);
+        assert_eq!(text(change(&steps(&envelope)[0]), "state"), "Protected");
+        assert_eq!(change(&steps(&envelope)[0]).len(), 1);
+        assert!(envelope.claims().is_empty());
+    }
+    let mut cursor = None;
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        let mut args = vec!["--lane", LANE, "--since", "later", "--limit", "1"];
+        if let Some(cursor) = cursor.as_deref() { args.extend(["--cursor", cursor]); }
+        let (_, envelope) = fixture.call(&args);
+        assert_eq!(steps(&envelope).len(), 1);
+        let step = &steps(&envelope)[0];
+        assert_eq!(text(change(step), "state"), "Protected");
+        assert!(envelope.claims().is_empty());
+        assert!(seen.insert(text(object(step), "region").to_owned()));
+        cursor = envelope.page().unwrap().list.as_ref().unwrap().next_cursor.clone();
+        if cursor.is_none() { break; }
+        assert!(seen.len() < 3, "protected continuation failed to advance");
+    }
+    assert_eq!(seen.len(), 3);
+}
+
+#[test]
+fn protected_lane_cannot_hide_or_poison_the_other_count_basis() {
+    use DemandSource::{WonderProvisionalOccurrence as Occurrence, WonderProvisionalResidence as Residence};
+    let fixture = Fixture::new(vec![
+        Capture::new(Residence, "v1", 100, &[("A", "12000000,observed"), ("P", ",suppressed")]),
+        Capture::new(Occurrence, "v1", 150, &[("A", "50000000,observed")]),
+        Capture::new(Residence, "v2", 200, &[("A", "11000000,observed"), ("P", "20000000,observed")]),
+        Capture::new(Occurrence, "v2", 250, &[("A", "60000000,observed")]),
+    ]);
+    let (_, residence) = fixture.call(&["--lane", LANE, "--geo", "A"]);
+    assert_eq!(text(change(&steps(&residence)[0]), "state"), "Protected");
+    assert!(residence.claims().is_empty());
+    let (_, occurrence) = fixture.call(&["--lane", Occurrence.lane(), "--geo", "A"]);
+    assert_eq!(revision_count(&occurrence, &steps(&occurrence)[0], "added"), 10);
+    assert_eq!(revision_count(&occurrence, &steps(&occurrence)[0], "removed"), 0);
+    let (_, all) = fixture.call(&[]);
+    assert_eq!(steps(&all).len(), 3);
+    assert_eq!(all.claims().len(), 2);
+    for step in steps(&all) {
+        if text(object(step), "lane") == LANE {
+            assert_eq!(text(change(step), "state"), "Protected");
+        } else {
+            assert_eq!(revision_count(&all, step, "added"), 10);
+        }
+    }
+}
+
+#[test]
+fn different_source_editions_remain_separate_in_claim_evidence() {
+    use DemandSource::WonderProvisionalResidence as Residence;
+    let first = Capture::new(Residence, "v1", 100, &[("A", "12000000,observed")]);
+    let mut last = Capture::new(Residence, "v2", 200, &[("A", "11000000,observed")]);
+    last.manifest.edition = Some("source-edition-b".into());
+    let fixture = Fixture::new(vec![first, last]);
+    let (_, envelope) = fixture.call(&[]);
+    let step = &steps(&envelope)[0];
+    assert_eq!(revision_count(&envelope, step, "removed"), 1);
+    assert_eq!(text(object(object(step).get("from").unwrap()), "edition"), "source-edition-a");
+    assert_eq!(text(object(object(step).get("to").unwrap()), "edition"), "source-edition-b");
+    for claim in envelope.claims() {
+        assert!(claim.provenance.edition.is_none(), "a comparison must not fabricate a common edition");
+        for capture in &fixture.captures {
+            assert!(claim.provenance.evidence_refs.contains(&format!("manifest:{}", capture.digest())));
+        }
+    }
 }
 
 #[test]
@@ -346,9 +503,9 @@ fn exposure_changes_refuse_and_count_bases_remain_separate() {
     let (out, envelope) = fixture.call(&[]);
     assert!(out.status.success());
     assert_eq!(steps(&envelope).len(), 2);
-    let states: BTreeMap<_, _> = steps(&envelope).iter().map(|row| (text(object(row), "basis"), change(row))).collect();
-    assert_eq!(text(states["Residence"], "removed"), "1");
-    assert_eq!(text(states["Occurrence"], "added"), "10");
+    let states: BTreeMap<_, _> = steps(&envelope).iter().map(|row| (text(object(row), "basis"), row)).collect();
+    assert_eq!(revision_count(&envelope, states["Residence"], "removed"), 1);
+    assert_eq!(revision_count(&envelope, states["Occurrence"], "added"), 10);
 }
 
 #[test]
@@ -407,10 +564,11 @@ fn byte_bounded_pages_return_every_complete_revision() {
         assert_eq!(text(demand(&envelope), "matching_steps"), "80");
         assert_eq!(text(demand(&envelope), "returned_steps"), steps(&envelope).len().to_string());
         assert!(!steps(&envelope).is_empty(), "continuation made no progress");
+        assert_eq!(envelope.claims().len(), steps(&envelope).len() * 2);
         for row in steps(&envelope) {
             assert!(seen.insert(text(object(row), "region").to_owned()), "duplicate revision");
-            assert_eq!(text(change(row), "added"), "0");
-            assert_eq!(text(change(row), "removed"), "1");
+            assert_eq!(revision_count(&envelope, row, "added"), 0);
+            assert_eq!(revision_count(&envelope, row, "removed"), 1);
         }
         cursor = envelope.page().unwrap().list.as_ref().unwrap().next_cursor.clone();
         pages += 1;

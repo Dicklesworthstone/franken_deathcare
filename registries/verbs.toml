@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "a29ef266866f48b8fd61d0d0b6fc50b2a698ef57bcac3024f61e6a0ee6ed8857"
+digest = "b206e1cbe2faf64011601ba44e2c8ccd4e42700dd375540ed1e5a1c3e541fa11"
 
 [[verb]]
 id = "verb-doctor"
@@ -1034,17 +1034,17 @@ latency = "instant"
 default_timeout_s = 5
 pagination = true
 batch_stdin = false
-refusals = [101, 235, 248, 250, 251, 252, 255, 260, 265, 308, 325, 345, 346, 494, 524, 526, 726]
-exits = [0]
+refusals = [101, 230, 232, 234, 235, 238, 244, 248, 250, 251, 252, 255, 260, 265, 308, 325, 345, 346, 493, 494, 524, 526, 618, 723, 726]
+exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--cursor", "--geo", "--json", "--lane", "--limit", "--since", "--world"]
-summary = "Compare authenticated mortality captures with signed revisions and protected history."
-examples = ["fdcare demand revisions --json", "fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json", "fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json"]
-mistakes = ["omitting --json when scripting `demand revisions`"]
+flags = ["--cursor", "--from", "--geo", "--json", "--lane", "--limit", "--since", "--to", "--world"]
+summary = "Compare pinned archive or authenticated tape mortality captures with typed signed revisions and protected history."
+examples = ["fdcare demand revisions --json", "fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json", "fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json", "fdcare demand revisions --from <from-tape-entry-id> --to <to-tape-entry-id> --json"]
+mistakes = ["omitting --json when scripting `demand revisions`", "mixing --from/--to tape IDs with archive filters --lane/--geo/--since"]
 dont = ["never infer protected counts or missing publisher releases", "net changes do not identify gross additions or correction causes", "never target Real worlds (325)"]
 mcp = { cluster = "demand", profile = "extended" }
 bead = "BD-306"

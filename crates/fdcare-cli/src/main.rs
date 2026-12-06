@@ -32,6 +32,7 @@ mod capabilities;
 mod claim_read;
 mod custody_read;
 mod demand_read;
+mod demand_tape_read;
 mod demand_source;
 mod doctor;
 mod forecast_queries;
@@ -288,8 +289,9 @@ const LAW_VALUE_FLAGS: [&str; 6] = [
 ];
 /// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
 /// and the capacity, atlas and demand reads (BD-306/BD-307).
-const READ_VALUE_FLAGS: [&str; 9] = [
-    "--site", "--from", "--card", "--class", "--state", "--attr", "--access", "--geo", "--since",
+const READ_VALUE_FLAGS: [&str; 10] = [
+    "--site", "--from", "--to", "--card", "--class", "--state", "--attr", "--access",
+    "--geo", "--since",
 ];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [

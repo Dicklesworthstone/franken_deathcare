@@ -107,8 +107,9 @@ validated decision-read set is supplied; the world API accepts and pins that set
 `fdcare demand revisions` compares adjacent authenticated aggregate mortality captures.
 It keeps residence and occurrence separate and reports a signed net revision as nonnegative
 additions and removals: a count changing from 12 to 11 is one removal. Suppression in any
-configured vintage protects the cell before filters run, including an older vintage omitted
-by `--since`.
+retained vintage withholds numeric comparisons for that entire source lane before filters
+run, including an older vintage omitted by `--since`. The aggregate profile does not describe
+overlapping totals, so this conservative policy also protects complementary selectors.
 
 Set `FDCARE_DEMAND_CONFIG` to the absolute path of an operator configuration containing the
 bound world, existing ingest archive root, complete manifest list and independently pinned
@@ -121,9 +122,24 @@ fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json
 fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json
 ```
 
+For captures already committed to a provisioned ledger, select their exact IDs from
+`fdcare tape show`. This mode uses the existing ledger configuration and authenticates
+the complete retained lane history, including each original manifest, payload and terms:
+
+```bash
+fdcare demand revisions --from tape:<earlier-entry-digest> --to tape:<later-entry-digest> --json
+```
+
+The selected captures must be adjacent releases with the same source basis and population
+vintage. Ledger continuations also bind the closed anchor, tenant and world data digest.
+Stale captures remain readable with degraded status; recapturing an old release does not
+make its release history current. Missing, withdrawn and protected counts are never zero.
+
 Pages retain the archive, world and original observation time; the next action preserves
-the filters. Output carries source manifests, editions, population vintages and rights
-digests. These are internal comparisons of retained aggregate captures, with no claim of
+the filters. Numeric comparisons use typed Derived claims with source provenance. Output
+carries source manifests, editions, population vintages and rights digests, and explicitly
+reports unavailable rate-reliability and world-support metadata. These are internal
+comparisons of retained aggregate captures, with no claim of
 live source freshness, witnessing, publication authority or inferred correction causes.
 The world demand API also builds sparse reporting timelines and exact additions baselines
 without filling missing snapshots or replacing protected cells with estimates.
