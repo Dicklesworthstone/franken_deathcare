@@ -1,0 +1,281 @@
+//! Live custody priorities from one authenticated, read-only register projection.
+//! Default holding limits are estimates, never determinations of governing law.
+
+use super::{JsonObject, JsonValue, ProbeContext, SourceState, TriageItem, fdcare_cmd, store_read};
+use fdcare_core::time::DcInstant;
+use fdcare_ledger::ledger::NoopTraceSink;
+use fdcare_world::registers::{
+    CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind, ProviderCaseId,
+    WorldRegisterProjection,
+};
+use std::collections::BTreeMap;
+
+type Sources = BTreeMap<&'static str, SourceState>;
+const SOURCE_IDS: [&str; 5] = [
+    "custody_unknown",
+    "identity_discrepancies",
+    "clock_breaches",
+    "clocks_due_24h",
+    "open_interlocks",
+];
+const HOUR: i64 = 3_600_000_000;
+
+fn unavailable(reason: String) -> (Sources, Option<JsonValue>) {
+    (
+        SOURCE_IDS
+            .into_iter()
+            .map(|id| (id, SourceState::Unavailable(reason.clone())))
+            .collect(),
+        None,
+    )
+}
+
+pub(super) fn gather(ctx: &ProbeContext<'_>) -> (Sources, Option<JsonValue>) {
+    let Some(bound) = ctx.parsed.bound_world.as_ref() else {
+        return (BTreeMap::new(), None);
+    };
+    if ["FDCARE_STORE_ROOT", "FDCARE_STORE_KEYS", "FDCARE_TENANT"]
+        .iter()
+        .any(|key| ctx.env.get(key).is_none())
+        || ctx.regs.verbs.active_by_id("verb-case-show").is_none()
+    {
+        return (BTreeMap::new(), None);
+    }
+    let (now, as_of) = match store_read::clock(ctx.env) {
+        Ok(clock) => clock,
+        Err(store_read::ReadError(code, _)) => {
+            return unavailable(format!(
+                "custody clocks are unavailable (FDCARE-REF-{code:03})"
+            ));
+        }
+    };
+    let (mut store, _) = match store_read::read_store(ctx.env, bound.world()) {
+        Ok(store) => store,
+        Err(store_read::ReadError(code, _)) => {
+            return unavailable(format!(
+                "custody registers did not open read-only (FDCARE-REF-{code:03})"
+            ));
+        }
+    };
+    let view = match store.register_projection(&mut NoopTraceSink) {
+        Ok(view) => view,
+        Err(error) => {
+            return unavailable(format!(
+                "custody register projection did not authenticate (FDCARE-REF-{:03})",
+                error.code()
+            ));
+        }
+    };
+    let mut evidence = JsonObject::new();
+    evidence.insert("as_of", JsonValue::Str(as_of));
+    evidence.insert(
+        "state_digest",
+        JsonValue::Str(view.state.state_digest().to_hex()),
+    );
+    evidence.insert(
+        "projection_digest",
+        JsonValue::Str(view.output_digest.to_hex()),
+    );
+    evidence.insert(
+        "heads",
+        JsonValue::Array(
+            view.high_water_mark
+                .0
+                .iter()
+                .map(|(cell, seq, digest)| {
+                    let mut head = JsonObject::new();
+                    head.insert("cell", JsonValue::Str(cell.canonical_id().to_owned()));
+                    head.insert("seq", JsonValue::Str(seq.to_string()));
+                    head.insert("digest", JsonValue::Str(digest.to_hex()));
+                    JsonValue::Object(head)
+                })
+                .collect(),
+        ),
+    );
+    (
+        project(&view.state, now)
+            .into_iter()
+            .map(|(id, items)| (id, SourceState::Live(items)))
+            .collect(),
+        Some(JsonValue::Object(evidence)),
+    )
+}
+
+fn item(
+    source: &'static str,
+    id: String,
+    case: ProviderCaseId,
+    clock: &'static str,
+    time_left_s: Option<i64>,
+    why: &str,
+) -> TriageItem {
+    TriageItem {
+        source,
+        id,
+        clock,
+        time_left_s,
+        command: fdcare_cmd(
+            "case show",
+            vec![format!(
+                "C-{}-{}",
+                case.provider.as_u64(),
+                case.case_id.as_u64()
+            )],
+        ),
+        why: why.to_owned(),
+    }
+}
+
+fn project(
+    projection: &WorldRegisterProjection,
+    now: DcInstant,
+) -> BTreeMap<&'static str, Vec<TriageItem>> {
+    let mut sources: BTreeMap<_, Vec<_>> =
+        SOURCE_IDS.into_iter().map(|id| (id, Vec::new())).collect();
+    let mut push = |item: TriageItem| {
+        sources
+            .get_mut(item.source)
+            .expect("known custody source")
+            .push(item)
+    };
+    for unit in projection.units.values() {
+        let ambient_since = match &unit.custody {
+            CustodyState::CustodyUnknown {
+                last_ambient_since,
+                ..
+            } => {
+                push(item(
+                    "custody_unknown",
+                    format!("U-{}", unit.unit.as_u64()),
+                    unit.provider_case,
+                    "no attested custody",
+                    None,
+                    "custody is unknown; inspect the case, reconciliation holds and holding-clock history",
+                ));
+                // Loss of custody cannot erase an already running holding estimate.
+                *last_ambient_since
+            }
+            CustodyState::InCustody { ambient_since, .. } => *ambient_since,
+            CustodyState::InTransfer {
+                countersign_by,
+                ambient_since,
+                ..
+            } => {
+                if let Some(clock) = deadline(
+                    unit.provider_case,
+                    format!("transfer-U-{}", unit.unit.as_u64()),
+                    *countersign_by,
+                    now,
+                    false,
+                ) {
+                    push(clock);
+                }
+                *ambient_since
+            }
+            _ => None,
+        };
+        if let Some(since) = ambient_since {
+            let due = DcInstant::from_micros(
+                since
+                    .as_micros()
+                    .saturating_add(i64::from(DEFAULT_HOLDING_CLOCK_LIMIT_HOURS) * HOUR),
+            );
+            if let Some(clock) = deadline(
+                unit.provider_case,
+                format!("holding-U-{}", unit.unit.as_u64()),
+                due,
+                now,
+                true,
+            ) {
+                push(clock);
+            }
+        }
+    }
+    for discrepancy in projection
+        .discrepancies
+        .values()
+        .filter(|d| d.closed_by_act.is_none())
+    {
+        let Some(unit) = projection.units.get(&discrepancy.unit) else {
+            continue;
+        };
+        let (source, why) = match discrepancy.kind {
+            DiscrepancyKind::IdentityMismatch => (
+                "identity_discrepancies",
+                "an identity discrepancy is open; inspect the case and its human reconciliation requirements",
+            ),
+            DiscrepancyKind::ClockBreach => (
+                "clock_breaches",
+                "a custody clock breach is recorded and remains open; inspect the case",
+            ),
+            _ => (
+                "open_interlocks",
+                "a custody discrepancy is open; inspect the case and its clearing evidence",
+            ),
+        };
+        push(item(
+            source,
+            format!("D-{}", discrepancy.id.as_u64()),
+            unit.provider_case,
+            "recorded discrepancy",
+            None,
+            why,
+        ));
+    }
+    for (case, objections) in &projection.open_objections {
+        for objection in objections {
+            push(item(
+                "open_interlocks",
+                format!("O-{}", objection.as_u64()),
+                *case,
+                "open objection",
+                None,
+                "a right-to-control objection is open; inspect the case and its human resolution requirements",
+            ));
+        }
+    }
+    sources
+}
+
+fn deadline(
+    case: ProviderCaseId,
+    id: String,
+    due: DcInstant,
+    now: DcInstant,
+    estimated: bool,
+) -> Option<TriageItem> {
+    let remaining = due.as_micros().saturating_sub(now.as_micros());
+    if remaining > 24 * HOUR {
+        return None;
+    }
+    let overdue = remaining < 0;
+    Some(item(
+        if overdue {
+            "clock_breaches"
+        } else {
+            "clocks_due_24h"
+        },
+        id,
+        case,
+        if estimated {
+            "estimated default holding limit"
+        } else {
+            "custody countersignature deadline"
+        },
+        Some(remaining.div_euclid(1_000_000)),
+        match (estimated, overdue) {
+            (true, true) => {
+                "the default holding-clock estimate is overdue; inspect the governing rule and custody record"
+            }
+            (true, false) => {
+                "the default holding-clock estimate is due within 24 h; inspect the governing rule and custody record"
+            }
+            (false, true) => {
+                "the custody countersignature window has expired; inspect the pending transfer"
+            }
+            (false, false) => {
+                "the custody countersignature is due within 24 h; inspect the pending transfer"
+            }
+        },
+    ))
+}

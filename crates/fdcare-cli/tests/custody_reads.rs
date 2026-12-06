@@ -27,6 +27,8 @@ const OPS_SNAPSHOT_GOLDEN: &[u8] = include_bytes!("goldens/envelopes/ops_snapsho
 const OPS_CAPACITY_SHOW_GOLDEN: &[u8] =
     include_bytes!("goldens/envelopes/ops_capacity_show.golden.json");
 const WORLD: &str = "sim:W-custody";
+#[path = "custody_reads/triage.rs"]
+mod triage;
 const TENANT: &str = "operator-custody";
 const EPOCH: &str = "8640000";
 const KEYS: [(CellId, &str, u8); 6] = [
@@ -79,7 +81,12 @@ fn event_micros(event: &RegisterPayload) -> i64 {
         RegisterPayload::Custody(
             CustodyEvent::RegisterCoolerCapacity { at, .. }
             | CustodyEvent::IntakeUnit { at, .. }
-            | CustodyEvent::MoveStorage { at, .. },
+            | CustodyEvent::MoveStorage { at, .. }
+            | CustodyEvent::RecordGiveLeg { at, .. }
+            | CustodyEvent::MarkTransferExpired { at, .. }
+            | CustodyEvent::OpenDiscrepancy { at, .. }
+            | CustodyEvent::CloseDiscrepancy { at, .. }
+            | CustodyEvent::OpenObjection { at, .. },
         ) => at.as_micros(),
         other => panic!("unexpected S0 prefix event {other:?}"),
     }
@@ -87,6 +94,10 @@ fn event_micros(event: &RegisterPayload) -> i64 {
 
 /// Provision `sim:W-custody` with the `S0` prefix committed through the register ledger engine.
 fn provision() -> World {
+    provision_events(&s0_prefix())
+}
+
+fn provision_events(events: &[RegisterPayload]) -> World {
     let dir = sandbox();
     let selector = WorldSelector::parse(WORLD).unwrap();
     let catalog = WorldCatalog::new(vec![
@@ -112,7 +123,7 @@ fn provision() -> World {
     .unwrap();
     let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
     let mut expected = WorldRegisterProjection::new();
-    for (step, event) in s0_prefix().iter().enumerate() {
+    for (step, event) in events.iter().enumerate() {
         engine
             .commit_event(
                 &mut store,
@@ -132,6 +143,10 @@ fn provision() -> World {
 
 /// Run the binary with an explicit environment and verify the sealed envelope it prints.
 fn call(world: &World, args: &[&str], exit: i32) -> (Vec<u8>, Envelope) {
+    call_at(world, EPOCH, args, exit)
+}
+
+fn call_at(world: &World, epoch: &str, args: &[&str], exit: i32) -> (Vec<u8>, Envelope) {
     let out = Command::new(env!("CARGO_BIN_EXE_fdcare"))
         .env_clear()
         .args(args)
@@ -142,7 +157,7 @@ fn call(world: &World, args: &[&str], exit: i32) -> (Vec<u8>, Envelope) {
         .env("FDCARE_STORE_KEYS", world.dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", world.dir.join("custody-reads.jsonl"))
-        .env("SOURCE_DATE_EPOCH", EPOCH)
+        .env("SOURCE_DATE_EPOCH", epoch)
         .output()
         .unwrap();
     let stdout = std::str::from_utf8(&out.stdout).unwrap();

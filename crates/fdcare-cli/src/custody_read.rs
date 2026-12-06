@@ -394,8 +394,9 @@ fn discrepancy_predicate(kind: DiscrepancyKind) -> &'static str {
 }
 
 /// A unit's custody state: its name, the accountable holder role, its current location and the
-/// instant its ambient holding clock started (if running). `CustodyUnknown` has no location: a
-/// unit of unknown custody is never shown at its last place (`INV-CUST-14`).
+/// instant its ambient holding clock started (if running). `CustodyUnknown` retains a running
+/// clock but has no attested current holder or location: it is never shown at its last place
+/// (`INV-CUST-14`).
 fn custody_parts(
     state: &CustodyState,
 ) -> (&'static str, Option<&str>, Option<CustodyLocation>, Option<DcInstant>) {
@@ -417,7 +418,9 @@ fn custody_parts(
         CustodyState::TransferredOut { .. } => ("TransferredOut", None, None, None),
         CustodyState::Consumed { .. } => ("Consumed", None, None, None),
         CustodyState::Dispersed => ("Dispersed", None, None, None),
-        CustodyState::CustodyUnknown { .. } => ("CustodyUnknown", None, None, None),
+        CustodyState::CustodyUnknown { last_ambient_since, .. } => {
+            ("CustodyUnknown", None, None, *last_ambient_since)
+        }
     }
 }
 
@@ -1298,19 +1301,21 @@ mod tests {
 
     #[test]
     fn unknown_custody_is_never_shown_at_a_location() {
-        let state = CustodyState::CustodyUnknown {
-            since: at(1),
-            last_holder: RoleId::mint("licensed_director").unwrap(),
-            last_location: CustodyLocation {
-                site: SiteId::mint(1),
-                bay: ResourceId::mint(1),
-                refrigerated: true,
-            },
-            last_leg: fdcare_core::ids::CustodyLegId::mint(1),
-            investigation: DiscrepancyId::mint(1),
-            last_ambient_since: None,
-        };
-        assert_eq!(custody_parts(&state), ("CustodyUnknown", None, None, None));
+        for last_ambient_since in [None, Some(at(0))] {
+            let state = CustodyState::CustodyUnknown {
+                since: at(1),
+                last_holder: RoleId::mint("licensed_director").unwrap(),
+                last_location: CustodyLocation {
+                    site: SiteId::mint(1),
+                    bay: ResourceId::mint(1),
+                    refrigerated: true,
+                },
+                last_leg: fdcare_core::ids::CustodyLegId::mint(1),
+                investigation: DiscrepancyId::mint(1),
+                last_ambient_since,
+            };
+            assert_eq!(custody_parts(&state), ("CustodyUnknown", None, None, last_ambient_since));
+        }
     }
 
     #[test]

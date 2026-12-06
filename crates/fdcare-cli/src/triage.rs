@@ -9,8 +9,11 @@
 //! and no items: nothing is invented. `next` turns the ranked items plus orientation reads into
 //! read-only `CommandTemplate`s and never proposes a reserved act (INV-P8).
 
+mod custody;
+
 use super::doctor::{self, ComponentReport, Health, ProbeContext};
 use super::*;
+use fdcare_claim::envelope::MAX_ENVELOPE_BYTES;
 use fdcare_cli::verbs::{VerbKind, VerbRegistry, damerau_levenshtein, extract_reserved_act_ids};
 use fdcare_ledger::forecast::ForecastRegistry;
 use fdcare_ledger::ledger::{CellId, NoopTraceSink};
@@ -228,7 +231,7 @@ pub(super) const SOURCES: [SourceSpec; 17] = [
     ),
 ];
 
-/// Items listed per source before the rest are counted as omitted (envelope budget).
+/// Per-source item ceiling, further bounded by the available envelope bytes.
 const MAX_ITEMS_PER_SOURCE: usize = 16;
 
 /// One ranked item.
@@ -435,11 +438,24 @@ impl Orientation {
     ) -> Self {
         let ctx = ProbeContext { regs, env, parsed };
         let health = doctor::run_probes(&doctor::default_probes(), &ctx, Some(&HEALTH));
+        let (mut custody_sources, custody_snapshot) =
+            if focus.is_none_or(|focus| focus == Subsystem::Custody) {
+                custody::gather(&ctx)
+            } else {
+                (BTreeMap::new(), None)
+            };
         let views = SOURCES
             .iter()
             .map(|spec| {
-                let gathered = (spec.id == "due_forecasts").then(|| due_forecasts(&ctx));
-                source_view(*spec, &regs.verbs, gathered)
+                let mut spec = *spec;
+                let gathered = if let Some(state) = custody_sources.remove(spec.id) {
+                    // M0 case show reads the same projection; no later surface is needed.
+                    spec.verb = "case show";
+                    Some(state)
+                } else {
+                    (spec.id == "due_forecasts").then(|| due_forecasts(&ctx))
+                };
+                source_view(spec, &regs.verbs, gathered)
             })
             .collect();
         let (tiers, omitted) = rank(views, focus, actionable);
@@ -469,6 +485,9 @@ impl Orientation {
             JsonValue::Str(focus.map_or("all", Subsystem::as_str).to_owned()),
         );
         context.insert("actionable", JsonValue::Bool(actionable));
+        if let Some(snapshot) = custody_snapshot {
+            context.insert("custody_snapshot", snapshot);
+        }
         Self {
             context,
             health,
@@ -495,7 +514,7 @@ impl Orientation {
         JsonValue::Object(o)
     }
 
-    fn tiers_json(&self) -> JsonValue {
+    fn tiers_json(&self, item_budget: usize) -> JsonValue {
         let item_json = |i: &TriageItem| {
             let mut o = JsonObject::new();
             o.insert("source", JsonValue::Str(i.source.to_owned()));
@@ -510,6 +529,69 @@ impl Orientation {
             o.insert("why", JsonValue::Str(i.why.clone()));
             JsonValue::Object(o)
         };
+        struct Candidate {
+            tier: usize,
+            source: &'static str,
+            json: JsonValue,
+            bytes: usize,
+        }
+        let mut candidates = Vec::new();
+        let mut per_source = BTreeMap::new();
+        for (tier, t) in self.tiers.iter().enumerate() {
+            for item in &t.items {
+                let count = per_source.entry(item.source).or_insert(0);
+                *count += 1;
+                if *count <= MAX_ITEMS_PER_SOURCE {
+                    let json = item_json(item);
+                    // Reserve a separator even for the first row. All other bytes are
+                    // already present in the empty-list envelope used to set this budget.
+                    let bytes = json.to_canonical_json().len() + 1;
+                    candidates.push(Candidate {
+                        tier,
+                        source: item.source,
+                        json,
+                        bytes,
+                    });
+                }
+            }
+        }
+        let mut remaining = item_budget;
+        let mut selected = vec![false; candidates.len()];
+        let mut represented = BTreeSet::new();
+        let mut blocked = BTreeSet::new();
+        // Reserve the highest-ranked item from every live source before filling
+        // the remaining space. A busy custody source cannot hide a lower tier.
+        for (index, candidate) in candidates.iter().enumerate() {
+            if represented.insert(candidate.source) {
+                if candidate.bytes <= remaining {
+                    selected[index] = true;
+                    remaining -= candidate.bytes;
+                } else {
+                    blocked.insert(candidate.source);
+                }
+            }
+        }
+        for (index, candidate) in candidates.iter().enumerate() {
+            if selected[index] || blocked.contains(candidate.source) {
+                continue;
+            }
+            if candidate.bytes <= remaining {
+                selected[index] = true;
+                remaining -= candidate.bytes;
+            } else {
+                // Keep a prefix of each source: never replace an omitted urgent
+                // item with a shorter, less urgent item from that same source.
+                blocked.insert(candidate.source);
+            }
+        }
+        let mut listed: Vec<Vec<JsonValue>> = vec![Vec::new(); self.tiers.len()];
+        let mut shown_per_source = BTreeMap::new();
+        for (selected, candidate) in selected.into_iter().zip(candidates) {
+            if selected {
+                *shown_per_source.entry(candidate.source).or_insert(0) += 1;
+                listed[candidate.tier].push(candidate.json);
+            }
+        }
         let source_json = |s: &SourceView| {
             let mut o = JsonObject::new();
             o.insert("id", JsonValue::Str(s.spec.id.to_owned()));
@@ -529,21 +611,17 @@ impl Orientation {
             o.insert("state", JsonValue::Str(state.to_owned()));
             o.insert("reason", reason);
             o.insert("items_count", json_count(count));
+            let omitted = count - shown_per_source.get(s.spec.id).copied().unwrap_or(0);
+            if omitted > 0 {
+                o.insert("items_omitted", json_count(omitted));
+            }
             JsonValue::Object(o)
         };
         JsonValue::Array(
             self.tiers
                 .iter()
-                .map(|t| {
-                    let mut listed = Vec::new();
-                    let mut per_source: BTreeMap<&str, usize> = BTreeMap::new();
-                    for item in &t.items {
-                        let n = per_source.entry(item.source).or_default();
-                        *n += 1;
-                        if *n <= MAX_ITEMS_PER_SOURCE {
-                            listed.push(item_json(item));
-                        }
-                    }
+                .zip(listed)
+                .map(|(t, listed)| {
                     let mut o = JsonObject::new();
                     o.insert("tier", JsonValue::Str(t.tier.to_string()));
                     o.insert(
@@ -858,19 +936,51 @@ pub(super) fn handle_triage(
         o.trace(&row.name, &parsed.world_id, regs.verbs.digest()),
         doctor::probe_trace(&o.health, &row.name, regs.verbs.digest())
     );
+    let data = |item_budget| {
+        vec![
+            ("context", JsonValue::Object(o.context.clone())),
+            ("health", o.health_json()),
+            ("next_actions", o.tiers_json(item_budget)),
+            ("omitted_sources", o.omitted_json()),
+        ]
+    };
+    let warnings = o.warnings();
+    let item_budget = if parsed.json_mode {
+        // Measure the complete sealed envelope, including snapshot evidence and
+        // runnable actions. Fixed row caps alone cannot bound several live queues.
+        match build_read_envelope(
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            regs.verbs.digest(),
+            o.degraded(),
+            data(0),
+            warnings.clone(),
+            actions.clone(),
+        ) {
+            Ok(empty) => MAX_ENVELOPE_BYTES.saturating_sub(empty.to_canonical_json().len()),
+            Err(error) => {
+                return refuse_envelope_error(
+                    regs,
+                    &row.name,
+                    &parsed.world_id,
+                    as_of,
+                    &error,
+                    parsed.json_mode,
+                );
+            }
+        }
+    } else {
+        usize::MAX
+    };
     finish(
         row,
         parsed,
         regs,
         as_of,
         o.degraded(),
-        vec![
-            ("context", JsonValue::Object(o.context.clone())),
-            ("health", o.health_json()),
-            ("next_actions", o.tiers_json()),
-            ("omitted_sources", o.omitted_json()),
-        ],
-        o.warnings(),
+        data(item_budget),
+        warnings,
         actions,
         text,
         trace,

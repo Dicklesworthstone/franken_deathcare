@@ -190,8 +190,17 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
       - Within a tier, items sort by the time left on their governing clock.
       - `--focus` and `--actionable` move sources to `data.omitted_sources` and keep the tier order.
       - A source with no reader in this binary or world lists its reason, read from `registries/verbs.toml` (status,
-        milestone, owning bead), and has no items. At M0 only `due_forecasts` (`CELL-FCST`, bound world and store)
-        is read.
+        milestone, owning bead), and has no items. At M0 `due_forecasts` reads `CELL-FCST`.
+        With a bound, provisioned store, custody sources read one authenticated register projection:
+        unknown custody, identity discrepancies, recorded clock breaches, transfer countersignature deadlines,
+        estimated default holding deadlines, and other open discrepancies or objections.
+        `data.context.custody_snapshot` binds these items to verified cell heads and projection digests.
+        Missing or corrupt evidence makes the sources unavailable, never successfully empty.
+        Every custody action is the admitted read-only `case show`; no read performs reconciliation.
+        Default holding limits remain explicitly estimated and never determine the governing legal rule.
+        Unknown custody retains its running holding deadline in triage, case show and ops snapshot.
+        Large JSON queues fit the sealed envelope's byte budget while preserving source coverage,
+        priority order, total counts and exact omitted counts.
     - `fdcare next [--count N]` (1 to 50, default 5) turns ranked triage items and orientation reads into typed
       `CommandTemplate`s. It proposes only active `read` or `explain` verbs and lists every rejected candidate.
       `data.next.reserved_acts_proposed` is `"0"` (INV-P8).

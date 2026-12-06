@@ -1,0 +1,497 @@
+//! Process-level custody orientation and authenticated evidence regressions.
+use super::*;
+use fdcare_cli::envelope::{DeadlineState, MAX_ENVELOPE_BYTES, parse_dc_instant_rfc3339};
+use fdcare_core::ids::{
+    CaseId, CustodyLegId, DiscrepancyId, MeasurandId, ModelFamilyId,
+    ObjectionId, OccurrenceId, OperatorId, RemainsUnitId, ResourceId, RoleId, SiteId,
+    TagDigest, TenantDecedentKey,
+};
+use fdcare_core::time::DcInstant;
+use fdcare_ledger::forecast::{
+    CutoffRule, ErrorAllocation, ErrorAllocationMethod, FiltrationSpec, ForecastDistribution,
+    ForecastPurpose, ForecastRecord, ForecastRegistry, GuaranteeScope, LambdaRange, LossTransform,
+    NullContract, NullDirection, Principal, PrincipalKind, RegistrationRule, ScoringRule,
+    SegmentKey, SlotId, TestRegime, UpdateBlock,
+};
+use fdcare_ledger::ledger::LedgerWriter;
+use fdcare_ledger::tape::{QuestionId, Section10Lane};
+use fdcare_world::registers::{
+    CaseChannel, CustodyLocation, CustodyState, DiscrepancyKind, LineageEventId,
+    ProviderCaseId, RemainsForm,
+};
+
+fn time(hour: i64) -> DcInstant {
+    DcInstant::from_micros(1_700_000_000_000_000 + hour * 3_600_000_000)
+}
+
+fn events() -> Vec<RegisterPayload> {
+    let mut events = s0_prefix();
+    // U-103 stays ambient; its estimated default deadline is hour 42.
+    assert!(matches!(
+        events.pop(),
+        Some(RegisterPayload::Custody(CustodyEvent::MoveStorage { .. }))
+    ));
+    let mut projection = WorldRegisterProjection::new();
+    for event in &events {
+        projection
+            .apply_payload(event, &mut NoopRegisterTraceSink)
+            .unwrap();
+    }
+    for (id, start, deadline) in [(101, 27, 28), (104, 31, 39)] {
+        let unit = &projection.units[&RemainsUnitId::mint(id)];
+        let CustodyState::InCustody {
+            holder, location, ..
+        } = &unit.custody
+        else {
+            panic!("fixture begins in custody");
+        };
+        events.push(RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
+            leg_id: CustodyLegId::mint(id),
+            occurrence: OccurrenceId::mint(id),
+            unit: unit.unit,
+            from_holder: holder.clone(),
+            to_holder: RoleId::mint("receiving_director").unwrap(),
+            tag: unit.tag,
+            from_location: *location,
+            countersign_by: time(deadline),
+            at: time(start),
+        }));
+        if id == 101 {
+            events.push(RegisterPayload::Custody(
+                CustodyEvent::MarkTransferExpired {
+                    unit: unit.unit,
+                    discrepancy_id: DiscrepancyId::mint(401),
+                    at: time(29),
+                },
+            ));
+        }
+    }
+    events.push(RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+        discrepancy_id: DiscrepancyId::mint(402),
+        kind: DiscrepancyKind::IdentityMismatch,
+        unit: RemainsUnitId::mint(102),
+        at: time(32),
+    }));
+    events.push(RegisterPayload::Custody(CustodyEvent::OpenObjection {
+        objection_id: ObjectionId::mint(501),
+        provider_case: projection.units[&RemainsUnitId::mint(104)].provider_case,
+        at: time(33),
+    }));
+    events
+}
+
+fn source<'a>(envelope: &'a Envelope, name: &str) -> &'a JsonObject {
+    arr(envelope.data(), "next_actions")
+        .iter()
+        .flat_map(|tier| arr(item(tier), "sources"))
+        .map(item)
+        .find(|source| text(source, "id") == name)
+        .expect("source exists")
+}
+
+fn priority<'a>(envelope: &'a Envelope, id: &str) -> &'a JsonObject {
+    arr(envelope.data(), "next_actions")
+        .iter()
+        .flat_map(|tier| arr(item(tier), "items"))
+        .map(item)
+        .find(|row| text(row, "id") == id)
+        .expect("priority exists")
+}
+
+#[test]
+fn triage_and_next_surface_authenticated_custody_priorities_without_writing() {
+    let world = provision_events(&events());
+    let epoch = (1_700_000_000_i64 + 40 * 3600).to_string();
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let (bytes, triage) = call_at(&world, &epoch, &["triage", "--focus", "custody"], 4);
+    let (repeat, _) = call_at(&world, &epoch, &["triage", "--focus", "custody"], 4);
+    assert_eq!(bytes, repeat);
+    for name in [
+        "custody_unknown",
+        "identity_discrepancies",
+        "clock_breaches",
+        "clocks_due_24h",
+    ] {
+        let source = source(&triage, name);
+        assert_eq!(text(source, "state"), "live");
+        assert_eq!(text(source, "items_count"), "1");
+        assert_eq!(text(source, "backing_verb"), "case show");
+    }
+    assert_eq!(text(source(&triage, "open_interlocks"), "items_count"), "2");
+    let evidence = obj(obj(triage.data(), "context"), "custody_snapshot");
+    assert_eq!(
+        text(evidence, "state_digest"),
+        world.expected.state_digest().to_hex()
+    );
+    assert_eq!(arr(evidence, "heads").len(), 6);
+    let priorities = arr(item(&arr(triage.data(), "next_actions")[0]), "items");
+    assert_eq!(text(item(&priorities[0]), "id"), "transfer-U-104");
+    assert_eq!(text(item(&priorities[0]), "time_left_s"), "-3600");
+    assert_eq!(text(item(&priorities[1]), "id"), "holding-U-103");
+    assert_eq!(text(item(&priorities[1]), "time_left_s"), "7200");
+    assert!(text(item(&priorities[1]), "clock").contains("estimated"));
+    assert!(text(item(&priorities[1]), "why").contains("governing rule"));
+    assert_eq!(text(item(&priorities[2]), "source"), "custody_unknown");
+    assert_eq!(
+        text(item(&priorities[3]), "source"),
+        "identity_discrepancies"
+    );
+
+    let (_, next) = call_at(&world, &epoch, &["next", "--count", "4"], 4);
+    let data = obj(next.data(), "next");
+    assert_eq!(text(data, "reserved_acts_proposed"), "0");
+    let cases: Vec<_> = arr(data, "moves")
+        .iter()
+        .map(|value| {
+            let value = item(value);
+            assert_eq!(text(value, "verb"), "case show");
+            assert_eq!(text(value, "kind"), "read");
+            arr(value, "argv")[0].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(cases, ["C-1-4", "C-1-3", "C-1-1", "C-1-2"]);
+    for case in cases {
+        call_at(&world, &epoch, &["case", "show", case], 0);
+    }
+    let (_, gym) = call_at(&world, &epoch, &["triage", "--focus", "gym"], 4);
+    assert!(obj(gym.data(), "context").get("custody_snapshot").is_none());
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+    assert!(
+        !std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("licensed_director")
+    );
+    let trace = fs::read_to_string(world.dir.join("custody-reads.jsonl")).unwrap();
+    for line in trace
+        .lines()
+        .filter(|l| l.contains("triage_rank") || l.contains("next_screen"))
+    {
+        assert!(!line.contains(TENANT) && !line.contains("C-1-") && !line.contains("U-10"));
+    }
+}
+
+#[test]
+fn closed_incidents_disappear_and_corrupt_evidence_is_never_empty_live_data() {
+    let mut events = events();
+    for (id, unit) in [(401, 101), (402, 102)] {
+        events.push(RegisterPayload::Custody(CustodyEvent::CloseDiscrepancy {
+            discrepancy_id: DiscrepancyId::mint(id),
+            unit: RemainsUnitId::mint(unit),
+            restored_holder: None,
+            restored_location: None,
+            act_ref: Digest32::blake3(b"synthetic-closure"),
+            at: time(34),
+        }));
+    }
+    let world = provision_events(&events);
+    let epoch = (1_700_000_000_i64 + 40 * 3600).to_string();
+    let (_, triage) = call_at(&world, &epoch, &["triage", "--focus", "custody"], 4);
+    for name in ["custody_unknown", "identity_discrepancies"] {
+        assert_eq!(text(source(&triage, name), "state"), "live");
+        assert_eq!(text(source(&triage, name), "items_count"), "0");
+    }
+    // Change only the test key file. Journal bytes remain intact and must fail authentication.
+    let wrong_keys: String = KEYS
+        .iter()
+        .map(|(_, name, _)| format!("{name} = \"{}\"\n", "ff".repeat(32)))
+        .collect();
+    fs::write(world.dir.join("keys.toml"), wrong_keys).unwrap();
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let (_, triage) = call_at(&world, &epoch, &["triage", "--focus", "custody"], 4);
+    for name in [
+        "custody_unknown",
+        "identity_discrepancies",
+        "clock_breaches",
+        "clocks_due_24h",
+        "open_interlocks",
+    ] {
+        assert_eq!(text(source(&triage, name), "state"), "unavailable");
+        assert!(text(source(&triage, name), "reason").contains("did not authenticate"));
+    }
+    assert!(
+        obj(triage.data(), "context")
+            .get("custody_snapshot")
+            .is_none()
+    );
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+}
+
+#[test]
+fn unknown_custody_and_reconciliation_retain_the_original_holding_deadline() {
+    let assert_case_clock = |case: &Envelope, expected_state: &str| {
+        let unit = arr(obj(case.data(), "custody"), "units").iter().map(item)
+            .find(|unit| text(unit, "unit") == "U-103").expect("case includes its remains unit");
+        assert_eq!(text(unit, "state"), expected_state);
+        if expected_state == "CustodyUnknown" {
+            for field in ["holder", "site", "bay", "environment"] {
+                assert_eq!(unit.get(field), Some(&JsonValue::Null), "unknown custody: {field}");
+            }
+        }
+        let clock = obj(unit, "holding_clock");
+        assert_eq!(parse_dc_instant_rfc3339(text(clock, "since"), "since").unwrap(), time(18));
+        assert_eq!(
+            parse_dc_instant_rfc3339(text(clock, "due_at_default_limit"), "due").unwrap(),
+            time(42),
+        );
+        assert_eq!(text(clock, "due_state"), "Estimated");
+        assert_eq!(case.deadlines().len(), 1);
+        let deadline = &case.deadlines()[0];
+        assert_eq!(deadline.subject, "C-1-3");
+        assert_eq!(deadline.kind, "HoldingClock");
+        assert_eq!(deadline.due, time(42));
+        assert_eq!(deadline.state, DeadlineState::Estimated);
+    };
+    let mut events = events();
+    events.push(RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+        discrepancy_id: DiscrepancyId::mint(403),
+        kind: DiscrepancyKind::RestoreGap,
+        unit: RemainsUnitId::mint(103),
+        at: time(40),
+    }));
+    let unknown = provision_events(&events);
+    let before = partition_bytes(&unknown.dir.join("ledger"));
+    let (_, triage) = call_at(
+        &unknown, &(time(41).as_micros() / 1_000_000).to_string(),
+        &["triage", "--focus", "custody"], 4,
+    );
+    assert_eq!(text(priority(&triage, "U-103"), "source"), "custody_unknown");
+    let holding = priority(&triage, "holding-U-103");
+    assert_eq!(text(holding, "source"), "clocks_due_24h");
+    assert_eq!(text(holding, "time_left_s"), "3600");
+    assert!(text(holding, "clock").contains("estimated"));
+    let (_, case) = call_at(
+        &unknown, &(time(41).as_micros() / 1_000_000).to_string(),
+        &["case", "show", "C-1-3"], 0,
+    );
+    assert_case_clock(&case, "CustodyUnknown");
+    let (_, snapshot) = call_at(
+        &unknown, &(time(41).as_micros() / 1_000_000).to_string(),
+        &["ops", "snapshot"], 0,
+    );
+    assert_eq!(text(obj(obj(snapshot.data(), "snapshot"), "clocks"), "running"), "1");
+    assert_eq!(snapshot.deadlines(), case.deadlines());
+    assert_eq!(partition_bytes(&unknown.dir.join("ledger")), before);
+
+    events.push(RegisterPayload::Custody(CustodyEvent::CloseDiscrepancy {
+        discrepancy_id: DiscrepancyId::mint(403),
+        unit: RemainsUnitId::mint(103),
+        restored_holder: None,
+        restored_location: None,
+        act_ref: Digest32::blake3(b"synthetic-performed-reconciliation"),
+        at: time(43),
+    }));
+    let reconciled = provision_events(&events);
+    let before = partition_bytes(&reconciled.dir.join("ledger"));
+    let (_, triage) = call_at(
+        &reconciled, &(time(44).as_micros() / 1_000_000).to_string(),
+        &["triage", "--focus", "custody"], 4,
+    );
+    assert_eq!(text(source(&triage, "custody_unknown"), "items_count"), "1");
+    let holding = priority(&triage, "holding-U-103");
+    assert_eq!(text(holding, "source"), "clock_breaches");
+    assert_eq!(text(holding, "time_left_s"), "-7200");
+    let (_, case) = call_at(
+        &reconciled, &(time(44).as_micros() / 1_000_000).to_string(),
+        &["case", "show", "C-1-3"], 0,
+    );
+    assert_case_clock(&case, "InCustody");
+    assert_eq!(partition_bytes(&reconciled.dir.join("ledger")), before);
+}
+
+fn dense_events() -> Vec<RegisterPayload> {
+    let site = SiteId::mint(10);
+    let provider = OperatorId::mint(7_000_000_000_000_000_000);
+    let mut events = vec![RegisterPayload::Custody(CustodyEvent::RegisterCoolerCapacity {
+        site,
+        rated_bays: 16,
+        at: time(0),
+    })];
+    for ordinal in 0..16_u8 {
+        let n = u64::from(ordinal);
+        let case = ProviderCaseId::new(provider, CaseId::mint(9_000_000_000_000_000_000 + n));
+        let first_unit = 9_100_000_000_000_000_000 + 3 * n;
+        let decedent = TenantDecedentKey::derive_from_salt_and_nonce(&[0x49; 32], &[ordinal; 32]);
+        events.push(RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: case,
+            site,
+            decedent,
+            channel: CaseChannel::AtNeed,
+            authorizing_role: RoleId::mint("authorizing_agent").unwrap(),
+            opened_at: time(0),
+        }));
+        // At hour 40 one holding clock is overdue and one is due in two hours.
+        // The third unit's unknown custody began refrigerated, so its location
+        // uncertainty cannot accidentally add another ambient deadline.
+        for (offset, refrigerated, hour) in [(0, false, 0), (1, false, 18), (2, true, 0)] {
+            let id = first_unit + offset;
+            events.push(RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                event_id: LineageEventId::mint(id),
+                unit: RemainsUnitId::mint(id),
+                provider_case: case,
+                decedent,
+                form: RemainsForm::Part,
+                tag: TagDigest::from_digest(Digest32::blake3(&id.to_le_bytes())),
+                location: CustodyLocation { site, bay: ResourceId::mint(id), refrigerated },
+                holder: RoleId::mint("licensed_director").unwrap(),
+                destination_digest: Some(Digest32::blake3(b"dense-recipient")),
+                stage1_act_ref: Digest32::blake3(b"dense-synthetic-stage1"),
+                at: time(hour),
+            }));
+        }
+        for (id, kind, unit, hour) in [
+            (8_000_000_000_000_000_000 + n, DiscrepancyKind::IdentityMismatch, first_unit + 1, 19),
+            (8_100_000_000_000_000_000 + n, DiscrepancyKind::RestoreGap, first_unit + 2, 20),
+        ] {
+            events.push(RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+                discrepancy_id: DiscrepancyId::mint(id), kind, unit: RemainsUnitId::mint(unit),
+                at: time(hour),
+            }));
+        }
+        events.push(RegisterPayload::Custody(CustodyEvent::OpenObjection {
+            objection_id: ObjectionId::mint(8_200_000_000_000_000_000 + n),
+            provider_case: case,
+            at: time(21),
+        }));
+    }
+    events.sort_by_key(event_micros);
+    events
+}
+
+fn dense_baseline(slot: usize) -> ForecastRecord {
+    let lane = Section10Lane::WonderProvisionalResidence;
+    let author = Principal::new(PrincipalKind::Baseline, "seasonal-naive").unwrap();
+    ForecastRecord {
+        question: QuestionId::parse("q-triage-dense").unwrap(),
+        slot: SlotId::parse(format!("dense-{slot}")).unwrap(),
+        author: author.clone(),
+        lane: lane.lane_id(),
+        segment: SegmentKey {
+            family: ModelFamilyId::mint("baseline-seasonal").unwrap(),
+            estimand: "county-monthly-deaths".into(),
+            lane: lane.lane_id(),
+            region: "US-TX-48201".into(),
+            horizon_days: 30,
+            author,
+        },
+        measurand: MeasurandId::mint("deaths.provisional.residence").unwrap(),
+        world: WorldKind::Sim,
+        purpose: ForecastPurpose::Baseline { baseline_name: "seasonal-naive".into() },
+        test_regime: TestRegime::SequentialEProcess,
+        registration_rule: RegistrationRule::Strict,
+        cutoff_rule: CutoffRule::StrictValidStart(time(30)),
+        outcome_rule: lane.default_outcome_rule(),
+        scoring_rule: ScoringRule::Brier,
+        null_contract: NullContract {
+            filtration: FiltrationSpec::conditional("F_{t-1}: prior releases").unwrap(),
+            direction: NullDirection::AtMost { mu0_ppm: 500_000 },
+            update_block: UpdateBlock::new("county-month", 1).unwrap(),
+            loss_transform: LossTransform::bounded("brier-diff-scaled").unwrap(),
+            lambda: LambdaRange::new(0, 500_000).unwrap(),
+            scope: GuaranteeScope::SingleLane,
+            allocation: ErrorAllocation::new(500, ErrorAllocationMethod::SingleTest).unwrap(),
+        },
+        required_baselines: vec![],
+        min_resolved_epochs_for_precision: 1,
+        min_clusters_for_precision: 1,
+        distribution: ForecastDistribution::categorical_ppm(vec![500_000, 500_000]).unwrap(),
+        registered_at: time(1),
+        code_digest: Digest32::blake3(b"dense-model"),
+        config_digest: Digest32::blake3(b"dense-config"),
+    }
+}
+
+fn dense_world() -> World {
+    let dir = sandbox();
+    let selector = WorldSelector::parse(WORLD).unwrap();
+    let catalog = WorldCatalog::new(vec![
+        WorldDescriptor::new(selector.clone(), Digest32::blake3(b"triage-dense-world")).unwrap(),
+    ]).unwrap();
+    fs::write(dir.join("catalog.toml"), catalog.to_toml()).unwrap();
+    let cells: Vec<_> = KEYS.into_iter().chain([(CellId::Forecast, "forecast", 0x67)]).collect();
+    let keys = cells.iter().map(|&(cell, _, byte)| (cell, CellMacKey::from_bytes([byte; 32]))).collect();
+    let key_file: String = cells.iter()
+        .map(|&(_, name, byte)| format!("{name} = \"{}\"\n", format!("{byte:02x}").repeat(32)))
+        .collect();
+    fs::write(dir.join("keys.toml"), key_file).unwrap();
+    let tenant = TenantId::mint(TENANT).unwrap();
+    let mut store = FilesystemStore::create(
+        &dir.join("ledger"), StoreIdentity::new(selector.world().clone(), tenant.clone()), keys,
+    ).unwrap();
+    let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
+    let mut expected = WorldRegisterProjection::new();
+    for (step, event) in dense_events().iter().enumerate() {
+        engine.commit_event(
+            &mut store, OperationId::from_seed_and_step(56, u64::try_from(step).unwrap()), event,
+            RecordTime::new(event_micros(event), "dense_triage_clock", 0).unwrap(),
+            &mut NoopTraceSink,
+        ).unwrap();
+        expected.apply_payload(event, &mut NoopRegisterTraceSink).unwrap();
+    }
+    let mut forecasts = ForecastRegistry::new(WorldKind::Sim);
+    let mut writer = LedgerWriter::open(
+        &mut store, WorldKind::Sim, CellId::Forecast, 1, &mut NoopTraceSink,
+    ).unwrap();
+    for slot in 0..16 {
+        forecasts.register(
+            &mut store, &mut writer, dense_baseline(slot), None,
+            RecordTime::new(time(1).as_micros(), "dense_triage_clock", 0).unwrap(),
+            &mut NoopTraceSink,
+        ).unwrap();
+    }
+    writer.close(&mut store).unwrap();
+    drop(store);
+    World { dir, expected }
+}
+
+#[test]
+fn dense_custody_and_forecast_queues_fit_without_hiding_sources_or_losing_counts() {
+    let world = dense_world();
+    let epoch = (1_700_000_000_i64 + 40 * 3600).to_string();
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let (bytes, triage) = call_at(&world, &epoch, &["triage"], 4);
+    let (repeat, _) = call_at(&world, &epoch, &["triage"], 4);
+    assert_eq!(bytes, repeat);
+    assert!(triage.refusal().is_none());
+    assert!(triage.to_canonical_json().len() <= MAX_ENVELOPE_BYTES);
+    let tiers = arr(triage.data(), "next_actions");
+    assert_eq!(tiers.len(), 5);
+    assert_eq!(tiers.iter().map(|t| arr(item(t), "sources").len()).sum::<usize>(), 17);
+    let mut shown = BTreeMap::new();
+    let mut total_listed = 0;
+    for (index, tier) in tiers.iter().map(item).enumerate() {
+        assert_eq!(text(tier, "tier"), (index + 1).to_string());
+        let rows = arr(tier, "items");
+        let total: usize = text(tier, "items_count").parse().unwrap();
+        let omitted: usize = text(tier, "items_omitted").parse().unwrap();
+        assert_eq!(rows.len() + omitted, total);
+        assert_eq!(total, match index { 0 => 64, 4 => 48, _ => 0 });
+        let mut clocks = Vec::new();
+        for row in rows.iter().map(item) {
+            *shown.entry(text(row, "source")).or_insert(0) += 1;
+            let left = row.get("time_left_s").unwrap().as_str()
+                .map(|s| s.parse::<i64>().unwrap());
+            clocks.push((left.is_none(), left));
+        }
+        assert!(clocks.windows(2).all(|pair| pair[0] <= pair[1]));
+        total_listed += rows.len();
+    }
+    assert!(total_listed < 96, "the shared byte budget must trim beyond each source's 16-row cap");
+    for (name, expected_count) in [
+        ("custody_unknown", 16), ("identity_discrepancies", 16),
+        ("clock_breaches", 16), ("clocks_due_24h", 16),
+        ("open_interlocks", 32), ("due_forecasts", 16),
+    ] {
+        let row = source(&triage, name);
+        assert_eq!(text(row, "state"), "live");
+        assert_eq!(text(row, "items_count"), expected_count.to_string());
+        let listed = shown.get(name).copied().unwrap_or(0);
+        assert!(listed > 0, "a lower-ranked source must remain represented: {name}");
+        let omitted = row.get("items_omitted").map_or(0, |v| v.as_str().unwrap().parse::<usize>().unwrap());
+        assert_eq!(listed + omitted, expected_count);
+    }
+    assert_eq!(
+        text(obj(obj(triage.data(), "context"), "custody_snapshot"), "state_digest"),
+        world.expected.state_digest().to_hex(),
+    );
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+}
