@@ -353,6 +353,9 @@ fn read(
     if !rest.is_empty() {
         return Err(ReadError::usage("demand revisions takes no positional arguments"));
     }
+    if super::demand_source::profile(env)? == super::demand_source::DemandReadProfile::NativeWonder {
+        return super::demand_native_read::read(row, rest, parsed, regs, env);
+    }
     let filter = filter(parsed)?;
     let limit = parsed.limit.as_deref().unwrap_or("50").parse::<u32>()
         .ok().filter(|limit| (1..=1000).contains(limit))

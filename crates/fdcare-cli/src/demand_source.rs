@@ -39,7 +39,7 @@ fn missing() -> ReadError {
     ReadError(250, "a pinned demand archive input is unavailable".into())
 }
 
-fn absolute(raw: &str) -> Result<PathBuf, ReadError> {
+pub(super) fn absolute(raw: &str) -> Result<PathBuf, ReadError> {
     let path = PathBuf::from(raw);
     if !path.is_absolute()
         || path.components().any(|part| !matches!(part, Component::RootDir | Component::Normal(_)))
@@ -49,7 +49,7 @@ fn absolute(raw: &str) -> Result<PathBuf, ReadError> {
     Ok(path)
 }
 
-fn metadata(path: &Path, directory: bool) -> Result<fs::Metadata, ReadError> {
+pub(super) fn metadata(path: &Path, directory: bool) -> Result<fs::Metadata, ReadError> {
     let parts: Vec<_> = path.components().collect();
     let mut prefix = PathBuf::new();
     let mut last = None;
@@ -86,7 +86,7 @@ fn same_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
 }
 
 /// No write, create, lock or recovery is requested, including on refusal paths.
-fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, ReadError> {
+pub(super) fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, ReadError> {
     let before = metadata(path, false)?;
     if before.len() > limit as u64 {
         return Err(corrupt());
@@ -108,6 +108,31 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, ReadError> {
         return Err(corrupt());
     }
     Ok(bytes)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DemandReadProfile {
+    Aggregate,
+    NativeWonder,
+}
+
+pub(super) fn configuration_bytes(env: &CliEnv) -> Result<Vec<u8>, ReadError> {
+    let raw = env.get("FDCARE_DEMAND_CONFIG").filter(|value| !value.is_empty())
+        .ok_or_else(|| ReadError::usage("set FDCARE_DEMAND_CONFIG to a pinned demand archive configuration"))?;
+    read_bounded(&absolute(raw)?, MAX_CONFIG_BYTES)
+}
+
+/// Select only an existing input profile. Its loader revalidates every field
+/// and the world binding before loading any capture.
+pub(super) fn profile(env: &CliEnv) -> Result<DemandReadProfile, ReadError> {
+    let bytes = configuration_bytes(env)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| corrupt())?;
+    let doc = parse_toml(text).map_err(|_| corrupt())?;
+    match doc.get("schema").and_then(TomlValue::as_str) {
+        Some(CONFIG_SCHEMA) => Ok(DemandReadProfile::Aggregate),
+        Some("fdcare.native-demand-read/1") => Ok(DemandReadProfile::NativeWonder),
+        _ => Err(corrupt()),
+    }
 }
 
 fn digest(value: &str) -> Result<Digest32, ReadError> {
@@ -151,9 +176,7 @@ fn configuration(bytes: &[u8], world: &str) -> Result<Configuration, ReadError> 
 }
 
 pub(super) fn load(env: &CliEnv, world: &str, at: DcInstant) -> Result<DemandArchive, ReadError> {
-    let raw = env.get("FDCARE_DEMAND_CONFIG").filter(|value| !value.is_empty())
-        .ok_or_else(|| ReadError::usage("set FDCARE_DEMAND_CONFIG to a pinned demand archive configuration"))?;
-    let config = configuration(&read_bounded(&absolute(raw)?, MAX_CONFIG_BYTES)?, world)?;
+    let config = configuration(&configuration_bytes(env)?, world)?;
     metadata(&config.root, true)?;
     let mut archive = DemandArchive::new();
     let mut input_bytes = 0_usize;

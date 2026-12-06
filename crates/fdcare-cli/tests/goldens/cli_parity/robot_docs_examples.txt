@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=49 verbs_digest=ebd963b15397f75acf2b8e4abfacce6e122961767dde2897937b2a798009c467)
+fdcare robot-docs examples (active_verbs=49 verbs_digest=c050f550d12e952c2835e43ec29ec7cc7d3a7f6d26df9dfbc16c6502aba1f4a8)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -85,10 +85,11 @@ fdcare robot-docs examples (active_verbs=49 verbs_digest=ebd963b15397f75acf2b8e4
   $ fdcare atlas gaps --state US-TX --attr capacity --json
   $ fdcare atlas gaps --access PublicOnRequest --limit 20 --json
   avoid: omitting --json when scripting `atlas gaps`
-[demand revisions] Compare pinned archive or authenticated tape mortality captures with typed signed revisions and protected history.
+[demand revisions] Compare pinned aggregate and original native mortality archives or authenticated tape captures with typed signed revisions and protected history.
   $ fdcare demand revisions --json
   $ fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json
   $ fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json
+  $ fdcare demand revisions --lane wonder-provisional-residence --geo 01001 --since 2026-11-01 --json
   $ fdcare demand revisions --from <from-tape-entry-id> --to <to-tape-entry-id> --json
   avoid: omitting --json when scripting `demand revisions`; mixing --from/--to tape IDs with archive filters --lane/--geo/--since
 [rules show] Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.

@@ -662,7 +662,7 @@ unknown-value non-disclosure, and compare every input/ledger byte before and aft
 ## M0 demand revisions (BD-045; demand portion of BD-306)
 
 `demand revisions [--lane L] [--geo G] [--since V] [--limit N] [--cursor TOKEN]`
-reads existing operator aggregate mortality captures without changing the archive.
+reads existing operator aggregate or native WONDER mortality captures without changing the archive.
 `FDCARE_DEMAND_CONFIG` selects an absolute path to a bounded TOML configuration
 with exactly these fields:
 
@@ -712,7 +712,7 @@ and carries the archive identity, exact source support, manifest,
 edition, population vintage, capture/release clocks and rights digests. Capture-time
 freshness remains explicitly historical. A file archive supplies no authenticated
 ledger head, so the anchor is empty with Unknown freshness. This read creates no
-witness or source-currentness claim, accepts no native publisher file, and provides
+witness or source-currentness claim, and provides
 no rates, forecast registration or public release authority. The existing M0 binding
 gates still apply, and Real remains closed with 325.
 
@@ -721,6 +721,69 @@ incompatible source basis 101, exposure mixing 726, and protected exact source c
 255. Source terms and rights checks retain 260/265. Invalid invocations use 346 and
 configuration for a different world uses 308. Every success/refusal is read-only;
 integration tests exercise real snapshot files and compare bytes before and after.
+
+### Original native WONDER captures
+
+The same command and `FDCARE_DEMAND_CONFIG` variable also accept the existing native
+`wonder-snapshot` capture layout. The configuration selects that input profile explicitly;
+it has the same five fields and no source-registry override:
+
+```toml
+schema = "fdcare.native-demand-read/1"
+world = "sim:W-demand"
+ingest_root = "/absolute/operator/native-captures"
+archive_digest = "<NativeWonderArchive::replay_digest() for the complete manifest set>"
+manifests = ["<canonical manifest BLAKE3>", "<another canonical manifest BLAKE3>"]
+```
+
+Each native manifest comes from `manifests/1.02/<digest>.jsonl`; its canonical lineage
+and all five original inputs are reopened from `cas/blake3/<first-two-hex>/<digest>`.
+The lineage must use the native capture transform, NotDerived ODbL class and exact
+ordered roles: TSV as ValueSource, then the interpretation sidecar, county catalog,
+terms and captured source registry as Selection inputs. The manifest, lineage and
+every original input are bounded and hashed before the shared native parser and
+`NativeWonderArchive` authenticate their full agreement. The current source admission
+comes from the binary's reviewed `registries/sources.toml`; a captured registry cannot
+replace it. All configured captures are loaded before any display filter or page.
+Missing files refuse 250, changed bytes or archive pins 235, and noncanonical or
+inconsistent inputs 251. Source privacy, terms and rights refusals remain in force.
+
+Native comparisons use adjacent configured source data vintages, ordered as civil
+dates. They require identical published query support, county catalog, source edition,
+residence/occurrence basis and population exposure. Missing query criteria refuse 725;
+an edition change refuses 271, changed query/catalog support refuses 251, and exposure
+mixing refuses 726. `--geo` selects an exact five-digit county FIPS code. `--since`
+requires `--lane` and an actual configured `YYYY-MM-DD` source vintage. A county/month
+is never reinterpreted as an aggregate region/age/sex selector. Suppressed or Withheld
+deaths in any configured native capture protect the entire corresponding source lane
+before filters and pagination, even across different query criteria. The captured
+criteria do not prove that different queries have disjoint or safe complementary
+support. Missing, absent, withdrawn and protected counts remain distinct from zero.
+
+FMT-ENV-1 identifies this mode as `data.demand.source_mode = "native_wonder_archive"`.
+Each numeric step references two complete Derived count claims for minimal net
+additions and removals. Claim support is the digest of the native series, including
+its county/month, query criteria, county catalog, edition, source basis and population
+vintage. Provenance retains both manifests, their canonical lineages, all five original
+input digests and the current admission-registry digest. Rows carry original source
+states and normalized snapshot identities; source rates are not exported or assessed.
+The source data vintage is not a publisher release clock: `release_time` stays null,
+capture status stays OperatorProvided, and freshness is HistoricalCaptureOnly. The
+anchor remains empty/Unknown and publisher witnessing is NotAssessed. Native reads do
+not create a crossing, capture, ledger entry, forecast or public release permission.
+
+The native archive retains the 1,024-capture and 128 MiB total input bounds, including
+lineage and compiled admission bytes, and the existing parser's tighter per-input
+limits. `verified_bytes` counts each authenticated input for each configured capture,
+including shared CAS objects checked again. Pages reserve at most 16 KiB for complete
+rows plus their claims inside the 32 KiB envelope. Native continuations are distinct
+from aggregate/tape continuations and bind the archive, admission, world data, world,
+tenant, all filters, original observation time and protection policy. Input changes
+refuse rather than silently restarting a page. These reads attest only to the pinned
+configured capture set, without asserting that unknown publisher history is complete.
+Binary integration tests exercise the retained native layout, net removals and exact
+zero, missingness, hidden historical suppression, query/edition/exposure mismatches,
+every retained input's tampering, bounded complete pagination and read-only behavior.
 
 ### Authenticated tape comparisons
 

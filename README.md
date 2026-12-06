@@ -104,12 +104,12 @@ validated decision-read set is supplied; the world API accepts and pins that set
 
 ## Inspecting mortality revisions
 
-`fdcare demand revisions` compares adjacent authenticated aggregate mortality captures.
+`fdcare demand revisions` compares adjacent authenticated aggregate or native WONDER mortality captures.
 It keeps residence and occurrence separate and reports a signed net revision as nonnegative
 additions and removals: a count changing from 12 to 11 is one removal. Suppression in any
 retained vintage withholds numeric comparisons for that entire source lane before filters
-run, including an older vintage omitted by `--since`. The aggregate profile does not describe
-overlapping totals, so this conservative policy also protects complementary selectors.
+run, including an older vintage omitted by `--since`. The capture profiles do not establish
+an overlap hierarchy, so this conservative policy also protects complementary selectors.
 
 Set `FDCARE_DEMAND_CONFIG` to the absolute path of an operator configuration containing the
 bound world, existing ingest archive root, complete manifest list and independently pinned
@@ -120,6 +120,18 @@ archive replay digest. The exact fields and capture layout are documented in
 fdcare demand revisions --json
 fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json
 fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json
+```
+
+Original native WONDER captures use the `fdcare.native-demand-read/1` configuration
+profile and the existing native ingest directory. The reader authenticates the exact
+TSV, interpretation sidecar, county catalog, terms and retained source registry through
+their canonical five-input lineage. Native comparisons retain county/month identity,
+published query criteria, source edition and population vintage. They do not infer age,
+sex or other query criteria from a county label. A native `--geo` is an exact five-digit
+county FIPS code, and `--since` names a configured source vintage as `YYYY-MM-DD`:
+
+```bash
+fdcare demand revisions --lane wonder-provisional-residence --geo 01001 --since 2026-11-01 --json
 ```
 
 For captures already committed to a provisioned ledger, select their exact IDs from
@@ -139,7 +151,7 @@ Pages retain the archive, world and original observation time; the next action p
 the filters. Numeric comparisons use typed Derived claims with source provenance. Output
 carries source manifests, editions, population vintages and rights digests, and explicitly
 reports unavailable rate-reliability and world-support metadata. These are internal
-comparisons of retained aggregate captures, with no claim of
+comparisons of retained captures, with no claim of
 live source freshness, witnessing, publication authority or inferred correction causes.
 The world demand API also builds sparse reporting timelines and exact additions baselines
 without filling missing snapshots or replacing protected cells with estimates.

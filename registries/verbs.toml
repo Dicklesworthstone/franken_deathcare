@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "ebd963b15397f75acf2b8e4abfacce6e122961767dde2897937b2a798009c467"
+digest = "c050f550d12e952c2835e43ec29ec7cc7d3a7f6d26df9dfbc16c6502aba1f4a8"
 
 [[verb]]
 id = "verb-doctor"
@@ -1034,7 +1034,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = true
 batch_stdin = false
-refusals = [101, 230, 232, 234, 235, 238, 244, 248, 250, 251, 252, 255, 260, 265, 308, 325, 345, 346, 493, 494, 524, 526, 618, 723, 726]
+refusals = [101, 221, 230, 232, 234, 235, 238, 244, 248, 250, 251, 252, 255, 257, 258, 260, 265, 271, 308, 325, 345, 346, 493, 494, 524, 526, 618, 723, 725, 726]
 exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -1042,8 +1042,8 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--cursor", "--from", "--geo", "--json", "--lane", "--limit", "--since", "--to", "--world"]
-summary = "Compare pinned archive or authenticated tape mortality captures with typed signed revisions and protected history."
-examples = ["fdcare demand revisions --json", "fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json", "fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json", "fdcare demand revisions --from <from-tape-entry-id> --to <to-tape-entry-id> --json"]
+summary = "Compare pinned aggregate and original native mortality archives or authenticated tape captures with typed signed revisions and protected history."
+examples = ["fdcare demand revisions --json", "fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json", "fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json", "fdcare demand revisions --lane wonder-provisional-residence --geo 01001 --since 2026-11-01 --json", "fdcare demand revisions --from <from-tape-entry-id> --to <to-tape-entry-id> --json"]
 mistakes = ["omitting --json when scripting `demand revisions`", "mixing --from/--to tape IDs with archive filters --lane/--geo/--since"]
 dont = ["never infer protected counts or missing publisher releases", "net changes do not identify gross additions or correction causes", "never target Real worlds (325)"]
 mcp = { cluster = "demand", profile = "extended" }
