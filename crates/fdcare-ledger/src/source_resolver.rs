@@ -10,12 +10,14 @@ use std::fmt;
 use fdcare_claim::envelope::{JsonObject, JsonValue, parse_json_bounded};
 use fdcare_core::ids::{ClaimId, Digest32, ForecastId, Sha256, SourceId, VintageRef, WorldKind};
 use fdcare_core::rights::vintage::{
-    FreshnessState, ObservationValue, SourceManifest, VintageError, source_policy, valid_identifier,
+    FreshnessState, MAX_CONTENT_BYTES, MAX_MANIFEST_BYTES, MAX_TERMS_BYTES, ObservationValue,
+    SourceManifest, SourceObservation, VintageError, source_policy, valid_identifier,
 };
 use fdcare_core::time::{DcInstant, Duration};
 
 use crate::cas::{
-    MAX_CAS_OBJECT_BYTES, MetadataContract, read_cas_verified, scan_for_direct_identifiers,
+    BoundedCasReadError, BoundedCasReader, MAX_CAS_OBJECT_BYTES, MetadataContract,
+    read_cas_verified, read_cas_verified_bounded, scan_for_direct_identifiers,
     validate_metadata_contract,
 };
 use crate::forecast::{
@@ -28,8 +30,8 @@ use crate::ledger::{
     Store, TraceSink,
 };
 use crate::tape::{
-    LaneId, LaneState, OutcomeVintageRule, Resolution, ResolutionKind, SnapshotId,
-    StalenessMonitor, TapeEntry, TapeRefusal, TapeRegistry, VoidReason,
+    CommittedTapeEntry, LaneId, LaneState, OutcomeVintageRule, Resolution, ResolutionKind,
+    SnapshotId, StalenessMonitor, TapeEntry, TapeEntryId, TapeRefusal, TapeRegistry, VoidReason,
 };
 
 const BINDING_FORMAT: &str = "fdcare-source-resolver-v1";
@@ -59,7 +61,7 @@ impl SourceResolutionRefusal {
     pub const fn exit_code(&self) -> u8 {
         match self.code {
             230..=234 => 6,
-            215 | 216 | 253..=260 | 265..=270 | 329 | 618 => 7,
+            215 | 216 | 253..=260 | 265..=270 | 325 | 329 | 618 => 7,
             235..=239 | 251 => 8,
             _ => 3,
         }
@@ -356,6 +358,94 @@ pub struct SourceSnapshot<'a> {
     pub terms: &'a [u8],
 }
 
+/// Reopened aggregate capture with authenticated original documents and interpreted rows.
+/// This verifies held evidence, not its freshness or suitability for a particular forecast.
+#[derive(Clone, Debug)]
+pub struct VerifiedSourceCapture {
+    pub entry: CommittedTapeEntry,
+    pub manifest: SourceManifest,
+    /// Exact held bytes, retained for downstream replay through the shared importer.
+    pub manifest_bytes: Vec<u8>,
+    pub content: Vec<u8>,
+    pub terms: Vec<u8>,
+    pub observations: Vec<SourceObservation>,
+    /// Total original manifest, content and terms bytes charged to the caller's budget.
+    pub verified_bytes: usize,
+}
+
+/// Read one source capture from an already authenticated tape view, without writes.
+///
+/// The caller must hold the same store/world/tenant snapshot used to open `tape`.
+/// A dependency-closed historical view is supported; captures beyond that view remain
+/// unavailable. Metadata-only tape entries are insufficient: the manifest, content and
+/// terms must have their committed source-document dependencies in that authenticated cut.
+/// All original bytes, source policy, canonical manifest fields and tape bindings are
+/// checked again. A source reference in an arbitrary claim body establishes no evidence.
+///
+/// Each document is bounded before allocation, also by the remaining `max_bytes` budget.
+/// Missing/unbacked documents or resource limits refuse 235; tape/manifest disagreement
+/// refuses 234; shared source-policy/codec refusals retain their codes. Real refuses 325.
+pub fn read_source_capture<S: BoundedCasReader>(
+    store: &S,
+    tape: &TapeRegistry,
+    id: TapeEntryId,
+    max_bytes: usize,
+) -> Result<VerifiedSourceCapture, SourceResolutionRefusal> {
+    if tape.world() == WorldKind::Real {
+        return Err(SourceResolutionRefusal::new(325, "Real source reads are closed"));
+    }
+    let entry = tape.get_entry(id).ok_or_else(|| {
+        SourceResolutionRefusal::new(235, "source capture is absent from the authenticated tape")
+    })?;
+    if !tape.has_source_documents(id) {
+        return Err(SourceResolutionRefusal::new(
+            235,
+            "source capture lacks authenticated manifest, payload and terms dependencies",
+        ));
+    }
+    let manifest_bytes = read_capture_document(
+        store, tape.world(), entry.entry.manifest_digest, MAX_MANIFEST_BYTES.min(max_bytes),
+    )?;
+    let manifest = SourceManifest::decode_canonical(&manifest_bytes)?;
+    if tape_entry_for_manifest(&manifest)? != entry.entry {
+        return Err(mismatch());
+    }
+    let remaining = max_bytes.checked_sub(manifest_bytes.len()).ok_or_else(capture_limit)?;
+    let content = read_capture_document(
+        store, tape.world(), manifest.content_digest, MAX_CONTENT_BYTES.min(remaining),
+    )?;
+    let remaining = remaining.checked_sub(content.len()).ok_or_else(capture_limit)?;
+    let terms = read_capture_document(
+        store, tape.world(), manifest.terms_digest, MAX_TERMS_BYTES.min(remaining),
+    )?;
+    let observations = manifest.verify_content(&content, &terms)?;
+    let verified_bytes = manifest_bytes.len().checked_add(content.len())
+        .and_then(|bytes| bytes.checked_add(terms.len())).ok_or_else(capture_limit)?;
+    Ok(VerifiedSourceCapture {
+        entry: entry.clone(), manifest, manifest_bytes, content, terms, observations, verified_bytes,
+    })
+}
+
+fn capture_limit() -> SourceResolutionRefusal {
+    SourceResolutionRefusal::new(235, "source capture exceeds its bounded read budget")
+}
+
+fn read_capture_document<S: BoundedCasReader>(
+    store: &S,
+    world: WorldKind,
+    digest: Digest32,
+    limit: usize,
+) -> Result<Vec<u8>, SourceResolutionRefusal> {
+    if limit == 0 {
+        return Err(capture_limit());
+    }
+    read_cas_verified_bounded(store, world, CellId::Tape, digest, limit, 64)
+        .map_err(|error| match error {
+            BoundedCasReadError::LimitExceeded => capture_limit(),
+            BoundedCasReadError::Ledger(error) => error.into(),
+        })
+}
+
 pub(crate) struct SourceAssessment {
     pub(crate) binding: SourceResolverBinding,
     manifest: SourceManifest,
@@ -451,34 +541,37 @@ impl SourceAssessment {
     }
 
     pub(crate) fn tape_entry(&self) -> Result<TapeEntry, SourceResolutionRefusal> {
-        let manifest = &self.manifest;
-        let manifest_digest = manifest.digest()?;
-        Ok(TapeEntry {
-            source: SourceId::mint(manifest.source_slug()?).map_err(|_| mismatch())?,
-            lane: LaneId::parse(&manifest.resolver_lane)?,
-            vintage: VintageRef::mint(&format!("{}:{}", manifest.source_id, manifest.data_vintage))
-                .map_err(|_| mismatch())?,
-            population_vintage: manifest
-                .pop_vintage
-                .as_deref()
-                .map(VintageRef::mint)
-                .transpose()
-                .map_err(|_| mismatch())?,
-            snapshot: SnapshotId::parse(format!("source-{}", manifest_digest.to_hex()))?,
-            manifest_digest,
-            content_digest: manifest.content_digest,
-            terms_digest: manifest.terms_digest,
-            captured: manifest.fetched,
-            release_available_lo: manifest.release_available_lo,
-            endpoint_url: manifest.endpoint_url.clone(),
-            lane_state: match manifest.freshness {
-                FreshnessState::Current => LaneState::Live,
-                _ => LaneState::Stale {
-                    since: manifest.fetched,
-                },
-            },
-        })
+        tape_entry_for_manifest(&self.manifest)
     }
+}
+
+fn tape_entry_for_manifest(manifest: &SourceManifest) -> Result<TapeEntry, SourceResolutionRefusal> {
+    let manifest_digest = manifest.digest()?;
+    Ok(TapeEntry {
+        source: SourceId::mint(manifest.source_slug()?).map_err(|_| mismatch())?,
+        lane: LaneId::parse(&manifest.resolver_lane)?,
+        vintage: VintageRef::mint(&format!("{}:{}", manifest.source_id, manifest.data_vintage))
+            .map_err(|_| mismatch())?,
+        population_vintage: manifest
+            .pop_vintage
+            .as_deref()
+            .map(VintageRef::mint)
+            .transpose()
+            .map_err(|_| mismatch())?,
+        snapshot: SnapshotId::parse(format!("source-{}", manifest_digest.to_hex()))?,
+        manifest_digest,
+        content_digest: manifest.content_digest,
+        terms_digest: manifest.terms_digest,
+        captured: manifest.fetched,
+        release_available_lo: manifest.release_available_lo,
+        endpoint_url: manifest.endpoint_url.clone(),
+        lane_state: match manifest.freshness {
+            FreshnessState::Current => LaneState::Live,
+            _ => LaneState::Stale {
+                since: manifest.fetched,
+            },
+        },
+    })
 }
 
 pub(crate) fn source_evidence_bytes(binding: Digest32, manifest: Digest32) -> Vec<u8> {
@@ -873,3 +966,6 @@ pub fn resolve_source_snapshot<S: Store>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod capture_read_tests;

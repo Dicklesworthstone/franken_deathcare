@@ -178,6 +178,19 @@
     The application must select bytes through the ingest operator's immutable first-capture marker in its
     protected filesystem. Public measurements and operator clock records provide the source evidence for
     this Sim path.
+    `read_source_capture` also reopens those original documents without a forecast or a write.
+    It requires an authenticated `TapeRegistry` view paired with the same store/world/tenant snapshot,
+    rejects metadata-only entries without committed document dependencies, rechecks every tape field
+    against the shared manifest recipe, and verifies the original content and terms under source policy.
+    `VerifiedSourceCapture` retains exact manifest/content/terms bytes, interpreted aggregate rows and
+    the byte total for bounded history scans. Each read is capped before allocation by its document
+    ceiling and the remaining caller budget; `InMemoryFaultStore` implements the same bounded-CAS
+    contract used by the filesystem reader. Historical cuts cannot expose later captures. No publication,
+    publisher witness, freshness inference or authorization is supplied. Missing dependencies or read
+    limits refuse 235, tape/manifest disagreement 234, source-policy errors retain their codes, and Real
+    refuses 325 (exit 7). Tests reopen both shared-current and legacy manifests through actual ledger
+    records, preserve suppression, reject small released counts and altered documents, and verify that
+    all reads leave the durability operation log unchanged.
   - `fdcare-ledger::witness` (`BD-032`, `GATE-ANCHOR-01`, `FMT-WITNESS-1`, `FMT-ANCHOR-1`, sans-I/O `Exact`):
     - `FMT-WITNESS-1` (`b"FDWT"`, version `N = 1`, N/N-1 reader accepting `0..=1`) `WitnessReceipt { body, head,
       witness, token, accepted }`, `WitnessReceiptId`, `WitnessKind` (`GitAnchor` at M0; `Rfc3161` deferred to

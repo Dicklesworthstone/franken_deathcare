@@ -3144,6 +3144,23 @@ impl InMemoryFaultStore {
     }
 }
 
+impl crate::cas::BoundedCasReader for InMemoryFaultStore {
+    fn read_cas_object_bounded(
+        &self,
+        world: WorldKind,
+        digest: Digest32,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, crate::cas::BoundedCasReadError> {
+        let Some(entry) = self.cas.get(&(world, digest)) else {
+            return Ok(None);
+        };
+        if entry.bytes.len() > max_bytes {
+            return Err(crate::cas::BoundedCasReadError::LimitExceeded);
+        }
+        Ok(Some(entry.bytes.clone()))
+    }
+}
+
 impl Store for InMemoryFaultStore {
     fn put_cas_object(
         &mut self,
