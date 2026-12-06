@@ -6,12 +6,11 @@ use fdcare_claim::measurand::FamilyKind;
 use fdcare_core::ids::ForecastId;
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::forecast::{
-    CommittedForecast, DescriptiveReason, Eligibility, ForecastOutcomeRecord, ForecastRegistry,
+    CommittedForecast, DescriptiveReason, Eligibility, ForecastOutcomeRecord, ForecastScoringView,
     evaluate_eligibility,
 };
 use fdcare_ledger::ledger::{CellId, LedgerReader, NoopTraceSink};
-use fdcare_ledger::tape::{ResolutionKind, Section10Lane, StalenessMonitor, TapeRegistry};
-use fdcare_runtime::filesystem::FilesystemStore;
+use fdcare_ledger::tape::{ResolutionKind, Section10Lane, StalenessMonitor};
 
 use super::forecast_read::{filter, filter_scope, handle};
 use super::store_read::{ReadError, clock, read_store};
@@ -23,7 +22,7 @@ use super::{
 
 /// A missing loss on a historical, non-void resolution cannot be interpreted as zero.
 fn scored_claim(
-    store: &mut FilesystemStore,
+    view: &ForecastScoringView,
     forecast: &CommittedForecast,
     outcome: &ForecastOutcomeRecord,
     now: DcInstant,
@@ -60,6 +59,13 @@ fn scored_claim(
             ));
         }
     }
+    view.validate_evaluation_time(&forecast.forecast_id, now)
+        .map_err(|e| {
+            ReadError(
+                e.code(),
+                "evaluation time precedes the scoring evidence".into(),
+            )
+        })?;
     let loss = outcome.proper_loss_ppm.ok_or_else(|| {
         ReadError(
             228,
@@ -75,8 +81,7 @@ fn scored_claim(
                 "no freshness policy is registered for this resolver lane".into(),
             )
         })?;
-    let tape = TapeRegistry::open(store, record.world, &mut NoopTraceSink)
-        .map_err(|e| ReadError(e.code(), "cannot verify the resolution tape".into()))?;
+    let tape = view.tape();
     let capture = tape
         .get_entry(outcome.tape_entry_id)
         .ok_or_else(|| ReadError(232, "resolution refers to an unavailable capture".into()))?;
@@ -157,7 +162,6 @@ pub(super) fn read(
         .as_ref()
         .ok_or_else(|| ReadError(345, "forecast score requires a bound world".into()))?;
     let world = bound.world();
-    let (now, as_of) = clock(env)?;
     let (mut store, cells) = read_store(env, world)?;
     if !cells.contains(&CellId::Forecast) {
         return Err(ReadError::usage(
@@ -168,8 +172,31 @@ pub(super) fn read(
     let scope = filter_scope(&parsed.world_id, &tenant);
     let author = filter(parsed.forecast_arg("--author"), "author", &scope)?;
     let lane = filter(parsed.forecast_arg("--lane"), "lane", &scope)?;
-    let registry = ForecastRegistry::open(&mut store, world.kind(), &mut NoopTraceSink)
-        .map_err(|e| ReadError(e.code(), "cannot authenticate forecast history".into()))?;
+    // Pin both projections to the dependency-closed cut named by this response.
+    // The store holds its read snapshot while the view authenticates that history.
+    let snapshot = LedgerReader::new(world.kind())
+        .snapshot_closed_anchor(&mut store, &cells, &mut NoopTraceSink)
+        .map_err(|e| {
+            ReadError(
+                e.code(),
+                "forecast snapshot is not dependency-closed".into(),
+            )
+        })?;
+    if snapshot.hwm(CellId::Forecast).is_none() {
+        return Err(ReadError(
+            220,
+            "forecast ID is not registered in this partition".into(),
+        ));
+    }
+    let view = ForecastScoringView::open_at_anchor(
+        &mut store,
+        world.kind(),
+        &snapshot,
+        &mut NoopTraceSink,
+    )
+    .map_err(|e| ReadError(e.code(), "cannot authenticate forecast scoring cut".into()))?;
+    let (now, as_of) = clock(env)?;
+    let registry = view.forecasts();
     let forecast = registry.get(&id).ok_or_else(|| {
         ReadError(
             220,
@@ -186,20 +213,13 @@ pub(super) fn read(
             "forecast lies outside the requested author or lane".into(),
         ));
     }
-    let snapshot = LedgerReader::new(world.kind())
-        .snapshot_closed_anchor(&mut store, &cells, &mut NoopTraceSink)
-        .map_err(|e| {
-            ReadError(
-                e.code(),
-                "forecast snapshot is not dependency-closed".into(),
-            )
-        })?;
-    let heads = snapshot
+    let heads = view
+        .anchor()
         .0
-        .into_iter()
+        .iter()
         .map(|(cell, seq, digest)| AnchorHead {
             cell: cell.canonical_id().to_owned(),
-            seq,
+            seq: *seq,
             digest: digest.to_hex(),
         })
         .collect();
@@ -210,7 +230,7 @@ pub(super) fn read(
         Some(o) => match o.kind {
             ResolutionKind::First => (
                 "scored",
-                Some(scored_claim(&mut store, forecast, o, now, &as_of)?),
+                Some(scored_claim(&view, forecast, o, now, &as_of)?),
             ),
             ResolutionKind::Void(_) => ("void", None),
             ResolutionKind::Restated(_) => ("restated", None),

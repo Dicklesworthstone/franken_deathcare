@@ -167,6 +167,7 @@ use fdcare_core::refusal::{
 };
 use fdcare_core::time::DcInstant;
 
+mod cut;
 mod evidence;
 mod observation;
 mod reopen;
@@ -174,6 +175,7 @@ mod scoring;
 
 pub(crate) use observation::ForecastObservation;
 
+pub use cut::ForecastScoringView;
 pub use evidence::{CalibrationAssessment, LaneEvidence};
 
 use crate::cas::MetadataContract;
@@ -3991,6 +3993,8 @@ impl ForecastRegistry {
     /// Returns observed proper loss and release/cluster counts. Power, sequential inference
     /// and calibration stay explicitly unavailable until their registered, executable
     /// studies are bound to this cohort; see [`LaneEvidence::unavailable_evidence`].
+    /// For a report attributed to a committed cut, use [`ForecastScoringView`], which
+    /// authenticates this registry and its tape at that same cut before scoring.
     pub fn score_lane_author(
         &self,
         tape: &TapeRegistry,

@@ -123,6 +123,10 @@ fn invoke(dir: &Path, args: &[&str], exit: i32) -> Envelope {
 }
 
 fn invoke_with_golden(dir: &Path, args: &[&str], exit: i32, golden: Option<&[u8]>) -> Envelope {
+    invoke_at(dir, args, exit, golden, "301")
+}
+
+fn invoke_at(dir: &Path, args: &[&str], exit: i32, golden: Option<&[u8]>, epoch: &str) -> Envelope {
     let output = Command::new(env!("CARGO_BIN_EXE_fdcare"))
         .env_clear()
         .env("FDCARE_WORLD_CATALOG", dir.join("catalog.toml"))
@@ -130,7 +134,7 @@ fn invoke_with_golden(dir: &Path, args: &[&str], exit: i32, golden: Option<&[u8]
         .env("FDCARE_STORE_ROOT", dir.join("ledger"))
         .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
         .env("FDCARE_TENANT", "test-ops")
-        .env("SOURCE_DATE_EPOCH", "301")
+        .env("SOURCE_DATE_EPOCH", epoch)
         .env("FDCARE_TRACE_LOG", dir.join("forecast-reads.jsonl"))
         .args(args)
         .arg("--json")
@@ -175,6 +179,14 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
     let (dir, mut store) = fixture();
     let empty = invoke(&dir, &["forecast", "ledger"], 0);
     assert!(rows(&empty).is_empty() && empty.anchor().heads.is_empty());
+    assert_eq!(
+        invoke(&dir, &["forecast", "score", "fcst-absent"], 3)
+            .refusal()
+            .unwrap()
+            .code
+            .as_u16(),
+        220,
+    );
     let empty_lanes = invoke_with_golden(
         &dir,
         &["forecast", "lanes"],
@@ -223,6 +235,31 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
                 .unwrap(),
         );
     }
+    writer.close(&mut store).unwrap();
+    let pending_without_tape = invoke(
+        &dir,
+        &["forecast", "score", committed[0].forecast_id.as_str()],
+        4,
+    );
+    assert_eq!(
+        pending_without_tape
+            .data()
+            .get("score_status")
+            .unwrap()
+            .as_str(),
+        Some("pending")
+    );
+    assert!(pending_without_tape.claims().is_empty());
+    assert_eq!(pending_without_tape.anchor().heads.len(), 1);
+    assert_eq!(pending_without_tape.anchor().heads[0].cell, "CELL-FCST");
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
     let mut tape_writer = LedgerWriter::open(
         &mut store,
         WorldKind::Sim,
@@ -383,6 +420,21 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
         Some(committed[0].forecast_id.as_str())
     );
     assert_eq!(scored.claims().len(), 1);
+    assert_eq!(
+        invoke_at(
+            &dir,
+            &["forecast", "score", committed[0].forecast_id.as_str()],
+            3,
+            None,
+            "300",
+        )
+        .refusal()
+        .unwrap()
+        .code
+        .as_u16(),
+        248,
+        "the exact outcome boundary succeeds, but earlier evaluation cannot use that outcome"
+    );
     let claim = &scored.claims()[0];
     let fdcare_cli::envelope::EnvelopeClaimRepr::Interval { lo, hi, .. } = &claim.repr else {
         panic!("expected a numerical proper loss claim");

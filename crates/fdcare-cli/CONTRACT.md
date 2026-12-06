@@ -443,7 +443,12 @@ returns the proper loss in millionths as a typed claim with references to the
 registration and source capture. It reads the observation from the verified
 resolution. Pending and void slots return exit 4. A historical non-void resolution
 without a reconstructible scoring input returns refusal 228. A stale resolver
-cannot supply a gate-eligible score.
+cannot supply a gate-eligible score. The command chooses its dependency-closed anchor
+before opening either forecast or tape history, then reconstructs both at that cut.
+Concurrent registrations, witness receipts, resolutions and source refreshes cannot
+enter a score attributed to the earlier envelope anchor.
+The scoring clock is sampled after opening the view; a requested evaluation time
+preceding the selected evidence's availability bounds returns refusal 248.
 
 ### Finding forecast work and source coverage
 

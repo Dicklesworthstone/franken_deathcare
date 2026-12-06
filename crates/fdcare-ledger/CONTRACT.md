@@ -157,6 +157,14 @@
       verify every named cell and transitive dependency, and keep later captures, witnesses and
       outcomes out of earlier assessments. A bare `AnchorRef` is accepted by `assess_at_cut` only
       for the forecast's own registration receipt; other opaque cuts refuse `232`.
+    - `ForecastScoringView::open_at_anchor` binds read-only forecast and tape projections to that
+      same authenticated cut, including per-author/per-lane proper-loss reports. Registrations,
+      witness eligibility, first outcomes and freshness cannot come from separately opened heads.
+      Registration-only cuts retain an empty tape; missing required dependencies still refuse `232`.
+      A later refresh cannot make an earlier cut fresh, and restatements never replace its first score.
+      Scoring also checks semantic availability and committed upper time bounds through the selected
+      evidence's dependencies, including the capture used for freshness. An evaluation time preceding
+      that evidence refuses `248`; the exact availability boundary remains admissible.
     - Descriptive scoring reports actual proper losses, scored slots, distinct release epochs and
       regions. Void and legacy unscored outcomes do not supply precision information. Meeting a
       count policy never mints calibration. Power, sequential e-values and the five calibration
