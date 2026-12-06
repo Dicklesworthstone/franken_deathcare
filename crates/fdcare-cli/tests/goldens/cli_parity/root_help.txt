@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=27ad44f29d23)
+fdcare (M0 CLI surface; verbs_digest=a29ef266866f)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -27,6 +27,7 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
   ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
   atlas gaps       Read authenticated atlas gaps with exact jurisdiction, attribute and access filters.
+  demand revisions Compare authenticated mortality captures with signed revisions and protected history.
   rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
   rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.

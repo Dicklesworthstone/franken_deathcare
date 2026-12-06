@@ -643,3 +643,58 @@ claim references retain the ledger's refusal. Real remains closed with 325. Sour
 and individual site values are never echoed. Tests provision actual filesystem ledgers,
 claims, source manifests and crossing bytes, verify envelopes and pagination, check
 unknown-value non-disclosure, and compare every input/ledger byte before and after reads.
+
+
+## M0 demand revisions (BD-045; demand portion of BD-306)
+
+`demand revisions [--lane L] [--geo G] [--since V] [--limit N] [--cursor TOKEN]`
+reads existing operator aggregate mortality captures without changing the archive.
+`FDCARE_DEMAND_CONFIG` selects an absolute path to a bounded TOML configuration
+with exactly these fields:
+
+```toml
+schema = "fdcare.demand-read/1"
+world = "sim:W-demand"
+ingest_root = "/absolute/operator/captures"
+archive_digest = "<DemandArchive::replay_digest() for the complete manifest set>"
+manifests = ["<canonical manifest BLAKE3>", "<another canonical manifest BLAKE3>"]
+```
+
+The world must match the resolved operator world catalog. Manifest files use the
+existing aggregate snapshot writer layout (`manifests/<digest>.jsonl`), with
+content and terms under `objects/<digest>`. Each canonical manifest and both
+objects are authenticated before admission; the complete archive must match the
+independently selected replay digest. Reads reject symlinks, changed files, unknown
+configuration fields, duplicate pins, missing inputs, and captures later than the
+query's observation time. The archive is bounded at 1,024 captures and 128 MiB of
+source inputs; individual reads retain the shared codec's tighter limits.
+
+All configured vintages enter the archive before display filters. An older suppressed
+cell therefore remains Protected even when `--since` omits that vintage. Revisions
+compare adjacent configured releases in source release-time order, without inferring
+missing publisher releases. A 12-to-11 change reports zero additions and one removal;
+the split is Derived and its cause Unattributed. NewlyPublished, NoLongerPublished,
+Unavailable and Protected remain separate states. Protected steps contain no numeric
+delta, original count, or inferred value. Residence and occurrence never mix, nor do
+population exposures.
+
+`--lane` accepts the provisional residence or occurrence lane. `--geo` selects an
+exact source region. `--since` requires one lane and names an actual configured
+vintage; comparisons start with that vintage. Pagination bounds encoded page bytes
+as well as row count. Continuations pin the complete archive, world data digest,
+world identity, optional tenant, all filters and original observation time. Changing
+a bound input refuses 346. The next action preserves these query arguments.
+
+Sealed FMT-ENV-1 output carries the archive identity, exact source support, manifest,
+edition, population vintage, capture/release clocks and rights digests. Capture-time
+freshness remains explicitly historical. A file archive supplies no authenticated
+ledger head, so the anchor is empty with Unknown freshness. This read creates no
+witness or source-currentness claim, accepts no native publisher file, and provides
+no rates, forecast registration or public release authority. The existing M0 binding
+gates still apply, and Real remains closed with 325.
+
+Missing configured inputs refuse 250, malformed captures 251, changed pins 235, an
+incompatible source basis 101, exposure mixing 726, and protected exact source counts
+255. Source terms and rights checks retain 260/265. Invalid invocations use 346 and
+configuration for a different world uses 308. Every success/refusal is read-only;
+integration tests exercise real snapshot files and compare bytes before and after.

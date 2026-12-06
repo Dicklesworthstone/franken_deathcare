@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=47 verbs_digest=27ad44f29d2308ac08198c1426ea0bc748b2ed030a9c0010f9b8fc39c3cf7aa2)
+fdcare robot-docs examples (active_verbs=48 verbs_digest=a29ef266866f48b8fd61d0d0b6fc50b2a698ef57bcac3024f61e6a0ee6ed8857)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -80,6 +80,11 @@ fdcare robot-docs examples (active_verbs=47 verbs_digest=27ad44f29d2308ac08198c1
   $ fdcare atlas gaps --state US-TX --attr capacity --json
   $ fdcare atlas gaps --access PublicOnRequest --limit 20 --json
   avoid: omitting --json when scripting `atlas gaps`
+[demand revisions] Compare authenticated mortality captures with signed revisions and protected history.
+  $ fdcare demand revisions --json
+  $ fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json
+  $ fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json
+  avoid: omitting --json when scripting `demand revisions`
 [rules show] Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   $ fdcare rules show --jur US-TX --topic preneed-deposit --world sim:W1 --json
   avoid: treating Synthetic or Assumed editions and passing KATs as independently verified law

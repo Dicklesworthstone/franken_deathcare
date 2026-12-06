@@ -601,6 +601,43 @@ pub fn build_m0_seed_verb_envelopes(
         out.insert("atlas gaps".to_owned(), env);
     }
 
+    // 14. demand revisions: format coverage for a missing pinned capture.
+    // Positive archive reads are covered by filesystem-backed CLI integration tests.
+    {
+        let missing_source = catalog
+            .raise(
+                RefusalCode::new(250).expect("250"),
+                RaiseContext::new(
+                    "a pinned demand archive input is unavailable",
+                    Locator::resource("demand", "revisions"),
+                    RefusalBasis::EpistemicRule {
+                        rule: "INV-DEMAND-1-2-9".to_owned(),
+                    },
+                ),
+            )
+            .map_err(|e| EnvelopeError::contract_violation("refusal", e.to_string()))?;
+        let mut refusal = EnvelopeRefusal::from_core_refusal(&missing_source);
+        let inspect = CommandTemplate {
+            program: "fdcare".to_owned(),
+            verb: "why".to_owned(),
+            argv: vec!["250".to_owned()],
+        };
+        refusal.fix_cmd = Some(inspect.clone());
+        let next_action = NextAction {
+            command: inspect,
+            why: refusal.fix_hint.clone(),
+            requires: "none".to_owned(),
+        };
+        let env = EnvelopeBuilder::new("demand revisions", EnvelopeStatus::Refused, 3)
+            .world(golden_sim_world())
+            .anchor(EnvelopeAnchor::empty(AnchorFreshness::Unknown, None))
+            .refusal(refusal)
+            .add_next_action(next_action)
+            .seal(DeterminismClass::Exact)
+            .build()?;
+        out.insert("demand revisions".to_owned(), env);
+    }
+
     Ok(out)
 }
 

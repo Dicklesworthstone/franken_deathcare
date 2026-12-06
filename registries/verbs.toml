@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "27ad44f29d2308ac08198c1426ea0bc748b2ed030a9c0010f9b8fc39c3cf7aa2"
+digest = "a29ef266866f48b8fd61d0d0b6fc50b2a698ef57bcac3024f61e6a0ee6ed8857"
 
 [[verb]]
 id = "verb-doctor"
@@ -1032,23 +1032,23 @@ output_schema = "FMT-ENV-1"
 id_discovery = []
 latency = "instant"
 default_timeout_s = 5
-pagination = false
+pagination = true
 batch_stdin = false
-refusals = [234, 325, 346, 524]
+refusals = [101, 235, 248, 250, 251, 252, 255, 260, 265, 308, 325, 345, 346, 494, 524, 526, 726]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--json", "--world"]
-summary = "Inspect mortality demand vintage revision curves."
-examples = ["fdcare demand revisions --json"]
+flags = ["--cursor", "--geo", "--json", "--lane", "--limit", "--since", "--world"]
+summary = "Compare authenticated mortality captures with signed revisions and protected history."
+examples = ["fdcare demand revisions --json", "fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json", "fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json"]
 mistakes = ["omitting --json when scripting `demand revisions`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
-mcp = { cluster = "demand", profile = "default" }
-bead = "BD-059"
-status = "proposed"
+dont = ["never infer protected counts or missing publisher releases", "net changes do not identify gross additions or correction causes", "never target Real worlds (325)"]
+mcp = { cluster = "demand", profile = "extended" }
+bead = "BD-306"
+status = "active"
 
 [[verb]]
 id = "verb-rules-show"

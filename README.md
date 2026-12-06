@@ -11,7 +11,7 @@ its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and f
 uses only free government sources (Census, CDC WONDER and NCHS, Statistics Canada, BLS, state and provincial
 regulators).
 
-**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 47 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
+**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 48 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
 
 ## Workspace & implementation overview
 
@@ -22,11 +22,11 @@ regulators).
 | [`crates/fdcare-claim/`](crates/fdcare-claim/) | Claim algebra (`FMT-CLAIM-1`), `NL-1..NL-20` monotonic provenance laws, `FMT-ENV-1` sealed envelopes, no-claim lexicon (`GATE-CLAIM-01`, `GATE-ENV-DC-01`) |
 | [`crates/fdcare-law/`](crates/fdcare-law/) | Statutory edition kernel (`FMT-EDITION-1`), Texas assumed/synthetic editions, coverage map, verifier route, source watch (`GATE-LAW-VERIFIER-00`) |
 | [`crates/fdcare-ledger/`](crates/fdcare-ledger/) | Append-only MAC-chained ledger (`FMT-LEDGER-1`), chunked CAS, anchors, witnesses, forecast registry (`FMT-FCST-1`), §10.4 vintage tape (`FMT-TAPE-1`), replay kernel (`GATE-LEDGER-01`, `GATE-ANCHOR-01`, `GATE-SCALAR-01`) |
-| [`crates/fdcare-world/`](crates/fdcare-world/) | World binding (`345`/`308`/`325`/`329`/`524`), authenticated atlas and gaps census, bilateral custody chain & zero-margin schedules (`GATE-CUSTODY-00`, `KA-DC-8`), operations & known-answer kernels (`GATE-OPS-01`) |
+| [`crates/fdcare-world/`](crates/fdcare-world/) | World binding (`345`/`308`/`325`/`329`/`524`), authenticated atlas and gaps census, exact demand development and vintage replay, bilateral custody chain & zero-margin schedules (`GATE-CUSTODY-00`, `KA-DC-8`), operations & known-answer kernels (`GATE-OPS-01`) |
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
 | [`crates/fdcare-gym/`](crates/fdcare-gym/) | Sim scoring domain, exploit-resistance scaffolding, scorecards (`GATE-SCORE-01`) |
-| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (47 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps` |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (48 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps`, `demand revisions` |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
 | [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |
@@ -101,6 +101,32 @@ The read authenticates every referenced claim and performs no capture, import or
 Fixture sources remain labelled and limited to Sim/Replay. Access metadata grants no
 permission to acquire data. Decision-link counts remain zero on this CLI path until a
 validated decision-read set is supplied; the world API accepts and pins that set now.
+
+## Inspecting mortality revisions
+
+`fdcare demand revisions` compares adjacent authenticated aggregate mortality captures.
+It keeps residence and occurrence separate and reports a signed net revision as nonnegative
+additions and removals: a count changing from 12 to 11 is one removal. Suppression in any
+configured vintage protects the cell before filters run, including an older vintage omitted
+by `--since`.
+
+Set `FDCARE_DEMAND_CONFIG` to the absolute path of an operator configuration containing the
+bound world, existing ingest archive root, complete manifest list and independently pinned
+archive replay digest. The exact fields and capture layout are documented in
+[`fdcare-cli/CONTRACT.md`](crates/fdcare-cli/CONTRACT.md#m0-demand-revisions-bd-045-demand-portion-of-bd-306).
+
+```bash
+fdcare demand revisions --json
+fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json
+fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json
+```
+
+Pages retain the archive, world and original observation time; the next action preserves
+the filters. Output carries source manifests, editions, population vintages and rights
+digests. These are internal comparisons of retained aggregate captures, with no claim of
+live source freshness, witnessing, publication authority or inferred correction causes.
+The world demand API also builds sparse reporting timelines and exact additions baselines
+without filling missing snapshots or replacing protected cells with estimates.
 
 ## Working with the plan
 
