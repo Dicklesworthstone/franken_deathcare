@@ -11,5 +11,6 @@ pub mod authz;
 pub mod atlas;
 pub mod binding;
 pub mod custody;
+pub mod demand;
 pub mod ops;
 pub mod registers;

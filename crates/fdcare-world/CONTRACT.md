@@ -77,6 +77,24 @@
     must name existing site attributes (248 on a dangling reference), and only non-known
     reads contribute to `decision_linked`. Empty links yield zero linked cells. Earlier
     vintages remain readable and scenario overlays never alter a factual census.
+- **Exact demand development (`fdcare-world::demand::chain_ladder`, BD-045):**
+  `TriangleRow`, `DevelopmentFactor`, `ChainLadder`, and `fit_additions_baseline` fit
+  an additions-only reporting baseline using checked `ExactRational` arithmetic.
+  Adjacent observed pairs retain additions and removals separately; a 12-to-11
+  revision is one removal and cannot create a factor below one. This net-derived
+  decomposition does not assert gross source movements or their causes.
+  - Explicit lag positions survive missing snapshots. Suppression and shutdown
+    remain typed states, zero denominators and insufficient factors remain
+    unavailable, and no protected cell becomes a point estimate. A newer protected
+    or shutdown cell blocks fallback to an older count.
+  - Inputs are bounded at 100,000 rows, 1,024 lags and a 1,000,000-cell rectangle
+    before derived allocation. Invalid support refuses 723, malformed suppressed
+    intervals refuse 255, and exact arithmetic overflow refuses 107.
+  - D.13's toy triangle yields factors 19/13 and 10/9 and exact ultimate estimates
+    100, 1000/9 and 950/9. Row ordering and missing-tail padding do not alter results.
+    Callers must partition compatible source, basis, measure, support, exposure
+    vintage and lag calendars. This pure kernel provides no release, calibration,
+    witness or demand-gate claim.
 - **Implemented M0 module (`fdcare-world::binding`, BD-057):**
   - `WorldSelector`, `WorldDescriptor`, `WorldCatalog`, `BindingSource`, `BoundWorld`, `SessionBinding`,
     `WorldOperation`, `WorldBindingError`, `require_bound`, and `check_world_operation`.
