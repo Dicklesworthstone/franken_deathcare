@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "a2743ad0927310b8f9ef82f16bf279799c7147637fb00a56bd01422da57dd3bc"
+digest = "27ad44f29d2308ac08198c1426ea0bc748b2ed030a9c0010f9b8fc39c3cf7aa2"
 
 [[verb]]
 id = "verb-doctor"
@@ -1003,7 +1003,7 @@ default_timeout_s = 5
 pagination = true
 batch_stdin = false
 refusals = [102, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701]
-exits = [0, 2, 3, 6, 7, 8]
+exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false

@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=a2743ad09273)
+fdcare (M0 CLI surface; verbs_digest=27ad44f29d23)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]

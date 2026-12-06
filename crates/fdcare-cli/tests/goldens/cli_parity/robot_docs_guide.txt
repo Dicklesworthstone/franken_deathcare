@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=a2743ad09273 refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=27ad44f29d23 refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
