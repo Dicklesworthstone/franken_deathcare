@@ -238,7 +238,8 @@ fn read_filtered(
     for committed in registry.registrations_after(after) {
         let rec = &committed.record;
         if only_due
-            && (rec.cutoff_rule.lower_bound() > now
+            && (rec.purpose == ForecastPurpose::ProspectiveSecondaryView
+                || rec.cutoff_rule.lower_bound() > now
                 || registry.outcome(&committed.forecast_id).is_some())
         {
             continue;

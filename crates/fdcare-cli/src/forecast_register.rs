@@ -210,23 +210,37 @@ pub(super) fn register(
                 "could not reconstruct authenticated forecast registrations".into(),
             )
         })?;
+    // The clock is not submission data. Match every committed view after restoring
+    // its original time, so retrying an older view remains read-only after newer ones.
     let previous = registry
+        .registrations_for_slot(&record.question, &record.slot, &record.author)
+        .find(|prior| {
+            let mut candidate = record.clone();
+            candidate.registered_at = prior.record.registered_at;
+            candidate == prior.record
+        })
+        .cloned();
+    let original = registry
         .get_by_slot(&record.question, &record.slot, &record.author)
         .cloned();
+    let secondary = record.purpose == ForecastPurpose::ProspectiveSecondaryView;
     if let Some(old) = &previous {
-        record.registered_at = old.record.registered_at;
-        if record
-            .forecast_id()
-            .map_err(|e| ReadError(e.code(), "could not identify the immutable forecast".into()))?
-            != old.forecast_id
+        record = old.record.clone();
+    } else {
+        if secondary
+            && original
+                .as_ref()
+                .is_none_or(|r| r.record.purpose != ForecastPurpose::ProspectivePrimary)
         {
             return Err(ReadError(
                 230,
-                "a different forecast is already registered for this question, slot and author"
-                    .into(),
+                "an operator-admitted secondary view requires this author's existing primary in the same question and slot".into(),
             ));
         }
-    } else {
+        record.registered_at = registration_time()?;
+        registry.validate_slot_successor(&record).map_err(|error| {
+            ReadError(error.code(), "the slot's original forecast and scoring context are frozen; use an admitted non-primary view".into())
+        })?;
         let history = registry.ledger_records();
         if history.iter().any(|prior| {
             prior.record.question == record.question
@@ -252,8 +266,7 @@ pub(super) fn register(
                 }
             }
         }
-        record.registered_at = registration_time()?;
-        if record.registered_at >= record.cutoff_rule.lower_bound() {
+        if !secondary && record.registered_at >= record.cutoff_rule.lower_bound() {
             return Err(ReadError(
                 221,
                 "the registration clock is at or beyond the slot cutoff".into(),
@@ -290,6 +303,15 @@ pub(super) fn register(
     );
     data.insert("dry_run", JsonValue::Bool(dry));
     data.insert("registered", JsonValue::Bool(commit.is_some()));
+    if secondary {
+        data.insert("purpose", JsonValue::Str("prospective_secondary_view".into()));
+        if let Some(original) = &original {
+            data.insert(
+                "frozen_forecast_id",
+                JsonValue::Str(original.forecast_id.as_str().into()),
+            );
+        }
+    }
     data.insert(
         "cutoff_us",
         JsonValue::Str(record.cutoff_rule.lower_bound().as_micros().to_string()),
@@ -341,7 +363,8 @@ pub(super) fn register(
             })
             .collect();
         text = format!(
-            "Registered {} for slot {slot}",
+            "Registered {}{} for slot {slot}",
+            if secondary { "descriptive view " } else { "" },
             receipt.forecast_id.as_str()
         );
     }

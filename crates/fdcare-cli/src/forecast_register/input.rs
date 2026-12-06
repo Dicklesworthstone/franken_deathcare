@@ -193,7 +193,10 @@ pub(super) fn load(partition: &Path, parsed: &ParsedArgs) -> Result<ForecastReco
                 ));
             }
         }
-        (ForecastPurpose::ProspectivePrimary, PrincipalKind::Agent) => {
+        (
+            ForecastPurpose::ProspectivePrimary | ForecastPurpose::ProspectiveSecondaryView,
+            PrincipalKind::Agent,
+        ) => {
             let mut declared: Vec<&str> = record
                 .required_baselines
                 .iter()
@@ -215,7 +218,7 @@ pub(super) fn load(partition: &Path, parsed: &ParsedArgs) -> Result<ForecastReco
         }
         _ => {
             return Err(ReadError::usage(
-                "slot must admit an agent primary or a precomputed reference baseline",
+                "slot must admit an agent primary, an explicit secondary view, or a precomputed reference baseline",
             ));
         }
     }

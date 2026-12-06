@@ -1,4 +1,7 @@
 //! A Sim operator provisions two immutable slots and runs the actual binary repeatedly.
+#[path = "forecast_register/secondary_views.rs"]
+mod secondary_views;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

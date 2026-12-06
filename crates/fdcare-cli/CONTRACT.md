@@ -417,8 +417,12 @@ fdcare forecast score "$forecast_id" --json
 The writer checks the slot and cutoff under the forecast cell lease using the
 current UTC clock. Repeating the original submission after a restart or after
 the cutoff returns the original ID and registration anchor. Changing the
-committed distribution for that slot returns refusal 230. A dry run performs
-the same admission checks without appending a registration.
+committed primary distribution for that slot returns refusal 230. An operator may
+admit a `ProspectiveSecondaryView` template for the same author and slot. It appends
+a descriptive view, including after the cutoff, while preserving the original primary,
+resolver, scoring domain and study context. Exact retries of any older view return
+its original receipt. Secondary views never supply prospective scoring or calibration
+eligibility. A dry run performs the same admission checks without appending a registration.
 If the operator has provisioned a source resolver for the slot's configuration,
 registration validates that binding and requires each baseline to share its exact
 digest. A baseline for a different source policy refuses 222 before any registration
@@ -438,7 +442,8 @@ cannot supply a gate-eligible score.
 It accepts the same `--author`, `--lane`, `--limit`, and `--cursor` filters as
 `forecast ledger`, shows eligibility from the registration's original evidence,
 and preserves the verified forecast and tape heads while reading. Resolved and
-future slots are excluded. The cutoff is inclusive for this work queue.
+future slots and descriptive secondary views are excluded. Secondary views remain
+visible in registration history and coverage totals. The cutoff is inclusive for this work queue.
 
 `forecast lanes` groups actual registrations by lane and reports registration,
 unresolved, and due counts alongside the authenticated source-capture state.

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use fdcare_claim::envelope::{DEFAULT_PAGE_LIMIT, ListPage, MAX_PAGE_LIMIT};
-use fdcare_ledger::forecast::ForecastRegistry;
+use fdcare_ledger::forecast::{ForecastPurpose, ForecastRegistry};
 use fdcare_ledger::ledger::{CellId, LedgerReader, NoopTraceSink};
 use fdcare_ledger::tape::{LaneId, Section10Lane, StalenessMonitor, TapeRegistry};
 
@@ -126,7 +126,10 @@ pub(super) fn read(
         entry.registrations += 1;
         if registry.outcome(&forecast.forecast_id).is_none() {
             entry.unresolved += 1;
-            entry.due += usize::from(record.cutoff_rule.lower_bound() <= now);
+            entry.due += usize::from(
+                record.purpose != ForecastPurpose::ProspectiveSecondaryView
+                    && record.cutoff_rule.lower_bound() <= now,
+            );
         }
     }
     let mut items = Vec::new();
