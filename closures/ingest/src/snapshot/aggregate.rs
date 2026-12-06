@@ -496,7 +496,7 @@ fn ensure_root(root: &Path) -> Result<(), SnapshotError> {
     ensure_directory(root)
 }
 
-fn ensure_directory(path: &Path) -> Result<(), SnapshotError> {
+pub(super) fn ensure_directory(path: &Path) -> Result<(), SnapshotError> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -505,9 +505,7 @@ fn ensure_directory(path: &Path) -> Result<(), SnapshotError> {
     }
     match builder.create(path) {
         Ok(()) => {
-            if let Some(parent) = path.parent() {
-                sync_dir(parent)?;
-            }
+            sync_parent(path)?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(_) => return Err(storage_error()),
@@ -594,19 +592,44 @@ pub(crate) fn publish_immutable(
         if existing != bytes {
             return Err(storage_error());
         }
+        File::open(path)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| storage_error())?;
+        sync_parent(path)?;
         return Ok(false);
     }
     let temporary = stage(root, bytes)?;
-    match fs::hard_link(&temporary, path) {
-        Ok(()) => Ok(true),
+    let published = match fs::hard_link(&temporary, path) {
+        Ok(()) => true,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             if read_bounded(path, limit)? != bytes {
                 return Err(storage_error());
             }
-            Ok(false)
+            File::open(path)
+                .and_then(|file| file.sync_all())
+                .map_err(|_| storage_error())?;
+            false
         }
-        Err(_) => Err(storage_error()),
+        Err(_) => return Err(storage_error()),
+    };
+    sync_parent(path)?;
+    Ok(published)
+}
+
+/// Replace a validated mutable commit pointer only after the staged bytes have
+/// been synced. Callers retain their store's exclusive admission lock throughout.
+pub(super) fn replace_synced(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), SnapshotError> {
+    reject_symlink_if_present(path)?;
+    let temporary = stage(root, bytes)?;
+    fs::rename(temporary, path).map_err(|_| storage_error())?;
+    sync_parent(path)
+}
+
+fn sync_parent(path: &Path) -> Result<(), SnapshotError> {
+    if let Some(parent) = path.parent() {
+        sync_dir(if parent.as_os_str().is_empty() { Path::new(".") } else { parent })?;
     }
+    Ok(())
 }
 
 fn sync_dir(path: &Path) -> Result<(), SnapshotError> {

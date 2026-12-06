@@ -1088,6 +1088,41 @@ pub(crate) fn validate_manifest_semantics_guarded(
 // Immutable CAS & Append-Only Snapshot Store
 // ============================================================================
 
+const MAX_SNAPSHOT_HISTORY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SNAPSHOT_HISTORY_RECORDS: usize = 4096;
+const MAX_SNAPSHOT_MANIFEST_BYTES: usize = 16 * 1024;
+
+struct SnapshotHistory {
+    bytes: Vec<u8>,
+    records: Vec<SourceManifest>,
+}
+
+fn snapshot_storage_error(error: aggregate::SnapshotError) -> SnapshotRefusal {
+    SnapshotRefusal::manifest_corrupt(None, error.to_string())
+}
+
+/// Check each ancestor before following it. Existing system ancestors need not
+/// be private; new store directories use the publisher's private, synced mkdir.
+fn snapshot_directory(path: &Path, create: bool) -> Result<(), SnapshotRefusal> {
+    let mut ancestor = PathBuf::new();
+    for component in path.components() {
+        ancestor.push(component);
+        match fs::symlink_metadata(&ancestor) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Err(error) if create && error.kind() == std::io::ErrorKind::NotFound => {
+                aggregate::ensure_directory(&ancestor).map_err(snapshot_storage_error)?;
+            }
+            _ => {
+                return Err(SnapshotRefusal::manifest_corrupt(
+                    None,
+                    format!("snapshot directory is invalid or inaccessible: {}", ancestor.display()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Immutable content-addressed snapshot store (`cas/blake3/` + `manifests/` + append-only log).
 #[derive(Clone, Debug)]
 pub struct SnapshotStore {
@@ -1148,15 +1183,10 @@ impl SnapshotStore {
     /// Open or initialize a snapshot store at `root`.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, SnapshotRefusal> {
         let root = root.into();
-        fs::create_dir_all(root.join("cas/blake3")).map_err(|e| {
-            SnapshotRefusal::manifest_corrupt(None, format!("mkdir cas/blake3 failed: {e}"))
-        })?;
-        fs::create_dir_all(root.join("manifests")).map_err(|e| {
-            SnapshotRefusal::manifest_corrupt(None, format!("mkdir manifests failed: {e}"))
-        })?;
-        fs::create_dir_all(root.join("quarantine")).map_err(|e| {
-            SnapshotRefusal::manifest_corrupt(None, format!("mkdir quarantine failed: {e}"))
-        })?;
+        snapshot_directory(&root, true)?;
+        for directory in ["cas/blake3", "manifests", "quarantine", ".pending"] {
+            snapshot_directory(&root.join(directory), true)?;
+        }
         let store = Self { root };
         // Establish the lock before no-write admission/refusal baselines are
         // observed. Merely opening a store does not acquire admission authority.
@@ -1272,18 +1302,63 @@ impl SnapshotStore {
 
     /// Load all previously admitted `SourceManifest` rows from the append-only history log.
     pub fn load_history(&self) -> Result<Vec<SourceManifest>, SnapshotRefusal> {
+        Ok(self.read_history()?.records)
+    }
+
+    /// Preserve the exact committed bytes, including archived v1 encoding, for
+    /// the next atomic append. An unreadable history is never treated as empty.
+    fn read_history(&self) -> Result<SnapshotHistory, SnapshotRefusal> {
+        snapshot_directory(&self.root, false)?;
         let path = self.history_log_path();
-        if !path.is_file() {
-            return Ok(Vec::new());
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(SnapshotHistory { bytes: Vec::new(), records: Vec::new() });
+            }
+            Ok(_) => {}
+            Err(error) => {
+                return Err(SnapshotRefusal::manifest_corrupt(
+                    None, format!("inspect snapshot history failed: {error}"),
+                ));
+            }
         }
-        let raw = fs::read_to_string(&path).map_err(|e| {
-            SnapshotRefusal::manifest_corrupt(None, format!("read {} failed: {e}", path.display()))
-        })?;
-        let mut out = Vec::new();
-        for line in raw.lines().filter(|l| !l.trim().is_empty()) {
-            out.push(SourceManifest::from_json_line(line)?);
+        let bytes = aggregate::read_bounded(&path, MAX_SNAPSHOT_HISTORY_BYTES)
+            .map_err(snapshot_storage_error)?;
+        let corrupt = || SnapshotRefusal::manifest_corrupt(
+            None, "snapshot history is not a bounded, canonical, consistent JSONL log",
+        );
+        let text = std::str::from_utf8(&bytes).map_err(|_| corrupt())?;
+        if (!text.is_empty() && !text.ends_with('\n')) || text.contains('\r') {
+            return Err(corrupt());
         }
-        Ok(out)
+        let mut records = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut captures = BTreeSet::new();
+        let mut clocks = BTreeMap::new();
+        let mut terms = BTreeMap::new();
+        for line in text.lines() {
+            if records.len() >= MAX_SNAPSHOT_HISTORY_RECORDS
+                || line.len() + 1 > MAX_SNAPSHOT_MANIFEST_BYTES
+            {
+                return Err(corrupt());
+            }
+            let record = SourceManifest::from_json_line(line).map_err(|_| corrupt())?;
+            if record.to_canonical_json() != line
+                || !seen.insert(record.canonical_digest())
+                || !captures.insert((
+                    record.source_id.clone(), record.tape_lane.clone(),
+                    record.pull_date_utc, record.data_vintage.clone(),
+                ))
+                || clocks.insert(
+                    (record.source_id.clone(), record.tape_lane.clone()), record.fetched,
+                ).is_some_and(|prior| prior > record.fetched)
+                || terms.insert(record.source_id.clone(), record.terms_sha256)
+                    .is_some_and(|prior| prior != record.terms_sha256)
+            {
+                return Err(corrupt());
+            }
+            records.push(record);
+        }
+        Ok(SnapshotHistory { bytes, records })
     }
 
     /// Return the latest admitted manifest for `source_id`, if any.
@@ -1348,28 +1423,39 @@ impl SnapshotStore {
             guards,
         )?;
 
-        let history = self.load_history()?;
+        let history = self.read_history()?;
         let manifest_digest = manifest.canonical_digest();
         let manifest_path = self.manifest_file_path(&manifest.source_id, manifest_digest);
-
-        // 1. Immutability: never overwrite an existing manifest file or conflicting (source, pull_date, vintage).
-        if manifest_path.exists() {
-            tracing::warn!(
-                source_id = %manifest.source_id,
-                manifest_digest = %manifest_digest.to_hex(),
-                refusal_code = "FDCARE-REF-251",
-                "refused duplicate/overwrite manifest write"
-            );
+        let line = format!("{}\n", manifest.to_canonical_json());
+        if line.len() > MAX_SNAPSHOT_MANIFEST_BYTES
+            || history.records.len() >= MAX_SNAPSHOT_HISTORY_RECORDS
+            || history.bytes.len().saturating_add(line.len()) > MAX_SNAPSHOT_HISTORY_BYTES
+        {
             return Err(SnapshotRefusal::manifest_corrupt(
-                Some(manifest.source_id.clone()),
-                format!(
-                    "immutable manifest {} already exists; overwrite forbidden (INV-TAPE-1)",
-                    manifest_digest.to_hex()
-                ),
+                Some(manifest.source_id.clone()), "snapshot history capacity exceeded",
             ));
         }
 
-        let prior_for_source: Vec<&SourceManifest> = history
+        // Authenticate the committed history before publishing any new payload.
+        // A history edit cannot silently rewrite the retained manifest it names.
+        for previous in &history.records {
+            let path = self.manifest_file_path(&previous.source_id, previous.canonical_digest());
+            if let Some(parent) = path.parent() {
+                snapshot_directory(parent, false)?;
+            }
+            let retained = aggregate::read_bounded(&path, MAX_SNAPSHOT_MANIFEST_BYTES)
+                .map_err(snapshot_storage_error)?;
+            if retained != format!("{}\n", previous.to_canonical_json()).as_bytes() {
+                return Err(SnapshotRefusal::manifest_corrupt(
+                    Some(previous.source_id.clone()),
+                    "retained manifest differs from committed snapshot history",
+                ));
+            }
+        }
+
+        // A history row is the commit point. Exact orphan files from an
+        // interrupted admission may be reused, but committed duplicates refuse.
+        let prior_for_source: Vec<&SourceManifest> = history.records
             .iter()
             .filter(|m| m.source_id == manifest.source_id)
             .collect();
@@ -1392,28 +1478,30 @@ impl SnapshotStore {
             }
         }
 
-        if let Some(last) = prior_for_source.last() {
-            // 2. Backdating check: a new pull cannot claim an earlier `fetched` timestamp than
-            //    the previous admitted pull for the same source on the same tape lane.
-            if last.tape_lane == manifest.tape_lane && manifest.fetched < last.fetched {
-                tracing::warn!(
-                    source_id = %manifest.source_id,
-                    fetched_us = manifest.fetched.as_micros(),
-                    prior_fetched_us = last.fetched.as_micros(),
-                    refusal_code = "FDCARE-REF-221",
-                    "refused backdated pull timestamp"
-                );
-                return Err(SnapshotRefusal::registered_after_availability(
-                    Some(manifest.source_id.clone()),
-                    format!(
-                        "backdated pull: fetched {} precedes prior admitted pull {} for '{}'",
-                        manifest.fetched.as_micros(),
-                        last.fetched.as_micros(),
-                        manifest.source_id
-                    ),
-                ));
-            }
+        // 2. Search the same tape lane even if another lane was admitted later.
+        if let Some(last) = prior_for_source.iter().rev()
+            .find(|previous| previous.tape_lane == manifest.tape_lane)
+            && manifest.fetched < last.fetched
+        {
+            tracing::warn!(
+                source_id = %manifest.source_id,
+                fetched_us = manifest.fetched.as_micros(),
+                prior_fetched_us = last.fetched.as_micros(),
+                refusal_code = "FDCARE-REF-221",
+                "refused backdated pull timestamp"
+            );
+            return Err(SnapshotRefusal::registered_after_availability(
+                Some(manifest.source_id.clone()),
+                format!(
+                    "backdated pull: fetched {} precedes prior admitted pull {} for '{}'",
+                    manifest.fetched.as_micros(),
+                    last.fetched.as_micros(),
+                    manifest.source_id
+                ),
+            ));
+        }
 
+        if let Some(last) = prior_for_source.last() {
             // 3. G-TERMS-DRIFT (refusal 260): any change in `terms_sha256` holds the pull in
             //    quarantine without modifying earlier vintages.
             if manifest.terms_sha256 != last.terms_sha256 {
@@ -1438,38 +1526,16 @@ impl SnapshotStore {
             }
         }
 
-        // 4. Write raw bytes to content-addressed BLAKE3 CAS (skip for explicit Missing entries).
+        // 4. Publish synced immutable objects. A retry after an interrupted
+        // admission only reuses exact bytes; partial or conflicting files refuse.
+        snapshot_directory(&self.root.join(".pending"), false)?;
         if let Some(bytes) = raw_bytes {
             let cas_path = self.cas_blob_path(manifest.cas_blake3);
-            if cas_path.is_file() {
-                let existing = fs::read(&cas_path).map_err(|e| {
-                    SnapshotRefusal::manifest_corrupt(
-                        Some(manifest.source_id.clone()),
-                        format!("read existing CAS blob {}: {e}", cas_path.display()),
-                    )
-                })?;
-                if existing != bytes {
-                    return Err(SnapshotRefusal::manifest_corrupt(
-                        Some(manifest.source_id.clone()),
-                        format!("CAS collision/corruption at {}", cas_path.display()),
-                    ));
-                }
-            } else {
-                if let Some(parent) = cas_path.parent() {
-                    fs::create_dir_all(parent).map_err(|e| {
-                        SnapshotRefusal::manifest_corrupt(
-                            Some(manifest.source_id.clone()),
-                            format!("mkdir CAS bucket {}: {e}", parent.display()),
-                        )
-                    })?;
-                }
-                fs::write(&cas_path, bytes).map_err(|e| {
-                    SnapshotRefusal::manifest_corrupt(
-                        Some(manifest.source_id.clone()),
-                        format!("write CAS blob {}: {e}", cas_path.display()),
-                    )
-                })?;
+            if let Some(parent) = cas_path.parent() {
+                snapshot_directory(parent, true)?;
             }
+            aggregate::publish_immutable(&self.root, &cas_path, bytes, bytes.len())
+                .map_err(snapshot_storage_error)?;
         } else if !manifest.capture_status.is_missing() {
             return Err(SnapshotRefusal::source_missing(
                 Some(manifest.source_id.clone()),
@@ -1477,31 +1543,18 @@ impl SnapshotStore {
             ));
         }
 
-        // 5. Write immutable per-manifest file and append to history log.
+        // 5. Make the manifest durable before atomically publishing the new
+        // history. Readers observe either complete history, never a truncation.
         if let Some(parent) = manifest_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                SnapshotRefusal::manifest_corrupt(
-                    Some(manifest.source_id.clone()),
-                    format!("mkdir manifest dir {}: {e}", parent.display()),
-                )
-            })?;
+            snapshot_directory(parent, true)?;
         }
-        let line = format!("{}\n", manifest.to_canonical_json());
-        fs::write(&manifest_path, line.as_bytes()).map_err(|e| {
-            SnapshotRefusal::manifest_corrupt(
-                Some(manifest.source_id.clone()),
-                format!("write manifest {}: {e}", manifest_path.display()),
-            )
-        })?;
-
-        let mut hist_text = fs::read_to_string(self.history_log_path()).unwrap_or_default();
-        hist_text.push_str(&line);
-        fs::write(self.history_log_path(), hist_text.as_bytes()).map_err(|e| {
-            SnapshotRefusal::manifest_corrupt(
-                Some(manifest.source_id.clone()),
-                format!("append history log failed: {e}"),
-            )
-        })?;
+        aggregate::publish_immutable(
+            &self.root, &manifest_path, line.as_bytes(), MAX_SNAPSHOT_MANIFEST_BYTES,
+        ).map_err(snapshot_storage_error)?;
+        let mut committed = history.bytes;
+        committed.extend_from_slice(line.as_bytes());
+        aggregate::replace_synced(&self.root, &self.history_log_path(), &committed)
+            .map_err(snapshot_storage_error)?;
 
         tracing::info!(
             source_id = %manifest.source_id,
@@ -2875,6 +2928,9 @@ pub fn generate_format_golden_files(
 // ============================================================================
 // Unit Tests (`unit:fdcare-ingest::snapshot`)
 // ============================================================================
+
+#[cfg(test)]
+mod durability_tests;
 
 #[cfg(test)]
 mod tests {

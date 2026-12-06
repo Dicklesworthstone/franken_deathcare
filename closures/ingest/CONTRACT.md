@@ -71,6 +71,15 @@
     and introduce no format version or golden-byte change.
   - `SnapshotStore` (immutable BLAKE3 CAS under `cas/blake3/<hh>/<64-hex>`, immutable `manifests/`, append-only history,
     `quarantine/`, `verify_crossing`, `observe_missed_pull` with zero silent backfill).
+    Native admission validates the existing canonical, LF-terminated JSONL history and its retained manifest
+    bytes before publishing a new payload. History is bounded to 4,096 records and 8 MiB; each manifest is bounded
+    to 16 KiB. Malformed, duplicate, inconsistent, unreadable or symlinked history and mismatched retained
+    manifests refuse `251` without replacing committed history. A new backdated pull refuses `221` against
+    the last matching source and tape lane, including when another lane intervenes. Admission publishes synced
+    immutable payload and manifest files first, then atomically replaces history with the exact retained bytes
+    plus the new canonical row and syncs the parent directory. Exact objects left by an interrupted admission
+    can be reused; partial or conflicting final objects refuse. A completed duplicate capture remains a refusal.
+    Archived `FMT-VINTAGE-1` v1 bytes and digests remain unchanged; no format or verb is added.
   - `SnapshotAdmissionGuard` is a non-cloneable RAII guard from `SnapshotStore::lock_admission`; it binds the
     live store instance and holds the common admission lock through history/terms checks and publication.
     `LaneGate::admit_with_guard` and guard-owned `admit_snapshot` retain all existing guards without recursive
