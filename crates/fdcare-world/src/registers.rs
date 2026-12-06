@@ -699,6 +699,8 @@ pub enum CustodyState {
         last_location: CustodyLocation,
         last_leg: CustodyLegId,
         investigation: DiscrepancyId,
+        /// Last running holding clock; losing custody never discharges it.
+        last_ambient_since: Option<DcInstant>,
     },
 }
 
@@ -2826,26 +2828,28 @@ impl WorldRegisterProjection {
                 {
                     let last_attested = match &u.custody {
                         CustodyState::InCustody {
-                            holder, location, ..
-                        } => Some((holder.clone(), *location, CustodyLegId::mint(0))),
+                            holder, location, ambient_since,
+                        } => Some((holder.clone(), *location, CustodyLegId::mint(0), *ambient_since)),
                         CustodyState::InTransfer {
                             from_holder,
                             location,
                             give_leg,
+                            ambient_since,
                             ..
-                        } => Some((from_holder.clone(), *location, *give_leg)),
+                        } => Some((from_holder.clone(), *location, *give_leg, *ambient_since)),
                         // Additional evidence must not replace an unresolved unit's last
                         // attested holder/location, nor resurrect a consumed or released unit.
                         // The discrepancy itself remains appended for investigation.
                         _ => None,
                     };
-                    if let Some((last_holder, last_location, last_leg)) = last_attested {
+                    if let Some((last_holder, last_location, last_leg, last_ambient_since)) = last_attested {
                         u.custody = CustodyState::CustodyUnknown {
                             since: *at,
                             last_holder,
                             last_location,
                             last_leg,
                             investigation: *discrepancy_id,
+                            last_ambient_since,
                         };
                     }
                 }
@@ -2876,12 +2880,13 @@ impl WorldRegisterProjection {
                 let recovered_custody = if let Some(u) = self.units.get(unit)
                     && let CustodyState::CustodyUnknown {
                         since,
-                        investigation,
                         last_holder,
                         last_location,
                         last_leg,
+                        last_ambient_since,
+                        ..
                     } = &u.custody
-                    && *investigation == *discrepancy_id
+                    && matches!(d.kind, DiscrepancyKind::RestoreGap | DiscrepancyKind::UnilateralLeg)
                 {
                     let holder = restored_holder.clone().unwrap_or_else(|| last_holder.clone());
                     let loc = restored_location.unwrap_or(*last_location);
@@ -2907,11 +2912,20 @@ impl WorldRegisterProjection {
                             last_location: loc,
                             last_leg: *last_leg,
                             investigation: other.id,
+                            // Partial reconciliation cannot discharge a clock. A newly
+                            // attested ambient location does start one, even while another
+                            // custody gap remains unresolved.
+                            last_ambient_since: last_ambient_since
+                                .or((!loc.refrigerated).then_some(*at)),
                         },
                         None => CustodyState::InCustody {
                             holder,
                             location: loc,
-                            ambient_since: if loc.refrigerated { None } else { Some(*at) },
+                            ambient_since: if loc.refrigerated {
+                                None
+                            } else {
+                                last_ambient_since.or(Some(*at))
+                            },
                         },
                     })
                 } else {
@@ -2932,14 +2946,15 @@ impl WorldRegisterProjection {
                 at,
             } => {
                 let u = self.ensure_unit_actionable_custody(*unit)?.clone();
-                let (from_holder, location, give_leg, countersign_by) = match &u.custody {
+                let (from_holder, location, give_leg, countersign_by, last_ambient_since) = match &u.custody {
                     CustodyState::InTransfer {
                         from_holder,
                         location,
                         give_leg,
                         countersign_by,
+                        ambient_since,
                         ..
-                    } => (from_holder.clone(), *location, *give_leg, *countersign_by),
+                    } => (from_holder.clone(), *location, *give_leg, *countersign_by, *ambient_since),
                     _ => {
                         return Err(RegisterRefusal::UnilateralCustodyLeg {
                             unit: *unit,
@@ -2976,6 +2991,7 @@ impl WorldRegisterProjection {
                     last_location: location,
                     last_leg: give_leg,
                     investigation: *discrepancy_id,
+                    last_ambient_since,
                 };
                 Ok("custody_transfer_expired_to_unknown")
             }
@@ -3941,8 +3957,12 @@ fn hash_custody_enum(c: &CustodyState, h: &mut Blake3) {
             last_location,
             last_leg,
             investigation,
+            last_ambient_since,
         } => {
-            h.update(&[8u8]);
+            // This is derived state, not FMT-REG-CELL-1 event encoding. Keep the
+            // existing tag/bytes for unknown units with no running clock while
+            // distinctly binding the retained clock in newly expressible states.
+            h.update(&[if last_ambient_since.is_some() { 9u8 } else { 8u8 }]);
             h.update(&since.as_micros().to_le_bytes());
             h.update(last_holder.as_str().as_bytes());
             h.update(&[0u8]);
@@ -3951,6 +3971,9 @@ fn hash_custody_enum(c: &CustodyState, h: &mut Blake3) {
             h.update(&[u8::from(last_location.refrigerated)]);
             h.update(&last_leg.as_u64().to_le_bytes());
             h.update(&investigation.as_u64().to_le_bytes());
+            if let Some(at) = last_ambient_since {
+                h.update(&at.as_micros().to_le_bytes());
+            }
         }
     }
 }

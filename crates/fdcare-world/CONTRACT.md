@@ -275,6 +275,11 @@
   each input's objections and blocking discrepancies remain effective. Outputs preserve the earliest active
   ambient clock. Reunion preserves compatible recipient constraints and refuses mixed forms or conflicting
   recipients. Every newly split, transformed or reunited unit requires its own stage-2 identity record.
+  Custody loss retains an existing ambient holding-clock start independently of the loss timestamp. Repeated
+  gaps and partial reconciliation cannot restart or discharge it, including a partial refrigerated restoration.
+  A completed ambient restoration resumes that interval; only completed, capacity-accepted refrigeration
+  discharges it. An explicit ambient partial restoration starts a clock when none was previously running.
+  The retained clock is bound into the derived state digest without changing event bytes.
 - **INV-SCOPE-2 (§30.5):** Boundary modules `authz`, `effects`, and `utter` import only S0, `fdcare-claim`,
   `fdcare-law`, and each other's public types, never sibling world modules; `utter::seal` call sites are restricted.
 - **KILL-ATLAS-1:** Never impute unknown national-atlas numbers (`FDCARE-REF-700`).

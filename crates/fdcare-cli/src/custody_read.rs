@@ -1308,6 +1308,7 @@ mod tests {
             },
             last_leg: fdcare_core::ids::CustodyLegId::mint(1),
             investigation: DiscrepancyId::mint(1),
+            last_ambient_since: None,
         };
         assert_eq!(custody_parts(&state), ("CustodyUnknown", None, None, None));
     }
