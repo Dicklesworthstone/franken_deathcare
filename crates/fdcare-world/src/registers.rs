@@ -2036,6 +2036,68 @@ impl WorldRegisterProjection {
         Ok(())
     }
 
+    /// A lineage operation cannot stand in for a bilateral handoff between sites,
+    /// holders or provider episodes. Carry the oldest running clock across all inputs;
+    /// changing the physical form alone supplies no evidence that discharges it.
+    fn common_lineage_custody(
+        inputs: &[ProjectedRemainsUnit],
+    ) -> Result<(RoleId, CustodyLocation, Option<DcInstant>), RegisterRefusal> {
+        let primary = inputs.first().ok_or_else(|| RegisterRefusal::LineageIncomplete {
+            detail: "lineage operation requires an input unit".to_owned(),
+        })?;
+        let CustodyState::InCustody {
+            holder,
+            location,
+            ambient_since,
+        } = &primary.custody
+        else {
+            return Err(RegisterRefusal::UnilateralCustodyLeg {
+                unit: primary.unit,
+                detail: "lineage input must have settled custody".to_owned(),
+            });
+        };
+        let mut oldest_ambient = *ambient_since;
+        for input in &inputs[1..] {
+            if input.decedent != primary.decedent {
+                return Err(RegisterRefusal::UnauthorizedCommingling {
+                    detail: format!(
+                        "lineage inputs {} and {} belong to different decedents",
+                        primary.unit, input.unit
+                    ),
+                });
+            }
+            if input.provider_case != primary.provider_case {
+                return Err(RegisterRefusal::CustodyConservation {
+                    cell: RegisterCellKind::Custody,
+                    detail: format!(
+                        "lineage inputs {} and {} belong to different provider case episodes",
+                        primary.unit, input.unit
+                    ),
+                });
+            }
+            let CustodyState::InCustody {
+                holder: input_holder,
+                location: input_location,
+                ambient_since: input_ambient,
+            } = &input.custody
+            else {
+                return Err(RegisterRefusal::UnilateralCustodyLeg {
+                    unit: input.unit,
+                    detail: "lineage input must have settled custody".to_owned(),
+                });
+            };
+            if input_holder != holder || input_location != location {
+                return Err(RegisterRefusal::UnilateralCustodyLeg {
+                    unit: input.unit,
+                    detail: "lineage inputs require the same attested holder and physical location"
+                        .to_owned(),
+                });
+            }
+            oldest_ambient = oldest_ambient.into_iter().chain(*input_ambient).min();
+        }
+        Ok((holder.clone(), *location, oldest_ambient))
+    }
+
     fn apply_custody_event(&mut self, ev: &CustodyEvent) -> Result<&'static str, RegisterRefusal> {
         match ev {
             CustodyEvent::RegisterCoolerCapacity {
@@ -2183,7 +2245,8 @@ impl WorldRegisterProjection {
                             origin_event: *event_id,
                             container_id: None,
                             destination_digest: Some(child.destination_digest),
-                            stage2_verified: parent_unit.stage2_verified,
+                            // Identity verification binds the input unit and tag, not a new child.
+                            stage2_verified: false,
                             custody: CustodyState::InCustody {
                                 holder: holder.clone(),
                                 location,
@@ -2244,22 +2307,8 @@ impl WorldRegisterProjection {
                     input_snapshots.push(u);
                 }
                 let primary = &input_snapshots[0];
-                for u in &input_snapshots[1..] {
-                    if u.decedent != primary.decedent {
-                        return Err(RegisterRefusal::UnauthorizedCommingling {
-                            detail: format!(
-                                "transform inputs span distinct decedents ({} vs {})",
-                                primary.unit, u.unit
-                            ),
-                        });
-                    }
-                }
-                let (holder, location) = match &primary.custody {
-                    CustodyState::InCustody {
-                        holder, location, ..
-                    } => (holder.clone(), *location),
-                    _ => unreachable!("checked above"),
-                };
+                let (holder, location, ambient_since) =
+                    Self::common_lineage_custody(&input_snapshots)?;
                 let mut seen_out = BTreeSet::new();
                 for out_spec in outputs {
                     if !seen_out.insert(out_spec.unit)
@@ -2307,11 +2356,11 @@ impl WorldRegisterProjection {
                             origin_event: *event_id,
                             container_id: None,
                             destination_digest: out_spec.destination_digest,
-                            stage2_verified: primary.stage2_verified,
+                            stage2_verified: false,
                             custody: CustodyState::InCustody {
                                 holder: holder.clone(),
                                 location,
-                                ambient_since: None,
+                                ambient_since,
                             },
                             observation_count: 0,
                             observation_mismatches: 0,
@@ -2359,6 +2408,18 @@ impl WorldRegisterProjection {
                                 .to_owned(),
                         });
                     }
+                    if let Some(obj) = self.open_objection(u.provider_case) {
+                        return Err(RegisterRefusal::RightToControlObjectionOpen {
+                            provider_case: u.provider_case,
+                            objection_id: obj,
+                        });
+                    }
+                    if let Some(disc) = self.open_blocking_discrepancy(inp) {
+                        return Err(RegisterRefusal::OpenIdentityDiscrepancy {
+                            unit: inp,
+                            discrepancy_id: disc,
+                        });
+                    }
                     if self.lineage_reaches(*output, inp) {
                         return Err(RegisterRefusal::LineageIncomplete {
                             detail: format!("cyclic lineage edge {inp} -> {output} refused"),
@@ -2367,24 +2428,26 @@ impl WorldRegisterProjection {
                     snaps.push(u);
                 }
                 let primary = &snaps[0];
+                let (holder, location, ambient_since) = Self::common_lineage_custody(&snaps)?;
+                let mut destination_digest = primary.destination_digest;
                 for u in &snaps[1..] {
-                    if u.decedent != primary.decedent {
-                        return Err(RegisterRefusal::UnauthorizedCommingling {
-                            detail: format!(
-                                "reunite refused: inputs {} and {} belong to different decedents",
-                                primary.unit, u.unit
-                            ),
+                    if u.form != primary.form {
+                        return Err(RegisterRefusal::InvalidInput {
+                            cell: RegisterCellKind::Custody,
+                            detail: "reunion inputs must have the same remains form".to_owned(),
                         });
                     }
+                    if let Some(recipient) = u.destination_digest {
+                        if destination_digest.is_some_and(|bound| bound != recipient) {
+                            return Err(RegisterRefusal::UnitRecipientMismatch {
+                                unit: u.unit,
+                                detail: "reunion inputs have conflicting destination constraints"
+                                    .to_owned(),
+                            });
+                        }
+                        destination_digest = Some(recipient);
+                    }
                 }
-                let (holder, location, ambient_since) = match &primary.custody {
-                    CustodyState::InCustody {
-                        holder,
-                        location,
-                        ambient_since,
-                    } => (holder.clone(), *location, *ambient_since),
-                    _ => unreachable!("checked above"),
-                };
                 for &inp in inputs {
                     if let Some(u) = self.units.get_mut(&inp) {
                         u.custody = CustodyState::Consumed { by: *event_id };
@@ -2401,8 +2464,8 @@ impl WorldRegisterProjection {
                         tag: *output_tag,
                         origin_event: *event_id,
                         container_id: None,
-                        destination_digest: primary.destination_digest,
-                        stage2_verified: primary.stage2_verified,
+                        destination_digest,
+                        stage2_verified: false,
                         custody: CustodyState::InCustody {
                             holder,
                             location,

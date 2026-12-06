@@ -1,0 +1,475 @@
+//! Lineage operations preserve per-unit interlocks, physical accountability and
+//! recipient/clock constraints. Synthetic event histories traverse the real register
+//! decoder and replay; no fixture claims to perform a reserved human act.
+
+#![forbid(unsafe_code)]
+
+use fdcare_core::ids::{
+    CaseId, CustodyLegId, Digest32, DiscrepancyId, ObjectionId, OccurrenceId, OperatorId,
+    RemainsUnitId, ResourceId, RoleId, SiteId, TagDigest, TenantDecedentKey,
+};
+use fdcare_core::time::DcInstant;
+use fdcare_world::registers::{
+    CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
+    LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterPayload, RemainsForm,
+    SplitChildSpec, TransformOutputSpec, VecRegisterTraceSink, WorldRegisterProjection,
+};
+
+fn time(hours: i64) -> DcInstant {
+    DcInstant::from_micros(hours * 3_600_000_000)
+}
+
+fn role(name: &str) -> RoleId {
+    RoleId::mint(name).expect("valid opaque role")
+}
+
+fn tag(id: u64) -> TagDigest {
+    TagDigest::from_digest(Digest32::blake3(&id.to_le_bytes()))
+}
+
+fn destination() -> Digest32 {
+    Digest32::blake3(b"synthetic-recipient-a")
+}
+
+fn case(provider: u64) -> ProviderCaseId {
+    ProviderCaseId::new(OperatorId::mint(provider), CaseId::mint(1))
+}
+
+fn decedent() -> TenantDecedentKey {
+    TenantDecedentKey::derive_from_salt_and_nonce(&[0x31; 32], &[0x44; 32])
+}
+
+fn location(site: u64, bay: u64) -> CustodyLocation {
+    CustodyLocation {
+        site: SiteId::mint(site),
+        bay: ResourceId::mint(bay),
+        refrigerated: false,
+    }
+}
+
+fn intake(
+    id: u64,
+    provider_case: ProviderCaseId,
+    form: RemainsForm,
+    destination_digest: Option<Digest32>,
+    hour: i64,
+) -> CustodyEvent {
+    CustodyEvent::IntakeUnit {
+        event_id: LineageEventId::mint(id),
+        unit: RemainsUnitId::mint(id),
+        provider_case,
+        decedent: decedent(),
+        form,
+        tag: tag(id),
+        location: location(1, 1),
+        holder: role("director"),
+        destination_digest,
+        stage1_act_ref: Digest32::blake3(b"synthetic-intake-act"),
+        at: time(hour),
+    }
+}
+
+fn release(id: u64, hour: i64) -> CustodyEvent {
+    CustodyEvent::ReleaseToDisposition {
+        unit: RemainsUnitId::mint(id),
+        tag: tag(id),
+        to_role: role("recipient"),
+        destination_digest: destination(),
+        holding_limit_hours: 24,
+        release_act_ref: Digest32::blake3(b"synthetic-release-act"),
+        at: time(hour),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Operation {
+    Transform,
+    Reunite,
+}
+
+impl Operation {
+    fn event(self, order: [u64; 2]) -> CustodyEvent {
+        let inputs = order.into_iter().map(RemainsUnitId::mint).collect();
+        match self {
+            Self::Transform => CustodyEvent::TransformUnit {
+                event_id: LineageEventId::mint(100),
+                process_id: 1,
+                inputs,
+                outputs: vec![TransformOutputSpec {
+                    unit: RemainsUnitId::mint(3),
+                    form: RemainsForm::Cremated,
+                    tag: tag(3),
+                    destination_digest: Some(destination()),
+                }],
+                act_ref: Digest32::blake3(b"synthetic-transformation-act"),
+                at: time(10),
+            },
+            Self::Reunite => CustodyEvent::ReuniteUnits {
+                event_id: LineageEventId::mint(100),
+                inputs,
+                output: RemainsUnitId::mint(3),
+                output_tag: tag(3),
+                act_ref: Digest32::blake3(b"synthetic-reunion-act"),
+                at: time(10),
+            },
+        }
+    }
+}
+
+#[derive(Default)]
+struct Scenario {
+    state: WorldRegisterProjection,
+    events: Vec<RegisterPayload>,
+    trace: VecRegisterTraceSink,
+}
+
+impl Scenario {
+    fn fork(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+            events: self.events.clone(),
+            trace: VecRegisterTraceSink::default(),
+        }
+    }
+
+    fn apply(&mut self, payload: RegisterPayload) {
+        let bytes = payload.to_canonical_bytes();
+        assert_eq!(RegisterPayload::decode_canonical(&bytes).unwrap(), payload);
+        self.state
+            .apply_canonical_bytes(payload.cell_kind(), &bytes, &mut self.trace)
+            .expect("valid synthetic event must apply");
+        self.events.push(payload);
+    }
+
+    fn record(&mut self, event: CustodyEvent) {
+        self.apply(RegisterPayload::Custody(event));
+    }
+
+    fn open_case(&mut self, provider_case: ProviderCaseId) {
+        self.apply(RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case,
+            site: SiteId::mint(1),
+            decedent: decedent(),
+            channel: CaseChannel::AtNeed,
+            authorizing_role: role("authorizing_agent"),
+            opened_at: time(0),
+        }));
+    }
+
+    fn verify(&mut self, id: u64, hour: i64) {
+        self.record(CustodyEvent::RecordStage2Identity {
+            unit: RemainsUnitId::mint(id),
+            tag: tag(id),
+            act_ref: Digest32::blake3(b"synthetic-stage2-act"),
+            at: time(hour),
+        });
+    }
+
+    fn refused(&mut self, event: CustodyEvent, expected_code: u16) {
+        let before = self.state.clone();
+        let payload = RegisterPayload::Custody(event);
+        let refusal = self
+            .state
+            .apply_canonical_bytes(
+                payload.cell_kind(),
+                &payload.to_canonical_bytes(),
+                &mut self.trace,
+            )
+            .expect_err("unsafe lineage event must refuse");
+        assert_eq!(refusal.code(), expected_code);
+        assert_eq!(refusal.exit_code(), 3);
+        assert_eq!(self.state, before, "no input, event id or edge may change");
+        assert_eq!(self.state.state_digest(), before.state_digest());
+        assert_eq!(
+            self.trace.events.last().unwrap().refusal_code,
+            Some(expected_code)
+        );
+    }
+
+    fn replay_matches(&self) {
+        let mut replay = WorldRegisterProjection::new();
+        for event in &self.events {
+            replay
+                .apply_canonical_bytes(
+                    event.cell_kind(),
+                    &event.to_canonical_bytes(),
+                    &mut NoopRegisterTraceSink,
+                )
+                .expect("accepted canonical history replays");
+        }
+        assert_eq!(replay, self.state);
+        assert_eq!(replay.state_digest(), self.state.state_digest());
+    }
+}
+
+fn two_inputs(
+    second_case: ProviderCaseId,
+    second_form: RemainsForm,
+    second_destination: Option<Digest32>,
+) -> Scenario {
+    let mut scenario = Scenario::default();
+    scenario.open_case(case(1));
+    if second_case != case(1) {
+        scenario.open_case(second_case);
+    }
+    scenario.record(intake(
+        1,
+        case(1),
+        RemainsForm::Cremated,
+        Some(destination()),
+        0,
+    ));
+    scenario.record(intake(2, second_case, second_form, second_destination, 5));
+    scenario
+}
+
+#[test]
+fn split_then_reunion_requires_identity_verification_for_each_new_unit() {
+    let mut original = Scenario::default();
+    original.open_case(case(1));
+    original.record(intake(
+        1,
+        case(1),
+        RemainsForm::Cremated,
+        Some(destination()),
+        0,
+    ));
+    original.verify(1, 1);
+    original.record(CustodyEvent::SplitUnit {
+        event_id: LineageEventId::mint(10),
+        parent: RemainsUnitId::mint(1),
+        children: [11, 12]
+            .into_iter()
+            .map(|id| SplitChildSpec {
+                unit: RemainsUnitId::mint(id),
+                tag: tag(id),
+                destination_digest: destination(),
+            })
+            .collect(),
+        act_ref: Digest32::blake3(b"synthetic-division-act"),
+        at: time(2),
+    });
+    for id in [11, 12] {
+        assert!(!original.state.units[&RemainsUnitId::mint(id)].stage2_verified);
+        original.refused(release(id, 3), 124);
+        original.verify(id, 3);
+    }
+
+    let mut completed = Vec::new();
+    for order in [[11, 12], [12, 11]] {
+        let mut scenario = original.fork();
+        scenario.record(Operation::Reunite.event(order));
+        let output = &scenario.state.units[&RemainsUnitId::mint(3)];
+        assert!(!output.stage2_verified);
+        assert_eq!(output.destination_digest, Some(destination()));
+        assert!(matches!(
+            output.custody,
+            CustodyState::InCustody { ambient_since: Some(since), .. } if since == time(0)
+        ));
+        for id in [1, 11, 12] {
+            assert!(matches!(
+                scenario.state.units[&RemainsUnitId::mint(id)].custody,
+                CustodyState::Consumed { .. }
+            ));
+        }
+        scenario.refused(release(3, 11), 124);
+        scenario.verify(3, 11);
+        scenario.record(release(3, 12));
+        assert!(matches!(
+            scenario.state.units[&RemainsUnitId::mint(3)].custody,
+            CustodyState::Released { .. }
+        ));
+        scenario.replay_matches();
+        completed.push(scenario.state);
+    }
+    assert_eq!(completed[0], completed[1]);
+    assert_eq!(completed[0].state_digest(), completed[1].state_digest());
+}
+
+#[test]
+fn every_input_identity_discrepancy_blocks_lineage_until_reconciled() {
+    for operation in [Operation::Transform, Operation::Reunite] {
+        for blocked in [1, 2] {
+            for order in [[1, 2], [2, 1]] {
+                let mut scenario = two_inputs(case(1), RemainsForm::Cremated, None);
+                scenario.record(CustodyEvent::OpenDiscrepancy {
+                    discrepancy_id: DiscrepancyId::mint(20),
+                    kind: DiscrepancyKind::IdentityMismatch,
+                    unit: RemainsUnitId::mint(blocked),
+                    at: time(6),
+                });
+                scenario.refused(operation.event(order), 129);
+                scenario.record(CustodyEvent::CloseDiscrepancy {
+                    discrepancy_id: DiscrepancyId::mint(20),
+                    unit: RemainsUnitId::mint(blocked),
+                    restored_holder: None,
+                    restored_location: None,
+                    act_ref: Digest32::blake3(b"synthetic-identity-reconciliation"),
+                    at: time(7),
+                });
+                // A refused operation did not consume its event id or any input.
+                scenario.record(operation.event(order));
+                scenario.replay_matches();
+            }
+        }
+    }
+}
+
+#[test]
+fn open_objection_blocks_lineage_until_its_performed_resolution() {
+    for operation in [Operation::Transform, Operation::Reunite] {
+        let mut scenario = two_inputs(case(1), RemainsForm::Cremated, None);
+        scenario.record(CustodyEvent::OpenObjection {
+            objection_id: ObjectionId::mint(20),
+            provider_case: case(1),
+            at: time(6),
+        });
+        scenario.refused(operation.event([1, 2]), 128);
+        scenario.refused(operation.event([2, 1]), 128);
+        scenario.record(CustodyEvent::ResolveObjection {
+            objection_id: ObjectionId::mint(20),
+            provider_case: case(1),
+            act_ref: Digest32::blake3(b"synthetic-objection-resolution"),
+            at: time(7),
+        });
+        scenario.record(operation.event([1, 2]));
+        scenario.replay_matches();
+    }
+}
+
+#[test]
+fn lineage_cannot_move_units_between_provider_episodes_sites_or_bays() {
+    for operation in [Operation::Transform, Operation::Reunite] {
+        let mut different_case = two_inputs(case(2), RemainsForm::Cremated, None);
+        for order in [[1, 2], [2, 1]] {
+            different_case.refused(operation.event(order), 120);
+        }
+        different_case.replay_matches();
+        for to_location in [location(2, 1), location(1, 2)] {
+            let mut different_place = two_inputs(case(1), RemainsForm::Cremated, None);
+            different_place.record(CustodyEvent::MoveStorage {
+                unit: RemainsUnitId::mint(2),
+                holder: role("director"),
+                tag: tag(2),
+                to_location,
+                holding_limit_hours: 24,
+                at: time(6),
+            });
+            for order in [[1, 2], [2, 1]] {
+                different_place.refused(operation.event(order), 126);
+            }
+            different_place.replay_matches();
+        }
+    }
+}
+
+#[test]
+fn lineage_cannot_consume_an_open_transfer_or_bypass_a_different_holder() {
+    for operation in [Operation::Transform, Operation::Reunite] {
+        let mut scenario = two_inputs(case(1), RemainsForm::Cremated, None);
+        scenario.record(CustodyEvent::RecordGiveLeg {
+            leg_id: CustodyLegId::mint(20),
+            occurrence: OccurrenceId::mint(20),
+            unit: RemainsUnitId::mint(2),
+            from_holder: role("director"),
+            to_holder: role("other_director"),
+            tag: tag(2),
+            from_location: location(1, 1),
+            countersign_by: time(9),
+            at: time(6),
+        });
+        scenario.refused(operation.event([1, 2]), 126);
+        scenario.record(CustodyEvent::RecordReceiveLeg {
+            leg_id: CustodyLegId::mint(21),
+            occurrence: OccurrenceId::mint(20),
+            unit: RemainsUnitId::mint(2),
+            receiver_holder: role("other_director"),
+            tag: tag(2),
+            to_location: location(1, 1),
+            at: time(7),
+        });
+        for order in [[1, 2], [2, 1]] {
+            scenario.refused(operation.event(order), 126);
+        }
+        scenario.replay_matches();
+    }
+}
+
+#[test]
+fn lineage_preserves_the_oldest_clock_and_output_constraints_in_either_input_order() {
+    for operation in [Operation::Transform, Operation::Reunite] {
+        let mut original = two_inputs(case(1), RemainsForm::Cremated, None);
+        original.verify(1, 6);
+        original.verify(2, 6);
+        let mut completed = Vec::new();
+        for order in [[1, 2], [2, 1]] {
+            let mut scenario = original.fork();
+            scenario.record(operation.event(order));
+            let output = &scenario.state.units[&RemainsUnitId::mint(3)];
+            assert!(!output.stage2_verified);
+            assert_eq!(output.destination_digest, Some(destination()));
+            assert!(matches!(
+                output.custody,
+                CustodyState::InCustody { ambient_since: Some(since), .. } if since == time(0)
+            ));
+            scenario.refused(release(3, 11), 124);
+            scenario.verify(3, 11);
+            // Hour 26 exceeds the oldest input's 24-hour limit, but not the younger
+            // input's hour-29 limit. Choosing the first input must not hide this breach.
+            scenario.refused(release(3, 26), 122);
+            scenario.replay_matches();
+            completed.push(scenario.state);
+        }
+        assert_eq!(completed[0], completed[1]);
+        assert_eq!(completed[0].state_digest(), completed[1].state_digest());
+    }
+}
+
+#[test]
+fn reunion_refuses_conflicting_recipients_and_mixed_forms_atomically() {
+    for (form, recipient, refusal) in [
+        (
+            RemainsForm::Cremated,
+            Digest32::blake3(b"synthetic-recipient-b"),
+            753,
+        ),
+        (RemainsForm::Hydrolyzed, destination(), 248),
+    ] {
+        let mut scenario = two_inputs(case(1), form, Some(recipient));
+        scenario.refused(Operation::Reunite.event([1, 2]), refusal);
+        scenario.refused(Operation::Reunite.event([2, 1]), refusal);
+        scenario.replay_matches();
+    }
+}
+
+#[test]
+fn refrigerated_inputs_keep_their_clock_discharged_after_lineage() {
+    for operation in [Operation::Transform, Operation::Reunite] {
+        let mut scenario = two_inputs(case(1), RemainsForm::Cremated, None);
+        scenario.record(CustodyEvent::RegisterCoolerCapacity {
+            site: SiteId::mint(1),
+            rated_bays: 2,
+            at: time(6),
+        });
+        for id in [1, 2] {
+            scenario.record(CustodyEvent::MoveStorage {
+                unit: RemainsUnitId::mint(id),
+                holder: role("director"),
+                tag: tag(id),
+                to_location: CustodyLocation {
+                    refrigerated: true,
+                    ..location(1, 1)
+                },
+                holding_limit_hours: 24,
+                at: time(6),
+            });
+        }
+        scenario.record(operation.event([2, 1]));
+        assert!(matches!(
+            scenario.state.units[&RemainsUnitId::mint(3)].custody,
+            CustodyState::InCustody { ambient_since: None, .. }
+        ));
+        assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 1);
+        scenario.replay_matches();
+    }
+}
