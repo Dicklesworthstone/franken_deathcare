@@ -275,6 +275,10 @@
   each input's objections and blocking discrepancies remain effective. Outputs preserve the earliest active
   ambient clock. Reunion preserves compatible recipient constraints and refuses mixed forms or conflicting
   recipients. Every newly split, transformed or reunited unit requires its own stage-2 identity record.
+  Refrigerated split and transform outputs must fit the site's rated capacity after their inputs are
+  consumed; unrelated and unresolved occupants retain their bays. Equal-size replacements and occupancy
+  reductions remain admissible after a capacity loss. A container change clears stage-2 verification,
+  including when its tag is retained, and refuses while a bilateral handoff remains open.
   Custody loss retains an existing ambient holding-clock start independently of the loss timestamp. Repeated
   gaps and partial reconciliation cannot restart or discharge it, including a partial refrigerated restoration.
   A completed ambient restoration resumes that interval; only completed, capacity-accepted refrigeration

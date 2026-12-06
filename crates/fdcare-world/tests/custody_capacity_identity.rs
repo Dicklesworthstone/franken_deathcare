@@ -1,0 +1,374 @@
+//! Physical changes preserve cooler capacity and invalidate scans of old containers.
+//! These synthetic histories exercise canonical event decoding, transactional refusal
+//! and replay without constructing or performing any reserved human act.
+
+#![forbid(unsafe_code)]
+
+use fdcare_core::ids::{
+    CaseId, CustodyLegId, Digest32, DiscrepancyId, OccurrenceId, OperatorId, RemainsUnitId,
+    ResourceId, RoleId, SectionId, SiteId, SpaceId, TagDigest, TenantDecedentKey,
+};
+use fdcare_core::time::DcInstant;
+use fdcare_world::registers::{
+    CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
+    LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterPayload, RemainsForm,
+    SplitChildSpec, TransformOutputSpec, VecRegisterTraceSink, WorldRegisterProjection,
+};
+
+fn time(hours: i64) -> DcInstant {
+    DcInstant::from_micros(hours * 3_600_000_000)
+}
+
+fn tag(id: u64) -> TagDigest {
+    TagDigest::from_digest(Digest32::blake3(&id.to_le_bytes()))
+}
+
+fn role(name: &str) -> RoleId {
+    RoleId::mint(name).expect("valid opaque role")
+}
+
+fn location(refrigerated: bool) -> CustodyLocation {
+    CustodyLocation {
+        site: SiteId::mint(1),
+        bay: ResourceId::mint(1),
+        refrigerated,
+    }
+}
+
+fn act_ref() -> Digest32 {
+    Digest32::blake3(b"synthetic-capacity-identity-act")
+}
+
+fn split() -> CustodyEvent {
+    CustodyEvent::SplitUnit {
+        event_id: LineageEventId::mint(100),
+        parent: RemainsUnitId::mint(1),
+        children: [2, 3]
+            .into_iter()
+            .map(|id| SplitChildSpec {
+                unit: RemainsUnitId::mint(id),
+                tag: tag(id),
+                destination_digest: Digest32::blake3(&id.to_le_bytes()),
+            })
+            .collect(),
+        act_ref: act_ref(),
+        at: time(3),
+    }
+}
+
+fn transform(inputs: &[u64], outputs: &[u64]) -> CustodyEvent {
+    CustodyEvent::TransformUnit {
+        event_id: LineageEventId::mint(100),
+        process_id: 1,
+        inputs: inputs.iter().copied().map(RemainsUnitId::mint).collect(),
+        outputs: outputs
+            .iter()
+            .copied()
+            .map(|id| TransformOutputSpec {
+                unit: RemainsUnitId::mint(id),
+                form: RemainsForm::Cremated,
+                tag: tag(id),
+                destination_digest: None,
+            })
+            .collect(),
+        act_ref: act_ref(),
+        at: time(3),
+    }
+}
+
+fn change_container(from: Option<u64>, new_tag: TagDigest) -> CustodyEvent {
+    CustodyEvent::ChangeContainer {
+        event_id: LineageEventId::mint(100),
+        unit: RemainsUnitId::mint(1),
+        from_container: from,
+        to_container: 9,
+        expected_tag: tag(1),
+        new_tag,
+        act_ref: act_ref(),
+        at: time(3),
+    }
+}
+
+fn release(current_tag: TagDigest) -> CustodyEvent {
+    CustodyEvent::ReleaseToDisposition {
+        unit: RemainsUnitId::mint(1),
+        tag: current_tag,
+        to_role: role("recipient"),
+        destination_digest: Digest32::blake3(b"synthetic-recipient"),
+        holding_limit_hours: 24,
+        release_act_ref: act_ref(),
+        at: time(4),
+    }
+}
+
+#[derive(Clone, Default)]
+struct Scenario {
+    state: WorldRegisterProjection,
+    events: Vec<RegisterPayload>,
+}
+
+impl Scenario {
+    fn new() -> Self {
+        let mut scenario = Self::default();
+        scenario.apply(RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(1)),
+            site: SiteId::mint(1),
+            decedent: TenantDecedentKey::derive_from_salt_and_nonce(&[0x31; 32], &[0x44; 32]),
+            channel: CaseChannel::AtNeed,
+            authorizing_role: role("authorizing_agent"),
+            opened_at: time(0),
+        }));
+        scenario
+    }
+
+    fn apply(&mut self, payload: RegisterPayload) {
+        let bytes = payload.to_canonical_bytes();
+        assert_eq!(RegisterPayload::decode_canonical(&bytes).unwrap(), payload);
+        self.state
+            .apply_canonical_bytes(payload.cell_kind(), &bytes, &mut NoopRegisterTraceSink)
+            .expect("valid synthetic event applies");
+        self.events.push(payload);
+    }
+
+    fn record(&mut self, event: CustodyEvent) {
+        self.apply(RegisterPayload::Custody(event));
+    }
+
+    fn capacity(&mut self, rated_bays: u32, hour: i64) {
+        self.record(CustodyEvent::RegisterCoolerCapacity {
+            site: SiteId::mint(1),
+            rated_bays,
+            at: time(hour),
+        });
+    }
+
+    fn intake(&mut self, id: u64, refrigerated: bool) {
+        self.record(CustodyEvent::IntakeUnit {
+            event_id: LineageEventId::mint(id),
+            unit: RemainsUnitId::mint(id),
+            provider_case: ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(1)),
+            decedent: TenantDecedentKey::derive_from_salt_and_nonce(&[0x31; 32], &[0x44; 32]),
+            form: RemainsForm::Body,
+            tag: tag(id),
+            location: location(refrigerated),
+            holder: role("director"),
+            destination_digest: None,
+            stage1_act_ref: act_ref(),
+            at: time(0),
+        });
+    }
+
+    fn verify(&mut self, current_tag: TagDigest, hour: i64) {
+        self.record(CustodyEvent::RecordStage2Identity {
+            unit: RemainsUnitId::mint(1),
+            tag: current_tag,
+            act_ref: act_ref(),
+            at: time(hour),
+        });
+    }
+
+    fn refused(&mut self, event: CustodyEvent, code: u16) {
+        let before = self.state.clone();
+        let payload = RegisterPayload::Custody(event);
+        let mut trace = VecRegisterTraceSink::default();
+        let refusal = self
+            .state
+            .apply_canonical_bytes(
+                payload.cell_kind(),
+                &payload.to_canonical_bytes(),
+                &mut trace,
+            )
+            .expect_err("unsafe transition refuses");
+        assert_eq!(refusal.code(), code);
+        assert_eq!(refusal.exit_code(), 3);
+        assert_eq!(
+            self.state, before,
+            "refusal cannot consume inputs or event IDs"
+        );
+        assert_eq!(self.state.state_digest(), before.state_digest());
+        assert_eq!(trace.events.last().unwrap().refusal_code, Some(code));
+    }
+
+    fn replay_matches(&self) {
+        let mut replay = WorldRegisterProjection::new();
+        for event in &self.events {
+            replay
+                .apply_canonical_bytes(
+                    event.cell_kind(),
+                    &event.to_canonical_bytes(),
+                    &mut NoopRegisterTraceSink,
+                )
+                .expect("accepted canonical history replays");
+        }
+        assert_eq!(replay, self.state);
+        assert_eq!(replay.state_digest(), self.state.state_digest());
+    }
+}
+
+#[test]
+fn split_cannot_mint_more_refrigerated_units_than_available_bays() {
+    let mut scenario = Scenario::new();
+    scenario.capacity(1, 0);
+    scenario.intake(1, true);
+    scenario.refused(split(), 123);
+    assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 1);
+
+    // The same event ID remains usable after a real capacity increase.
+    scenario.capacity(2, 2);
+    scenario.record(split());
+    assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 2);
+    assert!(matches!(
+        scenario.state.units[&RemainsUnitId::mint(1)].custody,
+        CustodyState::Consumed { .. }
+    ));
+    scenario.replay_matches();
+}
+
+#[test]
+fn transform_counts_unresolved_units_and_only_frees_its_own_inputs() {
+    let mut scenario = Scenario::new();
+    scenario.capacity(3, 0);
+    for id in 1..=3 {
+        scenario.intake(id, true);
+    }
+    scenario.record(CustodyEvent::OpenDiscrepancy {
+        discrepancy_id: DiscrepancyId::mint(1),
+        kind: DiscrepancyKind::RestoreGap,
+        unit: RemainsUnitId::mint(3),
+        at: time(1),
+    });
+    assert!(matches!(
+        scenario.state.units[&RemainsUnitId::mint(3)].custody,
+        CustodyState::CustodyUnknown { .. }
+    ));
+    scenario.refused(transform(&[1, 2], &[4, 5, 6]), 123);
+    scenario.capacity(4, 2);
+    scenario.record(transform(&[1, 2], &[4, 5, 6]));
+    assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 4);
+    scenario.replay_matches();
+}
+
+#[test]
+fn transform_replaces_inputs_at_capacity_without_double_counting() {
+    let mut scenario = Scenario::new();
+    scenario.capacity(2, 0);
+    scenario.intake(1, true);
+    scenario.intake(2, true);
+    scenario.record(transform(&[1, 2], &[3, 4]));
+    assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 2);
+    scenario.replay_matches();
+}
+
+#[test]
+fn reducing_occupancy_remains_admissible_after_a_capacity_loss() {
+    let mut scenario = Scenario::new();
+    scenario.capacity(3, 0);
+    for id in 1..=3 {
+        scenario.intake(id, true);
+    }
+    scenario.capacity(1, 2);
+    scenario.record(transform(&[1, 2], &[4]));
+    assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 2);
+    scenario.replay_matches();
+}
+
+#[test]
+fn ambient_lineage_does_not_take_bays_from_a_full_cooler() {
+    let mut scenario = Scenario::new();
+    scenario.capacity(1, 0);
+    scenario.intake(4, true);
+    scenario.intake(1, false);
+    scenario.record(split());
+    assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 1);
+    scenario.replay_matches();
+}
+
+#[test]
+fn replacement_container_requires_a_current_scan_before_release_or_interment() {
+    let mut scenario = Scenario::new();
+    scenario.intake(1, false);
+    scenario.verify(tag(1), 1);
+    let original_custody = scenario.state.units[&RemainsUnitId::mint(1)]
+        .custody
+        .clone();
+    scenario.record(change_container(None, tag(9)));
+    let unit = &scenario.state.units[&RemainsUnitId::mint(1)];
+    assert!(!unit.stage2_verified);
+    assert_eq!(unit.container_id, Some(9));
+    assert_eq!(unit.tag, tag(9));
+    assert_eq!(unit.custody, original_custody);
+    assert_eq!(scenario.state.units.len(), 1);
+    scenario.refused(release(tag(9)), 124);
+    let interment = CustodyEvent::InterUnit {
+        unit: RemainsUnitId::mint(1),
+        space: SpaceId::new(SiteId::mint(1), SectionId::mint(1), 1),
+        tag: tag(9),
+        holding_limit_hours: 24,
+        release_act_ref: act_ref(),
+        at: time(4),
+    };
+    scenario.refused(interment.clone(), 124);
+    scenario.refused(
+        CustodyEvent::RecordStage2Identity {
+            unit: RemainsUnitId::mint(1),
+            tag: tag(1),
+            act_ref: act_ref(),
+            at: time(3),
+        },
+        121,
+    );
+    scenario.verify(tag(9), 3);
+    let mut interred = scenario.clone();
+    interred.record(interment);
+    interred.replay_matches();
+    scenario.record(release(tag(9)));
+    scenario.replay_matches();
+}
+
+#[test]
+fn changing_the_container_requires_a_new_scan_even_if_tag_is_retained() {
+    let mut scenario = Scenario::new();
+    scenario.intake(1, false);
+    scenario.verify(tag(1), 1);
+    scenario.refused(change_container(Some(7), tag(1)), 120);
+    assert!(scenario.state.units[&RemainsUnitId::mint(1)].stage2_verified);
+    scenario.record(change_container(None, tag(1)));
+    scenario.refused(release(tag(1)), 124);
+    scenario.verify(tag(1), 3);
+    scenario.record(release(tag(1)));
+    scenario.replay_matches();
+}
+
+#[test]
+fn open_handoff_preserves_the_container_and_tag_until_both_legs_match() {
+    let mut scenario = Scenario::new();
+    scenario.intake(1, false);
+    scenario.verify(tag(1), 1);
+    scenario.record(CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(1),
+        occurrence: OccurrenceId::mint(1),
+        unit: RemainsUnitId::mint(1),
+        from_holder: role("director"),
+        to_holder: role("receiver"),
+        tag: tag(1),
+        from_location: location(false),
+        countersign_by: time(4),
+        at: time(2),
+    });
+    scenario.refused(change_container(None, tag(9)), 126);
+    assert!(scenario.state.units[&RemainsUnitId::mint(1)].stage2_verified);
+    scenario.record(CustodyEvent::RecordReceiveLeg {
+        leg_id: CustodyLegId::mint(2),
+        occurrence: OccurrenceId::mint(1),
+        unit: RemainsUnitId::mint(1),
+        receiver_holder: role("receiver"),
+        tag: tag(1),
+        to_location: location(false),
+        at: time(3),
+    });
+    scenario.record(change_container(None, tag(9)));
+    scenario.refused(release(tag(9)), 124);
+    scenario.verify(tag(9), 3);
+    scenario.record(release(tag(9)));
+    scenario.replay_matches();
+}

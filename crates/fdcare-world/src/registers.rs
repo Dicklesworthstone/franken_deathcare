@@ -1954,15 +1954,39 @@ impl WorldRegisterProjection {
         location: CustodyLocation,
         replacing_unit_already_refrig_at_site: bool,
     ) -> Result<(), RegisterRefusal> {
-        if !location.refrigerated || replacing_unit_already_refrig_at_site {
+        self.check_cooler_capacity_for_replacement(
+            location,
+            usize::from(replacing_unit_already_refrig_at_site),
+            1,
+        )
+    }
+
+    /// Lineage consumes its inputs and admits all outputs in one transition. Count
+    /// only the net new bays, while retaining every other held or unresolved unit.
+    /// A replacement that reduces occupancy remains admissible after a capacity loss.
+    fn check_cooler_capacity_for_replacement(
+        &self,
+        location: CustodyLocation,
+        consumed_units: usize,
+        produced_units: usize,
+    ) -> Result<(), RegisterRefusal> {
+        let additional_units = produced_units.saturating_sub(consumed_units);
+        if !location.refrigerated || additional_units == 0 {
             return Ok(());
         }
         if let Some(&rated_bays) = self.cooler_capacity.get(&location.site) {
             let current = self.refrigerated_occupancy(location.site);
-            if current.saturating_add(1) > rated_bays {
+            let additional_bays = u32::try_from(additional_units).map_err(|_| {
+                RegisterRefusal::CoolerOverCapacity {
+                    site: location.site,
+                    occupied: u32::MAX,
+                    rated_bays,
+                }
+            })?;
+            if current > rated_bays || additional_bays > rated_bays.saturating_sub(current) {
                 return Err(RegisterRefusal::CoolerOverCapacity {
                     site: location.site,
-                    occupied: current.saturating_add(1),
+                    occupied: current.saturating_add(additional_bays),
                     rated_bays,
                 });
             }
@@ -2227,6 +2251,7 @@ impl WorldRegisterProjection {
                         });
                     }
                 }
+                self.check_cooler_capacity_for_replacement(location, 1, children.len())?;
                 // Consume parent, mint child units, record acyclic DAG edges.
                 if let Some(p) = self.units.get_mut(parent) {
                     p.custody = CustodyState::Consumed { by: *event_id };
@@ -2335,6 +2360,7 @@ impl WorldRegisterProjection {
                         }
                     }
                 }
+                self.check_cooler_capacity_for_replacement(location, inputs.len(), outputs.len())?;
                 for &inp in inputs {
                     if let Some(u) = self.units.get_mut(&inp) {
                         u.custody = CustodyState::Consumed { by: *event_id };
@@ -2524,6 +2550,13 @@ impl WorldRegisterProjection {
                     });
                 }
                 let u = self.ensure_unit_actionable_custody(*unit)?;
+                if matches!(u.custody, CustodyState::InTransfer { .. }) {
+                    return Err(RegisterRefusal::UnilateralCustodyLeg {
+                        unit: *unit,
+                        detail: "cannot change the container or tag while a bilateral handoff is open"
+                            .to_owned(),
+                    });
+                }
                 if u.tag != *expected_tag {
                     return Err(RegisterRefusal::IdentityChainBroken {
                         detail: format!(
@@ -2544,6 +2577,9 @@ impl WorldRegisterProjection {
                 let u_mut = self.units.get_mut(unit).expect("checked");
                 u_mut.container_id = Some(*to_container);
                 u_mut.tag = *new_tag;
+                // The prior scan attested the old container/tag. A later irreversible
+                // disposition must verify the replacement at the unit again.
+                u_mut.stage2_verified = false;
                 Ok("custody_container_changed")
             }
             CustodyEvent::RecordGiveLeg {
