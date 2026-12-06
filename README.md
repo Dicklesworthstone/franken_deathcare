@@ -11,7 +11,7 @@ its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and f
 uses only free government sources (Census, CDC WONDER and NCHS, Statistics Canada, BLS, state and provincial
 regulators).
 
-**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 46 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
+**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 47 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
 
 ## Workspace & implementation overview
 
@@ -22,11 +22,11 @@ regulators).
 | [`crates/fdcare-claim/`](crates/fdcare-claim/) | Claim algebra (`FMT-CLAIM-1`), `NL-1..NL-20` monotonic provenance laws, `FMT-ENV-1` sealed envelopes, no-claim lexicon (`GATE-CLAIM-01`, `GATE-ENV-DC-01`) |
 | [`crates/fdcare-law/`](crates/fdcare-law/) | Statutory edition kernel (`FMT-EDITION-1`), Texas assumed/synthetic editions, coverage map, verifier route, source watch (`GATE-LAW-VERIFIER-00`) |
 | [`crates/fdcare-ledger/`](crates/fdcare-ledger/) | Append-only MAC-chained ledger (`FMT-LEDGER-1`), chunked CAS, anchors, witnesses, forecast registry (`FMT-FCST-1`), §10.4 vintage tape (`FMT-TAPE-1`), replay kernel (`GATE-LEDGER-01`, `GATE-ANCHOR-01`, `GATE-SCALAR-01`) |
-| [`crates/fdcare-world/`](crates/fdcare-world/) | World binding (`345`/`308`/`325`/`329`/`524`), bilateral custody chain & zero-margin schedules (`GATE-CUSTODY-00`, `KA-DC-8`), operations & known-answer kernels (`GATE-OPS-01`) |
+| [`crates/fdcare-world/`](crates/fdcare-world/) | World binding (`345`/`308`/`325`/`329`/`524`), authenticated atlas and gaps census, bilateral custody chain & zero-margin schedules (`GATE-CUSTODY-00`, `KA-DC-8`), operations & known-answer kernels (`GATE-OPS-01`) |
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
 | [`crates/fdcare-gym/`](crates/fdcare-gym/) | Sim scoring domain, exploit-resistance scaffolding, scorecards (`GATE-SCORE-01`) |
-| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (46 active M0 verbs generated/checked against `registries/verbs.toml` under `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show` |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (47 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps` |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
 | [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |
@@ -69,6 +69,38 @@ closed (Sim and Shadow only). The custody-harm margin is 0.
 | M4 | month 24 | the FS-3 company with regional books |
 
 Milestones exit on machinery (gate records), not on calendar dates.
+
+## Inspecting atlas gaps
+
+`fdcare atlas gaps` regenerates a census from a provisioned core atlas and its authenticated
+ledger claims. It reports all nine knowledge states by jurisdiction and attribute, exact
+unknown/non-known fractions, source access metadata and snapshot digests. Expired claims
+become Stale; absent jurisdiction evidence has its own Unknown row. These counts describe
+the selected snapshot's declared attributes and do not establish national coverage.
+
+Configure the normal bound-world and read-only ledger inputs described in
+[`fdcare-cli/CONTRACT.md`](crates/fdcare-cli/CONTRACT.md), plus:
+
+| Environment variable | Required value |
+|---|---|
+| `FDCARE_ATLAS_ROOT` | Absolute path to the immutable assetbase artifact tree containing `core/manifests/` and `core/csv/` |
+| `FDCARE_ATLAS_MANIFEST` | Exact BLAKE3 digest of the admitted core manifest |
+| `FDCARE_ATLAS_VINTAGE` | Vintage identity of that atlas snapshot |
+| `FDCARE_ATLAS_SOURCES` | Absolute path to canonical `FMT-VINTAGE-1` source-manifest JSONL used to reconstruct the catalog |
+
+```bash
+fdcare atlas gaps --json
+fdcare atlas gaps --state US-TX --attr capacity --json
+fdcare atlas gaps --access PublicOnRequest --limit 20 --json
+```
+
+Filters select complete rows and preserve their denominators. When a page has more rows,
+the envelope supplies `page.next_cursor` and a runnable next action; the cursor preserves
+the original observation time and refuses a changed query, atlas or ledger snapshot.
+The read authenticates every referenced claim and performs no capture, import or repair.
+Fixture sources remain labelled and limited to Sim/Replay. Access metadata grants no
+permission to acquire data. Decision-link counts remain zero on this CLI path until a
+validated decision-read set is supplied; the world API accepts and pins that set now.
 
 ## Working with the plan
 

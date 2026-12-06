@@ -110,7 +110,7 @@ fn golden_anchor(cell: &str, seq: u64, tag: &[u8]) -> EnvelopeAnchor {
     }
 }
 
-/// Build deterministic, sealed `FMT-ENV-1` golden envelopes for the original M0 seed rows in
+/// Build deterministic, sealed `FMT-ENV-1` golden envelopes for selected M0 seed rows in
 /// `registries/verbs.toml` (BD-054). Every `epistemic` summary is computed from real claims,
 /// coverage outcomes, evidence refs, and world/status inputs (never stamped as a constant).
 pub fn build_m0_seed_verb_envelopes(
@@ -560,6 +560,45 @@ pub fn build_m0_seed_verb_envelopes(
             .seal(DeterminismClass::Exact)
             .build()?;
         out.insert("completions".to_owned(), env);
+    }
+
+    // 13. atlas gaps: synthetic format fixture for an unavailable provisioned source.
+    // This is refusal-format coverage, not evidence of a successful authenticated atlas read.
+    // Keep the anchor empty and emit no census counts or invented crossing/ledger digests.
+    {
+        let missing_source = catalog
+            .raise(
+                RefusalCode::new(250).expect("250"),
+                RaiseContext::new(
+                    "a provisioned atlas input is unavailable",
+                    Locator::resource("atlas", "gaps"),
+                    RefusalBasis::EpistemicRule {
+                        rule: "INV-ATLAS-1-4-11".to_owned(),
+                    },
+                ),
+            )
+            .map_err(|e| EnvelopeError::contract_violation("refusal", e.to_string()))?;
+        let mut refusal = EnvelopeRefusal::from_core_refusal(&missing_source);
+        let inspect = CommandTemplate {
+            program: "fdcare".to_owned(),
+            verb: "why".to_owned(),
+            argv: vec!["250".to_owned()],
+        };
+        refusal.fix_cmd = Some(inspect.clone());
+        let next_action = NextAction {
+            command: inspect,
+            why: refusal.fix_hint.clone(),
+            requires: "none".to_owned(),
+        };
+
+        let env = EnvelopeBuilder::new("atlas gaps", EnvelopeStatus::Refused, 3)
+            .world(golden_sim_world())
+            .anchor(EnvelopeAnchor::empty(AnchorFreshness::Current, None))
+            .refusal(refusal)
+            .add_next_action(next_action)
+            .seal(DeterminismClass::Exact)
+            .build()?;
+        out.insert("atlas gaps".to_owned(), env);
     }
 
     Ok(out)

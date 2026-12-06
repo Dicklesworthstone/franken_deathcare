@@ -602,3 +602,44 @@ The command never creates a witness, backdates a registration, or enables Real.
 - **Permanent CLI crate:** Never retired. At M2 unlock, `fdcare-cli` adds the `fdcared` daemon binary (second bin on
   M2 allowlist) while `fdcare-mcp` launches as a separate satellite workspace (`closures/mcp`).
 
+
+## M0 atlas gaps (BD-044; atlas portion of BD-306)
+
+`atlas gaps [--state J] [--attr A] [--access K] [--limit N] [--cursor TOKEN]` reads a
+provisioned atlas and regenerates its FMT-ATLAS-2 census. It requires the ordinary bound
+world and authenticated ledger configuration plus four operator-selected inputs:
+`FDCARE_ATLAS_ROOT` (the immutable assetbase artifact tree), `FDCARE_ATLAS_MANIFEST`
+(the exact core manifest BLAKE3), `FDCARE_ATLAS_VINTAGE` (snapshot identity), and
+`FDCARE_ATLAS_SOURCES` (absolute path to canonical FMT-VINTAGE-1 source-manifest JSONL).
+The catalog is reconstructed independently of the CSV and must match the crossing's pin;
+the producer must match the compiled ingest airlock admission. Every referenced claim
+must already be committed and re-derive at the closed ledger anchor. No capture, import,
+ledger append, synthetic seeding, scenario application, or artifact repair occurs.
+
+The output includes core, catalog, census and decision-read digests, observation time,
+fixture-source count, per-jurisdiction and attribute counts for all nine knowledge states,
+non-known access-state counts, decision links, and exact unknown/non-known fractions with
+the original cell-count denominator. Counts are decimal strings in the sealed FMT-ENV-1
+envelope. Unknown attribute values never enter this output. This census describes declared
+attributes in its snapshot and makes no national coverage inference; access metadata is
+unranked and grants no permission to acquire data. Fixture sources remain explicitly
+labelled and can only be inspected in Sim or Replay (the existing M0 binding gates still
+apply). Decision-link counts are zero until a validated decision-read set is supplied.
+
+Filters are exact: `--state US-TX`, `--state CA-ON`, or `--state Unknown` for absent factual
+jurisdiction evidence; an exact attribute ID; and a canonical access-state name (a Forbidden
+policy is written `Forbidden:<policy>`). An access filter selects complete census rows,
+retaining all state/access counts and denominators. Expired Known/Estimated claims become
+Stale in the census; expired jurisdiction evidence moves the row to Unknown jurisdiction.
+Pages cap both row count and encoded bytes. A continuation binds to the full census,
+ledger anchor, world, tenant, filters and original observation time, so advancing the
+wall clock does not change the answer mid-page. Changing any bound input refuses 346.
+No rows are silently dropped; `page.next_cursor` and a runnable next action expose the rest.
+
+Malformed filters/cursors or missing configuration refuse 346; unavailable source inputs
+250; corrupt source catalogs 251; changed crossing/catalog/claim bytes 235; unsupported
+source rights 253/257/260/265; wrong-world claims 308; unadmitted producers 514; missing
+claim references retain the ledger's refusal. Real remains closed with 325. Source text
+and individual site values are never echoed. Tests provision actual filesystem ledgers,
+claims, source manifests and crossing bytes, verify envelopes and pagination, check
+unknown-value non-disclosure, and compare every input/ledger byte before and after reads.

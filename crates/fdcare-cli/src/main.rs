@@ -26,6 +26,8 @@
 
 #![forbid(unsafe_code)]
 
+mod atlas_read;
+mod atlas_source;
 mod capabilities;
 mod claim_read;
 mod custody_read;
@@ -110,6 +112,10 @@ impl CliEnv {
             "FDCARE_STORE_ROOT",
             "FDCARE_STORE_KEYS",
             "FDCARE_INGEST_ROOT",
+            "FDCARE_ATLAS_ROOT",
+            "FDCARE_ATLAS_MANIFEST",
+            "FDCARE_ATLAS_VINTAGE",
+            "FDCARE_ATLAS_SOURCES",
             "FDCARE_LAW_SNAPSHOT_ROOT",
             "FDCARE_TENANT",
             "FDCARE_WORLD_ID",
@@ -246,7 +252,7 @@ struct ParsedArgs {
     cell: Option<String>,
     forecast_options: BTreeMap<&'static str, String>,
     law_options: BTreeMap<&'static str, String>,
-    /// `--site`, `--from` and `--card` values for the BD-058 reference reads.
+    /// Value flags for reference, custody, and atlas reads.
     read_options: BTreeMap<&'static str, String>,
     limit: Option<String>,
     cursor: Option<String>,
@@ -279,7 +285,9 @@ const LAW_VALUE_FLAGS: [&str; 6] = [
 ];
 /// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
 /// and the BD-307 capacity read (`ops capacity show --site S --class C`).
-const READ_VALUE_FLAGS: [&str; 4] = ["--site", "--from", "--card", "--class"];
+const READ_VALUE_FLAGS: [&str; 7] = [
+    "--site", "--from", "--card", "--class", "--state", "--attr", "--access",
+];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
     "--author",
@@ -1017,6 +1025,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-ledger-verify" | "verb-cas-get" | "verb-cas-verify"
         | "verb-cert-show" | "verb-replay" => Some(ledger_read::handle),
         "verb-key-show" => Some(key_read::handle),
+        "verb-atlas-gaps" => Some(atlas_read::handle),
         "verb-refclass-list" | "verb-units-cards" | "verb-units-dialect-show"
         | "verb-calendar-show" | "verb-clock-explain" | "verb-verify" => {
             Some(reference_read::handle)

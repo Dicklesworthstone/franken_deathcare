@@ -1,4 +1,4 @@
-fdcare robot-docs schema (formats_total=63 active_verbs=46)
+fdcare robot-docs schema (formats_total=63 active_verbs=47)
 Use `fdcare robot-docs schema <FMT-ID|verb>` for full details.
 
 FROZEN/KEY M0 FORMATS:
@@ -51,6 +51,7 @@ ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
   forecast register in=fdcare.in.forecast.register/1 out=FMT-ENV-1 kind=prepare bead=BD-061
   forecast score   in=fdcare.in.forecast.score/1 out=FMT-ENV-1 kind=read bead=BD-061
   ledger verify    in=fdcare.in.ledger.verify/1 out=FMT-ENV-1 kind=read bead=BD-058
+  atlas gaps       in=fdcare.in.atlas.gaps/1 out=FMT-ENV-1 kind=read bead=BD-044
   rules show       in=fdcare.in.rules.show/1 out=FMT-ENV-1 kind=read bead=BD-308
   rules coverage   in=fdcare.in.rules.coverage/1 out=FMT-ENV-1 kind=read bead=BD-308
   rules evaluate   in=fdcare.in.rules.evaluate/1 out=FMT-ENV-1 kind=read bead=BD-308

@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=23c310e927b8)
+fdcare (M0 CLI surface; verbs_digest=a2743ad09273)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -26,6 +26,7 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   forecast register Register or preview a distribution for a provisioned Sim forecast slot.
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
   ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
+  atlas gaps       Read authenticated atlas gaps with exact jurisdiction, attribute and access filters.
   rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
   rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
