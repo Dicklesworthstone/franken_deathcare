@@ -137,8 +137,12 @@
   its 45-day policy with a read flag. Historical non-native vintage keys retain their established semantics.
   `StatCanBatch` reads the English full-table CSV with bounded quoting/BOM/CRLF support, preserves P/T, age,
   sex, reference week, vector and source symbols, and exposes observed integral `CountCell`s separately from
-  confidentiality, missingness, unreliable and rounded-zero states. Missing weeks stay absent. Revisions compare
-  unchanged series support and emit signed differences only for observed pairs, retaining both source snapshots.
+  confidentiality, missingness, unreliable and rounded-zero states. Missing weeks stay absent. `compare_since`
+  examines the union of vector/week keys and retains complete typed endpoints for published, disappeared and
+  revised observations, including changes only to quality, provisional/revised symbols or termination. Unchanged
+  rows contribute to explicit comparison counts. A vector's support must agree across releases even when its
+  reference weeks do not overlap. `revisions_since` remains the observed-count-only projection, with signed
+  differences across the full `u64` range; both original batches remain untouched.
   `statcan-read --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]` validates the whole
   input before emitting sorted internal JSONL. Day 45 is current; later dates produce `Stale` with read exit 4,
   while gate-eligible use refuses 234/exit 6 before any rows. Changed cube identity refuses 250; it cannot mutate
@@ -168,8 +172,16 @@
   capture date refuses `234`. Cube coverage remains current through day 45 and stale thereafter (read exit 4);
   gate-eligible stale use refuses `234`/exit 6 without partial observation output. Reads do not rewrite manifest
   freshness. `statcan-revisions --root DIR --sources REGISTRY --from DIGEST --to DIGEST` requires increasing
-  capture and source-release clocks and unchanged series support. It emits signed differences only for observed
-  pairs, preserving confidentiality, missingness and absent weeks outside arithmetic. Captures, replays and
+  capture and source-release clocks and unchanged series support. Its deterministic JSONL reports every source
+  change with complete before/after observations and explicit published/disappeared/revised kinds. The header
+  includes compared/unchanged/emitted counts, both manifest identities, capture/release/coverage clocks, original
+  source and metadata digests, lineage, normalized interpretation, terms and declared population vintage. These
+  fields derive exclusively from authenticated retained inputs. Existing numeric `before`, `after` and signed
+  string `delta` fields remain available; valueless endpoints and non-observed comparisons use `null`. A changed
+  quality/symbol/termination flag on an otherwise equal observed count has delta `"0"`; new or disappeared counts,
+  confidentiality, missingness, unreliability and rounded zero never become arithmetic inputs. The existing
+  `statcan_revisions` library API retains its observed-count-only behavior, while `statcan_revision_report`
+  exposes the complete comparison and both authenticated captures. Captures, replays and
   comparisons create no witnesses, forecast registrations, forecast resolutions or scoreable epochs; live batch
   and GATE-TAPE-01 completion claims remain separate.
 - **Other crossings:** EDGAR document extraction, Parquet/GeoParquet, routing and full lineage

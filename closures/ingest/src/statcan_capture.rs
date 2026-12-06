@@ -28,7 +28,8 @@ use crate::snapshot::{
     read_manifest_with_staleness_check, validate_manifest_semantics,
 };
 use crate::statcan::{
-    MAX_CSV_BYTES, MAX_METADATA_BYTES, StatCanBatch, StatCanMetadata, StatCanRevision,
+    MAX_CSV_BYTES, MAX_METADATA_BYTES, StatCanBatch, StatCanComparison, StatCanMetadata,
+    StatCanRevision,
 };
 
 const SOURCE_ID: &str = "1.22";
@@ -98,6 +99,15 @@ pub struct StatCanCaptureReceipt {
 pub struct VerifiedStatCanCapture {
     pub manifest: SourceManifest,
     pub batch: StatCanBatch,
+}
+
+/// Complete changes with both authenticated captures retained as provenance.
+/// This is a descriptive read, not a witnessed release or forecast resolution.
+#[derive(Clone, Debug)]
+pub struct StatCanRevisionReport {
+    pub from: VerifiedStatCanCapture,
+    pub to: VerifiedStatCanCapture,
+    pub comparison: StatCanComparison,
 }
 
 fn reject_symlinks(path: &Path) -> Result<(), SnapshotRefusal> {
@@ -609,11 +619,25 @@ pub fn statcan_revisions(
     from: Digest32,
     to: Digest32,
 ) -> Result<Vec<StatCanRevision>, SnapshotRefusal> {
+    Ok(statcan_revision_report(root, sources_path, from, to)?
+        .comparison
+        .observed_revisions())
+}
+
+/// Compare all source-state changes, including published and disappeared weeks,
+/// with exact source support and original input provenance. Every retained
+/// native capture is authenticated before any part of the report is returned.
+pub fn statcan_revision_report(
+    root: &Path,
+    sources_path: &Path,
+    from: Digest32,
+    to: Digest32,
+) -> Result<StatCanRevisionReport, SnapshotRefusal> {
     let current = catalog(&read(sources_path, MAX_REGISTRY_BYTES)?)?;
     let store = open_store(root, false)?;
     let _admission = store.lock_admission()?;
     let records = history(&store)?;
-    let verified = verify_history(
+    let mut verified = verify_history(
         &store,
         &current,
         &records,
@@ -621,12 +645,44 @@ pub fn statcan_revisions(
         None,
         0,
     )?;
-    let old = verified.get(&from).ok_or_else(corrupt)?;
-    let new = verified.get(&to).ok_or_else(corrupt)?;
+    let old = verified.remove(&from).ok_or_else(corrupt)?;
+    let new = verified.remove(&to).ok_or_else(corrupt)?;
     if new.manifest.fetched <= old.manifest.fetched {
         return Err(corrupt());
     }
-    new.batch.revisions_since(&old.batch)
+    let comparison = new.batch.compare_since(&old.batch)?;
+    Ok(StatCanRevisionReport {
+        from: old,
+        to: new,
+        comparison,
+    })
+}
+
+fn revision_provenance(capture: &VerifiedStatCanCapture) -> String {
+    let manifest = &capture.manifest;
+    let metadata = &capture.batch.metadata;
+    let mut out = format!(
+        "{{\"fetched_at_micros\":{},\"cube_start\":\"{}\",\"cube_end\":\"{}\",\"release_at_micros\":{},\"source_digest\":\"{}\",\"metadata_digest\":\"{}\",\"interpretation_digest\":\"{}\",\"normalized_digest\":\"{}\",\"terms_sha256\":\"{}\",\"observation_count\":{},\"data_vintage\":",
+        manifest.fetched.as_micros(),
+        metadata.cube_start,
+        metadata.cube_end,
+        metadata.release_at.as_micros(),
+        capture.batch.source_digest,
+        metadata.content_digest,
+        manifest.rights.lineage,
+        capture.batch.canonical_digest(),
+        manifest.terms_sha256,
+        capture.batch.observations().len(),
+    );
+    push_json_str(&mut out, &manifest.data_vintage);
+    out.push_str(",\"population_vintage\":");
+    if let Some(vintage) = &manifest.pop_vintage {
+        push_json_str(&mut out, vintage);
+    } else {
+        out.push_str("null");
+    }
+    out.push('}');
+    out
 }
 
 fn options<'a>(
@@ -767,23 +823,31 @@ pub fn run_revisions_cli(args: &[String]) -> i32 {
     print_result((|| {
         let from = Digest32::from_hex(opts["--from"]).map_err(|_| corrupt())?;
         let to = Digest32::from_hex(opts["--to"]).map_err(|_| corrupt())?;
-        let changes = statcan_revisions(
+        let report = statcan_revision_report(
             Path::new(opts["--root"]),
             Path::new(opts["--sources"]),
             from,
             to,
         )?;
+        let observed_revision_count = report
+            .comparison
+            .changes
+            .iter()
+            .filter(|change| change.delta().is_some_and(|delta| delta != 0))
+            .count();
         let mut output = format!(
-            "{{\"ok\":true,\"command\":\"statcan-revisions\",\"from_manifest\":\"{from}\",\"to_manifest\":\"{to}\",\"witnessed\":false,\"observation_count\":{}}}\n",
-            changes.len(),
+            "{{\"ok\":true,\"command\":\"statcan-revisions\",\"from_manifest\":\"{from}\",\"to_manifest\":\"{to}\",\"witnessed\":false,\"source_id\":\"{SOURCE_ID}\",\"product_id\":{},\"domain\":\"{DOMAIN}\",\"observation_count\":{},\"compared_observation_count\":{},\"unchanged_observation_count\":{},\"observed_revision_count\":{},\"from_capture\":{},\"to_capture\":{}}}\n",
+            crate::statcan::PRODUCT_ID,
+            report.comparison.changes.len(),
+            report.comparison.compared_observation_count,
+            report.comparison.unchanged_observation_count,
+            observed_revision_count,
+            revision_provenance(&report.from),
+            revision_provenance(&report.to),
         );
-        for change in changes {
-            output.push_str("{\"vector\":");
-            push_json_str(&mut output, &change.vector);
-            output.push_str(&format!(
-                ",\"reference_date\":\"{}\",\"before\":{},\"after\":{},\"delta\":\"{}\"}}\n",
-                change.reference_date, change.before, change.after, change.delta,
-            ));
+        for change in report.comparison.changes {
+            output.push_str(&change.to_json_line());
+            output.push('\n');
         }
         Ok((output.into_bytes(), 0))
     })())

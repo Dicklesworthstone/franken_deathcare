@@ -357,6 +357,22 @@ pub struct StatCanObservation {
 }
 
 impl StatCanObservation {
+    fn same_support(&self, other: &Self) -> bool {
+        (
+            &self.geography,
+            &self.dguid,
+            &self.age_group,
+            &self.sex,
+            &self.coordinate,
+        ) == (
+            &other.geography,
+            &other.dguid,
+            &other.age_group,
+            &other.sex,
+            &other.coordinate,
+        )
+    }
+
     /// Stable internal read representation, not a public-release authorization.
     #[must_use]
     pub fn to_json_line(&self) -> String {
@@ -654,12 +670,11 @@ impl StatCanBatch {
         Digest32::blake3(&bytes)
     }
 
-    /// Signed observed revisions only. Missing/confidential cells never become
-    /// an arithmetic input; both original batches remain untouched.
-    pub fn revisions_since(
-        &self,
-        previous: &Self,
-    ) -> Result<Vec<StatCanRevision>, SnapshotRefusal> {
+    /// Compare the union of source vector/week keys. Published and disappeared
+    /// rows remain distinct from explicit missingness, and every changed source
+    /// value, quality, revision symbol or termination indicator is retained.
+    /// Unchanged rows contribute to the counts but are not repeated in changes.
+    pub fn compare_since(&self, previous: &Self) -> Result<StatCanComparison, SnapshotRefusal> {
         self.metadata.validate()?;
         previous.metadata.validate()?;
         if self.metadata.release_at <= previous.metadata.release_at {
@@ -667,42 +682,69 @@ impl StatCanBatch {
                 "StatCan revision comparison requires a later release",
             ));
         }
-        let mut revisions = Vec::new();
-        for (key, current) in &self.observations {
-            let Some(old) = previous.observations.get(key) else {
-                continue;
-            };
-            if (
-                current.geography.as_str(),
-                current.dguid.as_str(),
-                current.age_group.as_str(),
-                current.sex.as_str(),
-                current.coordinate.as_str(),
-            ) != (
-                old.geography.as_str(),
-                old.dguid.as_str(),
-                old.age_group.as_str(),
-                old.sex.as_str(),
-                old.coordinate.as_str(),
-            ) {
+        // A vector's support must agree even when its reference weeks do not
+        // overlap. Otherwise a changed series could appear as an innocent pair
+        // of disappeared/published weeks and escape the comparison boundary.
+        let old_series: BTreeMap<_, _> = previous
+            .observations
+            .values()
+            .map(|observation| (observation.vector.as_str(), observation))
+            .collect();
+        for current in self.observations.values() {
+            if old_series
+                .get(current.vector.as_str())
+                .is_some_and(|old| !current.same_support(old))
+            {
                 return Err(invalid(
                     "StatCan revision cannot compare changed series support",
                 ));
             }
-            if let (StatCanValue::Observed(before), StatCanValue::Observed(after)) =
-                (old.value, current.value)
-                && before != after
-            {
-                revisions.push(StatCanRevision {
-                    vector: key.0.clone(),
-                    reference_date: key.1,
-                    before,
-                    after,
-                    delta: i128::from(after) - i128::from(before),
-                });
+        }
+        let keys: BTreeSet<_> = previous
+            .observations
+            .keys()
+            .chain(self.observations.keys())
+            .collect();
+        let mut comparison = StatCanComparison {
+            compared_observation_count: keys.len(),
+            unchanged_observation_count: 0,
+            changes: Vec::new(),
+        };
+        for key in keys {
+            match (previous.observations.get(key), self.observations.get(key)) {
+                (Some(before), Some(after)) if before == after => {
+                    comparison.unchanged_observation_count += 1;
+                }
+                (Some(before), Some(after)) => {
+                    comparison.changes.push(StatCanChange::Revised {
+                        before: Box::new(before.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                }
+                (None, Some(after)) => {
+                    comparison.changes.push(StatCanChange::Published {
+                        after: Box::new(after.clone()),
+                    });
+                }
+                (Some(before), None) => {
+                    comparison.changes.push(StatCanChange::Disappeared {
+                        before: Box::new(before.clone()),
+                    });
+                }
+                (None, None) => unreachable!("comparison keys come from the source union"),
             }
         }
-        Ok(revisions)
+        Ok(comparison)
+    }
+
+    /// Signed observed revisions only, retained for numeric-only callers.
+    /// Use `compare_since` for publication, disappearance and source-state
+    /// changes. Missing/confidential cells never become arithmetic inputs.
+    pub fn revisions_since(
+        &self,
+        previous: &Self,
+    ) -> Result<Vec<StatCanRevision>, SnapshotRefusal> {
+        Ok(self.compare_since(previous)?.observed_revisions())
     }
 
     /// Emit internal native-batch reads after all rows and the source clock
@@ -741,6 +783,128 @@ impl StatCanBatch {
                 .map_err(|_| invalid("cannot write StatCan observation output"))?;
         }
         Ok(exit)
+    }
+}
+
+/// Complete source changes, ordered by vector and reference week. The counts
+/// cover the full union, including observations whose source state is unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatCanComparison {
+    pub compared_observation_count: usize,
+    pub unchanged_observation_count: usize,
+    pub changes: Vec<StatCanChange>,
+}
+
+impl StatCanComparison {
+    /// Numeric revisions are a projection of the complete comparison, never an
+    /// imputation of disappeared, published, withheld or rounded observations.
+    #[must_use]
+    pub fn observed_revisions(&self) -> Vec<StatCanRevision> {
+        self.changes
+            .iter()
+            .filter_map(|change| match change {
+                StatCanChange::Revised { before, after } => match (before.value, after.value) {
+                    (StatCanValue::Observed(old), StatCanValue::Observed(new)) if old != new => {
+                        Some(StatCanRevision {
+                            vector: after.vector.clone(),
+                            reference_date: after.reference_date,
+                            before: old,
+                            after: new,
+                            delta: i128::from(new) - i128::from(old),
+                        })
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Retained source endpoints of one changed vector/week. Absence is represented
+/// by a missing endpoint, separately from every explicit `StatCanValue` state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatCanChange {
+    Published {
+        after: Box<StatCanObservation>,
+    },
+    Disappeared {
+        before: Box<StatCanObservation>,
+    },
+    Revised {
+        before: Box<StatCanObservation>,
+        after: Box<StatCanObservation>,
+    },
+}
+
+impl StatCanChange {
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Published { .. } => "published",
+            Self::Disappeared { .. } => "disappeared",
+            Self::Revised { .. } => "revised",
+        }
+    }
+
+    #[must_use]
+    pub fn before(&self) -> Option<&StatCanObservation> {
+        match self {
+            Self::Published { .. } => None,
+            Self::Disappeared { before } | Self::Revised { before, .. } => Some(before),
+        }
+    }
+
+    #[must_use]
+    pub fn after(&self) -> Option<&StatCanObservation> {
+        match self {
+            Self::Disappeared { .. } => None,
+            Self::Published { after } | Self::Revised { after, .. } => Some(after),
+        }
+    }
+
+    /// A quality-only revision of an observed count has a zero delta. No other
+    /// state, including rounded zero or a newly published count, supplies one.
+    #[must_use]
+    pub fn delta(&self) -> Option<i128> {
+        match self {
+            Self::Revised { before, after } => match (before.value, after.value) {
+                (StatCanValue::Observed(old), StatCanValue::Observed(new)) => {
+                    Some(i128::from(new) - i128::from(old))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Internal comparison output. The historic numeric fields are retained;
+    /// typed endpoints distinguish withheld values from absent source rows.
+    #[must_use]
+    pub fn to_json_line(&self) -> String {
+        let observation = match self {
+            Self::Published { after } | Self::Revised { after, .. } => after,
+            Self::Disappeared { before } => before,
+        };
+        let count = |endpoint: Option<&StatCanObservation>| match endpoint.map(|v| v.value) {
+            Some(StatCanValue::Observed(value)) => value.to_string(),
+            _ => "null".into(),
+        };
+        let endpoint = |value: Option<&StatCanObservation>| {
+            value.map_or_else(|| "null".into(), StatCanObservation::to_json_line)
+        };
+        format!(
+            "{{\"type\":\"statcan-revision\",\"kind\":\"{}\",\"vector\":{},\"reference_date\":\"{}\",\"before\":{},\"after\":{},\"delta\":{},\"before_observation\":{},\"after_observation\":{}}}",
+            self.kind(),
+            json_string(&observation.vector),
+            observation.reference_date,
+            count(self.before()),
+            count(self.after()),
+            self.delta()
+                .map_or_else(|| "null".into(), |value| json_string(&value.to_string())),
+            endpoint(self.before()),
+            endpoint(self.after()),
+        )
     }
 }
 
@@ -1117,6 +1281,189 @@ mod tests {
         )
         .unwrap();
         assert!(wrong_support.revisions_since(&old).is_err());
+    }
+
+    #[test]
+    fn complete_comparison_retains_source_states_absence_and_non_numeric_changes() {
+        let before_rows = [
+            row("2026-04-25", 1, "15", "", ""),
+            row("2026-05-02", 1, "20", "", "p"),
+            row("2026-05-02", 2, "", "x", ""),
+            row("2026-05-02", 3, "13", "", ""),
+            row("2026-05-02", 4, "", "..", ""),
+            row("2026-05-02", 5, "", "F", ""),
+            row("2026-05-02", 6, "", "...", ""),
+            row("2026-05-02", 7, "0", "E", "p"),
+            row("2026-05-02", 8, "7", "", ""),
+            row("2026-05-02", 9, "", "x", ""),
+        ];
+        let after_rows = [
+            row("2026-05-02", 1, "12", "", "r"),
+            row("2026-05-09", 1, "10", "", "p"),
+            row("2026-05-02", 2, "25", "", ""),
+            row("2026-05-02", 3, "", "x", ""),
+            row("2026-05-02", 4, "", ".", ""),
+            row("2026-05-02", 5, "0", "0s", ""),
+            row("2026-05-02", 6, "", ".", ""),
+            row("2026-05-02", 7, "0", "A", "r").replace(",r,,0", ",r,t,0"),
+            row("2026-05-02", 9, "", "x", ""),
+            row("2026-05-02", 10, "", "..", ""),
+        ];
+        let later =
+            StatCanMetadata::parse(metadata_json("2026-05-09", "2026-05-10T08:30").as_bytes())
+                .unwrap();
+        let before = StatCanBatch::parse(metadata(), &csv(&before_rows)).unwrap();
+        let after = StatCanBatch::parse(later.clone(), &csv(&after_rows)).unwrap();
+        let digests = (before.canonical_digest(), after.canonical_digest());
+        let report = after.compare_since(&before).unwrap();
+        assert_eq!(report.compared_observation_count, 12);
+        assert_eq!(report.unchanged_observation_count, 1);
+        assert_eq!(report.changes.len(), 11);
+        assert_eq!(
+            report.observed_revisions(),
+            after.revisions_since(&before).unwrap()
+        );
+        assert_eq!(report.observed_revisions().len(), 1);
+        let date = parse_date("2026-05-02").unwrap();
+        let find = |vector: &str, date| {
+            report
+                .changes
+                .iter()
+                .find(|change| {
+                    let endpoint = change.after().or_else(|| change.before()).unwrap();
+                    endpoint.vector == vector && endpoint.reference_date == date
+                })
+                .unwrap()
+        };
+        for (vector, old, new, delta) in [
+            (
+                "v1",
+                StatCanValue::Observed(20),
+                StatCanValue::Observed(12),
+                Some(-8),
+            ),
+            (
+                "v2",
+                StatCanValue::Suppressed,
+                StatCanValue::Observed(25),
+                None,
+            ),
+            (
+                "v3",
+                StatCanValue::Observed(13),
+                StatCanValue::Suppressed,
+                None,
+            ),
+            (
+                "v4",
+                StatCanValue::MissingPeriod,
+                StatCanValue::NotAvailable,
+                None,
+            ),
+            (
+                "v5",
+                StatCanValue::TooUnreliable,
+                StatCanValue::RoundedZero,
+                None,
+            ),
+            (
+                "v6",
+                StatCanValue::NotApplicable,
+                StatCanValue::NotAvailable,
+                None,
+            ),
+            (
+                "v7",
+                StatCanValue::Observed(0),
+                StatCanValue::Observed(0),
+                Some(0),
+            ),
+        ] {
+            let change = find(vector, date);
+            assert_eq!(change.kind(), "revised");
+            assert_eq!(change.before().unwrap().value, old);
+            assert_eq!(change.after().unwrap().value, new);
+            assert_eq!(change.delta(), delta);
+            assert!(parse_json(&change.to_json_line()).is_ok());
+        }
+        let quality = find("v7", date);
+        assert_eq!(quality.before().unwrap().quality, "E");
+        assert_eq!(quality.after().unwrap().quality, "A");
+        assert_eq!(quality.before().unwrap().symbol, "p");
+        assert_eq!(quality.after().unwrap().symbol, "r");
+        assert!(!quality.before().unwrap().terminated);
+        assert!(quality.after().unwrap().terminated);
+        for (vector, date, kind) in [
+            ("v1", parse_date("2026-04-25").unwrap(), "disappeared"),
+            ("v1", parse_date("2026-05-09").unwrap(), "published"),
+            ("v8", date, "disappeared"),
+            ("v10", date, "published"),
+        ] {
+            let change = find(vector, date);
+            assert_eq!(change.kind(), kind);
+            assert_eq!(change.delta(), None);
+            assert_eq!(change.before().is_none(), kind == "published");
+            assert_eq!(change.after().is_none(), kind == "disappeared");
+        }
+        let keys: Vec<_> = report
+            .changes
+            .iter()
+            .map(|change| {
+                let endpoint = change.after().or_else(|| change.before()).unwrap();
+                (endpoint.vector.as_str(), endpoint.reference_date)
+            })
+            .collect();
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+        let mut reversed_before = before_rows;
+        reversed_before.reverse();
+        let mut reversed_after = after_rows;
+        reversed_after.reverse();
+        assert_eq!(
+            StatCanBatch::parse(later, &csv(&reversed_after))
+                .unwrap()
+                .compare_since(&StatCanBatch::parse(metadata(), &csv(&reversed_before)).unwrap())
+                .unwrap(),
+            report
+        );
+        assert_eq!(
+            (before.canonical_digest(), after.canonical_digest()),
+            digests
+        );
+    }
+
+    #[test]
+    fn comparisons_preserve_full_signed_count_range_and_reject_disjoint_support_rebinding() {
+        let before = StatCanBatch::parse(
+            metadata(),
+            &csv(&[
+                row("2026-05-02", 1, &u64::MAX.to_string(), "", ""),
+                row("2026-05-02", 2, "0", "", ""),
+            ]),
+        )
+        .unwrap();
+        let later =
+            StatCanMetadata::parse(metadata_json("2026-05-09", "2026-05-10T08:30").as_bytes())
+                .unwrap();
+        let after = StatCanBatch::parse(
+            later.clone(),
+            &csv(&[
+                row("2026-05-02", 1, "0", "", ""),
+                row("2026-05-02", 2, &u64::MAX.to_string(), "", ""),
+            ]),
+        )
+        .unwrap();
+        let revisions = after.revisions_since(&before).unwrap();
+        assert_eq!(revisions[0].delta, -i128::from(u64::MAX));
+        assert_eq!(revisions[1].delta, i128::from(u64::MAX));
+        let changed_support = StatCanBatch::parse(
+            later,
+            &csv(&[row("2026-05-09", 1, "0", "", "").replace("Ontario", "Quebec")]),
+        )
+        .unwrap();
+        assert_eq!(
+            changed_support.compare_since(&before).unwrap_err().code_num,
+            251
+        );
     }
 
     #[test]

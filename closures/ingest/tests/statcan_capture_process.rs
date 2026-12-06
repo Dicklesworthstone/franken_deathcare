@@ -1,6 +1,7 @@
 //! Native Canadian captures through the executable, using labelled synthetic
 //! publisher-shaped input. No test capture is a witnessed release or forecast.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -12,9 +13,9 @@ use fdcare_core::rights::{
     FreshnessState, InputRole, LicenceLane, LicenceObligation, LineageNode, OdblClass,
 };
 use fdcare_core::time::CivilDate;
-use fdcare_ingest::snapshot::{SnapshotStore, SourceManifest};
+use fdcare_ingest::snapshot::{JsonValue, SnapshotStore, SourceManifest, parse_json};
 use fdcare_ingest::statcan::{StatCanMetadata, StatCanValue};
-use fdcare_ingest::statcan_capture::read_statcan_capture;
+use fdcare_ingest::statcan_capture::{read_statcan_capture, statcan_revisions};
 
 const TERMS: &[u8] = b"Synthetic Canadian open-data attribution terms; not a live source witness.";
 const HEADER: &str = "REF_DATE,GEO,DGUID,Age group,Sex,UOM,UOM_ID,SCALAR_FACTOR,SCALAR_ID,VECTOR,COORDINATE,VALUE,STATUS,SYMBOL,TERMINATED,DECIMALS\n";
@@ -308,6 +309,183 @@ fn capture_preserves_all_original_inputs_and_reopens_signed_revisions() {
         ),
         "FDCARE-REF-251",
     );
+}
+
+#[test]
+fn revision_report_exposes_full_source_changes_and_both_capture_provenances() {
+    let dir = fixture("complete-revisions");
+    let row = |date, vector, value: &str, status: &str, symbol: &str, terminated: &str| {
+        format!(
+            "{date},Ontario,2021A000235,All ages,Both sexes,Number,223,units,0,v{vector},1.1.{vector},{value},{status},{symbol},{terminated},0\n"
+        )
+    };
+    let (first_meta, data) = inputs(&dir, 1, "12");
+    let first_data = format!(
+        "{}{}{}{}",
+        String::from_utf8(data).unwrap(),
+        row(day(-52), 1, "4", "", "", ""),
+        row(day(-45), 6, "17", "E", "p", ""),
+        row(day(-45), 7, "31", "", "", ""),
+    );
+    fs::write(dir.join("table.csv"), &first_data).unwrap();
+    assert_success(&capture(&dir, "first"));
+    let (metadata, data) = inputs(&dir, 9, "11");
+    let second_meta = String::from_utf8(metadata).unwrap().replace(
+        &format!("\"cubeEndDate\":\"{}\"", day(-45)),
+        &format!("\"cubeEndDate\":\"{}\"", day(-38)),
+    );
+    let second_data = format!(
+        "{}{}{}{}",
+        String::from_utf8(data)
+            .unwrap()
+            .replace(",v2,1.1.2,,x,", ",v2,1.1.2,25,,")
+            .replace(",v4,1.1.4,0,,", ",v4,1.1.4,,x,")
+            .replace(",v5,1.1.5,,F,", ",v5,1.1.5,0,0s,"),
+        row(day(-45), 6, "17", "A", "r", "t"),
+        row(day(-45), 8, "", "..", "", ""),
+        row(day(-38), 1, "18", "", "p", ""),
+    );
+    fs::write(dir.join("metadata.json"), &second_meta).unwrap();
+    fs::write(dir.join("table.csv"), &second_data).unwrap();
+    assert_success(&capture(&dir, "second"));
+    let records = manifests(&dir);
+    let from = records[0].canonical_digest();
+    let to = records[1].canonical_digest();
+    let store = SnapshotStore::open(dir.join("store")).unwrap();
+    let history = fs::read(store.history_log_path()).unwrap();
+    let output = revisions(&dir, from, to, "complete");
+    assert_success(&output);
+    let rows: Vec<_> = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| parse_json(line).unwrap())
+        .collect();
+    let header = rows[0].as_object().unwrap();
+    assert_eq!(header["source_id"].as_str(), Some("1.22"));
+    assert_eq!(header["witnessed"], JsonValue::Bool(false));
+    assert_eq!(header["observation_count"].as_i64(), Some(9));
+    assert_eq!(header["compared_observation_count"].as_i64(), Some(10));
+    assert_eq!(header["unchanged_observation_count"].as_i64(), Some(1));
+    assert_eq!(header["observed_revision_count"].as_i64(), Some(1));
+    assert_eq!(rows.len(), 10);
+    for (key, manifest, metadata, data) in [
+        (
+            "from_capture",
+            &records[0],
+            first_meta.as_slice(),
+            first_data.as_bytes(),
+        ),
+        (
+            "to_capture",
+            &records[1],
+            second_meta.as_bytes(),
+            second_data.as_bytes(),
+        ),
+    ] {
+        let provenance = header[key].as_object().unwrap();
+        assert_eq!(
+            provenance["fetched_at_micros"].as_i64(),
+            Some(manifest.fetched.as_micros())
+        );
+        assert_eq!(
+            provenance["release_at_micros"].as_i64(),
+            Some(
+                StatCanMetadata::parse(metadata)
+                    .unwrap()
+                    .release_at
+                    .as_micros()
+            )
+        );
+        for (field, digest) in [
+            ("source_digest", Digest32::blake3(data)),
+            ("metadata_digest", Digest32::blake3(metadata)),
+            ("interpretation_digest", manifest.rights.lineage),
+        ] {
+            assert_eq!(provenance[field].as_str(), Some(digest.to_hex().as_str()));
+        }
+        assert_eq!(provenance["observation_count"].as_i64(), Some(8));
+        assert_eq!(
+            provenance["data_vintage"].as_str(),
+            Some(manifest.data_vintage.as_str())
+        );
+        assert_eq!(
+            provenance["terms_sha256"].as_str(),
+            Some(Sha256::digest(TERMS).to_hex().as_str())
+        );
+    }
+    let changes: BTreeMap<_, _> = rows[1..]
+        .iter()
+        .map(|value| {
+            let object = value.as_object().unwrap();
+            (
+                (
+                    object["vector"].as_str().unwrap(),
+                    object["reference_date"].as_str().unwrap(),
+                ),
+                object,
+            )
+        })
+        .collect();
+    let date = day(-45).to_string();
+    let change = |vector| changes[&(vector, date.as_str())];
+    assert_eq!(change("v1")["delta"].as_str(), Some("-1"));
+    assert_eq!(change("v2")["before"], JsonValue::Null);
+    assert_eq!(change("v2")["after"].as_i64(), Some(25));
+    assert_eq!(change("v4")["before"].as_i64(), Some(0));
+    assert_eq!(change("v4")["after"], JsonValue::Null);
+    for (vector, before, after) in [
+        ("v2", "suppressed", "observed"),
+        ("v4", "observed", "suppressed"),
+        ("v5", "too-unreliable", "rounded-zero"),
+    ] {
+        assert_eq!(change(vector)["delta"], JsonValue::Null);
+        assert_eq!(
+            change(vector)["before_observation"].as_object().unwrap()["status"].as_str(),
+            Some(before)
+        );
+        assert_eq!(
+            change(vector)["after_observation"].as_object().unwrap()["status"].as_str(),
+            Some(after)
+        );
+    }
+    assert_eq!(change("v5")["after"], JsonValue::Null);
+    assert_eq!(change("v6")["delta"].as_str(), Some("0"));
+    let revised = change("v6")["after_observation"].as_object().unwrap();
+    for (field, value) in [
+        ("geography", "Ontario"),
+        ("dguid", "2021A000235"),
+        ("age_group", "All ages"),
+        ("sex", "Both sexes"),
+        ("coordinate", "1.1.6"),
+        ("quality", "A"),
+        ("symbol", "r"),
+    ] {
+        assert_eq!(revised[field].as_str(), Some(value));
+    }
+    assert_eq!(revised["terminated"], JsonValue::Bool(true));
+    for (vector, date, kind) in [
+        ("v1", day(-52), "disappeared"),
+        ("v1", day(-38), "published"),
+        ("v7", day(-45), "disappeared"),
+        ("v8", day(-45), "published"),
+    ] {
+        let observation = changes[&(vector, date.to_string().as_str())];
+        assert_eq!(observation["kind"].as_str(), Some(kind));
+        assert_eq!(observation["delta"], JsonValue::Null);
+        let absent = if kind == "published" {
+            "before_observation"
+        } else {
+            "after_observation"
+        };
+        assert_eq!(observation[absent], JsonValue::Null);
+    }
+    assert!(!changes.contains_key(&("v3", date.as_str())));
+    let numeric =
+        statcan_revisions(&dir.join("store"), &dir.join("sources.toml"), from, to).unwrap();
+    assert_eq!(numeric.len(), 1);
+    assert_eq!(numeric[0].delta, -1);
+    assert_eq!(revisions(&dir, from, to, "repeat").stdout, output.stdout);
+    assert_eq!(fs::read(store.history_log_path()).unwrap(), history);
 }
 
 #[test]
