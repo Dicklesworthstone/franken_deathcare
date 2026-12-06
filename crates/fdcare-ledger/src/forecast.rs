@@ -3060,8 +3060,9 @@ pub struct ForecastRegistry {
     head: Option<(u64, Digest32)>,
     registration_order: Vec<(u64, ForecastId)>,
     forecasts_by_id: BTreeMap<ForecastId, CommittedForecast>,
-    /// Idempotency & immutability key: `(question, slot, author)` -> `ForecastId`.
-    by_qsa: BTreeMap<(QuestionId, SlotId, Principal), ForecastId>,
+    /// Committed history per `(question, slot, author)`, original first. Secondary
+    /// views append without replacing the original or changing its score.
+    by_qsa: BTreeMap<(QuestionId, SlotId, Principal), Vec<ForecastId>>,
     /// Declared test regime per `(question, lane)` to detect mixed regimes (`227`).
     study_regime: BTreeMap<(QuestionId, LaneId), TestRegime>,
     /// Registered baseline names per `(question, lane)` to check `222 BaselineMissing`.
@@ -3109,11 +3110,57 @@ impl ForecastRegistry {
         self.world
     }
 
+    /// Validate continuity for a new record sharing an already occupied slot. Only explicitly
+    /// descriptive views may follow its frozen original; changing the question's
+    /// resolver, scoring domain or study contract requires another slot. This is
+    /// also usable for read-only previews; registration repeats it under its writer.
+    pub fn validate_slot_successor(&self, record: &ForecastRecord) -> Result<(), ForecastRefusal> {
+        let Some(original) = self.get_by_slot(&record.question, &record.slot, &record.author)
+        else {
+            // Existing FMT-FCST-1 histories may contain a standalone secondary view.
+            return Ok(());
+        };
+        let mut frozen_context = record.clone();
+        frozen_context.purpose = original.record.purpose.clone();
+        frozen_context.distribution = original.record.distribution.clone();
+        frozen_context.registered_at = original.record.registered_at;
+        frozen_context.code_digest = original.record.code_digest;
+        let same_domain = match (&original.record.distribution, &record.distribution) {
+            (
+                ForecastDistribution::Categorical { probs_ppm: a },
+                ForecastDistribution::Categorical { probs_ppm: b },
+            ) => a.len() == b.len(),
+            (
+                ForecastDistribution::Quantiles { pairs: a },
+                ForecastDistribution::Quantiles { pairs: b },
+            ) => a.iter().map(|p| p.0).eq(b.iter().map(|p| p.0)),
+            (
+                ForecastDistribution::Interval { level_bps: a, .. },
+                ForecastDistribution::Interval { level_bps: b, .. },
+            ) => a == b,
+            (ForecastDistribution::Normal { .. }, ForecastDistribution::Normal { .. }) => true,
+            _ => false,
+        };
+        if record.purpose != ForecastPurpose::ProspectiveSecondaryView
+            || record.registered_at < original.recorded_upper
+            || frozen_context != original.record
+            || !same_domain
+        {
+            return Err(ForecastRefusal::ForecastAmendmentForbidden {
+                question: record.question.as_str().into(),
+                forecast_id: original.forecast_id.as_str().into(),
+                detail: "the original slot is frozen; append an explicitly non-primary view with the same resolver, scoring and study context".into(),
+            });
+        }
+        Ok(())
+    }
+
     /// Register a forecast on `CELL-FCST` (`FMT-FCST-1` + `RecordKind::Registration` + optional
     /// `RecordKind::Witness`), enforcing:
     ///
-    /// - Idempotent exact retry by `(question, slot, author)` (returns original `ForecastId`).
-    /// - Editing/amending an existing `(question, slot, author)` refuses `230` (exit `6`).
+    /// - Idempotent exact retry by content id, including any earlier secondary view.
+    /// - A changed primary on an existing `(question, slot, author)` refuses `230` (exit `6`).
+    /// - Explicit secondary views append to the same slot without replacing its original.
     /// - `NullContract` validation (`247`, exit `3`).
     /// - `ScoringRule::Log { min_mass }` validation without clipping (`228`, exit `3`).
     /// - `ProspectivePrimary` requires registered baselines (`222`, exit `3`) and strict pre-cutoff
@@ -3204,49 +3251,30 @@ impl ForecastRegistry {
         let content_digest = record.content_digest()?;
         let forecast_id = record.forecast_id()?;
 
-        // 3. Idempotent exact retry vs forbidden amendment (`230`) on `(question, slot, author)`.
-        let qsa_key = (
-            record.question.clone(),
-            record.slot.clone(),
-            record.author.clone(),
-        );
-        if let Some(existing_fid) = self.by_qsa.get(&qsa_key) {
-            if *existing_fid == forecast_id {
-                let existing = self
-                    .forecasts_by_id
-                    .get(existing_fid)
-                    .expect("forecast index invariant")
-                    .clone();
-                sink.emit(LedgerTraceEvent {
-                    event: "forecast_register_idempotent_hit",
-                    world: self.world,
-                    cell: CellId::Forecast,
-                    epoch: writer.epoch(),
-                    seq: Some(existing.reg_seq),
-                    digest: Some(existing.content_digest),
-                    body: Some(existing.reg_record_digest),
-                    refusal_code: None,
-                    exit_code: None,
-                    detail: format!(
-                        "forecast_id={} question={} slot={} author={}",
-                        existing.forecast_id.as_str(),
-                        record.question,
-                        record.slot,
-                        record.author.canonical_label()
-                    ),
-                });
-                return Ok(existing);
-            }
-            let err = ForecastRefusal::ForecastAmendmentForbidden {
-                question: record.question.as_str().to_string(),
-                forecast_id: existing_fid.as_str().to_string(),
+        // 3. Exact retries may name the original or any historical secondary view.
+        // The slot index remains frozen; it is never the latest-view index.
+        if let Some(existing) = self.forecasts_by_id.get(&forecast_id).cloned() {
+            sink.emit(LedgerTraceEvent {
+                event: "forecast_register_idempotent_hit",
+                world: self.world,
+                cell: CellId::Forecast,
+                epoch: writer.epoch(),
+                seq: Some(existing.reg_seq),
+                digest: Some(existing.content_digest),
+                body: Some(existing.reg_record_digest),
+                refusal_code: None,
+                exit_code: None,
                 detail: format!(
-                    "cannot amend or overwrite registered forecast for ({}, {}, {}); register a separate record instead",
+                    "forecast_id={} question={} slot={} author={}",
+                    existing.forecast_id.as_str(),
                     record.question,
                     record.slot,
                     record.author.canonical_label()
                 ),
-            };
+            });
+            return Ok(existing);
+        }
+        if let Err(err) = self.validate_slot_successor(&record) {
             self.emit_fcst_refusal(sink, writer.epoch(), Some(content_digest), &err);
             return Err(err);
         }
@@ -4044,11 +4072,14 @@ impl ForecastRegistry {
             );
             if !elig.is_eligible() {
                 let err = match elig {
-                    Eligibility::Descriptive(DescriptiveReason::Unwitnessed) => {
+                    Eligibility::Descriptive(
+                        DescriptiveReason::Unwitnessed
+                        | DescriptiveReason::NonPrimaryView
+                        | DescriptiveReason::NonAccessUnattested,
+                    ) => {
                         ForecastRefusal::UnwitnessedForGate {
                             forecast_id: fid.as_str().to_string(),
-                            detail: "unwitnessed non-Sim forecast cannot enter gate scoring"
-                                .to_string(),
+                            detail: format!("descriptive forecast {elig:?} cannot enter gate scoring"),
                         }
                     }
                     Eligibility::Descriptive(DescriptiveReason::HindcastOnly { split }) => {
@@ -4164,12 +4195,14 @@ impl ForecastRegistry {
     }
 
     /// Library query (`forecast due`): return unresolved forecasts whose cutoff precedes `now`.
+    /// Descriptive secondary views are retained in history, never queued for gate resolution.
     #[must_use]
     pub fn due(&self, now: DcInstant) -> Vec<&CommittedForecast> {
         self.forecasts_by_id
             .values()
             .filter(|c| {
-                !self.outcomes_by_id.contains_key(&c.forecast_id)
+                c.record.purpose != ForecastPurpose::ProspectiveSecondaryView
+                    && !self.outcomes_by_id.contains_key(&c.forecast_id)
                     && c.record.cutoff_rule.lower_bound() <= now
             })
             .collect()
@@ -4383,6 +4416,7 @@ impl Blake3BoolExt for Blake3 {
 #[cfg(test)]
 mod tests {
     mod assessment;
+    mod secondary_views;
 
     use super::*;
     use crate::ledger::{InMemoryFaultStore, LedgerReader, NoopTraceSink, VecTraceSink};

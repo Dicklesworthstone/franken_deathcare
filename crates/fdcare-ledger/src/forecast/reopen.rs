@@ -158,12 +158,12 @@ impl ForecastRegistry {
             || payload.registered_at_us != record.registered_at.as_micros()
             || payload.availability_cutoff_lo_us != record.cutoff_rule.lower_bound().as_micros()
             || payload.amends_forecast_id.is_some()
-            || self
-                .get_by_slot(&record.question, &record.slot, &record.author)
-                .is_some()
+            || self.forecasts_by_id.contains_key(&forecast_id)
         {
             return Err(invalid(seq, "conflicting slot or registration fields"));
         }
+        self.validate_slot_successor(&record)
+            .map_err(|_| invalid(seq, "slot successor replaces the original or changes its context"))?;
         let ql = (record.question.clone(), record.lane.clone());
         if self
             .study_regime
@@ -211,14 +211,14 @@ impl ForecastRegistry {
                 .or_default()
                 .insert(baseline_name.clone());
         }
-        self.by_qsa.insert(
-            (
+        self.by_qsa
+            .entry((
                 record.question.clone(),
                 record.slot.clone(),
                 record.author.clone(),
-            ),
-            receipt.forecast_id.clone(),
-        );
+            ))
+            .or_default()
+            .push(receipt.forecast_id.clone());
         self.registration_order
             .push((receipt.reg_seq, receipt.forecast_id.clone()));
         self.forecasts_by_id
@@ -458,7 +458,8 @@ impl ForecastRegistry {
             .map(|(_, id)| &self.forecasts_by_id[id])
     }
 
-    /// Registration occupying this question, slot and author.
+    /// Frozen original registration occupying this question, slot and author.
+    /// Later secondary views never change this answer.
     #[must_use]
     pub fn get_by_slot(
         &self,
@@ -468,7 +469,23 @@ impl ForecastRegistry {
     ) -> Option<&CommittedForecast> {
         self.by_qsa
             .get(&(question.clone(), slot.clone(), author.clone()))
+            .and_then(|ids| ids.first())
             .and_then(|id| self.get(id))
+    }
+
+    /// The original and every appended view for a slot in committed sequence order.
+    /// Each view retains its own identity, assessment and recorded time.
+    pub fn registrations_for_slot(
+        &self,
+        question: &QuestionId,
+        slot: &SlotId,
+        author: &Principal,
+    ) -> impl Iterator<Item = &CommittedForecast> {
+        self.by_qsa
+            .get(&(question.clone(), slot.clone(), author.clone()))
+            .into_iter()
+            .flat_map(|ids| ids.iter())
+            .map(|id| &self.forecasts_by_id[id])
     }
 
     /// First-vintage outcome when available, otherwise the latest committed outcome. A historical non-void resolution without a

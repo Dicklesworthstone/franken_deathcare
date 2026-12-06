@@ -124,6 +124,13 @@
       `Eligibility`, five-field `LaneEvidence` and `CalibrationAssessment` (`ADR-FCST-09`), `Monitor`,
       `validate_skill_claim_wording` (`229`, `ADR-FCST-10`), `evaluate_eligibility`, `ForecastRegistry`
       persisted to `CELL-FCST` + `CELL-TAPE`, `ForecastRegistryProjectionKernel` (`Exact`), `ForecastRefusal`.
+    - A slot retains its original registration and append-only `ProspectiveSecondaryView` history.
+      `get_by_slot` always returns the original; `registrations_for_slot` returns every view in commit
+      order. `validate_slot_successor` and authenticated reopen preserve the author, slot, resolver,
+      outcome domain, cutoff, baselines and study contract (`230` on change); each view keeps its own
+      content ID and exact retries never append. Secondary views remain descriptive even after the
+      cutoff, cannot replace a primary score, and are excluded from actionable due queues. No
+      persisted format version changes, calibration claims or new inference eligibility result.
     - Registered scoring dispatch validates the entire distribution/rule combination before admission and
       again before scoring. Categorical log/Brier/ordered-unit-category CRPS use integer/fixed-point
       arithmetic; CRPS spans must cover every admitted category. Numeric interval scores and WIS reuse
