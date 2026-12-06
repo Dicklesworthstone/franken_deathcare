@@ -5749,7 +5749,6 @@ impl CommitSequencer {
             sink,
         )?;
 
-        let mut committed_entries = 0usize;
         let mut republished_writes = 0usize;
         let mut already_published_writes = 0usize;
         let mut touched_cells = BTreeSet::new();
@@ -5757,6 +5756,7 @@ impl CommitSequencer {
             touched_cells.insert(CellId::OperationJournal);
         }
 
+        let mut committed_plans = BTreeMap::new();
         for (opj_rec, _) in &opj_records {
             let env_bytes = crate::cas::read_cas_verified(
                 store,
@@ -5768,36 +5768,146 @@ impl CommitSequencer {
             if envelope.entry.decision != CommitDecision::Committed {
                 continue;
             }
-            committed_entries += 1;
-
-            for spec in &envelope.write_specs {
-                touched_cells.insert(spec.cell);
-                let target_epoch = self.resolve_cell_epoch(store, spec.cell)?;
-                let _ = recover_cell(store, self.world, spec.cell, target_epoch, sink)?;
-                let (_, existing) = verify_committed_prefix_internal(
-                    store,
-                    self.world,
-                    spec.cell,
-                    target_epoch,
-                    sink,
-                )?;
-                let already_present = existing.iter().any(|(rec, _)| {
-                    rec.body == spec.body_digest
-                        && rec.deps.contains(&(CellId::OperationJournal, opj_rec.seq))
+            if opj_rec.kind != RecordKind::ClaimCommit
+                || envelope.entry.seq != opj_rec.seq
+                || envelope.entry.writes
+                    != envelope
+                        .write_specs
+                        .iter()
+                        .map(|spec| (spec.cell, spec.body_digest))
+                        .collect::<Vec<_>>()
+            {
+                return Err(LedgerRefusal::DigestMismatch {
+                    cell: CellId::OperationJournal,
+                    detail: format!(
+                        "committed operation {} disagrees with its recovery write plan",
+                        opj_rec.seq
+                    ),
+                    quarantined: false,
                 });
+            }
+            for spec in &envelope.write_specs {
+                if spec.cell == CellId::OperationJournal {
+                    return Err(LedgerRefusal::DigestMismatch {
+                        cell: CellId::OperationJournal,
+                        detail: "recovery write plan cannot publish into CELL-OPJ".to_owned(),
+                        quarantined: false,
+                    });
+                }
+                touched_cells.insert(spec.cell);
+            }
+            committed_plans.insert(opj_rec.seq, envelope);
+        }
+
+        let matches_spec = |record: &LedgerRecord, spec: &PlannedWriteMeta, seq: u64| {
+            let mut expected_deps = spec.extra_deps.clone();
+            if !expected_deps.contains(&(CellId::OperationJournal, seq)) {
+                expected_deps.push((CellId::OperationJournal, seq));
+            }
+            record.cell == spec.cell
+                && record.body == spec.body_digest
+                && record.kind == spec.kind
+                && record.recorded == spec.recorded
+                && record.deps == expected_deps
+        };
+
+        // An operation may depend on earlier CELL-OPJ entries. Attribute a record
+        // to its unique matching write plan, not to every journal entry it cites.
+        // Decode all plans first so a later operation's publications are recognised
+        // while recovering an earlier one.
+        let mut published: BTreeMap<(u64, CellId), Vec<LedgerRecord>> = BTreeMap::new();
+        for &cell in &touched_cells {
+            if cell == CellId::OperationJournal {
+                continue;
+            }
+            let target_epoch = self.resolve_cell_epoch(store, cell)?;
+            let _ = recover_cell(store, self.world, cell, target_epoch, sink)?;
+            let (_, existing) =
+                verify_committed_prefix_internal(store, self.world, cell, target_epoch, sink)?;
+            for (record, _) in existing {
+                let journal_refs: BTreeSet<_> = record
+                    .deps
+                    .iter()
+                    .filter(|(dependency, _)| *dependency == CellId::OperationJournal)
+                    .map(|(_, seq)| *seq)
+                    .collect();
+                if journal_refs.is_empty() {
+                    continue;
+                }
+                let owners: Vec<_> = journal_refs
+                    .into_iter()
+                    .filter(|seq| {
+                        committed_plans.get(seq).is_some_and(|plan| {
+                            plan.write_specs
+                                .iter()
+                                .any(|spec| matches_spec(&record, spec, *seq))
+                        })
+                    })
+                    .collect();
+                if owners.len() != 1 {
+                    return Err(LedgerRefusal::DigestMismatch {
+                        cell,
+                        detail: format!(
+                            "publication {}#{} has no unique matching committed recovery plan",
+                            cell, record.seq
+                        ),
+                        quarantined: false,
+                    });
+                }
+                published.entry((owners[0], cell)).or_default().push(record);
+            }
+        }
+
+        // Publication identity is a planned occurrence, not a body digest. Two
+        // identical records in one cell must each be published once. Validate all
+        // existing per-cell prefixes before appending any missing suffix.
+        for (&seq, envelope) in &committed_plans {
+            let mut planned_by_cell: BTreeMap<CellId, Vec<&PlannedWriteMeta>> = BTreeMap::new();
+            for spec in &envelope.write_specs {
+                planned_by_cell.entry(spec.cell).or_default().push(spec);
+            }
+            for (&cell, specs) in &planned_by_cell {
+                let records = published.get(&(seq, cell)).map_or(&[][..], Vec::as_slice);
+                let refusal = || LedgerRefusal::DigestMismatch {
+                    cell,
+                    detail: format!(
+                        "published records do not match the ordered recovery plan for CELL-OPJ#{}",
+                        seq
+                    ),
+                    quarantined: false,
+                };
+                if records.len() > specs.len() {
+                    return Err(refusal());
+                }
+                for (record, spec) in records.iter().zip(specs) {
+                    if !matches_spec(record, spec, seq) {
+                        return Err(refusal());
+                    }
+                }
+            }
+        }
+
+        for (&seq, envelope) in &committed_plans {
+            let mut planned_occurrences = BTreeMap::<CellId, usize>::new();
+            for spec in &envelope.write_specs {
+                let occurrence = planned_occurrences.entry(spec.cell).or_default();
+                let already_present =
+                    *occurrence < published.get(&(seq, spec.cell)).map_or(0, Vec::len);
+                *occurrence += 1;
                 if already_present {
                     already_published_writes += 1;
                     continue;
                 }
 
                 // Republish idempotently from durable CAS body.
+                let target_epoch = self.resolve_cell_epoch(store, spec.cell)?;
                 let body_bytes =
                     crate::cas::read_cas_verified(store, self.world, spec.cell, spec.body_digest)?;
                 let mut cell_writer =
                     LedgerWriter::open(store, self.world, spec.cell, target_epoch, sink)?;
                 let mut deps = spec.extra_deps.clone();
-                if !deps.contains(&(CellId::OperationJournal, opj_rec.seq)) {
-                    deps.push((CellId::OperationJournal, opj_rec.seq));
+                if !deps.contains(&(CellId::OperationJournal, seq)) {
+                    deps.push((CellId::OperationJournal, seq));
                 }
                 cell_writer.append(
                     store,
@@ -5826,7 +5936,7 @@ impl CommitSequencer {
         let closed_anchor = reader.snapshot_anchor(store, &cell_list, sink)?;
 
         Ok(OpjRecoveryReport {
-            committed_entries,
+            committed_entries: committed_plans.len(),
             republished_writes,
             already_published_writes,
             closed_anchor,

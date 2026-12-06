@@ -14,23 +14,24 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::fmt;
 
 use fdcare_core::ids::{Digest32, TenantId, WorldKind};
 use fdcare_core::kernelctl::{DeterminismClass, KernelId};
 use fdcare_core::lift::hash::Blake3;
 use fdcare_world::registers::{
-    CaseEvent, ContractEvent, CustodyEvent, NoopRegisterTraceSink, RegisterCellKind,
+    CaseEvent, ContractEvent, CustodyEvent, CustodyState, NoopRegisterTraceSink, RegisterCellKind,
     RegisterPayload, RegisterRefusal, SpaceEvent, TrustEvent, WorldRegisterProjection,
     audit_payload_bytes_for_pii, payload_bytes_digest,
 };
 
 use crate::cas::{MetadataContract, RetentionClass};
 use crate::ledger::{
-    Anchor, CellId, CommitSequencer, CommittedHead, InvariantScopeId, LedgerReader, LedgerRecord,
-    LedgerRefusal, OperationId, OpjRecoveryReport, PlannedCellWrite, RecordKind, RecordTime,
-    SequencedCommitReceipt, SequencedOperationRequest, Store, TraceSink, verify_cell,
+    Anchor, CellId, CommitDecision, CommitSequencer, CommittedHead, InvariantScopeId, LedgerReader,
+    LedgerRecord, LedgerRefusal, OperationId, OpjRecoveryReport, PlannedCellWrite,
+    PlannedOpEnvelope, PlannedWriteMeta, RecordKind, RecordTime, SequencedCommitReceipt,
+    SequencedOperationRequest, Store, TraceSink, verify_cell,
 };
 use crate::replay::{
     ProjectionView, ReplayKernel, ReplayResult, replay_at_anchor, verify_replay_match,
@@ -396,12 +397,117 @@ const fn cell_apply_priority(kind: RegisterCellKind) -> u8 {
     }
 }
 
+fn is_interment(payload: &RegisterPayload) -> bool {
+    matches!(
+        payload,
+        RegisterPayload::Custody(CustodyEvent::InterUnit { .. })
+            | RegisterPayload::Space(SpaceEvent::RecordInterment { .. })
+    )
+}
+
+fn matches_planned_publication(record: &LedgerRecord, spec: &PlannedWriteMeta, seq: u64) -> bool {
+    let mut deps = spec.extra_deps.clone();
+    if !deps.contains(&(CellId::OperationJournal, seq)) {
+        deps.push((CellId::OperationJournal, seq));
+    }
+    record.cell == spec.cell
+        && record.kind == spec.kind
+        && record.body == spec.body_digest
+        && record.recorded == spec.recorded
+        && record.deps == deps
+}
+
+/// `INV-SPACE-10`: one physical interment has matching custody and space records in
+/// the same atomic operation. Check the completed candidate so opening a case,
+/// receiving a unit, verifying its identity and interring it can share one batch.
+/// This guard also runs for every authenticated operation during cold replay.
+fn validate_interment_bindings<'a>(
+    projection: &WorldRegisterProjection,
+    payloads: impl IntoIterator<Item = &'a RegisterPayload>,
+) -> Result<(), RegisterRefusal> {
+    let mut custody = BTreeMap::new();
+    let mut spaces = BTreeMap::new();
+    for payload in payloads {
+        match payload {
+            RegisterPayload::Custody(CustodyEvent::InterUnit {
+                unit,
+                space,
+                tag,
+                release_act_ref,
+                at,
+                ..
+            }) => {
+                let Entry::Vacant(slot) = custody.entry(*unit) else {
+                    return Err(RegisterRefusal::IdentityChainBroken {
+                        detail: format!("multiple custody interments for {unit} in one operation"),
+                    });
+                };
+                slot.insert((*space, *tag, *release_act_ref, *at));
+            }
+            RegisterPayload::Space(SpaceEvent::RecordInterment {
+                unit,
+                space,
+                stage2_tag,
+                provider_case,
+                release_act_ref,
+                at,
+                ..
+            }) => {
+                let Entry::Vacant(slot) = spaces.entry(*unit) else {
+                    return Err(RegisterRefusal::IdentityChainBroken {
+                        detail: format!("multiple space interments for {unit} in one operation"),
+                    });
+                };
+                slot.insert(((*space, *stage2_tag, *release_act_ref, *at), *provider_case));
+            }
+            _ => {}
+        }
+    }
+    if custody.len() != spaces.len() {
+        return Err(RegisterRefusal::IdentityChainBroken {
+            detail: "interment requires matching custody and space records in one operation"
+                .to_owned(),
+        });
+    }
+    for (unit, binding) in custody {
+        let Some(&(space_binding, provider_case)) = spaces.get(&unit) else {
+            return Err(RegisterRefusal::IdentityChainBroken {
+                detail: format!("custody interment for {unit} has no matching space record"),
+            });
+        };
+        if binding != space_binding {
+            return Err(RegisterRefusal::IdentityChainBroken {
+                detail: format!("interment space, tag, performed act or time disagrees for {unit}"),
+            });
+        }
+        let (space, tag, _, _) = binding;
+        let Some(projected) = projection.units.get(&unit) else {
+            return Err(RegisterRefusal::IdentityChainBroken {
+                detail: format!("interment cites unknown remains unit {unit}"),
+            });
+        };
+        if projected.provider_case != provider_case
+            || projected.tag != tag
+            || !projected.stage2_verified
+            || projected.custody != (CustodyState::Interred { space })
+        {
+            return Err(RegisterRefusal::IdentityChainBroken {
+                detail: format!(
+                    "interment does not bind the verified unit, provider case and space for {unit}"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 struct StagedReplayEntry {
     opj_seq: u64,
     cell: RegisterCellKind,
     cell_seq: u64,
     record_digest: Digest32,
+    record: LedgerRecord,
     payload: RegisterPayload,
 }
 
@@ -412,6 +518,7 @@ struct StagedReplayEntry {
 pub struct FiveRegisterReplayKernel {
     id: KernelId,
     staged: Vec<StagedReplayEntry>,
+    journals: BTreeMap<u64, (RecordKind, Option<PlannedOpEnvelope>)>,
 }
 
 impl Default for FiveRegisterReplayKernel {
@@ -426,6 +533,7 @@ impl FiveRegisterReplayKernel {
         Self {
             id: KernelId::parse("kernel-ledger-five-reg-proj").expect("valid static KernelId"),
             staged: Vec::new(),
+            journals: BTreeMap::new(),
         }
     }
 
@@ -435,15 +543,138 @@ impl FiveRegisterReplayKernel {
         self.staged.len()
     }
 
+    fn ordered_entries(&self) -> Result<Vec<StagedReplayEntry>, RegisterRefusal> {
+        let mut ordered = self.staged.clone();
+        for entry in &mut ordered {
+            let dependencies: Vec<_> = entry
+                .record
+                .deps
+                .iter()
+                .filter(|(cell, _)| *cell == CellId::OperationJournal)
+                .map(|(_, seq)| *seq)
+                .collect();
+            if is_interment(&entry.payload) && dependencies.len() != 1 {
+                return Err(RegisterRefusal::IdentityChainBroken {
+                    detail: "interment must cite exactly one atomic operation".to_owned(),
+                });
+            }
+            // A prior journal may be an ordinary dependency of a later write.
+            // Its owning operation is established by the actual planned write,
+            // rather than by whichever journal dependency happens to come first.
+            let mut owner = None;
+            for seq in dependencies {
+                if let Some((_, Some(envelope))) = self.journals.get(&seq)
+                    && envelope
+                        .write_specs
+                        .iter()
+                        .any(|spec| matches_planned_publication(&entry.record, spec, seq))
+                {
+                    if owner.is_some_and(|prior| prior != seq) {
+                        return Err(RegisterRefusal::IdentityChainBroken {
+                            detail: "register publication has ambiguous operation ownership"
+                                .to_owned(),
+                        });
+                    }
+                    owner = Some(seq);
+                }
+            }
+            if let Some(owner) = owner {
+                entry.opj_seq = owner;
+            }
+        }
+        ordered.sort_by_key(|entry| {
+            (
+                entry.opj_seq,
+                cell_apply_priority(entry.cell),
+                entry.cell_seq,
+            )
+        });
+        Ok(ordered)
+    }
+
+    /// Dependency presence alone does not prove operation membership. Match the
+    /// complete published register subset, including per-cell order, against the
+    /// committed journal's actual write plan. Also detect a crash before its first
+    /// publication, when there is no staged domain record to trigger the pair guard.
+    fn validate_publications(&self, ordered: &[StagedReplayEntry]) -> Result<(), RegisterRefusal> {
+        let mut published: BTreeMap<u64, Vec<&StagedReplayEntry>> = BTreeMap::new();
+        for entry in ordered {
+            published.entry(entry.opj_seq).or_default().push(entry);
+        }
+        for (&seq, (kind, envelope)) in &self.journals {
+            let Some(envelope) = envelope else { continue };
+            let mut specs: Vec<_> = envelope
+                .write_specs
+                .iter()
+                .filter(|spec| register_kind_for_cell(spec.cell).is_some())
+                .collect();
+            let mut records = published.get(&seq).cloned().unwrap_or_default();
+            if specs.is_empty()
+                && records.is_empty()
+                && !envelope
+                    .entry
+                    .writes
+                    .iter()
+                    .any(|(cell, _)| register_kind_for_cell(*cell).is_some())
+            {
+                continue;
+            }
+            if envelope.entry.decision != CommitDecision::Committed && records.is_empty() {
+                continue;
+            }
+            let refusal = || RegisterRefusal::IdentityChainBroken {
+                detail: format!(
+                    "register publications do not match the committed CELL-OPJ#{seq} write plan"
+                ),
+            };
+            if *kind != RecordKind::ClaimCommit
+                || envelope.entry.seq != seq
+                || envelope.entry.decision != CommitDecision::Committed
+                || envelope.entry.writes
+                    != envelope
+                        .write_specs
+                        .iter()
+                        .map(|spec| (spec.cell, spec.body_digest))
+                        .collect::<Vec<_>>()
+                || specs.len() != records.len()
+            {
+                return Err(refusal());
+            }
+            specs.sort_by_key(|spec| {
+                cell_apply_priority(register_kind_for_cell(spec.cell).expect("filtered"))
+            });
+            records.sort_by_key(|entry| (cell_apply_priority(entry.cell), entry.cell_seq));
+            for (spec, entry) in specs.into_iter().zip(records) {
+                if !matches_planned_publication(&entry.record, spec, seq) {
+                    return Err(refusal());
+                }
+            }
+        }
+        for entry in ordered {
+            if is_interment(&entry.payload)
+                && !matches!(self.journals.get(&entry.opj_seq), Some((_, Some(_))))
+            {
+                return Err(RegisterRefusal::IdentityChainBroken {
+                    detail: "interment records require an authenticated atomic write plan"
+                        .to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Sort staged records strictly by `CELL-OPJ` linearization order and fold every record into
     /// a fresh [`WorldRegisterProjection`].
     pub fn rebuild_projection(&self) -> Result<WorldRegisterProjection, RegisterLedgerError> {
-        let mut ordered = self.staged.clone();
-        ordered.sort_by_key(|e| (e.opj_seq, cell_apply_priority(e.cell), e.cell_seq));
+        let ordered = self.ordered_entries()?;
+        self.validate_publications(&ordered)?;
         let mut proj = WorldRegisterProjection::new();
         let mut sink = NoopRegisterTraceSink;
-        for entry in &ordered {
-            proj.apply_payload(&entry.payload, &mut sink)?;
+        for operation in ordered.chunk_by(|a, b| a.opj_seq == b.opj_seq) {
+            for entry in operation {
+                proj.apply_payload(&entry.payload, &mut sink)?;
+            }
+            validate_interment_bindings(&proj, operation.iter().map(|entry| &entry.payload))?;
         }
         Ok(proj)
     }
@@ -463,6 +694,16 @@ impl ReplayKernel for FiveRegisterReplayKernel {
         record: &LedgerRecord,
         body_bytes: &[u8],
     ) -> Result<(), LedgerRefusal> {
+        if record.cell == CellId::OperationJournal {
+            self.journals.insert(
+                record.seq,
+                (
+                    record.kind,
+                    PlannedOpEnvelope::decode_canonical(body_bytes).ok(),
+                ),
+            );
+            return Ok(());
+        }
         let Some(kind) = register_kind_for_cell(record.cell) else {
             return Ok(());
         };
@@ -501,6 +742,7 @@ impl ReplayKernel for FiveRegisterReplayKernel {
             cell: kind,
             cell_seq: record.seq,
             record_digest,
+            record: record.clone(),
             payload,
         });
         Ok(())
@@ -509,7 +751,9 @@ impl ReplayKernel for FiveRegisterReplayKernel {
     fn state_digest(&self) -> Digest32 {
         let mut h = Blake3::new();
         h.update(FIVE_REG_KERNEL_DOMAIN);
-        let mut ordered = self.staged.clone();
+        let mut ordered = self
+            .ordered_entries()
+            .unwrap_or_else(|_| self.staged.clone());
         ordered.sort_by_key(|e| (e.opj_seq, cell_apply_priority(e.cell), e.cell_seq));
         h.update(&(ordered.len() as u64).to_le_bytes());
         for e in &ordered {
@@ -805,6 +1049,7 @@ impl RegisterLedgerEngine {
                 metadata: metadata_for_register_payload(p),
             });
         }
+        validate_interment_bindings(&candidate_proj, payloads)?;
 
         // 4. Linearize & publish atomically via BD-031's real CommitSequencer (`CELL-OPJ`).
         let req = SequencedOperationRequest {

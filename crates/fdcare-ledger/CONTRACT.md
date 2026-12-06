@@ -62,6 +62,9 @@
       `OperationId`, `InvariantScopeId`, `BudgetLeaseId`, `CommitDecision`, `OperationJournalEntry` in `CELL-OPJ`,
       `PlannedCellWrite`, `PlannedOpEnvelope`, `BudgetSequencer`, `CommitSequencer` (`snapshot_read_vector`,
       `submit`, `submit_with_crash_after_publishes`, `recover_and_republish`).
+      Recovery preserves each planned occurrence, including identical bodies, by checking ordered
+      per-cell publication prefixes and exact owning-operation membership before appending missing writes.
+      Prior-operation dependencies do not transfer ownership; conflicts, reordering and excess writes refuse.
     - High-water witness & recovery quarantine (`ADR-LEDGER-08`, `INV-LEDGER-8`): `WitnessedState`
       (`SpentAuthority | CampaignAlpha | HumanActNonce | EffectDedup | ErasureTombstone`), `HighWaterWitness`,
       `RestoreReconciliation` (bound strictly to Appendix J row 41 `RestoreReconciled` + enrolled `HumanRoleKey`),
@@ -72,6 +75,16 @@
       `handover_to_next_epoch`), `handover_cell_epoch`, `verify_cell`, `recover_cell`, `LedgerReader`
       (`snapshot_anchor`, `read_committed_records`, `read_at_anchor`), `LedgerTraceEvent`, `TraceSink`,
       `LedgerRefusal`.
+  - `fdcare-ledger::registers`:
+    - `RegisterLedgerEngine` validates typed domain events against authenticated history before committing
+      them through the real `CommitSequencer`. `INV-SPACE-10` binds each `RecordInterment` one-to-one with
+      `InterUnit` in the same atomic operation: exact remains unit, space, current stage-2 tag, provider case,
+      performed-act reference and time must agree. Missing or inconsistent bindings refuse `121` before
+      publication. The combined five-register replay rechecks this binding per operation, including histories
+      committed through lower-level storage APIs. It matches every planned register publication against the
+      committed journal's exact bodies, record kinds, clocks, dependencies and within-cell order; partial
+      publication, including a crash before the first write, cannot appear as a complete operation.
+      Existing operation-journal recovery republishes the matching pair without creating a second occupancy.
   - `fdcare-ledger::replay`:
     - Deterministic replay engine: `ReplayKernel`, `KernelStepDigest`, `ReplayResult`, `replay_at_anchor`,
       `verify_replay_match` (`236 ReplayDivergence` naming the first diverging kernel and its `DeterminismClass`).

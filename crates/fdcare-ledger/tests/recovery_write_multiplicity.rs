@@ -1,0 +1,470 @@
+//! Recovery preserves the multiplicity and order of authenticated planned writes.
+//! Repeated observations and capacity records use the real register engine; planted
+//! publication conflicts use the actual ledger writer without altering stored bytes.
+
+#![forbid(unsafe_code)]
+
+use fdcare_core::ids::{
+    CaseId, Digest32, OperatorId, RemainsUnitId, ResourceId, RoleId, SiteId, TagDigest,
+    TenantDecedentKey, TenantId, WorldKind,
+};
+use fdcare_core::time::DcInstant;
+use fdcare_ledger::ledger::{
+    Anchor, AppendRequest, CellId, CommitSequencer, InMemoryFaultStore, InvariantScopeId,
+    LedgerWriter, NoopTraceSink, OperationId, PlannedCellWrite, RecordKind, RecordTime,
+    SequencedOperationRequest,
+};
+use fdcare_ledger::registers::{
+    FIVE_REGISTER_CELLS, RegisterLedgerEngine, cell_id_for_register, metadata_for_register_payload,
+};
+use fdcare_world::registers::{
+    CaseChannel, CaseEpisodeStatus, CaseEvent, CustodyEvent, CustodyLocation, LineageEventId,
+    ProviderCaseId, RegisterCellKind, RegisterPayload, RemainsForm, WorldRegisterProjection,
+};
+
+fn tenant() -> TenantId {
+    TenantId::mint("recovery-multiplicity-sim").unwrap()
+}
+
+fn engine() -> RegisterLedgerEngine {
+    RegisterLedgerEngine::new(WorldKind::Sim, tenant(), 1)
+}
+
+fn time(hour: i64) -> DcInstant {
+    DcInstant::from_micros(hour * 3_600_000_000)
+}
+
+fn recorded(hour: i64) -> RecordTime {
+    RecordTime::new(time(hour).as_micros(), "sim_virtual_clock", 0).unwrap()
+}
+
+fn provider_case() -> ProviderCaseId {
+    ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(1))
+}
+
+fn tag() -> TagDigest {
+    TagDigest::from_digest(Digest32::blake3(b"synthetic-unit-tag"))
+}
+
+fn location() -> CustodyLocation {
+    CustodyLocation {
+        site: SiteId::mint(1),
+        bay: ResourceId::mint(1),
+        refrigerated: true,
+    }
+}
+
+fn observation(reading: u64) -> RegisterPayload {
+    RegisterPayload::Custody(CustodyEvent::RecordObservation {
+        unit: RemainsUnitId::mint(1),
+        observed_tag: tag(),
+        observed_location: location(),
+        reading_digest: Digest32::blake3(&reading.to_le_bytes()),
+        at: time(2),
+    })
+}
+
+fn capacity(bays: u32) -> RegisterPayload {
+    RegisterPayload::Custody(CustodyEvent::RegisterCoolerCapacity {
+        site: SiteId::mint(1),
+        rated_bays: bays,
+        at: time(2),
+    })
+}
+
+fn status() -> RegisterPayload {
+    RegisterPayload::Case(CaseEvent::UpdateStatus {
+        provider_case: provider_case(),
+        status: CaseEpisodeStatus::DispositionScheduled,
+        recorded_at: time(2),
+    })
+}
+
+fn setup_payloads() -> Vec<RegisterPayload> {
+    let decedent = TenantDecedentKey::derive_from_salt_and_nonce(&[0x31; 32], &[0x44; 32]);
+    vec![
+        RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: provider_case(),
+            site: SiteId::mint(1),
+            decedent,
+            channel: CaseChannel::AtNeed,
+            authorizing_role: RoleId::mint("authorizing_agent").unwrap(),
+            opened_at: time(0),
+        }),
+        RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+            event_id: LineageEventId::mint(1),
+            unit: RemainsUnitId::mint(1),
+            provider_case: provider_case(),
+            decedent,
+            form: RemainsForm::Body,
+            tag: tag(),
+            location: location(),
+            holder: RoleId::mint("director").unwrap(),
+            destination_digest: None,
+            stage1_act_ref: Digest32::blake3(b"synthetic-intake-act"),
+            at: time(0),
+        }),
+    ]
+}
+
+#[derive(Clone)]
+struct Scenario {
+    store: InMemoryFaultStore,
+    engine: RegisterLedgerEngine,
+}
+
+impl Scenario {
+    fn ready() -> Self {
+        let mut scenario = Self {
+            store: InMemoryFaultStore::new(b"recovery-multiplicity-integration"),
+            engine: engine(),
+        };
+        scenario.commit("setup", &setup_payloads(), 1);
+        scenario
+    }
+
+    fn commit(&mut self, op: &str, payloads: &[RegisterPayload], hour: i64) {
+        self.engine
+            .commit_batch(
+                &mut self.store,
+                OperationId::from_label(op),
+                payloads,
+                recorded(hour),
+                &mut NoopTraceSink,
+            )
+            .expect("valid register batch");
+    }
+
+    fn anchor(&mut self) -> Anchor {
+        self.engine
+            .snapshot_anchor(&mut self.store, &mut NoopTraceSink)
+            .unwrap()
+    }
+
+    fn replay(&mut self) -> WorldRegisterProjection {
+        let anchor = self.anchor();
+        self.engine
+            .verify_bit_identical_replay(&mut self.store, &anchor, &mut NoopTraceSink)
+            .expect("complete authenticated register history replays")
+            .1
+            .state
+    }
+
+    fn segments(&self) -> Vec<Vec<u8>> {
+        std::iter::once(CellId::OperationJournal)
+            .chain(FIVE_REGISTER_CELLS)
+            .map(|cell| self.store.raw_segment_bytes(WorldKind::Sim, cell, 1))
+            .collect()
+    }
+
+    fn commit_plan_only(&mut self, batch: &[RegisterPayload]) -> u64 {
+        let error = self
+            .engine
+            .commit_batch_with_crash_after_publishes(
+                &mut self.store,
+                OperationId::from_label("planned-only"),
+                batch,
+                recorded(2),
+                0,
+                &mut NoopTraceSink,
+            )
+            .expect_err("journal commits before the injected crash");
+        assert_eq!(error.code(), 235);
+        self.store.simulate_restart();
+        self.anchor().hwm(CellId::OperationJournal).unwrap().0
+    }
+
+    fn append_publication(
+        &mut self,
+        payload: &RegisterPayload,
+        kind: RecordKind,
+        stamp: RecordTime,
+        deps: Vec<(CellId, u64)>,
+    ) {
+        let mut writer = LedgerWriter::open(
+            &mut self.store,
+            WorldKind::Sim,
+            CellId::Custody,
+            1,
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+        writer
+            .append(
+                &mut self.store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind,
+                    body_bytes: payload.to_canonical_bytes(),
+                    deps,
+                    recorded: stamp,
+                    metadata: metadata_for_register_payload(payload),
+                    expected_seq: None,
+                },
+                &mut NoopTraceSink,
+            )
+            .expect("actual writer authenticates planted publication");
+        writer.close(&mut self.store).unwrap();
+    }
+
+    fn assert_recovery_conflict_preserves_bytes(&mut self) {
+        self.engine
+            .verify_all_cells(&mut self.store, &mut NoopTraceSink)
+            .expect("planted records retain valid hashes, CAS and MACs");
+        let bytes = self.segments();
+        let anchor = self.anchor();
+        self.store.clear_op_log();
+        let error = self
+            .engine
+            .recover_and_republish(&mut self.store, &mut NoopTraceSink)
+            .expect_err("conflicting publication cannot be skipped or repaired by appending");
+        assert_eq!(error.code(), 235);
+        assert_eq!(error.exit_code(), 8);
+        assert!(
+            self.store.op_log().is_empty(),
+            "all prefixes are checked before publishing"
+        );
+        assert_eq!(self.segments(), bytes);
+        assert_eq!(self.anchor(), anchor);
+    }
+}
+
+#[test]
+fn repeated_register_writes_recover_at_every_publication_boundary() {
+    let baseline = Scenario::ready();
+    let batch = vec![
+        observation(1),
+        status(),
+        capacity(2),
+        observation(1),
+        observation(2),
+        status(),
+        capacity(2),
+        observation(1),
+    ];
+    let mut clean = baseline.clone();
+    clean.commit("repeated-records", &batch, 2);
+    let expected = clean.replay();
+    assert_eq!(expected.units[&RemainsUnitId::mint(1)].observation_count, 4);
+    assert_eq!(expected.cooler_capacity[&SiteId::mint(1)], 2);
+    assert_eq!(expected.applied_for(RegisterCellKind::Case), 3);
+    assert_eq!(expected.applied_for(RegisterCellKind::Custody), 7);
+
+    for published in 0..=batch.len() {
+        let mut scenario = baseline.clone();
+        let result = scenario.engine.commit_batch_with_crash_after_publishes(
+            &mut scenario.store,
+            OperationId::from_label("repeated-records"),
+            &batch,
+            recorded(2),
+            published,
+            &mut NoopTraceSink,
+        );
+        if published == batch.len() {
+            result.expect("boundary after final publication is a complete commit");
+        } else {
+            assert_eq!(result.expect_err("injected publication crash").code(), 235);
+        }
+        scenario.store.simulate_restart();
+        scenario.engine = engine();
+        let recovered = scenario
+            .engine
+            .recover_and_republish(&mut scenario.store, &mut NoopTraceSink)
+            .expect("each planned occurrence is recovered");
+        assert_eq!(recovered.committed_entries, 2);
+        assert_eq!(recovered.republished_writes, batch.len() - published);
+        assert_eq!(
+            recovered.already_published_writes,
+            setup_payloads().len() + published
+        );
+        assert_eq!(
+            scenario.segments(),
+            clean.segments(),
+            "boundary={published}"
+        );
+        assert_eq!(scenario.anchor(), clean.anchor());
+        assert_eq!(scenario.replay(), expected, "boundary={published}");
+
+        scenario.store.clear_op_log();
+        let again = scenario
+            .engine
+            .recover_and_republish(&mut scenario.store, &mut NoopTraceSink)
+            .unwrap();
+        assert_eq!(again.republished_writes, 0);
+        assert_eq!(
+            again.already_published_writes,
+            setup_payloads().len() + batch.len()
+        );
+        assert!(scenario.store.op_log().is_empty());
+        assert_eq!(scenario.segments(), clean.segments());
+    }
+}
+
+#[test]
+fn conflicting_published_body_kind_time_or_dependencies_refuse_before_any_append() {
+    for conflict in 0..5 {
+        let mut scenario = Scenario::ready();
+        // A second cell is still entirely unpublished; a conflict must be found
+        // before recovery starts filling any other missing part of the operation.
+        let seq = scenario.commit_plan_only(&[status(), observation(1), observation(1)]);
+        let payload = if conflict == 0 {
+            observation(9)
+        } else {
+            observation(1)
+        };
+        let kind = if conflict == 1 {
+            RecordKind::Witness
+        } else {
+            RecordKind::ClaimCommit
+        };
+        let stamp = match conflict {
+            2 => recorded(3),
+            3 => RecordTime::new(time(2).as_micros(), "different_sim_clock", 1).unwrap(),
+            _ => recorded(2),
+        };
+        let mut deps = vec![(CellId::OperationJournal, seq)];
+        if conflict == 4 {
+            deps.push((CellId::Case, 0));
+        }
+        scenario.append_publication(&payload, kind, stamp, deps);
+        scenario.assert_recovery_conflict_preserves_bytes();
+    }
+}
+
+#[test]
+fn valid_bodies_published_in_the_wrong_per_cell_order_refuse() {
+    let mut scenario = Scenario::ready();
+    let seq = scenario.commit_plan_only(&[observation(1), observation(2)]);
+    for reading in [2, 1] {
+        scenario.append_publication(
+            &observation(reading),
+            RecordKind::ClaimCommit,
+            recorded(2),
+            vec![(CellId::OperationJournal, seq)],
+        );
+    }
+    scenario.assert_recovery_conflict_preserves_bytes();
+}
+
+#[test]
+fn an_extra_identical_publication_is_not_mistaken_for_exactly_once_recovery() {
+    let mut scenario = Scenario::ready();
+    let seq = scenario.commit_plan_only(&[observation(1)]);
+    for _ in 0..2 {
+        scenario.append_publication(
+            &observation(1),
+            RecordKind::ClaimCommit,
+            recorded(2),
+            vec![(CellId::OperationJournal, seq)],
+        );
+    }
+    scenario.assert_recovery_conflict_preserves_bytes();
+}
+
+fn raw_request(
+    sequencer: &CommitSequencer,
+    store: &mut InMemoryFaultStore,
+    op: &str,
+    payloads: &[RegisterPayload],
+    extra_deps: &[(CellId, u64)],
+) -> SequencedOperationRequest {
+    SequencedOperationRequest {
+        op: OperationId::from_label(op),
+        reads: sequencer
+            .snapshot_read_vector(store, &FIVE_REGISTER_CELLS, &mut NoopTraceSink)
+            .unwrap(),
+        scopes: vec![InvariantScopeId::new("register:recovery").unwrap()],
+        writes: payloads
+            .iter()
+            .map(|payload| PlannedCellWrite {
+                cell: cell_id_for_register(payload.cell_kind()),
+                kind: RecordKind::ClaimCommit,
+                body_bytes: payload.to_canonical_bytes(),
+                extra_deps: extra_deps.to_vec(),
+                recorded: recorded(2),
+                metadata: metadata_for_register_payload(payload),
+            })
+            .collect(),
+        lease: None,
+        recorded: recorded(2),
+    }
+}
+
+#[test]
+fn extra_dependencies_on_prior_operations_do_not_claim_later_publications() {
+    let mut baseline = Scenario::ready();
+    let mut sequencer = CommitSequencer::new(WorldKind::Sim, tenant(), 1);
+    for cell in FIVE_REGISTER_CELLS {
+        sequencer = sequencer.with_cell_epoch(cell, 1);
+    }
+    let first = raw_request(
+        &sequencer,
+        &mut baseline.store,
+        "first-operation",
+        &[observation(1)],
+        &[],
+    );
+    let first_receipt = sequencer
+        .submit(
+            &mut baseline.store,
+            first,
+            |_, _| Ok(()),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    let prior_seq = first_receipt.opj_record.record.seq;
+    let mut clean = baseline.clone();
+    let request = raw_request(
+        &sequencer,
+        &mut clean.store,
+        "dependent-operation",
+        &[observation(1), observation(1)],
+        &[(CellId::OperationJournal, prior_seq)],
+    );
+    sequencer
+        .submit(
+            &mut clean.store,
+            request.clone(),
+            |_, _| Ok(()),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    let expected = clean.replay();
+    assert_eq!(expected.units[&RemainsUnitId::mint(1)].observation_count, 3);
+
+    for published in 0..=2 {
+        let mut scenario = baseline.clone();
+        let mut recovering = sequencer.clone();
+        let result = recovering.submit_with_crash_after_publishes(
+            &mut scenario.store,
+            request.clone(),
+            |_, _| Ok(()),
+            Some(published),
+            &mut NoopTraceSink,
+        );
+        if published == 2 {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().code(), 235);
+        }
+        scenario.store.simulate_restart();
+        let recovery = recovering
+            .recover_and_republish(&mut scenario.store, &mut NoopTraceSink)
+            .expect("prior journal is a dependency, not the publication owner");
+        assert_eq!(recovery.republished_writes, 2 - published);
+        assert_eq!(
+            recovery.already_published_writes,
+            setup_payloads().len() + 1 + published
+        );
+        assert_eq!(scenario.segments(), clean.segments());
+        assert_eq!(scenario.anchor(), clean.anchor());
+        assert_eq!(scenario.replay(), expected);
+        scenario.store.clear_op_log();
+        let again = recovering
+            .recover_and_republish(&mut scenario.store, &mut NoopTraceSink)
+            .unwrap();
+        assert_eq!(again.republished_writes, 0);
+        assert_eq!(again.already_published_writes, setup_payloads().len() + 3);
+        assert!(scenario.store.op_log().is_empty());
+    }
+}
