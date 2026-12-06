@@ -95,6 +95,31 @@
     Callers must partition compatible source, basis, measure, support, exposure
     vintage and lag calendars. This pure kernel provides no release, calibration,
     witness or demand-gate claim.
+- **Authenticated aggregate demand replay (`fdcare-world::demand`, BD-045):**
+  `DemandArchive` verifies pinned canonical `FMT-VINTAGE-1` aggregate manifests,
+  content and terms using the shared S0 codec before admitting any cell. It
+  preserves the original manifest version, edition, exposure vintage, acquisition
+  metadata and rights. Immutable source/basis/vintage identities are idempotent;
+  changed bytes, duplicate release clocks or changed terms fail atomically.
+  - `DemandTimeline` retains explicit missing captures and cells at their declared
+    lags. `fit_chain_ladder` connects authenticated timelines to the exact kernel,
+    retains input/protection identities and joined rights, and rejects mixed
+    source bases, count supports or population exposures. Computation digests
+    identify versioned inputs; they do not independently certify model outputs.
+  - Adjacent archived releases produce `RevisionStep` values with a derived net
+    additions/removals split and `Unattributed` cause. New, removed and unavailable
+    observations remain separate states. Any suppression in the archive protects
+    that source/cell across all selected vintages, including schedules that omit
+    the suppressed vintage. Explicit terminal withdrawal or source loss prevents
+    fitting from an older count; it is never relabelled an agency shutdown.
+  - Bounds are 1,024 snapshots, 250,000 archive cells and 128 MiB of original input
+    bytes, with a 65,536-cell model rectangle/metadata budget checked before
+    cloning. The archive is an in-memory projection; durable original captures
+    remain the caller's responsibility. No I/O or new dependency is introduced.
+  - This adapter admits provisional WONDER residence/occurrence aggregate counts
+    only. Native publisher dimensions, edition-aware rate reliability, StatCan
+    lane rendering and the public complementary-suppression release view remain
+    separate work. This implementation does not complete `GATE-DEMAND-00`.
 - **Implemented M0 module (`fdcare-world::binding`, BD-057):**
   - `WorldSelector`, `WorldDescriptor`, `WorldCatalog`, `BindingSource`, `BoundWorld`, `SessionBinding`,
     `WorldOperation`, `WorldBindingError`, `require_bound`, and `check_world_operation`.

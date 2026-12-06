@@ -1,5 +1,20 @@
-//! Pure demand kernels for authenticated reporting vintages (BD-045, plan §14).
+//! Deterministic mortality-vintage replay and revision-aware demand baselines.
 //!
-//! Model outputs are internal scheduling baselines, not released observations.
+//! The importer consumes the existing S0 aggregate capture profile of
+//! FMT-VINTAGE-1, not native publisher files. It authenticates the manifest,
+//! observations and terms before admitting a single cell. Native TSV/WDS
+//! interpretation remains in the ingest closure; main never links that closure.
+//!
+//! Counts and reporting triangles here are internal, rights-bearing modelling
+//! inputs. They are not a public release view, rate estimate, live-data witness
+//! or forecast registration. In particular, an opaque aggregate selector is
+//! never silently interpreted as an age, sex or calendar field.
 
 pub mod chain_ladder;
+mod importer;
+
+pub use importer::{
+    DemandArchive, DemandCellKey, DemandCount, DemandError, DemandSeries, DemandSeriesRequest,
+    DemandSnapshot, DemandSource, DemandTimeline, ExpectedVintage, ImportedChainLadder,
+    MissingReason, RevisionCause, RevisionChange, RevisionStep, TimelineEntry,
+};
