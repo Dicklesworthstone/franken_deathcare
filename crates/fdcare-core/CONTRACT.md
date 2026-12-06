@@ -199,7 +199,8 @@
       `G-LANE-TENANT-JOIN`), `DERIVATION_GUARDS` / `guard_derivation` (INV-DATA-9 in order `214` sensitivity, `214`
       tenants, `265` rights; first refusal wins), `guard_260_terms_drift`, `guard_254_join_key`
       (`JoinKey::{SiteId, OriginId, Column}`), `guard_255_back_solve` (`CountRelease` of `ReleasedCell`s and
-      `ReleasedMargin`s, one unknown per `CellKey` across vintages, bounded exact search that fails closed).
+      `ReleasedMargin`s, exact offsets by vintage and full `CellKey`, conservatively shared unresolved keys
+      across vintages, bounded integer feasibility for every protected value `0..=9`; fail closed).
     - Payload inspection: `detect_personal_data` (SSN, street address, personal email, labelled markers, personal
       name/address/contact fields, day-precision birth/death dates; returns the pattern name only) and
       `inspect_payload` (bounded JSON or `key=value` text: personal data -> `212`/`213`/`258` by sink, `osm*` keys ->
@@ -274,10 +275,25 @@
   purpose/export/retention/sink form `265`, terms `260`; else allowed.
 - **INV-DATA-1/2/3/5/7/9 as guards:** share-alike bytes never reach a fixture, upstream patch, log or error text
   (`253`) and leave with native keys nowhere (`254`); suppressed counts leave only as the release view and no
-  published margins pin a protected cell (`255`); `NoRedistribution` data leave only as moments read by an agent
+  published margins narrow a protected cell's program support `[0, 9]` (`255`); `NoRedistribution` data leave only as moments read by an agent
   conduit (`256`); personal data reach no sink (`212`/`213`/`258`); a derived label never drops an obligation,
   retention rule or rider or widens a purpose or export form (`265`), and never lowers sensitivity or narrows the
   tenant set below the join of its inputs (`214`).
+- **Bounded suppression proof (ADR-SUP-02, INV-DATA-3, ADR-DEMAND-05 / INV-DEMAND-2):** the program interval is
+  `[0, 9]` even when a source reports zero explicitly. A release passes only if every integer in that interval
+  remains feasible for every protected cell after combining all supplied margins; merely retaining two possible
+  values is insufficient. An exact occurrence of a protected full `CellKey` anywhere in the supplied history
+  refuses, including a different vintage and releases without margins. Exact counts and margin totals `1..=9`
+  refuse; exact zero remains admissible. Unknown or shutdown cells are nonnegative unknowns, never assumed zero.
+  Each exact offset belongs to its own vintage; revisions never discard a published margin. The existing
+  release contract conservatively couples unresolved members by full `CellKey` across vintages. Different
+  periods or strata remain distinct. Conflicting observations within one vintage and repeated members within
+  a margin refuse; identical repeated facts are harmless. All source `u64` counts are handled with checked
+  `i128` arithmetic. Limits are 16,384 cells, 4,096 margins, 65,536 member references, 128 unresolved variables,
+  4,096 bytes per nonempty key field, and 2 MiB of key bytes including repeated references. The complete proof
+  shares 200,000 search nodes and 4,000,000 domain/constraint work units; exhaustion refuses `255`, never allows.
+  Bounded inputs and at most 128 branch levels bound auxiliary allocation and stack depth. Positive controls
+  include fully protected complementary sums, consistent changed-vintage offsets and full-range `u64` totals.
 - **GATE-DATA-01 arm B (BD-223):** a cell's expected verdict is the meet of its class's component rules (allowed iff
   no component forbids the flow); the expected side never calls a guard, and lane rows are read from
   `lane_sink_matrix.toml`, never edited to fit. The observed side is `evaluate_flow`. Pass = 384 cells, 0 escapes,
@@ -334,8 +350,10 @@
   fix: `` `fdcare data snapshot --lane odbl --source <id>` ``.
 - `FDCARE-REF-254` (`OdblJoinKeyViolation`, exit 7): raw `osm_id`/ODbL key crossing out of `AssetbaseOdbl`; fix:
   `` Remap via opaque `SiteId`/`OriginId` ``.
-- `FDCARE-REF-255` (`WonderSuppressionViolation`, exit 7): WONDER suppressed cell with `lo > hi` or `hi > 9`, or raw
-  `Observed(1..=9)` on release check / `L-SUP` raw matrix cell; fix: `` Emit `Suppressed { lo: 0, hi: 9 }` ``.
+- `FDCARE-REF-255` (`WonderSuppressionViolation`, exit 7): noncanonical WONDER suppression; raw exact count or
+  released margin total `1..=9`; exact disclosure or any narrowing of a protected program interval; inconsistent,
+  ambiguous or unprovable release constraints; or `L-SUP` raw matrix cell. Fix: retain
+  `Suppressed { lo: 0, hi: 9 }` and withhold any margins whose combined complete-support proof fails.
 - `FDCARE-REF-256` (`InternalT2ExportBlocked`, exit 7): raw or unapproved `L-INT` export; fix:
   `Export approved aggregate moments only`.
 - `FDCARE-REF-257` (`ExcludedT3SourceBlocked`, exit 7): `L-BAN` excluded T3 source on any sink; fix:
@@ -393,7 +411,10 @@
   for each input; `route_overture` covers the six themes the plan classes and holds any other theme or release.
   None of this claims an ODbL ruling, a terms reading or a release.
   `detect_personal_data` is pattern-based and does not prove a payload free of personal data;
-  `guard_255_back_solve` covers linear margins over the cells and margins it is given, not external auxiliary data.
+  `guard_255_back_solve` covers only the supplied complete release history and declared linear member relations.
+  It does not infer geographic or query overlap, authenticate declared relationships, discover external auxiliary
+  data, select a publication view or grant release authority. Native WONDER replay does not supply this missing
+  publication proof; the CLI's conservative whole-lane numeric withholding remains in force.
 - Never claims a displayed temperature proves a legal bound, never treats an unread constant as convertible
   (`OPEN-UNIT-1`), never computes MMWR weeks without a pinned oracle digest (`OPEN-TIME-1`), and never aggregates
   MMWR weeks into calendar months (`102`).

@@ -1273,225 +1273,28 @@ pub struct CountRelease {
     pub margins: Vec<ReleasedMargin>,
 }
 
-const BACK_SOLVE_NODE_BUDGET: u32 = 200_000;
+mod suppression;
 
-/// `255`: a release that exposes or lets a reader recover a protected cell (INV-DATA-3):
+/// `255`: a released count or margin in `1..=9`, a noncanonical suppressed
+/// interval, or any combined margin that narrows a protected cell's program
+/// support `[0, 9]` (INV-DATA-3, ADR-SUP-02).
 ///
-/// - an exact released count in `1..=9`;
-/// - a suppressed interval other than `{ lo: 0, hi: 9 }` (FMT-SUPP-CELL-1);
-/// - a suppressed cell whose value is pinned to one integer by the released margins, with the same
-///   `CellKey` treated as one unknown across vintages (two complements, or the same cell across two
-///   vintages); or margins no assignment satisfies;
-/// - a system too large to prove safe within the search budget (fail closed).
+/// Every protected value from zero through nine must remain feasible after all
+/// supplied releases are combined. The source's convention that zero is shown
+/// explicitly never narrows the program interval to `[1, 9]`. A protected key
+/// cannot also have an exact released occurrence, even in another vintage.
 ///
-/// A suppressed cell's domain is `1..=9` because zero is released exactly.
+/// Exact offsets are looked up in their own vintage. Unresolved members retain
+/// the existing conservative `CellKey` coupling across vintages; no published
+/// constraint is discarded when another cell is revised. Missing cells are not
+/// zero. Input, memory, arithmetic and proof-work limits all fail closed.
+///
+/// This checks only the supplied complete release history and declared member
+/// relationships. It does not infer geography, authenticate those relationships,
+/// account for external auxiliary data, or grant publication authority.
 #[must_use]
 pub fn guard_255_back_solve(release: &CountRelease) -> Option<FirewallRefusal> {
-    let violation = |detail: String| {
-        Some(refuse(
-            REF_WONDER_SUPPRESSION_VIOLATION,
-            G_BACK_SOLVE,
-            detail,
-        ))
-    };
-    for cell in &release.cells {
-        match cell.count {
-            CountCell::Observed(v) if (PROTECTED_COUNT_MIN..=PROTECTED_COUNT_MAX).contains(&v) => {
-                return violation(format!(
-                    "exact count <= 9 released for cell {}",
-                    cell_key_label(&cell.key)
-                ));
-            }
-            CountCell::Suppressed { lo, hi } if lo != 0 || hi != 9 => {
-                return violation(format!(
-                    "suppressed cell {} released as an interval other than [0, 9]",
-                    cell_key_label(&cell.key)
-                ));
-            }
-            _ => {}
-        }
-    }
-
-    // Exact knowledge per key across vintages; protected keys are suppressed everywhere they occur.
-    let mut exact: BTreeMap<&CellKey, BTreeSet<u64>> = BTreeMap::new();
-    let mut suppressed: BTreeSet<&CellKey> = BTreeSet::new();
-    for cell in &release.cells {
-        match cell.count {
-            CountCell::Observed(v) => {
-                exact.entry(&cell.key).or_default().insert(v);
-            }
-            CountCell::Suppressed { .. } => {
-                suppressed.insert(&cell.key);
-            }
-            CountCell::MissingShutdown => {}
-        }
-    }
-    let ambiguous: BTreeSet<&CellKey> = exact
-        .iter()
-        .filter(|(_, vals)| vals.len() > 1)
-        .map(|(k, _)| *k)
-        .collect();
-
-    let mut index: BTreeMap<&CellKey, usize> = BTreeMap::new();
-    let mut lo: Vec<i64> = Vec::new();
-    let mut hi: Vec<i64> = Vec::new();
-    let mut protected: Vec<(usize, &CellKey)> = Vec::new();
-    let max_total = release.margins.iter().map(|m| m.total).max().unwrap_or(0);
-    let Ok(max_total) = i64::try_from(max_total) else {
-        return violation("margin total exceeds the back-solve range".to_owned());
-    };
-    let mut constraints: Vec<(Vec<usize>, i64)> = Vec::new();
-
-    for margin in &release.margins {
-        let members: BTreeSet<&CellKey> = margin.members.iter().collect();
-        if members.iter().any(|k| ambiguous.contains(*k)) {
-            // Revised exact values make this margin vintage-specific; it constrains nothing shared.
-            continue;
-        }
-        let Ok(mut rest) = i64::try_from(margin.total) else {
-            return violation("margin total exceeds the back-solve range".to_owned());
-        };
-        let mut vars = Vec::new();
-        for key in members {
-            if let Some(vals) = exact.get(key)
-                && let Some(v) = vals.iter().next()
-            {
-                rest -= i64::try_from(*v).unwrap_or(i64::MAX);
-                continue;
-            }
-            let next = lo.len();
-            let idx = *index.entry(key).or_insert(next);
-            if idx == next {
-                if suppressed.contains(key) {
-                    lo.push(PROTECTED_COUNT_MIN as i64);
-                    hi.push(PROTECTED_COUNT_MAX as i64);
-                    protected.push((idx, key));
-                } else {
-                    lo.push(0);
-                    hi.push(max_total);
-                }
-            }
-            vars.push(idx);
-        }
-        if vars.is_empty() {
-            if rest != 0 {
-                return violation("released margins disagree with their exact members".to_owned());
-            }
-            continue;
-        }
-        constraints.push((vars, rest));
-    }
-
-    let mut budget = BACK_SOLVE_NODE_BUDGET;
-    match feasible(&lo, &hi, &constraints, &mut budget) {
-        None => {
-            return violation(
-                "back-solve check exceeded its budget; release not proven safe".to_owned(),
-            );
-        }
-        Some(false) => {
-            return violation("no assignment satisfies the released margins".to_owned());
-        }
-        Some(true) => {}
-    }
-    for (idx, key) in protected {
-        let mut solutions = 0_u32;
-        for value in PROTECTED_COUNT_MIN as i64..=PROTECTED_COUNT_MAX as i64 {
-            let mut lo_v = lo.clone();
-            let mut hi_v = hi.clone();
-            lo_v[idx] = value;
-            hi_v[idx] = value;
-            match feasible(&lo_v, &hi_v, &constraints, &mut budget) {
-                None => {
-                    return violation(
-                        "back-solve check exceeded its budget; release not proven safe".to_owned(),
-                    );
-                }
-                Some(true) => solutions += 1,
-                Some(false) => {}
-            }
-            if solutions > 1 {
-                break;
-            }
-        }
-        if solutions == 1 {
-            return violation(format!(
-                "suppressed cell {} is recoverable from the released margins",
-                cell_key_label(key)
-            ));
-        }
-    }
-    None
-}
-
-fn cell_key_label(key: &CellKey) -> String {
-    format!(
-        "geo={} period={} stratum={}",
-        key.geo, key.period, key.stratum
-    )
-}
-
-/// Interval propagation over `Σ vars = rest` constraints; `false` if some domain empties.
-fn propagate(lo: &mut [i64], hi: &mut [i64], constraints: &[(Vec<usize>, i64)]) -> bool {
-    loop {
-        let mut changed = false;
-        for (vars, rest) in constraints {
-            let sum_lo: i64 = vars.iter().map(|&v| lo[v]).sum();
-            let sum_hi: i64 = vars.iter().map(|&v| hi[v]).sum();
-            if sum_lo > *rest || sum_hi < *rest {
-                return false;
-            }
-            for &v in vars {
-                let new_lo = lo[v].max(rest - (sum_hi - hi[v]));
-                let new_hi = hi[v].min(rest - (sum_lo - lo[v]));
-                if new_lo > new_hi {
-                    return false;
-                }
-                if new_lo != lo[v] || new_hi != hi[v] {
-                    lo[v] = new_lo;
-                    hi[v] = new_hi;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            return true;
-        }
-    }
-}
-
-/// Depth-first search for one integer assignment; `None` when the node budget runs out.
-fn feasible(
-    lo: &[i64],
-    hi: &[i64],
-    constraints: &[(Vec<usize>, i64)],
-    budget: &mut u32,
-) -> Option<bool> {
-    if *budget == 0 {
-        return None;
-    }
-    *budget -= 1;
-    let mut lo = lo.to_vec();
-    let mut hi = hi.to_vec();
-    if !propagate(&mut lo, &mut hi, constraints) {
-        return Some(false);
-    }
-    let branch = (0..lo.len())
-        .filter(|&v| lo[v] < hi[v])
-        .min_by_key(|&v| (hi[v] - lo[v], v));
-    let Some(v) = branch else {
-        return Some(true);
-    };
-    for value in lo[v]..=hi[v] {
-        let mut lo_b = lo.clone();
-        let mut hi_b = hi.clone();
-        lo_b[v] = value;
-        hi_b[v] = value;
-        if feasible(&lo_b, &hi_b, constraints, budget)? {
-            return Some(true);
-        }
-    }
-    Some(false)
+    suppression::check(release)
 }
 
 // ---------------------------------------------------------------------------
@@ -2905,8 +2708,8 @@ mod tests {
         };
         assert_refusal(&guard_255_back_solve(&release).expect("back-solvable"), 255);
 
-        // Proper complementary suppression (two suppressed cells per margin) passes.
-        let safe = CountRelease {
+        // Merely hiding two cells is insufficient: B + C = 15 narrows both to [6, 9].
+        let narrowed = CountRelease {
             cells: vec![
                 cell("48001", "v1", CountCell::Observed(1185)),
                 cell("48003", "v1", sup),
@@ -2914,30 +2717,41 @@ mod tests {
             ],
             margins: vec![margin("v1", 1200, &["48001", "48003", "48005"])],
         };
+        assert_refusal(&guard_255_back_solve(&narrowed).expect("partially narrowed"), 255);
+
+        // B + C = 9 retains every program value from zero through nine for both.
+        // The actually published total is 1194, never a small protected count.
+        let safe = CountRelease {
+            cells: narrowed.cells,
+            margins: vec![margin("v1", 1194, &["48001", "48003", "48005"])],
+        };
         assert_eq!(guard_255_back_solve(&safe), None);
     }
 
     #[test]
     fn two_complements_255_same_cell_across_two_vintages() {
         let sup = CountCell::wonder_suppressed();
-        // Vintage 1: B + C = 15. Vintage 2: B + E = 15 and C + E = 14. Each vintage alone keeps
-        // every suppressed cell ambiguous; together they pin B = 8, C = 7, E = 7.
+        // Vintage 1: B + C + E = 14. Vintage 2: B + C = 9 and E + H = 9.
+        // Each vintage alone retains all ten program values for every protected cell;
+        // combined they reveal E = 5 and H = 4. Known offsets keep published totals >= 10.
         let v1_cells = vec![
             cell("A", "v1", CountCell::Observed(1185)),
             cell("B", "v1", sup),
             cell("C", "v1", sup),
+            cell("E", "v1", sup),
         ];
-        let v1_margins = vec![margin("v1", 1200, &["A", "B", "C"])];
+        let v1_margins = vec![margin("v1", 1199, &["A", "B", "C", "E"])];
         let v2_cells = vec![
             cell("B", "v2", sup),
             cell("C", "v2", sup),
             cell("E", "v2", sup),
+            cell("H", "v2", sup),
             cell("F", "v2", CountCell::Observed(625)),
             cell("G", "v2", CountCell::Observed(886)),
         ];
         let v2_margins = vec![
-            margin("v2", 640, &["B", "E", "F"]),
-            margin("v2", 900, &["C", "E", "G"]),
+            margin("v2", 634, &["B", "C", "F"]),
+            margin("v2", 895, &["E", "H", "G"]),
         ];
         let v1 = CountRelease {
             cells: v1_cells.clone(),
