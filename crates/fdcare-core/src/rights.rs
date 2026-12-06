@@ -27,6 +27,9 @@ pub mod closure;
 pub mod firewall;
 pub mod label_classes;
 pub mod lineage;
+#[doc(hidden)]
+pub mod native_delimited;
+pub mod native_wonder;
 pub mod vintage;
 pub mod source_manifest;
 pub mod terms;

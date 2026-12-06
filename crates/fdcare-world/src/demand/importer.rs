@@ -39,7 +39,7 @@ pub struct DemandError {
 }
 
 impl DemandError {
-    const fn new(code: u16, reason: &'static str) -> Self {
+    pub(super) const fn new(code: u16, reason: &'static str) -> Self {
         Self { code, reason }
     }
 

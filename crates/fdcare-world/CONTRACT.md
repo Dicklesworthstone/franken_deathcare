@@ -117,9 +117,38 @@
     cloning. The archive is an in-memory projection; durable original captures
     remain the caller's responsibility. No I/O or new dependency is introduced.
   - This adapter admits provisional WONDER residence/occurrence aggregate counts
-    only. Native publisher dimensions, StatCan
-    lane rendering and the public complementary-suppression release view remain
-    separate work. This implementation does not complete `GATE-DEMAND-00`.
+    only. Native captures and explicit edition-aware reliability use the separate
+    APIs below. StatCan lane rendering and the public complementary-suppression
+    release view remain separate work. This does not complete `GATE-DEMAND-00`.
+- **Native WONDER demand replay (`fdcare-world::demand`, BD-045):**
+  `NativeWonderArchive` accepts `NativeWonderInput`: the pinned existing native
+  `FMT-VINTAGE-1` manifest and original TSV, operator metadata, county catalog,
+  terms and captured source-registry bytes. It reconstructs the producer's exact
+  five-input lineage, rights, PII declaration and capture metadata before mutation.
+  Full manifest equality rejects tampering or a forged live/witness status; the
+  retained source must still agree with the independently supplied current admission.
+  - `NativeWonderSnapshot` retains actual county/month rows, query-support digest,
+    source count/rate states and original metadata. `NativeDemandSeries` binds its
+    county/month, source basis, query support, county catalog, edition and exposure.
+    Opaque query criteria are not invented age/sex dimensions. An unknown query can
+    be replayed, but cannot supply an assumed comparable model or revision.
+  - `NativeDemandTimeline` keeps declared vintage/lag positions, absent captures,
+    absent rows and explicit source missingness distinct. Fitting requires one
+    county and matching support, edition, basis and population exposure; different
+    months are reporting cohorts. Missing latest source counts block reuse of older
+    values. Suppression in any matching archived vintage contributes provenance
+    and withholds exact derivatives, even outside the selected schedule. Unknown
+    query suppression conservatively protects the same county/month across queries.
+  - Native revision comparisons use adjacent declared vintages, keep the derived
+    additions/removals split nonnegative, and never difference incompatible supports.
+    Coarser query totals retain their own support. Changed editions refuse 271,
+    exposure mixing 726, mixed bases 101, personal data 258, changed terms 260,
+    changed source admission 250/257/265, and digest mismatches 235.
+  - Bounds remain 1,024 captures, 250,000 cells, 128 MiB of retained input budgets,
+    and a 65,536-cell model rectangle checked before allocation. Exact model results
+    retain their joined input rights and versioned computation identity. The API is
+    pure and introduces no dependency on the ingest closure, no durable capture
+    writer, no rate-policy inference and no public publication authority.
 - **Edition-aware demand reliability (`fdcare-world::demand::reliability`, BD-045):**
   `assess_wonder_cell` evaluates an interpreted S0 `WonderCell` using explicitly
   supplied `EditionReliabilityRules`. The cell and rules must name the same exact

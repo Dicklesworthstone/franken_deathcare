@@ -24,6 +24,15 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
+- **Shared native interpretation (BD-038/BD-045):** `wonder` preserves its existing
+  public parser/type paths by reexporting `fdcare_core::rights::native_wonder`.
+  The CLI and bounded file reads remain in this closure; main uses the same pure
+  parser through S0. The `delimited` compatibility module similarly reexports the
+  shared record reader for WONDER and StatCan. Native capture manifests, the five
+  original input roles, normalization and revision semantics are unchanged. The
+  parser's ten tests and the delimiter's three tests move with their implementation.
+  This source change requires the normal ingest closure rebuild and admission
+  checks; it does not update or attest a producer receipt.
 - **Atlas writers (`assetbase_core`, `assetbase_odbl`, BD-043):** `CoreArtifact` and
   `OdblArtifact` produce the shared S0 `FMT-ASSETBASE-CORE-1` / `FMT-ASSETBASE-ODBL-1`
   crossings from `fdcare_core::rights::assetbase`: core CSV, separate ODbL JSONL, and

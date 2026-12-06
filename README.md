@@ -127,6 +127,10 @@ digests. These are internal comparisons of retained aggregate captures, with no 
 live source freshness, witnessing, publication authority or inferred correction causes.
 The world demand API also builds sparse reporting timelines and exact additions baselines
 without filling missing snapshots or replacing protected cells with estimates.
+`NativeWonderArchive` additionally replays the existing native WONDER capture bundle through
+the same parser used by ingest. It preserves county/month rows and their original query,
+edition, population exposure and source states, with authenticated native timelines,
+revision comparisons and exact fitting. The CLI above currently reads the aggregate profile.
 
 ## Working with the plan
 

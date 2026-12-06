@@ -19,6 +19,18 @@
 
 ## Public Types and Formats with Versions and Determinism Class
 
+- **Shared native mortality reader (BD-038/BD-045):**
+  `rights::native_wonder::{WonderMetadata, WonderBatch, WonderRow, SourceCount,
+  SourceRate, parse_export}` contains the same pure bounded WONDER county/month
+  interpretation used by the ingest closure. It verifies the pinned county and
+  terms bytes, retains source query support and notes by digest, distinguishes
+  observed zero, suppressed intervals, missing counts and source rate states,
+  and preserves canonical row ordering and normalized identities.
+  `rights::native_delimited` supplies the shared bounded CSV/TSV record reader;
+  the ingest compatibility path also serves its existing StatCan adapter.
+  No filesystem, network, runtime or ingest dependency enters S0. Moving the
+  parser changes no capture format and grants no acquisition, witness, rate
+  reliability, release or operational authority.
 - **Implemented S0 modules (BD-305):**
   - `fdcare-core::ids` (Determinism class: `Exact`, hand-written little-endian canonical codecs, zero serde):
     - Digests: `Digest32` (BLAKE3), `Sha256` (external-bytes SHA-256 newtype). *Swap note:* until `BD-012` lands
