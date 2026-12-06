@@ -117,9 +117,34 @@
     cloning. The archive is an in-memory projection; durable original captures
     remain the caller's responsibility. No I/O or new dependency is introduced.
   - This adapter admits provisional WONDER residence/occurrence aggregate counts
-    only. Native publisher dimensions, edition-aware rate reliability, StatCan
+    only. Native publisher dimensions, StatCan
     lane rendering and the public complementary-suppression release view remain
     separate work. This implementation does not complete `GATE-DEMAND-00`.
+- **Edition-aware demand reliability (`fdcare-world::demand::reliability`, BD-045):**
+  `assess_wonder_cell` evaluates an interpreted S0 `WonderCell` using explicitly
+  supplied `EditionReliabilityRules`. The cell and rules must name the same exact
+  source edition; all-age and infant measures each require their own rule. A
+  retrieval date never selects a rule or retroactively changes an older vintage.
+  - `CellReliability` retains the cell, vintage, edition and population-vintage
+    identities. Its computation digest binds the complete cell (including support,
+    coding, lag, status and revision), selected measure, source rule and separate
+    program `MinDeaths(20)` rule. This digest is not publisher authentication or
+    publication authority; the caller authenticates the interpreted source.
+  - Source count thresholds and supplied relative confidence-interval widths are
+    evaluated exactly with integer arithmetic. No confidence interval or withheld
+    rate is reconstructed. Source reliability and the program floor are separate
+    verdicts; a source-reliable rate may remain below the program's count floor.
+  - Protected counts keep canonical program support `[0,9]` and their narrower
+    source-edition support. Protected, missing and withdrawn cells cannot supply
+    numeric rates. A withdrawal may retain an earlier count or protected interval
+    while its reliability remains NotAssessable. Released zero remains distinct
+    from suppression and shutdown; a zero rate's relative width remains
+    NotAssessable.
+  - Missing or invalid edition rules refuse 728, missing population vintage 726,
+    incompatible edition/support/CI metadata 271, and inconsistent protection 255
+    (exit 7). Other refusals use exit 3. Synthetic fixtures cover the 7/8/20-count
+    CI examples, the exact 160% boundary, edition changes and separate infant rules.
+    The aggregate capture profile gains no inferred rate or reliability metadata.
 - **Implemented M0 module (`fdcare-world::binding`, BD-057):**
   - `WorldSelector`, `WorldDescriptor`, `WorldCatalog`, `BindingSource`, `BoundWorld`, `SessionBinding`,
     `WorldOperation`, `WorldBindingError`, `require_bound`, and `check_world_operation`.

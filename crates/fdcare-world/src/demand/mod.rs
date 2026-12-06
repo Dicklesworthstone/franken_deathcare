@@ -12,9 +12,14 @@
 
 pub mod chain_ladder;
 mod importer;
+pub mod reliability;
 
 pub use importer::{
     DemandArchive, DemandCellKey, DemandCount, DemandError, DemandSeries, DemandSeriesRequest,
     DemandSnapshot, DemandSource, DemandTimeline, ExpectedVintage, ImportedChainLadder,
     MissingReason, RevisionCause, RevisionChange, RevisionStep, TimelineEntry,
+};
+pub use reliability::{
+    CellReliability, EditionReliabilityRules, MortalityMeasure, PROGRAM_MIN_DEATHS,
+    ReliabilityError, ReliabilityState, ReliabilityTag, assess_reliability, assess_wonder_cell,
 };
