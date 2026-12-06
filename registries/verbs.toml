@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "b206e1cbe2faf64011601ba44e2c8ccd4e42700dd375540ed1e5a1c3e541fa11"
+digest = "ebd963b15397f75acf2b8e4abfacce6e122961767dde2897937b2a798009c467"
 
 [[verb]]
 id = "verb-doctor"
@@ -681,21 +681,21 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [259, 265, 325, 346, 524]
-exits = [0]
+refusals = [230, 232, 234, 235, 238, 244, 248, 250, 251, 252, 255, 259, 260, 265, 308, 325, 345, 346, 494, 524, 526, 618]
+exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--artifact", "--json", "--world"]
-summary = "Show data-rights and license provenance for an artifact digest."
-examples = ["fdcare data rights show --json"]
+flags = ["--artifact", "--json", "--sink", "--world"]
+summary = "Inspect authenticated retained capture rights, provenance and destination label checks."
+examples = ["fdcare data rights show --artifact <tape-entry-id> --json", "fdcare data rights show --artifact <tape-entry-id> --sink agent_context --json", "fdcare data rights show --artifact <tape-entry-id> --sink public_release --json"]
 mistakes = ["omitting --json when scripting `data rights show`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
-mcp = { cluster = "data", profile = "default" }
+dont = ["label checks do not authorize release or establish a verified derived view", "never pass raw personal data or target Real worlds (325)"]
+mcp = { cluster = "data", profile = "extended" }
 bead = "BD-059"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-data-release-plan"

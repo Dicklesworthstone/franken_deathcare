@@ -788,3 +788,59 @@ and tape records, then verify typed signed/zero counts, complete-history suppres
 missing-value states, capture integrity refusals, bounded continuation and stale releases.
 They compare every input and ledger byte before and after a read. These are synthetic
 mechanism fixtures and are not live source captures or gate records.
+
+## M0 retained-source rights inspection (BD-228; data portion of BD-059)
+
+`data rights show --artifact tape:<entry-digest> [--sink S]` inspects an aggregate
+source capture already committed to the selected world/tenant ledger. The selector
+is the exact canonical ID returned by `tape show`; an arbitrary CAS digest does not
+identify an authenticated capture or choose between captures with different rights.
+The command uses the existing world catalog, store root, cell keys and tenant
+configuration. It neither creates a store nor writes records, objects or repairs.
+
+The reader closes an anchor across every provisioned cell, opens the tape at that
+anchor and calls `read_source_capture`. The original manifest, source payload and
+terms must have the recorded content hashes and committed dependency chain. The
+complete tape entry must match the manifest, and shared source policy revalidates
+the declared rights and lane. Merely hashing a weakened label into a new manifest
+does not admit it. Reads retain the source codec's manifest/content/terms limits
+and the envelope's 32 KiB ceiling; observations and raw terms are never rendered.
+
+Sealed output under `data.sources` contains the retained source identity, edition,
+population vintage, capture and release-availability clocks, verified document
+digests, exact rights components, storage placement derived by the firewall and
+the authenticated dependencies. The isolation digest binds the artifact, rights,
+compiled distribution policy, complete anchor, world data and world/tenant partition.
+The command provides no publisher witness or independent source interpretation.
+
+Without `--sink`, all eight registered sinks are inspected for both Raw and Derived
+encodings on the Read path. `--sink` selects `fixture`, `fa_outbox`, `mcp_payload`,
+`log`, `error_text`, `agent_context`, `public_release` or `upstream_patch`. Results
+come from the existing `FlowCheck` guards. A label refusal remains a structured
+per-destination result with its code, guard and `why` action; the inspection itself
+can succeed. An Allow result only describes the label check. Every result explicitly
+leaves payload checking, release-view validation and execution authorization false.
+The hypothetical Derived check does not create or certify a derived artifact.
+M0 distribution targets remain closed under ODR-07.
+
+This initial path supports the admitted aggregate capture profile. That profile
+contains no FMT-LINEAGE-1 derivation node or ODbL release bundle, so `lineage_node`
+and `odbl_class` remain null with an explicit scope explanation. It does not claim
+the general ODbL artifact/bundle inspection portion of BD-228 is complete.
+
+Historical selections, stale source availability or non-current source states
+return Degraded with exit 4 while retaining their original rights. A recent
+recapture cannot refresh an old release's availability. The authenticated local
+anchor remains Current independently of source freshness. Future capture clocks
+refuse 234; missing, unbacked or corrupted captures refuse 235 (exit 8); weakened
+rights or a disagreeing storage lane refuse 265 (exit 7). Shared source terms,
+count and codec refusals retain their registered codes. Malformed selectors or
+sinks use 346; world/tenant configuration and the Real closure retain their normal
+guards, including 325. Ordinary successful inspection exits 0.
+
+Twelve binary integration fixtures cover public and suppressed labels, destination
+filtering, complete-anchor identity, historical/stale and future captures, missing
+dependencies, tampering of all three documents, authenticated semantic label
+weakening, partition isolation and unchanged store bytes. Two unit fixtures cover
+canonical selectors and the closed M0 distribution policy. The separate golden is
+an explicit absent-capture refusal-format fixture, not a successful source read.

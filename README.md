@@ -11,7 +11,7 @@ its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and f
 uses only free government sources (Census, CDC WONDER and NCHS, Statistics Canada, BLS, state and provincial
 regulators).
 
-**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 48 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
+**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 49 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
 
 ## Workspace & implementation overview
 
@@ -26,7 +26,7 @@ regulators).
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
 | [`crates/fdcare-gym/`](crates/fdcare-gym/) | Sim scoring domain, exploit-resistance scaffolding, scorecards (`GATE-SCORE-01`) |
-| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (48 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps`, `demand revisions` |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (49 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps`, `demand revisions`, `data rights show` |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
 | [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |
@@ -147,6 +147,28 @@ without filling missing snapshots or replacing protected cells with estimates.
 the same parser used by ingest. It preserves county/month rows and their original query,
 edition, population exposure and source states, with authenticated native timelines,
 revision comparisons and exact fitting. The CLI above currently reads the aggregate profile.
+
+## Inspecting retained data rights
+
+`data rights show` explains the rights attached to an aggregate source capture committed
+to the selected ledger. Use its exact ID from `tape show` and the existing world, tenant
+and store configuration:
+
+```bash
+fdcare data rights show --artifact "tape:<capture-entry-digest>" --json
+fdcare data rights show --artifact "tape:<capture-entry-digest>" --sink public_release --json
+```
+
+The read authenticates the original manifest, source payload and terms against their
+committed dependencies, then reports the actual label components, derived storage lane
+and destination checks. It emits source identities and hashes without source observations
+or raw terms. A historical or stale capture retains its original label and returns degraded
+freshness. A newly hashed weakened label still fails source-policy validation.
+
+Destination results explain label checks for Raw and Derived encodings. They grant no
+execution or publication authority; payload and release-view validation remain explicit
+requirements. This path currently covers aggregate source captures, with ODbL derivation
+nodes and release bundles left unavailable when the capture cannot establish them.
 
 ## Working with the plan
 

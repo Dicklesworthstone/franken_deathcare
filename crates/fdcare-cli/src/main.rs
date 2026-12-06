@@ -44,6 +44,7 @@ mod key_read;
 mod law_pack;
 mod ledger_read;
 mod reference_read;
+mod rights_read;
 mod rules_read;
 mod store_read;
 mod tape_read;
@@ -288,10 +289,10 @@ const LAW_VALUE_FLAGS: [&str; 6] = [
     "--jur", "--topic", "--date", "--as-of", "--edition", "--inputs",
 ];
 /// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
-/// and the capacity, atlas and demand reads (BD-306/BD-307).
-const READ_VALUE_FLAGS: [&str; 10] = [
+/// and the capacity, atlas, demand and data-rights reads (BD-228/BD-306/BD-307).
+const READ_VALUE_FLAGS: [&str; 12] = [
     "--site", "--from", "--to", "--card", "--class", "--state", "--attr", "--access",
-    "--geo", "--since",
+    "--geo", "--since", "--artifact", "--sink",
 ];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
@@ -1032,6 +1033,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-key-show" => Some(key_read::handle),
         "verb-atlas-gaps" => Some(atlas_read::handle),
         "verb-demand-revisions" => Some(demand_read::handle),
+        "verb-data-rights-show" => Some(rights_read::handle),
         "verb-refclass-list" | "verb-units-cards" | "verb-units-dialect-show"
         | "verb-calendar-show" | "verb-clock-explain" | "verb-verify" => {
             Some(reference_read::handle)

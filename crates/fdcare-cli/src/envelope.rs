@@ -638,6 +638,43 @@ pub fn build_m0_seed_verb_envelopes(
         out.insert("demand revisions".to_owned(), env);
     }
 
+    // 15. data rights show: refusal-format coverage for an absent committed capture.
+    // Positive inspection uses authenticated stores in the CLI integration tests.
+    {
+        let missing_capture = catalog
+            .raise(
+                RefusalCode::new(235).expect("235"),
+                RaiseContext::new(
+                    "selected capture is absent from the authenticated tape",
+                    Locator::resource("data", "rights"),
+                    RefusalBasis::EpistemicRule {
+                        rule: "ADR-DATA-06;INV-DATA-9".to_owned(),
+                    },
+                ),
+            )
+            .map_err(|e| EnvelopeError::contract_violation("refusal", e.to_string()))?;
+        let mut refusal = EnvelopeRefusal::from_core_refusal(&missing_capture);
+        let inspect = CommandTemplate {
+            program: "fdcare".to_owned(),
+            verb: "why".to_owned(),
+            argv: vec!["235".to_owned()],
+        };
+        refusal.fix_cmd = Some(inspect.clone());
+        let next_action = NextAction {
+            command: inspect,
+            why: refusal.fix_hint.clone(),
+            requires: "none".to_owned(),
+        };
+        let env = EnvelopeBuilder::new("data rights show", EnvelopeStatus::Refused, 8)
+            .world(golden_sim_world())
+            .anchor(EnvelopeAnchor::empty(AnchorFreshness::Unknown, None))
+            .refusal(refusal)
+            .add_next_action(next_action)
+            .seal(DeterminismClass::Exact)
+            .build()?;
+        out.insert("data rights show".to_owned(), env);
+    }
+
     Ok(out)
 }
 

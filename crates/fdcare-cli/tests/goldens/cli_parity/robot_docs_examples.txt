@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=48 verbs_digest=b206e1cbe2faf64011601ba44e2c8ccd4e42700dd375540ed1e5a1c3e541fa11)
+fdcare robot-docs examples (active_verbs=49 verbs_digest=ebd963b15397f75acf2b8e4abfacce6e122961767dde2897937b2a798009c467)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -55,6 +55,11 @@ fdcare robot-docs examples (active_verbs=48 verbs_digest=b206e1cbe2faf64011601ba
 [world show] Show the selected world, binding source, data digest, and lane.
   $ fdcare world show --json
   avoid: omitting --json when scripting `world show`
+[data rights show] Inspect authenticated retained capture rights, provenance and destination label checks.
+  $ fdcare data rights show --artifact <tape-entry-id> --json
+  $ fdcare data rights show --artifact <tape-entry-id> --sink agent_context --json
+  $ fdcare data rights show --artifact <tape-entry-id> --sink public_release --json
+  avoid: omitting --json when scripting `data rights show`
 [tape show] Display vintage tape captures for a forecast lane.
   $ fdcare tape show --json
   avoid: omitting --json when scripting `tape show`

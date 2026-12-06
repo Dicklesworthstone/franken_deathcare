@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=b206e1cbe2fa)
+fdcare (M0 CLI surface; verbs_digest=ebd963b15397)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -20,6 +20,7 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   triage           Fresh-agent orientation slice ranking custody, statutory clocks, and holds.
   next             List top runnable agent moves in priority order.
   world show       Show the selected world, binding source, data digest, and lane.
+  data rights show Inspect authenticated retained capture rights, provenance and destination label checks.
   tape show        Display vintage tape captures for a forecast lane.
   tape status      Check vintage tape freshness and paused-source state.
   forecast ledger  List immutable forecast registrations and their recorded resolution status.

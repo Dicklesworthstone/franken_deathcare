@@ -2835,8 +2835,9 @@ mod tests {
         // and `ledger verify`, `cas get|verify`, `cert show`, `replay`, `refclass list`, `units cards`,
         // `units dialect show`, `calendar show`, `clock explain`, `verify`, `claim show|why|trace|absence`,
         // `units show`, `time show` (BD-058), `rules show|coverage|evaluate` (BD-308), and
-        // `case show`, `ops snapshot` and `ops capacity show` (BD-307).
-        assert_eq!(compiled.verbs.len(), 46);
+        // `case show`, `ops snapshot` and `ops capacity show` (BD-307), plus
+        // `atlas gaps`, `demand revisions` (BD-306) and `data rights show` (BD-228).
+        assert_eq!(compiled.verbs.len(), 49);
     }
 
     #[test]
