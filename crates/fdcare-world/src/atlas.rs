@@ -25,6 +25,9 @@ use fdcare_core::rights::{AccessState, ExportForm, LicenceLane, LicenceObligatio
 use fdcare_core::time::DcInstant;
 use fdcare_core::units::ExactQty;
 
+mod gaps;
+
+pub use gaps::{CountRatio, GapsCensus, GapsFilter, IgnoranceCell, JurisdictionFilter};
 pub use fdcare_core::rights::assetbase::SiteKindTag as SiteKind;
 
 /// Refusals contain fixed diagnostics, never source text or private claim values.
@@ -623,6 +626,16 @@ impl Atlas {
         decision_reads: &BTreeSet<(SiteId, String)>,
     ) -> Result<Vec<GapsCell>, AtlasError> {
         let snapshot = self.snapshot(vintage)?;
+        // A misspelled or dangling decision read must not silently disappear from
+        // the denominator. Known cells are valid links, but are not gaps.
+        for (site, attribute) in decision_reads {
+            if !Self::site(snapshot, *site)?.attrs.contains_key(attribute) {
+                return Err(AtlasError::new(
+                    248,
+                    "decision read names an undeclared atlas attribute",
+                ));
+            }
+        }
         let mut cells: BTreeMap<(Option<String>, String), GapsCell> = BTreeMap::new();
         for site in snapshot.core.sites() {
             let jurisdiction = site.attrs.get("jurisdiction").and_then(|reference| {
