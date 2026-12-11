@@ -1,4 +1,4 @@
-fdcare robot-docs degraded (verbs_digest=af7887e6dc480c30152927ff66c3fcb0b2debb1ee1693f467f370dff9e9dcc75)
+fdcare robot-docs degraded (verbs_digest=27a73497930d2929a349237e6b94c60ab54a2ef7b31a13baf325b8a82248b636)
 DEGRADED & RECOVERY MODES:
   exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
   exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.
@@ -16,7 +16,7 @@ ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
   tape status      Check vintage tape freshness and paused-source state.
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
   ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
-  demand revisions Compare pinned aggregate and original native mortality archives or authenticated tape captures with typed signed revisions and protected history.
+  demand revisions Compare pinned aggregate, native WONDER or native StatCan archives and authenticated Tape captures with typed signed revisions and protected history.
   rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
   rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
@@ -25,7 +25,7 @@ ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
   atlas node show  Inspect authenticated atlas attributes, knowledge states, access metadata and complete linked claims for an exact site.
   atlas search     Discover provisioned atlas sites by exact kind and evidenced jurisdiction with pinned snapshot continuations.
   demand lanes     Discover mortality lanes and capture provenance from committed Tape or a pinned archive without inferring live freshness or release schedules.
-  demand show      Inspect recorded mortality counts from committed Tape or a pinned archive for an exact geography and basis, with historical availability and whole-lane protection.
+  demand show      Inspect recorded mortality counts from committed Tape or a pinned archive for exact native geography and source support, with historical availability and whole-lane protection.
   demand vintage list List authenticated mortality captures from committed Tape or a pinned archive with source, edition, rights and original input pins.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
   cas get          Read a content-addressed object after re-verifying its BLAKE3 digest.

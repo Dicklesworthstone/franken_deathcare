@@ -459,6 +459,10 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     env: &CliEnv) -> Result<CliResult, ReadError>
 {
     if !rest.is_empty() { return Err(ReadError::usage("demand inspection takes no positional arguments")); }
+    let profile = super::demand_source::profile(env)?;
+    if profile == DemandReadProfile::NativeStatCan {
+        return super::demand_statcan_read::read(row, rest, parsed, regs, env);
+    }
     let view = match row.id.as_str() {
         "verb-demand-lanes" => View::Lanes,
         "verb-demand-vintage-list" => View::Vintages,
@@ -485,9 +489,10 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     let world_data = *bound.descriptor().data_hash();
     // Authenticate the complete history at observation time, not at the display
     // cutoff. Later retained protection may hide an old value but never supply one.
-    let archive = match super::demand_source::profile(env)? {
+    let archive = match profile {
         DemandReadProfile::Aggregate => Archive::Aggregate(super::demand_source::load(env, &parsed.world_id, observed)?),
         DemandReadProfile::NativeWonder => Archive::Native(Box::new(super::demand_native_source::load(env, &parsed.world_id, observed)?)),
+        DemandReadProfile::NativeStatCan => return super::demand_statcan_read::read(row, rest, parsed, regs, env),
     };
     if matches!(&archive, Archive::Native(_)) && filter.geo.is_some_and(|geo|
         geo.len() != 5 || !geo.bytes().all(|byte| byte.is_ascii_digit()))

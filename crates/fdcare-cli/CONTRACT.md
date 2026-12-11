@@ -721,6 +721,9 @@ An explicit `FDCARE_DEMAND_CONFIG` uses the existing `fdcare.demand-read/1` aggr
 native WONDER profile, with the same five configuration fields, immutable capture
 layouts, source-admission checks, complete manifest list and independently pinned
 archive digest documented under [demand revisions](#m0-demand-revisions-bd-045-demand-portion-of-bd-306).
+Original Canadian captures use the separately described
+[`fdcare.native-statcan-read/1` profile](#original-native-statcan-captures), which preserves
+their source support and does not accept a Residence/Occurrence basis.
 No additional data import is needed. An empty or invalid explicit configuration
 refuses; it does not fall back to Tape. Explicit ledger endpoint selection with
 `--from tape:... --to tape:...` remains a revisions operation. Configured archive
@@ -879,7 +882,8 @@ evidence and explicit configuration precedence.
 ## M0 demand revisions (BD-045; demand portion of BD-306)
 
 `demand revisions [--lane L] [--geo G] [--since V] [--limit N] [--cursor TOKEN]`
-reads existing operator aggregate or native WONDER mortality captures without changing the archive.
+reads existing operator aggregate, native WONDER or native StatCan mortality captures
+without changing the archive.
 `FDCARE_DEMAND_CONFIG` selects an absolute path to a bounded TOML configuration
 with exactly these fields:
 
@@ -1001,6 +1005,111 @@ configured capture set, without asserting that unknown publisher history is comp
 Binary integration tests exercise the retained native layout, net removals and exact
 zero, missingness, hidden historical suppression, query/edition/exposure mismatches,
 every retained input's tampering, bounded complete pagination and read-only behavior.
+
+### Original native StatCan captures
+
+`demand lanes`, `demand vintage list`, `demand show` and `demand revisions` also read
+the original `statcan-snapshot` capture layout. The configuration has the same five
+fields and explicitly selects the native Canadian profile:
+
+```toml
+schema = "fdcare.native-statcan-read/1"
+world = "sim:W-demand"
+ingest_root = "/absolute/operator/native-statcan-captures"
+archive_digest = "<NativeStatCanArchive::replay_digest() for the complete manifest set>"
+manifests = ["<canonical manifest BLAKE3>", "<another canonical manifest BLAKE3>"]
+```
+
+The loader reads canonical V2 manifests from `manifests/1.22/<digest>.jsonl` and their
+canonical lineage from `cas/blake3/<first-two-hex>/<digest>`. The exact ordered inputs
+are the full-table CSV as ValueSource, followed by WDS metadata, terms and the retained
+source registry as Selection inputs. The transform is the original native StatCan
+capture transform and its ODbL class must be NotDerived. It rehashes all four original
+inputs, reconstructs the full producer manifest through `NativeStatCanArchive`, and
+requires the complete archive to equal the independently configured digest. Current
+source admission comes from the binary's reviewed registry, with no runtime override.
+
+The entire configured manifest set is authenticated before geography, history or page
+filters, including input captures that cannot contribute a displayed value. Configured
+capture times must not exceed the original observation time. Absolute paths are
+required and symlink ancestry is rejected. The bounds are 1,024 captures, 250,000 native
+cells, 128 MiB total verified input bytes, 64 MiB per CSV, 1 MiB per WDS metadata or
+terms document, and 2 MiB per retained registry, with tighter manifest and lineage
+bounds. The byte total includes compiled admission and repeated verification of shared
+CAS inputs. Missing inputs refuse 250, changed pins 235, malformed or noncanonical
+inputs 251, incompatible captures 248, changed terms 260 and different-world
+configuration 308. No input is repaired or imported during these reads.
+
+Discovery accepts source `1.22` or exact lane `statcan-13-10-0768`. `demand show`
+requires `--geo` matching an exact source `GEO` or `DGUID`; names containing spaces are
+valid. The original reference week, geography, DGUID, age, sex, vector and coordinate
+remain the support. Native captures do not declare Residence or Occurrence, so `--basis`
+refuses 101 and every basis field remains null with `UnavailableFromNativeSource`.
+Neither geography nor a retained population-vintage declaration establishes a rate
+denominator. `data.reliability.state` is Unavailable.
+
+```text
+demand lanes --source 1.22 --json
+demand vintage list --source statcan-13-10-0768 --json
+demand show --geo Ontario --json
+demand show --geo 2021A000235 --json
+demand revisions --lane statcan-13-10-0768 --geo Ontario --json
+```
+
+Native captures are ordered by WDS release time, then fetched time and manifest digest.
+A late recapture of an old release cannot replace a newer release. `demand show
+--as-of T` uses canonical UTC Unix seconds and selects only captures whose source
+release and fetched time are both at or before T. The latest eligible capture supplies
+the selected rows; absent rows do not search backwards for a value. `--since` on
+revisions names an exact retained native vintage. Comparisons retain native vector/week
+identity and reject incompatible support or population-vintage changes (251/726).
+
+The whole retained lane supplies disclosure protection before all filters. Any native
+confidential `x` cell or program-protected observed count of 1 through 9 withholds all
+numeric count and revision output for that lane, including earlier cuts. The native
+`x` marker does not assert a `[0,9]` interval. Original source-state labels, quality,
+symbols and termination markers remain explicit. Derived protection changes the view,
+not the original source-state labels. An unprotected observed zero is exact; rounded
+zero, missing period, not available, not applicable and unreliable values remain
+state-only. Counts above the exact 2^53 envelope representation refuse 723 instead of
+rounding. Known recorded counts use Red/Assertion(Extraction), Uncalibrated World
+claims; permitted net additions/removals use Red/Derived claims with both original
+captures. Sim remains synthetic. These claims do not establish measured-world truth.
+
+`data.demand.comparisons` distinguishes Completed, NoMatchingSupport and MissingHistory
+for revisions. Its fixed-size totals count selected source-cell comparisons, not deaths.
+Every unchanged comparison with matching support is a normal paginated `Unchanged`
+row with both endpoint manifests and no invented mortality claim. Changed rows retain
+their original endpoint states and report nonnegative net additions/removals only when
+both values are permitted observed counts. Missing or published/disappeared endpoints
+do not imply zero. The comparison digest does not change merely as observation age
+changes; the separate query identity binds that observation time.
+
+Freshness uses the native cube-end clock: the source is stale when its age exceeds
+45 days, not on day 45. A recapture cannot refresh that clock. Both endpoints of each
+selected revision comparison contribute freshness before changed-row filters, including
+an unchanged pair or a pair with no matching geography. Protected, stale, absent or
+unavailable count selections are degraded. A fresh, unprotected completed comparison
+with zero changes succeeds. The empty archive anchor is Unknown or Stale and makes no
+ledger-currentness claim.
+
+Output identifies `data.demand.source_mode = "pinned_archive"` and
+`data.demand.profile = "native_statcan"`. Each page retains the source manifests,
+four original input pins, lineage and rights digests, compiled source-admission digest,
+archive/world identities, original observation time and requested cutoff. A `statcan1`
+continuation binds the complete archive, world data, world, optional tenant, verb,
+selectors and original observation time; changing them refuses 346. The page limit may
+change and remains in 1..=1,000, default 50. Complete rows, claims, endpoint manifests
+and next actions are budgeted against the actual sealed 32 KiB envelope; a single
+oversized row refuses 526. No unbounded list of comparison metadata bypasses pagination.
+
+Real filesystem/process fixtures cover all four commands, exact native support,
+original-input provenance and tampering, historical availability, no resurrection,
+whole-history protection and original source states, observed versus rounded zero,
+the 45/46-day boundary, old-release recaptures, complete count/revision pagination,
+cursor identity, incompatible support/exposure, exact-number limits, and unchanged
+comparison provenance and freshness. Native captures are synthetic mechanism fixtures;
+they provide no publisher or milestone-gate evidence.
 
 ### Authenticated tape comparisons
 

@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "af7887e6dc480c30152927ff66c3fcb0b2debb1ee1693f467f370dff9e9dcc75"
+digest = "27a73497930d2929a349237e6b94c60ab54a2ef7b31a13baf325b8a82248b636"
 
 [[verb]]
 id = "verb-doctor"
@@ -1042,8 +1042,8 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--cursor", "--from", "--geo", "--json", "--lane", "--limit", "--since", "--to", "--world"]
-summary = "Compare pinned aggregate and original native mortality archives or authenticated tape captures with typed signed revisions and protected history."
-examples = ["fdcare demand revisions --json", "fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json", "fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json", "fdcare demand revisions --lane wonder-provisional-residence --geo 01001 --since 2026-11-01 --json", "fdcare demand revisions --from <from-tape-entry-id> --to <to-tape-entry-id> --json"]
+summary = "Compare pinned aggregate, native WONDER or native StatCan archives and authenticated Tape captures with typed signed revisions and protected history."
+examples = ["fdcare demand revisions --json", "fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json", "fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json", "fdcare demand revisions --lane wonder-provisional-residence --geo 01001 --since 2026-11-01 --json", "fdcare demand revisions --from <from-tape-entry-id> --to <to-tape-entry-id> --json", "fdcare demand revisions --lane statcan-13-10-0768 --geo Ontario --json"]
 mistakes = ["omitting --json when scripting `demand revisions`", "mixing --from/--to tape IDs with archive filters --lane/--geo/--since"]
 dont = ["never infer protected counts or missing publisher releases", "net changes do not identify gross additions or correction causes", "never target Real worlds (325)"]
 mcp = { cluster = "demand", profile = "extended" }
@@ -3713,7 +3713,7 @@ grant_flags = []
 args = []
 flags = ["--cursor", "--json", "--limit", "--source", "--world"]
 summary = "Discover mortality lanes and capture provenance from committed Tape or a pinned archive without inferring live freshness or release schedules."
-examples = ["fdcare demand lanes --json", "fdcare demand lanes --source wonder-provisional-residence --json"]
+examples = ["fdcare demand lanes --json", "fdcare demand lanes --source wonder-provisional-residence --json", "fdcare demand lanes --source 1.22 --json"]
 mistakes = ["treating an unknown freshness state as a current publisher release", "combining residence and occurrence counts"]
 dont = ["never infer protected counts, rates or missing publisher releases", "residence and occurrence are separate bases", "never target Real worlds (325)"]
 mcp = { cluster = "demand", profile = "extended" }
@@ -3776,9 +3776,9 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--as-of", "--basis", "--cursor", "--geo", "--json", "--limit", "--source", "--world"]
-summary = "Inspect recorded mortality counts from committed Tape or a pinned archive for an exact geography and basis, with historical availability and whole-lane protection."
-examples = ["fdcare demand show --geo US-TX --basis Residence --json", "fdcare demand show --geo 01001 --basis Occurrence --as-of 1793491200 --json"]
-mistakes = ["omitting the explicit geography or count basis", "treating absent, withheld or withdrawn counts as zero", "using a civil date instead of UTC Unix seconds for --as-of"]
+summary = "Inspect recorded mortality counts from committed Tape or a pinned archive for exact native geography and source support, with historical availability and whole-lane protection."
+examples = ["fdcare demand show --geo US-TX --basis Residence --json", "fdcare demand show --geo 01001 --basis Occurrence --as-of 1793491200 --json", "fdcare demand show --source 1.22 --geo Ontario --json"]
+mistakes = ["omitting the required geography or source-specific count basis", "assigning Residence or Occurrence to native StatCan inputs that do not declare a basis", "treating absent, withheld or withdrawn counts as zero", "using a civil date instead of UTC Unix seconds for --as-of"]
 dont = ["never infer protected counts, rates or missing publisher releases", "residence and occurrence are separate bases", "never target Real worlds (325)"]
 mcp = { cluster = "demand", profile = "extended" }
 bead = "BD-306"
@@ -3873,7 +3873,7 @@ grant_flags = []
 args = []
 flags = ["--cursor", "--json", "--limit", "--source", "--world"]
 summary = "List authenticated mortality captures from committed Tape or a pinned archive with source, edition, rights and original input pins."
-examples = ["fdcare demand vintage list --json", "fdcare demand vintage list --source wonder-provisional-occurrence --limit 20 --json"]
+examples = ["fdcare demand vintage list --json", "fdcare demand vintage list --source wonder-provisional-occurrence --limit 20 --json", "fdcare demand vintage list --source statcan-13-10-0768 --json"]
 mistakes = ["assuming retained vintages prove that every publisher release was captured"]
 dont = ["never infer protected counts, rates or missing publisher releases", "residence and occurrence are separate bases", "never target Real worlds (325)"]
 mcp = { cluster = "demand", profile = "extended" }

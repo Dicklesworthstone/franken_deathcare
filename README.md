@@ -235,6 +235,48 @@ edition, population exposure and source states, with authenticated native timeli
 revision comparisons and exact fitting. The configured archive profile selects the
 corresponding aggregate or native CLI reader.
 
+## Reading original Canadian mortality captures
+
+The same four demand commands can now read existing native StatCan 13-10-0768 captures.
+Set `FDCARE_DEMAND_CONFIG` to the `fdcare.native-statcan-read/1` profile, pointing to the
+existing ingest root, complete manifest set and independently pinned
+`NativeStatCanArchive::replay_digest()`. The reader reopens the original weekly CSV,
+WDS metadata, terms and retained source registry through their exact four-input lineage;
+it does not need a converted aggregate export. The
+[CLI contract](crates/fdcare-cli/CONTRACT.md#original-native-statcan-captures)
+documents the configuration and bounds.
+
+```bash
+fdcare demand lanes --source 1.22 --json
+fdcare demand vintage list --source 1.22 --json
+fdcare demand show --geo Ontario --json
+fdcare demand show --geo 2021A000235 --json
+fdcare demand revisions --lane statcan-13-10-0768 --geo Ontario --json
+```
+
+Geography matches an exact publisher `GEO` or `DGUID`; each row retains its reference
+week, age, sex, vector and coordinate. These native captures do not establish a
+Residence/Occurrence basis, so `--basis` is refused for this profile. A population
+vintage declaration is retained as provenance and supplies no rate denominator.
+Release ordering uses WDS release time; recapturing an older release cannot make it
+the latest release. `demand show --as-of` requires both the release and capture to
+have existed by the requested UTC Unix-second cutoff. Freshness follows the source's
+cube-end clock and strict 45-day boundary, independently of capture time.
+
+Any confidential cell or program-protected recorded count from 1 through 9 protects
+numeric output for the complete retained lane before filters or historical selection.
+Original source states remain visible. An observed zero, a rounded-zero marker and an
+unavailable cell remain distinct; a missing latest row cannot revive an earlier count.
+Permitted counts and signed net revisions carry typed claims and original input pins.
+A completed comparison with no changed source cells has an explicit `Unchanged` row
+and both endpoint manifests, distinct from missing history or unmatched geography.
+
+All configured inputs authenticate before selection. Complete pages include source
+manifests and claims inside a sealed 32 KiB envelope, with continuations pinned to the
+archive, world, tenant, query and observation time. The world API also exposes native
+sparse capture timelines and adjacent revisions without filling missing snapshots.
+These reads provide no source rates, calibrated forecasts or publication authority.
+
 ## Inspecting retained source status
 
 `data status` discovers the seven supported source lanes in a provisioned ledger and

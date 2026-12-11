@@ -38,6 +38,8 @@ mod demand_native_read;
 mod demand_native_source;
 mod demand_read;
 mod demand_source;
+mod demand_statcan_read;
+mod demand_statcan_source;
 mod demand_tape_inspect;
 mod demand_tape_read;
 mod doctor;

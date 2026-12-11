@@ -114,6 +114,7 @@ pub(super) fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, ReadErr
 pub(super) enum DemandReadProfile {
     Aggregate,
     NativeWonder,
+    NativeStatCan,
 }
 
 pub(super) fn configuration_bytes(env: &CliEnv) -> Result<Vec<u8>, ReadError> {
@@ -131,6 +132,7 @@ pub(super) fn profile(env: &CliEnv) -> Result<DemandReadProfile, ReadError> {
     match doc.get("schema").and_then(TomlValue::as_str) {
         Some(CONFIG_SCHEMA) => Ok(DemandReadProfile::Aggregate),
         Some("fdcare.native-demand-read/1") => Ok(DemandReadProfile::NativeWonder),
+        Some("fdcare.native-statcan-read/1") => Ok(DemandReadProfile::NativeStatCan),
         _ => Err(corrupt()),
     }
 }

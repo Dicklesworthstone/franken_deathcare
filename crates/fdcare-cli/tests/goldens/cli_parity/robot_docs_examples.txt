@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=55 verbs_digest=af7887e6dc480c30152927ff66c3fcb0b2debb1ee1693f467f370dff9e9dcc75)
+fdcare robot-docs examples (active_verbs=55 verbs_digest=27a73497930d2929a349237e6b94c60ab54a2ef7b31a13baf325b8a82248b636)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -90,12 +90,13 @@ fdcare robot-docs examples (active_verbs=55 verbs_digest=af7887e6dc480c30152927f
   $ fdcare atlas gaps --state US-TX --attr capacity --json
   $ fdcare atlas gaps --access PublicOnRequest --limit 20 --json
   avoid: omitting --json when scripting `atlas gaps`
-[demand revisions] Compare pinned aggregate and original native mortality archives or authenticated tape captures with typed signed revisions and protected history.
+[demand revisions] Compare pinned aggregate, native WONDER or native StatCan archives and authenticated Tape captures with typed signed revisions and protected history.
   $ fdcare demand revisions --json
   $ fdcare demand revisions --lane wonder-provisional-residence --geo US-TX --json
   $ fdcare demand revisions --lane wonder-provisional-occurrence --since v1 --limit 20 --json
   $ fdcare demand revisions --lane wonder-provisional-residence --geo 01001 --since 2026-11-01 --json
   $ fdcare demand revisions --from <from-tape-entry-id> --to <to-tape-entry-id> --json
+  $ fdcare demand revisions --lane statcan-13-10-0768 --geo Ontario --json
   avoid: omitting --json when scripting `demand revisions`; mixing --from/--to tape IDs with archive filters --lane/--geo/--since
 [rules show] Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   $ fdcare rules show --jur US-TX --topic preneed-deposit --world sim:W1 --json
@@ -164,14 +165,17 @@ fdcare robot-docs examples (active_verbs=55 verbs_digest=af7887e6dc480c30152927f
 [demand lanes] Discover mortality lanes and capture provenance from committed Tape or a pinned archive without inferring live freshness or release schedules.
   $ fdcare demand lanes --json
   $ fdcare demand lanes --source wonder-provisional-residence --json
+  $ fdcare demand lanes --source 1.22 --json
   avoid: treating an unknown freshness state as a current publisher release; combining residence and occurrence counts
-[demand show] Inspect recorded mortality counts from committed Tape or a pinned archive for an exact geography and basis, with historical availability and whole-lane protection.
+[demand show] Inspect recorded mortality counts from committed Tape or a pinned archive for exact native geography and source support, with historical availability and whole-lane protection.
   $ fdcare demand show --geo US-TX --basis Residence --json
   $ fdcare demand show --geo 01001 --basis Occurrence --as-of 1793491200 --json
-  avoid: omitting the explicit geography or count basis; treating absent, withheld or withdrawn counts as zero; using a civil date instead of UTC Unix seconds for --as-of
+  $ fdcare demand show --source 1.22 --geo Ontario --json
+  avoid: omitting the required geography or source-specific count basis; assigning Residence or Occurrence to native StatCan inputs that do not declare a basis; treating absent, withheld or withdrawn counts as zero; using a civil date instead of UTC Unix seconds for --as-of
 [demand vintage list] List authenticated mortality captures from committed Tape or a pinned archive with source, edition, rights and original input pins.
   $ fdcare demand vintage list --json
   $ fdcare demand vintage list --source wonder-provisional-occurrence --limit 20 --json
+  $ fdcare demand vintage list --source statcan-13-10-0768 --json
   avoid: assuming retained vintages prove that every publisher release was captured
 [forecast due] List unresolved registrations whose committed cutoff has passed.
   $ fdcare forecast due --limit 10 --json

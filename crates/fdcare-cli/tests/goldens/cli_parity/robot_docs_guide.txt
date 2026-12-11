@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=af7887e6dc48 refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=27a73497930d refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
@@ -31,7 +31,7 @@ ACTIVE VERBS (55, generated from registries/verbs.toml):
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.
   ledger verify    Verify hash-chain and MAC integrity of a ledger cell.
   atlas gaps       Read authenticated atlas gaps with exact jurisdiction, attribute and access filters.
-  demand revisions Compare pinned aggregate and original native mortality archives or authenticated tape captures with typed signed revisions and protected history.
+  demand revisions Compare pinned aggregate, native WONDER or native StatCan archives and authenticated Tape captures with typed signed revisions and protected history.
   rules show       Show the persisted statutory edition, verification state, kernel and coverage; imported citations remain untrusted.
   rules coverage   Read persisted law coverage and reserved human acts; missing aspects remain Indeterminate.
   rules evaluate   Evaluate a registered exact law kernel against authenticated CAS inputs in the bound world.
@@ -51,7 +51,7 @@ ACTIVE VERBS (55, generated from registries/verbs.toml):
   atlas node show  Inspect authenticated atlas attributes, knowledge states, access metadata and complete linked claims for an exact site.
   atlas search     Discover provisioned atlas sites by exact kind and evidenced jurisdiction with pinned snapshot continuations.
   demand lanes     Discover mortality lanes and capture provenance from committed Tape or a pinned archive without inferring live freshness or release schedules.
-  demand show      Inspect recorded mortality counts from committed Tape or a pinned archive for an exact geography and basis, with historical availability and whole-lane protection.
+  demand show      Inspect recorded mortality counts from committed Tape or a pinned archive for exact native geography and source support, with historical availability and whole-lane protection.
   demand vintage list List authenticated mortality captures from committed Tape or a pinned archive with source, edition, rights and original input pins.
   forecast due     List unresolved registrations whose committed cutoff has passed.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
