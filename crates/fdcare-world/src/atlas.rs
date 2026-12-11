@@ -410,6 +410,34 @@ impl Atlas {
         Ok(self.snapshot(vintage)?.core.sites())
     }
 
+    /// Inspect an authenticated claim referenced by this exact site's snapshot.
+    ///
+    /// This preserves support, timing and provenance without resolving a newer
+    /// claim or widening access to other sites. Renderers and consumer-sink
+    /// guards still decide which values may leave the kernel.
+    pub fn site_claim(
+        &self,
+        vintage: &VintageRef,
+        site: SiteId,
+        id: ClaimId,
+    ) -> Result<&Claim, AtlasError> {
+        let snapshot = self.snapshot(vintage)?;
+        let record = Self::site(snapshot, site)?;
+        if id != record.loc
+            && record.operator != Some(id)
+            && !record.attrs.values().any(|reference| reference.claim == id)
+        {
+            return Err(AtlasError::new(
+                248,
+                "claim is not referenced by this site in the selected atlas vintage",
+            ));
+        }
+        snapshot
+            .claims
+            .get(&id)
+            .ok_or_else(|| AtlasError::new(235, "a referenced atlas claim is unavailable"))
+    }
+
     fn snapshot(&self, vintage: &VintageRef) -> Result<&AtlasSnapshot, AtlasError> {
         self.snapshots
             .get(vintage)

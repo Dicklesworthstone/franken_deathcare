@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "c050f550d12e952c2835e43ec29ec7cc7d3a7f6d26df9dfbc16c6502aba1f4a8"
+digest = "1978fee36ac3943cfe9582a718bb65ed9a61e2f957ece51b8fda6ccf105ac7f3"
 
 [[verb]]
 id = "verb-doctor"
@@ -3501,32 +3501,64 @@ id = "verb-atlas-node-show"
 name = "atlas node show"
 aliases = []
 cluster = "atlas"
-milestone = "M2"
+milestone = "M0"
 kind = "read"
 action_class = "ac.atlas.read"
 worlds = ["sim", "replay", "shadow"]
 input_schema = "fdcare.in.atlas.node.show/1"
 output_schema = "FMT-ENV-1"
-id_discovery = []
+id_discovery = [{ arg = "site", command = "fdcare atlas search --json" }]
 latency = "instant"
 default_timeout_s = 5
-pagination = false
+pagination = true
 batch_stdin = false
-refusals = [325, 346, 524, 700]
-exits = [0]
+refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701]
+exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = ["<site>"]
-flags = ["--json", "--world"]
-summary = "Read `atlas node show` in cluster `atlas` (M2, BD-146)."
-examples = ["fdcare atlas node show --json"]
-mistakes = ["omitting --json when scripting `atlas node show`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
-mcp = { cluster = "atlas", profile = "default" }
-bead = "BD-146"
-status = "proposed"
+flags = ["--attr", "--cursor", "--json", "--limit", "--world"]
+summary = "Inspect authenticated atlas attributes, knowledge states, access metadata and complete linked claims for an exact site."
+examples = ["fdcare atlas node show S-1 --json", "fdcare atlas node show S-1 --attr capacity --json"]
+mistakes = ["using a site ID that was not discovered in the selected atlas", "treating unknown or stale values as zero"]
+dont = ["never infer missing attributes or routing", "access metadata does not authorize acquisition", "never target Real worlds (325)"]
+mcp = { cluster = "atlas", profile = "extended" }
+bead = "BD-306"
+status = "active"
+
+[[verb]]
+id = "verb-atlas-search"
+name = "atlas search"
+aliases = []
+cluster = "atlas"
+milestone = "M0"
+kind = "read"
+action_class = "ac.atlas.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.atlas.search/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = true
+batch_stdin = false
+refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701]
+exits = [0, 4]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = []
+flags = ["--cursor", "--json", "--kind", "--limit", "--state", "--world"]
+summary = "Discover provisioned atlas sites by exact kind and evidenced jurisdiction with pinned snapshot continuations."
+examples = ["fdcare atlas search --json", "fdcare atlas search --kind Cemetery --state US-TX --json", "fdcare atlas search --state Unknown --limit 20 --json"]
+mistakes = ["treating a Combination site as an exact match for one component kind", "inferring national coverage from a provisioned snapshot"]
+dont = ["never infer missing attributes or routing", "access metadata does not authorize acquisition", "never target Real worlds (325)"]
+mcp = { cluster = "atlas", profile = "extended" }
+bead = "BD-306"
+status = "active"
 
 [[verb]]
 id = "verb-atlas-relation-show"

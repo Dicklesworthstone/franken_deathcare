@@ -26,6 +26,7 @@
 
 #![forbid(unsafe_code)]
 
+mod atlas_nodes;
 mod atlas_read;
 mod atlas_source;
 mod capabilities;
@@ -292,9 +293,9 @@ const LAW_VALUE_FLAGS: [&str; 6] = [
 ];
 /// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
 /// and the capacity, atlas, demand and data-rights reads (BD-228/BD-306/BD-307).
-const READ_VALUE_FLAGS: [&str; 12] = [
+const READ_VALUE_FLAGS: [&str; 13] = [
     "--site", "--from", "--to", "--card", "--class", "--state", "--attr", "--access",
-    "--geo", "--since", "--artifact", "--sink",
+    "--geo", "--since", "--artifact", "--sink", "--kind",
 ];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
@@ -1034,6 +1035,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         | "verb-cert-show" | "verb-replay" => Some(ledger_read::handle),
         "verb-key-show" => Some(key_read::handle),
         "verb-atlas-gaps" => Some(atlas_read::handle),
+        "verb-atlas-node-show" | "verb-atlas-search" => Some(atlas_nodes::handle),
         "verb-demand-revisions" => Some(demand_read::handle),
         "verb-data-rights-show" => Some(rights_read::handle),
         "verb-refclass-list" | "verb-units-cards" | "verb-units-dialect-show"

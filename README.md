@@ -11,7 +11,7 @@ its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and f
 uses only free government sources (Census, CDC WONDER and NCHS, Statistics Canada, BLS, state and provincial
 regulators).
 
-**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 49 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
+**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 51 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
 
 ## Workspace & implementation overview
 
@@ -26,7 +26,7 @@ regulators).
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
 | [`crates/fdcare-gym/`](crates/fdcare-gym/) | Sim scoring domain, exploit-resistance scaffolding, scorecards (`GATE-SCORE-01`) |
-| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (49 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps`, `demand revisions`, `data rights show` |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (51 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps`, `demand revisions`, `data rights show` |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
 | [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |
@@ -69,6 +69,30 @@ closed (Sim and Shadow only). The custody-harm margin is 0.
 | M4 | month 24 | the FS-3 company with regional books |
 
 Milestones exit on machinery (gate records), not on calendar dates.
+
+## Inspecting atlas sites
+
+`atlas search` discovers the sites in a provisioned authenticated atlas. Use an exact
+site ID from that output with `atlas node show` to inspect its declared attributes:
+
+```bash
+fdcare atlas search --kind Cemetery --state US-TX --json
+fdcare atlas node show S-1 --json
+fdcare atlas node show S-1 --attr capacity --limit 20 --json
+```
+
+These commands reuse the atlas and ledger configuration below. Search accepts exact
+site kinds, including Combination as its own category, and evidenced jurisdictions
+such as `US-TX`, `CA-ON`, or `Unknown`. Each row retains source and access metadata;
+node attributes carry their complete linked claims. Unknown and expired attributes
+have no numeric payload, and Estimated values remain intervals.
+
+Both reads authenticate one snapshot and reject source captures, claim availability,
+or committed ledger times later than the observation time. Continuations bind the
+snapshot, world, tenant, filters and original observation time. Pages include complete
+rows and claims within the sealed envelope budget and provide a runnable next action.
+These reads inspect retained facts and provenance; access metadata grants no data
+acquisition authority. No distances, catchments or routes are inferred.
 
 ## Inspecting atlas gaps
 

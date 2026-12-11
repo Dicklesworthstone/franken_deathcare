@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=49 verbs_digest=c050f550d12e952c2835e43ec29ec7cc7d3a7f6d26df9dfbc16c6502aba1f4a8)
+fdcare robot-docs examples (active_verbs=51 verbs_digest=1978fee36ac3943cfe9582a718bb65ed9a61e2f957ece51b8fda6ccf105ac7f3)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -147,6 +147,15 @@ fdcare robot-docs examples (active_verbs=49 verbs_digest=c050f550d12e952c2835e43
   $ fdcare ops capacity show --site S-10 --json
   $ fdcare ops capacity show --class cooler-bay --json
   avoid: reading free bays as a reservation; capacity show holds nothing
+[atlas node show] Inspect authenticated atlas attributes, knowledge states, access metadata and complete linked claims for an exact site.
+  $ fdcare atlas node show S-1 --json
+  $ fdcare atlas node show S-1 --attr capacity --json
+  avoid: using a site ID that was not discovered in the selected atlas; treating unknown or stale values as zero
+[atlas search] Discover provisioned atlas sites by exact kind and evidenced jurisdiction with pinned snapshot continuations.
+  $ fdcare atlas search --json
+  $ fdcare atlas search --kind Cemetery --state US-TX --json
+  $ fdcare atlas search --state Unknown --limit 20 --json
+  avoid: treating a Combination site as an exact match for one component kind; inferring national coverage from a provisioned snapshot
 [forecast due] List unresolved registrations whose committed cutoff has passed.
   $ fdcare forecast due --limit 10 --json
   avoid: omitting --json when scripting `forecast due`

@@ -48,6 +48,10 @@
   - Rendering exposes known scalars or estimated intervals, and otherwise state-only
     views. Expired claims become stale at the explicit query time. Numeric requests
     without a known scalar refuse 700; all consumer-facing renders refuse 469.
+  - `Atlas::site_claim(vintage, site, claim)` returns the immutable original claim only
+    when that site references it through location, operator or a declared attribute.
+    Missing snapshots refuse 235 and unrelated claims refuse 248. The accessor preserves
+    snapshot identity, complete support and provenance without loading another snapshot.
   - Scenario overlays name the factual claim and retain its subject, support, units,
     vintage and rights. Scenario views include the unchanged factual view beside the
     assumption; importing a scenario into the factual crossing refuses 262.

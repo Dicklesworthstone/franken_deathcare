@@ -664,6 +664,46 @@ claims, source manifests and crossing bytes, verify envelopes and pagination, ch
 unknown-value non-disclosure, and compare every input/ledger byte before and after reads.
 
 
+## M0 atlas node inspection and search (BD-306)
+
+`atlas node show S-<id> [--attr A]` and `atlas search [--kind K] [--state J]`
+reuse the same authenticated source catalog, assetbase and read-only ledger inputs as
+`atlas gaps`. Both accept `--json`, `--world`, `--limit` and `--cursor`. Node IDs must
+use canonical unsigned decimal `S-<id>` spelling and must be discovered in this snapshot.
+Invalid selectors refuse 346; absent sites or attributes refuse the atlas access code.
+
+Search kinds are exact: Cemetery, FuneralEstablishment, Crematory, HydrolysisFacility,
+NorFacility, CareCentre, TransferService and Combination. A Combination is its own
+category and retains its components in output. Jurisdiction filters use exact evidenced
+codes such as `US-TX` or `CA-ON`. `--state Unknown` includes rows without a currently
+known factual jurisdiction while preserving their actual knowledge state.
+
+Node rows retain source ID/vintage, core lane, access state, rights and complete linked
+claims. Location and operator remain authenticated claim references. Attributes render
+through `Atlas::render_attribute`: unknown, unavailable and expired values have no numeric
+payload; Estimated values retain intervals. The immutable claim keeps its complete
+support, evidence and provenance. Basis text remains under `x-fdcare-untrusted`.
+Fixture captures remain synthetic even in Replay. The existing persisted FMT-CLAIM codec
+still refuses Projected values that it cannot invert; these reads do not expand that
+codec or approximate exact decimal values into floats.
+
+Each read uses one closed authenticated anchor. Source capture times, claim availability
+and recorded times, and ledger record times including their microsecond uncertainty bounds
+must not exceed the observation time (108). Clock sampling follows snapshot acquisition.
+No historical reconstruction, distance calculation, catchment or routing is provided.
+
+The default page limit is 50 and the valid range is 1 through 1,000. Continuations bind
+the manifest, content, source catalog, anchor, world data, world identity, tenant, vintage,
+verb, filters and original observation time. Changed inputs refuse 346. The page limit
+may change. Complete rows and their claims are budgeted against the actual sealed 32 KiB
+envelope, including provenance, untrusted text and next actions. A single oversized row
+refuses 526. Expired/unavailable attribute views retain degraded status and exit 4.
+
+The accessor and real filesystem/process tests cover source integrity, site scoping,
+unknown/estimated states, future evidence, cursor substitution, complete bounded paging,
+and the absence of writes. Refusal seed envelopes cover missing provisioned inputs only;
+they do not certify successful reads or milestone exit gates.
+
 ## M0 demand revisions (BD-045; demand portion of BD-306)
 
 `demand revisions [--lane L] [--geo G] [--since V] [--limit N] [--cursor TOKEN]`

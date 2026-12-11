@@ -18,6 +18,7 @@ use fdcare_core::rights::{
     AccessState, ExportForm, InputRole, LicenceLane, LicenceObligation, LineageNode, OdblClass,
     TermsStatus,
 };
+use fdcare_core::time::DcInstant;
 
 use super::{CliEnv, store_read::ReadError};
 
@@ -33,6 +34,8 @@ pub(super) struct AtlasInputs {
     pub catalog: AssetbaseCatalog,
     /// Fixture captures are explicit provenance, never claimed as live data.
     pub fixture_sources: usize,
+    /// Latest capture time retained from the authenticated source manifests.
+    pub latest_source_fetched: DcInstant,
 }
 
 fn corrupt() -> ReadError {
@@ -122,7 +125,7 @@ fn read_sources(path: &Path) -> Result<Vec<u8>, ReadError> {
 fn catalog_from_manifests(
     bytes: &[u8],
     admitted: &[SourceRow],
-) -> Result<(AssetbaseCatalog, usize), ReadError> {
+) -> Result<(AssetbaseCatalog, usize, DcInstant), ReadError> {
     if bytes.is_empty() || bytes.len() > MAX_CATALOG_BYTES || !bytes.ends_with(b"\n") {
         return Err(corrupt());
     }
@@ -130,11 +133,13 @@ fn catalog_from_manifests(
     let mut seen = BTreeSet::new();
     let mut sources = Vec::new();
     let mut fixture_sources = 0;
+    let mut latest_source_fetched: Option<DcInstant> = None;
     for line in text.strip_suffix('\n').ok_or_else(corrupt)?.split('\n') {
         if sources.len() == MAX_SOURCES || line.is_empty() || line.len() > MAX_MANIFEST_BYTES {
             return Err(corrupt());
         }
         let manifest = SourceManifest::from_json_line(line).map_err(|_| corrupt())?;
+        latest_source_fetched = Some(latest_source_fetched.map_or(manifest.fetched, |at| at.max(manifest.fetched)));
         // The shared reader accepts surrounding whitespace for standalone records;
         // this catalog keeps the exact writer bytes and rejects alternate framing.
         if manifest.to_canonical_json() != line || !seen.insert(manifest.source_id.clone()) {
@@ -204,7 +209,7 @@ fn catalog_from_manifests(
     }
     let catalog = AssetbaseCatalog::new(sources)
         .map_err(|error| ReadError(error.code(), "atlas source catalog failed validation".into()))?;
-    Ok((catalog, fixture_sources))
+    Ok((catalog, fixture_sources, latest_source_fetched.ok_or_else(corrupt)?))
 }
 
 /// Only the compiled, admitted ingest closure may supply a new core crossing.
@@ -256,7 +261,7 @@ pub(super) fn load(env: &CliEnv) -> Result<AtlasInputs, ReadError> {
         &parse_toml(include_str!("../../../registries/sources.toml")).map_err(|_| corrupt())?,
         Milestone::M0,
     ).map_err(|_| corrupt())?;
-    let (catalog, fixture_sources) = catalog_from_manifests(&read_sources(&source_path)?, &sources)?;
+    let (catalog, fixture_sources, latest_source_fetched) = catalog_from_manifests(&read_sources(&source_path)?, &sources)?;
     Ok(AtlasInputs {
         root,
         manifest,
@@ -264,6 +269,7 @@ pub(super) fn load(env: &CliEnv) -> Result<AtlasInputs, ReadError> {
         producer: admitted_producer()?,
         catalog,
         fixture_sources,
+        latest_source_fetched,
     })
 }
 
@@ -311,9 +317,10 @@ mod tests {
     #[test]
     fn source_catalog_preserves_ingest_lineage_access_and_snapshot_pins() {
         let manifest = manifest();
-        let (catalog, fixtures) = catalog_from_manifests(&bytes(&manifest), &sources()).unwrap();
+        let (catalog, fixtures, fetched) = catalog_from_manifests(&bytes(&manifest), &sources()).unwrap();
         let source = catalog.source(&SourceId::mint("2.04").unwrap()).unwrap();
         assert_eq!(fixtures, 1);
+        assert_eq!(fetched, manifest.fetched);
         assert_eq!(source.manifest, manifest.canonical_digest());
         assert_eq!(source.access, manifest.access);
         assert_eq!(source.rights, manifest.rights);

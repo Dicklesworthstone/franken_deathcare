@@ -562,18 +562,22 @@ pub fn build_m0_seed_verb_envelopes(
         out.insert("completions".to_owned(), env);
     }
 
-    // 13. atlas gaps: synthetic format fixture for an unavailable provisioned source.
+    // 13. atlas reads: synthetic format fixtures for an unavailable provisioned source.
     // This is refusal-format coverage, not evidence of a successful authenticated atlas read.
     // Keep the anchor empty and emit no census counts or invented crossing/ledger digests.
-    {
+    for (verb, locator, rule) in [
+        ("atlas gaps", "gaps", "INV-ATLAS-1-4-11"),
+        ("atlas node show", "atlas node show", "INV-ATLAS-1-2-4-11;INV-TIME-2"),
+        ("atlas search", "atlas search", "INV-ATLAS-1-2-4-11;INV-TIME-2"),
+    ] {
         let missing_source = catalog
             .raise(
                 RefusalCode::new(250).expect("250"),
                 RaiseContext::new(
                     "a provisioned atlas input is unavailable",
-                    Locator::resource("atlas", "gaps"),
+                    Locator::resource("atlas", locator),
                     RefusalBasis::EpistemicRule {
-                        rule: "INV-ATLAS-1-4-11".to_owned(),
+                        rule: rule.to_owned(),
                     },
                 ),
             )
@@ -591,14 +595,14 @@ pub fn build_m0_seed_verb_envelopes(
             requires: "none".to_owned(),
         };
 
-        let env = EnvelopeBuilder::new("atlas gaps", EnvelopeStatus::Refused, 3)
+        let env = EnvelopeBuilder::new(verb, EnvelopeStatus::Refused, 3)
             .world(golden_sim_world())
             .anchor(EnvelopeAnchor::empty(AnchorFreshness::Current, None))
             .refusal(refusal)
             .add_next_action(next_action)
             .seal(DeterminismClass::Exact)
             .build()?;
-        out.insert("atlas gaps".to_owned(), env);
+        out.insert(verb.to_owned(), env);
     }
 
     // 14. demand revisions: format coverage for a missing pinned capture.

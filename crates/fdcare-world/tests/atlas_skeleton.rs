@@ -898,3 +898,24 @@ fn authenticated_catalogs_do_not_override_public_source_admission() {
         assert!(atlas.vintages().is_empty());
     }
 }
+
+#[test]
+fn site_claim_keeps_exact_snapshot_support_and_provenance() {
+    let fixture = Fixture::new("synthetic-v1", 3);
+    let later = Fixture::new("synthetic-v2", 3);
+    let mut atlas = Atlas::new(world()).unwrap();
+    fixture.import(&mut atlas);
+    later.import(&mut atlas);
+    let site = &fixture.core.sites()[0];
+    for id in [site.loc, site.attrs["capacity"].claim] {
+        let claim = atlas.site_claim(&fixture.vintage, site.id, id).unwrap();
+        assert_eq!(claim.canonical_body_bytes(), fixture.claims[&id].canonical_body_bytes());
+        assert_eq!(claim.support().unit, SupportUnit::Site(site.id));
+    }
+    let unknown = &fixture.core.sites()[1];
+    assert_eq!(atlas.site_claim(&fixture.vintage, unknown.id, unknown.attrs["capacity"].claim).unwrap().state(), KnowledgeState::Unknown);
+    assert_eq!(atlas.site_claim(&fixture.vintage, unknown.id, site.loc).unwrap_err().code(), 248);
+    assert_eq!(atlas.site_claim(&later.vintage, site.id, site.loc).unwrap_err().code(), 248);
+    assert_eq!(atlas.site_claim(&fixture.vintage, SiteId::mint(999), site.loc).unwrap_err().code(), 248);
+    assert_eq!(atlas.site_claim(&VintageRef::mint("unavailable-vintage").unwrap(), site.id, site.loc).unwrap_err().code(), 235);
+}
