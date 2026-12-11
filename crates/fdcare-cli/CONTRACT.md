@@ -715,14 +715,16 @@ demand vintage list [--source S] [--limit N] [--cursor TOKEN]
 demand show --geo G --basis B [--source S] [--as-of T] [--limit N] [--cursor TOKEN]
 ```
 
-All accept `--json` and the ordinary bound-world selector. `FDCARE_DEMAND_CONFIG`
-uses the existing `fdcare.demand-read/1` aggregate or `fdcare.native-demand-read/1`
+All accept `--json` and the ordinary bound-world selector. With `FDCARE_DEMAND_CONFIG`
+unset, the commands inspect committed aggregate Tape captures as described below.
+An explicit `FDCARE_DEMAND_CONFIG` uses the existing `fdcare.demand-read/1` aggregate or `fdcare.native-demand-read/1`
 native WONDER profile, with the same five configuration fields, immutable capture
 layouts, source-admission checks, complete manifest list and independently pinned
 archive digest documented under [demand revisions](#m0-demand-revisions-bd-045-demand-portion-of-bd-306).
-No additional data import is needed. These three reads select archives; authenticated
-ledger endpoint selection with `--from tape:... --to tape:...` remains a revisions
-operation. Archive reads require no ledger head and emit an empty anchor with Unknown
+No additional data import is needed. An empty or invalid explicit configuration
+refuses; it does not fall back to Tape. Explicit ledger endpoint selection with
+`--from tape:... --to tape:...` remains a revisions operation. Configured archive
+reads require no ledger head and emit an empty anchor with Unknown
 freshness. The existing M0 world-binding gates still apply; Real refuses 325.
 
 `--source` accepts `1.02` for the supported WONDER source or one exact lane:
@@ -831,6 +833,48 @@ discovery, count provenance, historical availability, latest-row absence, zero,
 suppressed history, withheld population, stale releases, cursor substitution, input corruption and complete
 byte-bounded pagination. Their native fixtures preserve original query and five-input
 provenance rather than converting county/month rows into aggregate selectors.
+
+### Inspection of committed Tape captures
+
+When `FDCARE_DEMAND_CONFIG` is absent, all three commands use the existing bound-world,
+`FDCARE_STORE_ROOT`, `FDCARE_STORE_KEYS` and `FDCARE_TENANT` configuration. A single
+closed anchor authenticates all provisioned cells. Every retained aggregate source
+capture across the seven admitted Tape lanes is authenticated before any display
+filter, even though demand inspection selects only provisional WONDER residence and
+occurrence captures. The read verifies each original manifest, source payload and
+terms document. The bounded history permits at most 1,024 captures, 128 MiB of verified
+source inputs and 250,000 mortality observations. A provisioned empty Tape reports
+Missing; an unprovisioned, corrupt or unbacked Tape refuses.
+
+The source, basis, geography and historical selectors retain their aggregate meanings.
+A capture is historically eligible only when its original release lower bound, fetched
+time and every record in its transitive committed dependency closure precede the cut.
+Committed availability uses the upper timestamp uncertainty bound, including cross-cell
+ancestors; backdating a Tape entry cannot make later source evidence available earlier.
+Every record in the complete anchor must also be no later than the observation time
+(108). Source suppression in any retained vintage protects its entire corresponding
+lane before geography, historical-cut and page filters. Missing or withdrawn latest
+rows never resurrect older counts. Release age uses the stricter source or retained
+age limit; a new capture of an old release does not refresh it.
+
+Tape output uses `data.demand.source_mode = "authenticated_tape"` and includes the
+real closed anchor, world-data digest, archive digest, authenticated capture totals,
+source manifests, original content and terms pins, and committed availability bounds.
+Numeric extraction claims additionally identify the Tape record. These are retained
+source counts with Red/Assertion evidence and Uncalibrated status. Source freshness
+remains Unknown unless the retained source state or original release age establishes
+Pending or Stale. Missing, protected, pending, stale and unavailable selections use
+degraded exit 4.
+
+The `tapeinspect1` continuation binds the complete anchor, archive, world data, world
+identity, tenant, verb, selectors and original observation time. Filters cannot change;
+the page limit may change. Each complete row and all its claims are tried against the
+actual sealed 32 KiB envelope including next actions and provenance. One oversized
+row refuses 526. These reads perform no capture, import, repair or ledger write.
+Real filesystem/process regressions cover committed discovery and provenance, historical
+dependency clocks, no resurrection, whole-history protection, original-input tampering,
+recapture age, empty versus invalid stores, complete paging, cursor identity, future
+evidence and explicit configuration precedence.
 
 ## M0 demand revisions (BD-045; demand portion of BD-306)
 

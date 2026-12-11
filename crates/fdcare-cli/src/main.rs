@@ -38,6 +38,7 @@ mod demand_native_read;
 mod demand_native_source;
 mod demand_read;
 mod demand_source;
+mod demand_tape_inspect;
 mod demand_tape_read;
 mod doctor;
 mod forecast_queries;

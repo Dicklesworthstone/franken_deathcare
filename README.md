@@ -139,8 +139,12 @@ fdcare demand show --geo US-TX --basis Residence --json
 fdcare demand show --geo 01001 --basis Occurrence --as-of 1700000000 --json
 ```
 
-These commands reuse `FDCARE_DEMAND_CONFIG` and the aggregate or native WONDER
-archive profiles described in [the CLI contract](crates/fdcare-cli/CONTRACT.md#m0-demand-discovery-and-count-inspection-bd-306).
+With `FDCARE_DEMAND_CONFIG` unset, these commands inspect aggregate captures already
+committed to the provisioned Tape, using the same world, tenant and store settings as
+`data status` and `tape show`. No second import or archive configuration is needed.
+An explicit `FDCARE_DEMAND_CONFIG` selects the aggregate or native WONDER archive
+profiles described in [the CLI contract](crates/fdcare-cli/CONTRACT.md#m0-demand-discovery-and-count-inspection-bd-306).
+An invalid explicit configuration refuses rather than silently changing the source.
 Use the exact region retained by an aggregate capture; native captures require a
 five-digit county FIPS code. Residence and occurrence remain separate typed source
 bases. `--source 1.02` selects the supported WONDER source; an exact lane name narrows
@@ -148,7 +152,10 @@ discovery. A lane that has no configured capture is explicitly Missing.
 
 `--as-of` on `demand show` is a cutoff in UTC Unix seconds. A capture must have been
 fetched by that cutoff; aggregate captures also retain their original release bound.
-The read authenticates the complete configured archive at its observation time. A
+Tape captures additionally require all committed evidence in their dependency closure,
+including cross-cell records and timestamp uncertainty, to be available by the cutoff.
+The read authenticates the complete selected archive or retained aggregate Tape at its
+observation time, before filters. A
 retained suppressed death count protects the whole source lane, including when it
 was recorded after the requested historical cutoff. Withheld native population
 denominators remain unexposed and cannot support rates. A missing latest row or
@@ -163,8 +170,10 @@ established, and recapturing an old aggregate release does not reset its age.
 
 All three commands paginate complete rows with their claims. Continuations retain
 the archive, world data, optional tenant, filters and original observation time;
-changed inputs refuse. Pages budget 16 KiB for rows and claims inside a sealed 32 KiB
-envelope and include a runnable next action. These archive reads supply no rates,
+changed inputs refuse. Tape continuations also bind the complete closed ledger anchor.
+Archive pages budget 16 KiB for rows and claims; Tape pages budget complete rows and
+claims against the full sealed 32 KiB envelope. Both include a runnable next action.
+These reads supply no rates,
 nowcasts or publication authority and perform no capture or ledger writes.
 
 ## Inspecting mortality revisions

@@ -437,6 +437,9 @@ pub(super) fn handle(
     row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries,
     env: &CliEnv, as_of: &str,
 ) -> CliResult {
+    if env.get("FDCARE_DEMAND_CONFIG").is_none() {
+        return super::demand_tape_inspect::handle(row, rest, parsed, regs, env, as_of);
+    }
     match read(row, rest, parsed, regs, env) {
         Ok(result) => result,
         Err(ReadError(code, detail)) => {
