@@ -13,6 +13,7 @@
 pub mod chain_ladder;
 mod importer;
 mod native;
+mod statcan;
 pub mod reliability;
 
 pub use importer::{
@@ -29,4 +30,9 @@ pub use native::{
 pub use reliability::{
     CellReliability, EditionReliabilityRules, MortalityMeasure, PROGRAM_MIN_DEATHS,
     ReliabilityError, ReliabilityState, ReliabilityTag, assess_reliability, assess_wonder_cell,
+};
+pub use statcan::{
+    NativeStatCanArchive, NativeStatCanInput, NativeStatCanRevisionReport,
+    NativeStatCanSeries, NativeStatCanSnapshot, NativeStatCanTimeline,
+    NativeStatCanTimelineEntry, StatCanExpectedVintage,
 };

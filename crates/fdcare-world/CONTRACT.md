@@ -122,8 +122,33 @@
     remain the caller's responsibility. No I/O or new dependency is introduced.
   - This adapter admits provisional WONDER residence/occurrence aggregate counts
     only. Native captures and explicit edition-aware reliability use the separate
-    APIs below. StatCan lane rendering and the public complementary-suppression
-    release view remain separate work. This does not complete `GATE-DEMAND-00`.
+    APIs below. Native StatCan uses its own source support and archive described
+    below. The public complementary-suppression release view remains separate
+    work. This does not complete `GATE-DEMAND-00`.
+- **Native StatCan demand replay (`fdcare-world::demand`, BD-045):**
+  `NativeStatCanArchive` accepts a pinned existing native manifest and the original
+  CSV, WDS metadata, terms and captured source registry through `NativeStatCanInput`.
+  The shared parser and exact four-input producer lineage reconstruct the complete
+  manifest, attribution rights, PII declaration and original cube-end freshness.
+  Independently supplied current admission must match the retained source.
+  - Snapshots retain source-native geography, DGUID, age, sex, vector, coordinate
+    and reference week. No Residence/Occurrence basis, monthly aggregation,
+    population denominator or Canadian suppression interval is invented.
+  - Manifest order follows release time before capture time. Exact reimport is
+    idempotent; a recaptured old release cannot become newest. Conflicting data
+    for one release and changed source terms refuse before archive mutation.
+  - Timelines require explicit capture digests and reporting lags, preserving
+    missing captures, missing observations, source symbols and observed zero.
+    Revisions compare adjacent retained releases with unchanged support and
+    population declarations; signed net changes retain the exact source endpoints
+    without turning withdrawals into negative count cells.
+    Source confidentiality across retained history protects derived series and
+    comparisons without changing the authenticated original snapshots.
+  - Imports bound total bytes, capture count and cell count before admission.
+    This pure API performs no I/O, source acquisition, forecast registration,
+    witnessing or release. Eight new integration fixtures exercise replay,
+    original-input tampering, revisions, sparse lags, clocks, rights and protection;
+    eleven original parser cases remain in the shared core module.
 - **Native WONDER demand replay (`fdcare-world::demand`, BD-045):**
   `NativeWonderArchive` accepts `NativeWonderInput`: the pinned existing native
   `FMT-VINTAGE-1` manifest and original TSV, operator metadata, county catalog,

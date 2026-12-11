@@ -30,6 +30,7 @@ pub mod lineage;
 #[doc(hidden)]
 pub mod native_delimited;
 pub mod native_wonder;
+pub mod native_statcan;
 pub mod vintage;
 pub mod source_manifest;
 pub mod terms;

@@ -28,6 +28,12 @@
   and preserves canonical row ordering and normalized identities.
   `rights::native_delimited` supplies the shared bounded CSV/TSV record reader;
   the ingest compatibility path also serves its existing StatCan adapter.
+  `rights::native_statcan` now owns the same native WDS/weekly CSV parser,
+  source-clock freshness and complete source revisions used by that adapter.
+  It retains exact Canadian GEO/DGUID, age, sex, vector and coordinate support;
+  confidentiality, rounded zero and unavailable states have no invented numeric
+  interval. The pure writer targets caller-owned bytes; the ingest compatibility
+  wrapper retains external I/O and its existing command/API.
   No filesystem, network, runtime or ingest dependency enters S0. Moving the
   parser changes no capture format and grants no acquisition, witness, rate
   reliability, release or operational authority.
