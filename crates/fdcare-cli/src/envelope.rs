@@ -605,17 +605,22 @@ pub fn build_m0_seed_verb_envelopes(
         out.insert(verb.to_owned(), env);
     }
 
-    // 14. demand revisions: format coverage for a missing pinned capture.
+    // 14. demand reads: format coverage for a missing pinned capture.
     // Positive archive reads are covered by filesystem-backed CLI integration tests.
-    {
+    for (verb, locator, rule) in [
+        ("demand revisions", "revisions", "INV-DEMAND-1-2-9"),
+        ("demand lanes", "demand lanes", "INV-DEMAND-1-2-4"),
+        ("demand vintage list", "demand vintage list", "INV-DEMAND-1-2-4"),
+        ("demand show", "demand show", "INV-DEMAND-1-2-4"),
+    ] {
         let missing_source = catalog
             .raise(
                 RefusalCode::new(250).expect("250"),
                 RaiseContext::new(
                     "a pinned demand archive input is unavailable",
-                    Locator::resource("demand", "revisions"),
+                    Locator::resource("demand", locator),
                     RefusalBasis::EpistemicRule {
-                        rule: "INV-DEMAND-1-2-9".to_owned(),
+                        rule: rule.to_owned(),
                     },
                 ),
             )
@@ -632,14 +637,14 @@ pub fn build_m0_seed_verb_envelopes(
             why: refusal.fix_hint.clone(),
             requires: "none".to_owned(),
         };
-        let env = EnvelopeBuilder::new("demand revisions", EnvelopeStatus::Refused, 3)
+        let env = EnvelopeBuilder::new(verb, EnvelopeStatus::Refused, 3)
             .world(golden_sim_world())
             .anchor(EnvelopeAnchor::empty(AnchorFreshness::Unknown, None))
             .refusal(refusal)
             .add_next_action(next_action)
             .seal(DeterminismClass::Exact)
             .build()?;
-        out.insert("demand revisions".to_owned(), env);
+        out.insert(verb.to_owned(), env);
     }
 
     // 15. data rights show: refusal-format coverage for an absent committed capture.

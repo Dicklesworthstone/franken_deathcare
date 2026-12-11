@@ -1,4 +1,4 @@
-fdcare robot-docs degraded (verbs_digest=1978fee36ac3943cfe9582a718bb65ed9a61e2f957ece51b8fda6ccf105ac7f3)
+fdcare robot-docs degraded (verbs_digest=f47b7901e01fcff0f60b7bbcb8895b3263743e64fe82d5617abc27a691b46721)
 DEGRADED & RECOVERY MODES:
   exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
   exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.
@@ -23,6 +23,9 @@ ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
   ops capacity show Show cooler capacity per site: rated bays, refrigerated occupancy, free bays and whether the next admission refuses 123.
   atlas node show  Inspect authenticated atlas attributes, knowledge states, access metadata and complete linked claims for an exact site.
   atlas search     Discover provisioned atlas sites by exact kind and evidenced jurisdiction with pinned snapshot continuations.
+  demand lanes     Discover retained mortality lanes, availability and capture provenance without inferring live freshness or release schedules.
+  demand show      Inspect recorded mortality counts for an exact geography and basis at a retained historical cut, with whole-lane disclosure protection.
+  demand vintage list List authenticated retained aggregate or native mortality captures with source, edition, rights and input pins.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
   cas get          Read a content-addressed object after re-verifying its BLAKE3 digest.
   cas verify       Re-verify a content-addressed object's digest, chunks and length without returning its bytes.

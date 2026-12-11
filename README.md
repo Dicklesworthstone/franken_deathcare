@@ -11,7 +11,7 @@ its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and f
 uses only free government sources (Census, CDC WONDER and NCHS, Statistics Canada, BLS, state and provincial
 regulators).
 
-**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 51 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
+**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 54 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
 
 ## Workspace & implementation overview
 
@@ -26,7 +26,7 @@ regulators).
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
 | [`crates/fdcare-gym/`](crates/fdcare-gym/) | Sim scoring domain, exploit-resistance scaffolding, scorecards (`GATE-SCORE-01`) |
-| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (51 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps`, `demand revisions`, `data rights show` |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (54 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps`, demand discovery/counts/revisions, `data rights show` |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
 | [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |
@@ -126,6 +126,47 @@ Fixture sources remain labelled and limited to Sim/Replay. Access metadata grant
 permission to acquire data. Decision-link counts remain zero on this CLI path until a
 validated decision-read set is supplied; the world API accepts and pins that set now.
 
+## Discovering mortality captures and inspecting counts
+
+Use `demand lanes` to discover the supported residence and occurrence lanes and
+`demand vintage list` to inspect their retained captures. `demand show` reads the latest
+eligible capture for an exact geography and basis:
+
+```bash
+fdcare demand lanes --json
+fdcare demand vintage list --source wonder-provisional-residence --limit 20 --json
+fdcare demand show --geo US-TX --basis Residence --json
+fdcare demand show --geo 01001 --basis Occurrence --as-of 1700000000 --json
+```
+
+These commands reuse `FDCARE_DEMAND_CONFIG` and the aggregate or native WONDER
+archive profiles described in [the CLI contract](crates/fdcare-cli/CONTRACT.md#m0-demand-discovery-and-count-inspection-bd-306).
+Use the exact region retained by an aggregate capture; native captures require a
+five-digit county FIPS code. Residence and occurrence remain separate typed source
+bases. `--source 1.02` selects the supported WONDER source; an exact lane name narrows
+discovery. A lane that has no configured capture is explicitly Missing.
+
+`--as-of` on `demand show` is a cutoff in UTC Unix seconds. A capture must have been
+fetched by that cutoff; aggregate captures also retain their original release bound.
+The read authenticates the complete configured archive at its observation time. A
+retained suppressed death count protects the whole source lane, including when it
+was recorded after the requested historical cutoff. Withheld native population
+denominators remain unexposed and cannot support rates. A missing latest row or
+withdrawn value never revives an older count or becomes zero.
+
+Recorded counts carry exact typed extraction claims, source support, manifests,
+edition, population vintage and rights provenance. Their Red/Assertion evidence
+describes authenticated source bytes and provides no measured-world validation.
+Missing, withdrawn and protected rows carry their states without numeric claims;
+an observed zero remains a count. Source freshness remains Unknown unless Stale is
+established, and recapturing an old aggregate release does not reset its age.
+
+All three commands paginate complete rows with their claims. Continuations retain
+the archive, world data, optional tenant, filters and original observation time;
+changed inputs refuse. Pages budget 16 KiB for rows and claims inside a sealed 32 KiB
+envelope and include a runnable next action. These archive reads supply no rates,
+nowcasts or publication authority and perform no capture or ledger writes.
+
 ## Inspecting mortality revisions
 
 `fdcare demand revisions` compares adjacent authenticated aggregate or native WONDER mortality captures.
@@ -182,7 +223,8 @@ without filling missing snapshots or replacing protected cells with estimates.
 `NativeWonderArchive` additionally replays the existing native WONDER capture bundle through
 the same parser used by ingest. It preserves county/month rows and their original query,
 edition, population exposure and source states, with authenticated native timelines,
-revision comparisons and exact fitting. The CLI above currently reads the aggregate profile.
+revision comparisons and exact fitting. The configured archive profile selects the
+corresponding aggregate or native CLI reader.
 
 ## Inspecting retained data rights
 

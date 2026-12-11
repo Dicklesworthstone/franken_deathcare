@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=1978fee36ac3)
+fdcare (M0 CLI surface; verbs_digest=f47b7901e01f)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -47,6 +47,9 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   ops capacity show Show cooler capacity per site: rated bays, refrigerated occupancy, free bays and whether the next admission refuses 123.
   atlas node show  Inspect authenticated atlas attributes, knowledge states, access metadata and complete linked claims for an exact site.
   atlas search     Discover provisioned atlas sites by exact kind and evidenced jurisdiction with pinned snapshot continuations.
+  demand lanes     Discover retained mortality lanes, availability and capture provenance without inferring live freshness or release schedules.
+  demand show      Inspect recorded mortality counts for an exact geography and basis at a retained historical cut, with whole-lane disclosure protection.
+  demand vintage list List authenticated retained aggregate or native mortality captures with source, edition, rights and input pins.
   forecast due     List unresolved registrations whose committed cutoff has passed.
   forecast lanes   Inspect registered lanes and their authenticated tape capture status.
   forecast resolve Resolve a registered Sim forecast from an isolated authenticated source capture.

@@ -704,6 +704,134 @@ unknown/estimated states, future evidence, cursor substitution, complete bounded
 and the absence of writes. Refusal seed envelopes cover missing provisioned inputs only;
 they do not certify successful reads or milestone exit gates.
 
+## M0 demand discovery and count inspection (BD-306)
+
+The three M0 reads expose the retained mortality archive through source discovery,
+capture discovery and inspection of recorded counts:
+
+```text
+demand lanes [--source S] [--limit N] [--cursor TOKEN]
+demand vintage list [--source S] [--limit N] [--cursor TOKEN]
+demand show --geo G --basis B [--source S] [--as-of T] [--limit N] [--cursor TOKEN]
+```
+
+All accept `--json` and the ordinary bound-world selector. `FDCARE_DEMAND_CONFIG`
+uses the existing `fdcare.demand-read/1` aggregate or `fdcare.native-demand-read/1`
+native WONDER profile, with the same five configuration fields, immutable capture
+layouts, source-admission checks, complete manifest list and independently pinned
+archive digest documented under [demand revisions](#m0-demand-revisions-bd-045-demand-portion-of-bd-306).
+No additional data import is needed. These three reads select archives; authenticated
+ledger endpoint selection with `--from tape:... --to tape:...` remains a revisions
+operation. Archive reads require no ledger head and emit an empty anchor with Unknown
+freshness. The existing M0 world-binding gates still apply; Real refuses 325.
+
+`--source` accepts `1.02` for the supported WONDER source or one exact lane:
+`wonder-provisional-residence` or `wonder-provisional-occurrence`. The source ID leaves
+both bases available to discovery; a lane limits the selection to that basis.
+`demand show` requires `--basis Residence` or `--basis Occurrence` (lowercase spellings
+are also accepted), and never combines them. An explicit source lane that disagrees
+with the requested basis refuses 101. `--geo` is an exact retained aggregate region,
+or an exact five-digit county FIPS code in the native profile. Invalid or missing
+selectors, positional arguments and unsupported options refuse 346.
+
+### Discovery records and source support
+
+`demand lanes` returns each selected supported lane, its typed basis, number of
+configured eligible vintages, latest eligible capture, and whether whole-lane
+protection withholds numeric counts. A supported lane with no retained capture is
+Missing. `cube_end` reports the latest retained month only for a native capture;
+it remains null for an aggregate capture. `next_expected` is always null because
+these inputs do not establish a release schedule. Availability of a local archive
+never establishes live source freshness: the lane is Unknown unless it is Missing
+or Stale.
+
+`demand vintage list` returns the configured captures in deterministic source and
+vintage order: original release lower bound for aggregate captures, typed civil
+data-vintage date for native captures. Aggregate vintage strings remain opaque and
+are not sorted as dates. Capture metadata carries the manifest, content and terms
+digests, fetched time, edition, population vintage, rights digest, original capture
+freshness and conservative read-time freshness. Native metadata additionally retains
+the normalized snapshot digest, canonical lineage, county-catalog SHA-256, and all
+five original input digests. A native data-vintage date supplies no publisher release
+clock, so its release bound remains null.
+
+`demand show` selects the latest eligible capture for the requested basis and returns
+its rows for the requested geography. Aggregate support retains the exact question,
+slot, measurand, region, horizon and population vintage; an opaque slot is not
+reinterpreted as a calendar month. Native support retains county/month, published
+query-support digest, county-catalog SHA-256, edition and population vintage. Query
+criteria must already be established by the native parser (725 when unavailable).
+Count inspection does not infer query criteria, mix population exposures or export
+source rates. `data.reliability` is explicitly Unavailable.
+
+### Historical availability and disclosure protection
+
+`--as-of T` accepts canonical signed UTC Unix seconds, with no leading plus sign or
+zero padding, and cannot exceed the original observation time. The selected capture
+must have `fetched <= T`; an aggregate capture must also have its retained release
+lower bound at or before T. Native selection uses the latest typed data vintage
+among captures actually available by the cut. The default cut is the observation
+time. `data.demand.as_of`, `observed_at` and `historical` distinguish the requested
+cut from the time at which the complete archive was authenticated.
+
+Every configured capture is authenticated at the original observation time before
+source, geography, historical-cut or pagination filters. Captures fetched after that
+observation are refused. A later capture may provide disclosure protection for an
+earlier cut, but cannot supply that cut's numeric value. Suppressed death counts in
+either profile protect the entire corresponding source lane across all retained
+vintages and selectors. The native mortality markers `Suppressed` and `*` both retain
+that suppression. Native Withheld instead describes a suppressed population
+denominator: it is never exposed or converted to a mortality suppression interval,
+and cannot support a rate. The profiles do not establish
+a safe overlap hierarchy for complementary queries. Filtering out a protected
+vintage, geography or page cannot expose its lane's otherwise observed counts.
+
+Missing captures yield selection state Missing. An available latest capture with no
+matching geography rows yields Absent; the reader does not search older captures to
+revive a value. Source states remain explicit: aggregate Withdrawn and SourceGone,
+and native Missing and NotApplicable carry no numeric claim. Suppressed rows remain
+suppressed; otherwise observed rows on a protected
+lane become Protected. Exact zero is preserved when genuinely observed. Stale reads,
+unavailable selected counts and absent count results use degraded exit 4. Aggregate
+staleness uses the original release lower bound and maximum age, so recapture cannot
+freshen an old release. Native freshness retains the source's stale marker without
+inventing a release clock. Other read-time freshness remains Unknown.
+
+### Typed output and bounded continuations
+
+Every emitted count has an exact interval claim in `data.claims`, referenced from its
+row. The unit is `count:deaths`, and support identifies the exact recorded source
+selector. Evidence is `Assertion(Extraction)`, Color Red, KnowledgeState Known and
+Uncalibrated: Known describes the extracted recorded value, without promoting source
+authentication to publisher attestation, source QA/QC or measured-world truth.
+Provenance includes the archive and selected manifest, content/terms or all native
+lineage inputs, edition and licence/source lanes. Sim output remains labelled
+synthetic. Unavailable/protected values never receive numeric claims. Counts from
+1 through 9 refuse 255 if they reach exact rendering; integers above 2^53 refuse 723
+instead of rounding. These commands compute no rates, forecasts or nowcasts.
+
+Both profiles use `data.demand.source_mode = "pinned_archive"`, with
+`data.demand.profile = "aggregate"` or `"native_wonder"`. Output retains the archive
+and world-data digests, query selectors, selected capture, selection state and
+matching/returned row counts. `--limit` defaults to 50 and permits 1 through 1,000.
+Each page reserves at most 16 KiB for complete rows plus their full claims; the final
+sealed FMT-ENV-1 envelope must also satisfy the 32 KiB cap. An oversized single row
+refuses 526. The list continuation and runnable next action carry the remaining rows.
+
+An `inspect1` cursor binds the complete archive, world data digest, world identity,
+optional `FDCARE_TENANT`, verb, source/geography/basis/cut filters and original
+observation time. Changing those inputs refuses 346; the page limit may change.
+Advancing the wall clock does not change the selection or freshness within a
+continuation. Existing aggregate/native input, source privacy, terms, rights and
+integrity refusals remain in force even for captures outside the historical cut.
+Reads perform no file, capture, ledger, witness or public-release writes.
+
+Process tests provision the actual aggregate and native archive layouts and exercise
+discovery, count provenance, historical availability, latest-row absence, zero,
+suppressed history, withheld population, stale releases, cursor substitution, input corruption and complete
+byte-bounded pagination. Their native fixtures preserve original query and five-input
+provenance rather than converting county/month rows into aggregate selectors.
+
 ## M0 demand revisions (BD-045; demand portion of BD-306)
 
 `demand revisions [--lane L] [--geo G] [--since V] [--limit N] [--cursor TOKEN]`
@@ -799,8 +927,8 @@ residence/occurrence basis and population exposure. Missing query criteria refus
 an edition change refuses 271, changed query/catalog support refuses 251, and exposure
 mixing refuses 726. `--geo` selects an exact five-digit county FIPS code. `--since`
 requires `--lane` and an actual configured `YYYY-MM-DD` source vintage. A county/month
-is never reinterpreted as an aggregate region/age/sex selector. Suppressed or Withheld
-deaths in any configured native capture protect the entire corresponding source lane
+is never reinterpreted as an aggregate region/age/sex selector. Suppressed deaths in
+any configured native capture protect the entire corresponding source lane
 before filters and pagination, even across different query criteria. The captured
 criteria do not prove that different queries have disjoint or safe complementary
 support. Missing, absent, withdrawn and protected counts remain distinct from zero.

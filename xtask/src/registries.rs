@@ -2836,9 +2836,10 @@ mod tests {
         // `units dialect show`, `calendar show`, `clock explain`, `verify`, `claim show|why|trace|absence`,
         // `units show`, `time show` (BD-058), `rules show|coverage|evaluate` (BD-308), and
         // `case show`, `ops snapshot` and `ops capacity show` (BD-307), plus
-        // `atlas gaps`, `atlas node show`, `atlas search`, `demand revisions` (BD-306)
+        // `atlas gaps`, `atlas node show`, `atlas search`, `demand revisions|lanes|show`,
+        // `demand vintage list` (BD-306)
         // and `data rights show` (BD-228).
-        assert_eq!(compiled.verbs.len(), 51);
+        assert_eq!(compiled.verbs.len(), 54);
     }
 
     #[test]

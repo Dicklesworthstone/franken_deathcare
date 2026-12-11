@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=51 verbs_digest=1978fee36ac3943cfe9582a718bb65ed9a61e2f957ece51b8fda6ccf105ac7f3)
+fdcare robot-docs examples (active_verbs=54 verbs_digest=f47b7901e01fcff0f60b7bbcb8895b3263743e64fe82d5617abc27a691b46721)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -156,6 +156,18 @@ fdcare robot-docs examples (active_verbs=51 verbs_digest=1978fee36ac3943cfe9582a
   $ fdcare atlas search --kind Cemetery --state US-TX --json
   $ fdcare atlas search --state Unknown --limit 20 --json
   avoid: treating a Combination site as an exact match for one component kind; inferring national coverage from a provisioned snapshot
+[demand lanes] Discover retained mortality lanes, availability and capture provenance without inferring live freshness or release schedules.
+  $ fdcare demand lanes --json
+  $ fdcare demand lanes --source wonder-provisional-residence --json
+  avoid: treating an unknown freshness state as a current publisher release; combining residence and occurrence counts
+[demand show] Inspect recorded mortality counts for an exact geography and basis at a retained historical cut, with whole-lane disclosure protection.
+  $ fdcare demand show --geo US-TX --basis Residence --json
+  $ fdcare demand show --geo 01001 --basis Occurrence --as-of 1793491200 --json
+  avoid: omitting the explicit geography or count basis; treating absent, withheld or withdrawn counts as zero; using a civil date instead of UTC Unix seconds for --as-of
+[demand vintage list] List authenticated retained aggregate or native mortality captures with source, edition, rights and input pins.
+  $ fdcare demand vintage list --json
+  $ fdcare demand vintage list --source wonder-provisional-occurrence --limit 20 --json
+  avoid: assuming retained vintages prove that every publisher release was captured
 [forecast due] List unresolved registrations whose committed cutoff has passed.
   $ fdcare forecast due --limit 10 --json
   avoid: omitting --json when scripting `forecast due`

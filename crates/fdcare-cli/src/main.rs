@@ -32,6 +32,7 @@ mod atlas_source;
 mod capabilities;
 mod claim_read;
 mod custody_read;
+mod demand_inspect;
 mod demand_native_read;
 mod demand_native_source;
 mod demand_read;
@@ -293,9 +294,9 @@ const LAW_VALUE_FLAGS: [&str; 6] = [
 ];
 /// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
 /// and the capacity, atlas, demand and data-rights reads (BD-228/BD-306/BD-307).
-const READ_VALUE_FLAGS: [&str; 13] = [
+const READ_VALUE_FLAGS: [&str; 14] = [
     "--site", "--from", "--to", "--card", "--class", "--state", "--attr", "--access",
-    "--geo", "--since", "--artifact", "--sink", "--kind",
+    "--geo", "--since", "--artifact", "--sink", "--kind", "--basis",
 ];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
@@ -1037,6 +1038,9 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-atlas-gaps" => Some(atlas_read::handle),
         "verb-atlas-node-show" | "verb-atlas-search" => Some(atlas_nodes::handle),
         "verb-demand-revisions" => Some(demand_read::handle),
+        "verb-demand-lanes" | "verb-demand-vintage-list" | "verb-demand-show" => {
+            Some(demand_inspect::handle)
+        }
         "verb-data-rights-show" => Some(rights_read::handle),
         "verb-refclass-list" | "verb-units-cards" | "verb-units-dialect-show"
         | "verb-calendar-show" | "verb-clock-explain" | "verb-verify" => {
