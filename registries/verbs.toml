@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "f47b7901e01fcff0f60b7bbcb8895b3263743e64fe82d5617abc27a691b46721"
+digest = "9204eb8b2f647f26c9351d4bb0dd45259bc544043438a6eb89fbe28460faad30"
 
 [[verb]]
 id = "verb-doctor"
@@ -551,23 +551,23 @@ output_schema = "FMT-ENV-1"
 id_discovery = []
 latency = "instant"
 default_timeout_s = 5
-pagination = false
+pagination = true
 batch_stdin = false
-refusals = [253, 257, 259, 325, 346, 524]
+refusals = [108, 215, 216, 230, 231, 232, 233, 234, 235, 238, 244, 248, 250, 251, 252, 255, 265, 308, 325, 345, 346, 494, 524, 526, 618]
 exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--json", "--world"]
-summary = "Show data lane, source, and snapshot ingestion status."
-examples = ["fdcare data status --json"]
-mistakes = ["omitting --json when scripting `data status`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
-mcp = { cluster = "data", profile = "default" }
+flags = ["--cursor", "--domain", "--json", "--limit", "--source", "--world"]
+summary = "Inspect authenticated source captures, original-release freshness and rights for the seven retained tape lanes at one closed ledger anchor."
+examples = ["fdcare data status --json", "fdcare data status --source cdc-wonder-1.02 --json", "fdcare data status --domain Unknown --limit 2 --json"]
+mistakes = ["treating a capture missing from this ledger anchor as global source absence", "treating a recaptured old release as fresh source data", "mixing ledger captures with separately configured demand archives"]
+dont = ["never infer unavailable source values or release schedules", "source metadata grants no acquisition or publication authority", "never target Real worlds (325)"]
+mcp = { cluster = "data", profile = "extended" }
 bead = "BD-059"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-data-gaps"

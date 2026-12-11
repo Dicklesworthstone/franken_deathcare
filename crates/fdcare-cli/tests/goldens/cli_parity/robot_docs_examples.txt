@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=54 verbs_digest=f47b7901e01fcff0f60b7bbcb8895b3263743e64fe82d5617abc27a691b46721)
+fdcare robot-docs examples (active_verbs=55 verbs_digest=9204eb8b2f647f26c9351d4bb0dd45259bc544043438a6eb89fbe28460faad30)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -55,6 +55,11 @@ fdcare robot-docs examples (active_verbs=54 verbs_digest=f47b7901e01fcff0f60b7bb
 [world show] Show the selected world, binding source, data digest, and lane.
   $ fdcare world show --json
   avoid: omitting --json when scripting `world show`
+[data status] Inspect authenticated source captures, original-release freshness and rights for the seven retained tape lanes at one closed ledger anchor.
+  $ fdcare data status --json
+  $ fdcare data status --source cdc-wonder-1.02 --json
+  $ fdcare data status --domain Unknown --limit 2 --json
+  avoid: treating a capture missing from this ledger anchor as global source absence; treating a recaptured old release as fresh source data; mixing ledger captures with separately configured demand archives
 [data rights show] Inspect authenticated retained capture rights, provenance and destination label checks.
   $ fdcare data rights show --artifact <tape-entry-id> --json
   $ fdcare data rights show --artifact <tape-entry-id> --sink agent_context --json

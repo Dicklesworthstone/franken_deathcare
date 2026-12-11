@@ -11,7 +11,7 @@ its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and f
 uses only free government sources (Census, CDC WONDER and NCHS, Statistics Canada, BLS, state and provincial
 regulators).
 
-**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 54 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
+**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 55 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
 
 ## Workspace & implementation overview
 
@@ -26,7 +26,7 @@ regulators).
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
 | [`crates/fdcare-gym/`](crates/fdcare-gym/) | Sim scoring domain, exploit-resistance scaffolding, scorecards (`GATE-SCORE-01`) |
-| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (54 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, `key show`, `atlas gaps`, demand discovery/counts/revisions, `data rights show` |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (55 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, atlas discovery/inspection/gaps, demand discovery/counts/revisions, source status and rights inspection |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
 | [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |
@@ -225,6 +225,41 @@ the same parser used by ingest. It preserves county/month rows and their origina
 edition, population exposure and source states, with authenticated native timelines,
 revision comparisons and exact fitting. The configured archive profile selects the
 corresponding aggregate or native CLI reader.
+
+## Inspecting retained source status
+
+`data status` discovers the seven supported source lanes in a provisioned ledger and
+reports their latest authenticated captures, release age, source terms and rights:
+
+```bash
+fdcare data status --json
+fdcare data status --source cdc-wonder-1.02 --json
+fdcare data status --domain prices-labour --limit 2 --json
+fdcare data status --domain Unknown --json
+```
+
+Use the existing world catalog, `FDCARE_STORE_ROOT`, `FDCARE_STORE_KEYS` and
+`FDCARE_TENANT` settings described in
+[the CLI contract](crates/fdcare-cli/CONTRACT.md#m0-authenticated-source-status-bd-059).
+This read covers committed aggregate Tape captures. Files configured separately by
+`FDCARE_DEMAND_CONFIG` do not become ledger captures merely by being present on disk.
+Source filters use exact registered slugs; domain filters use the original V2 manifest.
+Missing captures and legacy V1 manifests retain an unknown domain.
+
+The reader authenticates every retained capture, payload and terms document before
+filtering or paging. Output distinguishes Missing, MonthlyBatchPending and Stale.
+Release age uses the original availability clock and the stricter retained or registered
+age limit, so recapturing an old release cannot refresh it. Pending captures become
+Stale when their age limit expires. A source with changed terms receives a Conflicted
+claim; this read does not readmit the terms.
+
+Each complete page includes manifest digests, vintage and population-vintage metadata,
+rights labels, typed extraction claims and next actions. Source observations, endpoint
+URLs and raw terms remain unexposed. A missing, pending, stale or conflicted selection
+returns degraded status with exit 4; an authenticated current selection exits 0. Current
+describes the retained release's age, not live publisher completeness. Continuations
+retain the complete anchor, world, tenant, filters and original observation time inside
+sealed envelopes of at most 32 KiB.
 
 ## Inspecting retained data rights
 

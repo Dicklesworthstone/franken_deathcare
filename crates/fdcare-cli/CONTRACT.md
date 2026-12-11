@@ -1080,3 +1080,91 @@ dependencies, tampering of all three documents, authenticated semantic label
 weakening, partition isolation and unchanged store bytes. Two unit fixtures cover
 canonical selectors and the closed M0 distribution policy. The separate golden is
 an explicit absent-capture refusal-format fixture, not a successful source read.
+
+## M0 authenticated source status (BD-059)
+
+`data status [--source S] [--domain D] [--limit N] [--cursor C]` inspects the seven
+registered `Section10Lane` lanes in an existing world/tenant ledger. It uses the
+world catalog, `FDCARE_STORE_ROOT`, `FDCARE_STORE_KEYS` and `FDCARE_TENANT` settings
+described under ledger reads. `SOURCE_DATE_EPOCH` fixes the observation clock for
+reproducible reads. The command opens the store read-only and never creates,
+acquires, repairs or readmits source data.
+
+```bash
+fdcare data status --json
+fdcare data status --source cdc-wonder-1.02 --json
+fdcare data status --domain prices-labour --limit 2 --json
+fdcare data status --domain Unknown --json
+```
+
+The supported lanes are provisional WONDER residence and occurrence, StatCan
+13-10-0768, SCI/Carriage issuer KPIs, BLS CPI SEGD02, Texas crematory annual and
+final annual WONDER. `--source` requires an exact registered source slug, including
+`cdc-wonder-1.02`, which selects both provisional bases. `--domain` matches the
+authenticated V2 manifest domain exactly; `Unknown` selects missing captures or
+legacy V1 manifests, which never recorded a domain. Output includes the original
+wire version. No source classification is guessed from a lane name.
+
+The scope is `AuthenticatedAggregateTape`: committed aggregate captures in this
+ledger, separately from `FDCARE_DEMAND_CONFIG` archives. Missing means no retained
+capture for that registered lane at the closed anchor. It does not mean the source
+is globally unavailable or absent from another archive. A successfully authenticated
+provisioned tape with no entries produces seven Missing rows. A missing cell,
+failed store open, metadata-only entry or unavailable capture refuses 235 instead
+of being converted into absence.
+
+The reader closes one anchor across all provisioned cells and authenticates every
+retained tape capture before applying source/domain filters or pagination. Original
+manifest, payload and terms bytes must match their recorded digests and committed
+dependencies. Every capture must match its registered source lane and admitted source
+policy. This scan is bounded to 1,024 captures and 128 MiB of verified original bytes,
+in addition to the shared per-document bounds; an exceeded history bound refuses 235.
+Unrelated or historical bad inputs cannot be hidden by a narrower query.
+
+Observation time is sampled after the anchor closes. The upper uncertainty bound
+of every anchored record's clock, plus each capture and release-availability clock,
+must not exceed that observation time (108). Freshness uses original release
+availability, never the recapture clock, with the smaller of the captured and
+registered maximum ages. The registered strict 45-day StatCan boundary remains
+intact; tighter historical limits retain their inclusive boundary. Current only
+means within this original-release age bound, not that every publisher release was
+retained. MonthlyBatchPending stays explicit inside the bound and becomes Stale
+after expiry; an explicitly stale capture cannot become current. Recorded capture
+state and effective release-age state remain separate fields. The authenticated
+ledger anchor is Current independently of source freshness.
+
+`data.sources` carries per-lane availability and age metadata, `source_manifests[]`,
+`rights[]`, `freshness_state`, `knowledge_coverage` and the continuation binding.
+Manifest metadata includes artifact/record/document digests, capture and release
+clocks, source and population vintages, edition, access and wire version. Rights
+include their original components and digest, stored lane and firewall-derived
+storage class. ODbL derived-artifact classification is null because this read has
+no derivation or release bundle. Endpoint URLs, observations and raw terms are
+never rendered. `lane_isolation_digest` binds the read query and complete anchor;
+`lane_isolation_basis` explicitly scopes it to authenticated registered source-to-lane
+checks and does not represent a `lane_sink_matrix` gate certificate.
+
+Each lane has a Red, Uncalibrated Extraction claim about retained source health,
+with original document and anchor provenance. Sim claims retain synthetic provenance.
+Missing claims are Unknown; pending/stale claims are Stale. Any differing terms
+digests anywhere in a retained source's history make its affected claims Conflicted,
+including changes across that source's residence/occurrence lanes. No terms are
+readmitted. State-only claims carry no numeric or categorical known-value payload.
+All twelve hard-false envelope assertions remain false.
+
+`--limit` accepts 1 through 1,000, default 50. Complete rows, claims, manifests,
+rights and next actions must fit the sealed 32 KiB envelope together. A row too
+large to represent refuses 526. Continuations bind the complete ledger anchor,
+world data, world/tenant partition, source/domain filters and original observation
+time; changed inputs, future cursor clocks and malformed cursors refuse 346.
+Degraded status applies to the complete selected result, even on a page containing
+only current rows. Any Missing, pending, stale, terms-conflicted or empty selection
+returns exit 4. A wholly current selection exits 0. Typed next actions continue the
+same query, inspect retained rights or the provisioned Tape head, and explain a
+terms-change concern through `why 260` without promoting it into an admission.
+
+The source codecs, store authentication and world binding retain their registered
+refusals, including Real closure 325. The separate missing-input golden covers
+refusal format only; the process fixtures exercise real ledger/CAS inputs and the
+binary. This source-status read does not complete BD-059's public-reproduction or
+externally blocked source-acquisition work, and establishes no release authority.

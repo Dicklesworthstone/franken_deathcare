@@ -647,17 +647,26 @@ pub fn build_m0_seed_verb_envelopes(
         out.insert(verb.to_owned(), env);
     }
 
-    // 15. data rights show: refusal-format coverage for an absent committed capture.
+    // 15. data reads: refusal-format coverage for unavailable authenticated captures.
     // Positive inspection uses authenticated stores in the CLI integration tests.
-    {
+    for (verb, locator, rule, detail) in [
+        (
+            "data rights show", "rights", "ADR-DATA-06;INV-DATA-9",
+            "selected capture is absent from the authenticated tape",
+        ),
+        (
+            "data status", "status", "INV-TAPE-1;INV-TIME-2;ADR-DATA-06;INV-DATA-9",
+            "an authenticated source-status input is unavailable",
+        ),
+    ] {
         let missing_capture = catalog
             .raise(
                 RefusalCode::new(235).expect("235"),
                 RaiseContext::new(
-                    "selected capture is absent from the authenticated tape",
-                    Locator::resource("data", "rights"),
+                    detail,
+                    Locator::resource("data", locator),
                     RefusalBasis::EpistemicRule {
-                        rule: "ADR-DATA-06;INV-DATA-9".to_owned(),
+                        rule: rule.to_owned(),
                     },
                 ),
             )
@@ -674,14 +683,14 @@ pub fn build_m0_seed_verb_envelopes(
             why: refusal.fix_hint.clone(),
             requires: "none".to_owned(),
         };
-        let env = EnvelopeBuilder::new("data rights show", EnvelopeStatus::Refused, 8)
+        let env = EnvelopeBuilder::new(verb, EnvelopeStatus::Refused, 8)
             .world(golden_sim_world())
             .anchor(EnvelopeAnchor::empty(AnchorFreshness::Unknown, None))
             .refusal(refusal)
             .add_next_action(next_action)
             .seal(DeterminismClass::Exact)
             .build()?;
-        out.insert("data rights show".to_owned(), env);
+        out.insert(verb.to_owned(), env);
     }
 
     Ok(out)

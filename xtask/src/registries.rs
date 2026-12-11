@@ -2838,8 +2838,8 @@ mod tests {
         // `case show`, `ops snapshot` and `ops capacity show` (BD-307), plus
         // `atlas gaps`, `atlas node show`, `atlas search`, `demand revisions|lanes|show`,
         // `demand vintage list` (BD-306)
-        // and `data rights show` (BD-228).
-        assert_eq!(compiled.verbs.len(), 54);
+        // and `data rights show` (BD-228), `data status` (BD-059).
+        assert_eq!(compiled.verbs.len(), 55);
     }
 
     #[test]
