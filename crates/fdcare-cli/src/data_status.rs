@@ -272,6 +272,7 @@ fn manifest(capture: &CaptureMetadata) -> JsonValue {
 }
 
 struct Item {
+    lane: Section10Lane,
     row: JsonValue,
     claim: EnvelopeClaim,
     manifest: Option<JsonValue>,
@@ -381,7 +382,7 @@ fn item(lane: Section10Lane, history: Option<&LaneHistory>, all: &History, rende
         ("claim_ref", string(&claim.id)),
     ]);
     Ok(Item {
-        row, claim,
+        lane, row, claim,
         manifest: latest.map(manifest), rights: latest.map(rights).transpose()?,
         entry: latest.map(|capture| capture.entry.entry_id), freshness,
         degraded: freshness != "Current" || terms_changed, conflict,
@@ -393,6 +394,7 @@ fn item(lane: Section10Lane, history: Option<&LaneHistory>, all: &History, rende
 
 struct Frame<'a> {
     row: &'a VerbRow, parsed: &'a ParsedArgs, query: &'a Query<'a>,
+    tape_demand: bool,
     world: EnvelopeWorld, anchor: EnvelopeAnchor, anchor_ref: String, world_data: Digest32,
     pin: Digest32, at: DcInstant, total: usize, captures: usize, verified_bytes: usize,
     degraded: bool, freshness: &'static str,
@@ -466,6 +468,17 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
             why: "source terms changed within retained history; this read does not establish readmission".into(),
             requires: "independent source-terms review before new downstream use".into(),
         });
+    }
+    // The vintage view has no domain filter. Never expand a scoped request
+    // or send a Tape selector to an operator-configured archive.
+    if frame.tape_demand && frame.query.domain.is_none() {
+        for item in items.iter().filter(|item| item.entry.is_some() && item.conflict.is_none()) {
+            if let Some(action) = super::demand_tape_inspect::vintage_action(&frame.anchor_ref,
+                frame.world_data, &frame.parsed.world_id, &frame.world, frame.at, item.lane.slug())
+            {
+                builder = builder.add_next_action(action);
+            }
+        }
     }
     builder.seal(DeterminismClass::Exact).build()
 }
@@ -550,6 +563,7 @@ fn read(
         if items.iter().all(|item| item.freshness == first.freshness) { first.freshness } else { "Mixed" });
     let frame = Frame {
         row, parsed, query: &query,
+        tape_demand: env.get("FDCARE_DEMAND_CONFIG").is_none(),
         world: EnvelopeWorld { kind: bound.world().kind(), instance: bound.world().instance().as_str().to_owned(), tenant: Some(tenant) },
         anchor: EnvelopeAnchor {
             heads: anchor.0.iter().map(|(cell, seq, digest)| AnchorHead { cell: cell.canonical_id().to_owned(), seq: *seq, digest: digest.to_hex() }).collect(),
@@ -576,6 +590,11 @@ fn read(
     for item in &items[offset..end] { text.push_str(&item.text); }
     if let Some(next) = envelope.page().and_then(|page| page.list.as_ref()).and_then(|page| page.next_cursor.as_ref()) {
         let _ = writeln!(text, "next cursor: {next}");
+    }
+    for action in envelope.next_actions() {
+        if action.command.verb == "demand vintage list" {
+            let _ = writeln!(text, "{}", action.command.render_display());
+        }
     }
     text.push_str("Only the retained tape and its original source documents were checked. Missing, stale and pending states remain distinct; no source observations or publication authority are emitted.\n");
     Ok(CliResult {

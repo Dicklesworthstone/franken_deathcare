@@ -549,6 +549,12 @@ measurement reports. These tests select/build the real ingest binary through the
 
 ## Verbs and Gates
 
+`e2e:demand-source-selection` covers archive selection and follows both
+`data status` vintage actions in a separate documented Sim partition.
+The harness checks the sealed CLI responses, visible releases, unchanged
+anchor and partition bytes. It records steps in
+`target/test-logs/demand-source-selection.jsonl`.
+
 - **Verbs:** Builder commands only (`cargo run -p xtask -- <subcommand>`), not user-facing `fdcare` verbs.
 - **Gates:** `GATE-TOOLCHAIN-01`, `GATE-SCOPE-01`, `GATE-LAYER-01`, `GATE-CONTRACT-01`, `GATE-REG-01`
   (`check-refusals`, `e2e:why`, `target/test-logs/why.jsonl`), `GATE-ANCHOR-01` (`anchor`, `e2e:anchor`,

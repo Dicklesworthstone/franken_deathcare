@@ -321,6 +321,12 @@ This read covers committed aggregate Tape captures. Files configured separately 
 Source filters use exact registered slugs; domain filters use the original V2 manifest.
 Missing captures and legacy V1 manifests retain an unknown domain.
 
+To inspect the releases behind a WONDER row, leave `FDCARE_DEMAND_CONFIG` unset
+and follow the `demand vintage list` action for Residence or Occurrence. The
+command keeps the same ledger snapshot and observation time. Each basis has
+its own history. If the ledger changes, rerun `data status` for fresh links.
+Domain-filtered views omit this action because the history spans releases.
+
 The reader authenticates every retained capture, payload and terms document before
 filtering or paging. Output distinguishes Missing, MonthlyBatchPending and Stale.
 Release age uses the original availability clock and the stricter retained or registered

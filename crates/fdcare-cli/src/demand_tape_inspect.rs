@@ -98,6 +98,35 @@ fn cursor(raw: &str) -> Result<Cursor, ReadError> {
     Cursor::parse(CURSOR_FAMILY, raw)
 }
 
+// Only a link from discovery starts at row zero. The closed anchor commits
+// to every input, so status need not build a second mortality archive. The
+// destination still authenticates and imports the whole history. Later pages
+// also bind the resulting archive digest in query_pin.
+fn vintage_pin(anchor: &str, data: Digest32, world: &str, tenant: &str, lane: &str) -> Digest32 {
+    let mut bytes = POLICY.to_vec();
+    bytes.extend_from_slice(b"vintage-list-start\0");
+    for value in [anchor, world, tenant, lane] {
+        bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(value.as_bytes());
+    }
+    bytes.extend_from_slice(data.as_bytes());
+    Digest32::blake3(&bytes)
+}
+
+pub(super) fn vintage_action(anchor: &str, data: Digest32, world: &str, partition: &EnvelopeWorld,
+    at: DcInstant, lane: &str) -> Option<NextAction>
+{
+    let source = SOURCES.into_iter().find(|source| source.lane() == lane)?;
+    let pin = vintage_pin(anchor, data, world, partition.tenant.as_deref()?, lane);
+    Some(NextAction {
+        command: fdcare_cmd("demand vintage list", vec!["--source".into(), lane.into(),
+            "--world".into(), world.into(), "--json".into(),
+            "--cursor".into(), Cursor::encode(CURSOR_FAMILY, pin, at, 0)]),
+        why: format!("inspect retained {} releases at this observation time", basis(source)),
+        requires: "same world, tenant and Tape anchor with FDCARE_DEMAND_CONFIG unset".into(),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn query_pin(anchor: Digest32, archive: Digest32, world_data: Digest32, world: &str,
     tenant: &str, verb: &str, observed: DcInstant, parsed: &ParsedArgs) -> Digest32
@@ -255,7 +284,7 @@ fn revision_predecessors(ordered: &[Snapshot<'_>]) -> BTreeMap<TapeEntryId, Tape
 
 struct Item {
     row: JsonValue, claims: Vec<EnvelopeClaim>, text: String,
-    discovery_id: Option<TapeEntryId>,
+    discovery: Option<(TapeEntryId, DemandSource)>,
 }
 struct Frame<'a> {
     row: &'a VerbRow, parsed: &'a ParsedArgs, query: &'a Query<'a>, history: &'a History,
@@ -269,7 +298,7 @@ fn render(row: &Row<'_>, frame: &Frame<'_>) -> Result<Item, ReadError> {
     match row {
         Row::Lane { source, retained, latest } => {
             let state = latest.map(|snapshot| snapshot.freshness(frame.cut)).transpose()?.unwrap_or("Missing");
-            Ok(Item { discovery_id: latest.map(|s| s.capture.entry.entry_id), row: object([
+            Ok(Item { discovery: latest.map(|s| (s.capture.entry.entry_id, *source)), row: object([
                 ("source", string("1.02")), ("lane", string(source.lane())), ("basis", string(basis(*source))),
                 ("state", string(state)), ("retained_vintages", string(retained)),
                 ("latest", latest.map(|snapshot| snapshot.metadata(frame.cut)).transpose()?.unwrap_or(JsonValue::Null)),
@@ -278,7 +307,7 @@ fn render(row: &Row<'_>, frame: &Frame<'_>) -> Result<Item, ReadError> {
                 ("freshness_basis", string("original release age at the selected cut; no live endpoint or inferred release schedule")),
             ]), claims: Vec::new(), text: format!("{}: {state}; {retained} retained captures\n", source.lane()) })
         }
-        Row::Vintage(snapshot) => Ok(Item { discovery_id: Some(snapshot.capture.entry.entry_id), row: object([
+        Row::Vintage(snapshot) => Ok(Item { discovery: Some((snapshot.capture.entry.entry_id, snapshot.source.source())), row: object([
             ("capture", snapshot.metadata(frame.cut)?),
             ("numeric_counts_withheld", JsonValue::Bool(frame.history.protected.contains(&snapshot.source.source()))),
         ]), claims: Vec::new(), text: format!("{} {} {}\n", snapshot.source.source().lane(), snapshot.source.manifest().data_vintage, snapshot.capture.entry.entry_id) }),
@@ -307,7 +336,7 @@ fn render(row: &Row<'_>, frame: &Frame<'_>) -> Result<Item, ReadError> {
                     Some(number as f64), Some(number as f64), "Enclosure", provenance)
                     .map_err(|error| ReadError(error.code(), "cannot represent retained mortality count".into()))?);
             }
-            Ok(Item { discovery_id: None, row: object([
+            Ok(Item { discovery: None, row: object([
                 ("selector_digest", string(selector)), ("support", object([
                     ("question", string(&key.question)), ("slot", string(&key.slot)), ("measurand", string(&key.measurand)),
                     ("region", string(&key.region)), ("horizon_days", string(key.horizon_days)),
@@ -367,7 +396,7 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
             requires: "unchanged world, tenant, complete anchor and filters; FDCARE_DEMAND_CONFIG remains unset".into() });
     }
     if frame.query.cut.is_none() && frame.query.geo.is_none() {
-        let mut visible = items.iter().rev().filter_map(|item| item.discovery_id);
+        let mut visible = items.iter().rev().filter_map(|item| item.discovery.map(|(id, _)| id));
         let pair = visible.clone().find_map(|to| frame.predecessors.get(&to).map(|from| (*from, to)));
         if let Some((from, to)) = pair {
             builder = builder.add_next_action(NextAction {
@@ -384,6 +413,15 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
                 why: "inspect the retained rights and source terms for this capture".into(),
                 requires: "the same provisioned world, tenant and retained capture".into(),
             });
+        }
+        if frame.query.view == View::Lanes {
+            for (_, source) in items.iter().filter_map(|item| item.discovery) {
+                if let Some(action) = vintage_action(&frame.anchor_ref, frame.world_data,
+                    &frame.parsed.world_id, &frame.world, frame.observed, source.lane())
+                {
+                    builder = builder.add_next_action(action);
+                }
+            }
         }
     }
     builder.seal(DeterminismClass::Exact).build().map_err(|error| ReadError(error.code(), error.to_string()))
@@ -445,7 +483,16 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     let world_data = *bound.descriptor().data_hash();
     let pin = query_pin(anchor_ref.as_digest(), history.archive.replay_digest(), world_data, &parsed.world_id,
         &tenant, &row.id, observed, parsed);
-    if continuation.as_ref().is_some_and(|cursor| !cursor.matches(pin)) { return Err(ReadError::usage("invalid demand cursor for this query and snapshot, restart without --cursor")); }
+    if let Some(cursor) = &continuation {
+        let matches = if cursor.offset == 0 {
+            query.view == View::Vintages && query.source.is_some_and(|source| {
+                parsed.source.as_deref() == Some(source.lane())
+                    && cursor.matches(vintage_pin(&anchor_ref.to_string(), world_data,
+                        &parsed.world_id, &tenant, source.lane()))
+            })
+        } else { cursor.matches(pin) };
+        if !matches { return Err(ReadError::usage("invalid demand cursor for this query and snapshot, restart without --cursor")); }
+    }
     let mut selected = Vec::new();
     for (digest, capture) in &history.captures {
         let source = history.archive.snapshot(*digest).ok_or_else(|| ReadError(235, "authenticated mortality index is incomplete".into()))?;
@@ -517,7 +564,9 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
         let _ = writeln!(text, "next cursor: {next}");
     }
     for action in envelope.next_actions() {
-        if matches!(action.command.verb.as_str(), "demand revisions" | "data rights show") {
+        if matches!(action.command.verb.as_str(), "demand revisions" | "data rights show")
+            || (frame.query.view == View::Lanes && action.command.verb == "demand vintage list")
+        {
             let _ = writeln!(text, "{}", action.command.render_display());
         }
     }
@@ -532,6 +581,41 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
 mod tests {
     use super::*;
     use super::super::parse_raw_args;
+
+    #[test]
+    fn vintage_start_binds_the_visible_basis_partition_clock_and_first_row() {
+        let at = DcInstant::from_micros(1_000_123);
+        let data = Digest32::blake3(b"world");
+        let mut partition = EnvelopeWorld {
+            kind: WorldKind::Sim, instance: "W-tape".into(), tenant: Some("reader".into()),
+        };
+        let action = |partition: &EnvelopeWorld, lane: &str| {
+            vintage_action("anchor", data, "sim:W-tape", partition, at, lane)
+        };
+        for lane in ["1.02", "cdc-wonder-1.02", "wonder-final-annual", "statcan-13-10-0768", "cpi-segd02"] {
+            assert!(action(&partition, lane).is_none());
+        }
+        for source in SOURCES {
+            let lane = source.lane();
+            let cmd = action(&partition, lane).unwrap().command;
+            assert_eq!(cmd.verb, "demand vintage list");
+            let raw = cmd.argv.last().unwrap();
+            let start = cursor(raw).unwrap();
+            let pin = vintage_pin("anchor", data, "sim:W-tape", "reader", lane);
+            assert_eq!((start.at, start.offset), (at, 0));
+            assert!(start.matches(pin));
+            for other in [
+                vintage_pin("other", data, "sim:W-tape", "reader", lane),
+                vintage_pin("anchor", Digest32::blake3(b"other"), "sim:W-tape", "reader", lane),
+                vintage_pin("anchor", data, "sim:W-other", "reader", lane),
+                vintage_pin("anchor", data, "sim:W-tape", "other", lane),
+            ] { assert!(!start.matches(other)); }
+            assert!(!cursor(&raw.replace(":1000123us:", ":1000124us:")).unwrap().matches(pin));
+            assert!(!cursor(&format!("{}:1", raw.strip_suffix(":0").unwrap())).unwrap().matches(pin));
+        }
+        partition.tenant = None;
+        assert!(action(&partition, SOURCES[0].lane()).is_none());
+    }
 
     #[test]
     fn continuation_binds_complete_read_identity_and_rejects_ambiguous_tokens() {

@@ -917,6 +917,12 @@ Pending or Stale. Missing, protected, pending, stale and unavailable selections 
 degraded exit 4.
 
 Current Tape lane and vintage pages offer `data rights show` for a displayed capture.
+Each retained basis on a Tape `demand lanes` page also offers a separate
+`demand vintage list` command. Its row-zero cursor binds the exact lane,
+closed anchor, world identity and data digest, tenant and observation time.
+The vintage reader reopens all source documents before returning the first
+page. A changed snapshot, basis or verb refuses the cursor. A pinned archive
+cannot accept a Tape cursor. Page size can change across these reads.
 When an eligible pair ends on the page, `demand revisions` names that capture and
 its immediately preceding release on the same lane, even across a page boundary.
 The pair must share a population vintage and increase in release time, capture
@@ -1402,6 +1408,13 @@ only current rows. Any Missing, pending, stale, terms-conflicted or empty select
 returns exit 4. A wholly current selection exits 0. Typed next actions continue the
 same query, inspect retained rights or the provisioned Tape head, and explain a
 terms-change concern through `why 260` without promoting it into an admission.
+
+With `FDCARE_DEMAND_CONFIG` unset and no domain filter, each displayed retained
+provisional WONDER basis with unchanged terms also offers the pinned
+`demand vintage list` action described above. Missing and conflicted lanes
+have no such action. Both text and JSON output keep geographies, observations
+and raw terms out of the command. Vintage inspection applies its own import
+limits, terms checks and protection policy.
 
 The source codecs, store authentication and world binding retain their registered
 refusals, including Real closure 325. The separate missing-input golden covers

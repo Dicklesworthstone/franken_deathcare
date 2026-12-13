@@ -104,13 +104,13 @@ pub(crate) fn lab_binary(repo_root: &Path) -> Result<PathBuf, String> {
     validate_lab_bin(&bin)
 }
 
-fn seed(root: &Path, repo_root: &Path) -> Result<(i32, String, String), String> {
+fn seed(root: &Path, repo_root: &Path, input: &Path) -> Result<(i32, String, String), String> {
     let lab = lab_binary(repo_root)?;
     let out = Command::new(lab)
         .env_clear()
         .arg("--m0-reads-seed")
         .arg(root.join(DIR))
-        .arg(repo_root.join("registries"))
+        .arg(input)
         .output()
         .map_err(err)?;
     Ok((
@@ -188,7 +188,6 @@ fn invoke_with_selector(
         .env_clear()
         .current_dir(root)
         .args(argv)
-        .arg("--json")
         .env("FDCARE_WORLD", WORLD)
         .env("FDCARE_WORLD_CATALOG", dir.join("catalog.toml"))
         .env("FDCARE_STORE_ROOT", dir.join("ledger"))
@@ -196,6 +195,9 @@ fn invoke_with_selector(
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", root.join(TRACE_LOG))
         .env("SOURCE_DATE_EPOCH", EPOCH);
+    if !argv.iter().any(|arg| arg == "--json") {
+        command.arg("--json");
+    }
     if let Some(value) = selector {
         command.env("FDCARE_DEMAND_CONFIG", value);
     }
@@ -268,7 +270,8 @@ pub fn execute_in_sandbox(
         Err(e) => return (5, String::new(), format!("m0-reads fixture: sandbox: {e}\n")),
     };
     let result = match phase.as_str() {
-        "seed" => seed(&root, repo_root),
+        "seed" => seed(&root, repo_root, &repo_root.join("registries")),
+        "demand-navigation" => demand_navigation(&root.join("documented"), repo_root, fdcare_bin),
         "audit" => audit(&root).map(|out| (0, out, String::new())),
         _ if crate::m0_reads_ref::handles(phase) => {
             crate::m0_reads_ref::run(&root, repo_root, phase, fdcare_bin)
@@ -276,6 +279,74 @@ pub fn execute_in_sandbox(
         _ => run_phase(&root, phase, fdcare_bin),
     };
     result.unwrap_or_else(|e| (5, String::new(), format!("m0-reads fixture failed: {e}\n")))
+}
+
+// Run the exact argument vector returned by the CLI. Only this read verb
+// and this provisioned world are in scope for the discovery step.
+fn demand_navigation(
+    root: &Path,
+    repo_root: &Path,
+    fdcare_bin: Option<&Path>,
+) -> Result<(i32, String, String), String> {
+    use fdcare_claim::envelope::{Envelope, VerifyOptions};
+
+    let binary = fdcare_bin.ok_or("demand navigation requires FDCARE_BIN")?;
+    let (exit, _, error) = seed(root, repo_root, Path::new("--documented-demand"))?;
+    if exit != 0 {
+        return Err(format!("documented demand seed failed ({exit}): {error}"));
+    }
+    let verify = |raw: &str| Envelope::decode_and_verify(raw.trim(), &VerifyOptions {
+        require_certificate: true, ..VerifyOptions::default()
+    }).map_err(err);
+    let before = partition_digest(root)?;
+    let (exit, raw, _) = invoke(root, binary,
+        &["data".into(), "status".into(), "--source".into(), "cdc-wonder-1.02".into()])?;
+    let status = verify(&raw)?;
+    if exit != 0 || status.exit() != 0 || status.verb() != "data status" || status.anchor().heads.is_empty() {
+        return Err("expected an authenticated two-basis source status".into());
+    }
+    let mut actions = status.next_actions().iter().map(|action| &action.command)
+        .filter(|cmd| cmd.verb == "demand vintage list");
+    let mut residence = None;
+    for (lane, expected) in [
+        ("wonder-provisional-residence", &["res-1", "res-2"][..]),
+        ("wonder-provisional-occurrence", &["occ-1"][..]),
+    ] {
+        let cmd = actions.next().ok_or("missing displayed WONDER basis")?;
+        if cmd.program != "fdcare" || !cmd.argv.windows(2).any(|pair| pair == ["--source", lane])
+            || !cmd.argv.windows(2).any(|pair| pair == ["--world", WORLD])
+            || !cmd.argv.iter().any(|arg| arg == "--cursor")
+            || !cmd.argv.iter().any(|arg| arg == "--json")
+        {
+            return Err("unexpected demand discovery command".into());
+        }
+        let argv: Vec<_> = cmd.verb.split_whitespace().map(str::to_owned)
+            .chain(cmd.argv.iter().cloned()).collect();
+        let result = invoke(root, binary, &argv)?;
+        let page = verify(&result.1)?;
+        if result.0 != 0 || page.exit() != 0 || page.verb() != cmd.verb
+            || page.world() != status.world() || page.anchor() != status.anchor()
+            || partition_digest(root)? != before
+        {
+            return Err("vintage action changed scope, snapshot or partition bytes".into());
+        }
+        let rows = page.data().get("demand").and_then(|value| value.as_object())
+            .and_then(|demand| demand.get("rows")).and_then(|rows| rows.as_array())
+            .ok_or("missing vintage rows")?;
+        if rows.len() != expected.len() { return Err("incomplete vintage history".into()); }
+        for (row, vintage) in rows.iter().zip(expected) {
+            let capture = row.as_object().and_then(|row| row.get("capture"))
+                .and_then(|value| value.as_object()).ok_or("missing vintage metadata")?;
+            if capture.get("lane").and_then(|v| v.as_str()) != Some(lane)
+                || capture.get("vintage").and_then(|v| v.as_str()) != Some(*vintage)
+            {
+                return Err("vintage action mixed bases or releases".into());
+            }
+        }
+        if lane == "wonder-provisional-residence" { residence = Some(result); }
+    }
+    if actions.next().is_some() { return Err("extra vintage action".into()); }
+    residence.ok_or_else(|| "missing residence result".into())
 }
 
 fn run_phase(
@@ -390,6 +461,9 @@ mod tests {
         let (code, _, usage) = execute_in_sandbox(&[], &dir, &dir, None);
         assert_eq!(code, 2);
         assert!(usage.contains("m0-reads-fixture"));
+        let (code, _, stderr) = execute_in_sandbox(&["demand-navigation".into()], &dir, &dir, None);
+        assert_eq!(code, 5);
+        assert!(stderr.contains("requires FDCARE_BIN"));
     }
 
     #[test]

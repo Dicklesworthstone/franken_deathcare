@@ -364,6 +364,132 @@ fn committed_capture_discovery_and_counts_share_real_anchor_and_complete_source_
 }
 
 #[test]
+fn status_and_lane_actions_open_only_the_displayed_basis_at_the_original_snapshot() {
+    let fixture = current();
+    let before = fingerprint(&fixture.root);
+    let status_args = ["data", "status", "--source", "cdc-wonder-1.02", "--limit", "1"];
+    let (out, first) = verified(fixture.process().args(status_args).arg("--json").output().unwrap());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(first.next_actions()[0].command.verb, "data status");
+    let (_, second) = fixture.follow(&first, "data status");
+    let (_, lanes) = fixture.call("lanes", &[]);
+    let links: Vec<_> = lanes.next_actions().iter().filter(|a| a.command.verb == "demand vintage list").collect();
+    assert_eq!(links.len(), 2);
+    for (index, status) in [&first, &second].into_iter().enumerate() {
+        let sources = object(status.data().get("sources").unwrap());
+        let visible = sources.get("lanes").unwrap().as_array().unwrap();
+        assert_eq!(visible.len(), 1);
+        let lane = text(object(&visible[0]), "lane");
+        let actions: Vec<_> = status.next_actions().iter().filter(|a| a.command.verb == "demand vintage list").collect();
+        assert_eq!(actions.len(), 1);
+        let command = &actions[0].command;
+        assert_eq!(command, &links[index].command);
+        assert!(command.argv.windows(2).any(|args| args == ["--source", lane]));
+        assert!(command.argv.windows(2).any(|args| args == ["--world", WORLD]));
+        assert!(command.argv.iter().any(|value| value == "--json"));
+        let (out, list) = fixture.follow(status, "demand vintage list");
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(list.anchor(), status.anchor());
+        assert_eq!(text(demand(&list), "observed_at"), text(sources, "observed_at"));
+        assert_eq!(text(demand(&list), "authenticated_captures"), "3");
+        let ids: Vec<_> = rows(&list).iter().map(|row| {
+            let capture = object(object(row).get("capture").unwrap());
+            assert_eq!(text(capture, "lane"), lane);
+            text(capture, "entry_id")
+        }).collect();
+        let expected = if index == 0 { vec![fixture.ids[0], fixture.ids[2]] } else { vec![fixture.ids[1]] };
+        assert_eq!(ids, expected.iter().map(ToString::to_string).collect::<Vec<_>>());
+        let (out, rights) = fixture.follow(&list, "data rights show");
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(text(object(rights.data().get("sources").unwrap()), "artifact"), text(object(&visible[0]), "latest_artifact"));
+    }
+    for args in [&status_args[..], &["demand", "lanes", "--limit", "1"]] {
+        let human = fixture.process().args(args).output().unwrap();
+        assert_eq!(human.status.code(), Some(0));
+        let display = String::from_utf8(human.stdout).unwrap();
+        assert!(display.lines().any(|line| line == links[0].command.render_display()));
+        assert!(!display.contains(&links[1].command.render_display()));
+    }
+    let cmd = &links[0].command;
+    let (out, page) = verified(fixture.process().args(cmd.verb.split_whitespace()).args(&cmd.argv)
+        .args(["--limit", "1"]).env("SOURCE_DATE_EPOCH", "9000000").output().unwrap());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(page.anchor(), first.anchor());
+    assert_eq!(page.next_actions()[0].command.verb, "demand vintage list");
+    let (_, last) = fixture.follow(&page, "demand vintage list");
+    assert_eq!(last.anchor(), first.anchor());
+    assert_eq!(rows(&last).len(), 1);
+    assert!(next(&last).is_none());
+    let (out, comparison) = fixture.follow(&last, "demand revisions");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(comparison.claims().len(), 8);
+    assert_eq!(before, fingerprint(&fixture.root));
+    let trace = fs::read_to_string(fixture.trace_log()).unwrap();
+    for event in ["data_status_read", "demand_tape_inspection_read"] { assert!(trace.contains(event)); }
+    for raw in ["12000000,observed", "50000000,observed", "https://wonder.cdc.gov"] {
+        assert!(!trace.contains(raw));
+    }
+}
+
+#[test]
+fn a_saved_vintage_start_refuses_scope_clock_archive_and_anchor_changes() {
+    let fixture = current();
+    let (path, _) = alternative_archive(&fixture.root);
+    let (_, lanes) = fixture.call("lanes", &["--source", "wonder-provisional-residence"]);
+    let cmd = &lanes.next_actions().iter().find(|a| a.command.verb == "demand vintage list").unwrap().command;
+    let token = &cmd.argv.windows(2).find(|a| a[0] == "--cursor").unwrap()[1];
+    for (verb, source) in [
+        ("lanes", "wonder-provisional-residence"),
+        ("vintage list", "wonder-provisional-occurrence"),
+        ("vintage list", "1.02"),
+    ] {
+        let (output, response) = fixture.call(verb, &["--source", source, "--cursor", token]);
+        refusal(&output, &response, 346);
+    }
+    let saved = || {
+        let mut run = fixture.process();
+        run.args(cmd.verb.split_whitespace()).args(&cmd.argv);
+        run
+    };
+    for output in [
+        saved().env("SOURCE_DATE_EPOCH", "999").output().unwrap(),
+        saved().env(SELECTOR, path).output().unwrap(),
+    ] {
+        let (output, response) = verified(output);
+        refusal(&output, &response, 346);
+        assert!(response.data().get("demand").is_none());
+    }
+    fixture.unrelated(900, 0);
+    let (output, response) = verified(saved().output().unwrap());
+    refusal(&output, &response, 346);
+    assert!(response.claims().is_empty());
+}
+
+#[test]
+fn status_omits_unavailable_or_broader_vintage_routes() {
+    let fixture = current();
+    let (path, _) = alternative_archive(&fixture.root);
+    let status = |fixture: &Fixture| {
+        let mut run = fixture.process();
+        run.args(["data", "status", "--json"]);
+        run
+    };
+    let empty = Fixture::new(Vec::new());
+    for output in [
+        status(&fixture).env(SELECTOR, path).output().unwrap(),
+        status(&fixture).env(SELECTOR, "").output().unwrap(),
+        status(&fixture).args(["--domain", "us-mortality-live"]).output().unwrap(),
+        status(&empty).output().unwrap(),
+    ] {
+        let (_, page) = verified(output);
+        assert!(page.data().get("sources").is_some());
+        assert!(!page.next_actions().iter().any(|a| a.command.verb == "demand vintage list"));
+    }
+    let (_, page) = empty.call("lanes", &[]);
+    assert!(!page.next_actions().iter().any(|a| a.command.verb == "demand vintage list"));
+}
+
+#[test]
 fn discovery_actions_replay_the_verified_pair_across_pages_and_inspect_its_rights() {
     let fixture = current();
     let before = fingerprint(&fixture.root);
@@ -442,6 +568,13 @@ fn saved_pair_cannot_avoid_terms_drift_or_missing_evidence_on_the_other_basis() 
             assert!(refused.data().get("demand").is_none());
             let (output_list, refused_list) = fixture.call("vintage list", &["--source", source.lane()]);
             refusal(&output_list, &refused_list, code);
+            if code == 260 {
+                let (out, status) = verified(fixture.process().args(["data", "status", "--json",
+                    "--source", "cdc-wonder-1.02"]).output().unwrap());
+                assert_eq!(out.status.code(), Some(4));
+                assert!(status.next_actions().iter().any(|a| a.command.verb == "why" && a.command.argv == ["260"]));
+                assert!(!status.next_actions().iter().any(|a| a.command.verb == "demand vintage list"));
+            }
             let trace = fs::read_to_string(fixture.trace_log()).unwrap();
             for withheld in ["Revised terms", "50000000,observed", "12000000,observed"] {
                 assert!(!String::from_utf8_lossy(&output.stdout).contains(withheld));

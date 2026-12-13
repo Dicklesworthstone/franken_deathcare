@@ -6582,9 +6582,16 @@ fn demand_source_selection_script() -> Script {
         }
     }
     steps.push(step("head-after", head()));
+    steps.push(step("demand-navigation", expect_with_paths(Expect::ok(), &[
+        ("/verb", JsonValue::str("demand vintage list")),
+        ("/data/demand/source_mode", JsonValue::str("authenticated_tape")),
+        ("/data/demand/authenticated_captures", JsonValue::str("3")),
+        ("/data/demand/returned_rows", JsonValue::str("2")),
+        ("/next_actions/0/command/verb", JsonValue::str("demand revisions")),
+    ]).with_evidence(PathPat::Exact(format!("documented/{}", crate::m0_reads::TRACE_LOG)))));
     Script {
         name: "demand-source-selection".into(),
-        description: "Only absent archive selectors may reach the ledger. Check all inspection verbs and unchanged partition bytes.".into(),
+        description: "Check archive selection, then follow both authenticated WONDER bases from status to vintages and verify unchanged partition bytes.".into(),
         world_id: "sim-demand-source-001".into(),
         seed: 97,
         steps,

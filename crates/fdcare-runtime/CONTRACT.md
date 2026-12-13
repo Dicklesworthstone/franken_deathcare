@@ -220,6 +220,9 @@
     It also commits `CELL-CLAIM` through `fdcare_ledger::claims::seed_week_1_claims` with `registries/sources.toml`
     rows (six lane leaves, the derived claim, an A2 none-found claim and a forged copy; Texas skipped `265`) and
     records the leaf, derived, absence and forged claim ids in `ids.txt`.
+  - `fdcare-lab --m0-reads-seed <dir> --documented-demand` provisions a separate Sim partition for
+    `e2e:demand-source-selection`. It commits two synthetic residence releases and one occurrence release
+    with original aggregate payload, terms and manifest dependencies. It refuses an existing ledger.
   - `fdcare-lab --m0-reads-custody-seed <dir>` (BD-307, binary-private module `lab/m0_reads_custody.rs`): provisions
     the Sim partition `e2e:m0-reads-custody` reads. It writes `catalog.toml` (`sim:W-custody`), `keys.toml`
     (`CELL-OPJ` and the five register cells) and a `FilesystemStore` partition whose case and custody cells hold the

@@ -39,8 +39,7 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// Provision `dir` and return the one-line JSON summary printed on success.
-pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
+fn provision(dir: &Path) -> Result<(WorldSelector, FilesystemStore), String> {
     if dir.join("ledger").exists() {
         return Err("partition already provisioned in this directory".into());
     }
@@ -70,7 +69,13 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
         selector.world().clone(),
         TenantId::mint(TENANT).map_err(err)?,
     );
-    let mut store = FilesystemStore::create(&dir.join("ledger"), identity, keys).map_err(err)?;
+    let store = FilesystemStore::create(&dir.join("ledger"), identity, keys).map_err(err)?;
+    Ok((selector, store))
+}
+
+/// Provision `dir` and return the one-line JSON summary printed on success.
+pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
+    let (selector, mut store) = provision(dir)?;
     let mut writer = LedgerWriter::open(
         &mut store,
         WorldKind::Sim,
@@ -197,13 +202,92 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
     ))
 }
 
-/// Entry point for `--m0-reads-seed <dir> <registries>`; returns the process exit code.
+// Keep the week-one metadata-only partition intact. Demand discovery needs
+// actual committed document dependencies, including on the opposite basis.
+fn seed_demand(dir: &Path) -> Result<String, String> {
+    use fdcare_core::ids::{Sha256, VintageRef};
+    use fdcare_core::rights::source_manifest::ManifestVersion;
+    use fdcare_core::rights::vintage::{ADAPTER_ID, OBSERVATION_HEADER, SourceManifest, source_policy};
+    use fdcare_core::rights::{AccessState, FreshnessState};
+    use fdcare_core::time::CivilDate;
+    use fdcare_ledger::cas::MetadataContract;
+    use fdcare_ledger::ledger::{AppendRequest, RecordKind, RecordTime};
+    use fdcare_ledger::tape::{LaneState, Section10Lane, SnapshotId, TapeEntry};
+    use fdcare_world::demand::DemandSource::{
+        WonderProvisionalOccurrence as Occurrence, WonderProvisionalResidence as Residence,
+    };
+
+    let (_, mut store) = provision(dir)?;
+    let mut writer = LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Tape, 1, &mut NoopTraceSink)
+        .map_err(err)?;
+    let terms = b"Synthetic Sim source terms for demand discovery";
+    for (source, vintage, release, deaths) in [
+        (Residence, "res-1", 8_600_000, 12),
+        (Occurrence, "occ-1", 8_601_000, 50),
+        (Residence, "res-2", 8_602_000, 11),
+    ] {
+        let lane = Section10Lane::from_slug(source.lane()).ok_or("unknown Sim source")?;
+        let policy = source_policy("1.02", source.lane()).map_err(err)?;
+        let content = format!("{OBSERVATION_HEADER}\nq-deaths,month-a,{},US-TX,30,{deaths}000000,observed\n",
+            source.measurand()).into_bytes();
+        let content_digest = Digest32::blake3(&content);
+        let terms_digest = Digest32::blake3(terms);
+        let manifest = SourceManifest {
+            wire_version: ManifestVersion::V2, content_len: Some(content.len() as u64),
+            source_id: "1.02".into(), resolver_lane: source.lane().into(), adapter: ADAPTER_ID.into(),
+            endpoint_url: "https://wonder.cdc.gov/synthetic".into(),
+            fetched: DcInstant::from_secs(release + 1).map_err(err)?,
+            release_available_lo: DcInstant::from_secs(release).map_err(err)?,
+            pull_date_utc: CivilDate::from_unix_days((release + 1).div_euclid(86_400)).map_err(err)?,
+            data_vintage: vintage.into(), pop_vintage: Some("PEP-2025".into()),
+            content_digest, terms_digest, content_sha256: Sha256::digest(&content), terms_sha256: Sha256::digest(terms),
+            rights: policy.rights(content_digest, terms_digest), lane: policy.licence_lane,
+            edition: Some("synthetic-edition-a".into()), access: AccessState::OperatorControlled,
+            acquisition: None, pii_stripped_attestation: None, freshness: FreshnessState::Current,
+            max_age_seconds: policy.max_age_seconds,
+        };
+        manifest.verify_content(&content, terms).map_err(err)?;
+        let bytes = manifest.to_canonical_bytes().map_err(err)?;
+        let manifest_digest = Digest32::blake3(&bytes);
+        let entry = TapeEntry {
+            source: lane.source_id(), lane: lane.lane_id(),
+            vintage: VintageRef::mint(&format!("1.02:{vintage}")).map_err(err)?,
+            population_vintage: Some(VintageRef::mint("PEP-2025").map_err(err)?),
+            snapshot: SnapshotId::parse(format!("source-{manifest_digest}")).map_err(err)?,
+            manifest_digest, content_digest, terms_digest, captured: manifest.fetched,
+            release_available_lo: manifest.release_available_lo, endpoint_url: manifest.endpoint_url,
+            lane_state: LaneState::Live,
+        };
+        let mut append = |kind, body_bytes, deps| -> Result<_, String> {
+            let request = AppendRequest {
+                world: WorldKind::Sim, kind, body_bytes, deps,
+                recorded: RecordTime::new(entry.captured.as_micros(), "sim-demand-clock", 0).map_err(err)?,
+                metadata: MetadataContract::non_personal(), expected_seq: None,
+            };
+            let record = writer.append(&mut store, request, &mut NoopTraceSink).map_err(err)?.record;
+            Ok((CellId::Tape, record.seq))
+        };
+        let payload = append(RecordKind::ClaimCommit, content, vec![])?;
+        let licence = append(RecordKind::ClaimCommit, terms.to_vec(), vec![])?;
+        let document = append(RecordKind::ClaimCommit, bytes, vec![payload, licence])?;
+        append(RecordKind::TapeEntry, entry.to_canonical_bytes().map_err(err)?, vec![document])?;
+    }
+    writer.close(&mut store).map_err(err)?;
+    Ok(format!("{{\"world\":\"{WORLD}\",\"captures\":3}}"))
+}
+
+/// Entry point for the Sim read fixtures.
 pub fn run(args: &[String]) -> i32 {
     let [dir, registries] = args else {
-        eprintln!("Usage: fdcare-lab --m0-reads-seed <dir> <registries-dir>");
+        eprintln!("Usage: fdcare-lab --m0-reads-seed <dir> <registries-dir|--documented-demand>");
         return 2;
     };
-    match seed(Path::new(dir), Path::new(registries)) {
+    let result = if registries == "--documented-demand" {
+        seed_demand(Path::new(dir))
+    } else {
+        seed(Path::new(dir), Path::new(registries))
+    };
+    match result {
         Ok(summary) => {
             println!("{summary}");
             0
