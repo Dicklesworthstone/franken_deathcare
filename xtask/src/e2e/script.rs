@@ -6528,6 +6528,35 @@ fn demand_source_selection_script() -> Script {
     }
 }
 
+// Reuse WP-37's real builder, isolated tree, CLI verifier and restamped
+// forgery probes. The inspection step never replaces the checkout bundle.
+fn m0_evidence_claims_script() -> Script {
+    let mut steps = vec![Step::new(
+        "inspect-current-claims",
+        vec!["xtask".into(), "evidence-m0".into(), "--inspect".into()],
+        Expect::ok()
+            .with_json_path("/verified_rebuild", JsonValue::Bool(true))
+            .and_then(|e| e.with_json_path("/criteria", JsonValue::Int(6)))
+            .expect("evidence inspection")
+            .with_evidence(PathPat::Exact("gate_records/GATE-TAPE-01.toml".into()))
+            .with_evidence(PathPat::Exact("gate_records/GATE-TAPE-01-f.toml".into())),
+    )];
+    steps.extend(wp37_m0_e2e_script().steps.into_iter().filter(|step| {
+        matches!(step.name.as_str(), "bd221-docschema" | "bd227-evidence-bundle"
+            | "bd227-fdcare-verify" | "neg-235-region-source-byte" | "neg-232-gate-record-withheld"
+            | "neg-490-banned-criterion-wording" | "neg-claim-map-restamped-stale")
+    }));
+    Script {
+        name: "m0-evidence-claims".into(),
+        description: "Rebuild the claim map twice, verify with both readers and reject altered evidence".into(),
+        world_id: "sim-evidence-claims-001".into(),
+        seed: 106,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -6577,6 +6606,7 @@ pub fn registered_scripts() -> Vec<Script> {
         wp13_m0_e2e_script(),
         wp14_m0_e2e_script(),
         wp37_m0_e2e_script(),
+        m0_evidence_claims_script(),
         crate::wp38::e2e_script(),
     ];
     scripts.sort_by(|a, b| a.name.cmp(&b.name));

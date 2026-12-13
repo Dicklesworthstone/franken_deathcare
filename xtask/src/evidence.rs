@@ -24,8 +24,8 @@
 //! other criterion is an `[[open]]` entry naming each missing record or fact, so the bundle never claims an exit
 //! criterion it cannot evidence. Status is evidence, never a count of reviewers who agreed.
 //!
-//! A record that passes only some of its gate's clauses lists the rest in `[gate].clauses_open`; it does not
-//! satisfy its requirement until that list is empty.
+//! Partial records preserve their open clauses. §10.8 admits one explicit tape decision over its named
+//! inputs. Rehashing the bundle cannot upgrade old CLI observations to the current command surface.
 //!
 //! Verification fails on: a malformed bundle or a `[meta].digest` mismatch; a listed file missing or with a
 //! different digest; an M0 record or snapshot file the bundle does not list; a claim without evidence or citing
@@ -240,24 +240,20 @@ pub fn parse_m0_plan(text: &str) -> Result<(Vec<String>, Vec<String>), String> {
     Ok((gates, criteria))
 }
 
-#[derive(Clone, Debug)]
-struct RecordFile {
-    rel: String,
-    id: String,
-    outcome: String,
-    clauses_open: Vec<String>,
-    command: Option<String>,
-    log_path: String,
-}
+mod records;
+mod tape;
+use records::RecordFile;
 
 /// Every M0 record in `gate_records/` except [`AUDIT_ID`], sorted by file name.
 fn list_m0_records(repo_root: &Path, violations: &mut Vec<Violation>) -> Vec<RecordFile> {
     let mut names: Vec<String> = match fs::read_dir(repo_root.join(RECORDS_DIR)) {
-        Ok(rd) => rd
-            .filter_map(Result::ok)
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".toml") && !n.starts_with('.'))
-            .collect(),
+        Ok(rd) => rd.filter_map(|entry| match entry {
+            Ok(e) => Some(e.file_name().to_string_lossy().into_owned()),
+            Err(e) => {
+                violations.push(Violation::new("input.records", RECORDS_DIR, e.to_string()));
+                None
+            }
+        }).filter(|n| n.ends_with(".toml") && !n.starts_with('.')).collect(),
         Err(e) => {
             violations.push(Violation::new("input.records", RECORDS_DIR, e.to_string()));
             return Vec::new();
@@ -281,31 +277,11 @@ fn list_m0_records(repo_root: &Path, violations: &mut Vec<Violation>) -> Vec<Rec
                 continue;
             }
         };
-        let Some(gate) = doc.get("gate").and_then(TomlValue::as_table) else {
-            violations.push(Violation::new("input.record", &rel, "record has no [gate] table"));
-            continue;
-        };
-        let s = |k: &str| gate.get(k).and_then(TomlValue::as_str).map(str::to_owned);
-        let (Some(id), Some(milestone)) = (s("id"), s("milestone")) else {
-            violations.push(Violation::new("input.record", &rel, "record lacks [gate].id or [gate].milestone"));
-            continue;
-        };
-        if milestone != "M0" || id == AUDIT_ID {
-            continue;
+        match records::parse(&rel, &text, doc) {
+            Ok(Some(record)) => out.push(record),
+            Ok(None) => {}
+            Err(detail) => violations.push(Violation::new("input.record", &rel, detail)),
         }
-        let clauses_open = gate
-            .get("clauses_open")
-            .and_then(TomlValue::as_array)
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
-            .unwrap_or_default();
-        out.push(RecordFile {
-            rel,
-            id,
-            outcome: s("outcome").unwrap_or_default(),
-            clauses_open,
-            command: s("command"),
-            log_path: s("log_path").unwrap_or_default(),
-        });
     }
     out
 }
@@ -383,19 +359,30 @@ impl Ctx<'_> {
     }
 
     fn record(&self, id: &str, hint: &str, evidence: &mut BTreeSet<String>, missing: &mut Vec<String>) {
-        let mut found = false;
-        for r in self.records.iter().filter(|r| r.id == id) {
-            found = true;
+        let records: Vec<_> = self.records.iter().filter(|r| r.id == id).collect();
+        if records.is_empty() {
+            missing.push(format!("{id}: no M0 record in gate_records/ ({hint})"));
+            return;
+        }
+        for r in &records {
             evidence.insert(self.digest(&r.rel));
-            if !matches!(r.outcome.as_str(), "Passed" | "Selected") {
-                missing.push(format!("{id}: {} records outcome {:?}", r.rel, r.outcome));
+            for path in &r.inputs {
+                evidence.insert(self.digest(path));
             }
+            missing.extend(r.problems.iter().map(|p| format!("{id}: {} {p}", r.rel)));
+        }
+        if id == "GATE-TAPE-01" {
+            missing.extend(tape::gaps(&records));
+            return;
+        }
+        for r in &records {
             if !r.clauses_open.is_empty() {
                 missing.push(format!("{id}: {} leaves clauses {} open", r.rel, r.clauses_open.join(", ")));
             }
         }
-        if !found {
-            missing.push(format!("{id}: no M0 record in gate_records/ ({hint})"));
+        if records::is_surface(id) {
+            evidence.insert(self.digest("registries/verbs.toml"));
+            missing.extend(records::surface_gaps(id, &records));
         }
     }
 
@@ -536,9 +523,12 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
         ));
     }
 
-    let records = list_m0_records(repo_root, &mut v);
+    let mut records = list_m0_records(repo_root, &mut v);
+    // The claim and its file digest must describe the same read.
     for r in &records {
-        put(repo_root, &mut files, &r.rel, "record", &mut v);
+        files.insert(r.rel.clone(), BundleFile {
+            path: r.rel.clone(), kind: "record", blake3: r.digest.clone(),
+        });
     }
 
     let mut schema_paths: BTreeSet<&str> = SCHEMA_FILES.iter().copied().collect();
@@ -579,25 +569,25 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
         return Err(v);
     }
 
-    let scripts = records
-        .iter()
-        .filter_map(|r| {
-            r.command.as_ref().map(|c| ScriptRun {
-                record: r.id.clone(),
-                path: r.rel.clone(),
-                command: c.clone(),
-                command_blake3: b3(c.as_bytes()),
-                log_path: r.log_path.clone(),
-            })
-        })
-        .collect();
+    let environment = b3(env.as_bytes());
+    records::bind(repo_root, &mut records, &mut files, &docs, &environment, &mut v);
+    if !v.is_empty() {
+        return Err(v);
+    }
+    let scripts = records.iter().map(|r| ScriptRun {
+        record: r.id.clone(),
+        path: r.rel.clone(),
+        command: r.command.clone(),
+        command_blake3: b3(r.command.as_bytes()),
+        log_path: r.log_path.clone(),
+    }).collect();
     let ctx = Ctx { format_gaps: gaps, files: &files, records: &records, gates: &gates, docs: &docs };
     let claims = criteria.iter().enumerate().map(|(i, text)| ctx.criterion(i, text)).collect();
 
     Ok(Bundle {
         milestone: "M0".to_owned(),
         plan_part: PLAN_PART.to_owned(),
-        environment: b3(env.as_bytes()),
+        environment,
         files: files.into_values().collect(),
         scripts,
         claims,
@@ -923,7 +913,12 @@ pub fn verify(repo_root: &Path, bundle_rel: &str) -> Report {
             return r;
         }
     };
-    let doc = match parse_toml(&text) {
+    verify_text(repo_root, bundle_rel, &text)
+}
+
+fn verify_text(repo_root: &Path, bundle_rel: &str, text: &str) -> Report {
+    let mut r = Report::default();
+    let doc = match parse_toml(text) {
         Ok(d) => d,
         Err(e) => {
             r.violations.push(Violation::new("bundle.parse", bundle_rel, format!("TOML parse error: {e}")));
@@ -1019,7 +1014,7 @@ pub fn verify(repo_root: &Path, bundle_rel: &str) -> Report {
         Ok(bundle) => {
             let rebuilt = render(&bundle);
             if rebuilt != text {
-                let (line, filed, fresh) = first_difference(&text, &rebuilt);
+                let (line, filed, fresh) = first_difference(text, &rebuilt);
                 r.violations.push(Violation::new(
                     "bundle.stale",
                     &format!("{bundle_rel}:{line}"),
@@ -1258,7 +1253,7 @@ pub fn golden_toml() -> String {
     out
 }
 
-const USAGE: &str = "usage: xtask evidence-m0 [--check|--write|--golden]\n";
+const USAGE: &str = "usage: xtask evidence-m0 [--check|--write|--golden|--inspect|--local-logs]\n";
 
 fn write_file(repo_root: &Path, rel: &str, text: &str) -> Result<(), String> {
     let path = repo_root.join(rel);
@@ -1273,6 +1268,12 @@ fn write_file(repo_root: &Path, rel: &str, text: &str) -> Result<(), String> {
 /// `--write` rebuilds [`BUNDLE_PATH`] and then checks it; `--golden` writes [`GOLDEN_PATH`]; the default
 /// `--check` verifies the filed bundle offline and logs every decision to [`LOG_PATH`].
 pub fn execute_evidence_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
+    if let [one] = args && matches!(one.as_str(), "--inspect" | "--local-logs") {
+        return match records::inspect(repo_root, one == "--local-logs") {
+            Ok(report) => (0, report, String::new()),
+            Err(e) => (1, String::new(), format!("{e}\n")),
+        };
+    }
     let mode = match args {
         [] => "--check",
         [one] if matches!(one.as_str(), "--check" | "--write" | "--golden") => one.as_str(),
@@ -1378,7 +1379,7 @@ mod tests {
     }
 
     /// A scratch repo holding copies of every file the bundle reads, with a freshly written bundle.
-    fn scratch(label: &str) -> PathBuf {
+    pub(super) fn scratch(label: &str) -> PathBuf {
         static SEQ: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
             "fdcare-evidence-{label}-{}-{}",
@@ -1388,6 +1389,8 @@ mod tests {
         let real = real_root();
         copy_tree(&real.join(RECORDS_DIR), &root.join(RECORDS_DIR));
         copy_tree(&real.join(SNAPSHOT_DIR), &root.join(SNAPSHOT_DIR));
+        copy_tree(&real.join(crate::verifier_route::EDITIONS_DIR), &root.join(crate::verifier_route::EDITIONS_DIR));
+        copy_tree(&real.join("planning/audits"), &root.join("planning/audits"));
         let mut files: BTreeSet<&str> = SCHEMA_FILES.iter().chain(ENV_FILES).copied().collect();
         files.insert(PLAN_PART);
         files.extend(crate::docschema::REGIONS.iter().map(|r| r.source));
@@ -1576,7 +1579,7 @@ mod tests {
         // Filing BD-226's record meets (6), whose only evidence is a record -> ContractTested.
         fs::write(
             root.join("gate_records/E2E-SKELETON-M0.toml"),
-            "[gate]\nid = \"E2E-SKELETON-M0\"\nmilestone = \"M0\"\noutcome = \"Passed\"\ncommand = \"cargo run -p xtask -- e2e skeleton-m0\"\nlog_path = \"target/test-logs/skeleton-m0.jsonl\"\n",
+            "[gate]\nid = \"E2E-SKELETON-M0\"\nversion = 1\nmilestone = \"M0\"\nowner = \"§39.2\"\nbead = \"BD-226\"\neffect = \"Blocks\"\noutcome = \"Passed\"\narithmetic = \"e2e_skeleton_m0_steps=21/21\"\ncommand = \"cargo run -p xtask -- e2e skeleton-m0\"\nlog_path = \"target/test-logs/skeleton-m0.jsonl\"\n",
         )
         .expect("plant record");
         let c6 = build(&root).expect("build").claims[5].clone();

@@ -1775,6 +1775,11 @@ fn run_xtask_inproc_fallback(
             crate::workspace::check_toolchain(repo_root)
                 .map(|r| format!("ok: check-toolchain (root={})\n", r.root_channel)),
         ),
+        "evidence-m0" if matches!(&args[1..], [mode] if mode == "--inspect") => {
+            let (exit_code, stdout, stderr) =
+                crate::evidence::execute_evidence_subcommand(&args[1..], repo_root);
+            ExecOutput { exit_code, stdout: stdout.into_bytes(), stderr: stderr.into_bytes() }
+        }
         "check-allowlist" => {
             let (exit_code, stdout, stderr) =
                 crate::scope::execute_check_allowlist_subcommand(&args[1..], repo_root);

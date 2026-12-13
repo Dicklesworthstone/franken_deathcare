@@ -341,11 +341,22 @@
   files, each with its BLAKE3; one `[[script]]` per record command. Each of §39.2's six exit criteria is a
   `[[claim]]` (status = minimum over its evidence: a passing record is `ContractTested`, a registry check is
   `SourceInspected`) only when every requirement in `CLAIM_RULES` holds; otherwise an `[[open]]` entry names each
-  missing record or fact. A record listing `[gate].clauses_open` never satisfies its requirement. The offline check
+  missing record or fact. Only the law verifier may select a route. Owner rulings and edition files are
+  verified separately. The §10.8 tape decision references its component record digests in path order.
+  It must establish three distinct witnessed monthly batches, an unpublished SCI KPI registration and
+  the four descriptive fixtures. A witness at its cutoff is late. The offline check
   fails on a malformed bundle, a `[meta].digest` mismatch, a missing or changed listed file, an unlisted M0 record or
   snapshot file, a claim without evidence or citing an unlisted digest, criterion wording the no-claim lexicon
   refuses (`FDCARE-REF-490`), and any difference from the bundle the tree rebuilds. Output is byte-deterministic
-  and independent of the checkout path. Log: `target/test-logs/evidence-bundle-m0.jsonl`.
+  and independent of the checkout path. `evidence-m0 --inspect` rebuilds in memory, verifies the render
+  against a second build, and returns the open claims and surface input digest without writing a bundle.
+  `--local-logs` additionally checks per-record log correspondence where possible. A path shared with
+  another producer carries no credit by itself. The verifier writes `target/test-logs/evidence-bundle-m0.jsonl`.
+- For EXIT-M0-3 a current producer must bind code, golden, policy and environment inputs, the canonical
+  verbs digest, its gate payload, active count, normalized log digest, counts and ordered superseded record
+  digests in its gate record's `[qualification]` table. The arithmetic field reports
+  `<unit>=<passed>/<total>, failures=0`. Historical records remain listed. Rebuilding the bundle cannot
+  supply a missing producer receipt. The FMT-EVIDBUNDLE-1 wire and reader stay unchanged.
 - **Verifier route (GATE-LAW-VERIFIER-00, `check-verifier-route`):** `gate_records/GATE-LAW-VERIFIER-00.toml` names a
   route; `SyntheticAssumed` requires every pack Synthetic/Assumed and listed in `registries/editions`, every lane Sim
   and a re-record bead; `Verified` requires a named non-author verifier. Log: `target/test-logs/verifier-route.jsonl`.
@@ -502,8 +513,8 @@ measurement reports. These tests select/build the real ingest binary through the
 - `evidence-m0` proves the bundle lists the tree's M0 evidence with matching digests and maps each exit criterion to
   filed records; it never claims a gate's statistic is met beyond what its record states, never re-runs a record's
   command, and an `[[open]]` criterion is not met. `exit_ready = true` is necessary for the M0 exit, not the exit
-  record (BD-064). Script logs are not archived at M0 (BD-250 archives outputs from M1). The plan's
-  `fdcare verify <bundle>` verb has no `registries/verbs.toml` row, so the offline verifier is `xtask::evidence`.
+  record (BD-064). Script logs are not archived at M0 (BD-250 archives outputs from M1).
+  `fdcare verify <bundle>` verifies the listed evidence offline. `xtask::evidence` also rebuilds the claim map.
 - `check-airlock` (`BD-225`) proves the `fdcare-ingest` row's digests recompute from the tree, a real control call
   runs inside the row's `ResourceBudget`, the gate crossing that call wrote carries the row's producer (the build-embedded
   source-closure fingerprint, so the admitted binary is bound to the admitted closure), and each planted negative is
