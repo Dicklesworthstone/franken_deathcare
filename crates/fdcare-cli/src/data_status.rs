@@ -26,7 +26,7 @@ use fdcare_core::rights::vintage::{
 use fdcare_core::rights::{FreshnessState, LicenceLane, Shape};
 use fdcare_core::time::{DcInstant, Duration};
 use fdcare_ledger::ledger::{CellId, LedgerReader, VecTraceSink};
-use fdcare_ledger::source_resolver::read_source_capture;
+use fdcare_ledger::source_resolver::{VerifiedSourceCapture, read_source_capture};
 use fdcare_ledger::tape::{
     CommittedTapeEntry, LaneState, Section10Lane, StalenessMonitor, TapeEntryId, TapeRegistry,
 };
@@ -44,7 +44,7 @@ const MAX_CAPTURE_BYTES: usize = MAX_MANIFEST_BYTES + MAX_CONTENT_BYTES + MAX_TE
 const MAX_HISTORY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_CAPTURES: usize = 1024;
 const MAX_CURSOR_BYTES: usize = 128;
-const POLICY: &[u8] = b"fdcare:data-status:v1\0whole-retained-tape;original-release-age;metadata-only\0";
+const POLICY: &[u8] = b"fdcare:data-status:v2\0whole-retained-tape;original-release-age;terms-conflict-artifact;metadata-only\0";
 
 fn string(value: impl ToString) -> JsonValue { JsonValue::Str(value.to_string()) }
 
@@ -127,7 +127,7 @@ struct CaptureMetadata {
 #[derive(Default)]
 struct LaneHistory {
     captures: usize,
-    source_ids: BTreeSet<String>,
+    latest_by_source: BTreeMap<String, (u64, TapeEntryId)>,
     latest: Option<CaptureMetadata>,
 }
 
@@ -139,19 +139,65 @@ struct History {
     bytes: usize,
 }
 
+impl History {
+    // Both status discovery and rights inspection authenticate each relevant
+    // capture once, charging all three documents before considering its terms.
+    fn capture(&mut self, store: &FilesystemStore, tape: &TapeRegistry, id: TapeEntryId)
+        -> Result<VerifiedSourceCapture, ReadError>
+    {
+        if self.captures >= MAX_CAPTURES {
+            return Err(ReadError(235, "retained source history exceeds the bounded capture budget".into()));
+        }
+        let exhausted = || ReadError(235, "retained source history exceeds the bounded byte budget".into());
+        let remaining = MAX_HISTORY_BYTES.checked_sub(self.bytes).ok_or_else(exhausted)?;
+        let capture = read_source_capture(store, tape, id, remaining.min(MAX_CAPTURE_BYTES))
+            .map_err(|error| ReadError(error.code(), error.to_string()))?;
+        self.bytes = self.bytes.checked_add(capture.verified_bytes)
+            .filter(|bytes| *bytes <= MAX_HISTORY_BYTES).ok_or_else(exhausted)?;
+        self.captures += 1;
+        self.terms_by_source.entry(capture.manifest.source_id.clone()).or_default()
+            .insert(capture.manifest.terms_digest);
+        Ok(capture)
+    }
+
+    fn terms_changed(&self, source_id: &str) -> bool {
+        self.terms_by_source.get(source_id).is_some_and(|terms| terms.len() > 1)
+    }
+}
+
+/// The authenticated Tape slug selects candidate captures. Only a verified
+/// manifest identifies the original source. One source may span multiple
+/// lanes (WONDER), and different issuers may share a single Tape slug.
+pub(super) fn rights_history(
+    store: &FilesystemStore, tape: &TapeRegistry, id: TapeEntryId, at: DcInstant,
+) -> Result<(VerifiedSourceCapture, bool), ReadError> {
+    let mut history = History::default();
+    let selected = history.capture(store, tape, id)?;
+    if selected.manifest.fetched > at || selected.manifest.release_available_lo > at {
+        return Err(ReadError(234, "selected capture is later than the rights read clock".into()));
+    }
+    for lane in tape.lanes() {
+        for record in tape.entries_after(&lane, None) {
+            if record.entry_id == id || record.entry.source != selected.entry.entry.source {
+                continue;
+            }
+            let other = history.capture(store, tape, record.entry_id)?;
+            if other.manifest.fetched > at || other.manifest.release_available_lo > at {
+                return Err(ReadError(234, "retained source history exceeds the rights read clock".into()));
+            }
+        }
+    }
+    let changed = history.terms_changed(&selected.manifest.source_id);
+    Ok((selected, changed))
+}
+
 fn history(store: &FilesystemStore, tape: &TapeRegistry, at: DcInstant) -> Result<History, ReadError> {
     let mut result = History::default();
     for lane in tape.lanes() {
         let section = Section10Lane::from_slug(lane.as_str())
             .ok_or_else(|| ReadError(250, "retained tape contains a lane outside this admitted source-status profile".into()))?;
         for record in tape.entries_after(&lane, None) {
-            if result.captures == MAX_CAPTURES {
-                return Err(ReadError(235, "retained source history exceeds the bounded capture budget".into()));
-            }
-            let remaining = MAX_HISTORY_BYTES.checked_sub(result.bytes)
-                .ok_or_else(|| ReadError(235, "retained source history exceeds the bounded byte budget".into()))?;
-            let capture = read_source_capture(store, tape, record.entry_id, remaining.min(MAX_CAPTURE_BYTES))
-                .map_err(|error| ReadError(error.code(), error.to_string()))?;
+            let capture = result.capture(store, tape, record.entry_id)?;
             if capture.entry.entry.source.as_str() != section.source_slug() {
                 return Err(ReadError(248, "retained capture disagrees with the registered source lane".into()));
             }
@@ -163,15 +209,10 @@ fn history(store: &FilesystemStore, tape: &TapeRegistry, at: DcInstant) -> Resul
                 Some(capture.manifest.to_capture_manifest()
                     .map_err(|error| ReadError(error.code(), "authenticated source domain is unavailable".into()))?.domain)
             } else { None };
-            result.bytes = result.bytes.checked_add(capture.verified_bytes)
-                .filter(|bytes| *bytes <= MAX_HISTORY_BYTES)
-                .ok_or_else(|| ReadError(235, "retained source history exceeds the bounded byte budget".into()))?;
-            result.captures += 1;
-            result.terms_by_source.entry(capture.manifest.source_id.clone()).or_default()
-                .insert(capture.manifest.terms_digest);
             let summary = result.lanes.entry(section).or_default();
             summary.captures += 1;
-            summary.source_ids.insert(capture.manifest.source_id.clone());
+            summary.latest_by_source.insert(capture.manifest.source_id.clone(),
+                (capture.entry.seq, capture.entry.entry_id));
             summary.latest = Some(CaptureMetadata { entry: capture.entry, manifest: capture.manifest, domain });
             // All original documents and observations are dropped here. Only metadata is retained.
         }
@@ -242,7 +283,7 @@ struct Item {
     entry: Option<TapeEntryId>,
     freshness: &'static str,
     degraded: bool,
-    terms_changed: bool,
+    conflict: Option<TapeEntryId>,
     text: String,
 }
 
@@ -255,8 +296,12 @@ fn item(lane: Section10Lane, history: Option<&LaneHistory>, all: &History, rende
     -> Result<Item, ReadError>
 {
     let latest = history.and_then(|history| history.latest.as_ref());
-    let terms_changed = history.is_some_and(|history| history.source_ids.iter()
-        .any(|source| all.terms_by_source.get(source).is_some_and(|terms| terms.len() > 1)));
+    // A newer capture from another issuer on a shared lane cannot explain
+    // this conflict. Pick the latest affected capture on the displayed lane.
+    let conflict = history.and_then(|lane| lane.latest_by_source.iter()
+        .filter_map(|(source, entry)| all.terms_changed(source).then_some(*entry))
+        .max_by_key(|(seq, _)| *seq)).map(|(_, id)| id);
+    let terms_changed = conflict.is_some();
     let mut refs = vec![format!("anchor:{}", render.anchor_ref), format!("world-data:{}", render.world_data)];
     let mut lanes = vec![lane.slug().to_owned()];
     let mut edition = None;
@@ -326,7 +371,7 @@ fn item(lane: Section10Lane, history: Option<&LaneHistory>, all: &History, rende
         ("registered_source", string(lane.source_slug())),
         ("domain", latest.and_then(|capture| capture.domain.as_ref()).map_or(JsonValue::Null, string)),
         ("retained_captures", string(history.map_or(0, |history| history.captures))),
-        ("retained_source_ids", JsonValue::Array(history.into_iter().flat_map(|history| &history.source_ids).map(string).collect())),
+        ("retained_source_ids", JsonValue::Array(history.into_iter().flat_map(|history| history.latest_by_source.keys()).map(string).collect())),
         ("availability", string(if latest.is_some() { "Retained" } else { "MissingAtAnchor" })),
         ("freshness_state", string(freshness)),
         ("release_age_state", string(age_state)),
@@ -335,6 +380,7 @@ fn item(lane: Section10Lane, history: Option<&LaneHistory>, all: &History, rende
         ("stale_since_us", stale_since),
         ("recorded_state", latest.map_or(JsonValue::Null, |capture| string(capture.entry.entry.lane_state.label()))),
         ("latest_artifact", latest.map_or(JsonValue::Null, |capture| string(capture.entry.entry_id))),
+        ("terms_conflict_artifact", conflict.map_or(JsonValue::Null, string)),
         ("terms_history", string(if latest.is_none() { "Unknown" } else if terms_changed { "ChangedForSource" } else { "UnchangedInRetainedHistory" })),
         ("claim_ref", string(&claim.id)),
     ]);
@@ -342,7 +388,7 @@ fn item(lane: Section10Lane, history: Option<&LaneHistory>, all: &History, rende
         row, claim,
         manifest: latest.map(manifest), rights: latest.map(rights).transpose()?,
         entry: latest.map(|capture| capture.entry.entry_id), freshness,
-        degraded: freshness != "Current" || terms_changed, terms_changed,
+        degraded: freshness != "Current" || terms_changed, conflict,
         text: format!("{}  {}  source={}  capture={}{}\n", lane.slug(), freshness,
             lane.source_slug(), latest.map_or_else(|| "MissingAtAnchor".into(), |capture| capture.entry.entry_id.to_string()),
             if terms_changed { "  terms changed within retained source history" } else { "" }),
@@ -400,10 +446,15 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
             requires: "unchanged world, tenant, ledger anchor and filters".into(),
         });
     }
-    if let Some(entry) = items.iter().find_map(|item| item.entry) {
+    let conflict = items.iter().find_map(|item| item.conflict);
+    if let Some(entry) = conflict.or_else(|| items.iter().find_map(|item| item.entry)) {
         builder = builder.add_next_action(NextAction {
             command: fdcare_cmd("data rights show", vec!["--artifact".into(), entry.to_string(), "--world".into(), frame.parsed.world_id.clone(), "--json".into()]),
-            why: "inspect the complete authenticated rights label and retained source dependencies".into(),
+            why: if conflict.is_some() {
+                "inspect a capture from the source whose retained terms changed".into()
+            } else {
+                "inspect the complete authenticated rights label and retained source dependencies".into()
+            },
             requires: "the same provisioned world and source capture".into(),
         });
     } else if !items.is_empty() {
@@ -413,7 +464,7 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
             requires: "the same provisioned world and ledger".into(),
         });
     }
-    if items.iter().any(|item| item.terms_changed) {
+    if conflict.is_some() {
         builder = builder.add_next_action(NextAction {
             command: fdcare_cmd("why", vec!["260".into()]),
             why: "source terms changed within retained history; this read does not establish readmission".into(),
@@ -548,6 +599,20 @@ fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_terms_are_distinct_per_original_source() {
+        let mut history = History::default();
+        let first = Digest32::blake3(b"first");
+        let second = Digest32::blake3(b"second");
+        assert!(!history.terms_changed("7.02"));
+        history.terms_by_source.entry("7.02".into()).or_default().extend([first, first]);
+        history.terms_by_source.entry("7.03".into()).or_default().insert(second);
+        assert!(!history.terms_changed("7.02"));
+        history.terms_by_source.entry("7.02".into()).or_default().insert(second);
+        assert!(history.terms_changed("7.02"));
+        assert!(!history.terms_changed("7.03"));
+    }
 
     #[test]
     fn status_cursor_is_canonical_and_pins_every_read_identity() {

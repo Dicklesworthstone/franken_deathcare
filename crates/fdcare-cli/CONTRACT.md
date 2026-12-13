@@ -1215,6 +1215,19 @@ the authenticated dependencies. The isolation digest binds the artifact, rights,
 compiled distribution policy, complete anchor, world data and world/tenant partition.
 The command provides no publisher witness or independent source interpretation.
 
+The reader authenticates retained captures across lanes with the selected Tape
+source slug, including the selection once, within 1,024 captures and 128 MiB of
+original documents. An exhausted budget or damaged dependency refuses 235.
+Only distinct terms digests for the same original manifest source ID count as
+a change. This includes both WONDER lanes and keeps separate issuers distinct.
+Even a return to the first digest leaves the change visible. On a change,
+`terms_history` reports `ChangedForSource`, `terms_refusal_code` reports 260 and
+the command exits 4 with a `why 260` action. The retained components, digest,
+placement and freshness stay intact. Flow checks join the terms status with
+Unconfirmed and preserve any existing hold. Higher-priority refusals such as
+259 for public release still apply. Otherwise the history reports
+`UnchangedInRetainedHistory` and the terms refusal code is null.
+
 Without `--sink`, all eight registered sinks are inspected for both Raw and Derived
 encodings on the Read path. `--sink` selects `fixture`, `fa_outbox`, `mcp_payload`,
 `log`, `error_text`, `agent_context`, `public_release` or `upstream_patch`. Results
@@ -1315,7 +1328,10 @@ with original document and anchor provenance. Sim claims retain synthetic proven
 Missing claims are Unknown; pending/stale claims are Stale. Any differing terms
 digests anywhere in a retained source's history make its affected claims Conflicted,
 including changes across that source's residence/occurrence lanes. No terms are
-readmitted. State-only claims carry no numeric or categorical known-value payload.
+readmitted. On each affected row, `terms_conflict_artifact` identifies the latest
+capture of a conflicted source on that lane. Other rows report null. The rights
+action prefers the first such row on the page, even when `latest_artifact` belongs
+to a different issuer. State-only claims carry no numeric or categorical known-value payload.
 All twelve hard-false envelope assertions remain false.
 
 `--limit` accepts 1 through 1,000, default 50. Complete rows, claims, manifests,

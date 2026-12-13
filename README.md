@@ -338,6 +338,12 @@ and destination checks. It emits source identities and hashes without source obs
 or raw terms. A historical or stale capture retains its original label and returns degraded
 freshness. A newly hashed weakened label still fails source-policy validation.
 
+If `data status` flags changed terms, follow its `data rights show` action to see
+the affected destination checks. Different terms retained for the same source
+give `ChangedForSource` and exit 4 even when the selected release is fresh. Use
+`fdcare why 260` for the terms restriction. A destination with a stricter rule
+can still report its own refusal, such as 259 for public release.
+
 Destination results explain label checks for Raw and Derived encodings. They grant no
 execution or publication authority; payload and release-view validation remain explicit
 requirements. This path currently covers aggregate source captures, with ODbL derivation

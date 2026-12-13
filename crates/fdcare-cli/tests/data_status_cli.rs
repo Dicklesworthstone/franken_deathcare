@@ -180,13 +180,34 @@ impl Fixture {
             (CellId::Case, CellMacKey::from_bytes([0x82; 32]))])
     }
 
-    fn command(&self, extra: &[&str]) -> Command {
+    fn trace_log(&self) -> PathBuf {
+        let run = self.root.file_name().unwrap().to_str().unwrap();
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-logs")
+            .join(format!("data-status-rights-{run}.jsonl"))
+    }
+
+    fn process(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fdcare"));
-        command.env_clear().current_dir(&self.root).args(["data", "status"]).args(extra).arg("--json")
+        command.env_clear().current_dir(&self.root)
             .env("FDCARE_WORLD", WORLD).env("FDCARE_WORLD_CATALOG", self.root.join("worlds.toml"))
             .env("FDCARE_STORE_ROOT", self.root.join("ledger")).env("FDCARE_STORE_KEYS", self.root.join("keys.toml"))
+            .env("FDCARE_TRACE_LOG", self.trace_log())
             .env("FDCARE_TENANT", TENANT).env("SOURCE_DATE_EPOCH", "1000");
         command
+    }
+
+    fn command(&self, extra: &[&str]) -> Command {
+        let mut command = self.process();
+        command.args(["data", "status"]).args(extra).arg("--json");
+        command
+    }
+
+    fn follow_rights(&self, status: &Envelope, extra: &[&str]) -> (Output, Envelope) {
+        let action = &status.next_actions().iter()
+            .find(|a| a.command.verb == "data rights show").expect("rights inspection action").command;
+        assert_eq!(action.program, "fdcare");
+        verified(self.process().args(action.verb.split_whitespace()).args(&action.argv)
+            .args(extra).output().unwrap())
     }
 
     fn call(&self, extra: &[&str]) -> (Output, Envelope) { verified(self.command(extra).output().unwrap()) }
@@ -223,6 +244,7 @@ fn object(value: &JsonValue) -> &JsonObject { value.as_object().expect("object")
 fn text<'a>(value: &'a JsonObject, key: &str) -> &'a str { value.get(key).and_then(JsonValue::as_str).expect(key) }
 fn array<'a>(value: &'a JsonObject, key: &str) -> &'a [JsonValue] { value.get(key).and_then(JsonValue::as_array).expect(key) }
 fn sources(envelope: &Envelope) -> &JsonObject { object(envelope.data().get("sources").unwrap()) }
+fn first_rights(envelope: &Envelope) -> &JsonObject { object(&array(sources(envelope), "rights")[0]) }
 fn rows(envelope: &Envelope) -> &[JsonValue] { array(sources(envelope), "lanes") }
 fn first(envelope: &Envelope) -> &JsonObject { object(&rows(envelope)[0]) }
 fn next(envelope: &Envelope) -> Option<&str> {
@@ -562,6 +584,117 @@ fn legacy_capture_domain_stays_unknown_and_is_not_inferred_from_its_source() {
 }
 
 #[test]
+fn following_status_preserves_changed_terms_without_changing_freshness_or_original_rights() {
+    let fixture = Fixture::new(vec![
+        Capture::cpi("old", 100),
+        Capture::cpi("new", 200).terms(b"Changed CPI terms for test only"),
+    ]);
+    let before = fingerprint(&fixture.root);
+    let (_, status) = fixture.call(&["--source", "bls-cpi-segd02"]);
+    let (out, view) = fixture.follow_rights(&status, &[]);
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(text(sources(&view), "artifact"), text(first(&status), "latest_artifact"));
+    assert_eq!(text(sources(&view), "anchor_ref"), text(sources(&status), "anchor_ref"));
+    assert_eq!(text(sources(&view), "terms_history"), "ChangedForSource");
+    assert_eq!(text(sources(&view), "terms_refusal_code"), "260");
+    assert_eq!(text(sources(&view), "freshness_state"), "WithinAvailabilityBound");
+    assert_eq!(text(sources(&view), "selected_capture_freshness"), "Live");
+    let inspected = first_rights(&view);
+    for key in ["components", "rights_digest", "stored_lane", "derived_storage"] {
+        assert_eq!(first_rights(&status).get(key).unwrap(), inspected.get(key).unwrap());
+    }
+    let checks = array(inspected, "flow_checks");
+    assert_eq!(checks.len(), 16);
+    let raw = checks.iter().map(object).find(|r|
+        text(r, "sink") == "fixture" && text(r, "encoding") == "raw").unwrap();
+    assert_eq!(text(raw, "refusal_code"), "260");
+    assert_eq!(text(raw, "label_verdict"), "Refuse");
+    assert!(checks.iter().all(|r| object(r).get("execution_authorized") == Some(&JsonValue::Bool(false))));
+    let (filtered, public) = fixture.follow_rights(&status, &["--sink", "public_release"]);
+    assert_eq!(filtered.status.code(), Some(4));
+    let public_checks = array(first_rights(&public), "flow_checks");
+    assert_eq!(public_checks.len(), 2);
+    assert!(public_checks.iter().all(|v| text(object(v), "refusal_code") == "259"));
+    for code in ["259", "260"] {
+        assert!(public.next_actions().iter().any(|a| a.command.verb == "why" && a.command.argv == [code]));
+    }
+    assert_eq!(out.stdout, fixture.follow_rights(&status, &[]).0.stdout);
+    let rendered = String::from_utf8_lossy(&out.stdout);
+    let log = fs::read_to_string(fixture.trace_log()).unwrap();
+    assert_eq!(log.matches(r#""event":"data_status_read""#).count(), 1);
+    assert_eq!(log.matches(r#""event":"data_rights_read""#).count(), 3);
+    for private in [PRIVATE_VALUE, "Changed CPI terms", "Private fixture terms", "https://api.bls.gov"] {
+        assert!(!rendered.contains(private));
+        assert!(!log.contains(private));
+    }
+    assert_eq!(before, fingerprint(&fixture.root));
+}
+
+#[test]
+fn reverting_to_earlier_terms_does_not_establish_readmission() {
+    let fixture = Fixture::new(vec![
+        Capture::cpi("first", 100),
+        Capture::cpi("intermediate", 200).terms(b"Different terms in the middle"),
+        Capture::cpi("restored", 300),
+    ]);
+    let (_, status) = fixture.call(&["--source", "bls-cpi-segd02"]);
+    let (out, view) = fixture.follow_rights(&status, &["--sink", "fixture"]);
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(text(sources(&view), "artifact"), fixture.ids[2].to_string());
+    assert_eq!(text(sources(&view), "terms_history"), "ChangedForSource");
+    assert_eq!(text(sources(&view), "terms_refusal_code"), "260");
+    let checks = array(first_rights(&view), "flow_checks");
+    assert_eq!(checks.len(), 2);
+    assert!(checks.iter().all(|row| text(object(row), "refusal_code") == "260"));
+}
+
+#[test]
+fn rights_history_cannot_skip_damaged_prior_terms_or_borrow_another_source() {
+    let old = Capture::cpi("old", 100).terms(b"Separate old terms");
+    let old_terms = old.manifest.terms_digest;
+    let fixture = Fixture::new(vec![old, Capture::cpi("current", 200)]);
+    let (_, status) = fixture.call(&["--source", "bls-cpi-segd02"]);
+    fs::write(fixture.partition.join("cas").join(format!("{old_terms}.obj")), b"corrupt").unwrap();
+    let before = fingerprint(&fixture.root);
+    let (out, refused) = fixture.follow_rights(&status, &["--sink", "fixture"]);
+    refusal(&out, &refused, 235);
+    assert!(refused.data().get("sources").is_none());
+    assert_eq!(before, fingerprint(&fixture.root));
+
+    let mut unrelated = Capture::new("1.02", "wonder-provisional-residence", "other", 100);
+    unrelated.backed = false;
+    let fixture = Fixture::new(vec![unrelated, Capture::cpi("current", 200)]);
+    let (out, view) = verified(fixture.process().args(["data", "rights", "show", "--artifact"])
+        .arg(fixture.ids[1].to_string()).args(["--sink", "fixture", "--json"]).output().unwrap());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(text(sources(&view), "terms_history"), "UnchangedInRetainedHistory");
+    assert_eq!(sources(&view).get("terms_refusal_code"), Some(&JsonValue::Null));
+}
+
+#[test]
+fn status_action_selects_the_conflicted_issuer_even_when_another_issuer_is_latest() {
+    let lane = "issuer-kpi-sci-carriage";
+    let fixture = Fixture::new(vec![
+        Capture::new("1.22", "statcan-13-10-0768", "earlier-lane", 50),
+        Capture::new("7.02", lane, "first", 100),
+        Capture::new("7.02", lane, "changed", 200).terms(b"Revised terms for one issuer"),
+        Capture::new("7.03", lane, "other-issuer", 300),
+    ]);
+    let (_, status) = fixture.call(&[]);
+    let row = rows(&status).iter().map(object).find(|row| text(row, "lane") == lane).unwrap();
+    assert_eq!(text(row, "latest_artifact"), fixture.ids[3].to_string());
+    assert_eq!(text(row, "terms_conflict_artifact"), fixture.ids[2].to_string());
+    let (out, affected) = fixture.follow_rights(&status, &[]);
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(text(sources(&affected), "artifact"), fixture.ids[2].to_string());
+    assert_eq!(text(sources(&affected), "terms_refusal_code"), "260");
+    let (out, other) = verified(fixture.process().args(["data", "rights", "show", "--artifact"])
+        .arg(fixture.ids[3].to_string()).arg("--json").output().unwrap());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(text(sources(&other), "terms_history"), "UnchangedInRetainedHistory");
+}
+
+#[test]
 fn terms_changes_are_scoped_to_the_same_original_source_and_never_grant_readmission() {
     let fixture = Fixture::new(vec![Capture::cpi("old", 100),
         Capture::cpi("changed", 200).terms(b"Synthetic changed source terms; no readmission is implied.")]);
@@ -591,6 +724,11 @@ fn terms_changes_are_scoped_to_the_same_original_source_and_never_grant_readmiss
     assert_eq!(text(first(&envelope), "lane"), "wonder-provisional-residence");
     assert_eq!(text(first(&envelope), "terms_history"), "ChangedForSource");
     assert_eq!(envelope.claims()[0].state, KnowledgeState::Conflicted);
+    let (out, rights) = fixture.follow_rights(&envelope, &[]);
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(text(sources(&rights), "terms_history"), "ChangedForSource");
+    assert_eq!(text(sources(&rights), "terms_refusal_code"), "260");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("12000000"));
 
     let fixture = Fixture::new(vec![Capture::new("7.02", "issuer-kpi-sci-carriage", "sci", 100),
         Capture::new("7.03", "issuer-kpi-sci-carriage", "carriage", 200).terms(b"Synthetic terms for a different issuer source.")]);
@@ -599,6 +737,10 @@ fn terms_changes_are_scoped_to_the_same_original_source_and_never_grant_readmiss
     assert_eq!(text(first(&envelope), "terms_history"), "UnchangedInRetainedHistory");
     assert_eq!(array(first(&envelope), "retained_source_ids"), &[JsonValue::Str("7.02".into()), JsonValue::Str("7.03".into())]);
     assert_eq!(text(object(&array(sources(&envelope), "source_manifests")[0]), "source_id"), "7.03");
+    let (out, rights) = fixture.follow_rights(&envelope, &[]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(text(sources(&rights), "terms_history"), "UnchangedInRetainedHistory");
+    assert_eq!(sources(&rights).get("terms_refusal_code"), Some(&JsonValue::Null));
 }
 
 #[test]

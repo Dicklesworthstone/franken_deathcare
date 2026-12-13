@@ -15,13 +15,11 @@ use fdcare_core::rights::firewall::{
     evaluate_flow, guard_265_lane_disagreement,
 };
 use fdcare_core::rights::source_manifest::wire::encode_source_rights_json;
-use fdcare_core::rights::vintage::{
-    MAX_CONTENT_BYTES, MAX_MANIFEST_BYTES, MAX_TERMS_BYTES, SourceManifest, source_policy,
-};
-use fdcare_core::rights::{FreshnessState, LicenceLane, Shape};
+use fdcare_core::rights::vintage::{MAX_MANIFEST_BYTES, SourceManifest, source_policy};
+use fdcare_core::rights::{FreshnessState, LicenceLane, Shape, TermsStatus};
 use fdcare_core::time::Duration;
 use fdcare_ledger::ledger::{CellId, LedgerReader, VecTraceSink};
-use fdcare_ledger::source_resolver::{VerifiedSourceCapture, read_source_capture};
+use fdcare_ledger::source_resolver::VerifiedSourceCapture;
 use fdcare_ledger::tape::{LaneState, StalenessMonitor, TapeEntryId, TapeRegistry};
 
 use super::store_read::{ReadError, clock, read_store};
@@ -33,8 +31,7 @@ use super::{
 };
 
 const DISTRIBUTION_TARGETS: &str = include_str!("../../../registries/distribution_targets.toml");
-const MAX_CAPTURE_BYTES: usize = MAX_MANIFEST_BYTES + MAX_CONTENT_BYTES + MAX_TERMS_BYTES;
-const POLICY: &[u8] = b"fdcare:data-rights-read:v1\0authenticated-capture;label-only;read-path;no-release-authority";
+const POLICY: &[u8] = b"fdcare:data-rights-read:v2\0authenticated-capture;retained-source-terms;label-only;read-path;no-release-authority";
 
 fn string(value: impl ToString) -> JsonValue {
     JsonValue::Str(value.to_string())
@@ -193,11 +190,7 @@ fn read(
     if tape.get_entry(id).is_none() {
         return Err(ReadError(235, "selected capture is absent from the authenticated tape".into()));
     }
-    let capture = read_source_capture(&store, &tape, id, MAX_CAPTURE_BYTES)
-        .map_err(|e| ReadError(e.code(), e.to_string()))?;
-    if capture.manifest.fetched > now {
-        return Err(ReadError(234, "selected capture is later than the rights read clock".into()));
-    }
+    let (capture, terms_changed) = super::data_status::rights_history(&store, &tape, id, now)?;
     let latest = tape.latest_entry(&capture.entry.entry.lane)
         .ok_or_else(|| ReadError(235, "selected capture has no authenticated source lane".into()))?;
     if latest.entry.captured > now {
@@ -214,13 +207,14 @@ fn read(
     let selected_freshness = monitor.evaluate_for_lane(&capture.entry.entry.lane,
         capture.manifest.release_available_lo, &capture.entry.entry.lane_state, now);
     let lane_status = tape.tape_status(&capture.entry.entry.lane, now, monitor, trace);
-    let degraded = !latest_selected
+    let historical_or_stale = !latest_selected
         || !matches!(&selected_freshness, LaneState::Live)
         || !matches!(&lane_status.state, LaneState::Live)
         || !matches!(capture.manifest.freshness, FreshnessState::Current);
+    let degraded = historical_or_stale || terms_changed;
 
     let policy = distribution_policy()?;
-    let label = LaneLabel::new(capture.manifest.rights.clone(), Sensitivity::Public);
+    let mut label = LaneLabel::new(capture.manifest.rights.clone(), Sensitivity::Public);
     let shape = shape(&capture.manifest);
     let placement = guard_265_lane_disagreement(capture.manifest.lane, &label, shape)
         .map_err(|e| ReadError(e.code_u16(), "stored source lane disagrees with its authenticated rights".into()))?;
@@ -236,6 +230,14 @@ fn read(
     let mut text = format!("data rights show: {id}\nSource {} / {}; vintage {}; storage {}\n",
         capture.manifest.source_id, capture.manifest.resolver_lane,
         capture.manifest.data_vintage, placement.as_str());
+    if terms_changed {
+        // Preserve captured rights and placement above. For a present-day flow
+        // check, the retained disagreement cannot establish confirmation.
+        // Joining keeps an existing hold and lets the firewall order refusals.
+        label.rights.terms = label.rights.terms.join(TermsStatus::Unconfirmed);
+        next_codes.insert(260);
+        text.push_str("Source terms changed in retained history. Review is required before downstream use (FDCARE-REF-260).\n");
+    }
     for sink in SinkKind::ALL.into_iter().filter(|sink| selected_sink.is_none_or(|selected| selected == *sink)) {
         for encoding in DataEncoding::ALL {
             let (check, line, code) = flow_json(&label, shape, &policy, sink, encoding);
@@ -281,7 +283,9 @@ fn read(
         ("lane_isolation_digest", string(Digest32::blake3(&identity))),
         ("distribution_policy_digest", string(distribution_digest)),
         ("distribution_policy", string("CompiledM0TargetsClosed")),
-        ("freshness_state", string(if degraded { "HistoricalOrStale" } else { "WithinAvailabilityBound" })),
+        ("freshness_state", string(if historical_or_stale { "HistoricalOrStale" } else { "WithinAvailabilityBound" })),
+        ("terms_history", string(if terms_changed { "ChangedForSource" } else { "UnchangedInRetainedHistory" })),
+        ("terms_refusal_code", if terms_changed { string(260) } else { JsonValue::Null }),
         ("selected_capture_freshness", string(selected_freshness.label())),
         ("lane_freshness", string(lane_status.state.label())),
         ("selected_is_latest", JsonValue::Bool(latest_selected)),
@@ -289,7 +293,7 @@ fn read(
         ("knowledge_coverage", string("Authenticated capture rights and provenance only; source observations and raw terms are not emitted.")),
         ("scope", string("Label inspection only. A Derived verdict does not establish a derived artifact, a valid release view, lineage completeness, publisher authentication, legal compliance, or execution authority.")),
     ]);
-    if degraded { text.push_str("Historical or stale capture: these are its retained rights, not a current-source assertion.\n"); }
+    if historical_or_stale { text.push_str("This historical or stale capture retains its original rights.\n"); }
     text.push_str("Authenticated capture metadata only. Source observations are withheld. Label checks do not authorize execution or publication.\n");
     let exit = if degraded { 4 } else { 0 };
     let mut builder = EnvelopeBuilder::new(&row.name,
@@ -304,7 +308,11 @@ fn read(
     for code in next_codes {
         builder = builder.add_next_action(NextAction {
             command: fdcare_cmd("why", vec![code.to_string()]),
-            why: "explain a destination's label refusal".into(),
+            why: if code == 260 && terms_changed {
+                "review the change in retained source terms before downstream use".into()
+            } else {
+                "explain a destination's label refusal".into()
+            },
             requires: "read only; no export or release is performed".into(),
         });
     }
