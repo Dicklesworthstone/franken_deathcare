@@ -211,7 +211,10 @@ fn invoke_with_selector(
 
 /// BLAKE3 over every partition file's relative path and bytes, in path order.
 fn partition_digest(root: &Path) -> Result<String, String> {
-    let base = root.join(DIR).join("ledger");
+    tree_digest(root.join(DIR).join("ledger"))
+}
+
+fn tree_digest(base: PathBuf) -> Result<String, String> {
     let mut files = Vec::new();
     let mut stack = vec![base.clone()];
     while let Some(next) = stack.pop() {
@@ -272,6 +275,9 @@ pub fn execute_in_sandbox(
     let result = match phase.as_str() {
         "seed" => seed(&root, repo_root, &repo_root.join("registries")),
         "demand-navigation" => demand_navigation(&root.join("documented"), repo_root, fdcare_bin),
+        "archive-resume" | "archive-skip" => {
+            archive_page(&root.join("documented"), fdcare_bin, phase == "archive-skip")
+        }
         "audit" => audit(&root).map(|out| (0, out, String::new())),
         _ if crate::m0_reads_ref::handles(phase) => {
             crate::m0_reads_ref::run(&root, repo_root, phase, fdcare_bin)
@@ -347,6 +353,58 @@ fn demand_navigation(
     }
     if actions.next().is_some() { return Err("extra vintage action".into()); }
     residence.ok_or_else(|| "missing residence result".into())
+}
+
+// Follow the archive's own continuation. An edited position would skip the
+// second residence release while keeping every other argument unchanged.
+fn archive_page(root: &Path, fdcare_bin: Option<&Path>, skip: bool) -> Result<(i32, String, String), String> {
+    use fdcare_claim::envelope::{Envelope, VerifyOptions};
+    let binary = fdcare_bin.ok_or("archive paging requires FDCARE_BIN")?;
+    let config = root.join(DIR).join("archive/demand.toml");
+    let selector = Some(config.to_str().ok_or("invalid Sim archive path")?);
+    // The sibling trace log intentionally grows on every invocation.
+    let inputs = || -> Result<_, String> {
+        Ok((partition_digest(root)?, tree_digest(root.join(DIR).join("archive"))?))
+    };
+    let before = inputs()?;
+    let args = ["demand", "vintage", "list", "--source", "wonder-provisional-residence", "--limit", "1"]
+        .map(str::to_owned);
+    let verify = |raw: &str| Envelope::decode_and_verify(raw.trim(), &VerifyOptions {
+        require_certificate: true, ..VerifyOptions::default()
+    }).map_err(err);
+    let (_, tape_raw, _) = invoke(root, binary, &args)?;
+    let tape = verify(&tape_raw)?;
+    let (exit, raw, _) = invoke_with_selector(root, binary, &args, selector)?;
+    let first = verify(&raw)?;
+    let demand_field = |page: &Envelope, field: &str| {
+        page.data().get("demand")?.as_object()?.get(field)?.as_str().map(str::to_owned)
+    };
+    let digest = demand_field(&tape, "archive_digest").ok_or("missing Tape replay digest")?;
+    if exit != 0 || first.exit() != 0 || tape.anchor().heads.is_empty() || !first.anchor().heads.is_empty()
+        || demand_field(&first, "source_mode").as_deref() != Some("pinned_archive")
+        || demand_field(&first, "archive_digest") != Some(digest)
+    {
+        return Err("configured archive did not reproduce the committed input set".into());
+    }
+    let cmd = &first.next_actions().first().ok_or("missing archive continuation")?.command;
+    if cmd.program != "fdcare" || cmd.verb != "demand vintage list" {
+        return Err("unexpected archive continuation".into());
+    }
+    let mut argv: Vec<_> = cmd.verb.split_whitespace().map(str::to_owned)
+        .chain(cmd.argv.iter().cloned()).collect();
+    let index = argv.iter().position(|arg| arg == "--cursor").ok_or("missing archive cursor")?;
+    let token = argv.get_mut(index + 1).ok_or("missing archive position")?;
+    let prefix = token.strip_suffix(":1").ok_or("wrong archive position")?;
+    if skip { *token = format!("{prefix}:2"); }
+    let result = invoke_with_selector(root, binary, &argv, selector)?;
+    let response = verify(&result.1)?;
+    if !skip && (response.anchor() != first.anchor() || response.world() != first.world()) {
+        return Err("archive continuation changed observation or partition".into());
+    }
+    if inputs()? != before {
+        return Err("archive paging changed retained inputs".into());
+    }
+    Ok(result)
 }
 
 fn run_phase(
@@ -464,6 +522,11 @@ mod tests {
         let (code, _, stderr) = execute_in_sandbox(&["demand-navigation".into()], &dir, &dir, None);
         assert_eq!(code, 5);
         assert!(stderr.contains("requires FDCARE_BIN"));
+        for phase in ["archive-resume", "archive-skip"] {
+            let (code, _, stderr) = execute_in_sandbox(&[phase.into()], &dir, &dir, None);
+            assert_eq!(code, 5);
+            assert!(stderr.contains("archive paging requires FDCARE_BIN"));
+        }
     }
 
     #[test]

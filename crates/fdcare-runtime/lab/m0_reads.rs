@@ -218,9 +218,18 @@ fn seed_demand(dir: &Path) -> Result<String, String> {
     };
 
     let (_, mut store) = provision(dir)?;
+    // One set of original bytes feeds both real readers. The archive has
+    // its own replay digest and never inherits Tape's ledger authority.
+    let archive_dir = dir.join("archive");
+    fs::create_dir(&archive_dir).map_err(err)?;
+    fs::create_dir(archive_dir.join("objects")).map_err(err)?;
+    fs::create_dir(archive_dir.join("manifests")).map_err(err)?;
+    let mut archive = fdcare_world::demand::DemandArchive::new();
     let mut writer = LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Tape, 1, &mut NoopTraceSink)
         .map_err(err)?;
     let terms = b"Synthetic Sim source terms for demand discovery";
+    let terms_digest = Digest32::blake3(terms);
+    fs::write(archive_dir.join("objects").join(terms_digest.to_hex()), terms).map_err(err)?;
     for (source, vintage, release, deaths) in [
         (Residence, "res-1", 8_600_000, 12),
         (Occurrence, "occ-1", 8_601_000, 50),
@@ -231,7 +240,6 @@ fn seed_demand(dir: &Path) -> Result<String, String> {
         let content = format!("{OBSERVATION_HEADER}\nq-deaths,month-a,{},US-TX,30,{deaths}000000,observed\n",
             source.measurand()).into_bytes();
         let content_digest = Digest32::blake3(&content);
-        let terms_digest = Digest32::blake3(terms);
         let manifest = SourceManifest {
             wire_version: ManifestVersion::V2, content_len: Some(content.len() as u64),
             source_id: "1.02".into(), resolver_lane: source.lane().into(), adapter: ADAPTER_ID.into(),
@@ -249,6 +257,9 @@ fn seed_demand(dir: &Path) -> Result<String, String> {
         manifest.verify_content(&content, terms).map_err(err)?;
         let bytes = manifest.to_canonical_bytes().map_err(err)?;
         let manifest_digest = Digest32::blake3(&bytes);
+        archive.import_aggregate(manifest_digest, &bytes, &content, terms).map_err(err)?;
+        fs::write(archive_dir.join("manifests").join(format!("{manifest_digest}.jsonl")), &bytes).map_err(err)?;
+        fs::write(archive_dir.join("objects").join(content_digest.to_hex()), &content).map_err(err)?;
         let entry = TapeEntry {
             source: lane.source_id(), lane: lane.lane_id(),
             vintage: VintageRef::mint(&format!("1.02:{vintage}")).map_err(err)?,
@@ -273,7 +284,16 @@ fn seed_demand(dir: &Path) -> Result<String, String> {
         append(RecordKind::TapeEntry, entry.to_canonical_bytes().map_err(err)?, vec![document])?;
     }
     writer.close(&mut store).map_err(err)?;
-    Ok(format!("{{\"world\":\"{WORLD}\",\"captures\":3}}"))
+    let root = archive_dir.canonicalize().map_err(err)?.into_os_string().into_string()
+        .map_err(|_| "Sim archive path must be UTF-8")?;
+    let pins = archive.manifest_index();
+    let manifests = pins.iter().map(|pin| format!("\"{pin}\"")).collect::<Vec<_>>().join(",");
+    let config = format!(
+        "schema = \"fdcare.demand-read/1\"\nworld = \"{WORLD}\"\ningest_root = {}\narchive_digest = \"{}\"\nmanifests = [{manifests}]\n",
+        fdcare_claim::envelope::JsonValue::Str(root).to_canonical_json(), archive.replay_digest(),
+    );
+    fs::write(archive_dir.join("demand.toml"), config).map_err(err)?;
+    Ok(format!("{{\"world\":\"{WORLD}\",\"captures\":{}}}", pins.len()))
 }
 
 /// Entry point for the Sim read fixtures.
@@ -305,8 +325,7 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn seed_provisions_a_partition_with_two_distinct_certificates_once() {
+    fn test_paths() -> (std::path::PathBuf, std::path::PathBuf) {
         // The store refuses a root with `..` components, as the xtask fixture's canonical root has none.
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -320,6 +339,42 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
+        (root, dir)
+    }
+
+    #[test]
+    fn documented_seed_reopens_original_documents_on_both_bases_once() {
+        use fdcare_ledger::source_resolver::read_source_capture;
+        let (_, dir) = test_paths();
+        let args = [dir.to_str().unwrap().to_owned(), "--documented-demand".to_owned()];
+        assert_eq!(run(&args), 0);
+        assert!(seed_demand(&dir).is_err());
+        let mut store = open_seed(&dir);
+        let tape = TapeRegistry::open(&mut store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+        let root = dir.join("archive");
+        let mut archive = fdcare_world::demand::DemandArchive::new();
+        assert_eq!(tape.lanes().len(), 2);
+        for lane in tape.lanes() {
+            for record in tape.entries_after(&lane, None) {
+                let source = read_source_capture(&store, &tape, record.entry_id, 64 * 1024).unwrap();
+                let id = record.entry.manifest_digest;
+                let manifest = fs::read(root.join("manifests").join(format!("{id}.jsonl"))).unwrap();
+                let content = fs::read(root.join("objects").join(record.entry.content_digest.to_hex())).unwrap();
+                let terms = fs::read(root.join("objects").join(record.entry.terms_digest.to_hex())).unwrap();
+                assert_eq!(source.manifest_bytes, manifest);
+                assert_eq!(source.content, content);
+                assert_eq!(source.terms, terms);
+                archive.import_aggregate(id, &manifest, &content, &terms).unwrap();
+            }
+        }
+        assert_eq!(archive.manifest_index().len(), 3);
+        let config = parse_toml(&fs::read_to_string(root.join("demand.toml")).unwrap()).unwrap();
+        assert_eq!(config.get("archive_digest").unwrap().as_str().unwrap(), archive.replay_digest().to_hex());
+    }
+
+    #[test]
+    fn seed_provisions_a_partition_with_two_distinct_certificates_once() {
+        let (root, dir) = test_paths();
         let summary = seed(&dir, &root.join("registries")).unwrap_or_else(|e| panic!("seed: {e}"));
         assert!(summary.contains("\"certificates\":2"));
         // Six admitted lane leaves, the derived claim, one absence and the forged copy; the
@@ -333,7 +388,18 @@ mod tests {
         assert_eq!(digests.len(), 7);
         assert_ne!(digests[1], digests[2]);
         assert_ne!(digests[5], digests[6], "the forged claim has its own address");
-        let store = FilesystemStore::open_read_only(
+        let store = open_seed(&dir);
+        for d in &digests {
+            let digest = Digest32::from_hex(d).unwrap();
+            let bytes = store.read_cas_object(WorldKind::Sim, digest).unwrap().unwrap();
+            assert_eq!(Digest32::blake3(&bytes), digest);
+        }
+        assert!(seed(&dir, &root.join("registries")).is_err());
+        assert_eq!(run(&["only-one".to_owned()]), 2);
+    }
+
+    fn open_seed(dir: &Path) -> FilesystemStore {
+        FilesystemStore::open_read_only(
             &dir.join("ledger"),
             StoreIdentity::new(
                 WorldSelector::parse(WORLD).unwrap().world().clone(),
@@ -345,13 +411,6 @@ mod tests {
                 (CellId::Claim, CellMacKey::from_bytes([0x59; 32])),
             ]),
         )
-        .unwrap();
-        for d in &digests {
-            let digest = Digest32::from_hex(d).unwrap();
-            let bytes = store.read_cas_object(WorldKind::Sim, digest).unwrap().unwrap();
-            assert_eq!(Digest32::blake3(&bytes), digest);
-        }
-        assert!(seed(&dir, &root.join("registries")).is_err());
-        assert_eq!(run(&["only-one".to_owned()]), 2);
+        .unwrap()
     }
 }

@@ -552,7 +552,9 @@ measurement reports. These tests select/build the real ingest binary through the
 `e2e:demand-source-selection` covers archive selection and follows both
 `data status` vintage actions in a separate documented Sim partition.
 The harness checks the sealed CLI responses, visible releases, unchanged
-anchor and partition bytes. It records steps in
+anchor and partition bytes. It also compares the configured archive's replay
+digest with the Tape input set, follows its next page to the second release
+and expects 346 when only the row position changes. It records steps in
 `target/test-logs/demand-source-selection.jsonl`.
 
 - **Verbs:** Builder commands only (`cargo run -p xtask -- <subcommand>`), not user-facing `fdcare` verbs.

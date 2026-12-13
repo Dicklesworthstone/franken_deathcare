@@ -6589,6 +6589,16 @@ fn demand_source_selection_script() -> Script {
         ("/data/demand/returned_rows", JsonValue::str("2")),
         ("/next_actions/0/command/verb", JsonValue::str("demand revisions")),
     ]).with_evidence(PathPat::Exact(format!("documented/{}", crate::m0_reads::TRACE_LOG)))));
+    steps.push(step("archive-resume", expect_with_paths(Expect::ok(), &[
+        ("/verb", JsonValue::str("demand vintage list")),
+        ("/data/demand/source_mode", JsonValue::str("pinned_archive")),
+        ("/data/demand/returned_rows", JsonValue::str("1")),
+        ("/data/demand/rows/0/capture/vintage", JsonValue::str("res-2")),
+    ]).with_evidence(PathPat::Exact(format!("documented/{}", crate::m0_reads::TRACE_LOG)))));
+    steps.push(step("archive-skip", Expect::ok().with_exit(2)
+        .with_refusal(RefusalCode::from_u16(346))
+        .with_json_path("/verb", JsonValue::str("demand vintage list")).expect("archive verb")
+        .with_evidence(PathPat::Exact(format!("documented/{}", crate::m0_reads::TRACE_LOG)))));
     Script {
         name: "demand-source-selection".into(),
         description: "Check archive selection, then follow both authenticated WONDER bases from status to vintages and verify unchanged partition bytes.".into(),
