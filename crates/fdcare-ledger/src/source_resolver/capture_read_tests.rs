@@ -89,6 +89,7 @@ fn reopens_current_and_archived_manifests_without_changing_store() {
     for version in [ManifestVersion::V1, ManifestVersion::V2] {
         let fixture = fixture(version, RELEASED, true, None);
         let operations = fixture.store.op_log().to_vec();
+        assert!(fixture.tape.has_source_documents(fixture.id));
         let first = read_source_capture(&fixture.store, &fixture.tape, fixture.id, total(&fixture)).unwrap();
         assert_eq!(first.manifest, fixture.manifest);
         assert_eq!(first.manifest_bytes, fixture.manifest_bytes);
@@ -137,9 +138,11 @@ fn every_original_document_is_rehashed_even_with_an_existing_tape_view() {
 #[test]
 fn source_documents_must_be_dependencies_of_the_selected_committed_capture() {
     let fixture = fixture(ManifestVersion::V2, RELEASED, false, None);
+    assert!(!fixture.tape.has_source_documents(fixture.id));
     assert_eq!(read_source_capture(&fixture.store, &fixture.tape, fixture.id,
         total(&fixture)).unwrap_err().code(), 235);
     let absent = TapeEntryId::from_digest(Digest32::blake3(b"not-committed"));
+    assert!(!fixture.tape.has_source_documents(absent));
     assert_eq!(read_source_capture(&fixture.store, &fixture.tape, absent,
         total(&fixture)).unwrap_err().code(), 235);
     let real = read_source_capture(&fixture.store, &TapeRegistry::new(WorldKind::Real), absent,
@@ -169,6 +172,8 @@ fn a_closed_historical_cut_cannot_read_a_later_capture() {
     let mut fixture = fixture(ManifestVersion::V2, RELEASED, true, None);
     let historical = TapeRegistry::open_at_anchor(&mut fixture.store, WorldKind::Sim,
         &fixture.before_capture, &mut VecTraceSink::new()).unwrap();
+    assert!(!historical.has_source_documents(fixture.id));
+    assert!(fixture.tape.has_source_documents(fixture.id));
     assert_eq!(read_source_capture(&fixture.store, &historical, fixture.id,
         total(&fixture)).unwrap_err().code(), 235);
     assert!(read_source_capture(&fixture.store, &fixture.tape, fixture.id, total(&fixture)).is_ok());

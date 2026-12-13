@@ -1,14 +1,18 @@
 //! Operator reads of the seven §10.4 vintage lanes. The store is opened read-only and
 //! authenticates the full configured world/tenant partition before exposing a capture.
 
-use super::store_read::{ReadError, clock, read_store};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use super::store_read::{ReadError, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
-    ParsedArgs, VerbRow, format_trace,
+    NextAction, ParsedArgs, VerbRow, fdcare_cmd, format_trace,
 };
 use fdcare_claim::envelope::{DEFAULT_PAGE_LIMIT, ListPage, MAX_PAGE_LIMIT};
-use fdcare_ledger::ledger::{CellId, NoopTraceSink};
+use fdcare_core::time::DcInstant;
+use fdcare_ledger::ledger::{CellId, LedgerReader, NoopTraceSink};
 use fdcare_ledger::tape::{
     CommittedTapeEntry, LaneState, Section10Lane, StalenessMonitor, TapeRegistry,
 };
@@ -48,6 +52,57 @@ fn describe_capture(record: &CommittedTapeEntry) -> JsonValue {
     JsonValue::Object(item)
 }
 
+/// Check the entire authenticated capture history before a source or page can
+/// hide an invalid row. Rights inspection reopens *all* captures of a source,
+/// including a sibling WONDER lane, so mixed histories cannot offer that link.
+fn inspect_history(
+    tape: &TapeRegistry,
+    selected: &[Section10Lane],
+    after: Option<u64>,
+    now: DcInstant,
+) -> Result<BTreeSet<&'static str>, ReadError> {
+    let mut documented = BTreeSet::new();
+    let mut incomplete = BTreeSet::new();
+    let mut found = after.is_none();
+    for id in tape.lanes() {
+        let lane = Section10Lane::from_slug(id.as_str());
+        for record in tape.entries_after(&id, None) {
+            let entry = &record.entry;
+            if entry.captured > now || entry.release_available_lo > now {
+                return Err(ReadError(
+                    248,
+                    "observation time precedes a tape capture or release".into(),
+                ));
+            }
+            let source = entry.source.as_str();
+            if !tape.has_source_documents(record.entry_id)
+                && selected.iter().any(|spec| spec.source_slug() == source)
+            {
+                incomplete.insert(source);
+            }
+            if let Some(lane) = lane {
+                if source != lane.source_slug() {
+                    return Err(ReadError(
+                        248,
+                        "tape capture disagrees with the registered lane source".into(),
+                    ));
+                }
+                if selected.contains(&lane) {
+                    found |= after == Some(record.seq);
+                    documented.insert(lane.source_slug());
+                }
+            }
+        }
+    }
+    if !found {
+        return Err(ReadError::usage(
+            "--cursor must name a capture in the selected tape history",
+        ));
+    }
+    documented.retain(|source| !incomplete.contains(*source));
+    Ok(documented)
+}
+
 pub(super) fn read(
     row: &VerbRow,
     rest: &[String],
@@ -61,6 +116,17 @@ pub(super) fn read(
         ));
     }
     let show = row.name == "tape show";
+    for flag in ["--source", "--limit", "--cursor"] {
+        if parsed
+            .passed_flags
+            .iter()
+            .filter(|s| s.as_str() == flag)
+            .count()
+            > 1
+        {
+            return Err(ReadError::usage("supply each tape value flag only once"));
+        }
+    }
     let selected: Vec<_> = Section10Lane::ALL
         .into_iter()
         .filter(|lane| {
@@ -97,24 +163,45 @@ pub(super) fn read(
         .bound_world
         .as_ref()
         .ok_or_else(|| ReadError(345, "a tape read requires a bound world".into()))?;
-    let (now, as_of) = clock(env)?;
     let (mut store, cells) = read_store(env, bound.world())?;
     if !cells.contains(&CellId::Tape) {
         return Err(ReadError::usage(
             "CELL-TAPE is not provisioned in this partition",
         ));
     }
-    let tape = TapeRegistry::open(&mut store, bound.world().kind(), &mut NoopTraceSink)
-        .map_err(|e| ReadError(e.code(), e.to_string()))?;
-    let head = tape.head();
-    if after.is_some_and(|n| head.is_none_or(|h| n > h.0)) {
-        return Err(ReadError::usage(
-            "--cursor exceeds the authenticated tape head",
+    let world = bound.world().kind();
+    let (anchor, available_us) = LedgerReader::new(world)
+        .snapshot_closed_anchor_with_availability(&mut store, &cells, &mut NoopTraceSink)
+        .map_err(|e| {
+            ReadError(
+                e.code(),
+                "cannot authenticate the tape dependency closure".into(),
+            )
+        })?;
+    // An empty projection is valid only after all cross-cell references pass.
+    let tape = if anchor.hwm(CellId::Tape).is_some() {
+        TapeRegistry::open_at_anchor(&mut store, world, &anchor, &mut NoopTraceSink).map_err(
+            |e| {
+                ReadError(
+                    e.code(),
+                    "cannot reconstruct the authenticated tape history".into(),
+                )
+            },
+        )?
+    } else {
+        TapeRegistry::new(world)
+    };
+    let (now, as_of) = precise_clock(env)?;
+    if available_us.is_some_and(|upper| upper > i128::from(now.as_micros())) {
+        return Err(ReadError(
+            248,
+            "observation time precedes committed tape snapshot evidence".into(),
         ));
     }
+    let documented = inspect_history(&tape, &selected, after, now)?;
     let mut text = String::new();
     let mut states = Vec::with_capacity(selected.len());
-    let mut records = Vec::new();
+    let mut records = Vec::<&CommittedTapeEntry>::new();
     let mut stale = false;
     for lane in selected {
         let id = lane.lane_id();
@@ -174,19 +261,9 @@ pub(super) fn read(
         ));
         states.push(JsonValue::Object(state));
         if show {
-            for record in tape.entries_after(&id, after).take(limit as usize + 1) {
-                if record.entry.source.as_str() != lane.source_slug() {
-                    return Err(ReadError(
-                        248,
-                        format!(
-                            "tape capture {} disagrees with the registered source of {}",
-                            record.seq,
-                            lane.slug()
-                        ),
-                    ));
-                }
-                records.push(record);
-            }
+            // inspect_history already checked every entry's source, including
+            // those before this cursor or beyond the current page.
+            records.extend(tape.entries_after(&id, after).take(limit as usize + 1));
         }
     }
     let status = if stale {
@@ -195,10 +272,11 @@ pub(super) fn read(
         EnvelopeStatus::Ok
     };
     let exit = if stale { 4 } else { 0 };
-    let heads = head
+    let heads = anchor
+        .0
         .into_iter()
-        .map(|(seq, digest)| AnchorHead {
-            cell: "CELL-TAPE".into(),
+        .map(|(cell, seq, digest)| AnchorHead {
+            cell: cell.canonical_id().into(),
             seq,
             digest: digest.to_hex(),
         })
@@ -216,12 +294,21 @@ pub(super) fn read(
         })
         .data_extension("lanes", JsonValue::Array(states))
         .seal(DeterminismClass::Exact);
+    let action = |verb: &str, mut argv: Vec<String>, why: &str| {
+        argv.extend(["--world".into(), parsed.world_id.clone(), "--json".into()]);
+        NextAction {
+            command: fdcare_cmd(verb, argv),
+            why: why.into(),
+            requires: "same world and provisioned tenant ledger".into(),
+        }
+    };
     if show {
         // A sequence cursor is stable when more entries append between page requests.
         records.sort_unstable_by_key(|r| r.seq);
         let mut captures = Vec::new();
         let mut size = 0;
         let mut last_sequence = after;
+        let mut rights_entry = None;
         for record in records.iter().take(limit as usize) {
             let item = describe_capture(record);
             size += item.to_canonical_json().len() + 1;
@@ -231,6 +318,9 @@ pub(super) fn read(
             }
             captures.push(item);
             last_sequence = Some(record.seq);
+            if documented.contains(record.entry.source.as_str()) {
+                rights_entry.get_or_insert(record.entry_id);
+            }
             text.push_str(&format!(
                 "  {}  {}  {}  {}  captured_us={}  content={}\n",
                 record.seq,
@@ -244,13 +334,61 @@ pub(super) fn read(
         let more = records.len() > captures.len();
         let next = last_sequence.filter(|_| more).map(|n| n.to_string());
         if let Some(cursor) = &next {
-            text.push_str(&format!("Continue with --cursor {cursor}\n"));
+            let mut args = vec![
+                "--cursor".into(),
+                cursor.clone(),
+                "--limit".into(),
+                limit.to_string(),
+            ];
+            if let Some(source) = &parsed.source {
+                args.extend(["--source".into(), source.clone()]);
+            }
+            let continuation = action(
+                "tape show",
+                args,
+                "continue reading captures in ledger order",
+            );
+            text.push_str(&format!(
+                "Continue with {}\n",
+                continuation.command.render_display()
+            ));
+            if !documented.is_empty() {
+                builder = builder.add_next_action(continuation);
+            }
+        }
+        if let Some(id) = rights_entry {
+            let rights = action(
+                "data rights show",
+                vec!["--artifact".into(), id.to_string()],
+                "verify the retained documents and rights of this displayed capture",
+            );
+            text.push_str(&format!(
+                "Inspect rights with {}\n",
+                rights.command.render_display()
+            ));
+            builder = builder.add_next_action(rights);
         }
         let page = ListPage::new(limit, parsed.cursor.clone(), next, more)
             .map_err(|e| ReadError(e.code(), e.to_string()))?;
         builder = builder
             .data_extension("captures", JsonValue::Array(captures))
             .list_page(page);
+    } else {
+        // At most one action per registered source, even when the selected
+        // source spans multiple lanes.
+        for source in documented {
+            let history = action(
+                "tape show",
+                vec!["--source".into(), source.into()],
+                "inspect retained captures for this source in ledger order",
+            );
+            let _ = writeln!(
+                text,
+                "Inspect history with {}",
+                history.command.render_display()
+            );
+            builder = builder.add_next_action(history);
+        }
     }
     let envelope = builder
         .build()

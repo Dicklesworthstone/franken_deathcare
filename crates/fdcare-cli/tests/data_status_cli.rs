@@ -268,6 +268,115 @@ fn fingerprint(path: &Path) -> BTreeMap<PathBuf, Digest32> {
     result
 }
 
+#[test]
+fn retained_tape_walks_from_status_to_each_displayed_capture_and_its_actual_rights() {
+    let fixture = Fixture::new(vec![
+        Capture::cpi("price-v1", 100),
+        Capture::new("1.22", "statcan-13-10-0768", "canada-v1", 150),
+        Capture::cpi("price-v2", 200),
+    ]);
+    fixture.append_unrelated(999, 1_000_000);
+    let before = fingerprint(&fixture.partition);
+    let (output, status) = verified(fixture.process()
+        .args(["tape", "status", "--source", "bls-cpi-segd02", "--json"]).output().unwrap());
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(status.anchor().heads.len(), 2);
+    assert_eq!(status.next_actions().len(), 1);
+    let show = |from: &Envelope, extra: &[&str]| {
+        let command = &from.next_actions().first().unwrap().command;
+        assert_eq!(command.program, "fdcare");
+        assert_eq!(command.verb, "tape show");
+        assert!(command.argv.iter().any(|arg| arg == "--json"));
+        assert!(command.argv.windows(2).any(|args| args == ["--world", WORLD]));
+        assert!(command.argv.windows(2).any(|args| args == ["--source", "bls-cpi-segd02"]));
+        let (out, envelope) = verified(fixture.process().args(command.verb.split_whitespace())
+            .args(&command.argv).args(extra).output().unwrap());
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(envelope.anchor(), status.anchor());
+        envelope
+    };
+    let all = show(&status, &[]);
+    assert_eq!(array(all.data(), "captures").len(), 2);
+    let earlier = show(&status, &["--limit", "1"]);
+    let latest = show(&earlier, &[]);
+    assert_eq!(earlier.next_actions().len(), 2);
+    assert_eq!(latest.next_actions().len(), 1);
+    assert_eq!(latest.page().unwrap().list.as_ref().unwrap().cursor.as_deref(), next(&earlier));
+    assert!(next(&latest).is_none());
+    for (page, id, exit) in [(&earlier, fixture.ids[0], 4), (&latest, fixture.ids[2], 0)] {
+        let captures = array(page.data(), "captures");
+        assert_eq!(captures.len(), 1);
+        assert_eq!(text(object(&captures[0]), "entry_id"), id.to_string());
+        let (out, details) = fixture.follow_rights(page, &[]);
+        assert_eq!(out.status.code(), Some(exit));
+        assert_eq!(details.anchor(), page.anchor());
+        assert_eq!(text(sources(&details), "artifact"), id.to_string());
+        assert!(array(first_rights(&details), "flow_checks").iter()
+            .all(|check| object(check).get("execution_authorized") == Some(&JsonValue::Bool(false))));
+        for envelope in [page, &details] {
+            let wire = envelope.to_canonical_json();
+            for private in [PRIVATE_VALUE, "q-source-status", "Private fixture terms", "https://"] {
+                assert!(!wire.contains(private));
+            }
+        }
+    }
+    // A manifest or an entry in a different source is not a capture cursor for CPI.
+    for cursor in ["2", "7"] {
+        let (out, result) = verified(fixture.process().args(["tape", "show", "--source",
+            "bls-cpi-segd02", "--cursor", cursor, "--json"]).output().unwrap());
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(result.refusal().unwrap().code.as_u16(), 346);
+    }
+    assert_eq!(fingerprint(&fixture.partition), before);
+}
+
+#[test]
+fn tape_reads_check_all_evidence_times_before_filtering_and_distinguish_empty_tape() {
+    let mut future = Capture::cpi("future", 800).captured_at(1001);
+    future.recorded = Some(900);
+    let captured_late = Fixture::new(vec![
+        Capture::new("1.22", "statcan-13-10-0768", "canada-v1", 200), future,
+    ]);
+    let uncertain = Fixture::new(vec![]);
+    uncertain.append_unrelated(1000, 1);
+    for fixture in [&captured_late, &uncertain] {
+        for verb in ["show", "status"] {
+            let query = |epoch: &str| verified(fixture.process()
+                .args(["tape", verb, "--source", "statcan-13-10-0768", "--json"])
+                .env("SOURCE_DATE_EPOCH", epoch).output().unwrap());
+            let (out, denied) = query("1000");
+            assert_eq!(out.status.code(), Some(3));
+            assert_eq!(denied.refusal().unwrap().code.as_u16(), 248);
+            assert!(denied.data().get("captures").is_none());
+            assert!(denied.data().get("lanes").is_none());
+            let (out, view) = query("1001");
+            assert_eq!(out.status.code(), Some(if fixture.ids.is_empty() { 4 } else { 0 }));
+            assert_eq!(view.anchor().heads.len(), 1);
+            assert!(view.refusal().is_none());
+        }
+    }
+}
+
+#[test]
+fn mixed_document_coverage_never_offers_unsupported_rights_across_wonder_lanes() {
+    let mut other = Capture::new("1.02", "wonder-provisional-occurrence", "occurrence-v1", 100);
+    other.backed = false;
+    let fixture = Fixture::new(vec![
+        Capture::new("1.02", "wonder-provisional-residence", "residence-v1", 100), other,
+        Capture::cpi("price-v1", 101),
+    ]);
+    let (out, show) = verified(fixture.process().args(["tape", "show", "--source",
+        "cdc-wonder-1.02", "--limit", "1", "--json"]).output().unwrap());
+    assert_eq!(out.status.code(), Some(0));
+    assert!(next(&show).is_some());
+    assert!(!show.next_actions().iter().any(|a| a.command.verb == "data rights show"));
+    let (_, independent) = verified(fixture.process().args(["tape", "show", "--source",
+        "bls-cpi-segd02", "--json"]).output().unwrap());
+    let (out, rights) = fixture.follow_rights(&independent, &[]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(text(sources(&rights), "artifact"), fixture.ids[2].to_string());
+}
+
 fn supported_captures() -> Vec<Capture> {
     vec![
         Capture::new("1.02", "wonder-provisional-residence", "residence-v1", 100),

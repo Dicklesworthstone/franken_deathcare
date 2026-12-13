@@ -339,8 +339,11 @@ sealed envelopes of at most 32 KiB.
 ## Inspecting retained data rights
 
 `data rights show` explains the rights attached to an aggregate source capture committed
-to the selected ledger. Use its exact ID from `tape show` and the existing world, tenant
-and store configuration:
+to the selected ledger. With the existing world, tenant and store configuration,
+start with `fdcare tape status --json`. For sources with retained documents, follow
+the `tape show` action to browse captures, then the `data rights show` action for
+a displayed capture. To inspect another capture, use its exact `entry_id` as
+`--artifact`. Metadata-only histories lack the documents required for this check.
 
 ```bash
 fdcare data rights show --artifact "tape:<capture-entry-digest>" --json

@@ -5,10 +5,12 @@ use std::path::Path;
 use std::process::Command;
 
 use fdcare_claim::envelope::{Envelope, VerifyOptions};
-use fdcare_core::ids::{Digest32, TenantId, WorldKind};
+use fdcare_core::ids::{Digest32, TenantId, VintageRef, WorldKind};
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerWriter, NoopTraceSink};
-use fdcare_ledger::tape::{Section10Lane, TapeRegistry, populate_section_10_4_week_1_tape};
+use fdcare_ledger::tape::{
+    Section10Lane, SnapshotId, TapeRegistry, populate_section_10_4_week_1_tape,
+};
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
 use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
 
@@ -23,6 +25,17 @@ fn call_with_golden(
     exit: i32,
     golden: Option<&str>,
 ) -> Envelope {
+    call_at(dir, args, tenant, exit, golden, "8640000")
+}
+
+fn call_at(
+    dir: &Path,
+    args: &[&str],
+    tenant: &str,
+    exit: i32,
+    golden: Option<&str>,
+    epoch: &str,
+) -> Envelope {
     let out = Command::new(env!("CARGO_BIN_EXE_fdcare"))
         .env_clear()
         .args(args)
@@ -33,7 +46,7 @@ fn call_with_golden(
         .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
         .env("FDCARE_TENANT", tenant)
         .env("FDCARE_TRACE_LOG", dir.join("tape-reads.jsonl"))
-        .env("SOURCE_DATE_EPOCH", "8640000")
+        .env("SOURCE_DATE_EPOCH", epoch)
         .output()
         .unwrap();
     let raw = String::from_utf8(out.stdout).unwrap();
@@ -255,6 +268,32 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
         .as_ref()
         .unwrap();
     assert_eq!(cursor, "0");
+    // A numeric sequence is a position in the selected source's history.
+    // Sequence zero is the first WONDER capture, not a StatCan capture.
+    assert!(page.next_actions().is_empty());
+    for args in [
+        vec![
+            "tape",
+            "show",
+            "--source",
+            "statcan-13-10-0768",
+            "--cursor",
+            cursor,
+        ],
+        vec!["tape", "show", "--cursor", "0", "--cursor=1"],
+        vec!["tape", "show", "--limit=1", "--limit", "2"],
+        vec![
+            "tape",
+            "status",
+            "--source",
+            "statcan-13-10-0768",
+            "--source=cdc-wonder-1.02",
+        ],
+    ] {
+        let rejected = call(&dir, &args, tenant.as_str(), 2);
+        assert_eq!(rejected.refusal().unwrap().code.as_u16(), 346);
+        assert!(rejected.data().get("captures").is_none());
+    }
     let next = call(
         &dir,
         &[
@@ -329,8 +368,69 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
         .append(&mut store, request, &mut NoopTraceSink)
         .unwrap();
     writer.close(&mut store).unwrap();
+    // Append after reading the original two pages. The numeric cursor must
+    // still continue after sequence zero, including the new release at equality.
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Tape,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let captured = DcInstant::from_secs(8_639_999).unwrap();
+    let moved = registry
+        .record_endpoint_move(
+            &mut store,
+            &mut writer,
+            &Section10Lane::WonderProvisionalResidence.lane_id(),
+            VintageRef::mint("2026-W02").unwrap(),
+            SnapshotId::parse("week-two").unwrap(),
+            "https://example.invalid/retained/private-location".to_owned(),
+            Digest32::blake3(b"second-manifest"),
+            Digest32::blake3(b"second-content"),
+            Digest32::blake3(b"second-terms"),
+            captured,
+            DcInstant::from_secs(8_640_000).unwrap(),
+            fdcare_ledger::ledger::RecordTime::new(captured.as_micros(), "test-clock", 0).unwrap(),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    writer.close(&mut store).unwrap();
     drop(store);
+    let resume = [
+        "tape",
+        "show",
+        "--source=cdc-wonder-1.02",
+        "--cursor",
+        cursor,
+    ];
+    let premature = call_at(&dir, &resume, tenant.as_str(), 3, None, "8639999");
+    assert_eq!(premature.refusal().unwrap().code.as_u16(), 248);
+    let resumed = call(&dir, &resume, tenant.as_str(), 0);
+    let tail = resumed.data().get("captures").unwrap().as_array().unwrap();
+    assert_eq!(tail.len(), 2);
+    assert_eq!(tail[0], second[0]);
+    assert_eq!(
+        tail[1]
+            .as_object()
+            .unwrap()
+            .get("entry_id")
+            .unwrap()
+            .as_str(),
+        Some(moved.entry_id.to_string().as_str())
+    );
+    assert!(!resumed.to_canonical_json().contains("private-location"));
     let both = call(&dir, &["ledger", "head"], tenant.as_str(), 0);
+    for verb in ["show", "status"] {
+        let filtered = call(
+            &dir,
+            &["tape", verb, "--source=cdc-wonder-1.02"],
+            tenant.as_str(),
+            0,
+        );
+        assert_eq!(filtered.anchor(), both.anchor());
+    }
     let case_only = call(&dir, &["ledger", "head", "--cell=case"], tenant.as_str(), 0);
     assert_eq!(case_only.anchor(), both.anchor());
     assert_eq!(
@@ -350,6 +450,17 @@ fn tape_reads_authenticate_the_partition_and_page_durable_captures() {
     assert_eq!(selected[0].as_str(), Some("CELL-CASE"));
     // Even an authentic old empty head fails closed when another cell refers beyond it.
     fs::write(&tape_head_file, empty_tape_head).unwrap();
+    for verb in ["show", "status"] {
+        let rolled_back = call(
+            &dir,
+            &["tape", verb, "--source=statcan-13-10-0768"],
+            tenant.as_str(),
+            6,
+        );
+        assert_eq!(rolled_back.refusal().unwrap().code.as_u16(), 232);
+        assert!(rolled_back.data().get("lanes").is_none());
+        assert!(rolled_back.data().get("captures").is_none());
+    }
     assert_eq!(
         call(
             &dir,

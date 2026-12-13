@@ -243,6 +243,23 @@ in ledger order. Pass the returned `page.next_cursor` to `--cursor` with the sam
 tenant and source to continue. Captures carry vintage, snapshot identity and content,
 terms, endpoint and manifest digests.
 
+Both Tape reads check every provisioned cell and carry the full dependency-closed
+anchor. An authentic older Tape head cannot stand in for an empty history if another
+cell depends on a later capture (232). A time preceding a committed record's upper
+bound, a capture or a release fails with 248, even outside the selected source or
+page. Equality is allowed. Tape freshness describes capture age. Use `data status`
+to check original release age and retained terms.
+
+The numeric cursor names the last displayed capture sequence, including zero.
+It remains usable after an append. Each page authenticates the current snapshot
+and can include new captures. A document sequence, a capture outside the selected
+source or a repeated page or source flag returns 346. For sources with committed
+manifest, payload and terms dependencies throughout their history, `tape status`
+offers one `tape show` action per source. On those histories `tape show` offers
+the continuation first when present, then `data rights show` for the first
+qualifying capture on the page. Metadata-only entries cannot establish rights.
+The rights read rechecks the original documents and evaluates the current history.
+
 `fdcare ledger head --json` verifies the committed heads of all cells configured for that
 partition, checks each cross-cell dependency and returns the canonical anchor digest.
 Use `--cell tape` to filter the selected cell list. The envelope carries the same complete

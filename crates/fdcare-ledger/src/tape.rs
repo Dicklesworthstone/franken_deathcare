@@ -1824,7 +1824,11 @@ impl TapeRegistry {
         self.entries_by_id.get(&id)
     }
 
-    pub(crate) fn has_source_documents(&self, id: TapeEntryId) -> bool {
+    /// Whether this view links the capture to committed source documents.
+    /// Metadata-only and absent entries return false. Callers inspecting rights
+    /// still have to authenticate the bytes with `read_source_capture`.
+    #[must_use]
+    pub fn has_source_documents(&self, id: TapeEntryId) -> bool {
         self.source_entries.contains(&id)
     }
 

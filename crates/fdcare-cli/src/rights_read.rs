@@ -22,7 +22,7 @@ use fdcare_ledger::ledger::{CellId, LedgerReader, VecTraceSink};
 use fdcare_ledger::source_resolver::VerifiedSourceCapture;
 use fdcare_ledger::tape::{LaneState, StalenessMonitor, TapeEntryId, TapeRegistry};
 
-use super::store_read::{ReadError, clock, read_store};
+use super::store_read::{ReadError, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
@@ -184,7 +184,7 @@ fn read(
     let (anchor, available_us) = LedgerReader::new(bound.world().kind())
         .snapshot_closed_anchor_with_availability(&mut store, &cells, trace)
         .map_err(|e| ReadError(e.code(), "cannot authenticate the complete rights read anchor".into()))?;
-    let (now, _) = clock(env)?;
+    let (now, _) = precise_clock(env)?;
     if available_us.is_some_and(|upper| upper > i128::from(now.as_micros())) {
         return Err(ReadError(234, "committed evidence lies after the rights read clock".into()));
     }
