@@ -452,7 +452,10 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
         .map_err(|error: EnvelopeError| ReadError(error.code(), error.to_string()))
 }
 
-pub(super) fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, env: &CliEnv) -> Result<CliResult, ReadError> {
+pub(super) fn read(
+    row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, env: &CliEnv,
+    config: super::demand_source::Configuration,
+) -> Result<CliResult, ReadError> {
     let query = query(row, rest, parsed)?;
     let bound = parsed.bound_world.as_ref().ok_or_else(|| ReadError(345, "native StatCan reads require a bound world".into()))?;
     if bound.world().kind() == WorldKind::Real { return Err(ReadError(325, "Real reads are closed".into())); }
@@ -463,7 +466,7 @@ pub(super) fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &C
     let at = query.cursor.as_ref().map_or(now, |cursor| cursor.at);
     let cut = query.cut.unwrap_or(at);
     if at > now || cut > at { return Err(ReadError::usage("observation time and --as-of cannot be in the future")); }
-    let loaded = super::demand_statcan_source::load(env, &parsed.world_id, at)?;
+    let loaded = super::demand_statcan_source::load(config, at)?;
     let world_data = *bound.descriptor().data_hash();
     let pin = pin(loaded.archive.replay_digest(), world_data, parsed, tenant.as_deref(), at, &row.id);
     if query.cursor.as_ref().is_some_and(|cursor| cursor.pin != pin) {

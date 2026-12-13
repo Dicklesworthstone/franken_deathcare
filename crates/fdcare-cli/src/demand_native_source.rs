@@ -5,11 +5,10 @@
 //! source registry. Loading them does not initialize or recover an ingest store,
 //! manufacture a crossing, or attest to captures outside the configured set.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use fdcare_core::ids::Digest32;
-use fdcare_core::registry::{TomlValue, parse_toml};
 use fdcare_core::rights::native_wonder::{
     MAX_COUNTY_BYTES, MAX_EXPORT_BYTES, MAX_SIDECAR_BYTES, MAX_TERMS_BYTES,
 };
@@ -18,14 +17,12 @@ use fdcare_core::rights::{InputRole, LineageNode, OdblClass};
 use fdcare_core::time::DcInstant;
 use fdcare_world::demand::{NativeWonderArchive, NativeWonderInput};
 
-use super::{CliEnv, demand_source, store_read::ReadError};
+use super::demand_source::{self, Configuration, DemandReadProfile, read_counted};
+use super::store_read::ReadError;
 
-const CONFIG_SCHEMA: &str = "fdcare.native-demand-read/1";
 const MAX_MANIFEST_BYTES: usize = 16 * 1024;
 const MAX_LINEAGE_BYTES: usize = 512;
 const MAX_REGISTRY_BYTES: usize = 2 * 1024 * 1024;
-const MAX_CAPTURES: usize = 1024;
-const MAX_INPUT_BYTES: usize = 128 * 1024 * 1024;
 const INPUT_LIMITS: [usize; 5] = [
     MAX_EXPORT_BYTES,
     MAX_SIDECAR_BYTES,
@@ -38,12 +35,6 @@ const ZERO: Digest32 = Digest32::from_bytes([0; 32]);
 // bytes in the operator read configuration. The retained registry is a separate
 // authenticated capture input and must agree on the admitted source identity.
 const ADMISSION_SOURCES: &[u8] = include_bytes!("../../../registries/sources.toml");
-
-struct Configuration {
-    root: PathBuf,
-    archive: Digest32,
-    manifests: BTreeSet<Digest32>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NativeCaptureInputs {
@@ -63,52 +54,6 @@ pub(super) struct LoadedNativeArchive {
 
 fn corrupt() -> ReadError {
     ReadError(251, "native demand archive input is malformed, ambiguous, or changed".into())
-}
-
-fn digest(value: &str) -> Result<Digest32, ReadError> {
-    let pin = Digest32::from_hex(value).map_err(|_| corrupt())?;
-    if pin == ZERO || pin.to_hex() != value {
-        return Err(corrupt());
-    }
-    Ok(pin)
-}
-
-fn configuration(bytes: &[u8], world: &str) -> Result<Configuration, ReadError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| corrupt())?;
-    let doc = parse_toml(text).map_err(|_| corrupt())?;
-    let fields = ["schema", "world", "ingest_root", "archive_digest", "manifests"];
-    if doc.root.len() != fields.len() || fields.iter().any(|field| !doc.root.contains_key(*field)) {
-        return Err(corrupt());
-    }
-    let text = |key| doc.get(key).and_then(TomlValue::as_str).ok_or_else(corrupt);
-    if text("schema")? != CONFIG_SCHEMA {
-        return Err(corrupt());
-    }
-    if text("world")? != world {
-        return Err(ReadError(308, "native demand archive configuration belongs to a different world".into()));
-    }
-    let root = demand_source::absolute(text("ingest_root")?)?;
-    let archive = digest(text("archive_digest")?)?;
-    let values = doc.get("manifests").and_then(TomlValue::as_array).ok_or_else(corrupt)?;
-    if values.is_empty() || values.len() > MAX_CAPTURES {
-        return Err(corrupt());
-    }
-    let mut manifests = BTreeSet::new();
-    for value in values {
-        if !manifests.insert(digest(value.as_str().ok_or_else(corrupt)?)?) {
-            return Err(corrupt());
-        }
-    }
-    Ok(Configuration { root, archive, manifests })
-}
-
-fn read_counted(path: &Path, limit: usize, total: &mut usize) -> Result<Vec<u8>, ReadError> {
-    // Bound before allocation as well as after reading, including lineage bytes
-    // beyond the archive's own manifest-and-original-input budget.
-    let remaining = MAX_INPUT_BYTES.checked_sub(*total).ok_or_else(corrupt)?;
-    let bytes = demand_source::read_bounded(path, limit.min(remaining))?;
-    *total = total.checked_add(bytes.len()).ok_or_else(corrupt)?;
-    Ok(bytes)
 }
 
 fn cas_path(root: &Path, pin: Digest32) -> PathBuf {
@@ -153,12 +98,8 @@ fn lineage_inputs(bytes: &[u8], data: Digest32) -> Result<[Digest32; 5], ReadErr
     Ok(pins)
 }
 
-pub(super) fn load(
-    env: &CliEnv,
-    world: &str,
-    at: DcInstant,
-) -> Result<LoadedNativeArchive, ReadError> {
-    let config = configuration(&demand_source::configuration_bytes(env)?, world)?;
+pub(super) fn load(config: Configuration, at: DcInstant) -> Result<LoadedNativeArchive, ReadError> {
+    let config = config.require(DemandReadProfile::NativeWonder)?;
     demand_source::metadata(&config.root, true)?;
     let mut archive = NativeWonderArchive::new(ADMISSION_SOURCES)
         .map_err(|error| ReadError(error.code(), error.to_string()))?;

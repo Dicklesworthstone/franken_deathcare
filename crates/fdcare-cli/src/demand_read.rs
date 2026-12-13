@@ -353,9 +353,10 @@ fn read(
     if !rest.is_empty() {
         return Err(ReadError::usage("demand revisions takes no positional arguments"));
     }
-    match super::demand_source::profile(env)? {
-        super::demand_source::DemandReadProfile::NativeWonder => return super::demand_native_read::read(row, rest, parsed, regs, env),
-        super::demand_source::DemandReadProfile::NativeStatCan => return super::demand_statcan_read::read(row, rest, parsed, regs, env),
+    let config = super::demand_source::select(env, &parsed.world_id)?;
+    match config.profile() {
+        super::demand_source::DemandReadProfile::NativeWonder => return super::demand_native_read::read(row, rest, parsed, regs, env, config),
+        super::demand_source::DemandReadProfile::NativeStatCan => return super::demand_statcan_read::read(row, rest, parsed, regs, env, config),
         super::demand_source::DemandReadProfile::Aggregate => {}
     }
     let filter = filter(parsed)?;
@@ -375,7 +376,7 @@ fn read(
         .map_err(|_| ReadError::usage("FDCARE_TENANT must be a valid tenant identifier"))?;
     let tenant = tenant.as_ref().map(|tenant| tenant.as_str().to_owned());
     let world_data = *bound.descriptor().data_hash();
-    let archive = super::demand_source::load(env, &parsed.world_id, at)?;
+    let archive = super::demand_source::load(config, at)?;
     let digest = archive.replay_digest();
     let pin = query_pin(digest, world_data, &parsed.world_id, tenant.as_deref(), at, parsed);
     if cursor.as_ref().is_some_and(|cursor| cursor.pin != pin) {

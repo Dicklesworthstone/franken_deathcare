@@ -1,4 +1,4 @@
-//! Read-only reconstruction of an explicitly pinned aggregate mortality archive.
+//! Single-read selection of a pinned mortality archive and aggregate replay.
 //!
 //! This is operator configuration, not a new capture format. Files use the existing
 //! aggregate snapshot writer's manifests/<digest>.jsonl and objects/<digest>
@@ -22,13 +22,29 @@ use super::{CliEnv, store_read::ReadError};
 const CONFIG_SCHEMA: &str = "fdcare.demand-read/1";
 const MAX_CONFIG_BYTES: usize = 128 * 1024;
 const MAX_CAPTURES: usize = 1024;
-const MAX_INPUT_BYTES: usize = 128 * 1024 * 1024;
+pub(super) const MAX_INPUT_BYTES: usize = 128 * 1024 * 1024;
 const ZERO: Digest32 = Digest32::from_bytes([0; 32]);
 
-struct Configuration {
-    root: PathBuf,
-    archive: Digest32,
-    manifests: BTreeSet<Digest32>,
+/// One validated configuration owns the exact inputs used by dispatch and replay.
+/// Keep operator paths and the original configuration out of logs and cursors.
+pub(super) struct Configuration {
+    profile: DemandReadProfile,
+    pub(super) root: PathBuf,
+    pub(super) archive: Digest32,
+    pub(super) manifests: BTreeSet<Digest32>,
+}
+
+impl Configuration {
+    pub(super) fn profile(&self) -> DemandReadProfile {
+        self.profile
+    }
+
+    pub(super) fn require(self, expected: DemandReadProfile) -> Result<Self, ReadError> {
+        if self.profile != expected {
+            return Err(corrupt());
+        }
+        Ok(self)
+    }
 }
 
 fn corrupt() -> ReadError {
@@ -39,7 +55,7 @@ fn missing() -> ReadError {
     ReadError(250, "a pinned demand archive input is unavailable".into())
 }
 
-pub(super) fn absolute(raw: &str) -> Result<PathBuf, ReadError> {
+fn absolute(raw: &str) -> Result<PathBuf, ReadError> {
     let path = PathBuf::from(raw);
     if !path.is_absolute()
         || path.components().any(|part| !matches!(part, Component::RootDir | Component::Normal(_)))
@@ -86,7 +102,7 @@ fn same_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
 }
 
 /// No write, create, lock or recovery is requested, including on refusal paths.
-pub(super) fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, ReadError> {
+fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, ReadError> {
     let before = metadata(path, false)?;
     if before.len() > limit as u64 {
         return Err(corrupt());
@@ -110,6 +126,15 @@ pub(super) fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, ReadErr
     Ok(bytes)
 }
 
+// Reserve the remaining archive budget before allocating even the last object.
+// Shared objects count on each verification, including native lineage bytes.
+pub(super) fn read_counted(path: &Path, limit: usize, total: &mut usize) -> Result<Vec<u8>, ReadError> {
+    let remaining = MAX_INPUT_BYTES.checked_sub(*total).ok_or_else(corrupt)?;
+    let bytes = read_bounded(path, limit.min(remaining))?;
+    *total = total.checked_add(bytes.len()).ok_or_else(corrupt)?;
+    Ok(bytes)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DemandReadProfile {
     Aggregate,
@@ -117,24 +142,10 @@ pub(super) enum DemandReadProfile {
     NativeStatCan,
 }
 
-pub(super) fn configuration_bytes(env: &CliEnv) -> Result<Vec<u8>, ReadError> {
+pub(super) fn select(env: &CliEnv, world: &str) -> Result<Configuration, ReadError> {
     let raw = env.get("FDCARE_DEMAND_CONFIG").filter(|value| !value.is_empty())
         .ok_or_else(|| ReadError::usage("set FDCARE_DEMAND_CONFIG to a pinned demand archive configuration"))?;
-    read_bounded(&absolute(raw)?, MAX_CONFIG_BYTES)
-}
-
-/// Select only an existing input profile. Its loader revalidates every field
-/// and the world binding before loading any capture.
-pub(super) fn profile(env: &CliEnv) -> Result<DemandReadProfile, ReadError> {
-    let bytes = configuration_bytes(env)?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| corrupt())?;
-    let doc = parse_toml(text).map_err(|_| corrupt())?;
-    match doc.get("schema").and_then(TomlValue::as_str) {
-        Some(CONFIG_SCHEMA) => Ok(DemandReadProfile::Aggregate),
-        Some("fdcare.native-demand-read/1") => Ok(DemandReadProfile::NativeWonder),
-        Some("fdcare.native-statcan-read/1") => Ok(DemandReadProfile::NativeStatCan),
-        _ => Err(corrupt()),
-    }
+    configuration(&read_bounded(&absolute(raw)?, MAX_CONFIG_BYTES)?, world)
 }
 
 fn digest(value: &str) -> Result<Digest32, ReadError> {
@@ -145,7 +156,7 @@ fn digest(value: &str) -> Result<Digest32, ReadError> {
     Ok(pin)
 }
 
-fn configuration(bytes: &[u8], world: &str) -> Result<Configuration, ReadError> {
+pub(super) fn configuration(bytes: &[u8], world: &str) -> Result<Configuration, ReadError> {
     if bytes.is_empty() || bytes.len() > MAX_CONFIG_BYTES {
         return Err(corrupt());
     }
@@ -156,9 +167,12 @@ fn configuration(bytes: &[u8], world: &str) -> Result<Configuration, ReadError> 
         return Err(corrupt());
     }
     let text = |key| doc.get(key).and_then(TomlValue::as_str).ok_or_else(corrupt);
-    if text("schema")? != CONFIG_SCHEMA {
-        return Err(corrupt());
-    }
+    let profile = match text("schema")? {
+        CONFIG_SCHEMA => DemandReadProfile::Aggregate,
+        "fdcare.native-demand-read/1" => DemandReadProfile::NativeWonder,
+        "fdcare.native-statcan-read/1" => DemandReadProfile::NativeStatCan,
+        _ => return Err(corrupt()),
+    };
     if text("world")? != world {
         return Err(ReadError(308, "demand archive configuration belongs to a different world".into()));
     }
@@ -174,18 +188,19 @@ fn configuration(bytes: &[u8], world: &str) -> Result<Configuration, ReadError> 
             return Err(corrupt());
         }
     }
-    Ok(Configuration { root, archive, manifests })
+    Ok(Configuration { profile, root, archive, manifests })
 }
 
-pub(super) fn load(env: &CliEnv, world: &str, at: DcInstant) -> Result<DemandArchive, ReadError> {
-    let config = configuration(&configuration_bytes(env)?, world)?;
+pub(super) fn load(config: Configuration, at: DcInstant) -> Result<DemandArchive, ReadError> {
+    let config = config.require(DemandReadProfile::Aggregate)?;
     metadata(&config.root, true)?;
     let mut archive = DemandArchive::new();
     let mut input_bytes = 0_usize;
     for pin in config.manifests {
-        let manifest = read_bounded(
+        let manifest = read_counted(
             &config.root.join("manifests").join(format!("{}.jsonl", pin.to_hex())),
             MAX_MANIFEST_BYTES,
+            &mut input_bytes,
         )?;
         if Digest32::blake3(&manifest) != pin {
             return Err(ReadError(235, "pinned demand manifest bytes differ".into()));
@@ -195,13 +210,9 @@ pub(super) fn load(env: &CliEnv, world: &str, at: DcInstant) -> Result<DemandArc
         if decoded.fetched > at {
             return Err(ReadError(251, "demand capture is later than the observation time".into()));
         }
-        let content = read_bounded(&config.root.join("objects").join(decoded.content_digest.to_hex()), MAX_CONTENT_BYTES)?;
-        let terms = read_bounded(&config.root.join("objects").join(decoded.terms_digest.to_hex()), MAX_TERMS_BYTES)?;
-        input_bytes = input_bytes.checked_add(manifest.len())
-            .and_then(|n| n.checked_add(content.len()))
-            .and_then(|n| n.checked_add(terms.len()))
-            .filter(|n| *n <= MAX_INPUT_BYTES)
-            .ok_or_else(corrupt)?;
+        let objects = config.root.join("objects");
+        let content = read_counted(&objects.join(decoded.content_digest.to_hex()), MAX_CONTENT_BYTES, &mut input_bytes)?;
+        let terms = read_counted(&objects.join(decoded.terms_digest.to_hex()), MAX_TERMS_BYTES, &mut input_bytes)?;
         archive.import_aggregate(pin, &manifest, &content, &terms)
             .map_err(|error| ReadError(error.code(), error.to_string()))?;
     }
@@ -231,5 +242,28 @@ mod tests {
             assert!(configuration(bad.as_bytes(), "sim:W-demand").is_err());
         }
         assert!(absolute("/operator/../captures").is_err());
+    }
+
+    #[test]
+    fn all_profiles_share_the_manifest_and_configuration_bounds() {
+        let pins: Vec<_> = (0..=MAX_CAPTURES)
+            .map(|i| format!("\"{}\"", Digest32::blake3(&i.to_le_bytes())))
+            .collect();
+        for schema in [CONFIG_SCHEMA, "fdcare.native-demand-read/1", "fdcare.native-statcan-read/1"] {
+            let document = |count: usize| config(&pins[..count].join(",")).replace(CONFIG_SCHEMA, schema);
+            let full = document(MAX_CAPTURES);
+            let selected = configuration(full.as_bytes(), "sim:W-demand").unwrap();
+            assert_eq!(selected.manifests.len(), MAX_CAPTURES);
+            assert_eq!(configuration(full.as_bytes(), "sim:other").err().unwrap().0, 308);
+            for invalid in [
+                document(0),
+                document(MAX_CAPTURES + 1),
+                full.replace(&pins[1], &pins[0]),
+                full.replace(&pins[0], &format!("\"{ZERO}\"")),
+                format!("{full}#{}", "x".repeat(MAX_CONFIG_BYTES)),
+            ] {
+                assert_eq!(configuration(invalid.as_bytes(), "sim:W-demand").err().unwrap().0, 251);
+            }
+        }
     }
 }

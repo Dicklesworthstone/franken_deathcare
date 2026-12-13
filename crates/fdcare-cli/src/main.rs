@@ -2544,7 +2544,7 @@ mod tests {
             assert_eq!(env.get(KEY), Some(raw));
             assert_eq!(env.get("FDCARE_TENANT"), None);
             if !raw.starts_with('/') {
-                assert_eq!(demand_source::profile(&env).unwrap_err().0, 346);
+                assert_eq!(demand_source::select(&env, "sim:W-demand").err().unwrap().0, 346);
             }
         }
     }
@@ -2557,7 +2557,7 @@ mod tests {
             (key == "FDCARE_DEMAND_CONFIG").then(|| std::ffi::OsString::from_vec(b"/x\xff".to_vec()))
         });
         assert_eq!(env.get("FDCARE_DEMAND_CONFIG"), Some(""));
-        assert_eq!(demand_source::profile(&env).unwrap_err().0, 346);
+        assert_eq!(demand_source::select(&env, "sim:W-demand").err().unwrap().0, 346);
     }
 
     fn run(args: &[&str]) -> CliResult {

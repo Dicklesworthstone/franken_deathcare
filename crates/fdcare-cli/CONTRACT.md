@@ -730,6 +730,11 @@ archive digest documented under [demand revisions](#m0-demand-revisions-bd-045-d
 Original Canadian captures use the separately described
 [`fdcare.native-statcan-read/1` profile](#original-native-statcan-captures), which preserves
 their source support and does not accept a Residence/Occurrence basis.
+Each configured inspection or revision request reads the selector file once. The reader
+uses that same validated profile, world, archive root, replay digest and manifest set
+throughout the request. A later request reopens the configuration and checks its own
+archive against any continuation. All three profiles check the remaining byte budget
+before reading each object.
 No additional data import is needed. Empty, whitespace-only, non-Unicode and
 relative selectors refuse with 346. Missing files retain 250 and unknown profiles
 retain 251. No invalid selector permits fallback to Tape, including on a cursor

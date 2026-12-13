@@ -311,6 +311,7 @@ fn select(
 
 pub(super) fn read(
     row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries, env: &CliEnv,
+    config: super::demand_source::Configuration,
 ) -> Result<CliResult, ReadError> {
     if !rest.is_empty() { return Err(ReadError::usage("native demand revisions takes no positional arguments")); }
     let filter = filter(parsed)?;
@@ -328,7 +329,7 @@ pub(super) fn read(
         .map_err(|_| ReadError::usage("FDCARE_TENANT must be a valid tenant identifier"))?;
     let tenant = tenant.as_ref().map(|tenant| tenant.as_str().to_owned());
     let world_data = *bound.descriptor().data_hash();
-    let loaded = super::demand_native_source::load(env, &parsed.world_id, at)?;
+    let loaded = super::demand_native_source::load(config, at)?;
     let digest = loaded.archive.replay_digest();
     let pin = query_pin(digest, world_data, &parsed.world_id, tenant.as_deref(), at, parsed);
     if continuation.as_ref().is_some_and(|cursor| cursor.pin != pin) {

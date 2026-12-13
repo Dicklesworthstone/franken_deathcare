@@ -9,9 +9,19 @@ use fdcare_core::rights::source_manifest::{CaptureStatus, wire::parse_civil_date
 use fdcare_core::rights::{AccessState, FreshnessState, LicenceLane, SourceEditionId, SourceRights};
 
 use super::*;
+use super::super::{CliEnv, demand_source::MAX_INPUT_BYTES};
 
 const WORLD: &str = "sim:W-native-loader";
+const CONFIG_SCHEMA: &str = "fdcare.native-demand-read/1";
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+fn configuration(bytes: &[u8], world: &str) -> Result<Configuration, ReadError> {
+    demand_source::configuration(bytes, world)?.require(DemandReadProfile::NativeWonder)
+}
+
+fn load_configured(env: &CliEnv, at: DcInstant) -> Result<LoadedNativeArchive, ReadError> {
+    load(demand_source::select(env, WORLD)?, at)
+}
 
 fn root() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -193,12 +203,40 @@ fn profile_dispatch_keeps_aggregate_and_native_inputs_distinct() {
     for (text, expected) in [
         (native.clone(), demand_source::DemandReadProfile::NativeWonder),
         (native.replace(CONFIG_SCHEMA, "fdcare.demand-read/1"), demand_source::DemandReadProfile::Aggregate),
+        (native.replace(CONFIG_SCHEMA, "fdcare.native-statcan-read/1"), demand_source::DemandReadProfile::NativeStatCan),
     ] {
         let env = environment(&root, &text);
-        assert_eq!(demand_source::profile(&env).unwrap(), expected);
+        let selected = demand_source::select(&env, WORLD).unwrap();
+        assert_eq!(selected.profile(), expected);
+        if expected != DemandReadProfile::NativeWonder {
+            assert_eq!(load(selected, at()).err().unwrap().0, 251);
+        }
     }
     let env = environment(&root, &native.replace(CONFIG_SCHEMA, "unknown"));
-    assert_eq!(demand_source::profile(&env).err().unwrap().0, 251);
+    assert_eq!(demand_source::select(&env, WORLD).err().unwrap().0, 251);
+}
+
+#[test]
+fn replacing_the_configuration_only_changes_the_next_request() {
+    let first_root = root();
+    let second_root = root();
+    let first = Capture::new("2026-10-01", "12");
+    let second = Capture::new("2026-11-01", "15");
+    first.persist(&first_root);
+    second.persist(&second_root);
+    let before = replay(&[&first]);
+    let after = replay(&[&second]);
+    assert_ne!(before, after);
+    let env = environment(&first_root, &config_text(&first_root, before, &[first.pin()]));
+    let selected = demand_source::select(&env, WORLD).unwrap();
+    assert_eq!(selected.profile(), DemandReadProfile::NativeWonder);
+    let _replacement = environment(&first_root, &config_text(&second_root, after, &[second.pin()]));
+    let current = load(selected, at()).unwrap();
+    assert_eq!(current.archive.replay_digest(), before);
+    assert_eq!(current.archive.manifest_index(), [first.pin()]);
+    let next = load_configured(&env, at()).unwrap();
+    assert_eq!(next.archive.replay_digest(), after);
+    assert_eq!(next.archive.manifest_index(), [second.pin()]);
 }
 
 #[test]
@@ -247,7 +285,7 @@ fn loader_replays_original_inputs_and_binds_compiled_admission_for_the_whole_set
     second.persist(&root);
     let expected = replay(&[&first, &second]);
     let env = environment(&root, &config_text(&root, expected, &[second.pin(), first.pin()]));
-    let loaded = load(&env, WORLD, at()).unwrap();
+    let loaded = load_configured(&env, at()).unwrap();
     assert_eq!(loaded.archive.replay_digest(), expected);
     assert_eq!(loaded.archive.manifest_index(), [first.pin(), second.pin()]);
     assert_eq!(loaded.admission_registry, Digest32::blake3(ADMISSION_SOURCES));
@@ -264,7 +302,7 @@ fn loader_replays_original_inputs_and_binds_compiled_admission_for_the_whole_set
     }).sum::<usize>();
     assert_eq!(loaded.verified_bytes, expected_bytes);
     let env = environment(&root, &config_text(&root, expected, &[first.pin()]));
-    assert_eq!(load(&env, WORLD, at()).err().unwrap().0, 235);
+    assert_eq!(load_configured(&env, at()).err().unwrap().0, 235);
 }
 
 #[test]
@@ -282,7 +320,7 @@ fn loader_authenticates_manifest_lineage_and_every_original_cas_input() {
             write_cas(&root, capture.pins()[changed - 2], b"tampered original input");
         }
         let env = environment(&root, &config_text(&root, expected, &[capture.pin()]));
-        assert_eq!(load(&env, WORLD, at()).err().unwrap().0, 235, "input {changed}");
+        assert_eq!(load_configured(&env, at()).err().unwrap().0, 235, "input {changed}");
     }
 }
 
@@ -292,17 +330,17 @@ fn missing_inputs_noncanonical_manifests_and_future_captures_refuse() {
     let capture = Capture::new("2026-11-01", "12");
     let expected = replay(&[&capture]);
     let env = environment(&root, &config_text(&root, expected, &[capture.pin()]));
-    assert_eq!(load(&env, WORLD, at()).err().unwrap().0, 250);
+    assert_eq!(load_configured(&env, at()).err().unwrap().0, 250);
     write_manifest(&root, capture.pin(), &capture.bytes());
-    assert_eq!(load(&env, WORLD, at()).err().unwrap().0, 250);
+    assert_eq!(load_configured(&env, at()).err().unwrap().0, 250);
     capture.persist(&root);
     let before = DcInstant::from_micros(capture.manifest.fetched.as_micros() - 1);
-    assert_eq!(load(&env, WORLD, before).err().unwrap().0, 251);
+    assert_eq!(load_configured(&env, before).err().unwrap().0, 251);
     let no_newline = capture.manifest.to_canonical_json().into_bytes();
     let pin = Digest32::blake3(&no_newline);
     write_manifest(&root, pin, &no_newline);
     let env = environment(&root, &config_text(&root, expected, &[pin]));
-    assert_eq!(load(&env, WORLD, at()).err().unwrap().0, 251);
+    assert_eq!(load_configured(&env, at()).err().unwrap().0, 251);
 }
 
 #[test]
@@ -314,7 +352,7 @@ fn loader_preserves_source_identity_and_terms_drift_refusals() {
     changed.rebind();
     changed.persist(&root);
     let env = environment(&root, &config_text(&root, Digest32::blake3(b"invalid archive"), &[changed.pin()]));
-    assert_eq!(load(&env, WORLD, at()).err().unwrap().0, 250);
+    assert_eq!(load_configured(&env, at()).err().unwrap().0, 250);
 
     let first = Capture::new("2026-10-01", "12");
     let mut second = Capture::new("2026-11-01", "15");
@@ -323,7 +361,7 @@ fn loader_preserves_source_identity_and_terms_drift_refusals() {
     first.persist(&root);
     second.persist(&root);
     let env = environment(&root, &config_text(&root, Digest32::blake3(b"invalid archive"), &[first.pin(), second.pin()]));
-    assert_eq!(load(&env, WORLD, at()).err().unwrap().0, 260);
+    assert_eq!(load_configured(&env, at()).err().unwrap().0, 260);
 }
 
 #[test]
