@@ -151,6 +151,11 @@ fdcare demand show --geo 01001 --basis Occurrence --as-of 1700000000 --json
 With `FDCARE_DEMAND_CONFIG` unset, these commands inspect aggregate captures already
 committed to the provisioned Tape, using the same world, tenant and store settings as
 `data status` and `tape show`. No second import or archive configuration is needed.
+On a Tape lane or vintage page, use the `next_actions` commands to inspect a capture's
+rights or compare adjacent releases. A comparison keeps residence and occurrence
+counts separate and rechecks terms for the shared WONDER source on both bases.
+If the terms changed, `fdcare why 260` explains the hold.
+
 An explicit `FDCARE_DEMAND_CONFIG` selects the aggregate or native WONDER archive
 profiles described in [the CLI contract](crates/fdcare-cli/CONTRACT.md#m0-demand-discovery-and-count-inspection-bd-306).
 An invalid explicit configuration refuses rather than silently changing the source.

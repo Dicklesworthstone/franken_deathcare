@@ -144,14 +144,24 @@ impl Fixture {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-logs")
             .join(format!("demand-tape-inspection-{run}.jsonl"))
     }
-    fn command(&self, verb: &str, extra: &[&str]) -> Command {
+    fn process(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fdcare"));
-        command.env_clear().current_dir(&self.root).arg("demand").args(verb.split(' ')).args(extra).arg("--json")
+        command.env_clear().current_dir(&self.root)
             .env("FDCARE_WORLD", WORLD).env("FDCARE_WORLD_CATALOG", self.root.join("worlds.toml"))
             .env("FDCARE_STORE_ROOT", self.root.join("ledger")).env("FDCARE_STORE_KEYS", self.root.join("keys.toml"))
             .env("FDCARE_TRACE_LOG", self.trace_log())
             .env("FDCARE_TENANT", TENANT).env("SOURCE_DATE_EPOCH", "1000");
         command
+    }
+    fn command(&self, verb: &str, extra: &[&str]) -> Command {
+        let mut command = self.process();
+        command.arg("demand").args(verb.split(' ')).args(extra).arg("--json");
+        command
+    }
+    fn follow(&self, envelope: &Envelope, verb: &str) -> (Output, Envelope) {
+        let action = &envelope.next_actions().iter().find(|a| a.command.verb == verb).expect(verb).command;
+        assert_eq!(action.program, "fdcare");
+        verified(self.process().args(action.verb.split_whitespace()).args(&action.argv).output().unwrap())
     }
     fn call(&self, verb: &str, extra: &[&str]) -> (Output, Envelope) { verified(self.command(verb, extra).output().unwrap()) }
     fn at(&self, seconds: i64, verb: &str, extra: &[&str]) -> (Output, Envelope) {
@@ -351,6 +361,169 @@ fn committed_capture_discovery_and_counts_share_real_anchor_and_complete_source_
     assert_eq!(output.stdout, fixture.call("show", &["--geo", "US-TX", "--basis", "Residence"]).0.stdout);
     assert!(!String::from_utf8(output.stdout).unwrap().contains("https://"));
     assert_eq!(before, fingerprint(&fixture.root));
+}
+
+#[test]
+fn discovery_actions_replay_the_verified_pair_across_pages_and_inspect_its_rights() {
+    let fixture = current();
+    let before = fingerprint(&fixture.root);
+    let (_, first) = fixture.call("vintage list", &["--source", "wonder-provisional-residence", "--limit", "1"]);
+    assert_eq!(first.next_actions().first().unwrap().command.verb, "demand vintage list");
+    assert!(!first.next_actions().iter().any(|a| a.command.verb == "demand revisions"));
+    let (_, second) = fixture.follow(&first, "demand vintage list");
+    assert_eq!(rows(&second).len(), 1);
+    let (output, comparison) = fixture.follow(&second, "demand revisions");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(demand(&comparison), "anchor_ref"), text(demand(&second), "anchor_ref"));
+    for (side, index) in [("from", 0), ("to", 2)] {
+        let capture = object(demand(&comparison).get(side).unwrap());
+        assert_eq!(text(capture, "entry_id"), fixture.ids[index].to_string());
+    }
+    assert_eq!(text(demand(&comparison), "history_captures"), "2");
+    assert_eq!(text(demand(&comparison), "terms_history_captures"), "3");
+    assert_eq!(rows(&comparison).len(), 2);
+    assert_eq!(comparison.claims().len(), 8);
+    let (output_rights, rights) = fixture.follow(&second, "data rights show");
+    assert_eq!(output_rights.status.code(), Some(0));
+    let sources = object(rights.data().get("sources").unwrap());
+    assert_eq!(text(sources, "artifact"), fixture.ids[2].to_string());
+    assert_eq!(text(sources, "anchor_ref"), text(demand(&second), "anchor_ref"));
+    let (_, lanes) = fixture.call("lanes", &[]);
+    assert_eq!(output.stdout, fixture.follow(&lanes, "demand revisions").0.stdout);
+    assert_eq!(output_rights.stdout, fixture.follow(&lanes, "data rights show").0.stdout);
+    let human = fixture.process().args(["demand", "lanes"]).output().unwrap();
+    assert_eq!(human.status.code(), Some(0));
+    let display = String::from_utf8(human.stdout).unwrap();
+    for action in lanes.next_actions() {
+        if matches!(action.command.verb.as_str(), "demand revisions" | "data rights show") {
+            assert!(display.lines().any(|line| line == action.command.render_display()));
+        }
+    }
+    let (_, historical) = fixture.call("show", &["--geo", "US-TX", "--basis", "Residence", "--as-of", "150"]);
+    assert!(!historical.next_actions().iter().any(|a|
+        matches!(a.command.verb.as_str(), "data rights show" | "demand revisions")));
+    assert_eq!(before, fingerprint(&fixture.root));
+}
+
+#[test]
+fn saved_pair_cannot_avoid_terms_drift_or_missing_evidence_on_the_other_basis() {
+    use DemandSource::{WonderProvisionalOccurrence as Occurrence, WonderProvisionalResidence as Residence};
+    for (source, other) in [(Residence, Occurrence), (Occurrence, Residence)] {
+        let pair = || vec![
+            Capture::new(source, "old", 100, &[("month", "US-TX", "12000000,observed")]),
+            Capture::new(source, "new", 200, &[("month", "US-TX", "11000000,observed")]),
+        ];
+        let original = Fixture::new(pair());
+        let (_, discovered) = original.call("vintage list", &["--source", source.lane()]);
+        let (output, initial) = original.follow(&discovered, "demand revisions");
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(initial.claims().len(), 4);
+        for code in [260, 235] {
+            let mut additional = Capture::new(other, "another", 300, &[("month", "US-TX", "50000000,observed")]);
+            if code == 260 {
+                additional.manifest.wire_version = ManifestVersion::V1;
+                additional.manifest.content_len = None;
+                additional.terms = b"Revised terms for the same underlying publisher source".to_vec();
+                let m = &mut additional.manifest;
+                m.terms_digest = Digest32::blake3(&additional.terms);
+                m.terms_sha256 = Sha256::digest(&additional.terms);
+                m.rights = source_policy(&m.source_id, &m.resolver_lane).unwrap().rights(m.content_digest, m.terms_digest);
+            } else {
+                additional.backed = false;
+            }
+            let mut retained = pair();
+            retained.push(additional);
+            let fixture = Fixture::new(retained);
+            assert_eq!(&fixture.ids[..2], original.ids.as_slice());
+            let before = fingerprint(&fixture.root);
+            let (output, refused) = fixture.follow(&discovered, "demand revisions");
+            refusal(&output, &refused, code);
+            assert!(refused.claims().is_empty());
+            assert!(refused.data().get("demand").is_none());
+            let (output_list, refused_list) = fixture.call("vintage list", &["--source", source.lane()]);
+            refusal(&output_list, &refused_list, code);
+            let trace = fs::read_to_string(fixture.trace_log()).unwrap();
+            for withheld in ["Revised terms", "50000000,observed", "12000000,observed"] {
+                assert!(!String::from_utf8_lossy(&output.stdout).contains(withheld));
+                assert!(!trace.contains(withheld));
+            }
+            assert_eq!(before, fingerprint(&fixture.root));
+        }
+    }
+}
+
+#[test]
+fn comparison_actions_recheck_protection_without_combining_counts_across_bases() {
+    use DemandSource::{WonderProvisionalOccurrence as Occurrence, WonderProvisionalResidence as Residence};
+    let pair = || vec![
+        Capture::new(Residence, "old", 100, &[("month", "US-TX", "12000000,observed")]),
+        Capture::new(Residence, "new", 200, &[("month", "US-TX", "11000000,observed")]),
+    ];
+    let (_, saved) = Fixture::new(pair()).call("lanes", &["--source", Residence.lane()]);
+    for (basis, protected) in [(Residence, true), (Occurrence, false)] {
+        let mut captures = pair();
+        captures.push(Capture::new(basis, "protected", 300, &[("month", "US-CA", ",suppressed")]));
+        let fixture = Fixture::new(captures);
+        let (output, view) = fixture.follow(&saved, "demand revisions");
+        assert_eq!(demand(&view).get("numeric_revisions_withheld"), Some(&JsonValue::Bool(protected)));
+        assert_eq!(rows(&view).len(), 1);
+        if protected {
+            assert_eq!(output.status.code(), Some(4));
+            assert!(view.claims().is_empty());
+            let raw = String::from_utf8(output.stdout).unwrap();
+            for field in ["12000000", "11000000", "\"lo\"", "\"hi\""] {
+                assert!(!raw.contains(field));
+            }
+        } else {
+            assert_eq!(output.status.code(), Some(0));
+            assert_eq!(view.claims().len(), 4);
+        }
+    }
+    let mut captures = pair();
+    let mut unrelated = Capture::for_lane("2.04", "cpi-segd02", "cpi.price-index", "cpi", 300,
+        &[("month", "US", "300000000,observed")]);
+    unrelated.backed = false;
+    captures.push(unrelated);
+    let (output, comparison) = Fixture::new(captures).follow(&saved, "demand revisions");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(demand(&comparison), "terms_history_captures"), "2");
+}
+
+#[test]
+fn incompatible_or_out_of_order_neighbors_never_generate_a_comparison() {
+    use DemandSource::WonderProvisionalResidence as Residence;
+    let capture = |vintage, release| Capture::new(Residence, vintage, release, &[("month", "US-TX", "12000000,observed")]);
+    let mut other_population = capture("middle", 200);
+    other_population.manifest.pop_vintage = Some("PEP-2024".into());
+    for retained in [
+        vec![capture("first", 100), other_population, capture("last", 300)],
+        vec![capture("late-fetch", 100).fetched(301), capture("early-fetch", 200)],
+        vec![capture("later-release", 200), capture("prior-release", 100).fetched(301)],
+    ] {
+        let fixture = Fixture::new(retained);
+        let (output, view) = fixture.call("vintage list", &[]);
+        assert_eq!(output.status.code(), Some(0));
+        assert!(!view.next_actions().iter().any(|a| a.command.verb == "demand revisions"));
+        assert!(view.next_actions().iter().any(|a| a.command.verb == "data rights show"));
+    }
+}
+
+#[test]
+fn discovery_respects_the_revision_limit_before_truncating_a_page() {
+    use DemandSource::WonderProvisionalResidence as Residence;
+    let fixture = Fixture::new((1..=65).map(|release| {
+        Capture::new(Residence, &format!("v{release}"), release, &[("month", "US-TX", "12000000,observed")])
+    }).collect());
+    let (output, view) = fixture.call("vintage list", &["--limit", "2"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(rows(&view).len(), 2);
+    assert!(next(&view).is_some());
+    assert!(view.next_actions().iter().any(|a| a.command.verb == "data rights show"));
+    assert!(!view.next_actions().iter().any(|a| a.command.verb == "demand revisions"));
+    let (out, refused) = fixture.call("revisions", &[
+        "--from", &fixture.ids[0].to_string(), "--to", &fixture.ids[1].to_string(),
+    ]);
+    refusal(&out, &refused, 235);
 }
 
 #[test]

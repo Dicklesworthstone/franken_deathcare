@@ -17,11 +17,12 @@ use fdcare_core::rights::FreshnessState;
 use fdcare_core::rights::vintage::{source_policy, valid_identifier};
 use fdcare_core::time::{DcInstant, Duration};
 use fdcare_ledger::ledger::{CellId, LedgerReader, VecTraceSink};
-use fdcare_ledger::source_resolver::read_source_capture;
-use fdcare_ledger::tape::{CommittedTapeEntry, LaneState, Section10Lane, StalenessMonitor, TapeRegistry};
+use fdcare_ledger::tape::{CommittedTapeEntry, LaneState, Section10Lane, StalenessMonitor, TapeEntryId, TapeRegistry};
 use fdcare_runtime::filesystem::FilesystemStore;
 use fdcare_world::demand::{DemandArchive, DemandCellKey, DemandCount, DemandSeries, DemandSnapshot, DemandSource};
 
+use super::data_status::CaptureHistory;
+use super::demand_tape_read::MAX_HISTORY_CAPTURES as MAX_REVISION_CAPTURES;
 use super::store_read::{ReadError, clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
@@ -30,8 +31,6 @@ use super::{
     build_refusal_cli_result, escape_json, fdcare_cmd, format_trace, format_unix_utc,
 };
 
-const MAX_HISTORY_CAPTURES: usize = 1024;
-const MAX_HISTORY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_HISTORY_ROWS: usize = 250_000;
 const POLICY: &[u8] = b"fdcare:demand-tape-inspect:v1\0complete-tape;whole-lane-protection;dependency-closed-committed-availability-cut;original-release-age\0";
 const SOURCES: [DemandSource; 2] = [DemandSource::WonderProvisionalResidence, DemandSource::WonderProvisionalOccurrence];
@@ -145,33 +144,26 @@ fn committed_upper(records: &BTreeMap<(CellId, u64), RecordClock>, tape_sequence
 
 struct History {
     archive: DemandArchive, captures: BTreeMap<Digest32, Capture>, protected: BTreeSet<DemandSource>,
-    authenticated: usize, bytes: usize,
+    evidence: CaptureHistory,
 }
 
 fn history(store: &FilesystemStore, tape: &TapeRegistry, record_clocks: &BTreeMap<(CellId, u64), RecordClock>, observed: DcInstant)
     -> Result<History, ReadError>
 {
     let mut result = History { archive: DemandArchive::new(), captures: BTreeMap::new(),
-        protected: BTreeSet::new(), authenticated: 0, bytes: 0 };
+        protected: BTreeSet::new(), evidence: CaptureHistory::default() };
     let mut rows = 0usize;
     for lane in tape.lanes() {
         let section = Section10Lane::from_slug(lane.as_str())
             .ok_or_else(|| ReadError(250, "retained Tape contains a lane outside the admitted aggregate profile".into()))?;
         for record in tape.entries_after(&lane, None) {
-            if result.authenticated == MAX_HISTORY_CAPTURES { return Err(ReadError(235, "retained Tape exceeds the bounded capture budget".into())); }
-            let remaining = MAX_HISTORY_BYTES.checked_sub(result.bytes)
-                .ok_or_else(|| ReadError(235, "retained Tape exceeds the bounded source byte budget".into()))?;
-            let capture = read_source_capture(store, tape, record.entry_id, remaining)
-                .map_err(|error| ReadError(error.code(), error.to_string()))?;
+            let capture = result.evidence.capture(store, tape, record.entry_id)?;
             if capture.entry.entry.source.as_str() != section.source_slug() {
                 return Err(ReadError(248, "retained capture disagrees with its registered source lane".into()));
             }
             if capture.manifest.fetched > observed || capture.manifest.release_available_lo > observed {
                 return Err(ReadError(108, "observation time precedes a retained capture or source release".into()));
             }
-            result.bytes = result.bytes.checked_add(capture.verified_bytes).filter(|n| *n <= MAX_HISTORY_BYTES)
-                .ok_or_else(|| ReadError(235, "retained Tape exceeds the bounded source byte budget".into()))?;
-            result.authenticated += 1;
             if !matches!(section, Section10Lane::WonderProvisionalResidence | Section10Lane::WonderProvisionalOccurrence) { continue; }
             rows = rows.checked_add(capture.observations.len()).filter(|n| *n <= MAX_HISTORY_ROWS)
                 .ok_or_else(|| ReadError(235, "mortality history exceeds the bounded observation budget".into()))?;
@@ -248,19 +240,44 @@ fn count_state(value: &DemandCount) -> (&'static str, Option<u64>) {
     }
 }
 
-struct Item { row: JsonValue, claims: Vec<EnvelopeClaim>, text: String }
+// Discovery is ordered by source and release before paging. Never skip an
+// incompatible release to manufacture adjacency. Explicit comparisons recheck
+// the entire retained lane, including any protected rows outside the pair.
+fn revision_predecessors(ordered: &[Snapshot<'_>]) -> BTreeMap<TapeEntryId, TapeEntryId> {
+    let mut pairs = BTreeMap::new();
+    for lane in ordered.chunk_by(|a, b| a.source.source() == b.source.source()) {
+        if lane.len() > MAX_REVISION_CAPTURES { continue; }
+        for (prior, current) in lane.iter().zip(lane.iter().skip(1)) {
+            let from = &prior.capture.entry;
+            let to = &current.capture.entry;
+            if from.seq < to.seq && from.entry.captured < to.entry.captured
+                && from.entry.release_available_lo < to.entry.release_available_lo
+                && from.entry.population_vintage == to.entry.population_vintage
+            {
+                pairs.insert(to.entry_id, from.entry_id);
+            }
+        }
+    }
+    pairs
+}
+
+struct Item {
+    row: JsonValue, claims: Vec<EnvelopeClaim>, text: String,
+    discovery_id: Option<TapeEntryId>,
+}
 struct Frame<'a> {
     row: &'a VerbRow, parsed: &'a ParsedArgs, query: &'a Query<'a>, history: &'a History,
     world: EnvelopeWorld, anchor: EnvelopeAnchor, anchor_ref: String, world_data: Digest32,
     pin: Digest32, observed: DcInstant, cut: DcInstant, as_of: String,
     total: usize, selected: Option<Snapshot<'a>>, selection_state: &'static str, degraded: bool,
+    predecessors: BTreeMap<TapeEntryId, TapeEntryId>,
 }
 
 fn render(row: &Row<'_>, frame: &Frame<'_>) -> Result<Item, ReadError> {
     match row {
         Row::Lane { source, retained, latest } => {
             let state = latest.map(|snapshot| snapshot.freshness(frame.cut)).transpose()?.unwrap_or("Missing");
-            Ok(Item { row: object([
+            Ok(Item { discovery_id: latest.map(|s| s.capture.entry.entry_id), row: object([
                 ("source", string("1.02")), ("lane", string(source.lane())), ("basis", string(basis(*source))),
                 ("state", string(state)), ("retained_vintages", string(retained)),
                 ("latest", latest.map(|snapshot| snapshot.metadata(frame.cut)).transpose()?.unwrap_or(JsonValue::Null)),
@@ -269,7 +286,7 @@ fn render(row: &Row<'_>, frame: &Frame<'_>) -> Result<Item, ReadError> {
                 ("freshness_basis", string("original release age at the selected cut; no live endpoint or inferred release schedule")),
             ]), claims: Vec::new(), text: format!("{}: {state}; {retained} retained captures\n", source.lane()) })
         }
-        Row::Vintage(snapshot) => Ok(Item { row: object([
+        Row::Vintage(snapshot) => Ok(Item { discovery_id: Some(snapshot.capture.entry.entry_id), row: object([
             ("capture", snapshot.metadata(frame.cut)?),
             ("numeric_counts_withheld", JsonValue::Bool(frame.history.protected.contains(&snapshot.source.source()))),
         ]), claims: Vec::new(), text: format!("{} {} {}\n", snapshot.source.source().lane(), snapshot.source.manifest().data_vintage, snapshot.capture.entry.entry_id) }),
@@ -298,7 +315,7 @@ fn render(row: &Row<'_>, frame: &Frame<'_>) -> Result<Item, ReadError> {
                     Some(number as f64), Some(number as f64), "Enclosure", provenance)
                     .map_err(|error| ReadError(error.code(), "cannot represent retained mortality count".into()))?);
             }
-            Ok(Item { row: object([
+            Ok(Item { discovery_id: None, row: object([
                 ("selector_digest", string(selector)), ("support", object([
                     ("question", string(&key.question)), ("slot", string(&key.slot)), ("measurand", string(&key.measurand)),
                     ("region", string(&key.region)), ("horizon_days", string(key.horizon_days)),
@@ -324,8 +341,8 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
             ("source_mode", string("authenticated_tape")), ("profile", string("aggregate")),
             ("archive_digest", string(frame.history.archive.replay_digest())), ("anchor_ref", string(&frame.anchor_ref)),
             ("world_data_digest", string(frame.world_data)), ("release_policy_digest", string(Digest32::blake3(POLICY))),
-            ("authenticated_captures", string(frame.history.authenticated)), ("mortality_captures", string(frame.history.captures.len())),
-            ("verified_original_bytes", string(frame.history.bytes)), ("as_of", string(&frame.as_of)),
+            ("authenticated_captures", string(frame.history.evidence.count())), ("mortality_captures", string(frame.history.captures.len())),
+            ("verified_original_bytes", string(frame.history.evidence.verified_bytes())), ("as_of", string(&frame.as_of)),
             ("observed_at", string(format_unix_utc(frame.observed.as_micros().div_euclid(1_000_000)))),
             ("historical", JsonValue::Bool(frame.cut < frame.observed)),
             ("query", object([
@@ -356,6 +373,26 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
         builder = builder.add_next_action(NextAction { command: fdcare_cmd(&frame.row.name, argv),
             why: "read the next complete rows from the same authenticated Tape and historical cut".into(),
             requires: "unchanged world, tenant, complete anchor and filters; FDCARE_DEMAND_CONFIG remains unset".into() });
+    }
+    if frame.query.cut.is_none() && frame.query.geo.is_none() {
+        let mut visible = items.iter().rev().filter_map(|item| item.discovery_id);
+        let pair = visible.clone().find_map(|to| frame.predecessors.get(&to).map(|from| (*from, to)));
+        if let Some((from, to)) = pair {
+            builder = builder.add_next_action(NextAction {
+                command: fdcare_cmd("demand revisions", vec!["--from".into(), from.to_string(),
+                    "--to".into(), to.to_string(), "--world".into(), frame.parsed.world_id.clone(), "--json".into()]),
+                why: "compare adjacent retained releases on the same basis and population vintage".into(),
+                requires: "same world and tenant, with source terms and whole-lane protection checked again".into(),
+            });
+        }
+        if let Some(id) = pair.map(|(_, to)| to).or_else(|| visible.next()) {
+            builder = builder.add_next_action(NextAction {
+                command: fdcare_cmd("data rights show", vec!["--artifact".into(), id.to_string(),
+                    "--world".into(), frame.parsed.world_id.clone(), "--json".into()]),
+                why: "inspect the retained rights and source terms for this capture".into(),
+                requires: "the same provisioned world, tenant and retained capture".into(),
+            });
+        }
     }
     builder.seal(DeterminismClass::Exact).build().map_err(|error| ReadError(error.code(), error.to_string()))
 }
@@ -457,6 +494,9 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     if offset > rows.len() { return Err(ReadError::usage("demand cursor exceeds the selected result list")); }
     let frame = Frame {
         row, parsed, query: &query, history: &history,
+        predecessors: if query.cut.is_none() && query.geo.is_none() {
+            revision_predecessors(&selected)
+        } else { BTreeMap::new() },
         world: EnvelopeWorld { kind: bound.world().kind(), instance: bound.world().instance().as_str().to_owned(), tenant: Some(tenant) },
         anchor: EnvelopeAnchor { heads: anchor.0.iter().map(|(cell, seq, digest)| AnchorHead {
             cell: cell.canonical_id().to_owned(), seq: *seq, digest: digest.to_hex(),
@@ -483,6 +523,11 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     for item in &items { text.push_str(&item.text); }
     if let Some(next) = envelope.page().and_then(|page| page.list.as_ref()).and_then(|page| page.next_cursor.as_ref()) {
         let _ = writeln!(text, "next cursor: {next}");
+    }
+    for action in envelope.next_actions() {
+        if matches!(action.command.verb.as_str(), "demand revisions" | "data rights show") {
+            let _ = writeln!(text, "{}", action.command.render_display());
+        }
     }
     text.push_str("Read of authenticated retained Tape captures. Missing values are not zero; protected lanes disclose no counts.\n");
     Ok(CliResult { exit_code: envelope.exit(), stdout: if parsed.json_mode { format!("{}\n", envelope.to_canonical_json()) } else { text },

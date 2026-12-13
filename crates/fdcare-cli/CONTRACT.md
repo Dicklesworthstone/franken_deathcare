@@ -882,6 +882,14 @@ remains Unknown unless the retained source state or original release age establi
 Pending or Stale. Missing, protected, pending, stale and unavailable selections use
 degraded exit 4.
 
+Current Tape lane and vintage pages offer `data rights show` for a displayed capture.
+When an eligible pair ends on the page, `demand revisions` names that capture and
+its immediately preceding release on the same lane, even across a page boundary.
+The pair must share a population vintage and increase in release time, capture
+time and Tape sequence. The page continuation stays first. Historical and
+geography-filtered reads never suggest a broader comparison. Following an action
+rechecks the current ledger, including any later suppression and terms changes.
+
 The `tapeinspect1` continuation binds the complete anchor, archive, world data, world
 identity, tenant, verb, selectors and original observation time. Filters cannot change;
 the page limit may change. Each complete row and all its claims are tried against the
@@ -1178,8 +1186,13 @@ as unavailable because the bound catalog does not attest Ordinary or Stressed su
 World identity and its data digest remain explicit; missing support metadata never
 defaults to Ordinary.
 
-Tape history is bounded at 64 captures, 128 MiB of original input bytes and 250,000
-observations. Display pages count both row bytes and all typed claim bytes toward
+The comparison lane is bounded at 64 captures and 250,000 observations. Both
+provisional WONDER bases share source 1.02. Their terms are checked together
+within 1,024 captures and 128 MiB of original documents. A terms change on either
+basis refuses 260. Only the selected lane contributes counts, suppression and
+revision adjacency. `history_captures` and `verified_bytes` describe that lane.
+`terms_history_captures` and `source_verified_bytes` cover both bases.
+Display pages count both row bytes and all typed claim bytes toward
 their budget. Continuations bind the pair, complete history, every closed anchor
 head, world identity/data digest, tenant, release policy and original observation
 time. No cursor bypasses changed protection or omits remaining rows. Boundedness and

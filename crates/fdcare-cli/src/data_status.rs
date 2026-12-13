@@ -134,15 +134,23 @@ struct LaneHistory {
 #[derive(Default)]
 struct History {
     lanes: BTreeMap<Section10Lane, LaneHistory>,
+    evidence: CaptureHistory,
+}
+
+/// Shared document budget and source identity across retained reads. Lane
+/// summaries and mortality observations stay local to their respective views.
+#[derive(Default)]
+pub(super) struct CaptureHistory {
     terms_by_source: BTreeMap<String, BTreeSet<Digest32>>,
     captures: usize,
     bytes: usize,
 }
 
-impl History {
-    // Both status discovery and rights inspection authenticate each relevant
-    // capture once, charging all three documents before considering its terms.
-    fn capture(&mut self, store: &FilesystemStore, tape: &TapeRegistry, id: TapeEntryId)
+impl CaptureHistory {
+    pub(super) fn count(&self) -> usize { self.captures }
+    pub(super) fn verified_bytes(&self) -> usize { self.bytes }
+
+    pub(super) fn capture(&mut self, store: &FilesystemStore, tape: &TapeRegistry, id: TapeEntryId)
         -> Result<VerifiedSourceCapture, ReadError>
     {
         if self.captures >= MAX_CAPTURES {
@@ -160,7 +168,7 @@ impl History {
         Ok(capture)
     }
 
-    fn terms_changed(&self, source_id: &str) -> bool {
+    pub(super) fn terms_changed(&self, source_id: &str) -> bool {
         self.terms_by_source.get(source_id).is_some_and(|terms| terms.len() > 1)
     }
 }
@@ -171,7 +179,7 @@ impl History {
 pub(super) fn rights_history(
     store: &FilesystemStore, tape: &TapeRegistry, id: TapeEntryId, at: DcInstant,
 ) -> Result<(VerifiedSourceCapture, bool), ReadError> {
-    let mut history = History::default();
+    let mut history = CaptureHistory::default();
     let selected = history.capture(store, tape, id)?;
     if selected.manifest.fetched > at || selected.manifest.release_available_lo > at {
         return Err(ReadError(234, "selected capture is later than the rights read clock".into()));
@@ -197,7 +205,7 @@ fn history(store: &FilesystemStore, tape: &TapeRegistry, at: DcInstant) -> Resul
         let section = Section10Lane::from_slug(lane.as_str())
             .ok_or_else(|| ReadError(250, "retained tape contains a lane outside this admitted source-status profile".into()))?;
         for record in tape.entries_after(&lane, None) {
-            let capture = result.capture(store, tape, record.entry_id)?;
+            let capture = result.evidence.capture(store, tape, record.entry_id)?;
             if capture.entry.entry.source.as_str() != section.source_slug() {
                 return Err(ReadError(248, "retained capture disagrees with the registered source lane".into()));
             }
@@ -299,7 +307,7 @@ fn item(lane: Section10Lane, history: Option<&LaneHistory>, all: &History, rende
     // A newer capture from another issuer on a shared lane cannot explain
     // this conflict. Pick the latest affected capture on the displayed lane.
     let conflict = history.and_then(|lane| lane.latest_by_source.iter()
-        .filter_map(|(source, entry)| all.terms_changed(source).then_some(*entry))
+        .filter_map(|(source, entry)| all.evidence.terms_changed(source).then_some(*entry))
         .max_by_key(|(seq, _)| *seq)).map(|(_, id)| id);
     let terms_changed = conflict.is_some();
     let mut refs = vec![format!("anchor:{}", render.anchor_ref), format!("world-data:{}", render.world_data)];
@@ -559,7 +567,7 @@ fn read(
             heads: anchor.0.iter().map(|(cell, seq, digest)| AnchorHead { cell: cell.canonical_id().to_owned(), seq: *seq, digest: digest.to_hex() }).collect(),
             as_of: Some(as_of), freshness: AnchorFreshness::Current,
         },
-        anchor_ref, world_data, pin, at, total, captures: history.captures, verified_bytes: history.bytes,
+        anchor_ref, world_data, pin, at, total, captures: history.evidence.count(), verified_bytes: history.evidence.verified_bytes(),
         degraded: items.is_empty() || items.iter().any(|item| item.degraded), freshness,
     };
     let mut end = offset;
@@ -595,7 +603,7 @@ mod tests {
 
     #[test]
     fn retained_terms_are_distinct_per_original_source() {
-        let mut history = History::default();
+        let mut history = CaptureHistory::default();
         let first = Digest32::blake3(b"first");
         let second = Digest32::blake3(b"second");
         assert!(!history.terms_changed("7.02"));

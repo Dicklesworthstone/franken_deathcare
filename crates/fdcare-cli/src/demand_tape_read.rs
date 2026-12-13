@@ -19,13 +19,14 @@ use fdcare_core::ids::WorldKind;
 use fdcare_core::rights::vintage::source_policy;
 use fdcare_core::time::{DcInstant, Duration};
 use fdcare_ledger::ledger::{CellId, LedgerReader, VecTraceSink};
-use fdcare_ledger::source_resolver::{VerifiedSourceCapture, read_source_capture};
+use fdcare_ledger::source_resolver::VerifiedSourceCapture;
 use fdcare_ledger::tape::{LaneState, Section10Lane, StalenessMonitor, TapeEntryId, TapeRegistry};
 use fdcare_world::demand::{
     DemandArchive, DemandCellKey, DemandCount, DemandSeries, DemandSnapshot, RevisionChange,
     RevisionStep,
 };
 
+use super::data_status::CaptureHistory;
 use super::store_read::{ReadError, clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
@@ -34,11 +35,10 @@ use super::{
     build_refusal_cli_result, fdcare_cmd, format_trace,
 };
 
-const MAX_HISTORY_CAPTURES: usize = 64;
-const MAX_HISTORY_BYTES: usize = 128 * 1024 * 1024;
+pub(super) const MAX_HISTORY_CAPTURES: usize = 64;
 const MAX_HISTORY_ROWS: usize = 250_000;
 const PAGE_BYTES: usize = 16 * 1024;
-const POLICY: &[u8] = b"fdcare:demand-revisions-release:v1\0deaths-only;complete-lane-history;whole-view-protection;no-point-imputation";
+const POLICY: &[u8] = b"fdcare:demand-revisions-release:v2\0deaths-only;complete-lane-history;source-wide-terms;whole-view-protection;no-point-imputation";
 
 fn string(value: impl ToString) -> JsonValue { JsonValue::Str(value.to_string()) }
 
@@ -276,7 +276,7 @@ fn read(
     if ids.len() > MAX_HISTORY_CAPTURES {
         return Err(ReadError(235, "mortality history exceeds the bounded capture budget".into()));
     }
-    let mut remaining = MAX_HISTORY_BYTES;
+    let mut evidence = CaptureHistory::default();
     let mut row_count = 0usize;
     let mut protected = false;
     let mut history_bytes = b"fdcare:demand-authenticated-history:v1\0".to_vec();
@@ -284,10 +284,7 @@ fn read(
     let mut to = None;
     let mut archive = DemandArchive::new();
     for id in &ids {
-        let capture = read_source_capture(&store, &tape, *id, remaining)
-            .map_err(|e| ReadError(e.code(), e.to_string()))?;
-        remaining = remaining.checked_sub(capture.verified_bytes)
-            .ok_or_else(|| ReadError(235, "mortality history exceeds the bounded byte budget".into()))?;
+        let capture = evidence.capture(&store, &tape, *id)?;
         row_count = row_count.checked_add(capture.observations.len())
             .filter(|n| *n <= MAX_HISTORY_ROWS)
             .ok_or_else(|| ReadError(235, "mortality history exceeds the bounded observation budget".into()))?;
@@ -310,6 +307,21 @@ fn read(
     }
     let from = from.ok_or_else(|| ReadError(250, "the from capture is absent from the verified history".into()))?;
     let to = to.ok_or_else(|| ReadError(250, "the to capture is absent from the verified history".into()))?;
+    let lane_bytes = evidence.verified_bytes();
+    // Terms belong to source 1.02. Counts, suppression and adjacency belong
+    // to one basis. Authenticate the other basis without importing its cells.
+    for other in Section10Lane::ALL {
+        if other == lane || other.source_slug() != lane.source_slug() { continue; }
+        for record in tape.entries_after(&other.lane_id(), None) {
+            let capture = evidence.capture(&store, &tape, record.entry_id)?;
+            if capture.manifest.fetched > at || capture.manifest.release_available_lo > at {
+                return Err(ReadError(234, "source terms evidence lies after the comparison clock".into()));
+            }
+        }
+    }
+    if evidence.terms_changed(&from.manifest.source_id) {
+        return Err(ReadError(260, "changed source terms across retained WONDER captures require readmission".into()));
+    }
     let comparisons = archive.revisions(from.entry.entry.manifest_digest, to.entry.entry.manifest_digest)
         .map_err(|e| ReadError(e.code(), e.to_string()))?;
     let from_snapshot = archive.snapshot(from.entry.entry.manifest_digest)
@@ -379,7 +391,9 @@ fn read(
     data.insert("release_policy_digest", string(Digest32::blake3(POLICY)));
     data.insert("history_captures", string(ids.len()));
     data.insert("history_rows", string(row_count));
-    data.insert("verified_bytes", string(MAX_HISTORY_BYTES - remaining));
+    data.insert("verified_bytes", string(lane_bytes));
+    data.insert("terms_history_captures", string(evidence.count()));
+    data.insert("source_verified_bytes", string(evidence.verified_bytes()));
     data.insert("numeric_revisions_withheld", JsonValue::Bool(protected));
     data.insert("source_reliability", string("UnavailableInAggregateProfile"));
     data.insert("reporting_lag", string("UnavailableInAggregateProfile"));
