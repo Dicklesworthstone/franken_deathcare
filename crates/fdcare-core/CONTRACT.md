@@ -25,7 +25,11 @@
   interpretation used by the ingest closure. It verifies the pinned county and
   terms bytes, retains source query support and notes by digest, distinguishes
   observed zero, suppressed intervals, missing counts and source rate states,
-  and preserves canonical row ordering and normalized identities.
+  and preserves canonical row ordering and normalized identities. Revision comparisons
+  require the same population vintage as well as basis, edition, county, terms and
+  query support; changed population provenance refuses `726 ExposureVintageMismatch`
+  (exit 3), even for identical county/month rows. The ingest compatibility reexport
+  and authenticated `wonder-revisions` command share this check.
   `rights::native_delimited` supplies the shared bounded CSV/TSV record reader;
   the ingest compatibility path also serves its existing StatCan adapter.
   `rights::native_statcan` now owns the same native WDS/weekly CSV parser,

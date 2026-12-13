@@ -34,16 +34,19 @@ fn special_refusal(code: u16, detail: &'static str) -> SnapshotRefusal {
         code: match code {
             101 => "FDCARE-REF-101",
             255 => "FDCARE-REF-255",
+            726 => "FDCARE-REF-726",
             _ => unreachable!(),
         },
         code_num: code,
         name: match code {
             101 => "BasisMismatch",
+            726 => "ExposureVintageMismatch",
             _ => "WonderSuppressionViolation",
         },
         exit_code: i32::from(entry.exit.as_u8()),
         fix: match code {
             101 => "names the field",
+            726 => "`fdcare demand show --geo G`",
             _ => "Emit \u{0060}Suppressed { lo: 0, hi: 9 }\u{0060}",
         },
         source_id: Some("1.02".into()),
@@ -253,6 +256,8 @@ impl WonderBatch {
     }
 
     /// No subtraction of protected cells or totals; absent rows remain absent.
+    /// Both captures must retain the same population vintage (726), even when
+    /// county/month identifiers and observed counts are otherwise unchanged.
     pub fn revisions_from(
         &self,
         previous: &Self,
@@ -269,6 +274,12 @@ impl WonderBatch {
             return Err(SnapshotRefusal::terms_drift_quarantined(
                 Some("1.02".into()),
                 "WONDER revisions require unchanged confirmed terms",
+            ));
+        }
+        if self.metadata.population_vintage != previous.metadata.population_vintage {
+            return Err(special_refusal(
+                726,
+                "WONDER revisions require identical population vintages",
             ));
         }
         if self.query_support_digest.is_none()
@@ -892,6 +903,38 @@ mod tests {
             260
         );
     }
+    #[test]
+    fn revisions_require_matching_population_vintages_even_for_identical_rows() {
+        let raw = format!(
+            "{HEADER}{}---\nQuery Parameters:\nGroup By: County; Month\nAll Causes\n",
+            row("01001", "12", "Unreliable")
+        );
+        let previous = parse_export(raw.as_bytes(), metadata(), COUNTIES, TERMS).unwrap();
+        let mut next_metadata = metadata();
+        next_metadata.data_vintage = CivilDate::new(2026, 12, 1).unwrap();
+        let unchanged =
+            parse_export(raw.as_bytes(), next_metadata.clone(), COUNTIES, TERMS).unwrap();
+        let key = (String::from("01001"), String::from("2026-01"));
+        assert_eq!(
+            unchanged.revisions_from(&previous).unwrap()[&key],
+            Revision::ObservedDelta(0)
+        );
+
+        next_metadata.population_vintage = "synthetic-pop-2026".into();
+        let changed = parse_export(raw.as_bytes(), next_metadata, COUNTIES, TERMS).unwrap();
+        assert_eq!(changed.rows(), previous.rows());
+        let error = changed.revisions_from(&previous).unwrap_err();
+        assert_eq!(
+            (error.code_num, error.name, error.exit_code),
+            (726, "ExposureVintageMismatch", 3)
+        );
+        assert_eq!(error.code, "FDCARE-REF-726");
+        assert_eq!(error.fix, "`fdcare demand show --geo G`");
+        assert_eq!(previous.metadata.population_vintage, "synthetic-pop-2025");
+        assert_eq!(changed.metadata.population_vintage, "synthetic-pop-2026");
+        assert!(!error.detail.contains("synthetic-pop"));
+    }
+
     #[test]
     fn metadata_requires_vintages_edition_and_valid_pins() {
         let config = format!(

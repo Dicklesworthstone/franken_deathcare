@@ -333,8 +333,9 @@ the actual capture time, row count and `witnessed = false`. It does not emit raw
 a summary followed by sorted county/month records. Two exact observed death counts produce a signed decimal
 delta: `12 → 11` produces `-1`. Protected or missing observations emit only `protected_or_missing`; newly
 published and no-longer-published rows keep distinct typed states. No protected count is recovered or subtracted.
-Revision comparison requires increasing data vintages and capture times, unchanged basis, edition, county and
-terms support, and matching nonempty publisher query context. Explicitly changed support can be captured as a
+Revision comparison requires increasing data vintages and capture times, unchanged basis, edition, population
+vintage, county and terms support, and matching nonempty publisher query context. Changed population provenance
+refuses `726 ExposureVintageMismatch` (exit 3), including captures with identical county/month rows. Explicitly changed support can be captured as a
 new observation, but incompatible captures cannot be differenced.
 
 The Rust surface is `mortality_capture::{CaptureDeclarations, WonderCaptureInput, MortalityCaptureReceipt,
