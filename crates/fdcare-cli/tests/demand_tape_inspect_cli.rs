@@ -21,7 +21,7 @@ use fdcare_ledger::ledger::{AppendRequest, CellId, CellMacKey, LedgerWriter, Noo
 use fdcare_ledger::tape::{LaneId, LaneState, SnapshotId, TapeEntry, TapeEntryId};
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
 use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
-use fdcare_world::demand::DemandSource;
+use fdcare_world::demand::{DemandArchive, DemandSource};
 
 const WORLD: &str = "sim:W-demand-tape-inspect";
 const TENANT: &str = "demand-tape-reader";
@@ -208,6 +208,116 @@ fn current() -> Fixture {
         Capture::new(Occurrence, "occurrence", 150, &[("month-a", "US-TX", "50000000,observed")]),
         Capture::new(Residence, "v2", 200, &[("month-a", "US-TX", "11000000,observed"), ("month-b", "US-TX", "0,observed")]),
     ])
+}
+
+const SELECTOR: &str = "FDCARE_DEMAND_CONFIG";
+const READS: [(&str, &[&str]); 3] = [
+    ("lanes", &[]),
+    ("vintage list", &["--source", "wonder-provisional-residence"]),
+    ("show", &["--geo", "US-TX", "--basis", "Residence"]),
+];
+
+// Present a second genuine aggregate capture alongside the authenticated Tape.
+// The same query must resolve to different evidence and a different count.
+fn alternative_archive(root: &Path) -> (PathBuf, Digest32) {
+    let capture = Capture::new(DemandSource::WonderProvisionalResidence, "archive-only", 300,
+        &[("month-a", "US-TX", "37000000,observed")]);
+    let manifest = capture.bytes();
+    let pin = Digest32::blake3(&manifest);
+    let mut archive = DemandArchive::new();
+    archive.import_aggregate(pin, &manifest, &capture.content, &capture.terms).unwrap();
+    let digest = archive.replay_digest();
+    let captures = root.join("captures");
+    fs::create_dir_all(captures.join("manifests")).unwrap();
+    fs::create_dir_all(captures.join("objects")).unwrap();
+    fs::write(captures.join(format!("manifests/{pin}.jsonl")), manifest).unwrap();
+    for bytes in [&capture.content, &capture.terms] {
+        fs::write(captures.join("objects").join(Digest32::blake3(bytes).to_hex()), bytes).unwrap();
+    }
+    let config = root.join("alternative.toml");
+    fs::write(&config, format!(
+        "schema = \"fdcare.demand-read/1\"\nworld = \"{WORLD}\"\ningest_root = \"{}\"\narchive_digest = \"{digest}\"\nmanifests = [\"{pin}\"]\n",
+        captures.display(),
+    )).unwrap();
+    (config, digest)
+}
+
+#[test]
+fn only_absence_selects_tape_and_continuations_cannot_switch_to_an_archive() {
+    let fixture = current();
+    let (path, digest) = alternative_archive(&fixture.root);
+    let before = fingerprint(&fixture.root);
+    for (verb, args) in READS {
+        let (output, tape) = fixture.call(verb, args);
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(text(demand(&tape), "source_mode"), "authenticated_tape");
+        assert_eq!(rows(&tape).len(), 2);
+        let (output, archive) = verified(fixture.command(verb, args).env(SELECTOR, &path)
+            .env("FDCARE_STORE_ROOT", fixture.root.join("no-ledger")).output().unwrap());
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(text(demand(&archive), "source_mode"), "pinned_archive");
+        assert_eq!(text(demand(&archive), "archive_digest"), digest.to_hex());
+        assert!(archive.anchor().heads.is_empty());
+        assert_eq!(rows(&archive).len(), 1);
+        if verb == "show" {
+            assert_eq!(count(&tape, &rows(&tape)[0]), 11);
+            let id = text(object(&rows(&archive)[0]), "claim_ref");
+            let claim = archive.claims().iter().find(|c| c.id == id).unwrap();
+            assert_eq!(claim.unit, "count:deaths");
+            let EnvelopeClaimRepr::Interval { lo, hi, kind } = &claim.repr else { panic!("untyped archive count") };
+            assert_eq!((*lo, *hi, kind.as_str()), (Some(37.0), Some(37.0), "Enclosure"));
+        }
+        let mut page = args.to_vec();
+        page.extend(["--limit", "1"]);
+        let (_, first) = fixture.call(verb, &page);
+        page.extend(["--cursor", next(&first).unwrap()]);
+        assert_eq!(fixture.call(verb, &page).0.status.code(), Some(0));
+        for selector in [path.as_os_str(), std::ffi::OsStr::new("")] {
+            let (out, rejected) = verified(fixture.command(verb, &page).env(SELECTOR, selector).output().unwrap());
+            refusal(&out, &rejected, 346);
+            assert!(rejected.data().get("demand").is_none());
+        }
+    }
+    assert_eq!(before, fingerprint(&fixture.root));
+}
+
+#[test]
+fn malformed_explicit_sources_refuse_before_store_access_for_every_inspection() {
+    use std::ffi::OsString;
+    let fixture = current();
+    let bad = fixture.root.join("bad-profile.toml");
+    fs::write(&bad, "schema = \"private-sentinel/1\"\n").unwrap();
+    let mut cases: Vec<(OsString, u16, i32)> = vec![
+        ("".into(), 346, 2), (" \t\n".into(), 346, 2), ("relative".into(), 346, 2),
+        (fixture.root.join("missing.toml").into_os_string(), 250, 3),
+        (bad.into_os_string(), 251, 8),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        cases.push((OsString::from_vec(b"/private-sentinel-\xff".to_vec()), 346, 2));
+    }
+    let before = fingerprint(&fixture.root);
+    for (verb, args) in READS {
+        for (value, code, exit) in &cases {
+            let (output, envelope) = verified(fixture.command(verb, args).env(SELECTOR, value).output().unwrap());
+            refusal(&output, &envelope, *code);
+            assert_eq!(output.status.code(), Some(*exit));
+            assert!(envelope.data().get("demand").is_none());
+            assert!(envelope.claims().is_empty());
+            assert_eq!(envelope.anchor().heads.len(), 1);
+            assert_eq!(envelope.anchor().heads[0].cell, "CELL-REG");
+            for bytes in [&output.stdout, &output.stderr] {
+                assert!(!String::from_utf8_lossy(bytes).contains("private-sentinel"));
+            }
+            // A broken ledger would independently refuse. It must be irrelevant here.
+            let broken = fixture.command(verb, args).env(SELECTOR, value)
+                .env("FDCARE_STORE_KEYS", fixture.root.join("missing.keys")).output().unwrap();
+            assert_eq!(output.stdout, broken.stdout);
+            assert_eq!(output.status.code(), broken.status.code());
+        }
+    }
+    assert_eq!(before, fingerprint(&fixture.root));
 }
 
 #[test]

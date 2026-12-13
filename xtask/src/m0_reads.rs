@@ -172,9 +172,19 @@ pub(crate) fn invoke(
     binary: &Path,
     argv: &[String],
 ) -> Result<(i32, String, String), String> {
+    invoke_with_selector(root, binary, argv, None)
+}
+
+fn invoke_with_selector(
+    root: &Path,
+    binary: &Path,
+    argv: &[String],
+    selector: Option<&str>,
+) -> Result<(i32, String, String), String> {
     let resolved_fdcare = validate_fdcare_bin(binary)?;
     let dir = root.join(DIR);
-    let output = Command::new(&resolved_fdcare)
+    let mut command = Command::new(&resolved_fdcare);
+    command
         .env_clear()
         .current_dir(root)
         .args(argv)
@@ -185,9 +195,11 @@ pub(crate) fn invoke(
         .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", root.join(TRACE_LOG))
-        .env("SOURCE_DATE_EPOCH", EPOCH)
-        .output()
-        .map_err(err)?;
+        .env("SOURCE_DATE_EPOCH", EPOCH);
+    if let Some(value) = selector {
+        command.env("FDCARE_DEMAND_CONFIG", value);
+    }
+    let output = command.output().map_err(err)?;
     Ok((
         output.status.code().unwrap_or(5),
         String::from_utf8(output.stdout).map_err(err)?,
@@ -271,6 +283,36 @@ fn run_phase(
     phase: &str,
     fdcare_bin: Option<&Path>,
 ) -> Result<(i32, String, String), String> {
+    if let Some(case) = phase.strip_prefix("demand-") {
+        let binary = fdcare_bin.ok_or("demand inspection requires FDCARE_BIN")?;
+        let (selector, command) = case.split_once('-').ok_or("missing inspection command")?;
+        let value = match selector {
+            "unset" => None,
+            "empty" => Some(""),
+            "blank" => Some(" \t"),
+            "relative" => Some("relative.toml"),
+            _ => return Err("unknown demand selector".into()),
+        };
+        let args = match command {
+            "lanes" => vec!["demand", "lanes"],
+            "vintages" => vec!["demand", "vintage", "list", "--source", "wonder-provisional-residence"],
+            "show" => vec!["demand", "show", "--geo", "US-TX", "--basis", "Residence"],
+            _ => return Err("unknown demand inspection".into()),
+        };
+        let argv = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let result = invoke_with_selector(root, binary, &argv, value)?;
+        let before = fs::read_to_string(root.join(DIR).join("partition-baseline.txt")).map_err(err)?;
+        if before != partition_digest(root)? {
+            return Err("demand inspection changed partition bytes".into());
+        }
+        if case == "unset-lanes" {
+            let build = Digest32::blake3(&fs::read(validate_fdcare_bin(binary)?).map_err(err)?);
+            // The harness retains relative evidence paths across sandbox teardown.
+            fs::write(root.join(DIR).join(format!("demand-{build}-{before}.txt")),
+                format!("fdcare={build}\npartition={before}\n")).map_err(err)?;
+        }
+        return Ok(result);
+    }
     let ids = read_ids(root)?;
     let argv = match fdcare_argv(phase, &ids) {
         Some(argv) => argv,

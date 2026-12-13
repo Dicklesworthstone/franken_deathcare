@@ -724,8 +724,10 @@ archive digest documented under [demand revisions](#m0-demand-revisions-bd-045-d
 Original Canadian captures use the separately described
 [`fdcare.native-statcan-read/1` profile](#original-native-statcan-captures), which preserves
 their source support and does not accept a Residence/Occurrence basis.
-No additional data import is needed. An empty or invalid explicit configuration
-refuses; it does not fall back to Tape. Explicit ledger endpoint selection with
+No additional data import is needed. Empty, whitespace-only, non-Unicode and
+relative selectors refuse with 346. Missing files retain 250 and unknown profiles
+retain 251. No invalid selector permits fallback to Tape, including on a cursor
+continuation. Explicit ledger endpoint selection with
 `--from tape:... --to tape:...` remains a revisions operation. Configured archive
 reads require no ledger head and emit an empty anchor with Unknown
 freshness. The existing M0 world-binding gates still apply; Real refuses 325.

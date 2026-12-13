@@ -118,7 +118,17 @@ struct CliEnv {
 
 impl CliEnv {
     fn from_process_env() -> Self {
+        Self::from_lookup(|key| env::var_os(key))
+    }
+
+    fn from_lookup(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let mut vars = BTreeMap::new();
+        // Only absence selects Tape. A non-Unicode selector is an explicit
+        // invalid archive, just like the empty path. Never lossily convert it
+        // into a different, potentially readable pathname.
+        if let Some(raw) = lookup("FDCARE_DEMAND_CONFIG") {
+            vars.insert("FDCARE_DEMAND_CONFIG".to_owned(), raw.into_string().unwrap_or_default());
+        }
         for key in ANCHOR_CREDENTIAL_ENV_VARS.iter().copied().chain([
             "FDCARE_ANCHOR_REMOTE",
             "FDCARE_STORE_ROOT",
@@ -128,7 +138,6 @@ impl CliEnv {
             "FDCARE_ATLAS_MANIFEST",
             "FDCARE_ATLAS_VINTAGE",
             "FDCARE_ATLAS_SOURCES",
-            "FDCARE_DEMAND_CONFIG",
             "FDCARE_LAW_SNAPSHOT_ROOT",
             "FDCARE_TENANT",
             "FDCARE_WORLD_ID",
@@ -145,7 +154,7 @@ impl CliEnv {
             "LC_ALL",
             "SOURCE_DATE_EPOCH",
         ]) {
-            if let Ok(val) = env::var(key)
+            if let Some(val) = lookup(key).and_then(|raw| raw.into_string().ok())
                 && (!val.trim().is_empty()
                     || matches!(
                         key,
@@ -2521,6 +2530,35 @@ mod tests {
     use fdcare_claim::envelope::{Envelope, VerifyOptions};
     use fdcare_cli::robot_docs::ROBOT_DOCS_TOPICS;
     use fdcare_cli::verbs::verify_help_budget_and_footer;
+
+    #[test]
+    fn demand_selector_preserves_presence_and_exact_path_without_changing_other_keys() {
+        const KEY: &str = "FDCARE_DEMAND_CONFIG";
+        assert_eq!(CliEnv::from_lookup(|_| None).get(KEY), None);
+        for raw in ["", " \t", "relative", "/archive/with spaces "] {
+            let env = CliEnv::from_lookup(|key| match key {
+                KEY => Some(raw.into()),
+                "FDCARE_TENANT" => Some(" ".into()),
+                _ => None,
+            });
+            assert_eq!(env.get(KEY), Some(raw));
+            assert_eq!(env.get("FDCARE_TENANT"), None);
+            if !raw.starts_with('/') {
+                assert_eq!(demand_source::profile(&env).unwrap_err().0, 346);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_unicode_demand_selector_cannot_become_absent_or_a_lossy_path() {
+        use std::os::unix::ffi::OsStringExt;
+        let env = CliEnv::from_lookup(|key| {
+            (key == "FDCARE_DEMAND_CONFIG").then(|| std::ffi::OsString::from_vec(b"/x\xff".to_vec()))
+        });
+        assert_eq!(env.get("FDCARE_DEMAND_CONFIG"), Some(""));
+        assert_eq!(demand_source::profile(&env).unwrap_err().0, 346);
+    }
 
     fn run(args: &[&str]) -> CliResult {
         let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();

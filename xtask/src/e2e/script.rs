@@ -6332,6 +6332,46 @@ pub fn wp37_m0_e2e_script() -> Script {
     }
 }
 
+// The week-one lab Tape has entries but deliberately lacks source documents.
+// Only the absent selector may reach that independent 235. The binary's
+// demand_tape_inspect_cli tests also compare two fully populated sources.
+fn demand_source_selection_script() -> Script {
+    let step = |phase: &str, expect: Expect| Step::new(
+        phase, vec!["xtask".into(), "m0-reads-fixture".into(), phase.into()], expect,
+    );
+    let head = || Expect::ok().with_json_path("/verb", JsonValue::str("ledger head"))
+        .expect("ledger head pointer");
+    let mut steps = vec![
+        step("seed", Expect::ok().with_json_path("/world", JsonValue::str(crate::m0_reads::WORLD))
+            .expect("seed world pointer")),
+        step("head-baseline", head()),
+    ];
+    for (case, code, exit) in [
+        ("unset", 235, 8), ("empty", 346, 2), ("blank", 346, 2), ("relative", 346, 2),
+    ] {
+        for (command, verb) in [
+            ("lanes", "demand lanes"), ("vintages", "demand vintage list"), ("show", "demand show"),
+        ] {
+            let expect = Expect::ok().with_exit(exit)
+                .with_refusal(RefusalCode::from_u16(code))
+                .with_json_path("/verb", JsonValue::str(verb)).expect("verb pointer")
+                .with_evidence(PathPat::Exact(crate::m0_reads::TRACE_LOG.to_owned()))
+                .with_evidence(PathPat::Glob("m0-reads/demand-*-*.txt".into()));
+            steps.push(step(&format!("demand-{case}-{command}"), expect));
+        }
+    }
+    steps.push(step("head-after", head()));
+    Script {
+        name: "demand-source-selection".into(),
+        description: "Only absent archive selectors may reach the ledger. Check all inspection verbs and unchanged partition bytes.".into(),
+        world_id: "sim-demand-source-001".into(),
+        seed: 97,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -6341,6 +6381,7 @@ pub fn registered_scripts() -> Vec<Script> {
         check_envelopes_e2e_script(),
         check_features_e2e_script(),
         cli_parity_e2e_script(),
+        demand_source_selection_script(),
         doctor_law_e2e_script(),
         firewall_arm_a_e2e_script(),
         firewall_arms_bcd_e2e_script(),
