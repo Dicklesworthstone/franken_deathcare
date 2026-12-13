@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fdcare_claim::envelope::{Envelope, JsonObject, VerifyOptions};
+use fdcare_claim::envelope::{Envelope, JsonObject, VerifyOptions, parse_dc_instant_rfc3339};
 use fdcare_core::ids::{Digest32, MeasurandId, Sha256, TenantId, WorldKind};
 use fdcare_core::rights::vintage::ADAPTER_ID;
 use fdcare_core::time::DcInstant;
@@ -94,6 +94,23 @@ fn call(dir: &Path, plan: &str, question: &str, extra: &[&str], exit: i32) -> En
     )
     .unwrap();
     assert_eq!(raw, format!("{}\n", envelope.to_canonical_json()));
+    if exit == 0 {
+        let registration = info(&envelope);
+        if let Some(time) = registration.get("registered_at_us") {
+            let at = parse_dc_instant_rfc3339(
+                envelope.anchor().as_of.as_deref().unwrap(),
+                "registration",
+            )
+            .unwrap();
+            assert_eq!(
+                at.as_micros(),
+                time.as_str().unwrap().parse::<i64>().unwrap()
+            );
+        }
+        if extra.contains(&"--dry-run") || registration.get("frozen_forecast_id").is_some() {
+            assert!(envelope.next_actions().is_empty());
+        }
+    }
     envelope
 }
 
@@ -221,6 +238,20 @@ fn operator_slot_registers_once_across_processes_with_frozen_cutoffs_and_baselin
     call(&dir, &base, &q, &[], 0);
     fs::write(dir.join("dist.json"), r#"{"probs_ppm":[600000,400000]}"#).unwrap();
     let committed = call(&dir, &candidate, &q, &[], 0);
+    let id = info(&committed)
+        .get("forecast_id")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let action = &committed
+        .next_actions()
+        .first()
+        .expect("primary score action")
+        .command;
+    assert_eq!(action.program, "fdcare");
+    assert_eq!(action.verb, "forecast score");
+    assert_eq!(action.argv, [id, "--world", "sim:W-registration", "--json"]);
+    call(&dir, &candidate, &q, &["--dry-run"], 0);
     assert_eq!(
         info(&committed)
             .get("eligible_at_registration")

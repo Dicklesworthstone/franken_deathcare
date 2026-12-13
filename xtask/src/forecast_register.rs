@@ -18,6 +18,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use fdcare_claim::envelope::{
+    Envelope, JsonValue as Field, VerifyOptions, parse_dc_instant_rfc3339,
+};
 use fdcare_core::ids::Digest32;
 use fdcare_core::registry::{TomlValue, parse_toml};
 
@@ -27,9 +30,9 @@ const DIR: &str = "forecast-register";
 const WORLD: &str = "sim:W-fcst-e2e";
 const TENANT: &str = "operator-fcst";
 /// Fresh clock (`T0 + 40_000s`, well inside 45-day max age).
-const FRESH_EPOCH: &str = "8640000";
+const FRESH_EPOCH: Option<&str> = Some("8640000");
 /// Stale clock (`T0 + 10_000_000s` ≈ 115.7 days, past 45-day max age).
-const STALE_EPOCH: &str = "18600000";
+const STALE_EPOCH: Option<&str> = Some("18600000");
 
 const USAGE: &str = "Usage: xtask forecast-register-fixture <seed|hist-retry-1|hist-retry-2|late-221|no-baseline-222|low-mass-228|live-idempotent|pooled-score-226|score-fresh|tape-show-live|tape-status-stale|score-stale-234|key-show-and-audit>\n";
 
@@ -69,7 +72,7 @@ fn invoke_fdcare(
     root: &Path,
     fdcare_bin: &Path,
     argv: &[&str],
-    epoch: &str,
+    epoch: Option<&str>,
 ) -> Result<(i32, String, String), String> {
     let resolved_fdcare = crate::m0_reads::validate_fdcare_bin(fdcare_bin)?;
     let dir = root.join(DIR);
@@ -77,14 +80,14 @@ fn invoke_fdcare(
         .env_clear()
         .current_dir(root)
         .args(argv)
-        .arg("--json")
+        .args((!argv.contains(&"--json")).then_some("--json"))
         .env("FDCARE_WORLD", WORLD)
         .env("FDCARE_WORLD_CATALOG", dir.join("catalog.toml"))
         .env("FDCARE_STORE_ROOT", dir.join("ledger"))
         .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", dir.join("fdcare-trace.jsonl"))
-        .env("SOURCE_DATE_EPOCH", epoch)
+        .envs(epoch.map(|value| ("SOURCE_DATE_EPOCH", value)))
         .output()
         .map_err(err)?;
     Ok((
@@ -150,7 +153,11 @@ fn register_call(
     )
 }
 
-fn run_live_idempotent(root: &Path, fdcare_bin: &Path, fx: &Fixtures) -> Result<(i32, String, String), String> {
+fn run_live_idempotent(
+    root: &Path,
+    fdcare_bin: &Path,
+    fx: &Fixtures,
+) -> Result<(i32, String, String), String> {
     let (c_base, o_base, e_base) = register_call(
         root,
         fdcare_bin,
@@ -159,7 +166,9 @@ fn run_live_idempotent(root: &Path, fdcare_bin: &Path, fx: &Fixtures) -> Result<
         "dist_ok.json",
     )?;
     if c_base != 0 {
-        return Err(format!("live baseline register failed ({c_base}): {o_base} {e_base}"));
+        return Err(format!(
+            "live baseline register failed ({c_base}): {o_base} {e_base}"
+        ));
     }
 
     let (c1, o1, e1) = register_call(
@@ -184,47 +193,102 @@ fn run_live_idempotent(root: &Path, fdcare_bin: &Path, fx: &Fixtures) -> Result<
     }
 
     let byte_identical = o1 == o2;
-    let v1 = parse_json(o1.trim()).map_err(|e| e.to_string())?;
-    let v2 = parse_json(o2.trim()).map_err(|e| e.to_string())?;
-    let reg1 = v1
-        .as_object()
-        .and_then(|o| o.get("data"))
-        .and_then(JsonValue::as_object)
-        .and_then(|o| o.get("registration"))
-        .and_then(JsonValue::as_object)
+    let verify = VerifyOptions {
+        require_certificate: true,
+        ..Default::default()
+    };
+    let registered = Envelope::decode_and_verify(o1.trim(), &verify).map_err(err)?;
+    let retry = Envelope::decode_and_verify(o2.trim(), &verify).map_err(err)?;
+    let reg1 = registered
+        .data()
+        .get("registration")
+        .and_then(Field::as_object)
         .ok_or("missing data.registration in #1")?;
-    let reg2 = v2
-        .as_object()
-        .and_then(|o| o.get("data"))
-        .and_then(JsonValue::as_object)
-        .and_then(|o| o.get("registration"))
-        .and_then(JsonValue::as_object)
+    let reg2 = retry
+        .data()
+        .get("registration")
+        .and_then(Field::as_object)
         .ok_or("missing data.registration in #2")?;
 
-    let same_id = reg1.get("forecast_id") == reg2.get("forecast_id") && reg1.get("forecast_id").is_some();
-    let same_digest =
-        reg1.get("record_digest") == reg2.get("record_digest") && reg1.get("record_digest").is_some();
+    let same_id =
+        reg1.get("forecast_id") == reg2.get("forecast_id") && reg1.get("forecast_id").is_some();
+    let same_digest = reg1.get("record_digest") == reg2.get("record_digest")
+        && reg1.get("record_digest").is_some();
     let eligible = reg1
         .get("eligible_at_registration")
-        .and_then(JsonValue::as_bool)
+        .and_then(Field::as_bool)
         == Some(true);
 
-    let (cl, ol, el) = invoke_fdcare(root, fdcare_bin, &["forecast", "ledger"], FRESH_EPOCH)?;
+    // Live registrations ignore the fixture epoch. A read at that epoch would
+    // predate the committed primary and must fail the evidence-time guard.
+    let id = reg1
+        .get("forecast_id")
+        .and_then(Field::as_str)
+        .ok_or("missing forecast ID")?;
+    let time = reg1
+        .get("registered_at_us")
+        .and_then(Field::as_str)
+        .ok_or("missing registration time")?
+        .parse::<i64>()
+        .map_err(err)?;
+    let at = registered
+        .anchor()
+        .as_of
+        .as_deref()
+        .ok_or("missing registration clock")?;
+    if parse_dc_instant_rfc3339(at, "registration")
+        .map_err(err)?
+        .as_micros()
+        != time
+    {
+        return Err("registration anchor differs from committed time".into());
+    }
+    let cmd = &registered
+        .next_actions()
+        .first()
+        .ok_or("missing score action")?
+        .command;
+    if cmd.program != "fdcare"
+        || cmd.verb != "forecast score"
+        || cmd.argv != [id, "--world", WORLD, "--json"]
+    {
+        return Err("unexpected primary score command".into());
+    }
+    let args: Vec<_> = cmd
+        .verb
+        .split_whitespace()
+        .chain(cmd.argv.iter().map(String::as_str))
+        .collect();
+    let (exit, stdout, stderr) = invoke_fdcare(root, fdcare_bin, &args, None)?;
+    let score = Envelope::decode_and_verify(stdout.trim(), &verify).map_err(err)?;
+    if exit != 4
+        || score.verb() != "forecast score"
+        || !score.claims().is_empty()
+        || score.data().get("score_status").and_then(Field::as_str) != Some("pending")
+        || score.data().get("forecast_id").and_then(Field::as_str) != Some(id)
+    {
+        return Err(format!(
+            "unexpected primary score ({exit}): {stdout} {stderr}"
+        ));
+    }
+    let (cl, ol, el) = invoke_fdcare(root, fdcare_bin, &["forecast", "ledger"], None)?;
     if cl != 0 {
         return Err(format!("forecast ledger read failed ({cl}): {ol} {el}"));
     }
-    let vl = parse_json(ol.trim()).map_err(|e| e.to_string())?;
-    let ledger_count = vl
-        .as_object()
-        .and_then(|o| o.get("data"))
-        .and_then(JsonValue::as_object)
-        .and_then(|o| o.get("registrations"))
-        .and_then(JsonValue::as_array)
-        .map_or(0, <[JsonValue]>::len);
+    let ledger = Envelope::decode_and_verify(ol.trim(), &verify).map_err(err)?;
+    if ledger.anchor().heads != score.anchor().heads {
+        return Err("the score and ledger reads disagree on the committed heads".into());
+    }
+    let ledger_count = ledger
+        .data()
+        .get("registrations")
+        .and_then(Field::as_array)
+        .ok_or("missing ledger registrations")?
+        .len();
 
     let ok = byte_identical && same_id && same_digest && eligible && ledger_count == 3;
     let summary = format!(
-        "{{\"ok\":{ok},\"phase\":\"live-idempotent\",\"byte_identical\":{byte_identical},\"same_forecast_id\":{same_id},\"same_record_digest\":{same_digest},\"eligible\":{eligible},\"ledger_entries\":{ledger_count}}}\n"
+        "{{\"ok\":{ok},\"phase\":\"live-idempotent\",\"byte_identical\":{byte_identical},\"same_forecast_id\":{same_id},\"same_record_digest\":{same_digest},\"eligible\":{eligible},\"ledger_entries\":{ledger_count},\"score_exit\":{exit}}}\n"
     );
     Ok((if ok { 0 } else { 8 }, summary, String::new()))
 }
@@ -554,6 +618,7 @@ pub fn e2e_script() -> Script {
                         ("/byte_identical", t.clone()),
                         ("/same_forecast_id", t.clone()),
                         ("/same_record_digest", t.clone()),
+                        ("/score_exit", JsonValue::Int(4)),
                         ("/ledger_entries", JsonValue::Int(3)),
                     ],
                 ),

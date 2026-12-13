@@ -14,7 +14,7 @@ use fdcare_claim::envelope::{DEFAULT_PAGE_LIMIT, ListPage, MAX_PAGE_LIMIT};
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::ledger::{CellId, LedgerReader, NoopTraceSink};
 use fdcare_ledger::tape::{
-    CommittedTapeEntry, LaneState, Section10Lane, StalenessMonitor, TapeRegistry,
+    CommittedTapeEntry, LaneState, Section10Lane, StalenessMonitor, TapeEntryId, TapeRegistry,
 };
 
 fn string(value: impl ToString) -> JsonValue {
@@ -101,6 +101,42 @@ fn inspect_history(
     }
     documented.retain(|source| !incomplete.contains(*source));
     Ok(documented)
+}
+
+fn rights_action(id: TapeEntryId, world: &str) -> NextAction {
+    NextAction {
+        command: fdcare_cmd(
+            "data rights show",
+            vec![
+                "--artifact".into(),
+                id.to_string(),
+                "--world".into(),
+                world.into(),
+                "--json".into(),
+            ],
+        ),
+        why: "verify the retained documents and rights of this displayed capture".into(),
+        requires: "same world and provisioned tenant ledger".into(),
+    }
+}
+
+/// A score can reference legacy metadata. Only offer the additional read if
+/// the same source history would support the link from tape show.
+pub(super) fn score_rights_action(
+    tape: &TapeRegistry,
+    id: TapeEntryId,
+    now: DcInstant,
+    world: &str,
+) -> Option<NextAction> {
+    let entry = &tape.get_entry(id)?.entry;
+    let lane = Section10Lane::from_slug(entry.lane.as_str())?;
+    if !tape.has_source_documents(id) {
+        return None;
+    }
+    let documented = inspect_history(tape, &[lane], None, now).ok()?;
+    documented
+        .contains(lane.source_slug())
+        .then(|| rights_action(id, world))
 }
 
 pub(super) fn read(
@@ -357,11 +393,7 @@ pub(super) fn read(
             }
         }
         if let Some(id) = rights_entry {
-            let rights = action(
-                "data rights show",
-                vec!["--artifact".into(), id.to_string()],
-                "verify the retained documents and rights of this displayed capture",
-            );
+            let rights = rights_action(id, &parsed.world_id);
             text.push_str(&format!(
                 "Inspect rights with {}\n",
                 rights.command.render_display()

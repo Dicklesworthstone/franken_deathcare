@@ -5,6 +5,7 @@ mod source;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use fdcare_claim::envelope::format_dc_instant_rfc3339;
 use fdcare_core::ids::{ForecastId, WorldKind};
 use fdcare_core::time::{DcInstant, TimestampRoundingRole};
 use fdcare_ledger::forecast::ForecastRegistry;
@@ -18,7 +19,7 @@ use super::store_read::{ReadError, write_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
-    NextAction, ParsedArgs, VerbRow, fdcare_cmd, format_trace, format_unix_utc,
+    ParsedArgs, VerbRow, format_trace,
 };
 
 fn ledger_error(error: LedgerRefusal) -> ReadError {
@@ -174,22 +175,11 @@ pub(super) fn resolve(
                     digest: digest.to_hex(),
                 })
                 .collect(),
-            as_of: Some(format_unix_utc(now.to_secs_and_subsec_micros().0)),
+            as_of: Some(format_dc_instant_rfc3339(now)),
             freshness: AnchorFreshness::Current,
         })
         .data_extension("resolution", JsonValue::Object(data))
-        .add_next_action(NextAction {
-            command: fdcare_cmd(
-                "forecast score",
-                vec![
-                    id.as_str().into(),
-                    "--world".into(),
-                    parsed.world_id.clone(),
-                ],
-            ),
-            why: "read the proper loss derived from the immutable source outcome".into(),
-            requires: "same world and tenant partition".into(),
-        })
+        .add_next_action(super::forecast_score::score_action(&id, &parsed.world_id))
         .seal(DeterminismClass::Exact)
         .build()
         .map_err(|e| {

@@ -516,6 +516,10 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
         Some(committed[0].forecast_id.as_str())
     );
     assert_eq!(scored.claims().len(), 1);
+    assert!(
+        scored.next_actions().is_empty(),
+        "metadata-only capture must not offer a source rights read"
+    );
     assert_eq!(
         invoke_at(
             &dir,
@@ -553,6 +557,7 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
         pending.data().get("score_status").unwrap().as_str(),
         Some("pending")
     );
+    assert!(pending.next_actions().is_empty());
 
     // Due work excludes the resolved slot while retaining author and lane scope.
     let due = invoke_with_golden(
@@ -1012,6 +1017,7 @@ fn forecast_reads_respect_uncertainty_and_withhold_early_pending_void_and_restat
             Some(status)
         );
         assert!(ready.claims().is_empty());
+        assert!(ready.next_actions().is_empty());
     }
 }
 

@@ -16,9 +16,25 @@ use super::forecast_read::{filter, filter_scope, handle};
 use super::store_read::{ReadError, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass,
-    EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonValue, ParsedArgs, VerbRow,
-    WorldKind, format_trace,
+    EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonValue, NextAction,
+    ParsedArgs, VerbRow, WorldKind, fdcare_cmd, format_trace,
 };
+
+pub(super) fn score_action(id: &ForecastId, world: &str) -> NextAction {
+    NextAction {
+        command: fdcare_cmd(
+            "forecast score",
+            vec![
+                id.as_str().into(),
+                "--world".into(),
+                world.into(),
+                "--json".into(),
+            ],
+        ),
+        why: "check the registered forecast status and read its proper loss when available".into(),
+        requires: "same world and tenant partition".into(),
+    }
+}
 
 /// A missing loss on a historical, non-void resolution cannot be interpreted as zero.
 fn scored_claim(
@@ -167,8 +183,8 @@ pub(super) fn read(
     let lane = filter(parsed.forecast_arg("--lane"), "lane", &scope)?;
     // Pin both projections to the dependency-closed cut named by this response.
     // The store holds its read snapshot while the view authenticates that history.
-    let snapshot = LedgerReader::new(world.kind())
-        .snapshot_closed_anchor(&mut store, &cells, &mut NoopTraceSink)
+    let (snapshot, available_us) = LedgerReader::new(world.kind())
+        .snapshot_closed_anchor_with_availability(&mut store, &cells, &mut NoopTraceSink)
         .map_err(|e| {
             ReadError(
                 e.code(),
@@ -260,7 +276,24 @@ pub(super) fn read(
         .data_extension("score_status", JsonValue::Str(state.to_owned()));
     let text = if let Some((claim, loss)) = scored {
         builder = builder.add_claim(claim);
-        format!("{}  proper loss {loss} ppm\n", id.as_str())
+        let mut text = format!("{}  proper loss {loss} ppm\n", id.as_str());
+        // Rights inspection authenticates the entire partition at its read
+        // clock. A later unrelated record need not invalidate this score.
+        if available_us.is_none_or(|upper| upper <= i128::from(now.as_micros()))
+            && let Some(o) = outcome
+            && let Some(action) = super::tape_read::score_rights_action(
+                view.tape(),
+                o.tape_entry_id,
+                now,
+                &parsed.world_id,
+            )
+        {
+            text.push_str("Inspect rights with ");
+            text.push_str(&action.command.render_display());
+            text.push('\n');
+            builder = builder.add_next_action(action);
+        }
+        text
     } else {
         format!("{}  {state}\n", id.as_str())
     };

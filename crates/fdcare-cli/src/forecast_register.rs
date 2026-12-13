@@ -2,6 +2,7 @@
 //! forecast cell writer lease. Only the local UTC clock supplies a registration time.
 mod input;
 
+use fdcare_claim::envelope::format_dc_instant_rfc3339;
 use fdcare_core::ids::WorldKind;
 use fdcare_core::time::{DcInstant, TimestampRoundingRole};
 use fdcare_ledger::forecast::{
@@ -21,7 +22,7 @@ use super::{
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
     ParsedArgs, VerbRow,
     forecast_read::{filter_scope, handle},
-    format_trace, format_unix_utc,
+    format_trace,
     store_read::{ReadError, read_store, write_store},
 };
 
@@ -371,8 +372,7 @@ pub(super) fn register(
     if let Some(w) = writer {
         w.close(&mut store).map_err(ledger_error)?;
     }
-    let as_of = format_unix_utc(registered_at.to_secs_and_subsec_micros().0);
-    let envelope = EnvelopeBuilder::new(&row.name, EnvelopeStatus::Ok, 0)
+    let mut builder = EnvelopeBuilder::new(&row.name, EnvelopeStatus::Ok, 0)
         .world(EnvelopeWorld {
             kind: world.kind(),
             instance: world.instance().as_str().into(),
@@ -380,22 +380,31 @@ pub(super) fn register(
         })
         .anchor(EnvelopeAnchor {
             heads,
-            as_of: Some(as_of),
+            as_of: Some(format_dc_instant_rfc3339(registered_at)),
             freshness: if dry && commit.is_none() {
                 AnchorFreshness::Unknown
             } else {
                 AnchorFreshness::Current
             },
         })
-        .data_extension("registration", JsonValue::Object(data))
-        .seal(DeterminismClass::Exact)
-        .build()
-        .map_err(|e| {
-            ReadError(
-                e.code(),
-                "could not seal the forecast registration receipt".into(),
-            )
-        })?;
+        .data_extension("registration", JsonValue::Object(data));
+    // Baseline receipts are inputs to primary registration. Preserve their
+    // existing wire contract and offer the follow-up on the primary prediction.
+    if !dry
+        && record.purpose == ForecastPurpose::ProspectivePrimary
+        && let Some(receipt) = &commit
+    {
+        builder = builder.add_next_action(super::forecast_score::score_action(
+            &receipt.forecast_id,
+            &parsed.world_id,
+        ));
+    }
+    let envelope = builder.seal(DeterminismClass::Exact).build().map_err(|e| {
+        ReadError(
+            e.code(),
+            "could not seal the forecast registration receipt".into(),
+        )
+    })?;
     Ok(CliResult {
         exit_code: 0,
         stdout: if parsed.json_mode {

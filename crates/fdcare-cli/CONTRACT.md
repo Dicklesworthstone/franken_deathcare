@@ -448,7 +448,10 @@ fdcare forecast score "$forecast_id" --json
 
 The writer checks the slot and cutoff under the forecast cell lease using the
 current UTC clock. Repeating the original submission after a restart or after
-the cutoff returns the original ID and registration anchor. Changing the
+the cutoff returns the original ID and registration anchor. The anchor time
+retains the exact microseconds in `registered_at_us`. A committed primary
+receipt offers a same-world `forecast score` JSON command. Baseline receipts,
+dry runs and secondary views omit this action. Changing the
 committed primary distribution for that slot returns refusal 230. An operator may
 admit a `ProspectiveSecondaryView` template for the same author and slot. It appends
 a descriptive view, including after the cutoff, while preserving the original primary,
@@ -474,6 +477,13 @@ The scoring clock is sampled after opening the view. A requested evaluation time
 preceding the selected evidence's availability bounds returns refusal 248, even
 when the result would be pending, void or restated. At the exact bound the
 ordinary eligibility and scoring rules apply.
+
+When the source history has retained documents and the full partition is
+available at the scoring clock, a scored claim offers `data rights show` for
+its exact Tape entry. This command reads the current partition again and
+authenticates the source documents. A metadata-only capture of the same
+source suppresses the link, including across sibling lanes. A pending, void
+or restated result offers no rights action.
 
 ### Finding forecast work and source coverage
 
@@ -557,6 +567,8 @@ observation and proper score through `resolve_source_snapshot`, and commits unde
 the forecast and tape writer leases. Stale evidence, suppression, terms drift,
 mismatched vintages, and post-availability registrations retain the library's
 refusals. Retrying a completed first resolution appends no duplicate outcome.
+The resolution receipt preserves the microsecond UTC clock of the invocation
+and offers a same-world `forecast score` JSON command.
 The command never creates a witness, backdates a registration, or enables Real.
 
 ## Invariants and Guards
