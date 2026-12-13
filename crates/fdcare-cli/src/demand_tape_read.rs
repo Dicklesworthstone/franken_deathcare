@@ -27,7 +27,7 @@ use fdcare_world::demand::{
 };
 
 use super::data_status::CaptureHistory;
-use super::store_read::{ReadError, clock, read_store};
+use super::store_read::{ReadError, RetainedCursor as Cursor, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
@@ -76,19 +76,10 @@ fn entry_id(raw: &str) -> Result<TapeEntryId, ReadError> {
     Ok(TapeEntryId::from_digest(digest))
 }
 
-struct Cursor { pin: Digest32, at: DcInstant, offset: usize }
+const CURSOR_FAMILY: &str = "drev1";
 
 fn cursor(raw: &str) -> Result<Cursor, ReadError> {
-    let invalid = || ReadError::usage("invalid demand revision cursor; restart the comparison");
-    if raw.len() > 128 { return Err(invalid()); }
-    let fields: Vec<_> = raw.split(':').collect();
-    let ["drev1", pin, seconds, offset] = fields.as_slice() else { return Err(invalid()); };
-    let pin = Digest32::from_hex(pin).map_err(|_| invalid())?;
-    let seconds = seconds.parse::<i64>().map_err(|_| invalid())?;
-    let offset = offset.parse::<usize>().map_err(|_| invalid())?;
-    if pin.to_hex() != fields[1] || seconds.to_string() != fields[2]
-        || offset.to_string() != fields[3] { return Err(invalid()); }
-    Ok(Cursor { pin, at: DcInstant::from_secs(seconds).map_err(|_| invalid())?, offset })
+    Cursor::parse(CURSOR_FAMILY, raw)
 }
 
 fn field(bytes: &mut Vec<u8>, value: &str) {
@@ -251,7 +242,7 @@ fn read(
     let (anchor, available_us) = LedgerReader::new(bound.world().kind())
         .snapshot_closed_anchor_with_availability(&mut store, &cells, sink)
         .map_err(|e| ReadError(e.code(), "cannot authenticate the complete demand read anchor".into()))?;
-    let (now, _) = clock(env)?;
+    let (now, _) = precise_clock(env)?;
     let at = continuation.as_ref().map_or(now, |c| c.at);
     if at > now { return Err(ReadError::usage("the continuation cursor lies after the current read clock")); }
     if available_us.is_some_and(|upper| upper > i128::from(at.as_micros())) {
@@ -334,8 +325,8 @@ fn read(
     let pin = query_pin(anchor_ref.as_digest(), history, world_data, from_id, to_id, at,
         &parsed.world_id, store.identity().tenant().as_str());
     let offset = continuation.as_ref().map_or(0, |c| c.offset);
-    if continuation.as_ref().is_some_and(|c| c.pin != pin) || offset > comparisons.len() {
-        return Err(ReadError::usage("demand revision cursor inputs changed; restart the comparison"));
+    if continuation.as_ref().is_some_and(|c| !c.matches(pin)) || offset > comparisons.len() {
+        return Err(ReadError::usage("invalid revision cursor for this comparison, restart without --cursor"));
     }
     let policy = source_policy(&to.manifest.source_id, &to.manifest.resolver_lane)
         .map_err(|e| ReadError(e.code(), e.to_string()))?;
@@ -374,7 +365,7 @@ fn read(
     }
     let next_offset = offset + rows.len();
     let more = next_offset < comparisons.len();
-    let next = more.then(|| format!("drev1:{pin}:{}:{next_offset}", at.as_micros() / 1_000_000));
+    let next = more.then(|| Cursor::encode(CURSOR_FAMILY, pin, at, next_offset));
     let mut data = JsonObject::new();
     data.insert("source_mode", string("authenticated_tape"));
     data.insert("source", string(&from.manifest.source_id));

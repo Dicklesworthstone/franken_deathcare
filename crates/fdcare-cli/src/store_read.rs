@@ -138,6 +138,74 @@ pub(super) fn precise_clock(env: &CliEnv) -> Result<(DcInstant, String), ReadErr
     Ok((instant, format_dc_instant_rfc3339(instant)))
 }
 
+/// A retained read's query digest also identifies its claims. Bind the page
+/// position separately so changing page size never changes a claim's identity.
+/// This detects mixed continuations. Each request authenticates its own store.
+pub(super) struct RetainedCursor {
+    family: &'static str,
+    pub(super) pin: Digest32,
+    pub(super) at: DcInstant,
+    pub(super) offset: usize,
+}
+
+impl RetainedCursor {
+    fn stamp(at: DcInstant) -> String {
+        let micros = at.as_micros();
+        if micros % 1_000_000 == 0 {
+            (micros / 1_000_000).to_string()
+        } else {
+            format!("{micros}us")
+        }
+    }
+
+    fn page_pin(family: &str, query: Digest32, at: DcInstant, offset: usize) -> Digest32 {
+        let micros = at.as_micros();
+        let material = format!("fdcare.retained.page/1\0{family}\0{query}\0{micros}\0{offset}");
+        Digest32::blake3(material.as_bytes())
+    }
+
+    pub(super) fn encode(family: &str, query: Digest32, at: DcInstant, offset: usize) -> String {
+        let pin = Self::page_pin(family, query, at, offset);
+        format!("{family}:{pin}:{}:{offset}", Self::stamp(at))
+    }
+
+    pub(super) fn parse(family: &'static str, raw: &str) -> Result<Self, ReadError> {
+        let invalid =
+            || ReadError::usage("invalid continuation, restart the original read without --cursor");
+        if raw.len() > 128 {
+            return Err(invalid());
+        }
+        let fields: Vec<_> = raw.split(':').collect();
+        let [tag, digest, stamp, position] = fields.as_slice() else {
+            return Err(invalid());
+        };
+        let pin = Digest32::from_hex(digest).map_err(|_| invalid())?;
+        let at = if let Some(us) = stamp.strip_suffix("us") {
+            DcInstant::from_micros(us.parse().map_err(|_| invalid())?)
+        } else {
+            DcInstant::from_secs(stamp.parse().map_err(|_| invalid())?).map_err(|_| invalid())?
+        };
+        let offset = position.parse::<usize>().map_err(|_| invalid())?;
+        if *tag != family
+            || pin.to_hex() != *digest
+            || Self::stamp(at) != *stamp
+            || offset.to_string() != *position
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            family,
+            pin,
+            at,
+            offset,
+        })
+    }
+
+    pub(super) fn matches(&self, query: Digest32) -> bool {
+        self.pin == Self::page_pin(self.family, query, self.at, self.offset)
+    }
+}
+
 pub(super) fn handle(
     row: &VerbRow,
     rest: &[String],
@@ -315,4 +383,74 @@ fn ledger_head(
             regs.catalog.refusals_digest(),
         ),
     })
+}
+
+#[cfg(test)]
+mod retained_cursor_tests {
+    use super::*;
+
+    #[test]
+    fn observation_cursors_round_trip_signed_microseconds_and_bind_the_position() {
+        let query = Digest32::blake3(b"retained query");
+        for family in ["sources1", "tapeinspect1", "drev1"] {
+            for micros in [
+                i64::MIN,
+                -1_000_001,
+                -1_000_000,
+                -1,
+                0,
+                1,
+                1_000_000,
+                i64::MAX,
+            ] {
+                let at = DcInstant::from_micros(micros);
+                let token = RetainedCursor::encode(family, query, at, usize::MAX);
+                assert!(token.len() <= 128);
+                let parsed = RetainedCursor::parse(family, &token).unwrap();
+                assert!(parsed.matches(query));
+                assert_eq!(parsed.at, at);
+                assert_eq!(parsed.offset, usize::MAX);
+                assert!(!parsed.matches(Digest32::blake3(b"other query")));
+                assert!(RetainedCursor::parse("unrelated", &token).is_err());
+                let (prefix, _) = token.rsplit_once(':').unwrap();
+                let edited = RetainedCursor::parse(family, &format!("{prefix}:1")).unwrap();
+                assert!(!edited.matches(query));
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_time_and_family_have_one_canonical_encoding() {
+        let query = Digest32::blake3(b"retained query");
+        let token = RetainedCursor::encode("sources1", query, DcInstant::from_micros(123), 2);
+        let parsed = RetainedCursor::parse("sources1", &token).unwrap();
+        let moved = token.replace("sources1:", "drev1:");
+        assert!(
+            !RetainedCursor::parse("drev1", &moved)
+                .unwrap()
+                .matches(query)
+        );
+        let earlier = token.replace(":123us:", ":122us:");
+        assert!(
+            !RetainedCursor::parse("sources1", &earlier)
+                .unwrap()
+                .matches(query)
+        );
+        for stamp in [
+            "0us",
+            "-0",
+            "+1us",
+            "0001us",
+            "1000000us",
+            "1.2",
+            "us",
+            "9223372036854775807",
+            "9223372036854775808us",
+            "-9223372036854775809us",
+        ] {
+            let raw = format!("sources1:{}:{stamp}:2", parsed.pin);
+            assert!(RetainedCursor::parse("sources1", &raw).is_err());
+        }
+        assert!(RetainedCursor::parse("sources1", &"0".repeat(129)).is_err());
+    }
 }

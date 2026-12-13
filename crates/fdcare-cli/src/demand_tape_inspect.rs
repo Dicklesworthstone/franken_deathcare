@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use fdcare_claim::claim::{CalibrationFlag, Color};
-use fdcare_claim::envelope::{Envelope, EnvelopeClaim, EnvelopeClaimProvenance, ListPage};
+use fdcare_claim::envelope::{Envelope, EnvelopeClaim, EnvelopeClaimProvenance, ListPage, format_dc_instant_rfc3339};
 use fdcare_claim::lift::epistemic::{AssertionSource, EvidenceClass, KnowledgeState};
 use fdcare_claim::measurand::FamilyKind;
 use fdcare_core::count::CountCell;
@@ -23,12 +23,12 @@ use fdcare_world::demand::{DemandArchive, DemandCellKey, DemandCount, DemandSeri
 
 use super::data_status::CaptureHistory;
 use super::demand_tape_read::MAX_HISTORY_CAPTURES as MAX_REVISION_CAPTURES;
-use super::store_read::{ReadError, clock, read_store};
+use super::store_read::{ReadError, RetainedCursor as Cursor, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
     Locator, NextAction, ParsedArgs, RaiseContext, RefusalBasis, RefusalCode, VerbRow,
-    build_refusal_cli_result, escape_json, fdcare_cmd, format_trace, format_unix_utc,
+    build_refusal_cli_result, escape_json, fdcare_cmd, format_trace,
 };
 
 const MAX_HISTORY_ROWS: usize = 250_000;
@@ -93,17 +93,9 @@ fn query<'a>(row: &VerbRow, rest: &[String], parsed: &'a ParsedArgs) -> Result<Q
     Ok(Query { view, source, geo, cut, limit })
 }
 
-struct Cursor { pin: Digest32, observed: DcInstant, offset: usize }
+const CURSOR_FAMILY: &str = "tapeinspect1";
 fn cursor(raw: &str) -> Result<Cursor, ReadError> {
-    let invalid = || ReadError::usage("invalid Tape demand continuation; restart the read");
-    if raw.len() > 160 { return Err(invalid()); }
-    let fields: Vec<_> = raw.split(':').collect();
-    let ["tapeinspect1", pin, seconds, offset] = fields.as_slice() else { return Err(invalid()); };
-    let pin = Digest32::from_hex(pin).map_err(|_| invalid())?;
-    let seconds = seconds.parse::<i64>().map_err(|_| invalid())?;
-    let offset = offset.parse::<usize>().map_err(|_| invalid())?;
-    if pin.to_hex() != fields[1] || seconds.to_string() != fields[2] || offset.to_string() != fields[3] { return Err(invalid()); }
-    Ok(Cursor { pin, observed: DcInstant::from_secs(seconds).map_err(|_| invalid())?, offset })
+    Cursor::parse(CURSOR_FAMILY, raw)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -333,7 +325,7 @@ fn render(row: &Row<'_>, frame: &Frame<'_>) -> Result<Item, ReadError> {
 fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, ReadError> {
     let end = offset + items.len();
     let more = end < frame.total;
-    let next = more.then(|| format!("tapeinspect1:{}:{}:{end}", frame.pin, frame.observed.as_micros().div_euclid(1_000_000)));
+    let next = more.then(|| Cursor::encode(CURSOR_FAMILY, frame.pin, frame.observed, end));
     let mut builder = EnvelopeBuilder::new(&frame.row.name,
         if frame.degraded { EnvelopeStatus::Degraded } else { EnvelopeStatus::Ok }, if frame.degraded { 4 } else { 0 })
         .world(frame.world.clone()).anchor(frame.anchor.clone())
@@ -343,7 +335,7 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
             ("world_data_digest", string(frame.world_data)), ("release_policy_digest", string(Digest32::blake3(POLICY))),
             ("authenticated_captures", string(frame.history.evidence.count())), ("mortality_captures", string(frame.history.captures.len())),
             ("verified_original_bytes", string(frame.history.evidence.verified_bytes())), ("as_of", string(&frame.as_of)),
-            ("observed_at", string(format_unix_utc(frame.observed.as_micros().div_euclid(1_000_000)))),
+            ("observed_at", string(format_dc_instant_rfc3339(frame.observed))),
             ("historical", JsonValue::Bool(frame.cut < frame.observed)),
             ("query", object([
                 ("source", frame.parsed.source.as_ref().map_or(JsonValue::Null, string)),
@@ -429,8 +421,8 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     let reader = LedgerReader::new(bound.world().kind());
     let anchor = reader.snapshot_closed_anchor(&mut store, &cells, trace)
         .map_err(|error| ReadError(error.code(), "cannot authenticate the complete demand anchor".into()))?;
-    let (now, _) = clock(env)?;
-    let observed = continuation.as_ref().map_or(now, |cursor| cursor.observed);
+    let (now, _) = precise_clock(env)?;
+    let observed = continuation.as_ref().map_or(now, |cursor| cursor.at);
     let cut = query.cut.unwrap_or(observed);
     if observed > now || cut > observed { return Err(ReadError::usage("demand observation and --as-of must not be in the future")); }
     let mut record_clocks = BTreeMap::new();
@@ -453,7 +445,7 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     let world_data = *bound.descriptor().data_hash();
     let pin = query_pin(anchor_ref.as_digest(), history.archive.replay_digest(), world_data, &parsed.world_id,
         &tenant, &row.id, observed, parsed);
-    if continuation.as_ref().is_some_and(|cursor| cursor.pin != pin) { return Err(ReadError::usage("demand cursor belongs to a different Tape, verb, query, world or tenant")); }
+    if continuation.as_ref().is_some_and(|cursor| !cursor.matches(pin)) { return Err(ReadError::usage("invalid demand cursor for this query and snapshot, restart without --cursor")); }
     let mut selected = Vec::new();
     for (digest, capture) in &history.captures {
         let source = history.archive.snapshot(*digest).ok_or_else(|| ReadError(235, "authenticated mortality index is incomplete".into()))?;
@@ -500,9 +492,9 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
         world: EnvelopeWorld { kind: bound.world().kind(), instance: bound.world().instance().as_str().to_owned(), tenant: Some(tenant) },
         anchor: EnvelopeAnchor { heads: anchor.0.iter().map(|(cell, seq, digest)| AnchorHead {
             cell: cell.canonical_id().to_owned(), seq: *seq, digest: digest.to_hex(),
-        }).collect(), as_of: Some(format_unix_utc(observed.as_micros().div_euclid(1_000_000))), freshness: AnchorFreshness::Current },
+        }).collect(), as_of: Some(format_dc_instant_rfc3339(observed)), freshness: AnchorFreshness::Current },
         anchor_ref: anchor_ref.to_string(), world_data, pin, observed, cut,
-        as_of: format_unix_utc(cut.as_micros().div_euclid(1_000_000)), total: rows.len(), selected: selected_capture,
+        as_of: format_dc_instant_rfc3339(cut), total: rows.len(), selected: selected_capture,
         selection_state: if selected.is_empty() { "Missing" } else if query.view == View::Counts && rows.is_empty() { "Absent" } else { "Retained" }, degraded,
     };
     let mut items = Vec::new();

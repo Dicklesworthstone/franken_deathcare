@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use fdcare_claim::claim::{CalibrationFlag, Color};
 use fdcare_claim::envelope::{
     Envelope, EnvelopeClaim, EnvelopeClaimProvenance, EnvelopeClaimRepr, EnvelopeError,
-    ListPage, calibration_tag, parse_json_bounded,
+    ListPage, calibration_tag, format_dc_instant_rfc3339, parse_json_bounded,
 };
 use fdcare_claim::lift::epistemic::{AssertionSource, EvidenceClass, KnowledgeState};
 use fdcare_claim::measurand::FamilyKind;
@@ -32,18 +32,18 @@ use fdcare_ledger::tape::{
 };
 use fdcare_runtime::filesystem::FilesystemStore;
 
-use super::store_read::{ReadError, clock, read_store};
+use super::store_read::{ReadError, RetainedCursor as Cursor, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
     Locator, NextAction, ParsedArgs, RaiseContext, RefusalBasis, RefusalCode, VerbRow,
-    build_refusal_cli_result, escape_json, format_trace, format_unix_utc,
+    build_refusal_cli_result, escape_json, format_trace,
 };
 
 const MAX_CAPTURE_BYTES: usize = MAX_MANIFEST_BYTES + MAX_CONTENT_BYTES + MAX_TERMS_BYTES;
 const MAX_HISTORY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_CAPTURES: usize = 1024;
-const MAX_CURSOR_BYTES: usize = 128;
+const CURSOR_FAMILY: &str = "sources1";
 const POLICY: &[u8] = b"fdcare:data-status:v2\0whole-retained-tape;original-release-age;terms-conflict-artifact;metadata-only\0";
 
 fn string(value: impl ToString) -> JsonValue { JsonValue::Str(value.to_string()) }
@@ -54,20 +54,8 @@ fn object<const N: usize>(fields: [(&str, JsonValue); N]) -> JsonValue {
     JsonValue::Object(result)
 }
 
-struct Cursor { pin: Digest32, at: DcInstant, offset: usize }
-
 fn cursor(raw: &str) -> Result<Cursor, ReadError> {
-    let invalid = || ReadError::usage("invalid data status continuation; restart the original read");
-    if raw.len() > MAX_CURSOR_BYTES { return Err(invalid()); }
-    let fields: Vec<_> = raw.split(':').collect();
-    let ["sources1", pin, seconds, offset] = fields.as_slice() else { return Err(invalid()); };
-    let pin = Digest32::from_hex(pin).map_err(|_| invalid())?;
-    let seconds = seconds.parse::<i64>().map_err(|_| invalid())?;
-    let offset = offset.parse::<usize>().map_err(|_| invalid())?;
-    if pin.to_hex() != fields[1] || seconds.to_string() != fields[2] || offset.to_string() != fields[3] {
-        return Err(invalid());
-    }
-    Ok(Cursor { pin, at: DcInstant::from_secs(seconds).map_err(|_| invalid())?, offset })
+    Cursor::parse(CURSOR_FAMILY, raw)
 }
 
 struct Query<'a> {
@@ -413,7 +401,7 @@ struct Frame<'a> {
 fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, EnvelopeError> {
     let end = offset + items.len();
     let more = end < frame.total;
-    let next = more.then(|| format!("sources1:{}:{}:{end}", frame.pin, frame.at.as_micros().div_euclid(1_000_000)));
+    let next = more.then(|| Cursor::encode(CURSOR_FAMILY, frame.pin, frame.at, end));
     let mut builder = EnvelopeBuilder::new(&frame.row.name,
         if frame.degraded { EnvelopeStatus::Degraded } else { EnvelopeStatus::Ok },
         if frame.degraded { 4 } else { 0 })
@@ -425,7 +413,7 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
             ("world_data_digest", string(frame.world_data)),
             ("lane_isolation_digest", string(frame.pin)),
             ("lane_isolation_basis", string("read query binding and authenticated registered source-to-lane checks at this anchor; no lane_sink_matrix gate certificate")),
-            ("observed_at", string(format_unix_utc(frame.at.as_micros().div_euclid(1_000_000)))),
+            ("observed_at", string(format_dc_instant_rfc3339(frame.at))),
             ("registered_lane_count", string(Section10Lane::ALL.len())),
             ("authenticated_captures", string(frame.captures)),
             ("verified_original_bytes", string(frame.verified_bytes)),
@@ -519,7 +507,7 @@ fn read(
     let (anchor, available_us) = LedgerReader::new(bound.world().kind())
         .snapshot_closed_anchor_with_availability(&mut store, &cells, trace)
         .map_err(|error| ReadError(error.code(), "cannot authenticate the complete source status anchor".into()))?;
-    let (now, _) = clock(env)?;
+    let (now, _) = precise_clock(env)?;
     let at = query.cursor.as_ref().map_or(now, |cursor| cursor.at);
     if at > now { return Err(ReadError::usage("data status cursor observation time is in the future")); }
     if available_us.is_some_and(|upper| upper > i128::from(at.as_micros())) {
@@ -539,11 +527,11 @@ fn read(
     let tenant = store.identity().tenant().as_str().to_owned();
     let world_data = *bound.descriptor().data_hash();
     let pin = query_pin(anchor_ref.as_digest(), world_data, &parsed.world_id, &tenant, at, query.source, query.domain);
-    if query.cursor.as_ref().is_some_and(|cursor| cursor.pin != pin) {
-        return Err(ReadError::usage("data status continuation belongs to a different snapshot, world, tenant, query or observation time"));
+    if query.cursor.as_ref().is_some_and(|cursor| !cursor.matches(pin)) {
+        return Err(ReadError::usage("invalid data status cursor for this query and snapshot, restart without --cursor"));
     }
     let anchor_ref = anchor_ref.to_string();
-    let as_of = format_unix_utc(at.as_micros().div_euclid(1_000_000));
+    let as_of = format_dc_instant_rfc3339(at);
     let render = Render { pin, anchor_ref: &anchor_ref, world_data, world: bound.world().kind(), at, as_of: &as_of };
     let mut items = Vec::new();
     for lane in Section10Lane::ALL {
@@ -584,7 +572,7 @@ fn read(
     let envelope = finish(&frame, &items[offset..end], offset)
         .map_err(|error| ReadError(error.code(), error.to_string()))?;
     let exit = envelope.exit();
-    let mut text = format!("data status: {total} matching registered lanes; showing {offset}..{end}; observation {}\n", format_unix_utc(at.as_micros().div_euclid(1_000_000)));
+    let mut text = format!("data status: {total} matching registered lanes; showing {offset}..{end}; observation {}\n", format_dc_instant_rfc3339(at));
     for item in &items[offset..end] { text.push_str(&item.text); }
     if let Some(next) = envelope.page().and_then(|page| page.list.as_ref()).and_then(|page| page.next_cursor.as_ref()) {
         let _ = writeln!(text, "next cursor: {next}");

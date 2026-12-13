@@ -289,6 +289,12 @@ fn cursor_binds_the_pair_entire_closed_anchor_world_data_and_original_time() {
     ]);
     let (_, first) = fixture.call(0, 1, &["--limit", "1"]);
     let cursor = first.page().unwrap().list.as_ref().unwrap().next_cursor.clone().unwrap();
+    let (prefix, position) = cursor.rsplit_once(':').unwrap();
+    assert_eq!(position, "1");
+    for changed in [format!("{prefix}:0"), format!("{prefix}:2")] {
+        let (out, result) = fixture.call(0, 1, &["--cursor", &changed]);
+        refusal(&out, &result, 346);
+    }
     let (later, continued) = verified(fixture.command(0, 1, &["--limit", "1", "--cursor", &cursor])
         .env("SOURCE_DATE_EPOCH", "2000").output().unwrap());
     assert_eq!(later.status.code(), Some(0));

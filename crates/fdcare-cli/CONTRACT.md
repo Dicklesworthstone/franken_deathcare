@@ -925,8 +925,12 @@ geography-filtered reads never suggest a broader comparison. Following an action
 rechecks the current ledger, including any later suppression and terms changes.
 
 The `tapeinspect1` continuation binds the complete anchor, archive, world data, world
-identity, tenant, verb, selectors and original observation time. Filters cannot change;
-the page limit may change. Each complete row and all its claims are tried against the
+identity, tenant, verb, selectors, original observation time and next row position.
+The same position and clock checks apply to `data status` and Tape-backed
+`demand revisions`. Live observations retain microseconds. A cursor issued before
+position checks were introduced, or one with an edited position, returns 346.
+Restart without `--cursor` in that case. Keep filters unchanged across pages.
+Changing `--limit` preserves claim identities. Each complete row and all its claims are tried against the
 actual sealed 32 KiB envelope including next actions and provenance. One oversized
 row refuses 526. These reads perform no capture, import, repair or ledger write.
 Real filesystem/process regressions cover committed discovery and provenance, historical

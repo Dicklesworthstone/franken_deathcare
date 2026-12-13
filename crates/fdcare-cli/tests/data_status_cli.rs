@@ -593,6 +593,30 @@ fn complete_pages_keep_claims_rights_and_manifests_together_at_one_observation_t
 }
 
 #[test]
+fn live_status_preserves_the_exact_observation_when_resuming_on_a_later_clock() {
+    use fdcare_claim::envelope::parse_dc_instant_rfc3339;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let fixture = Fixture::new(supported_captures());
+    let micros = || i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros()).unwrap();
+    let before = micros();
+    let (_, first) = verified(fixture.command(&["--limit", "1"])
+        .env_remove("SOURCE_DATE_EPOCH").output().unwrap());
+    let after = micros();
+    let stamp = text(sources(&first), "observed_at");
+    let instant = parse_dc_instant_rfc3339(stamp, "observed_at").unwrap();
+    assert!((before..=after).contains(&instant.as_micros()));
+    let cursor = next(&first).unwrap();
+    let (_, second) = fixture.at(4_102_444_800, &["--limit", "2", "--cursor", cursor]);
+    assert_eq!(second.anchor(), first.anchor());
+    assert_eq!(second.anchor().as_of.as_deref(), Some(stamp));
+    assert_eq!(text(sources(&second), "observed_at"), stamp);
+    assert_eq!(rows(&second).len(), 2);
+    assert_eq!(second.claims().len(), 2);
+    assert!(second.claims().iter().all(|claim| claim.as_of == stamp));
+    assert_eq!(text(sources(&first), "lane_isolation_digest"), text(sources(&second), "lane_isolation_digest"));
+}
+
+#[test]
 fn continuations_reject_filter_world_data_anchor_and_time_changes() {
     let fixture = Fixture::new(supported_captures());
     let (_, initial) = fixture.call(&["--limit", "1"]);
@@ -604,6 +628,15 @@ fn continuations_reject_filter_world_data_anchor_and_time_changes() {
         refusal(&output, &envelope, 346);
     }
     let fields: Vec<_> = cursor.split(':').collect();
+    // Both offsets are inside the seven-lane list. Neither is the issued page.
+    for offset in [0, 2] {
+        let changed = format!("sources1:{}:1000:{offset}", fields[1]);
+        let (output, envelope) = fixture.call(&["--cursor", &changed]);
+        refusal(&output, &envelope, 346);
+    }
+    let old = format!("sources1:{}:1000:1", text(sources(&initial), "lane_isolation_digest"));
+    let (output, envelope) = fixture.call(&["--cursor", &old]);
+    refusal(&output, &envelope, 346);
     for changed in [format!("sources1:{}:1001:1", fields[1]), format!("sources1:{}:1000:99", fields[1])] {
         let (output, envelope) = fixture.call(&["--cursor", &changed]);
         refusal(&output, &envelope, 346);

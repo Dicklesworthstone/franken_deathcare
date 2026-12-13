@@ -682,6 +682,11 @@ fn complete_dense_pages_keep_every_claim_at_the_original_observation_time() {
 fn continuation_rejects_changed_authority_context_filters_world_data_anchor_and_time() {
     let fixture = current();
     let (_, first) = fixture.call("lanes", &["--limit", "1"]); let cursor = next(&first).unwrap().to_owned();
+    let (prefix, position) = cursor.rsplit_once(':').unwrap();
+    assert_eq!(position, "1");
+    let replay = format!("{prefix}:0");
+    let (output, envelope) = fixture.call("lanes", &["--cursor", &replay]);
+    refusal(&output, &envelope, 346);
     for args in [vec!["--cursor", cursor.as_str(), "--source", "wonder-provisional-residence"], vec!["--cursor", cursor.as_str(), "--source", "1.02"]] {
         let (output, envelope) = fixture.call("lanes", &args); refusal(&output, &envelope, 346);
     }
