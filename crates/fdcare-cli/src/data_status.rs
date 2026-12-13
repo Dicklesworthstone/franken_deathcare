@@ -508,21 +508,14 @@ fn read(
     }
     let (mut store, cells) = read_store(env, bound.world())?;
     if !cells.contains(&CellId::Tape) { return Err(ReadError(235, "CELL-TAPE is not provisioned".into())); }
-    let reader = LedgerReader::new(bound.world().kind());
-    let anchor = reader.snapshot_closed_anchor(&mut store, &cells, trace)
+    let (anchor, available_us) = LedgerReader::new(bound.world().kind())
+        .snapshot_closed_anchor_with_availability(&mut store, &cells, trace)
         .map_err(|error| ReadError(error.code(), "cannot authenticate the complete source status anchor".into()))?;
     let (now, _) = clock(env)?;
     let at = query.cursor.as_ref().map_or(now, |cursor| cursor.at);
     if at > now { return Err(ReadError::usage("data status cursor observation time is in the future")); }
-    for (cell, _, _) in &anchor.0 {
-        for record in reader.read_at_anchor(&mut store, *cell, &anchor, trace)
-            .map_err(|error| ReadError(error.code(), "cannot verify the source status observation cut".into()))?
-        {
-            let upper = i128::from(record.recorded.instant_us) + i128::from(record.recorded.evidence.offset_bound_us);
-            if upper > i128::from(at.as_micros()) {
-                return Err(ReadError(108, "observation time precedes committed source evidence".into()));
-            }
-        }
+    if available_us.is_some_and(|upper| upper > i128::from(at.as_micros())) {
+        return Err(ReadError(108, "observation time precedes committed source evidence".into()));
     }
     let tape = if anchor.hwm(CellId::Tape).is_some() {
         TapeRegistry::open_at_anchor(&mut store, bound.world().kind(), &anchor, trace)

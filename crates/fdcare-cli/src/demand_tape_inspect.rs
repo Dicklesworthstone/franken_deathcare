@@ -401,7 +401,7 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
         for record in reader.read_at_anchor(&mut store, *cell, &anchor, trace)
             .map_err(|error| ReadError(error.code(), "cannot verify demand evidence availability".into()))?
         {
-            let upper = i128::from(record.recorded.instant_us) + i128::from(record.recorded.evidence.offset_bound_us);
+            let upper = record.recorded.upper_bound_us();
             if upper > i128::from(observed.as_micros()) { return Err(ReadError(108, "observation time precedes committed demand evidence".into())); }
             record_clocks.insert((*cell, record.seq), RecordClock { upper, dependencies: record.deps });
         }

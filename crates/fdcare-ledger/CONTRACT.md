@@ -73,8 +73,13 @@
       `InMemoryFaultStore`, `LedgerWriter` (configurable rotation threshold, default `64 MiB`,
       `open_with_rotation_bytes`, `append`, `append_with_prestored_body`, `append_supersede`,
       `handover_to_next_epoch`), `handover_cell_epoch`, `verify_cell`, `recover_cell`, `LedgerReader`
-      (`snapshot_anchor`, `read_committed_records`, `read_at_anchor`), `LedgerTraceEvent`, `TraceSink`,
+      (`snapshot_anchor`, `snapshot_closed_anchor`, `snapshot_closed_anchor_with_availability`,
+      `read_committed_records`, `read_at_anchor`), `LedgerTraceEvent`, `TraceSink`,
       `LedgerRefusal`.
+      On a stable read snapshot, the availability variant returns the same dependency-closed
+      anchor and the largest `RecordTime::upper_bound_us()` over all verified committed records.
+      It adds the timestamp and unsigned uncertainty in `i128` microseconds. Empty cuts return
+      `None`. This bound applies to the complete cut and leaves individual dependency times intact.
   - `fdcare-ledger::registers`:
     - `RegisterLedgerEngine` validates typed domain events against authenticated history before committing
       them through the real `CommitSequencer`. `INV-SPACE-10` binds each `RecordInterment` one-to-one with

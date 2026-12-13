@@ -177,14 +177,17 @@ fn read(
     if bound.world().kind() == WorldKind::Real {
         return Err(ReadError(325, "Real data rights reads are closed".into()));
     }
-    let (now, _) = clock(env)?;
     let (mut store, cells) = read_store(env, bound.world())?;
     if !cells.contains(&CellId::Tape) {
         return Err(ReadError(235, "CELL-TAPE is not provisioned".into()));
     }
-    let anchor = LedgerReader::new(bound.world().kind())
-        .snapshot_closed_anchor(&mut store, &cells, trace)
+    let (anchor, available_us) = LedgerReader::new(bound.world().kind())
+        .snapshot_closed_anchor_with_availability(&mut store, &cells, trace)
         .map_err(|e| ReadError(e.code(), "cannot authenticate the complete rights read anchor".into()))?;
+    let (now, _) = clock(env)?;
+    if available_us.is_some_and(|upper| upper > i128::from(now.as_micros())) {
+        return Err(ReadError(234, "committed evidence lies after the rights read clock".into()));
+    }
     let tape = TapeRegistry::open_at_anchor(&mut store, bound.world().kind(), &anchor, trace)
         .map_err(|e| ReadError(e.code(), "cannot authenticate the rights capture history".into()))?;
     if tape.get_entry(id).is_none() {

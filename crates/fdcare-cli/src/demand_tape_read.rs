@@ -245,14 +245,18 @@ fn read(
         .map_err(|_| ReadError::usage("--limit must be an integer in 1..=1000"))?.unwrap_or(20);
     if !(1..=1000).contains(&limit) { return Err(ReadError::usage("--limit must be in 1..=1000")); }
     let continuation = parsed.cursor.as_deref().map(cursor).transpose()?;
-    let (now, _) = clock(env)?;
-    let at = continuation.as_ref().map_or(now, |c| c.at);
-    if at > now { return Err(ReadError::usage("the continuation cursor lies after the current read clock")); }
     let bound = parsed.bound_world.as_ref().ok_or_else(|| ReadError(345, "demand revisions requires a bound world".into()))?;
     let (mut store, cells) = read_store(env, bound.world())?;
     if !cells.contains(&CellId::Tape) { return Err(ReadError(235, "CELL-TAPE is not provisioned".into())); }
-    let anchor = LedgerReader::new(bound.world().kind()).snapshot_closed_anchor(&mut store, &cells, sink)
+    let (anchor, available_us) = LedgerReader::new(bound.world().kind())
+        .snapshot_closed_anchor_with_availability(&mut store, &cells, sink)
         .map_err(|e| ReadError(e.code(), "cannot authenticate the complete demand read anchor".into()))?;
+    let (now, _) = clock(env)?;
+    let at = continuation.as_ref().map_or(now, |c| c.at);
+    if at > now { return Err(ReadError::usage("the continuation cursor lies after the current read clock")); }
+    if available_us.is_some_and(|upper| upper > i128::from(at.as_micros())) {
+        return Err(ReadError(234, "committed evidence lies after the comparison clock".into()));
+    }
     let tape = TapeRegistry::open_at_anchor(&mut store, bound.world().kind(), &anchor, sink)
         .map_err(|e| ReadError(e.code(), "cannot authenticate mortality capture history".into()))?;
     let left = tape.get_entry(from_id).ok_or_else(|| ReadError(250, "--from capture is absent from the authenticated tape".into()))?;
@@ -287,7 +291,7 @@ fn read(
         row_count = row_count.checked_add(capture.observations.len())
             .filter(|n| *n <= MAX_HISTORY_ROWS)
             .ok_or_else(|| ReadError(235, "mortality history exceeds the bounded observation budget".into()))?;
-        if capture.manifest.fetched > at {
+        if capture.manifest.fetched > at || capture.manifest.release_available_lo > at {
             return Err(ReadError(234, "authenticated capture history lies after the comparison clock".into()));
         }
         let imported = archive.import_aggregate(capture.entry.entry.manifest_digest,

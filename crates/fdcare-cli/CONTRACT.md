@@ -1135,7 +1135,11 @@ cannot be combined with the explicit tape pair. Both modes share `--limit`,
 `--cursor`, `--json` and `--world`.
 
 The reader opens the provisioned filesystem store read-only, closes one anchor
-over every configured cell and authenticates the tape at that anchor. Each capture
+over every configured cell and authenticates the tape at that anchor. It samples
+the read clock after closing the anchor. Every committed record's timestamp plus
+uncertainty must be at or before the comparison clock, including records outside
+the chosen pair. Continuations keep their original clock. Later evidence refuses
+234 even when both selected captures have earlier timestamps. Each capture
 on the selected lane must retain its original content and terms documents as
 authenticated dependencies of its manifest and tape record. All of those documents
 are reopened, bounded, rehashed and decoded with the shared source codec. The full
@@ -1200,8 +1204,11 @@ identify an authenticated capture or choose between captures with different righ
 The command uses the existing world catalog, store root, cell keys and tenant
 configuration. It neither creates a store nor writes records, objects or repairs.
 
-The reader closes an anchor across every provisioned cell, opens the tape at that
-anchor and calls `read_source_capture`. The original manifest, source payload and
+The reader closes an anchor across every provisioned cell before sampling the
+observation clock. If any committed record's timestamp plus uncertainty exceeds
+that clock, inspection refuses 234 before returning a label. Equality is valid.
+The reader opens the tape at that anchor and calls `read_source_capture`.
+The original manifest, source payload and
 terms must have the recorded content hashes and committed dependency chain. The
 complete tape entry must match the manifest, and shared source policy revalidates
 the declared rights and lane. Merely hashing a weakened label into a new manifest

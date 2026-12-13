@@ -916,6 +916,13 @@ pub struct RecordTime {
 }
 
 impl RecordTime {
+    /// Latest possible recording time. Widen both operands before adding so
+    /// even a full-width uncertainty can never wrap into the visible past.
+    #[must_use]
+    pub fn upper_bound_us(&self) -> i128 {
+        i128::from(self.instant_us) + i128::from(self.evidence.offset_bound_us)
+    }
+
     /// Construct a validated `RecordTime`.
     pub fn new(
         instant_us: i64,
@@ -6007,7 +6014,22 @@ impl LedgerReader {
         cells: &[CellId],
         sink: &mut dyn TraceSink,
     ) -> Result<Anchor, LedgerRefusal> {
+        self.snapshot_closed_anchor_with_availability(store, cells, sink)
+            .map(|(anchor, _)| anchor)
+    }
+
+    /// Verify the same stable cut as [`Self::snapshot_closed_anchor`] and
+    /// return the maximum [`RecordTime::upper_bound_us`] across its committed
+    /// records. Empty cuts have no bound. A head alone cannot establish this
+    /// value because older records can have greater clock uncertainty.
+    pub fn snapshot_closed_anchor_with_availability<S: Store>(
+        &self,
+        store: &mut S,
+        cells: &[CellId],
+        sink: &mut dyn TraceSink,
+    ) -> Result<(Anchor, Option<i128>), LedgerRefusal> {
         let mut entries = Vec::new();
+        let mut available_us = None;
         let mut required = BTreeMap::<CellId, u64>::new();
         for cell in cells.iter().copied().collect::<BTreeSet<_>>() {
             let epoch = self.resolve_epoch(store, cell)?;
@@ -6017,6 +6039,7 @@ impl LedgerReader {
                 entries.push((cell, head.seq, head.digest));
             }
             for (record, _) in records {
+                available_us = available_us.max(Some(record.recorded.upper_bound_us()));
                 for (dependency, seq) in record.deps {
                     let max_seq = required.entry(dependency).or_default();
                     *max_seq = (*max_seq).max(seq);
@@ -6035,7 +6058,7 @@ impl LedgerReader {
                 });
             }
         }
-        Ok(anchor)
+        Ok((anchor, available_us))
     }
 
     /// Read all verified committed records for `cell` (never exposes uncommitted tail bytes).
@@ -6608,6 +6631,54 @@ mod tests {
         assert_eq!(records[0].kind, RecordKind::ClaimCommit);
         assert_eq!(records[1], c1.record);
         assert_eq!(records[1].kind, RecordKind::Supersede);
+    }
+
+    #[test]
+    fn record_upper_bound_preserves_negative_times_and_full_width_uncertainty() {
+        assert_eq!(RecordTime::new(-7, "test", 3).unwrap().upper_bound_us(), -4);
+        assert_eq!(test_time(i64::MIN).upper_bound_us(), i128::from(i64::MIN));
+        let latest = RecordTime::new(i64::MAX, "test", u64::MAX).unwrap();
+        assert_eq!(latest.upper_bound_us(), i128::from(i64::MAX) + i128::from(u64::MAX));
+    }
+
+    #[test]
+    fn closed_anchor_availability_covers_non_heads_and_all_cells() {
+        let mut store = InMemoryFaultStore::default();
+        let mut sink = NoopTraceSink;
+        let reader = LedgerReader::new(WorldKind::Sim);
+        let cells = [CellId::Custody, CellId::Case, CellId::Case];
+        let (empty, bound) = reader
+            .snapshot_closed_anchor_with_availability(&mut store, &cells, &mut sink)
+            .unwrap();
+        assert!(empty.0.is_empty());
+        assert_eq!(bound, None);
+
+        let mut writer =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Case, 1, &mut sink).unwrap();
+        for (body, at, offset) in [(b"case A", 10, 91), (b"case B", 20, 0)] {
+            let mut request = custody_req(body);
+            request.recorded = RecordTime::new(at, "test", offset).unwrap();
+            writer.append(&mut store, request, &mut sink).unwrap();
+        }
+        writer.close(&mut store).unwrap();
+        let mut writer =
+            LedgerWriter::open(&mut store, WorldKind::Sim, CellId::Custody, 1, &mut sink).unwrap();
+        let mut request = custody_req(b"custody A");
+        request.recorded = test_time(100);
+        request.deps.push((CellId::Case, 0));
+        writer.append(&mut store, request, &mut sink).unwrap();
+        writer.close(&mut store).unwrap();
+
+        let (anchor, bound) = reader
+            .snapshot_closed_anchor_with_availability(&mut store, &cells, &mut sink)
+            .unwrap();
+        assert_eq!(bound, Some(101));
+        assert_eq!(anchor.0.len(), 2);
+        assert_eq!(anchor, reader.snapshot_closed_anchor(&mut store, &cells, &mut sink).unwrap());
+        let err = reader
+            .snapshot_closed_anchor_with_availability(&mut store, &[CellId::Custody], &mut sink)
+            .unwrap_err();
+        assert_eq!(err.code(), 232);
     }
 
     #[test]

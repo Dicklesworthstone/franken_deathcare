@@ -553,14 +553,44 @@ fn source_availability_and_every_record_time_upper_bound_must_precede_the_read()
 
     for (seconds, offset, expected) in [(1001, 0, Some(108)), (999, 1_000_001, Some(108)), (999, 1_000_000, None)] {
         let fixture = Fixture::new(vec![Capture::cpi("current", 100)]);
+        let (_, original) = fixture.call(&["--source", "bls-cpi-segd02"]);
         fixture.append_unrelated(seconds, offset);
+        let before = fingerprint(&fixture.root);
         let (output, envelope) = fixture.call(&["--source", "bls-cpi-segd02"]);
+        let (followed, rights) = fixture.follow_rights(&original, &[]);
         if let Some(code) = expected {
             refusal(&output, &envelope, code);
+            refusal(&followed, &rights, 234);
+            assert!(rights.data().get("sources").is_none());
+            assert!(rights.claims().is_empty());
         } else {
             assert_eq!(output.status.code(), Some(0), "the inclusive committed-evidence time boundary is valid");
+            assert_eq!(followed.status.code(), Some(0));
+            assert_eq!(text(sources(&rights), "anchor_ref"), text(sources(&envelope), "anchor_ref"));
+            assert_ne!(text(sources(&rights), "anchor_ref"), text(sources(&original), "anchor_ref"));
         }
+        assert_eq!(before, fingerprint(&fixture.root));
     }
+}
+
+#[test]
+fn rights_rechecks_non_head_evidence_before_revealing_the_latest_label() {
+    let mut old = Capture::cpi("old", 100);
+    old.recorded = Some(999);
+    old.offset_bound_us = 1_000_001;
+    let fixture = Fixture::new(vec![old, Capture::cpi("latest", 200)]);
+    let before = fingerprint(&fixture.root);
+    let inspect = |when: &str| verified(fixture.process()
+        .args(["data", "rights", "show", "--artifact"]).arg(fixture.ids[1].to_string())
+        .arg("--json").env("SOURCE_DATE_EPOCH", when).output().unwrap());
+    let (early, denied) = inspect("1000");
+    refusal(&early, &denied, 234);
+    assert!(denied.data().get("sources").is_none());
+    let (ready, view) = inspect("1001");
+    assert_eq!(ready.status.code(), Some(0));
+    assert_eq!(text(sources(&view), "artifact"), fixture.ids[1].to_string());
+    assert_eq!(ready.stdout, inspect("1001").0.stdout);
+    assert_eq!(before, fingerprint(&fixture.root));
 }
 
 #[test]

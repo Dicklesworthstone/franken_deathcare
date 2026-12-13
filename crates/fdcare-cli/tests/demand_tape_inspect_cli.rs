@@ -139,11 +139,17 @@ impl Fixture {
     fn keys() -> BTreeMap<CellId, CellMacKey> {
         BTreeMap::from([(CellId::Tape, CellMacKey::from_bytes([0x91; 32])), (CellId::Case, CellMacKey::from_bytes([0x92; 32]))])
     }
+    fn trace_log(&self) -> PathBuf {
+        let run = self.root.file_name().unwrap().to_str().unwrap();
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-logs")
+            .join(format!("demand-tape-inspection-{run}.jsonl"))
+    }
     fn command(&self, verb: &str, extra: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fdcare"));
         command.env_clear().current_dir(&self.root).arg("demand").args(verb.split(' ')).args(extra).arg("--json")
             .env("FDCARE_WORLD", WORLD).env("FDCARE_WORLD_CATALOG", self.root.join("worlds.toml"))
             .env("FDCARE_STORE_ROOT", self.root.join("ledger")).env("FDCARE_STORE_KEYS", self.root.join("keys.toml"))
+            .env("FDCARE_TRACE_LOG", self.trace_log())
             .env("FDCARE_TENANT", TENANT).env("SOURCE_DATE_EPOCH", "1000");
         command
     }
@@ -513,6 +519,67 @@ fn continuation_rejects_changed_authority_context_filters_world_data_anchor_and_
     Fixture::catalog(&fixture.root, Digest32::blake3(b"synthetic Tape inspection world"));
     fixture.unrelated(900, 0);
     let (output, envelope) = fixture.call("lanes", &["--cursor", &cursor]); refusal(&output, &envelope, 346);
+}
+
+#[test]
+fn comparisons_wait_for_every_dependency_even_when_the_entry_is_earlier() {
+    use DemandSource::WonderProvisionalResidence as Residence;
+    for (offset, too_early) in [(1_000_000, false), (1_000_001, true)] {
+        let first = Capture::new(Residence, "first", 100, &[("month", "US-TX", "12000000,observed")]);
+        let mut second = Capture::new(Residence, "second", 200, &[("month", "US-TX", "11000000,observed")]);
+        second.recorded = Some(999);
+        second.entry_recorded = Some(201);
+        second.offset_bound_us = offset;
+        let fixture = Fixture::new(vec![first, second]);
+        let before = fingerprint(&fixture.root);
+        let from = fixture.ids[0].to_string();
+        let to = fixture.ids[1].to_string();
+        let pair = ["--from", from.as_str(), "--to", to.as_str()];
+        let (discovery, list) = fixture.call("vintage list", &[]);
+        let (output, comparison) = fixture.call("revisions", &pair);
+        if too_early {
+            refusal(&discovery, &list, 108);
+            refusal(&output, &comparison, 234);
+            assert!(comparison.data().get("demand").is_none());
+            assert!(comparison.claims().is_empty());
+            assert!(comparison.page().is_none());
+        } else {
+            assert_eq!(discovery.status.code(), Some(0));
+            assert_eq!(output.status.code(), Some(0));
+            assert_eq!(text(demand(&comparison), "anchor_ref"), text(demand(&list), "anchor_ref"));
+        }
+        let (ready, envelope) = fixture.at(1001, "revisions", &pair);
+        assert_eq!(ready.status.code(), Some(0));
+        assert_eq!(rows(&envelope).len(), 1);
+        assert_eq!(ready.stdout, fixture.at(1001, "revisions", &pair).0.stdout);
+        let log = fs::read_to_string(fixture.trace_log()).unwrap();
+        assert!(log.contains(r#""event":"demand_revisions_read""#));
+        for secret in ["12000000,observed", "Synthetic confirmed source terms", "https://wonder.cdc.gov"] {
+            assert!(!log.contains(secret));
+        }
+        assert_eq!(before, fingerprint(&fixture.root));
+    }
+}
+
+#[test]
+fn comparison_continuation_cannot_borrow_a_later_observation_clock() {
+    let fixture = current();
+    let from = fixture.ids[0].to_string();
+    let to = fixture.ids[2].to_string();
+    let pair = ["--from", from.as_str(), "--to", to.as_str(), "--limit", "1"];
+    let (output, initial) = fixture.call("revisions", &pair);
+    assert_eq!(output.status.code(), Some(0));
+    let mut continuation = pair.to_vec();
+    continuation.extend(["--cursor", next(&initial).unwrap()]);
+    fixture.unrelated(1000, 1);
+    let before = fingerprint(&fixture.root);
+    let (output, refused) = fixture.at(1001, "revisions", &continuation);
+    refusal(&output, &refused, 234);
+    assert!(refused.claims().is_empty());
+    let (output, restarted) = fixture.at(1001, "revisions", &pair);
+    assert_eq!(output.status.code(), Some(0));
+    assert_ne!(text(demand(&initial), "anchor_ref"), text(demand(&restarted), "anchor_ref"));
+    assert_eq!(before, fingerprint(&fixture.root));
 }
 
 #[test]
