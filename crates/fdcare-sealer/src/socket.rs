@@ -9,9 +9,9 @@
 use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
 use std::io;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -128,12 +128,31 @@ pub fn verify_peer_for_socket(
     sealer_uid: u32,
     peer: PeerCred,
 ) -> Result<(), SealerRefusal> {
+    verify_peer_for_socket_with_gid(socket, sealer_uid, None, peer)
+}
+
+/// `G-SEAL` peer-uid and optional client-group (`--client-gid`) guard invoked on every
+/// `FMT-SEALER-1` socket connection (§26.4, §26.15).
+pub fn verify_peer_for_socket_with_gid(
+    socket: SocketKind,
+    sealer_uid: u32,
+    expected_client_gid: Option<u32>,
+    peer: PeerCred,
+) -> Result<(), SealerRefusal> {
     match socket {
         SocketKind::Client => {
             if peer.uid == sealer_uid {
                 return Err(SealerRefusal::separation_absent(format!(
                     "client socket rejected peer uid {} matching sealer uid {sealer_uid}",
                     peer.uid
+                )));
+            }
+            if let Some(req_gid) = expected_client_gid
+                && peer.gid != req_gid
+            {
+                return Err(SealerRefusal::separation_absent(format!(
+                    "client socket rejected peer gid {} (requires fdcare group gid {req_gid})",
+                    peer.gid
                 )));
             }
             Ok(())
@@ -150,6 +169,57 @@ pub fn verify_peer_for_socket(
     }
 }
 
+fn is_macos_os_root_symlink(path: &Path) -> bool {
+    cfg!(target_os = "macos") && matches!(path.to_str(), Some("/tmp" | "/var" | "/etc"))
+}
+
+fn reject_symlink_or_parent_traversal(path: &Path, label: &str) -> Result<(), SealerRefusal> {
+    if path.as_os_str().is_empty() {
+        return Err(SealerRefusal::separation_absent(format!(
+            "{label} path must not be empty"
+        )));
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(SealerRefusal::separation_absent(format!(
+            "{label} path '{}' must not contain '..'",
+            path.display()
+        )));
+    }
+    let mut current = PathBuf::new();
+    let total = path.components().count();
+    for (idx, part) in path.components().enumerate() {
+        current.push(part.as_os_str());
+        if matches!(
+            part,
+            Component::RootDir | Component::Prefix(_) | Component::CurDir
+        ) {
+            continue;
+        }
+        let is_leaf = idx + 1 == total;
+        if !is_leaf && is_macos_os_root_symlink(&current) {
+            continue;
+        }
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(SealerRefusal::separation_absent(format!(
+                        "{label} refuses symlink component '{}'",
+                        current.display()
+                    )));
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(SealerRefusal::separation_absent(format!(
+                    "{label} cannot inspect '{}': {err}",
+                    current.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Inspect OS separation properties for `fdcare doctor --component sealer` without
 /// ever reading or logging secrets.
 #[must_use]
@@ -163,11 +233,13 @@ pub fn inspect_doctor_report(config: &SeparationConfig, observer: PeerCred) -> D
         ));
     }
 
-    let (state_dir_mode, state_dir_uid) = match fs::metadata(&config.state_dir) {
+    let (state_dir_mode, state_dir_uid) = match fs::symlink_metadata(&config.state_dir) {
         Ok(meta) => {
             let mode = meta.mode() & 0o777;
             let uid = meta.uid();
-            if !meta.is_dir() {
+            if meta.file_type().is_symlink() {
+                findings.push("state_dir path must not be a symlink".to_string());
+            } else if !meta.is_dir() {
                 findings.push("state_dir path is not a directory".to_string());
             }
             if mode != STATE_DIR_MODE {
@@ -197,54 +269,68 @@ pub fn inspect_doctor_report(config: &SeparationConfig, observer: PeerCred) -> D
         }
     };
 
-    let (client_socket_mode, client_socket_gid) = match fs::metadata(&config.client_socket_path) {
-        Ok(meta) => {
-            let mode = meta.mode() & 0o777;
-            let gid = meta.gid();
-            if mode != CLIENT_SOCKET_MODE {
-                findings.push(format!(
-                    "client socket mode is 0{mode:03o}, expected 0{CLIENT_SOCKET_MODE:03o}"
-                ));
+    let (client_socket_mode, client_socket_gid) =
+        match fs::symlink_metadata(&config.client_socket_path) {
+            Ok(meta) => {
+                let mode = meta.mode() & 0o777;
+                let gid = meta.gid();
+                if meta.file_type().is_symlink() {
+                    findings.push("client socket path must not be a symlink".to_string());
+                } else if !meta.file_type().is_socket() {
+                    findings.push("client socket path is not a Unix domain socket".to_string());
+                }
+                if mode != CLIENT_SOCKET_MODE {
+                    findings.push(format!(
+                        "client socket mode is 0{mode:03o}, expected 0{CLIENT_SOCKET_MODE:03o}"
+                    ));
+                }
+                if let Some(expected_gid) = config.expected_client_gid
+                    && gid != expected_gid
+                {
+                    findings.push(format!(
+                        "client socket gid is {gid}, expected fdcare group gid {expected_gid}"
+                    ));
+                }
+                (Some(mode), Some(gid))
             }
-            if let Some(expected_gid) = config.expected_client_gid
-                && gid != expected_gid
-            {
-                findings.push(format!(
-                    "client socket gid is {gid}, expected fdcare group gid {expected_gid}"
-                ));
+            Err(err) => {
+                findings.push(format!("client socket metadata unavailable: {err}"));
+                (None, None)
             }
-            (Some(mode), Some(gid))
-        }
-        Err(err) => {
-            findings.push(format!("client socket metadata unavailable: {err}"));
-            (None, None)
-        }
-    };
+        };
 
-    let (admin_socket_mode, admin_socket_uid) = match fs::metadata(&config.admin_socket_path) {
-        Ok(meta) => {
-            let mode = meta.mode() & 0o777;
-            let uid = meta.uid();
-            if mode != ADMIN_SOCKET_MODE {
-                findings.push(format!(
-                    "admin socket mode is 0{mode:03o}, expected 0{ADMIN_SOCKET_MODE:03o}"
-                ));
+    let (admin_socket_mode, admin_socket_uid) =
+        match fs::symlink_metadata(&config.admin_socket_path) {
+            Ok(meta) => {
+                let mode = meta.mode() & 0o777;
+                let uid = meta.uid();
+                if meta.file_type().is_symlink() {
+                    findings.push("admin socket path must not be a symlink".to_string());
+                } else if !meta.file_type().is_socket() {
+                    findings.push("admin socket path is not a Unix domain socket".to_string());
+                }
+                if mode != ADMIN_SOCKET_MODE {
+                    findings.push(format!(
+                        "admin socket mode is 0{mode:03o}, expected 0{ADMIN_SOCKET_MODE:03o}"
+                    ));
+                }
+                if uid != config.sealer_uid {
+                    findings.push(format!(
+                        "admin socket owner uid is {uid}, expected sealer uid {}",
+                        config.sealer_uid
+                    ));
+                }
+                (Some(mode), Some(uid))
             }
-            if uid != config.sealer_uid {
-                findings.push(format!(
-                    "admin socket owner uid is {uid}, expected sealer uid {}",
-                    config.sealer_uid
-                ));
+            Err(err) => {
+                if err.kind() != io::ErrorKind::PermissionDenied
+                    || observer.uid == config.sealer_uid
+                {
+                    findings.push(format!("admin socket metadata unavailable: {err}"));
+                }
+                (None, None)
             }
-            (Some(mode), Some(uid))
-        }
-        Err(err) => {
-            if err.kind() != io::ErrorKind::PermissionDenied || observer.uid == config.sealer_uid {
-                findings.push(format!("admin socket metadata unavailable: {err}"));
-            }
-            (None, None)
-        }
-    };
+        };
 
     let separation_ok = findings.is_empty();
     DoctorReport {
@@ -404,6 +490,18 @@ impl SealerState {
         sealer_uid: u32,
         stream: &mut UnixStream,
     ) -> Result<SealerReply, SealerRefusal> {
+        self.handle_unix_stream_with_gid(socket, sealer_uid, None, stream)
+    }
+
+    /// As [`Self::handle_unix_stream`], additionally enforcing `expected_client_gid` on
+    /// [`SocketKind::Client`] connections when configured.
+    pub fn handle_unix_stream_with_gid(
+        &mut self,
+        socket: SocketKind,
+        sealer_uid: u32,
+        expected_client_gid: Option<u32>,
+        stream: &mut UnixStream,
+    ) -> Result<SealerReply, SealerRefusal> {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
@@ -412,7 +510,12 @@ impl SealerState {
                 "kernel peer credential query failed on {} socket: {err}",
                 socket.as_str()
             ))),
-            Ok(peer) => match verify_peer_for_socket(socket, sealer_uid, peer) {
+            Ok(peer) => match verify_peer_for_socket_with_gid(
+                socket,
+                sealer_uid,
+                expected_client_gid,
+                peer,
+            ) {
                 Err(refusal) => SealerReply::Refused(refusal),
                 Ok(()) => match read_frame(stream) {
                     Err(refusal) => SealerReply::Refused(refusal),
@@ -443,12 +546,33 @@ impl SealerServer {
     /// Prepare the `0700` state directory and bind both the client (`0660`) and admin (`0600`)
     /// Unix sockets.
     pub fn bind(config: SeparationConfig) -> Result<Self, SealerRefusal> {
+        if config.client_socket_path == config.admin_socket_path {
+            return Err(SealerRefusal::separation_absent(
+                "client_socket_path and admin_socket_path must be distinct",
+            ));
+        }
+        reject_symlink_or_parent_traversal(&config.state_dir, "state_dir")?;
+        reject_symlink_or_parent_traversal(&config.client_socket_path, "client_socket")?;
+        reject_symlink_or_parent_traversal(&config.admin_socket_path, "admin_socket")?;
+
         fs::create_dir_all(&config.state_dir).map_err(|err| {
             SealerRefusal::separation_absent(format!(
                 "failed creating sealer state_dir {}: {err}",
                 config.state_dir.display()
             ))
         })?;
+        let state_meta = fs::symlink_metadata(&config.state_dir).map_err(|err| {
+            SealerRefusal::separation_absent(format!(
+                "failed inspecting sealer state_dir {}: {err}",
+                config.state_dir.display()
+            ))
+        })?;
+        if state_meta.file_type().is_symlink() || !state_meta.is_dir() {
+            return Err(SealerRefusal::separation_absent(format!(
+                "state_dir {} must be an ordinary directory (no symlinks)",
+                config.state_dir.display()
+            )));
+        }
         fs::set_permissions(&config.state_dir, Permissions::from_mode(STATE_DIR_MODE)).map_err(
             |err| {
                 SealerRefusal::separation_absent(format!(
@@ -546,9 +670,10 @@ impl SealerServer {
             match self.client_listener.accept() {
                 Ok((mut stream, _addr)) => {
                     let _ = stream.set_nonblocking(false);
-                    let _ = self.state.handle_unix_stream(
+                    let _ = self.state.handle_unix_stream_with_gid(
                         SocketKind::Client,
                         self.config.sealer_uid,
+                        self.config.expected_client_gid,
                         &mut stream,
                     );
                     handled += 1;
@@ -560,9 +685,10 @@ impl SealerServer {
             match self.admin_listener.accept() {
                 Ok((mut stream, _addr)) => {
                     let _ = stream.set_nonblocking(false);
-                    let _ = self.state.handle_unix_stream(
+                    let _ = self.state.handle_unix_stream_with_gid(
                         SocketKind::Admin,
                         self.config.sealer_uid,
+                        None,
                         &mut stream,
                     );
                     handled += 1;
@@ -1241,6 +1367,156 @@ mod tests {
             if let Err(r) = WireMessage::decode_framed(&framed) {
                 assert_refusal_618(&r);
             }
+        }
+    }
+
+    #[test]
+    fn g_seal_enforces_client_gid_socket_type_and_symlink_defenses() {
+        let sealer_uid = 2000;
+        let agent_peer = PeerCred {
+            uid: 1000,
+            gid: 4200,
+            pid: Some(77),
+        };
+        assert!(
+            verify_peer_for_socket_with_gid(SocketKind::Client, sealer_uid, Some(4200), agent_peer)
+                .is_ok()
+        );
+        let bad_gid = verify_peer_for_socket_with_gid(
+            SocketKind::Client,
+            sealer_uid,
+            Some(9999),
+            agent_peer,
+        )
+        .expect_err("wrong client gid must refuse 618");
+        assert_refusal_618(&bad_gid);
+
+        let same_uid_good_gid = PeerCred {
+            uid: sealer_uid,
+            gid: 4200,
+            pid: Some(78),
+        };
+        let bad_uid = verify_peer_for_socket_with_gid(
+            SocketKind::Client,
+            sealer_uid,
+            Some(4200),
+            same_uid_good_gid,
+        )
+        .expect_err("sealer uid must still refuse 618 even when gid matches");
+        assert_refusal_618(&bad_uid);
+
+        struct CleanDir(PathBuf);
+        impl Drop for CleanDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = CleanDir(
+            std::env::temp_dir().join(format!("fd-seal-hard-{}", std::process::id())),
+        );
+        let _ = fs::remove_dir_all(&dir.0);
+        fs::create_dir_all(&dir.0).expect("mkdir");
+
+        // Regular files with 0660 / 0600 modes must NEVER pass inspect_doctor_report as sockets.
+        let state = dir.0.join("state");
+        fs::create_dir_all(&state).expect("mkdir state");
+        fs::set_permissions(&state, Permissions::from_mode(STATE_DIR_MODE)).expect("chmod state");
+        let fake_client = dir.0.join("fake-client.sock");
+        let fake_admin = dir.0.join("fake-admin.sock");
+        fs::write(&fake_client, b"").expect("write fake client");
+        fs::write(&fake_admin, b"").expect("write fake admin");
+        fs::set_permissions(&fake_client, Permissions::from_mode(CLIENT_SOCKET_MODE))
+            .expect("chmod fake client");
+        fs::set_permissions(&fake_admin, Permissions::from_mode(ADMIN_SOCKET_MODE))
+            .expect("chmod fake admin");
+        let cur = process_credentials().expect("cur creds");
+        let fake_cfg = SeparationConfig {
+            sealer_uid: cur.uid,
+            expected_client_gid: Some(cur.gid),
+            client_socket_path: fake_client.clone(),
+            admin_socket_path: fake_admin.clone(),
+            state_dir: state.clone(),
+        };
+        let observer = PeerCred {
+            uid: cur.uid.wrapping_add(1),
+            gid: cur.gid,
+            pid: Some(99),
+        };
+        let rep = inspect_doctor_report(&fake_cfg, observer);
+        assert!(!rep.separation_ok, "{:?}", rep.findings);
+        assert!(
+            rep.findings
+                .iter()
+                .any(|f| f.contains("client socket path is not a Unix domain socket")),
+            "{:?}",
+            rep.findings
+        );
+        assert!(
+            rep.findings
+                .iter()
+                .any(|f| f.contains("admin socket path is not a Unix domain socket")),
+            "{:?}",
+            rep.findings
+        );
+
+        // Symlinked state_dir must be refused by both SealerServer::bind and inspect_doctor_report.
+        let link_state = dir.0.join("state-link");
+        std::os::unix::fs::symlink(&state, &link_state).expect("symlink state");
+        let sym_cfg = SeparationConfig {
+            sealer_uid: cur.uid,
+            expected_client_gid: None,
+            client_socket_path: dir.0.join("sc.sock"),
+            admin_socket_path: dir.0.join("sa.sock"),
+            state_dir: link_state.clone(),
+        };
+        let bind_sym_err = SealerServer::bind(sym_cfg.clone())
+            .err()
+            .expect("symlinked state_dir must refuse bind");
+        assert_refusal_618(&bind_sym_err);
+        let sym_rep = inspect_doctor_report(&sym_cfg, observer);
+        assert!(
+            sym_rep
+                .findings
+                .iter()
+                .any(|f| f.contains("state_dir path must not be a symlink")),
+            "{:?}",
+            sym_rep.findings
+        );
+
+        // Identical client & admin socket paths must be refused by SealerServer::bind.
+        let same_sock_err = SealerServer::bind(SeparationConfig {
+            sealer_uid: cur.uid,
+            expected_client_gid: None,
+            client_socket_path: dir.0.join("dup.sock"),
+            admin_socket_path: dir.0.join("dup.sock"),
+            state_dir: dir.0.join("s2"),
+        })
+        .err()
+        .expect("identical client/admin sockets must refuse bind");
+        assert_refusal_618(&same_sock_err);
+
+        // Live server enforces expected_client_gid over real Unix socket connection.
+        let live_cfg = SeparationConfig {
+            sealer_uid: cur.uid.wrapping_add(1),
+            expected_client_gid: Some(cur.gid.wrapping_add(1)),
+            client_socket_path: dir.0.join("lc.sock"),
+            admin_socket_path: dir.0.join("la.sock"),
+            state_dir: dir.0.join("ls"),
+        };
+        let mut srv = SealerServer::bind(live_cfg.clone()).expect("bind live gid server");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let handle = thread::spawn(move || srv.serve_loop(&stop_bg, Some(1)));
+        let reply = send_client_call(&live_cfg.client_socket_path, SealerClientCall::Health)
+            .expect("recv refusal reply");
+        stop.store(true, Ordering::Relaxed);
+        let _ = handle.join();
+        match reply {
+            SealerReply::Refused(r) => {
+                assert_refusal_618(&r);
+                assert!(r.reason.contains("gid"), "{}", r.reason);
+            }
+            other => panic!("expected 618 gid refusal, got {other:?}"),
         }
     }
 }

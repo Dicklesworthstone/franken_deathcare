@@ -789,14 +789,14 @@ pub fn verify_ingest_artifact_with_receipt(
     work_root: &Path,
 ) -> Result<ArtifactReport, ArtifactFailure> {
     validate_row(row)?;
+    if !request.binary.is_absolute() {
+        return Err(limit("binary", "select an absolute --binary path"));
+    }
     let closure_receipt_digest = match closure_receipt {
         Some(path) => Some(verify_closure_receipt_for_row(row, path, allow_n_minus_1)?),
         None => None,
     };
     let closure_receipt_verified = closure_receipt_digest.is_some();
-    if !request.binary.is_absolute() {
-        return Err(limit("binary", "select an absolute --binary path"));
-    }
     let binary = absolute(&request.binary)?;
     let manifest = absolute(&request.manifest)?;
     let store = absolute(&request.store)?;

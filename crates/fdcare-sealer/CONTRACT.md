@@ -40,7 +40,8 @@
     (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
   - Socket server & doctor (`fdcare_sealer::socket`): `SocketKind::{Client, Admin}`, `SeparationConfig`,
     `DoctorReport` (reports uids, socket modes, group, state-dir mode, protocol version — never secrets),
-    `SealerState`, `SealerServer`.
+    `verify_peer_for_socket`, `verify_peer_for_socket_with_gid`, `SealerState` (`handle_unix_stream`,
+    `handle_unix_stream_with_gid`), `SealerServer`.
 - **Synthetic Decedent Record Format `FMT-SYNDEC-1` (frozen v1, BD-052, `OPEN-GYM-9`):**
   - Module `fdcare_sealer::decedent_gen` (`#![forbid(unsafe_code)]`, std-only + `fdcare-core` only):
     - `SyntheticDecedentRecord`: agent-visible Sim decedent strictly restricted to 11 allowlisted fields — opaque S0
@@ -70,8 +71,10 @@
 
 - **INV-P1 / ADR-SCOPE-04 / `G-SEAL`:** Runs under a separate OS user (`fdcare-sealer`), with state dir mode `0700`
   owned by the sealer uid, client socket mode `0660` (group `fdcare`), and admin socket mode `0600` (sealer uid only).
-  Rejects client connections whose peer uid equals the sealer uid (`618`), rejects admin connections from any uid
-  other than the sealer uid (`618`), rejects wrong-socket calls in both directions (`618`), and rejects oversize
+  Rejects client connections whose peer uid equals the sealer uid (`618`) or whose peer gid disagrees with configured
+  `--client-gid` (`618`), rejects admin connections from any uid
+  other than the sealer uid (`618`), rejects wrong-socket calls in both directions (`618`), refuses symlinks and
+  non-socket paths during bind and `doctor` inspection (`618`), and rejects oversize
   (`> 1 MiB`), truncated, bad-CRC, bad-magic, or unsupported-version (`!= 1`) frames (`618`) with bounded allocation.
 - **OPEN-GYM-9 / INV-ID-1 / INV-ID-2 / INV-ID-4 / INV-SUP-2 (ids-only synthetic decedents):**
   `SyntheticDecedentRecord` carries strictly allowlisted opaque S0 ids, `AnchorRef`, and `CountCell` fields (verified

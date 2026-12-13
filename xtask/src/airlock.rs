@@ -1871,6 +1871,65 @@ pub fn measure_facts(repo_root: &Path, alt_target: bool) -> Result<String, Airlo
     measure_facts_with_receipt(repo_root, alt_target, None)
 }
 
+/// Return true only when `origin` is a genuinely remote git URL (never a local path or `file://`).
+fn is_remote_git_url(origin: &str) -> bool {
+    let trimmed = origin.trim();
+    trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("ssh://")
+        || trimmed.starts_with("git://")
+        || (!trimmed.starts_with('/')
+            && !trimmed.starts_with('.')
+            && !trimmed.starts_with("file://")
+            && trimmed.split_once(':').is_some_and(|(lhs, rhs)| {
+                lhs.contains('@')
+                    && !lhs.contains('/')
+                    && !lhs.contains('\\')
+                    && !rhs.is_empty()
+            }))
+}
+
+/// Refuse to emit a `FMT-CLOSURE-1` receipt pinned to `HEAD` when any ingest closure source file
+/// has uncommitted changes in the working tree (P-9 / ADR-SUB-08 provenance integrity).
+fn ensure_clean_closure_git_inputs(repo_root: &Path) -> Result<(), AirlockFailure> {
+    let output = Command::new("git")
+        .args([
+            "status",
+            "--porcelain",
+            "--",
+            "closures/ingest",
+            "crates/fdcare-core",
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+        ])
+        .current_dir(repo_root)
+        .output()
+        .map_err(|e| AirlockFailure::unavailable(format!("git status check failed: {e}")))?;
+    if !output.status.success() {
+        return Err(AirlockFailure::unavailable(format!(
+            "git status exited {:?} while checking closure cleanliness",
+            output.status.code()
+        )));
+    }
+    let dirty = String::from_utf8_lossy(&output.stdout);
+    let dirty_lines: Vec<&str> = dirty.lines().filter(|l| !l.trim().is_empty()).collect();
+    if !dirty_lines.is_empty() {
+        return Err(AirlockFailure::from_closure_receipt(
+            ClosureReceiptError {
+                code: "FDCARE-REF-513",
+                exit_code: 6,
+                fix: "xtask stack drift",
+                detail: format!(
+                    "refusing to emit FMT-CLOSURE-1 pinned to HEAD while closure inputs are dirty: {}",
+                    dirty_lines.join(", ")
+                ),
+            },
+        ));
+    }
+    Ok(())
+}
+
 /// `xtask check-airlock --measure [--alt-target [--emit-closure-receipt PATH]]`: measure the live
 /// ingest closure and optionally emit a clean-dir validated `FMT-CLOSURE-1` receipt TOML.
 pub fn measure_facts_with_receipt(
@@ -1887,6 +1946,7 @@ pub fn measure_facts_with_receipt(
         }
         crate::stack::validate_writable_output_path(receipt_path)
             .map_err(|e| AirlockFailure::not_on_allowlist("closure-receipt", e))?;
+        ensure_clean_closure_git_inputs(repo_root)?;
     }
     let closure = crate::stack::compute_ingest_closure_digest(repo_root)
         .map_err(|f| AirlockFailure::unavailable(format!("source closure: {}", f.detail)))?
@@ -1902,7 +1962,30 @@ pub fn measure_facts_with_receipt(
     } else {
         None
     };
+    let alt = match alt_digest {
+        Some(ref d) => format!(",\"binary_alt_target\":\"{d}\""),
+        None => String::new(),
+    };
+    let wide = ResourceBudget {
+        stdout_max_bytes: 64 << 20,
+        stderr_max_bytes: 64 << 20,
+        line_max_bytes: 64 << 20,
+        max_lines: 1 << 20,
+        schema: SCHEMA_NDJSON_OBJECT.to_owned(),
+        required_keys: Vec::new(),
+        cpu_ms: 3_600_000,
+        memory_bytes: 64 << 30,
+        deadline_ms: 3_600_000,
+    };
+    let scratch = scratch_dir("measure");
+    let control = run_airlocked(&bin, &control_call(repo_root, &scratch), &wide)?;
     let receipt_json_extra = if let Some(receipt_path) = emit_receipt {
+        if control.exit_code != Some(0) || control.lines == 0 {
+            return Err(AirlockFailure::unavailable(format!(
+                "refusing to emit FMT-CLOSURE-1: control call exited {:?} with {} stdout lines",
+                control.exit_code, control.lines
+            )));
+        }
         let alt_hex = alt_digest.as_deref().ok_or_else(|| {
             AirlockFailure::unavailable("missing --alt-target digest for closure receipt")
         })?;
@@ -1927,7 +2010,10 @@ pub fn measure_facts_with_receipt(
                 .current_dir(repo_root),
         );
         let (origin, remote_fetchable) = match origin_raw.filter(|s| !s.is_empty()) {
-            Some(url) => (url, true),
+            Some(url) => {
+                let remote = is_remote_git_url(&url);
+                (url, remote)
+            }
             None => (repo_root.display().to_string(), false),
         };
         let os_arch = env
@@ -1953,6 +2039,8 @@ pub fn measure_facts_with_receipt(
             host: &env.hostname,
             os_arch,
         })?;
+        crate::stack::validate_writable_output_path(receipt_path)
+            .map_err(|e| AirlockFailure::not_on_allowlist("closure-receipt", e))?;
         if let Some(parent) = receipt_path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -1971,23 +2059,6 @@ pub fn measure_facts_with_receipt(
     } else {
         String::new()
     };
-    let alt = match alt_digest {
-        Some(ref d) => format!(",\"binary_alt_target\":\"{d}\""),
-        None => String::new(),
-    };
-    let wide = ResourceBudget {
-        stdout_max_bytes: 64 << 20,
-        stderr_max_bytes: 64 << 20,
-        line_max_bytes: 64 << 20,
-        max_lines: 1 << 20,
-        schema: SCHEMA_NDJSON_OBJECT.to_owned(),
-        required_keys: Vec::new(),
-        cpu_ms: 3_600_000,
-        memory_bytes: 64 << 30,
-        deadline_ms: 3_600_000,
-    };
-    let scratch = scratch_dir("measure");
-    let control = run_airlocked(&bin, &control_call(repo_root, &scratch), &wide)?;
     let mut s = String::new();
     let _ = write!(
         s,
@@ -2667,6 +2738,12 @@ mod tests {
     fn closure_receipt_builder_and_emit_cli_enforce_529_and_flags() {
         assert_eq!(utc_iso8601_from_unix_secs(0), "1970-01-01T00:00:00Z");
         assert_eq!(utc_iso8601_from_unix_secs(1_796_342_400), "2026-12-04T00:00:00Z");
+        assert!(is_remote_git_url("https://github.com/Dicklesworthstone/franken_deathcare.git"));
+        assert!(is_remote_git_url("ssh://git@github.com/org/repo.git"));
+        assert!(is_remote_git_url("git@github.com:org/repo.git"));
+        assert!(!is_remote_git_url("/tmp/local-bare.git"));
+        assert!(!is_remote_git_url("../local-bare.git"));
+        assert!(!is_remote_git_url("file:///tmp/local-bare.git"));
 
         let row = live_row();
         let good = build_closure_receipt_from_measurement(&ClosureReceiptBuildInput {

@@ -4715,22 +4715,31 @@ pub(crate) fn validate_writable_output_path(path: &Path) -> Result<(), String> {
         if !is_leaf && is_macos_os_root_symlink(&current) {
             continue;
         }
-        if let Ok(meta) = fs::symlink_metadata(&current) {
-            if meta.file_type().is_symlink() {
-                return Err(format!(
-                    "refusing to write through symlink '{}'",
-                    current.display()
-                ));
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(format!(
+                        "refusing to write through symlink '{}'",
+                        current.display()
+                    ));
+                }
+                if is_leaf && meta.is_dir() {
+                    return Err(format!(
+                        "refusing to overwrite directory '{}'",
+                        current.display()
+                    ));
+                }
+                if !is_leaf && !meta.is_dir() {
+                    return Err(format!(
+                        "non-directory parent component '{}'",
+                        current.display()
+                    ));
+                }
             }
-            if is_leaf && meta.is_dir() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
                 return Err(format!(
-                    "refusing to overwrite directory '{}'",
-                    current.display()
-                ));
-            }
-            if !is_leaf && !meta.is_dir() {
-                return Err(format!(
-                    "non-directory parent component '{}'",
+                    "cannot inspect output path component '{}': {e}",
                     current.display()
                 ));
             }
