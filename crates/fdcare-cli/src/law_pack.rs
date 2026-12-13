@@ -7,8 +7,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use fdcare_claim::envelope::{
-    ListPage, MAX_PAGE_LIMIT, format_dc_instant_rfc3339, parse_dc_instant_rfc3339,
-    parse_json_bounded,
+    ListPage, MAX_PAGE_LIMIT, parse_dc_instant_rfc3339, parse_json_bounded,
 };
 use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::rights::source_manifest::{CaptureStatus, ManifestVersion, SourceManifest};
@@ -18,7 +17,7 @@ use fdcare_law::source_watch::{
 };
 use fdcare_law::{Edition, decode_fmt_edition_1};
 
-use super::store_read::{ReadError, clock};
+use super::store_read::{ReadError, precise_clock as diagnostic_clock};
 use super::*;
 
 const MAX_HISTORY_BYTES: usize = 8 * 1024 * 1024;
@@ -62,21 +61,6 @@ fn corrupt(detail: &'static str) -> ReadError {
 }
 fn source_error(error: SourceWatchError) -> ReadError {
     ReadError(error.code(), error.detail().into())
-}
-
-/// Native captures carry microseconds. Keep the current diagnostic clock at
-/// that precision so a capture earlier in this second is not rejected as future.
-fn diagnostic_clock(env: &CliEnv) -> Result<(DcInstant, String), ReadError> {
-    if env.get("SOURCE_DATE_EPOCH").is_some() {
-        return clock(env);
-    }
-    let micros = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| i64::try_from(elapsed.as_micros()).ok())
-        .ok_or_else(|| ReadError(248, "system UTC clock unavailable".into()))?;
-    let instant = DcInstant::from_micros(micros);
-    Ok((instant, format_dc_instant_rfc3339(instant)))
 }
 
 fn capture_date(fetched: DcInstant) -> Result<CivilDate, ReadError> {

@@ -71,8 +71,8 @@ pub(super) fn read(
     } else {
         None
     };
-    let anchor = LedgerReader::new(world.kind())
-        .snapshot_closed_anchor(&mut store, &cells, &mut NoopTraceSink)
+    let (anchor, available_us) = LedgerReader::new(world.kind())
+        .snapshot_closed_anchor_with_availability(&mut store, &cells, &mut NoopTraceSink)
         .map_err(|e| {
             ReadError(
                 e.code(),
@@ -94,7 +94,15 @@ pub(super) fn read(
         author: None,
         lane: None,
     };
-    let page = ForecastPage::open(parsed, env, &anchor, &scope, tape.is_some(), query)?;
+    let page = ForecastPage::open(
+        parsed,
+        env,
+        &anchor,
+        available_us,
+        &scope,
+        tape.is_some(),
+        query,
+    )?;
     let mut counts = BTreeMap::<String, LaneCounts>::new();
     for forecast in registry.registrations_after(None) {
         let record = &forecast.record;

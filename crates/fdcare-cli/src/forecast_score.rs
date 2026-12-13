@@ -13,7 +13,7 @@ use fdcare_ledger::ledger::{CellId, LedgerReader, NoopTraceSink};
 use fdcare_ledger::tape::{ResolutionKind, Section10Lane, StalenessMonitor};
 
 use super::forecast_read::{filter, filter_scope, handle};
-use super::store_read::{ReadError, clock, read_store};
+use super::store_read::{ReadError, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonValue, ParsedArgs, VerbRow,
@@ -59,13 +59,6 @@ fn scored_claim(
             ));
         }
     }
-    view.validate_evaluation_time(&forecast.forecast_id, now)
-        .map_err(|e| {
-            ReadError(
-                e.code(),
-                "evaluation time precedes the scoring evidence".into(),
-            )
-        })?;
     let loss = outcome.proper_loss_ppm.ok_or_else(|| {
         ReadError(
             228,
@@ -195,7 +188,7 @@ pub(super) fn read(
         &mut NoopTraceSink,
     )
     .map_err(|e| ReadError(e.code(), "cannot authenticate forecast scoring cut".into()))?;
-    let (now, as_of) = clock(env)?;
+    let (now, as_of) = precise_clock(env)?;
     let registry = view.forecasts();
     let forecast = registry.get(&id).ok_or_else(|| {
         ReadError(
@@ -213,6 +206,15 @@ pub(super) fn read(
             "forecast lies outside the requested author or lane".into(),
         ));
     }
+    // Even a pending or void status reveals facts about the selected slot.
+    // Check the exact registration, witness and source dependency chain before
+    // returning any status, including degraded responses without a loss.
+    view.validate_evaluation_time(&id, now).map_err(|e| {
+        ReadError(
+            e.code(),
+            "evaluation time precedes the scoring evidence".into(),
+        )
+    })?;
     let heads = view
         .anchor()
         .0

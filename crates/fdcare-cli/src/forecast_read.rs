@@ -1,5 +1,5 @@
 //! Immutable registrations and recorded resolutions in one authenticated forecast snapshot.
-use super::store_read::{ReadError, clock, read_store};
+use super::store_read::{ReadError, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
@@ -46,6 +46,7 @@ impl ForecastPage {
         parsed: &ParsedArgs,
         env: &CliEnv,
         anchor: &Anchor,
+        available_us: Option<i128>,
         scope: &str,
         has_tape: bool,
         query: Query<'_>,
@@ -64,7 +65,7 @@ impl ForecastPage {
             bound.descriptor().data_hash(),
             reference.as_digest(),
         );
-        let (now, _) = clock(env)?;
+        let (now, _) = precise_clock(env)?;
         let mut page = Self {
             at: now,
             position: 0,
@@ -88,6 +89,12 @@ impl ForecastPage {
             if page.at > now || raw != page.cursor(query, page.position) {
                 return Err(invalid());
             }
+        }
+        if available_us.is_some_and(|upper| upper > i128::from(page.at.as_micros())) {
+            return Err(ReadError(
+                248,
+                "observation time precedes committed forecast snapshot evidence".into(),
+            ));
         }
         Ok(page)
     }
@@ -322,8 +329,8 @@ fn read_filtered(
         })?;
     // The read-only store holds shared leases on the provisioned cells. A resolution
     // depends on a tape entry, so its response must carry the matching tape head too.
-    let snapshot = LedgerReader::new(bound.world().kind())
-        .snapshot_closed_anchor(&mut store, &cells, &mut NoopTraceSink)
+    let (snapshot, available_us) = LedgerReader::new(bound.world().kind())
+        .snapshot_closed_anchor_with_availability(&mut store, &cells, &mut NoopTraceSink)
         .map_err(|e| {
             ReadError(
                 e.code(),
@@ -346,6 +353,7 @@ fn read_filtered(
         parsed,
         env,
         &snapshot,
+        available_us,
         &scope,
         cells.contains(&CellId::Tape),
         query,

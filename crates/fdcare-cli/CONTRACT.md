@@ -453,8 +453,10 @@ cannot supply a gate-eligible score. The command chooses its dependency-closed a
 before opening either forecast or tape history, then reconstructs both at that cut.
 Concurrent registrations, witness receipts, resolutions and source refreshes cannot
 enter a score attributed to the earlier envelope anchor.
-The scoring clock is sampled after opening the view; a requested evaluation time
-preceding the selected evidence's availability bounds returns refusal 248.
+The scoring clock is sampled after opening the view. A requested evaluation time
+preceding the selected evidence's availability bounds returns refusal 248, even
+when the result would be pending, void or restated. At the exact bound the
+ordinary eligibility and scoring rules apply.
 
 ### Finding forecast work and source coverage
 
@@ -483,6 +485,10 @@ The cursor preserves the original cutoff and source-age evaluation across pages.
 Every invocation authenticates the store again. Changed world data, ledger heads,
 Tape provisioning or filters, a clock behind the observation, and old numeric or
 lane-handle cursors return refusal 346. Restart without `--cursor` for a fresh view.
+The three lists return refusal 248 if any record in the authenticated snapshot
+has a recording time plus clock uncertainty later than the observation. This
+check covers all cells and precedes filtering. Live forecast reads keep microsecond
+precision. An explicit `SOURCE_DATE_EPOCH` still selects exact whole seconds.
 These commands never publish a registration, source observation, resolution or witness.
 
 ### Resolving an operator-provisioned source capture

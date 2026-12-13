@@ -17,7 +17,7 @@ use fdcare_ledger::forecast::{
 };
 use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerWriter, NoopTraceSink, RecordTime};
 use fdcare_ledger::tape::{
-    QuestionId, ResolutionKind, Section10Lane, StalenessMonitor, TapeRegistry,
+    QuestionId, ResolutionKind, Section10Lane, StalenessMonitor, TapeRegistry, VoidReason,
     populate_section_10_4_week_1_tape,
 };
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
@@ -203,6 +203,15 @@ fn assert_bad_page(dir: &Path, args: &[&str], epoch: &str) {
     assert_eq!(result.refusal().unwrap().code.as_u16(), 346);
     assert!(result.data().get("registrations").is_none());
     assert!(result.data().get("lanes").is_none());
+}
+
+fn assert_unavailable(dir: &Path, args: &[&str], epoch: &str) {
+    let result = invoke_at(dir, args, 3, None, epoch);
+    assert_eq!(result.refusal().unwrap().code.as_u16(), 248);
+    assert!(result.claims().is_empty());
+    for key in ["registrations", "lanes", "forecast_id", "score_status"] {
+        assert!(result.data().get(key).is_none(), "premature {key}");
+    }
 }
 
 #[test]
@@ -865,8 +874,144 @@ fn forecast_cursors_reject_position_edits_world_rebinding_and_tape_only_appends(
     assert_eq!(lanes.anchor().heads.len(), 1);
     assert_eq!(live.anchor().heads.len(), 2);
     assert!(live.anchor().heads.contains(&lanes.anchor().heads[0]));
+    // The tape moved independently. Even a due query limited to one item
+    // cannot attribute the new anchor to a time before those captures.
+    for verb in ["ledger", "due", "lanes"] {
+        let args = ["forecast", verb, "--limit", "1"];
+        assert_unavailable(&dir, &args, "299");
+        let at_capture = invoke_at(&dir, &args, 0, None, "300");
+        assert_eq!(at_capture.anchor().heads, live.anchor().heads);
+    }
     for args in &actions {
         assert_bad_page(&dir, args, "301");
+    }
+}
+
+#[test]
+fn forecast_reads_respect_uncertainty_and_withhold_early_pending_void_and_restated_status() {
+    let (dir, mut store) = fixture();
+    let lane = Section10Lane::WonderProvisionalResidence;
+    let mut registry = ForecastRegistry::new(WorldKind::Sim);
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let mut register = |slot: &str, uncertainty| {
+        registry
+            .register(
+                &mut store,
+                &mut writer,
+                record("private-operator-identifier", slot, lane),
+                None,
+                RecordTime::new(instant(100).as_micros(), "sim-clock", uncertainty).unwrap(),
+                &mut NoopTraceSink,
+            )
+            .unwrap()
+            .forecast_id
+    };
+    let original = register("original", 1_000_000);
+    let void = register("suppressed", 0);
+    let revision = register("revision", 0);
+    writer.close(&mut store).unwrap();
+
+    // The earliest registration has the largest upper bound. Looking at just
+    // the head or only the displayed rows would miss its uncertainty.
+    for (verb, exit) in [("ledger", 0), ("due", 0), ("lanes", 4)] {
+        let args = ["forecast", verb];
+        assert_unavailable(&dir, &args, "100");
+        let admitted = invoke_at(&dir, &args, exit, None, "101");
+        assert_eq!(
+            admitted.anchor().as_of.as_deref(),
+            Some("1970-01-01T00:01:41Z")
+        );
+    }
+    let pending = ["forecast", "score", original.as_str()];
+    assert_unavailable(&dir, &pending, "100");
+    let at_upper = invoke_at(&dir, &pending, 4, None, "101");
+    assert_eq!(
+        at_upper.data().get("score_status").unwrap().as_str(),
+        Some("pending")
+    );
+    // Scoring depends on the selected slot. Another registration's uncertainty
+    // cannot move this independent slot's availability.
+    let other = invoke_at(&dir, &["forecast", "score", void.as_str()], 4, None, "100");
+    assert_eq!(
+        other.data().get("score_status").unwrap().as_str(),
+        Some("pending")
+    );
+
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let mut tape_writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Tape,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let mut tape = TapeRegistry::new(WorldKind::Sim);
+    let captures = populate_section_10_4_week_1_tape(
+        &mut tape,
+        &mut store,
+        &mut tape_writer,
+        instant(300),
+        instant(300),
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let capture = captures
+        .iter()
+        .find(|c| c.entry.lane == lane.lane_id())
+        .unwrap();
+    for (id, kind, category) in [
+        (&original, ResolutionKind::First, Some(0)),
+        (&void, ResolutionKind::Void(VoidReason::Suppressed), None),
+        (&revision, ResolutionKind::Restated(1), Some(1)),
+    ] {
+        registry
+            .resolve_from_tape(
+                &mut store,
+                &mut writer,
+                &mut tape_writer,
+                &mut tape,
+                id,
+                &capture.entry.vintage,
+                capture.entry_id,
+                ClaimId::from_digest(Digest32::blake3(id.as_str().as_bytes())),
+                category,
+                kind,
+                instant(301),
+                StalenessMonitor {
+                    max_age: lane.default_max_age(),
+                },
+                RecordTime::new(instant(301).as_micros(), "sim-clock", 0).unwrap(),
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+    }
+    tape_writer.close(&mut store).unwrap();
+    writer.close(&mut store).unwrap();
+    drop(store);
+    for (id, status) in [(&void, "void"), (&revision, "restated")] {
+        let args = ["forecast", "score", id.as_str()];
+        assert_unavailable(&dir, &args, "300");
+        let ready = invoke_at(&dir, &args, 4, None, "301");
+        assert_eq!(
+            ready.data().get("score_status").unwrap().as_str(),
+            Some(status)
+        );
+        assert!(ready.claims().is_empty());
     }
 }
 

@@ -2,6 +2,7 @@
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use fdcare_claim::envelope::format_dc_instant_rfc3339;
 use fdcare_core::ids::{TenantId, WorldRef};
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerReader, LedgerRefusal, NoopTraceSink};
@@ -120,6 +121,21 @@ pub(super) fn clock(env: &CliEnv) -> Result<(DcInstant, String), ReadError> {
     let now = DcInstant::from_secs(seconds)
         .map_err(|_| ReadError::usage("clock is outside supported range"))?;
     Ok((now, format_unix_utc(seconds)))
+}
+
+/// Captures and forecast commitments retain microseconds. Rounding the live
+/// clock down to a whole second would put recent evidence in the future.
+pub(super) fn precise_clock(env: &CliEnv) -> Result<(DcInstant, String), ReadError> {
+    if env.get("SOURCE_DATE_EPOCH").is_some() {
+        return clock(env);
+    }
+    let micros = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_micros()).ok())
+        .ok_or_else(|| ReadError(248, "system UTC clock unavailable".into()))?;
+    let instant = DcInstant::from_micros(micros);
+    Ok((instant, format_dc_instant_rfc3339(instant)))
 }
 
 pub(super) fn handle(
