@@ -240,6 +240,7 @@ pub fn parse_m0_plan(text: &str) -> Result<(Vec<String>, Vec<String>), String> {
     Ok((gates, criteria))
 }
 
+pub(crate) mod bounds;
 mod records;
 mod tape;
 use records::RecordFile;
@@ -571,6 +572,7 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
 
     let environment = b3(env.as_bytes());
     records::bind(repo_root, &mut records, &mut files, &docs, &environment, &mut v);
+    bounds::check(&mut records);
     if !v.is_empty() {
         return Err(v);
     }
@@ -1253,7 +1255,7 @@ pub fn golden_toml() -> String {
     out
 }
 
-const USAGE: &str = "usage: xtask evidence-m0 [--check|--write|--golden|--inspect|--local-logs]\n";
+const USAGE: &str = "usage: xtask evidence-m0 [--check|--write|--golden|--inspect|--local-logs|--bounds]\n";
 
 fn write_file(repo_root: &Path, rel: &str, text: &str) -> Result<(), String> {
     let path = repo_root.join(rel);
@@ -1268,6 +1270,12 @@ fn write_file(repo_root: &Path, rel: &str, text: &str) -> Result<(), String> {
 /// `--write` rebuilds [`BUNDLE_PATH`] and then checks it; `--golden` writes [`GOLDEN_PATH`]; the default
 /// `--check` verifies the filed bundle offline and logs every decision to [`LOG_PATH`].
 pub fn execute_evidence_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
+    if matches!(args, [mode] if mode == "--bounds") {
+        return match bounds::examples() {
+            Ok(report) => (0, report, String::new()),
+            Err(reason) => (1, String::new(), format!("{reason}\n")),
+        };
+    }
     if let [one] = args && matches!(one.as_str(), "--inspect" | "--local-logs") {
         return match records::inspect(repo_root, one == "--local-logs") {
             Ok(report) => (0, report, String::new()),

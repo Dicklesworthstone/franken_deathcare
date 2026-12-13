@@ -423,7 +423,7 @@ fn print_usage() {
                                   GATE-DATA-01 arms B-D: 384 label-class cells, 47 drop-one mutants,\n\
                                   9 lineage/terms fixtures through the real guards\n\
            docschema [--write]    GATE-DOCSCHEMA-01: generated plan snippets, tables, examples equal source\n\
-           evidence-m0 [--write|--golden]\n\
+           evidence-m0 [--check|--write|--golden|--inspect|--local-logs|--bounds]\n\
                                   audit:evidence-bundle-m0: M0 evidence bundle and claim map (FMT-EVIDBUNDLE-1)\n\
            lab-run [flags]        Run never-shipped LabRuntime harness (fdcare-lab) with 12 fed oracles\n\
            wp02-m0 <step>         WP-02 M0 composed driver (workspace/toolchain -> scope gates & stack lock -> scope/stack verbs & ingest airlock row)\n\

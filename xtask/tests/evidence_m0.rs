@@ -24,6 +24,18 @@ fn run(name: &str) {
     assert_eq!(summary.test, format!("e2e:{name}"));
     assert_eq!(summary.failed, 0);
     assert_eq!(summary.passed, steps.len());
+    if name == "gate-bound-precision" {
+        assert_eq!(summary.seed, 111);
+        assert_eq!(steps.len(), 7);
+        for step in steps.iter().skip(1) {
+            assert!(
+                step.evidence_paths
+                    .iter()
+                    .any(|s| s.ends_with("/evidence/M0.toml"))
+            );
+            assert!(step.assertions.iter().all(|a| a.ok));
+        }
+    }
     if name == "m0-evidence-claims" {
         assert_eq!(steps.len(), 8);
         assert_eq!(summary.seed, 106);
@@ -44,4 +56,9 @@ fn run(name: &str) {
 #[test]
 fn both_bundle_readers_reject_tampering_and_replay() {
     run("m0-evidence-claims");
+}
+
+#[test]
+fn gate_bound_precision_runs_both_evidence_paths_and_replays() {
+    run("gate-bound-precision");
 }

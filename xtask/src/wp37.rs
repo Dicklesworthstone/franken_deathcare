@@ -81,7 +81,7 @@ pub fn wp37_usage() -> &'static str {
        bd227-fdcare-verify --bundle <rel> [--out <rel>] [--omit-output]\n\
        neg-docschema-struct | neg-docschema-example | neg-docschema-table | neg-docschema-plan |\n\
        neg-docschema-source | neg-235-region-source | neg-232-record-withheld |\n\
-       neg-490-claim-wording | neg-claim-map-restamped"
+       neg-490-claim-wording | neg-claim-map-restamped | gate-bound-precision <case>"
 }
 
 // ============================================================================
@@ -146,6 +146,22 @@ pub fn execute_wp37_subcommand_in_sandbox(
         neg_docschema(repo_root, world_dir, case, P2, anchor, to, expect)
     };
     match step {
+        "gate-bound-precision" => {
+            let [case] = rest else { return (2, String::new(), wp37_usage().into()) };
+            if !evidence::bounds::PROBES.iter().any(|p|p.0==case) {
+                return (2, String::new(), wp37_usage().into());
+            }
+            let probe = || -> Result<String,String> {
+                let root = neg_root(world_dir, &format!("gate-bound-{case}"))?;
+                let (bundle, text) = build_bundle(repo_root)?;
+                lay_out(repo_root, &root, &bundle, &text)?;
+                evidence::bounds::probe(&root, case)
+            };
+            match probe() {
+                Ok(out) => (0, out, String::new()),
+                Err(err) => (1, String::new(), format!("{err}\n")),
+            }
+        }
         "bd221-docschema" => step_bd221(rest, repo_root, world_dir),
         "bd227-evidence-bundle" => step_bd227(rest, repo_root, world_dir),
         "bd227-fdcare-verify" => with_bin(&|bin| step_fdcare_verify(rest, world_dir, bin)),

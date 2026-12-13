@@ -357,6 +357,12 @@
   digests in its gate record's `[qualification]` table. The arithmetic field reports
   `<unit>=<passed>/<total>, failures=0`. Historical records remain listed. Rebuilding the bundle cannot
   supply a missing producer receipt. The FMT-EVIDBUNDLE-1 wire and reader stay unchanged.
+- `evidence-m0 --bounds` reports conditional one-sided 95% comparisons with certified brackets in parts
+  per billion. The decision compares the unrounded rational threshold. For M0 only a separately registered
+  IID firewall family can submit a zero-escape rate claim through `[sample]` and `[[draw]]`. Each sample
+  binds its earlier audit record's `[sampling_plan]` by digest. A fixed battery retains its exact result.
+  A missing design, pooled observations, an adaptive review or an unresolved comparison earns no sampled
+  credit. `e2e:gate-bound-precision` runs isolated control records through the reader, builder and verifier.
 - **Verifier route (GATE-LAW-VERIFIER-00, `check-verifier-route`):** `gate_records/GATE-LAW-VERIFIER-00.toml` names a
   route; `SyntheticAssumed` requires every pack Synthetic/Assumed and listed in `registries/editions`, every lane Sim
   and a re-record bead; `Verified` requires a named non-author verifier. Log: `target/test-logs/verifier-route.jsonl`.

@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Re-derive the arithmetic quoted by the gates, decide records and known answers that Part VI registers.
 
-Usage: python3 -I tools/p6_gate_arith.py
+Usage: python3 -I tools/p6_gate_arith.py [--strict-bounds]
 
 Standard library only. Each check prints OK or MISMATCH with the claimed and recomputed values and the owning section
 of the claim (sections, not line numbers, so the reference survives edits). Exit status 0 when every check is OK, 1
 otherwise. A claim is OK when the recomputed value rounds to the quoted figure at the quoted precision (tolerance
-given per check).
+given per check). With --strict-bounds, compare the printed illustrations as strict rational
+inequalities under the common-probability IID assumption. Exit 1 when an inequality is false.
+This conditional arithmetic does not establish that any gate actually sampled that way.
 """
+import json
 import math
 import random
 import sys
+from fractions import Fraction
 
 RESULTS = []
 
@@ -78,16 +82,34 @@ def phi(x):
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
-def main():
-    # --- zero-event and count bounds (one-sided 95%) ---
-    for n, claimed, src in [(25, 0.113, "P4 §26.18 GATE-SEAL-01"), (30, 0.095, "P4 §27.19 GATE-AUTH-DC-01"),
+ZERO_EVENT_EXAMPLES = [(25, 0.113, "P4 §26.18 GATE-SEAL-01"), (30, 0.095, "P4 §27.19 GATE-AUTH-DC-01"),
                             (60, 0.049, "P4 §27.19 GATE-LEAK-DC-01; §28.13 GATE-MCP-01"),
                             (59, 0.0495, "P5B §32.9 GATE-DATA-01 sampled cells"),
                             (20, 0.139, "P3C §24.8 GATE-LAW-GUARD-01; P3B §18.8 GATE-SPACE-01"),
                             (24, 0.117, "P4 §28.13 GATE-AGENT-01-DC injection arm"),
                             (200, 0.0149, "P3A §15.8 GATE-CUSTODY-01; P4 §26.18 GATE-GYM-LIVE-01"),
                             (299, 0.00997, "P3C §24.8 GATE-LAW-CONTAIN-01; P3B §18.8 pooled REC"),
-                            (300, 0.0099, "P4 §27.19 GATE-UTTER-01"), (301, 0.0099, "P3B §17.8 GATE-FTC-01")]:
+                            (300, 0.0099, "P4 §27.19 GATE-UTTER-01"), (301, 0.0099, "P3B §17.8 GATE-FTC-01")]
+
+
+def strict_bounds():
+    """Independent integer oracle for xtask. The display never feeds the comparison."""
+    failures = 0
+    for n, printed, source in ZERO_EVENT_EXAMPLES:
+        threshold = Fraction(str(printed))
+        a, b = threshold.numerator, threshold.denominator
+        below = 20 * (b - a) ** n < b ** n
+        failures += not below
+        print(json.dumps(dict(source=source, n=n, events=0, confidence="0.95", printed=str(printed),
+                              comparator="<", numerator=a, denominator=b, below=below,
+                              upper_display=format(zero_event_ub(n), ".12f"),
+                              interpretation="conditional on IID sampling"), sort_keys=True))
+    return int(failures != 0)
+
+
+def main():
+    # --- zero-event and count bounds (one-sided 95%) ---
+    for n, claimed, src in ZERO_EVENT_EXAMPLES:
         check("0/%d upper bound" % n, src, claimed, zero_event_ub(n), 0.0006)
     check("GATE-FTC-01 probes 7 x 43", "P3B §17.8", 301, 7 * 43, 0)
     check("GATE-DATA-01 arm A cells 7 classes x 8 sinks x 2 x 2", "P5B §32.9", 224, 7 * 8 * 2 * 2, 0)
@@ -293,4 +315,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--strict-bounds"]:
+        sys.exit(strict_bounds())
     sys.exit(main())

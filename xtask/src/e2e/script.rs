@@ -6557,6 +6557,64 @@ fn m0_evidence_claims_script() -> Script {
     }
 }
 
+fn gate_bound_precision_script() -> Script {
+    use crate::evidence::bounds;
+    let mut math = Expect::ok()
+        .with_json_path("/conditional_iid", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/unearned", JsonValue::Int(6)))
+        .expect("conditional bound count")
+        .with_evidence(PathPat::Exact("planning/plan_parts/tools/p6_gate_arith.py".into()));
+    // Independently calculated with integer powers in the Python plan tool.
+    for (i,(n,lo,below)) in [
+        (20,139108340,false),(24,117346156,false),(25,112928145,true),
+        (30,95033852,false),(59,49507609,false),(60,48702913,true),
+        (200,14867039,true),(299,9969146,true),(300,9936081,false),(301,9903235,false),
+    ].into_iter().enumerate() {
+        for (key,value) in [("n",JsonValue::Int(n)),("lo_ppb",JsonValue::Int(lo)),
+            ("hi_ppb",JsonValue::Int(lo+1)),("below",JsonValue::Bool(below))] {
+            math=math.with_json_path(&format!("/examples/{i}/{key}"),value).expect("example pointer");
+        }
+    }
+    let mut steps = vec![Step::new("ten-conditional-bounds",
+        vec!["xtask".into(),"evidence-m0".into(),"--bounds".into()], math)];
+    for &(case,n,decision) in bounds::PROBES {
+        let mut expect=Expect::ok();
+        let events=i128::from(case=="one-event");
+        for (key,value) in [
+            ("synthetic",JsonValue::Bool(true)),("source",JsonValue::str(bounds::source_pin())),
+            ("generator",JsonValue::str(bounds::generator_pin())),("unit",JsonValue::str("firewall-cell")),
+            ("selection",JsonValue::str(match case {
+                "exact-battery"=>"enumerated","adaptive"=>"adaptive-review",_=>"iid-with-replacement"
+            })),
+            ("events",JsonValue::Int(events)),("draws",JsonValue::Int(n as i128)),
+            ("confidence",JsonValue::str("95%")),("comparison",JsonValue::str("<")),
+            ("printed",JsonValue::str("4.95%")),("decision",JsonValue::str(decision)),
+            ("blocked",JsonValue::Bool(matches!(decision,"inequality-failed"|"inapplicable"))),
+            ("exact_battery",JsonValue::str(if events==0 {"passed"} else {"failed"})),
+        ] {
+            expect=expect.with_json_path(&format!("/{key}"),value).expect("bound evidence pointer");
+        }
+        if matches!(decision,"inequality-failed"|"conditional-pass"){
+            let lo=if n==59 {49_507_609} else {48_702_913};
+            expect=expect.with_json_path("/lo_ppb",JsonValue::Int(lo))
+                .and_then(|e|e.with_json_path("/hi_ppb",JsonValue::Int(lo+1))).expect("certified bracket");
+        }
+        let root=format!("wp37/neg/gate-bound-{case}");
+        for path in ["gate_records/GATE-DATA-01-bound-control.toml",
+            "gate_records/AUDIT-BOUND-CONTROL.toml","evidence/M0.toml"] {
+            expect=expect.with_evidence(PathPat::Exact(format!("{root}/{path}")));
+        }
+        steps.push(Step::new(case, vec!["xtask".into(),"wp37-m0".into(),
+            "gate-bound-precision".into(),case.into()],expect));
+    }
+    Script {
+        name:"gate-bound-precision".into(),
+        description:"Separate exact battery outcomes from registered one-sided 95% zero-event claims".into(),
+        world_id:"sim-gate-bounds-001".into(), seed:111, steps,
+        expected_failed_steps:0,golden_log_relpath:None,
+    }
+}
+
 /// Return every registered e2e script in deterministic alphabetical order by name.
 #[must_use]
 pub fn registered_scripts() -> Vec<Script> {
@@ -6607,6 +6665,7 @@ pub fn registered_scripts() -> Vec<Script> {
         wp14_m0_e2e_script(),
         wp37_m0_e2e_script(),
         m0_evidence_claims_script(),
+        gate_bound_precision_script(),
         crate::wp38::e2e_script(),
     ];
     scripts.sort_by(|a, b| a.name.cmp(&b.name));
