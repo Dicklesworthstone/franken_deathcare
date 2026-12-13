@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=55 verbs_digest=27a73497930d2929a349237e6b94c60ab54a2ef7b31a13baf325b8a82248b636)
+fdcare robot-docs examples (active_verbs=55 verbs_digest=9c6edb95b6c4105eb1d88625d355a2b0b43a264f2c62949b82ee21d0a25bb149)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json

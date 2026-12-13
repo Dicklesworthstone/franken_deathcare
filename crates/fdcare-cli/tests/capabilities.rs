@@ -45,28 +45,9 @@ fn discovery_matches_loaded_registry_and_dispatch() {
             .iter()
             .any(|value| value.as_str() == Some("FDCARE_SESSION"))
     );
-    let verbs = data.get("verbs").unwrap().as_array().unwrap();
+    // Count every signed page. The M0 surface already exceeds the default 50 rows.
+    let mut verbs = data.get("verbs").unwrap().as_array().unwrap().to_vec();
     let rows = VerbRegistry::embedded_m0().active_rows();
-    assert_eq!(verbs.len(), rows.len());
-    for (item, row) in verbs.iter().zip(rows) {
-        let fields = item.as_object().unwrap();
-        assert_eq!(
-            fields.get("name").unwrap().as_str(),
-            Some(row.name.as_str())
-        );
-        assert_eq!(
-            fields.get("input_schema").unwrap().as_str(),
-            Some(row.input_schema.as_str())
-        );
-        if row.name == "capabilities" || row.name == "why" {
-            assert_eq!(
-                fields.get("handler_available").unwrap().as_bool(),
-                Some(true)
-            );
-        }
-    }
-    // Reachable refusals follow the verbs in numeric order, so as more verbs become active 346 can
-    // move past the first page: collect the refusals of every page by following the cursor.
     let page_codes = |data: &fdcare_cli::envelope::JsonObject| -> Vec<String> {
         data.get("refusals")
             .unwrap()
@@ -89,7 +70,9 @@ fn discovery_matches_loaded_registry_and_dispatch() {
         .page()
         .and_then(|page| page.list.as_ref())
         .and_then(|list| list.next_cursor.clone());
+    let mut seen = std::collections::BTreeSet::new();
     while let Some(cursor) = next {
+        assert!(seen.insert(cursor.clone()), "repeated discovery cursor");
         let result = invoke(&["capabilities", "--cursor", &cursor, "--json"]);
         assert!(
             result.status.success(),
@@ -105,17 +88,20 @@ fn discovery_matches_loaded_registry_and_dispatch() {
             },
         )
         .unwrap();
-        codes.extend(page_codes(
-            page.data()
-                .get("capabilities")
-                .unwrap()
-                .as_object()
-                .unwrap(),
-        ));
+        let page_data = page.data().get("capabilities").unwrap().as_object().unwrap();
+        verbs.extend_from_slice(page_data.get("verbs").unwrap().as_array().unwrap());
+        codes.extend(page_codes(page_data));
         next = page
             .page()
             .and_then(|page| page.list.as_ref())
             .and_then(|list| list.next_cursor.clone());
+    }
+    assert_eq!(verbs.len(), rows.len());
+    for (item, row) in verbs.iter().zip(rows) {
+        let fields = item.as_object().unwrap();
+        assert_eq!(fields.get("name").unwrap().as_str(), Some(row.name.as_str()));
+        assert_eq!(fields.get("input_schema").unwrap().as_str(), Some(row.input_schema.as_str()));
+        assert_eq!(fields.get("handler_available").unwrap().as_bool(), Some(true), "{}", row.name);
     }
     assert!(
         codes.iter().any(|code| code == "FDCARE-REF-346"),
@@ -224,4 +210,75 @@ fn oversized_record_preserves_registry_order_and_all_following_pages() {
     );
     assert!(!codes.is_empty());
     assert!(codes.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[test]
+fn operator_commands_and_future_rows_stay_inert() {
+    use fdcare_core::registry::{Milestone, RowStatus};
+
+    let registry = VerbRegistry::embedded_m0();
+    let advertised = registry.active_verb_names();
+    let tools = registry.render_mcp_projection_json();
+    let mut checked = std::collections::BTreeSet::new();
+    let later = ["support check", "data import review", "data release plan"];
+    for row in registry.all_rows().iter().filter(|row| {
+        (row.milestone == Milestone::M0 && row.status == RowStatus::Proposed)
+            || later.contains(&row.name.as_str())
+    }) {
+        assert_eq!(row.status, RowStatus::Proposed);
+        assert!(!advertised.contains(&row.name));
+        assert!(!tools.contains(&format!("\"{}\"", row.name)));
+        let result = Command::new(env!("CARGO_BIN_EXE_fdcare"))
+            .env_clear()
+            .args(row.name.split_whitespace())
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(8), "{}", row.name);
+        let envelope = Envelope::decode_and_verify(
+            std::str::from_utf8(&result.stdout).unwrap().trim(),
+            &VerifyOptions {
+                require_certificate: true,
+                ..VerifyOptions::default()
+            },
+        ).unwrap();
+        assert_eq!(envelope.refusal().unwrap().code.as_u16(), 524, "{}", row.name);
+        checked.insert(row.name.as_str());
+    }
+    for name in later.into_iter().chain(["ledger anchor", "demand vintage import"]) {
+        assert!(checked.contains(name), "{name}");
+    }
+}
+
+#[test]
+fn rehashed_operator_rows_cannot_grant_authority() {
+    use fdcare_cli::verbs::PINNED_VERBS_TOML;
+    use fdcare_core::registry::canonical_digest_str;
+
+    let digest = VerbRegistry::embedded_m0().digest();
+    for name in ["ledger anchor", "demand vintage import"] {
+        let start = PINNED_VERBS_TOML.find(&format!("name = \"{name}\"")).unwrap();
+        let raw = &PINNED_VERBS_TOML[start..];
+        let block = raw.split("[[verb]]").next().unwrap();
+        for (key, value, code) in [
+            ("kind", "\"read\"", 524),
+            ("action_class", "\"ac.ops.read\"", 524),
+            ("grant_flags", "[\"--grant\"]", 524),
+            ("status", "\"active\"", 524),
+            ("aliases", "[\"override import\"]", 524),
+            ("mcp", "{ cluster = \"ops\", profile = \"extended\" }", 546),
+            ("mcp", "{ excluded = \"operator\", cluster = \"ops\", profile = \"default\" }", 526),
+            ("worlds", "[\"real\"]", 325),
+        ] {
+            let prefix = format!("{key} = ");
+            let old = block.lines().find(|line| line.starts_with(&prefix)).unwrap();
+            let mut altered = PINNED_VERBS_TOML[..start].to_owned();
+            altered.push_str(&raw.replacen(old, &format!("{prefix}{value}"), 1));
+            let new_digest = canonical_digest_str(&altered).unwrap().to_hex();
+            assert_ne!(new_digest, digest);
+            let repinned = altered.replacen(digest, &new_digest, 1);
+            let err = VerbRegistry::from_toml(&repinned, None, None, Default::default()).unwrap_err();
+            assert_eq!(err.refusal_code, code, "{name} {key}: {err:?}");
+        }
+    }
 }

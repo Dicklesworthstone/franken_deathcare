@@ -974,6 +974,80 @@ pub fn lift_check_e2e_script() -> Script {
     }
 }
 
+/// Exercise the signed CLI and generated surfaces on the same input as the
+/// scope check. A development pass must not mask any individual exit blocker.
+fn m0_command_scope_script() -> Script {
+    use fdcare_core::registry::{canonical_digest, parse_toml};
+    let doc = parse_toml(include_str!("../../../registries/verbs.toml")).expect("verb registry");
+    let inventory = crate::scope::command_scope::assess(&doc);
+    let digest = canonical_digest(&doc).to_hex();
+    let argv = |line: &str| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let input = || PathPat::Exact("registries/verbs.toml".into());
+    let mut counts = Expect::ok().with_evidence(input());
+    for (key, count) in [
+        ("required_m0", 66),
+        ("active_required_m0", inventory.active),
+        ("extra_active_m0", 2),
+        ("proposed_m0", inventory.proposed.len()),
+        ("missing_m0", 0),
+    ] {
+        counts = counts.with_json_path(&format!("/counts/{key}"), JsonValue::Int(count as i128))
+            .expect("command count");
+    }
+    let mut strict = counts.clone().with_exit(8).with_refusal(RefusalCode::from_u16(524))
+        .with_json_path("/ok", JsonValue::Bool(false))
+        .and_then(|e| e.with_json_path("/counts/findings", JsonValue::Int(inventory.proposed.len() as i128)))
+        .expect("strict failure");
+    for (i, (name, owner)) in inventory.proposed.iter().enumerate() {
+        strict = strict.with_json_path(&format!("/findings/{i}/detail"),
+            JsonValue::str(format!("proposed M0 command {name} ({owner})"))).expect("proposal detail");
+    }
+    let refused = Expect::ok().with_exit(8).with_refusal(RefusalCode::from_u16(524))
+        .with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-524"))
+        .expect("unadmitted command").with_evidence(input());
+    let mut steps = vec![
+        Step::new("development-inventory", argv("xtask check-allowlist --json"),
+            counts.with_json_path("/ok", JsonValue::Bool(true)).expect("development check")),
+        Step::new("strict-unresolved", argv("xtask check-allowlist --strict-m0-commands --json"), strict),
+        Step::new("help-docs-completions-and-mcp", argv("xtask check-parity --json"),
+            Expect::ok().with_evidence(input())
+                .with_json_path("/verbs_digest", JsonValue::str(digest.clone()))
+                .and_then(|e| e.with_json_path("/active_m0_verbs", JsonValue::Int((inventory.active+2) as i128)))
+                .and_then(|e| e.with_json_path("/drift_count", JsonValue::Int(0)))
+                .and_then(|e| e.with_json_path("/robot_docs_topics_checked", JsonValue::Int(12)))
+                .and_then(|e| e.with_json_path("/dual_run_byte_identical", JsonValue::Bool(true)))
+                .expect("parity checks")),
+        Step::new("discover-active", argv("fdcare capabilities --json"),
+            Expect::ok().with_evidence(input())
+                .with_json_path("/data/capabilities/versions/verbs_digest", JsonValue::str(digest))
+                .and_then(|e| e.with_json_path("/data/capabilities/real_lane", JsonValue::str("closed")))
+                .and_then(|e| e.with_json_path("/data/capabilities/mandate", JsonValue::Null))
+                .expect("discovery checks")),
+        Step::new("zero-reserved-acts", argv("fdcare next --count 1 --json"),
+            Expect::ok().with_exit(4)
+                .with_json_path("/data/next/reserved_acts_proposed", JsonValue::str("0"))
+                .expect("reserved acts")),
+        Step::new("reserved-act-refused", argv("fdcare act attest DispositionReleased --json"), refused.clone()),
+        Step::new("real-refused", argv("fdcare --world real-prod-001 why 527 --json"),
+            Expect::ok().with_exit(7).with_refusal(RefusalCode::from_u16(325))
+                .with_json_path("/refusal/code", JsonValue::str("FDCARE-REF-325")).expect("real refusal")),
+    ];
+    for name in inventory.proposed.iter().map(|&(name, _)| name)
+        .chain(["support check", "data import review", "data release plan"]) {
+        steps.push(Step::new(format!("refuse-{}", name.replace(' ', "-")),
+            argv(&format!("fdcare {name} --json")), refused.clone()));
+    }
+    Script {
+        name: "m0-command-scope".into(),
+        description: "Check M0 admission, pending names, generated surfaces and operator exclusions".into(),
+        world_id: "sim-command-scope-001".into(),
+        seed: 100,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Offline `e2e:scope-checks` script (`BD-019`, `GATE-SCOPE-01`, `GATE-LAYER-01`,
 /// `GATE-CONTRACT-01`):
 /// runs `check-allowlist`, `check-layers`, `check-seals`, `check-contracts`, and
@@ -6481,6 +6555,7 @@ pub fn registered_scripts() -> Vec<Script> {
         registries_e2e_script(),
         scalar_goldens_e2e_script(),
         scope_checks_e2e_script(),
+        m0_command_scope_script(),
         scope_status_e2e_script(),
         crate::skeleton_m0::e2e_script(),
         snapshot_day1_e2e_script(),

@@ -41,6 +41,33 @@ fn run_xtask(args: &[&str]) -> (i32, String, String) {
 }
 
 #[test]
+fn cli_m0_command_scope_checks_each_refusal_and_replays() {
+    let (code, stdout, stderr) = run_xtask(&["e2e", "m0-command-scope"]);
+    assert_eq!(code, 0, "{stdout} {stderr}");
+    let path = repo_root().join("target/test-logs/m0-command-scope.jsonl");
+    let (steps, summary) = parse_test_log(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(summary.test, "e2e:m0-command-scope");
+    assert_eq!(summary.failed, 0);
+    for step in &steps {
+        assert_eq!(step.result, StepResult::Pass, "{}", step.step);
+    }
+    for name in [
+        "strict-unresolved", "reserved-act-refused", "refuse-ledger-anchor",
+        "refuse-demand-vintage-import", "refuse-support-check", "refuse-data-import-review",
+        "refuse-data-release-plan",
+    ] {
+        let step = steps.iter().find(|s| s.step == name).unwrap();
+        assert_eq!(step.exit_code, 8);
+        assert_eq!(step.refusal_code.as_deref(), Some("FDCARE-REF-524"));
+    }
+    let real = steps.iter().find(|s| s.step == "real-refused").unwrap();
+    assert_eq!(real.exit_code, 7);
+    assert_eq!(real.refusal_code.as_deref(), Some("FDCARE-REF-325"));
+    let (code, stdout, stderr) = run_xtask(&["e2e", "--replay", "m0-command-scope"]);
+    assert_eq!(code, 0, "{stdout} {stderr}");
+}
+
+#[test]
 fn cli_e2e_scope_checks_writes_log_and_replays_identically() {
     let (code, stdout, stderr) = run_xtask(&["e2e", "scope-checks"]);
     assert_eq!(

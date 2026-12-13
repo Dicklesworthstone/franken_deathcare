@@ -94,6 +94,8 @@ pub enum Req {
     FormatsFrozen,
     /// `registries/verbs.toml` carries this verb with status `active`.
     VerbActive(&'static str),
+    /// All §39.2 commands have an admitted canonical row, independently of aliases.
+    M0Commands,
     /// Every kernel in `registries/kernels.toml` lists at least one ISA (OPEN-DET-2's `isas` entry).
     KernelIsas,
     /// `registries/allowlist.toml` carries a row for this milestone.
@@ -110,6 +112,7 @@ pub const CLAIM_RULES: [&[Req]; 6] = [
         Req::Record { id: "GATE-ENV-DC-01", hint: "§28.13" },
         Req::VerbActive("capabilities"),
         Req::VerbActive("world open"),
+        Req::M0Commands,
         Req::Record { id: "E2E-ORIENTATION-M0", hint: "e2e:orientation-m0, BD-056" },
         Req::Record { id: "E2E-WORLD-BINDING", hint: "e2e:world-binding, BD-057" },
     ],
@@ -413,6 +416,15 @@ impl Ctx<'_> {
                 evidence.insert(self.digest("registries/formats.toml"));
                 evidence.insert(self.digest("goldens/formats/manifest.toml"));
                 missing.extend(self.format_gaps.iter().cloned());
+                VerificationStatus::SourceInspected
+            }
+            Req::M0Commands => {
+                evidence.insert(self.digest("registries/verbs.toml"));
+                if let Some(doc) = self.doc("registries/verbs.toml") {
+                    missing.extend(crate::scope::command_scope::assess(doc).blockers());
+                } else {
+                    missing.push("missing M0 command inventory".into());
+                }
                 VerificationStatus::SourceInspected
             }
             Req::VerbActive(name) => {
@@ -1451,6 +1463,21 @@ mod tests {
     fn filed_bundle_reads_under_the_frozen_reader() {
         let filed = fs::read_to_string(real_root().join(BUNDLE_PATH)).expect("filed bundle");
         assert_eq!(validate_payload(&filed, false), Ok(false));
+    }
+
+    #[test]
+    fn exit_three_names_every_unadmitted_command() {
+        let root = real_root();
+        let doc = parse_toml(&fs::read_to_string(root.join("registries/verbs.toml")).unwrap()).unwrap();
+        let inventory = crate::scope::command_scope::assess(&doc);
+        let bundle = build(&root).unwrap();
+        let claim = bundle.claims.iter().find(|c| c.id == "EXIT-M0-3").unwrap();
+        assert!(claim.status.is_none());
+        assert!(inventory.proposed.contains(&("ledger anchor", "BD-058")));
+        assert!(inventory.proposed.contains(&("demand vintage import", "BD-306")));
+        for gap in inventory.blockers() {
+            assert!(claim.missing.contains(&gap), "{gap}");
+        }
     }
 
     #[test]

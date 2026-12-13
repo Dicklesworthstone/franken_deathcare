@@ -10,6 +10,8 @@
 
 #![forbid(unsafe_code)]
 
+pub(crate) mod command_scope;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -82,6 +84,7 @@ pub struct AllowlistCheckReport {
     pub ingest_crates: Vec<CrateName>,
     pub bins: Vec<(CrateName, BinName)>,
     pub active_verbs: usize,
+    pub(crate) command_inventory: Option<command_scope::Inventory>,
     pub inert_future_verbs: usize,
     pub inert_future_milestones: usize,
     pub repo_digest: String,
@@ -1089,8 +1092,24 @@ pub fn check_allowlist_full(repo_root: &Path) -> Result<AllowlistCheckReport, Ve
     }
 
     // Enforce `registries/verbs.toml` against `active_row.verb_ceiling` (INV-SCOPE-1, §30.6, §30.9).
-    let (active_verbs, inert_future_verbs) =
-        check_verbs_against_ceiling(repo_root, active_row.verb_ceiling, &mut failures);
+    let verbs = fs::read_to_string(repo_root.join("registries/verbs.toml"))
+        .map_err(|e| e.to_string())
+        .and_then(|s| fdcare_core::registry::parse_toml(&s).map_err(|e| e.to_string()));
+    let (active_verbs, inert_future_verbs, command_inventory) = match verbs {
+        Ok(doc) => {
+            let (active, future) =
+                check_verbs_against_ceiling(&doc, active_row.verb_ceiling, &mut failures);
+            let inventory = (active_milestone == Milestone::M0).then(|| command_scope::assess(&doc));
+            if let Some(report) = &inventory {
+                failures.extend(report.defects.iter().cloned().map(CheckFailure::not_on_allowlist));
+            }
+            (active, future, inventory)
+        }
+        Err(e) => {
+            failures.push(CheckFailure::not_on_allowlist(format!("registries/verbs.toml: {e}")));
+            (0, 0, None)
+        }
+    };
 
     if failures.is_empty() {
         let repo_digest = compute_scope_repo_digest(repo_root);
@@ -1102,6 +1121,7 @@ pub fn check_allowlist_full(repo_root: &Path) -> Result<AllowlistCheckReport, Ve
             ingest_crates: actual_ingest,
             bins: actual_bins,
             active_verbs,
+            command_inventory,
             inert_future_verbs,
             inert_future_milestones,
             repo_digest,
@@ -1112,45 +1132,38 @@ pub fn check_allowlist_full(repo_root: &Path) -> Result<AllowlistCheckReport, Ve
 }
 
 fn check_verbs_against_ceiling(
-    repo_root: &Path,
+    doc: &fdcare_core::registry::TomlDocument,
     verb_ceiling: Milestone,
     failures: &mut Vec<CheckFailure>,
 ) -> (usize, usize) {
-    let verbs_path = repo_root.join("registries").join("verbs.toml");
-    let doc = match read_toml_doc(&verbs_path, CheckFailure::not_on_allowlist) {
-        Ok(doc) => doc,
-        Err(f) => {
-            failures.push(f);
-            return (0, 0);
-        }
-    };
+    use fdcare_core::registry::TomlValue;
 
     let mut active_verbs = 0usize;
     let mut inert_future_verbs = 0usize;
-    let Some(rows) = doc.get("verb").and_then(Value::as_array) else {
+    let Some(rows) = doc.get("verb").and_then(TomlValue::as_array) else {
+        failures.push(CheckFailure::not_on_allowlist("registries/verbs.toml lacks [[verb]]"));
         return (0, 0);
     };
 
     for (idx, row) in rows.iter().enumerate() {
         let id = row
             .get("id")
-            .and_then(Value::as_str)
+            .and_then(TomlValue::as_str)
             .unwrap_or("unknown-verb");
-        let name = row.get("name").and_then(Value::as_str).unwrap_or(id);
-        let ms_str = row.get("milestone").and_then(Value::as_str).unwrap_or("");
+        let name = row.get("name").and_then(TomlValue::as_str).unwrap_or(id);
+        let ms_str = row.get("milestone").and_then(TomlValue::as_str).unwrap_or("");
         let Some(ms) = Milestone::parse(ms_str) else {
             failures.push(CheckFailure::not_on_allowlist(format!(
                 "registries/verbs.toml [[verb]][{idx}] '{name}' has missing or invalid milestone '{ms_str}'"
             )));
             continue;
         };
-        let status_raw = row
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("active");
-        let status = RowStatus::parse(status_raw);
+        let status = row.get("status").and_then(TomlValue::as_str).and_then(RowStatus::parse);
 
         match status {
+            None => failures.push(CheckFailure::not_on_allowlist(format!(
+                "registries/verbs.toml [[verb]][{idx}] '{name}' needs an explicit known status"
+            ))),
             Some(RowStatus::Tombstoned) => {}
             Some(RowStatus::Proposed) => {
                 // Proposed future-milestone rows are inert; they compile to nothing and do not admit a verb.
@@ -1158,7 +1171,7 @@ fn check_verbs_against_ceiling(
                     inert_future_verbs += 1;
                 }
             }
-            Some(RowStatus::Active) | None => {
+            Some(RowStatus::Active) => {
                 if ms > verb_ceiling {
                     failures.push(CheckFailure::not_on_allowlist(format!(
                         "verb '{name}' (id={id}, milestone={}) exceeds active verb_ceiling '{}' in registries/verbs.toml",
@@ -1938,7 +1951,7 @@ fn validate_refusal_citations(
 // Subcommand executors + `--planted <case>` for `e2e:scope-checks`
 // ============================================================================
 
-/// Execute `xtask check-allowlist [--json] [--planted <case>]`.
+/// Execute `xtask check-allowlist [--json] [--strict-m0-commands] [--planted <case>]`.
 pub fn execute_check_allowlist_subcommand(
     args: &[String],
     repo_root: &Path,
@@ -1946,10 +1959,34 @@ pub fn execute_check_allowlist_subcommand(
     if let Some(planted) = parse_planted_arg(args) {
         return run_planted_allowlist(repo_root, planted);
     }
-    let cmd = "cargo run -p xtask -- check-allowlist".to_owned();
+    let strict = args.iter().any(|s| s == "--strict-m0-commands");
+    let mut cmd = "cargo run -p xtask -- check-allowlist".to_owned();
+    if strict {
+        cmd.push_str(" --strict-m0-commands");
+    }
     let receipt = match check_allowlist_full(repo_root) {
         Ok(report) => {
             let mut counts = BTreeMap::new();
+            if let Some(inventory) = &report.command_inventory {
+                counts.insert("required_m0".into(), command_scope::REQUIRED.len());
+                counts.insert("active_required_m0".into(), inventory.active);
+                counts.insert("extra_active_m0".into(), inventory.extras);
+                counts.insert("proposed_m0".into(), inventory.proposed.len());
+                counts.insert("missing_m0".into(), inventory.missing.len());
+                if strict {
+                    let blockers = inventory.blockers();
+                    if !blockers.is_empty() {
+                        let findings = blockers.into_iter().map(CheckFailure::not_on_allowlist).collect();
+                        let mut failed = failure_receipt("GATE-SCOPE-01", cmd, repo_root, findings);
+                        failed.counts.extend(counts);
+                        return render_receipt(failed);
+                    }
+                }
+            } else if strict {
+                return render_receipt(failure_receipt("GATE-SCOPE-01", cmd, repo_root, vec![
+                    CheckFailure::not_on_allowlist("strict M0 commands require the M0 allowlist"),
+                ]));
+            }
             counts.insert("main_crates".to_owned(), report.main_crates.len());
             counts.insert("max_main_crates".to_owned(), report.max_main_crates);
             counts.insert("ingest_crates".to_owned(), report.ingest_crates.len());
@@ -3410,6 +3447,21 @@ mod tests {
     }
 
     #[test]
+    fn verb_ceiling_never_defaults_a_malformed_status_to_active() {
+        for status in ["", "status = \"unknown\"", "status = true"] {
+            let doc = fdcare_core::registry::parse_toml(&format!(
+                "[[verb]]\nname = \"triage\"\nmilestone = \"M0\"\n{status}\n"
+            )).unwrap();
+            let mut failures = Vec::new();
+            let counts = check_verbs_against_ceiling(&doc, Milestone::M0, &mut failures);
+            assert_eq!(counts, (0, 0));
+            assert_eq!(failures.len(), 1);
+            assert_eq!(failures[0].code, "FDCARE-REF-524");
+            assert!(failures[0].detail.contains("status"));
+        }
+    }
+
+    #[test]
     fn clean_repo_passes_scope_layers_seals_and_contracts_with_zero_findings() {
         let repo = real_repo_root();
 
@@ -3419,6 +3471,8 @@ mod tests {
         assert_eq!(allow.max_main_crates, 12);
         assert_eq!(allow.ingest_crates, vec!["fdcare-ingest".to_owned()]);
         assert!(allow.active_verbs >= 11);
+        let commands = allow.command_inventory.as_ref().unwrap();
+        assert_eq!(allow.active_verbs, commands.active + commands.extras);
         assert_eq!(allow.inert_future_milestones, 1); // M1 row is proposed/inert
 
         let layers = check_layers_full(&repo).expect("clean repo must pass check_layers_full");

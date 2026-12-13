@@ -278,6 +278,12 @@ read-only. They never write a cell, a CAS object or an anchor.
   anchor (§12.6, threat T9) and M0 admits only read, explain and Sim forecast prepare verbs, so
   its row stays `proposed` and the allowlist path refuses it with `524` (exit `8`). This binary
   has no anchor handler. Operators anchor with `xtask anchor push`.
+- The §39.2 count includes the operator requests `ledger anchor` and `demand vintage import`.
+  Both remain proposed and return 524. Neither is an agent grant or MCP tool. The latter
+  describes an operator export (§14), with no file access granted by this declaration.
+  `xtask check-allowlist --strict-m0-commands` reports each missing or proposed requirement.
+  Bare invocation selects triage. Aliases, flags, builder checks and the additional active
+  commands `completions` and `key show` contribute nothing to the 66-command denominator.
 - Each call appends decision lines to `FDCARE_TRACE_LOG` after `cli_dispatch`: the ledger's own
   events (`verify_ok`, `certified_replay_match`, `certified_replay_divergence`, ...) and one
   `ledger_read_decision` line. They hold ids, digests and counts only.

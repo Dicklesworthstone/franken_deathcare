@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "27a73497930d2929a349237e6b94c60ab54a2ef7b31a13baf325b8a82248b636"
+digest = "9c6edb95b6c4105eb1d88625d355a2b0b43a264f2c62949b82ee21d0a25bb149"
 
 [[verb]]
 id = "verb-doctor"
@@ -496,7 +496,7 @@ dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--focus", "--limit", "--cursor", "--json", "--world"]
+flags = ["--site", "--focus", "--limit", "--cursor", "--json", "--world"]
 summary = "Render static case board with custody state, clocks, and interlocks."
 examples = ["fdcare case board --json"]
 mistakes = ["omitting --json when scripting `case board`"]
@@ -702,7 +702,7 @@ id = "verb-data-release-plan"
 name = "data release plan"
 aliases = []
 cluster = "data"
-milestone = "M0"
+milestone = "M2"
 kind = "plan"
 action_class = "ac.data.plan"
 worlds = ["sim", "replay", "shadow"]
@@ -720,13 +720,13 @@ dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--odbl-bundle", "--json", "--world"]
+flags = ["--sink", "--odbl-bundle", "--json", "--world"]
 summary = "Compute a lane-compliant data release plan (internal through M4)."
 examples = ["fdcare data release plan --json"]
 mistakes = ["omitting --json when scripting `data release plan`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "data", profile = "default" }
-bead = "BD-059"
+bead = "BD-265"
 status = "proposed"
 
 [[verb]]
@@ -734,7 +734,7 @@ id = "verb-data-import-review"
 name = "data import review"
 aliases = []
 cluster = "data"
-milestone = "M0"
+milestone = "M2"
 kind = "read"
 action_class = "ac.data.read"
 worlds = ["sim", "replay", "shadow"]
@@ -758,7 +758,7 @@ examples = ["fdcare data import review --json"]
 mistakes = ["omitting --json when scripting `data import review`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "data", profile = "default" }
-bead = "BD-059"
+bead = "BD-264"
 status = "proposed"
 
 [[verb]]
@@ -1480,7 +1480,7 @@ id = "verb-support-check"
 name = "support check"
 aliases = []
 cluster = "claim"
-milestone = "M0"
+milestone = "M1"
 kind = "read"
 action_class = "ac.claim.read"
 worlds = ["sim", "replay", "shadow"]
@@ -1497,14 +1497,14 @@ idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
-args = []
-flags = ["--to", "--json", "--world"]
+args = ["<a>", "<b>"]
+flags = ["--op", "--to", "--json", "--world"]
 summary = "Check claim support compatibility and lawful aggregation."
-examples = ["fdcare support check --json"]
+examples = ["fdcare support check C-1 C-2 --op sum --json"]
 mistakes = ["omitting --json when scripting `support check`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "claim", profile = "default" }
-bead = "BD-307"
+bead = "BD-074"
 status = "proposed"
 
 [[verb]]
@@ -3597,7 +3597,7 @@ id = "verb-atlas-rules-list"
 name = "atlas rules list"
 aliases = []
 cluster = "atlas"
-milestone = "M2"
+milestone = "M0"
 kind = "read"
 action_class = "ac.atlas.read"
 worlds = ["sim", "replay", "shadow"]
@@ -3616,12 +3616,12 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--json", "--world"]
-summary = "Read `atlas rules list` in cluster `atlas` (M2, BD-146)."
+summary = "List the registered atlas filters and their definitions."
 examples = ["fdcare atlas rules list --json"]
 mistakes = ["omitting --json when scripting `atlas rules list`"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "atlas", profile = "default" }
-bead = "BD-146"
+bead = "BD-228"
 status = "proposed"
 
 [[verb]]
@@ -4620,3 +4620,99 @@ dont = ["never repair a listed file or the bundle to make it verify (235)"]
 mcp = { cluster = "ledger", profile = "extended" }
 bead = "BD-058"
 status = "active"
+
+[[verb]]
+id = "verb-ask-list"
+name = "ask list"
+aliases = []
+cluster = "scope"
+milestone = "M0"
+kind = "read"
+action_class = "ac.scope.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.ask.list/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = false
+batch_stdin = false
+refusals = [325, 346, 524]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = []
+flags = ["--repo", "--json", "--world"]
+summary = "List upstream requests, fallbacks and milestones for a repository."
+examples = ["fdcare ask list --repo frankensim --json"]
+mistakes = ["assuming a proposed command is already admitted"]
+dont = ["never infer admission from a registry entry"]
+mcp = { excluded = "Builder-facing upstream register read, CLI only." }
+bead = "BD-060"
+status = "proposed"
+
+[[verb]]
+id = "verb-data-verify-firewall"
+name = "data verify-firewall"
+aliases = []
+cluster = "data"
+milestone = "M0"
+kind = "read"
+action_class = "ac.data.read"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.data.verify-firewall/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = false
+batch_stdin = false
+refusals = [253, 254, 257, 258, 259, 260, 265, 266, 325, 346, 524]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = []
+flags = ["--matrix", "--out", "--json", "--world"]
+summary = "Check every firewall arm and report the allowed and refused flows."
+examples = ["fdcare data verify-firewall --matrix full --json"]
+mistakes = ["assuming a proposed command is already admitted"]
+dont = ["never infer admission from a registry entry"]
+mcp = { excluded = "Local verification and report output, CLI only." }
+bead = "BD-059"
+status = "proposed"
+
+[[verb]]
+id = "verb-demand-vintage-import"
+name = "demand vintage import"
+aliases = []
+cluster = "demand"
+milestone = "M0"
+kind = "execute"
+action_class = "ac.operator.demand_import"
+worlds = ["sim", "replay", "shadow"]
+input_schema = "fdcare.in.demand.vintage.import/1"
+output_schema = "FMT-ENV-1"
+id_discovery = []
+latency = "instant"
+default_timeout_s = 5
+pagination = false
+batch_stdin = false
+refusals = [250, 251, 257, 258, 260, 325, 346, 524, 546]
+exits = [0]
+idempotency = "naturally_idempotent"
+dry_run = "none"
+confirm_digest = false
+grant_flags = []
+args = []
+flags = ["--source", "--file", "--json", "--world"]
+summary = "Operator only. Import a witnessed source export as a new vintage."
+examples = ["fdcare demand vintage import --source wonder-provisional --file export.tsv --json"]
+mistakes = ["assuming a proposed command is already admitted"]
+dont = ["never submit private files or perform an import through an agent"]
+mcp = { excluded = "Operator import is never delegated or projected over MCP." }
+bead = "BD-306"
+status = "proposed"

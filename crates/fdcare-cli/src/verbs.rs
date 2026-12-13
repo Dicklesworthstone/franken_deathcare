@@ -2152,12 +2152,12 @@ fn parse_mcp_projection(
         VerbRegistryError::new(526, "fmt-verbs-1.mcp", ctx, "`mcp` must be an inline table")
     })?;
     if let Some(reason) = mt.get("excluded").and_then(TomlValue::as_str) {
-        if reason.trim().is_empty() {
+        if reason.trim().is_empty() || mt.len() != 1 {
             return Err(VerbRegistryError::new(
                 526,
                 "fmt-verbs-1.mcp",
                 ctx,
-                "`mcp.excluded` must be non-empty",
+                "`mcp.excluded` must be non-empty and cannot accompany a projection",
             ));
         }
         return Ok(McpProjection::Excluded {
@@ -2318,6 +2318,34 @@ fn validate_verb_invariants(
             &ctx,
             "prepares_for is only permitted on kind='prepare'",
         ));
+    }
+
+    // §§12.6 and 14 reserve these operations to the operator. A new registry
+    // digest alone cannot authorize a file import, an anchor or an MCP tool.
+    let canonical_name = row.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (name, id, kind, class) in [
+        ("ledger anchor", "verb-ledger-anchor", VerbKind::Admin, "ac.ledger.admin"),
+        ("demand vintage import", "verb-demand-vintage-import", VerbKind::Execute, "ac.operator.demand_import"),
+    ] {
+        if canonical_name != name && row.id != id && row.action_class != class {
+            continue;
+        }
+        if !matches!(&row.mcp, McpProjection::Excluded { reason } if !reason.trim().is_empty()) {
+            return Err(VerbRegistryError::new(546, "fmt-verbs-1.mcp_exclusion", &ctx,
+                "operator commands cannot be projected over MCP"));
+        }
+        if row.name != name || row.id != id || row.kind != kind
+            || row.action_class != class || row.status != RowStatus::Proposed
+            || !row.grant_flags.is_empty() || !row.aliases.is_empty()
+        {
+            return Err(VerbRegistryError::new(524, "fmt-verbs-1.operator", &ctx,
+                "operator commands require separate admission"));
+        }
+    }
+    if row.aliases.iter().any(|alias| matches!(alias.split_whitespace().collect::<Vec<_>>().as_slice(),
+        ["ledger", "anchor"] | ["demand", "vintage", "import"])) {
+        return Err(VerbRegistryError::new(524, "fmt-verbs-1.operator", &ctx,
+            "an alias cannot claim an operator command"));
     }
 
     // ADR-SURF-02 MCP exclusion rules: admin/attest/commit + override/licence/license/issuer.

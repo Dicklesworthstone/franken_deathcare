@@ -11,7 +11,16 @@ its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and f
 uses only free government sources (Census, CDC WONDER and NCHS, Statistics Canada, BLS, state and provincial
 regulators).
 
-**Status: active M0 implementation in progress** (plan of record final; workspace crates, registries, sealer, ingest closure, `fdcare` CLI with 55 active M0 verbs, and `xtask` verification harness are live; 4 of 6 §39.2 M0 exit criteria met in `evidence/M0.toml` including `EXIT-M0-6` Walking Skeleton v0 `E2E-SKELETON-M0`, with remaining M0 gates and format freezes in flight).
+**M0 implementation is in progress.** The workspace includes the sealer, ingest closure, CLI and verification
+harness. The filed [M0 bundle](evidence/M0.toml) records four historical claims, including the Walking Skeleton
+v0 demonstration. Run `xtask evidence-m0` to check whether the bundle still matches the checkout. A valid
+partial bundle can still have open exit criteria.
+
+The 55 active CLI commands cover **53 of the 66 commands in §39.2**. The other two active commands are
+`completions` and `key show`. Use `xtask check-allowlist --json` for the current counts and add
+`--strict-m0-commands` to list each missing or proposed command with its owning bead. The strict check
+refuses incomplete coverage with code 524. Operator-only proposals such as `ledger anchor` and
+`demand vintage import` confer no agent or MCP authority.
 
 ## Workspace & implementation overview
 
