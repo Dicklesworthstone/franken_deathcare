@@ -98,6 +98,46 @@ fn e2e_formats_freeze_runs_through_shared_harness_and_replays_byte_identically()
     );
     assert!(check_out.contains("\"ok\":true"));
     assert!(check_out.contains("\"total_formats\":63"));
-    assert!(check_out.contains("\"frozen_binary_formats\":13"));
-    assert!(check_out.contains("\"frozen_text_formats\":13"));
+    // Independently account for each of the five remaining BD-034 owners.
+    let mut binary = 13;
+    let mut text = 13;
+    for (id, owner) in [
+        ("FMT-ISSUER-MIRROR-1", "BD-040"),
+        ("FMT-ASSETBASE-CORE-1", "BD-043"),
+        ("FMT-ASSETBASE-ODBL-1", "BD-043"),
+        ("FMT-ATLAS-2", "BD-044"),
+        ("FMT-TRUSTBASE-1", "BD-064"),
+    ] {
+        if check_out.contains(&format!("\"id\":\"{id}\"")) {
+            assert!(check_out.contains(&format!("\"id\":\"{id}\",\"owning_bead\":\"{owner}\"")));
+        } else if id == "FMT-ATLAS-2" {
+            binary += 1;
+        } else {
+            text += 1;
+        }
+    }
+    for (field, count) in [
+        ("frozen_binary_formats", binary),
+        ("frozen_text_formats", text),
+        ("binary_fuzz_targets_verified", binary),
+        ("pending_m0_count", 31 - binary - text),
+        ("draft_later_formats", 32),
+    ] {
+        assert!(check_out.contains(&format!("\"{field}\":{count},")), "{check_out}");
+    }
+}
+
+#[test]
+fn format_exit_transition_checks_strict_exit_and_replays() {
+    let root = repo_root();
+    let opts = RunOptions::default();
+    let name = "format-exit-transition";
+    let first = run_named(&root, name, &opts).unwrap();
+    assert_eq!(first.summary.failed, 0, "{:?}", first.summary.failed_assertions);
+    assert_eq!(first.summary.passed, 9);
+    assert_eq!(first.log_path, "target/test-logs/format-exit-transition.jsonl");
+    assert!(root.join(&first.log_path).is_file());
+    let replay = replay_named(&root, name, &opts).unwrap();
+    assert!(replay.matched);
+    assert_eq!(first.summary.log_digest, replay.replayed_digest);
 }

@@ -3,16 +3,12 @@
 //! Enforces the M0 persisted & wire format freeze:
 //! - Validates `registries/formats.toml` covers all 63 Appendix K `FMT-*` entries with canonical
 //!   H.1 `[meta]` BLAKE3 digest and zero duplicates.
-//! - Verifies all 13 frozen M0 binary formats (`goldens/formats/<FMT>.golden.toml`) against the
+//! - Verifies each frozen M0 binary format (`goldens/formats/<FMT>.golden.toml`) against the
 //!   **real** hand-written little-endian encoders and decoders in `fdcare-ledger::formats`
 //!   (`golden:formats-m0`), plus exact binary-decoder <-> `fuzz:<format>` list equality and
 //!   bounded zero-panic fuzz execution.
 //! - Verifies `FMT-SCALAR-1` mandatory `BD-034` / `ADR-LEDGER-09` fixtures.
-//! - Verifies all 7 frozen M0 text/registry formats (`FMT-ENV-1`, `FMT-STACK-1`, `FMT-ALLOW-1`,
-//!   `FMT-LIFT-1`, `FMT-ASK-1`, `FMT-RESACT-1`, `FMT-EDITION-1`) against their pinned goldens
-//!   and real TOML/schema validators (minimal, typical, boundary, N-1, malformed); later beads
-//!   add their text formats to the same check (`FMT-TERMS-1`, fdc-97uu, decoded by
-//!   `fdcare_core::rights::terms`).
+//! - Verifies frozen text and registry formats against their pinned goldens and readers.
 //! - `--emit-golden <FMT-ID>` writes a missing golden from its live generator and refuses to
 //!   rewrite a filed golden whose bytes differ.
 //! - Verifies version bumps (`N+1`) require an explicit `[[migration]]` record keeping historic
@@ -24,6 +20,8 @@
 //! - Emits structured non-PII `schema_version = 1` JSONL logs to `target/test-logs/formats-freeze.jsonl`.
 
 #![forbid(unsafe_code)]
+
+pub(crate) mod inventory;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -1715,36 +1713,7 @@ pub fn check_frozen_formats(
         format!("rows={} migrations={}", rows.len(), migrations.len()),
     );
 
-    // Verify exact Appendix K coverage (all 63 FMT-* IDs, no duplicates).
-    let mut seen_ids = BTreeSet::new();
-    for r in &rows {
-        if !seen_ids.insert(r.id.clone()) {
-            return Err(finish_err(
-                &mut logs,
-                FormatFreezeViolation::new(
-                    &r.id,
-                    "formats.registry.duplicate",
-                    8,
-                    format!("duplicate format id '{}'", r.id),
-                ),
-            ));
-        }
-    }
-    let expected_ids: BTreeSet<String> = APPENDIX_K_FORMAT_IDS
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-    if let Some(missing) = expected_ids.difference(&seen_ids).next() {
-        return Err(finish_err(
-            &mut logs,
-            FormatFreezeViolation::new(
-                missing,
-                "formats.registry.missing_appendix_k",
-                8,
-                format!("Appendix K format '{missing}' missing from registries/formats.toml"),
-            ),
-        ));
-    }
+    inventory::validate(&rows).map_err(|e| finish_err(&mut logs, e))?;
 
     // Build real binary golden bundles from live encoders/decoders.
     let binary_bundles = match build_all_frozen_binary_bundles() {
@@ -1765,34 +1734,11 @@ pub fn check_frozen_formats(
 
     let mut actual_golden_file_digests: BTreeMap<String, String> = BTreeMap::new();
     let mut registry_binary_fuzz_pairs: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut frozen_binary_formats = 0usize;
-    let mut frozen_text_formats = 0usize;
-    let mut pending_m0_formats: Vec<(String, String)> = Vec::new();
+    let mut verified = BTreeSet::new();
     let mut draft_later_formats = 0usize;
     let mut ledger_sink = VecFormatTraceSink::new();
 
     for row in &rows {
-        let expected_h1_status = match row.freeze_status.as_str() {
-            "frozen" => Some("active"),
-            "pending" | "draft" => Some("proposed"),
-            _ => None,
-        };
-        if let Some(exp_status) = expected_h1_status
-            && row.status != exp_status
-        {
-            return Err(finish_err(
-                &mut logs,
-                FormatFreezeViolation::new(
-                    &row.id,
-                    "formats.registry.h1_status",
-                    8,
-                    format!(
-                        "App. H.1 status mismatch on '{}' (freeze_status='{}'): got status='{}', expected '{exp_status}' (active|proposed|tombstoned)",
-                        row.id, row.freeze_status, row.status
-                    ),
-                ),
-            ));
-        }
         match row.freeze_status.as_str() {
             "frozen" => {
                 if let Err(err) = check_migration_requirement(row, &migrations) {
@@ -1935,7 +1881,7 @@ pub fn check_frozen_formats(
                         ));
                     }
                     actual_golden_file_digests.insert(rel_golden, file_b3.clone());
-                    frozen_binary_formats += 1;
+                    verified.insert(row.id.as_str());
                     push_log(
                         &mut logs,
                         "binary_format_verified",
@@ -2013,7 +1959,7 @@ pub fn check_frozen_formats(
                             ));
                         }
                     }
-                    frozen_text_formats += 1;
+                    verified.insert(row.id.as_str());
                     push_log(
                         &mut logs,
                         "text_format_verified",
@@ -2100,7 +2046,7 @@ pub fn check_frozen_formats(
                         }
                     }
                     actual_golden_file_digests.insert(rel_golden, file_b3.clone());
-                    frozen_text_formats += 1;
+                    verified.insert(row.id.as_str());
                     push_log(
                         &mut logs,
                         "text_format_verified",
@@ -2115,22 +2061,7 @@ pub fn check_frozen_formats(
                     );
                 }
             }
-            "pending" => {
-                if row.owning_bead.trim().is_empty() || row.owning_bead == "TBD" {
-                    return Err(finish_err(
-                        &mut logs,
-                        FormatFreezeViolation::new(
-                            &row.id,
-                            "formats.pending.owning_bead",
-                            8,
-                            "pending format must name its owning bead id",
-                        ),
-                    ));
-                }
-                if row.milestone == "M0" {
-                    pending_m0_formats.push((row.id.clone(), row.owning_bead.clone()));
-                }
-            }
+            "pending" => {}
             "draft" => {
                 draft_later_formats += 1;
             }
@@ -2176,11 +2107,22 @@ pub fn check_frozen_formats(
         ));
     }
 
-    // Run bounded zero-panic fuzz targets for all 13 binary decoders.
+    // A missing, duplicated or unexpected report cannot stand in for a covered decoder.
     let mut binary_fuzz_iterations_total = 0usize;
     if options.run_fuzzers {
         match run_all_binary_fuzzers(options.fuzz_iterations, 0xBD34_2026, &mut ledger_sink) {
             Ok(reports) => {
+                let observed: BTreeSet<_> = reports.iter()
+                    .map(|r| (r.format_id.to_owned(), r.fuzz_target.to_owned()))
+                    .collect();
+                if observed != live_binary_fuzz_pairs || observed.len() != reports.len()
+                    || reports.iter().any(|r| r.iterations != options.fuzz_iterations)
+                {
+                    return Err(finish_err(&mut logs, FormatFreezeViolation::new(
+                        "golden:formats-m0", "formats.fuzz.coverage", 8,
+                        "fuzz reports must cover each binary decoder exactly once at the requested depth",
+                    )));
+                }
                 for rep in &reports {
                     binary_fuzz_iterations_total += rep.iterations;
                 }
@@ -2243,22 +2185,15 @@ pub fn check_frozen_formats(
         format!("files={}", actual_golden_file_digests.len()),
     );
 
-    // For BD-064 M0 exit record: fail if --strict-no-pending and any M0 format is still pending.
-    if options.strict_no_pending && !pending_m0_formats.is_empty() {
-        let list = pending_m0_formats
-            .iter()
-            .map(|(id, bead)| format!("{id}({bead})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(finish_err(
-            &mut logs,
-            FormatFreezeViolation::new(
-                "FMT-FORMATS-1",
-                "formats.pending.strict_m0_exit",
-                8,
-                format!("M0 exit requires zero pending formats; still pending: {list}"),
-            ),
-        ));
+    let coverage = inventory::coverage(&verified).map_err(|e| finish_err(&mut logs, e))?;
+    if options.strict_no_pending {
+        coverage.strict().map_err(|e| finish_err(&mut logs, e))?;
+        if !options.run_fuzzers || options.fuzz_iterations == 0 {
+            return Err(finish_err(&mut logs, FormatFreezeViolation::new(
+                "golden:formats-m0", "formats.fuzz.coverage", 8,
+                "strict M0 exit requires a bounded run of every binary fuzz target",
+            )));
+        }
     }
 
     let (log_path_str, log_digest) = if let Some(lp) = &options.log_path {
@@ -2270,9 +2205,9 @@ pub fn check_frozen_formats(
 
     Ok(FreezeFormatsReport {
         total_formats: rows.len(),
-        frozen_binary_formats,
-        frozen_text_formats,
-        pending_m0_formats,
+        frozen_binary_formats: coverage.binary,
+        frozen_text_formats: coverage.text,
+        pending_m0_formats: coverage.pending,
         draft_later_formats,
         binary_fuzz_targets_verified: live_binary_fuzz_pairs.len(),
         binary_fuzz_iterations_total,
@@ -2945,6 +2880,16 @@ pub const NEGATIVE_FORMAT_DEFECT_CASES: &[&str] = &[
     "sibling-persisted-type",
 ];
 
+pub(crate) const EXIT_DEFECTS: &[(&str, &str, &str)] = &[
+    ("draft-m0", "FMT-ISSUER-MIRROR-1", "formats.inventory.freeze_status"),
+    ("postpone", "FMT-ISSUER-MIRROR-1", "formats.inventory.milestone"),
+    ("wrong-owner", "FMT-ISSUER-MIRROR-1", "formats.inventory.owner"),
+    ("missing-decoder", "FMT-ISSUER-MIRROR-1", "formats.inventory.decoder_module"),
+    ("swap-id", "FMT-IMPOSTOR-1", "formats.registry.unexpected"),
+    ("duplicate-id", "FMT-ENV-1", "formats.registry.duplicate"),
+    ("extra-id", "FMT-EXTRA-1", "formats.registry.unexpected"),
+];
+
 fn copy_tree_for_sandbox(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("mkdir {}: {e}", dst.display()))?;
     for entry in fs::read_dir(src).map_err(|e| format!("read_dir {}: {e}", src.display()))? {
@@ -3044,6 +2989,12 @@ fn execute_negative_defect_case(
     };
 
     let apply_res: Result<(), String> = match case {
+        name if EXIT_DEFECTS.iter().any(|d| d.0 == name) => {
+            let path = sb.join(FORMATS_REGISTRY_RELPATH);
+            fs::read_to_string(&path).map_err(|e| e.to_string())
+                .and_then(|raw| inventory::plant(&raw, name))
+                .and_then(|raw| fs::write(path, raw).map_err(|e| e.to_string()))
+        }
         "byte-flip" => {
             let p = sb.join("goldens/formats/FMT-CAS-1.golden.toml");
             fs::read_to_string(&p)
@@ -3263,7 +3214,13 @@ pub fn execute_freeze_formats_subcommand(
         }
         Err(err) => {
             let stderr = format!("{err}\nlog_path={}\n", resolved_log.display());
-            (err.exit_code, String::new(), stderr)
+            let stdout = if json_mode && err.rule == "formats.pending.strict_m0_exit" {
+                format!("{{\"ok\":false,\"command\":\"freeze-formats\",\"rule\":\"{}\",\"detail\":\"{}\"}}\n",
+                        err.rule, json_escape(&err.detail))
+            } else {
+                String::new()
+            };
+            (err.exit_code, stdout, stderr)
         }
     }
 }
@@ -3403,18 +3360,18 @@ mod tests {
         let report = check_frozen_formats(&root, &opts)
             .expect("live repository must pass xtask freeze-formats --check");
         assert_eq!(report.total_formats, APPENDIX_K_FORMAT_IDS.len());
-        assert_eq!(report.frozen_binary_formats, 13);
-        assert_eq!(report.frozen_text_formats, 13);
-        assert_eq!(report.binary_fuzz_targets_verified, 13);
+        let (_, expected) = inventory::declared(include_str!("../../registries/formats.toml")).unwrap();
+        assert_eq!(report.frozen_binary_formats, expected.binary);
+        assert_eq!(report.frozen_text_formats, expected.text);
+        assert_eq!(report.binary_fuzz_targets_verified, expected.binary);
+        assert_eq!(report.binary_fuzz_iterations_total, expected.binary * 100);
+        assert_eq!(report.pending_m0_formats, expected.pending);
+        assert_eq!(report.draft_later_formats, 32);
         assert!(report.scalar_fixtures_verified);
         assert_eq!(report.serde_free_binary_crates, BINARY_FORMAT_CRATES.len());
         assert_eq!(
             report.sibling_type_free_crates,
             PERSISTED_FORMAT_CRATES.len()
-        );
-        assert!(
-            !report.pending_m0_formats.is_empty(),
-            "pending M0 list must name later M0 beads"
         );
         for (id, bead) in &report.pending_m0_formats {
             assert!(
@@ -3430,15 +3387,27 @@ mod tests {
             fuzz_iterations: 0,
             log_path: None,
         };
-        let strict_err = check_frozen_formats(&root, &strict_opts)
-            .expect_err("--strict-no-pending must reject pending M0 formats");
-        assert_eq!(strict_err.rule, "formats.pending.strict_m0_exit");
-        // BD-009 froze FMT-VINTAGE-1/FMT-CROSS-1, fdc-97uu froze BD-223's FMT-LINEAGE-1 and
-        // FMT-TERMS-1, and BD-225's FMT-CLOSURE-1 is frozen; BD-040 (FMT-ISSUER-MIRROR-1) remains pending.
-        assert!(strict_err.detail.contains("BD-040"));
-        assert!(!strict_err.detail.contains("BD-223"));
-        assert!(!strict_err.detail.contains("BD-225"));
-        assert!(!strict_err.detail.contains("BD-009"));
+        match expected.strict() {
+            Ok(()) => {
+                let skipped = check_frozen_formats(&root, &strict_opts).unwrap_err();
+                assert_eq!(skipped.rule, "formats.fuzz.coverage");
+                let complete = check_frozen_formats(&root, &FreezeFormatsOptions {
+                    strict_no_pending: true,
+                    ..opts
+                }).unwrap();
+                assert_eq!((complete.frozen_binary_formats, complete.frozen_text_formats), (14, 17));
+                assert_eq!(complete.binary_fuzz_targets_verified, 14);
+                assert_eq!(complete.binary_fuzz_iterations_total, 1400);
+            }
+            Err(wanted) => {
+                let strict_err = check_frozen_formats(&root, &strict_opts).unwrap_err();
+                assert_eq!(strict_err.rule, "formats.pending.strict_m0_exit");
+                assert_eq!(strict_err.detail, wanted.detail);
+                for excluded in ["BD-223", "BD-225", "BD-009"] {
+                    assert!(!strict_err.detail.contains(excluded));
+                }
+            }
+        }
     }
 
     #[test]
@@ -3578,7 +3547,7 @@ mod tests {
             .map(|&(id, target)| (id.to_owned(), target.to_owned()))
             .collect();
         assert_eq!(reg_pairs, live_pairs);
-        assert_eq!(reg_pairs.len(), 13);
+        assert_eq!(reg_pairs.len(), inventory::declared(&raw).unwrap().1.binary);
     }
 
     #[test]
@@ -3685,12 +3654,13 @@ mod tests {
         let sb = clone_repo_for_format_check("bad-h1-status");
         let rpath = sb.join(FORMATS_REGISTRY_RELPATH);
         let rraw = fs::read_to_string(&rpath).expect("read formats.toml");
+        let state = if rraw.contains("freeze_status = \"pending\"") { "pending" } else { "draft" };
         let mutated = rraw.replacen(
-            "freeze_status = \"pending\"\nstatus = \"proposed\"",
-            "freeze_status = \"pending\"\nstatus = \"pending\"",
+            &format!("freeze_status = \"{state}\"\nstatus = \"proposed\""),
+            &format!("freeze_status = \"{state}\"\nstatus = \"pending\""),
             1,
         );
-        assert_ne!(mutated, rraw, "must mutate one pending row status");
+        assert_ne!(mutated, rraw, "must mutate one proposed row status");
         let recomputed = recompute_registry_digest(&mutated);
         fs::write(&rpath, recomputed).expect("write mutated formats.toml");
 

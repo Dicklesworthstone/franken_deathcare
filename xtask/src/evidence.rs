@@ -90,7 +90,7 @@ pub enum Req {
     /// An M0 record with this `[gate].id`, outcome `Passed` or `Selected` and no open clauses. `hint` names
     /// who files it.
     Record { id: &'static str, hint: &'static str },
-    /// No M0 row of `registries/formats.toml` is still `pending`.
+    /// All due Appendix K decoders pass the strict format check.
     FormatsFrozen,
     /// `registries/verbs.toml` carries this verb with status `active`.
     VerbActive(&'static str),
@@ -363,6 +363,7 @@ fn str_of<'a>(t: &'a BTreeMap<String, TomlValue>, key: &str) -> Option<&'a str> 
 }
 
 struct Ctx<'a> {
+    format_gaps: Vec<String>,
     files: &'a BTreeMap<String, BundleFile>,
     records: &'a [RecordFile],
     gates: &'a [String],
@@ -411,15 +412,7 @@ impl Ctx<'_> {
             Req::FormatsFrozen => {
                 evidence.insert(self.digest("registries/formats.toml"));
                 evidence.insert(self.digest("goldens/formats/manifest.toml"));
-                for row in self.doc("registries/formats.toml").into_iter().flat_map(|d| rows(d, "format")) {
-                    if str_of(row, "milestone") == Some("M0") && str_of(row, "freeze_status") == Some("pending") {
-                        missing.push(format!(
-                            "{}: freeze_status pending in registries/formats.toml (owning bead {})",
-                            str_of(row, "id").unwrap_or("?"),
-                            str_of(row, "owning_bead").unwrap_or("?")
-                        ));
-                    }
-                }
+                missing.extend(self.format_gaps.iter().cloned());
                 VerificationStatus::SourceInspected
             }
             Req::VerbActive(name) => {
@@ -484,6 +477,31 @@ impl Ctx<'_> {
     }
 }
 
+// Never award criterion 2 on the strength of registry labels alone. Reuse
+// the bytes hashed into the bundle and require strict verification if all
+// decoders are declared. The format reader only checks bundle syntax.
+fn format_gaps(root: &Path, bytes: &[u8]) -> Vec<String> {
+    use crate::formats::{FreezeFormatsOptions, check_frozen_formats, inventory};
+    let Ok(raw) = std::str::from_utf8(bytes) else {
+        return vec!["invalid UTF-8 in registries/formats.toml".into()];
+    };
+    let (digest, declared) = match inventory::declared(raw) {
+        Ok(items) => items,
+        Err(e) => return vec![e.to_string()],
+    };
+    if !declared.pending.is_empty() {
+        return declared.pending.iter().map(|(id, owner)| {
+            format!("{id}: freeze_status pending in registries/formats.toml (owning bead {owner})")
+        }).collect();
+    }
+    let opts = FreezeFormatsOptions { strict_no_pending: true, ..Default::default() };
+    match check_frozen_formats(root, &opts) {
+        Ok(report) if report.registry_digest == digest => Vec::new(),
+        Ok(_) => vec!["format registry changed during strict verification".into()],
+        Err(e) => vec![format!("{} failed {}", e.format_id, e.rule)],
+    }
+}
+
 /// Assemble the M0 bundle from the tree at `repo_root`.
 pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
     let mut v = Vec::new();
@@ -514,8 +532,12 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
     let mut schema_paths: BTreeSet<&str> = SCHEMA_FILES.iter().copied().collect();
     schema_paths.extend(crate::docschema::REGIONS.iter().map(|r| r.source));
     let mut docs = BTreeMap::new();
+    let mut gaps = vec!["missing registries/formats.toml".to_owned()];
     for rel in schema_paths {
         let Some(bytes) = put(repo_root, &mut files, rel, "schema", &mut v) else { continue };
+        if rel == crate::formats::FORMATS_REGISTRY_RELPATH {
+            gaps = format_gaps(repo_root, &bytes);
+        }
         if rel.ends_with(".toml") {
             match parse_toml(&String::from_utf8_lossy(&bytes)) {
                 Ok(doc) => {
@@ -557,7 +579,7 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
             })
         })
         .collect();
-    let ctx = Ctx { files: &files, records: &records, gates: &gates, docs: &docs };
+    let ctx = Ctx { format_gaps: gaps, files: &files, records: &records, gates: &gates, docs: &docs };
     let claims = criteria.iter().enumerate().map(|(i, text)| ctx.criterion(i, text)).collect();
 
     Ok(Bundle {
@@ -1362,6 +1384,19 @@ mod tests {
             fs::create_dir_all(dst.parent().expect("parent")).expect("mkdir");
             fs::copy(real.join(rel), &dst).expect("copy");
         }
+        let registry = fs::read_to_string(root.join(crate::formats::FORMATS_REGISTRY_RELPATH)).unwrap();
+        if crate::formats::inventory::declared(&registry).unwrap().1.pending.is_empty() {
+            for rel in ["goldens/formats", "registries", "crates/fdcare-cli/tests/goldens/envelopes"] {
+                copy_tree(&real.join(rel), &root.join(rel));
+            }
+            for name in crate::formats::BINARY_FORMAT_CRATES {
+                let rel = format!("crates/{name}");
+                copy_tree(&real.join(&rel).join("src"), &root.join(&rel).join("src"));
+                fs::copy(real.join(&rel).join("Cargo.toml"), root.join(&rel).join("Cargo.toml")).unwrap();
+            }
+            fs::create_dir_all(root.join("evidence")).unwrap();
+            fs::copy(real.join(BUNDLE_PATH), root.join(BUNDLE_PATH)).unwrap();
+        }
         let bundle = build(&root).unwrap_or_else(|v| panic!("scratch build failed: {v:?}"));
         write_file(&root, BUNDLE_PATH, &render(&bundle)).expect("write bundle");
         root
@@ -1416,6 +1451,24 @@ mod tests {
     fn filed_bundle_reads_under_the_frozen_reader() {
         let filed = fs::read_to_string(real_root().join(BUNDLE_PATH)).expect("filed bundle");
         assert_eq!(validate_payload(&filed, false), Ok(false));
+    }
+
+    #[test]
+    fn rehashed_format_relabels_never_earn_exit_criterion_two() {
+        let root = scratch("format-exit");
+        let path = root.join(crate::formats::FORMATS_REGISTRY_RELPATH);
+        let original = fs::read_to_string(&path).unwrap();
+        for &(case, id, rule) in crate::formats::EXIT_DEFECTS {
+            let altered = crate::formats::inventory::plant(&original, case).unwrap();
+            fs::write(&path, altered).unwrap();
+            let bundle = build(&root).unwrap();
+            let criterion = bundle.claims.iter().find(|c| c.id == "EXIT-M0-2").unwrap();
+            assert!(criterion.status.is_none(), "{case}");
+            assert!(criterion.missing.iter().any(|m| m.contains(id) && m.contains(rule)), "{case}: {criterion:?}");
+            write_file(&root, BUNDLE_PATH, &render(&bundle)).unwrap();
+            let verified = assert_clean(&root);
+            assert!(verified.criteria.iter().any(|c| c.id == "EXIT-M0-2" && c.status.is_none()));
+        }
     }
 
     #[test]

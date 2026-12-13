@@ -3022,23 +3022,81 @@ pub fn ingest_airlock_e2e_script() -> Script {
     }
 }
 
-/// Built-in BD-034 `e2e:formats-freeze` script (`ADR-LEDGER-03`, `golden:formats-m0`).
-///
-/// Runs `xtask freeze-formats --check --json` on the live repository (exit 0), then verifies
-/// every negative defect check (`byte-flip`, `unversioned-field`, `missing-migration`,
-/// `serde-in-binary-crate`, `sibling-persisted-type`) on isolated temp copies exits nonzero
-/// naming the offending format or crate.
-#[must_use]
-pub fn formats_freeze_e2e_script() -> Script {
-    let clean_expect = Expect::ok()
+// Bind the command to this build's inventory. Compare the complete pending
+// list, including owner identity, as well as the number of checked decoders.
+fn format_expectation(strict: bool) -> Expect {
+    let Ok((digest, due)) = crate::formats::inventory::declared(include_str!("../../../registries/formats.toml")) else {
+        // A malformed registry must not panic during discovery of unrelated scripts.
+        return Expect::ok().with_json_path("/ok", JsonValue::Bool(true)).expect("valid pointer");
+    };
+    if strict && let Err(e) = due.strict() {
+        return Expect::ok().with_exit(8)
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|v| v.with_json_path("/rule", JsonValue::str(e.rule)))
+            .and_then(|v| v.with_json_path("/detail", JsonValue::str(e.detail)))
+            .expect("strict failure pointers");
+    }
+    let pending = due.pending.iter().map(|(id, owner)| JsonValue::Object([
+        ("id".into(), JsonValue::str(id.as_str())),
+        ("owning_bead".into(), JsonValue::str(owner.as_str())),
+    ].into_iter().collect())).collect();
+    Expect::ok()
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/command", JsonValue::str("freeze-formats")))
+        .and_then(|e| e.with_json_path("/registry_digest", JsonValue::str(digest)))
         .and_then(|e| e.with_json_path("/total_formats", JsonValue::Int(63)))
-        .and_then(|e| e.with_json_path("/frozen_binary_formats", JsonValue::Int(13)))
-        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(13)))
-        .and_then(|e| e.with_json_path("/binary_fuzz_targets_verified", JsonValue::Int(13)))
+        .and_then(|e| e.with_json_path("/frozen_binary_formats", JsonValue::Int(due.binary as i128)))
+        .and_then(|e| e.with_json_path("/frozen_text_formats", JsonValue::Int(due.text as i128)))
+        .and_then(|e| e.with_json_path("/binary_fuzz_targets_verified", JsonValue::Int(due.binary as i128)))
+        .and_then(|e| e.with_json_path("/binary_fuzz_iterations_total", JsonValue::Int(200 * due.binary as i128)))
+        .and_then(|e| e.with_json_path("/draft_later_formats", JsonValue::Int(32)))
+        .and_then(|e| e.with_json_path("/pending_m0_count", JsonValue::Int(due.pending.len() as i128)))
+        .and_then(|e| e.with_json_path("/pending_m0", JsonValue::Array(pending)))
         .and_then(|e| e.with_json_path("/scalar_fixtures_verified", JsonValue::Bool(true)))
-        .expect("formats-freeze clean expectation");
+        .expect("formats-freeze clean expectation")
+}
+
+fn format_exit_transition_script() -> Script {
+    let mut steps = Vec::new();
+    for (step, strict) in [("verified-decoders", false), ("strict-exit", true)] {
+        let log = format!("target/test-logs/format-exit-{step}.jsonl");
+        let mut argv = vec!["xtask".into(), "freeze-formats".into(), "--check".into(),
+                            "--json".into(), "--log-file".into(), log.clone()];
+        if strict {
+            argv.push("--strict-no-pending".into());
+        }
+        let expect = format_expectation(strict)
+            .with_evidence(PathPat::Exact("registries/formats.toml".into()))
+            .with_evidence(PathPat::Exact(log));
+        steps.push(Step::new(step, argv, expect));
+    }
+    for &(case, id, rule) in crate::formats::EXIT_DEFECTS {
+        let expect = Expect::ok().with_exit(8)
+            .with_json_path("/ok", JsonValue::Bool(false))
+            .and_then(|e| e.with_json_path("/defect_case", JsonValue::str(case)))
+            .and_then(|e| e.with_json_path("/format_id", JsonValue::str(id)))
+            .and_then(|e| e.with_json_path("/rule", JsonValue::str(rule)))
+            .expect("inventory defect pointers");
+        steps.push(Step::new(format!("reject-{case}"), vec![
+            "xtask".into(), "freeze-formats".into(), "--check".into(),
+            "--defect-case".into(), case.into(), "--json".into(),
+        ], expect));
+    }
+    Script {
+        name: "format-exit-transition".into(),
+        description: "Check live M0 decoder coverage, strict exit and rehashed inventory defects".into(),
+        world_id: "sim-format-exit-001".into(),
+        seed: 110,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
+/// BD-034 decoder, golden, migration and dependency checks plus all five isolated defects.
+#[must_use]
+pub fn formats_freeze_e2e_script() -> Script {
+    let clean_expect = format_expectation(false);
 
     let mut steps = vec![Step::new(
         "live-repo-freeze-formats-check",
@@ -3084,7 +3142,7 @@ pub fn formats_freeze_e2e_script() -> Script {
 
     Script {
         name: "formats-freeze".to_owned(),
-        description: "BD-034 ADR-LEDGER-03: verify golden:formats-m0 (13 binary + 12 text formats, 63 Appendix K rows, 13 fuzz targets, ADR-LEDGER-03 dep lints) and 5 negative temp-copy defect checks".to_owned(),
+        description: "BD-034 verifies all 63 Appendix K rows, their frozen codecs, fuzz targets, dependency rules and five isolated defects".to_owned(),
         world_id: "sim-formats-001".to_owned(),
         seed: 34,
         steps,
@@ -6410,6 +6468,7 @@ pub fn registered_scripts() -> Vec<Script> {
         firewall_arm_a_e2e_script(),
         firewall_arms_bcd_e2e_script(),
         crate::forecast_register::e2e_script(),
+        format_exit_transition_script(),
         formats_freeze_e2e_script(),
         harness_selftest_script(),
         ingest_airlock_e2e_script(),

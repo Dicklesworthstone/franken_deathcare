@@ -1,0 +1,1174 @@
+# Persisted & wire format freeze registry (ADR-LEDGER-03, App. K.2, BD-034, BD-054, BD-055).
+# Lists all 63 Appendix K.2 FMT-* formats: 13 frozen M0 binary formats, 13 frozen M0 text/registry
+# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), 5 pending M0 formats with
+# owning beads (BD-064 exit must find zero pending under `--strict-no-pending`), and 32 draft M1+
+# formats. Rows frozen after BD-034 stay where they were listed (FMT-VINTAGE-1, FMT-CROSS-1,
+# FMT-LINEAGE-1, FMT-TERMS-1, FMT-CLOSURE-1, FMT-EVIDBUNDLE-1).
+
+[meta]
+schema = "fdcare.formats/1"
+format = "FMT-FORMATS-1"
+owner = "§12.3"
+edit = "curated"
+milestone = "M0"
+digest = "e0c3601d34ff48e594175b222e7b2e13c584b71cae3aae5ec96eec2601c910ef"
+
+# --- Frozen M0 text/envelope format (BD-054) ---
+[[format]]
+id = "FMT-ENV-1"
+owner_section = "§11.4"
+owning_bead = "BD-054"
+version = "1.0"
+n_minus_1_version = "0.9"
+codec = "text-json-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-cli"
+decoder_module = "fdcare_cli::envelope"
+fuzz_target = "fuzz:fmt-env-1"
+golden_dir = "crates/fdcare-cli/tests/goldens/envelopes"
+golden_manifest_digest = "7322723fd6e4d87103d6c5bd8a433162b199ed243f2ffb838a2c7c80e4eb0089"
+golden_digests = [
+    "calendar_show.golden.json:3f2b4b9423638e0cce750708ab1e0317f42c87d71ce48fb2f19128faaf6316f2",
+    "capabilities.golden.json:b2950af8457280b6645ffa990e78d8e0a987b1333a22944f77a9837bc1ca2c49",
+    "cas_get.golden.json:c8107caef129bdef34f4753ca4d4ca4d7eb181ae72b690e72c43fca842644e1f",
+    "cas_verify.golden.json:b51b616f46071427984ed55ce1efc21ca82f1a8ffbff206be80be16e1097173a",
+    "case_show.golden.json:222721f99c89c8de83a3a601bc5f8393702a450cd300daa88209870e0cfc541e",
+    "cert_show.golden.json:6a22d44364d494c57e20ba4a65e2de254382501e2dc723b501bcf0c4ee00ae7a",
+    "claim_absence.golden.json:7ef5adc267dcc1f54013350ebfc4eaf72c98ea8cb3fece8f360a65f7abddab8a",
+    "claim_show.golden.json:9442a380b52ef56e3c9b499054f4c299f71898aee466cc45cd3c3dd1bf9a0350",
+    "claim_trace.golden.json:6bcca6bda5dae9aaa8bba3c17ad386811fd1bf228a9656dbc7557f718fcfaf83",
+    "claim_why.golden.json:3a829f7fa2168506aae0cd5128e5324ec93b7da24bc575ce79137472b8d43467",
+    "clock_explain.golden.json:eb53a2b89c5b50410c359f1bd9796503a84aca2f0f8dadda142c40b7a231ad50",
+    "completions.golden.json:ec1880b80b380c0026544428875240e297a3bf54af201f643c26f9ce42cdfea9",
+    "crate_contract.golden.json:a9f3d53ad7af28c410c418c7f59be2239b1a7d28f7b0a291d55b9b091c321ca1",
+    "doctor.golden.json:864b975dca485ea585eb280a3c7e50b40e2ac122d7b4d8aa7ffc3337586614c4",
+    "fmt_env_1_boundary_protected_page.golden.json:3eaf20815e89e80a91d5e0514e8c0a0dd7bb8b12005a74b74fbd96a04b7f8f77",
+    "fmt_env_1_legacy_v0_9.golden.json:568944971b4971c9028e62e629f192700b5cb83f078e943f033ca85c5cf9fd14",
+    "fmt_env_1_minimal.golden.json:f99fa5578480bf9470f1453e69386d9578ac19b12958e3c23ba5b31d9e279cd5",
+    "fmt_env_1_refusal_active_fix.golden.json:2bf5e95980a6b412692212d366e99c2ebacc217063c69d918ae1a8cb434a6752",
+    "fmt_env_1_stream_item.golden.json:70931632707212940c1a89fff8bc3c6f60c06a751ec70ff02a9f86fc16f781d4",
+    "fmt_env_1_stream_summary.golden.json:cd4beed8058064ace43b561807677ff717ccc50709db848d96651c55a71b73a9",
+    "fmt_env_1_typical_claims.golden.json:864b975dca485ea585eb280a3c7e50b40e2ac122d7b4d8aa7ffc3337586614c4",
+    "forecast_due.golden.json:abec88a2e9974b4d2a611dd4d67b7e7f5430dd052f1484736f0316377b08f838",
+    "forecast_lanes.golden.json:134185627c707d8143c2e4b522fc1eab02eed72bbfd848963b4db457f1bae582",
+    "forecast_ledger.golden.json:25afc38c88009225c88cb12ec03aa3ae4dfab7468313d0df1203b915439b7c18",
+    "forecast_register.golden.json:24c34df895737737fda6c1257117201bda54f5408dcdd4b125c71d39b5d5678b",
+    "forecast_resolve.golden.json:314a8d90fc40d37d4ea8c792eedf4923d5eb8fcf100cf4d5cd3ec8a2c33fb9f7",
+    "forecast_score.golden.json:eb6aba8380fb48ccaa42330a1a0f47a61c1db328e7a9ac37ae6ee9bb2321e0be",
+    "key_show.golden.json:333719132d5e16882db4d8607d57bd961ad45bb8c5e9628242a39f36f0ebff6b",
+    "ledger_anchor.golden.json:372feb247040ef0935e6700979f083c71219fb03b41b28b31fa90a61d930c2fe",
+    "ledger_head.golden.json:a0aacfef00c4f6b16f9fdd4d66538e4d3addf9381f40c6b95fd2714ed9ce4492",
+    "ledger_verify.golden.json:ea4ccee44696dfae003e88b4a5b2e743f37c537b0e0bc58a1e796a132f3adb38",
+    "next.golden.json:252bf0d607bea5e68b24c75ba7549b59a3adc13fef84d3a0bf7af7704e19cbf4",
+    "ops_capacity_show.golden.json:5d7fdc75ba580d8e47646be67b9cce6e68d70725a4fd8dd15c826a81e82f21bd",
+    "ops_snapshot.golden.json:512b8f446ade1a57d05f861c43e2d4e9ba92328878087f2a09b409eb4675a1b8",
+    "refclass_list.golden.json:6fe57068c2e306d544bbd4ba8626da3ea7077cf531cf7894630e01d66bd81af2",
+    "replay.golden.json:ebf5b203ad9bb792d447b9af286a12dee12a2165ee47a6cd61789b37eadca165",
+    "robot_docs.golden.json:1e4b63d7ee21c492844a89d231081b46c800b3d60e711bba48c7b5c7034de1e6",
+    "rules_coverage.golden.json:f30a6b8db57e21201058a81f62fca078a4066bef08c79e17b66d3d723e1028d2",
+    "rules_evaluate.golden.json:87fde4ca179414de8d49154c2a17f371957ce122ddaa98873b1918446029aace",
+    "rules_evaluate_09.golden.json:38c8c59987671777473ae09fabaaed6e0162b4ccc6373d9eda057fbde20afd90",
+    "rules_show.golden.json:1021c851b0f60b930f70d94bcadf6a22fdcbf2a3cd20fa496f7c3d5034b3949d",
+    "rules_show_stale.golden.json:f6825d618a731c7d9e67fa3e61400cb2815a357a05195cee129e26cfd14985af",
+    "scope_status.golden.json:61fcbdc84664a92af3a4b9693dba5146ab31d2da6b1387bf669fad5960078058",
+    "stack_show.golden.json:8f3fe554c006a573f3b688b4a3ac4f976330050dff441f9ad33eda0a368a1ab1",
+    "tape_show.golden.json:c081db28fa5a6815bb34ed399fb5178bef0c0cfb059ecc447028f64457d8d427",
+    "tape_status.golden.json:5fc62aae13e84116134ab27c387541b989e722143cbb0ffb52169e7b50fdb0c7",
+    "time_show.golden.json:53054caa52623d0a8fa374210175c38fa7aa8eafa2c09c75adb09ce56a886297",
+    "triage.golden.json:477bd98efd9de27775699e921f4d88ab637567f286dbd500e123124f7906a8f2",
+    "units_cards.golden.json:b3c3efbc285e62ad44bf10aa19ea09a2829354dc44f48c13799baa04d2bfaa54",
+    "units_dialect_show.golden.json:5a13ff06990eba088c1948e28a821e0146c5890979ad39b13f33f5a003290853",
+    "units_show.golden.json:a0ea8dcfaeca3bfb6515c1b54c2084c5d187ef689c2bfc48aa758ceac4379fa1",
+    "verify.golden.json:2e7e745816d9def9085baab168b853dcea1a9704c8dd3e7756fd9b03f56c58f0",
+    "why.golden.json:f40258e0f70961e2b8ddd85a0c49303a8f0987af3fc05d154459296d4852296f",
+    "world_list.golden.json:32dca200b93b2d3380b0e3ff9ff7aa48aa89aa70d19939fbb0c38a0ad153d238",
+    "world_open.golden.json:2bf5e95980a6b412692212d366e99c2ebacc217063c69d918ae1a8cb434a6752",
+    "world_show.golden.json:a414bb1f5923a03510274845ad93c424b37a8cafc8a3933e189ba6fa17f6d8c1",
+]
+
+# --- 12 Frozen M0 binary formats (ADR-LEDGER-03, BD-034) ---
+[[format]]
+id = "FMT-LEDGER-1"
+owner_section = "§12.4"
+owning_bead = "BD-012,BD-031"
+version = "2"
+n_minus_1_version = "1"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::ledger"
+fuzz_target = "fuzz:fmt-ledger-1"
+schema_digest = "1c0b260721e966fc8e96b91821994e6a5a3fe5424d6d6d8419b10040f8406ed5"
+golden_path = "goldens/formats/FMT-LEDGER-1.golden.toml"
+golden_digests = [
+    "FMT-LEDGER-1.golden.toml:edde6f9edc0b88dd0d7dfddc1f4cb74064441ef5b723b217dd3bfb8fff71759d",
+]
+
+[[format]]
+id = "FMT-CAS-1"
+owner_section = "§12.4"
+owning_bead = "BD-031"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::cas"
+fuzz_target = "fuzz:fmt-cas-1"
+schema_digest = "c10492580558d26dfe1b61b9930dc49d80c5f993be9fcfa8572af7e23a34c155"
+golden_path = "goldens/formats/FMT-CAS-1.golden.toml"
+golden_digests = [
+    "FMT-CAS-1.golden.toml:65fae19e48e79a2262b808270b89e79e687a8ef405f1963301a75334ef476a5c",
+]
+
+[[format]]
+id = "FMT-ANCHOR-1"
+owner_section = "§12.4"
+owning_bead = "BD-012,BD-031"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::ledger"
+fuzz_target = "fuzz:fmt-anchor-1"
+schema_digest = "03f200eb9bbb056f8a5a2ef93873f017a5392999658d9246a79049f615d8f1b8"
+golden_path = "goldens/formats/FMT-ANCHOR-1.golden.toml"
+golden_digests = [
+    "FMT-ANCHOR-1.golden.toml:57a19bd7859a40633c4b545cad5df521b6f62fe6bc348d387ee34a98ab43eb89",
+]
+
+[[format]]
+id = "FMT-WITNESS-1"
+owner_section = "§12.4"
+owning_bead = "BD-032"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::witness"
+fuzz_target = "fuzz:fmt-witness-1"
+schema_digest = "6e5910bcab19a2d5e3ae8217b39eef854699c0682754f17d9b1dd085aaeea079"
+golden_path = "goldens/formats/FMT-WITNESS-1.golden.toml"
+golden_digests = [
+    "FMT-WITNESS-1.golden.toml:57400ab96d8ded976c9aeedf9affb546e81f767d53352bbb2d6dd34d139e01d7",
+]
+
+[[format]]
+id = "FMT-CERT-1"
+owner_section = "§12.4"
+owning_bead = "BD-034"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::cert"
+fuzz_target = "fuzz:fmt-cert-1"
+schema_digest = "257f86a47586ef9c3477eedc05ca753aa0cb4f513b9ab253c1ea36d966c66f6d"
+golden_path = "goldens/formats/FMT-CERT-1.golden.toml"
+golden_digests = [
+    "FMT-CERT-1.golden.toml:e7ed7b98a33bcb5343ed3a07ee6ef5c20f1c282c6c805f4be8c9ce5575493b28",
+]
+
+[[format]]
+id = "FMT-OPJ-1"
+owner_section = "§12.4"
+owning_bead = "BD-031"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::ledger"
+fuzz_target = "fuzz:fmt-opj-1"
+schema_digest = "9604daa712416b3e15ade5fee0760e24b532d249db7ccbc65106f8747a6de2f2"
+golden_path = "goldens/formats/FMT-OPJ-1.golden.toml"
+golden_digests = [
+    "FMT-OPJ-1.golden.toml:e991357f5773ab9e644da65228944e730251c380cb7598f46c9ca72c977ee9b2",
+]
+
+[[format]]
+id = "FMT-FCST-1"
+owner_section = "§10.6"
+owning_bead = "BD-033"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::forecast"
+fuzz_target = "fuzz:fmt-fcst-1"
+schema_digest = "696d967da92eaa09dc768e26af22384fd8fee730836a0432cf3e612b546b2ada"
+golden_path = "goldens/formats/FMT-FCST-1.golden.toml"
+golden_digests = [
+    "FMT-FCST-1.golden.toml:339e47923f6fc2fc6e275f403d1a38fcf016ca2f91e517f72d25ec7efd6fc73c",
+]
+
+[[format]]
+id = "FMT-TAPE-1"
+owner_section = "§10.6"
+owning_bead = "BD-033"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::tape"
+fuzz_target = "fuzz:fmt-tape-1"
+schema_digest = "953a9a852fccc1f8e67942cce8e48430ea888918c6b948747d6d98748a57ea7a"
+golden_path = "goldens/formats/FMT-TAPE-1.golden.toml"
+golden_digests = [
+    "FMT-TAPE-1.golden.toml:7ec73861ae868e93abac6e6b400d5eee411510a13e65a7684b16a8f008bcc26a",
+]
+
+[[format]]
+id = "FMT-SCALAR-1"
+owner_section = "§12.3"
+owning_bead = "BD-220"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::scalar"
+fuzz_target = "fuzz:fmt-scalar-1"
+schema_digest = "fc075cc2218359cdbb4176c13c41b48388a91d4c7d27946ba453e7ca896f2236"
+golden_path = "goldens/formats/FMT-SCALAR-1.golden.toml"
+golden_digests = [
+    "FMT-SCALAR-1.golden.toml:856bd321c4eaa2731b6bebc493a89608d8f1ec4e55920c05d328277b08f6f0fc",
+]
+
+[[format]]
+id = "FMT-SEALER-1"
+owner_section = "§26.4"
+owning_bead = "BD-010"
+version = "1"
+n_minus_1_version = "none-initial-week1-freeze"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-sealer"
+decoder_module = "fdcare_sealer::frame"
+fuzz_target = "fuzz:fmt-sealer-1"
+schema_digest = "e834366ea3508e163b948e7aded74da79d4f2f3ec05e2d47bf6b714951ee71c8"
+golden_path = "goldens/formats/FMT-SEALER-1.golden.toml"
+golden_digests = [
+    "FMT-SEALER-1.golden.toml:6a3b1e2bffe2e9bd6f317eef834ea6383e0d80d1788aa2472b4ca979450f4b55",
+]
+
+[[format]]
+id = "FMT-CLAIM-1"
+owner_section = "§7.4"
+owning_bead = "BD-027"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-claim"
+decoder_module = "fdcare_claim::claim"
+fuzz_target = "fuzz:fmt-claim-1"
+schema_digest = "75535e4cf36d88b4eeae5a43ea07d26106dd50cc02b399c9bd92d7e2374ebe5a"
+golden_path = "goldens/formats/FMT-CLAIM-1.golden.toml"
+golden_digests = [
+    "FMT-CLAIM-1.golden.toml:e92c9a3d9fc532ae37047206d81ff7b2d97f07aa86616471608d2d2c9e12bbe7",
+]
+
+[[format]]
+id = "FMT-SUPP-CELL-1"
+owner_section = "§32.4"
+owning_bead = "BD-305"
+version = "1"
+n_minus_1_version = "0"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::count"
+fuzz_target = "fuzz:fmt-supp-cell-1"
+schema_digest = "17063d93f8617c0520715acc5edfb91ca6f801e6b5e9a960501a8709943f559a"
+golden_path = "goldens/formats/FMT-SUPP-CELL-1.golden.toml"
+golden_digests = [
+    "FMT-SUPP-CELL-1.golden.toml:01a80f73259bf8bf1cac9f5cf965a9d574378c4b6cf86e301f4ff3dd54526cd7",
+]
+
+# --- 6 Frozen M0 text/registry formats (ADR-LEDGER-03, BD-034) ---
+[[format]]
+id = "FMT-STACK-1"
+owner_section = "§29.5"
+owning_bead = "BD-021"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "xtask"
+decoder_module = "xtask::stack"
+fuzz_target = ""
+schema_digest = "7bd1a1e912e32703b79b84b8ffe1ad0d538910799f04c4eddc7d8c4b24df2e2a"
+golden_path = "goldens/formats/FMT-STACK-1.golden.toml"
+golden_digests = [
+    "FMT-STACK-1.golden.toml:6686ce5c4cc35f4023a589191b6210fa3f1e7e761e3df60a1417cc793499613e",
+]
+
+[[format]]
+id = "FMT-ALLOW-1"
+owner_section = "§30.6"
+owning_bead = "BD-007"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "xtask"
+decoder_module = "xtask::scope"
+fuzz_target = ""
+schema_digest = "2b7655bbd306ba1cae817239a1002c5b274b7dd02765a7b0be0cdc1386d41b04"
+golden_path = "goldens/formats/FMT-ALLOW-1.golden.toml"
+golden_digests = [
+    "FMT-ALLOW-1.golden.toml:452e2d8cb0f0792c639e9e6e851ee1d84da337a647f775831652a7bfd0cab68b",
+]
+
+[[format]]
+id = "FMT-LIFT-1"
+owner_section = "§30.7"
+owning_bead = "BD-007"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "xtask"
+decoder_module = "xtask::lifts"
+fuzz_target = ""
+schema_digest = "550a3208d6195d14652f6e811cb8b9f4afc3ac4e130ea00bf385e9ccabffe9a1"
+golden_path = "goldens/formats/FMT-LIFT-1.golden.toml"
+golden_digests = [
+    "FMT-LIFT-1.golden.toml:1344806613fbb5ef26e5561327fa3942c6e21a4b583457f700dc192b34030811",
+]
+
+[[format]]
+id = "FMT-ASK-1"
+owner_section = "§33.11"
+owning_bead = "BD-024"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "xtask"
+decoder_module = "xtask::asks"
+fuzz_target = ""
+schema_digest = "750ebdcc367e864de4f1c3543c801d2f544b80ef8e28aa7d4d0b8fedaa6e71b2"
+golden_path = "goldens/formats/FMT-ASK-1.golden.toml"
+golden_digests = [
+    "FMT-ASK-1.golden.toml:c13f9c02872169bc6a768f113efafcce6369753be138a9d5bafa9bb7f3595564",
+]
+
+[[format]]
+id = "FMT-RESACT-1"
+owner_section = "§27.4"
+owning_bead = "BD-008"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "xtask"
+decoder_module = "xtask::reserved_acts"
+fuzz_target = ""
+schema_digest = "ab519ffffd76f657da34e9d3446e28adc953aafbbc43454d57ecbdf4d190781b"
+golden_path = "goldens/formats/FMT-RESACT-1.golden.toml"
+golden_digests = [
+    "FMT-RESACT-1.golden.toml:bf350d5f4cac332b3ee3082393138a61c6a6187b7fed16bb456dd0f545a61110",
+]
+
+[[format]]
+id = "FMT-EDITION-1"
+owner_section = "§24.4"
+owning_bead = "BD-046"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-law"
+decoder_module = "fdcare_law::edition"
+fuzz_target = ""
+schema_digest = "54fd4a721919f0d2e11d44a60f96ba2434d6817bf43da81a32afa3850d893f32"
+golden_path = "goldens/formats/FMT-EDITION-1.golden.toml"
+golden_digests = [
+    "FMT-EDITION-1.golden.toml:dcf696c9d9f520bac674f2e8ff2f25374b5f53137acd7c5e888f5422412edc83",
+]
+
+# --- M0 formats owned by later M0 beads (BD-064 exit requires zero pending) ---
+[[format]]
+id = "FMT-VINTAGE-1"
+owner_section = "§32.4"
+owning_bead = "BD-009"
+version = "2"
+n_minus_1_version = "1"
+codec = "text-jsonl-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights::source_manifest"
+fuzz_target = ""
+schema_digest = "d93b3fc3c1710538ff80c3a1234e2c03273f39747a13b61d45bab9c7228d9320"
+golden_path = "goldens/formats/FMT-VINTAGE-1.golden.toml"
+golden_digests = [
+    "FMT-VINTAGE-1.golden.toml:031308a0c28b9764387cf34da6af790a808c9387e21caa1240b2fa850e1170e3",
+]
+
+[[format]]
+id = "FMT-CROSS-1"
+owner_section = "§32.4"
+owning_bead = "BD-009"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-jsonl-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-ingest"
+decoder_module = "fdcare_ingest::crossing"
+fuzz_target = ""
+schema_digest = "d97105a74318bf0eac206081577143b4008a8541080b439ebb704d147390eaac"
+golden_path = "goldens/formats/FMT-CROSS-1.golden.toml"
+golden_digests = [
+    "FMT-CROSS-1.golden.toml:531886b0c2964a0b54b389386a417a1cc05c6e63126f6a6f5916944a276410ae",
+]
+
+[[format]]
+id = "FMT-LINEAGE-1"
+owner_section = "§32.4"
+owning_bead = "BD-223"
+version = "1"
+n_minus_1_version = "none-initial-freeze"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights"
+fuzz_target = "fuzz:fmt-lineage-1"
+schema_digest = "53a4f222221a160f54bb6e9cbd7f4e1525e53693e72254fa62094d740f6f86da"
+golden_path = "goldens/formats/FMT-LINEAGE-1.golden.toml"
+golden_digests = [
+    "FMT-LINEAGE-1.golden.toml:99f52b74c4d951cbd7991d97c57c9b720d8967458bf72269eacdda213fb496d7",
+]
+
+[[format]]
+id = "FMT-TERMS-1"
+owner_section = "§32.4"
+owning_bead = "BD-223"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights::terms"
+fuzz_target = ""
+schema_digest = "9a524a27db4aec3451645862461b197f8b2dbd97c23f6f24779f5b817d7ba7b0"
+golden_path = "goldens/formats/FMT-TERMS-1.golden.toml"
+golden_digests = [
+    "FMT-TERMS-1.golden.toml:9ad045c1aad6e22b757fdb12e0882499b772826dea19ed2d921c484008d7682b",
+]
+
+[[format]]
+id = "FMT-ISSUER-MIRROR-1"
+owner_section = "§32.4"
+owning_bead = "BD-040"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-csv-strict"
+serde_permitted = true
+freeze_status = "pending"
+status = "proposed"
+milestone = "M0"
+decoder_crate = "fdcare-ingest"
+decoder_module = "fdcare_ingest::issuer_mirror"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-ASSETBASE-CORE-1"
+owner_section = "§32.4"
+owning_bead = "BD-043"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-csv-strict"
+serde_permitted = false
+freeze_status = "pending"
+status = "proposed"
+milestone = "M0"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights::assetbase"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-ASSETBASE-ODBL-1"
+owner_section = "§32.4"
+owning_bead = "BD-043"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-jsonl-strict"
+serde_permitted = false
+freeze_status = "pending"
+status = "proposed"
+milestone = "M0"
+decoder_crate = "fdcare-core"
+decoder_module = "fdcare_core::rights::assetbase"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-ATLAS-2"
+owner_section = "§13.4"
+owning_bead = "BD-044"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "pending"
+status = "proposed"
+milestone = "M0"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::atlas"
+fuzz_target = "fuzz:fmt-atlas-2"
+
+[[format]]
+id = "FMT-VERBS-1"
+owner_section = "§28.4"
+owning_bead = "BD-055"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "fdcare-cli"
+decoder_module = "fdcare_cli::verbs"
+fuzz_target = "fuzz:fmt-verbs-1"
+schema_digest = "95de1bc68899b2c5a7f19c45bdcd686cdcaff469339663e2e686d4275a46c8c3"
+golden_path = "goldens/formats/FMT-VERBS-1.golden.toml"
+golden_digests = [
+    "FMT-VERBS-1.golden.toml:c19914a1d326629b80fc4256869ace6f81c3d9dfc7b574316f1f4c89663175c5",
+]
+
+[[format]]
+id = "FMT-CLOSURE-1"
+owner_section = "§29.5"
+owning_bead = "BD-225"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "xtask"
+decoder_module = "xtask::stack"
+fuzz_target = ""
+schema_digest = "0d20bceb5ebf5766de20e2ffb3b0aeb5f94ea7cab6cdac8f6dcb86a84c539861"
+golden_path = "goldens/formats/FMT-CLOSURE-1.golden.toml"
+golden_digests = [
+    "FMT-CLOSURE-1.golden.toml:6d210ce9788dd5942bfd50f953dfa77a1d2a94f5b76b14ec343c2bf23c7d647c",
+]
+
+[[format]]
+id = "FMT-EVIDBUNDLE-1"
+owner_section = "§29.12"
+owning_bead = "BD-227"
+version = "1"
+n_minus_1_version = "0"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "frozen"
+status = "active"
+milestone = "M0"
+decoder_crate = "xtask"
+decoder_module = "xtask::evidence"
+fuzz_target = ""
+schema_digest = "94d5c364d0c5ed762a92873e7e4741ed8a8161d23fe0dcd93b2cee1740172e5c"
+golden_path = "goldens/formats/FMT-EVIDBUNDLE-1.golden.toml"
+golden_digests = [
+    "FMT-EVIDBUNDLE-1.golden.toml:b7cdc4ed63f60c3ab1bf5937a19ff9546ad78137047dc1ede5445d3ffe952e07",
+]
+
+[[format]]
+id = "FMT-TRUSTBASE-1"
+owner_section = "§29.3"
+owning_bead = "BD-064"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "pending"
+status = "proposed"
+milestone = "M0"
+decoder_crate = "xtask"
+decoder_module = "xtask::trust_base"
+fuzz_target = ""
+
+# --- 32 Draft M1+ formats (Appendix K.2) ---
+[[format]]
+id = "FMT-ATLAS-1"
+owner_section = "§13.4"
+owning_bead = "WP-09"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::atlas"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-ATLAS-3"
+owner_section = "§13.4"
+owning_bead = "WP-09"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::atlas"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-ATLAS-4"
+owner_section = "§13.4"
+owning_bead = "WP-09"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::atlas"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-BOOKPLAN-1"
+owner_section = "§33.6"
+owning_bead = "WP-28"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::accounting"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-CARDPIN-1"
+owner_section = "§31.8"
+owning_bead = "WP-25"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-gym"
+decoder_module = "fdcare_gym::cards"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-COLUMN-1"
+owner_section = "§29.5"
+owning_bead = "WP-22"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::column"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-CONTRACT-1"
+owner_section = "§19.4"
+owning_bead = "WP-14"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::preneed"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-CUSTODY-1"
+owner_section = "§15.4"
+owning_bead = "WP-10"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::custody"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-CUSTODY-2"
+owner_section = "§15.4"
+owning_bead = "WP-10"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::custody"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-CUSTODY-3"
+owner_section = "§15.4"
+owning_bead = "WP-10"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::custody"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-CUSTODY-4"
+owner_section = "§15.4"
+owning_bead = "WP-10"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::custody"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-ESTATE-1"
+owner_section = "§18.4"
+owning_bead = "WP-13"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::estate"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-EVIDMAN-1"
+owner_section = "§33.6"
+owning_bead = "WP-28"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-json-strict"
+serde_permitted = true
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::accounting"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-FAKEY-1"
+owner_section = "§33.4"
+owning_bead = "WP-28"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-string-strict"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::accounting"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-FAOUTBOX-1"
+owner_section = "§33.6"
+owning_bead = "WP-28"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::fa_outbox"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-FAVERBS-1"
+owner_section = "§33.3"
+owning_bead = "WP-28"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "xtask"
+decoder_module = "xtask::registries"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-IMPORT-1"
+owner_section = "§32.4"
+owning_bead = "WP-26"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-ingest"
+decoder_module = "fdcare_ingest::import_review"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-MCPCALL-1"
+owner_section = "§28.9"
+owning_bead = "WP-21"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-json-strict"
+serde_permitted = true
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-cli"
+decoder_module = "fdcare_cli::mcp"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-MUTUALAID-1"
+owner_section = "§16.4"
+owning_bead = "WP-11"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::ops"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-OPS-SWAP-1"
+owner_section = "§16.4"
+owning_bead = "WP-11"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::ops"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-POSTMAN-1"
+owner_section = "§33.6"
+owning_bead = "WP-28"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::accounting"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-PRICELIST-1"
+owner_section = "§17.4"
+owning_bead = "WP-12"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::pricing"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-RECOVERY-1"
+owner_section = "§29.11"
+owning_bead = "WP-22"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-ledger"
+decoder_module = "fdcare_ledger::recovery"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-RELEASE-1"
+owner_section = "§32.4"
+owning_bead = "WP-26"
+version = "1"
+n_minus_1_version = "none"
+codec = "text-toml-strict"
+serde_permitted = true
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-ingest"
+decoder_module = "fdcare_ingest::release"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-RESERVATION-1"
+owner_section = "§16.4"
+owning_bead = "WP-11"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::ops"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-SCORECARD-1"
+owner_section = "§27.15"
+owning_bead = "WP-20"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-gym"
+decoder_module = "fdcare_gym::scorecard"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-SETTLE-1"
+owner_section = "§19.4"
+owning_bead = "WP-14"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::preneed"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-SPACE-1"
+owner_section = "§18.4"
+owning_bead = "WP-13"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::estate"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-SURF-1"
+owner_section = "§31.8"
+owning_bead = "WP-25"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M2"
+decoder_crate = "fdcare-gym"
+decoder_module = "fdcare_gym::surface"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-SVC-1"
+owner_section = "§17.4"
+owning_bead = "WP-12"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::service"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-TRUST-1"
+owner_section = "§20.4"
+owning_bead = "WP-15"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::trust"
+fuzz_target = ""
+
+[[format]]
+id = "FMT-UTTER-1"
+owner_section = "§17.4"
+owning_bead = "WP-12"
+version = "1"
+n_minus_1_version = "none"
+codec = "binary-le-handwritten"
+serde_permitted = false
+freeze_status = "draft"
+status = "proposed"
+milestone = "M1"
+decoder_crate = "fdcare-world"
+decoder_module = "fdcare_world::utterance"
+fuzz_target = ""
+
+# --- Explicit version migrations (ADR-LEDGER-03: N+1 writes new segments, keeps historic bytes + N-1 reader) ---
+[[migration]]
+id = "MIG-FMT-LEDGER-1-V1-TO-V2"
+format_id = "FMT-LEDGER-1"
+from_version = "1"
+to_version = "2"
+writes_new_segment = true
+preserves_historic_bytes = true
+n_minus_1_reader_verified = true
+status = "active"
+milestone = "M0"
+note = "BD-031 SegmentHeader v2 epoch/rotation framing; v1 segments remain untouched and readable via N-1 reader"
+
+[[migration]]
+id = "MIG-FMT-VINTAGE-1-V1-TO-V2"
+format_id = "FMT-VINTAGE-1"
+from_version = "1"
+to_version = "2"
+writes_new_segment = true
+preserves_historic_bytes = true
+n_minus_1_reader_verified = true
+status = "active"
+milestone = "M0"
+note = "fdc-4p59: shared S0 codec binds resolver evidence and operator-provided capture provenance; v2 captures use new CAS identities. Native v1 and legacy aggregate v1 retain exact original bytes and identities. The original v1 golden is retained in goldens/formats/archive/FMT-VINTAGE-1.v1.golden.toml (BLAKE3 4b02f91b1b043eafcbb2b5795ec0b996f4ce304fee8e2de2babec989ddf45e34)."
