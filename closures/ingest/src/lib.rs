@@ -12,6 +12,7 @@
 pub mod assetbase_core;
 pub mod assetbase_odbl;
 mod delimited;
+pub mod edgar;
 pub mod lanes;
 pub mod law_source;
 pub mod mortality_capture;

@@ -333,8 +333,9 @@ the actual capture time, row count and `witnessed = false`. It does not emit raw
 a summary followed by sorted county/month records. Two exact observed death counts produce a signed decimal
 delta: `12 → 11` produces `-1`. Protected or missing observations emit only `protected_or_missing`; newly
 published and no-longer-published rows keep distinct typed states. No protected count is recovered or subtracted.
-Revision comparison requires increasing data vintages and capture times, unchanged basis, edition, county and
-terms support, and matching nonempty publisher query context. Explicitly changed support can be captured as a
+Revision comparison requires increasing data vintages and capture times, unchanged basis, edition, population
+vintage, county and terms support, and matching nonempty publisher query context. Changed population provenance
+refuses `726 ExposureVintageMismatch` (exit 3), including captures with identical county/month rows. Explicitly changed support can be captured as a
 new observation, but incompatible captures cannot be differenced.
 
 The Rust surface is `mortality_capture::{CaptureDeclarations, WonderCaptureInput, MortalityCaptureReceipt,
@@ -517,6 +518,56 @@ first receipt. Retrying safely fills a missing latest marker. `.pending` retains
 recovery; they never select captures and no automatic cleanup is performed. Readers authenticate every object
 from the selected first marker and never infer first capture from directory order or caller timestamps.
 
+## Retained SEC companyconcept reader (BD-006/BD-040 groundwork)
+
+```text
+fdcare-ingest edgar-read --manifest SOURCE_MANIFEST.jsonl --data COMPANYCONCEPT.json --as-of YYYY-MM-DD
+```
+
+The read-only `edgar` module interprets original SEC companyconcept captures already retained by
+the snapshotter. Its public entry point is `read_companyconcept(manifest_bytes, data_bytes, as_of)`;
+the immutable `CompanyConceptBatch` exposes provenance, exact facts and deterministic JSONL.
+The executable reads every input and validates every fact before writing its first output byte.
+
+This deliberately narrow native profile admits SCI source `7.02` (CIK 89089) and Carriage `7.03`
+(CIK 1016281). A raw HTTP-200 `FMT-VINTAGE-1` v1/v2 capture must bind its original byte count,
+SHA-256, CAS BLAKE3 and exact SEC companyconcept endpoint, including issuer, taxonomy and concept.
+The manifest must retain the public-operators domain, issuer tape lane, CoreT0T1 storage,
+BulkDownload access, confirmed public raw-data rights and nonempty provenance pins. Excluded,
+held, nonpublic, fixture, missing or operator-file captures do not acquire HTTP-source evidence.
+The manifest is supplied by the operator; these consistency checks create no SEC signature,
+independent capture authentication, verified terms bytes or witness.
+
+The native document has one USD array, at most 4,096 facts and 1 MiB of JSON; the manifest
+limit is 16 KiB. Values are exact signed i64 source integers widened to i128, rendered as
+decimal strings. Other unit arrays, fractional numbers, malformed or unknown fields, conflicting
+or duplicate filing contexts, unsupported forms and future dates refuse the complete batch.
+Periodic 10-K/10-Q filings and amendments retain accession, source row index, optional start,
+end, filing date, fiscal reporting focus and optional frame. Refiled prior periods remain
+separate facts. Fiscal year does not replace observation dates. Reported decimal precision
+and comparable base year remain unavailable because the endpoint supplies neither.
+
+`--as-of` is an inclusive UTC calendar-date cutoff. The retained capture must exist by that
+date; all filing and period dates must exist by the capture day. Rows sort deterministically
+by end, optional start and accession, while preserving their native JSON-pointer locators.
+Each fact carries the canonical native-row digest and extraction digest binding manifest,
+source bytes, locator and parser-source fingerprint. The header retains original rights,
+terms pins and freshness; a retained Stale declaration yields exit 4, while other raw captures
+report Unknown source freshness. A later read never certifies a live source as current.
+
+Native malformed/inconsistent input refuses 251, missing/unregistered source 250,
+unconfirmed or held terms 260, incompatible rights 265; these use their registered exit codes.
+Normal CLI argument-shape errors exit 2. Tests use the existing retained 232-fact SCI
+capture plus explicitly synthetic mutations, including source pins, alternate issuers,
+unsupported units, refilings, integer extremes, cutoff dates and a failing final row.
+Process tests verify deterministic reads, unchanged files and no partial successful output.
+
+This reader adds no capture, ledger write, forecast resolution, frozen issuer-mirror format
+or publication authority. In particular, exact companyconcept USD facts are not rounded
+EX-99.1 cells: the retained 9M-2026 revenue fact is 3,307,004,000 USD. It does not complete
+the eight FY2025 filing identities, the pinned EX-99.1 extraction denominator, independent
+witnessing, first-publication verification, or `GATE-PUB-01`.
+
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`, `closures/ingest/rust-toolchain.toml`).
@@ -528,7 +579,7 @@ from the selected first marker and never infer first capture from directory orde
 ## Verbs and Gates
 
 - **Verbs:** None directly in `fdcare` CLI (invoked through `fdcare-ingest` airlock binary on M0 allowlist:
-  `snapshot-live`, `snapshot-fixture`, `law-snapshot`, `wonder-snapshot`, `wonder-revisions`,
+  `snapshot-live`, `snapshot-fixture`, `law-snapshot`, `edgar-read`, `wonder-snapshot`, `wonder-revisions`,
   `verify`, `read`, `check-fault`, `sqlite-index`). `check-fault tape
   [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (BD-037) runs the planted-fault ingest stage: exit
   `0` when every guard passed, the refusal's exit code when one refused, `2` on an unknown fault id, `5` when the

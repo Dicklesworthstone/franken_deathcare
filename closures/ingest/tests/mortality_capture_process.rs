@@ -302,8 +302,13 @@ fn declarations_invalid_later_rows_duplicate_vintages_and_future_dates_fail_befo
 }
 
 #[test]
-fn query_edition_and_residence_occurrence_are_never_mixed_by_revisions() {
-    for (changed, refusal) in [("query", "FDCARE-REF-251"), ("edition", "FDCARE-REF-251"), ("basis", "FDCARE-REF-101")] {
+fn query_edition_population_and_residence_occurrence_are_never_mixed_by_revisions() {
+    for (changed, refusal) in [
+        ("query", "FDCARE-REF-251"),
+        ("edition", "FDCARE-REF-251"),
+        ("population", "FDCARE-REF-726"),
+        ("basis", "FDCARE-REF-101"),
+    ] {
         let dir = fixture(changed);
         inputs(&dir, 2, "12");
         assert_success(&capture(&dir, "first"));
@@ -311,12 +316,22 @@ fn query_edition_and_residence_occurrence_are_never_mixed_by_revisions() {
         match changed {
             "query" => fs::write(dir.join("export.tsv"), String::from_utf8(data).unwrap().replace("All Causes", "Selected Causes")).unwrap(),
             "edition" => fs::write(dir.join("config.toml"), String::from_utf8(config).unwrap().replace("synthetic-provisional-v1", "synthetic-provisional-v2")).unwrap(),
+            "population" => fs::write(dir.join("config.toml"), String::from_utf8(config).unwrap().replace("synthetic-pop-2025", "synthetic-pop-2026")).unwrap(),
             "basis" => fs::write(dir.join("config.toml"), String::from_utf8(config).unwrap().replace("residence", "occurrence")).unwrap(),
             _ => unreachable!(),
         }
         assert_success(&capture(&dir, "different-support"));
         let records = manifests(&dir);
-        assert_refusal(&revisions(&dir, records[0].canonical_digest(), records[1].canonical_digest(), "refuse-mixture"), refusal);
+        let store = SnapshotStore::open(dir.join("store")).unwrap();
+        let history = fs::read(store.history_log_path()).unwrap();
+        let comparison = revisions(&dir, records[0].canonical_digest(), records[1].canonical_digest(), "refuse-mixture");
+        assert_refusal(&comparison, refusal);
+        assert_eq!(fs::read(store.history_log_path()).unwrap(), history);
+        if changed == "population" {
+            assert_eq!(comparison.status.code(), Some(3));
+            assert_eq!(records[0].pop_vintage.as_deref(), Some("synthetic-pop-2025"));
+            assert_eq!(records[1].pop_vintage.as_deref(), Some("synthetic-pop-2026"));
+        }
     }
 }
 

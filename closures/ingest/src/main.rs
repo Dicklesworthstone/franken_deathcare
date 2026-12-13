@@ -8,6 +8,7 @@
 //! - `check-fault <missing|corrupt|unvintaged|backdated|stale-unflagged|cross-domain-pooled|terms-drift|pii|wonder-no-edition> [--sources <path>] [--scratch <dir>]`
 //! - `check-fault tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (`BD-037`
 //!   `GATE-TAPE-01 (f)` ingest stage, `fdcare_ingest::faults`)
+//! - `edgar-read --manifest PATH --data PATH --as-of YYYY-MM-DD` (retained SEC companyconcept USD facts)
 //! - `sqlite-index --db <path>`
 //! - `statcan-read --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]`
 //! - `wonder-read --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt`
@@ -167,6 +168,7 @@ fn print_usage() {
            read              --manifest <path> --source <id> [--as-of <YYYY-MM-DD>] [--threshold-days <u32>] [--gate-eligible]\n\
            check-fault       <kind> [--sources <path>] [--scratch <dir>]\n\
            check-fault       tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]\n\
+           edgar-read        --manifest PATH --data PATH --as-of YYYY-MM-DD\n\
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
            statcan-snapshot  --root DIR --sources REGISTRY --metadata WDS.json --data TABLE.csv --terms TERMS.txt --pop-vintage VINTAGE --terms-confirmed --pii-stripped\n\
@@ -237,6 +239,7 @@ fn run(args: &[String]) -> i32 {
         }
         "snapshot" => run_aggregate_snapshot(rest),
         "law-snapshot" => fdcare_ingest::law_source::run_cli(rest),
+        "edgar-read" => fdcare_ingest::edgar::run_cli(rest),
         "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
         "statcan-snapshot" => fdcare_ingest::statcan_capture::run_snapshot_cli(rest),
         "statcan-replay" => fdcare_ingest::statcan_capture::run_replay_cli(rest),
