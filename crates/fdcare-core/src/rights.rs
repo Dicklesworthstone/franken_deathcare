@@ -314,7 +314,45 @@ pub struct SourceRights {
     pub disposition: SourceDisposition,
 }
 
+/// OPEN-DATA-3, lead ruling 25. Admitted for internal use only.
+pub const THC_SOURCE_ID: &str = "4.14";
+
+// Bind the project's internal-use restriction in the existing obligation
+// vocabulary. This identifies the ruling and grants no publisher licence.
+fn thc_restriction() -> LicenceObligation {
+    LicenceObligation::AgreementTerms {
+        agreement: Digest32::blake3(b"fdcare:OPEN-DATA-3:4.14:T1-internal:export-unconfirmed:v1"),
+    }
+}
+
 impl SourceRights {
+    /// Apply the source floor before signing or persisting a fresh capture.
+    /// Internal terms and drift checks are independent and remain mandatory.
+    #[must_use]
+    pub fn for_source(mut self, source_id: &str) -> Self {
+        if source_id == THC_SOURCE_ID {
+            self.export.clear();
+            self.obligations.insert(thc_restriction());
+        }
+        self
+    }
+
+    /// True even for a derivation that no longer carries the original source id.
+    #[must_use]
+    pub fn has_unconfirmed_export_terms(&self) -> bool {
+        !self.obligations.is_empty() && self.obligations.contains(&thc_restriction())
+    }
+
+    /// Verify the submitted label as-is. Never repair untrusted bytes on read.
+    #[must_use]
+    pub fn respects_source_terms(&self, source_id: &str) -> bool {
+        if self.has_unconfirmed_export_terms() {
+            self.export.is_empty()
+        } else {
+            source_id != THC_SOURCE_ID
+        }
+    }
+
     /// Bottom public T0/T1 rights with `Purpose::Any` and confirmed terms.
     #[must_use]
     pub fn public_core(lineage: Digest32, terms_digest: Digest32) -> Self {

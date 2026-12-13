@@ -212,6 +212,11 @@ impl<'a> LaneGate<'a> {
         sink: SinkKind,
         encoding: DataEncoding,
     ) -> Result<(), SnapshotRefusal> {
+        if !label.rights.respects_source_terms(source_id) {
+            return Err(SnapshotRefusal::terms_drift_quarantined(
+                Some(source_id.to_owned()), "OPEN-DATA-3 internal-only label missing or weakened",
+            ));
+        }
         let flow = Flow::new(sink, encoding, DataPath::Ingest);
         match evaluate_flow(&FlowCheck::new(label, shape, flow, &self.policy)) {
             FirewallVerdict::Allow => Ok(()),
@@ -531,6 +536,53 @@ mod tests {
         assert_eq!(store.load_history().expect("history").len(), 1);
         assert_eq!(fs::read(&first_manifest).expect("intact"), first_bytes);
         assert!(!store.cas_blob_path(Digest32::blake3(p2)).exists());
+    }
+
+    #[test]
+    fn thc_internal_capture_round_trips_but_relabelled_or_exported_bytes_fail_closed() {
+        let tmp = TempDir::new("thc");
+        let store = SnapshotStore::open(&tmp.0).expect("open");
+        let catalog = SourceCatalog::parse_str(include_str!("../../../registries/sources.toml")).unwrap();
+        let gate = LaneGate::new(&store, Some(&catalog));
+        let payload = b"site,count\nsyn-1,42\n";
+        let mut m = manifest(payload, 1_796_040_000_000_000, "2026-10", "synthetic internal terms");
+        m.source_id = "4.14".into();
+        m.tape_lane = "thc-atlas".into();
+        m.domain = "cemeteries".into();
+        let admit = |manifest: &SourceManifest| gate.admit(&LaneAdmission {
+            manifest, raw_bytes: Some(payload), sensitivity: Sensitivity::Public, shape: Shape::RecordLevel,
+        });
+        let before = files_under(&tmp.0);
+        assert_registry_refusal(&admit(&m).unwrap_err(), 260);
+        assert_eq!(files_under(&tmp.0), before);
+        let unrestricted = m.rights.clone();
+        m.rights = m.rights.for_source(&m.source_id);
+        let admitted = admit(&m).unwrap();
+        assert_eq!(admitted.placement, StoragePlacement::Lane(LicenceLane::CoreT0T1));
+        let persisted = fs::read_to_string(store.manifest_file_path(&m.source_id, admitted.manifest_digest)).unwrap();
+        let restored = SourceManifest::from_json_line(persisted.trim_end()).unwrap();
+        assert_eq!(restored, m);
+        let files = files_under(&tmp.0);
+        let label = LaneLabel::new(restored.rights.clone(), Sensitivity::Public);
+        for encoding in [DataEncoding::Raw, DataEncoding::Derived] {
+            for (sink, code) in [(SinkKind::Fixture, 260), (SinkKind::PublicRelease, 259),
+                                 (SinkKind::UpstreamPatch, 259), (SinkKind::AgentContext, 260)] {
+                let rejected = gate.check_ingest_flow(&m.source_id, &label, Shape::RecordLevel, sink, encoding);
+                assert_registry_refusal(&rejected.unwrap_err(), code);
+            }
+        }
+        for restore_exports in [true, false] {
+            let mut forged = restored.clone();
+            if restore_exports {
+                forged.rights.export.clone_from(&unrestricted.export);
+            } else {
+                forged.rights.obligations.clear();
+            }
+            assert_ne!(forged.canonical_digest(), admitted.manifest_digest);
+            assert_registry_refusal(&SourceManifest::from_json_line(&forged.to_canonical_json()).unwrap_err(), 260);
+            assert_registry_refusal(&admit(&forged).unwrap_err(), 260);
+        }
+        assert_eq!(files_under(&tmp.0), files);
     }
 
     #[test]

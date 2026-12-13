@@ -556,6 +556,11 @@ impl SourceManifest {
             })?,
             sid.as_deref(),
         )?;
+        if !rights.respects_source_terms(&source_id) {
+            return Err(SnapshotRefusal::terms_drift_quarantined(
+                sid, "OPEN-DATA-3 internal-only source terms missing or weakened",
+            ));
+        }
         let edition = match obj.get("edition") {
             None | Some(JsonValue::Null) => None,
             Some(JsonValue::Object(ed)) => {

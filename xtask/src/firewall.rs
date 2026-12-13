@@ -71,7 +71,8 @@ const USAGE: &str = "Usage: xtask verify-firewall --matrix arm-a|arm-b|arm-c|arm
                      xtask verify-firewall --cell <class> <sink> <encoding> <path>\n       \
                      xtask verify-firewall --class-cell <R-nn> <sink> <encoding> <path>\n       \
                      xtask verify-firewall --mutant <R-nn> <component>\n       \
-                     xtask verify-firewall --fixture <id>\n";
+                     xtask verify-firewall --fixture <id>\n       \
+                     xtask verify-firewall --source-terms 4.14\n";
 
 /// `xtask verify-firewall …` reading `FDCARE_WORLD_DIR` for the sandbox log location.
 #[must_use]
@@ -113,12 +114,81 @@ pub fn execute_verify_firewall_in_world(
                 ),
             ),
         },
+        Some("--source-terms") if matches!(args, [_, id] if id == fdcare_core::rights::THC_SOURCE_ID) => {
+            match check_thc_terms(repo_root) {
+                Ok(json) => (0, json, String::new()),
+                Err(error) => runner_error(&error),
+            }
+        }
         Some("--cell") if args.len() == 5 => run_cell(repo_root, &args[1..5]),
         Some("--class-cell") if args.len() == 5 => run_class_cell(repo_root, &args[1..5]),
         Some("--mutant") if args.len() == 3 => run_mutant(&args[1], &args[2]),
         Some("--fixture") if args.len() == 2 => run_fixture(&args[1]),
         _ => (2, String::new(), USAGE.to_owned()),
     }
+}
+
+// Check the terms decision directly. Looking only at the first refusal would
+// let an empty distribution target list mask a lost source restriction.
+fn check_thc_terms(repo_root: &Path) -> Result<String, String> {
+    use fdcare_core::registry::{canonical_digest, load_meta, load_sources};
+    use fdcare_core::rights::THC_SOURCE_ID;
+    use fdcare_core::rights::firewall::{
+        FlowCheck, arm_a_label, evaluate_flow, guard_260_export_terms, guard_derivation, matrix_class,
+    };
+
+    let (_, policy) = load_inputs(repo_root)?;
+    let raw = fs::read_to_string(repo_root.join("registries/sources.toml")).map_err(|e| e.to_string())?;
+    let doc = parse_toml(&raw).map_err(|e| e.to_string())?;
+    let digest = canonical_digest(&doc);
+    if load_meta(&doc).map_err(|e| e.to_string())?.digest != Some(digest) || !policy.is_closed() {
+        return Err("source registry pin or closed distribution policy mismatch".into());
+    }
+    let sources = load_sources(&doc, Milestone::M0).map_err(|e| e.to_string())?;
+    let (control, shape) = arm_a_label(LaneClass::LCore);
+    let mut thc = control.clone();
+    let mut matching = sources.iter().filter(|row| row.id == THC_SOURCE_ID);
+    let row = matching.next().ok_or("missing active THC source")?;
+    thc.rights = thc.rights.for_source(&row.id);
+    if matching.next().is_some() || !thc.rights.export.is_empty()
+        || matrix_class(&thc, shape) != Some(LaneClass::LCore)
+        || !thc.rights.respects_source_terms(&row.id)
+        || control.rights.respects_source_terms(&row.id)
+    {
+        return Err("missing, ambiguous or weakened internal-only source policy".into());
+    }
+    let inputs = [thc.clone(), control.clone()];
+    if guard_derivation(&control, &inputs).map(|r| r.code_u16()) != Some(265) {
+        return Err("unrestricted child escaped the joined rights floor".into());
+    }
+    let mut terms_checks = 0;
+    let mut distribution_checks = 0;
+    for label in [thc.clone(), thc.join(&control), control.join(&thc)] {
+        for sink in SinkKind::ALL {
+            for encoding in [DataEncoding::Raw, DataEncoding::Derived] {
+                for path in [DataPath::Read, DataPath::Ingest] {
+                    let flow = Flow::new(sink, encoding, path);
+                    let check = FlowCheck::new(&label, shape, flow, &policy);
+                    if guard_260_export_terms(&check).map(|r| r.code_u16()) != Some(260)
+                        || guard_260_export_terms(&FlowCheck::new(&control, shape, flow, &policy)).is_some()
+                    {
+                        return Err(format!("incorrect source terms decision for {flow:?}"));
+                    }
+                    terms_checks += 1;
+                    let external = matches!(sink, SinkKind::PublicRelease | SinkKind::UpstreamPatch);
+                    if evaluate_flow(&check).code_u16() != Some(if external { 259 } else { 260 }) {
+                        return Err(format!("incorrect combined decision for {flow:?}"));
+                    }
+                    if external {
+                        distribution_checks += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok(format!(
+        "{{\"source\":\"{THC_SOURCE_ID}\",\"registry_digest\":\"{digest}\",\"terms_260\":{terms_checks},\"distribution_259\":{distribution_checks}}}\n"
+    ))
 }
 
 fn load_inputs(repo_root: &Path) -> Result<(LaneSinkMatrix, DistributionPolicy), String> {
@@ -765,6 +835,28 @@ mod tests {
 
     fn args(raw: &[&str]) -> Vec<String> {
         raw.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn thc_terms_and_distribution_are_checked_independently() {
+        let (code, out, err) = execute_verify_firewall_in_world(
+            &args(&["--source-terms", "4.14"]), &repo_root(), None,
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("\"terms_260\":96"), "{out}");
+        assert!(out.contains("\"distribution_259\":24"), "{out}");
+        let raw = include_str!("../../registries/sources.toml");
+        for altered in [
+            raw.replace("export_terms = \"Unconfirmed\"", ""),
+            raw.replace("export_terms = \"Unconfirmed\"", "export_terms = \"Confirmed\""),
+            raw.replace("id = \"4.14\"", "id = \"4.15\""),
+        ] {
+            let doc = parse_toml(&altered).unwrap();
+            assert!(fdcare_core::registry::load_sources(&doc, Milestone::M0).is_err());
+        }
+        assert_eq!(execute_verify_firewall_in_world(
+            &args(&["--source-terms", "4.15"]), &repo_root(), None,
+        ).0, 2);
     }
 
     #[test]

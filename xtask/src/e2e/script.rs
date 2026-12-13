@@ -5403,6 +5403,30 @@ fn verify_firewall_argv(args: &[&str]) -> Vec<String> {
     argv
 }
 
+fn thc_internal_terms_script() -> Script {
+    let registry = fdcare_core::registry::canonical_digest_str(
+        include_str!("../../../registries/sources.toml"),
+    ).expect("embedded sources registry");
+    let expect = Expect::ok()
+        .with_json_path("/source", JsonValue::str("4.14"))
+        .and_then(|e| e.with_json_path("/registry_digest", JsonValue::str(registry.to_hex())))
+        .and_then(|e| e.with_json_path("/terms_260", JsonValue::Int(96)))
+        .and_then(|e| e.with_json_path("/distribution_259", JsonValue::Int(24)))
+        .expect("source terms pointers")
+        .with_evidence(PathPat::Exact("registries/sources.toml".into()))
+        .with_evidence(PathPat::Exact("registries/distribution_targets.toml".into()));
+    Script {
+        name: "thc-internal-terms".into(),
+        description: "OPEN-DATA-3 internal use, independent export terms and distribution checks for source and mixed joins".into(),
+        world_id: "sim-thc-terms-001".into(),
+        seed: 99,
+        steps: vec![Step::new("source-and-both-join-orders",
+            verify_firewall_argv(&["--source-terms", "4.14"]), expect)],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Built-in `e2e:firewall-arms-bcd` script (`BD-223`, `GATE-DATA-01` arms B, C and D, §32.9).
 ///
 /// - Arm B: one step per App. F.2 class x sink x encoding x path (384) runs
@@ -6405,6 +6429,7 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::statcan_stale::e2e_script(),
         tape_faults_e2e_script(),
         tape_register_e2e_script(),
+        thc_internal_terms_script(),
         why_e2e_script(),
         crate::wonder_lane::e2e_script(),
         crate::world_binding::e2e_script(),

@@ -177,7 +177,10 @@ impl AssetbaseCatalog {
             {
                 return Err(AssetbaseError::new(257, "excluded assetbase source"));
             }
-            if !matches!(source.rights.terms, TermsStatus::Confirmed(_)) {
+            if !source.rights.respects_source_terms(source.source.as_str())
+                || source.rights.has_unconfirmed_export_terms()
+                || !matches!(source.rights.terms, TermsStatus::Confirmed(_))
+            {
                 return Err(AssetbaseError::new(
                     260,
                     "assetbase source terms are not confirmed",

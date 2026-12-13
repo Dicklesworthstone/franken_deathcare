@@ -1015,6 +1015,13 @@ pub(crate) fn validate_manifest_semantics_guarded(
         ));
     }
 
+    if !manifest.rights.respects_source_terms(&manifest.source_id) {
+        return Err(SnapshotRefusal::terms_drift_quarantined(
+            Some(manifest.source_id.clone()),
+            "OPEN-DATA-3 internal-only source terms missing or weakened",
+        ));
+    }
+
     // G-TERMS-DRIFT / confirmed terms check.
     match manifest.rights.terms {
         TermsStatus::Confirmed(_) => {}
@@ -2004,7 +2011,7 @@ pub fn run_live_week1_capture(
                 SourceRights::wonder_suppressed(lineage, terms_b3, "NCHS-9")
             }
             _ => SourceRights::public_core(lineage, terms_b3),
-        };
+        }.for_source(spec.source_id);
         let edition = spec
             .default_edition
             .map(|(s, e)| SourceEditionId::new(s, e).expect("static live edition spec valid"));

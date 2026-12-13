@@ -29,6 +29,15 @@ fn source(id: &str, odbl: bool) -> CatalogSource {
     }
 }
 
+#[test]
+fn public_catalog_rejects_thc_even_if_the_submitted_rights_are_rehashed() {
+    let mut thc = source("4.14", false);
+    assert_eq!(AssetbaseCatalog::new(vec![thc.clone()]).unwrap_err().code(), 260);
+    thc.rights = thc.rights.for_source("4.14");
+    assert_eq!(AssetbaseCatalog::new(vec![thc]).unwrap_err().code(), 260);
+    assert!(AssetbaseCatalog::new(vec![source("4.16", false)]).is_ok());
+}
+
 fn catalog() -> AssetbaseCatalog {
     AssetbaseCatalog::new(vec![
         source("source-core", false),

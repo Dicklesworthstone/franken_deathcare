@@ -115,8 +115,17 @@ fn source_suppression_support_is_preserved_beside_the_program_interval() {
         assert_eq!(assess_wonder_cell(&cell, MortalityMeasure::AllAge, &rules(&cell)).unwrap_err().code(), 271);
     }
     cell.source_support = Some((1, 9));
-    cell.count = CountCell::Suppressed { lo: 1, hi: 9 };
-    assert_eq!(assess_wonder_cell(&cell, MortalityMeasure::AllAge, &rules(&cell)).unwrap_err().code(), 255);
+    // Every strict subinterval, including the source's own [1, 9], must
+    // fail before the support is interpreted. Only [0, 9] can be stored.
+    for lo in 0..=9 {
+        for hi in lo..=9 {
+            if (lo, hi) != (0, 9) {
+                cell.count = CountCell::Suppressed { lo, hi };
+                assert_eq!(assess_wonder_cell(&cell, MortalityMeasure::AllAge, &rules(&cell)).unwrap_err().code(), 255,
+                    "narrowed storage interval [{lo}, {hi}]");
+            }
+        }
+    }
 }
 
 #[test]

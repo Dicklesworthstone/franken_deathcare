@@ -197,9 +197,13 @@
     - Flow guards (`FLOW_GUARDS`, first refusal wins; each one condition, one code): `guard_257_excluded_source`,
       `guard_212_pii_fixture`, `guard_213_pii_fa_outbox`, `guard_258_pii_detected`, `guard_259_rider_bound`,
       `guard_253_odbl_cross_layer`, `guard_255_suppressed_cells`, `guard_256_internal_export`,
-      `guard_259_distribution_closed`, `guard_254_odbl_join_key_exposed`, `guard_265_purpose_lacking`,
+      `guard_259_distribution_closed`, `guard_260_export_terms`, `guard_254_odbl_join_key_exposed`, `guard_265_purpose_lacking`,
       `guard_265_export_form_lacking`, `guard_265_retention_lacking`, `guard_265_sink_form`,
       `guard_260_terms_unconfirmed`, `guard_260_airlock_bypass`; `evaluate_flow`, `evaluate_flow_with_payload`.
+      OPEN-DATA-3 binds source 4.14 to T1 internal use. `SourceRights::for_source` removes every export
+      form and binds the internal-use ruling as a digest in the obligation set. Internal terms confirmation
+      and drift checks still apply. The obligation survives joins. Unconfirmed export terms independently
+      refuse 260 even when closed distribution takes precedence with 259.
       Label-level guards for ingest, derivations and arms B–D: `guard_265_lane_disagreement`,
       `guard_265_label_weakened`, `guard_214_sensitivity_dropped`, `guard_214_tenants_dropped` (BD-223,
       `G-LANE-TENANT-JOIN`), `DERIVATION_GUARDS` / `guard_derivation` (INV-DATA-9 in order `214` sensitivity, `214`

@@ -11,7 +11,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "e0c3601d34ff48e594175b222e7b2e13c584b71cae3aae5ec96eec2601c910ef"
+digest = "3a93e0b565df6f725ba01ccc18f0dc23d1c316708ca04b75bb83d7cea310754f"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -29,7 +29,7 @@ decoder_crate = "fdcare-cli"
 decoder_module = "fdcare_cli::envelope"
 fuzz_target = "fuzz:fmt-env-1"
 golden_dir = "crates/fdcare-cli/tests/goldens/envelopes"
-golden_manifest_digest = "7322723fd6e4d87103d6c5bd8a433162b199ed243f2ffb838a2c7c80e4eb0089"
+golden_manifest_digest = "b61f6c7716cfc3a494bc81a6dd266f3185cff247d750e12852c6c6e1fad2c964"
 golden_digests = [
     "calendar_show.golden.json:3f2b4b9423638e0cce750708ab1e0317f42c87d71ce48fb2f19128faaf6316f2",
     "capabilities.golden.json:b2950af8457280b6645ffa990e78d8e0a987b1333a22944f77a9837bc1ca2c49",
@@ -80,7 +80,7 @@ golden_digests = [
     "time_show.golden.json:53054caa52623d0a8fa374210175c38fa7aa8eafa2c09c75adb09ce56a886297",
     "triage.golden.json:477bd98efd9de27775699e921f4d88ab637567f286dbd500e123124f7906a8f2",
     "units_cards.golden.json:b3c3efbc285e62ad44bf10aa19ea09a2829354dc44f48c13799baa04d2bfaa54",
-    "units_dialect_show.golden.json:5a13ff06990eba088c1948e28a821e0146c5890979ad39b13f33f5a003290853",
+    "units_dialect_show.golden.json:9cae23530a788a14434243a1dcc739999b43d3a3039f64780fe414f5c71e47ae",
     "units_show.golden.json:a0ea8dcfaeca3bfb6515c1b54c2084c5d187ef689c2bfc48aa758ceac4379fa1",
     "verify.golden.json:2e7e745816d9def9085baab168b853dcea1a9704c8dd3e7756fd9b03f56c58f0",
     "why.golden.json:f40258e0f70961e2b8ddd85a0c49303a8f0987af3fc05d154459296d4852296f",

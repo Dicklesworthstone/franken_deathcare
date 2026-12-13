@@ -1782,8 +1782,26 @@ pub fn load_sources(
         if !row_is_compiled(status, milestone, active_milestone) {
             continue;
         }
+        let id = req_str(tbl, &ctx, "id")?;
+        // OPEN-DATA-3 is an owner restriction. Even a re-pinned registry
+        // cannot transfer it to another source or upgrade it to Confirmed.
+        let valid = match tbl.get("export_terms") {
+            Some(value) => id == crate::rights::THC_SOURCE_ID
+                && value.as_str() == Some("Unconfirmed")
+                && req_str(tbl, &ctx, "tier")? == "T1"
+                && req_str(tbl, &ctx, "publisher")? == "THC"
+                && req_str(tbl, &ctx, "disposition")? == "Admitted",
+            None => id != crate::rights::THC_SOURCE_ID,
+        };
+        if !valid {
+            return Err(RegistryError::InvalidValue {
+                context: ctx,
+                field: "export_terms".into(),
+                detail: "OPEN-DATA-3 requires unconfirmed export terms on THC source 4.14".into(),
+            });
+        }
         out.push(SourceRow {
-            id: req_str(tbl, &ctx, "id")?,
+            id,
             name: req_str(tbl, &ctx, "name")?,
             publisher: req_str(tbl, &ctx, "publisher")?,
             tier: req_str(tbl, &ctx, "tier")?,

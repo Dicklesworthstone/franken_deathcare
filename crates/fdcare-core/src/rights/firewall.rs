@@ -536,6 +536,7 @@ pub const G_EXPORT_FORM: &str = "G-LANE-EXPORT-FORM";
 pub const G_RETENTION: &str = "G-LANE-RETENTION";
 pub const G_SINK_FORM: &str = "G-LANE-SINK-FORM";
 pub const G_TERMS_UNCONFIRMED: &str = "G-LANE-TERMS-UNCONFIRMED";
+pub const G_EXPORT_TERMS: &str = "G-LANE-EXPORT-TERMS";
 pub const G_TERMS_AIRLOCK: &str = "G-LANE-TERMS-AIRLOCK";
 pub const G_LANE_DISAGREEMENT: &str = "G-LANE-STORED-LANE";
 pub const G_LABEL_WEAKENED: &str = "G-LANE-LABEL-WEAKENED";
@@ -855,6 +856,19 @@ pub fn guard_265_sink_form(c: &FlowCheck<'_>) -> Option<FirewallRefusal> {
     })
 }
 
+/// OPEN-DATA-3 permits local storage only. Evaluate this independently of
+/// ODR-07 so a future distribution target can never grant export permission.
+#[must_use]
+pub fn guard_260_export_terms(c: &FlowCheck<'_>) -> Option<FirewallRefusal> {
+    c.label.rights.has_unconfirmed_export_terms().then(|| {
+        refuse(
+            REF_UNLICENSED_SOURCE_QUARANTINED,
+            G_EXPORT_TERMS,
+            format!("OPEN-DATA-3: source 4.14 has no confirmed export terms for {}", c.flow.sink.as_str()),
+        )
+    })
+}
+
 /// `260`: unconfirmed or held terms leave the store for nothing but a log or error text (§32.7:
 /// export, fixture or shippable release of a source whose terms are unconfirmed or changed).
 #[must_use]
@@ -910,8 +924,8 @@ impl fmt::Debug for FlowGuard {
 
 /// Flow guards in precedence order (first refusal wins): blocklist, personal data, riders, the
 /// obligation guards (share-alike taint, suppression, no-redistribution), closed distribution,
-/// join keys, the label's purpose/export/retention and the sink's format, then terms.
-pub const FLOW_GUARDS: [FlowGuard; 16] = [
+/// source export restrictions, join keys, purpose/export/retention, sink format, then general terms.
+pub const FLOW_GUARDS: [FlowGuard; 17] = [
     FlowGuard {
         code: REF_EXCLUDED_T3_SOURCE_BLOCKED,
         name: G_EXCLUDED_SOURCE,
@@ -956,6 +970,11 @@ pub const FLOW_GUARDS: [FlowGuard; 16] = [
         code: REF_DISTRIBUTION_RIDER_BLOCKED,
         name: G_DISTRIBUTION_CLOSED,
         check: guard_259_distribution_closed,
+    },
+    FlowGuard {
+        code: REF_UNLICENSED_SOURCE_QUARANTINED,
+        name: G_EXPORT_TERMS,
+        check: guard_260_export_terms,
     },
     FlowGuard {
         code: REF_ODBL_JOIN_KEY_VIOLATION,
@@ -2895,6 +2914,73 @@ mod tests {
             None,
             "a vintage date is not personal data"
         );
+    }
+
+    #[test]
+    fn thc_internal_capture_stays_restricted_through_every_join_and_sink() {
+        let (core, shape) = arm_a_label(LaneClass::LCore);
+        let mut thc = core.clone();
+        thc.rights = thc.rights.for_source("4.14");
+        assert_eq!(core.rights.clone().for_source("4.16"), core.rights);
+        assert!(thc.rights.respects_source_terms("4.14"));
+        assert!(!core.rights.respects_source_terms("4.14"));
+        assert!(thc.terms_confirmed());
+        assert!(thc.rights.export.is_empty());
+        assert_eq!(matrix_class(&thc, shape), Some(LaneClass::LCore));
+        let parents = [core.clone(), thc.clone()];
+        let policy = DistributionPolicy::closed();
+        for label in [thc.clone(), thc.join(&core), core.join(&thc)] {
+            for sink in SinkKind::ALL {
+                for encoding in [DataEncoding::Raw, DataEncoding::Derived] {
+                    for path in [DataPath::Read, DataPath::Ingest] {
+                        let f = flow(sink, encoding, path);
+                        let check = FlowCheck::new(&label, shape, f, &policy);
+                        assert_refusal(&guard_260_export_terms(&check).unwrap(), 260);
+                        assert!(guard_260_export_terms(&FlowCheck::new(&core, shape, f, &policy)).is_none());
+                        let external = matches!(sink, SinkKind::PublicRelease | SinkKind::UpstreamPatch);
+                        assert_refusal(refused(&evaluate_flow(&check)), if external { 259 } else { 260 });
+                    }
+                }
+            }
+        }
+        let joined = thc.join(&core);
+        assert!(guard_derivation(&joined, &parents).is_none());
+        let mut forged = joined.clone();
+        forged.rights.export.clone_from(&core.rights.export);
+        assert!(!forged.rights.respects_source_terms("4.14"));
+        assert_refusal(&guard_derivation(&forged, &parents).unwrap(), 265);
+        let mut stripped = joined;
+        stripped.rights.obligations.clear();
+        assert!(!stripped.rights.respects_source_terms("4.14"));
+        assert_refusal(&guard_derivation(&stripped, &parents).unwrap(), 265);
+    }
+
+    #[test]
+    fn rehashing_a_join_without_the_internal_source_cannot_erase_its_parent() {
+        use crate::rights::{InputRole, LineageNode, OdblClass};
+        use crate::rights::lineage::{InputLicence, LineageArtifact, LineageInput, guard_266_lineage};
+        let (core, _) = arm_a_label(LaneClass::LCore);
+        let mut thc = core.clone();
+        thc.rights = thc.rights.for_source("4.14");
+        let label = thc.join(&core);
+        let parents = [
+            LineageInput::new(d("thc"), InputRole::ValueSource, InputLicence::NonOdbl),
+            LineageInput::new(d("control"), InputRole::Selection, InputLicence::NonOdbl),
+        ];
+        let node = LineageNode {
+            inputs: parents.iter().map(|p| (p.digest, p.role)).collect(),
+            transform: d("join"),
+            odbl: OdblClass::NotDerived,
+        };
+        let check = |node: &LineageNode| guard_266_lineage(&LineageArtifact {
+            node: Some(node), inputs: &parents, label: &label,
+            placement: StoragePlacement::Lane(LicenceLane::CoreT0T1),
+        });
+        assert_eq!(check(&node), Ok(OdblClass::NotDerived));
+        let mut forged = node.clone();
+        forged.inputs.remove(0);
+        assert_ne!(node.digest(), forged.digest());
+        assert_eq!(check(&forged).unwrap_err().code_u16(), 266);
     }
 
     #[test]

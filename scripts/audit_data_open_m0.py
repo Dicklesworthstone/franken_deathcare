@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import functools
 import json
 import re
 import shutil
@@ -58,6 +59,7 @@ EXTERNAL_SINKS = {"public_release", "upstream_patch", "fa_outbox", "fixture", "l
 OLD_DFS_RETIRES = dt.date(2027, 1, 26)
 
 
+@functools.lru_cache(maxsize=256)
 def b3_bytes(data: bytes) -> str:
     exe = shutil.which("b3sum")
     if exe is None:
@@ -121,8 +123,13 @@ def load_context(repo: Path) -> dict[str, Any]:
     return {"files": files, "sources": {s["id"]: s for s in sources}, "cells": matrix}
 
 
-def code_lines(text: str) -> list[str]:
-    return [ln for ln in text.splitlines() if not ln.lstrip().startswith(("//", "#"))]
+@functools.lru_cache(maxsize=2048)
+def storage_violations(path: str, text: str) -> tuple[str, ...]:
+    """Reuse unchanged file scans across plants. Mutations change the cache key."""
+    return tuple(
+        f"{path}: {ln.strip()[:80]}" for ln in text.splitlines()
+        if not ln.lstrip().startswith(("//", "#")) and any(r.search(ln) for r in STORAGE_1_9_RES)
+    )
 
 
 def audit(rec: dict[str, Any], repo: Path, statuses: dict[str, str], ctx: dict[str, Any]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
@@ -266,9 +273,7 @@ def item_checks(it: dict[str, Any], repo: Path, ctx: dict[str, Any]) -> tuple[li
         for path, text in files.items():
             if not path.endswith((".rs", ".toml")):
                 continue
-            for ln in code_lines(text):
-                if any(r.search(ln) for r in STORAGE_1_9_RES):
-                    hits.append(f"{path}: {ln.strip()[:80]}")
+            hits.extend(storage_violations(path, text))
         if hits:
             f.append(("data1_storage_1_9", "a [1, 9] WONDER storage interval is encoded: " + "; ".join(hits[:3])))
         if it.get("stored_interval") != [0, 9] or it.get("stated_support") != [1, 9]:
@@ -317,13 +322,19 @@ def item_checks(it: dict[str, Any], repo: Path, ctx: dict[str, Any]) -> tuple[li
         if not export or any(c.get("verdict") != "forbidden" for c in export):
             f.append(("data3_export_open", "an L-CORE public_release or upstream_patch cell is not forbidden"))
         codes = sorted({c.get("refusal") for c in export})
-        thc_260 = bool(export) and codes == [260]
-        if not thc_260:
-            findings.append(("data3_enforcement_gap",
-                             f"THC export is refused by the firewall as distribution-closed {codes}, not by a THC-specific 260; "
-                             "260 fires only for Unconfirmed/Held terms and no registry row sets 4.14's terms"))
-            if blank(it.get("enforcement_gap")):
-                f.append(("data3_gap_unrecorded", "the firewall does not enforce THC export with 260 and the item records no enforcement_gap"))
+        if len(export) != 8 or codes != [259]:
+            f.append(("data3_distribution", "the eight external L-CORE cells must retain ODR-07 refusal 259"))
+        if blank(it.get("enforcement_gap")):
+            f.append(("data3_gap_unrecorded", "the historical audit must retain the original 259-only finding"))
+        if sources.get("4.14", {}).get("export_terms") != "Unconfirmed":
+            f.append(("data3_enforcement_gap", "4.14 requires unconfirmed export terms independently of ODR-07"))
+        result = ctx.get("source_terms")
+        if result is None:
+            findings.append(("data3_runtime_unverified", "run with --xtask PATH to exercise the source and distribution guards"))
+        elif not isinstance(result, dict) or result != {
+            "source": "4.14", "registry_digest": ctx["sources_digest"], "terms_260": 96, "distribution_259": 24,
+        }:
+            f.append(("data3_runtime", "source, joined labels or closed distribution failed verification"))
     elif iid == "OPEN-DATA-6":
         if "funeral, cemetery and consumer services" not in sources.get("3.11", {}).get("name", "").casefold():
             f.append(("data6_source_row", "source 3.11 is not the FL DFS Division of Funeral, Cemetery and Consumer Services row"))
@@ -436,10 +447,23 @@ def planted(rec: dict[str, Any], raw: bytes, statuses: dict[str, str], ctx: dict
 
     mut_ctx("planted_waterservices_reference", "data7_legacy_host", plant_host)
     mut_ctx("planted_1_9_storage_interval", "data1_storage_1_9", plant_1_9)
+    mut_ctx("unrejected_test_interval", "data1_storage_1_9", lambda c: c["files"].update({
+        "crates/example/tests/count.rs": "#[test]\nfn bad() {\n    cell.count = CountCell::Suppressed { lo: 1, hi: 9 };\n"
+        "    assert_eq!(assess_wonder_cell(&cell, MortalityMeasure::AllAge, &rules(&cell)).unwrap_err().code(), 251);\n}\n"
+    }))
     mut_ctx("planted_lsup_public_release_allowed", "data9_external_allowed", plant_lsup)
     mut_ctx("planted_wonder_interval_changed", "data1_code_interval",
             lambda c: c["files"].update({"crates/fdcare-core/src/count.rs": c["files"]["crates/fdcare-core/src/count.rs"].replace("WONDER_SUPPRESSED_LO: u64 = 0;", "WONDER_SUPPRESSED_LO: u64 = 1;")}))
     mut_ctx("planted_thc_tier_changed", "data3_tier", lambda c: c["sources"]["4.14"].update(tier="T2"))
+    mut_ctx("thc_259_only", "data3_enforcement_gap", lambda c: c["sources"]["4.14"].pop("export_terms", None))
+    mut_ctx("thc_terms_promoted", "data3_enforcement_gap", lambda c: c["sources"]["4.14"].update(export_terms="Confirmed"))
+    mut_ctx("thc_no_join_checks", "data3_runtime", lambda c: c.update(source_terms={
+        "source": "4.14", "registry_digest": c["sources_digest"], "terms_260": 32, "distribution_259": 24,
+    }))
+    mut_ctx("thc_global_rule_replaced", "data3_distribution", lambda c: [
+        cell.update(refusal=260) for cell in c["cells"]
+        if cell.get("class") == "L-CORE" and cell.get("sink") == "public_release"
+    ])
     mut_ctx("planted_ogc_row_renamed", "data7_source_row", lambda c: c["sources"]["5.04"].update(name="USGS WaterServices"))
     mut_ctx("planted_viser_fetchable", "data2_viser", lambda c: c["sources"]["1.04"].update(access="Socrata"))
     tampered = raw.replace(b"2026-12-13", b"2026-12-14", 1)
@@ -452,6 +476,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Verify the BD-062 audit:data-open-m0 record and its planted negatives.")
     ap.add_argument("--record", type=Path, default=repo / "planning/audits/data-open-m0-2026-12-02.toml")
     ap.add_argument("--log", type=Path, default=repo / "target/test-logs/data-open-m0.jsonl")
+    ap.add_argument("--xtask", type=Path, help="Run the compiled source-terms check against this repository")
     ap.add_argument("--write-sidecar", action="store_true", help="(re)pin the record's BLAKE3 in its .b3 sidecar")
     args = ap.parse_args()
     sidecar = args.record.with_name(args.record.name + ".b3")
@@ -465,6 +490,16 @@ def main() -> int:
     statuses = bead_statuses(repo / ".beads/issues.jsonl")
     rec = tomllib.loads(raw.decode("utf-8"))
     ctx = load_context(repo)
+    ctx["sources_digest"] = tomllib.loads(ctx["files"]["registries/sources.toml"])["meta"]["digest"]
+    if args.xtask is not None:
+        try:
+            check = subprocess.run(
+                [str(args.xtask.resolve(strict=True)), "verify-firewall", "--source-terms", "4.14"],
+                cwd=repo, capture_output=True, check=True, timeout=60,
+            )
+            ctx["source_terms"] = json.loads(check.stdout) or {}
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            ap.error(f"source-terms execution failed ({type(exc).__name__})")
     pinned = sidecar.read_text(encoding="utf-8").split()[0] if sidecar.is_file() else None
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -477,6 +512,9 @@ def main() -> int:
         "status": "pass" if not live else "fail", "failures": [c for c, _ in live],
         "detail": "; ".join(f"{c}: {d}" for c, d in live),
     }]
+    if args.xtask is not None:
+        entries[0]["source_terms"] = ctx["source_terms"]
+        entries[0]["xtask_blake3"] = b3_bytes(args.xtask.read_bytes())
     for code, detail in findings:
         entries.append({"bead": BEAD_ID, "audit": AUDIT_NAME, "ts": now, "check": f"finding:{code}", "kind": "open_finding",
                         "status": "open", "detail": detail})

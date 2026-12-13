@@ -224,7 +224,10 @@ fn require_public_rights(manifest: &SourceManifest, core: bool) -> Result<(), At
             "excluded source cannot enter an atlas crossing",
         ));
     }
-    if !matches!(manifest.rights.terms, TermsStatus::Confirmed(digest) if digest != ZERO_DIGEST) {
+    if !manifest.rights.respects_source_terms(&manifest.source_id)
+        || manifest.rights.has_unconfirmed_export_terms()
+        || !matches!(manifest.rights.terms, TermsStatus::Confirmed(digest) if digest != ZERO_DIGEST)
+    {
         return Err(AtlasWriterError::new(
             260,
             "atlas source terms are unconfirmed or held",
