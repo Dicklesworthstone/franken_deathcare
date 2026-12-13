@@ -470,9 +470,20 @@ unresolved, and due counts alongside the authenticated source-capture state.
 These are coverage counts, not pooled scores or calibration estimates. Known
 lanes retain their public names; other lane identifiers use tenant/world-scoped
 opaque handles. Missing, unavailable, unregistered, or stale source coverage is
-a degraded read (exit 4). Both commands support bounded, deterministic pagination
-with typed continuation commands. Neither command publishes a registration,
-source observation, resolution, or witness.
+a degraded read (exit 4). After any continuation, the page offers a `forecast due`
+command for the first displayed lane with due work and a `forecast ledger` command
+for the first displayed lane. Both use the displayed lane handle and start at the
+summary's observation time and ledger snapshot, including on degraded pages.
+
+For `forecast ledger`, `forecast due` and `forecast lanes`, run the first typed
+action when `page.truncated` is true to continue in JSON mode. Alternatively pass
+`page.next_cursor` unchanged with the same verb, world, tenant and filters. Raw
+filters and their displayed handles are equivalent. You may change `--limit`.
+The cursor preserves the original cutoff and source-age evaluation across pages.
+Every invocation authenticates the store again. Changed world data, ledger heads,
+Tape provisioning or filters, a clock behind the observation, and old numeric or
+lane-handle cursors return refusal 346. Restart without `--cursor` for a fresh view.
+These commands never publish a registration, source observation, resolution or witness.
 
 ### Resolving an operator-provisioned source capture
 

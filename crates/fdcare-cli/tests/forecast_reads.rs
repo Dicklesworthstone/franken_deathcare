@@ -137,7 +137,7 @@ fn invoke_at(dir: &Path, args: &[&str], exit: i32, golden: Option<&[u8]>, epoch:
         .env("SOURCE_DATE_EPOCH", epoch)
         .env("FDCARE_TRACE_LOG", dir.join("forecast-reads.jsonl"))
         .args(args)
-        .arg("--json")
+        .args((!args.contains(&"--json")).then_some("--json"))
         .output()
         .unwrap();
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
@@ -172,6 +172,37 @@ fn rows(envelope: &Envelope) -> &[JsonValue] {
         .unwrap()
         .as_array()
         .unwrap()
+}
+
+fn action_args<'a>(envelope: &'a Envelope, verb: &str) -> Vec<&'a str> {
+    let cmd = envelope
+        .next_actions()
+        .iter()
+        .map(|action| &action.command)
+        .find(|cmd| cmd.verb == verb)
+        .expect("expected a typed read action");
+    assert_eq!(cmd.program, "fdcare");
+    let mut args: Vec<_> = cmd.verb.split_whitespace().collect();
+    args.extend(cmd.argv.iter().map(String::as_str));
+    assert!(args.contains(&"--json"));
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--world", "sim:W-forecast"])
+    );
+    args
+}
+
+fn next_cursor(envelope: &Envelope) -> &str {
+    let page = envelope.page().unwrap().list.as_ref().unwrap();
+    assert!(page.truncated);
+    page.next_cursor.as_deref().unwrap()
+}
+
+fn assert_bad_page(dir: &Path, args: &[&str], epoch: &str) {
+    let result = invoke_at(dir, args, 2, None, epoch);
+    assert_eq!(result.refusal().unwrap().code.as_u16(), 346);
+    assert!(result.data().get("registrations").is_none());
+    assert!(result.data().get("lanes").is_none());
 }
 
 #[test]
@@ -340,10 +371,66 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
     );
     assert_eq!(first.get("resolution").unwrap().as_str(), Some("first"));
     assert_eq!(first.get("score_status").unwrap().as_str(), Some("scored"));
-    let action = &page.next_actions()[0].command;
-    let mut next_args = vec!["forecast", "ledger"];
-    next_args.extend(action.argv.iter().map(String::as_str));
+    let next_args = action_args(&page, "forecast ledger");
+    assert!(
+        next_args
+            .windows(2)
+            .any(|arg| arg[0] == "--author" && arg[1].starts_with("digest:"))
+    );
     let next = invoke(&dir, &next_args, 0);
+    let token = next_cursor(&page);
+    assert_eq!(
+        next.page()
+            .unwrap()
+            .list
+            .as_ref()
+            .unwrap()
+            .cursor
+            .as_deref(),
+        Some(token)
+    );
+    // The original filter spelling and the emitted handles identify the same query.
+    let by_name = invoke_at(
+        &dir,
+        &[
+            "forecast",
+            "ledger",
+            "--author",
+            "baseline:private-operator-identifier",
+            "--lane",
+            lane.slug(),
+            "--cursor",
+            token,
+            "--limit",
+            "1",
+        ],
+        0,
+        None,
+        "302",
+    );
+    assert_eq!(by_name.to_canonical_json(), next.to_canonical_json());
+    for (principal, filter_lane) in [
+        ("baseline:other-baseline", lane.slug()),
+        (
+            "baseline:private-operator-identifier",
+            Section10Lane::CpiSegd02.slug(),
+        ),
+    ] {
+        assert_bad_page(
+            &dir,
+            &[
+                "forecast",
+                "ledger",
+                "--author",
+                principal,
+                "--lane",
+                filter_lane,
+                "--cursor",
+                token,
+            ],
+            "301",
+        );
+    }
     assert_eq!(rows(&next).len(), 1);
     let second = rows(&next)[0].as_object().unwrap();
     assert_eq!(
@@ -510,20 +597,35 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
     assert_eq!(residence.get("capture_count").unwrap().as_str(), Some("1"));
     assert_eq!(lanes.anchor().heads, all.anchor().heads);
     let first_lane = invoke(&dir, &["forecast", "lanes", "--limit", "1"], 0);
-    let mut next_args = vec!["forecast", "lanes"];
-    next_args.extend(
-        first_lane.next_actions()[0]
-            .command
-            .argv
-            .iter()
-            .map(String::as_str),
-    );
+    assert_eq!(first_lane.next_actions()[0].command.verb, "forecast lanes");
+    let next_args = action_args(&first_lane, "forecast lanes");
     let second_lane = invoke(&dir, &next_args, 0);
+    let delayed = invoke_at(&dir, &next_args, 0, None, "1900000000");
+    assert_eq!(delayed.to_canonical_json(), second_lane.to_canonical_json());
     let first_items = first_lane.data().get("lanes").unwrap().as_array().unwrap();
     let second_items = second_lane.data().get("lanes").unwrap().as_array().unwrap();
     assert_eq!(first_items.len(), 1);
     assert_eq!(second_items.len(), 1);
     assert_ne!(first_items[0], second_items[0]);
+    for (summary, item) in [
+        (&first_lane, &first_items[0]),
+        (&second_lane, &second_items[0]),
+    ] {
+        let item = item.as_object().unwrap();
+        let key = item.get("lane_handle").unwrap().as_str().unwrap();
+        assert_bad_page(&dir, &["forecast", "lanes", "--cursor", key], "301");
+        for verb in ["forecast due", "forecast ledger"] {
+            let args = action_args(summary, verb);
+            assert!(args.windows(2).any(|arg| arg == ["--lane", key]));
+            let detail = invoke_at(&dir, &args, 0, None, "302");
+            assert_eq!(detail.anchor(), summary.anchor());
+            assert_eq!(rows(&detail).len(), 1);
+            assert_eq!(
+                rows(&detail)[0].as_object().unwrap().get("lane"),
+                item.get("lane")
+            );
+        }
+    }
     assert!(!second_lane.page().unwrap().list.as_ref().unwrap().truncated);
     assert_eq!(
         invoke(&dir, &["forecast", "lanes", "--limit", "0"], 2)
@@ -590,14 +692,7 @@ fn due_respects_exact_cutoff_and_future_slots_while_missing_tapes_degrade_covera
             .as_str(),
         Some(due_ids[0].as_str())
     );
-    let mut next_args = vec!["forecast", "due"];
-    next_args.extend(
-        due.next_actions()[0]
-            .command
-            .argv
-            .iter()
-            .map(String::as_str),
-    );
+    let next_args = action_args(&due, "forecast due");
     let next = invoke(&dir, &next_args, 0);
     assert_eq!(rows(&next).len(), 1);
     assert_eq!(
@@ -611,6 +706,47 @@ fn due_respects_exact_cutoff_and_future_slots_while_missing_tapes_degrade_covera
     );
     assert!(!next.page().unwrap().list.as_ref().unwrap().truncated);
     assert_eq!(due.anchor().heads, next.anchor().heads);
+    // A fresh query sees the newly due slot. A continuation never mixes cuts,
+    // including when the caller requests a larger second page.
+    let delayed = invoke_at(&dir, &next_args, 0, None, "302");
+    assert_eq!(delayed.to_canonical_json(), next.to_canonical_json());
+    let token = next_cursor(&due);
+    let larger = invoke_at(
+        &dir,
+        &["forecast", "due", "--cursor", token, "--limit", "50"],
+        0,
+        None,
+        "302",
+    );
+    assert_eq!(rows(&larger), rows(&next));
+    assert_eq!(larger.anchor(), due.anchor());
+    let fresh = invoke_at(&dir, &["forecast", "due"], 0, None, "302");
+    assert_eq!(rows(&fresh).len(), 3);
+    assert_bad_page(&dir, &next_args, "300");
+    assert_bad_page(&dir, &["forecast", "ledger", "--cursor", token], "301");
+    assert_bad_page(&dir, &["forecast", "lanes", "--cursor", token], "301");
+    assert_bad_page(
+        &dir,
+        &["forecast", "due", "--cursor", token, "--cursor", token],
+        "301",
+    );
+    assert_bad_page(
+        &dir,
+        &["forecast", "due", "--limit", "1", "--limit", "2"],
+        "301",
+    );
+    for bad in [
+        "1".to_owned(),
+        "x".repeat(129),
+        token.replacen("fc1:", "fc2:", 1),
+        token.replacen(":301000000:", ":0301000000:", 1),
+        token.replacen(":301000000:", ":300999999:", 1),
+        token.replacen(":301000000:", ":9223372036854775808:", 1),
+        format!("{token}:extra"),
+    ] {
+        assert_ne!(bad, token);
+        assert_bad_page(&dir, &["forecast", "due", "--cursor", &bad], "301");
+    }
     let coverage = invoke(&dir, &["forecast", "lanes"], 4);
     let item = coverage.data().get("lanes").unwrap().as_array().unwrap()[0]
         .as_object()
@@ -621,6 +757,117 @@ fn due_respects_exact_cutoff_and_future_slots_while_missing_tapes_degrade_covera
     assert_eq!(item.get("source_state").unwrap().as_str(), Some("Missing"));
     assert_eq!(item.get("capture_count").unwrap().as_str(), Some("0"));
     assert_eq!(coverage.anchor().heads, due.anchor().heads);
+    let scoped = invoke_at(
+        &dir,
+        &action_args(&coverage, "forecast due"),
+        0,
+        None,
+        "302",
+    );
+    assert_eq!(scoped.anchor(), coverage.anchor());
+    assert_eq!(rows(&scoped).len(), 2);
+    let history = invoke_at(
+        &dir,
+        &action_args(&coverage, "forecast ledger"),
+        0,
+        None,
+        "302",
+    );
+    assert_eq!(rows(&history).len(), 3);
+    assert_eq!(history.anchor(), coverage.anchor());
+    let early = invoke_at(&dir, &["forecast", "lanes"], 4, None, "150");
+    assert_eq!(early.next_actions().len(), 1);
+    assert_eq!(early.next_actions()[0].command.verb, "forecast ledger");
+}
+
+#[test]
+fn forecast_cursors_reject_position_edits_world_rebinding_and_tape_only_appends() {
+    let (dir, mut store) = fixture();
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let mut registry = ForecastRegistry::new(WorldKind::Sim);
+    let time = RecordTime::new(instant(100).as_micros(), "sim-clock", 0).unwrap();
+    for (slot, lane) in [
+        ("first", Section10Lane::WonderProvisionalResidence),
+        ("second", Section10Lane::CpiSegd02),
+    ] {
+        registry
+            .register(
+                &mut store,
+                &mut writer,
+                record("private-operator-identifier", slot, lane),
+                None,
+                time.clone(),
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+    }
+    writer.close(&mut store).unwrap();
+    let lanes = invoke(&dir, &["forecast", "lanes", "--limit", "1"], 4);
+    let due = invoke(&dir, &["forecast", "due", "--limit", "1"], 0);
+    let ledger = invoke(&dir, &["forecast", "ledger", "--limit", "1"], 0);
+    let actions = [
+        action_args(&lanes, "forecast lanes"),
+        action_args(&lanes, "forecast due"),
+        action_args(&lanes, "forecast ledger"),
+        action_args(&due, "forecast due"),
+        action_args(&ledger, "forecast ledger"),
+    ];
+    let token = next_cursor(&lanes);
+    let edited = token.replacen(":301000000:1:", ":301000000:0:", 1);
+    assert_ne!(edited, token);
+    assert_bad_page(&dir, &["forecast", "lanes", "--cursor", &edited], "301");
+    let catalog = |bundle: &[u8]| {
+        let world = WorldSelector::parse("sim:W-forecast").unwrap();
+        let descriptor = WorldDescriptor::new(world, Digest32::blake3(bundle)).unwrap();
+        let catalog = WorldCatalog::new(vec![descriptor]).unwrap();
+        fs::write(dir.join("catalog.toml"), catalog.to_toml()).unwrap();
+    };
+    catalog(b"different-bundle");
+    let rebound = invoke(&dir, &["forecast", "lanes", "--limit", "1"], 4);
+    assert_eq!(rebound.anchor(), lanes.anchor());
+    assert_ne!(next_cursor(&rebound), token);
+    for args in &actions {
+        assert_bad_page(&dir, args, "301");
+    }
+    catalog(b"public-release-bundle");
+    let following = invoke(&dir, &actions[0], 4);
+    assert_eq!(following.anchor(), lanes.anchor());
+    assert!(!following.page().unwrap().list.as_ref().unwrap().truncated);
+    // Move only CELL-TAPE. Checking the forecast sequence alone would accept
+    // every stale continuation and link, including the old missing-source state.
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Tape,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    populate_section_10_4_week_1_tape(
+        &mut TapeRegistry::new(WorldKind::Sim),
+        &mut store,
+        &mut writer,
+        instant(300),
+        instant(300),
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    writer.close(&mut store).unwrap();
+    drop(store);
+    let live = invoke(&dir, &["forecast", "lanes"], 0);
+    assert_eq!(lanes.anchor().heads.len(), 1);
+    assert_eq!(live.anchor().heads.len(), 2);
+    assert!(live.anchor().heads.contains(&lanes.anchor().heads[0]));
+    for args in &actions {
+        assert_bad_page(&dir, args, "301");
+    }
 }
 
 #[test]

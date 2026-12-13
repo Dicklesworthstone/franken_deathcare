@@ -3,17 +3,17 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use fdcare_claim::envelope::{DEFAULT_PAGE_LIMIT, ListPage, MAX_PAGE_LIMIT};
+use fdcare_claim::envelope::ListPage;
 use fdcare_ledger::forecast::{ForecastPurpose, ForecastRegistry};
 use fdcare_ledger::ledger::{CellId, LedgerReader, NoopTraceSink};
 use fdcare_ledger::tape::{LaneId, Section10Lane, StalenessMonitor, TapeRegistry};
 
-use super::forecast_read::{filter_scope, handle};
-use super::store_read::{ReadError, clock, read_store};
+use super::forecast_read::{ForecastPage, Query, filter_scope, handle, page_limit};
+use super::store_read::{ReadError, read_store};
 use super::{
-    AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
+    AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
-    NextAction, ParsedArgs, VerbRow, fdcare_cmd, format_trace,
+    ParsedArgs, VerbRow, format_trace,
 };
 
 struct LaneCounts {
@@ -38,35 +38,12 @@ pub(super) fn read(
             "forecast lanes takes no positional arguments",
         ));
     }
-    let limit = parsed
-        .limit
-        .as_deref()
-        .map(str::parse::<u32>)
-        .transpose()
-        .map_err(|_| ReadError::usage("--limit must be an integer"))?
-        .unwrap_or(DEFAULT_PAGE_LIMIT);
-    if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
-        return Err(ReadError::usage("--limit must be in 1..=1000"));
-    }
-    let after = parsed
-        .cursor
-        .as_deref()
-        .map(|value| {
-            let digest = value
-                .strip_prefix("digest:")
-                .and_then(|hex| Digest32::from_hex(hex).ok())
-                .ok_or_else(|| {
-                    ReadError::usage("--cursor requires the preceding page's opaque lane handle")
-                })?;
-            Ok::<_, ReadError>(format!("digest:{digest}"))
-        })
-        .transpose()?;
+    let limit = page_limit(parsed)?;
     let world = parsed
         .bound_world
         .as_ref()
         .ok_or_else(|| ReadError(345, "forecast lanes requires a bound world".into()))?
         .world();
-    let (now, as_of) = clock(env)?;
     let (mut store, cells) = read_store(env, world)?;
     if !cells.contains(&CellId::Forecast) {
         return Err(ReadError::usage(
@@ -112,6 +89,12 @@ pub(super) fn read(
             "forecast or tape projection differs from the verified anchor".into(),
         ));
     }
+    let query = Query {
+        verb: &row.name,
+        author: None,
+        lane: None,
+    };
+    let page = ForecastPage::open(parsed, env, &anchor, &scope, tape.is_some(), query)?;
     let mut counts = BTreeMap::<String, LaneCounts>::new();
     for forecast in registry.registrations_after(None) {
         let record = &forecast.record;
@@ -128,20 +111,22 @@ pub(super) fn read(
             entry.unresolved += 1;
             entry.due += usize::from(
                 record.purpose != ForecastPurpose::ProspectiveSecondaryView
-                    && record.cutoff_rule.lower_bound() <= now,
+                    && record.cutoff_rule.lower_bound() <= page.at,
             );
         }
     }
+    let offset = usize::try_from(page.position)
+        .ok()
+        .filter(|&n| n == 0 || n < counts.len())
+        .ok_or_else(|| ReadError::usage("forecast cursor exceeds the lane listing"))?;
     let mut items = Vec::new();
     let mut text = String::new();
-    let mut last = None;
+    let mut first_lane = None;
+    let mut first_due = None;
     let mut more = false;
     let mut bytes = 0;
     let mut degraded = false;
-    for (key, counts) in counts {
-        if after.as_ref().is_some_and(|after| key <= *after) {
-            continue;
-        }
+    for (key, counts) in counts.into_iter().skip(offset) {
         if items.len() == limit as usize {
             more = true;
             break;
@@ -162,7 +147,7 @@ pub(super) fn read(
             (Some(spec), Some(tape)) => {
                 let status = tape.tape_status(
                     &counts.lane,
-                    now,
+                    page.at,
                     StalenessMonitor {
                         max_age: spec.default_max_age(),
                     },
@@ -220,9 +205,12 @@ pub(super) fn read(
             counts.registrations, counts.unresolved, counts.due
         );
         items.push(encoded);
-        last = Some(key);
+        first_lane.get_or_insert_with(|| key.clone());
+        if counts.due > 0 {
+            first_due.get_or_insert(key);
+        }
     }
-    let next = last.filter(|_| more);
+    let next = more.then(|| page.cursor(query, (offset + items.len()) as u64));
     let exit = if degraded { 4 } else { 0 };
     let mut builder = EnvelopeBuilder::new(
         &row.name,
@@ -248,31 +236,49 @@ pub(super) fn read(
                 digest: digest.to_hex(),
             })
             .collect(),
-        as_of: Some(as_of),
+        as_of: Some(page.as_of()),
         freshness: AnchorFreshness::Current,
     })
     .data_extension("lanes", JsonValue::Array(items))
     .list_page(
-        ListPage::new(limit, after, next.clone(), more)
+        ListPage::new(limit, parsed.cursor.clone(), next.clone(), more)
             .map_err(|e| ReadError(e.code(), e.to_string()))?,
     )
     .seal(DeterminismClass::Exact);
     if let Some(cursor) = next {
-        builder = builder.add_next_action(NextAction {
-            command: fdcare_cmd(
-                &row.name,
-                vec![
-                    "--world".into(),
-                    parsed.world_id.clone(),
-                    "--cursor".into(),
-                    cursor,
-                    "--limit".into(),
-                    limit.to_string(),
-                ],
-            ),
-            why: "continue the authenticated lane coverage listing".into(),
-            requires: "same world and tenant partition".into(),
-        });
+        let action = query.action(
+            &parsed.world_id,
+            cursor,
+            limit,
+            "continue the authenticated lane coverage listing",
+        );
+        let _ = writeln!(text, "Continue with {}", action.command.render_display());
+        builder = builder.add_next_action(action);
+    }
+    // Keep the continuation first and bound the number of suggested commands
+    // independently of the page size. Only link rows that fit on this page.
+    for (verb, lane, why) in [
+        (
+            "forecast due",
+            first_due,
+            "inspect the first displayed lane with due work",
+        ),
+        (
+            "forecast ledger",
+            first_lane,
+            "inspect the first displayed lane's history",
+        ),
+    ] {
+        if let Some(lane) = lane {
+            let target = Query {
+                verb,
+                author: None,
+                lane: Some(&lane),
+            };
+            let action = target.action(&parsed.world_id, page.cursor(target, 0), limit, why);
+            let _ = writeln!(text, "Run {} to {why}", action.command.render_display());
+            builder = builder.add_next_action(action);
+        }
     }
     let envelope = builder
         .build()

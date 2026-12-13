@@ -5,12 +5,15 @@ use super::{
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
     NextAction, ParsedArgs, VerbRow, fdcare_cmd, format_trace,
 };
-use fdcare_claim::envelope::{DEFAULT_PAGE_LIMIT, ListPage, MAX_PAGE_LIMIT};
+use fdcare_claim::envelope::{
+    DEFAULT_PAGE_LIMIT, ListPage, MAX_PAGE_LIMIT, format_dc_instant_rfc3339,
+};
+use fdcare_core::time::DcInstant;
 use fdcare_ledger::forecast::{
     CommittedForecast, ForecastOutcomeRecord, ForecastPurpose, ForecastRegistry, Principal,
     PrincipalKind,
 };
-use fdcare_ledger::ledger::{CellId, LedgerReader, NoopTraceSink};
+use fdcare_ledger::ledger::{Anchor, CellId, LedgerReader, NoopTraceSink};
 use fdcare_ledger::tape::{LaneId, ResolutionKind, Section10Lane};
 use std::fmt::Write as _;
 
@@ -20,6 +23,140 @@ fn string(value: impl ToString) -> JsonValue {
 
 pub(super) fn filter_scope(world_id: &str, tenant: &str) -> String {
     format!("{world_id}\0{tenant}")
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Query<'a> {
+    pub(super) verb: &'a str,
+    // Only canonical handles, never operator input.
+    pub(super) author: Option<&'a str>,
+    pub(super) lane: Option<&'a str>,
+}
+
+/// Position zero opens a lane drill-down at the summary's cut. Otherwise the
+/// position is the last registration sequence or the number of sorted lanes read.
+pub(super) struct ForecastPage {
+    pub(super) at: DcInstant,
+    pub(super) position: u64,
+    basis: Digest32,
+}
+
+impl ForecastPage {
+    pub(super) fn open(
+        parsed: &ParsedArgs,
+        env: &CliEnv,
+        anchor: &Anchor,
+        scope: &str,
+        has_tape: bool,
+        query: Query<'_>,
+    ) -> Result<Self, ReadError> {
+        let bound = parsed
+            .bound_world
+            .as_ref()
+            .ok_or_else(|| ReadError(345, "forecast reads require a bound world".into()))?;
+        let reference = anchor
+            .to_anchor_ref()
+            .map_err(|e| ReadError(e.code(), "cannot bind the forecast anchor".into()))?;
+        // An empty provisioned Tape and an absent Tape have the same HWM but
+        // different coverage states. Include provisioning in the read identity.
+        let identity = format!(
+            "fdcare.forecast.page/1\0{scope}\0{}\0{}\0{has_tape}",
+            bound.descriptor().data_hash(),
+            reference.as_digest(),
+        );
+        let (now, _) = clock(env)?;
+        let mut page = Self {
+            at: now,
+            position: 0,
+            basis: Digest32::blake3(identity.as_bytes()),
+        };
+        if let Some(raw) = parsed.cursor.as_deref() {
+            let invalid = || {
+                ReadError::usage(
+                    "invalid or stale forecast cursor, restart the original read without --cursor",
+                )
+            };
+            if raw.len() > 128 {
+                return Err(invalid());
+            }
+            let fields: Vec<_> = raw.split(':').collect();
+            let ["fc1", micros, position, _] = fields.as_slice() else {
+                return Err(invalid());
+            };
+            page.at = DcInstant::from_micros(micros.parse().map_err(|_| invalid())?);
+            page.position = position.parse().map_err(|_| invalid())?;
+            if page.at > now || raw != page.cursor(query, page.position) {
+                return Err(invalid());
+            }
+        }
+        Ok(page)
+    }
+
+    pub(super) fn as_of(&self) -> String {
+        format_dc_instant_rfc3339(self.at)
+    }
+
+    pub(super) fn cursor(&self, query: Query<'_>, position: u64) -> String {
+        // A consistency check only. Every read still authenticates its store.
+        let prefix = format!("fc1:{}:{position}", self.at.as_micros());
+        let material = format!(
+            "{}\0{prefix}\0{}\0{}\0{}",
+            self.basis,
+            query.verb,
+            query.author.unwrap_or_default(),
+            query.lane.unwrap_or_default(),
+        );
+        format!("{prefix}:{}", Digest32::blake3(material.as_bytes()))
+    }
+}
+
+impl Query<'_> {
+    pub(super) fn action(self, world: &str, cursor: String, limit: u32, why: &str) -> NextAction {
+        let mut argv = vec![
+            "--world".into(),
+            world.to_owned(),
+            "--cursor".into(),
+            cursor,
+            "--limit".into(),
+            limit.to_string(),
+            "--json".into(),
+        ];
+        for (flag, value) in [("--author", self.author), ("--lane", self.lane)] {
+            if let Some(key) = value {
+                argv.extend([flag.to_owned(), key.to_owned()]);
+            }
+        }
+        NextAction {
+            command: fdcare_cmd(self.verb, argv),
+            why: why.into(),
+            requires: "same world data, tenant and ledger snapshot".into(),
+        }
+    }
+}
+
+pub(super) fn page_limit(parsed: &ParsedArgs) -> Result<u32, ReadError> {
+    for flag in ["--limit", "--cursor"] {
+        if parsed
+            .passed_flags
+            .iter()
+            .filter(|s| s.as_str() == flag)
+            .count()
+            > 1
+        {
+            return Err(ReadError::usage("supply each forecast page flag only once"));
+        }
+    }
+    let limit = parsed
+        .limit
+        .as_deref()
+        .map(str::parse::<u32>)
+        .transpose()
+        .map_err(|_| ReadError::usage("--limit must be an integer"))?
+        .unwrap_or(DEFAULT_PAGE_LIMIT);
+    if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
+        return Err(ReadError::usage("--limit must be in 1..=1000"));
+    }
+    Ok(limit)
 }
 
 /// Opaque partition-scoped filter values for operator-supplied author IDs and custom lane IDs.
@@ -161,27 +298,11 @@ fn read_filtered(
             "forecast ledger and forecast due take no positional arguments",
         ));
     }
-    let limit = parsed
-        .limit
-        .as_deref()
-        .map(str::parse::<u32>)
-        .transpose()
-        .map_err(|_| ReadError::usage("--limit must be an integer"))?
-        .unwrap_or(DEFAULT_PAGE_LIMIT);
-    if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
-        return Err(ReadError::usage("--limit must be in 1..=1000"));
-    }
-    let after = parsed
-        .cursor
-        .as_deref()
-        .map(str::parse::<u64>)
-        .transpose()
-        .map_err(|_| ReadError::usage("--cursor must be a registration sequence"))?;
+    let limit = page_limit(parsed)?;
     let bound = parsed
         .bound_world
         .as_ref()
         .ok_or_else(|| ReadError(345, "forecast ledger requires a bound world".into()))?;
-    let (now, as_of) = clock(env)?;
     let (mut store, cells) = read_store(env, bound.world())?;
     if !cells.contains(&CellId::Forecast) {
         return Err(ReadError::usage(
@@ -216,7 +337,20 @@ fn read_filtered(
             "forecast projection differs from the verified anchor".into(),
         ));
     }
-    if after.is_some_and(|n| n > head.map_or(0, |h| h.0)) {
+    let query = Query {
+        verb: &row.name,
+        author: author.as_deref(),
+        lane: lane.as_deref(),
+    };
+    let page = ForecastPage::open(
+        parsed,
+        env,
+        &snapshot,
+        &scope,
+        cells.contains(&CellId::Tape),
+        query,
+    )?;
+    if page.position > head.map_or(0, |h| h.0) {
         return Err(ReadError::usage(
             "--cursor exceeds the authenticated forecast head",
         ));
@@ -235,11 +369,12 @@ fn read_filtered(
     let mut bytes = 0;
     let mut last = None;
     let mut more = false;
+    let after = (page.position != 0).then_some(page.position);
     for committed in registry.registrations_after(after) {
         let rec = &committed.record;
         if only_due
             && (rec.purpose == ForecastPurpose::ProspectiveSecondaryView
-                || rec.cutoff_rule.lower_bound() > now
+                || rec.cutoff_rule.lower_bound() > page.at
                 || registry.outcome(&committed.forecast_id).is_some())
         {
             continue;
@@ -309,7 +444,7 @@ fn read_filtered(
         records.push(encoded);
         last = Some(committed.reg_seq);
     }
-    let next = last.filter(|_| more).map(|n| n.to_string());
+    let next = last.filter(|_| more).map(|n| page.cursor(query, n));
     let mut builder = EnvelopeBuilder::new(&row.name, EnvelopeStatus::Ok, 0)
         .world(EnvelopeWorld {
             kind: bound.world().kind(),
@@ -318,36 +453,24 @@ fn read_filtered(
         })
         .anchor(EnvelopeAnchor {
             heads,
-            as_of: Some(as_of),
+            as_of: Some(page.as_of()),
             freshness: AnchorFreshness::Current,
         })
         .seal(DeterminismClass::Exact);
     if let Some(cursor) = &next {
-        let mut argv = vec![
-            "--world".into(),
-            parsed.world_id.clone(),
-            "--cursor".into(),
+        let action = query.action(
+            &parsed.world_id,
             cursor.clone(),
-            "--limit".into(),
-            limit.to_string(),
-        ];
-        for (flag, value) in [("--author", &author), ("--lane", &lane)] {
-            if let Some(key) = value {
-                argv.extend([flag.to_owned(), key.clone()]);
-            }
-        }
-        let command = fdcare_cmd(&row.name, argv);
-        let _ = writeln!(text, "Continue with {}", command.render_display());
-        builder = builder.add_next_action(NextAction {
-            command,
-            why: "continue matching registrations".into(),
-            requires: "same ledger partition".into(),
-        });
+            limit,
+            "continue matching registrations",
+        );
+        let _ = writeln!(text, "Continue with {}", action.command.render_display());
+        builder = builder.add_next_action(action);
     }
     if records.is_empty() {
         text.push_str("No matching registrations.\n");
     }
-    let page = ListPage::new(limit, after.map(|n| n.to_string()), next, more)
+    let page = ListPage::new(limit, parsed.cursor.clone(), next, more)
         .map_err(|e| ReadError(e.code(), e.to_string()))?;
     let envelope = builder
         .data_extension("registrations", JsonValue::Array(records))

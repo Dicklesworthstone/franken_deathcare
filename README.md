@@ -79,6 +79,16 @@ closed (Sim and Shadow only). The custody-harm margin is 0.
 
 Milestones exit on machinery (gate records), not on calendar dates.
 
+## Finding forecasts due for review
+
+With a [provisioned world and ledger](crates/fdcare-cli/CONTRACT.md#finding-forecast-work-and-source-coverage),
+run `fdcare forecast lanes --json` to see pending work and source coverage. Follow
+the suggested `forecast due` or `forecast ledger` commands to inspect a lane at
+the same observation time. Missing or stale source coverage returns exit 4 with
+the counts still available. Run `fdcare forecast due --json` without a cursor
+to refresh the queue across all lanes. If a continuation returns refusal 346,
+restart the query without its cursor.
+
 ## Inspecting atlas sites
 
 `atlas search` discovers the sites in a provisioned authenticated atlas. Use an exact
