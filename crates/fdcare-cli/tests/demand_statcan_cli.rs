@@ -431,10 +431,40 @@ fn complete_count_and_revision_pages_keep_claims_and_fixed_observation_time() {
 }
 
 #[test]
+fn live_archive_pages_keep_the_exact_read_clock_in_claims_and_cutoff() {
+    use fdcare_claim::envelope::parse_dc_instant_rfc3339;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let fixture = current();
+    let micros = || i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros()).unwrap();
+    let before = micros();
+    let (_, first) = decoded(fixture.command("show", &["--geo", "Ontario", "--limit", "1"])
+        .arg("--json").env_remove("SOURCE_DATE_EPOCH").output().unwrap());
+    let after = micros();
+    let stamp = text(demand(&first), "observed_at");
+    let at = parse_dc_instant_rfc3339(stamp, "observed_at").unwrap();
+    assert!((before..=after).contains(&at.as_micros()));
+    let (_, last) = fixture.at("show", &["--geo", "Ontario", "--cursor", next(&first).unwrap()],
+        after.div_euclid(1_000_000) + 86_400);
+    assert!(next(&last).is_none());
+    assert_eq!(text(demand(&last), "query_digest"), text(demand(&first), "query_digest"));
+    for page in [&first, &last] {
+        assert_eq!(text(demand(page), "observed_at"), stamp);
+        assert_eq!(text(demand(page), "cutoff"), stamp);
+        assert_eq!(page.anchor().as_of.as_deref(), Some(stamp));
+        assert_eq!(page.claims().len(), 1);
+        assert_eq!(page.claims()[0].as_of, stamp);
+    }
+}
+
+#[test]
 fn cursors_bind_the_archive_world_tenant_query_and_original_observation() {
     let fixture = current();
     let (_, first) = fixture.call("vintage list", &["--limit", "1"]);
     let cursor = next(&first).unwrap().to_owned();
+    let rewind = format!("{}:0", cursor.strip_suffix(":1").unwrap());
+    refused(&fixture.call("vintage list", &["--cursor", &rewind]), 346);
+    let bare = format!("statcan1:{}:{}:1", text(demand(&first), "query_digest"), midnight("2026-05-10"));
+    refused(&fixture.call("vintage list", &["--cursor", &bare]), 346);
     for (verb, flags) in [("lanes", vec!["--cursor", cursor.as_str()]),
         ("vintage list", vec!["--source", "1.22", "--cursor", cursor.as_str()])]
     { refused(&fixture.call(verb, &flags), 346); }

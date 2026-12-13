@@ -687,6 +687,9 @@ fn native_cursors_refuse_changed_query_world_data_tenant_and_invalid_filter_iden
     let (_, first) = fixture.call(&["--limit", "1"]);
     let cursor = first.page().unwrap().list.as_ref().unwrap().next_cursor.clone().unwrap();
     assert!(cursor.starts_with("native1:"));
+    let replay = format!("{}:0", cursor.strip_suffix(":1").unwrap());
+    let (output, envelope) = fixture.call(&["--cursor", &replay]);
+    expect_refusal(&output, &envelope, 346);
     for extra in [["--geo", "01001"], ["--lane", LANE]] {
         let (output, envelope) = fixture.call(&["--cursor", &cursor, extra[0], extra[1]]);
         expect_refusal(&output, &envelope, 346);

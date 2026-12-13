@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use fdcare_claim::claim::{CalibrationFlag, Color};
-use fdcare_claim::envelope::{EnvelopeClaim, EnvelopeClaimProvenance, ListPage};
+use fdcare_claim::envelope::{EnvelopeClaim, EnvelopeClaimProvenance, ListPage, format_dc_instant_rfc3339};
 use fdcare_claim::lift::epistemic::{EvidenceClass, KnowledgeState};
 use fdcare_claim::measurand::FamilyKind;
 use fdcare_core::count::CountCell;
@@ -22,15 +22,15 @@ use fdcare_world::demand::{
 };
 
 use super::demand_native_source::{LoadedNativeArchive, NativeCaptureInputs};
-use super::store_read::{ReadError, clock};
+use super::store_read::{ReadError, RetainedCursor as Cursor, precise_clock};
 use super::{
     AnchorFreshness, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
-    NextAction, ParsedArgs, VerbRow, escape_json, fdcare_cmd, format_trace, format_unix_utc,
+    NextAction, ParsedArgs, VerbRow, escape_json, fdcare_cmd, format_trace,
 };
 
 const PAGE_BYTES: usize = 16 * 1024;
-const CURSOR_BYTES: usize = 128;
+const CURSOR_FAMILY: &str = "native1";
 const QUERY_POLICY: &[u8] = b"fdcare:native-demand-query:v1\0original-inputs;whole-lane-protection;typed-net-counts;no-inferred-release-clock";
 
 fn string(value: impl ToString) -> JsonValue { JsonValue::Str(value.to_string()) }
@@ -78,20 +78,8 @@ fn filter(parsed: &ParsedArgs) -> Result<Filter<'_>, ReadError> {
     Ok(Filter { lane, county, since })
 }
 
-struct Cursor { pin: Digest32, at: DcInstant, offset: usize }
-
 fn cursor(raw: &str) -> Result<Cursor, ReadError> {
-    let invalid = || ReadError::usage("invalid native demand continuation; restart the native archive read");
-    if raw.len() > CURSOR_BYTES { return Err(invalid()); }
-    let fields: Vec<_> = raw.split(':').collect();
-    let ["native1", pin, seconds, offset] = fields.as_slice() else { return Err(invalid()); };
-    let pin = Digest32::from_hex(pin).map_err(|_| invalid())?;
-    let seconds = seconds.parse::<i64>().map_err(|_| invalid())?;
-    let offset = offset.parse::<usize>().map_err(|_| invalid())?;
-    if pin.to_hex() != fields[1] || seconds.to_string() != fields[2] || offset.to_string() != fields[3] {
-        return Err(invalid());
-    }
-    Ok(Cursor { pin, at: DcInstant::from_secs(seconds).map_err(|_| invalid())?, offset })
+    Cursor::parse(CURSOR_FAMILY, raw)
 }
 
 fn query_pin(
@@ -319,10 +307,10 @@ pub(super) fn read(
         .filter(|limit| (1..=1000).contains(limit))
         .ok_or_else(|| ReadError::usage("--limit must be in 1..=1000"))?;
     let continuation = parsed.cursor.as_deref().map(cursor).transpose()?;
-    let (now, _) = clock(env)?;
+    let (now, _) = precise_clock(env)?;
     let at = continuation.as_ref().map_or(now, |cursor| cursor.at);
     if at > now { return Err(ReadError::usage("native demand cursor observation time is in the future")); }
-    let as_of = format_unix_utc(at.as_micros().div_euclid(1_000_000));
+    let as_of = format_dc_instant_rfc3339(at);
     let bound = parsed.bound_world.as_ref()
         .ok_or_else(|| ReadError(345, "native demand revisions requires a bound world".into()))?;
     let tenant = env.get("FDCARE_TENANT").map(TenantId::mint).transpose()
@@ -332,7 +320,7 @@ pub(super) fn read(
     let loaded = super::demand_native_source::load(config, at)?;
     let digest = loaded.archive.replay_digest();
     let pin = query_pin(digest, world_data, &parsed.world_id, tenant.as_deref(), at, parsed);
-    if continuation.as_ref().is_some_and(|cursor| cursor.pin != pin) {
+    if continuation.as_ref().is_some_and(|cursor| !cursor.matches(pin)) {
         return Err(ReadError::usage("native demand cursor belongs to a different archive, world, tenant or query"));
     }
     let offset = continuation.as_ref().map_or(0, |cursor| cursor.offset);
@@ -340,7 +328,7 @@ pub(super) fn read(
     let returned = page.values.len();
     let end = offset + returned;
     let more = end < page.matching;
-    let next = more.then(|| format!("native1:{pin}:{}:{end}", at.as_micros().div_euclid(1_000_000)));
+    let next = more.then(|| Cursor::encode(CURSOR_FAMILY, pin, at, end));
     let pagination = ListPage::new(limit, parsed.cursor.clone(), next.clone(), more)
         .map_err(|error| ReadError(error.code(), error.to_string()))?;
     let data = object([
@@ -426,6 +414,11 @@ mod tests {
     fn native_cursors_are_canonical_and_cannot_be_aggregate_cursors() {
         let pin = Digest32::blake3(b"native-cursor");
         assert_eq!(cursor(&format!("native1:{pin}:1700000000:2")).unwrap().offset, 2);
+        assert!(!cursor(&format!("native1:{pin}:1700000000:2")).unwrap().matches(pin));
+        let at = DcInstant::from_micros(1_700_000_000_123_456);
+        let page = cursor(&Cursor::encode(CURSOR_FAMILY, pin, at, 2)).unwrap();
+        assert_eq!(page.at, at);
+        assert!(page.matches(pin));
         for value in [format!("demand1:{pin}:1700000000:2"), format!("native1:{pin}:01700000000:2"),
             format!("native1:{pin}:1700000000:02"), format!("native1:{pin}:1700000000:-1"),
             format!("native1:{pin}:1700000000:2:extra")] { assert!(cursor(&value).is_err()); }

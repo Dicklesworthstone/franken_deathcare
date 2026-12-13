@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use fdcare_claim::claim::Color;
-use fdcare_claim::envelope::{Envelope, EnvelopeClaim, EnvelopeClaimProvenance, EnvelopeClaimRepr, EnvelopeError, ListPage};
+use fdcare_claim::envelope::{Envelope, EnvelopeClaim, EnvelopeClaimProvenance, EnvelopeClaimRepr, EnvelopeError, ListPage, format_dc_instant_rfc3339};
 use fdcare_claim::lift::epistemic::{AssertionSource, EvidenceClass, KnowledgeState};
 use fdcare_claim::measurand::FamilyKind;
 use fdcare_cli::verbs::fdcare_cmd;
@@ -17,15 +17,15 @@ use fdcare_core::time::{CivilDate, DcInstant};
 use fdcare_world::demand::{NativeStatCanRevisionReport, NativeStatCanSnapshot};
 
 use super::demand_statcan_source::{LoadedStatCanArchive, StatCanCaptureInputs};
-use super::store_read::{ReadError, clock};
+use super::store_read::{ReadError, RetainedCursor as Cursor, precise_clock};
 use super::{
     AnchorFreshness, CliEnv, CliRegistries, CliResult, DeterminismClass, EnvelopeAnchor,
     EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
-    NextAction, ParsedArgs, VerbRow, escape_json, format_trace, format_unix_utc,
+    NextAction, ParsedArgs, VerbRow, escape_json, format_trace,
 };
 
 const LANE: &str = "statcan-13-10-0768";
-const CURSOR_BYTES: usize = 128;
+const CURSOR_FAMILY: &str = "statcan1";
 const POLICY: &[u8] = b"fdcare:statcan-demand-read:v1\0native-support;whole-history-protection;cube-end-age;explicit-unchanged-comparisons\0";
 
 fn string(value: impl ToString) -> JsonValue { JsonValue::Str(value.to_string()) }
@@ -38,20 +38,8 @@ fn object<const N: usize>(fields: [(&str, JsonValue); N]) -> JsonValue {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View { Lanes, Vintages, Counts, Revisions }
 
-struct Cursor { pin: Digest32, at: DcInstant, offset: usize }
-
 fn cursor(raw: &str) -> Result<Cursor, ReadError> {
-    let invalid = || ReadError::usage("invalid native StatCan continuation; restart the read");
-    if raw.len() > CURSOR_BYTES { return Err(invalid()); }
-    let fields: Vec<_> = raw.split(':').collect();
-    let ["statcan1", pin, seconds, offset] = fields.as_slice() else { return Err(invalid()); };
-    let pin = Digest32::from_hex(pin).map_err(|_| invalid())?;
-    let seconds = seconds.parse::<i64>().map_err(|_| invalid())?;
-    let offset = offset.parse::<usize>().map_err(|_| invalid())?;
-    if pin.to_hex() != fields[1] || seconds.to_string() != fields[2] || offset.to_string() != fields[3] {
-        return Err(invalid());
-    }
-    Ok(Cursor { pin, at: DcInstant::from_secs(seconds).map_err(|_| invalid())?, offset })
+    Cursor::parse(CURSOR_FAMILY, raw)
 }
 
 fn instant(raw: &str) -> Result<DcInstant, ReadError> {
@@ -392,8 +380,7 @@ struct Frame<'a> {
 
 fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, ReadError> {
     let end = offset + items.len();
-    let next = (end < frame.total).then(|| format!("statcan1:{}:{}:{end}", frame.render.pin,
-        frame.render.at.as_micros().div_euclid(1_000_000)));
+    let next = (end < frame.total).then(|| Cursor::encode(CURSOR_FAMILY, frame.render.pin, frame.render.at, end));
     let ids: BTreeSet<_> = items.iter().flat_map(|item| item.captures.iter().copied()).collect();
     let mut manifests = Vec::new();
     for id in ids {
@@ -418,7 +405,7 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
             ("source_admission_digest", string(frame.render.loaded.admission_registry)),
             ("verified_original_bytes", string(frame.render.loaded.verified_bytes)),
             ("observed_at", string(frame.render.as_of)),
-            ("cutoff", string(format_unix_utc(frame.cut.as_micros().div_euclid(1_000_000)))),
+            ("cutoff", string(format_dc_instant_rfc3339(frame.cut))),
             ("latest_manifest", frame.latest.map_or(JsonValue::Null, string)),
             ("matching_rows", string(frame.total)), ("returned_rows", string(items.len())),
             ("comparisons", frame.comparisons.as_ref().map_or(JsonValue::Null, ComparisonTotals::to_json)),
@@ -462,14 +449,14 @@ pub(super) fn read(
     let tenant = env.get("FDCARE_TENANT").map(TenantId::mint).transpose()
         .map_err(|_| ReadError::usage("FDCARE_TENANT must be a valid tenant identifier"))?
         .map(|tenant| tenant.as_str().to_owned());
-    let (now, _) = clock(env)?;
+    let (now, _) = precise_clock(env)?;
     let at = query.cursor.as_ref().map_or(now, |cursor| cursor.at);
     let cut = query.cut.unwrap_or(at);
     if at > now || cut > at { return Err(ReadError::usage("observation time and --as-of cannot be in the future")); }
     let loaded = super::demand_statcan_source::load(config, at)?;
     let world_data = *bound.descriptor().data_hash();
     let pin = pin(loaded.archive.replay_digest(), world_data, parsed, tenant.as_deref(), at, &row.id);
-    if query.cursor.as_ref().is_some_and(|cursor| cursor.pin != pin) {
+    if query.cursor.as_ref().is_some_and(|cursor| !cursor.matches(pin)) {
         return Err(ReadError::usage("native StatCan cursor belongs to a different verb, archive, world, tenant, filter or time"));
     }
     let all = loaded.archive.manifest_index().into_iter().map(|digest| loaded.archive.snapshot(digest)
@@ -482,7 +469,7 @@ pub(super) fn read(
     let latest = eligible.last().copied();
     let since = query.since.map(|wanted| eligible.iter().position(|snapshot| snapshot.manifest().data_vintage == wanted)
         .ok_or_else(|| ReadError::usage("--since does not identify a retained native StatCan vintage"))).transpose()?.unwrap_or(0);
-    let as_of = format_unix_utc(at.as_micros().div_euclid(1_000_000));
+    let as_of = format_dc_instant_rfc3339(at);
     let render_context = Render { loaded: &loaded, pin, world_data, at, as_of: &as_of,
         synthetic: bound.world().kind() == WorldKind::Sim, protected };
     let mut rows = Vec::new();
@@ -609,6 +596,11 @@ mod tests {
     fn native_cursor_is_canonical_and_protected_counts_are_not_source_intervals() {
         let pin = Digest32::blake3(b"native-statcan-query");
         assert_eq!(cursor(&format!("statcan1:{pin}:1000:4")).unwrap().offset, 4);
+        assert!(!cursor(&format!("statcan1:{pin}:1000:4")).unwrap().matches(pin));
+        let at = DcInstant::from_micros(1_000_000_123);
+        let page = cursor(&Cursor::encode(CURSOR_FAMILY, pin, at, 4)).unwrap();
+        assert_eq!(page.at, at);
+        assert!(page.matches(pin));
         for raw in [format!("statcan1:{pin}:01000:4"), format!("statcan1:{pin}:1000:04"),
             format!("statcan1:{pin}:1000:4:extra")] { assert!(cursor(&raw).is_err()); }
         assert!(protected(StatCanValue::Suppressed));

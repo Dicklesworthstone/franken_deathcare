@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use fdcare_claim::claim::{CalibrationFlag, Color};
-use fdcare_claim::envelope::{EnvelopeClaim, EnvelopeClaimProvenance, ListPage};
+use fdcare_claim::envelope::{EnvelopeClaim, EnvelopeClaimProvenance, ListPage, format_dc_instant_rfc3339};
 use fdcare_claim::lift::epistemic::{AssertionSource, EvidenceClass, KnowledgeState};
 use fdcare_claim::measurand::FamilyKind;
 use fdcare_cli::verbs::fdcare_cmd;
@@ -22,17 +22,16 @@ use fdcare_world::demand::{
 
 use super::demand_native_source::{LoadedNativeArchive, NativeCaptureInputs};
 use super::demand_source::DemandReadProfile;
-use super::store_read::{ReadError, clock};
+use super::store_read::{ReadError, RetainedCursor as Cursor, precise_clock};
 use super::{
     AnchorFreshness, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject,
     JsonValue, Locator, NextAction, ParsedArgs, RaiseContext, RefusalBasis,
     RefusalCode, VerbRow, build_refusal_cli_result, escape_json, format_trace,
-    format_unix_utc,
 };
 
 const PAGE_BYTES: usize = 16 * 1024;
-const CURSOR_BYTES: usize = 160;
+const CURSOR_FAMILY: &str = "inspect1";
 const SOURCES: [DemandSource; 2] = [
     DemandSource::WonderProvisionalResidence,
     DemandSource::WonderProvisionalOccurrence,
@@ -92,20 +91,8 @@ fn filter(parsed: &ParsedArgs, view: View) -> Result<Filter<'_>, ReadError> {
     Ok(Filter { source, geo, cut })
 }
 
-struct Cursor { pin: Digest32, observed: DcInstant, offset: usize }
-
 fn cursor(raw: &str) -> Result<Cursor, ReadError> {
-    let invalid = || ReadError::usage("invalid demand inspection cursor; restart the read");
-    if raw.len() > CURSOR_BYTES { return Err(invalid()); }
-    let fields: Vec<_> = raw.split(':').collect();
-    let ["inspect1", pin, seconds, offset] = fields.as_slice() else { return Err(invalid()); };
-    let pin = Digest32::from_hex(pin).map_err(|_| invalid())?;
-    let seconds = seconds.parse::<i64>().map_err(|_| invalid())?;
-    let offset = offset.parse::<usize>().map_err(|_| invalid())?;
-    if pin.to_hex() != fields[1] || seconds.to_string() != fields[2] || offset.to_string() != fields[3] {
-        return Err(invalid());
-    }
-    Ok(Cursor { pin, observed: DcInstant::from_secs(seconds).map_err(|_| invalid())?, offset })
+    Cursor::parse(CURSOR_FAMILY, raw)
 }
 
 fn query_pin(
@@ -474,13 +461,13 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
         .filter(|value| (1..=1000).contains(value))
         .ok_or_else(|| ReadError::usage("--limit must be in 1..=1000"))?;
     let continuation = parsed.cursor.as_deref().map(cursor).transpose()?;
-    let (now, _) = clock(env)?;
-    let observed = continuation.as_ref().map_or(now, |cursor| cursor.observed);
+    let (now, _) = precise_clock(env)?;
+    let observed = continuation.as_ref().map_or(now, |cursor| cursor.at);
     let cut = filter.cut.unwrap_or(observed);
     if observed > now || cut > observed {
         return Err(ReadError::usage("demand observation and --as-of must not be in the future"));
     }
-    let as_of = format_unix_utc(cut.as_micros().div_euclid(1_000_000));
+    let as_of = format_dc_instant_rfc3339(cut);
     let bound = parsed.bound_world.as_ref()
         .ok_or_else(|| ReadError(345, "demand inspection requires a bound world".into()))?;
     let tenant = env.get("FDCARE_TENANT").map(TenantId::mint).transpose()
@@ -501,7 +488,7 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     }
     let digest = archive.digest();
     let pin = query_pin(digest, world_data, &parsed.world_id, tenant.as_deref(), &row.id, observed, parsed);
-    if continuation.as_ref().is_some_and(|cursor| cursor.pin != pin) {
+    if continuation.as_ref().is_some_and(|cursor| !cursor.matches(pin)) {
         return Err(ReadError::usage("demand cursor belongs to a different verb, query, world, tenant or archive"));
     }
     let offset = continuation.as_ref().map_or(0, |cursor| cursor.offset);
@@ -556,7 +543,7 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     let returned = page.rows.len();
     let end = offset + returned;
     let more = end < page.matching;
-    let next = more.then(|| format!("inspect1:{pin}:{}:{end}", observed.as_micros().div_euclid(1_000_000)));
+    let next = more.then(|| Cursor::encode(CURSOR_FAMILY, pin, observed, end));
     let pagination = ListPage::new(limit, parsed.cursor.clone(), next.clone(), more)
         .map_err(|error| ReadError(error.code(), error.to_string()))?;
     let exit = if page.degraded { 4 } else { 0 };
@@ -566,7 +553,7 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
         .data_extension("demand", object([
             ("source_mode", string("pinned_archive")), ("profile", string(archive.profile())),
             ("archive_digest", string(digest)), ("world_data_digest", string(world_data)),
-            ("as_of", string(&as_of)), ("observed_at", string(format_unix_utc(observed.as_micros().div_euclid(1_000_000)))),
+            ("as_of", string(&as_of)), ("observed_at", string(format_dc_instant_rfc3339(observed))),
             ("historical", JsonValue::Bool(cut < observed)),
             ("query", object([
                 ("source", parsed.source.as_ref().map_or(JsonValue::Null, string)),
@@ -644,6 +631,10 @@ mod tests {
         assert_ne!(pin, query_pin(digest, Digest32::blake3(b"changed-world"), "sim:A", None, "verb-demand-show", at, &args(&[])));
         let valid = format!("inspect1:{pin}:1000:2");
         assert_eq!(cursor(&valid).unwrap().offset, 2);
+        assert!(!cursor(&valid).unwrap().matches(pin));
+        let page = cursor(&Cursor::encode(CURSOR_FAMILY, pin, at, 2)).unwrap();
+        assert!(page.matches(pin));
+        assert_eq!(page.offset, 2);
         for invalid in [valid.replace(":1000:", ":01000:"), format!("{valid}:extra"), valid.replace(":2", ":02")] {
             assert!(cursor(&invalid).is_err());
         }

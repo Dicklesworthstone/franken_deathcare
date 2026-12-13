@@ -299,6 +299,8 @@ fn continuation_binds_verb_source_tenant_world_archive_and_original_time() {
     ]);
     let (_, first) = fixture.call(&["demand", "vintage", "list", "--source", RESIDENCE, "--limit", "1"], 0);
     let cursor = next(&first).unwrap();
+    let skip = format!("{}:2", cursor.strip_suffix(":1").unwrap());
+    refusal(&fixture.call(&["demand", "vintage", "list", "--source", RESIDENCE, "--cursor", &skip], 2).1, 346);
     let continuation = ["demand", "vintage", "list", "--source", RESIDENCE, "--cursor", &cursor];
     let (_, later) = fixture.call_at(&continuation, 0, 20_000_000, &[]);
     assert_eq!(rows(&later).len(), 2);

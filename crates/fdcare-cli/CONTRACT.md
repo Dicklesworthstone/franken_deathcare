@@ -870,6 +870,13 @@ Each page reserves at most 16 KiB for complete rows plus their full claims; the 
 sealed FMT-ENV-1 envelope must also satisfy the 32 KiB cap. An oversized single row
 refuses 526. The list continuation and runnable next action carry the remaining rows.
 
+Configured archive cursors (`inspect1`, `demand1`, `native1`, `statcan1`) check
+the next row position against the original query and observation time. Live
+observations preserve microseconds. Explicit `--as-of` cutoffs still take whole
+Unix seconds. If a saved cursor predates position checks or its position was
+edited, restart the read without `--cursor` after refusal 346. Page size and
+position do not participate in claim identity.
+
 An `inspect1` cursor binds the complete archive, world data digest, world identity,
 optional `FDCARE_TENANT`, verb, source/geography/basis/cut filters and original
 observation time. Changing those inputs refuses 346; the page limit may change.

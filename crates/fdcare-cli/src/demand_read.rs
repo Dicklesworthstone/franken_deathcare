@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use fdcare_claim::claim::{CalibrationFlag, Color};
-use fdcare_claim::envelope::{EnvelopeClaim, EnvelopeClaimProvenance, ListPage};
+use fdcare_claim::envelope::{EnvelopeClaim, EnvelopeClaimProvenance, ListPage, format_dc_instant_rfc3339};
 use fdcare_claim::lift::epistemic::{EvidenceClass, KnowledgeState};
 use fdcare_claim::measurand::FamilyKind;
 use fdcare_cli::verbs::fdcare_cmd;
@@ -22,16 +22,16 @@ use fdcare_world::demand::{
     RevisionStep,
 };
 
-use super::store_read::{ReadError, clock};
+use super::store_read::{ReadError, RetainedCursor as Cursor, precise_clock};
 use super::{
     AnchorFreshness, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
     Locator, NextAction, ParsedArgs, RaiseContext, RefusalBasis, RefusalCode, VerbRow,
-    build_refusal_cli_result, escape_json, format_trace, format_unix_utc,
+    build_refusal_cli_result, escape_json, format_trace,
 };
 
 const PAGE_BYTES: usize = 16 * 1024;
-const CURSOR_MAX_BYTES: usize = 128;
+const CURSOR_FAMILY: &str = "demand1";
 
 pub(super) fn handle(
     row: &VerbRow,
@@ -91,25 +91,8 @@ fn filter(parsed: &ParsedArgs) -> Result<Filter<'_>, ReadError> {
     Ok(Filter { lane, geo, since })
 }
 
-struct Cursor {
-    pin: Digest32,
-    at: DcInstant,
-    offset: usize,
-}
-
 fn cursor(raw: &str) -> Result<Cursor, ReadError> {
-    let invalid = || ReadError::usage("invalid demand continuation cursor; restart demand revisions");
-    if raw.len() > CURSOR_MAX_BYTES { return Err(invalid()); }
-    let fields: Vec<_> = raw.split(':').collect();
-    let ["demand1", pin, seconds, offset] = fields.as_slice() else { return Err(invalid()); };
-    let pin = Digest32::from_hex(pin).map_err(|_| invalid())?;
-    let seconds = seconds.parse::<i64>().map_err(|_| invalid())?;
-    let offset = offset.parse::<usize>().map_err(|_| invalid())?;
-    if pin.to_hex() != fields[1] || seconds.to_string() != fields[2] || offset.to_string() != fields[3] {
-        return Err(invalid());
-    }
-    let at = DcInstant::from_secs(seconds).map_err(|_| invalid())?;
-    Ok(Cursor { pin, at, offset })
+    Cursor::parse(CURSOR_FAMILY, raw)
 }
 
 fn query_pin(archive: Digest32, world_data: Digest32, world: &str, tenant: Option<&str>, at: DcInstant, parsed: &ParsedArgs) -> Digest32 {
@@ -364,12 +347,12 @@ fn read(
         .ok().filter(|limit| (1..=1000).contains(limit))
         .ok_or_else(|| ReadError::usage("--limit must be in 1..=1000"))?;
     let cursor = parsed.cursor.as_deref().map(cursor).transpose()?;
-    let (now, _) = clock(env)?;
+    let (now, _) = precise_clock(env)?;
     let at = cursor.as_ref().map_or(now, |cursor| cursor.at);
     if at > now {
         return Err(ReadError::usage("demand cursor observation time is in the future"));
     }
-    let as_of = format_unix_utc(at.as_micros().div_euclid(1_000_000));
+    let as_of = format_dc_instant_rfc3339(at);
     let bound = parsed.bound_world.as_ref()
         .ok_or_else(|| ReadError(345, "demand revisions requires a bound world".into()))?;
     let tenant = env.get("FDCARE_TENANT").map(TenantId::mint).transpose()
@@ -379,7 +362,7 @@ fn read(
     let archive = super::demand_source::load(config, at)?;
     let digest = archive.replay_digest();
     let pin = query_pin(digest, world_data, &parsed.world_id, tenant.as_deref(), at, parsed);
-    if cursor.as_ref().is_some_and(|cursor| cursor.pin != pin) {
+    if cursor.as_ref().is_some_and(|cursor| !cursor.matches(pin)) {
         return Err(ReadError::usage("demand cursor belongs to a different world, query, or archive"));
     }
     let offset = cursor.as_ref().map_or(0, |cursor| cursor.offset);
@@ -388,7 +371,7 @@ fn read(
     let returned = page.values.len();
     let end = offset + returned;
     let more = end < page.matching;
-    let next = more.then(|| format!("demand1:{}:{}:{end}", pin.to_hex(), at.as_micros().div_euclid(1_000_000)));
+    let next = more.then(|| Cursor::encode(CURSOR_FAMILY, pin, at, end));
     let pagination = ListPage::new(limit, parsed.cursor.clone(), next.clone(), more)
         .map_err(|error| ReadError(error.code(), error.to_string()))?;
     let data = object([
@@ -498,6 +481,10 @@ mod tests {
         }
         let valid = format!("demand1:{}:1000:2", base.to_hex());
         assert_eq!(cursor(&valid).unwrap().offset, 2);
+        assert!(!cursor(&valid).unwrap().matches(base));
+        let page = cursor(&Cursor::encode(CURSOR_FAMILY, base, at, 2)).unwrap();
+        assert!(page.matches(base));
+        assert_eq!(page.offset, 2);
         for invalid in [valid.replace(":1000:", ":01000:"), valid.replace(":2", ":02"), format!("{valid}:extra")] {
             assert!(cursor(&invalid).is_err());
         }

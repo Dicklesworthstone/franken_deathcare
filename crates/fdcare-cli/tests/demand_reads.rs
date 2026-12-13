@@ -420,6 +420,27 @@ fn continuation_is_complete_bounded_and_keeps_original_observation_time() {
 }
 
 #[test]
+fn revision_position_is_checked_without_changing_claims_across_page_sizes() {
+    let fixture = exact_fixture();
+    let (_, all) = fixture.call(&["--geo", "A"]);
+    let (_, first) = fixture.call(&["--geo", "A", "--limit", "1"]);
+    let token = first.page().unwrap().list.as_ref().unwrap().next_cursor.as_deref().unwrap();
+    let skip = format!("{}:2", token.strip_suffix(":1").unwrap());
+    let (out, refused) = fixture.call(&["--geo", "A", "--cursor", &skip]);
+    expect_refusal(&out, &refused, 346);
+    let (out, last) = fixture.call(&["--geo", "A", "--cursor", token, "--limit", "10"]);
+    assert!(out.status.success());
+    assert_eq!(steps(&first).len(), 1);
+    assert_eq!(steps(&last).len(), 1);
+    assert_eq!(all.claims().len(), 4);
+    let mut paged: Vec<_> = first.claims().iter().chain(last.claims()).map(|c| &c.id).collect();
+    let mut complete: Vec<_> = all.claims().iter().map(|c| &c.id).collect();
+    paged.sort_unstable();
+    complete.sort_unstable();
+    assert_eq!(paged, complete);
+}
+
+#[test]
 fn cursor_refuses_changed_query_archive_world_data_or_tenant() {
     let fixture = fixture();
     let (_, first) = fixture.call(&["--limit", "1"]);
