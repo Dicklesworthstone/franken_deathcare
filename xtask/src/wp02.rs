@@ -118,7 +118,7 @@ pub fn wp02_usage() -> &'static str {
        bd225-ingest-airlock-row --workspace <rel> --stack <rel> [--out <rel>] [--omit-output]\n\
        neg-512-rider-crate | neg-513-toolchain-drift | neg-524-extra-crate | neg-525-back-edge |\n\
        neg-526-missing-heading | neg-510-second-runtime-id | neg-511-stray-cx |\n\
-       neg-514-closure-changed | neg-524-second-bin | neg-515-binary-absent"
+       neg-514-closure-changed | neg-514-core-changed | neg-514-sibling | neg-524-second-bin | neg-515-binary-absent"
 }
 
 // ============================================================================
@@ -181,6 +181,8 @@ pub fn execute_wp02_subcommand_in_sandbox(
         "neg-510-second-runtime-id" => neg(neg_510_second_runtime_id),
         "neg-511-stray-cx" => neg(neg_511_stray_cx),
         "neg-514-closure-changed" => neg(neg_514_closure_changed),
+        "neg-514-core-changed" => neg(neg_514_core_changed),
+        "neg-514-sibling" => neg(neg_514_sibling),
         "neg-524-second-bin" => neg(neg_524_second_bin),
         "neg-515-binary-absent" => neg(neg_515_binary_absent),
         other => (
@@ -1463,9 +1465,17 @@ fn ingest_row(repo_root: &Path) -> Result<AirlockRow, String> {
 
 /// BD-225 (`audit:ingest-airlock`): the ingest source changes after admission.
 fn neg_514_closure_changed(repo_root: &Path, world_dir: &Path) -> NegOutcome {
+    changed_ingest_input(repo_root, world_dir, "closure-changed-after-admission", "closures/ingest/src/main.rs")
+}
+
+fn neg_514_core_changed(repo_root: &Path, world_dir: &Path) -> NegOutcome {
+    changed_ingest_input(repo_root, world_dir, "core-changed-after-admission", "crates/fdcare-core/src/lib.rs")
+}
+
+fn changed_ingest_input(repo_root: &Path, world_dir: &Path, case: &'static str, input: &'static str) -> NegOutcome {
     let o = NegOutcome::new(
         "BD-225",
-        "closure-changed-after-admission",
+        case,
         "verify_row_digests",
         514,
         "source closure hashes to",
@@ -1485,14 +1495,29 @@ fn neg_514_closure_changed(repo_root: &Path, world_dir: &Path) -> NegOutcome {
         world_dir,
         &rels,
         |r| refused_one(airlock::verify_row_digests(r, &row)).map(|_| ()),
-        |r| {
-            append(
-                r,
-                "closures/ingest/src/main.rs",
-                "// changed after admission\n",
-            )
-        },
+        |r| append(r, input, "// changed after admission\n"),
     )
+}
+
+/// Change just the recorded sibling. A changed core file would fail the
+/// closure check first and would never exercise the sibling comparison.
+fn neg_514_sibling(repo_root: &Path, _world_dir: &Path) -> NegOutcome {
+    let mut outcome = NegOutcome::new("BD-225", "sibling-digest", "verify_row_digests", 514, "sibling tree");
+    let mut row = match ingest_row(repo_root) {
+        Ok(r) => r,
+        Err(e) => return NegOutcome { setup: Err(e), ..outcome },
+    };
+    outcome.setup = airlock::verify_row_digests(repo_root, &row)
+        .map_err(|e| e.to_string())
+        .and_then(|_| {
+            let sibling = row.sibling_trees.first_mut().ok_or("missing core sibling")?;
+            sibling.digest = Digest32::blake3(b"planted:stale-core").to_hex();
+            Ok(())
+        });
+    if outcome.setup.is_ok() {
+        outcome.result = refused_one(airlock::verify_row_digests(repo_root, &row)).map(|_| ());
+    }
+    outcome
 }
 
 /// BD-225 (`audit:ingest-airlock`): a second ingest bin without an airlock row.
@@ -1796,6 +1821,46 @@ fn json_escape(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ingest_and_s0_changes_refuse_before_launch_but_build_outputs_do_not_count() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let original = stack::compute_ingest_closure_digest(root).unwrap();
+        let siblings = airlock::current_sibling_trees(root);
+        let row = ingest_row(root).unwrap();
+        assert_eq!(row.closure, row.producer);
+        let rels: Vec<_> = INGEST_ROOT_INPUTS.iter().chain(INGEST_TREE_INPUTS)
+            .copied().chain([airlock::AIRLOCKS_REGISTRY]).collect();
+        let world = root.join("target/test-logs/.readmission");
+        for (input, core) in [("closures/ingest/src/main.rs", false), ("crates/fdcare-core/src/lib.rs", true)] {
+            let copy = neg_root(&world, if core { "s0" } else { "ingest" }).unwrap();
+            mirror(root, &copy, &rels).unwrap();
+            for tree in INGEST_TREE_INPUTS {
+                for rel in ["target/debug/output", ".rch-target-a/cache", ".git/index"] {
+                    let path = copy.join(tree).join(rel);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(path, b"excluded").unwrap();
+                }
+            }
+            assert_eq!(stack::compute_ingest_closure_digest(&copy).unwrap(), original);
+            assert_eq!(airlock::current_sibling_trees(&copy), siblings);
+            append(&copy, input, "// changed input\n").unwrap();
+            let changed = stack::compute_ingest_closure_digest(&copy).unwrap();
+            assert_ne!(changed, original);
+            assert_ne!(changed.to_hex(), row.closure);
+            assert_eq!(airlock::current_sibling_trees(&copy) != siblings, core);
+            for args in [vec!["--inputs-only"], vec!["--json"], vec!["--planted", "binary-digest"], vec!["--planted", "producer-digest"]] {
+                let argv: Vec<_> = args.into_iter().map(String::from).collect();
+                let (code, text, _) = airlock::execute_check_airlock_subcommand(&argv, &copy);
+                assert_eq!(code, 8, "{text}");
+                let doc = parse_json(text.trim()).unwrap();
+                assert_eq!(jstr(&doc, &["refusal_code"]), Some("FDCARE-REF-514"));
+                assert_eq!(jstr(&doc, &["limit"]), Some("closure"));
+                assert!(text.contains(&changed.to_hex()), "{text}");
+                assert!(!airlock::admitted_binary_path(&copy).exists());
+            }
+        }
+    }
 
     #[test]
     fn second_asupersync_package_is_appended_with_its_own_version() {

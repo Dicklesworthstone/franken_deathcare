@@ -3020,6 +3020,71 @@ pub fn check_features_e2e_script() -> Script {
     }
 }
 
+// Qualification runs only pass on an eligible worker. Keep the portable BD-225
+// measurement script separate so "host-bound-not-compared" stays visible there.
+fn ingest_readmission_script() -> Script {
+    use crate::airlock::{AIRLOCKS_REGISTRY, INGEST_BIN, parse_airlock_rows_text};
+    let compiled = parse_airlock_rows_text(include_str!("../../../registries/airlocks.toml"))
+        .ok()
+        .and_then(|rows| rows.into_iter().find(|r| r.bin == INGEST_BIN));
+    // Never panic while listing scripts if a bad registry made it into the build.
+    let pin = |key: fn(&crate::airlock::AirlockRow) -> &String| {
+        JsonValue::str(compiled.as_ref().map(key).map_or("invalid-registry", String::as_str))
+    };
+    let lock = fdcare_core::ids::Digest32::blake3(include_bytes!("../../../closures/ingest/Cargo.lock"));
+    let source = Expect::ok()
+        .with_json_path("/ok", JsonValue::Bool(true))
+        .and_then(|e| e.with_json_path("/verification_scope", JsonValue::str("current-inputs")))
+        .and_then(|e| e.with_json_path("/closure_digest", pin(|r| &r.closure)))
+        .and_then(|e| e.with_json_path("/dependency_closure", JsonValue::str(lock.to_hex())))
+        .and_then(|e| e.with_json_path("/binary_pin_verified", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/artifact_admission", JsonValue::Bool(false)))
+        .expect("readmission input assertions")
+        .with_evidence(PathPat::Exact(AIRLOCKS_REGISTRY.into()))
+        .with_evidence(PathPat::Exact("closures/ingest/Cargo.lock".into()));
+    let mut steps = vec![Step::new("ingest-inputs",
+        vec!["xtask".into(), "check-airlock".into(), "--inputs-only".into()], source)];
+    for (case, path) in [
+        ("neg-514-core-changed", "crates/fdcare-core/src/lib.rs"),
+        ("neg-514-closure-changed", "closures/ingest/src/main.rs"),
+        ("neg-514-sibling", AIRLOCKS_REGISTRY),
+    ] {
+        let expect = Expect::ok().with_exit(8).with_refusal(RefusalCode::from_u16(514))
+            .with_json_path("/control_passed", JsonValue::Bool(true))
+            .and_then(|e| e.with_json_path("/checker", JsonValue::str("verify_row_digests")))
+            .expect("input mutation assertions")
+            .with_evidence(PathPat::Exact(path.into()));
+        steps.push(Step::new(case, vec!["xtask".into(), "wp02-m0".into(), case.into()], expect));
+    }
+    for mut step in ingest_airlock_e2e_script().steps {
+        match step.name.as_str() {
+            "live-repo-ingest-airlock" => {
+                step.expect = step.expect
+                    .with_json_path("/binary_compare", JsonValue::str("matched"))
+                    .and_then(|e| e.with_json_path("/binary_pin_verified", JsonValue::Bool(true)))
+                    .and_then(|e| e.with_json_path("/binary_digest", pin(|r| &r.binary)))
+                    .and_then(|e| e.with_json_path("/closure_digest", pin(|r| &r.closure)))
+                    .and_then(|e| e.with_json_path("/control/crossing_producer", pin(|r| &r.producer)))
+                    .and_then(|e| e.with_json_path("/artifact_admission", JsonValue::Bool(false)))
+                    .expect("eligible host and crossing assertions");
+            }
+            "planted-binary-digest" | "planted-producer-digest" => {}
+            _ => continue,
+        }
+        step.expect = step.expect.with_evidence(PathPat::Exact(AIRLOCKS_REGISTRY.into()));
+        steps.push(step);
+    }
+    Script {
+        name: "ingest-readmission".into(),
+        description: "BD-225 eligible-host measurement, current source closure, binary and crossing".into(),
+        world_id: "sim-ingest-readmission-001".into(),
+        seed: 108,
+        steps,
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Built-in BD-225 `e2e:ingest-airlock` script (`audit:ingest-airlock`, plan §29.7, §29.12).
 ///
 /// Runs `xtask check-airlock --json` on the live repository (row digests recomputed, the admitted
@@ -6633,6 +6698,7 @@ pub fn registered_scripts() -> Vec<Script> {
         formats_freeze_e2e_script(),
         harness_selftest_script(),
         ingest_airlock_e2e_script(),
+        ingest_readmission_script(),
         lab_run_e2e_script(),
         lift_check_e2e_script(),
         m0_reads_core_e2e_script(),

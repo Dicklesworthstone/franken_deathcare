@@ -576,6 +576,15 @@ measurement reports. These tests select/build the real ingest binary through the
 
 ## Ingest producer binding
 
+`check-airlock --inputs-only` checks the active M0 row, discovered bins, current ingest and S0
+source closure, producer and sibling trees without launching a child. Adding `--verify-receipt FILE`
+binds a canonical FMT-CLOSURE-1 receipt to those pins, the ingest Cargo.lock digest, command
+environment, target and eligible rebuild host. Rebuild disagreement retains 529. Input drift
+refuses 514. `evidence-m0 --inspect` exposes this source check and whether the recorded audit
+pins still agree. These checks leave binary comparison, artifact reopening and independent
+verification separate. The seven steps of `e2e:ingest-readmission` require an eligible host
+and a matched binary and crossing. The measurement path remains available for stale inputs.
+
 `stack::compute_ingest_closure_digest` independently reads the complete ingest/S0 source closure
 and uses the same pure S0 fingerprint codec as the ingest build script. Unreadable or missing
 inputs and symlinks fail with `513`; `verify_ingest_crossing_producer` checks a supplied independent

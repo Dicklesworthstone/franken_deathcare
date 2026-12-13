@@ -574,10 +574,11 @@ pub fn tree_digest(root: &Path, label: &str) -> Digest32 {
         paths.sort();
         for p in paths {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            // Match S0's closure exclusions, including Git metadata files.
+            if matches!(name, "target" | ".git") || name.starts_with(".rch-target") {
+                continue;
+            }
             if p.is_dir() {
-                if name == "target" || name.starts_with(".rch-target") {
-                    continue;
-                }
                 walk(&p, out);
             } else if p.is_file() {
                 out.push(p);
@@ -1706,6 +1707,12 @@ pub fn run_negative_case(repo_root: &Path, case: &str) -> Result<(), AirlockFail
         .find(|r| r.bin == INGEST_BIN)
         .cloned()
         .ok_or_else(|| row_failure("no airlock row for fdcare-ingest"))?;
+    // The binary and producer plants launch a real child, as do the budget
+    // cases. Refuse a stale input tree before building or executing any of them.
+    if PLANTED_AIRLOCK_CASES.contains(&case) && !matches!(case, "second-bin" | "closure-digest") {
+        check_bins_have_rows(repo_root, &rows)?;
+        verify_row_digests(repo_root, &row)?;
+    }
     match case {
         "second-bin" => {
             let tmp = scratch_dir("second-bin");
@@ -2008,6 +2015,9 @@ pub fn execute_check_airlock_subcommand(
     args: &[String],
     repo_root: &Path,
 ) -> (i32, String, String) {
+    if args.first().is_some_and(|s| s == "--inputs-only") {
+        return crate::stack::readmission::execute(args, repo_root);
+    }
     let mut json = false;
     let mut planted: Option<String> = None;
     let mut measure = false;

@@ -390,6 +390,7 @@ fn print_usage() {
            check-features         GATE-AS-RUN-01: verify asupersync feature parity across prod/lab/test (512)\n\
            verify-ingest-artifact --binary ABS_PATH --manifest PATH --store PATH [--sources PATH] [--closure-receipt PATH [--allow-n-minus-1]] [--json]\n\
                                   Verify an exact pinned ingest executable, crossing/CAS, and optional FMT-CLOSURE-1 receipt\n\
+           check-airlock --inputs-only [--verify-receipt <FILE>]  Check current ingest inputs without building\n\
            check-airlock [--json [--stable]] [--planted <case>] [--measure [--alt-target [--emit-closure-receipt <FILE>]]]\n\
                                   BD-225 audit:ingest-airlock: fdcare-ingest airlock row, digests, ResourceBudget (514/524/529)\n\
            check-envelopes        GATE-ENV-DC-01: verify FMT-ENV-1 verb goldens, epistemic fold, R3-M22 & fuzz\n\

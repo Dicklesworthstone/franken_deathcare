@@ -496,6 +496,13 @@ pub(super) fn inspect(root: &Path, logs: bool) -> Result<String, String> {
     );
     // Also expose the input identity before any current receipt is filed.
     // Computing it does not award a claim or synthesize a producer result.
+    let audits: Vec<_> = records.iter().filter(|r| r.id == "AUDIT-INGEST-AIRLOCK").collect();
+    let audit = match audits.as_slice() {
+        [record] => record.doc.get("gate").and_then(TomlValue::as_table),
+        _ => None,
+    };
+    let ingest = crate::stack::readmission::inspect(root, audit);
+    let _ = write!(out, ",\"ingest_inputs\":{ingest}");
     let candidate = surface_files(root).map_err(|e| e.to_string())?;
     for path in &candidate {
         if !files.contains_key(path) {
