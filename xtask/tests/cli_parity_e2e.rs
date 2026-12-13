@@ -77,6 +77,14 @@ fn real_xtask_check_parity_passes_and_all_seven_negative_cases_and_fix_cmd_fail(
     );
     assert_eq!(obj.get("drift_count").and_then(|v| v.as_i128()), Some(0));
     assert_eq!(
+        obj.get("refusal_pages_checked").and_then(|v| v.as_i128()),
+        Some(12)
+    );
+    assert_eq!(
+        obj.get("active_refusals_checked").and_then(|v| v.as_i128()),
+        Some(360)
+    );
+    assert_eq!(
         obj.get("fdcare_mcp_crate_present")
             .and_then(|v| v.as_bool()),
         Some(false)

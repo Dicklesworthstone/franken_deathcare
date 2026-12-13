@@ -165,6 +165,9 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
     renders all 12 §28.5 topics (`guide` `< 80` lines + 4-line footer, `schema [<FMT|verb>]`, `exit-codes`,
     `refusals` paginated `<= 32,768 B`, `lexicon`, `interlocks`, `flags`, `autonomy`, `reserved-acts` listing all 41
     rows as `"agent prepares, human performs"`, `worlds`, `degraded`, `examples`) as sealed `FMT-ENV-1` envelopes.
+    Suggested commands from `robot-docs` and `capabilities` retain `--json` and the bound
+    world when present. When either list is truncated, run the first suggested command
+    unchanged to read the next page at the same limit.
   - `fdcare completions <bash|zsh|fish> [--json]` (BD-055): generates deterministic shell completions from
     `registries/verbs.toml` (sealed `FMT-ENV-1` under `--json`).
   - `fdcare doctor --component anchor [--remote <url-or-path>] [--json]` (BD-032, sealed `FMT-ENV-1` in BD-055):

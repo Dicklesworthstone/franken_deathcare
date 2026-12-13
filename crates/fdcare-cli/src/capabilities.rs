@@ -354,7 +354,7 @@ pub(super) fn handle(
             "capabilities",
             JsonValue::Object(data),
             Some(page),
-            actions,
+            discovery_actions(parsed, actions),
         );
         format!("{}\n", env.to_canonical_json())
     } else {

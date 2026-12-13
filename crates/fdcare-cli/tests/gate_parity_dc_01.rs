@@ -554,6 +554,10 @@ fn real_fdcare_binary_enforces_envelopes_refusals_aliases_hygiene_and_pagination
     let run_cli = |args: &[&str], extra_env: &[(&str, &str)]| {
         let mut cmd = Command::new(&bin);
         cmd.args(args)
+            .env_remove("FDCARE_WORLD")
+            .env_remove("FDCARE_WORLD_ID")
+            .env_remove("FDCARE_WORLD_CATALOG")
+            .env_remove("FDCARE_SESSION")
             .env("NO_COLOR", "1")
             .env("CI", "1")
             .env("TERM", "dumb")
@@ -579,34 +583,75 @@ fn real_fdcare_binary_enforces_envelopes_refusals_aliases_hygiene_and_pagination
         assert_eq!(code, 0, "robot-docs {topic} failed: {stderr}");
         let env = verify_sealed_envelope(&stdout, catalog);
         assert_eq!(env.verb(), "robot-docs");
+        assert!(env.world().is_none(), "{topic}");
+        assert!(!env.next_actions().is_empty(), "{topic}");
+        for action in env.next_actions() {
+            assert_eq!(action.command.program, "fdcare");
+            assert_eq!(
+                action
+                    .command
+                    .argv
+                    .iter()
+                    .filter(|arg| *arg == "--json")
+                    .count(),
+                1
+            );
+        }
     }
 
     // 2. Paginate through ALL 360 active refusals via `robot-docs refusals --cursor ... --json`.
     let mut cursor: Option<String> = Some("0".to_owned());
     let mut seen_pages = 0usize;
+    let mut args = [
+        "robot-docs",
+        "refusals",
+        "--cursor",
+        "0",
+        "--limit",
+        "40",
+        "--json",
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut expected = catalog.active_entries().values();
     while let Some(cur) = cursor {
-        let (code, stdout, stderr) = run_cli(
-            &[
-                "robot-docs",
-                "refusals",
-                "--cursor",
-                &cur,
-                "--limit",
-                "40",
-                "--json",
-            ],
-            &[],
-        );
+        let argv: Vec<_> = args.iter().map(String::as_str).collect();
+        let (code, stdout, stderr) = run_cli(&argv, &[]);
         assert_eq!(code, 0, "refusals page cursor={cur} failed: {stderr}");
         let env = verify_sealed_envelope(&stdout, catalog);
-        seen_pages += 1;
-        cursor = env
+        let page = env
             .page()
             .and_then(|p| p.list.as_ref())
-            .and_then(|lp| lp.next_cursor.clone());
+            .expect("refusal page");
+        assert_eq!(page.cursor.as_deref(), Some(cur.as_str()));
+        assert_eq!(page.limit, 40);
+        let body = env.data().get("robot_docs").unwrap().as_object().unwrap();
+        let items = body.get("items").unwrap().as_array().unwrap();
+        assert_eq!(items.len(), 40);
+        for item in items {
+            let row = expected.next().expect("unexpected extra refusal");
+            let id = item.as_object().unwrap().get("id").unwrap().as_str();
+            assert_eq!(id, Some(row.id.as_str()));
+        }
+        seen_pages += 1;
+        cursor = page.next_cursor.clone();
+        assert_eq!(page.truncated, cursor.is_some());
+        if let Some(next) = &cursor {
+            let cmd = &env.next_actions().first().expect("continuation").command;
+            assert_eq!(cmd.program, "fdcare");
+            assert_eq!(cmd.verb, "robot-docs");
+            assert_eq!(
+                cmd.argv,
+                ["refusals", "--cursor", next, "--limit", "40", "--json"]
+            );
+            args = std::iter::once(cmd.verb.clone())
+                .chain(cmd.argv.iter().cloned())
+                .collect();
+        }
         assert!(seen_pages <= 15, "pagination runaway");
     }
     assert_eq!(seen_pages, 9, "360 / 40 = 9 exact pages");
+    assert!(expected.next().is_none(), "catalog ended early");
 
     // 3. `robot-docs schema FMT-VERBS-1 --json` and `robot-docs schema why --json` work;
     //    unknown schema target refuses 346 with edit-distance-1 suggestion.

@@ -66,14 +66,29 @@ fn discovery_matches_loaded_registry_and_dispatch() {
             .collect()
     };
     let mut codes = page_codes(data);
-    let mut next = envelope
+    let mut current = envelope;
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(cursor) = current
         .page()
         .and_then(|page| page.list.as_ref())
-        .and_then(|list| list.next_cursor.clone());
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some(cursor) = next {
+        .and_then(|list| list.next_cursor.as_ref())
+    {
         assert!(seen.insert(cursor.clone()), "repeated discovery cursor");
-        let result = invoke(&["capabilities", "--cursor", &cursor, "--json"]);
+        let cmd = &current
+            .next_actions()
+            .first()
+            .expect("continuation")
+            .command;
+        assert_eq!(cmd.program, "fdcare");
+        assert_eq!(cmd.verb, "capabilities");
+        assert_eq!(
+            cmd.argv,
+            ["--cursor", cursor.as_str(), "--limit", "50", "--json"]
+        );
+        let args: Vec<_> = std::iter::once(cmd.verb.as_str())
+            .chain(cmd.argv.iter().map(String::as_str))
+            .collect();
+        let result = invoke(&args);
         assert!(
             result.status.success(),
             "{}",
@@ -88,14 +103,26 @@ fn discovery_matches_loaded_registry_and_dispatch() {
             },
         )
         .unwrap();
-        let page_data = page.data().get("capabilities").unwrap().as_object().unwrap();
+        let page_data = page
+            .data()
+            .get("capabilities")
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert!(page.world().is_none());
+        assert_eq!(page_data.get("world").unwrap().as_str(), Some("unbound"));
         verbs.extend_from_slice(page_data.get("verbs").unwrap().as_array().unwrap());
         codes.extend(page_codes(page_data));
-        next = page
-            .page()
-            .and_then(|page| page.list.as_ref())
-            .and_then(|list| list.next_cursor.clone());
+        current = page;
     }
+    let catalog = fdcare_core::refusal::RefusalCatalog::embedded_m0();
+    let expected_codes: std::collections::BTreeSet<_> = rows
+        .iter()
+        .flat_map(|row| row.refusals.iter())
+        .filter_map(|code| catalog.get_active(*code))
+        .map(|entry| entry.id.clone())
+        .collect();
+    assert_eq!(codes, expected_codes.into_iter().collect::<Vec<_>>());
     assert_eq!(verbs.len(), rows.len());
     for (item, row) in verbs.iter().zip(rows) {
         let fields = item.as_object().unwrap();
@@ -110,6 +137,71 @@ fn discovery_matches_loaded_registry_and_dispatch() {
     let bad = invoke(&["capabilities", "unexpected", "--json"]);
     assert_eq!(bad.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&bad.stdout).contains("FDCARE-REF-346"));
+}
+
+#[test]
+fn discovery_continuations_keep_the_bound_world_without_ambient_selection() {
+    use fdcare_core::ids::Digest32;
+    use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-tmp")
+        .join(format!("bound-discovery-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("catalog.toml");
+    let world = "sim:W-discovery";
+    let catalog = WorldCatalog::new(vec![
+        WorldDescriptor::new(
+            WorldSelector::parse(world).unwrap(),
+            Digest32::blake3(b"discovery"),
+        )
+        .unwrap(),
+    ])
+    .unwrap();
+    std::fs::write(&path, catalog.to_toml()).unwrap();
+    let read = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_fdcare"))
+            .env_clear()
+            .env("FDCARE_WORLD_CATALOG", &path)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let env = Envelope::decode_and_verify(
+            std::str::from_utf8(&output.stdout).unwrap().trim(),
+            &VerifyOptions {
+                require_certificate: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(env.world().unwrap().instance, "W-discovery");
+        env
+    };
+    for args in [
+        vec!["capabilities", "--world", world, "--limit", "2", "--json"],
+        vec![
+            "robot-docs",
+            "refusals",
+            "--world",
+            world,
+            "--limit",
+            "2",
+            "--json",
+        ],
+    ] {
+        let first = read(&args);
+        let cmd = &first.next_actions().first().unwrap().command;
+        assert_eq!(cmd.verb, first.verb());
+        let next: Vec<_> = std::iter::once(cmd.verb.as_str())
+            .chain(cmd.argv.iter().map(String::as_str))
+            .collect();
+        let second = read(&next);
+        assert_eq!(first.anchor().heads, second.anchor().heads);
+        let page = second.page().unwrap().list.as_ref().unwrap();
+        assert_eq!(page.cursor.as_deref(), Some("2"));
+        assert_eq!(page.limit, 2);
+    }
 }
 
 #[test]

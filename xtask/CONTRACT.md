@@ -114,6 +114,10 @@
     `registries/verbs.toml`, `fdcare-cli/src/main.rs` CLI leaves, live `fdcare` completions/help/12 `robot-docs`
     topics, and `mcp_projection.json` with zero `fdcare-mcp` crate at M0, plus 7 isolated negative checks; also
     extends `refusals` with `fix_cmd`-vs-`verbs.toml` validation and `fix-cmd-not-in-verbs`).
+    The JSON check verifies each topic's FMT-ENV-1 certificate and active actions, compares the
+    schema index with every active verb, and follows the emitted refusal continuations. It checks
+    ordered rows, recovery metadata, tombstones and digests against the loaded catalog. The report
+    includes `refusal_pages_checked` and `active_refusals_checked`.
   - `lifts` (`xtask/src/lifts.rs`, `GATE-LIFT-01`, BD-022): `LiftFailure`, `LiftOriginReceipt`, `ReceiptFileEntry`,
     `ReceiptGoldenEntry`, `LiftCheckReport`, `LiftCheckOptions`, `git_blob_sha1_hex`, `sha1_hex`,
     `parse_origin_receipt`, `split_e028_provenance_header`, `check_lifts`, `run_planted_lift_check`,

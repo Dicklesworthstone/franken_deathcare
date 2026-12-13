@@ -1351,6 +1351,22 @@ fn render_unknown_code(
     res
 }
 
+// Discovery actions are consumed directly from sealed envelopes. Without
+// --json the refusals command renders the entire catalog instead of a page.
+// Only carry an actual catalog binding, never the "unbound" display label.
+fn discovery_actions(parsed: &ParsedArgs, mut actions: Vec<NextAction>) -> Vec<NextAction> {
+    for action in &mut actions {
+        let args = &mut action.command.argv;
+        if parsed.bound_world.is_some() && !args.iter().any(|arg| arg == "--world") {
+            args.extend(["--world".into(), parsed.world_id.clone()]);
+        }
+        if !args.iter().any(|arg| arg == "--json") {
+            args.push("--json".into());
+        }
+    }
+    actions
+}
+
 fn handle_robot_docs(
     row: &VerbRow,
     rest: &[String],
@@ -1482,7 +1498,7 @@ fn handle_robot_docs(
                     "robot_docs",
                     JsonValue::Object(rendered.data_object),
                     rendered.list_page,
-                    rendered.next_actions,
+                    discovery_actions(parsed, rendered.next_actions),
                 );
                 format!("{}\n", env.to_canonical_json())
             } else {

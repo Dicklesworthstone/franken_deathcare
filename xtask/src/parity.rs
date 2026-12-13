@@ -26,8 +26,9 @@ use fdcare_core::registry::{
     Milestone, RowStatus, TomlValue, canonical_digest, load_meta, parse_toml, row_is_compiled,
 };
 
-use crate::e2e::{JsonValue, parse_json};
 use crate::refusals::resolve_or_build_fdcare_bin;
+
+mod robot_docs;
 
 /// Relative directory holding the checked-in `GATE-PARITY-DC-01` golden artifacts.
 pub const PARITY_GOLDENS_RELDIR: &str = "crates/fdcare-cli/tests/goldens/cli_parity";
@@ -111,6 +112,8 @@ pub struct GateParityReport {
     pub wired_cli_leaves: usize,
     pub goldens_checked: usize,
     pub robot_docs_topics_checked: usize,
+    pub refusal_pages_checked: usize,
+    pub active_refusals_checked: usize,
     pub reserved_acts_listed: usize,
     pub mcp_default_tools: usize,
     pub mcp_max_cluster_tools: usize,
@@ -126,7 +129,7 @@ impl GateParityReport {
     #[must_use]
     pub fn to_json(&self) -> String {
         format!(
-            "{{\"ok\":true,\"gate\":\"GATE-PARITY-DC-01\",\"verbs_digest\":\"{}\",\"total_verb_rows\":{},\"active_m0_verbs\":{},\"proposed_verbs\":{},\"wired_cli_leaves\":{},\"goldens_checked\":{},\"robot_docs_topics_checked\":{},\"reserved_acts_listed\":{},\"mcp_default_tools\":{},\"mcp_max_cluster_tools\":{},\"fdcare_mcp_crate_present\":{},\"help_pages_checked\":{},\"topic_refs_checked\":{},\"dual_run_byte_identical\":{},\"drift_count\":{},\"artifacts_manifest_digest\":\"{}\"}}",
+            "{{\"ok\":true,\"gate\":\"GATE-PARITY-DC-01\",\"verbs_digest\":\"{}\",\"total_verb_rows\":{},\"active_m0_verbs\":{},\"proposed_verbs\":{},\"wired_cli_leaves\":{},\"goldens_checked\":{},\"robot_docs_topics_checked\":{},\"refusal_pages_checked\":{},\"active_refusals_checked\":{},\"reserved_acts_listed\":{},\"mcp_default_tools\":{},\"mcp_max_cluster_tools\":{},\"fdcare_mcp_crate_present\":{},\"help_pages_checked\":{},\"topic_refs_checked\":{},\"dual_run_byte_identical\":{},\"drift_count\":{},\"artifacts_manifest_digest\":\"{}\"}}",
             json_escape(&self.verbs_digest),
             self.total_verb_rows,
             self.active_m0_verbs,
@@ -134,6 +137,8 @@ impl GateParityReport {
             self.wired_cli_leaves,
             self.goldens_checked,
             self.robot_docs_topics_checked,
+            self.refusal_pages_checked,
+            self.active_refusals_checked,
             self.reserved_acts_listed,
             self.mcp_default_tools,
             self.mcp_max_cluster_tools,
@@ -381,6 +386,7 @@ pub fn check_gate_parity_dc_01(
     //    envelope verification (always runs in full on every passing repo; skipped only after a
     //    deterministic drift/budget finding is already recorded).
     let mut dual_run_byte_identical = true;
+    let mut refusal_coverage = (0, 0);
     if findings.is_empty() {
         let (gen_b, _) = regenerate_all_via_fdcare(
             &fdcare_bin,
@@ -402,25 +408,34 @@ pub fn check_gate_parity_dc_01(
             });
         }
 
-        for topic in ROBOT_DOCS_TOPICS {
-            let (code, stdout, stderr) =
-                run_fdcare(&fdcare_bin, &reg_dir, &["robot-docs", topic, "--json"]);
-            if code != 0 {
-                findings.push(ParityFinding {
-                    rule: "parity.robot_docs_json",
-                    path: format!("robot-docs/{topic}"),
-                    refusal_code: "FDCARE-REF-526",
-                    exit_code: 8,
-                    fix: "ensure every robot-docs topic exits 0 and emits sealed FMT-ENV-1 JSON",
-                    detail: format!("`fdcare robot-docs {topic} --json` exited {code}: {stderr}"),
-                });
-                continue;
+        match crate::refusals::load_repo_catalog(repo_root) {
+            Ok(catalog) => {
+                let active_names = active_rows.iter().map(|row| row.name.clone()).collect();
+                for topic in ROBOT_DOCS_TOPICS {
+                    match robot_docs::check_topic(
+                        &fdcare_bin, &reg_dir, topic, &catalog, &active_rows, &active_names,
+                    ) {
+                        Ok(counts) if topic == "refusals" => refusal_coverage = counts,
+                        Ok(_) => {}
+                        Err(detail) => findings.push(ParityFinding {
+                            rule: "parity.robot_docs_json",
+                            path: format!("robot-docs/{topic}"),
+                            refusal_code: "FDCARE-REF-526",
+                            exit_code: 8,
+                            fix: "emit the requested sealed topic and complete registry-backed pages",
+                            detail,
+                        }),
+                    }
+                }
             }
-            verify_basic_envelope_json(
-                &format!("robot-docs {topic} --json"),
-                &stdout,
-                &mut findings,
-            );
+            Err(e) => findings.push(ParityFinding {
+                rule: "parity.catalog",
+                path: e.source,
+                refusal_code: e.refusal_code,
+                exit_code: e.exit_code,
+                fix: e.fix,
+                detail: e.detail,
+            }),
         }
     }
 
@@ -438,6 +453,8 @@ pub fn check_gate_parity_dc_01(
             wired_cli_leaves: wired_ids.len(),
             goldens_checked: gen_a.len(),
             robot_docs_topics_checked: ROBOT_DOCS_TOPICS.len(),
+            refusal_pages_checked: refusal_coverage.0,
+            active_refusals_checked: refusal_coverage.1,
             reserved_acts_listed,
             mcp_default_tools,
             mcp_max_cluster_tools: mcp_max_cluster,
@@ -1261,57 +1278,6 @@ fn extract_robot_docs_topic_refs(text: &str) -> Vec<String> {
     out
 }
 
-fn verify_basic_envelope_json(label: &str, raw: &str, findings: &mut Vec<ParityFinding>) {
-    if raw.trim().len() > 32_768 {
-        findings.push(ParityFinding {
-            rule: "parity.envelope.size",
-            path: label.to_owned(),
-            refusal_code: "FDCARE-REF-526",
-            exit_code: 8,
-            fix: "paginate output so every FMT-ENV-1 envelope stays <= 32,768 bytes",
-            detail: format!("{label} exceeded 32,768 B ({} B)", raw.trim().len()),
-        });
-        return;
-    }
-    let Ok(val) = parse_json(raw.trim()) else {
-        findings.push(ParityFinding {
-            rule: "parity.envelope.parse",
-            path: label.to_owned(),
-            refusal_code: "FDCARE-REF-526",
-            exit_code: 8,
-            fix: "emit valid FMT-ENV-1 JSON",
-            detail: format!("{label} did not emit valid JSON"),
-        });
-        return;
-    };
-    let Some(obj) = val.as_object() else {
-        return;
-    };
-    let v_ok = obj.get("v").and_then(JsonValue::as_str) == Some("1.0");
-    let cert_ok = obj
-        .get("certificate")
-        .and_then(JsonValue::as_object)
-        .and_then(|c| c.get("digest"))
-        .and_then(JsonValue::as_str)
-        .is_some_and(|d| d.len() == 64);
-    let flags_ok = obj
-        .get("flags")
-        .and_then(JsonValue::as_object)
-        .is_some_and(|f| f.len() == 12 && f.values().all(|v| matches!(v, JsonValue::Bool(false))));
-    if !v_ok || !cert_ok || !flags_ok {
-        findings.push(ParityFinding {
-            rule: "parity.envelope.contract",
-            path: label.to_owned(),
-            refusal_code: "FDCARE-REF-526",
-            exit_code: 8,
-            fix: "emit sealed FMT-ENV-1 v 1.0 envelope with all 12 §S12 flags false",
-            detail: format!(
-                "{label} failed FMT-ENV-1 checks (v_ok={v_ok}, cert_ok={cert_ok}, flags_ok={flags_ok})"
-            ),
-        });
-    }
-}
-
 fn parse_verbs_registry(raw: &str) -> Result<(String, Vec<ParsedVerbRow>), Vec<ParityFinding>> {
     let doc = parse_toml(raw).map_err(|e| {
         vec![ParityFinding {
@@ -1361,9 +1327,17 @@ fn parse_verbs_registry(raw: &str) -> Result<(String, Vec<ParsedVerbRow>), Vec<P
 
     let mut rows = Vec::with_capacity(arr.len());
     for (idx, item) in arr.iter().enumerate() {
-        let Some(t) = item.as_table() else {
-            continue;
+        let invalid = |field: &str| {
+            vec![ParityFinding {
+                rule: "parity.verbs.row_fields",
+                path: format!("registries/verbs.toml#verb[{idx}]"),
+                refusal_code: "FDCARE-REF-526",
+                exit_code: 8,
+                fix: "supply explicit verb identity, status and milestone",
+                detail: format!("verb[{idx}] missing or invalid {field}"),
+            }]
         };
+        let t = item.as_table().ok_or_else(|| invalid("table"))?;
         let get_s = |k: &str| {
             t.get(k)
                 .and_then(TomlValue::as_str)
@@ -1381,8 +1355,9 @@ fn parse_verbs_registry(raw: &str) -> Result<(String, Vec<ParsedVerbRow>), Vec<P
                 })
                 .unwrap_or_default()
         };
-        let status = RowStatus::parse(&get_s("status")).unwrap_or(RowStatus::Proposed);
-        let milestone = Milestone::parse(&get_s("milestone")).unwrap_or(Milestone::M0);
+        let status = RowStatus::parse(&get_s("status")).ok_or_else(|| invalid("status"))?;
+        let milestone =
+            Milestone::parse(&get_s("milestone")).ok_or_else(|| invalid("milestone"))?;
         let mcp_tbl = t.get("mcp").and_then(TomlValue::as_table);
         let mcp_cluster = mcp_tbl
             .and_then(|m| m.get("cluster"))
@@ -1399,14 +1374,7 @@ fn parse_verbs_registry(raw: &str) -> Result<(String, Vec<ParsedVerbRow>), Vec<P
         let id = get_s("id");
         let name = get_s("name");
         if id.is_empty() || name.is_empty() {
-            return Err(vec![ParityFinding {
-                rule: "parity.verbs.row_fields",
-                path: format!("registries/verbs.toml#verb[{idx}]"),
-                refusal_code: "FDCARE-REF-526",
-                exit_code: 8,
-                fix: "populate id and name on every [[verb]] row",
-                detail: format!("verb[{idx}] missing id or name"),
-            }]);
+            return Err(invalid("id or name"));
         }
         rows.push(ParsedVerbRow {
             id,
@@ -1672,6 +1640,27 @@ mod tests {
     }
 
     #[test]
+    fn rehashed_bad_status_and_milestone_cannot_change_the_active_denominator() {
+        let raw = include_str!("../../registries/verbs.toml");
+        let (meta, rows) = raw.split_once("[[verb]]").unwrap();
+        for (key, value) in [("status", "active"), ("milestone", "M0")] {
+            let line = format!("{key} = \"{value}\"");
+            assert!(rows.contains(&line));
+            for replacement in [String::new(), format!("{key} = \"bad\"")] {
+                let changed = format!("{meta}[[verb]]{}", rows.replacen(&line, &replacement, 1));
+                let digest = canonical_digest(&parse_toml(&changed).unwrap()).to_hex();
+                let stamped = stamp_meta_digest_line(&changed, &digest).unwrap();
+                let errors = parse_verbs_registry(&stamped).unwrap_err();
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.rule == "parity.verbs.row_fields" && e.detail.contains(key))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn check_gate_parity_dc_01_passes_and_all_seven_negative_cases_fail() {
         let root = repo_root();
         let report = check_gate_parity_dc_01(&root, None, None)
@@ -1681,6 +1670,8 @@ mod tests {
         assert!(!report.fdcare_mcp_crate_present);
         assert_eq!(report.goldens_checked, 17);
         assert_eq!(report.robot_docs_topics_checked, 12);
+        assert_eq!(report.refusal_pages_checked, 12);
+        assert_eq!(report.active_refusals_checked, 360);
         assert_eq!(report.reserved_acts_listed, 41);
         assert!(report.active_m0_verbs >= 12);
         assert!(report.mcp_max_cluster_tools <= MCP_MAX_TOOLS_PER_CLUSTER);

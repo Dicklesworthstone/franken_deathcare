@@ -1015,6 +1015,8 @@ fn m0_command_scope_script() -> Script {
                 .and_then(|e| e.with_json_path("/active_m0_verbs", JsonValue::Int((inventory.active+2) as i128)))
                 .and_then(|e| e.with_json_path("/drift_count", JsonValue::Int(0)))
                 .and_then(|e| e.with_json_path("/robot_docs_topics_checked", JsonValue::Int(12)))
+                .and_then(|e| e.with_json_path("/refusal_pages_checked", JsonValue::Int(12)))
+                .and_then(|e| e.with_json_path("/active_refusals_checked", JsonValue::Int(360)))
                 .and_then(|e| e.with_json_path("/dual_run_byte_identical", JsonValue::Bool(true)))
                 .expect("parity checks")),
         Step::new("discover-active", argv("fdcare capabilities --json"),
@@ -4587,6 +4589,8 @@ pub fn cli_parity_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/dual_run_byte_identical", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/fdcare_mcp_crate_present", JsonValue::Bool(false)))
         .and_then(|e| e.with_json_path("/robot_docs_topics_checked", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/refusal_pages_checked", JsonValue::Int(12)))
+        .and_then(|e| e.with_json_path("/active_refusals_checked", JsonValue::Int(360)))
         .and_then(|e| e.with_json_path("/reserved_acts_listed", JsonValue::Int(41)))
         .and_then(|e| e.with_json_path("/goldens_checked", JsonValue::Int(17)))
         .expect("cli-parity gate expectation");
