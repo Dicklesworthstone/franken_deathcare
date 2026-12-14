@@ -15,6 +15,7 @@ mod importer;
 mod native;
 mod statcan;
 pub mod reliability;
+pub mod release;
 
 pub use importer::{
     DemandArchive, DemandCellKey, DemandCount, DemandError, DemandSeries, DemandSeriesRequest,

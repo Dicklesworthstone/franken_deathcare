@@ -220,6 +220,45 @@
     (exit 7). Other refusals use exit 3. Synthetic fixtures cover the 7/8/20-count
     CI examples, the exact 160% boundary, edition changes and separate infant rules.
     The aggregate capture profile gains no inferred rate or reliability metadata.
+- **Bounded complementary count views (`fdcare-world::demand::release`, BD-045):**
+  `CountReleasePlan` freezes an explicit source/basis/measure context, a complete
+  declared support universe, source-total/member relationships and an explicit
+  requested release mask. `CountReleaseHistory` previews a `ReleaseBatch` and retains
+  only a `CheckedCountRelease` bound to that exact plan and prior history.
+  Source cells, vintage-specific edition rules and rights stay immutable.
+  - The complete frozen mask is proved against all retained views through the S0
+    back-solve proof in one pass. Requested counts must be original released
+    observations above nine; source counts from zero through nine remain withheld.
+    An unsafe requested mask refuses the entire preview without a fallback mask.
+    No count or coarser total is synthesized. This avoids revealing failed numeric
+    candidate tests through a changing output pattern.
+  - Nonselected rows use a common protection marker and carry no source-cell hash
+    or reliability tag that could reveal a hidden count or distinguish source zero
+    from other protected values. Original evidence stays internal. Proof constraints
+    retain the known lower bound of ten for original larger released counts, so a
+    hidden neighbour cannot be treated as a possible small count to pass the proof.
+  - Every declared total/member equality remains in the proof even when the total
+    itself is withheld, preventing overlapping totals from reconstructing it.
+    Per-vintage proof auxiliaries are private mathematical terms and never output
+    rows. Original source totals are checked against their supplied members before
+    selection; withholding a neighbour cannot conceal a source contradiction.
+  - A numeric rate is copied only from its original validated source record, when
+    its supporting count is in the same selected view and both the source-edition
+    reliability rule and separate program floor pass. A withheld count never
+    carries a numeric rate. Source confidence limits are retained, never fitted.
+  - The history binds all source cells, exact rules, rights, support and vintage
+    declarations. Preview does not mutate it; stale previews and changed plans
+    refuse atomically. The bounded profile admits at most 32 support keys,
+    8 declared margins and 8 retained vintages, with at most 128 conservatively
+    counted proof variables including auxiliary terms. Exhaustion fails closed.
+  - `ReleaseProofStatus::DeclaredHistoryChecked` describes only the supplied
+    complete declared relationships and history. This pure projection does not
+    authenticate the source crossing, discover omitted auxiliary knowledge,
+    register a public release view, authorize export or complete a public gate.
+    The caller must fix the requested mask independently of hidden numeric values,
+    retain the complete actual disclosure history and pass ordinary rights/export
+    checks before using rows outside the model. Refusals, retained evidence and
+    internal computation identities are not public projection payloads.
 - **Implemented M0 module (`fdcare-world::binding`, BD-057):**
   - `WorldSelector`, `WorldDescriptor`, `WorldCatalog`, `BindingSource`, `BoundWorld`, `SessionBinding`,
     `WorldOperation`, `WorldBindingError`, `require_bound`, and `check_world_operation`.
