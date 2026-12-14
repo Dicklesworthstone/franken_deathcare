@@ -43,6 +43,7 @@ mod demand_statcan_source;
 mod demand_tape_inspect;
 mod demand_tape_read;
 mod doctor;
+mod firewall_read;
 mod forecast_queries;
 mod forecast_read;
 mod forecast_register;
@@ -126,8 +127,10 @@ impl CliEnv {
         // Only absence selects Tape. A non-Unicode selector is an explicit
         // invalid archive, just like the empty path. Never lossily convert it
         // into a different, potentially readable pathname.
-        if let Some(raw) = lookup("FDCARE_DEMAND_CONFIG") {
-            vars.insert("FDCARE_DEMAND_CONFIG".to_owned(), raw.into_string().unwrap_or_default());
+        for selector in ["FDCARE_DEMAND_CONFIG", "FDCARE_REGISTRIES_DIR"] {
+            if let Some(raw) = lookup(selector) {
+                vars.insert(selector.to_owned(), raw.into_string().unwrap_or_default());
+            }
         }
         for key in ANCHOR_CREDENTIAL_ENV_VARS.iter().copied().chain([
             "FDCARE_ANCHOR_REMOTE",
@@ -144,7 +147,6 @@ impl CliEnv {
             "FDCARE_WORLD",
             "FDCARE_WORLD_CATALOG",
             "FDCARE_SESSION",
-            "FDCARE_REGISTRIES_DIR",
             "FDCARE_SEALER_SOCKET",
             "SSH_AUTH_SOCK",
             "USER",
@@ -307,9 +309,10 @@ const LAW_VALUE_FLAGS: [&str; 6] = [
 ];
 /// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
 /// and the source-status, capacity, atlas, demand and rights reads (BD-059/BD-228/BD-306/BD-307).
-const READ_VALUE_FLAGS: [&str; 15] = [
+const READ_VALUE_FLAGS: [&str; 18] = [
     "--site", "--from", "--to", "--card", "--class", "--state", "--attr", "--access",
     "--geo", "--since", "--artifact", "--sink", "--kind", "--basis", "--domain",
+    "--attribute", "--matrix", "--out",
 ];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
@@ -1048,7 +1051,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-ledger-verify" | "verb-cas-get" | "verb-cas-verify"
         | "verb-cert-show" | "verb-replay" => Some(ledger_read::handle),
         "verb-key-show" => Some(key_read::handle),
-        "verb-atlas-gaps" => Some(atlas_read::handle),
+        "verb-atlas-gaps" | "verb-data-gaps" => Some(atlas_read::handle),
         "verb-atlas-node-show" | "verb-atlas-search" => Some(atlas_nodes::handle),
         "verb-demand-revisions" => Some(demand_read::handle),
         "verb-demand-lanes" | "verb-demand-vintage-list" | "verb-demand-show" => {
@@ -1056,6 +1059,9 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         }
         "verb-data-rights-show" => Some(rights_read::handle),
         "verb-data-status" => Some(data_status::handle),
+        "verb-data-verify-firewall" => Some(|row, rest, parsed, regs, env, _| {
+            firewall_read::execute(row, rest, parsed, env, regs)
+        }),
         "verb-refclass-list" | "verb-units-cards" | "verb-units-dialect-show"
         | "verb-calendar-show" | "verb-clock-explain" | "verb-verify" => {
             Some(reference_read::handle)

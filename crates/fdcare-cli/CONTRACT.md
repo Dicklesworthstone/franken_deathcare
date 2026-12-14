@@ -1443,3 +1443,51 @@ refusals, including Real closure 325. The separate missing-input golden covers
 refusal format only; the process fixtures exercise real ledger/CAS inputs and the
 binary. This source-status read does not complete BD-059's public-reproduction or
 externally blocked source-acquisition work, and establishes no release authority.
+
+
+## Authenticated data gaps and firewall diagnostics (BD-059, GATE-DATA-01)
+
+`fdcare data gaps [--geo GEO] [--attribute ATTRIBUTE] [--limit N] [--cursor TOKEN] --json`
+uses the same provisioned, authenticated atlas input as `atlas gaps`. It accepts
+`Unknown` geography explicitly, preserves all nine knowledge states and exact
+numerator/denominator pairs, and never converts missing, suppressed or inaccessible
+observations into zero. The response under `data.sources` identifies its
+`AuthenticatedAtlasCensus` profile, catalog and selection digests, filters and
+knowledge coverage. Coverage describes the supplied atlas; it is not a claim that
+all national sources or sites have been observed. Access state remains distinct
+from knowledge state, and source freshness is not inferred from a successful read.
+
+Both gap commands authenticate the complete atlas before selecting a page. Source
+capture, claim availability/recording, and ledger commit times including their clock
+uncertainty must fit the retained observation time. Continuations bind the original
+observation time, page offset, world, tenant, query and authenticated source/anchor
+identities. Changed or cross-command cursors refuse instead of silently restarting
+or skipping rows. The shared response remains bounded by the FMT-ENV-1 byte limit.
+These are read-only operations; the CLI tests compare the source partition before
+and after queries.
+
+`fdcare data verify-firewall --matrix full|arm-a|arm-b|arm-c|arm-d [--out FILE] --json`
+runs the existing core guard evaluators against digest-verified policy registries.
+The full selection executes 224 lane/sink cases, 384 terms cases, 47 weakening
+mutants and nine lineage/terms cases, together with the evaluators' positive
+controls. An explicit invalid or empty `FDCARE_REGISTRIES_DIR` refuses instead of
+selecting embedded policy. Matrix coverage, expected registered refusal codes and
+distribution identities are checked before evaluation.
+
+The sealed `data.firewall` result distinguishes `selected_checks_passed` from
+`full_matrix_passed`, reports per-arm counts and registry digests, and always keeps
+`ratified_gate_record=false`. A selected-arm success cannot claim the full matrix.
+An observed safety escape uses the expected registered safety refusal and exit 7;
+false denials or other expectation disagreements use 236/exit 8. A successful
+local run supplies diagnostic evidence, not an independently ratified gate record.
+Normal bound-world admission still applies.
+
+Optional JSONL diagnostics contain bounded case identities and verdicts, with no
+source payloads. Choose a fresh file in a stable directory controlled by the
+operator. The writer rejects symlinks, existing destinations and protected source
+or registry directories; it synchronizes a private staging file and publishes by
+an atomic no-clobber hard link, verifying file identity and bounding staging-name
+retries. It refuses publication failures rather than reporting an unwritten file
+as successful. The path checks are not a sandbox for an adversary concurrently
+controlling the parent directory. Tests cover real evaluator counts, selected-arm
+scope, corrupt registries, false denials, existing paths and symlink destinations.

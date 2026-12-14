@@ -16,7 +16,7 @@ harness. The filed [M0 bundle](evidence/M0.toml) records four historical claims,
 v0 demonstration. Run `xtask evidence-m0` to check whether the bundle still matches the checkout. A valid
 partial bundle can still have open exit criteria.
 
-The 55 active CLI commands cover **53 of the 66 commands in §39.2**. The other two active commands are
+The 57 active CLI commands cover **55 of the 66 commands in §39.2**. The other two active commands are
 `completions` and `key show`. Use `xtask check-allowlist --json` for the current counts and add
 `--strict-m0-commands` to list each missing or proposed command with its owning bead. The strict check
 refuses incomplete coverage with code 524. Operator-only proposals such as `ledger anchor` and
@@ -35,7 +35,7 @@ refuses incomplete coverage with code 524. Operator-only proposals such as `ledg
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
 | [`crates/fdcare-gym/`](crates/fdcare-gym/) | Sim scoring domain, exploit-resistance scaffolding, scorecards (`GATE-SCORE-01`) |
-| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (55 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, atlas discovery/inspection/gaps, demand discovery/counts/revisions, source status and rights inspection |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (57 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, atlas discovery/inspection/gaps, demand discovery/counts/revisions, source status, rights and gap inspection, executable firewall diagnostics |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
 | [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |

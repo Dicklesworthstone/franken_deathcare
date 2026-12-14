@@ -567,6 +567,7 @@ pub fn build_m0_seed_verb_envelopes(
     // Keep the anchor empty and emit no census counts or invented crossing/ledger digests.
     for (verb, locator, rule) in [
         ("atlas gaps", "gaps", "INV-ATLAS-1-4-11"),
+        ("data gaps", "gaps", "INV-ATLAS-1-4-11"),
         ("atlas node show", "atlas node show", "INV-ATLAS-1-2-4-11;INV-TIME-2"),
         ("atlas search", "atlas search", "INV-ATLAS-1-2-4-11;INV-TIME-2"),
     ] {
@@ -657,6 +658,10 @@ pub fn build_m0_seed_verb_envelopes(
         (
             "data status", "status", "INV-TAPE-1;INV-TIME-2;ADR-DATA-06;INV-DATA-9",
             "an authenticated source-status input is unavailable",
+        ),
+        (
+            "data verify-firewall", "verify-firewall", "GATE-DATA-01;INV-DATA-9",
+            "the supplied firewall registry does not match its digest",
         ),
     ] {
         let missing_capture = catalog

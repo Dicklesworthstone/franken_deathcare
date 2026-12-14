@@ -1,4 +1,4 @@
-fdcare (M0 CLI surface; verbs_digest=9c6edb95b6c4)
+fdcare (M0 CLI surface; verbs_digest=93bb48340784)
 
 USAGE:
   fdcare <verb> [args...] [--json] [--world <id>] [-h|--help]
@@ -21,6 +21,7 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   next             List top runnable agent moves in priority order.
   world show       Show the selected world, binding source, data digest, and lane.
   data status      Inspect authenticated source captures, original-release freshness and rights for the seven retained tape lanes at one closed ledger anchor.
+  data gaps        Inspect knowledge and access gaps in a provisioned authenticated atlas without imputing missing values.
   data rights show Inspect authenticated retained capture rights, provenance and destination label checks.
   tape show        Display vintage tape captures for a forecast lane.
   tape status      Check vintage tape freshness and paused-source state.
@@ -60,6 +61,7 @@ ACTIVE VERBS (generated from registries/verbs.toml):
   replay           Re-run a stored replay certificate at its anchor; match, or 236 naming the kernels and class.
   clock explain    Explain a registered legal clock from a start time: the elapsed and wall-clock deadlines and which one binds.
   verify           Verify an FMT-EVIDBUNDLE-1 evidence bundle offline: every listed digest is recomputed from the bytes it names.
+  data verify-firewall Execute the data firewall lane, terms, weakening and lineage checks with bounded results and optional local diagnostics.
 
 GLOBAL OPTIONS:
   --json            Emit sealed FMT-ENV-1 JSON envelope

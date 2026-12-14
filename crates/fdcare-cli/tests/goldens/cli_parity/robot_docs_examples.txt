@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=55 verbs_digest=9c6edb95b6c4105eb1d88625d355a2b0b43a264f2c62949b82ee21d0a25bb149)
+fdcare robot-docs examples (active_verbs=57 verbs_digest=93bb48340784dc3178db183e7c681ba7a01ac293f1d79962d6f504d881cc858a)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -60,6 +60,11 @@ fdcare robot-docs examples (active_verbs=55 verbs_digest=9c6edb95b6c4105eb1d8862
   $ fdcare data status --source cdc-wonder-1.02 --json
   $ fdcare data status --domain Unknown --limit 2 --json
   avoid: treating a capture missing from this ledger anchor as global source absence; treating a recaptured old release as fresh source data; mixing ledger captures with separately configured demand archives
+[data gaps] Inspect knowledge and access gaps in a provisioned authenticated atlas without imputing missing values.
+  $ fdcare data gaps --json
+  $ fdcare data gaps --geo US-TX --attribute capacity --json
+  $ fdcare data gaps --geo Unknown --limit 20 --json
+  avoid: treating the selected atlas snapshot as national coverage; treating missing attributes as zero
 [data rights show] Inspect authenticated retained capture rights, provenance and destination label checks.
   $ fdcare data rights show --artifact <tape-entry-id> --json
   $ fdcare data rights show --artifact <tape-entry-id> --sink agent_context --json
@@ -206,3 +211,8 @@ fdcare robot-docs examples (active_verbs=55 verbs_digest=9c6edb95b6c4105eb1d8862
   $ fdcare verify <bundle> --json
   $ fdcare verify evidence/M0.toml --json
   avoid: verifying a bundle outside its <root>/evidence/ directory; listed paths resolve against <root>
+[data verify-firewall] Execute the data firewall lane, terms, weakening and lineage checks with bounded results and optional local diagnostics.
+  $ fdcare data verify-firewall --matrix full --json
+  $ fdcare data verify-firewall --matrix arm-b --json
+  $ fdcare data verify-firewall --matrix full --out firewall.jsonl --json
+  avoid: treating one selected arm as full firewall coverage; using an existing diagnostic output path

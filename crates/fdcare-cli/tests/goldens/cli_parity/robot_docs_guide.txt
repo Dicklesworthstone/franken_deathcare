@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=9c6edb95b6c4 refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=93bb48340784 refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
@@ -6,7 +6,7 @@ HARD RULES:
   - Every --json output is a sealed FMT-ENV-1 envelope (12 §S12 flags false).
   - Never exit 1; non-TTY never prompts, pages, or emits ANSI color.
 
-ACTIVE VERBS (55, generated from registries/verbs.toml):
+ACTIVE VERBS (57, generated from registries/verbs.toml):
   doctor           Inspect substrate, anchor separation, and changes to pinned law sources.
   capabilities     List active milestone verbs, limits, flags, exits, and reachable refusals.
   robot-docs       Render the 12 deterministic robot-docs topics generated from registries.
@@ -23,6 +23,7 @@ ACTIVE VERBS (55, generated from registries/verbs.toml):
   next             List top runnable agent moves in priority order.
   world show       Show the selected world, binding source, data digest, and lane.
   data status      Inspect authenticated source captures, original-release freshness and rights for the seven retained tape lanes at one closed ledger anchor.
+  data gaps        Inspect knowledge and access gaps in a provisioned authenticated atlas without imputing missing values.
   data rights show Inspect authenticated retained capture rights, provenance and destination label checks.
   tape show        Display vintage tape captures for a forecast lane.
   tape status      Check vintage tape freshness and paused-source state.
@@ -62,6 +63,7 @@ ACTIVE VERBS (55, generated from registries/verbs.toml):
   replay           Re-run a stored replay certificate at its anchor; match, or 236 naming the kernels and class.
   clock explain    Explain a registered legal clock from a start time: the elapsed and wall-clock deadlines and which one binds.
   verify           Verify an FMT-EVIDBUNDLE-1 evidence bundle offline: every listed digest is recomputed from the bytes it names.
+  data verify-firewall Execute the data firewall lane, terms, weakening and lineage checks with bounded results and optional local diagnostics.
 
 ROBOT-DOCS TOPICS (12): guide, schema, exit-codes, refusals, lexicon, interlocks, flags, autonomy, reserved-acts, worlds, degraded, examples
 EXIT CODES: 0 ok | 2 usage (346) | 3 input | 4 partial | 5 temp | 6 stale | 7 policy/safety | 8 verify/allowlist | 9 unknown-effect (reconcile)
