@@ -686,6 +686,47 @@ symlinks, and CLI replacement/duplicate-flag refusals. They do not provide the
 actual FY2025/9M-2026 filing corpus, binary admission, a publisher witness, or a
 `GATE-PUB-01` completion record.
 
+## Pinned SEC corpus extraction coverage (BD-040)
+
+`edgar-corpus --root DIR --recipe PATH --recipe-digest BLAKE3` compares a
+complete, independently pinned list of expected filing cells with the output of
+retained SEC reproduction bundles. It is read-only. The corpus recipe uses schema
+`fdcare.edgar-corpus/1` and exact fields `schema`, `id`, `bundles`, and
+`expected`. Each expected row pins an id, bundle digest, cell id, document BLAKE3,
+byte start/end, cell/context/extraction digests, exact decimal value, unit, support,
+period start/end, and comparable-base year. Unknown fields, duplicate identifiers,
+repeated bundle/cell references, or repeated declared document ranges refuse.
+
+Every listed bundle is authenticated and replayed before any comparison, including
+bundles that supply no expected row. Replayed cells are checked against their typed
+values and authenticated report metadata. Duplicate original document/byte-range
+aliases across selected bundles also refuse, so a different capture or dishonest
+expected range cannot inflate coverage. Same-source terms pins and terms status
+must agree (260).
+
+The denominator is the complete expected list. Missing cells stay missing; unequal
+value, precision, dates, units, support, base, ranges, or hashes are reported as
+mismatches with all differing fields. Unexpected cells are listed separately and
+never increase the matched count. Coverage uses exact integer arithmetic
+`matched * 100 >= expected * 95`. Any missing or mismatching cell returns exit 4,
+including a 95%-or-higher result; stale or explicitly conflicted source reports
+also preserve exit 4. An exact current, unconflicted match returns exit 0.
+
+The output preserves every source report's header, identity/check records and
+conflicted residuals, including its original observation and capture clocks.
+Source rights are joined across every authenticated bundle. The derivation lineage
+binds the corpus recipe as both an input and a selection, every replayed bundle,
+and the corpus reader's source fingerprint. Raw filing HTML and cell/context text
+are not copied into the coverage result. Refusals leave CLI stdout empty; the
+complete output is constructed before it is written.
+
+The bounded profile admits at most 32 bundles, 1,024 expected cells, a 1 MiB recipe,
+128 MiB of combined replay reports, 32 KiB source headers, and 16 MiB output.
+The existing reproduction reader and archive format remain byte-identical. This
+command provides extraction coverage evidence; it does not grant binary admission,
+supply the actual SCI filing corpus, or complete a publisher witness or
+`GATE-PUB-01`.
+
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`, `closures/ingest/rust-toolchain.toml`).

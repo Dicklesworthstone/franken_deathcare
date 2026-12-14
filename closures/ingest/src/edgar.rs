@@ -8,6 +8,7 @@
 //! Companyconcept facts do not establish EX-99.1 precision or comparable bases.
 
 pub mod archive;
+pub mod corpus;
 pub mod reproduce;
 
 use std::collections::{BTreeMap, BTreeSet};

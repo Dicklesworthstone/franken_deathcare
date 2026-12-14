@@ -14,6 +14,8 @@
 //! - `edgar-retain --root DIR --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD`
 //!   (retain complete original inputs and the reproduced report under one immutable bundle digest)
 //! - `edgar-replay --root DIR --bundle BLAKE3` (replay the original inputs and observation date)
+//! - `edgar-corpus --root DIR --recipe PATH --recipe-digest BLAKE3`
+//!   (compare a complete pinned expected-cell corpus against retained filing bundles)
 //! - `sqlite-index --db <path>`
 //! - `statcan-read --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]`
 //! - `wonder-read --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt`
@@ -179,6 +181,7 @@ fn print_usage() {
            edgar-reproduce   --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD\n\
            edgar-retain      --root DIR --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD\n\
            edgar-replay      --root DIR --bundle BLAKE3\n\
+           edgar-corpus      --root DIR --recipe PATH --recipe-digest BLAKE3\n\
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
            statcan-snapshot  --root DIR --sources REGISTRY --metadata WDS.json --data TABLE.csv --terms TERMS.txt --pop-vintage VINTAGE --terms-confirmed --pii-stripped\n\
@@ -408,6 +411,54 @@ fn run_edgar_replay(args: &[String]) -> i32 {
     }
 }
 
+fn run_edgar_corpus(args: &[String]) -> i32 {
+    const USAGE: &str =
+        "usage: fdcare-ingest edgar-corpus --root DIR --recipe PATH --recipe-digest BLAKE3";
+    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        eprintln!("{USAGE}");
+        return 0;
+    }
+    let Some(options) =
+        edgar_archive_options(args, &["--root", "--recipe", "--recipe-digest"])
+    else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let result = (|| {
+        let pin = edgar_archive_digest(options["--recipe-digest"])?;
+        let recipe = read_bounded(
+            Path::new(options["--recipe"]),
+            fdcare_ingest::edgar::corpus::MAX_RECIPE_BYTES,
+        )
+        .map_err(|_| {
+            SnapshotRefusal::manifest_corrupt(None, "cannot read a bounded corpus recipe")
+        })?;
+        fdcare_ingest::edgar::corpus::reproduce_corpus(
+            Path::new(options["--root"]),
+            &recipe,
+            pin,
+        )
+    })();
+    match result {
+        Ok(report) => {
+            let output = report.to_jsonl();
+            if std::io::stdout()
+                .lock()
+                .write_all(output.as_bytes())
+                .is_err()
+            {
+                eprintln!("cannot write corpus reproduction output");
+                return 5;
+            }
+            report.exit_code()
+        }
+        Err(refusal) => {
+            eprintln!("{}", refusal.to_json_line());
+            refusal.exit_code
+        }
+    }
+}
+
 fn run(args: &[String]) -> i32 {
     let Some(cmd) = args.first().map(String::as_str) else {
         print_usage();
@@ -425,6 +476,7 @@ fn run(args: &[String]) -> i32 {
         "edgar-reproduce" => run_edgar_reproduce(rest),
         "edgar-retain" => run_edgar_retain(rest),
         "edgar-replay" => run_edgar_replay(rest),
+        "edgar-corpus" => run_edgar_corpus(rest),
         "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
         "statcan-snapshot" => fdcare_ingest::statcan_capture::run_snapshot_cli(rest),
         "statcan-replay" => fdcare_ingest::statcan_capture::run_replay_cli(rest),
