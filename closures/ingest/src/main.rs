@@ -11,6 +11,9 @@
 //! - `edgar-read --manifest PATH --data PATH --as-of YYYY-MM-DD` (retained SEC companyconcept USD facts)
 //! - `edgar-reproduce --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD`
 //!   (exact identities from pinned retained filing cells; no capture or witness)
+//! - `edgar-retain --root DIR --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD`
+//!   (retain complete original inputs and the reproduced report under one immutable bundle digest)
+//! - `edgar-replay --root DIR --bundle BLAKE3` (replay the original inputs and observation date)
 //! - `sqlite-index --db <path>`
 //! - `statcan-read --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]`
 //! - `wonder-read --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt`
@@ -174,6 +177,8 @@ fn print_usage() {
            check-fault       tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]\n\
            edgar-read        --manifest PATH --data PATH --as-of YYYY-MM-DD\n\
            edgar-reproduce   --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD\n\
+           edgar-retain      --root DIR --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD\n\
+           edgar-replay      --root DIR --bundle BLAKE3\n\
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
            statcan-snapshot  --root DIR --sources REGISTRY --metadata WDS.json --data TABLE.csv --terms TERMS.txt --pop-vintage VINTAGE --terms-confirmed --pii-stripped\n\
@@ -294,6 +299,115 @@ fn run_edgar_reproduce(args: &[String]) -> i32 {
     }
 }
 
+/// Required value flags must each occur exactly once, with no extra arguments.
+fn edgar_archive_options<'a>(
+    args: &'a [String],
+    flags: &[&str],
+) -> Option<BTreeMap<&'a str, &'a str>> {
+    if args.len() != flags.len() * 2 {
+        return None;
+    }
+    let mut options = BTreeMap::new();
+    for pair in args.chunks_exact(2) {
+        if !flags.contains(&pair[0].as_str()) || pair[1].is_empty()
+            || pair[1].starts_with("--")
+            || options.insert(pair[0].as_str(), pair[1].as_str()).is_some()
+        {
+            return None;
+        }
+    }
+    Some(options)
+}
+
+fn edgar_archive_digest(raw: &str) -> Result<Digest32, SnapshotRefusal> {
+    let pin = Digest32::from_hex(raw).map_err(|_| SnapshotRefusal::manifest_corrupt(
+        None, "an archive pin requires a canonical BLAKE3 digest",
+    ))?;
+    if pin.to_hex() != raw {
+        return Err(SnapshotRefusal::manifest_corrupt(
+            None, "an archive pin requires lowercase hexadecimal",
+        ));
+    }
+    Ok(pin)
+}
+
+fn run_edgar_retain(args: &[String]) -> i32 {
+    use fdcare_ingest::edgar::archive::{ReproductionInputs, retain_reproduction};
+    use fdcare_ingest::edgar::reproduce::{MAX_FILING_BYTES, MAX_RECIPE_BYTES};
+    use fdcare_ingest::edgar::MAX_MANIFEST_BYTES;
+
+    const USAGE: &str = "usage: fdcare-ingest edgar-retain --root DIR --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD";
+    const FLAGS: [&str; 7] = [
+        "--root", "--manifest", "--data", "--terms", "--recipe", "--recipe-digest", "--as-of",
+    ];
+    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        eprintln!("{USAGE}");
+        return 0;
+    }
+    let Some(options) = edgar_archive_options(args, &FLAGS) else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let result = (|| {
+        let expected_recipe_digest = edgar_archive_digest(options["--recipe-digest"])?;
+        let as_of = parse_civil_date_iso(options["--as-of"], None)?;
+        let read = |flag: &str, limit| read_bounded(Path::new(options[flag]), limit)
+            .map_err(|_| SnapshotRefusal::manifest_corrupt(
+                None, "cannot read a bounded reproduction input",
+            ));
+        let manifest = read("--manifest", MAX_MANIFEST_BYTES)?;
+        let filing = read("--data", MAX_FILING_BYTES)?;
+        let terms = read("--terms", MAX_TERMS_BYTES)?;
+        let recipe = read("--recipe", MAX_RECIPE_BYTES)?;
+        retain_reproduction(Path::new(options["--root"]), ReproductionInputs {
+            manifest: &manifest, filing: &filing, terms: &terms, recipe: &recipe,
+            expected_recipe_digest, as_of,
+        })
+    })();
+    match result {
+        Ok(receipt) => {
+            let line = format!("{}\n", receipt.to_json_line());
+            if std::io::stdout().lock().write_all(line.as_bytes()).is_err() {
+                eprintln!("cannot write reproduction retention receipt");
+                return 5;
+            }
+            receipt.exit_code
+        }
+        Err(refusal) => {
+            eprintln!("{}", refusal.to_json_line());
+            refusal.exit_code
+        }
+    }
+}
+
+fn run_edgar_replay(args: &[String]) -> i32 {
+    const USAGE: &str = "usage: fdcare-ingest edgar-replay --root DIR --bundle BLAKE3";
+    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        eprintln!("{USAGE}");
+        return 0;
+    }
+    let Some(options) = edgar_archive_options(args, &["--root", "--bundle"]) else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let result = edgar_archive_digest(options["--bundle"]).and_then(|pin| {
+        fdcare_ingest::edgar::archive::replay_reproduction(Path::new(options["--root"]), pin)
+    });
+    match result {
+        Ok(report) => {
+            if std::io::stdout().lock().write_all(report.to_jsonl().as_bytes()).is_err() {
+                eprintln!("cannot write reproduction output");
+                return 5;
+            }
+            report.exit_code()
+        }
+        Err(refusal) => {
+            eprintln!("{}", refusal.to_json_line());
+            refusal.exit_code
+        }
+    }
+}
+
 fn run(args: &[String]) -> i32 {
     let Some(cmd) = args.first().map(String::as_str) else {
         print_usage();
@@ -309,6 +423,8 @@ fn run(args: &[String]) -> i32 {
         "law-snapshot" => fdcare_ingest::law_source::run_cli(rest),
         "edgar-read" => fdcare_ingest::edgar::run_cli(rest),
         "edgar-reproduce" => run_edgar_reproduce(rest),
+        "edgar-retain" => run_edgar_retain(rest),
+        "edgar-replay" => run_edgar_replay(rest),
         "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
         "statcan-snapshot" => fdcare_ingest::statcan_capture::run_snapshot_cli(rest),
         "statcan-replay" => fdcare_ingest::statcan_capture::run_replay_cli(rest),

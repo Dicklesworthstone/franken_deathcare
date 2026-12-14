@@ -633,6 +633,59 @@ The output explicitly marks these limits and never claims `GATE-PUB-01` passed. 
 fragments and exercise the real API and executable; they do not supply the still-required actual FY2025 or
 9M-2026 pinned-cell corpus. This command performs no capture, ledger write, publication or repair.
 
+## Durable SEC reproduction retention and exact replay (BD-006/BD-040)
+
+```bash
+fdcare-ingest edgar-retain --root /absolute/path/to/sec-archive \
+  --manifest SOURCE_MANIFEST.jsonl --data FILING.htm --terms TERMS.txt \
+  --recipe RECIPE.json --recipe-digest "$RECIPE_DIGEST" --as-of YYYY-MM-DD
+fdcare-ingest edgar-replay --root /absolute/path/to/sec-archive --bundle "$BUNDLE_DIGEST"
+```
+
+`edgar-retain` runs the pinned filing-cell reproduction above before publishing
+anything. Its receipt identifies a durable bundle containing the exact original
+manifest, filing, terms, independently pinned recipe, and complete reproduced
+JSONL report. The bundle is a fixed five-input `FMT-LINEAGE-1` profile, with roles
+Selection, ValueSource, Selection, Selection, and Rendering in that order,
+transform `fdcare:edgar-retained-reproduction:v1\0`, and `NotDerived` class. The
+returned `bundle_digest` addresses its canonical bytes, not a newly captured
+filing or a source-admission record. Source-manifest bytes and acquisition clocks
+remain unchanged.
+
+All six objects use the existing immutable BLAKE3 CAS. The existing store admission
+lock serializes retention; all preexisting targets authenticate before new objects
+are published. Dependencies are synchronized before the root is published last.
+An interrupted retention can leave unreferenced dependencies; an exact retry
+reuses them without overwriting objects. Existing corrupt objects refuse. The
+root must be an absolute, non-root path without parent traversal or symlinks;
+its ancestors must be stable, operator-controlled directories. Archive objects
+and directories must not be writable by other users. These checks do not claim
+an adversarial filesystem sandbox.
+
+`edgar-replay` is read-only and accepts only the archive root and independently
+retained bundle digest. It authenticates every object's bytes and the exact
+lineage profile, checks the retained reader version and source fingerprint, and
+recovers the original `as_of` date from the pinned report. It reruns the source
+reader using only those retained inputs and requires byte-for-byte agreement with
+the entire original report before returning output. Replacement recipes, dates,
+or source files cannot be passed to replay. A missing root or object refuses 250
+without creating it; a content-address mismatch refuses 235; malformed profiles,
+unsafe paths, or oversized objects refuse 251; reader or report divergence refuses
+236. Refusals leave CLI stdout empty.
+
+The original manifest/filing/terms/recipe limits still apply. Complete retained
+reports are bounded to 64 MiB, lineage roots to 512 bytes, and report headers to
+32 KiB. Retention and replay preserve exit 4 for stale sources or explicit
+conflicted residuals, and exit 0 for otherwise successful reproduction. The
+library exposes `edgar::archive::{retain_reproduction, replay_reproduction,
+ReproductionInputs, RetentionReceipt}`. Twelve synthetic integration/process
+cases and two unit cases cover complete retention, exact and idempotent replay,
+every dependency's integrity, interrupted publication, corrupted targets,
+coherently rehashed report/profile changes, source clocks, conflicts, rounding,
+symlinks, and CLI replacement/duplicate-flag refusals. They do not provide the
+actual FY2025/9M-2026 filing corpus, binary admission, a publisher witness, or a
+`GATE-PUB-01` completion record.
+
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`, `closures/ingest/rust-toolchain.toml`).
