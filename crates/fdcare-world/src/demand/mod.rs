@@ -11,6 +11,7 @@
 //! never silently interpreted as an age, sex or calendar field.
 
 pub mod chain_ladder;
+pub mod revision;
 mod importer;
 mod native;
 mod statcan;

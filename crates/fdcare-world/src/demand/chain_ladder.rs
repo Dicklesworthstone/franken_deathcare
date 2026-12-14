@@ -33,7 +33,7 @@ pub struct ChainLadderError {
 }
 
 impl ChainLadderError {
-    const fn new(code: u16, reason: &'static str) -> Self {
+    pub(super) const fn new(code: u16, reason: &'static str) -> Self {
         Self { code, reason }
     }
 
@@ -140,6 +140,39 @@ pub struct ChainLadder {
 /// retains and applies source-specific suppression and release rules; this
 /// kernel accepts general count cells and does not authorize publication.
 pub fn fit_additions_baseline(rows: &[TriangleRow]) -> Result<ChainLadder, ChainLadderError> {
+    let PreparedTriangle {
+        lag_count,
+        ordered,
+        factors,
+    } = prepare_triangle(rows)?;
+    let projections = ordered
+        .into_iter()
+        .map(|row| {
+            Ok(RowProjection {
+                cell: row.cell.clone(),
+                projection: project_row(row, &factors)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ChainLadderError>>()?;
+    Ok(ChainLadder {
+        lag_count,
+        factors,
+        rows: projections,
+    })
+}
+
+/// Shared validation and adjacent-pair statistics. Projection is deliberately
+/// separate: an additions-only product can overflow even when the revision
+/// model's bounded removals keep every projected count representable.
+pub(super) struct PreparedTriangle<'a> {
+    pub lag_count: usize,
+    pub ordered: Vec<&'a TriangleRow>,
+    pub factors: Vec<DevelopmentFactor>,
+}
+
+pub(super) fn prepare_triangle(
+    rows: &[TriangleRow],
+) -> Result<PreparedTriangle<'_>, ChainLadderError> {
     let lag_count = validate_input(rows)?;
     let mut ordered: Vec<_> = rows.iter().collect();
     ordered.sort_unstable_by(|left, right| left.cell.cmp(&right.cell));
@@ -189,19 +222,10 @@ pub fn fit_additions_baseline(rows: &[TriangleRow]) -> Result<ChainLadder, Chain
         factors.push(factor);
     }
 
-    let projections = ordered
-        .into_iter()
-        .map(|row| {
-            Ok(RowProjection {
-                cell: row.cell.clone(),
-                projection: project_row(row, &factors)?,
-            })
-        })
-        .collect::<Result<Vec<_>, ChainLadderError>>()?;
-    Ok(ChainLadder {
+    Ok(PreparedTriangle {
         lag_count,
+        ordered,
         factors,
-        rows: projections,
     })
 }
 
@@ -253,29 +277,9 @@ fn project_row(
     row: &TriangleRow,
     factors: &[DevelopmentFactor],
 ) -> Result<AdditionsProjection, ChainLadderError> {
-    let Some((lag, cell)) = row
-        .counts
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(lag, cell)| cell.map(|cell| (lag, cell)))
-    else {
-        return Ok(AdditionsProjection::Unavailable(
-            ProjectionUnavailable::NoObservedCell,
-        ));
-    };
-    let observed = match cell {
-        CountCell::Observed(value) => value,
-        CountCell::Suppressed { .. } => {
-            return Ok(AdditionsProjection::Unavailable(
-                ProjectionUnavailable::SuppressedLatest { lag },
-            ));
-        }
-        CountCell::MissingShutdown => {
-            return Ok(AdditionsProjection::Unavailable(
-                ProjectionUnavailable::ShutdownLatest { lag },
-            ));
-        }
+    let (lag, observed) = match latest_observed(row) {
+        Ok(observation) => observation,
+        Err(reason) => return Ok(AdditionsProjection::Unavailable(reason)),
     };
 
     // Establish estimability before multiplying: an incomplete suffix is missing
@@ -313,6 +317,29 @@ fn project_row(
         ultimate,
         additional,
     })
+}
+
+pub(super) fn latest_observed(row: &TriangleRow) -> Result<(usize, u64), ProjectionUnavailable> {
+    let Some((lag, cell)) = row
+        .counts
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(lag, cell)| cell.map(|cell| (lag, cell)))
+    else {
+        return Err(ProjectionUnavailable::NoObservedCell);
+    };
+    let observed = match cell {
+        CountCell::Observed(value) => value,
+        CountCell::Suppressed { .. } => {
+            return Err(ProjectionUnavailable::SuppressedLatest { lag });
+        }
+        CountCell::MissingShutdown => {
+            return Err(ProjectionUnavailable::ShutdownLatest { lag });
+        }
+    };
+
+    Ok((lag, observed))
 }
 
 fn checked_sum(left: u128, right: u128) -> Result<u128, ChainLadderError> {

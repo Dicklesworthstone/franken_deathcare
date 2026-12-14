@@ -99,6 +99,32 @@
     Callers must partition compatible source, basis, measure, support, exposure
     vintage and lag calendars. This pure kernel provides no release, calibration,
     witness or demand-gate claim.
+- **Exact net-revision demand baseline (`fdcare-world::demand::revision`, BD-045):**
+  `fit_revision_baseline` fits separate positive and negative net movements from
+  the same bounded, explicit-lag `TriangleRow` inputs as the additions baseline.
+  For each lag, additions per starting count are `sum(max(to-from,0))/sum(from)`;
+  removals per starting count are `sum(max(from-to,0))/sum(from)`, bounded in [0,1].
+  Every projected step retains its exact starting count, additions, removals and
+  resulting count. The result follows `C_next = C + added - removed`; counts stay
+  nonnegative without clipping, while the separately typed net change may be negative.
+  - A training revision 12-to-11 produces an additions rate of zero and a removal
+    rate of 1/12: a younger count of 24 projects to 22 with two modelled removals.
+    Mixed directions preserve both components instead of labelling a declining
+    additions factor. D.13's additions-only toy keeps its exact answers.
+  - Validation, paired-lag statistics, support ordering and typed missing,
+    suppressed and shutdown states are shared with the additions kernel. Every
+    required future lag must be estimable before projecting. The existing 723,
+    255 and 107 refusals and input bounds apply, and emitted step traces are
+    bounded by the validated triangle rectangle. Fitting does not compute an
+    additions-only projection first.
+  - The versioned algorithm `fdcare.net-revision-baseline/1` assumes historical
+    component rates transfer to the target cohort. These are minimal net splits;
+    source totals cannot identify gross additions/removals or correction causes.
+    Results are uncalibrated deterministic model quantities with no confidence
+    interval, publication authority, source-observation, witness or gate claim.
+    `RevisionBaseline::digest()` streams a canonical identity of the algorithm,
+    paired totals, rates, complete projection steps and unavailable reasons.
+    Callers must retain authenticated source identities and joined rights.
 - **Authenticated aggregate demand replay (`fdcare-world::demand`, BD-045):**
   `DemandArchive` verifies pinned canonical `FMT-VINTAGE-1` aggregate manifests,
   content and terms using the shared S0 codec before admitting any cell. It
