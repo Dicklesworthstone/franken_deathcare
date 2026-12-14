@@ -541,6 +541,12 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     }
     if offset > page.matching { return Err(ReadError::usage("demand cursor exceeds the selected result list")); }
     let returned = page.rows.len();
+    let rights_capture = if view == View::Vintages && returned > 0 {
+        selected.get(offset).and_then(|snapshot| match snapshot {
+            Snapshot::Native(snapshot, _) => Some(snapshot.digest()),
+            Snapshot::Aggregate(_) => None,
+        })
+    } else { None };
     let end = offset + returned;
     let more = end < page.matching;
     let next = more.then(|| Cursor::encode(CURSOR_FAMILY, pin, observed, end));
@@ -583,6 +589,14 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
         builder = builder.add_next_action(NextAction { command: fdcare_cmd(&row.name, argv),
             why: "read the next complete rows from the same authenticated archive and cutoff".into(),
             requires: "unchanged archive, world, tenant and filters".into() });
+    }
+    if let Some(pin) = rights_capture {
+        builder = builder.add_next_action(NextAction {
+            command: fdcare_cmd("data rights show", vec!["--artifact".into(), format!("native:{pin}"),
+                "--world".into(), parsed.world_id.clone(), "--json".into()]),
+            why: "inspect the first displayed native capture's authenticated rights and complete input lineage".into(),
+            requires: "unchanged native archive configuration, world and tenant".into(),
+        });
     }
     let envelope = builder.seal(DeterminismClass::Exact).build()
         .map_err(|error| ReadError(error.code(), error.to_string()))?;

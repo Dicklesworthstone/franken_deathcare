@@ -435,6 +435,16 @@ fn finish(frame: &Frame<'_>, items: &[Item], offset: usize) -> Result<Envelope, 
             why: "read the next complete source rows at the same retained archive and observation time".into(),
             requires: "unchanged configured archive, world, tenant and query".into() });
     }
+    if frame.query.view == View::Vintages
+        && let Some(pin) = items.first().and_then(|item| item.captures.first())
+    {
+        builder = builder.add_next_action(NextAction {
+            command: fdcare_cmd("data rights show", vec!["--artifact".into(), format!("native:{pin}"),
+                "--world".into(), frame.parsed.world_id.clone(), "--json".into()]),
+            why: "inspect the first displayed native capture's authenticated rights and complete input lineage".into(),
+            requires: "unchanged native archive configuration, world and tenant".into(),
+        });
+    }
     builder.seal(DeterminismClass::Exact).build()
         .map_err(|error: EnvelopeError| ReadError(error.code(), error.to_string()))
 }

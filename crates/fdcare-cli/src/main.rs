@@ -53,6 +53,7 @@ mod key_read;
 mod law_pack;
 mod ledger_read;
 mod reference_read;
+mod rights_native;
 mod rights_read;
 mod rules_read;
 mod store_read;

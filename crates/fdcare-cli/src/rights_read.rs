@@ -1,9 +1,11 @@
-//! Read-only rights inspection of one dependency-backed aggregate Tape capture.
+//! Read-only rights inspection of retained Tape and pinned native captures.
 //!
 //! The artifact selector identifies a committed capture, not arbitrary CAS bytes.
 //! Source policy, original manifest, payload and terms are verified at one closed
 //! world/tenant anchor. Flow results concern labels only: they do not verify a
 //! release view, declassify data, authorize execution or publish any source rows.
+//! Explicit native selectors dispatch to the complete native archive reader
+//! before a Tape store is opened.
 
 use fdcare_claim::envelope::{format_dc_instant_rfc3339, parse_json_bounded};
 use fdcare_core::ids::WorldKind;
@@ -30,7 +32,7 @@ use super::{
     build_refusal_cli_result, fdcare_cmd, format_trace,
 };
 
-const DISTRIBUTION_TARGETS: &str = include_str!("../../../registries/distribution_targets.toml");
+pub(super) const DISTRIBUTION_TARGETS: &str = include_str!("../../../registries/distribution_targets.toml");
 const POLICY: &[u8] = b"fdcare:data-rights-read:v2\0authenticated-capture;retained-source-terms;label-only;read-path;no-release-authority";
 
 fn string(value: impl ToString) -> JsonValue {
@@ -78,7 +80,7 @@ fn artifact_id(raw: &str) -> Result<TapeEntryId, ReadError> {
     Ok(TapeEntryId::from_digest(digest))
 }
 
-fn distribution_policy() -> Result<DistributionPolicy, ReadError> {
+pub(super) fn distribution_policy() -> Result<DistributionPolicy, ReadError> {
     let invalid = || ReadError(248, "compiled distribution policy is invalid".into());
     let document = parse_toml(DISTRIBUTION_TARGETS).map_err(|_| invalid())?;
     let targets = load_distribution_targets(&document, Milestone::M0).map_err(|_| invalid())?;
@@ -131,7 +133,7 @@ fn dependencies(capture: &VerifiedSourceCapture) -> JsonValue {
     ])).collect())
 }
 
-fn flow_json(
+pub(super) fn flow_json(
     label: &LaneLabel, shape: Shape, policy: &DistributionPolicy,
     sink: SinkKind, encoding: DataEncoding,
 ) -> (JsonValue, String, Option<u16>) {
@@ -166,7 +168,10 @@ fn read(
         return Err(ReadError::usage("data rights show takes --artifact, without positional arguments"));
     }
     let raw = parsed.read_options.get("--artifact")
-        .ok_or_else(|| ReadError::usage("data rights show requires --artifact tape:<digest>"))?;
+        .ok_or_else(|| ReadError::usage("data rights show requires --artifact tape:<digest> or native:<manifest-digest>"))?;
+    if raw.starts_with("native:") {
+        return super::rights_native::read(row, rest, parsed, regs, env);
+    }
     let id = artifact_id(raw)?;
     let selected_sink = parsed.read_options.get("--sink").map(|value| {
         SinkKind::parse(value).ok_or_else(|| ReadError::usage(

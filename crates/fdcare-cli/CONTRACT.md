@@ -1324,7 +1324,7 @@ leaves payload checking, release-view validation and execution authorization fal
 The hypothetical Derived check does not create or certify a derived artifact.
 M0 distribution targets remain closed under ODR-07.
 
-This initial path supports the admitted aggregate capture profile. That profile
+The Tape branch supports the admitted aggregate capture profile. That profile
 contains no FMT-LINEAGE-1 derivation node or ODbL release bundle, so `lineage_node`
 and `odbl_class` remain null with an explicit scope explanation. It does not claim
 the general ODbL artifact/bundle inspection portion of BD-228 is complete.
@@ -1345,6 +1345,56 @@ dependencies, tampering of all three documents, authenticated semantic label
 weakening, partition isolation and unchanged store bytes. Two unit fixtures cover
 canonical selectors and the closed M0 distribution policy. The separate golden is
 an explicit absent-capture refusal-format fixture, not a successful source read.
+
+### Native archive rights and capture lineage
+
+`data rights show --artifact native:<manifest-digest> [--sink S]` inspects a native
+WONDER or StatCan capture selected by the existing `FDCARE_DEMAND_CONFIG` profile.
+The complete, canonical lowercase digest is the capture identity returned by the
+native `demand vintages` reader. Native dispatch occurs before Tape/store access;
+no ledger, cell keys, store creation, capture record, or anchor is required.
+World binding, tenant validation, precise observation clock, and the Real closure
+remain enforced.
+
+The existing native loaders authenticate the complete independently pinned archive
+and every original input before selecting an artifact. A corrupt unselected
+capture still refuses. Current source admission, availability, edition, bounded
+input counts/bytes, and exact producer reconstruction remain mandatory. Changed
+terms anywhere in retained native source history refuse 260 before output; this
+does not weaken the loaders into a permissive metadata read. Unsupported aggregate
+configurations and malformed selectors use 346; native loader refusals retain
+their registered codes, including 221 for a future declared WONDER vintage and
+271 for an unsupported edition.
+
+The bounded, sealed `data.sources` output carries original manifest metadata and
+rights, derived storage placement, admission/archive/world data identities, and
+the compiled distribution policy. Its `lineage_node` exposes the actual verified
+`FMT-LINEAGE-1` digest, transform, recorded ODbL class, and each original input in
+producer order with its name, digest, and role. The node is rechecked against both
+the authenticated capture and source rights. It describes the native capture
+profile; no arbitrary downstream derivation, per-input legal evidence, or ODbL
+release bundle is inferred. Source observations and raw terms are not rendered.
+
+WONDER latest selection follows the declared source vintage within the selected
+Residence/Occurrence basis and retains captured freshness. StatCan follows
+publisher release order before acquisition time, and its freshness uses the
+authenticated cube-end age: day 45 is current and day 46 is stale. A recaptured
+older release cannot become the latest publication. Historical selections or
+stale selected/latest source states return exit 4. The anchor is empty with
+Unknown/Stale freshness; `publisher_witness` stays `NotAssessed`. Inspection
+identity binds the archive, admission, selected manifest, lineage, rights,
+distribution policy, world data, world/tenant partition, observation clock, and
+optional sink filter.
+
+The same destination label checks and `why` actions apply as on the Tape branch;
+payload checking, release validation, and execution authority remain false.
+Native WONDER and StatCan vintage pages offer a runnable rights action for the
+first displayed capture, after any pagination continuation. Both actions count
+toward the complete 32 KiB envelope bound. Eleven process cases and one selector
+unit case cover both authentic native layouts, complete-history corruption and
+terms drift, coherent lineage-profile forgery, availability and release clocks,
+freshness boundaries, executable paginated actions, world/tenant isolation,
+bounded sealed output, and read-only operation without Tape access.
 
 ## M0 authenticated source status (BD-059)
 

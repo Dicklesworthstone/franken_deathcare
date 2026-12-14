@@ -370,8 +370,26 @@ can still report its own refusal, such as 259 for public release.
 
 Destination results explain label checks for Raw and Derived encodings. They grant no
 execution or publication authority; payload and release-view validation remain explicit
-requirements. This path currently covers aggregate source captures, with ODbL derivation
-nodes and release bundles left unavailable when the capture cannot establish them.
+requirements. Aggregate captures leave lineage nodes and ODbL release bundles unavailable
+when the retained evidence cannot establish them.
+
+For native WONDER and StatCan archives, use the existing `FDCARE_DEMAND_CONFIG`
+configuration and follow the rights action on a `demand vintages --json` page:
+
+```bash
+fdcare data rights show --artifact "native:<manifest-digest>" --json
+fdcare data rights show --artifact "native:<manifest-digest>" --sink public_release --json
+```
+
+This path authenticates the complete configured archive, including captures outside
+the displayed page, and exposes the actual capture lineage with every original
+input's role and digest. It needs no Tape store. WONDER selection uses the declared
+source vintage within its basis; StatCan uses publisher release order and cube-end
+freshness. Reacquiring an older release cannot make it current. Changed native terms
+refuse before output. The result establishes the recorded capture lineage and label
+checks; it does not certify a downstream ODbL release bundle or confer publication
+authority. See the [CLI contract](crates/fdcare-cli/CONTRACT.md#native-archive-rights-and-capture-lineage)
+for source clocks, refusal behavior, and output boundaries.
 
 ## Working with the plan
 
