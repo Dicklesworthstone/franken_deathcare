@@ -10,6 +10,7 @@
 pub mod archive;
 pub mod corpus;
 pub mod reproduce;
+pub mod rollforward;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};

@@ -14,6 +14,8 @@
 //! - `edgar-retain --root DIR --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD`
 //!   (retain complete original inputs and the reproduced report under one immutable bundle digest)
 //! - `edgar-replay --root DIR --bundle BLAKE3` (replay the original inputs and observation date)
+//! - `edgar-rollforward --root DIR --recipe PATH --recipe-digest BLAKE3`
+//!   (check exact opening balances, period flows and closing balances from retained cells)
 //! - `edgar-corpus --root DIR --recipe PATH --recipe-digest BLAKE3`
 //!   (compare a complete pinned expected-cell corpus against retained filing bundles)
 //! - `sqlite-index --db <path>`
@@ -181,6 +183,7 @@ fn print_usage() {
            edgar-reproduce   --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD\n\
            edgar-retain      --root DIR --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD\n\
            edgar-replay      --root DIR --bundle BLAKE3\n\
+           edgar-rollforward --root DIR --recipe PATH --recipe-digest BLAKE3\n\
            edgar-corpus      --root DIR --recipe PATH --recipe-digest BLAKE3\n\
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
@@ -411,6 +414,54 @@ fn run_edgar_replay(args: &[String]) -> i32 {
     }
 }
 
+fn run_edgar_rollforward(args: &[String]) -> i32 {
+    const USAGE: &str =
+        "usage: fdcare-ingest edgar-rollforward --root DIR --recipe PATH --recipe-digest BLAKE3";
+    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        eprintln!("{USAGE}");
+        return 0;
+    }
+    let Some(options) =
+        edgar_archive_options(args, &["--root", "--recipe", "--recipe-digest"])
+    else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let result = (|| {
+        let pin = edgar_archive_digest(options["--recipe-digest"])?;
+        let recipe = read_bounded(
+            Path::new(options["--recipe"]),
+            fdcare_ingest::edgar::rollforward::MAX_RECIPE_BYTES,
+        )
+        .map_err(|_| {
+            SnapshotRefusal::manifest_corrupt(None, "cannot read a bounded roll-forward recipe")
+        })?;
+        fdcare_ingest::edgar::rollforward::reproduce_rollforward(
+            Path::new(options["--root"]),
+            &recipe,
+            pin,
+        )
+    })();
+    match result {
+        Ok(report) => {
+            let output = report.to_jsonl();
+            if std::io::stdout()
+                .lock()
+                .write_all(output.as_bytes())
+                .is_err()
+            {
+                eprintln!("cannot write roll-forward reproduction output");
+                return 5;
+            }
+            report.exit_code()
+        }
+        Err(refusal) => {
+            eprintln!("{}", refusal.to_json_line());
+            refusal.exit_code
+        }
+    }
+}
+
 fn run_edgar_corpus(args: &[String]) -> i32 {
     const USAGE: &str =
         "usage: fdcare-ingest edgar-corpus --root DIR --recipe PATH --recipe-digest BLAKE3";
@@ -477,6 +528,7 @@ fn run(args: &[String]) -> i32 {
         "edgar-retain" => run_edgar_retain(rest),
         "edgar-replay" => run_edgar_replay(rest),
         "edgar-corpus" => run_edgar_corpus(rest),
+        "edgar-rollforward" => run_edgar_rollforward(rest),
         "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
         "statcan-snapshot" => fdcare_ingest::statcan_capture::run_snapshot_cli(rest),
         "statcan-replay" => fdcare_ingest::statcan_capture::run_replay_cli(rest),

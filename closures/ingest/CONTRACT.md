@@ -727,6 +727,43 @@ command provides extraction coverage evidence; it does not grant binary admissio
 supply the actual SCI filing corpus, or complete a publisher witness or
 `GATE-PUB-01`.
 
+## Retained SEC balance roll-forwards (BD-006 / BD-040)
+
+`edgar-rollforward --root DIR --recipe PATH --recipe-digest BLAKE3` checks
+an opening balance plus signed period flows against a closing balance using only
+typed cells from authenticated retained reproduction bundles. Its strict pinned
+`fdcare.edgar-rollforward/1` recipe names the issuer, period start/end, unit,
+support, comparable-base year, bundles, opening/closing cell references, signed
+flows, and explicit `exact` or `last_digit` rounding. It accepts no caller-supplied
+amounts, replacement source bytes, or observation-date override.
+
+All listed bundles are replayed before any selection. The opening must be an
+instant cell on the day before the declared period starts; flows must carry that
+exact duration; the closing must be an instant cell on the period's last day.
+Issuer, units, support and comparable base must agree. Comparable-base drift
+refuses 261, and inconsistent terms for the same original source refuse 260.
+Repeated references and physical document/byte-range aliases cannot be counted
+twice.
+
+Arithmetic uses checked scaled i128 integers, retaining each source decimal's
+displayed precision. The identity is `opening + sum(signed flows) = closing`.
+Exact discrepancies refuse 144. The optional `last_digit` profile permits only
+a discrepancy no larger than one unit of the closing cell's last displayed digit;
+it emits that residual explicitly. Arithmetic overflow refuses instead of
+rounding through a floating-point value.
+
+The report retains source observation/capture clocks, original source
+identity/check rows and conflicted residuals. It joins rights across every bundle
+and binds the recipe, all bundle pins and this transform's source fingerprint
+into derivation lineage. Stale or conflicted inputs preserve exit 4. The original
+filing reader and archive replay fingerprint are unchanged.
+
+The profile bounds recipes to 128 KiB, bundles to 16, flows to 256 and output to
+16 MiB. The command is read-only and buffers the full report before writing
+stdout. Invalid flags return exit 2; data refusals leave stdout empty. This
+implements the balance computation and its source binding; it does not supply
+the actual SCI corpus, grant admission, or claim the public-data gate passed.
+
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`, `closures/ingest/rust-toolchain.toml`).
