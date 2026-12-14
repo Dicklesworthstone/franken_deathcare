@@ -26,6 +26,7 @@ use fdcare_core::time::{CivilDate, DcInstant};
 use super::chain_ladder::{
     ChainLadder, MAX_CHAIN_LADDER_CELLS, TriangleRow, fit_additions_baseline,
 };
+use super::revision::{RevisionBaseline, fit_revision_baseline as fit_net_revision_baseline};
 use super::{DemandError, DemandSource, MissingReason, RevisionCause, RevisionChange};
 
 const MAX_MANIFEST_BYTES: usize = 16 * 1024;
@@ -424,6 +425,34 @@ impl NativeImportedChainLadder {
     }
 }
 
+/// An authenticated, uncalibrated baseline for positive and negative net
+/// revisions. Original source states and protection remain in `inputs`; model
+/// quantities are neither observed counts nor permission to publish them.
+#[derive(Debug)]
+pub struct NativeImportedRevisionBaseline {
+    inputs: Vec<NativeDemandTimeline>,
+    model: RevisionBaseline,
+    rights: Option<SourceRights>,
+    digest: Digest32,
+}
+
+impl NativeImportedRevisionBaseline {
+    #[must_use]
+    pub fn inputs(&self) -> &[NativeDemandTimeline] { &self.inputs }
+
+    #[must_use]
+    pub const fn model(&self) -> &RevisionBaseline { &self.model }
+
+    #[must_use]
+    pub const fn rights(&self) -> Option<&SourceRights> { self.rights.as_ref() }
+
+    /// Binds the fixed net-revision algorithm and its output, complete canonical
+    /// input timelines, and joined rights. Protection outside the selected lag
+    /// schedule is retained; this is not independent numerical validation.
+    #[must_use]
+    pub const fn digest(&self) -> Digest32 { self.digest }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeRevisionStep {
     pub cell: NativeCellKey,
@@ -663,12 +692,13 @@ impl NativeWonderArchive {
         })
     }
 
-    /// Fit only comparable county/month rows. Different months are cohorts;
-    /// geography, query, edition, basis and exposure remain exactly shared.
-    pub fn fit_chain_ladder(
+    // Both models consume the same authenticated and bounded source timelines.
+    // Projection stays separate: an additions-only overflow cannot reject an
+    // otherwise representable corrections-aware baseline.
+    fn model_inputs(
         &self,
         requests: &[NativeSeriesRequest],
-    ) -> Result<NativeImportedChainLadder, DemandError> {
+    ) -> Result<Vec<NativeDemandTimeline>, DemandError> {
         let first = requests.first().ok_or_else(invalid)?;
         if requests.len() > MAX_MODEL_ROWS
             || requests
@@ -733,6 +763,16 @@ impl NativeWonderArchive {
             inputs.push(self.timeline(&request.series, &request.vintages)?);
         }
         inputs.sort_by_key(|timeline| timeline.series.digest());
+        Ok(inputs)
+    }
+
+    /// Fit only comparable county/month rows. Different months are cohorts;
+    /// geography, query, edition, basis and exposure remain exactly shared.
+    pub fn fit_chain_ladder(
+        &self,
+        requests: &[NativeSeriesRequest],
+    ) -> Result<NativeImportedChainLadder, DemandError> {
+        let inputs = self.model_inputs(requests)?;
         let rows: Vec<_> = inputs
             .iter()
             .map(NativeDemandTimeline::chain_ladder_row)
@@ -757,6 +797,48 @@ impl NativeWonderArchive {
             rights,
             digest: Digest32::blake3(&bytes),
         })
+    }
+
+    /// Fit separate positive-net-addition and bounded-net-removal components
+    /// from authenticated vintage pairs. The original additions baseline stays
+    /// available through `fit_chain_ladder` with its unchanged identity.
+    ///
+    /// This is an exact empirical scheduling baseline, not evidence of gross
+    /// source movements, correction causes, calibration or a public release.
+    /// Existing support, exposure, edition, sparse-lag and complete-history
+    /// protection rules apply before either component is estimated. The result
+    /// retains the selected timelines, joined rights and a distinct computation
+    /// identity; fitting never changes the archive or its original captures.
+    pub fn fit_revision_baseline(
+        &self,
+        requests: &[NativeSeriesRequest],
+    ) -> Result<NativeImportedRevisionBaseline, DemandError> {
+        let inputs = self.model_inputs(requests)?;
+        let rows: Vec<_> = inputs.iter().map(NativeDemandTimeline::chain_ladder_row).collect();
+        let model = fit_net_revision_baseline(&rows).map_err(|error| {
+            DemandError::new(error.code(), "authenticated native reporting triangle could not fit a revision baseline")
+        })?;
+        let mut bytes = b"fdcare:native-imported-net-revision-baseline:v1\0".to_vec();
+        bytes.extend_from_slice(model.digest().as_bytes());
+        bytes.extend_from_slice(self.admission_registry.as_bytes());
+        bytes.extend_from_slice(&(inputs.len() as u64).to_le_bytes());
+        let mut rights: Option<SourceRights> = None;
+        for timeline in &inputs {
+            bytes.extend_from_slice(timeline.digest().as_bytes());
+            if let Some(input_rights) = timeline.rights() {
+                rights = Some(join_rights(rights, input_rights));
+            }
+        }
+        match &rights {
+            Some(rights) => {
+                let mut encoded = Vec::new();
+                rights.encode_canonical(&mut encoded);
+                bytes.push(1);
+                bytes.extend_from_slice(Digest32::blake3(&encoded).as_bytes());
+            }
+            None => bytes.push(0),
+        }
+        Ok(NativeImportedRevisionBaseline { inputs, model, rights, digest: Digest32::blake3(&bytes) })
     }
 
     /// Nonnegative net revision split between adjacent archived source

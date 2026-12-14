@@ -11,31 +11,33 @@
 //! never silently interpreted as an age, sex or calendar field.
 
 pub mod chain_ladder;
-pub mod revision;
 mod importer;
 mod native;
-mod statcan;
-pub mod reliability;
 pub mod release;
+pub mod reliability;
+pub mod revision;
+mod statcan;
 
 pub use importer::{
     DemandArchive, DemandCellKey, DemandCount, DemandError, DemandSeries, DemandSeriesRequest,
     DemandSnapshot, DemandSource, DemandTimeline, ExpectedVintage, ImportedChainLadder,
-    MissingReason, RevisionCause, RevisionChange, RevisionStep, TimelineEntry,
+    ImportedRevisionBaseline, MissingReason, RevisionCause, RevisionChange, RevisionStep,
+    TimelineEntry,
 };
 
 pub use native::{
     NativeCellKey, NativeDemandSeries, NativeDemandTimeline, NativeExpectedVintage,
-    NativeImportedChainLadder, NativeRevisionStep, NativeSeriesRequest, NativeTimelineEntry,
-    NativeWonderArchive, NativeWonderInput, NativeWonderSnapshot,
+    NativeImportedChainLadder, NativeImportedRevisionBaseline, NativeRevisionStep,
+    NativeSeriesRequest, NativeTimelineEntry, NativeWonderArchive, NativeWonderInput,
+    NativeWonderSnapshot,
 };
 pub use reliability::{
     CellReliability, EditionReliabilityRules, MortalityMeasure, PROGRAM_MIN_DEATHS,
     ReliabilityError, ReliabilityState, ReliabilityTag, assess_reliability, assess_wonder_cell,
 };
 pub use statcan::{
-    NativeStatCanArchive, NativeStatCanImportedChainLadder, NativeStatCanInput,
-    NativeStatCanRevisionReport, NativeStatCanSeries, NativeStatCanSeriesRequest,
-    NativeStatCanSnapshot, NativeStatCanTimeline,
+    NativeStatCanArchive, NativeStatCanImportedChainLadder, NativeStatCanImportedRevisionBaseline,
+    NativeStatCanInput, NativeStatCanRevisionReport, NativeStatCanSeries,
+    NativeStatCanSeriesRequest, NativeStatCanSnapshot, NativeStatCanTimeline,
     NativeStatCanTimelineEntry, StatCanExpectedVintage,
 };

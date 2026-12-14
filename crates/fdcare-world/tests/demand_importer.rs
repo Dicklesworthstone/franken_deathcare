@@ -922,6 +922,159 @@ fn model_rectangle_is_bounded_before_cloning_source_metadata() {
     assert!(archive.manifest_index().is_empty());
 }
 
+mod revision_baseline {
+    use super::*;
+    use fdcare_world::demand::ImportedRevisionBaseline;
+    use fdcare_world::demand::revision::{
+        RevisionProjection, RevisionProjectionStep, RevisionRateEstimate,
+    };
+
+    fn request(cohort: &str, slots: &[(&str, u16)]) -> DemandSeriesRequest {
+        let mut series = series(RESIDENCE, "US-TX");
+        series.key.slot = cohort.into();
+        DemandSeriesRequest { series, vintages: expected(slots) }
+    }
+
+    fn captures() -> [Capture; 2] {
+        [
+            Capture::periods("v1", 100, &[
+                ("corrections", "12000000,observed"),
+                ("additions", "18000000,observed"),
+                ("target", "60000000,observed"),
+            ]),
+            Capture::periods("v2", 200, &[
+                ("corrections", "11000000,observed"),
+                ("additions", "28000000,observed"),
+            ]),
+        ]
+    }
+
+    fn requests() -> Vec<DemandSeriesRequest> {
+        vec![
+            request("corrections", &[("v1", 0), ("v2", 1)]),
+            request("additions", &[("v1", 0), ("v2", 1)]),
+            request("target", &[("v1", 0)]),
+        ]
+    }
+
+    fn projection<'a>(report: &'a ImportedRevisionBaseline, request: &DemandSeriesRequest)
+        -> &'a RevisionProjection
+    {
+        &report.model().rows.iter().find(|row| row.cell == request.series.digest().to_hex())
+            .unwrap().projection
+    }
+
+    #[test]
+    fn authenticated_net_revisions_fit_both_components_and_preserve_original_evidence() {
+        let captures = captures();
+        let requests = requests();
+        let mut archive = DemandArchive::new();
+        for capture in &captures { capture.import(&mut archive); }
+        let original = archive.replay_digest();
+        let report = archive.fit_revision_baseline(&requests).unwrap();
+        let additions = archive.fit_chain_ladder(&requests).unwrap();
+        assert_eq!(report.model().factors[0].estimate, RevisionRateEstimate::Estimated {
+            additions: ExactRational::new(1, 3).unwrap(),
+            removals: ExactRational::new(1, 30).unwrap(),
+        });
+        // Both components apply to the same prior count, not to each other.
+        assert_eq!(projection(&report, &requests[2]), &RevisionProjection::Estimated {
+            observed_at_lag: 0, observed: 60,
+            ultimate: ExactRational::from_int(78), net_change: ExactRational::from_int(18),
+            steps: vec![RevisionProjectionStep {
+                lag: 0, starting: ExactRational::from_int(60),
+                added: ExactRational::from_int(20), removed: ExactRational::from_int(2),
+                projected: ExactRational::from_int(78),
+            }],
+        });
+        assert_eq!(report.inputs(), additions.inputs());
+        assert_eq!(report.rights(), additions.rights());
+        assert_ne!(report.digest(), additions.digest());
+        assert_ne!(report.digest(), report.model().digest());
+        assert_eq!(archive.replay_digest(), original);
+
+        let mut reverse = DemandArchive::new();
+        for capture in captures.iter().rev() { capture.import(&mut reverse); }
+        let mut reordered = requests;
+        reordered.reverse();
+        let replay = reverse.fit_revision_baseline(&reordered).unwrap();
+        assert_eq!(report.model(), replay.model());
+        assert_eq!(report.rights(), replay.rights());
+        assert_eq!(report.digest(), replay.digest());
+    }
+
+    #[test]
+    fn revision_identity_binds_source_metadata_even_when_fitted_numbers_are_unchanged() {
+        let requests = requests();
+        let mut original = DemandArchive::new();
+        for capture in captures() { capture.import(&mut original); }
+        let before = original.fit_revision_baseline(&requests).unwrap();
+        let mut revised = captures();
+        revised[0].manifest.acquisition = Some("synthetic-retained-acquisition".into());
+        let mut different = DemandArchive::new();
+        for capture in revised { capture.import(&mut different); }
+        let after = different.fit_revision_baseline(&requests).unwrap();
+        assert_eq!(before.model(), after.model());
+        assert_eq!(before.model().digest(), after.model().digest());
+        assert_ne!(before.digest(), after.digest());
+    }
+
+    #[test]
+    fn revision_fit_keeps_omitted_protection_and_explicit_withdrawal_out_of_the_model() {
+        let requests = requests();
+        let mut archive = DemandArchive::new();
+        for capture in captures() { capture.import(&mut archive); }
+        let unprotected = archive.fit_revision_baseline(&requests).unwrap();
+        let protected = Capture::periods("v3", 300, &[("target", ",suppressed")]);
+        let pin = protected.import(&mut archive);
+        let report = archive.fit_revision_baseline(&requests).unwrap();
+        assert_eq!(projection(&report, &requests[2]),
+            &RevisionProjection::Unavailable(ProjectionUnavailable::NoObservedCell));
+        let input = report.inputs().iter().find(|input| input.series() == &requests[2].series).unwrap();
+        assert_eq!(input.protected_inputs(), &[pin]);
+        assert_eq!(input.chain_ladder_row().counts, [None]);
+        assert!(report.rights().unwrap().dominates(&protected.manifest.rights));
+        assert_ne!(unprotected.digest(), report.digest());
+
+        for state in [",withdrawn", ",source-gone"] {
+            let mut lost = DemandArchive::new();
+            captures()[0].import(&mut lost);
+            Capture::periods("v2", 200, &[("target", state)]).import(&mut lost);
+            let selected = request("target", &[("v1", 0), ("v2", 1)]);
+            let report = lost.fit_revision_baseline(std::slice::from_ref(&selected)).unwrap();
+            assert_eq!(projection(&report, &selected),
+                &RevisionProjection::Unavailable(ProjectionUnavailable::NoObservedCell));
+            assert_eq!(report.inputs()[0].chain_ladder_row().counts, [None, None]);
+        }
+    }
+
+    #[test]
+    fn revision_fit_preserves_sparse_lags_and_the_existing_compatibility_guards() {
+        let mut archive = DemandArchive::new();
+        for capture in captures() { capture.import(&mut archive); }
+        let mut requests = requests();
+        for item in requests.iter_mut().take(2) {
+            item.vintages = expected(&[("v1", 0), ("absent", 1), ("v2", 2)]);
+        }
+        let sparse = archive.fit_revision_baseline(&requests).unwrap();
+        assert_eq!(projection(&sparse, &requests[2]),
+            &RevisionProjection::Unavailable(ProjectionUnavailable::InsufficientFactor { lag: 0 }));
+        assert!(sparse.model().factors.iter().all(|factor| factor.estimate == RevisionRateEstimate::InsufficientData));
+        assert!(sparse.inputs().iter().filter(|input| input.entries().len() == 3)
+            .all(|input| input.entries()[1].missing == Some(MissingReason::VintageAbsent)));
+        let first = request("corrections", &[("v1", 0), ("v2", 1)]);
+        let target = request("target", &[("v1", 0)]);
+        for (mutated, code) in [
+            ({ let mut r = target.clone(); r.series.population_vintage = "PEP-other".into(); r }, 726),
+            ({ let mut r = target.clone(); r.series.key.region = "US-AL".into(); r }, 101),
+            ({ let mut r = target; r.series.source = OCCURRENCE; r }, 101),
+        ] {
+            assert_eq!(archive.fit_revision_baseline(&[first.clone(), mutated]).unwrap_err().code(), code);
+        }
+        assert_eq!(archive.fit_revision_baseline(&[first.clone(), first]).unwrap_err().code(), 723);
+    }
+}
+
 #[test]
 fn cumulative_snapshot_budget_fails_atomically_instead_of_growing_without_bound() {
     let mut archive = DemandArchive::new();

@@ -22,6 +22,7 @@ use fdcare_core::units::DeathBasis;
 use super::chain_ladder::{
     ChainLadder, MAX_CHAIN_LADDER_CELLS, TriangleRow, fit_additions_baseline,
 };
+use super::revision::{RevisionBaseline, fit_revision_baseline as fit_net_revision_baseline};
 
 const MAX_VINTAGES: usize = 1024;
 const MAX_ARCHIVE_CELLS: usize = 250_000;
@@ -424,6 +425,34 @@ impl ImportedChainLadder {
     }
 }
 
+/// An authenticated, uncalibrated baseline for positive and negative net
+/// revisions. Original source states and protection remain in `inputs`; model
+/// quantities are neither observed counts nor permission to publish them.
+#[derive(Debug)]
+pub struct ImportedRevisionBaseline {
+    inputs: Vec<DemandTimeline>,
+    model: RevisionBaseline,
+    rights: Option<SourceRights>,
+    digest: Digest32,
+}
+
+impl ImportedRevisionBaseline {
+    #[must_use]
+    pub fn inputs(&self) -> &[DemandTimeline] { &self.inputs }
+
+    #[must_use]
+    pub const fn model(&self) -> &RevisionBaseline { &self.model }
+
+    #[must_use]
+    pub const fn rights(&self) -> Option<&SourceRights> { self.rights.as_ref() }
+
+    /// Binds the fixed net-revision algorithm and its output, complete canonical
+    /// input timelines, and joined rights. Protection outside the selected lag
+    /// schedule is retained; this is not independent numerical validation.
+    #[must_use]
+    pub const fn digest(&self) -> Digest32 { self.digest }
+}
+
 /// Source aggregate net changes cannot identify their physical causes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RevisionCause {
@@ -686,13 +715,13 @@ impl DemandArchive {
         })
     }
 
-    /// Fit an additions baseline from authenticated, explicitly lag-aligned
-    /// series while retaining their provenance. Different bases, source
-    /// selectors, horizon units and population exposures cannot be pooled.
-    pub fn fit_chain_ladder(
+    // Both models consume the same authenticated and bounded source timelines.
+    // Projection stays separate: an additions-only overflow cannot reject an
+    // otherwise representable corrections-aware baseline.
+    fn model_inputs(
         &self,
         requests: &[DemandSeriesRequest],
-    ) -> Result<ImportedChainLadder, DemandError> {
+    ) -> Result<Vec<DemandTimeline>, DemandError> {
         let first = requests.first().ok_or_else(invalid)?;
         if requests.len() > MAX_MODEL_ROWS {
             return Err(invalid());
@@ -751,6 +780,17 @@ impl DemandArchive {
             inputs.push(self.timeline(&request.series, &request.vintages)?);
         }
         inputs.sort_by_key(|timeline| timeline.series.digest());
+        Ok(inputs)
+    }
+
+    /// Fit an additions baseline from authenticated, explicitly lag-aligned
+    /// series while retaining their provenance. Different bases, source
+    /// selectors, horizon units and population exposures cannot be pooled.
+    pub fn fit_chain_ladder(
+        &self,
+        requests: &[DemandSeriesRequest],
+    ) -> Result<ImportedChainLadder, DemandError> {
+        let inputs = self.model_inputs(requests)?;
         let rows: Vec<_> = inputs
             .iter()
             .map(DemandTimeline::chain_ladder_row)
@@ -777,6 +817,49 @@ impl DemandArchive {
             rights,
             digest: Digest32::blake3(&bytes),
         })
+    }
+
+    /// Fit separate positive-net-addition and bounded-net-removal components
+    /// from authenticated vintage pairs. The original additions baseline stays
+    /// available through `fit_chain_ladder` with its unchanged identity.
+    ///
+    /// This is an exact empirical scheduling baseline, not evidence of gross
+    /// source movements, correction causes, calibration or a public release.
+    /// Existing support, exposure, edition, sparse-lag and complete-history
+    /// protection rules apply before either component is estimated. The result
+    /// retains the selected timelines, joined rights and a distinct computation
+    /// identity; fitting never changes the archive or its original captures.
+    pub fn fit_revision_baseline(
+        &self,
+        requests: &[DemandSeriesRequest],
+    ) -> Result<ImportedRevisionBaseline, DemandError> {
+        let inputs = self.model_inputs(requests)?;
+        let rows: Vec<_> = inputs.iter().map(DemandTimeline::chain_ladder_row).collect();
+        let model = fit_net_revision_baseline(&rows).map_err(|error| {
+            DemandError::new(error.code(), "authenticated reporting triangle could not fit a revision baseline")
+        })?;
+        let mut bytes = b"fdcare:imported-net-revision-baseline:v1\0".to_vec();
+        bytes.extend_from_slice(model.digest().as_bytes());
+        bytes.extend_from_slice(&(inputs.len() as u64).to_le_bytes());
+        let mut rights: Option<SourceRights> = None;
+        for timeline in &inputs {
+            bytes.extend_from_slice(timeline.digest().as_bytes());
+            if let Some(input_rights) = timeline.rights() {
+                rights = Some(rights.map_or_else(
+                    || input_rights.clone(), |prior| prior.join(input_rights),
+                ));
+            }
+        }
+        match &rights {
+            Some(rights) => {
+                let mut encoded = Vec::new();
+                rights.encode_canonical(&mut encoded);
+                bytes.push(1);
+                bytes.extend_from_slice(Digest32::blake3(&encoded).as_bytes());
+            }
+            None => bytes.push(0),
+        }
+        Ok(ImportedRevisionBaseline { inputs, model, rights, digest: Digest32::blake3(&bytes) })
     }
 
     /// Derive signed revisions between adjacent archived releases at exactly

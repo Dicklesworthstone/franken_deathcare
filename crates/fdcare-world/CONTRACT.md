@@ -221,6 +221,24 @@
     retain their joined input rights and versioned computation identity. The API is
     pure and introduces no dependency on the ingest closure, no durable capture
     writer, no rate-policy inference and no public publication authority.
+- **Authenticated revision-baseline composition (`fdcare-world::demand`, BD-045):**
+  `DemandArchive`, `NativeWonderArchive` and `NativeStatCanArchive` each expose
+  `fit_revision_baseline` over their existing explicit series requests. Their
+  result types are `ImportedRevisionBaseline`, `NativeImportedRevisionBaseline`
+  and `NativeStatCanImportedRevisionBaseline`, respectively. Each exposes immutable
+  `inputs()`, `model()`, `rights()` and `digest()` views.
+  - Shared preparation authenticates the same timelines and enforces the same
+    source-specific support, basis, edition, exposure, lag, source-state and
+    allocation rules as the additions baseline. Full retained protection history
+    contributes even when the requested schedule omits a protected vintage.
+    The revision path does not evaluate an additions-only product, so its overflow
+    cannot hide an otherwise representable revisions-aware result.
+  - Computation identities bind the versioned model output, canonical selected
+    and protected timeline identities, current native admission where applicable,
+    and canonical joined rights. Reordering requests and captures preserves the
+    result. Changing evidence or admission changes its identity even if the
+    numerical forecast is identical. Original capture clocks and archive contents
+    are never rewritten, and model fitting supplies no release or calibration claim.
 - **Edition-aware demand reliability (`fdcare-world::demand::reliability`, BD-045):**
   `assess_wonder_cell` evaluates an interpreted S0 `WonderCell` using explicitly
   supplied `EditionReliabilityRules`. The cell and rules must name the same exact

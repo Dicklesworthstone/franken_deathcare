@@ -891,3 +891,150 @@ fn native_snapshot_budget_is_cumulative_and_overflow_leaves_history_unchanged() 
     assert_eq!(archive.manifest_index().len(), 1024);
     assert_eq!(archive.replay_digest(), before);
 }
+
+mod revision_baseline {
+    use super::*;
+    use fdcare_world::demand::NativeImportedRevisionBaseline;
+    use fdcare_world::demand::revision::{
+        RevisionProjection, RevisionProjectionStep, RevisionRateEstimate,
+    };
+
+    fn captures() -> [Capture; 2] {
+        [
+            Capture::new("2026-11-01", &[
+                ("01001", "2026-01", "12"), ("01001", "2026-02", "18"),
+                ("01001", "2026-03", "60"),
+            ]),
+            Capture::new("2026-11-02", &[
+                ("01001", "2026-01", "11"), ("01001", "2026-02", "28"),
+            ]),
+        ]
+    }
+
+    fn requests(store: &NativeWonderArchive, first: Digest32) -> Vec<NativeSeriesRequest> {
+        ["2026-01", "2026-02", "2026-03"].into_iter().enumerate().map(|(index, month)| {
+            NativeSeriesRequest {
+                series: store.snapshot(first).unwrap().series(key("01001", month)).unwrap(),
+                vintages: if index < 2 {
+                    schedule(&[("2026-11-01", 0), ("2026-11-02", 1)])
+                } else { schedule(&[("2026-11-01", 0)]) },
+            }
+        }).collect()
+    }
+
+    fn projection<'a>(report: &'a NativeImportedRevisionBaseline, request: &NativeSeriesRequest)
+        -> &'a RevisionProjection
+    {
+        &report.model().rows.iter().find(|row| row.cell == request.series.digest().to_hex())
+            .unwrap().projection
+    }
+
+    #[test]
+    fn native_original_bytes_fit_separate_net_components_with_query_and_rights_provenance() {
+        let captures = captures();
+        let mut store = archive();
+        let first = captures[0].import(&mut store);
+        captures[1].import(&mut store);
+        let requests = requests(&store, first);
+        let original = store.replay_digest();
+        let report = store.fit_revision_baseline(&requests).unwrap();
+        let additions = store.fit_chain_ladder(&requests).unwrap();
+        assert_eq!(report.model().factors[0].estimate, RevisionRateEstimate::Estimated {
+            additions: ExactRational::new(1, 3).unwrap(),
+            removals: ExactRational::new(1, 30).unwrap(),
+        });
+        assert_eq!(projection(&report, &requests[2]), &RevisionProjection::Estimated {
+            observed_at_lag: 0, observed: 60,
+            ultimate: ExactRational::from_int(78), net_change: ExactRational::from_int(18),
+            steps: vec![RevisionProjectionStep {
+                lag: 0, starting: ExactRational::from_int(60),
+                added: ExactRational::from_int(20), removed: ExactRational::from_int(2),
+                projected: ExactRational::from_int(78),
+            }],
+        });
+        assert_eq!(report.inputs(), additions.inputs());
+        assert_eq!(report.rights(), additions.rights());
+        assert!(report.inputs().iter().all(|input| input.series().query_support == requests[0].series.query_support));
+        assert_ne!(report.digest(), additions.digest());
+        assert_eq!(store.replay_digest(), original);
+
+        let mut reverse = archive();
+        for capture in captures.iter().rev() { capture.import(&mut reverse); }
+        let mut reordered = requests;
+        reordered.reverse();
+        let replay = reverse.fit_revision_baseline(&reordered).unwrap();
+        assert_eq!(report.model(), replay.model());
+        assert_eq!(report.rights(), replay.rights());
+        assert_eq!(report.digest(), replay.digest());
+
+        let admission = format!("{REGISTRY}\n# Independently pinned current admission\n");
+        let mut readmitted = NativeWonderArchive::new(admission.as_bytes()).unwrap();
+        for capture in &captures { capture.import(&mut readmitted); }
+        let changed = readmitted.fit_revision_baseline(&reordered).unwrap();
+        assert_eq!(report.model(), changed.model());
+        assert_ne!(report.digest(), changed.digest());
+    }
+
+    #[test]
+    fn native_revision_fit_preserves_omitted_protection_and_latest_source_missingness() {
+        let mut store = archive();
+        let captures = captures();
+        let first = captures[0].import(&mut store);
+        captures[1].import(&mut store);
+        let requests = requests(&store, first);
+        let before = store.fit_revision_baseline(&requests).unwrap();
+        let protected = Capture::new("2026-11-03", &[("01001", "2026-03", "Suppressed")]);
+        let pin = protected.import(&mut store);
+        let report = store.fit_revision_baseline(&requests).unwrap();
+        assert_eq!(projection(&report, &requests[2]),
+            &RevisionProjection::Unavailable(ProjectionUnavailable::NoObservedCell));
+        let input = report.inputs().iter().find(|input| input.series() == &requests[2].series).unwrap();
+        assert_eq!(input.protected_inputs(), &[pin]);
+        assert_eq!(input.chain_ladder_row().counts, [None]);
+        assert_ne!(before.digest(), report.digest());
+        assert!(report.rights().unwrap().dominates(&protected.manifest.rights));
+
+        for state in ["Missing", "Not Applicable"] {
+            let mut missing = archive();
+            captures[0].import(&mut missing);
+            Capture::new("2026-11-02", &[("01001", "2026-03", state)]).import(&mut missing);
+            let mut target = requests[2].clone();
+            target.vintages = schedule(&[("2026-11-01", 0), ("2026-11-02", 1)]);
+            let report = missing.fit_revision_baseline(std::slice::from_ref(&target)).unwrap();
+            assert_eq!(projection(&report, &target),
+                &RevisionProjection::Unavailable(ProjectionUnavailable::NoObservedCell));
+            assert_eq!(report.inputs()[0].chain_ladder_row().counts, [None, None]);
+        }
+    }
+
+    #[test]
+    fn native_revision_fit_keeps_edition_exposure_support_and_lag_guards() {
+        let mut store = archive();
+        let captures = captures();
+        let first = captures[0].import(&mut store);
+        captures[1].import(&mut store);
+        let requests = requests(&store, first);
+        for (changed, code) in [
+            ({ let mut r = requests[2].clone(); r.series.population_vintage = "PEP-other".into(); r }, 726),
+            ({ let mut r = requests[2].clone(); r.series.edition = "other-edition".into(); r }, 271),
+            ({ let mut r = requests[2].clone(); r.series.cell.county_fips = "01003".into(); r }, 101),
+            ({ let mut r = requests[2].clone(); r.series.query_support = Digest32::blake3(b"other-query"); r }, 101),
+            ({ let mut r = requests[2].clone(); r.series.source = DemandSource::WonderProvisionalOccurrence; r }, 101),
+        ] {
+            assert_eq!(store.fit_revision_baseline(&[requests[0].clone(), changed]).unwrap_err().code(), code);
+        }
+        assert_eq!(store.fit_revision_baseline(&[requests[0].clone(), requests[0].clone()]).unwrap_err().code(), 251);
+
+        let mut sparse = requests.clone();
+        for selected in sparse.iter_mut().take(2) {
+            selected.vintages = schedule(&[("2026-11-01", 0), ("2026-11-02", 2)]);
+        }
+        let report = store.fit_revision_baseline(&sparse).unwrap();
+        assert_eq!(projection(&report, &sparse[2]),
+            &RevisionProjection::Unavailable(ProjectionUnavailable::InsufficientFactor { lag: 0 }));
+        assert!(report.model().factors.iter().all(|factor| factor.estimate == RevisionRateEstimate::InsufficientData));
+        let mut reversed = requests[0].clone();
+        reversed.vintages = schedule(&[("2026-11-02", 0), ("2026-11-01", 1)]);
+        assert!(store.fit_revision_baseline(&[reversed]).is_err());
+    }
+}

@@ -259,6 +259,35 @@ edition, population exposure and source states, with authenticated native timeli
 revision comparisons and exact fitting. The configured archive profile selects the
 corresponding aggregate or native CLI reader.
 
+## Fitting revision-aware demand baselines
+
+For programmatic demand modelling, the authenticated mortality archives provide
+`fit_revision_baseline(&requests)`. It fits additions and removals separately at
+explicit reporting lags, then returns an exact step trace for each cohort:
+starting count, added count, removed count and projected count. For example, a
+training revision from 12 to 11 implies a net-removal rate of 1/12; a younger
+count of 24 projects to 22, with two modelled removals.
+
+| Archive | Request type | Returned source-bound model |
+|---|---|---|
+| `DemandArchive` | `DemandSeriesRequest` | `ImportedRevisionBaseline` |
+| `NativeWonderArchive` | `NativeSeriesRequest` | `NativeImportedRevisionBaseline` |
+| `NativeStatCanArchive` | `NativeStatCanSeriesRequest` | `NativeStatCanImportedRevisionBaseline` |
+
+Each result exposes `model()`, `inputs()`, `rights()` and `digest()`. Its identity
+binds the fitted output to the selected authenticated timelines, retained
+protection history, joined rights and native source admission. Missing lags stay
+missing; incompatible supports or population exposures refuse; omitted protected
+vintages still protect derived values. The existing `fit_chain_ladder` API supplies
+the additions-only baseline for comparison.
+
+These are deterministic, uncalibrated model estimates under an explicit assumption
+that historical net-revision rates transfer to the target cohort. Source totals
+identify net movements, so the model does not establish their gross causes or
+supply predictive intervals. Model outputs retain the source rights and do not
+authorize publication. See the [world contract](crates/fdcare-world/CONTRACT.md)
+for the exact input bounds, refusal behavior and provenance guarantees.
+
 ## Reading original Canadian mortality captures
 
 The same four demand commands can now read existing native StatCan 13-10-0768 captures.

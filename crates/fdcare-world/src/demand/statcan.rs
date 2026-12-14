@@ -25,6 +25,7 @@ use fdcare_core::time::{CivilDate, DcInstant};
 use super::chain_ladder::{
     ChainLadder, MAX_CHAIN_LADDER_CELLS, TriangleRow, fit_additions_baseline,
 };
+use super::revision::{RevisionBaseline, fit_revision_baseline as fit_net_revision_baseline};
 use super::{DemandError, MissingReason};
 
 const MAX_MANIFEST_BYTES: usize = 16 * 1024;
@@ -291,6 +292,34 @@ impl NativeStatCanImportedChainLadder {
     pub const fn digest(&self) -> Digest32 { self.digest }
 }
 
+/// An authenticated, uncalibrated baseline for positive and negative net
+/// revisions. Original source states and protection remain in `inputs`; model
+/// quantities are neither observed counts nor permission to publish them.
+#[derive(Debug)]
+pub struct NativeStatCanImportedRevisionBaseline {
+    inputs: Vec<NativeStatCanTimeline>,
+    model: RevisionBaseline,
+    rights: Option<SourceRights>,
+    digest: Digest32,
+}
+
+impl NativeStatCanImportedRevisionBaseline {
+    #[must_use]
+    pub fn inputs(&self) -> &[NativeStatCanTimeline] { &self.inputs }
+
+    #[must_use]
+    pub const fn model(&self) -> &RevisionBaseline { &self.model }
+
+    #[must_use]
+    pub const fn rights(&self) -> Option<&SourceRights> { self.rights.as_ref() }
+
+    /// Binds the fixed net-revision algorithm and its output, complete canonical
+    /// input timelines, and joined rights. Protection outside the selected lag
+    /// schedule is retained; this is not independent numerical validation.
+    #[must_use]
+    pub const fn digest(&self) -> Digest32 { self.digest }
+}
+
 /// Exact revisions are internal source comparisons. Protected source endpoints
 /// are kept valueless, including when protection occurs outside the selected pair.
 #[derive(Clone, Debug)]
@@ -479,18 +508,13 @@ impl NativeStatCanArchive {
         Ok(NativeStatCanTimeline { series: series.clone(), entries, rights, protected_inputs })
     }
 
-    /// Fit the exact additions baseline across reference weeks of one native
-    /// StatCan vector and unchanged support/population declaration.
-    ///
-    /// Each cohort declares its own capture schedule in the same caller-chosen
-    /// lag calendar. Source releases must increase strictly within that schedule;
-    /// an old recapture cannot become a new development observation. Missing
-    /// positions stay missing, and quality/protection metadata is retained.
-    /// No monthly aggregation, residence/occurrence basis, reporting-calendar
-    /// interpretation or public-release permission is inferred here.
-    pub fn fit_chain_ladder(&self, requests: &[NativeStatCanSeriesRequest])
-        -> Result<NativeStatCanImportedChainLadder, DemandError>
-    {
+    // Both models consume the same authenticated and bounded source timelines.
+    // Projection stays separate: an additions-only overflow cannot reject an
+    // otherwise representable corrections-aware baseline.
+    fn model_inputs(
+        &self,
+        requests: &[NativeStatCanSeriesRequest],
+    ) -> Result<Vec<NativeStatCanTimeline>, DemandError> {
         let first = requests.first().ok_or_else(||
             DemandError::new(725, "a nonempty native StatCan reporting triangle is required"))?;
         if requests.len() > MAX_MODEL_ROWS
@@ -540,6 +564,22 @@ impl NativeStatCanArchive {
             inputs.push(self.timeline(&request.series, &request.vintages)?);
         }
         inputs.sort_by_key(|timeline| timeline.series.digest());
+        Ok(inputs)
+    }
+
+    /// Fit the exact additions baseline across reference weeks of one native
+    /// StatCan vector and unchanged support/population declaration.
+    ///
+    /// Each cohort declares its own capture schedule in the same caller-chosen
+    /// lag calendar. Source releases must increase strictly within that schedule;
+    /// an old recapture cannot become a new development observation. Missing
+    /// positions stay missing, and quality/protection metadata is retained.
+    /// No monthly aggregation, residence/occurrence basis, reporting-calendar
+    /// interpretation or public-release permission is inferred here.
+    pub fn fit_chain_ladder(&self, requests: &[NativeStatCanSeriesRequest])
+        -> Result<NativeStatCanImportedChainLadder, DemandError>
+    {
+        let inputs = self.model_inputs(requests)?;
         let rows: Vec<_> = inputs.iter().map(NativeStatCanTimeline::chain_ladder_row).collect();
         let model = fit_additions_baseline(&rows).map_err(|error|
             DemandError::new(error.code(), "authenticated StatCan reporting triangle could not be fitted"))?;
@@ -556,6 +596,50 @@ impl NativeStatCanArchive {
             }
         }
         Ok(NativeStatCanImportedChainLadder { inputs, model, rights, digest: Digest32::blake3(&bytes) })
+    }
+
+    /// Fit separate positive-net-addition and bounded-net-removal components
+    /// from authenticated vintage pairs. The original additions baseline stays
+    /// available through `fit_chain_ladder` with its unchanged identity.
+    ///
+    /// This is an exact empirical scheduling baseline, not evidence of gross
+    /// source movements, correction causes, calibration or a public release.
+    /// Existing support, exposure, edition, sparse-lag and complete-history
+    /// protection rules apply before either component is estimated. The result
+    /// retains the selected timelines, joined rights and a distinct computation
+    /// identity; fitting never changes the archive or its original captures.
+    pub fn fit_revision_baseline(
+        &self,
+        requests: &[NativeStatCanSeriesRequest],
+    ) -> Result<NativeStatCanImportedRevisionBaseline, DemandError> {
+        let inputs = self.model_inputs(requests)?;
+        let rows: Vec<_> = inputs.iter().map(NativeStatCanTimeline::chain_ladder_row).collect();
+        let model = fit_net_revision_baseline(&rows).map_err(|error| {
+            DemandError::new(error.code(), "authenticated StatCan reporting triangle could not fit a revision baseline")
+        })?;
+        let mut bytes = b"fdcare:native-statcan-imported-net-revision-baseline:v1\0".to_vec();
+        bytes.extend_from_slice(model.digest().as_bytes());
+        bytes.extend_from_slice(self.admission_registry.as_bytes());
+        bytes.extend_from_slice(&(inputs.len() as u64).to_le_bytes());
+        let mut rights: Option<SourceRights> = None;
+        for timeline in &inputs {
+            bytes.extend_from_slice(&(timeline.entries.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(&(timeline.protected_inputs.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(timeline.digest().as_bytes());
+            if let Some(input_rights) = timeline.rights() {
+                rights = Some(join_rights(rights, input_rights));
+            }
+        }
+        match &rights {
+            Some(rights) => {
+                let mut encoded = Vec::new();
+                rights.encode_canonical(&mut encoded);
+                bytes.push(1);
+                bytes.extend_from_slice(Digest32::blake3(&encoded).as_bytes());
+            }
+            None => bytes.push(0),
+        }
+        Ok(NativeStatCanImportedRevisionBaseline { inputs, model, rights, digest: Digest32::blake3(&bytes) })
     }
 
     /// Compare adjacent retained release identities. Consistent recaptures of

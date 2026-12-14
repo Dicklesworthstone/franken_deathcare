@@ -435,3 +435,149 @@ fn extreme_authenticated_development_refuses_arithmetic_overflow_without_mutatin
     assert_eq!(store.fit_chain_ladder(&requests).unwrap_err().code(), 107);
     assert_eq!(store.replay_digest(), before);
 }
+
+
+mod revision_baseline {
+    use super::*;
+    use fdcare_world::demand::NativeStatCanImportedRevisionBaseline;
+    use fdcare_world::demand::revision::{RevisionProjection, RevisionProjectionStep, RevisionRateEstimate};
+
+    fn fixture() -> (NativeStatCanArchive, Vec<NativeStatCanSeriesRequest>, [Capture; 2]) {
+        let captures = [
+            Capture::new("2026-05-17", &[(W1, "12", ""), (W2, "18", ""), (W3, "60", "")]),
+            Capture::new("2026-05-24", &[(W1, "11", ""), (W2, "28", ""), (W3, "60", "")]),
+        ];
+        let mut store = archive();
+        let first = captures[0].import(&mut store);
+        let second = captures[1].import(&mut store);
+        let requests = vec![
+            request(&store, first, W1, &[(first, 0), (second, 1)]),
+            request(&store, first, W2, &[(first, 0), (second, 1)]),
+            request(&store, first, W3, &[(first, 0)]),
+        ];
+        (store, requests, captures)
+    }
+
+    fn projection<'a>(report: &'a NativeStatCanImportedRevisionBaseline, request: &NativeStatCanSeriesRequest)
+        -> &'a RevisionProjection
+    {
+        &report.model().rows.iter().find(|row| row.cell == request.series.digest().to_hex()).unwrap().projection
+    }
+
+    #[test]
+    fn native_canadian_revisions_fit_separate_components_and_bind_source_provenance() {
+        let (store, requests, captures) = fixture();
+        let original = store.replay_digest();
+        let report = store.fit_revision_baseline(&requests).unwrap();
+        let additions = store.fit_chain_ladder(&requests).unwrap();
+        assert_eq!(report.model().factors[0].estimate, RevisionRateEstimate::Estimated {
+            additions: exact(1, 3), removals: exact(1, 30),
+        });
+        assert_eq!(projection(&report, &requests[2]), &RevisionProjection::Estimated {
+            observed_at_lag: 0, observed: 60, ultimate: exact(78, 1), net_change: exact(18, 1),
+            steps: vec![RevisionProjectionStep {
+                lag: 0, starting: exact(60, 1), added: exact(20, 1), removed: exact(2, 1), projected: exact(78, 1),
+            }],
+        });
+        assert_eq!(report.inputs().iter().map(|input| input.digest()).collect::<Vec<_>>(),
+            additions.inputs().iter().map(|input| input.digest()).collect::<Vec<_>>());
+        assert_eq!(report.rights(), additions.rights());
+        assert_ne!(report.digest(), additions.digest());
+        assert_eq!(store.replay_digest(), original);
+        let mut reordered = requests;
+        reordered.reverse();
+        for changed_admission in [false, true] {
+            let registry = if changed_admission {
+                format!("{REGISTRY}\n# Independently pinned current admission\n")
+            } else { REGISTRY.to_owned() };
+            let mut replay = NativeStatCanArchive::new(registry.as_bytes()).unwrap();
+            for capture in captures.iter().rev() { capture.import(&mut replay); }
+            let replay = replay.fit_revision_baseline(&reordered).unwrap();
+            assert_eq!(report.model(), replay.model());
+            assert_eq!(report.rights(), replay.rights());
+            assert_eq!(report.digest() == replay.digest(), !changed_admission);
+        }
+    }
+
+    #[test]
+    fn canadian_revision_fit_preserves_confidential_history_and_latest_source_quality() {
+        for (value, status, omitted) in [
+            ("", "x", true), ("8", "", true), ("", ".", false), ("", "F", false), ("0", "0s", false),
+        ] {
+            let (mut store, mut requests, _) = fixture();
+            let before = store.fit_revision_baseline(&requests).unwrap();
+            let hidden = Capture::new("2026-05-31", &[(W3, value, status)]);
+            let pin = hidden.import(&mut store);
+            if !omitted { requests[2].vintages.push(StatCanExpectedVintage { manifest: pin, report_lag: 1 }); }
+            let report = store.fit_revision_baseline(&requests).unwrap();
+            assert_eq!(projection(&report, &requests[2]),
+                &RevisionProjection::Unavailable(ProjectionUnavailable::NoObservedCell));
+            let input = report.inputs().iter().find(|input| input.series() == &requests[2].series).unwrap();
+            assert!(input.chain_ladder_row().counts.iter().all(Option::is_none));
+            if omitted { assert_eq!(input.protected_inputs(), &[pin]); }
+            assert!(report.rights().unwrap().dominates(&hidden.manifest.rights));
+            assert_ne!(before.digest(), report.digest());
+        }
+    }
+
+    #[test]
+    fn canadian_revision_fit_preserves_support_exposure_release_sparse_lag_and_budget_checks() {
+        let (mut store, requests, captures) = fixture();
+        for (changed, code) in [
+            ({ let mut r = requests[2].clone(); r.series.population_vintage = "other-population".into(); r }, 726),
+            ({ let mut r = requests[2].clone(); r.series.vector = "v2".into(); r }, 723),
+            ({ let mut r = requests[2].clone(); r.series.geography = "Quebec".into(); r }, 723),
+            ({ let mut r = requests[2].clone(); r.series.age_group = "65 years and over".into(); r }, 723),
+        ] {
+            assert_eq!(store.fit_revision_baseline(&[requests[0].clone(), changed]).unwrap_err().code(), code);
+        }
+        assert_eq!(store.fit_revision_baseline(&[requests[0].clone(), requests[0].clone()]).unwrap_err().code(), 723);
+        let first = captures[0].digest();
+        let second = captures[1].digest();
+        let reversed = request(&store, first, W1, &[(second, 0), (first, 1)]);
+        assert_eq!(store.fit_revision_baseline(&[reversed]).unwrap_err().code(), 725);
+        let mut recapture = captures[0].clone();
+        recapture.manifest.fetched = DcInstant::from_micros(captures[1].manifest.fetched.as_micros() + 1_000_000);
+        recapture.rebind();
+        let old = recapture.import(&mut store);
+        let selected = request(&store, first, W1, &[(first, 0), (old, 1)]);
+        assert_eq!(store.fit_revision_baseline(&[selected]).unwrap_err().code(), 725);
+        let sparse = request(&store, first, W1, &[(first, 1023)]);
+        assert_eq!(store.fit_revision_baseline(&vec![sparse; 65]).unwrap_err().code(), 251);
+        let mut sparse = requests;
+        for selected in sparse.iter_mut().take(2) { selected.vintages[1].report_lag = 2; }
+        let report = store.fit_revision_baseline(&sparse).unwrap();
+        assert_eq!(projection(&report, &sparse[2]),
+            &RevisionProjection::Unavailable(ProjectionUnavailable::InsufficientFactor { lag: 0 }));
+        assert!(report.model().factors.iter().all(|factor| factor.estimate == RevisionRateEstimate::InsufficientData));
+    }
+
+    #[test]
+    fn revision_projection_survives_when_the_separate_additions_only_product_overflows() {
+        let mut store = archive();
+        let start = parse_date("2026-06-01").unwrap().to_unix_days();
+        let mut schedule = Vec::new();
+        for lag in 0..=128_u16 {
+            let release = CivilDate::from_unix_days(start + i64::from(lag)).unwrap().to_string();
+            let (first, second) = if lag % 2 == 0 { ("0", "10") } else { ("10", "0") };
+            let pin = Capture::new(&release, &[(W1, first, ""), (W2, second, ""), (W3, "60", "")]).import(&mut store);
+            schedule.push((pin, lag));
+        }
+        let first = schedule[0].0;
+        let requests = vec![request(&store, first, W1, &schedule), request(&store, first, W2, &schedule),
+            request(&store, first, W3, &[(first, 0)])];
+        let original = store.replay_digest();
+        assert_eq!(store.fit_chain_ladder(&requests).unwrap_err().code(), 107);
+        let report = store.fit_revision_baseline(&requests).unwrap();
+        assert!(report.model().factors.iter().all(|factor|
+            factor.estimate == RevisionRateEstimate::Estimated { additions: exact(1, 1), removals: exact(1, 1) }));
+        let RevisionProjection::Estimated { ultimate, net_change, steps, .. } = projection(&report, &requests[2])
+            else { panic!("bounded revision model must remain available"); };
+        assert_eq!(*ultimate, exact(60, 1));
+        assert_eq!(*net_change, exact(0, 1));
+        assert_eq!(steps.len(), 128);
+        assert!(steps.iter().all(|step| step.starting == exact(60, 1)
+            && step.added == exact(60, 1) && step.removed == exact(60, 1) && step.projected == exact(60, 1)));
+        assert_eq!(store.replay_digest(), original);
+    }
+}
