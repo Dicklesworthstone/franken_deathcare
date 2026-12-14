@@ -568,6 +568,71 @@ EX-99.1 cells: the retained 9M-2026 revenue fact is 3,307,004,000 USD. It does n
 the eight FY2025 filing identities, the pinned EX-99.1 extraction denominator, independent
 witnessing, first-publication verification, or `GATE-PUB-01`.
 
+## Pinned SEC filing-cell reproduction (BD-006/BD-040)
+
+```bash
+fdcare-ingest edgar-reproduce --manifest SOURCE_MANIFEST.jsonl --data FILING.htm \
+  --terms TERMS.txt --recipe RECIPE.json --recipe-digest "$RECIPE_DIGEST" --as-of YYYY-MM-DD
+```
+
+The six flags are required exactly once. `RECIPE_DIGEST` is the independently recorded BLAKE3 of the
+complete reviewed recipe bytes. Recomputing that pin from an untrusted replacement recipe would remove
+the independent check. The offline API is
+`edgar::reproduce::reproduce_filing(manifest_bytes, filing_bytes, terms_bytes, recipe_bytes, expected_recipe_digest, as_of)`.
+It returns an immutable `ReproductionReport` with cells, identities, separate conflicted residuals,
+`to_jsonl()` and `exit_code()`. Every selected cell validates before any successful output is emitted.
+CLI refusals write structured diagnostics to stderr and leave stdout empty.
+
+The strict JSON recipe has schema `fdcare.edgar-reproduction/1` and requires these root fields:
+
+| Fields | Meaning |
+|---|---|
+| `manifest_digest`, `document_blake3`, `document_sha256` | Canonical source-manifest pin and both hashes of the complete original filing |
+| `issuer_cik`, `accession`, `filed`, `form`, `document_url` | One SCI/Carriage issuer and SEC Archives HTML document, filing date, and 8-K/10-K/10-Q form or amendment |
+| `cells` | Complete pinned source cells and their separately pinned context labels |
+| `identities` | Published totals and signed expressions that must foot |
+| `residuals` | Separate signed expressions reported as `Conflicted`; never balancing inputs |
+
+Each cell requires `id`, `start`, `end`, `cell_blake3`, `context_start`, `context_end`, `context_blake3`,
+`unit`, `support`, `period_start`, `period_end`, and `comparable_base_year`. Byte ranges use inclusive starts
+and exclusive ends. Each range selects a complete explicit `td` or `th` within an HTML table row; numeric
+and context cells are distinct. Offsets inside attributes, comments or raw script/style text cannot select
+cells. The conservative grammar accepts balanced `span`, `b`, `strong`, `i`, `em`, and `font` wrappers,
+with quoted, explicitly supported presentation attributes. Unknown attributes/styles, hidden content,
+block wrappers, footnotes within numeric cells, and ambiguous entities refuse instead of being guessed.
+The whole-document scanner also refuses executable scripts, plaintext, noscript/select/template contexts,
+foreign-content roots, and internal DTD subsets. Quoted external doctype identifiers cannot contribute cells.
+Accepted font sizes are 1–200 pt/px; decimal scaling is applied to both bounds.
+The module documentation defines the complete recipe shape and accepted presentation profile.
+
+Units are exactly `USD`, `USD_thousands`, `USD_millions`, or `USD_billions`; there is no implicit conversion.
+Signed amounts, parentheses, comma grouping, and 0–18 displayed decimal places use checked i128 arithmetic.
+The output retains original text, exact decimal strings, trailing-zero precision, context labels, source
+rights, cell/context hashes, and extraction hashes bound to the recipe and parser. Unknown, absent or
+malformed numeric text never becomes zero. All periods must exist by the declared filing date; the filing
+and retained capture must exist by the inclusive UTC `--as-of` date.
+
+An identity is `{"id":"revenue-check","total":"total-cell","terms":[{"cell":"funeral-cell","sign":1},
+{"cell":"cemetery-cell","sign":1}],"rounding":"exact"}`. Terms can only refer to original extracted cells,
+with matching units, support, period and comparable base. `rounding:"last_digit"` explicitly declares a
+rounded published total: the signed difference `total - sum(terms)` may be at most one unit of that total's
+last displayed digit. It is returned as `RoundingResidual`, never absorbed into another cell. Larger or
+undeclared differences refuse `144 PlugRow`. A residual entry has only `id`, `total`, and `terms`; it always
+retains its own support and `Conflicted` state and cannot be referenced by an identity. Different comparable
+base years, including a declared base mixed with an absent one, refuse `261` even if values happen to foot.
+
+Bounds are 16 MiB of original HTML, 1 MiB each of recipe and terms, a 16 KiB manifest, 2,048 selected cells,
+16 KiB per cell fragment, and 512 checks of each kind. Wrong independent/content pins refuse `235`, malformed
+input, incompatible support or arithmetic overflow `251`, and mismatching retained terms `260`. The reader
+checks both terms hashes against the manifest. A retained stale source or explicit conflicted residual gives
+exit 4; successful exact or declared-rounding reproduction without those conditions gives exit 0.
+
+The recipe supplies reviewed interpretation of the pinned bytes; it does not authenticate SEC authorship,
+visually interpret a rendered document, prove first publication, confer binary admission or mint a witness.
+The output explicitly marks these limits and never claims `GATE-PUB-01` passed. Tests use synthetic filing
+fragments and exercise the real API and executable; they do not supply the still-required actual FY2025 or
+9M-2026 pinned-cell corpus. This command performs no capture, ledger write, publication or repair.
+
 ## Stack Rows and Lifts
 
 - **Toolchain:** `FD-RUST-00` (`nightly-2026-08-31`, `closures/ingest/rust-toolchain.toml`).

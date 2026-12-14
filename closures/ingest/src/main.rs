@@ -9,6 +9,8 @@
 //! - `check-fault tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]` (`BD-037`
 //!   `GATE-TAPE-01 (f)` ingest stage, `fdcare_ingest::faults`)
 //! - `edgar-read --manifest PATH --data PATH --as-of YYYY-MM-DD` (retained SEC companyconcept USD facts)
+//! - `edgar-reproduce --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD`
+//!   (exact identities from pinned retained filing cells; no capture or witness)
 //! - `sqlite-index --db <path>`
 //! - `statcan-read --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]`
 //! - `wonder-read --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt`
@@ -21,10 +23,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fdcare_core::rights::vintage::{MAX_CONTENT_BYTES, MAX_TERMS_BYTES};
+use fdcare_core::ids::Digest32;
 use fdcare_core::time::CivilDate;
 use fdcare_ingest::faults::{IngestFault, TapeStageOutcome, run_tape_stage};
 use fdcare_ingest::snapshot::{
@@ -169,6 +173,7 @@ fn print_usage() {
            check-fault       <kind> [--sources <path>] [--scratch <dir>]\n\
            check-fault       tape [--inject <id[,id...]>] [--sources <path>] [--scratch <dir>]\n\
            edgar-read        --manifest PATH --data PATH --as-of YYYY-MM-DD\n\
+           edgar-reproduce   --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD\n\
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
            statcan-snapshot  --root DIR --sources REGISTRY --metadata WDS.json --data TABLE.csv --terms TERMS.txt --pop-vintage VINTAGE --terms-confirmed --pii-stripped\n\
@@ -226,6 +231,69 @@ fn run_aggregate_snapshot(rest: &[String]) -> i32 {
     }
 }
 
+/// Reproduce a complete, independently pinned selection before emitting any rows.
+/// The offline reader never captures, publishes or witnesses source evidence.
+fn run_edgar_reproduce(args: &[String]) -> i32 {
+    use fdcare_ingest::edgar::reproduce::{
+        MAX_FILING_BYTES, MAX_RECIPE_BYTES, reproduce_filing,
+    };
+    use fdcare_ingest::edgar::MAX_MANIFEST_BYTES;
+
+    const USAGE: &str = "usage: fdcare-ingest edgar-reproduce --manifest PATH --data PATH --terms PATH --recipe PATH --recipe-digest BLAKE3 --as-of YYYY-MM-DD";
+    const FLAGS: [&str; 6] = [
+        "--manifest", "--data", "--terms", "--recipe", "--recipe-digest", "--as-of",
+    ];
+    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        eprintln!("{USAGE}");
+        return 0;
+    }
+    if args.len() != FLAGS.len() * 2 {
+        eprintln!("{USAGE}");
+        return 2;
+    }
+    let mut options = BTreeMap::new();
+    for pair in args.chunks_exact(2) {
+        if !FLAGS.contains(&pair[0].as_str()) || pair[1].is_empty()
+            || pair[1].starts_with("--")
+            || options.insert(pair[0].as_str(), pair[1].as_str()).is_some()
+        {
+            eprintln!("{USAGE}");
+            return 2;
+        }
+    }
+    let invalid = |detail| SnapshotRefusal::manifest_corrupt(None, detail);
+    let result = (|| {
+        let pin = Digest32::from_hex(options["--recipe-digest"])
+            .map_err(|_| invalid("recipe digest requires a canonical BLAKE3 digest"))?;
+        if pin.to_hex() != options["--recipe-digest"] {
+            return Err(invalid("recipe digest requires lowercase hexadecimal"));
+        }
+        let as_of = parse_civil_date_iso(options["--as-of"], None)?;
+        let read = |flag: &str, limit| {
+            read_bounded(Path::new(options[flag]), limit)
+                .map_err(|_| invalid("cannot read a bounded reproduction input"))
+        };
+        let manifest = read("--manifest", MAX_MANIFEST_BYTES)?;
+        let filing = read("--data", MAX_FILING_BYTES)?;
+        let terms = read("--terms", MAX_TERMS_BYTES)?;
+        let recipe = read("--recipe", MAX_RECIPE_BYTES)?;
+        reproduce_filing(&manifest, &filing, &terms, &recipe, pin, as_of)
+    })();
+    match result {
+        Ok(report) => {
+            if std::io::stdout().lock().write_all(report.to_jsonl().as_bytes()).is_err() {
+                eprintln!("cannot write reproduction output");
+                return 5;
+            }
+            report.exit_code()
+        }
+        Err(refusal) => {
+            eprintln!("{}", refusal.to_json_line());
+            refusal.exit_code
+        }
+    }
+}
+
 fn run(args: &[String]) -> i32 {
     let Some(cmd) = args.first().map(String::as_str) else {
         print_usage();
@@ -240,6 +308,7 @@ fn run(args: &[String]) -> i32 {
         "snapshot" => run_aggregate_snapshot(rest),
         "law-snapshot" => fdcare_ingest::law_source::run_cli(rest),
         "edgar-read" => fdcare_ingest::edgar::run_cli(rest),
+        "edgar-reproduce" => run_edgar_reproduce(rest),
         "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
         "statcan-snapshot" => fdcare_ingest::statcan_capture::run_snapshot_cli(rest),
         "statcan-replay" => fdcare_ingest::statcan_capture::run_replay_cli(rest),

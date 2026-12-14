@@ -7,6 +7,8 @@
 //! verified terms bytes, an independent witness, nor a first-publication proof.
 //! Companyconcept facts do not establish EX-99.1 precision or comparable bases.
 
+pub mod reproduce;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
