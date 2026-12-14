@@ -22,6 +22,9 @@ use fdcare_core::rights::{
 };
 use fdcare_core::time::{CivilDate, DcInstant};
 
+use super::chain_ladder::{
+    ChainLadder, MAX_CHAIN_LADDER_CELLS, TriangleRow, fit_additions_baseline,
+};
 use super::{DemandError, MissingReason};
 
 const MAX_MANIFEST_BYTES: usize = 16 * 1024;
@@ -31,6 +34,8 @@ const MAX_VINTAGES: usize = 1024;
 const MAX_ARCHIVE_CELLS: usize = 250_000;
 const MAX_INPUT_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LAGS: usize = 1024;
+const MAX_MODEL_ROWS: usize = 1024;
+const MAX_MODEL_CELLS: usize = 65_536;
 const SOURCE: &str = "1.22";
 const PROFILE: &str = "ca-native-mortality-observation";
 
@@ -215,6 +220,75 @@ impl NativeStatCanTimeline {
         for input in &self.protected_inputs { bytes.extend_from_slice(input.as_bytes()); }
         Digest32::blake3(&bytes)
     }
+
+    /// Project only exact, eligible source observations onto their explicitly
+    /// declared lag positions. This does not authorize publishing model values.
+    ///
+    /// A missed capture or absent observation leaves a hole. A latest explicit
+    /// missing, rounded-zero, confidential, unreliable or terminated observation
+    /// blocks fallback to an older number. Confidentiality anywhere in retained
+    /// history protects the whole cohort, even if that capture was not selected.
+    /// The same protection applies to a retained exact source count in 1..=9;
+    /// observed zero remains distinct. No Canadian suppression interval or
+    /// shutdown state is invented.
+    #[must_use]
+    pub fn chain_ladder_row(&self) -> TriangleRow {
+        let width = self.entries.last().map_or(0, |entry| usize::from(entry.report_lag) + 1);
+        let mut counts = vec![None; width];
+        let latest = self.entries.iter().rev().find(|entry| entry.value.is_some());
+        let eligible = self.protected_inputs.is_empty() && latest.is_some_and(|entry|
+            matches!(entry.value, Some(StatCanValue::Observed(_)))
+                && entry.terminated != Some(true));
+        if eligible {
+            for entry in &self.entries {
+                if !entry.protected && entry.terminated != Some(true)
+                    && let Some(StatCanValue::Observed(count)) = entry.value
+                {
+                    counts[usize::from(entry.report_lag)] =
+                        Some(fdcare_core::count::CountCell::Observed(count));
+                }
+            }
+        }
+        TriangleRow { cell: self.series.digest().to_hex(), counts }
+    }
+}
+
+/// One reference-week cohort at caller-declared registration-lag positions.
+/// Lags are explicit slots, not inferred from the capture date or CSV frequency.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeStatCanSeriesRequest {
+    pub series: NativeStatCanSeries,
+    pub vintages: Vec<StatCanExpectedVintage>,
+}
+
+/// An exact internal additions baseline from authenticated native captures.
+///
+/// Original source states, selection identities and joined rights remain with
+/// the inputs. Estimates are model quantities; they provide no source-rate,
+/// calibration, publication, witnessing or forecast-registration claim.
+#[derive(Clone, Debug)]
+pub struct NativeStatCanImportedChainLadder {
+    inputs: Vec<NativeStatCanTimeline>,
+    model: ChainLadder,
+    rights: Option<SourceRights>,
+    digest: Digest32,
+}
+
+impl NativeStatCanImportedChainLadder {
+    #[must_use]
+    pub fn inputs(&self) -> &[NativeStatCanTimeline] { &self.inputs }
+
+    #[must_use]
+    pub const fn model(&self) -> &ChainLadder { &self.model }
+
+    #[must_use]
+    pub const fn rights(&self) -> Option<&SourceRights> { self.rights.as_ref() }
+
+    /// Binds the versioned algorithm, admission registry and complete selected
+    /// timelines, including protection from captures outside the lag schedule.
+    /// This is a computation identity, not independent output verification.
+    #[must_use]
+    pub const fn digest(&self) -> Digest32 { self.digest }
 }
 
 /// Exact revisions are internal source comparisons. Protected source endpoints
@@ -309,7 +383,7 @@ impl NativeStatCanArchive {
         }
         let identity = (batch.metadata.release_at, manifest.fetched, expected_manifest);
         for observation in batch.observations().values() {
-            if observation.value == StatCanValue::Suppressed {
+            if matches!(observation.value, StatCanValue::Suppressed | StatCanValue::Observed(1..=9)) {
                 self.protected.entry((observation.vector.clone(), observation.reference_date))
                     .or_default().insert(expected_manifest);
             }
@@ -403,6 +477,85 @@ impl NativeStatCanArchive {
             rights = Some(join_rights(rights, &self.snapshot(*digest).expect("protected capture is retained").manifest.rights));
         }
         Ok(NativeStatCanTimeline { series: series.clone(), entries, rights, protected_inputs })
+    }
+
+    /// Fit the exact additions baseline across reference weeks of one native
+    /// StatCan vector and unchanged support/population declaration.
+    ///
+    /// Each cohort declares its own capture schedule in the same caller-chosen
+    /// lag calendar. Source releases must increase strictly within that schedule;
+    /// an old recapture cannot become a new development observation. Missing
+    /// positions stay missing, and quality/protection metadata is retained.
+    /// No monthly aggregation, residence/occurrence basis, reporting-calendar
+    /// interpretation or public-release permission is inferred here.
+    pub fn fit_chain_ladder(&self, requests: &[NativeStatCanSeriesRequest])
+        -> Result<NativeStatCanImportedChainLadder, DemandError>
+    {
+        let first = requests.first().ok_or_else(||
+            DemandError::new(725, "a nonempty native StatCan reporting triangle is required"))?;
+        if requests.len() > MAX_MODEL_ROWS
+            || requests.iter().any(|request|
+                request.vintages.is_empty() || request.vintages.len() > MAX_LAGS)
+        {
+            return Err(DemandError::new(725, "a bounded native StatCan reporting triangle is required"));
+        }
+        for request in requests { request.series.validate()?; }
+        // Bound both the rectangular count grid and source metadata before any
+        // timeline or rights cloning. Count complete-history protection inputs,
+        // including captures omitted from the schedule. Sparse inputs cannot
+        // evade either budget.
+        let width = requests.iter().flat_map(|request| &request.vintages)
+            .map(|slot| usize::from(slot.report_lag) + 1).max().unwrap_or(0);
+        let slots = requests.iter().try_fold(0_usize, |total, request| {
+            let protected = self.protected
+                .get(&(request.series.vector.clone(), request.series.reference_date))
+                .map_or(0, BTreeSet::len);
+            total.checked_add(request.vintages.len())?.checked_add(protected)
+        });
+        if width > MAX_LAGS
+            || requests.len().checked_mul(width).is_none_or(|cells|
+                cells > MAX_MODEL_CELLS || cells > MAX_CHAIN_LADDER_CELLS)
+            || slots.is_none_or(|count| count > MAX_MODEL_CELLS)
+        {
+            return Err(DemandError::new(251, "native StatCan reporting triangle exceeds its cell budget"));
+        }
+        let mut inputs = Vec::with_capacity(requests.len());
+        let mut seen = BTreeSet::new();
+        for request in requests {
+            if request.series.vector != first.series.vector
+                || request.series.geography != first.series.geography
+                || request.series.dguid != first.series.dguid
+                || request.series.age_group != first.series.age_group
+                || request.series.sex != first.series.sex
+                || request.series.coordinate != first.series.coordinate
+            {
+                return Err(DemandError::new(723, "StatCan reporting triangle mixes native count supports"));
+            }
+            if request.series.population_vintage != first.series.population_vintage {
+                return Err(DemandError::new(726, "StatCan reporting triangle mixes population declarations"));
+            }
+            if !seen.insert(request.series.digest()) {
+                return Err(DemandError::new(723, "duplicate native StatCan reference-week cohort"));
+            }
+            inputs.push(self.timeline(&request.series, &request.vintages)?);
+        }
+        inputs.sort_by_key(|timeline| timeline.series.digest());
+        let rows: Vec<_> = inputs.iter().map(NativeStatCanTimeline::chain_ladder_row).collect();
+        let model = fit_additions_baseline(&rows).map_err(|error|
+            DemandError::new(error.code(), "authenticated StatCan reporting triangle could not be fitted"))?;
+        let mut bytes = b"fdcare:native-statcan-imported-chain-ladder:v1\0".to_vec();
+        bytes.extend_from_slice(self.admission_registry.as_bytes());
+        bytes.extend_from_slice(&(inputs.len() as u64).to_le_bytes());
+        let mut rights = None;
+        for timeline in &inputs {
+            bytes.extend_from_slice(&(timeline.entries.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(&(timeline.protected_inputs.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(timeline.digest().as_bytes());
+            if let Some(input_rights) = timeline.rights() {
+                rights = Some(join_rights(rights, input_rights));
+            }
+        }
+        Ok(NativeStatCanImportedChainLadder { inputs, model, rights, digest: Digest32::blake3(&bytes) })
     }
 
     /// Compare adjacent retained release identities. Consistent recaptures of

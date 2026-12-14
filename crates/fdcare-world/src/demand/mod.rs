@@ -32,7 +32,8 @@ pub use reliability::{
     ReliabilityError, ReliabilityState, ReliabilityTag, assess_reliability, assess_wonder_cell,
 };
 pub use statcan::{
-    NativeStatCanArchive, NativeStatCanInput, NativeStatCanRevisionReport,
-    NativeStatCanSeries, NativeStatCanSnapshot, NativeStatCanTimeline,
+    NativeStatCanArchive, NativeStatCanImportedChainLadder, NativeStatCanInput,
+    NativeStatCanRevisionReport, NativeStatCanSeries, NativeStatCanSeriesRequest,
+    NativeStatCanSnapshot, NativeStatCanTimeline,
     NativeStatCanTimelineEntry, StatCanExpectedVintage,
 };

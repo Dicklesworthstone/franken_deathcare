@@ -142,8 +142,25 @@
     Revisions compare adjacent retained releases with unchanged support and
     population declarations; signed net changes retain the exact source endpoints
     without turning withdrawals into negative count cells.
-    Source confidentiality across retained history protects derived series and
-    comparisons without changing the authenticated original snapshots.
+    Source confidentiality and the program's protected observed counts 1–9 across
+    retained history protect derived series and comparisons without changing the
+    authenticated original snapshots or their source-state labels.
+  - `fit_chain_ladder` accepts explicit reporting-lag schedules across reference
+    weeks of one unchanged vector, geography, DGUID, age, sex, coordinate and
+    population declaration. It returns the existing exact additions-only baseline,
+    original selected timelines, joined rights and a deterministic computation
+    identity binding the admission registry and selected/protection inputs.
+    Missing captures and absent observations stay holes. A latest explicit missing,
+    rounded-zero, unreliable or terminated observation cannot revive an older
+    count. Protection from any retained capture also applies when that capture is
+    omitted from the requested schedule. Observed zero remains usable; no Canadian
+    interval or shutdown state is inferred. Inputs are bounded before cloning to
+    1,024 cohorts/lags, a 65,536-cell rectangle, and 65,536 combined selected slots
+    and retained protection identities. Twelve authenticated public-API regression
+    cases cover exact factors and estimates, sparse lags, removals, unavailable
+    states, whole-history protection, support/clock consistency, provenance,
+    allocation bounds and arithmetic overflow. Model estimates carry no calibration,
+    publication, witnessing or `GATE-DEMAND-00` completion claim.
   - Imports bound total bytes, capture count and cell count before admission.
     This pure API performs no I/O, source acquisition, forecast registration,
     witnessing or release. Eight new integration fixtures exercise replay,
