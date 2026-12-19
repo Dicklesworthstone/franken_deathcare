@@ -106,7 +106,13 @@
     `execute_check_envelopes_subcommand`, `execute_check_envelopes_subcommand_in_sandbox` (validates 100% of `active`
     M0 verb rows in `registries/verbs.toml` against `FMT-ENV-1` / `INV-ENV-1..4`, verifies BD-034 freeze vectors and
     N−1 `"0.9"` reader digests against `registries/formats.toml`, exercises `R3-M22` streams / 81-pair exit precedence
-    / >32 KiB `ProtectedContinuation` paging and bounded `fuzz:fmt-env-1`, and runs 9 isolated negative defect checks).
+    / >32 KiB `ProtectedContinuation` paging and bounded `fuzz:fmt-env-1`). Both `check-envelopes` and
+    `freeze-formats` check the same 57 reviewed active names, seven freeze files and three additional scenarios.
+    The required digest covers 64 files. The full registry digest for the envelope manifest covers 67.
+    Both hash sorted filename and lowercase BLAKE3 pairs with the original v1 domain and LF framing.
+    Missing, duplicate, unclassified or symlinked inputs fail with 526, digest drift with 235 (exit 8).
+    The harness retains the nine original negative checks and exercises inventory defects on isolated copies.
+    Refusal examples demonstrate wire coverage only. The ledger anchor proposal remains unavailable to agents.
   - `parity` (`xtask/src/parity.rs`, `GATE-PARITY-DC-01`, `e2e:cli-parity`, BD-055):
     `PARITY_GOLDENS_RELDIR`, `DEFAULT_PARITY_LOG_RELPATH`, `ROBOT_DOCS_TOPICS`, `NEG_PARITY_CASES`,
     `ParityFinding`, `GateParityReport`, `check_gate_parity_dc_01`, `emit_parity_goldens`,

@@ -6,28 +6,32 @@
 //! checks, `refusal.recovery` registry parity, typed `CommandTemplate` validation against
 //! `registries/verbs.toml`), verifies BD-034 `FMT-ENV-1` freeze vectors & N−1 (`"0.9"`) reader
 //! digests in `registries/formats.toml`, exercises all `R3-M22` stream/cap fixtures, runs bounded
-//! `fuzz:fmt-env-1`, and proves 9 negative defect detections on isolated sandbox copies.
+//! `fuzz:fmt-env-1`, and probes semantic and inventory defects on isolated sandbox copies.
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+mod defects;
+mod inventory;
+
+#[cfg(test)]
+pub(crate) use inventory::REVIEWED_ACTIVE_M0;
+pub(crate) use inventory::verify_inventory;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::formats::parse_format_registry;
 use fdcare_claim::envelope::{
     AnchorFreshness, AnchorHead, BATCH_EXIT_PRECEDENCE, BatchExecutor, BatchInputItem, BatchStream,
     DeadlineItem, DeadlineState, EffectState, Envelope, EnvelopeAnchor, EnvelopeBuilder,
-    EnvelopeError, EnvelopeStatus, EnvelopeTraceEvent, EnvelopeVersion, EnvelopeWorld,
-    FMT_ENV_1_TOP_LEVEL_KEYS, HoldItem, HoldKind, MAX_ENVELOPE_BYTES, MAX_PROTECTED_ITEMS_PER_LIST,
-    ProtectedPager, VerifyOptions, combine_stream_exit, exit_severity_rank, parse_json_bounded,
-    run_fmt_env_1_decoder_fuzz,
+    EnvelopeError, EnvelopeStatus, EnvelopeTraceEvent, EnvelopeWorld, HoldItem, HoldKind,
+    MAX_ENVELOPE_BYTES, MAX_PROTECTED_ITEMS_PER_LIST, ProtectedPager, VerifyOptions,
+    combine_stream_exit, exit_severity_rank, run_fmt_env_1_decoder_fuzz,
 };
-use fdcare_claim::noclaim::NoClaimFlags;
 use fdcare_core::ids::{Digest32, WorldKind};
 use fdcare_core::kernelctl::DeterminismClass;
 use fdcare_core::refusal::{Locator, RaiseContext, RefusalBasis, RefusalCatalog, RefusalCode};
-use fdcare_core::registry::{Milestone, TomlValue, load_verbs, parse_toml};
 use fdcare_core::time::DcInstant;
 
 static SANDBOX_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -57,6 +61,28 @@ pub const NEGATIVE_ENVELOPE_CASES: &[&str] = &[
     "untrusted-escape",
     "bad-fix-cmd",
     "recovery-mismatch",
+    "missing-pin",
+    "duplicate-pin",
+    "conflicting-pin",
+    "unsafe-pin",
+    "unsafe-dir",
+    "missing-file",
+    "extra-file",
+    #[cfg(unix)]
+    "symlink",
+    "swapped-verb",
+    "wrong-law-case",
+    "wrong-legacy",
+    "wrong-stream",
+    "wrong-why-code",
+    "wrong-retry",
+    "uncertified",
+    "stale-manifest",
+    "changed-pin",
+    "removed-active",
+    "proposed-swap",
+    "name-collision",
+    "inapplicable-anchor",
 ];
 
 /// Expected refusal code and process exit code for each negative case in [`NEGATIVE_ENVELOPE_CASES`].
@@ -72,6 +98,10 @@ pub fn expected_negative_code_and_exit(case: &str) -> Option<(u16, u8)> {
         "untrusted-escape" => Some((526, 8)),
         "bad-fix-cmd" => Some((526, 8)),
         "recovery-mismatch" => Some((526, 8)),
+        "stale-manifest" | "changed-pin" => Some((235, 8)),
+        name if NEGATIVE_ENVELOPE_CASES.contains(&name) && defects::field(name).is_some() => {
+            Some((526, 8))
+        }
         _ => None,
     }
 }
@@ -94,7 +124,11 @@ pub struct EnvelopesCheckReport {
     pub fuzz_rejected_malformed: usize,
     pub fuzz_cap_breaches: usize,
     pub fuzz_untrusted_escapes: usize,
+    /// Required active and freeze files only, retaining the original receipt identity.
     pub goldens_manifest_digest: String,
+    pub reviewed_extras_checked: usize,
+    pub full_manifest_digest: String,
+    pub inputs_digest: String,
     pub receipt_digest: String,
     pub trace: Vec<EnvelopeTraceEvent>,
 }
@@ -130,7 +164,10 @@ impl EnvelopesCheckReport {
             self.fuzz_untrusted_escapes
         ));
         out.push_str(&format!(
-            ",\"goldens_manifest_digest\":\"{}\",\"receipt_digest\":\"{}\",\"trace_events\":{}}}",
+            ",\"reviewed_extras_checked\":{},\"full_manifest_digest\":\"{}\",\"inputs_digest\":\"{}\",\"goldens_manifest_digest\":\"{}\",\"receipt_digest\":\"{}\",\"trace_events\":{}}}",
+            self.reviewed_extras_checked,
+            self.full_manifest_digest,
+            self.inputs_digest,
             self.goldens_manifest_digest,
             self.receipt_digest,
             self.trace.len()
@@ -154,249 +191,36 @@ fn check_envelopes_with_options(
     run_r3_and_fuzz: bool,
     extra_canaries: &[String],
 ) -> Result<EnvelopesCheckReport, EnvelopeError> {
-    let reg_dir = repo_root.join("registries");
-    let verbs_raw = fs::read_to_string(reg_dir.join("verbs.toml")).map_err(|e| {
-        EnvelopeError::contract_violation("registries/verbs.toml", format!("read failed: {e}"))
+    let formats_raw = fs::read_to_string(repo_root.join(crate::formats::FORMATS_REGISTRY_RELPATH))
+        .map_err(|e| EnvelopeError::contract_violation("registries/formats.toml", e.to_string()))?;
+    let (registry_digest, rows, _) = parse_format_registry(&formats_raw)
+        .map_err(|e| EnvelopeError::contract_violation("registries/formats.toml", e.to_string()))?;
+    let mut env_rows = rows.iter().filter(|r| r.id == "FMT-ENV-1");
+    let row = env_rows.next().ok_or_else(|| {
+        EnvelopeError::contract_violation("registries/formats.toml", "missing FMT-ENV-1")
     })?;
-    let refusals_raw = fs::read_to_string(reg_dir.join("refusals.toml")).map_err(|e| {
-        EnvelopeError::contract_violation("registries/refusals.toml", format!("read failed: {e}"))
-    })?;
-    let families_raw = fs::read_to_string(reg_dir.join("refusal_families.toml")).map_err(|e| {
-        EnvelopeError::contract_violation(
-            "registries/refusal_families.toml",
-            format!("read failed: {e}"),
-        )
-    })?;
-    let formats_raw = fs::read_to_string(reg_dir.join("formats.toml")).map_err(|e| {
-        EnvelopeError::contract_violation("registries/formats.toml", format!("read failed: {e}"))
-    })?;
-
-    let catalog =
-        RefusalCatalog::from_toml(&refusals_raw, &families_raw, &verbs_raw, Milestone::M0)
-            .map_err(|e| EnvelopeError::contract_violation("registries", e.to_string()))?;
-
-    let verbs_doc = parse_toml(&verbs_raw).map_err(|e| {
-        EnvelopeError::contract_violation("registries/verbs.toml", format!("parse failed: {e}"))
-    })?;
-    let active_rows = load_verbs(&verbs_doc, Milestone::M0).map_err(|e| {
-        EnvelopeError::contract_violation("registries/verbs.toml", format!("load failed: {e}"))
-    })?;
-    if active_rows.is_empty() {
-        return Err(EnvelopeError::contract_violation(
-            "registries/verbs.toml",
-            "expected >= 1 active M0 verb row",
-        ));
-    }
-
-    let mut known_verbs = BTreeSet::new();
-    if let Some(arr) = verbs_doc.get("verb").and_then(TomlValue::as_array) {
-        for item in arr {
-            if let Some(tbl) = item.as_table() {
-                if let Some(name) = tbl.get("name").and_then(TomlValue::as_str) {
-                    known_verbs.insert(name.to_owned());
-                }
-                if let Some(aliases) = tbl.get("aliases").and_then(TomlValue::as_array) {
-                    for a in aliases {
-                        if let Some(al) = a.as_str() {
-                            known_verbs.insert(al.to_owned());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let goldens_dir = repo_root.join(ENVELOPE_GOLDENS_RELDIR);
-    let expected_flags_json = NoClaimFlags::ALL_FALSE.to_canonical_json();
-    let opts = VerifyOptions {
-        catalog: Some(&catalog),
-        known_verbs: Some(&known_verbs),
-        untrusted_canaries: extra_canaries.to_vec(),
-        require_certificate: false,
-    };
-
-    let mut trace = Vec::new();
-    let mut verified_digests: BTreeMap<String, String> = BTreeMap::new();
-
-    // 1. Iterate EVERY active M0 verb row in registries/verbs.toml and verify its golden.
-    for row in &active_rows {
-        let filename = verb_golden_filename(&row.name);
-        let path = goldens_dir.join(&filename);
-        let raw_bytes = fs::read(&path).map_err(|e| {
-            EnvelopeError::contract_violation(
-                format!("{ENVELOPE_GOLDENS_RELDIR}/{filename}"),
-                format!(
-                    "active M0 verb '{}' lacks envelope golden '{ENVELOPE_GOLDENS_RELDIR}/{filename}': {e}",
-                    row.name,
-                ),
-            )
-        })?;
-        let raw = String::from_utf8(raw_bytes.clone()).map_err(|e| {
-            EnvelopeError::contract_violation(
-                format!("{ENVELOPE_GOLDENS_RELDIR}/{filename}"),
-                format!("non-UTF8 golden: {e}"),
-            )
-        })?;
-        let trimmed = raw.trim();
-
-        let decoded = Envelope::decode_and_verify_with_trace(trimmed, &opts, &mut trace)?;
-        if decoded.verb() != row.name {
-            return Err(EnvelopeError::contract_violation(
-                format!("{filename}.verb"),
-                format!(
-                    "golden '{filename}' has verb '{}', expected '{}'",
-                    decoded.verb(),
-                    row.name
-                ),
-            ));
-        }
-
-        // Exact 21 top-level keys (INV-ENV-3) and constant flags across every verb.
-        let ast = parse_json_bounded(trimmed, MAX_ENVELOPE_BYTES)?;
-        let root_obj = ast.as_object().ok_or_else(|| {
-            EnvelopeError::contract_violation(&filename, "golden must be a JSON object")
-        })?;
-        if root_obj.keys().as_slice() != FMT_ENV_1_TOP_LEVEL_KEYS {
-            return Err(EnvelopeError::contract_violation(
-                &filename,
-                format!("INV-ENV-3 top-level key order mismatch on '{filename}'"),
-            ));
-        }
-        let flags_json = root_obj
-            .get("flags")
-            .ok_or_else(|| EnvelopeError::flag_violation(&filename, "missing flags"))?
-            .to_canonical_json();
-        if flags_json != expected_flags_json {
-            return Err(EnvelopeError::flag_violation(
-                &filename,
-                "flags differ from constant-false §S12 vector",
-            ));
-        }
-        if decoded.to_canonical_json() != trimmed {
-            return Err(EnvelopeError::contract_violation(
-                &filename,
-                format!("golden '{filename}' is not canonically encoded"),
-            ));
-        }
-
-        verified_digests.insert(filename, Digest32::blake3(&raw_bytes).to_hex());
-    }
-
-    // 2. Verify all 7 BD-034 FMT-ENV-1 freeze vectors including N-1 ("0.9") reader.
-    let mut n_minus_1_verified = false;
-    for &filename in FMT_ENV_1_FREEZE_FILES {
-        let path = goldens_dir.join(filename);
-        let raw_bytes = fs::read(&path).map_err(|e| {
-            EnvelopeError::contract_violation(
-                format!("{ENVELOPE_GOLDENS_RELDIR}/{filename}"),
-                format!("missing BD-034 freeze vector '{filename}': {e}"),
-            )
-        })?;
-        let raw = String::from_utf8(raw_bytes.clone()).map_err(|e| {
-            EnvelopeError::contract_violation(
-                format!("{ENVELOPE_GOLDENS_RELDIR}/{filename}"),
-                format!("non-UTF8 freeze vector: {e}"),
-            )
-        })?;
-        let trimmed = raw.trim();
-        let decoded = Envelope::decode_and_verify_with_trace(trimmed, &opts, &mut trace)?;
-        if filename.contains("legacy_v0_9") {
-            if decoded.source_version() != EnvelopeVersion::V0_9 || decoded.v() != "1.0" {
-                return Err(EnvelopeError::contract_violation(
-                    filename,
-                    "legacy_v0_9 freeze vector did not decode via N-1 reader into v1.0",
-                ));
-            }
-            n_minus_1_verified = true;
-        } else if decoded.to_canonical_json() != trimmed {
-            return Err(EnvelopeError::contract_violation(
-                filename,
-                format!("freeze vector '{filename}' is not canonically encoded"),
-            ));
-        }
-        verified_digests.insert(filename.to_owned(), Digest32::blake3(&raw_bytes).to_hex());
-    }
-
-    // 3. Cross-check registries/formats.toml registration for FMT-ENV-1 + fuzz:fmt-env-1.
-    let formats_doc = parse_toml(&formats_raw).map_err(|e| {
-        EnvelopeError::contract_violation("registries/formats.toml", format!("parse failed: {e}"))
-    })?;
-    let formats_arr = formats_doc
-        .get("format")
-        .and_then(TomlValue::as_array)
-        .ok_or_else(|| {
-            EnvelopeError::contract_violation(
-                "registries/formats.toml",
-                "missing [[format]] entries",
-            )
-        })?;
-    let fmt_row = formats_arr
-        .iter()
-        .filter_map(TomlValue::as_table)
-        .find(|t| t.get("id").and_then(TomlValue::as_str) == Some("FMT-ENV-1"))
-        .ok_or_else(|| {
-            EnvelopeError::contract_violation(
-                "registries/formats.toml",
-                "missing FMT-ENV-1 registration row",
-            )
-        })?;
-    if fmt_row.get("fuzz_target").and_then(TomlValue::as_str) != Some("fuzz:fmt-env-1") {
+    if env_rows.next().is_some() {
         return Err(EnvelopeError::contract_violation(
             "registries/formats.toml",
-            "FMT-ENV-1 row must register fuzz_target = \"fuzz:fmt-env-1\"",
+            "duplicate FMT-ENV-1",
         ));
     }
-    let recorded_digests = fmt_row
-        .get("golden_digests")
-        .and_then(TomlValue::as_array)
-        .ok_or_else(|| {
-            EnvelopeError::contract_violation(
-                "registries/formats.toml",
-                "FMT-ENV-1 row missing golden_digests array",
-            )
-        })?;
-    let mut recorded_map = BTreeMap::new();
-    for entry in recorded_digests {
-        let s = entry.as_str().ok_or_else(|| {
-            EnvelopeError::contract_violation(
-                "registries/formats.toml",
-                "golden_digests entries must be strings",
-            )
-        })?;
-        let (fname, hex) = s.split_once(':').ok_or_else(|| {
-            EnvelopeError::contract_violation(
-                "registries/formats.toml",
-                format!("malformed golden_digests entry '{s}'"),
-            )
-        })?;
-        recorded_map.insert(fname.to_owned(), hex.to_owned());
-    }
-    for (fname, computed_hex) in &verified_digests {
-        let Some(rec_hex) = recorded_map.get(fname) else {
-            return Err(EnvelopeError::contract_violation(
-                "registries/formats.toml",
-                format!("FMT-ENV-1 golden '{fname}' is missing from registries/formats.toml"),
-            ));
-        };
-        if rec_hex != computed_hex {
-            return Err(EnvelopeError::digest_mismatch(
-                format!("registries/formats.toml#{fname}"),
-                format!(
-                    "FMT-ENV-1 golden digest drift on '{fname}': recorded={rec_hex} computed={computed_hex}"
-                ),
-            ));
-        }
-    }
-
-    let mut manifest_buf = Vec::new();
-    manifest_buf.extend_from_slice(b"fdcare:fmt-env-1:goldens-manifest:v1\0");
-    for (fname, hex) in &verified_digests {
-        manifest_buf.extend_from_slice(fname.as_bytes());
-        manifest_buf.push(b':');
-        manifest_buf.extend_from_slice(hex.as_bytes());
-        manifest_buf.push(b'\n');
-    }
-    let goldens_manifest_digest = Digest32::blake3(&manifest_buf).to_hex();
+    let inventory::Verified {
+        catalog,
+        known_verbs,
+        active_count,
+        extras_count,
+        n_minus_1_verified,
+        trace,
+        required_digest: goldens_manifest_digest,
+        full_digest: full_manifest_digest,
+        registry_inputs,
+    } = verify_inventory(repo_root, row, extra_canaries)?;
+    let inputs_digest = Digest32::blake3(
+        format!("fdcare:env-inputs:v1:{registry_digest}:{registry_inputs}:{full_manifest_digest}")
+            .as_bytes(),
+    )
+    .to_hex();
 
     // 4. R3-M22 stream & protected-continuation verification + bounded fuzz:fmt-env-1.
     let (
@@ -440,7 +264,7 @@ fn check_envelopes_with_options(
     let receipt_digest = Digest32::blake3(
         format!(
             "fdcare:gate-env-dc-01:v1:{}:{}:{}:{}:{}",
-            active_rows.len(),
+            active_count,
             FMT_ENV_1_FREEZE_FILES.len(),
             goldens_manifest_digest,
             r3_m22_32kib_pages,
@@ -451,7 +275,10 @@ fn check_envelopes_with_options(
     .to_hex();
 
     Ok(EnvelopesCheckReport {
-        active_m0_verbs_checked: active_rows.len(),
+        active_m0_verbs_checked: active_count,
+        reviewed_extras_checked: extras_count,
+        full_manifest_digest,
+        inputs_digest,
         freeze_vectors_checked: FMT_ENV_1_FREEZE_FILES.len(),
         n_minus_1_verified,
         formats_toml_verified: true,
@@ -734,7 +561,23 @@ fn verify_r3_m22_stream_and_cap_fixtures(
     ))
 }
 
-fn copy_envelope_sandbox(repo_root: &Path, dst_root: &Path) -> Result<(), String> {
+fn copy_envelope_sandbox(
+    repo_root: &Path,
+    parent: &Path,
+    case: &str,
+) -> Result<std::path::PathBuf, String> {
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    // Replays can inherit old test directories after the OS reuses a PID.
+    // Only populate a directory atomically created by this invocation.
+    let dst_root = loop {
+        let seq = SANDBOX_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!("env-neg-{case}-{}-{seq}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("create fresh envelope sandbox: {e}")),
+        }
+    };
     let reg_dst = dst_root.join("registries");
     let gold_dst = dst_root.join(ENVELOPE_GOLDENS_RELDIR);
     fs::create_dir_all(&reg_dst).map_err(|e| format!("mkdir registries: {e}"))?;
@@ -755,14 +598,20 @@ fn copy_envelope_sandbox(repo_root: &Path, dst_root: &Path) -> Result<(), String
     for entry in entries {
         let entry = entry.map_err(|e| format!("read dir entry: {e}"))?;
         let path = entry.path();
-        if path.is_file()
-            && let Some(name) = path.file_name()
-        {
-            fs::copy(&path, gold_dst.join(name))
-                .map_err(|e| format!("copy golden {}: {e}", path.display()))?;
+        if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
+            return Err("expected only regular files in the live golden directory".to_owned());
         }
+        if matches!(case, "missing-file" | "symlink") && entry.file_name() == defects::ATLAS {
+            if case == "symlink" {
+                // Identical content outside the golden directory must still fail.
+                fs::copy(&path, dst_root.join("other.json")).map_err(|e| e.to_string())?;
+            }
+            continue;
+        }
+        fs::copy(&path, gold_dst.join(entry.file_name()))
+            .map_err(|e| format!("copy golden {}: {e}", path.display()))?;
     }
-    Ok(())
+    Ok(dst_root)
 }
 
 /// Apply one negative defect scenario to an isolated sandbox copy of `repo_root` and execute
@@ -780,9 +629,7 @@ pub fn run_negative_envelope_case(
         ));
     };
 
-    let seq = SANDBOX_SEQ.fetch_add(1, Ordering::Relaxed);
-    let sb_root = sandbox_parent.join(format!("env-neg-{case}-{}-{seq}", std::process::id()));
-    copy_envelope_sandbox(repo_root, &sb_root)?;
+    let sb_root = copy_envelope_sandbox(repo_root, sandbox_parent, case)?;
 
     let gold_dir = sb_root.join(ENVELOPE_GOLDENS_RELDIR);
     let mut extra_canaries = Vec::new();
@@ -900,7 +747,7 @@ pub fn run_negative_envelope_case(
             );
             fs::write(&p, mutated).map_err(|e| format!("write world_open golden: {e}"))?;
         }
-        _ => unreachable!(),
+        _ => defects::plant(&sb_root, case)?,
     }
 
     match check_envelopes_with_options(&sb_root, false, &extra_canaries) {
@@ -914,6 +761,9 @@ pub fn run_negative_envelope_case(
                     err.code(),
                     err.exit_code()
                 ));
+            }
+            if let Some(field) = defects::field(case) {
+                defects::check_both(&sb_root, field, &err)?;
             }
             Ok(err)
         }
@@ -1068,11 +918,46 @@ mod tests {
     }
 
     #[test]
+    fn reordered_pins_preserve_both_manifests_on_an_isolated_copy() -> Result<(), String> {
+        let root = repo_root();
+        let parent = root.join("target/test-tmp");
+        let sb = copy_envelope_sandbox(&root, &parent, "control")?;
+        let path = sb.join(crate::formats::FORMATS_REGISTRY_RELPATH);
+        let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let before = check_envelopes_with_options(&sb, false, &[]).map_err(|e| e.to_string())?;
+        let (prefix, tail) = raw.split_once("golden_digests = [\n").ok_or("pin list")?;
+        let (entries, suffix) = tail.split_once("\n]").ok_or("end of pins")?;
+        let reversed = entries.lines().rev().collect::<Vec<_>>().join("\n");
+        let changed = format!("{prefix}golden_digests = [\n{reversed}\n]{suffix}");
+        let stamped = crate::formats::rewrite_registry_canonical_digest(&changed)?;
+        fs::write(path, stamped).map_err(|e| e.to_string())?;
+        let after = check_envelopes_with_options(&sb, false, &[]).map_err(|e| e.to_string())?;
+        assert_ne!(before.inputs_digest, after.inputs_digest);
+        assert_eq!(
+            before.goldens_manifest_digest,
+            after.goldens_manifest_digest
+        );
+        assert_eq!(before.full_manifest_digest, after.full_manifest_digest);
+        assert_eq!(before.trace, after.trace);
+        Ok(())
+    }
+
+    #[test]
     fn check_envelopes_live_repo_and_all_nine_negative_cases() {
         let root = repo_root();
         let report = check_envelopes(&root)
             .unwrap_or_else(|e| panic!("live repo check-envelopes failed: {e}"));
-        assert!(report.active_m0_verbs_checked >= 11);
+        assert_eq!(report.active_m0_verbs_checked, 57);
+        assert_eq!(report.reviewed_extras_checked, 3);
+        assert_ne!(report.full_manifest_digest, report.goldens_manifest_digest);
+        assert_eq!(
+            report.goldens_manifest_digest,
+            "2a1ef9076d70472496ca23ca518df753e82159551c154c8fad947f4b524acb02"
+        );
+        assert_eq!(
+            report.full_manifest_digest,
+            "3196adf6df21f267c59f14bdda0d629d3d8ec3fb0656ea155761ca52470137e9"
+        );
         assert_eq!(report.freeze_vectors_checked, 7);
         assert!(report.n_minus_1_verified);
         assert!(report.formats_toml_verified);

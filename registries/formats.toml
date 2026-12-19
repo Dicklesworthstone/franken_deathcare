@@ -11,7 +11,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "3055f028179b6f5ee5aa019ec24c081429eebc2136b5a57086f7168bf4b11bc6"
+digest = "9f6ca7e990c25981d1035e19752b34290ab6be45375107a2fdc803aab7b10c59"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -29,8 +29,11 @@ decoder_crate = "fdcare-cli"
 decoder_module = "fdcare_cli::envelope"
 fuzz_target = "fuzz:fmt-env-1"
 golden_dir = "crates/fdcare-cli/tests/goldens/envelopes"
-golden_manifest_digest = "b61f6c7716cfc3a494bc81a6dd266f3185cff247d750e12852c6c6e1fad2c964"
+golden_manifest_digest = "3196adf6df21f267c59f14bdda0d629d3d8ec3fb0656ea155761ca52470137e9"
 golden_digests = [
+    "atlas_gaps.golden.json:90bfe4415e9c714e699689cdb90353b0eb98b8bf1d429ff7f38787e151b8446d",
+    "atlas_node_show.golden.json:b37d05491e1219435369c7788c42452439832753cb018a5834e436d0499f3bac",
+    "atlas_search.golden.json:0567f1060e83989e33cf26b18ee4d2bc2e57d0738758e23e2b1431f573c19dba",
     "calendar_show.golden.json:3f2b4b9423638e0cce750708ab1e0317f42c87d71ce48fb2f19128faaf6316f2",
     "capabilities.golden.json:b2950af8457280b6645ffa990e78d8e0a987b1333a22944f77a9837bc1ca2c49",
     "cas_get.golden.json:c8107caef129bdef34f4753ca4d4ca4d7eb181ae72b690e72c43fca842644e1f",
@@ -44,6 +47,14 @@ golden_digests = [
     "clock_explain.golden.json:eb53a2b89c5b50410c359f1bd9796503a84aca2f0f8dadda142c40b7a231ad50",
     "completions.golden.json:ec1880b80b380c0026544428875240e297a3bf54af201f643c26f9ce42cdfea9",
     "crate_contract.golden.json:a9f3d53ad7af28c410c418c7f59be2239b1a7d28f7b0a291d55b9b091c321ca1",
+    "data_gaps.golden.json:40806c419584e1bffab6325a858339c356f3670bbfd825ea973297906d3bde09",
+    "data_rights_show.golden.json:ae3472b2d5e01303ed482c100a881c48b29233ddef9b9535718a13cfc71e4c66",
+    "data_status.golden.json:747e98290e63aeb350efca1b7f089180ca248e1fd0c4befdfdeda00ecdbbcb3f",
+    "data_verify_firewall.golden.json:25145100ddb36b4eaff308cdabb5e3983e2fd28e65e8e354cc8e977876d49a68",
+    "demand_lanes.golden.json:b696054cc3ac86d4b44dd08d28634567d9dc92f414203b3919c5c16151a89c65",
+    "demand_revisions.golden.json:846d34e7357812404ccebf1d9f86d8c24c2c89f34fa460e2ba0c7f77e713da07",
+    "demand_show.golden.json:f4bfef88b2f255d0e122058f23b545705958b8baccc66fbaa2eb78b669b944e8",
+    "demand_vintage_list.golden.json:c7e2eba14be725009318821481b40937d07bd7ed05ec2cf5c6586639fcfcdc1c",
     "doctor.golden.json:864b975dca485ea585eb280a3c7e50b40e2ac122d7b4d8aa7ffc3337586614c4",
     "fmt_env_1_boundary_protected_page.golden.json:3eaf20815e89e80a91d5e0514e8c0a0dd7bb8b12005a74b74fbd96a04b7f8f77",
     "fmt_env_1_legacy_v0_9.golden.json:568944971b4971c9028e62e629f192700b5cb83f078e943f033ca85c5cf9fd14",

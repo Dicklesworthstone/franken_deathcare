@@ -362,7 +362,7 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-fn parse_format_registry(
+pub(crate) fn parse_format_registry(
     raw: &str,
 ) -> Result<(String, Vec<FormatRegistryRow>, Vec<FormatMigrationRow>), FormatFreezeViolation> {
     let doc = parse_toml(raw).map_err(|e| {
@@ -1898,67 +1898,19 @@ pub fn check_frozen_formats(
                         ),
                     );
                 } else if row.id == "FMT-ENV-1" {
-                    // Verify PearlFrog BD-054 FMT-ENV-1 golden files on disk against recorded digests.
-                    let gdir = row
-                        .golden_dir
-                        .as_deref()
-                        .unwrap_or("crates/fdcare-cli/tests/goldens/envelopes");
-                    if row.golden_digests.is_empty() {
-                        return Err(finish_err(
+                    // Use the same semantic and inventory gate as check-envelopes, with
+                    // this exact parsed row. Never resolve a path supplied by a pin.
+                    crate::envelopes::verify_inventory(repo_root, row, &[]).map_err(|err| {
+                        finish_err(
                             &mut logs,
                             FormatFreezeViolation::new(
                                 "FMT-ENV-1",
-                                "formats.env.empty_digests",
-                                8,
-                                "FMT-ENV-1 must record golden_digests",
+                                "formats.env.inventory",
+                                i32::from(err.exit_code()),
+                                err.to_string(),
                             ),
-                        ));
-                    }
-                    for entry in &row.golden_digests {
-                        let Some((fname, rec_hex)) = entry.split_once(':') else {
-                            return Err(finish_err(
-                                &mut logs,
-                                FormatFreezeViolation::new(
-                                    "FMT-ENV-1",
-                                    "formats.env.digest_entry",
-                                    8,
-                                    format!("malformed FMT-ENV-1 digest entry '{entry}'"),
-                                ),
-                            ));
-                        };
-                        let fpath = repo_root.join(gdir).join(fname);
-                        let bytes = match fs::read(&fpath) {
-                            Ok(b) => b,
-                            Err(e) => {
-                                return Err(finish_err(
-                                    &mut logs,
-                                    FormatFreezeViolation::new(
-                                        "FMT-ENV-1",
-                                        "formats.env.missing_file",
-                                        8,
-                                        format!(
-                                            "missing FMT-ENV-1 golden {}: {e}",
-                                            fpath.display()
-                                        ),
-                                    ),
-                                ));
-                            }
-                        };
-                        let actual_hex = Digest32::blake3(&bytes).to_hex();
-                        if actual_hex != rec_hex {
-                            return Err(finish_err(
-                                &mut logs,
-                                FormatFreezeViolation::new(
-                                    "FMT-ENV-1",
-                                    "formats.env.byte_drift",
-                                    8,
-                                    format!(
-                                        "FMT-ENV-1 golden '{fname}' byte flip: recorded={rec_hex} actual={actual_hex}"
-                                    ),
-                                ),
-                            ));
-                        }
-                    }
+                        )
+                    })?;
                     verified.insert(row.id.as_str());
                     push_log(
                         &mut logs,
@@ -2958,7 +2910,7 @@ fn clone_repo_for_defect_check(repo_root: &Path, label: &str) -> Result<PathBuf,
     Ok(sb)
 }
 
-fn rewrite_registry_canonical_digest(raw: &str) -> Result<String, String> {
+pub(crate) fn rewrite_registry_canonical_digest(raw: &str) -> Result<String, String> {
     let doc = parse_toml(raw).map_err(|e| format!("parse mutated formats.toml: {e}"))?;
     let new_digest = canonical_digest(&doc).to_hex();
     let mut out = String::new();

@@ -2830,16 +2830,18 @@ mod tests {
                 "kernel-ledger-ops-proj",
             ]
         );
-        // 12 seed rows plus `world show` (BD-057), `tape show`, `tape status`,
-        // `forecast register|score|ledger|due|lanes|resolve` (BD-061), `triage`, `next` (BD-056)
-        // and `ledger verify`, `cas get|verify`, `cert show`, `replay`, `refclass list`, `units cards`,
-        // `units dialect show`, `calendar show`, `clock explain`, `verify`, `claim show|why|trace|absence`,
-        // `units show`, `time show` (BD-058), `rules show|coverage|evaluate` (BD-308), and
-        // `case show`, `ops snapshot` and `ops capacity show` (BD-307), plus
-        // `atlas gaps`, `atlas node show`, `atlas search`, `demand revisions|lanes|show`,
-        // `demand vintage list` (BD-306)
-        // and `data rights show` (BD-228), `data status` (BD-059).
-        assert_eq!(compiled.verbs.len(), 55);
+        // Compare the compiled identities to the reviewed set, including both
+        // BD-059 additions. Counts alone cannot detect a proposed substitution.
+        let names: BTreeSet<_> = compiled.verbs.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(compiled.verbs.len(), 57);
+        assert_eq!(names.len(), compiled.verbs.len());
+        assert_eq!(
+            names,
+            crate::envelopes::REVIEWED_ACTIVE_M0
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+        );
     }
 
     #[test]

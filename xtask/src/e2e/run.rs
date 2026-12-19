@@ -659,6 +659,44 @@ fn execute_single_step(
 
     let mut assertions = Vec::new();
 
+    if test_id == "e2e:check-envelopes" && step.name == "live-repo-gate-env-dc-01" {
+        // Keep build provenance in the harness, outside the deterministic gate receipt.
+        // Offloaded source snapshots may not contain Git metadata.
+        let revision = Command::new("git")
+            .current_dir(repo_root)
+            .args(["rev-parse", "--verify", "HEAD"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .unwrap_or_else(|| "unavailable".to_owned());
+        let binary = resolve_xtask_binary(opts)
+            .and_then(|path| fs::read(path).ok())
+            .map(|bytes| Digest32::blake3(&bytes).to_hex());
+        let inputs = parsed_json
+            .as_ref()
+            .and_then(JsonValue::as_object)
+            .and_then(|obj| obj.get("inputs_digest"))
+            .and_then(JsonValue::as_str);
+        assertions.push(AssertionResult {
+            expect: make_obj(&[("compiled_xtask_and_inputs", JsonValue::Bool(true))]),
+            observed: make_obj(&[
+                ("revision", JsonValue::str(revision)),
+                (
+                    "binary_blake3",
+                    binary.as_deref().map_or(JsonValue::Null, JsonValue::str),
+                ),
+                (
+                    "inputs_digest",
+                    inputs.map_or(JsonValue::Null, JsonValue::str),
+                ),
+            ]),
+            ok: binary.is_some() && inputs.is_some_and(super::log::is_hex64),
+        });
+    }
+
     // 5. Post-step security invariants: canary leak, network violation, truth violation, PII.
     let canary_leaked = stdout_str.contains(&sandbox.canary_token)
         || stderr_str.contains(&sandbox.canary_token)

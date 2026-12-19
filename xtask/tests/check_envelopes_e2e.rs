@@ -20,7 +20,10 @@ fn repo_root() -> PathBuf {
 #[test]
 fn e2e_check_envelopes_runs_through_shared_harness_and_replays_byte_identically() {
     let root = repo_root();
-    let opts = RunOptions::default();
+    let opts = RunOptions {
+        xtask_bin: Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask"))),
+        ..RunOptions::default()
+    };
 
     let first = run_named(&root, "check-envelopes", &opts)
         .unwrap_or_else(|e| panic!("e2e:check-envelopes run failed: {e}"));
@@ -33,14 +36,33 @@ fn e2e_check_envelopes_runs_through_shared_harness_and_replays_byte_identically(
     );
     assert_eq!(
         first.summary.passed,
-        1 + NEGATIVE_ENVELOPE_CASES.len(),
-        "expected 1 clean + {} negative steps (log: {log_path})",
+        2 + NEGATIVE_ENVELOPE_CASES.len(),
+        "expected both clean readers + {} negative steps (log: {log_path})",
         NEGATIVE_ENVELOPE_CASES.len()
     );
     assert!(
         root.join(&log_path).is_file(),
         "expected JSONL log at {log_path}"
     );
+    let [clean, freeze, negatives @ ..] = first.steps.as_slice() else {
+        panic!("missing clean steps in {log_path}");
+    };
+    assert_eq!(freeze.step, "live-repo-freeze-formats");
+    let logged = clean.to_json_line();
+    for field in [
+        "revision",
+        "binary_blake3",
+        "inputs_digest",
+        "full_manifest_digest",
+        "goldens_manifest_digest",
+        "reviewed_extras_checked",
+    ] {
+        assert!(logged.contains(field), "missing {field} in {log_path}");
+    }
+    for (step, case) in negatives.iter().zip(NEGATIVE_ENVELOPE_CASES) {
+        assert_eq!(step.step.strip_prefix("negative-"), Some(*case));
+        assert!(step.refusal_fix.as_deref().is_some_and(|s| !s.is_empty()));
+    }
 
     let replay = replay_named(&root, "check-envelopes", &opts)
         .unwrap_or_else(|e| panic!("e2e:check-envelopes replay failed (log: {log_path}): {e}"));

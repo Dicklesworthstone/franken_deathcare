@@ -3298,13 +3298,28 @@ pub fn formats_freeze_e2e_script() -> Script {
 /// goldens, 7 BD-034 format-freeze vectors including N−1 `"0.9"` reader, `registries/formats.toml`
 /// digests + `fuzz:fmt-env-1`, all 81 `BatchStream` exit-precedence pairs, interrupted/resumed
 /// batch, mixed `Unknown` + hard refusal exit `9`, and >32 KiB `ProtectedContinuation` paging),
-/// then runs all 9 negative defect checks on isolated sandbox copies.
+/// then checks the freeze reader, the nine original negatives and the inventory defects.
 #[must_use]
 pub fn check_envelopes_e2e_script() -> Script {
     let clean_expect = Expect::ok()
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-ENV-DC-01")))
         .and_then(|e| e.with_json_path("/format", JsonValue::str("FMT-ENV-1")))
+        .and_then(|e| e.with_json_path("/active_m0_verbs_checked", JsonValue::Int(57)))
+        .and_then(|e| e.with_json_path("/freeze_vectors_checked", JsonValue::Int(7)))
+        .and_then(|e| e.with_json_path("/reviewed_extras_checked", JsonValue::Int(3)))
+        .and_then(|e| {
+            e.with_json_path(
+                "/goldens_manifest_digest",
+                JsonValue::str("2a1ef9076d70472496ca23ca518df753e82159551c154c8fad947f4b524acb02"),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/full_manifest_digest",
+                JsonValue::str("3196adf6df21f267c59f14bdda0d629d3d8ec3fb0656ea155761ca52470137e9"),
+            )
+        })
         .and_then(|e| e.with_json_path("/n_minus_1_verified", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/formats_toml_verified", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/exit_precedence_pairs_verified", JsonValue::Int(81)))
@@ -3323,6 +3338,23 @@ pub fn check_envelopes_e2e_script() -> Script {
         ],
         clean_expect,
     )];
+
+    let log = "target/test-logs/check-envelopes-freeze.jsonl";
+    steps.push(Step::new(
+        "live-repo-freeze-formats",
+        [
+            "xtask",
+            "freeze-formats",
+            "--check",
+            "--json",
+            "--log-file",
+            log,
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        format_expectation(false).with_evidence(PathPat::Exact(log.to_owned())),
+    ));
 
     for &case in crate::envelopes::NEGATIVE_ENVELOPE_CASES {
         let (exp_code, exp_exit) = crate::envelopes::expected_negative_code_and_exit(case)
@@ -3349,7 +3381,7 @@ pub fn check_envelopes_e2e_script() -> Script {
 
     Script {
         name: "check-envelopes".to_owned(),
-        description: "BD-054 GATE-ENV-DC-01: FMT-ENV-1 all active M0 verbs, epistemic fold, N-1 reader, R3-M22 streams/32KiB paging, fuzz:fmt-env-1 & 9 negative checks".to_owned(),
+        description: "BD-054 GATE-ENV-DC-01: all active M0 verbs, freeze and extra vectors, epistemic fold, N-1 reader, R3-M22 streams/32KiB paging, fuzz:fmt-env-1 and isolated defects".to_owned(),
         world_id: "sim-envelopes-001".to_owned(),
         seed: 54,
         steps,
