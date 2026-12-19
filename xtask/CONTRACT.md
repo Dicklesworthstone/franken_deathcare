@@ -196,6 +196,8 @@
     The 752 step reopens two distinct decedents' units. Reunion and direct lineage links
     in both directions must refuse without mutation. A returned part of the second decedent
     must link to that decedent alone on retry with the same lineage event ID.
+    Replaying that edge with a different ID must preserve all units and edges
+    and change both the custody and combined projection digests.
     The 753 step checks both a direct release to the wrong recipient and a transformation
     that would replace that recipient. It retries the same process with an omitted destination,
     requires the original constraint and a fresh scan, then checks wrong and correct release

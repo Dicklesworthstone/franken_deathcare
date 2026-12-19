@@ -11,8 +11,9 @@ use fdcare_core::ids::{
 use fdcare_core::time::DcInstant;
 use fdcare_world::registers::{
     CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
-    LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterPayload, RegisterRefusal, RemainsForm,
-    SplitChildSpec, TransformOutputSpec, VecRegisterTraceSink, WorldRegisterProjection,
+    LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterCellKind, RegisterPayload,
+    RegisterRefusal, RemainsForm, SplitChildSpec, TransformOutputSpec, VecRegisterTraceSink,
+    WorldRegisterProjection,
 };
 
 fn time(hours: i64) -> DcInstant {
@@ -500,6 +501,61 @@ fn two_inputs(
     ));
     scenario.record(intake(2, second_case, second_form, second_destination, 5));
     scenario
+}
+
+#[test]
+fn consumed_lineage_ids_distinguish_identical_units_and_edges() {
+    let base = two_inputs(case(1), RemainsForm::Part, None);
+    let event = |id, link| {
+        let event_id = LineageEventId::mint(id);
+        if link {
+            CustodyEvent::RecordLineageEdge {
+                event_id,
+                parent: RemainsUnitId::mint(1),
+                child: RemainsUnitId::mint(2),
+                act_ref: Digest32::blake3(b"lineage-link"),
+                at: time(7),
+            }
+        } else {
+            CustodyEvent::ChangeContainer {
+                event_id,
+                unit: RemainsUnitId::mint(1),
+                from_container: None,
+                to_container: 9,
+                expected_tag: tag(1),
+                new_tag: tag(1),
+                act_ref: Digest32::blake3(b"container-change"),
+                at: time(7),
+            }
+        }
+    };
+    for link in [true, false] {
+        let mut left = base.fork();
+        let mut right = base.fork();
+        left.record(event(101, link));
+        right.record(event(102, link));
+        assert_eq!(left.state.units, right.state.units);
+        assert_eq!(left.state.lineage_children, right.state.lineage_children);
+        assert_eq!(left.state.applied_per_cell, right.state.applied_per_cell);
+        for cell in RegisterCellKind::ALL_FIVE {
+            assert_eq!(
+                left.state.cell_state_digest(cell) != right.state.cell_state_digest(cell),
+                cell == RegisterCellKind::Custody
+            );
+        }
+        assert_ne!(left.state.state_digest(), right.state.state_digest());
+        left.replay_matches();
+        right.replay_matches();
+        // One and the same next operation has a different answer. Correcting
+        // the ID on retry leaves both histories with the same spent set.
+        left.refused(event(101, !link), 754);
+        right.record(event(101, !link));
+        left.record(event(102, !link));
+        assert_eq!(left.state, right.state);
+        assert_eq!(left.state.state_digest(), right.state.state_digest());
+        left.replay_matches();
+        right.replay_matches();
+    }
 }
 
 #[test]

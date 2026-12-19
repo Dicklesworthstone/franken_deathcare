@@ -5276,6 +5276,7 @@ pub fn wp13_m0_e2e_script() -> Script {
                 simple_refusal_expect(3, 752)
                     .with_json_path("/edge_refusals", JsonValue::Int(2))
                     .and_then(|e| e.with_json_path("/returned_part_linked", JsonValue::Bool(true)))
+                    .and_then(|e| e.with_json_path("/lineage_ids_bound", JsonValue::Bool(true)))
                     .expect("WP-13 separated lineage and corrected retry"),
             ),
             Step::new(

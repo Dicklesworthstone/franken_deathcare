@@ -3981,6 +3981,18 @@ impl WorldRegisterProjection {
                 h.update(&c.as_u64().to_le_bytes());
             }
         }
+        // Every creation ID is already present as a unit's origin_event. A
+        // direct edge or container replacement also spends an ID without
+        // creating a unit. Those IDs govern duplicate refusals on replay.
+        if !self.lineage_children.is_empty()
+            || self.units.values().any(|u| u.container_id.is_some())
+        {
+            h.update(b"fdcare:lineage-events:v1\0");
+            h.update(&(self.lineage_events_seen.len() as u64).to_le_bytes());
+            for id in &self.lineage_events_seen {
+                h.update(&id.as_u64().to_le_bytes());
+            }
+        }
         h.update(&(self.open_objections.len() as u64).to_le_bytes());
         for (pc, objs) in &self.open_objections {
             h.update(&pc.provider.as_u64().to_le_bytes());

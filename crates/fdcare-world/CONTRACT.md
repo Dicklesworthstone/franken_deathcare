@@ -402,6 +402,9 @@
   carry tag digests and opaque IDs only (zero decedent name, calendar date, or T3 field; `215`/`175`).
   Direct lineage edges require two known units of the same decedent. The link may span
   provider episodes and changes neither unit's custody. M0 admits no joint batch.
+  The custody digest binds the lineage event IDs consumed by direct links and
+  container replacements as well as unit origins. Rebuild affected projections
+  from their original ledger events before comparing digests across versions.
   Transform and reunion inputs must share settled custody, holder, location, decedent and provider episode;
   every open discrepancy in the provider case blocks split, transform, reunion, release
   and interment, including evidence on a terminal sibling (INV-CUST-4). Objections take

@@ -3405,7 +3405,7 @@ fn step_neg_refusal_752(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     let Some(refusal) = unchanged_custody_refusal(&mut proj, commingle, 752) else {
         return unexpected_refusal(752, "cross-decedent reunion");
     };
-    let link = |parent, child| CustodyEvent::RecordLineageEdge {
+    let link = |event_id, parent, child| CustodyEvent::RecordLineageEdge {
         event_id,
         parent,
         child,
@@ -3414,7 +3414,7 @@ fn step_neg_refusal_752(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     };
     let mut refused = 0;
     for (parent, child) in [(u1, u2), (u2, u1)] {
-        if unchanged_custody_refusal(&mut proj, link(parent, child), 752).is_none() {
+        if unchanged_custody_refusal(&mut proj, link(event_id, parent, child), 752).is_none() {
             return unexpected_refusal(752, "cross-decedent lineage link");
         }
         refused += 1;
@@ -3439,17 +3439,31 @@ fn step_neg_refusal_752(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     if replay_custody_event(&mut proj, returned).is_err() {
         return unexpected_refusal(752, "same-decedent part return failed");
     }
-    let retried = replay_custody_event(&mut proj, link(u2, part)).is_ok()
+    let mut alternate = proj.clone();
+    let retried = replay_custody_event(&mut proj, link(event_id, u2, part)).is_ok()
         && proj.lineage_reaches(u2, part)
         && !proj.lineage_reaches(u1, part);
     if !retried {
         return unexpected_refusal(752, "same-decedent lineage retry failed");
+    }
+    let other_id = LineageEventId::mint(13_754);
+    if replay_custody_event(&mut alternate, link(other_id, u2, part)).is_err() {
+        return unexpected_refusal(752, "alternate lineage ID setup failed");
+    }
+    let ids_bound = alternate.units == proj.units
+        && alternate.lineage_children == proj.lineage_children
+        && alternate.cell_state_digest(RegisterCellKind::Custody)
+            != proj.cell_state_digest(RegisterCellKind::Custody)
+        && alternate.state_digest() != proj.state_digest();
+    if !ids_bound {
+        return unexpected_refusal(752, "lineage replay did not distinguish spent IDs");
     }
     register_refusal_json(
         &refusal,
         &[
             ("edge_refusals", JsonFieldVal::U64(refused)),
             ("returned_part_linked", JsonFieldVal::Bool(retried)),
+            ("lineage_ids_bound", JsonFieldVal::Bool(ids_bound)),
         ],
     )
 }
@@ -4546,6 +4560,7 @@ mod tests {
         assert_eq!(json_str(&lineage, "refusal_code"), Some("FDCARE-REF-752"));
         assert_eq!(json_u64(&lineage, "edge_refusals"), Some(2));
         assert_eq!(json_bool(&lineage, "returned_part_linked"), Some(true));
+        assert_eq!(json_bool(&lineage, "lineage_ids_bound"), Some(true));
 
         let (c753, out753, err753) = execute_wp13_subcommand_in_sandbox(
             &["neg-refusal-753".to_owned()],
