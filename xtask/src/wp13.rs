@@ -88,7 +88,7 @@ use fdcare_world::registers::{
     CustodyEvent, CustodyLocation, CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind,
     FieldDescriptor, FieldSensitivity, LineageEventId, NoopRegisterTraceSink, ProviderCaseId,
     RegisterCellKind, RegisterPayload, RegisterSchemaSpec, RemainsForm,
-    S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent, SplitChildSpec, TrustEvent, TrustKindTag,
+    S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent, SplitChildSpec, TransformOutputSpec, TrustEvent, TrustKindTag,
     WorldRegisterProjection, audit_payload_bytes_for_pii, audit_register_schemas,
     canonical_register_schemas,
 };
@@ -3261,10 +3261,11 @@ fn step_neg_refusal_752(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     }
 }
 
-/// `753 UnitRecipientMismatch` (exit 3): release destination disagrees with persisted unit2 constraint.
+/// Exercise the direct release and a process output on the same verified input.
+/// The trial runs on the reopened projection and never appends to the seed ledger.
 fn step_neg_refusal_753(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
-    let reg_rel = parse_flag(args, "--registers")
-        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_rel =
+        parse_flag(args, "--registers").unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
     let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -3273,34 +3274,107 @@ fn step_neg_refusal_753(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
+    let Some(unit_id) = json_u64(&reg_doc, "unit2_id") else {
+        return catalog_refusal_json(248, "missing persisted unit2 id", &[]);
+    };
+    let u2 = RemainsUnitId::mint(unit_id);
+    let Some(input) = proj.units.get(&u2) else {
         return catalog_refusal_json(248, "persisted unit2 missing", &[]);
     };
+    let Some(recipient) = input.destination_digest else {
+        return unexpected_refusal(753, "persisted unit has no bound recipient");
+    };
+    let tag = input.tag;
+    let output = RemainsUnitId::mint(13_753);
+    let output_tag = sim_tag_digest(seed, 753);
+    let other = Digest32::blake3(b"wrong-recipient-wp13");
     let at = DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR);
-    let mut rsink = NoopRegisterTraceSink;
-    let _ = proj.apply_payload(
-        &RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
-            unit: u2,
-            tag: u2_proj.tag,
-            act_ref: sim_digest(b"wp13-s2-753", seed, 2),
-            at,
-        }),
-        &mut rsink,
-    );
-    let wrong_dest = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
-        unit: u2,
-        tag: u2_proj.tag,
-        to_role: sim_role("crematory_operator"),
-        destination_digest: Digest32::blake3(b"wrong-recipient-wp13"),
-        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
-        release_act_ref: sim_digest(b"wp13-rel-753", seed, 2),
-        at: DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR),
-    });
-    match proj.apply_payload(&wrong_dest, &mut rsink) {
-        Err(err) if err.code() == 753 => register_refusal_json(&err, &[]),
-        other => unexpected_refusal(753, &format!("{other:?}")),
+    let scan = |unit: RemainsUnitId, tag| CustodyEvent::RecordStage2Identity {
+        unit,
+        tag,
+        act_ref: sim_digest(b"wp13-s2-753", seed, unit.as_u64()),
+        at,
+    };
+    let transform = |destination_digest| CustodyEvent::TransformUnit {
+        event_id: LineageEventId::mint(13_753),
+        process_id: 753,
+        inputs: vec![u2],
+        outputs: vec![TransformOutputSpec {
+            unit: output,
+            form: RemainsForm::Cremated,
+            tag: output_tag,
+            destination_digest,
+        }],
+        act_ref: sim_digest(b"wp13-transform-753", seed, unit_id),
+        at,
+    };
+    let release =
+        |unit: RemainsUnitId, tag, destination_digest| CustodyEvent::ReleaseToDisposition {
+            unit,
+            tag,
+            to_role: sim_role("crematory_operator"),
+            destination_digest,
+            holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+            release_act_ref: sim_digest(b"wp13-rel-753", seed, unit.as_u64()),
+            at: DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR),
+        };
+    let apply = |state: &mut WorldRegisterProjection, event| {
+        let payload = RegisterPayload::Custody(event);
+        state.apply_canonical_bytes(
+            payload.cell_kind(),
+            &payload.to_canonical_bytes(),
+            &mut NoopRegisterTraceSink,
+        )
+    };
+    let mismatch = |state: &mut WorldRegisterProjection, event| {
+        let before = state.clone();
+        apply(state, event)
+            .err()
+            .filter(|err| err.code() == 753 && err.exit_code() == 3 && *state == before)
+    };
+    if apply(&mut proj, scan(u2, tag)).is_err() {
+        return unexpected_refusal(753, "input identity scan failed");
     }
+    let Some(direct) = mismatch(&mut proj, release(u2, tag, other)) else {
+        return unexpected_refusal(753, "wrong direct release was not refused atomically");
+    };
+    let Some(conflict) = mismatch(&mut proj, transform(Some(other))) else {
+        return unexpected_refusal(753, "recipient replacement was not refused atomically");
+    };
+    if apply(&mut proj, transform(None)).is_err() {
+        return unexpected_refusal(753, "transform retry failed");
+    }
+    let inherited = proj
+        .units
+        .get(&output)
+        .is_some_and(|unit| unit.destination_digest == Some(recipient) && !unit.stage2_verified);
+    if !inherited || apply(&mut proj, scan(output, output_tag)).is_err() {
+        return unexpected_refusal(753, "missing inherited recipient or new identity scan");
+    }
+    let Some(after) = mismatch(&mut proj, release(output, output_tag, other)) else {
+        return unexpected_refusal(753, "wrong output release was not refused atomically");
+    };
+    let released = apply(&mut proj, release(output, output_tag, recipient)).is_ok()
+        && matches!(proj.units.get(&output).map(|u| &u.custody),
+            Some(CustodyState::Released { destination_digest, .. }) if *destination_digest == recipient);
+    if !released {
+        return unexpected_refusal(753, "release to the original recipient failed");
+    }
+    register_refusal_json(
+        &direct,
+        &[
+            (
+                "transform_code",
+                JsonFieldVal::U64(u64::from(conflict.code())),
+            ),
+            ("recipient_inherited", JsonFieldVal::Bool(inherited)),
+            (
+                "output_release_code",
+                JsonFieldVal::U64(u64::from(after.code())),
+            ),
+            ("correct_release", JsonFieldVal::Bool(released)),
+        ],
+    )
 }
 
 /// `754 LineageIncomplete` (exit 3): self-loop cycle insertion into lineage DAG on persisted unit1.
@@ -4244,6 +4318,27 @@ mod tests {
         assert_eq!(json_u64(&holds, "sibling_code"), Some(129));
         assert_eq!(json_u64(&holds, "sibling_unit"), Some(13_129));
         assert_eq!(json_u64(&holds, "release_retries"), Some(2));
+
+        let (c753, out753, err753) = execute_wp13_subcommand_in_sandbox(
+            &["neg-refusal-753".to_owned()],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c753, 3, "753 recipient check failed: {out753} {err753}");
+        let recipients = parse_json(out753.trim()).expect("WP-13 recipient checks");
+        assert_eq!(
+            json_str(&recipients, "refusal_code"),
+            Some("FDCARE-REF-753")
+        );
+        for key in ["transform_code", "output_release_code"] {
+            assert_eq!(json_u64(&recipients, key), Some(753), "{key}");
+        }
+        for key in ["recipient_inherited", "correct_release"] {
+            assert_eq!(json_bool(&recipients, key), Some(true), "{key}");
+        }
 
         let (c342, out342, _) = execute_wp13_subcommand_in_sandbox(
             &[

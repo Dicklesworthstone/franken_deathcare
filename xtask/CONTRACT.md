@@ -180,6 +180,10 @@
     The 129 step forks the reopened projection to test an identity mismatch on the target
     and on a sibling. Both must leave the projection unchanged on refusal and release the
     original unit after the corresponding simulated closure. Neither trial writes the ledger.
+    The 753 step checks both a direct release to the wrong recipient and a transformation
+    that would replace that recipient. It retries the same process with an omitted destination,
+    requires the original constraint and a fresh scan, then checks wrong and correct release
+    on the new unit. Refusals must preserve the entire reopened projection.
   - `e2e:owner-verification` invokes `check-airlock --measure --alt-target --verify-control`
     on the Linux build worker. Two fresh targets must produce identical ingest binaries.
     The first writes the control crossing under the active budget. The second verifies the

@@ -406,9 +406,13 @@
   precedence (128). Identity, unilateral and restore holds name their originating unit (129).
   Other open discrepancies leave disposition clearance indeterminate (124). A closure
   predating its own discrepancy refuses with 120. The stage-2 scan stays unit-local.
-  Outputs preserve the earliest active
-  ambient clock. Reunion preserves compatible recipient constraints and refuses mixed forms or conflicting
-  recipients. Every newly split, transformed or reunited unit requires its own stage-2 identity record.
+  Outputs preserve the earliest active ambient clock. Transformation and reunion carry the
+  compatible input recipient constraint forward. A conflicting input or a transform output
+  naming a different recipient refuses with 753 before any input is consumed. Omitting an
+  output destination retains the input constraint. With no bound input, each declared output
+  keeps its own optional destination. Division has separate child-specific destinations.
+  Reunion also refuses mixed forms. Every newly split, transformed or reunited unit requires
+  its own stage-2 identity record. Rebuild affected projections from the original event bytes.
   Refrigerated split and transform outputs must fit the site's rated capacity after their inputs are
   consumed; unrelated and unresolved occupants retain their bays. Equal-size replacements and occupancy
   reductions remain admissible after a capacity loss. A container change clears stage-2 verification,

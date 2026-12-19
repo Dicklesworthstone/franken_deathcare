@@ -70,11 +70,15 @@ fn intake(
 }
 
 fn release(id: u64, hour: i64) -> CustodyEvent {
+    release_to(id, hour, destination())
+}
+
+fn release_to(id: u64, hour: i64, destination_digest: Digest32) -> CustodyEvent {
     CustodyEvent::ReleaseToDisposition {
         unit: RemainsUnitId::mint(id),
         tag: tag(id),
         to_role: role("recipient"),
-        destination_digest: destination(),
+        destination_digest,
         holding_limit_hours: 24,
         release_act_ref: Digest32::blake3(b"synthetic-release-act"),
         at: time(hour),
@@ -194,15 +198,23 @@ impl Scenario {
 
     fn replay_matches(&self) {
         let mut replay = WorldRegisterProjection::new();
+        let mut typed = WorldRegisterProjection::new();
         for event in &self.events {
-            replay
+            let digest = replay
                 .apply_canonical_bytes(
                     event.cell_kind(),
                     &event.to_canonical_bytes(),
                     &mut NoopRegisterTraceSink,
                 )
                 .expect("accepted canonical history replays");
+            assert_eq!(
+                typed
+                    .apply_payload(event, &mut NoopRegisterTraceSink)
+                    .unwrap(),
+                digest
+            );
         }
+        assert_eq!(typed, replay);
         assert_eq!(replay, self.state);
         assert_eq!(replay.state_digest(), self.state.state_digest());
     }
@@ -565,6 +577,138 @@ fn lineage_preserves_the_oldest_clock_and_output_constraints_in_either_input_ord
         assert_eq!(completed[0], completed[1]);
         assert_eq!(completed[0].state_digest(), completed[1].state_digest());
     }
+}
+
+fn transform_two(order: [u64; 2], recipients: [Option<Digest32>; 2]) -> CustodyEvent {
+    CustodyEvent::TransformUnit {
+        event_id: LineageEventId::mint(100),
+        process_id: 1,
+        inputs: order.map(RemainsUnitId::mint).to_vec(),
+        outputs: [3, 4]
+            .into_iter()
+            .zip(recipients)
+            .map(|(id, recipient)| TransformOutputSpec {
+                unit: RemainsUnitId::mint(id),
+                form: RemainsForm::Cremated,
+                tag: tag(id),
+                destination_digest: recipient,
+            })
+            .collect(),
+        act_ref: Digest32::blake3(b"synthetic-transform"),
+        at: time(2),
+    }
+}
+
+#[test]
+fn transform_preserves_every_input_constraint_on_every_output() {
+    let a = destination();
+    let b = Digest32::blake3(b"synthetic-recipient-b");
+    let choices = [None, Some(a), Some(b)];
+    let pairs: Vec<_> = choices
+        .into_iter()
+        .flat_map(|x| choices.map(|y| [x, y]))
+        .collect();
+    let mut accepted = 0;
+    let mut refused = 0;
+    for &[left, right] in &pairs {
+        let mut base = Scenario::default();
+        base.open_case(case(1));
+        base.record(intake(1, case(1), RemainsForm::Part, left, 0));
+        base.record(intake(2, case(1), RemainsForm::Part, right, 1));
+        let bound_a = [left, right].contains(&Some(a));
+        let bound_b = [left, right].contains(&Some(b));
+        for &proposed in &pairs {
+            let conflict = (bound_a && bound_b)
+                || (bound_a && proposed.contains(&Some(b)))
+                || (bound_b && proposed.contains(&Some(a)));
+            for order in [[1, 2], [2, 1]] {
+                let mut scenario = base.fork();
+                if conflict {
+                    scenario.refused(transform_two(order, proposed), 753);
+                    refused += 1;
+                    if bound_a && bound_b {
+                        // No retry can combine both recipients in a single process.
+                        scenario.replay_matches();
+                        continue;
+                    }
+                    // The bad output did not consume either input or the event ID.
+                    scenario.record(transform_two(order, [None, None]));
+                } else {
+                    scenario.record(transform_two(order, proposed));
+                    accepted += 1;
+                }
+                for (id, proposed_recipient) in [3, 4].into_iter().zip(proposed) {
+                    let expected = if bound_a {
+                        Some(a)
+                    } else if bound_b {
+                        Some(b)
+                    } else {
+                        proposed_recipient
+                    };
+                    let unit = &scenario.state.units[&RemainsUnitId::mint(id)];
+                    assert_eq!(unit.destination_digest, expected);
+                    assert!(!unit.stage2_verified);
+                }
+                scenario.replay_matches();
+            }
+        }
+    }
+    // Per order: 9 choices for two unbound inputs plus 6 compatible
+    // nonempty input pairs with 4 valid output pairs each.
+    assert_eq!((accepted, refused), (66, 96));
+}
+
+#[test]
+fn transformed_split_children_cannot_swap_recipients_after_fresh_scans() {
+    let a = destination();
+    let b = Digest32::blake3(b"synthetic-recipient-b");
+    let mut scenario = Scenario::default();
+    scenario.open_case(case(1));
+    scenario.record(intake(1, case(1), RemainsForm::Part, None, 0));
+    scenario.record(CustodyEvent::SplitUnit {
+        event_id: LineageEventId::mint(10),
+        parent: RemainsUnitId::mint(1),
+        children: [(2, a), (3, b)]
+            .map(|(id, destination_digest)| SplitChildSpec {
+                unit: RemainsUnitId::mint(id),
+                tag: tag(id),
+                destination_digest,
+            })
+            .to_vec(),
+        act_ref: Digest32::blake3(b"synthetic-division"),
+        at: time(1),
+    });
+    for input in [2, 3] {
+        scenario.verify(input, 2);
+    }
+    for (input, output) in [(2, 4), (3, 5)] {
+        scenario.record(CustodyEvent::TransformUnit {
+            event_id: LineageEventId::mint(10 + input),
+            process_id: input,
+            inputs: vec![RemainsUnitId::mint(input)],
+            outputs: vec![TransformOutputSpec {
+                unit: RemainsUnitId::mint(output),
+                form: RemainsForm::Cremated,
+                tag: tag(output),
+                destination_digest: None,
+            }],
+            act_ref: Digest32::blake3(&input.to_le_bytes()),
+            at: time(3),
+        });
+    }
+    for (output, correct) in [(4, a), (5, b)] {
+        scenario.refused(release_to(output, 4, correct), 124);
+        scenario.verify(output, 4);
+    }
+    for (output, correct, wrong) in [(4, a, b), (5, b, a)] {
+        scenario.refused(release_to(output, 5, wrong), 753);
+        scenario.record(release_to(output, 5, correct));
+        assert!(matches!(
+            scenario.state.units[&RemainsUnitId::mint(output)].custody,
+            CustodyState::Released { destination_digest, .. } if destination_digest == correct
+        ));
+    }
+    scenario.replay_matches();
 }
 
 #[test]

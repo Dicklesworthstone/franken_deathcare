@@ -733,6 +733,7 @@ pub struct TransformOutputSpec {
     pub unit: RemainsUnitId,
     pub form: RemainsForm,
     pub tag: TagDigest,
+    /// Omission preserves any destination already bound to a process input.
     pub destination_digest: Option<Digest32>,
 }
 
@@ -2171,6 +2172,24 @@ impl WorldRegisterProjection {
         Ok((holder.clone(), *location, oldest_ambient))
     }
 
+    /// Transform and reunion consume their inputs together. An unspecified
+    /// destination adds no constraint and cannot discharge an existing one.
+    /// Split has separate division authority naming each child's recipient.
+    fn merge_destination(
+        bound: Option<Digest32>,
+        input: &ProjectedRemainsUnit,
+    ) -> Result<Option<Digest32>, RegisterRefusal> {
+        if let (Some(current), Some(incoming)) = (bound, input.destination_digest)
+            && current != incoming
+        {
+            return Err(RegisterRefusal::UnitRecipientMismatch {
+                unit: input.unit,
+                detail: "lineage inputs have conflicting destination constraints".to_owned(),
+            });
+        }
+        Ok(bound.or(input.destination_digest))
+    }
+
     fn apply_custody_event(&mut self, ev: &CustodyEvent) -> Result<&'static str, RegisterRefusal> {
         match ev {
             CustodyEvent::RegisterCoolerCapacity {
@@ -2361,6 +2380,9 @@ impl WorldRegisterProjection {
                 let (holder, location, ambient_since) =
                     Self::common_lineage_custody(&input_snapshots)?;
                 self.check_irreversible_holds(primary)?;
+                let inherited = input_snapshots
+                    .iter()
+                    .try_fold(None, Self::merge_destination)?;
                 let mut seen_out = BTreeSet::new();
                 for out_spec in outputs {
                     if !seen_out.insert(out_spec.unit)
@@ -2372,6 +2394,15 @@ impl WorldRegisterProjection {
                                 "transform output {} collides with existing or input unit",
                                 out_spec.unit
                             ),
+                        });
+                    }
+                    if let (Some(bound), Some(proposed)) = (inherited, out_spec.destination_digest)
+                        && proposed != bound
+                    {
+                        return Err(RegisterRefusal::UnitRecipientMismatch {
+                            unit: out_spec.unit,
+                            detail: "transform output conflicts with the input destination"
+                                .to_owned(),
                         });
                     }
                     for &inp in inputs {
@@ -2408,7 +2439,7 @@ impl WorldRegisterProjection {
                             tag: out_spec.tag,
                             origin_event: *event_id,
                             container_id: None,
-                            destination_digest: out_spec.destination_digest,
+                            destination_digest: inherited.or(out_spec.destination_digest),
                             stage2_verified: false,
                             custody: CustodyState::InCustody {
                                 holder: holder.clone(),
@@ -2479,16 +2510,7 @@ impl WorldRegisterProjection {
                             detail: "reunion inputs must have the same remains form".to_owned(),
                         });
                     }
-                    if let Some(recipient) = u.destination_digest {
-                        if destination_digest.is_some_and(|bound| bound != recipient) {
-                            return Err(RegisterRefusal::UnitRecipientMismatch {
-                                unit: u.unit,
-                                detail: "reunion inputs have conflicting destination constraints"
-                                    .to_owned(),
-                            });
-                        }
-                        destination_digest = Some(recipient);
-                    }
+                    destination_digest = Self::merge_destination(destination_digest, u)?;
                 }
                 for &inp in inputs {
                     if let Some(u) = self.units.get_mut(&inp) {
