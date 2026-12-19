@@ -5250,7 +5250,20 @@ pub fn wp13_m0_e2e_script() -> Script {
             ),
             reg_step("neg-bd050-consumed-unit-reused-750", "neg-refusal-750", 3, 750),
             reg_step("neg-bd049-unauthorized-split-751", "neg-refusal-751", 3, 751),
-            reg_step("neg-bd049-unauthorized-commingling-752", "neg-refusal-752", 3, 752),
+            Step::new(
+                "neg-bd049-unauthorized-commingling-752",
+                vec![
+                    "xtask".to_owned(),
+                    "wp13-m0".to_owned(),
+                    "neg-refusal-752".to_owned(),
+                    "--registers".to_owned(),
+                    "wp13/bd049-registers.json".to_owned(),
+                ],
+                simple_refusal_expect(3, 752)
+                    .with_json_path("/edge_refusals", JsonValue::Int(2))
+                    .and_then(|e| e.with_json_path("/returned_part_linked", JsonValue::Bool(true)))
+                    .expect("WP-13 separated lineage and corrected retry"),
+            ),
             Step::new(
                 "neg-bd049-recipient-mismatch-753",
                 vec![

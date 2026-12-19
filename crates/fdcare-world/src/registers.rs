@@ -2581,10 +2581,20 @@ impl WorldRegisterProjection {
                         detail: format!("duplicate lineage event id {event_id}"),
                     });
                 }
-                if !self.units.contains_key(parent) || !self.units.contains_key(child) {
+                let (Some(source), Some(output)) = (self.units.get(parent), self.units.get(child))
+                else {
                     return Err(RegisterRefusal::LineageIncomplete {
                         detail: format!(
                             "lineage edge {parent} -> {child} references unknown remains unit"
+                        ),
+                    });
+                };
+                // A provenance link can span provider episodes, but M0 admits
+                // no batch that could connect two different decedents.
+                if source.decedent != output.decedent {
+                    return Err(RegisterRefusal::UnauthorizedCommingling {
+                        detail: format!(
+                            "lineage edge {parent} -> {child} connects different decedents"
                         ),
                     });
                 }

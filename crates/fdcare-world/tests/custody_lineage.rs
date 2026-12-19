@@ -503,6 +503,65 @@ fn two_inputs(
 }
 
 #[test]
+fn recorded_edges_preserve_decedent_identity_and_allow_a_corrected_retry() {
+    // Two provider episodes for one decedent and another decedent at provider 1.
+    let mut scenario = two_inputs(case(2), RemainsForm::Part, None);
+    let unrelated = TenantDecedentKey::derive_from_salt_and_nonce(&[0x31; 32], &[0x45; 32]);
+    let foreign_case = ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(2));
+    scenario.apply(RegisterPayload::Case(CaseEvent::OpenEpisode {
+        provider_case: foreign_case,
+        site: SiteId::mint(1),
+        decedent: unrelated,
+        channel: CaseChannel::AtNeed,
+        authorizing_role: role("authorizing_agent"),
+        opened_at: time(0),
+    }));
+    scenario.record(CustodyEvent::ReturnUnit {
+        event_id: LineageEventId::mint(3),
+        unit: RemainsUnitId::mint(3),
+        provider_case: foreign_case,
+        decedent: unrelated,
+        form: RemainsForm::Part,
+        tag: tag(3),
+        location: location(1, 1),
+        holder: role("director"),
+        transfer_receipt_digest: Digest32::blake3(b"return-receipt"),
+        at: time(6),
+    });
+    scenario.record(intake(4, case(2), RemainsForm::Part, None, 6));
+    let edge = |id, from, to| CustodyEvent::RecordLineageEdge {
+        event_id: LineageEventId::mint(id),
+        parent: RemainsUnitId::mint(from),
+        child: RemainsUnitId::mint(to),
+        act_ref: Digest32::blake3(b"lineage-link"),
+        at: time(7),
+    };
+    for (from, to) in [(1, 3), (3, 1), (2, 3), (3, 2)] {
+        scenario.refused(edge(101, from, to), 752);
+    }
+    for (from, to) in [(1, 99), (99, 1), (2, 2)] {
+        scenario.refused(edge(101, from, to), 754);
+    }
+    let units = scenario.state.units.clone();
+    scenario.record(edge(101, 1, 2));
+    scenario.refused(edge(101, 2, 4), 754);
+    scenario.record(edge(102, 2, 4));
+    scenario.refused(edge(103, 4, 1), 754);
+    scenario.refused(edge(103, 4, 3), 752);
+    let linked = |a, b| {
+        scenario
+            .state
+            .lineage_reaches(RemainsUnitId::mint(a), RemainsUnitId::mint(b))
+    };
+    assert!(linked(1, 4));
+    for id in [1, 2, 4] {
+        assert!(!linked(3, id) && !linked(id, 3));
+    }
+    assert_eq!(scenario.state.units, units);
+    scenario.replay_matches();
+}
+
+#[test]
 fn split_then_reunion_requires_identity_verification_for_each_new_unit() {
     let mut original = Scenario::default();
     original.open_case(case(1));

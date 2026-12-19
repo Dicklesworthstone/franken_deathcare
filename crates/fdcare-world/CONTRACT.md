@@ -400,6 +400,8 @@
   commingle, or double-release a decedent refuses (`120`–`129`, `750`–`754`); lineage DAG is strictly acyclic;
   provider-scoped `CaseId` allows at most one case episode per `(OperatorId, TenantDecedentKey)`; register cells
   carry tag digests and opaque IDs only (zero decedent name, calendar date, or T3 field; `215`/`175`).
+  Direct lineage edges require two known units of the same decedent. The link may span
+  provider episodes and changes neither unit's custody. M0 admits no joint batch.
   Transform and reunion inputs must share settled custody, holder, location, decedent and provider episode;
   every open discrepancy in the provider case blocks split, transform, reunion, release
   and interment, including evidence on a terminal sibling (INV-CUST-4). Objections take
@@ -508,7 +510,7 @@
   `fdcare custody lineage <unit>`.
 - `FDCARE-REF-751` (`UnauthorizedRemainsSplit`, exit 3): remains split missing named children/destinations; fix:
   `fdcare act packet <unit> RemainsDivision`.
-- `FDCARE-REF-752` (`UnauthorizedCommingling`, exit 3): cross-decedent unit merge refused; fix:
+- `FDCARE-REF-752` (`UnauthorizedCommingling`, exit 3): cross-decedent merge or lineage edge refused; fix:
   `fdcare custody lineage <unit>`.
 - `FDCARE-REF-753` (`UnitRecipientMismatch`, exit 3): release destination disagrees with `DestinationConstraint`; fix:
   `fdcare custody units --decedent <key>`.

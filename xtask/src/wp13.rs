@@ -3312,10 +3312,10 @@ fn step_neg_refusal_751(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     }
 }
 
-/// `752 UnauthorizedCommingling` (exit 3): cross-decedent reunite of persisted unit1 + unit2.
+/// Check both forms of cross-decedent linkage on the reopened Sim projection.
 fn step_neg_refusal_752(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
-    let reg_rel = parse_flag(args, "--registers")
-        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_rel =
+        parse_flag(args, "--registers").unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
     let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -3324,21 +3324,82 @@ fn step_neg_refusal_752(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u1 = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let mut rsink = NoopRegisterTraceSink;
-    let commingle = RegisterPayload::Custody(CustodyEvent::ReuniteUnits {
-        event_id: LineageEventId::mint(13_752),
+    let (Some(first), Some(second)) = (
+        json_u64(&reg_doc, "unit1_id"),
+        json_u64(&reg_doc, "unit2_id"),
+    ) else {
+        return catalog_refusal_json(248, "missing persisted unit id", &[]);
+    };
+    let u1 = RemainsUnitId::mint(first);
+    let u2 = RemainsUnitId::mint(second);
+    let (Some(left), Some(right)) = (proj.units.get(&u1), proj.units.get(&u2)) else {
+        return catalog_refusal_json(248, "persisted lineage input missing", &[]);
+    };
+    if left.decedent == right.decedent {
+        return unexpected_refusal(752, "expected distinct persisted decedents");
+    }
+    let provider_case = right.provider_case;
+    let decedent = right.decedent;
+    let event_id = LineageEventId::mint(13_752);
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR);
+    let commingle = CustodyEvent::ReuniteUnits {
+        event_id,
         inputs: vec![u1, u2],
         output: RemainsUnitId::mint(13_752),
         output_tag: sim_tag_digest(seed, 52),
         act_ref: sim_digest(b"wp13-752", seed, 1),
-        at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
-    });
-    match proj.apply_payload(&commingle, &mut rsink) {
-        Err(err) if err.code() == 752 => register_refusal_json(&err, &[]),
-        other => unexpected_refusal(752, &format!("{other:?}")),
+        at,
+    };
+    let Some(refusal) = unchanged_custody_refusal(&mut proj, commingle, 752) else {
+        return unexpected_refusal(752, "cross-decedent reunion");
+    };
+    let link = |parent, child| CustodyEvent::RecordLineageEdge {
+        event_id,
+        parent,
+        child,
+        act_ref: sim_digest(b"wp13-link-752", seed, 2),
+        at,
+    };
+    let mut refused = 0;
+    for (parent, child) in [(u1, u2), (u2, u1)] {
+        if unchanged_custody_refusal(&mut proj, link(parent, child), 752).is_none() {
+            return unexpected_refusal(752, "cross-decedent lineage link");
+        }
+        refused += 1;
     }
+    let part = RemainsUnitId::mint(13_753);
+    let returned = CustodyEvent::ReturnUnit {
+        event_id: LineageEventId::mint(13_751),
+        unit: part,
+        provider_case,
+        decedent,
+        form: RemainsForm::Part,
+        tag: sim_tag_digest(seed, 53),
+        location: CustodyLocation {
+            site: SiteId::mint(WP13_SITE_ID),
+            bay: ResourceId::mint(9),
+            refrigerated: false,
+        },
+        holder: sim_role("licensed_director"),
+        transfer_receipt_digest: sim_digest(b"wp13-return-752", seed, 2),
+        at,
+    };
+    if replay_custody_event(&mut proj, returned).is_err() {
+        return unexpected_refusal(752, "same-decedent part return failed");
+    }
+    let retried = replay_custody_event(&mut proj, link(u2, part)).is_ok()
+        && proj.lineage_reaches(u2, part)
+        && !proj.lineage_reaches(u1, part);
+    if !retried {
+        return unexpected_refusal(752, "same-decedent lineage retry failed");
+    }
+    register_refusal_json(
+        &refusal,
+        &[
+            ("edge_refusals", JsonFieldVal::U64(refused)),
+            ("returned_part_linked", JsonFieldVal::Bool(retried)),
+        ],
+    )
 }
 
 /// Exercise the direct release and a process output on the same verified input.
@@ -4404,6 +4465,20 @@ mod tests {
         assert_eq!(json_u64(&holds, "sibling_unit"), Some(13_129));
         assert_eq!(json_u64(&holds, "backdated_refusals"), Some(2));
         assert_eq!(json_u64(&holds, "release_retries"), Some(2));
+
+        let (c752, out752, err752) = execute_wp13_subcommand_in_sandbox(
+            &["neg-refusal-752".to_owned()],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c752, 3, "752 lineage failed: {out752} {err752}");
+        let lineage = parse_json(out752.trim()).expect("WP-13 lineage checks");
+        assert_eq!(json_str(&lineage, "refusal_code"), Some("FDCARE-REF-752"));
+        assert_eq!(json_u64(&lineage, "edge_refusals"), Some(2));
+        assert_eq!(json_bool(&lineage, "returned_part_linked"), Some(true));
 
         let (c753, out753, err753) = execute_wp13_subcommand_in_sandbox(
             &["neg-refusal-753".to_owned()],

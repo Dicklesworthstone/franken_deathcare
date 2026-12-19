@@ -184,6 +184,9 @@
     and on a sibling. Both must leave the projection unchanged on refusal, reject a release
     dated within the closed hold and release the original unit after the corresponding
     simulated closure. Neither trial writes the ledger.
+    The 752 step reopens two distinct decedents' units. Reunion and direct lineage links
+    in both directions must refuse without mutation. A returned part of the second decedent
+    must link to that decedent alone on retry with the same lineage event ID.
     The 753 step checks both a direct release to the wrong recipient and a transformation
     that would replace that recipient. It retries the same process with an omitted destination,
     requires the original constraint and a fresh scan, then checks wrong and correct release
