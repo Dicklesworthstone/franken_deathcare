@@ -38,6 +38,30 @@ class DecisionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 oracle.routing(p)
 
+    def test_reservation_witnesses(self):
+        # Cardinalities alone cannot distinguish leaving B its only slot
+        # from assigning A to that same slot in both hidden continuations.
+        both = {0, 1}
+        menus = (set(), {0}, {1}, both)
+        for a, b in product(menus, repeat=2):
+            with self.subTest(a=a, b=b):
+                expected = [(s, 1 - s) for s in (0, 1) if s in a and 1 - s in b]
+                self.assertEqual(oracle._slot_pairs(a, b), expected)
+        # KA-DC-31 and its infeasible twin. Equal weight on the two
+        # arrival orders here is separate from the probability B appears.
+        self.assertEqual(oracle._slot_pairs({1}, {1}), [])
+        fifo = [(25, 55)[a] + (25, 70)[b] for a, b in oracle._slot_pairs(both, both)]
+        self.assertEqual(fifo, [95, 80])
+        self.assertEqual(F(sum(fifo), len(fifo)), F(175, 2))
+        first = [{a for a, _ in oracle._slot_pairs(both, b)} for b in ({0}, {1}, both)]
+        self.assertEqual(first, [{1}, {0}, both])
+        self.assertFalse(first[0] & first[1])
+        self.assertEqual(first[0] & first[2], {1})  # One branch gains an eligible backup.
+        for invalid in (-1, 2, True, 1.0):
+            for a, b in (({invalid}, both), (both, {invalid})):
+                with self.assertRaisesRegex(ValueError, "unknown slot"):
+                    oracle._slot_pairs(a, b)
+
     def test_two_reports(self):
         self.assertEqual(oracle.reports(), dict(single=17100, duplicate=0, independent=90,
                                               best=2250, guaranteed=0))

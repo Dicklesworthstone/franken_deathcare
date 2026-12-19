@@ -53,15 +53,22 @@ def _probability(p: Amount) -> None:
         raise ValueError("probability must be exact and in [0,1]")
 
 
+def _slot_pairs(a_slots: set[int], b_slots: set[int]) -> list[tuple[int, int]]:
+    """Feasible assignments (A, B) for the internal (0) and trade (1) slots."""
+    if any(type(s) is not int or s not in (0, 1) for slots in (a_slots, b_slots) for s in slots):
+        raise ValueError("unknown slot")
+    return [(a, b) for a, b in product(sorted(a_slots), sorted(b_slots)) if a != b]
+
+
 def routing(p: Amount = HALF) -> dict[str, Amount]:
     """A must commit now. The later B can only use a remaining slot."""
     _probability(p)
     a, b = (25, 55), (25, 70)
-    schedules = [(a[first], a[first] + b[1 - first]) for first in range(2)]
+    slots = {0, 1}
+    schedules = [(a[first], a[first] + b[second]) for first, second in _slot_pairs(slots, slots)]
     costs = [(1 - p) * alone + p * together for alone, together in schedules]
     # In the stress variant B arrives for sure and has a hidden eligibility set.
-    slots = {0, 1}
-    allowed = [{i for i in slots if options - {i}} for options in ({0}, {1})]
+    allowed = [{first for first, _ in _slot_pairs(slots, options)} for options in ({0}, {1})]
     return {
         "known_pair": min(pair for _, pair in schedules),
         "commit": min(costs),
