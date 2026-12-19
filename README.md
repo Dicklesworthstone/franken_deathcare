@@ -406,8 +406,10 @@ execution or publication authority; payload and release-view validation remain e
 requirements. Aggregate captures leave lineage nodes and ODbL release bundles unavailable
 when the retained evidence cannot establish them.
 
-For native WONDER and StatCan archives, use the existing `FDCARE_DEMAND_CONFIG`
-configuration and follow the rights action on a `demand vintages --json` page:
+For native WONDER and StatCan archives, keep the same `FDCARE_DEMAND_CONFIG`,
+world and tenant. Run `fdcare demand vintage list --json` and follow the
+`data rights show` action for the first capture on a nonempty page. To inspect
+another capture, use its full lowercase manifest digest in place of the placeholder.
 
 ```bash
 fdcare data rights show --artifact "native:<manifest-digest>" --json

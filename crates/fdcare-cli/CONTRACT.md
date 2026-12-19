@@ -1351,8 +1351,10 @@ an explicit absent-capture refusal-format fixture, not a successful source read.
 `data rights show --artifact native:<manifest-digest> [--sink S]` inspects a native
 WONDER or StatCan capture selected by the existing `FDCARE_DEMAND_CONFIG` profile.
 The complete, canonical lowercase digest is the capture identity returned by the
-native `demand vintages` reader. Native dispatch occurs before Tape/store access;
-no ledger, cell keys, store creation, capture record, or anchor is required.
+native `demand vintage list` reader. On a nonempty page the rights action
+selects the first displayed capture and preserves the world binding. Native
+dispatch occurs before Tape/store access and requires no ledger, cell keys,
+store creation, capture record, or anchor.
 World binding, tenant validation, precise observation clock, and the Real closure
 remain enforced.
 
