@@ -177,9 +177,13 @@
     ledger and the on-disk register batch. Both must refuse with `126` (exit 3). The anchor
     must remain unchanged. A valid retry with the same operation ID must replay the receiving
     holder, location and exactly one matching case receipt. This exercise performs no human act.
+    The 128 step rejects an objection resolution one microsecond before opening and a
+    release one microsecond before effective resolution. It checks that the same unit
+    can be released at the resolution instant after the resolution is recorded.
     The 129 step forks the reopened projection to test an identity mismatch on the target
-    and on a sibling. Both must leave the projection unchanged on refusal and release the
-    original unit after the corresponding simulated closure. Neither trial writes the ledger.
+    and on a sibling. Both must leave the projection unchanged on refusal, reject a release
+    dated within the closed hold and release the original unit after the corresponding
+    simulated closure. Neither trial writes the ledger.
     The 753 step checks both a direct release to the wrong recipient and a transformation
     that would replace that recipient. It retries the same process with an omitted destination,
     requires the original constraint and a fresh scan, then checks wrong and correct release

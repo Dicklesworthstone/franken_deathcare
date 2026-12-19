@@ -5198,7 +5198,21 @@ pub fn wp13_m0_e2e_script() -> Script {
             ),
             reg_step("neg-bd050-unilateral-custody-leg-126", "neg-refusal-126", 3, 126),
             reg_step("neg-bd050-custody-unknown-127", "neg-refusal-127", 3, 127),
-            reg_step("neg-bd049-objection-open-128", "neg-refusal-128", 3, 128),
+            Step::new(
+                "neg-bd049-objection-open-128",
+                vec![
+                    "xtask".to_owned(),
+                    "wp13-m0".to_owned(),
+                    "neg-refusal-128".to_owned(),
+                    "--registers".to_owned(),
+                    "wp13/bd049-registers.json".to_owned(),
+                ],
+                simple_refusal_expect(3, 128)
+                    .with_json_path("/early_resolution_code", JsonValue::Int(120))
+                    .and_then(|e| e.with_json_path("/backdated_release_code", JsonValue::Int(128)))
+                    .and_then(|e| e.with_json_path("/released_at_resolution", JsonValue::Bool(true)))
+                    .expect("WP-13 objection resolution timeline"),
+            ),
             Step::new(
                 "neg-bd049-identity-discrepancy-129",
                 vec![
@@ -5211,6 +5225,7 @@ pub fn wp13_m0_e2e_script() -> Script {
                 simple_refusal_expect(3, 129)
                     .with_json_path("/sibling_code", JsonValue::Int(129))
                     .and_then(|e| e.with_json_path("/sibling_unit", JsonValue::Int(13_129)))
+                    .and_then(|e| e.with_json_path("/backdated_refusals", JsonValue::Int(2)))
                     .and_then(|e| e.with_json_path("/release_retries", JsonValue::Int(2)))
                     .expect("WP-13 case discrepancy checks"),
             ),

@@ -404,8 +404,14 @@
   every open discrepancy in the provider case blocks split, transform, reunion, release
   and interment, including evidence on a terminal sibling (INV-CUST-4). Objections take
   precedence (128). Identity, unilateral and restore holds name their originating unit (129).
-  Other open discrepancies leave disposition clearance indeterminate (124). A closure
-  predating its own discrepancy refuses with 120. The stage-2 scan stays unit-local.
+  Other open discrepancies leave disposition clearance indeterminate (124). An objection
+  ID identifies one subject across provider cases and remains spent after resolution.
+  Duplicate IDs, mismatched resolutions and clearance before the objection or discrepancy
+  opened refuse with 120. Open holds never expire. After clearance, a replayed irreversible
+  event dated within `[opened_at, cleared_at)` still encounters that hold. At the clearing
+  instant, the resolution or closure must already have been applied. Recompute projections
+  with objection history or closed discrepancies from the ledger to bind the new timestamps
+  and resolution references in the custody digest. The stage-2 scan stays unit-local.
   Outputs preserve the earliest active ambient clock. Transformation and reunion carry the
   compatible input recipient constraint forward. A conflicting input or a transform output
   naming a different recipient refuses with 753 before any input is consumed. Omitting an

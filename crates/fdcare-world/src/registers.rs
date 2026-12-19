@@ -1575,6 +1575,15 @@ pub struct ProjectedRemainsUnit {
     pub authorization_count: u64,
 }
 
+/// Right-to-control objection history, keyed by the standalone objection subject.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ProjectedObjection {
+    pub provider_case: ProviderCaseId,
+    pub opened_at: DcInstant,
+    /// Performed resolution instant and its opaque act reference.
+    pub resolution: Option<(DcInstant, Digest32)>,
+}
+
 /// Projected discrepancy record (`CELL-CUST`).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ProjectedDiscrepancy {
@@ -1583,6 +1592,7 @@ pub struct ProjectedDiscrepancy {
     pub unit: RemainsUnitId,
     pub opened_at: DcInstant,
     pub closed_by_act: Option<Digest32>,
+    pub closed_at: Option<DcInstant>,
 }
 
 impl ProjectedDiscrepancy {
@@ -1673,6 +1683,8 @@ pub struct WorldRegisterProjection {
     pub units: BTreeMap<RemainsUnitId, ProjectedRemainsUnit>,
     pub lineage_events_seen: BTreeSet<LineageEventId>,
     pub lineage_children: BTreeMap<RemainsUnitId, BTreeSet<RemainsUnitId>>,
+    pub objections: BTreeMap<ObjectionId, ProjectedObjection>,
+    /// Current case index for reads. Resolution retains the original subject in `objections`.
     pub open_objections: BTreeMap<ProviderCaseId, BTreeSet<ObjectionId>>,
     pub discrepancies: BTreeMap<DiscrepancyId, ProjectedDiscrepancy>,
     pub spaces: BTreeMap<SpaceId, ProjectedSpace>,
@@ -1840,13 +1852,24 @@ impl WorldRegisterProjection {
     }
 
     /// A hold on a sibling (even a consumed one) survives until its own closure.
+    /// Open holds always block. A later closure cannot license an act recorded
+    /// inside the hold interval. At the clearing instant append order controls.
     /// Prefer identity holds, then discrepancy ID, independently of input order.
     fn check_irreversible_holds(
         &self,
         target: &ProjectedRemainsUnit,
+        at: DcInstant,
     ) -> Result<(), RegisterRefusal> {
         let provider_case = target.provider_case;
-        if let Some(objection_id) = self.open_objection(provider_case) {
+        if let Some(objection_id) = self.open_objection(provider_case).or_else(|| {
+            self.objections.iter().find_map(|(&id, objection)| {
+                (objection.provider_case == provider_case
+                    && objection
+                        .resolution
+                        .is_none_or(|(resolved, _)| objection.opened_at <= at && at < resolved))
+                .then_some(id)
+            })
+        }) {
             return Err(RegisterRefusal::RightToControlObjectionOpen {
                 provider_case,
                 objection_id,
@@ -1856,7 +1879,9 @@ impl WorldRegisterProjection {
             .discrepancies
             .values()
             .filter(|d| {
-                d.closed_by_act.is_none()
+                (d.closed_by_act.is_none()
+                    || d.closed_at
+                        .is_none_or(|closed| d.opened_at <= at && at < closed))
                     && self
                         .units
                         .get(&d.unit)
@@ -2261,6 +2286,7 @@ impl WorldRegisterProjection {
                 event_id,
                 parent,
                 children,
+                at,
                 ..
             } => {
                 if !self.lineage_events_seen.insert(*event_id) {
@@ -2282,7 +2308,7 @@ impl WorldRegisterProjection {
                         detail: "cannot split a unit while a bilateral handoff is open".to_owned(),
                     });
                 }
-                self.check_irreversible_holds(&parent_unit)?;
+                self.check_irreversible_holds(&parent_unit, *at)?;
                 let (holder, location, ambient_since) = match &parent_unit.custody {
                     CustodyState::InCustody {
                         holder,
@@ -2346,6 +2372,7 @@ impl WorldRegisterProjection {
                 event_id,
                 inputs,
                 outputs,
+                at,
                 ..
             } => {
                 if !self.lineage_events_seen.insert(*event_id) {
@@ -2379,7 +2406,7 @@ impl WorldRegisterProjection {
                 let primary = &input_snapshots[0];
                 let (holder, location, ambient_since) =
                     Self::common_lineage_custody(&input_snapshots)?;
-                self.check_irreversible_holds(primary)?;
+                self.check_irreversible_holds(primary, *at)?;
                 let inherited = input_snapshots
                     .iter()
                     .try_fold(None, Self::merge_destination)?;
@@ -2459,6 +2486,7 @@ impl WorldRegisterProjection {
                 inputs,
                 output,
                 output_tag,
+                at,
                 ..
             } => {
                 if !self.lineage_events_seen.insert(*event_id) {
@@ -2501,7 +2529,7 @@ impl WorldRegisterProjection {
                 }
                 let primary = &snaps[0];
                 let (holder, location, ambient_since) = Self::common_lineage_custody(&snaps)?;
-                self.check_irreversible_holds(primary)?;
+                self.check_irreversible_holds(primary, *at)?;
                 let mut destination_digest = primary.destination_digest;
                 for u in &snaps[1..] {
                     if u.form != primary.form {
@@ -2846,7 +2874,7 @@ impl WorldRegisterProjection {
             CustodyEvent::OpenObjection {
                 objection_id,
                 provider_case,
-                ..
+                at,
             } => {
                 if !self.cases.contains_key(provider_case) {
                     return Err(RegisterRefusal::CustodyConservation {
@@ -2854,6 +2882,20 @@ impl WorldRegisterProjection {
                         detail: format!("objection cites unknown case {provider_case}"),
                     });
                 }
+                if self.objections.contains_key(objection_id) {
+                    return Err(RegisterRefusal::CustodyConservation {
+                        cell: RegisterCellKind::Custody,
+                        detail: format!("duplicate objection id {objection_id}"),
+                    });
+                }
+                self.objections.insert(
+                    *objection_id,
+                    ProjectedObjection {
+                        provider_case: *provider_case,
+                        opened_at: *at,
+                        resolution: None,
+                    },
+                );
                 self.open_objections
                     .entry(*provider_case)
                     .or_default()
@@ -2863,20 +2905,32 @@ impl WorldRegisterProjection {
             CustodyEvent::ResolveObjection {
                 objection_id,
                 provider_case,
-                ..
+                act_ref,
+                at,
             } => {
-                let removed = self
-                    .open_objections
-                    .get_mut(provider_case)
-                    .is_some_and(|set| set.remove(objection_id));
-                if !removed {
+                let missing = || RegisterRefusal::CustodyConservation {
+                    cell: RegisterCellKind::Custody,
+                    detail: format!("no open objection {objection_id} on case {provider_case}"),
+                };
+                let objection = self
+                    .objections
+                    .get_mut(objection_id)
+                    .filter(|o| o.provider_case == *provider_case && o.resolution.is_none())
+                    .ok_or_else(missing)?;
+                if *at < objection.opened_at {
                     return Err(RegisterRefusal::CustodyConservation {
                         cell: RegisterCellKind::Custody,
-                        detail: format!(
-                            "no open objection {objection_id} on case {provider_case}"
-                        ),
+                        detail: format!("resolution precedes opening of objection {objection_id}"),
                     });
                 }
+                let open = self
+                    .open_objections
+                    .get_mut(provider_case)
+                    .ok_or_else(missing)?;
+                if !open.remove(objection_id) {
+                    return Err(missing());
+                }
+                objection.resolution = Some((*at, *act_ref));
                 Ok("custody_objection_resolved")
             }
             CustodyEvent::OpenDiscrepancy {
@@ -2904,6 +2958,7 @@ impl WorldRegisterProjection {
                         unit: *unit,
                         opened_at: *at,
                         closed_by_act: None,
+                        closed_at: None,
                     },
                 );
                 if matches!(kind, DiscrepancyKind::RestoreGap)
@@ -2946,12 +3001,11 @@ impl WorldRegisterProjection {
                 act_ref,
                 at,
             } => {
-                let d = self.discrepancies.get(discrepancy_id).ok_or_else(|| {
-                    RegisterRefusal::CustodyConservation {
-                        cell: RegisterCellKind::Custody,
-                        detail: format!("cannot close unknown discrepancy {discrepancy_id}"),
-                    }
-                })?;
+                let missing = || RegisterRefusal::CustodyConservation {
+                    cell: RegisterCellKind::Custody,
+                    detail: format!("cannot close unknown discrepancy {discrepancy_id}"),
+                };
+                let d = self.discrepancies.get(discrepancy_id).ok_or_else(missing)?;
                 if d.unit != *unit || d.closed_by_act.is_some() {
                     return Err(RegisterRefusal::CustodyConservation {
                         cell: RegisterCellKind::Custody,
@@ -3020,10 +3074,12 @@ impl WorldRegisterProjection {
                 } else {
                     None
                 };
-                self.discrepancies
+                let closed = self
+                    .discrepancies
                     .get_mut(discrepancy_id)
-                    .expect("checked")
-                    .closed_by_act = Some(*act_ref);
+                    .ok_or_else(missing)?;
+                closed.closed_by_act = Some(*act_ref);
+                closed.closed_at = Some(*at);
                 if let Some(custody) = recovered_custody {
                     self.units.get_mut(unit).expect("checked").custody = custody;
                 }
@@ -3071,6 +3127,7 @@ impl WorldRegisterProjection {
                         unit: *unit,
                         opened_at: *at,
                         closed_by_act: None,
+                        closed_at: None,
                     },
                 );
                 let u_mut = self.units.get_mut(unit).expect("checked");
@@ -3111,7 +3168,7 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                self.check_irreversible_holds(&u)?;
+                self.check_irreversible_holds(&u, *at)?;
                 if !u.stage2_verified {
                     return Err(RegisterRefusal::DispositionPreconditionIndeterminate {
                         unit: *unit,
@@ -3161,7 +3218,7 @@ impl WorldRegisterProjection {
                         detail: format!("interment TagDigest mismatch on {unit}"),
                     });
                 }
-                self.check_irreversible_holds(&u)?;
+                self.check_irreversible_holds(&u, *at)?;
                 if !u.stage2_verified {
                     return Err(RegisterRefusal::DispositionPreconditionIndeterminate {
                         unit: *unit,
@@ -3872,8 +3929,33 @@ impl WorldRegisterProjection {
             if let Some(act) = d.closed_by_act {
                 h.update(&[1u8]);
                 h.update(act.as_bytes());
+                if let Some(at) = d.closed_at {
+                    h.update(&[1u8]);
+                    h.update(&at.as_micros().to_le_bytes());
+                } else {
+                    h.update(&[0u8]);
+                }
             } else {
                 h.update(&[0u8]);
+            }
+        }
+        // Bind history as well as the live index. Empty histories retain
+        // the existing custody encoding, including the quiet S0 projection.
+        if !self.objections.is_empty() {
+            h.update(b"fdcare:objection-history:v1\0");
+            h.update(&(self.objections.len() as u64).to_le_bytes());
+            for (id, objection) in &self.objections {
+                h.update(&id.as_u64().to_le_bytes());
+                h.update(&objection.provider_case.provider.as_u64().to_le_bytes());
+                h.update(&objection.provider_case.case_id.as_u64().to_le_bytes());
+                h.update(&objection.opened_at.as_micros().to_le_bytes());
+                if let Some((at, act)) = objection.resolution {
+                    h.update(&[1u8]);
+                    h.update(&at.as_micros().to_le_bytes());
+                    h.update(act.as_bytes());
+                } else {
+                    h.update(&[0u8]);
+                }
             }
         }
     }

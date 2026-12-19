@@ -240,13 +240,8 @@ fn close_hold(unit: u64, id: u64, hour: i64) -> CustodyEvent {
     }
 }
 
-#[test]
-fn irreversible_steps_require_every_case_discrepancy_to_clear() {
-    let mut base = two_inputs(case(1), RemainsForm::Cremated, None);
-    base.record(intake(4, case(1), RemainsForm::Cremated, None, 5));
-    base.verify(1, 6);
-    base.verify(2, 6);
-    let steps = [
+fn irreversible_steps_at_hour_ten() -> [CustodyEvent; 7] {
+    [
         release(1, 10),
         CustodyEvent::InterUnit {
             unit: RemainsUnitId::mint(1),
@@ -273,7 +268,16 @@ fn irreversible_steps_require_every_case_discrepancy_to_clear() {
         Operation::Transform.event([2, 1]),
         Operation::Reunite.event([1, 2]),
         Operation::Reunite.event([2, 1]),
-    ];
+    ]
+}
+
+#[test]
+fn irreversible_steps_require_every_case_discrepancy_to_clear() {
+    let mut base = two_inputs(case(1), RemainsForm::Cremated, None);
+    base.record(intake(4, case(1), RemainsForm::Cremated, None, 5));
+    base.verify(1, 6);
+    base.verify(2, 6);
+    let steps = irreversible_steps_at_hour_ten();
     for (kind, code) in [
         (DiscrepancyKind::IdentityMismatch, 129),
         (DiscrepancyKind::UnilateralLeg, 129),
@@ -299,6 +303,127 @@ fn irreversible_steps_require_every_case_discrepancy_to_clear() {
                 scenario.replay_matches();
             }
         }
+    }
+}
+
+#[test]
+fn objection_resolution_is_chronological_and_subject_bound() {
+    let mut scenario = two_inputs(case(2), RemainsForm::Cremated, None);
+    scenario.verify(1, 6);
+    scenario.verify(2, 6);
+    let open = |id, provider, at| CustodyEvent::OpenObjection {
+        objection_id: ObjectionId::mint(id),
+        provider_case: case(provider),
+        at,
+    };
+    let resolve = |id: u64, provider, at| CustodyEvent::ResolveObjection {
+        objection_id: ObjectionId::mint(id),
+        provider_case: case(provider),
+        act_ref: Digest32::blake3(&id.to_le_bytes()),
+        at,
+    };
+    let start = time(7);
+    let early = DcInstant::from_micros(start.as_micros() - 1);
+    let mut earlier_start = scenario.fork();
+    earlier_start.record(open(21, 1, early));
+    scenario.record(open(21, 1, start));
+    assert_ne!(
+        scenario.state.state_digest(),
+        earlier_start.state.state_digest()
+    );
+    scenario.refused(open(21, 1, early), 120);
+    scenario.refused(open(21, 2, start), 120);
+    scenario.refused(resolve(21, 2, start), 120);
+    scenario.refused(resolve(21, 1, early), 120);
+    scenario.refused(release(1, 6), 128);
+    scenario.refused(release(1, 500), 128);
+    scenario.record(open(22, 1, start));
+    scenario.record(resolve(21, 1, start));
+    assert_eq!(
+        scenario.state.open_objection(case(1)),
+        Some(ObjectionId::mint(22))
+    );
+    scenario.refused(resolve(21, 1, start), 120);
+    scenario.refused(open(21, 1, time(8)), 120);
+    scenario.refused(open(21, 2, time(8)), 120);
+    scenario.refused(release(1, 10), 128);
+    scenario.record(release(2, 10));
+    let mut later = scenario.fork();
+    later.record(resolve(22, 1, time(11)));
+    let mut alternate = scenario.fork();
+    alternate.record(CustodyEvent::ResolveObjection {
+        objection_id: ObjectionId::mint(22),
+        provider_case: case(1),
+        act_ref: Digest32::blake3(b"alternate-resolution"),
+        at: time(10),
+    });
+    scenario.record(resolve(22, 1, time(10)));
+    assert_ne!(scenario.state.state_digest(), later.state.state_digest());
+    assert_ne!(
+        scenario.state.state_digest(),
+        alternate.state.state_digest()
+    );
+    alternate.replay_matches();
+    assert_eq!(scenario.state.open_objection(case(1)), None);
+    later.refused(release(1, 7), 128);
+    later.refused(release(1, 10), 128);
+    later.record(release(1, 11));
+    scenario.record(release(1, 10));
+    scenario.replay_matches();
+    later.replay_matches();
+}
+
+#[test]
+fn later_clearance_never_licenses_an_act_inside_a_hold() {
+    let mut base = two_inputs(case(1), RemainsForm::Cremated, None);
+    base.record(intake(4, case(1), RemainsForm::Cremated, None, 5));
+    base.verify(1, 6);
+    let after = DcInstant::from_micros(time(10).as_micros() + 1);
+    for (kind, code) in [
+        (None, 128),
+        (Some(DiscrepancyKind::IdentityMismatch), 129),
+        (Some(DiscrepancyKind::StorageExcursion), 124),
+    ] {
+        let mut opened = base.fork();
+        opened.record(match kind {
+            None => CustodyEvent::OpenObjection {
+                objection_id: ObjectionId::mint(30),
+                provider_case: case(1),
+                at: time(7),
+            },
+            Some(k) => open_hold(4, 30, k),
+        });
+        let cleared = |at| {
+            let mut trial = opened.fork();
+            trial.record(match kind {
+                None => CustodyEvent::ResolveObjection {
+                    objection_id: ObjectionId::mint(30),
+                    provider_case: case(1),
+                    act_ref: Digest32::blake3(b"synthetic-resolution"),
+                    at,
+                },
+                Some(_) => CustodyEvent::CloseDiscrepancy {
+                    discrepancy_id: DiscrepancyId::mint(30),
+                    unit: RemainsUnitId::mint(4),
+                    restored_holder: None,
+                    restored_location: None,
+                    act_ref: Digest32::blake3(b"synthetic-closure"),
+                    at,
+                },
+            });
+            trial
+        };
+        let exact = cleared(time(10));
+        let mut late = cleared(after);
+        assert_ne!(exact.state.state_digest(), late.state.state_digest());
+        for step in irreversible_steps_at_hour_ten() {
+            late.refused(step.clone(), code);
+            let mut allowed = exact.fork();
+            allowed.record(step);
+            allowed.replay_matches();
+        }
+        late.record(release(1, 11));
+        late.replay_matches();
     }
 }
 

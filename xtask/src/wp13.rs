@@ -87,7 +87,7 @@ use fdcare_world::registers::{
     CaseChannel, CaseEpisodeStatus, CaseEvent, ContractEvent, CounterexampleScheduleId,
     CustodyEvent, CustodyLocation, CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind,
     FieldDescriptor, FieldSensitivity, LineageEventId, NoopRegisterTraceSink, ProviderCaseId,
-    RegisterCellKind, RegisterPayload, RegisterSchemaSpec, RemainsForm,
+    RegisterCellKind, RegisterPayload, RegisterRefusal, RegisterSchemaSpec, RemainsForm,
     S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent, SplitChildSpec, TransformOutputSpec, TrustEvent, TrustKindTag,
     WorldRegisterProjection, audit_payload_bytes_for_pii, audit_register_schemas,
     canonical_register_schemas,
@@ -2691,6 +2691,30 @@ fn step_neg_refusal_127(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     }
 }
 
+fn replay_custody_event(
+    state: &mut WorldRegisterProjection,
+    event: CustodyEvent,
+) -> Result<Digest32, RegisterRefusal> {
+    let payload = RegisterPayload::Custody(event);
+    state.apply_canonical_bytes(
+        payload.cell_kind(),
+        &payload.to_canonical_bytes(),
+        &mut NoopRegisterTraceSink,
+    )
+}
+
+/// A negative trial must leave every register and counter available for retry.
+fn unchanged_custody_refusal(
+    state: &mut WorldRegisterProjection,
+    event: CustodyEvent,
+    code: u16,
+) -> Option<RegisterRefusal> {
+    let before = state.clone();
+    replay_custody_event(state, event)
+        .err()
+        .filter(|err| err.code() == code && err.exit_code() == 3 && *state == before)
+}
+
 /// `128 RightToControlObjectionOpen` (exit 3): open objection on persisted case blocks release.
 fn step_neg_refusal_128(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
     let reg_rel = parse_flag(args, "--registers")
@@ -2703,42 +2727,89 @@ fn step_neg_refusal_128(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
+    let Some(unit_id) = json_u64(&reg_doc, "unit2_id") else {
+        return catalog_refusal_json(248, "missing persisted unit2 id", &[]);
+    };
+    let u2 = RemainsUnitId::mint(unit_id);
+    let Some(unit) = proj.units.get(&u2) else {
         return catalog_refusal_json(248, "persisted unit2 missing", &[]);
     };
+    let Some(destination_digest) = unit.destination_digest else {
+        return unexpected_refusal(128, "missing persisted destination");
+    };
+    let tag = unit.tag;
+    let provider_case = unit.provider_case;
+    let objection_id = ObjectionId::mint(13_128);
     let at = DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR);
-    let mut rsink = NoopRegisterTraceSink;
-    let _ = proj.apply_payload(
-        &RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+    for event in [
+        CustodyEvent::RecordStage2Identity {
             unit: u2,
-            tag: u2_proj.tag,
+            tag,
             act_ref: sim_digest(b"wp13-s2-128", seed, 2),
             at,
-        }),
-        &mut rsink,
-    );
-    let _ = proj.apply_payload(
-        &RegisterPayload::Custody(CustodyEvent::OpenObjection {
-            objection_id: ObjectionId::mint(13_128),
-            provider_case: u2_proj.provider_case,
+        },
+        CustodyEvent::OpenObjection {
+            objection_id,
+            provider_case,
             at,
-        }),
-        &mut rsink,
-    );
-    let rel = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+        },
+    ] {
+        if replay_custody_event(&mut proj, event).is_err() {
+            return unexpected_refusal(128, "identity scan or objection setup failed");
+        }
+    }
+    let resolve = |at| CustodyEvent::ResolveObjection {
+        objection_id,
+        provider_case,
+        act_ref: sim_digest(b"wp13-resolve-128", seed, unit_id),
+        at,
+    };
+    let release = |at| CustodyEvent::ReleaseToDisposition {
         unit: u2,
-        tag: u2_proj.tag,
+        tag,
         to_role: sim_role("crematory_operator"),
-        destination_digest: u2_proj.destination_digest.unwrap_or(Digest32::blake3(b"d")),
+        destination_digest,
         holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
         release_act_ref: sim_digest(b"wp13-rel-128", seed, 2),
-        at: DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR),
-    });
-    match proj.apply_payload(&rel, &mut rsink) {
-        Err(err) if err.code() == 128 => register_refusal_json(&err, &[]),
-        other => unexpected_refusal(128, &format!("{other:?}")),
+        at,
+    };
+    let early = DcInstant::from_micros(at.as_micros() - 1);
+    let before = DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR);
+    let cleared = DcInstant::from_micros(before.as_micros() + 1);
+    let Some(premature) = unchanged_custody_refusal(&mut proj, resolve(early), 120) else {
+        return unexpected_refusal(120, "premature objection resolution");
+    };
+    let Some(open) = unchanged_custody_refusal(&mut proj, release(before), 128) else {
+        return unexpected_refusal(128, "release while objection open");
+    };
+    if replay_custody_event(&mut proj, resolve(cleared)).is_err() {
+        return unexpected_refusal(128, "valid objection resolution failed");
     }
+    let Some(backdated) = unchanged_custody_refusal(&mut proj, release(before), 128) else {
+        return unexpected_refusal(128, "release within the resolved interval");
+    };
+    let retried = replay_custody_event(&mut proj, release(cleared)).is_ok()
+        && matches!(
+            proj.units.get(&u2).map(|u| &u.custody),
+            Some(CustodyState::Released { .. })
+        );
+    if !retried {
+        return unexpected_refusal(128, "release at the resolution instant failed");
+    }
+    register_refusal_json(
+        &open,
+        &[
+            (
+                "early_resolution_code",
+                JsonFieldVal::U64(u64::from(premature.code())),
+            ),
+            (
+                "backdated_release_code",
+                JsonFieldVal::U64(u64::from(backdated.code())),
+            ),
+            ("released_at_resolution", JsonFieldVal::Bool(retried)),
+        ],
+    )
 }
 
 /// Test both the directly affected unit and a sibling on a fork of the reopened Sim projection.
@@ -2794,16 +2865,21 @@ fn step_neg_refusal_129(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
             return unexpected_refusal(129, &format!("setup failed: {err}"));
         }
     }
-    let rel = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+    let Some(destination_digest) = u2_proj.destination_digest else {
+        return unexpected_refusal(129, "missing persisted destination");
+    };
+    let release = |at| CustodyEvent::ReleaseToDisposition {
         unit: u2,
         tag: u2_proj.tag,
         to_role: sim_role("crematory_operator"),
-        destination_digest: u2_proj.destination_digest.unwrap_or(Digest32::blake3(b"d")),
+        destination_digest,
         holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
         release_act_ref: sim_digest(b"wp13-rel-129", seed, 2),
-        at: DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR),
-    });
+        at,
+    };
+    let later = DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR);
     let mut checked = Vec::new();
+    let mut backdated_refusals = 0;
     for unit in [u2, sibling] {
         let mut trial = proj.clone();
         let open = RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
@@ -2815,17 +2891,12 @@ fn step_neg_refusal_129(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         if let Err(err) = trial.apply_payload(&open, &mut rsink) {
             return unexpected_refusal(129, &format!("opening hold failed: {err}"));
         }
-        let before = trial.clone();
-        let expected = fdcare_world::registers::RegisterRefusal::OpenIdentityDiscrepancy {
+        let expected = RegisterRefusal::OpenIdentityDiscrepancy {
             unit,
             discrepancy_id,
         };
-        let err = match trial.apply_canonical_bytes(
-            rel.cell_kind(),
-            &rel.to_canonical_bytes(),
-            &mut rsink,
-        ) {
-            Err(err) if err == expected && trial == before => err,
+        let err = match unchanged_custody_refusal(&mut trial, release(later), 129) {
+            Some(err) if err == expected => err,
             _ => return unexpected_refusal(129, "wrong hold or release changed the projection"),
         };
         let close = RegisterPayload::Custody(CustodyEvent::CloseDiscrepancy {
@@ -2836,8 +2907,16 @@ fn step_neg_refusal_129(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
             act_ref: sim_digest(b"wp13-close-129", seed, unit.as_u64()),
             at: DcInstant::from_micros(at.as_micros() + 1),
         });
-        if trial.apply_payload(&close, &mut rsink).is_err()
-            || trial.apply_payload(&rel, &mut rsink).is_err()
+        if trial.apply_payload(&close, &mut rsink).is_err() {
+            return unexpected_refusal(129, "valid discrepancy closure failed");
+        }
+        if unchanged_custody_refusal(&mut trial, release(at), 129) != Some(expected) {
+            return unexpected_refusal(129, "later closure cleared a backdated release");
+        }
+        backdated_refusals += 1;
+        if trial
+            .apply_payload(&RegisterPayload::Custody(release(later)), &mut rsink)
+            .is_err()
             || !matches!(trial.units[&u2].custody, CustodyState::Released { .. })
         {
             return unexpected_refusal(129, "release did not recover after closure");
@@ -2855,6 +2934,7 @@ fn step_neg_refusal_129(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
                 JsonFieldVal::U64(u64::from(sibling_hold.code())),
             ),
             ("sibling_unit", JsonFieldVal::U64(sibling.as_u64())),
+            ("backdated_refusals", JsonFieldVal::U64(backdated_refusals)),
             ("release_retries", JsonFieldVal::U64(checked.len() as u64)),
         ],
     )
@@ -3318,43 +3398,30 @@ fn step_neg_refusal_753(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
             release_act_ref: sim_digest(b"wp13-rel-753", seed, unit.as_u64()),
             at: DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR),
         };
-    let apply = |state: &mut WorldRegisterProjection, event| {
-        let payload = RegisterPayload::Custody(event);
-        state.apply_canonical_bytes(
-            payload.cell_kind(),
-            &payload.to_canonical_bytes(),
-            &mut NoopRegisterTraceSink,
-        )
-    };
-    let mismatch = |state: &mut WorldRegisterProjection, event| {
-        let before = state.clone();
-        apply(state, event)
-            .err()
-            .filter(|err| err.code() == 753 && err.exit_code() == 3 && *state == before)
-    };
-    if apply(&mut proj, scan(u2, tag)).is_err() {
+    if replay_custody_event(&mut proj, scan(u2, tag)).is_err() {
         return unexpected_refusal(753, "input identity scan failed");
     }
-    let Some(direct) = mismatch(&mut proj, release(u2, tag, other)) else {
+    let Some(direct) = unchanged_custody_refusal(&mut proj, release(u2, tag, other), 753) else {
         return unexpected_refusal(753, "wrong direct release was not refused atomically");
     };
-    let Some(conflict) = mismatch(&mut proj, transform(Some(other))) else {
+    let Some(conflict) = unchanged_custody_refusal(&mut proj, transform(Some(other)), 753) else {
         return unexpected_refusal(753, "recipient replacement was not refused atomically");
     };
-    if apply(&mut proj, transform(None)).is_err() {
+    if replay_custody_event(&mut proj, transform(None)).is_err() {
         return unexpected_refusal(753, "transform retry failed");
     }
     let inherited = proj
         .units
         .get(&output)
         .is_some_and(|unit| unit.destination_digest == Some(recipient) && !unit.stage2_verified);
-    if !inherited || apply(&mut proj, scan(output, output_tag)).is_err() {
+    if !inherited || replay_custody_event(&mut proj, scan(output, output_tag)).is_err() {
         return unexpected_refusal(753, "missing inherited recipient or new identity scan");
     }
-    let Some(after) = mismatch(&mut proj, release(output, output_tag, other)) else {
+    let Some(after) = unchanged_custody_refusal(&mut proj, release(output, output_tag, other), 753)
+    else {
         return unexpected_refusal(753, "wrong output release was not refused atomically");
     };
-    let released = apply(&mut proj, release(output, output_tag, recipient)).is_ok()
+    let released = replay_custody_event(&mut proj, release(output, output_tag, recipient)).is_ok()
         && matches!(proj.units.get(&output).map(|u| &u.custody),
             Some(CustodyState::Released { destination_digest, .. }) if *destination_digest == recipient);
     if !released {
@@ -4304,6 +4371,24 @@ mod tests {
         assert!(tmp.join("wp13/bd050-custody.json").is_file());
         assert!(tmp.join("wp13/give-leg-signed.json").is_file());
 
+        let (c128, out128, err128) = execute_wp13_subcommand_in_sandbox(
+            &["neg-refusal-128".to_owned()],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c128, 3, "128 hold failed: {out128} {err128}");
+        let objections = parse_json(out128.trim()).expect("WP-13 objections");
+        assert_eq!(
+            json_str(&objections, "refusal_code"),
+            Some("FDCARE-REF-128")
+        );
+        assert_eq!(json_u64(&objections, "early_resolution_code"), Some(120));
+        assert_eq!(json_u64(&objections, "backdated_release_code"), Some(128));
+        assert_eq!(json_bool(&objections, "released_at_resolution"), Some(true));
+
         let (c129, out129, err129) = execute_wp13_subcommand_in_sandbox(
             &["neg-refusal-129".to_owned()],
             &repo_root,
@@ -4317,6 +4402,7 @@ mod tests {
         assert_eq!(json_str(&holds, "refusal_code"), Some("FDCARE-REF-129"));
         assert_eq!(json_u64(&holds, "sibling_code"), Some(129));
         assert_eq!(json_u64(&holds, "sibling_unit"), Some(13_129));
+        assert_eq!(json_u64(&holds, "backdated_refusals"), Some(2));
         assert_eq!(json_u64(&holds, "release_retries"), Some(2));
 
         let (c753, out753, err753) = execute_wp13_subcommand_in_sandbox(
