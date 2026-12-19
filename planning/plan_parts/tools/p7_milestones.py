@@ -41,9 +41,42 @@ def _deadlines(item, owner_due):
         if owner and "?" not in owner and "·" not in owner and not re.search(r"\bM\d", owner):
             if due in ("closed", "never"):
                 return [(owner, due, None)]
-            if re.fullmatch(r"M[0-4]|M0 wk [1-9][0-9]*|M0 mo\. [1-3]", due):
+            # §39.1 counts from the first commit. Even a three-month
+            # interval of 92 days cannot extend beyond the 14th week.
+            if re.fullmatch(r"M[0-4]|M0 wk (?:[1-9]|1[0-4])|M0 mo\. [1-3]", due):
                 return [(owner, due, due[:2])]
     raise ValueError(f"{item}: invalid owner or deadline {owner_due!r}")
+
+
+def _register_lines(lines, start):
+    """Accept the plan's plain Markdown tables, never examples or hidden rows."""
+    # The part may already contain closed fenced examples before §38.
+    # Check the boundary too, since a fence can hide the heading itself.
+    end_block = None
+    for raw in lines[:start]:
+        if end_block:
+            if end_block.search(raw):
+                end_block = None
+        elif match := re.match(r"^ {0,3}(`{3,}|~{3,})", raw):
+            # The closing fence can be longer than the opening fence.
+            end_block = re.compile(r"^ {0,3}" + match[1] + r"+[ \t]*$")
+        elif "<!--" in raw and "-->" not in raw.rpartition("<!--")[2]:
+            end_block = re.compile("-->")
+        elif match := re.match(r"^ {0,3}<(pre|script|style|textarea)\b", raw, re.I):
+            closing = re.compile(f"</{match[1]}>", re.I)
+            if not closing.search(raw):
+                end_block = closing
+    if end_block:
+        raise ValueError(f"{OPEN_PART}:{start}: hidden OPEN heading")
+    for number, raw in enumerate(lines[start:], start + 1):
+        if raw == "```text" and lines[number:number + 1] == ["PART-REGISTERS"]:
+            break
+        if raw.startswith("## "):
+            break
+        if ("<!--" in raw or r"\|" in raw or raw.lstrip().startswith(("```", "~~~", "<"))
+                or (raw.strip() and raw.expandtabs(4).startswith("    "))):
+            raise ValueError(f"{OPEN_PART}:{number}: unsupported markup in OPEN register")
+        yield number, raw.strip()
 
 
 def _open_rows(source):
@@ -58,10 +91,7 @@ def _open_rows(source):
     sections = []
     section = None
     rows = []
-    for number, raw in enumerate(lines[start:], start + 1):
-        line = raw.strip()
-        if line == "PART-REGISTERS" or line.startswith("## "):
-            break
+    for number, line in _register_lines(lines, start):
         if line.startswith("### "):
             section = line[4:].split(" ", 1)[0]
         if line == header:

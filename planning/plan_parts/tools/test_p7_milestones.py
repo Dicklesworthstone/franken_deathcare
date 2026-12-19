@@ -15,6 +15,7 @@ from planning_test_log import CommandLog  # noqa: E402
 
 COMMAND = CommandLog(TOOLS / "p7_milestones.py")
 SOURCE = (TOOLS.parent / "P6_lead.md").read_text(encoding="utf-8")
+MILESTONES = (TOOLS.parent / "P7_lead.md").read_text(encoding="utf-8")
 IDS = [rid for _, rid, _, _ in milestones.R.collect() if rid.startswith("OPEN-")]
 DATES = {"M0": 23, "M1": 46, "M2": 83, "M3": 22, "M4": 1, "closed": 6, "never": 1}
 # Six-column stdout at 8c6a383, before the schedule reader was introduced.
@@ -65,6 +66,34 @@ class RegisterTests(unittest.TestCase):
             ("curator", "M0 wk 2 (Assumed)", "M0"), ("verifier", "≤ M1, BD-309", "M1"),
         ])
 
+    def test_milestone_lists(self):
+        # A pair of transposed due dates can preserve all the totals.
+        # §39.2 gives the whole M0 list. §§39.3–5 only list additions.
+        rows = milestones.open_schedule(SOURCE, IDS)
+        parts = MILESTONES.split("\n\n")
+        for stage, count in (("M0", 23), ("M1", 10), ("M2", 27), ("M3", 5)):
+            prefix = "**OPEN" if stage == "M0" else "**Further OPEN"
+            block, = [p for p in parts if p.startswith(f"{prefix} due at {stage} (")]
+            named = re.findall(r"OPEN-[A-Za-z0-9-]+", block)
+            due = {r["id"] for r in rows if r["milestone"] == stage}
+            if stage == "M0":
+                # The paragraph also names four closures and one M1 item.
+                for item in ("OPEN-OWNER-1", "OPEN-LIC-1b", "OPEN-LIC-1a", "OPEN-GYM-7", "OPEN-OWNER-LAW-1"):
+                    named.remove(item)
+                self.assertEqual(set(named), due)
+            self.assertEqual(len(named), count)
+            self.assertEqual(len(set(named)), count)
+            self.assertFalse(set(named) - due, stage)
+        self.assertEqual([r["id"] for r in rows if r["milestone"] == "M4"], ["OPEN-FSIM-6"])
+        # §39.2 also distinguishes obligations within M0.
+        early = {r["id"]: r["timing"] for r in rows if r["milestone"] == "M0" and r["timing"] != "M0"}
+        self.assertEqual(early, {
+            "OPEN-DET-2": "M0 wk 1", "OPEN-LAW-1": "M0 wk 1", "OPEN-PN-8": "M0 wk 1",
+            "OPEN-TRUST-1": "M0 wk 2 (Assumed)", "OPEN-DATA-1": "M0 wk 2", "OPEN-DATA-2": "M0 wk 2",
+            "OPEN-DATA-9": "M0 mo. 1", "OPEN-DATA-3": "M0 mo. 2", "OPEN-DATA-6": "M0 mo. 2",
+            "OPEN-DATA-11": "M0 mo. 2", "OPEN-DATA-7": "M0 mo. 3", "OPEN-TIME-2": "M0 TX",
+        })
+
     def test_ignore_milestones_in_questions_and_defaults(self):
         row = next(s for s in SOURCE.splitlines() if s.startswith("| OPEN-DET-2 |"))
         fields = row.split(" | ")
@@ -102,6 +131,9 @@ class RegisterTests(unittest.TestCase):
             ("owner · closed", "owner · M1 or M2", "invalid owner"),
             ("owner · closed", "· M1", "invalid owner"),
             ("owner · closed", "owner · M0 wk 0", "invalid owner"),
+            ("owner · closed", "owner · M0 wk 15", "invalid owner"),
+            ("owner · closed", "owner · M0 wk 9999", "invalid owner"),
+            ("owner · closed", "owner · M0 mo. 4", "invalid owner"),
             ("owner · closed", "owner · M0 mo. 99", "invalid owner"),
             ("owner · closed", "?  · closed", "invalid owner"),
             ("owner · closed", "owner M1a · M3", "invalid owner"),
@@ -121,6 +153,27 @@ class RegisterTests(unittest.TestCase):
         ):
             with self.subTest(mutation=after), self.assertRaisesRegex(ValueError, diagnostic):
                 milestones.open_schedule(SOURCE.replace(before, after, 1), IDS)
+
+    def test_inactive_markdown(self):
+        heading = "## 38. OPEN register"
+        start = SOURCE.index("| OPEN | Item |", SOURCE.index(heading))
+        table = SOURCE[start:SOURCE.index("\n\n", start)]
+        prefix = "~~~~text\n~~~\n~~~~~\n<!-- note -->\n<pre></pre>\n"
+        self.assertEqual(len(milestones.open_schedule(prefix + SOURCE, IDS)), 182)
+        for opening in ("<!--", "~~~~md\n~~~", "<PRE>"):
+            with self.subTest(opening=opening), self.assertRaisesRegex(ValueError, "hidden OPEN heading"):
+                milestones.open_schedule(SOURCE.replace(heading, opening + "\n" + heading, 1), IDS)
+        for case, replacement in (
+            ("comment", "<!--\n" + table + "\n-->"),
+            ("backticks", "```text\n" + table + "\n```"),
+            ("tildes", "  ~~~\n" + table + "\n  ~~~"),
+            ("preformatted", "<pre>\n" + table + "\n</pre>"),
+            ("indent", "\n".join("    " + row for row in table.splitlines())),
+            ("tab", table.replace("| OPEN-LIC-1a", "\t| OPEN-LIC-1a")),
+            ("escaped separator", table.replace(" | owner", r" \| owner")),
+        ):
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, "unsupported markup"):
+                milestones.open_schedule(SOURCE.replace(table, replacement, 1), IDS)
 
 
 class CommandTests(unittest.TestCase):
@@ -168,4 +221,5 @@ if __name__ == "__main__":
         unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]),
         ROOT / "target/test-logs/open-schedule.jsonl",
         source_sha256=hashlib.sha256(SOURCE.encode()).hexdigest(),
+        milestones_sha256=hashlib.sha256(MILESTONES.encode()).hexdigest(),
     ))
