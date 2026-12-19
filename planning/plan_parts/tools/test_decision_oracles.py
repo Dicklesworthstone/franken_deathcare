@@ -1,10 +1,7 @@
 """Known answers and logged command replay for the finite decision examples."""
 
-import hashlib
 import json
-import subprocess
 import sys
-import time
 import unittest
 from fractions import Fraction as F
 from itertools import product
@@ -14,10 +11,11 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[2]
 sys.path[:0] = [str(TOOLS), str(ROOT / "scripts")]
-import decision_oracles as oracle
-from audit_tx_fetch import write_jsonl_log
+import decision_oracles as oracle  # noqa: E402
+from planning_test_log import CommandLog  # noqa: E402
 
 LOG = ROOT / "target/test-logs/decision-oracles.jsonl"
+COMMAND = CommandLog(TOOLS / "decision_oracles.py")
 
 
 class DecisionTests(unittest.TestCase):
@@ -50,6 +48,18 @@ class DecisionTests(unittest.TestCase):
                 self.assertEqual(len(gains), 16)
                 self.assertEqual(max(gains) - 17100, abs(43000 * x - 45000 * y) / 2)
 
+    def test_impossible_laws(self):
+        for bad in (-1, F(101, 1000), 0.1, False, None):
+            for args in ((bad, 0), (0, bad)):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    oracle._pair_gains(*args)
+        # Counts outside support, the wrong conditional margins, and
+        # non-integers must never be priced as an admissible law.
+        for cells in ((1, 0, 1), (0, -1, 2, 9), (3, 2, -1, 6), (0, 0, 0, 0),
+                      (1, 1, 1, 7), (2, 0, 1, 7), (True, 0, 1, 8), (2, 1, 0, 7.0)):
+            with self.subTest(cells=cells), self.assertRaises(ValueError):
+                oracle._timely_rules(cells)
+
     def test_matched_summaries(self):
         result = oracle.deadlines()
         self.assertEqual(result["laws"], [
@@ -79,8 +89,21 @@ class DecisionTests(unittest.TestCase):
         for i in range(89):
             q = F(i, 88)
             self.assertEqual(oracle.audit_ceiling(q), 1300 * q - max(0, 4400 * q - 3100))
-        with self.assertRaises(ValueError):
-            oracle.audit_ceiling(None)
+        for q in (None, 0.5, True, -1, F(89, 88)):
+            with self.subTest(q=q), self.assertRaises(ValueError):
+                oracle.audit_ceiling(q)
+
+    def test_audit_null_support(self):
+        result = oracle.deadlines()
+        self.assertEqual(result["zero_event_null_floor"], F(13, 88))
+        self.assertEqual(result["two_regimes_only_at_5pct"], {
+            "null_floor": F(1, 2), "minimum_labels": 5, "best_net_with_decline": F(5625, 16),
+        })
+        self.assertGreater(F(1, 2) ** 4, F(1, 20))
+        self.assertLess(F(1, 2) ** 5, F(1, 20))
+        self.assertGreater(F(75, 88) ** 5, F(1, 20))
+        with self.assertRaisesRegex(ValueError, "no qualifying"):
+            oracle._zero_event_design(F(13, 88), {0: 0, 18: -250})
 
     def test_noisy_audit(self):
         for n in range(21):
@@ -99,43 +122,43 @@ class DecisionTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
-    events = []
-
     def _run(self, step, args, expected, timeout=30):
-        argv = ["-IB", str((TOOLS / "decision_oracles.py").relative_to(ROOT)), *args]
-        event = {"step": step, "argv": ["python3", *argv], "expected": expected}
-        self.events.append(event)
-        try:
-            proc = subprocess.run([sys.executable, *argv], cwd=ROOT, capture_output=True,
-                                  timeout=timeout, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
-            event["observed"] = {"error": type(exc).__name__}
-            raise
-        observed = {"exit": proc.returncode, "stderr": proc.stderr.decode().strip(),
-                    "rows": len(proc.stdout.splitlines())}
-        event["observed"] = observed
-        digest = hashlib.sha256(proc.stdout).hexdigest()
-        event["result_sha256"] = digest
+        stdout, observed, digest = COMMAND.run(step, args, expected, timeout)
         if "digest" in expected:
             observed["digest"] = digest
         if "answers" in expected:
             try:
-                data = json.loads(proc.stdout)
-                observed["answers"] = [data["scope"], data["visibility"]["ties"],
-                                       data["routing"]["hindsight"], data["reports"]["best"],
-                                       data["deadlines"]["buy_below"],
-                                       data["deadlines"]["unconstrained_audit_at_50"],
-                                       data["deadlines"]["best_net_with_5pct_rule_and_decline"],
-                                       [r["best_net"] for r in data["deadlines"]["laws"]]]
-            except (TypeError, ValueError, KeyError) as exc:
+                observed["answers"] = json.loads(stdout)
+                # Exact JSON also distinguishes booleans from 0/1, floats
+                # from integers and repeated keys from canonical objects.
+                observed["canonical"] = stdout == (json.dumps(expected["answers"], sort_keys=True) + "\n").encode()
+            except ValueError as exc:
                 observed["parse_error"] = str(exc)
         self.assertEqual(observed, expected)
         return digest
 
     def test_replay(self):
-        expected = {"exit": 0, "stderr": "", "rows": 1,
-                    "answers": ["assumed_sim_only", 100, "105/2", 2250, "13/88",
-                                {"labels": 4, "net": "2825/8"}, 0, [-3000, 1300]]}
+        expected = {"exit": 0, "stderr": "", "rows": 1, "canonical": True, "answers": {
+            "scope": "assumed_sim_only",
+            "visibility": dict(cost=77900, perfect=73500, ties=100, before_review=0, after_review=1),
+            "routing": dict(known_pair=80, commit=60, hindsight="105/2", tied=False,
+                            feasible_leaves=2, common_actions=0),
+            "reports": dict(single=17100, duplicate=0, independent=90, best=2250, guaranteed=0),
+            "deadlines": {
+                "laws": [
+                    dict(timely=[1, 0, 1, 8], assignments=81,
+                         gross_by_rule=[0, -18000, -100, -18100], best_net=-3000),
+                    dict(timely=[2, 1, 0, 7], assignments=1296,
+                         gross_by_rule=[0, -13600, 4300, -9300], best_net=1300),
+                ],
+                "buy_below": "13/88", "request_guarantee_net": -3000, "with_decline": 0,
+                "perfect_audit_ceiling_equal_prior": 650, "zero_event_null_floor": "13/88",
+                "fixed_iid_zero_event_n_at_5pct": 19, "best_net_with_5pct_rule_and_decline": 0,
+                "two_regimes_only_at_5pct": dict(null_floor="1/2", minimum_labels=5,
+                                                best_net_with_decline="5625/16"),
+                "unconstrained_audit_at_50": dict(labels=4, net="2825/8"),
+            },
+        }}
         digest = self._run("evaluate", [], expected)
         self._run("replay", [], {**expected, "digest": digest})
 
@@ -144,22 +167,5 @@ class CommandTests(unittest.TestCase):
                                          "stderr": "decision_oracles.py takes no arguments"})
 
 
-def _run_suite(suite, log_path):
-    started = time.monotonic()
-    CommandTests.events = []
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
-    failed = [test.id() for test, _ in result.failures + result.errors + result.skipped]
-    failed.extend(test.id() for test in result.unexpectedSuccesses)
-    failed.extend(e["step"] for e in CommandTests.events if e.get("observed") != e["expected"])
-    if not result.testsRun:
-        failed.append("empty suite")
-    write_jsonl_log(log_path, CommandTests.events, {
-        "tests_run": result.testsRun,
-        "elapsed_ms": round((time.monotonic() - started) * 1000),
-        "failed_steps": failed,
-    })
-    return int(bool(failed) or not result.wasSuccessful())
-
-
 if __name__ == "__main__":
-    raise SystemExit(_run_suite(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]), LOG))
+    raise SystemExit(COMMAND.run_suite(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]), LOG))

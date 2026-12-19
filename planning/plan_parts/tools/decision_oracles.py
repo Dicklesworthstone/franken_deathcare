@@ -81,6 +81,10 @@ def _rules(benefits: list[Amount]) -> tuple[Amount, ...]:
 def _pair_gains(x: Amount, y: Amount) -> tuple[Amount, ...]:
     # Equal conditional accuracies fix the diagonal given either discordance.
     # Joint signs in the order ++, +-, -+, --.
+    for discordance in (x, y):
+        _probability(discordance)
+        if discordance > ERROR:
+            raise ValueError("discordance exceeds the conditional error rate")
     spare = (1 - ERROR - x, x, x, ERROR - x)
     full = (ERROR - y, y, y, 1 - ERROR - y)
     return _rules([HALF * (SPARE * s + FULL * f) for s, f in zip(spare, full)])
@@ -113,13 +117,19 @@ def _timely_subsets() -> Iterator[Counts]:
 
 
 def _timely_rules(counts: Counts) -> tuple[Amount, ...]:
+    if len(counts) != 4 or any(type(k) is not int or not 0 <= k <= cap
+                               for k, cap in zip(counts, (9, 1, 1, 9))):
+        raise ValueError("invalid timely cell counts")
     a, b, c, d = counts
+    if sum(counts) != 10 or a + d != 9 or a + c != 2:
+        raise ValueError("counts do not match the published margins")
     return _rules([Fraction(a * SPARE + c * FULL, 20),
                    Fraction(b * SPARE + d * FULL, 20)])
 
 
 def _purchase_value(q: Amount) -> Amount:
     # The decision maker must select one rule under the current belief.
+    _probability(q)
     gains = zip(_timely_rules(ADVERSE), _timely_rules(FAVORABLE))
     return max(0, max((1 - q) * a + q * b for a, b in gains) - FEE)
 
@@ -129,8 +139,8 @@ def audit_ceiling(q: Amount) -> Amount:
 
     The caller supplies a prior probability independently of subset counts.
     """
-    _probability(q)
-    return (1 - q) * _purchase_value(0) + q * _purchase_value(1) - _purchase_value(q)
+    baseline = _purchase_value(q)
+    return (1 - q) * _purchase_value(0) + q * _purchase_value(1) - baseline
 
 
 def audit_net(n: int) -> Amount:
@@ -150,9 +160,25 @@ def audit_net(n: int) -> Amount:
     return value
 
 
+def _zero_event_design(null_floor: Fraction, net: dict[int, Amount]) -> tuple[int, Amount]:
+    """A single fixed sample, no optional stopping. Zero labels means decline.
+
+    For P(full | timely positive) >= null_floor, the largest chance of
+    seeing no full cases occurs at the lowest allowed null rate. Under
+    the two pricing regimes, only zero full labels can lead to purchase.
+    """
+    _probability(null_floor)
+    admissible = [n for n in net if n > 0 and (1 - null_floor) ** n <= Fraction(1, 20)]
+    if not admissible:
+        raise ValueError("no qualifying sample size in the audit grid")
+    return min(admissible), max(net[n] for n in [0, *admissible])
+
+
 def deadlines() -> dict[str, object]:
     """No update on silence. Build is precommitted for unavailable reports."""
     laws = Counter(_timely_subsets())
+    if set(laws) != {ADVERSE, FAVORABLE}:
+        raise ValueError("audit regimes differ from the enumerated timing laws")
     outcomes = []
     for cells, count in sorted(laws.items()):
         gains = _timely_rules(cells)
@@ -162,17 +188,24 @@ def deadlines() -> dict[str, object]:
     # Indifference when (2/20) * ((1-r) * SPARE + r * FULL) equals the fee.
     guarantee = max(map(min, zip(*(row["gross_by_rule"] for row in outcomes))))
     cutoff = Fraction(SPARE - 10 * FEE, SPARE - FULL)
-    # Fixed IID design only, with perfect labels and a single prespecified look.
-    zero_event_n = next(n for n in range(1, 101) if (1 - cutoff) ** n <= Fraction(1, 20))
+    # Price using equal prior odds on two persistent mechanisms. The required
+    # error guarantee may cover every nonprofitable rate, or just those two
+    # mechanisms when their exhaustiveness has independent support.
     net = {n: audit_net(n) for n in range(21)}
     best_n = max(net, key=net.__getitem__)
+    zero_event_n, broad_net = _zero_event_design(cutoff, net)
+    adverse_rate = Fraction(ADVERSE[2], ADVERSE[0] + ADVERSE[2])
+    restricted_n, restricted_net = _zero_event_design(adverse_rate, net)
     return {
         "laws": outcomes,
         "buy_below": cutoff,
         "fixed_iid_zero_event_n_at_5pct": zero_event_n,
         "perfect_audit_ceiling_equal_prior": audit_ceiling(HALF),
         "unconstrained_audit_at_50": {"labels": best_n, "net": net[best_n]},
-        "best_net_with_5pct_rule_and_decline": max(v for n, v in net.items() if n == 0 or n >= zero_event_n),
+        "best_net_with_5pct_rule_and_decline": broad_net,
+        "zero_event_null_floor": cutoff,
+        "two_regimes_only_at_5pct": {"null_floor": adverse_rate, "minimum_labels": restricted_n,
+                                    "best_net_with_decline": restricted_net},
         "request_guarantee_net": guarantee - FEE,
         "with_decline": max(0, guarantee - FEE),
     }

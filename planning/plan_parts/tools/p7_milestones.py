@@ -37,10 +37,11 @@ def _deadlines(item, owner_due):
             return [("curator", "M0 wk 2 (Assumed)", "M0"), ("verifier", "≤ M1, BD-309", "M1")]
     else:
         owner, _, due = owner_due.partition(" · ")
-        if owner.strip() and owner != "?" and "·" not in owner and not re.search(r"\bM\d+\b", owner):
+        owner = owner.strip()
+        if owner and "?" not in owner and "·" not in owner and not re.search(r"\bM\d", owner):
             if due in ("closed", "never"):
                 return [(owner, due, None)]
-            if re.fullmatch(r"M[0-4]|M0 (?:wk|mo\.) [1-9][0-9]*", due):
+            if re.fullmatch(r"M[0-4]|M0 wk [1-9][0-9]*|M0 mo\. [1-3]", due):
                 return [(owner, due, due[:2])]
     raise ValueError(f"{item}: invalid owner or deadline {owner_due!r}")
 
@@ -53,27 +54,38 @@ def _open_rows(source):
         raise ValueError("expected exactly one §38 OPEN register")
     start = lines.index(heading) + 1
     header = "| OPEN | Item | Owner · due | Fail-closed default |"
-    tables = 0
+    headers = []
+    sections = []
+    section = None
+    rows = []
     for number, raw in enumerate(lines[start:], start + 1):
         line = raw.strip()
         if line == "PART-REGISTERS" or line.startswith("## "):
             break
+        if line.startswith("### "):
+            section = line[4:].split(" ", 1)[0]
         if line == header:
-            tables += 1
+            headers.append(number)
+            sections.append(section)
             if number == len(lines) or lines[number].strip() != "|---|---|---|---|":
                 raise ValueError(f"{OPEN_PART}:{number}: invalid OPEN table header")
             continue
         # Scope notes also begin with OPEN- names. They are not table rows.
-        if line == "|---|---|---|---|" or "|" not in line:
+        if line == "|---|---|---|---|":
+            if not headers or headers[-1] != number - 1:
+                raise ValueError(f"{OPEN_PART}:{number}: unexpected OPEN table separator")
+            continue
+        if "|" not in line:
             continue
         cells = [s.strip() for s in line[1:-1].split("|")]
-        if (not tables or not line.startswith("|") or not line.endswith("|")
+        if (not headers or not line.startswith("|") or not line.endswith("|")
                 or len(cells) != 4 or not all(cells) or "?" in cells
                 or not re.fullmatch(r"OPEN-[A-Za-z0-9-]+", cells[0])):
             raise ValueError(f"{OPEN_PART}:{number}: expected four nonempty OPEN cells")
-        yield number, cells
-    if tables != 5:
-        raise ValueError(f"expected five OPEN tables in §38, found {tables}")
+        rows.append((number, cells))
+    if sections != ["38.2", "38.3", "38.4", "38.5", "38.6"]:
+        raise ValueError(f"expected one OPEN table in each of §§38.2–38.6, found {sections}")
+    return headers, rows
 
 
 def open_schedule(source, registrations):
@@ -85,17 +97,31 @@ def open_schedule(source, registrations):
         expected.add(item)
     seen = set()
     records = []
-    for number, (item, question, owner_due, default) in _open_rows(source):
+    headers, rows = _open_rows(source)
+    for number, (item, question, owner_due, default) in rows:
         if item in seen:
             raise ValueError(f"{OPEN_PART}:{number}: duplicate row: {item}")
         seen.add(item)
-        for owner, timing, milestone in _deadlines(item, owner_due):
+        try:
+            deadlines = _deadlines(item, owner_due)
+        except ValueError as exc:
+            raise ValueError(f"{OPEN_PART}:{number}: {exc}") from exc
+        for owner, timing, milestone in deadlines:
             records.append(dict(id=item, question=question, owner_due=owner_due, default=default,
                                 part=OPEN_PART, line=number, owner=owner, timing=timing,
                                 milestone=milestone, disposition="due" if milestone else timing))
     if not expected or seen != expected:
         raise ValueError(f"OPEN register mismatch: missing {sorted(expected - seen)}, "
                          f"unregistered {sorted(seen - expected)}")
+    # A blank line or prose ends a Markdown table. Matching identifiers
+    # alone cannot establish that the obligations are actually in it.
+    numbers = {n for n, _ in rows}
+    starts = {n + 2 for n in headers}
+    for n in sorted(starts - numbers):
+        raise ValueError(f"{OPEN_PART}:{n - 2}: empty OPEN table")
+    for n, cells in rows:
+        if n not in starts and n - 1 not in numbers:
+            raise ValueError(f"{OPEN_PART}:{n}: detached OPEN row {cells[0]}")
     return sorted(records, key=lambda r: (r["id"], r["milestone"] or ""))
 
 
@@ -171,7 +197,13 @@ def main(argv):
         for record in records:
             print(json.dumps(record, ensure_ascii=False, sort_keys=True))
         return
-    fam = argv[argv.index("--family") + 1] if "--family" in argv else None
+    if "--family" in argv:
+        index = argv.index("--family") + 1
+        if index == len(argv) or argv[index].startswith("-") or not argv[index].strip():
+            raise SystemExit("--family requires a family name")
+        fam = argv[index]
+    else:
+        fam = None
     for r in table(fam):
         if "--unresolved" in argv and r[3] != "?":
             continue

@@ -2,9 +2,7 @@
 import hashlib
 import json
 import re
-import subprocess
 import sys
-import time
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -13,8 +11,9 @@ TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[2]
 sys.path[:0] = [str(TOOLS), str(ROOT / "scripts")]
 import p7_milestones as milestones  # noqa: E402
-from audit_tx_fetch import write_jsonl_log  # noqa: E402
+from planning_test_log import CommandLog  # noqa: E402
 
+COMMAND = CommandLog(TOOLS / "p7_milestones.py")
 SOURCE = (TOOLS.parent / "P6_lead.md").read_text(encoding="utf-8")
 IDS = [rid for _, rid, _, _ in milestones.R.collect() if rid.startswith("OPEN-")]
 DATES = {"M0": 23, "M1": 46, "M2": 83, "M3": 22, "M4": 1, "closed": 6, "never": 1}
@@ -103,46 +102,42 @@ class RegisterTests(unittest.TestCase):
             ("owner · closed", "owner · M1 or M2", "invalid owner"),
             ("owner · closed", "· M1", "invalid owner"),
             ("owner · closed", "owner · M0 wk 0", "invalid owner"),
+            ("owner · closed", "owner · M0 mo. 99", "invalid owner"),
+            ("owner · closed", "?  · closed", "invalid owner"),
+            ("owner · closed", "owner M1a · M3", "invalid owner"),
         ):
             with self.subTest(change=after), self.assertRaisesRegex(ValueError, reason):
                 milestones.open_schedule(SOURCE.replace(before, after), IDS)
 
+    def test_table_structure_with_all_ids_intact(self):
+        first = "| OPEN-OWNER-1 |"
+        later = "| OPEN-LIC-1a |"
+        for before, after, diagnostic in (
+            (first, "\n" + first, "empty OPEN table"),
+            (later, "\n" + later, "detached OPEN row OPEN-LIC-1a"),
+            (later, "intervening prose\n" + later, "detached OPEN row"),
+            (later, "|---|---|---|---|\n" + later, "unexpected OPEN table separator"),
+            ("### 38.4 Part III", "### 38.3 Part III", "one OPEN table"),
+        ):
+            with self.subTest(mutation=after), self.assertRaisesRegex(ValueError, diagnostic):
+                milestones.open_schedule(SOURCE.replace(before, after, 1), IDS)
+
 
 class CommandTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.events = []
-        cls.started = time.monotonic()
-
-    @classmethod
-    def tearDownClass(cls):
-        write_jsonl_log(ROOT / "target/test-logs/open-schedule.jsonl", cls.events, {
-            "source_sha256": hashlib.sha256(SOURCE.encode()).hexdigest(),
-            "elapsed_ms": round((time.monotonic() - cls.started) * 1000),
-            "failed_steps": [e["step"] for e in cls.events if e["expected"] != e["observed"]],
-        })
-
     def command(self, step, flags, expected):
-        argv = [str((TOOLS / "p7_milestones.py").relative_to(ROOT)), *flags]
-        proc = subprocess.run([sys.executable, "-IB", "-Wd", *argv], cwd=ROOT, capture_output=True,
-                              timeout=60, check=False)
-        lines = proc.stdout.splitlines()
-        observed = {"exit": proc.returncode, "rows": len(lines), "stderr": proc.stderr.decode().strip()}
-        digest = hashlib.sha256(proc.stdout).hexdigest()
-        self.events.append({"step": step, "argv": ["python3", "-IB", "-Wd", *argv], "expected": expected,
-                            "observed": observed, "result_sha256": digest})
+        stdout, observed, digest = COMMAND.run(step, flags, expected, timeout=60)
         if "sha256" in expected:
             observed["sha256"] = digest
         if "counts" in expected:
             try:
-                rows = [json.loads(line) for line in lines]
+                rows = [json.loads(line) for line in stdout.splitlines()]
                 observed["counts"] = dict(Counter(r["milestone"] or r["disposition"] for r in rows))
                 observed["items"] = len({r["id"] for r in rows})
                 observed["matches_source"] = rows == milestones.open_schedule(SOURCE, IDS)
             except (ValueError, KeyError, TypeError) as exc:
                 observed["invalid_schedule"] = str(exc)
         self.assertEqual(observed, expected, step)
-        return proc.stdout
+        return stdout
 
     def test_replay(self):
         expected = {"exit": 0, "stderr": "", "rows": 182, "counts": DATES, "items": 180, "matches_source": True}
@@ -161,6 +156,16 @@ class CommandTests(unittest.TestCase):
                 self.command(family, ["--family", family],
                              {"exit": 0, "stderr": "", "rows": count, "sha256": digest})
 
+    def test_missing_family_name(self):
+        for flags in (["--family"], ["--family", "--unresolved"], ["--family", ""]):
+            with self.subTest(flags=flags):
+                self.command("missing family", flags, {"exit": 1, "rows": 0,
+                                                      "stderr": "--family requires a family name"})
+
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    raise SystemExit(COMMAND.run_suite(
+        unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]),
+        ROOT / "target/test-logs/open-schedule.jsonl",
+        source_sha256=hashlib.sha256(SOURCE.encode()).hexdigest(),
+    ))
