@@ -1,0 +1,43 @@
+# DSR quality only. No release or deployment. Set DSR_REPOS_FILE to this file.
+# Remote checks require the clean FDCARE_OWNER_REVISION and an enabled Linux
+# FDCARE_OWNER_WORKER registered under the same name in DSR and RCH.
+tools:
+  fdcare-inputs:
+    required_checks:
+      - python3 -IB -Werror scripts/owner_verification.py inputs
+      - python3 -IB -Werror scripts/test_owner_verification.py
+  fdcare-producer:
+    required_checks:
+      - python3 -IB -Werror scripts/owner_verification.py producer
+  fdcare-mortality:
+    required_checks:
+      - python3 -IB -Werror scripts/owner_verification.py s0
+      - python3 -IB -Werror scripts/owner_verification.py ingest-lint
+      - python3 -IB -Werror scripts/owner_verification.py mortality
+  fdcare-forecast:
+    required_checks:
+      - python3 -IB -Werror scripts/owner_verification.py s0
+      - python3 -IB -Werror scripts/owner_verification.py cli-build
+      - python3 -IB -Werror scripts/owner_verification.py lint
+      - python3 -IB -Werror scripts/owner_verification.py law
+      - python3 -IB -Werror scripts/owner_verification.py runtime
+      - python3 -IB -Werror scripts/owner_verification.py rules-candidates
+      - python3 -IB -Werror scripts/owner_verification.py orientation-candidates
+      - python3 -IB -Werror scripts/owner_verification.py parity
+      - python3 -IB -Werror scripts/owner_verification.py envelopes
+      - python3 -IB -Werror scripts/owner_verification.py cli
+      - python3 -IB -Werror scripts/owner_verification.py operator-build
+      - python3 -IB -Werror scripts/owner_verification.py lab
+      - python3 -IB -Werror scripts/owner_verification.py sealer
+      - python3 -IB -Werror scripts/owner_verification.py ingest-build
+      - python3 -IB -Werror scripts/owner_verification.py artifact-admission
+      - python3 -IB -Werror scripts/owner_verification.py integration
+      - python3 -IB -Werror scripts/owner_verification.py formats
+      - python3 -IB -Werror scripts/owner_verification.py ingest-lint
+      - python3 -IB -Werror scripts/owner_verification.py ingest-test
+  fdcare-measure:
+    required_checks:
+      - python3 -IB -Werror scripts/owner_verification.py measure
+  fdcare-airlock-inputs:
+    required_checks:
+      - python3 -IB -Werror scripts/owner_verification.py airlock-inputs

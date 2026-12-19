@@ -177,6 +177,12 @@
     ledger and the on-disk register batch. Both must refuse with `126` (exit 3). The anchor
     must remain unchanged. A valid retry with the same operation ID must replay the receiving
     holder, location and exactly one matching case receipt. This exercise performs no human act.
+  - `e2e:owner-verification` invokes `check-airlock --measure --alt-target --verify-control`
+    on the Linux build worker. Two fresh targets must produce identical ingest binaries.
+    The first writes the control crossing under the active budget. The second verifies the
+    manifest and all four stored blobs offline, then must refuse a different producer with
+    `514` (exit 8). The source fingerprint must remain unchanged. This measures a candidate
+    without granting admission, changing pins, executing an operator test or publishing.
   - `wp14` (`xtask/src/wp14.rs`, `fdc-program-upi.1.92`, `e2e:wp-14-m0`): `SEALER_BIN_NAME`,
     `DecodedSyntheticDecedent`, `decode_syndec_batch`, `resolve_or_build_fdcare_sealer_bin`,
     `execute_wp14_subcommand`, `execute_wp14_subcommand_in_sandbox` (composes out-of-process `fdcare-sealer`

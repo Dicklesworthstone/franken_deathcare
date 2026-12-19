@@ -3022,6 +3022,41 @@ pub fn check_features_e2e_script() -> Script {
     }
 }
 
+fn owner_verification_script() -> Script {
+    let expect = Expect::ok()
+        .with_json_path("/verification_scope", JsonValue::str("build-measurement"))
+        .and_then(|e| e.with_json_path("/artifact_admission", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/binary_pin_verified", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/closure_receipt_verified", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/independent_receipts_verified", JsonValue::Bool(false)))
+        .and_then(|e| e.with_json_path("/replayed", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/wrong_producer_exit", JsonValue::Int(8)))
+        .and_then(|e| e.with_json_path("/wrong_producer_refusal", JsonValue::str("FDCARE-REF-514")))
+        .expect("owner verification expectations")
+        .with_evidence(PathPat::Exact(crate::airlock::AIRLOCKS_REGISTRY.into()))
+        .with_evidence(PathPat::Exact("closures/ingest/Cargo.lock".into()));
+    Script {
+        name: "owner-verification".into(),
+        description: "Two ingest targets and offline replay with matching and incorrect producers"
+            .into(),
+        world_id: "sim-owner-verification-001".into(),
+        seed: 124,
+        steps: vec![Step::new(
+            "reproduce-and-replay-ingest",
+            vec![
+                "xtask".into(),
+                "check-airlock".into(),
+                "--measure".into(),
+                "--alt-target".into(),
+                "--verify-control".into(),
+            ],
+            expect,
+        )],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 // Qualification runs only pass on an eligible worker. Keep the portable BD-225
 // measurement script separate so "host-bound-not-compared" stays visible there.
 fn ingest_readmission_script() -> Script {
@@ -6764,6 +6799,7 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::m0_reads_custody::e2e_script(),
         crate::m0_reads_law::e2e_script(),
         orientation_m0_e2e_script(),
+        owner_verification_script(),
         registries_e2e_script(),
         scalar_goldens_e2e_script(),
         scope_checks_e2e_script(),

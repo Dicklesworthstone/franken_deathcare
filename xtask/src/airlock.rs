@@ -54,6 +54,8 @@ use crate::stack::{
 };
 use crate::toml_lite::{self, Value};
 
+mod owner;
+
 /// Registry holding the airlock rows (App. H.23).
 pub const AIRLOCKS_REGISTRY: &str = "registries/airlocks.toml";
 /// The one bin this row admits.
@@ -2094,10 +2096,18 @@ pub fn execute_check_airlock_subcommand(
     let mut measure = false;
     let mut stable = false;
     let mut alt_target = false;
+    let mut verify_control = false;
     let mut emit_receipt: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--verify-control" => {
+                if verify_control {
+                    return (2, String::new(), "duplicate --verify-control\n".to_owned());
+                }
+                verify_control = true;
+                i += 1;
+            }
             "--measure" => {
                 if measure {
                     return (2, String::new(), "duplicate --measure\n".to_owned());
@@ -2167,7 +2177,7 @@ pub fn execute_check_airlock_subcommand(
                 return (
                     0,
                     format!(
-                        "Usage: xtask check-airlock [--json [--stable]] [--planted <{}>] [--measure [--alt-target [--emit-closure-receipt <FILE>]]]\n",
+                        "Usage: xtask check-airlock [--json [--stable]] [--planted <{}>] [--measure [--alt-target [--verify-control | --emit-closure-receipt <FILE>]]]\n",
                         PLANTED_AIRLOCK_CASES.join("|")
                     ),
                     String::new(),
@@ -2181,6 +2191,13 @@ pub fn execute_check_airlock_subcommand(
                 );
             }
         }
+    }
+    if verify_control && (!measure || !alt_target || emit_receipt.is_some() || planted.is_some()) {
+        return (
+            2,
+            String::new(),
+            "--verify-control requires --measure --alt-target without a plant or receipt\n".into(),
+        );
     }
     if emit_receipt.is_some() && (!measure || !alt_target) {
         return (
@@ -2218,8 +2235,12 @@ pub fn execute_check_airlock_subcommand(
                 repo_root.join(p)
             }
         });
-        return match measure_facts_with_receipt(repo_root, alt_target, resolved_receipt.as_deref())
-        {
+        let result = if verify_control {
+            owner::measure_and_replay(repo_root)
+        } else {
+            measure_facts_with_receipt(repo_root, alt_target, resolved_receipt.as_deref())
+        };
+        return match result {
             Ok(j) => (0, format!("{j}\n"), String::new()),
             Err(f) => (
                 f.exit_code,
