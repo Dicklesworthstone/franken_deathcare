@@ -106,14 +106,14 @@ fn item(
     id: String,
     case: ProviderCaseId,
     clock: &'static str,
-    time_left_s: Option<i64>,
+    time_left_us: Option<i128>,
     why: &str,
 ) -> TriageItem {
     TriageItem {
         source,
         id,
         clock,
-        time_left_s,
+        time_left_us,
         command: fdcare_cmd(
             "case show",
             vec![format!(
@@ -244,8 +244,8 @@ fn deadline(
     now: DcInstant,
     estimated: bool,
 ) -> Option<TriageItem> {
-    let remaining = due.as_micros().saturating_sub(now.as_micros());
-    if remaining > 24 * HOUR {
+    let remaining = i128::from(due.as_micros()) - i128::from(now.as_micros());
+    if remaining > i128::from(24 * HOUR) {
         return None;
     }
     let overdue = remaining < 0;
@@ -262,7 +262,7 @@ fn deadline(
         } else {
             "custody countersignature deadline"
         },
-        Some(remaining.div_euclid(1_000_000)),
+        Some(remaining),
         match (estimated, overdue) {
             (true, true) => {
                 "the default holding-clock estimate is overdue; inspect the governing rule and custody record"

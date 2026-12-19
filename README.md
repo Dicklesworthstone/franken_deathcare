@@ -99,6 +99,13 @@ changes or a pending handoff becomes overdue, restart with the fix returned by r
 
 ## Finding forecasts due for review
 
+Run `fdcare triage --focus gym --json` to see the most overdue forecasts first.
+Follow the `forecast due` command in `next_actions` to get the full queue at
+`data.context.forecast_as_of`, including forecasts omitted from the summary.
+The queue lists registrations in ledger order. If `due_forecasts` is unavailable,
+check the reason before treating the queue as empty. A clock earlier than the
+snapshot's evidence produces `FDCARE-REF-248`.
+
 With a [provisioned world and ledger](crates/fdcare-cli/CONTRACT.md#finding-forecast-work-and-source-coverage),
 run `fdcare forecast lanes --json` to see pending work and source coverage. Follow
 the suggested `forecast due` or `forecast ledger` commands to inspect a lane at

@@ -190,10 +190,18 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
         `authd`, `fa_bridge`, `mirrors`, `law_pack`) and `data.next_actions`.
       - `data.next_actions` always holds the five tiers in order: `custody`, `statutory_money_clocks`, `records`,
         `packets` and `other`.
-      - Within a tier, items sort by the time left on their governing clock.
+      - Within a tier, items sort by microseconds left on their governing clock.
+        Displayed `time_left_s` rounds down, so one microsecond overdue displays as `-1`.
       - `--focus` and `--actionable` move sources to `data.omitted_sources` and keep the tier order.
       - A source with no reader in this binary or world lists its reason, read from `registries/verbs.toml` (status,
-        milestone, owning bead), and has no items. At M0 `due_forecasts` reads `CELL-FCST`.
+        milestone, owning bead), and has no items. At M0 `due_forecasts` and `next` use
+        the same verified ledger snapshot and time check as `forecast due`. Before the
+        latest recorded upper bound across that snapshot, the source is unavailable
+        (`248`). It contributes no IDs, score actions or queue link. At the bound,
+        triage reports `data.context.forecast_as_of` and offers a JSON `forecast due`
+        command for the entire queue, including when empty. It starts at position zero
+        in registration order. The cursor pins the observation, world, tenant and anchor.
+        Refusal `346` means to refresh triage. Focus outside the gym omits this source.
         With a bound, provisioned store, custody sources read one authenticated register projection:
         unknown custody, identity discrepancies, recorded clock breaches, transfer countersignature deadlines,
         estimated default holding deadlines, and other open discrepancies or objections.

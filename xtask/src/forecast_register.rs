@@ -19,7 +19,7 @@ use std::path::Path;
 use std::process::Command;
 
 use fdcare_claim::envelope::{
-    Envelope, JsonValue as Field, VerifyOptions, parse_dc_instant_rfc3339,
+    Envelope, JsonObject, JsonValue as Field, VerifyOptions, parse_dc_instant_rfc3339,
 };
 use fdcare_core::ids::Digest32;
 use fdcare_core::registry::{TomlValue, parse_toml};
@@ -286,11 +286,162 @@ fn run_live_idempotent(
         .ok_or("missing ledger registrations")?
         .len();
 
-    let ok = byte_identical && same_id && same_digest && eligible && ledger_count == 3;
+    let baseline = Envelope::decode_and_verify(o_base.trim(), &verify).map_err(err)?;
+    let baseline_id = baseline
+        .data()
+        .get("registration")
+        .and_then(Field::as_object)
+        .and_then(|r| r.get("forecast_id"))
+        .and_then(Field::as_str)
+        .ok_or("missing baseline ID")?;
+    let cutoff = reg1
+        .get("cutoff_us")
+        .and_then(Field::as_str)
+        .ok_or("missing primary cutoff")?
+        .parse::<i64>()
+        .map_err(err)?;
+    let due_count = check_due_handoff(root, fdcare_bin, &ledger, [baseline_id, id], cutoff)?;
+    let ok =
+        byte_identical && same_id && same_digest && eligible && ledger_count == 3 && due_count == 2;
     let summary = format!(
-        "{{\"ok\":{ok},\"phase\":\"live-idempotent\",\"byte_identical\":{byte_identical},\"same_forecast_id\":{same_id},\"same_record_digest\":{same_digest},\"eligible\":{eligible},\"ledger_entries\":{ledger_count},\"score_exit\":{exit}}}\n"
+        "{{\"ok\":{ok},\"phase\":\"live-idempotent\",\"byte_identical\":{byte_identical},\"same_forecast_id\":{same_id},\"same_record_digest\":{same_digest},\"eligible\":{eligible},\"ledger_entries\":{ledger_count},\"score_exit\":{exit},\"triage_due_count\":{due_count}}}\n"
     );
     Ok((if ok { 0 } else { 8 }, summary, String::new()))
+}
+
+fn gym_source(triage: &Envelope) -> Result<&JsonObject, String> {
+    triage
+        .data()
+        .get("next_actions")
+        .and_then(Field::as_array)
+        .and_then(|tiers| tiers.last())
+        .and_then(Field::as_object)
+        .and_then(|tier| tier.get("sources"))
+        .and_then(Field::as_array)
+        .and_then(|sources| sources.first())
+        .and_then(Field::as_object)
+        .filter(|source| source.get("id").and_then(Field::as_str) == Some("due_forecasts"))
+        .ok_or_else(|| "missing due_forecasts source in gym triage".to_owned())
+}
+
+/// The historical slot is resolved. The admitted baseline and primary
+/// share a whole-second cutoff. Follow the actual triage command a second later.
+fn check_due_handoff(
+    root: &Path,
+    fdcare_bin: &Path,
+    ledger: &Envelope,
+    expected: [&str; 2],
+    cutoff_us: i64,
+) -> Result<usize, String> {
+    let read = |args: &[&str], epoch: Option<&str>, exit: i32| {
+        let (code, out, _) = invoke_fdcare(root, fdcare_bin, args, epoch)?;
+        if code != exit {
+            return Err(format!(
+                "forecast orientation read returned {code}, expected {exit}"
+            ));
+        }
+        Envelope::decode_and_verify(
+            out.trim(),
+            &VerifyOptions {
+                require_certificate: true,
+                ..VerifyOptions::default()
+            },
+        )
+        .map_err(err)
+    };
+    let gym = ["triage", "--focus", "gym"];
+    let early = read(&gym, FRESH_EPOCH, 4)?;
+    let blocked = gym_source(&early)?;
+    if blocked.get("state").and_then(Field::as_str) != Some("unavailable")
+        || blocked.get("items_count").and_then(Field::as_str) != Some("0")
+        || !blocked
+            .get("reason")
+            .and_then(Field::as_str)
+            .is_some_and(|r| r.contains("FDCARE-REF-248"))
+        || expected
+            .iter()
+            .any(|id| early.to_canonical_json().contains(*id))
+        || early
+            .next_actions()
+            .iter()
+            .any(|a| a.command.verb.starts_with("forecast "))
+    {
+        return Err("triage did not withhold the premature forecast snapshot".into());
+    }
+    let [baseline_id, primary_id] = expected;
+    if cutoff_us % 1_000_000 != 0 || baseline_id == primary_id {
+        return Err("expected two separate registrations with a whole-second cutoff".into());
+    }
+    let cutoff = cutoff_us / 1_000_000;
+    let epoch = cutoff.to_string();
+    let later = (cutoff + 1).to_string();
+    let triage = read(&gym, Some(&epoch), 4)?;
+    let live = gym_source(&triage)?;
+    if live.get("state").and_then(Field::as_str) != Some("live")
+        || live.get("items_count").and_then(Field::as_str) != Some("2")
+        || !expected.iter().all(|id| {
+            triage.next_actions().iter().any(|a| {
+                a.command.verb == "forecast score"
+                    && a.command.argv.first().map(String::as_str) == Some(*id)
+            })
+        })
+    {
+        return Err("gym triage did not rank both unresolved slots at their cutoff".into());
+    }
+    let cmd = triage
+        .next_actions()
+        .iter()
+        .map(|a| &a.command)
+        .find(|cmd| cmd.verb == "forecast due")
+        .ok_or("no forecast due link from triage")?;
+    if cmd.program != "fdcare"
+        || !cmd.argv.iter().any(|a| a == "--json")
+        || !cmd.argv.windows(2).any(|p| p == ["--world", WORLD])
+        || !cmd.argv.iter().any(|a| a == "--cursor")
+    {
+        return Err("incomplete forecast queue command".into());
+    }
+    let args: Vec<_> = cmd
+        .verb
+        .split_whitespace()
+        .chain(cmd.argv.iter().map(String::as_str))
+        .collect();
+    let due = read(&args, Some(&later), 0)?;
+    let at = due
+        .anchor()
+        .as_of
+        .as_deref()
+        .ok_or("missing queue observation time")?;
+    let rows = due
+        .data()
+        .get("registrations")
+        .and_then(Field::as_array)
+        .ok_or("missing linked registrations")?;
+    if due.verb() != "forecast due"
+        || due.anchor().heads != ledger.anchor().heads
+        || parse_dc_instant_rfc3339(at, "due")
+            .map_err(err)?
+            .as_micros()
+            != cutoff_us
+        || triage
+            .data()
+            .get("context")
+            .and_then(Field::as_object)
+            .and_then(|o| o.get("forecast_as_of"))
+            .and_then(Field::as_str)
+            != Some(at)
+        || !expected.iter().all(|id| {
+            rows.iter().any(|row| {
+                row.as_object()
+                    .and_then(|o| o.get("forecast_id"))
+                    .and_then(Field::as_str)
+                    == Some(*id)
+            })
+        })
+    {
+        return Err("triage and the authenticated forecast due queue disagree".into());
+    }
+    Ok(rows.len())
 }
 
 fn run_key_show_and_audit(root: &Path, fdcare_bin: &Path) -> Result<(i32, String, String), String> {
@@ -620,6 +771,7 @@ pub fn e2e_script() -> Script {
                         ("/same_record_digest", t.clone()),
                         ("/score_exit", JsonValue::Int(4)),
                         ("/ledger_entries", JsonValue::Int(3)),
+                        ("/triage_due_count", JsonValue::Int(2)),
                     ],
                 ),
             ),

@@ -6,7 +6,7 @@ use std::{
     process::Command,
 };
 
-use fdcare_cli::envelope::{Envelope, JsonValue, VerifyOptions};
+use fdcare_cli::envelope::{Envelope, JsonObject, JsonValue, VerifyOptions};
 use fdcare_core::ids::{ClaimId, Digest32, MeasurandId, ModelFamilyId, TenantId, WorldKind};
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::forecast::{
@@ -212,6 +212,160 @@ fn assert_unavailable(dir: &Path, args: &[&str], epoch: &str) {
     for key in ["registrations", "lanes", "forecast_id", "score_status"] {
         assert!(result.data().get(key).is_none(), "premature {key}");
     }
+}
+
+fn forecast_tier(envelope: &Envelope) -> (&JsonObject, &JsonObject) {
+    let tiers = envelope
+        .data()
+        .get("next_actions")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    let tier = tiers.last().unwrap().as_object().unwrap();
+    let source = tier
+        .get("sources")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(JsonValue::as_object)
+        .find(|s| s.get("id").and_then(JsonValue::as_str) == Some("due_forecasts"))
+        .expect("due forecasts must be accounted for even when unavailable");
+    (tier, source)
+}
+
+#[test]
+fn orientation_ranks_subsecond_cutoffs_and_follows_the_original_queue() {
+    let (dir, mut store) = fixture();
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Forecast,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let mut registry = ForecastRegistry::new(WorldKind::Sim);
+    let mut ranked = Vec::new();
+    // Reverse registration order and exceed the 16-item orientation cap.
+    // All 17 overdue slots display -1 second. The last slot becomes due
+    // while a user follows the queue link.
+    for index in (0..18).rev() {
+        let mut rec = record(
+            "private-operator-identifier",
+            &format!("review-{index}"),
+            Section10Lane::StatCan13100768,
+        );
+        let cutoff = if index == 17 {
+            instant(202)
+        } else {
+            DcInstant::from_micros(instant(200).as_micros() + index + 1)
+        };
+        rec.cutoff_rule = CutoffRule::StrictValidStart(cutoff);
+        let committed = registry
+            .register(
+                &mut store,
+                &mut writer,
+                rec,
+                None,
+                RecordTime::new(instant(100).as_micros(), "sim-clock", 0).unwrap(),
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+        if index != 17 {
+            ranked.push(committed.forecast_id.as_str().to_owned());
+        }
+    }
+    writer.close(&mut store).unwrap();
+    drop(store);
+    ranked.reverse();
+    let head = invoke(&dir, &["ledger", "head"], 0);
+    let gym = ["triage", "--focus", "gym"];
+    let empty = invoke_at(&dir, &gym, 4, None, "200");
+    let (_, source) = forecast_tier(&empty);
+    assert_eq!(
+        source.get("state").and_then(JsonValue::as_str),
+        Some("live")
+    );
+    assert_eq!(
+        source.get("items_count").and_then(JsonValue::as_str),
+        Some("0")
+    );
+    assert!(
+        rows(&invoke_at(
+            &dir,
+            &action_args(&empty, "forecast due"),
+            0,
+            None,
+            "202"
+        ))
+        .is_empty()
+    );
+
+    for args in [&gym[..], &["triage"][..], &[][..]] {
+        let triage = invoke_at(&dir, args, 4, None, "201");
+        let (tier, source) = forecast_tier(&triage);
+        assert_eq!(
+            source.get("items_count").and_then(JsonValue::as_str),
+            Some("17")
+        );
+        assert_eq!(
+            source.get("backing_verb").and_then(JsonValue::as_str),
+            Some("forecast due")
+        );
+        let items = tier.get("items").unwrap().as_array().unwrap();
+        let omitted: usize = source
+            .get("items_omitted")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(omitted > 0 && !items.is_empty());
+        assert_eq!(items.len() + omitted, ranked.len());
+        for (row, id) in items.iter().zip(&ranked) {
+            let row = row.as_object().unwrap();
+            assert_eq!(row.get("id").and_then(JsonValue::as_str), Some(id.as_str()));
+            assert_eq!(
+                row.get("time_left_s").and_then(JsonValue::as_str),
+                Some("-1")
+            );
+        }
+        let action = action_args(&triage, "forecast due");
+        assert_bad_page(&dir, &action, "200");
+        let queue = invoke_at(&dir, &action, 0, None, "202");
+        let context = triage.data().get("context").unwrap().as_object().unwrap();
+        assert_eq!(
+            context.get("forecast_as_of").and_then(JsonValue::as_str),
+            queue.anchor().as_of.as_deref()
+        );
+        let direct = invoke_at(&dir, &["forecast", "due"], 0, None, "201");
+        assert_eq!(queue.anchor(), direct.anchor());
+        assert_eq!(rows(&queue), rows(&direct));
+        assert_eq!(rows(&queue).len(), ranked.len());
+    }
+    let next = invoke_at(&dir, &["next"], 4, None, "201");
+    for (action, id) in next.next_actions().iter().zip(&ranked) {
+        assert_eq!(action.command.verb, "forecast score");
+        assert_eq!(action.command.argv.first(), Some(id));
+    }
+    assert_eq!(next.next_actions().len(), 5);
+    let custody = invoke_at(&dir, &["triage", "--focus", "custody"], 4, None, "201");
+    assert!(
+        !custody
+            .next_actions()
+            .iter()
+            .any(|a| a.command.verb.starts_with("forecast "))
+    );
+    assert!(!custody.to_canonical_json().contains("forecast_as_of"));
+    assert_eq!(
+        rows(&invoke_at(&dir, &["forecast", "due"], 0, None, "202")).len(),
+        18
+    );
+    assert_eq!(
+        invoke(&dir, &["ledger", "head"], 0).to_canonical_json(),
+        head.to_canonical_json()
+    );
 }
 
 #[test]
@@ -650,6 +804,27 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
         346
     );
 
+    let gym = ["triage", "--focus", "gym"];
+    let triage = invoke(&dir, &gym, 4);
+    let (tier, source) = forecast_tier(&triage);
+    assert_eq!(
+        source.get("items_count").and_then(JsonValue::as_str),
+        Some("2")
+    );
+    let listed = tier.get("items").unwrap().as_array().unwrap();
+    for (index, registration) in committed.iter().enumerate() {
+        let id = registration.forecast_id.as_str();
+        assert_eq!(
+            listed.iter().any(|row| row
+                .as_object()
+                .unwrap()
+                .get("id")
+                .and_then(JsonValue::as_str)
+                == Some(id)),
+            index != 0,
+            "only unresolved slots belong in the queue"
+        );
+    }
     fs::write(partition.join("identity"), b"damaged").unwrap();
     assert_eq!(
         invoke(&dir, &["forecast", "ledger"], 8)
@@ -659,6 +834,30 @@ fn ledger_reads_registration_order_filters_outcomes_and_authenticates_the_partit
             .as_u16(),
         235
     );
+    let unavailable = invoke(&dir, &gym, 4);
+    let (_, source) = forecast_tier(&unavailable);
+    assert_eq!(
+        source.get("state").and_then(JsonValue::as_str),
+        Some("unavailable")
+    );
+    let reason = source.get("reason").unwrap().as_str().unwrap();
+    assert!(reason.contains("FDCARE-REF-235"));
+    assert!(!reason.contains(dir.to_str().unwrap()));
+    for blocked in [&unavailable, &invoke(&dir, &["next"], 4)] {
+        let json = blocked.to_canonical_json();
+        assert!(
+            committed
+                .iter()
+                .all(|r| !json.contains(r.forecast_id.as_str()))
+        );
+        assert!(!json.contains("forecast_as_of"));
+        assert!(
+            !blocked
+                .next_actions()
+                .iter()
+                .any(|a| a.command.verb.starts_with("forecast "))
+        );
+    }
 }
 
 #[test]
@@ -826,12 +1025,14 @@ fn forecast_cursors_reject_position_edits_world_rebinding_and_tape_only_appends(
     let lanes = invoke(&dir, &["forecast", "lanes", "--limit", "1"], 4);
     let due = invoke(&dir, &["forecast", "due", "--limit", "1"], 0);
     let ledger = invoke(&dir, &["forecast", "ledger", "--limit", "1"], 0);
+    let triage = invoke(&dir, &["triage", "--focus", "gym"], 4);
     let actions = [
         action_args(&lanes, "forecast lanes"),
         action_args(&lanes, "forecast due"),
         action_args(&lanes, "forecast ledger"),
         action_args(&due, "forecast due"),
         action_args(&ledger, "forecast ledger"),
+        action_args(&triage, "forecast due"),
     ];
     let token = next_cursor(&lanes);
     let edited = token.replacen(":301000000:1:", ":301000000:0:", 1);
@@ -881,6 +1082,66 @@ fn forecast_cursors_reject_position_edits_world_rebinding_and_tape_only_appends(
     assert!(live.anchor().heads.contains(&lanes.anchor().heads[0]));
     // The tape moved independently. Even a due query limited to one item
     // cannot attribute the new anchor to a time before those captures.
+    let ids: Vec<_> = rows(&invoke(&dir, &["forecast", "due"], 0))
+        .iter()
+        .map(|r| {
+            r.as_object()
+                .unwrap()
+                .get("forecast_id")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(ids.len(), 2);
+    for args in [
+        &["triage"][..],
+        &["triage", "--focus", "gym"][..],
+        &[][..],
+        &["next"][..],
+    ] {
+        let early = invoke_at(&dir, args, 4, None, "299");
+        let encoded = early.to_canonical_json();
+        assert!(ids.iter().all(|id| !encoded.contains(id.as_str())));
+        assert!(!encoded.contains("forecast_as_of"));
+        assert!(
+            !early
+                .next_actions()
+                .iter()
+                .any(|a| a.command.verb.starts_with("forecast "))
+        );
+        if args != ["next"] {
+            let (tier, source) = forecast_tier(&early);
+            assert_eq!(
+                source.get("state").and_then(JsonValue::as_str),
+                Some("unavailable")
+            );
+            assert!(
+                source
+                    .get("reason")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .contains("FDCARE-REF-248")
+            );
+            assert!(tier.get("items").unwrap().as_array().unwrap().is_empty());
+        }
+        let exact = invoke_at(&dir, args, 4, None, "300");
+        assert!(
+            ids.iter()
+                .all(|id| exact.to_canonical_json().contains(id.as_str()))
+        );
+        if args != ["next"] {
+            let queue = invoke(&dir, &action_args(&exact, "forecast due"), 0);
+            assert_eq!(queue.anchor().heads, live.anchor().heads);
+            assert_eq!(
+                queue.anchor().as_of.as_deref(),
+                Some("1970-01-01T00:05:00Z")
+            );
+            assert_eq!(rows(&queue).len(), 2);
+        }
+    }
     for verb in ["ledger", "due", "lanes"] {
         let args = ["forecast", verb, "--limit", "1"];
         assert_unavailable(&dir, &args, "299");
@@ -925,6 +1186,23 @@ fn forecast_reads_respect_uncertainty_and_withhold_early_pending_void_and_restat
 
     // The earliest registration has the largest upper bound. Looking at just
     // the head or only the displayed rows would miss its uncertainty.
+    let gym = ["triage", "--focus", "gym"];
+    let early = invoke_at(&dir, &gym, 4, None, "100");
+    let (_, blocked) = forecast_tier(&early);
+    assert_eq!(
+        blocked.get("state").and_then(JsonValue::as_str),
+        Some("unavailable")
+    );
+    assert!(
+        !early
+            .next_actions()
+            .iter()
+            .any(|a| a.command.verb == "forecast due")
+    );
+    let exact = invoke_at(&dir, &gym, 4, None, "101");
+    let (_, empty) = forecast_tier(&exact);
+    assert_eq!(empty.get("state").and_then(JsonValue::as_str), Some("live"));
+    assert!(rows(&invoke(&dir, &action_args(&exact, "forecast due"), 0)).is_empty());
     for (verb, exit) in [("ledger", 0), ("due", 0), ("lanes", 4)] {
         let args = ["forecast", verb];
         assert_unavailable(&dir, &args, "100");

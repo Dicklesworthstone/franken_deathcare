@@ -15,8 +15,6 @@ use super::doctor::{self, ComponentReport, Health, ProbeContext};
 use super::*;
 use fdcare_claim::envelope::MAX_ENVELOPE_BYTES;
 use fdcare_cli::verbs::{VerbKind, VerbRegistry, damerau_levenshtein, extract_reserved_act_ids};
-use fdcare_ledger::forecast::ForecastRegistry;
-use fdcare_ledger::ledger::{CellId, NoopTraceSink};
 use std::collections::BTreeSet;
 
 /// The subsystem a source belongs to (`--focus`).
@@ -240,10 +238,16 @@ pub(super) struct TriageItem {
     pub(super) source: &'static str,
     pub(super) id: String,
     pub(super) clock: &'static str,
-    /// Seconds left on the governing clock (negative when overdue); clockless items sort last.
-    pub(super) time_left_s: Option<i64>,
+    /// Rank before rounding. The difference between two i64 instants can exceed i64.
+    pub(super) time_left_us: Option<i128>,
     pub(super) command: CommandTemplate,
     pub(super) why: String,
+}
+
+impl TriageItem {
+    fn time_left_s(&self) -> Option<i128> {
+        self.time_left_us.map(|us| us.div_euclid(1_000_000))
+    }
 }
 
 /// What a source yielded.
@@ -305,7 +309,7 @@ pub(super) fn rank(
     }
     for (tier, mut items) in tiers.iter_mut().zip(keyed) {
         items.sort_by(|(oa, a), (ob, b)| {
-            let clock = |i: &TriageItem| (i.time_left_s.is_none(), i.time_left_s);
+            let clock = |i: &TriageItem| (i.time_left_us.is_none(), i.time_left_us);
             clock(a)
                 .cmp(&clock(b))
                 .then(oa.cmp(ob))
@@ -358,11 +362,11 @@ fn source_view(
 }
 
 /// Due forecasts in the bound world: unresolved registrations past their cutoff (read-only).
-fn due_forecasts(ctx: &ProbeContext<'_>) -> SourceState {
-    let unavailable = |reason: String| SourceState::Unavailable(reason);
-    let Some(bound) = ctx.parsed.bound_world.as_ref() else {
+fn due_forecasts(ctx: &ProbeContext<'_>) -> (SourceState, Option<(String, NextAction)>) {
+    let unavailable = |reason: String| (SourceState::Unavailable(reason), None);
+    if ctx.parsed.bound_world.is_none() {
         return unavailable("no world is bound; run `fdcare world list`".to_owned());
-    };
+    }
     if ["FDCARE_STORE_ROOT", "FDCARE_STORE_KEYS", "FDCARE_TENANT"]
         .iter()
         .any(|k| ctx.env.get(k).is_none())
@@ -371,56 +375,50 @@ fn due_forecasts(ctx: &ProbeContext<'_>) -> SourceState {
             "no ledger store is configured (FDCARE_STORE_ROOT, FDCARE_STORE_KEYS and FDCARE_TENANT)".to_owned(),
         );
     }
-    let (now, _) = match store_read::clock(ctx.env) {
-        Ok(x) => x,
-        Err(store_read::ReadError(code, _)) => {
-            return unavailable(format!("the clock is unavailable (FDCARE-REF-{code:03})"));
-        }
-    };
-    let (mut store, cells) = match store_read::read_store(ctx.env, bound.world()) {
-        Ok(x) => x,
-        Err(store_read::ReadError(code, _)) => {
-            return unavailable(format!(
-                "the ledger store did not open read-only (FDCARE-REF-{code:03})"
-            ));
-        }
-    };
-    if !cells.contains(&CellId::Forecast) {
-        return unavailable("CELL-FCST is not provisioned in this partition".to_owned());
+    if ["verb-forecast-due", "verb-forecast-score"]
+        .iter()
+        .any(|id| ctx.regs.verbs.active_by_id(id).is_none())
+    {
+        return unavailable("forecast review reads are not admitted".to_owned());
     }
-    let registry =
-        match ForecastRegistry::open(&mut store, bound.world().kind(), &mut NoopTraceSink) {
-            Ok(r) => r,
-            Err(e) => {
-                return unavailable(format!(
-                    "forecast registrations did not authenticate (FDCARE-REF-{:03})",
-                    e.code()
-                ));
+    let (registry, page, action) = match forecast_read::orientation_queue(ctx.parsed, ctx.env) {
+        Ok(queue) => queue,
+        Err(store_read::ReadError(code, detail)) => {
+            // Store errors can include local paths. Only expose known diagnostics.
+            let reason = match detail.as_str() {
+                "CELL-FCST is not provisioned in this partition"
+                | "observation time precedes committed forecast snapshot evidence"
+                | "system UTC clock unavailable"
+                | "invalid SOURCE_DATE_EPOCH"
+                | "clock is outside supported range" => &detail,
+                _ => "could not open and verify the forecast ledger and its dependencies",
+            };
+            return unavailable(format!("{reason} (FDCARE-REF-{code:03})"));
+        }
+    };
+    let items = registry
+        .due(page.at)
+        .into_iter()
+        .map(|c| {
+            let id = c.forecast_id.as_str().to_owned();
+            let cutoff = c.record.cutoff_rule.lower_bound().as_micros();
+            TriageItem {
+                source: "due_forecasts",
+                clock: "forecast cutoff",
+                time_left_us: Some(i128::from(cutoff) - i128::from(page.at.as_micros())),
+                command: fdcare_cmd("forecast score", vec![id.clone()]),
+                why: "an unresolved forecast has reached its cutoff; read its score or pending status".to_owned(),
+                id,
             }
-        };
-    SourceState::Live(
-        registry
-            .due(now)
-            .into_iter()
-            .map(|c| {
-                let id = c.forecast_id.as_str().to_owned();
-                let left = c.record.cutoff_rule.lower_bound().as_micros() - now.as_micros();
-                TriageItem {
-                    source: "due_forecasts",
-                    clock: "forecast cutoff",
-                    time_left_s: Some(left.div_euclid(1_000_000)),
-                    command: fdcare_cmd("forecast score", vec![id.clone()]),
-                    why: "an unresolved forecast has reached its cutoff; read its score or pending status".to_owned(),
-                    id,
-                }
-            })
-            .collect(),
-    )
+        })
+        .collect();
+    (SourceState::Live(items), Some((page.as_of(), action)))
 }
 
 /// Everything triage and next read, gathered once per invocation.
 struct Orientation {
     context: JsonObject,
+    due_action: Option<NextAction>,
     health: Vec<ComponentReport>,
     tiers: Vec<Tier>,
     omitted: Vec<(SourceSpec, String)>,
@@ -444,6 +442,7 @@ impl Orientation {
             } else {
                 (BTreeMap::new(), None)
             };
+        let mut due_link = None;
         let views = SOURCES
             .iter()
             .map(|spec| {
@@ -452,8 +451,15 @@ impl Orientation {
                     // M0 case show reads the same projection; no later surface is needed.
                     spec.verb = "case show";
                     Some(state)
+                } else if spec.id == "due_forecasts" && focus.is_none_or(|f| f == Subsystem::Gym) {
+                    let (state, link) = due_forecasts(&ctx);
+                    if link.is_some() {
+                        spec.verb = "forecast due";
+                    }
+                    due_link = link;
+                    Some(state)
                 } else {
-                    (spec.id == "due_forecasts").then(|| due_forecasts(&ctx))
+                    None
                 };
                 source_view(spec, &regs.verbs, gathered)
             })
@@ -488,8 +494,13 @@ impl Orientation {
         if let Some(snapshot) = custody_snapshot {
             context.insert("custody_snapshot", snapshot);
         }
+        let due_action = due_link.map(|(at, action)| {
+            context.insert("forecast_as_of", JsonValue::Str(at));
+            action
+        });
         Self {
             context,
+            due_action,
             health,
             tiers,
             omitted,
@@ -522,7 +533,7 @@ impl Orientation {
             o.insert("clock", JsonValue::Str(i.clock.to_owned()));
             o.insert(
                 "time_left_s",
-                i.time_left_s
+                i.time_left_s()
                     .map_or(JsonValue::Null, |s| JsonValue::Str(s.to_string())),
             );
             o.insert("command", JsonValue::Str(i.command.render_display()));
@@ -858,6 +869,7 @@ pub(super) fn handle_triage(
             requires: "none".to_owned(),
         })
         .collect();
+    actions.extend(o.due_action.iter().cloned());
     actions.extend(doctor::unbound_world_actions(
         parsed,
         regs.verbs.active_milestone(),
@@ -905,7 +917,7 @@ pub(super) fn handle_triage(
         ));
         for i in &t.items {
             let left = i
-                .time_left_s
+                .time_left_s()
                 .map_or_else(|| "-".to_owned(), |s| format!("{s}s"));
             text.push_str(&format!(
                 "  {} {} [{} {left}] {}\n",
@@ -1234,7 +1246,7 @@ mod tests {
             source,
             id: id.to_owned(),
             clock: "fixture clock",
-            time_left_s: left,
+            time_left_us: left.map(|s| i128::from(s) * 1_000_000),
             command: fdcare_cmd("forecast score", vec![id.to_owned()]),
             why: "fixture".to_owned(),
         }
@@ -1252,6 +1264,31 @@ mod tests {
                 source_view(*spec, verbs, gathered)
             })
             .collect()
+    }
+
+    #[test]
+    fn time_left_is_ranked_before_rounding_and_then_tied_by_id() {
+        let mut items = Vec::new();
+        for (id, us) in [("a", -1), ("z", -999_999), ("b", -1), ("d", 0)] {
+            let mut due = item("due_forecasts", id, None);
+            due.time_left_us = Some(us);
+            items.push(due);
+        }
+        let (tiers, _) = rank(views(&[("due_forecasts", items)]), None, false);
+        let observed = tiers[4]
+            .items
+            .iter()
+            .map(|i| (i.id.as_str(), i.time_left_s()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            observed,
+            [
+                ("z", Some(-1)),
+                ("a", Some(-1)),
+                ("b", Some(-1)),
+                ("d", Some(0))
+            ]
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ use fdcare_ledger::forecast::{
 };
 use fdcare_ledger::ledger::{Anchor, CellId, LedgerReader, NoopTraceSink};
 use fdcare_ledger::tape::{LaneId, ResolutionKind, Section10Lane};
+use fdcare_runtime::filesystem::FilesystemStore;
 use std::fmt::Write as _;
 
 fn string(value: impl ToString) -> JsonValue {
@@ -292,6 +293,87 @@ pub(super) fn due(
     read_filtered(row, rest, parsed, regs, env, true)
 }
 
+/// Both the orientation queue and the paged reader must see the same
+/// authenticated dependency closure before exposing even a count or an ID.
+fn authenticated_page(
+    parsed: &ParsedArgs,
+    env: &CliEnv,
+    store: &mut FilesystemStore,
+    cells: &[CellId],
+    scope: &str,
+    query: Query<'_>,
+) -> Result<(ForecastRegistry, Anchor, ForecastPage), ReadError> {
+    let world = parsed
+        .bound_world
+        .as_ref()
+        .ok_or_else(|| ReadError(345, "forecast reads require a bound world".into()))?
+        .world();
+    let registry =
+        ForecastRegistry::open(store, world.kind(), &mut NoopTraceSink).map_err(|e| {
+            ReadError(
+                e.code(),
+                "cannot reconstruct authenticated forecast registrations".into(),
+            )
+        })?;
+    let (anchor, available_us) = LedgerReader::new(world.kind())
+        .snapshot_closed_anchor_with_availability(store, cells, &mut NoopTraceSink)
+        .map_err(|e| {
+            ReadError(
+                e.code(),
+                "could not authenticate the forecast dependency closure".into(),
+            )
+        })?;
+    if anchor.hwm(CellId::Forecast) != registry.head() {
+        return Err(ReadError(
+            235,
+            "forecast projection differs from the verified anchor".into(),
+        ));
+    }
+    let page = ForecastPage::open(
+        parsed,
+        env,
+        &anchor,
+        available_us,
+        scope,
+        cells.contains(&CellId::Tape),
+        query,
+    )?;
+    Ok((registry, anchor, page))
+}
+
+/// Open the complete, unfiltered queue. A position-zero link reproduces the
+/// selection even if another cutoff passes before the user follows it.
+pub(super) fn orientation_queue(
+    parsed: &ParsedArgs,
+    env: &CliEnv,
+) -> Result<(ForecastRegistry, ForecastPage, NextAction), ReadError> {
+    let world = parsed
+        .bound_world
+        .as_ref()
+        .ok_or_else(|| ReadError(345, "forecast reads require a bound world".into()))?
+        .world();
+    let (mut store, cells) = read_store(env, world)?;
+    if !cells.contains(&CellId::Forecast) {
+        return Err(ReadError::usage(
+            "CELL-FCST is not provisioned in this partition",
+        ));
+    }
+    let scope = filter_scope(&parsed.world_id, store.identity().tenant().as_str());
+    let query = Query {
+        verb: "forecast due",
+        author: None,
+        lane: None,
+    };
+    let (registry, _, page) = authenticated_page(parsed, env, &mut store, &cells, &scope, query)?;
+    let action = query.action(
+        &parsed.world_id,
+        page.cursor(query, 0),
+        DEFAULT_PAGE_LIMIT,
+        "read the complete due queue at the triage observation time",
+    );
+    Ok((registry, page, action))
+}
+
 fn read_filtered(
     row: &VerbRow,
     rest: &[String],
@@ -320,44 +402,14 @@ fn read_filtered(
     let scope = filter_scope(&parsed.world_id, &tenant);
     let author = filter(parsed.forecast_arg("--author"), "author", &scope)?;
     let lane = filter(parsed.forecast_arg("--lane"), "lane", &scope)?;
-    let registry = ForecastRegistry::open(&mut store, bound.world().kind(), &mut NoopTraceSink)
-        .map_err(|e| {
-            ReadError(
-                e.code(),
-                "cannot reconstruct authenticated forecast registrations".into(),
-            )
-        })?;
-    // The read-only store holds shared leases on the provisioned cells. A resolution
-    // depends on a tape entry, so its response must carry the matching tape head too.
-    let (snapshot, available_us) = LedgerReader::new(bound.world().kind())
-        .snapshot_closed_anchor_with_availability(&mut store, &cells, &mut NoopTraceSink)
-        .map_err(|e| {
-            ReadError(
-                e.code(),
-                "could not authenticate the forecast dependency closure".into(),
-            )
-        })?;
-    let head = snapshot.hwm(CellId::Forecast);
-    if head != registry.head() {
-        return Err(ReadError(
-            235,
-            "forecast projection differs from the verified anchor".into(),
-        ));
-    }
     let query = Query {
         verb: &row.name,
         author: author.as_deref(),
         lane: lane.as_deref(),
     };
-    let page = ForecastPage::open(
-        parsed,
-        env,
-        &snapshot,
-        available_us,
-        &scope,
-        cells.contains(&CellId::Tape),
-        query,
-    )?;
+    let (registry, snapshot, page) =
+        authenticated_page(parsed, env, &mut store, &cells, &scope, query)?;
+    let head = snapshot.hwm(CellId::Forecast);
     if page.position > head.map_or(0, |h| h.0) {
         return Err(ReadError::usage(
             "--cursor exceeds the authenticated forecast head",

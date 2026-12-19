@@ -167,6 +167,11 @@
     `execute_wp06_subcommand_in_sandbox` (composes BD-305 `ids`/`count` -> BD-025 `Qty`/`i128` money &
     `GATE-UNIT-01` -> BD-030 constants/MMWR -> BD-026 `DcInstant`/clocks/`GATE-TIME-01` -> BD-027 claim algebra &
     L-05 goldens/`GATE-CLAIM-01` + live `fdcare why 101/498` + all 36 refusal codes & `524`/`325` hard-rule probes).
+  - `e2e:forecast-register` also checks gym triage after live Sim registration. The
+    historical clock must give an unavailable forecast source with `248`. At the
+    cutoff from the registration receipt, triage must offer both unresolved scores.
+    Following its `forecast due` link one second later must reproduce the original
+    clock, ledger heads and two IDs, excluding the resolved historical forecast.
   - `wp13` (`xtask/src/wp13.rs`, `fdc-program-upi.1.91`, `e2e:wp-13-m0`): `WP13_DEFAULT_WORLD_ID`,
     `WP13_DEFAULT_SEED`, `cached_fdcare_bin`, `wp13_usage`, `execute_wp13_subcommand`,
     `execute_wp13_subcommand_in_sandbox` (composes BD-049 five-cell register persistence & bounded

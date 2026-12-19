@@ -1185,5 +1185,32 @@ fn dense_custody_and_forecast_queues_fit_without_hiding_sources_or_losing_counts
         text(obj(obj(triage.data(), "context"), "custody_snapshot"), "state_digest"),
         world.expected.state_digest().to_hex(),
     );
+    // A full top-eight custody queue must still link to all due forecasts.
+    let cmd = triage
+        .next_actions()
+        .iter()
+        .map(|a| &a.command)
+        .find(|c| c.verb == "forecast due")
+        .expect("missing queue drill-down");
+    let result = read_command(&world, &epoch)
+        .env_remove("FDCARE_WORLD")
+        .args(cmd.verb.split_whitespace())
+        .args(&cmd.argv)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let queue = Envelope::decode_and_verify(
+        std::str::from_utf8(&result.stdout).unwrap().trim(),
+        &VerifyOptions {
+            require_certificate: true,
+            ..VerifyOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(arr(queue.data(), "registrations").len(), 16);
+    assert_eq!(
+        queue.anchor().as_of.as_deref(),
+        Some(text(obj(triage.data(), "context"), "forecast_as_of"))
+    );
     assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
 }
