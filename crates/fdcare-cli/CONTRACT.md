@@ -406,6 +406,11 @@ reference and, for `case show`, a digest of the case reference; no case or unit 
   become `holds`. An ambient unit's holding clock is a `deadlines` entry marked `Estimated`: the
   register stores when the clock started, not the limit the next custody event will carry, so the
   due instant uses the §15.2 24-hour default. Its next action is `ops capacity show --site <site>`.
+  For each `InTransfer` unit, text and `pending_transfer` report `given_at`, `countersign_by`
+  and `due_state`. The unit's separate `CustodyCountersignature` deadline is `Known` through
+  the recorded cutoff and `Breached` afterward. An ambient holding estimate can run concurrently.
+  Reading an overdue handoff leaves the giver accountable. Only a register transition can end
+  the pending state. This read grants no custody authority.
   An unknown case refuses `346` naming the nearest case; ids come from `ops snapshot`.
 - `fdcare ops snapshot --json` (§16.4 `PlanningSnapshot` at M0): `version` is the `CELL-OPJ`
   high-water sequence; `registers` holds the five register state digests and `state_digest` the

@@ -675,6 +675,8 @@ pub enum CustodyState {
         give_leg: CustodyLegId,
         occurrence: OccurrenceId,
         location: CustodyLocation,
+        /// Lower bound of the inclusive countersignature window, from Give.at.
+        given_at: DcInstant,
         countersign_by: DcInstant,
         ambient_since: Option<DcInstant>,
     },
@@ -2646,6 +2648,7 @@ impl WorldRegisterProjection {
                     give_leg: *leg_id,
                     occurrence: *occurrence,
                     location: *from_location,
+                    given_at: *at,
                     countersign_by: *countersign_by,
                     ambient_since,
                 };
@@ -2668,12 +2671,13 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                let (expected_to, expected_occ, prev_loc, countersign_by, prev_ambient) =
+                let (expected_to, expected_occ, prev_loc, given_at, countersign_by, prev_ambient) =
                     match &u.custody {
                         CustodyState::InTransfer {
                             to_holder,
                             occurrence,
                             location,
+                            given_at,
                             countersign_by,
                             ambient_since,
                             ..
@@ -2681,6 +2685,7 @@ impl WorldRegisterProjection {
                             to_holder,
                             *occurrence,
                             *location,
+                            *given_at,
                             *countersign_by,
                             *ambient_since,
                         ),
@@ -2699,6 +2704,14 @@ impl WorldRegisterProjection {
                         detail: format!(
                             "Receive leg occurrence/receiver does not match open Give leg on {unit}"
                         ),
+                    });
+                }
+                // Append order cannot establish event time. Match the signed
+                // ledger before changing occupancy or discharging a clock.
+                if *at < given_at {
+                    return Err(RegisterRefusal::UnilateralCustodyLeg {
+                        unit: *unit,
+                        detail: "Receive timestamp precedes the open Give leg".to_owned(),
                     });
                 }
                 if at.as_micros() > countersign_by.as_micros() {
@@ -3940,10 +3953,13 @@ fn hash_custody_enum(c: &CustodyState, h: &mut Blake3) {
             give_leg,
             occurrence,
             location,
+            given_at,
             countersign_by,
             ambient_since,
         } => {
-            h.update(&[2u8]);
+            // Derived state only. Tag 2 did not bind the start of the window.
+            // The original Give payload already carries this timestamp.
+            h.update(&[10u8]);
             h.update(from_holder.as_str().as_bytes());
             h.update(&[0u8]);
             h.update(to_holder.as_str().as_bytes());
@@ -3953,6 +3969,7 @@ fn hash_custody_enum(c: &CustodyState, h: &mut Blake3) {
             h.update(&location.site.as_u64().to_le_bytes());
             h.update(&location.bay.as_u64().to_le_bytes());
             h.update(&[u8::from(location.refrigerated)]);
+            h.update(&given_at.as_micros().to_le_bytes());
             h.update(&countersign_by.as_micros().to_le_bytes());
             if let Some(t) = ambient_since {
                 h.update(&[1u8]);

@@ -24,6 +24,25 @@ fn time(hour: i64) -> DcInstant {
     DcInstant::from_micros(1_700_000_000_000_000 + hour * 3_600_000_000)
 }
 
+fn replay(events: &[RegisterPayload]) -> WorldRegisterProjection {
+    let mut projection = WorldRegisterProjection::new();
+    for event in events {
+        projection
+            .apply_payload(event, &mut NoopRegisterTraceSink)
+            .expect("all fixture events must replay before the handoff");
+    }
+    projection
+}
+
+fn settled(custody: &CustodyState) -> Option<(&RoleId, CustodyLocation)> {
+    match custody {
+        CustodyState::InCustody {
+            holder, location, ..
+        } => Some((holder, *location)),
+        _ => None,
+    }
+}
+
 fn events() -> Vec<RegisterPayload> {
     let mut events = s0_prefix();
     // U-103 stays ambient; its estimated default deadline is hour 42.
@@ -31,20 +50,10 @@ fn events() -> Vec<RegisterPayload> {
         events.pop(),
         Some(RegisterPayload::Custody(CustodyEvent::MoveStorage { .. }))
     ));
-    let mut projection = WorldRegisterProjection::new();
-    for event in &events {
-        projection
-            .apply_payload(event, &mut NoopRegisterTraceSink)
-            .unwrap();
-    }
+    let projection = replay(&events);
     for (id, start, deadline) in [(101, 27, 28), (104, 31, 39)] {
         let unit = &projection.units[&RemainsUnitId::mint(id)];
-        let CustodyState::InCustody {
-            holder, location, ..
-        } = &unit.custody
-        else {
-            panic!("fixture begins in custody");
-        };
+        let (holder, location) = settled(&unit.custody).expect("fixture begins in custody");
         events.push(RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
             leg_id: CustodyLegId::mint(id),
             occurrence: OccurrenceId::mint(id),
@@ -52,7 +61,7 @@ fn events() -> Vec<RegisterPayload> {
             from_holder: holder.clone(),
             to_holder: RoleId::mint("receiving_director").unwrap(),
             tag: unit.tag,
-            from_location: *location,
+            from_location: location,
             countersign_by: time(deadline),
             at: time(start),
         }));
@@ -96,6 +105,50 @@ fn priority<'a>(envelope: &'a Envelope, id: &str) -> &'a JsonObject {
         .map(item)
         .find(|row| text(row, "id") == id)
         .expect("priority exists")
+}
+
+fn assert_pending_transfer(
+    world: &World,
+    epoch: &str,
+    case: &str,
+    unit_id: &str,
+    given: DcInstant,
+    due: DcInstant,
+    state: DeadlineState,
+) -> Envelope {
+    let args = ["case", "show", case];
+    let (bytes, envelope) = call_at(world, epoch, &args, 0);
+    assert_eq!(bytes, call_at(world, epoch, &args, 0).0);
+    let unit = item(&arr(obj(envelope.data(), "custody"), "units")[0]);
+    assert_eq!(text(unit, "unit"), unit_id);
+    assert_eq!(text(unit, "state"), "InTransfer");
+    assert_eq!(text(unit, "holder"), "licensed_director");
+    let pending = obj(unit, "pending_transfer");
+    let start = text(pending, "given_at");
+    let end = text(pending, "countersign_by");
+    assert_eq!(parse_dc_instant_rfc3339(start, "given").unwrap(), given);
+    assert_eq!(parse_dc_instant_rfc3339(end, "due").unwrap(), due);
+    assert_eq!(text(pending, "due_state"), state.as_str());
+    let deadline = envelope
+        .deadlines()
+        .iter()
+        .find(|d| d.kind == "CustodyCountersignature")
+        .expect("sealed countersignature");
+    assert_eq!(deadline.subject, unit_id);
+    assert_eq!((deadline.due, deadline.state), (due, state));
+    let plain = read_command(world, epoch).args(args).output().unwrap();
+    assert!(plain.status.success());
+    let output = std::str::from_utf8(&plain.stdout).unwrap();
+    assert!(output.contains("holder licensed_director"));
+    assert!(output.contains(&format!(
+        "given at {start}  countersign by {end} ({})",
+        state.as_str()
+    )));
+    assert_eq!(
+        output.contains("ambient since"),
+        text(unit, "environment") == "Ambient"
+    );
+    envelope
 }
 
 #[test]
@@ -150,8 +203,24 @@ fn triage_and_next_surface_authenticated_custody_priorities_without_writing() {
         })
         .collect();
     assert_eq!(cases, ["C-1-4", "C-1-3", "C-1-1", "C-1-2"]);
-    for case in cases {
-        call_at(&world, &epoch, &["case", "show", case], 0);
+    let transfer = assert_pending_transfer(
+        &world,
+        &epoch,
+        cases[0],
+        "U-104",
+        time(31),
+        time(39),
+        DeadlineState::Breached,
+    );
+    assert_eq!(transfer.deadlines().len(), 1);
+    let unit = item(&arr(obj(transfer.data(), "custody"), "units")[0]);
+    assert_eq!(text(unit, "environment"), "Refrigerated");
+    assert_eq!(unit.get("holding_clock"), Some(&JsonValue::Null));
+    for case in &cases[1..] {
+        let (_, case) = call_at(&world, &epoch, &["case", "show", case], 0);
+        for unit in arr(obj(case.data(), "custody"), "units") {
+            assert!(item(unit).get("pending_transfer").is_none());
+        }
     }
     let (_, gym) = call_at(&world, &epoch, &["triage", "--focus", "gym"], 4);
     assert!(obj(gym.data(), "context").get("custody_snapshot").is_none());
@@ -162,11 +231,106 @@ fn triage_and_next_surface_authenticated_custody_priorities_without_writing() {
             .contains("licensed_director")
     );
     let trace = fs::read_to_string(world.dir.join("custody-reads.jsonl")).unwrap();
-    for line in trace
-        .lines()
-        .filter(|l| l.contains("triage_rank") || l.contains("next_screen"))
-    {
+    for line in trace.lines().filter(|l| {
+        l.contains("triage_rank")
+            || l.contains("next_screen")
+            || l.contains("custody_read_decision")
+    }) {
         assert!(!line.contains(TENANT) && !line.contains("C-1-") && !line.contains("U-10"));
+        assert!(!line.contains("licensed_director") && !line.contains("receiving_director"));
+    }
+}
+
+#[test]
+fn ambient_transfer_keeps_both_clocks_until_received_or_explicitly_expired() {
+    let mut events = events();
+    let projection = replay(&events);
+    let unit = RemainsUnitId::mint(103);
+    let ambient = &projection.units[&unit];
+    let (holder, location) = settled(&ambient.custody).expect("ambient unit starts in custody");
+    assert!(!location.refrigerated);
+    let given = DcInstant::from_micros(time(34).as_micros() + 123);
+    let due = time(41);
+    let receiver = RoleId::mint("receiving_director").unwrap();
+    let occurrence = OccurrenceId::mint(103);
+    events.push(RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(103),
+        occurrence,
+        unit,
+        from_holder: holder.clone(),
+        to_holder: receiver.clone(),
+        tag: ambient.tag,
+        from_location: location,
+        at: given,
+        countersign_by: due,
+    }));
+    let world = provision_events(&events);
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let epoch = due.as_micros() / 1_000_000;
+    for (left, state, source) in [
+        (1, DeadlineState::Known, "clocks_due_24h"),
+        (0, DeadlineState::Known, "clocks_due_24h"),
+        (-1, DeadlineState::Breached, "clock_breaches"),
+    ] {
+        let now = (epoch - left).to_string();
+        let (_, triage) = call_at(&world, &now, &["triage", "--focus", "custody"], 4);
+        let row = priority(&triage, "transfer-U-103");
+        assert_eq!(text(row, "time_left_s"), left.to_string());
+        assert_eq!(text(row, "source"), source);
+        let case = assert_pending_transfer(&world, &now, "C-1-3", "U-103", given, due, state);
+        assert_eq!(case.deadlines().len(), 2);
+        let holding = case
+            .deadlines()
+            .iter()
+            .find(|d| d.kind == "HoldingClock")
+            .unwrap();
+        assert_eq!(
+            (holding.due, holding.state),
+            (time(42), DeadlineState::Estimated)
+        );
+    }
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+
+    // Fork the same prefix. Both endings keep the original ambient exposure.
+    let received = CustodyEvent::RecordReceiveLeg {
+        leg_id: CustodyLegId::mint(203),
+        occurrence,
+        unit,
+        receiver_holder: receiver,
+        tag: ambient.tag,
+        to_location: location,
+        at: due,
+    };
+    let expired = CustodyEvent::MarkTransferExpired {
+        unit,
+        discrepancy_id: DiscrepancyId::mint(405),
+        at: DcInstant::from_micros(due.as_micros() + 1),
+    };
+    for (event, state) in [(received, "InCustody"), (expired, "CustodyUnknown")] {
+        let mut branch = events.clone();
+        branch.push(RegisterPayload::Custody(event));
+        let world = provision_events(&branch);
+        let before = partition_bytes(&world.dir.join("ledger"));
+        let now = (epoch + 1).to_string();
+        let (_, case) = call_at(&world, &now, &["case", "show", "C-1-3"], 0);
+        let row = item(&arr(obj(case.data(), "custody"), "units")[0]);
+        assert_eq!(text(row, "state"), state);
+        assert!(row.get("pending_transfer").is_none());
+        if state == "InCustody" {
+            assert_eq!(text(row, "holder"), "receiving_director");
+        } else {
+            assert_eq!(row.get("holder"), Some(&JsonValue::Null));
+        }
+        assert_eq!(case.deadlines().len(), 1);
+        assert_eq!(case.deadlines()[0].kind, "HoldingClock");
+        assert_eq!(case.deadlines()[0].due, time(42));
+        let (triage, _) = call_at(&world, &now, &["triage", "--focus", "custody"], 4);
+        assert!(
+            !std::str::from_utf8(&triage)
+                .unwrap()
+                .contains("transfer-U-103")
+        );
+        assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
     }
 }
 

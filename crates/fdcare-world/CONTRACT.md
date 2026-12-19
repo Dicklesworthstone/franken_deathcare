@@ -408,6 +408,11 @@
   consumed; unrelated and unresolved occupants retain their bays. Equal-size replacements and occupancy
   reductions remain admissible after a capacity loss. A container change clears stage-2 verification,
   including when its tag is retained, and refuses while a bilateral handoff remains open.
+  A pending Give retains the accountable giver, location, ambient exposure and both ends of the
+  countersignature window. An otherwise matching Receive outside `[given_at, countersign_by]`
+  refuses with `126` (exit 3) before admission or mutation. Replay derives `given_at` from the
+  existing Give timestamp. `FMT-REG-CELL-1` event bytes stay unchanged. Recompute projections
+  containing open transfers from the ledger because the derived digest now binds both endpoints.
   Custody loss retains an existing ambient holding-clock start independently of the loss timestamp. Repeated
   gaps and partial reconciliation cannot restart or discharge it, including a partial refrigerated restoration.
   A completed ambient restoration resumes that interval; only completed, capacity-accepted refrigeration

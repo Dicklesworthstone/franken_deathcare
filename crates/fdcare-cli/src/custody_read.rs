@@ -8,8 +8,8 @@
 //! reserved act as a next action.
 //!
 //! - `case show`: the episode, each of its remains units with custody state, bay and environment,
-//!   the holds its open discrepancies, objections and unknown custody raise, and the holding clock
-//!   of an ambient unit.
+//!   the holds its open discrepancies, objections and unknown custody raise, any open Give window
+//!   and the holding clock of an ambient unit.
 //! - `ops snapshot`: the M0 planning basis (plan §16.4 `PlanningSnapshot`): its version (the
 //!   `CELL-OPJ` high-water sequence), the register state digests, the running holding clocks and
 //!   the cooler capacity of each site. No reservation register (`FMT-RESERVATION-1`) and no
@@ -27,7 +27,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use fdcare_claim::envelope::{DeadlineItem, DeadlineState, HoldItem, HoldKind};
+use fdcare_claim::envelope::{
+    DeadlineItem, DeadlineState, HoldItem, HoldKind, format_dc_instant_rfc3339 as instant,
+};
 use fdcare_cli::verbs::{damerau_levenshtein, fdcare_cmd};
 use fdcare_core::ids::{SiteId, WorldRef};
 use fdcare_core::refusal::CommandTemplate;
@@ -40,12 +42,12 @@ use fdcare_world::registers::{
     ProjectedRemainsUnit, ProviderCaseId, RegisterCellKind, RemainsForm, WorldRegisterProjection,
 };
 
-use super::store_read::{ReadError, clock, read_store};
+use super::store_read::{ReadError, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
     Locator, NextAction, ParsedArgs, RaiseContext, RefusalBasis, RefusalCode, VerbRow,
-    build_refusal_cli_result, escape_json, format_trace, format_unix_utc,
+    build_refusal_cli_result, escape_json, format_trace,
 };
 
 /// The one capacity class the M0 custody register records (`RegisterCoolerCapacity`).
@@ -107,6 +109,7 @@ struct Done {
 struct Registers {
     world: WorldRef,
     tenant: String,
+    observed_at: DcInstant,
     as_of: String,
     view: ProjectionView<WorldRegisterProjection>,
 }
@@ -209,7 +212,7 @@ fn load(
         .as_ref()
         .map(|bound| bound.world().clone())
         .ok_or_else(|| Refuse::new(345, format!("{verb} requires a bound world")))?;
-    let (_, as_of) = clock(env)?;
+    let (observed_at, as_of) = precise_clock(env)?;
     let (mut store, _) = read_store(env, &world)?;
     let view = store
         .register_projection(sink)
@@ -218,6 +221,7 @@ fn load(
     Ok(Registers {
         world,
         tenant,
+        observed_at,
         as_of,
         view,
     })
@@ -310,19 +314,6 @@ fn nearest<'a>(query: &str, candidates: impl IntoIterator<Item = &'a str>) -> Op
         .map(|c| (damerau_levenshtein(query, c), c))
         .min_by_key(|&(distance, _)| distance)
         .map(|(_, c)| c)
-}
-
-/// Render a register instant as RFC 3339 UTC (microseconds only when they are not zero).
-fn instant(t: DcInstant) -> String {
-    let micros = t.as_micros();
-    let secs = micros.div_euclid(1_000_000);
-    let frac = micros.rem_euclid(1_000_000);
-    let whole = format_unix_utc(secs);
-    if frac == 0 {
-        whole
-    } else {
-        format!("{}.{frac:06}Z", whole.trim_end_matches('Z'))
-    }
 }
 
 fn site_label(site: SiteId) -> String {
@@ -434,7 +425,35 @@ fn holding_clock_due(since: DcInstant) -> DcInstant {
     )
 }
 
-fn unit_json(unit: &ProjectedRemainsUnit) -> JsonValue {
+/// A pending Give is still accountable to the giver. Passing its deadline
+/// changes the read's assessment, never the recorded custody state.
+fn countersignature(
+    unit: &ProjectedRemainsUnit,
+    observed_at: DcInstant,
+) -> Option<(DcInstant, DeadlineItem)> {
+    let CustodyState::InTransfer {
+        given_at,
+        countersign_by,
+        ..
+    } = &unit.custody
+    else {
+        return None;
+    };
+    let deadline = DeadlineItem {
+        subject: format!("U-{}", unit.unit.as_u64()),
+        kind: "CustodyCountersignature".to_owned(),
+        due: *countersign_by,
+        rule: "INV-CUST-2 recorded Give leg, inclusive countersignature deadline".to_owned(),
+        state: if observed_at > *countersign_by {
+            DeadlineState::Breached
+        } else {
+            DeadlineState::Known
+        },
+    };
+    Some((*given_at, deadline))
+}
+
+fn unit_json(unit: &ProjectedRemainsUnit, transfer: Option<&(DcInstant, DeadlineItem)>) -> JsonValue {
     let (state, holder, location, ambient_since) = custody_parts(&unit.custody);
     let clock = ambient_since.map_or(JsonValue::Null, |since| {
         object(vec![
@@ -445,7 +464,7 @@ fn unit_json(unit: &ProjectedRemainsUnit) -> JsonValue {
             ("rule", s(HOLDING_CLOCK_RULE)),
         ])
     });
-    object(vec![
+    let mut fields = vec![
         ("unit", s(format!("U-{}", unit.unit.as_u64()))),
         ("form", s(form_name(unit.form))),
         ("state", s(state)),
@@ -471,7 +490,18 @@ fn unit_json(unit: &ProjectedRemainsUnit) -> JsonValue {
         ("observations", int(unit.observation_count)),
         ("observation_mismatches", int(unit.observation_mismatches)),
         ("authorization_records", int(unit.authorization_count)),
-    ])
+    ];
+    if let Some((given, deadline)) = transfer {
+        fields.push((
+            "pending_transfer",
+            object(vec![
+                ("given_at", s(instant(*given))),
+                ("countersign_by", s(instant(deadline.due))),
+                ("due_state", s(deadline.state.as_str())),
+            ]),
+        ));
+    }
+    object(fields)
 }
 
 /// Holds raised on `units` and `cases`: open discrepancies, unknown custody and open objections.
@@ -699,7 +729,8 @@ fn case_show(
     let units: Vec<&ProjectedRemainsUnit> =
         proj.units.values().filter(|u| u.provider_case == id).collect();
     let holds = holds_for(proj, units.iter().copied(), &BTreeSet::from([id]));
-    let deadlines = holding_clock_deadlines(units.iter().copied());
+    let mut deadlines = holding_clock_deadlines(units.iter().copied());
+    let mut rendered = Vec::with_capacity(units.len());
     let label = case_label(id);
     let site = site_label(case.site);
     let mut text = format!(
@@ -710,6 +741,8 @@ fn case_show(
     );
     for u in &units {
         let (state, holder, location, since) = custody_parts(&u.custody);
+        let transfer = countersignature(u, reg.observed_at);
+        rendered.push(unit_json(u, transfer.as_ref()));
         let _ = write!(text, "  U-{}  {}  {state}", u.unit.as_u64(), form_name(u.form));
         if let Some(holder) = holder {
             let _ = write!(text, "  holder {holder}");
@@ -722,6 +755,16 @@ fn case_show(
                 l.bay.as_u64(),
                 if l.refrigerated { "refrigerated" } else { "ambient" }
             );
+        }
+        if let Some((given, deadline)) = transfer {
+            let _ = write!(
+                text,
+                "  given at {}  countersign by {} ({})",
+                instant(given),
+                instant(deadline.due),
+                deadline.state.as_str(),
+            );
+            deadlines.push(deadline);
         }
         if let Some(since) = since {
             let _ = write!(
@@ -746,10 +789,7 @@ fn case_show(
         ("linked_transfers", count(case.linked_transfers.len())),
         ("units", count(units.len())),
     ]);
-    let custody_json = object(vec![(
-        "units",
-        JsonValue::Array(units.iter().map(|u| unit_json(u)).collect()),
-    )]);
+    let custody_json = object(vec![("units", JsonValue::Array(rendered))]);
     let hold_count = holds.len();
     let json = seal(
         envelope(row, &reg)
@@ -1200,6 +1240,45 @@ mod tests {
                 .unwrap_or_else(|err| panic!("fixture event refused: {err}"));
         }
         proj
+    }
+
+    #[test]
+    fn countersignature_is_inclusive_to_the_recorded_microsecond() {
+        use fdcare_core::ids::{CustodyLegId, OccurrenceId};
+
+        let mut proj = projection();
+        let unit = RemainsUnitId::mint(1);
+        let start = at(5);
+        assert!(countersignature(&proj.units[&unit], start).is_none());
+        let end = DcInstant::from_micros(start.as_micros() + 1);
+        let give = CustodyEvent::RecordGiveLeg {
+            leg_id: CustodyLegId::mint(1),
+            occurrence: OccurrenceId::mint(1),
+            unit,
+            from_holder: RoleId::mint("licensed_director").unwrap(),
+            to_holder: RoleId::mint("receiving_director").unwrap(),
+            tag: proj.units[&unit].tag,
+            from_location: CustodyLocation {
+                site: SiteId::mint(3),
+                bay: ResourceId::mint(1),
+                refrigerated: true,
+            },
+            at: start,
+            countersign_by: end,
+        };
+        proj.apply_payload(&RegisterPayload::Custody(give), &mut NoopRegisterTraceSink)
+            .unwrap();
+        let pending = &proj.units[&unit];
+        let (given, deadline) = countersignature(pending, end).unwrap();
+        assert_eq!(
+            (given, deadline.due, deadline.state),
+            (start, end, DeadlineState::Known)
+        );
+        let after = DcInstant::from_micros(end.as_micros() + 1);
+        assert_eq!(
+            countersignature(pending, after).unwrap().1.state,
+            DeadlineState::Breached
+        );
     }
 
     #[test]

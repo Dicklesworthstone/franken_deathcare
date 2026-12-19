@@ -9,6 +9,7 @@ use fdcare_core::ids::{
     ResourceId, RoleId, SectionId, SiteId, SpaceId, TagDigest, TenantDecedentKey,
 };
 use fdcare_core::time::DcInstant;
+use fdcare_world::custody::{BilateralLegPair, GiveLegEvidence, ReceiveLegEvidence};
 use fdcare_world::registers::{
     CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
     LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterPayload, RemainsForm,
@@ -337,6 +338,118 @@ fn changing_the_container_requires_a_new_scan_even_if_tag_is_retained() {
     scenario.verify(tag(1), 3);
     scenario.record(release(tag(1)));
     scenario.replay_matches();
+}
+
+#[test]
+fn receive_window_matches_signed_legs_without_spending_a_failed_handoff() {
+    let unit = RemainsUnitId::mint(1);
+    let occurrence = OccurrenceId::mint(11);
+    let site = SiteId::mint(1);
+    let start = time(2).as_micros() + 121;
+    let end = start + 4;
+    let given_at = DcInstant::from_micros(start);
+    let due = DcInstant::from_micros(end);
+    let open = |at, full: bool| {
+        let mut scenario = Scenario::new();
+        scenario.capacity(1, 0);
+        scenario.intake(1, false);
+        if full {
+            scenario.intake(2, true);
+        }
+        scenario.record(CustodyEvent::RecordGiveLeg {
+            leg_id: CustodyLegId::mint(10),
+            occurrence,
+            unit,
+            from_holder: role("director"),
+            to_holder: role("receiver"),
+            tag: tag(1),
+            from_location: location(false),
+            countersign_by: due,
+            at,
+        });
+        scenario
+    };
+    let leg = |at, occurrence, receiver_holder, tag| CustodyEvent::RecordReceiveLeg {
+        leg_id: CustodyLegId::mint(12),
+        occurrence,
+        unit,
+        receiver_holder,
+        tag,
+        to_location: location(true),
+        at,
+    };
+    let receive = |at| leg(at, occurrence, role("receiver"), tag(1));
+    let pending = open(given_at, false);
+    pending.replay_matches();
+    let mut shifted = open(DcInstant::from_micros(start + 1), false);
+    assert_ne!(pending.state.state_digest(), shifted.state.state_digest());
+    shifted.refused(receive(given_at), 126);
+    let mut full = open(given_at, true);
+    full.refused(receive(DcInstant::from_micros(start - 1)), 126);
+    full.refused(receive(given_at), 123);
+    full.refused(leg(given_at, occurrence, role("receiver"), tag(2)), 121);
+    full.refused(
+        leg(given_at, OccurrenceId::mint(12), role("receiver"), tag(1)),
+        126,
+    );
+    full.refused(leg(given_at, occurrence, role("other"), tag(1)), 126);
+    full.replay_matches();
+    let give = GiveLegEvidence::new_signed(
+        unit,
+        occurrence,
+        role("director"),
+        role("receiver"),
+        tag(1),
+        location(false),
+        given_at,
+        due,
+    );
+    for micros in (start - 1)..=(end + 1) {
+        let at = DcInstant::from_micros(micros);
+        let signed = ReceiveLegEvidence::new_signed(
+            unit,
+            occurrence,
+            role("director"),
+            role("receiver"),
+            tag(1),
+            location(true),
+            at,
+            give.leg_digest,
+        );
+        let pair = BilateralLegPair::pair(give.clone(), signed);
+        let mut scenario = pending.clone();
+        let mut direct = scenario.state.clone();
+        let result = direct.apply_payload(
+            &RegisterPayload::Custody(receive(at)),
+            &mut NoopRegisterTraceSink,
+        );
+        if (start..=end).contains(&micros) {
+            pair.expect("both endpoints are admissible");
+            result.expect("in-window Receive");
+            scenario.record(receive(at));
+            assert_eq!(direct, scenario.state);
+        } else {
+            let signed_error = pair.expect_err("out of order signed legs");
+            let error = result.expect_err("out of order register events");
+            assert_eq!((signed_error.code(), signed_error.exit_code()), (126, 3));
+            assert_eq!((error.code(), error.exit_code()), (126, 3));
+            assert_eq!(direct, pending.state);
+            scenario.refused(receive(at), 126);
+            assert_eq!(scenario.state.refrigerated_occupancy(site), 0);
+            assert!(matches!(
+                &scenario.state.units[&unit].custody,
+                CustodyState::InTransfer { from_holder, ambient_since: Some(since), .. }
+                    if from_holder == &role("director") && *since == time(0)
+            ));
+            scenario.record(receive(due));
+        }
+        assert_eq!(scenario.state.refrigerated_occupancy(site), 1);
+        assert!(matches!(
+            &scenario.state.units[&unit].custody,
+            CustodyState::InCustody { holder, ambient_since: None, .. } if holder == &role("receiver")
+        ));
+        scenario.replay_matches();
+    }
 }
 
 #[test]

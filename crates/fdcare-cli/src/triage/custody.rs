@@ -41,7 +41,7 @@ pub(super) fn gather(ctx: &ProbeContext<'_>) -> (Sources, Option<JsonValue>) {
     {
         return (BTreeMap::new(), None);
     }
-    let (now, as_of) = match store_read::clock(ctx.env) {
+    let (now, as_of) = match store_read::precise_clock(ctx.env) {
         Ok(clock) => clock,
         Err(store_read::ReadError(code, _)) => {
             return unavailable(format!(

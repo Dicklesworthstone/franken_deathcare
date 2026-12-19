@@ -173,6 +173,10 @@
     `proptest:registers-append-only` -> BD-050 two-leg custody transitions, `GATE-CUSTODY-00`, `KA-DC-8`,
     `CUSTODY_HARM_MARGIN == 0`, BD-026 `LegalClock`, and BD-008 `AuthzEngine` + cross-component negatives
     `342`/`114`/`109`/`108`/`332` and all BD-049/BD-050 refusals).
+    The BD-050 Sim step submits a Receive one microsecond before Give to both the signed
+    ledger and the on-disk register batch. Both must refuse with `126` (exit 3). The anchor
+    must remain unchanged. A valid retry with the same operation ID must replay the receiving
+    holder, location and exactly one matching case receipt. This exercise performs no human act.
   - `wp14` (`xtask/src/wp14.rs`, `fdc-program-upi.1.92`, `e2e:wp-14-m0`): `SEALER_BIN_NAME`,
     `DecodedSyntheticDecedent`, `decode_syndec_batch`, `resolve_or_build_fdcare_sealer_bin`,
     `execute_wp14_subcommand`, `execute_wp14_subcommand_in_sandbox` (composes out-of-process `fdcare-sealer`

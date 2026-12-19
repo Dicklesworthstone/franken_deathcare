@@ -85,7 +85,7 @@ use fdcare_world::custody::{
 };
 use fdcare_world::registers::{
     CaseChannel, CaseEpisodeStatus, CaseEvent, ContractEvent, CounterexampleScheduleId,
-    CustodyEvent, CustodyLocation, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind,
+    CustodyEvent, CustodyLocation, CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind,
     FieldDescriptor, FieldSensitivity, LineageEventId, NoopRegisterTraceSink, ProviderCaseId,
     RegisterCellKind, RegisterPayload, RegisterSchemaSpec, RemainsForm,
     S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent, SplitChildSpec, TrustEvent, TrustKindTag,
@@ -1472,16 +1472,18 @@ fn step_bd050_custody(
         give_at,
         countersign_by,
     );
-    let recv1 = ReceiveLegEvidence::new_signed(
-        u1_id,
-        occ1,
-        giver.clone(),
-        receiver.clone(),
-        u1_proj.tag,
-        loc2,
-        recv_at,
-        give1.leg_digest,
-    );
+    let signed_receive = |at| {
+        ReceiveLegEvidence::new_signed(
+            u1_id,
+            occ1,
+            giver.clone(),
+            receiver.clone(),
+            u1_proj.tag,
+            loc2,
+            at,
+            give1.leg_digest,
+        )
+    };
 
     if let Err(err) = bilateral.record_give_leg(give1.clone(), &mut custody_sink) {
         return custody_refusal_json(&err, &[]);
@@ -1493,6 +1495,17 @@ fn step_bd050_custody(
         Err(fault) => return catalog_refusal_json(fault.refusal_code, &fault.to_string(), &[]),
     };
 
+    // A correctly chained Receive can still predate the open Give. Retry on
+    // the very same ledger so a refusal that consumes the Give fails here.
+    let early_at = DcInstant::from_micros(give_at.as_micros() - 1);
+    let early_signed = signed_receive(early_at);
+    let early_signed_error =
+        match bilateral.record_receive_leg(early_signed.clone(), &mut custody_sink) {
+            Err(err) if (err.code(), err.exit_code()) == (126, 3) => err,
+            Err(err) => return custody_refusal_json(&err, &[]),
+            Ok(()) => return unexpected_refusal(126, "signed ledger accepted a backdated Receive"),
+        };
+    let recv1 = signed_receive(recv_at);
     if let Err(err) = bilateral.record_receive_leg(recv1.clone(), &mut custody_sink) {
         return custody_refusal_json(&err, &[]);
     }
@@ -1521,39 +1534,61 @@ fn step_bd050_custody(
     }
 
     // Persist the two-leg custody transition + case link back onto the real on-disk wp13/ledger!
-    let transfer_events = vec![
-        RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
-            leg_id: CustodyLegId::mint(13_801),
-            occurrence: occ1,
-            unit: u1_id,
-            from_holder: giver.clone(),
-            to_holder: receiver.clone(),
-            tag: u1_proj.tag,
-            from_location: loc1,
-            countersign_by,
-            at: give_at,
-        }),
-        RegisterPayload::Custody(CustodyEvent::RecordReceiveLeg {
-            leg_id: CustodyLegId::mint(13_801),
-            occurrence: occ1,
-            unit: u1_id,
-            receiver_holder: receiver.clone(),
-            tag: u1_proj.tag,
-            to_location: loc2,
-            at: recv_at,
-        }),
-        RegisterPayload::Case(CaseEvent::LinkTransferReceipt {
-            provider_case: u1_proj.provider_case,
-            transfer_id: TransferId::mint(13_901),
-            receipt_digest: recv1.leg_digest,
-            linked_at: recv_at,
-        }),
-    ];
+    let transfer_events = |receive: &ReceiveLegEvidence| {
+        [
+            RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
+                leg_id: CustodyLegId::mint(13_801),
+                occurrence: occ1,
+                unit: u1_id,
+                from_holder: giver.clone(),
+                to_holder: receiver.clone(),
+                tag: u1_proj.tag,
+                from_location: loc1,
+                countersign_by,
+                at: give_at,
+            }),
+            RegisterPayload::Custody(CustodyEvent::RecordReceiveLeg {
+                leg_id: CustodyLegId::mint(13_801),
+                occurrence: occ1,
+                unit: u1_id,
+                receiver_holder: receiver.clone(),
+                tag: u1_proj.tag,
+                to_location: loc2,
+                at: receive.signed_at,
+            }),
+            RegisterPayload::Case(CaseEvent::LinkTransferReceipt {
+                provider_case: u1_proj.provider_case,
+                transfer_id: TransferId::mint(13_901),
+                receipt_digest: receive.leg_digest,
+                linked_at: receive.signed_at,
+            }),
+        ]
+    };
     let transfer_op = OperationId::from_seed_and_step(seed, 50);
+    // The proposed batch includes a case receipt. No cell, including the
+    // operation journal, may advance on the failed attempt.
+    let early_register_error = match engine.commit_batch(
+        &mut store,
+        transfer_op,
+        &transfer_events(&early_signed),
+        sim_record_time(recv_at.as_micros()),
+        &mut lsink,
+    ) {
+        Err(err) if (err.code(), err.exit_code()) == (126, 3) => err,
+        Err(err) => return register_ledger_error_json(&err, &[]),
+        Ok(_) => return unexpected_refusal(126, "register accepted a backdated Receive"),
+    };
+    let early_anchor_unchanged = match engine.snapshot_anchor(&mut store, &mut lsink) {
+        Ok(anchor) => anchor == pre_anchor,
+        Err(err) => return ledger_refusal_json(&err, &[]),
+    };
+    if !early_anchor_unchanged {
+        return catalog_refusal_json(526, "refused handoff advanced the ledger", &[]);
+    }
     if let Err(err) = engine.commit_batch(
         &mut store,
         transfer_op,
-        &transfer_events,
+        &transfer_events(&recv1),
         sim_record_time(recv_at.as_micros()),
         &mut lsink,
     ) {
@@ -1577,6 +1612,20 @@ fn step_bd050_custody(
         .cases
         .get(&u1_proj.provider_case)
         .map_or(0, |c| c.linked_transfers.len());
+    let receive_replayed = matches!(
+        post_view.state.units.get(&u1_id).map(|u| &u.custody),
+        Some(CustodyState::InCustody { holder, location, .. })
+            if holder == &receiver && *location == loc2
+    ) && post_view
+        .state
+        .cases
+        .get(&u1_proj.provider_case)
+        .is_some_and(|case| {
+            case.linked_transfers.as_slice() == [(TransferId::mint(13_901), recv1.leg_digest)]
+        });
+    if !receive_replayed {
+        return catalog_refusal_json(526, "retry failed custody and case receipt replay", &[]);
+    }
 
     // 6. S0/S1/S2 §15.2 fixture vs. count-only control.
     let [(c0, v0), (c1, v1), (c2, v2)] = evaluate_s0_s1_s2_fixture(&mut custody_sink);
@@ -1666,6 +1715,12 @@ fn step_bd050_custody(
 \"interlock_clear_ok\":{},\
 \"open_leg_holder_is_giver\":{},\
 \"open_leg_residual\":{},\
+\"early_signed_code\":{},\
+\"early_signed_exit\":{},\
+\"early_register_code\":{},\
+\"early_register_exit\":{},\
+\"early_anchor_unchanged\":{},\
+\"receive_replayed\":{},\
 \"transfer_completed\":{},\
 \"after_transfer_residual\":{},\
 \"ka_dc_8_faults_caught\":{},\
@@ -1695,6 +1750,12 @@ fn step_bd050_custody(
         interlock_clear_ok,
         open_leg_holder_is_giver,
         open_receipt.residual,
+        early_signed_error.code(),
+        early_signed_error.exit_code(),
+        early_register_error.code(),
+        early_register_error.exit_code(),
+        early_anchor_unchanged,
+        receive_replayed,
         transfer_completed,
         after_receipt.residual,
         ka_dc_8_faults_caught,
@@ -4083,6 +4144,21 @@ mod tests {
             None,
         );
         assert_eq!(c2, 0, "bd050-custody failed: stdout={out2} stderr={err2}");
+        let handoff = parse_json(out2.trim()).expect("BD-050 custody evidence");
+        for key in ["early_signed_code", "early_register_code"] {
+            assert_eq!(json_u64(&handoff, key), Some(126), "{key}");
+        }
+        for key in ["early_signed_exit", "early_register_exit"] {
+            assert_eq!(json_u64(&handoff, key), Some(3), "{key}");
+        }
+        for key in [
+            "early_anchor_unchanged",
+            "transfer_completed",
+            "receive_replayed",
+        ] {
+            assert_eq!(json_bool(&handoff, key), Some(true), "{key}");
+        }
+        assert_eq!(json_u64(&handoff, "case_links_count"), Some(1));
         assert!(tmp.join("wp13/bd050-custody.json").is_file());
         assert!(tmp.join("wp13/give-leg-signed.json").is_file());
 

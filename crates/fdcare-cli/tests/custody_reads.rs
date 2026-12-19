@@ -83,6 +83,7 @@ fn event_micros(event: &RegisterPayload) -> i64 {
             | CustodyEvent::IntakeUnit { at, .. }
             | CustodyEvent::MoveStorage { at, .. }
             | CustodyEvent::RecordGiveLeg { at, .. }
+            | CustodyEvent::RecordReceiveLeg { at, .. }
             | CustodyEvent::MarkTransferExpired { at, .. }
             | CustodyEvent::OpenDiscrepancy { at, .. }
             | CustodyEvent::CloseDiscrepancy { at, .. }
@@ -146,18 +147,24 @@ fn call(world: &World, args: &[&str], exit: i32) -> (Vec<u8>, Envelope) {
     call_at(world, EPOCH, args, exit)
 }
 
-fn call_at(world: &World, epoch: &str, args: &[&str], exit: i32) -> (Vec<u8>, Envelope) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fdcare"))
+fn read_command(world: &World, epoch: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fdcare"));
+    command
         .env_clear()
-        .args(args)
-        .arg("--json")
         .env("FDCARE_WORLD", WORLD)
         .env("FDCARE_WORLD_CATALOG", world.dir.join("catalog.toml"))
         .env("FDCARE_STORE_ROOT", world.dir.join("ledger"))
         .env("FDCARE_STORE_KEYS", world.dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", world.dir.join("custody-reads.jsonl"))
-        .env("SOURCE_DATE_EPOCH", epoch)
+        .env("SOURCE_DATE_EPOCH", epoch);
+    command
+}
+
+fn call_at(world: &World, epoch: &str, args: &[&str], exit: i32) -> (Vec<u8>, Envelope) {
+    let out = read_command(world, epoch)
+        .args(args)
+        .arg("--json")
         .output()
         .unwrap();
     let stdout = std::str::from_utf8(&out.stdout).unwrap();
