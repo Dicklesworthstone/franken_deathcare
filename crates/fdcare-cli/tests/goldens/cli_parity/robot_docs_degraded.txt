@@ -1,4 +1,4 @@
-fdcare robot-docs degraded (verbs_digest=dc035c4293cffafee84e64a8251b5a80b79d0ea181557a402c348a7e7c406819)
+fdcare robot-docs degraded (verbs_digest=e900d05dc326e37077cb3f9275df8b553120a569d0ea4c3fdccc5816f84bb53e)
 DEGRADED & RECOVERY MODES:
   exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
   exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.

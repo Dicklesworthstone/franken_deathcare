@@ -42,8 +42,10 @@ const EPOCH: &str = "8640000";
 /// Every `fdcare` call appends its decision trace here (evidence for the e2e log).
 pub const TRACE_LOG: &str = "m0-reads-custody/fdcare-trace.jsonl";
 /// Envelopes whose next actions and fixes `offered-verbs` screens.
-const SCREENED: [&str; 10] = [
+const SCREENED: [&str; 12] = [
     "snapshot",
+    "snapshot-first",
+    "snapshot-last",
     "capacity-site",
     "capacity-class",
     "case-show",
@@ -55,7 +57,7 @@ const SCREENED: [&str; 10] = [
     "next",
 ];
 
-const USAGE: &str = "Usage: xtask m0-reads-custody-fixture <seed|head-baseline|custody-fixture|snapshot|snapshot-crosscheck|capacity-site|capacity-class|case-show|unknown-case|unknown-site|unknown-class|unknown-flag|over-capacity|next|offered-verbs|head-after|audit>\n";
+const USAGE: &str = "Usage: xtask m0-reads-custody-fixture <seed|head-baseline|custody-fixture|snapshot|snapshot-first|snapshot-last|snapshot-crosscheck|capacity-site|capacity-class|case-show|unknown-case|unknown-site|unknown-class|unknown-flag|over-capacity|next|offered-verbs|head-after|audit>\n";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -81,6 +83,7 @@ fn fdcare_argv(phase: &str) -> Option<Vec<String>> {
     let argv: Vec<&str> = match phase {
         "head-baseline" | "head-after" => vec!["ledger", "head"],
         "snapshot" => vec!["ops", "snapshot"],
+        "snapshot-first" => vec!["ops", "snapshot", "--limit", "3"],
         "capacity-site" => vec!["ops", "capacity", "show", "--site", "S-10"],
         "capacity-class" => vec!["ops", "capacity", "show", "--class", "cooler-bay"],
         "case-show" => vec!["case", "show", "C-1-3"],
@@ -97,7 +100,12 @@ fn fdcare_argv(phase: &str) -> Option<Vec<String>> {
 /// Run `fdcare <argv> --json` bound to [`WORLD`] with the sandbox root as working directory.
 fn invoke(root: &Path, binary: &Path, argv: &[String]) -> Result<(i32, String, String), String> {
     let dir = root.join(DIR);
-    let output = Command::new(binary)
+    // Resolve FDCARE_BIN in the caller's directory before switching to the sandbox.
+    let binary = binary.canonicalize().map_err(err)?;
+    if !binary.is_file() {
+        return Err("FDCARE_BIN must name a file".into());
+    }
+    let output = crate::refusals::fdcare_command(&binary)
         .env_clear()
         .current_dir(root)
         .args(argv)
@@ -467,6 +475,21 @@ fn run_phase(
 ) -> Result<(i32, String, String), String> {
     let argv = match phase {
         "over-capacity" => over_capacity_argv(root, repo_root)?,
+        "snapshot-last" => {
+            let first = saved(root, "snapshot-first")?;
+            let cursor = at(&first, &["page", "next_cursor"])
+                .and_then(JsonValue::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or("first snapshot page offers no continuation")?;
+            vec![
+                "ops".into(),
+                "snapshot".into(),
+                "--limit".into(),
+                "3".into(),
+                "--cursor".into(),
+                cursor.to_owned(),
+            ]
+        }
         _ => fdcare_argv(phase).ok_or_else(|| format!("unknown phase\n{USAGE}"))?,
     };
     let binary = fdcare_bin.ok_or("the real fdcare binary is required (FDCARE_BIN)")?;
@@ -600,6 +623,35 @@ pub fn e2e_script() -> Script {
                     ("/registers_match", t.clone()),
                     ("/state_digest_matches", t.clone()),
                     ("/at_capacity", t.clone()),
+                ]),
+            ),
+            step(
+                "discover-first-three-cases",
+                "snapshot-first",
+                expect(0, &[
+                    ("/verb", s("ops snapshot")),
+                    ("/data/snapshot/counts/cases", s("4")),
+                    ("/data/snapshot/cases_listed", s("3")),
+                    ("/data/snapshot/cases/0/case", s("C-1-1")),
+                    ("/data/snapshot/cases/2/case", s("C-1-3")),
+                    ("/page/truncated", t.clone()),
+                    ("/holds/0/id", s("G-HOLD:S-10")),
+                    ("/flags/execution_authorized", f.clone()),
+                ]),
+            ),
+            step(
+                "discover-last-case-and-full-site",
+                "snapshot-last",
+                expect(0, &[
+                    ("/verb", s("ops snapshot")),
+                    ("/data/snapshot/counts/cases", s("4")),
+                    ("/data/snapshot/cases_listed", s("1")),
+                    ("/data/snapshot/cases/0/case", s("C-1-4")),
+                    ("/data/snapshot/sites/0/site", s("S-10")),
+                    ("/holds/0/id", s("G-HOLD:S-10")),
+                    ("/page/truncated", f.clone()),
+                    ("/page/next_cursor", JsonValue::Null),
+                    ("/flags/execution_authorized", f.clone()),
                 ]),
             ),
             step(
@@ -760,8 +812,11 @@ mod tests {
     fn argv_and_registries_cover_the_phases() {
         assert_eq!(s0_prefix().unwrap().len(), 10);
         assert!(fdcare_argv("seed").is_none() && fdcare_argv("audit").is_none());
-        // Every screened phase is an fdcare call; over-capacity builds its argv from refusal 123.
-        for phase in SCREENED.iter().filter(|p| **p != "over-capacity") {
+        // Two calls consume the earlier response: refusal 123 and the list continuation.
+        for phase in SCREENED
+            .iter()
+            .filter(|p| !matches!(**p, "over-capacity" | "snapshot-last"))
+        {
             assert!(fdcare_argv(phase).is_some(), "{phase}");
         }
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -783,6 +838,13 @@ mod tests {
             .join("../target/test-tmp")
             .join(format!("m0-reads-custody-unit-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
+        assert!(invoke(&dir, &dir.join("missing-fdcare"), &[]).is_err());
+        assert!(invoke(&dir, &dir, &[]).unwrap_err().contains("FDCARE_BIN"));
+        assert!(
+            run_phase(&dir, &dir, "snapshot-last", None)
+                .unwrap_err()
+                .contains("snapshot-first")
+        );
         let (code, _, stderr) = execute_in_sandbox(&["snapshot".to_owned()], &dir, &dir, None);
         assert_eq!(code, 5);
         assert!(stderr.contains("FDCARE_BIN"), "{stderr}");

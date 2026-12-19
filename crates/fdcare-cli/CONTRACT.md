@@ -399,7 +399,20 @@ custody, hold no bay and reserve nothing. Case, unit, site and bay ids are shown
 Each call appends a `custody_read_decision` line holding counts, register digests, the anchor
 reference and, for `case show`, a digest of the case reference; no case or unit label.
 
-When a JSON read omits holds or deadlines, run `page.protected.continuation` (also
+All three reads accept `--limit` (1 through 1000, default 50) and an opaque `--cursor`.
+The limit is an upper bound. Each response returns at most 16 units for a case,
+32 rows for a snapshot (cases followed by sites) or 64 sites for capacity. These
+bounds leave room for commands and protected items. Unpaged reads with no explicit
+limit preserve the existing envelope shape. On paged reads, `cases_listed` counts
+the current slice, while `counts.cases`, `sites_total`, `full_sites` and `case.units`
+describe the whole relevant selection. A row continuation keeps its limit, verb,
+selection, world, bundle, tenant, register heads, projection and recorded handoff state.
+Clock rewind before the initial observation, a changed binding, a malformed cursor
+or a repeated page flag refuses `346`. Use the returned fix to restart.
+
+Holds and deadlines cover the selection on every ordinary page. A protected continuation
+keeps the same ordinary page. When a JSON read omits holds or deadlines, run
+`page.protected.continuation` (also
 `next_actions[0].command`) until the continuation disappears. Its `--protected-after` value
 is specific to the same verb, world, tenant, selection, register heads and protected items.
 Each call reopens and verifies the partition. If a handoff becomes overdue between pages,
@@ -424,7 +437,9 @@ supplies a fresh read of the same selection. Restart the collection with that co
   combined one; `clocks` digests the running holding clocks; `counts`, per-site cooler capacity and
   the case list follow. No reservation register (`FMT-RESERVATION-1`) or arrival forecast exists
   before M1, so `reservations.provisioned` is `false` and `arrivals` is `null`. A full site raises a
-  `G-HOLD:<site>` interlock hold and an `ops capacity show --site <site>` next action.
+  `G-HOLD:<site>` interlock hold across the snapshot. The page listing the site also offers
+  `ops capacity show --site <site>`. A unit whose custody becomes unknown still counts
+  against its last refrigerated bay, even at an unrated site. Its current location stays unknown.
   Pending transfers appear in text and in `deadlines` with the same inclusive cutoff as
   `case show`. The earliest pending handoff links to its case. Only holding clocks count
   toward `clocks.running`, even when an ambient unit also awaits a countersignature.

@@ -502,6 +502,38 @@ fn follow(world: &World, epoch: &str, first: &Envelope, exit: i32) -> Envelope {
     let protected = first.page().unwrap().protected.as_ref().unwrap();
     let cmd = &protected.continuation;
     assert_eq!(first.next_actions()[0].command, *cmd);
+    execute_action(world, epoch, first, cmd, exit)
+}
+
+fn follow_rows(world: &World, epoch: &str, first: &Envelope, exit: i32) -> Envelope {
+    let cursor = first
+        .page()
+        .unwrap()
+        .list
+        .as_ref()
+        .unwrap()
+        .next_cursor
+        .as_deref()
+        .unwrap();
+    let cmd = first
+        .next_actions()
+        .iter()
+        .map(|a| &a.command)
+        .find(|c| {
+            c.argv.windows(2).any(|pair| pair == ["--cursor", cursor])
+                && !c.argv.iter().any(|flag| flag == "--protected-after")
+        })
+        .expect("the exact row continuation is runnable independently of the holds");
+    execute_action(world, epoch, first, cmd, exit)
+}
+
+fn execute_action(
+    world: &World,
+    epoch: &str,
+    first: &Envelope,
+    cmd: &fdcare_core::refusal::CommandTemplate,
+    exit: i32,
+) -> Envelope {
     assert_eq!(cmd.program, "fdcare");
     assert_eq!(cmd.verb, first.verb());
     let result = read_command(world, epoch)
@@ -588,6 +620,26 @@ fn custody_pages_recover_every_hold_and_reject_changed_evidence() {
         refusal(&follow(&world, &later, &snapshot, 2), 346).0,
         "ops snapshot"
     );
+    let (_, paged) = call_at(&world, &now, &["ops", "snapshot", "--limit", "1"], 0);
+    let second = follow_rows(&world, &now, &paged, 0);
+    assert_eq!(
+        text(
+            item(&arr(obj(second.data(), "snapshot"), "cases")[0]),
+            "case"
+        ),
+        "C-1-2"
+    );
+    let protected_tail = follow(&world, &now, &second, 0);
+    assert_eq!(protected_tail.data(), second.data());
+    assert_eq!(protected_tail.holds(), tail.holds());
+    assert_eq!(
+        protected_tail.page().unwrap().list,
+        second.page().unwrap().list
+    );
+    assert_eq!(
+        refusal(&follow_rows(&world, &later, &paged, 2), 346).0,
+        "ops snapshot"
+    );
     // Replacing just the last omitted discrepancy also invalidates the cursor.
     let Some(RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy { discrepancy_id, .. })) =
         history.last_mut()
@@ -596,6 +648,10 @@ fn custody_pages_recover_every_hold_and_reject_changed_evidence() {
     };
     *discrepancy_id = DiscrepancyId::mint(635);
     let changed = provision_events(&history);
+    assert_eq!(
+        refusal(&follow_rows(&changed, &now, &paged, 2), 346).0,
+        "ops snapshot"
+    );
     assert_eq!(
         refusal(&follow(&changed, &now, &first, 2), 346).0,
         "case show"
@@ -678,6 +734,259 @@ fn capacity_continuation_retains_the_normalized_class_filter() {
         2,
     );
     assert_eq!(refusal(&omitted, 346).0, "ops capacity show");
+    let (_, paged) = call_at(
+        &world,
+        &now,
+        &[
+            "ops",
+            "capacity",
+            "show",
+            "--class",
+            "Cooler-Bay",
+            "--limit",
+            "32",
+        ],
+        0,
+    );
+    let second = follow_rows(&world, &now, &paged, 0);
+    let capacity = obj(second.data(), "capacity");
+    assert_eq!(text(capacity, "class_filter"), "cooler-bay");
+    assert_eq!(text(capacity, "sites_total"), "33");
+    assert_eq!(text(capacity, "full_sites"), "33");
+    assert_eq!(arr(capacity, "sites").len(), 1);
+    assert_eq!(text(item(&arr(capacity, "sites")[0]), "site"), "S-33");
+    assert_eq!(follow(&world, &now, &second, 0).data(), second.data());
+    let cursor = paged
+        .page()
+        .unwrap()
+        .list
+        .as_ref()
+        .unwrap()
+        .next_cursor
+        .as_deref()
+        .unwrap();
+    let (_, changed) = call_at(
+        &world,
+        &now,
+        &[
+            "ops", "capacity", "show", "--limit", "32", "--cursor", cursor,
+        ],
+        2,
+    );
+    assert_eq!(refusal(&changed, 346).0, "ops capacity show");
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+}
+
+#[test]
+fn snapshot_discovers_the_65th_case_and_every_unit_and_site() {
+    let mut history = Vec::new();
+    let case_id = |n| ProviderCaseId::new(OperatorId::mint(9), CaseId::mint(n));
+    let key = |n| TenantDecedentKey::derive_from_salt_and_nonce(&[0x75; 32], &[n; 32]);
+    for ordinal in (1..=65_u8).rev() {
+        let n = u64::from(ordinal);
+        history.push(RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: case_id(n),
+            site: SiteId::mint(n),
+            decedent: key(ordinal),
+            channel: CaseChannel::AtNeed,
+            authorizing_role: RoleId::mint("authorizing_agent").unwrap(),
+            opened_at: time(0),
+        }));
+    }
+    for n in 1..=65_u64 {
+        history.push(RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+            event_id: LineageEventId::mint(n),
+            unit: RemainsUnitId::mint(n),
+            provider_case: case_id(65),
+            decedent: key(65),
+            form: RemainsForm::Part,
+            tag: TagDigest::from_digest(Digest32::blake3(&n.to_le_bytes())),
+            location: CustodyLocation {
+                site: SiteId::mint(65),
+                bay: ResourceId::mint(n),
+                refrigerated: false,
+            },
+            holder: RoleId::mint("licensed_director").unwrap(),
+            destination_digest: None,
+            stage1_act_ref: Digest32::blake3(&n.to_le_bytes()),
+            at: time(1),
+        }));
+    }
+    let world = provision_events(&history);
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let now = (time(2).as_micros() / 1_000_000).to_string();
+    let (raw, mut page) = call_at(&world, &now, &["ops", "snapshot"], 0);
+    assert_eq!(raw, call_at(&world, &now, &["ops", "snapshot"], 0).0);
+    let mut cases = Vec::new();
+    let mut sites = Vec::new();
+    loop {
+        assert!(page.to_canonical_json().len() <= MAX_ENVELOPE_BYTES);
+        let snapshot = obj(page.data(), "snapshot");
+        assert_eq!(text(obj(snapshot, "counts"), "cases"), "65");
+        assert_eq!(text(snapshot, "sites_total"), "65");
+        assert!(page.warnings().iter().any(|warning| {
+            warning.code == "NO_RATED_CAPACITY" && warning.message.starts_with("65 sites ")
+        }));
+        let rows = arr(snapshot, "cases");
+        assert_eq!(text(snapshot, "cases_listed"), rows.len().to_string());
+        let listed = arr(snapshot, "sites");
+        assert!(!rows.is_empty() || !listed.is_empty());
+        cases.extend(rows.iter().map(|r| text(item(r), "case").to_owned()));
+        sites.extend(listed.iter().map(|r| text(item(r), "site").to_owned()));
+        assert!(cases.len() + sites.len() <= 130);
+        let list = page.page().unwrap().list.as_ref().unwrap();
+        assert_eq!(list.truncated, list.next_cursor.is_some());
+        if !list.truncated {
+            break;
+        }
+        page = follow_rows(&world, &now, &page, 0);
+    }
+    assert_eq!(
+        cases,
+        (1..=65).map(|n| format!("C-9-{n}")).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        sites,
+        (1..=65).map(|n| format!("S-{n}")).collect::<Vec<_>>()
+    );
+    let last = cases.last().unwrap();
+    let (_, mut page) = call_at(&world, &now, &["case", "show", last, "--limit", "1000"], 0);
+    let mut units = Vec::new();
+    loop {
+        assert!(page.to_canonical_json().len() <= MAX_ENVELOPE_BYTES);
+        assert_eq!(text(obj(page.data(), "case"), "units"), "65");
+        let rows = arr(obj(page.data(), "custody"), "units");
+        assert!(!rows.is_empty());
+        units.extend(rows.iter().map(|r| text(item(r), "unit").to_owned()));
+        assert!(units.len() <= 65);
+        if page
+            .page()
+            .unwrap()
+            .list
+            .as_ref()
+            .unwrap()
+            .next_cursor
+            .is_none()
+        {
+            break;
+        }
+        page = follow_rows(&world, &now, &page, 0);
+    }
+    assert_eq!(
+        units,
+        (1..=65).map(|n| format!("U-{n}")).collect::<Vec<_>>()
+    );
+    // The protected list still describes the full case on its last ordinary page.
+    let middle = follow(&world, &now, &page, 0);
+    let tail = follow(&world, &now, &middle, 0);
+    assert_eq!(tail.data(), page.data());
+    assert_eq!(
+        page.deadlines().len() + middle.deadlines().len() + tail.deadlines().len(),
+        65
+    );
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+}
+
+#[test]
+fn custody_list_cursors_refuse_bad_positions_clock_rewind_and_changed_selection() {
+    let world = provision();
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let args = ["ops", "snapshot", "--limit", "1"];
+    let (_, first) = call(&world, &args, 0);
+    let cursor = first
+        .page()
+        .unwrap()
+        .list
+        .as_ref()
+        .unwrap()
+        .next_cursor
+        .as_deref()
+        .unwrap();
+    let altered = format!("{}:2", cursor.rsplit_once(':').unwrap().0);
+    for bad in [
+        vec!["--limit", "0"],
+        vec!["--limit", "1001"],
+        vec!["--limit", "+1"],
+        vec!["--limit", "1", "--limit", "1"],
+        vec!["--cursor", cursor, "--cursor", cursor],
+        vec!["--limit", "2", "--cursor", cursor],
+        vec!["--limit", "1", "--cursor", &altered],
+        vec!["--cursor", "untrusted-token-do-not-echo"],
+    ] {
+        let mut cmd = vec!["ops", "snapshot"];
+        cmd.extend(bad);
+        let (out, rejected) = call(&world, &cmd, 2);
+        let (verb, argv, _) = refusal(&rejected, 346);
+        assert_eq!(verb, "ops snapshot");
+        assert_eq!(argv, ["--world", WORLD, "--json"]);
+        assert!(
+            !std::str::from_utf8(&out)
+                .unwrap()
+                .contains("untrusted-token-do-not-echo")
+        );
+    }
+    assert_eq!(
+        refusal(&follow_rows(&world, "8639999", &first, 2), 346).0,
+        "ops snapshot"
+    );
+    let second = follow_rows(&world, "8640001", &first, 0);
+    assert_eq!(
+        text(
+            item(&arr(obj(second.data(), "snapshot"), "cases")[0]),
+            "case"
+        ),
+        "C-1-2"
+    );
+    let (_, wrong) = call(
+        &world,
+        &[
+            "ops", "capacity", "show", "--limit", "1", "--cursor", cursor,
+        ],
+        2,
+    );
+    assert_eq!(refusal(&wrong, 346).0, "ops capacity show");
+    // Same world ID, tenant and register files. Only the selected bundle changed.
+    let replacement = WorldDescriptor::new(
+        WorldSelector::parse(WORLD).unwrap(),
+        Digest32::blake3(b"updated bundle"),
+    )
+    .unwrap();
+    let catalog = world.dir.join("updated-catalog.toml");
+    fs::write(
+        &catalog,
+        WorldCatalog::new(vec![replacement]).unwrap().to_toml(),
+    )
+    .unwrap();
+    let rebound = read_command(&world, EPOCH)
+        .env("FDCARE_WORLD_CATALOG", &catalog)
+        .args(args)
+        .args(["--cursor", cursor, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(rebound.status.code(), Some(2));
+    let rejected = Envelope::decode_and_verify(
+        std::str::from_utf8(&rebound.stdout).unwrap().trim(),
+        &VerifyOptions {
+            require_certificate: true,
+            ..VerifyOptions::default()
+        },
+    )
+    .unwrap();
+    let (verb, argv, _) = refusal(&rejected, 346);
+    assert_eq!(verb, "ops snapshot");
+    let restarted = read_command(&world, EPOCH)
+        .env("FDCARE_WORLD_CATALOG", &catalog)
+        .env_remove("FDCARE_WORLD")
+        .args(verb.split_whitespace())
+        .args(argv)
+        .output()
+        .unwrap();
+    assert!(restarted.status.success());
+    let plain = read_command(&world, EPOCH).args(args).output().unwrap();
+    assert!(plain.status.success());
+    let text = String::from_utf8(plain.stdout).unwrap();
+    assert!(text.contains("C-1-1") && !text.contains("C-1-2"));
+    assert!(text.contains(cursor));
     assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
 }
 

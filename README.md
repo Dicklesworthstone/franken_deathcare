@@ -83,6 +83,20 @@ closed (Sim and Shadow only). The custody-harm margin is 0.
 
 Milestones exit on machinery (gate records), not on calendar dates.
 
+## Finding a custody case
+
+With a [provisioned world and ledger](crates/fdcare-cli/CONTRACT.md#finding-forecast-work-and-source-coverage),
+start with `fdcare ops snapshot --limit 20 --json`. Read the case IDs in
+`data.snapshot.cases`, then pass the selected ID to `fdcare case show <case> --json`.
+Use `fdcare ops capacity show --json` to browse just the cooler sites.
+
+The snapshot lists cases first and sites afterward. Follow the command containing
+`--cursor` in `next_actions` until `page.next_cursor` is empty. Counts cover the whole
+selection. Each page also shows holds and deadlines for the whole selection. If
+`page.protected` appears, its `--protected-after` command continues those warnings
+without advancing the rows. Collect the warnings once per snapshot. If the register
+changes or a pending handoff becomes overdue, restart with the fix returned by refusal 346.
+
 ## Finding forecasts due for review
 
 With a [provisioned world and ledger](crates/fdcare-cli/CONTRACT.md#finding-forecast-work-and-source-coverage),

@@ -572,6 +572,11 @@ measurement reports. These tests select/build the real ingest binary through the
 
 ## Verbs and Gates
 
+The `m0-reads-custody` fixture reads the four S0 cases and cooler in two pages
+with `--limit 3`. It passes the first response's cursor to the second invocation,
+checks the boundary case IDs, full-site hold and complete counts on both pages,
+and screens their commands before comparing the ledger and partition bytes.
+
 `e2e:demand-source-selection` covers archive selection and follows both
 `data status` vintage actions in a separate documented Sim partition.
 The harness checks the sealed CLI responses, visible releases, unchanged

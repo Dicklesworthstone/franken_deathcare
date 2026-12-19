@@ -28,7 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use fdcare_claim::envelope::{
-    DeadlineItem, DeadlineState, HoldItem, HoldKind, ProtectedPager,
+    DEFAULT_PAGE_LIMIT, DeadlineItem, DeadlineState, HoldItem, HoldKind, ListPage, MAX_PAGE_LIMIT,
+    ProtectedPager,
     format_dc_instant_rfc3339 as instant,
 };
 use fdcare_cli::verbs::{damerau_levenshtein, fdcare_cmd};
@@ -43,7 +44,7 @@ use fdcare_world::registers::{
     ProjectedRemainsUnit, ProviderCaseId, RegisterCellKind, RemainsForm, WorldRegisterProjection,
 };
 
-use super::store_read::{ReadError, precise_clock, read_store};
+use super::store_read::{ReadError, RetainedCursor, precise_clock, read_store};
 use super::{
     AnchorFreshness, AnchorHead, CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32,
     EnvelopeAnchor, EnvelopeBuilder, EnvelopeStatus, EnvelopeWorld, JsonObject, JsonValue,
@@ -55,8 +56,11 @@ use super::{
 const COOLER_BAY: &str = "cooler-bay";
 /// Capacity classes a `--class` filter may name at M0.
 const CLASSES: [&str; 1] = [COOLER_BAY];
-/// Case labels an `ops snapshot` lists, at most (the count is always complete).
-const MAX_LISTED_CASES: usize = 64;
+/// Keep mandatory data below the envelope budget, leaving room for both continuations.
+/// Unit rows include a holder and two clocks. A full snapshot site also carries a command.
+const UNIT_ROWS: usize = 16;
+const SNAPSHOT_ROWS: usize = 32;
+const CAPACITY_ROWS: usize = 64;
 const MICROS_PER_HOUR: i64 = 3_600_000_000;
 /// Rule a running holding clock's deadline cites. The register stores when the clock started, not
 /// its limit: each custody event carries the limit it is checked against, so the due instant shown
@@ -242,49 +246,173 @@ fn envelope(row: &VerbRow, reg: &Registers) -> EnvelopeBuilder {
         })
 }
 
-fn seal(
-    builder: EnvelopeBuilder,
-    row: &VerbRow,
-    parsed: &ParsedArgs,
-    mut argv: Vec<String>,
-) -> Result<String, Refuse> {
-    let cursor = parsed
-        .read_options
-        .get("--protected-after")
-        .map(String::as_str);
-    let bound = parsed
-        .bound_world
-        .as_ref()
-        .ok_or_else(|| Refuse::new(345, "world required"))?;
-    argv.extend([
-        "--world".to_owned(),
-        parsed.world_id.clone(),
-        "--json".to_owned(),
-    ]);
-    let restart = || {
-        Refuse::new(
-            346,
-            "invalid or stale protected continuation, restart the JSON read",
-        )
-        .fix(fdcare_cmd(&row.name, argv.clone()))
-    };
-    if cursor.is_some_and(|token| !parsed.json_mode || token.len() > 128 || !token.is_ascii()) {
-        return Err(restart());
-    }
-    let pager = ProtectedPager::for_snapshot(
-        builder
-            .continuation_base_argv(argv.clone())
-            .seal(DeterminismClass::Exact),
-        *bound.descriptor().data_hash(),
-    );
-    let envelope = pager.fetch_page(cursor).map_err(|err| {
-        if err.code() == 346 {
-            restart()
-        } else {
-            Refuse::new(err.code(), err.to_string())
+/// Ordinary rows and protected items are independent. Each ordinary page still
+/// presents all applicable holds and deadlines via its own protected continuation.
+struct ReadPage {
+    start: usize,
+    end: usize,
+    list: Option<ListPage>,
+    selection: Vec<String>,
+}
+
+impl ReadPage {
+    fn open(
+        row: &VerbRow,
+        parsed: &ParsedArgs,
+        reg: &Registers,
+        selection: Vec<String>,
+        total: usize,
+        max_rows: usize,
+        deadlines: &[DeadlineItem],
+    ) -> Result<Self, Refuse> {
+        let invalid = |detail: &str| {
+            let mut argv = selection.clone();
+            argv.extend([
+                "--world".to_owned(),
+                parsed.world_id.clone(),
+                "--json".to_owned(),
+            ]);
+            Refuse::new(346, detail).fix(fdcare_cmd(&row.name, argv))
+        };
+        for flag in ["--cursor", "--limit"] {
+            if parsed
+                .passed_flags
+                .iter()
+                .filter(|f| f.as_str() == flag)
+                .count()
+                > 1
+            {
+                return Err(invalid("supply each custody page option only once"));
+            }
         }
-    })?;
-    Ok(format!("{}\n", envelope.to_canonical_json()))
+        let limit = match parsed.limit.as_deref() {
+            None => DEFAULT_PAGE_LIMIT,
+            Some(raw) => raw
+                .parse::<u32>()
+                .ok()
+                .filter(|n| (1..=MAX_PAGE_LIMIT).contains(n) && n.to_string() == raw)
+                .ok_or_else(|| invalid("--limit must be a decimal integer in 1..=1000"))?,
+        };
+        let bound = parsed
+            .bound_world
+            .as_ref()
+            .ok_or_else(|| Refuse::new(345, "world required"))?;
+        // Under unchanged heads the pending set is fixed. Its breached count
+        // increases exactly when a recorded inclusive cutoff has been crossed.
+        let breached = deadlines
+            .iter()
+            .filter(|d| d.state == DeadlineState::Breached)
+            .count();
+        let query = format!(
+            "fdcare.custody.list/1\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{limit}\0{breached}",
+            row.name,
+            parsed.world_id,
+            bound.descriptor().data_hash(),
+            reg.tenant,
+            reg.view.anchor_ref,
+            reg.view.output_digest,
+            selection.join("\0"),
+        );
+        let query = Digest32::blake3(query.as_bytes());
+        let (start, at) = if let Some(raw) = &parsed.cursor {
+            let stale = || invalid("invalid or stale custody cursor, restart the read");
+            let cursor = RetainedCursor::parse("cu1", raw).map_err(|_| stale())?;
+            if cursor.at > reg.observed_at
+                || cursor.offset == 0
+                || cursor.offset >= total
+                || !cursor.matches(query)
+            {
+                return Err(stale());
+            }
+            (cursor.offset, cursor.at)
+        } else {
+            (0, reg.observed_at)
+        };
+        let end = start
+            .saturating_add(max_rows.min(limit as usize))
+            .min(total);
+        let list = if end < total || start != 0 || parsed.limit.is_some() {
+            let next = (end < total).then(|| RetainedCursor::encode("cu1", query, at, end));
+            Some(
+                ListPage::new(limit, parsed.cursor.clone(), next, end < total)
+                    .map_err(|e| Refuse::new(e.code(), e.to_string()))?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            start,
+            end,
+            list,
+            selection,
+        })
+    }
+
+    fn finish(
+        self,
+        mut builder: EnvelopeBuilder,
+        row: &VerbRow,
+        parsed: &ParsedArgs,
+        text: &mut String,
+    ) -> Result<String, Refuse> {
+        let mut argv = self.selection;
+        let cursor = parsed
+            .read_options
+            .get("--protected-after")
+            .map(String::as_str);
+        let bound = parsed
+            .bound_world
+            .as_ref()
+            .ok_or_else(|| Refuse::new(345, "world required"))?;
+        argv.extend([
+            "--world".to_owned(),
+            parsed.world_id.clone(),
+            "--json".to_owned(),
+        ]);
+        let restart_argv = argv.clone();
+        if let Some(list) = self.list {
+            argv.extend(["--limit".to_owned(), list.limit.to_string()]);
+            if let Some(next) = &list.next_cursor {
+                let mut command = fdcare_cmd(&row.name, argv.clone());
+                command.argv.extend(["--cursor".to_owned(), next.clone()]);
+                let _ = writeln!(text, "more rows: {}", command.render_display());
+                builder = builder.add_next_action(NextAction {
+                    command,
+                    why: "continue the register rows in the same selection".to_owned(),
+                    requires: "unchanged world, tenant, register heads and deadline state"
+                        .to_owned(),
+                });
+            }
+            if let Some(current) = &list.cursor {
+                argv.extend(["--cursor".to_owned(), current.clone()]);
+            }
+            builder = builder.list_page(list);
+        }
+        let restart = || {
+            Refuse::new(
+                346,
+                "invalid or stale protected continuation, restart the JSON read",
+            )
+            .fix(fdcare_cmd(&row.name, restart_argv.clone()))
+        };
+        if cursor.is_some_and(|token| !parsed.json_mode || token.len() > 128 || !token.is_ascii()) {
+            return Err(restart());
+        }
+        let pager = ProtectedPager::for_snapshot(
+            builder
+                .continuation_base_argv(argv)
+                .seal(DeterminismClass::Exact),
+            *bound.descriptor().data_hash(),
+        );
+        let envelope = pager.fetch_page(cursor).map_err(|err| {
+            if err.code() == 346 {
+                restart()
+            } else {
+                Refuse::new(err.code(), err.to_string())
+            }
+        })?;
+        Ok(format!("{}\n", envelope.to_canonical_json()))
+    }
 }
 
 fn heads(anchor: &Anchor) -> Vec<AnchorHead> {
@@ -670,13 +798,27 @@ fn site_capacities(proj: &WorldRegisterProjection) -> BTreeMap<SiteId, SiteCapac
     let mut sites: BTreeSet<SiteId> = proj.cooler_capacity.keys().copied().collect();
     sites.extend(proj.cases.values().map(|c| c.site));
     let mut ambient: BTreeMap<SiteId, u32> = BTreeMap::new();
+    let mut refrigerated: BTreeMap<SiteId, u32> = BTreeMap::new();
     for unit in proj.units.values() {
-        if let (_, _, Some(location), _) = custody_parts(&unit.custody) {
-            sites.insert(location.site);
-            if !location.refrigerated {
-                *ambient.entry(location.site).or_insert(0) += 1;
+        // Match refrigerated_occupancy in a single pass. An unknown unit
+        // still blocks its last refrigerated bay. This is an occupancy
+        // constraint, never a claim about the unit's current location.
+        let location = match &unit.custody {
+            CustodyState::InCustody { location, .. }
+            | CustodyState::InTransfer { location, .. } => location,
+            CustodyState::CustodyUnknown { last_location, .. } if last_location.refrigerated => {
+                last_location
             }
-        }
+            _ => continue,
+        };
+        sites.insert(location.site);
+        let counts = if location.refrigerated {
+            &mut refrigerated
+        } else {
+            &mut ambient
+        };
+        let n = counts.entry(location.site).or_default();
+        *n = n.saturating_add(1);
     }
     sites
         .into_iter()
@@ -686,7 +828,7 @@ fn site_capacities(proj: &WorldRegisterProjection) -> BTreeMap<SiteId, SiteCapac
                 SiteCapacity {
                     site,
                     rated: proj.cooler_capacity.get(&site).copied(),
-                    refrigerated: proj.refrigerated_occupancy(site),
+                    refrigerated: refrigerated.get(&site).copied().unwrap_or(0),
                     ambient: ambient.get(&site).copied().unwrap_or(0),
                 },
             )
@@ -695,22 +837,23 @@ fn site_capacities(proj: &WorldRegisterProjection) -> BTreeMap<SiteId, SiteCapac
 }
 
 fn no_rated_capacity_warning(builder: EnvelopeBuilder, sites: &[&SiteCapacity]) -> EnvelopeBuilder {
-    let unrated: Vec<String> = sites
-        .iter()
-        .filter(|c| c.rated.is_none())
-        .map(|c| site_label(c.site))
-        .collect();
-    if unrated.is_empty() {
-        builder
-    } else {
-        builder.add_warning(
-            "NO_RATED_CAPACITY",
-            format!(
-                "{} registers no rated cooler capacity, so G-HOLD cannot check its admissions",
-                unrated.join(", ")
-            ),
-        )
-    }
+    // An ordinary page may list only cases. Keep the warning selection-wide
+    // without copying an unbounded site list into the envelope.
+    let mut unrated = sites.iter().filter(|c| c.rated.is_none());
+    let Some(first) = unrated.next() else {
+        return builder;
+    };
+    let message = match unrated.count() {
+        0 => format!(
+            "{} registers no rated cooler capacity, so G-HOLD cannot check its admissions",
+            site_label(first.site)
+        ),
+        others => format!(
+            "{} sites have no rated cooler capacity. G-HOLD cannot check their admissions. See sites with null rated_bays.",
+            others + 1
+        ),
+    };
+    builder.add_warning("NO_RATED_CAPACITY", message)
 }
 
 // ----------------------------------------------------------------------------
@@ -768,8 +911,22 @@ fn case_show(
         proj.units.values().filter(|u| u.provider_case == id).collect();
     let holds = holds_for(proj, units.iter().copied(), &BTreeSet::from([id]));
     let mut deadlines = holding_clock_deadlines(units.iter().copied());
-    let mut rendered = Vec::with_capacity(units.len());
+    deadlines.extend(
+        units
+            .iter()
+            .filter_map(|u| countersignature(u, reg.observed_at).map(|t| t.1)),
+    );
     let label = case_label(id);
+    let page = ReadPage::open(
+        row,
+        parsed,
+        &reg,
+        vec![label.clone()],
+        units.len(),
+        UNIT_ROWS,
+        &deadlines,
+    )?;
+    let mut rendered = Vec::with_capacity(page.end - page.start);
     let site = site_label(case.site);
     let mut text = format!(
         "{label}  {}  {}  site {site}  opened {}\n",
@@ -777,7 +934,7 @@ fn case_show(
         channel_name(case.channel),
         instant(case.opened_at)
     );
-    for u in &units {
+    for u in &units[page.start..page.end] {
         let (state, holder, location, since) = custody_parts(&u.custody);
         let transfer = countersignature(u, reg.observed_at);
         rendered.push(unit_json(u, transfer.as_ref()));
@@ -802,7 +959,6 @@ fn case_show(
                 instant(deadline.due),
                 deadline.state.as_str(),
             );
-            deadlines.push(deadline);
         }
         if let Some(since) = since {
             let _ = write!(
@@ -829,7 +985,7 @@ fn case_show(
     ]);
     let custody_json = object(vec![("units", JsonValue::Array(rendered))]);
     let hold_count = holds.len();
-    let json = seal(
+    let json = page.finish(
         envelope(row, &reg)
             .data_extension("case", case_json)
             .data_extension("custody", custody_json)
@@ -842,7 +998,7 @@ fn case_show(
             }),
         row,
         parsed,
-        vec![label],
+        &mut text,
     )?;
     Ok(Done {
         json,
@@ -907,7 +1063,7 @@ fn ops_snapshot(
     let mut transfers = Vec::new();
     let capacities = site_capacities(proj);
     let sites: Vec<&SiteCapacity> = capacities.values().collect();
-    let full: Vec<&SiteCapacity> = sites.iter().copied().filter(|c| c.at_capacity()).collect();
+    let full = sites.iter().filter(|c| c.at_capacity()).count();
     let mut by_state: BTreeMap<&str, usize> = BTreeMap::new();
     for unit in proj.units.values() {
         *by_state.entry(custody_parts(&unit.custody).0).or_insert(0) += 1;
@@ -948,10 +1104,28 @@ fn ops_snapshot(
             .map(|&k| (register_name(k), s(proj.cell_state_digest(k).to_hex())))
             .collect(),
     );
-    let listed: Vec<JsonValue> = proj
+    // One cursor walks the ordered case IDs, then the ordered cooler sites.
+    // The two arrays are slices of that same sequence; counts cover the entire cut.
+    let case_count = proj.cases.len();
+    let page = ReadPage::open(
+        row,
+        parsed,
+        &reg,
+        Vec::new(),
+        case_count + sites.len(),
+        SNAPSHOT_ROWS,
+        &deadlines,
+    )?;
+    let shown_cases: Vec<_> = proj
         .cases
         .values()
-        .take(MAX_LISTED_CASES)
+        .skip(page.start.min(case_count))
+        .take(page.end - page.start)
+        .collect();
+    let shown_sites =
+        &sites[page.start.saturating_sub(case_count)..page.end.saturating_sub(case_count)];
+    let listed: Vec<JsonValue> = shown_cases
+        .iter()
         .map(|c| {
             object(vec![
                 ("case", s(case_label(c.provider_case))),
@@ -961,7 +1135,7 @@ fn ops_snapshot(
         })
         .collect();
     let units_by_state = object(by_state.iter().map(|(k, v)| (*k, count(*v))).collect());
-    let snapshot = object(vec![
+    let mut fields = vec![
         ("version", version.map_or(JsonValue::Null, int)),
         ("version_cell", s(CellId::OperationJournal.canonical_id())),
         ("anchor_ref", s(reg.view.anchor_ref.to_string())),
@@ -1000,13 +1174,16 @@ fn ops_snapshot(
         ),
         (
             "sites",
-            JsonValue::Array(sites.iter().map(|c| c.json()).collect()),
+            JsonValue::Array(shown_sites.iter().map(|c| c.json()).collect()),
         ),
         ("cases", JsonValue::Array(listed)),
-        ("cases_listed", count(proj.cases.len().min(MAX_LISTED_CASES))),
-    ]);
+        ("cases_listed", count(shown_cases.len())),
+    ];
+    if page.list.is_some() {
+        fields.push(("sites_total", count(sites.len())));
+    }
     let mut builder = envelope(row, &reg)
-        .data_extension("snapshot", snapshot)
+        .data_extension("snapshot", object(fields))
         .holds(
             holds_for(proj, proj.units.values(), &proj.cases.keys().copied().collect())
                 .into_iter()
@@ -1022,14 +1199,14 @@ fn ops_snapshot(
             requires: "none".to_owned(),
         });
     }
-    if full.is_empty() {
+    if !shown_sites.iter().any(|c| c.at_capacity()) {
         builder = builder.add_next_action(NextAction {
             command: fdcare_cmd("ops capacity show", Vec::new()),
             why: "read the cooler capacity of every site".to_owned(),
             requires: "none".to_owned(),
         });
     }
-    for c in &full {
+    for c in shown_sites.iter().filter(|c| c.at_capacity()) {
         builder = builder.add_next_action(NextAction {
             command: fdcare_cmd(
                 "ops capacity show",
@@ -1040,7 +1217,6 @@ fn ops_snapshot(
             requires: "none".to_owned(),
         });
     }
-    let json = seal(builder, row, parsed, Vec::new())?;
     let version_text = version.map_or_else(|| "none".to_owned(), |v| v.to_string());
     let mut text = format!(
         "snapshot version {version_text} ({})  anchor {}\nstate {}\ncases {}  units {}  running holding clocks {running}\n",
@@ -1051,7 +1227,16 @@ fn ops_snapshot(
         proj.units.len(),
     );
     text.push_str(&transfer_text);
-    for c in &sites {
+    for case in shown_cases {
+        let _ = writeln!(
+            text,
+            "{}  {}  site {}",
+            case_label(case.provider_case),
+            status_name(case.status),
+            site_label(case.site)
+        );
+    }
+    for c in shown_sites {
         let _ = writeln!(
             text,
             "{}  {COOLER_BAY}  refrigerated {} of {}{}",
@@ -1062,6 +1247,7 @@ fn ops_snapshot(
         );
     }
     text.push_str("reservation register: not provisioned before M1 (FMT-RESERVATION-1)\n");
+    let json = page.finish(builder, row, parsed, &mut text)?;
     Ok(Done {
         json,
         text,
@@ -1073,7 +1259,7 @@ fn ops_snapshot(
                 ("state_digest", proj.state_digest().to_hex()),
                 ("clocks_digest", clocks.to_hex()),
                 ("sites", sites.len().to_string()),
-                ("full_sites", full.len().to_string()),
+                ("full_sites", full.to_string()),
                 ("anchor_ref", reg.view.anchor_ref.to_string()),
             ],
         ),
@@ -1165,9 +1351,18 @@ fn capacity_show(
         .values()
         .filter(|c| site.is_none_or(|s| s == c.site))
         .collect();
+    let mut argv = Vec::new();
+    if let Some(site) = site {
+        argv.extend(["--site".to_owned(), site_label(site)]);
+    }
+    if let Some(class) = class {
+        argv.extend(["--class".to_owned(), class.to_owned()]);
+    }
+    let page = ReadPage::open(row, parsed, &reg, argv, shown.len(), CAPACITY_ROWS, &[])?;
+    let sites = &shown[page.start..page.end];
     let full = shown.iter().filter(|c| c.at_capacity()).count();
     let mut text = String::new();
-    for c in &shown {
+    for c in sites {
         let _ = writeln!(
             text,
             "{}  {COOLER_BAY}  rated {}  refrigerated {}  free {}  ambient {}{}",
@@ -1183,7 +1378,7 @@ fn capacity_show(
             }
         );
     }
-    let capacity = object(vec![
+    let mut fields = vec![
         ("site_filter", site.map_or(JsonValue::Null, |s_| s(site_label(s_)))),
         ("class_filter", class.map_or(JsonValue::Null, s)),
         (
@@ -1192,16 +1387,19 @@ fn capacity_show(
         ),
         (
             "sites",
-            JsonValue::Array(shown.iter().map(|c| c.json()).collect()),
+            JsonValue::Array(sites.iter().map(|c| c.json()).collect()),
         ),
         ("full_sites", count(full)),
         (
             "relief_when_full",
             s("trade or surge option (§16.7): `ops trade quote` and `ops plan --what surge` are M1 verbs"),
         ),
-    ]);
+    ];
+    if page.list.is_some() {
+        fields.push(("sites_total", count(shown.len())));
+    }
     let mut builder = envelope(row, &reg)
-        .data_extension("capacity", capacity)
+        .data_extension("capacity", object(fields))
         .holds(shown.iter().filter_map(|c| c.hold()).collect())
         .add_next_action(NextAction {
             command: fdcare_cmd("ops snapshot", Vec::new()),
@@ -1209,14 +1407,7 @@ fn capacity_show(
             requires: "none".to_owned(),
         });
     builder = no_rated_capacity_warning(builder, &shown);
-    let mut argv = Vec::new();
-    if let Some(site) = site {
-        argv.extend(["--site".to_owned(), site_label(site)]);
-    }
-    if let Some(class) = class {
-        argv.extend(["--class".to_owned(), class.to_owned()]);
-    }
-    let json = seal(builder, row, parsed, argv)?;
+    let json = page.finish(builder, row, parsed, &mut text)?;
     Ok(Done {
         json,
         text,
@@ -1395,6 +1586,63 @@ mod tests {
             ambient: 0,
         };
         assert!(!unrated.at_capacity() && unrated.free().is_none());
+    }
+
+    #[test]
+    fn occupancy_matches_the_register_after_a_lost_handoff() {
+        let mut proj = projection();
+        for n in [1, 2] {
+            let event = CustodyEvent::OpenDiscrepancy {
+                discrepancy_id: DiscrepancyId::mint(100 + n),
+                kind: DiscrepancyKind::RestoreGap,
+                unit: RemainsUnitId::mint(n),
+                at: at(5),
+            };
+            proj.apply_payload(&RegisterPayload::Custody(event), &mut NoopRegisterTraceSink)
+                .unwrap();
+            let site = SiteId::mint(3);
+            let capacities = site_capacities(&proj);
+            let capacity = &capacities[&site];
+            assert_eq!(capacity.refrigerated, proj.refrigerated_occupancy(site));
+            assert_eq!(capacity.refrigerated, 1);
+            assert_eq!(capacity.ambient, u32::from(n == 1));
+            assert_eq!(capacity.free(), Some(1));
+        }
+    }
+
+    #[test]
+    fn unknown_unit_retains_the_only_evidence_of_an_unrated_cooler() {
+        let mut proj = projection();
+        let unit = RemainsUnitId::mint(1);
+        let site = SiteId::mint(99);
+        let moved = CustodyEvent::MoveStorage {
+            unit,
+            holder: RoleId::mint("licensed_director").unwrap(),
+            tag: proj.units[&unit].tag,
+            to_location: CustodyLocation {
+                site,
+                bay: ResourceId::mint(11),
+                refrigerated: true,
+            },
+            holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+            at: at(5),
+        };
+        let lost = CustodyEvent::OpenDiscrepancy {
+            discrepancy_id: DiscrepancyId::mint(77),
+            kind: DiscrepancyKind::RestoreGap,
+            unit,
+            at: at(6),
+        };
+        for event in [moved, lost] {
+            proj.apply_payload(&RegisterPayload::Custody(event), &mut NoopRegisterTraceSink)
+                .unwrap();
+        }
+        let caps = site_capacities(&proj);
+        assert_eq!(caps[&site].refrigerated, 1);
+        assert_eq!(caps[&site].refrigerated, proj.refrigerated_occupancy(site));
+        assert_eq!(caps[&site].free(), None);
+        assert_eq!(caps[&SiteId::mint(3)].refrigerated, 0);
+        assert_eq!(custody_parts(&proj.units[&unit].custody).2, None);
     }
 
     #[test]
