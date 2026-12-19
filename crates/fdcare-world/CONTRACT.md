@@ -425,6 +425,13 @@
   consumed; unrelated and unresolved occupants retain their bays. Equal-size replacements and occupancy
   reductions remain admissible after a capacity loss. A container change clears stage-2 verification,
   including when its tag is retained, and refuses while a bilateral handoff remains open.
+  Replacement times cannot go backward (120). A scan performed before the latest
+  replacement cannot verify that container (124). Release and interment require a
+  recorded scan at or before the disposition instant (124). At equal instants the
+  scan must come first in replay. Repeat scans retain the earliest qualifying
+  instant and the first act reference at that instant. The custody digest binds
+  this evidence, the replacement time and container ID. The public scan indicator
+  reports that a scan exists, without granting permission for an earlier disposition.
   A pending Give retains the accountable giver, location, ambient exposure and both ends of the
   countersignature window. An otherwise matching Receive outside `[given_at, countersign_by]`
   refuses with `126` (exit 3) before admission or mutation. Replay derives `given_at` from the
@@ -459,8 +466,10 @@
   `fdcare deadline list --case C`.
 - `FDCARE-REF-123` (`CoolerOverCapacity`, exit 3): cooler admission exceeds rated bay capacity (`G-HOLD`); fix:
   `fdcare ops capacity show --site S`.
-- `FDCARE-REF-124` (`DispositionPreconditionIndeterminate`, exit 3): stage-2 identity or precondition missing; fix:
-  `fdcare act status <case>`.
+- `FDCARE-REF-124` (`DispositionPreconditionIndeterminate`, exit 3): stage-2 identity or another precondition
+  missing at disposition time, or scan predating the current container. In M0, inspect
+  `stage2_identity_act_recorded` with `fdcare case show <case> --json` and check the
+  recorded times before retrying.
 - `FDCARE-REF-125` (`DispositionMethodNotLawful`, exit 3): requested disposition method is not lawful in the active
   jurisdiction edition (non-overridable); fix: `fdcare rules show --jur J --topic disposition`.
 - `FDCARE-REF-126` (`UnilateralCustodyLeg`, exit 3): unilateral or mismatched bilateral custody leg; fix:

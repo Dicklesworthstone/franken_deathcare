@@ -5190,7 +5190,21 @@ pub fn wp13_m0_e2e_script() -> Script {
             reg_step("neg-bd050-identity-chain-broken-121", "neg-refusal-121", 3, 121),
             reg_step("neg-bd050-holding-clock-exceeded-122", "neg-refusal-122", 3, 122),
             reg_step("neg-bd049-cooler-over-capacity-123", "neg-refusal-123", 3, 123),
-            reg_step("neg-bd049-disposition-precondition-124", "neg-refusal-124", 3, 124),
+            Step::new(
+                "neg-bd049-disposition-precondition-124",
+                vec![
+                    "xtask".to_owned(),
+                    "wp13-m0".to_owned(),
+                    "neg-refusal-124".to_owned(),
+                    "--registers".to_owned(),
+                    "wp13/bd049-registers.json".to_owned(),
+                ],
+                simple_refusal_expect(3, 124)
+                    .with_json_path("/early_release_code", JsonValue::Int(124))
+                    .and_then(|e| e.with_json_path("/early_interment_code", JsonValue::Int(124)))
+                    .and_then(|e| e.with_json_path("/released_at_scan", JsonValue::Bool(true)))
+                    .expect("WP-13 stage-2 timing"),
+            ),
             bare_step(
                 "neg-bd050-disposition-not-lawful-125",
                 "neg-refusal-125",

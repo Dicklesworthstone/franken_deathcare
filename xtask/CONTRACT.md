@@ -182,6 +182,10 @@
     ledger and the on-disk register batch. Both must refuse with `126` (exit 3). The anchor
     must remain unchanged. A valid retry with the same operation ID must replay the receiving
     holder, location and exactly one matching case receipt. This exercise performs no human act.
+    The 124 step reopens the second unit and checks release without a stage-2 scan.
+    After recording the scan in the replay projection, it checks that release and
+    interment one microsecond earlier both refuse without mutation. A release to
+    the bound recipient at the exact scan instant must then succeed.
     The 128 step rejects an objection resolution one microsecond before opening and a
     release one microsecond before effective resolution. It checks that the same unit
     can be released at the resolution instant after the resolution is recorded.

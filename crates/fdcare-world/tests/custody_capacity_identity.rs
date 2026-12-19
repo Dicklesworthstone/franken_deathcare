@@ -12,8 +12,9 @@ use fdcare_core::time::DcInstant;
 use fdcare_world::custody::{BilateralLegPair, GiveLegEvidence, ReceiveLegEvidence};
 use fdcare_world::registers::{
     CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
-    LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterPayload, RemainsForm,
-    SplitChildSpec, TransformOutputSpec, VecRegisterTraceSink, WorldRegisterProjection,
+    LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterCellKind, RegisterPayload,
+    RemainsForm, SplitChildSpec, TransformOutputSpec, VecRegisterTraceSink,
+    WorldRegisterProjection,
 };
 
 fn time(hours: i64) -> DcInstant {
@@ -179,6 +180,11 @@ impl Scenario {
     fn refused(&mut self, event: CustodyEvent, code: u16) {
         let before = self.state.clone();
         let payload = RegisterPayload::Custody(event);
+        let direct = self
+            .state
+            .apply_payload(&payload, &mut NoopRegisterTraceSink)
+            .expect_err("typed transition must refuse");
+        assert_eq!(self.state, before);
         let mut trace = VecRegisterTraceSink::default();
         let refusal = self
             .state
@@ -188,6 +194,7 @@ impl Scenario {
                 &mut trace,
             )
             .expect_err("unsafe transition refuses");
+        assert_eq!(direct, refusal);
         assert_eq!(refusal.code(), code);
         assert_eq!(refusal.exit_code(), 3);
         assert_eq!(
@@ -200,14 +207,20 @@ impl Scenario {
 
     fn replay_matches(&self) {
         let mut replay = WorldRegisterProjection::new();
+        let mut typed = WorldRegisterProjection::new();
         for event in &self.events {
-            replay
+            let digest = replay
                 .apply_canonical_bytes(
                     event.cell_kind(),
                     &event.to_canonical_bytes(),
                     &mut NoopRegisterTraceSink,
                 )
                 .expect("accepted canonical history replays");
+            assert_eq!(
+                typed.apply_payload(event, &mut NoopRegisterTraceSink),
+                Ok(digest)
+            );
+            assert_eq!(typed, replay);
         }
         assert_eq!(replay, self.state);
         assert_eq!(replay.state_digest(), self.state.state_digest());
@@ -312,6 +325,128 @@ fn ambient_lineage_does_not_take_bays_from_a_full_cooler() {
     scenario.record(split());
     assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 1);
     scenario.replay_matches();
+}
+
+fn scan(at: DcInstant, act_ref: Digest32) -> CustodyEvent {
+    CustodyEvent::RecordStage2Identity {
+        unit: RemainsUnitId::mint(1),
+        tag: tag(1),
+        act_ref,
+        at,
+    }
+}
+
+fn dispositions(at: DcInstant) -> [CustodyEvent; 2] {
+    let unit = RemainsUnitId::mint(1);
+    [
+        CustodyEvent::ReleaseToDisposition {
+            unit,
+            tag: tag(1),
+            to_role: role("recipient"),
+            destination_digest: Digest32::blake3(b"synthetic-recipient"),
+            holding_limit_hours: 24,
+            release_act_ref: act_ref(),
+            at,
+        },
+        CustodyEvent::InterUnit {
+            unit,
+            space: SpaceId::new(SiteId::mint(1), SectionId::mint(1), 1),
+            tag: tag(1),
+            holding_limit_hours: 24,
+            release_act_ref: act_ref(),
+            at,
+        },
+    ]
+}
+
+#[test]
+fn disposition_requires_a_recorded_scan_by_the_exact_instant() {
+    let mut base = Scenario::new();
+    base.capacity(1, 0);
+    base.intake(1, true);
+    let at = DcInstant::from_micros(time(4).as_micros() + 127);
+    let before = DcInstant::from_micros(at.as_micros() - 1);
+    let after = DcInstant::from_micros(at.as_micros() + 1);
+    for event in dispositions(at) {
+        base.refused(event, 124);
+    }
+    let mut verified = base.clone();
+    verified.record(scan(at, act_ref()));
+    for (instant, evidence) in [(after, act_ref()), (at, Digest32::blake3(b"other-act"))] {
+        let mut other = base.clone();
+        other.record(scan(instant, evidence));
+        assert_ne!(verified.state.state_digest(), other.state.state_digest());
+        for cell in RegisterCellKind::ALL_FIVE {
+            assert_eq!(
+                verified.state.cell_state_digest(cell) != other.state.cell_state_digest(cell),
+                cell == RegisterCellKind::Custody
+            );
+        }
+    }
+    // An equal-time repeat cannot replace the original act reference.
+    let mut repeated = verified.clone();
+    repeated.record(scan(at, Digest32::blake3(b"repeat")));
+    let mut same = verified.clone();
+    same.record(scan(at, act_ref()));
+    assert_eq!(repeated.state, same.state);
+    repeated.replay_matches();
+    for times in [[at, after], [after, at]] {
+        let mut repeated = base.clone();
+        for instant in times {
+            repeated.record(scan(instant, act_ref()));
+        }
+        for early in dispositions(before) {
+            repeated.refused(early, 124);
+        }
+        for instant in [at, after] {
+            for event in dispositions(instant) {
+                let mut retry = repeated.clone();
+                retry.record(event);
+                retry.replay_matches();
+            }
+        }
+    }
+}
+
+#[test]
+fn retained_tag_cannot_reuse_a_scan_from_before_container_replacement() {
+    let mut scenario = Scenario::new();
+    scenario.intake(1, false);
+    scenario.verify(tag(1), 1);
+    scenario.record(change_container(None, tag(1)));
+    let at = time(3);
+    let before = DcInstant::from_micros(at.as_micros() - 1);
+    scenario.refused(scan(before, act_ref()), 124);
+    scenario.refused(release(tag(1)), 124);
+    scenario.record(scan(at, act_ref()));
+    for early in dispositions(before) {
+        scenario.refused(early, 124);
+    }
+    let replace = |at, to_container| CustodyEvent::ChangeContainer {
+        event_id: LineageEventId::mint(101),
+        unit: RemainsUnitId::mint(1),
+        from_container: Some(9),
+        to_container,
+        expected_tag: tag(1),
+        new_tag: tag(1),
+        act_ref: act_ref(),
+        at,
+    };
+    scenario.refused(replace(before, 10), 120);
+    let mut retry = scenario.clone();
+    retry.record(replace(at, 10));
+    retry.refused(release(tag(1)), 124);
+    for change in [replace(time(4), 10), replace(at, 11)] {
+        let mut other = scenario.clone();
+        other.record(change);
+        assert_ne!(retry.state.state_digest(), other.state.state_digest());
+    }
+    retry.record(scan(at, act_ref()));
+    for event in dispositions(at) {
+        let mut completed = retry.clone();
+        completed.record(event);
+        completed.replay_matches();
+    }
 }
 
 #[test]

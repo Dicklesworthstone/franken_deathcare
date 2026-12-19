@@ -2532,7 +2532,7 @@ fn step_neg_refusal_123(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     }
 }
 
-/// `124 DispositionPreconditionIndeterminate` (exit 3): releasing persisted unit2 without stage-2 identity.
+/// `124 DispositionPreconditionIndeterminate` (exit 3): missing and future stage-2 evidence.
 fn step_neg_refusal_124(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
     let reg_rel = parse_flag(args, "--registers")
         .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
@@ -2544,24 +2544,76 @@ fn step_neg_refusal_124(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
+    let Some(unit_id) = json_u64(&reg_doc, "unit2_id") else {
+        return catalog_refusal_json(248, "missing persisted unit2 id", &[]);
+    };
+    let u2 = RemainsUnitId::mint(unit_id);
+    let Some(unit) = proj.units.get(&u2) else {
         return catalog_refusal_json(248, "persisted unit2 missing", &[]);
     };
-    let mut rsink = NoopRegisterTraceSink;
-    let rel = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+    let Some(destination_digest) = unit.destination_digest else {
+        return unexpected_refusal(124, "missing persisted destination");
+    };
+    let tag = unit.tag;
+    let before = DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR);
+    let scanned = DcInstant::from_micros(before.as_micros() + 1);
+    let release = |at| CustodyEvent::ReleaseToDisposition {
         unit: u2,
-        tag: u2_proj.tag,
+        tag,
         to_role: sim_role("crematory_operator"),
-        destination_digest: u2_proj.destination_digest.unwrap_or(Digest32::blake3(b"d")),
+        destination_digest,
         holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
         release_act_ref: sim_digest(b"wp13-rel-124", seed, 2),
-        at: DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR),
-    });
-    match proj.apply_payload(&rel, &mut rsink) {
-        Err(err) if err.code() == 124 => register_refusal_json(&err, &[]),
-        other => unexpected_refusal(124, &format!("{other:?}")),
+        at,
+    };
+    let Some(missing) = unchanged_custody_refusal(&mut proj, release(before), 124) else {
+        return unexpected_refusal(124, "release without a scan");
+    };
+    let scan = CustodyEvent::RecordStage2Identity {
+        unit: u2,
+        tag,
+        act_ref: sim_digest(b"wp13-s2-124", seed, unit_id),
+        at: scanned,
+    };
+    if replay_custody_event(&mut proj, scan).is_err() {
+        return unexpected_refusal(124, "stage-2 setup failed");
     }
+    let Some(early) = unchanged_custody_refusal(&mut proj, release(before), 124) else {
+        return unexpected_refusal(124, "release before the recorded scan");
+    };
+    let inter = CustodyEvent::InterUnit {
+        unit: u2,
+        space: SpaceId::new(SiteId::mint(WP13_SITE_ID), SectionId::mint(1), 101),
+        tag,
+        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+        release_act_ref: sim_digest(b"wp13-inter-124", seed, unit_id),
+        at: before,
+    };
+    let Some(burial) = unchanged_custody_refusal(&mut proj, inter, 124) else {
+        return unexpected_refusal(124, "interment before the recorded scan");
+    };
+    let retried = replay_custody_event(&mut proj, release(scanned)).is_ok()
+        && matches!(
+            proj.units.get(&u2).map(|u| &u.custody),
+            Some(CustodyState::Released { destination_digest: d, .. }) if *d == destination_digest
+        );
+    if !retried {
+        return unexpected_refusal(124, "release at the scan instant failed");
+    }
+    register_refusal_json(
+        &missing,
+        &[
+            (
+                "early_release_code",
+                JsonFieldVal::U64(u64::from(early.code())),
+            ),
+            (
+                "early_interment_code",
+                JsonFieldVal::U64(u64::from(burial.code())),
+            ),
+            ("released_at_scan", JsonFieldVal::Bool(retried)),
+        ],
+    )
 }
 
 /// `125 DispositionMethodNotLawful` (exit 3): non-overridable lawful-disposition interlock.
@@ -4431,6 +4483,21 @@ mod tests {
         assert_eq!(json_u64(&handoff, "case_links_count"), Some(1));
         assert!(tmp.join("wp13/bd050-custody.json").is_file());
         assert!(tmp.join("wp13/give-leg-signed.json").is_file());
+
+        let (c124, out124, err124) = execute_wp13_subcommand_in_sandbox(
+            &["neg-refusal-124".to_owned()],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c124, 3, "124 identity check failed: {out124} {err124}");
+        let checks = parse_json(out124.trim()).expect("WP-13 stage-2 checks");
+        assert_eq!(json_str(&checks, "refusal_code"), Some("FDCARE-REF-124"));
+        assert_eq!(json_u64(&checks, "early_release_code"), Some(124));
+        assert_eq!(json_u64(&checks, "early_interment_code"), Some(124));
+        assert_eq!(json_bool(&checks, "released_at_scan"), Some(true));
 
         let (c128, out128, err128) = execute_wp13_subcommand_in_sandbox(
             &["neg-refusal-128".to_owned()],

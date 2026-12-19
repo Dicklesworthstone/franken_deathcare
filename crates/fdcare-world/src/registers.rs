@@ -1568,11 +1568,29 @@ pub struct ProjectedRemainsUnit {
     pub origin_event: LineageEventId,
     pub container_id: Option<u64>,
     pub destination_digest: Option<Digest32>,
+    /// Current-container scan indicator for reads. Disposition also checks its time.
     pub stage2_verified: bool,
+    container_changed_at: Option<DcInstant>,
+    /// Earliest qualifying scan for this container and its opaque act reference.
+    stage2_evidence: Option<(DcInstant, Digest32)>,
     pub custody: CustodyState,
     pub observation_count: u64,
     pub observation_mismatches: u64,
     pub authorization_count: u64,
+}
+
+impl ProjectedRemainsUnit {
+    fn require_stage2_at(&self, at: DcInstant) -> Result<(), RegisterRefusal> {
+        let reason = match self.stage2_evidence {
+            Some((scan, _)) if self.stage2_verified && scan <= at => return Ok(()),
+            Some(_) if self.stage2_verified => "stage-2 verification is later than disposition",
+            _ => "stage-2 identity verification not recorded",
+        };
+        Err(RegisterRefusal::DispositionPreconditionIndeterminate {
+            unit: self.unit,
+            detail: format!("{reason} for {}", self.unit),
+        })
+    }
 }
 
 /// Right-to-control objection history, keyed by the standalone objection subject.
@@ -2355,6 +2373,8 @@ impl WorldRegisterProjection {
                             destination_digest: Some(child.destination_digest),
                             // Identity verification binds the input unit and tag, not a new child.
                             stage2_verified: false,
+                            container_changed_at: None,
+                            stage2_evidence: None,
                             custody: CustodyState::InCustody {
                                 holder: holder.clone(),
                                 location,
@@ -2468,6 +2488,8 @@ impl WorldRegisterProjection {
                             container_id: None,
                             destination_digest: inherited.or(out_spec.destination_digest),
                             stage2_verified: false,
+                            container_changed_at: None,
+                            stage2_evidence: None,
                             custody: CustodyState::InCustody {
                                 holder: holder.clone(),
                                 location,
@@ -2558,6 +2580,8 @@ impl WorldRegisterProjection {
                         container_id: None,
                         destination_digest,
                         stage2_verified: false,
+                        container_changed_at: None,
+                        stage2_evidence: None,
                         custody: CustodyState::InCustody {
                             holder,
                             location,
@@ -2616,6 +2640,7 @@ impl WorldRegisterProjection {
                 to_container,
                 expected_tag,
                 new_tag,
+                at,
                 ..
             } => {
                 if !self.lineage_events_seen.insert(*event_id) {
@@ -2648,12 +2673,22 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
+                if u.container_changed_at.is_some_and(|changed| *at < changed) {
+                    return Err(RegisterRefusal::CustodyConservation {
+                        cell: RegisterCellKind::Custody,
+                        detail: format!(
+                            "container change precedes the current container on {unit}"
+                        ),
+                    });
+                }
                 let u_mut = self.units.get_mut(unit).expect("checked");
                 u_mut.container_id = Some(*to_container);
+                u_mut.container_changed_at = Some(*at);
                 u_mut.tag = *new_tag;
                 // The prior scan attested the old container/tag. A later irreversible
                 // disposition must verify the replacement at the unit again.
                 u_mut.stage2_verified = false;
+                u_mut.stage2_evidence = None;
                 Ok("custody_container_changed")
             }
             CustodyEvent::RecordGiveLeg {
@@ -2863,8 +2898,13 @@ impl WorldRegisterProjection {
                 };
                 Ok("custody_storage_moved")
             }
-            CustodyEvent::RecordStage2Identity { unit, tag, .. } => {
-                let u = self.ensure_unit_actionable_custody(*unit)?.clone();
+            CustodyEvent::RecordStage2Identity {
+                unit,
+                tag,
+                act_ref,
+                at,
+            } => {
+                let u = self.ensure_unit_actionable_custody(*unit)?;
                 if u.tag != *tag {
                     return Err(RegisterRefusal::IdentityChainBroken {
                         detail: format!(
@@ -2878,7 +2918,23 @@ impl WorldRegisterProjection {
                         discrepancy_id: disc,
                     });
                 }
-                self.units.get_mut(unit).expect("checked").stage2_verified = true;
+                if u.container_changed_at.is_some_and(|changed| *at < changed) {
+                    return Err(RegisterRefusal::DispositionPreconditionIndeterminate {
+                        unit: *unit,
+                        detail: format!("stage-2 scan predates the current container on {unit}"),
+                    });
+                }
+                // A later repeat cannot invalidate an earlier qualifying scan.
+                // Equal timestamps retain the first witness in replay order.
+                let Some(current) = self.units.get_mut(unit) else {
+                    return Err(RegisterRefusal::LineageIncomplete {
+                        detail: format!("stage-2 scan cites unknown unit {unit}"),
+                    });
+                };
+                if current.stage2_evidence.is_none_or(|(scan, _)| *at < scan) {
+                    current.stage2_evidence = Some((*at, *act_ref));
+                }
+                current.stage2_verified = true;
                 Ok("custody_stage2_identity_verified")
             }
             CustodyEvent::OpenObjection {
@@ -3179,14 +3235,7 @@ impl WorldRegisterProjection {
                     });
                 }
                 self.check_irreversible_holds(&u, *at)?;
-                if !u.stage2_verified {
-                    return Err(RegisterRefusal::DispositionPreconditionIndeterminate {
-                        unit: *unit,
-                        detail: format!(
-                            "stage-2 identity verification not recorded for {unit}"
-                        ),
-                    });
-                }
+                u.require_stage2_at(*at)?;
                 if let Some(expected_dest) = u.destination_digest
                     && expected_dest != *destination_digest
                 {
@@ -3229,14 +3278,7 @@ impl WorldRegisterProjection {
                     });
                 }
                 self.check_irreversible_holds(&u, *at)?;
-                if !u.stage2_verified {
-                    return Err(RegisterRefusal::DispositionPreconditionIndeterminate {
-                        unit: *unit,
-                        detail: format!(
-                            "stage-2 identity verification not recorded before interment of {unit}"
-                        ),
-                    });
-                }
+                u.require_stage2_at(*at)?;
                 Self::check_holding_clock(*unit, ambient_since, *at, *holding_limit_hours)?;
                 self.units.get_mut(unit).expect("checked").custody =
                     CustodyState::Interred { space: *space };
@@ -3340,6 +3382,8 @@ impl WorldRegisterProjection {
                 container_id: None,
                 destination_digest,
                 stage2_verified: false,
+                container_changed_at: None,
+                stage2_evidence: None,
                 custody: CustodyState::InCustody {
                     holder,
                     location,
@@ -3907,7 +3951,23 @@ impl WorldRegisterProjection {
             h.update(&[u.form as u8]);
             h.update(u.tag.as_digest().as_bytes());
             h.update(&u.origin_event.as_u64().to_le_bytes());
-            h.update(&[u8::from(u.stage2_verified)]);
+            // Extend the old indicator byte with presence bits. Units without
+            // a scan or container change retain their original encoding.
+            let identity = u8::from(u.stage2_verified)
+                | (u8::from(u.stage2_evidence.is_some()) << 1)
+                | (u8::from(u.container_changed_at.is_some()) << 2)
+                | (u8::from(u.container_id.is_some()) << 3);
+            h.update(&[identity]);
+            if let Some((at, act)) = u.stage2_evidence {
+                h.update(&at.as_micros().to_le_bytes());
+                h.update(act.as_bytes());
+            }
+            if let Some(at) = u.container_changed_at {
+                h.update(&at.as_micros().to_le_bytes());
+            }
+            if let Some(id) = u.container_id {
+                h.update(&id.to_le_bytes());
+            }
             h.update(&u.observation_count.to_le_bytes());
             h.update(&u.observation_mismatches.to_le_bytes());
             h.update(&u.authorization_count.to_le_bytes());
