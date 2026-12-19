@@ -310,10 +310,10 @@ const LAW_VALUE_FLAGS: [&str; 6] = [
 ];
 /// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
 /// and the source-status, capacity, atlas, demand and rights reads (BD-059/BD-228/BD-306/BD-307).
-const READ_VALUE_FLAGS: [&str; 18] = [
+const READ_VALUE_FLAGS: [&str; 19] = [
     "--site", "--from", "--to", "--card", "--class", "--state", "--attr", "--access",
     "--geo", "--since", "--artifact", "--sink", "--kind", "--basis", "--domain",
-    "--attribute", "--matrix", "--out",
+    "--attribute", "--matrix", "--out", "--protected-after",
 ];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [

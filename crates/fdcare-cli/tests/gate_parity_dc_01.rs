@@ -169,6 +169,70 @@ fn check_artifacts_against_dir(
 }
 
 #[test]
+fn bash_completion_matches_every_active_verb_and_alias() {
+    let verbs = VerbRegistry::embedded_m0();
+    let script = parity_goldens_dir(&repo_root()).join("completions.bash");
+    assert_eq!(
+        fs::read_to_string(&script).unwrap(),
+        verbs.render_completions_bash()
+    );
+    let mut expected = BTreeMap::new();
+    for row in verbs.active_rows() {
+        for path in std::iter::once(&row.name).chain(&row.aliases) {
+            expected.insert(format!("{path} -"), row.all_valid_flags());
+        }
+    }
+    for (query, word) in [
+        ("ops capacity sh", "show"),
+        ("case show C-1-2 --prot", "--protected-after"),
+        (
+            "ops capacity show --class cooler-bay --prot",
+            "--protected-after",
+        ),
+        ("robot-docs gui", "guide"),
+        ("completions ba", "bash"),
+    ] {
+        expected.insert(query.to_owned(), BTreeSet::from([word.to_owned()]));
+    }
+    expected.insert("ops snapshotter --prot".to_owned(), BTreeSet::new());
+    // Exercise the generated patterns in Bash. A string search also accepts unreachable
+    // cases such as a three-word command dispatched on just its first two words.
+    let output = Command::new("bash")
+        .env_clear()
+        .args([
+            "--noprofile",
+            "--norc",
+            "-c",
+            r#"
+            source "$1" || exit 1
+            shift
+            for query in "$@"; do
+                read -r -a COMP_WORDS <<< "fdcare $query"
+                COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+                _fdcare_completions || exit 2
+                printf '%s\n' "${COMPREPLY[*]}"
+            done
+        "#,
+            "fdcare-completion-test",
+        ])
+        .arg(&script)
+        .args(expected.keys())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), expected.len());
+    for ((query, words), line) in expected.iter().zip(stdout.lines()) {
+        let actual: BTreeSet<_> = line.split_whitespace().map(str::to_owned).collect();
+        assert_eq!(&actual, words, "fdcare {query}");
+    }
+}
+
+#[test]
 fn gate_parity_dc_01_goldens_bijection_determinism_and_no_mcp_crate_at_m0() {
     let root = repo_root();
     let lp = log_path();

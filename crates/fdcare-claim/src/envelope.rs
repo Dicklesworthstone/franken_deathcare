@@ -4557,13 +4557,14 @@ impl EnvelopeBuilder {
 
     /// Build a validated, byte-capped (`<= 32,768 B`) [`Envelope`].
     pub fn build(self) -> Result<Envelope, EnvelopeError> {
-        self.build_page_from_offsets(0, 0)
+        self.build_page_from_offsets(0, 0, None)
     }
 
     fn build_page_from_offsets(
         mut self,
         hold_offset: usize,
         deadline_offset: usize,
+        cursor_scope: Option<&str>,
     ) -> Result<Envelope, EnvelopeError> {
         if self.verb.trim().is_empty() {
             return Err(EnvelopeError::contract_violation(
@@ -4635,7 +4636,7 @@ impl EnvelopeBuilder {
                 let next_hold_off = hold_offset + keep_holds;
                 let next_dl_off = deadline_offset + keep_deadlines;
                 let cursor = encode_protected_cursor(
-                    &self.verb,
+                    cursor_scope.unwrap_or(&self.verb),
                     next_hold_off,
                     next_dl_off,
                     self.holds.len(),
@@ -4731,6 +4732,12 @@ impl EnvelopeBuilder {
 
             let wire_len = env.to_canonical_json().len();
             if wire_len <= MAX_ENVELOPE_BYTES {
+                if protected_omitted && keep_holds == 0 && keep_deadlines == 0 {
+                    return Err(EnvelopeError::contract_violation(
+                        "page.protected",
+                        "no protected item fits alongside its required continuation",
+                    ));
+                }
                 return Ok(env);
             }
 
@@ -4787,12 +4794,48 @@ impl EnvelopeBuilder {
 #[derive(Clone, Debug)]
 pub struct ProtectedPager {
     template: EnvelopeBuilder,
+    cursor_scope: Option<String>,
 }
 
 impl ProtectedPager {
     #[must_use]
     pub fn new(template: EnvelopeBuilder) -> Self {
-        Self { template }
+        Self {
+            template,
+            cursor_scope: None,
+        }
+    }
+
+    /// Bind continuation offsets to the selected world, register heads, arguments
+    /// and ordered protected items. The read clock may advance between invocations
+    /// until a deadline changes state. A cursor never substitutes for re-reading
+    /// the underlying authenticated snapshot.
+    #[must_use]
+    pub fn for_snapshot(mut template: EnvelopeBuilder, world_data: Digest32) -> Self {
+        template.holds.sort_by(HoldItem::urgency_cmp);
+        template.deadlines.sort_by(DeadlineItem::urgency_cmp);
+        let mut context = String::from("fdcare:protected-snapshot:v1\0");
+        context.push_str(&world_data.to_hex());
+        push_json_str(&mut context, &template.verb);
+        if let Some(world) = &template.world {
+            world.encode_json(&mut context);
+        }
+        for arg in &template.continuation_base_argv {
+            push_json_str(&mut context, arg);
+        }
+        for head in &template.anchor.heads {
+            head.encode_json(&mut context);
+        }
+        for hold in &template.holds {
+            hold.encode_json(&mut context);
+        }
+        for deadline in &template.deadlines {
+            deadline.encode_json(&mut context);
+        }
+        Self {
+            template,
+            cursor_scope: Some(Digest32::blake3(context.as_bytes()).to_hex()),
+        }
     }
 
     /// Emit the initial page (`cursor = None`) or a continuation page (`cursor = Some(token)`
@@ -4802,14 +4845,14 @@ impl ProtectedPager {
             None => (0usize, 0usize),
             Some(tok) => decode_protected_cursor(
                 tok,
-                &self.template.verb,
+                self.cursor_scope.as_deref().unwrap_or(&self.template.verb),
                 self.template.holds.len(),
                 self.template.deadlines.len(),
             )?,
         };
         self.template
             .clone()
-            .build_page_from_offsets(hold_off, dl_off)
+            .build_page_from_offsets(hold_off, dl_off, self.cursor_scope.as_deref())
     }
 
     /// Extract the `--protected-after` cursor token from an envelope's `page.protected.continuation`.
@@ -4869,7 +4912,12 @@ fn decode_protected_cursor(
             )
         })?;
     let expected = encode_protected_cursor(verb, h_off, d_off, total_holds, total_deadlines);
-    if token != expected || h_off > total_holds || d_off > total_deadlines {
+    if token != expected
+        || h_off > total_holds
+        || d_off > total_deadlines
+        || (h_off == 0 && d_off == 0)
+        || (h_off == total_holds && d_off == total_deadlines)
+    {
         return Err(EnvelopeError::usage(
             "protected_after",
             format!("cursor '{token}' does not match current protected snapshot"),
@@ -7150,6 +7198,104 @@ mod tests {
         assert_eq!(summary.unknown_outcomes, 1);
         assert_eq!(summary.exit, 9);
         assert_eq!(summary.resume_after, None);
+    }
+
+    #[test]
+    fn snapshot_pager_binds_selector_world_heads_and_omitted_items() {
+        let data = Digest32::blake3(b"sim bundle");
+        let template = EnvelopeBuilder::new("case show", EnvelopeStatus::Ok, 0)
+            .world(sim_world())
+            .anchor(base_anchor())
+            .continuation_base_argv(vec!["C-1-2".into(), "--json".into()])
+            .holds(
+                (0..33)
+                    .map(|i| HoldItem {
+                        id: format!("D-{i:02}"),
+                        kind: HoldKind::IdentityDiscrepancy,
+                        predicate: "identity_mismatch".into(),
+                        clears_on: "DiscrepancyClosed".into(),
+                    })
+                    .collect(),
+            )
+            .deadlines(
+                (0..33)
+                    .map(|i| DeadlineItem {
+                        subject: format!("U-{i:02}"),
+                        kind: "CustodyCountersignature".into(),
+                        due: DcInstant::from_secs(1_796_000_000 + i).unwrap(),
+                        rule: "countersign_by".into(),
+                        state: DeadlineState::Known,
+                    })
+                    .collect(),
+            )
+            .seal(DeterminismClass::Exact);
+        let pager = ProtectedPager::for_snapshot(template.clone(), data);
+        let first = pager.fetch_page(None).unwrap();
+        assert_eq!((first.holds().len(), first.deadlines().len()), (32, 32));
+        let cursor = ProtectedPager::extract_next_cursor(&first).unwrap();
+        // An advancing clock and a different source iteration order must not invalidate
+        // an unchanged projection. Rebuild the pager as a second CLI process would.
+        let mut later = template.clone();
+        later.anchor.as_of = Some("2026-11-30T00:00:01Z".into());
+        later.holds.reverse();
+        later.deadlines.reverse();
+        let last = ProtectedPager::for_snapshot(later, data)
+            .fetch_page(Some(cursor))
+            .unwrap();
+        assert_eq!(last.holds(), &template.holds[32..]);
+        assert_eq!(last.deadlines(), &template.deadlines[32..]);
+        assert!(ProtectedPager::extract_next_cursor(&last).is_none());
+
+        let rejects = |other: ProtectedPager| {
+            assert_eq!(other.fetch_page(Some(cursor)).unwrap_err().code(), 346);
+        };
+        rejects(ProtectedPager::new(template.clone()));
+        rejects(ProtectedPager::for_snapshot(
+            template.clone(),
+            Digest32::blake3(b"changed"),
+        ));
+        for change in 0..7 {
+            let mut other = template.clone();
+            match change {
+                0 => other.verb = "ops snapshot".into(),
+                1 => other.continuation_base_argv[0] = "C-1-3".into(),
+                2 => other.world.as_mut().unwrap().tenant = Some("T-SIM-02".into()),
+                3 => other.anchor.heads[0].seq += 1,
+                4 => other.holds[32].id = "D-33".into(),
+                5 => other.deadlines[32].subject = "U-33".into(),
+                _ => other.deadlines[0].state = DeadlineState::Breached,
+            }
+            rejects(ProtectedPager::for_snapshot(other, data));
+        }
+        for offset in [0, 33] {
+            let invalid = encode_protected_cursor(
+                pager.cursor_scope.as_deref().unwrap(),
+                offset,
+                offset,
+                33,
+                33,
+            );
+            assert_eq!(pager.fetch_page(Some(&invalid)).unwrap_err().code(), 346);
+        }
+    }
+
+    #[test]
+    fn protected_page_must_make_progress_or_refuse() {
+        let oversized = HoldItem {
+            kind: HoldKind::Interlock,
+            id: "IL-1".into(),
+            predicate: "p".repeat(MAX_ENVELOPE_BYTES),
+            clears_on: "Resolved".into(),
+        };
+        let err = EnvelopeBuilder::new("ops snapshot", EnvelopeStatus::Ok, 0)
+            .world(sim_world())
+            .anchor(base_anchor())
+            .holds(vec![oversized])
+            .seal(DeterminismClass::Exact)
+            .build()
+            .unwrap_err();
+        assert_eq!(err.code(), 526);
+        assert!(err.to_string().contains("no protected item fits"));
     }
 
     #[test]

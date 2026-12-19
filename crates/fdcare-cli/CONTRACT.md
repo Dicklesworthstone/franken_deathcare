@@ -399,6 +399,13 @@ custody, hold no bay and reserve nothing. Case, unit, site and bay ids are shown
 Each call appends a `custody_read_decision` line holding counts, register digests, the anchor
 reference and, for `case show`, a digest of the case reference; no case or unit label.
 
+When a JSON read omits holds or deadlines, run `page.protected.continuation` (also
+`next_actions[0].command`) until the continuation disappears. Its `--protected-after` value
+is specific to the same verb, world, tenant, selection, register heads and protected items.
+Each call reopens and verifies the partition. If a handoff becomes overdue between pages,
+the corresponding deadline changes state. A stale or malformed cursor refuses `346` and
+supplies a fresh read of the same selection. Restart the collection with that command.
+
 - `fdcare case show <case> --json` (§15.7): `data.case` is the episode (site, status, channel,
   opened, authorizing role, linked transfers); `data.custody.units` gives each remains unit's custody
   state, holder role, site, bay, environment (`Refrigerated`/`Ambient`), and whether a stage-2
@@ -418,6 +425,9 @@ reference and, for `case show`, a digest of the case reference; no case or unit 
   the case list follow. No reservation register (`FMT-RESERVATION-1`) or arrival forecast exists
   before M1, so `reservations.provisioned` is `false` and `arrivals` is `null`. A full site raises a
   `G-HOLD:<site>` interlock hold and an `ops capacity show --site <site>` next action.
+  Pending transfers appear in text and in `deadlines` with the same inclusive cutoff as
+  `case show`. The earliest pending handoff links to its case. Only holding clocks count
+  toward `clocks.running`, even when an ambient unit also awaits a countersignature.
 - `fdcare ops capacity show [--site S] [--class C] --json` (§16.12; the fix that `123` and `152`
   name): rated bays (`RegisterCoolerCapacity`), refrigerated occupancy, free bays, ambient units
   held, and `g_hold = "refuses-next"` with `FDCARE-REF-123` when the next refrigerated admission

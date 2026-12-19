@@ -136,6 +136,24 @@ fn assert_pending_transfer(
         .expect("sealed countersignature");
     assert_eq!(deadline.subject, unit_id);
     assert_eq!((deadline.due, deadline.state), (due, state));
+    let (_, snapshot) = call_at(world, epoch, &["ops", "snapshot"], 0);
+    assert!(snapshot.deadlines().contains(deadline));
+    let first = &snapshot.next_actions()[0].command;
+    assert_eq!(first.verb, "case show");
+    assert_eq!(first.argv, ["C-1-4"]); // U-104 is due at hour 39, before U-103.
+    let summary = read_command(world, epoch)
+        .args(["ops", "snapshot"])
+        .output()
+        .unwrap();
+    assert!(summary.status.success());
+    assert!(
+        std::str::from_utf8(&summary.stdout)
+            .unwrap()
+            .contains(&format!(
+                "{case}  {unit_id}  countersign by {end} ({})",
+                state.as_str()
+            ))
+    );
     let plain = read_command(world, epoch).args(args).output().unwrap();
     assert!(plain.status.success());
     let output = std::str::from_utf8(&plain.stdout).unwrap();
@@ -324,6 +342,11 @@ fn ambient_transfer_keeps_both_clocks_until_received_or_explicitly_expired() {
         assert_eq!(case.deadlines().len(), 1);
         assert_eq!(case.deadlines()[0].kind, "HoldingClock");
         assert_eq!(case.deadlines()[0].due, time(42));
+        let (_, snapshot) = call_at(&world, &now, &["ops", "snapshot"], 0);
+        assert_eq!(snapshot.deadlines().len(), 2);
+        assert_eq!(snapshot.deadlines()[0].subject, "U-104");
+        assert_eq!(snapshot.deadlines()[0].kind, "CustodyCountersignature");
+        assert_eq!(&snapshot.deadlines()[1..], case.deadlines());
         let (triage, _) = call_at(&world, &now, &["triage", "--focus", "custody"], 4);
         assert!(
             !std::str::from_utf8(&triage)
@@ -433,7 +456,18 @@ fn unknown_custody_and_reconciliation_retain_the_original_holding_deadline() {
         &["ops", "snapshot"], 0,
     );
     assert_eq!(text(obj(obj(snapshot.data(), "snapshot"), "clocks"), "running"), "1");
-    assert_eq!(snapshot.deadlines(), case.deadlines());
+    let (_, pending) = call_at(
+        &unknown,
+        &(time(41).as_micros() / 1_000_000).to_string(),
+        &["case", "show", "C-1-4"],
+        0,
+    );
+    assert_eq!(pending.deadlines().len(), 1);
+    assert_eq!(pending.deadlines()[0].subject, "U-104");
+    assert_eq!(
+        snapshot.deadlines(),
+        [pending.deadlines(), case.deadlines()].concat()
+    );
     assert_eq!(partition_bytes(&unknown.dir.join("ledger")), before);
 
     events.push(RegisterPayload::Custody(CustodyEvent::CloseDiscrepancy {
@@ -460,6 +494,191 @@ fn unknown_custody_and_reconciliation_retain_the_original_holding_deadline() {
     );
     assert_case_clock(&case, "InCustody");
     assert_eq!(partition_bytes(&reconciled.dir.join("ledger")), before);
+}
+
+/// Execute the emitted command verbatim. Even a second process without FDCARE_WORLD
+/// must select the same world and produce a verifiable JSON envelope.
+fn follow(world: &World, epoch: &str, first: &Envelope, exit: i32) -> Envelope {
+    let protected = first.page().unwrap().protected.as_ref().unwrap();
+    let cmd = &protected.continuation;
+    assert_eq!(first.next_actions()[0].command, *cmd);
+    assert_eq!(cmd.program, "fdcare");
+    assert_eq!(cmd.verb, first.verb());
+    let result = read_command(world, epoch)
+        .env_remove("FDCARE_WORLD")
+        .args(cmd.verb.split_whitespace())
+        .args(&cmd.argv)
+        .output()
+        .unwrap();
+    let stdout = std::str::from_utf8(&result.stdout).unwrap().trim();
+    assert_eq!(result.status.code(), Some(exit), "{stdout}");
+    assert!(stdout.len() <= MAX_ENVELOPE_BYTES);
+    Envelope::decode_and_verify(
+        stdout,
+        &VerifyOptions {
+            require_certificate: true,
+            ..VerifyOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn custody_pages_recover_every_hold_and_reject_changed_evidence() {
+    use fdcare_cli::envelope::ProtectedPager;
+
+    let mut history = events();
+    for id in 600..635 {
+        history.push(RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+            discrepancy_id: DiscrepancyId::mint(id),
+            kind: DiscrepancyKind::IdentityMismatch,
+            unit: RemainsUnitId::mint(102),
+            at: time(34),
+        }));
+    }
+    let world = provision_events(&history);
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let cutoff = time(39).as_micros() / 1_000_000;
+    let now = cutoff.to_string();
+    let later = (cutoff + 1).to_string();
+    let args = ["case", "show", "C-1-2"];
+    let (bytes, first) = call_at(&world, &now, &args, 0);
+    assert_eq!(bytes, call_at(&world, &now, &args, 0).0);
+    assert!(first.to_canonical_json().len() <= MAX_ENVELOPE_BYTES);
+    assert_eq!(first.holds().len(), 32);
+    assert_eq!(
+        first
+            .page()
+            .unwrap()
+            .protected
+            .as_ref()
+            .unwrap()
+            .holds_omitted,
+        4
+    );
+    let last = follow(&world, &later, &first, 0);
+    assert_eq!(last.holds().len(), 4);
+    assert!(ProtectedPager::extract_next_cursor(&last).is_none());
+    let ids = first.holds().iter().chain(last.holds()).map(|h| &h.id);
+    let expected: Vec<_> = std::iter::once(402)
+        .chain(600..635)
+        .map(|n| format!("D-{n}"))
+        .collect();
+    assert!(ids.eq(&expected));
+    let cursor = ProtectedPager::extract_next_cursor(&first).unwrap();
+    for (target, token) in [("C-1-3", cursor), ("C-1-2", "untrusted-token-do-not-echo")] {
+        let (out, bad) = call_at(
+            &world,
+            &now,
+            &["case", "show", target, "--protected-after", token],
+            2,
+        );
+        let (verb, argv, _) = refusal(&bad, 346);
+        assert_eq!(verb, "case show");
+        assert_eq!(argv, [target, "--world", WORLD, "--json"]);
+        assert!(!std::str::from_utf8(&out).unwrap().contains(token));
+    }
+    let (_, snapshot) = call_at(&world, &now, &["ops", "snapshot"], 0);
+    assert_eq!(snapshot.deadlines()[0].state, DeadlineState::Known);
+    let tail = follow(&world, &now, &snapshot, 0);
+    assert_eq!(snapshot.holds().len() + tail.holds().len(), 38);
+    assert!(tail.deadlines().is_empty());
+    // U-104 changes state one second later. Counts and ledger heads are unchanged.
+    assert_eq!(
+        refusal(&follow(&world, &later, &snapshot, 2), 346).0,
+        "ops snapshot"
+    );
+    // Replacing just the last omitted discrepancy also invalidates the cursor.
+    let Some(RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy { discrepancy_id, .. })) =
+        history.last_mut()
+    else {
+        panic!("last event is the omitted discrepancy")
+    };
+    *discrepancy_id = DiscrepancyId::mint(635);
+    let changed = provision_events(&history);
+    assert_eq!(
+        refusal(&follow(&changed, &now, &first, 2), 346).0,
+        "case show"
+    );
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+}
+
+#[test]
+fn capacity_continuation_retains_the_normalized_class_filter() {
+    let mut history = Vec::new();
+    for ordinal in 1..=33_u8 {
+        let n = u64::from(ordinal);
+        let site = SiteId::mint(n);
+        let provider_case = ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(n));
+        let decedent = TenantDecedentKey::derive_from_salt_and_nonce(&[0x49; 32], &[ordinal; 32]);
+        history.push(RegisterPayload::Custody(
+            CustodyEvent::RegisterCoolerCapacity {
+                site,
+                rated_bays: 1,
+                at: time(0),
+            },
+        ));
+        history.push(RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case,
+            site,
+            decedent,
+            channel: CaseChannel::AtNeed,
+            authorizing_role: RoleId::mint("authorizing_agent").unwrap(),
+            opened_at: time(0),
+        }));
+        history.push(RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+            event_id: LineageEventId::mint(n),
+            unit: RemainsUnitId::mint(n),
+            provider_case,
+            decedent,
+            form: RemainsForm::Part,
+            tag: TagDigest::from_digest(Digest32::blake3(&n.to_le_bytes())),
+            location: CustodyLocation {
+                site,
+                bay: ResourceId::mint(n),
+                refrigerated: true,
+            },
+            holder: RoleId::mint("licensed_director").unwrap(),
+            destination_digest: Some(Digest32::blake3(b"capacity-recipient")),
+            stage1_act_ref: Digest32::blake3(&[ordinal]),
+            at: time(0),
+        }));
+    }
+    let world = provision_events(&history);
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let now = (time(1).as_micros() / 1_000_000).to_string();
+    let (_, first) = call_at(
+        &world,
+        &now,
+        &["ops", "capacity", "show", "--class", "Cooler-Bay"],
+        0,
+    );
+    assert_eq!(first.holds().len(), 32);
+    let tail = follow(&world, &now, &first, 0);
+    assert_eq!(
+        text(obj(tail.data(), "capacity"), "class_filter"),
+        "cooler-bay"
+    );
+    assert_eq!(tail.holds().len(), 1);
+    let mut expected: Vec<_> = (1..=33).map(|id| format!("G-HOLD:S-{id}")).collect();
+    expected.sort();
+    assert!(
+        first
+            .holds()
+            .iter()
+            .chain(tail.holds())
+            .map(|h| &h.id)
+            .eq(&expected)
+    );
+    let token = fdcare_cli::envelope::ProtectedPager::extract_next_cursor(&first).unwrap();
+    let (_, omitted) = call_at(
+        &world,
+        &now,
+        &["ops", "capacity", "show", "--protected-after", token],
+        2,
+    );
+    assert_eq!(refusal(&omitted, 346).0, "ops capacity show");
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
 }
 
 fn dense_events() -> Vec<RegisterPayload> {

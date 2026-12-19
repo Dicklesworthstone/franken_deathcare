@@ -28,7 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use fdcare_claim::envelope::{
-    DeadlineItem, DeadlineState, HoldItem, HoldKind, format_dc_instant_rfc3339 as instant,
+    DeadlineItem, DeadlineState, HoldItem, HoldKind, ProtectedPager,
+    format_dc_instant_rfc3339 as instant,
 };
 use fdcare_cli::verbs::{damerau_levenshtein, fdcare_cmd};
 use fdcare_core::ids::{SiteId, WorldRef};
@@ -241,11 +242,48 @@ fn envelope(row: &VerbRow, reg: &Registers) -> EnvelopeBuilder {
         })
 }
 
-fn seal(builder: EnvelopeBuilder) -> Result<String, Refuse> {
-    let envelope = builder
-        .seal(DeterminismClass::Exact)
-        .build()
-        .map_err(|e| Refuse::new(e.code(), e.to_string()))?;
+fn seal(
+    builder: EnvelopeBuilder,
+    row: &VerbRow,
+    parsed: &ParsedArgs,
+    mut argv: Vec<String>,
+) -> Result<String, Refuse> {
+    let cursor = parsed
+        .read_options
+        .get("--protected-after")
+        .map(String::as_str);
+    let bound = parsed
+        .bound_world
+        .as_ref()
+        .ok_or_else(|| Refuse::new(345, "world required"))?;
+    argv.extend([
+        "--world".to_owned(),
+        parsed.world_id.clone(),
+        "--json".to_owned(),
+    ]);
+    let restart = || {
+        Refuse::new(
+            346,
+            "invalid or stale protected continuation, restart the JSON read",
+        )
+        .fix(fdcare_cmd(&row.name, argv.clone()))
+    };
+    if cursor.is_some_and(|token| !parsed.json_mode || token.len() > 128 || !token.is_ascii()) {
+        return Err(restart());
+    }
+    let pager = ProtectedPager::for_snapshot(
+        builder
+            .continuation_base_argv(argv.clone())
+            .seal(DeterminismClass::Exact),
+        *bound.descriptor().data_hash(),
+    );
+    let envelope = pager.fetch_page(cursor).map_err(|err| {
+        if err.code() == 346 {
+            restart()
+        } else {
+            Refuse::new(err.code(), err.to_string())
+        }
+    })?;
     Ok(format!("{}\n", envelope.to_canonical_json()))
 }
 
@@ -802,6 +840,9 @@ fn case_show(
                 why: "read the cooler capacity of the case's site".to_owned(),
                 requires: "none".to_owned(),
             }),
+        row,
+        parsed,
+        vec![label],
     )?;
     Ok(Done {
         json,
@@ -862,12 +903,31 @@ fn ops_snapshot(
         .hwm(CellId::OperationJournal)
         .map(|(seq, _)| seq);
     let (clocks, running) = clocks_digest(proj);
+    let mut deadlines = holding_clock_deadlines(proj.units.values());
+    let mut transfers = Vec::new();
     let capacities = site_capacities(proj);
     let sites: Vec<&SiteCapacity> = capacities.values().collect();
     let full: Vec<&SiteCapacity> = sites.iter().copied().filter(|c| c.at_capacity()).collect();
     let mut by_state: BTreeMap<&str, usize> = BTreeMap::new();
     for unit in proj.units.values() {
         *by_state.entry(custody_parts(&unit.custody).0).or_insert(0) += 1;
+        if let Some((_, deadline)) = countersignature(unit, reg.observed_at) {
+            transfers.push((unit.provider_case, deadline));
+        }
+    }
+    transfers.sort_by(|a, b| a.1.urgency_cmp(&b.1));
+    let mut transfer_text = String::new();
+    let earliest = transfers.first().map(|(case, _)| case_label(*case));
+    for (case, deadline) in transfers {
+        let _ = writeln!(
+            transfer_text,
+            "{}  {}  countersign by {} ({})",
+            case_label(case),
+            deadline.subject,
+            instant(deadline.due),
+            deadline.state.as_str(),
+        );
+        deadlines.push(deadline);
     }
     let refrigerated: u32 = sites.iter().map(|c| c.refrigerated).sum();
     let ambient: u32 = sites.iter().map(|c| c.ambient).sum();
@@ -953,8 +1013,15 @@ fn ops_snapshot(
                 .chain(sites.iter().filter_map(|c| c.hold()))
                 .collect(),
         )
-        .deadlines(holding_clock_deadlines(proj.units.values()));
+        .deadlines(deadlines);
     builder = no_rated_capacity_warning(builder, &sites);
+    if let Some(case) = earliest {
+        builder = builder.add_next_action(NextAction {
+            command: fdcare_cmd("case show", vec![case]),
+            why: "inspect the earliest pending handoff and its accountable holder".to_owned(),
+            requires: "none".to_owned(),
+        });
+    }
     if full.is_empty() {
         builder = builder.add_next_action(NextAction {
             command: fdcare_cmd("ops capacity show", Vec::new()),
@@ -973,7 +1040,7 @@ fn ops_snapshot(
             requires: "none".to_owned(),
         });
     }
-    let json = seal(builder)?;
+    let json = seal(builder, row, parsed, Vec::new())?;
     let version_text = version.map_or_else(|| "none".to_owned(), |v| v.to_string());
     let mut text = format!(
         "snapshot version {version_text} ({})  anchor {}\nstate {}\ncases {}  units {}  running holding clocks {running}\n",
@@ -983,6 +1050,7 @@ fn ops_snapshot(
         proj.cases.len(),
         proj.units.len(),
     );
+    text.push_str(&transfer_text);
     for c in &sites {
         let _ = writeln!(
             text,
@@ -1141,7 +1209,14 @@ fn capacity_show(
             requires: "none".to_owned(),
         });
     builder = no_rated_capacity_warning(builder, &shown);
-    let json = seal(builder)?;
+    let mut argv = Vec::new();
+    if let Some(site) = site {
+        argv.extend(["--site".to_owned(), site_label(site)]);
+    }
+    if let Some(class) = class {
+        argv.extend(["--class".to_owned(), class.to_owned()]);
+    }
+    let json = seal(builder, row, parsed, argv)?;
     Ok(Done {
         json,
         text,

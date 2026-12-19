@@ -69,6 +69,11 @@
   `StreamItem`, `StreamSummary`, `BatchExecutor`, `exit_severity_rank`, `combine_stream_exit`, `VerifyOptions`,
   `run_fmt_env_1_decoder_fuzz` (`fuzz:fmt-env-1`), enforcing `INV-ENV-1..4`, `G-ENV-1` (`237`), `G-NAKED` (`494`),
   tamper verification (`235`), summary-vs-body verification (`238`), and 32,768-byte / 32-item protected-list caps.
+  `ProtectedPager::for_snapshot` binds offsets to the selected world and data bundle, tenant, verb,
+  normalized arguments, anchor heads and ordered holds and deadlines. A later read can advance
+  `as_of` while these inputs are unchanged. Changed inputs or invalid offsets refuse `346`.
+  If no protected item fits alongside a required continuation the builder refuses `526` to avoid
+  returning the same page indefinitely. The cursor grants no access to the underlying records.
 - **Determinism class:** `BitwisePortable` pure kernel functions (INV-P5).
 
 ## Invariants and Guards

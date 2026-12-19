@@ -1059,36 +1059,19 @@ impl VerbRegistry {
     pub fn render_completions_bash(&self) -> String {
         let active = self.active_rows();
         let mut top_words = BTreeSet::new();
-        let mut sub_map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut verb_flags: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut sub_map: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut verb_flags: BTreeMap<&str, Vec<String>> = BTreeMap::new();
 
         for row in &active {
-            let toks = row.name_tokens();
-            if let Some(first) = toks.first() {
-                top_words.insert((*first).to_owned());
-                if toks.len() >= 2 {
-                    sub_map
-                        .entry((*first).to_owned())
-                        .or_default()
-                        .insert(toks[1].to_owned());
+            for path in std::iter::once(&row.name).chain(&row.aliases) {
+                let mut prefix = path.as_str();
+                while let Some((parent, child)) = prefix.rsplit_once(' ') {
+                    sub_map.entry(parent).or_default().insert(child);
+                    prefix = parent;
                 }
+                top_words.insert(prefix);
+                verb_flags.insert(path, row.all_valid_flags().into_iter().collect());
             }
-            for alias in &row.aliases {
-                let atoks: Vec<&str> = alias.split_whitespace().collect();
-                if let Some(first) = atoks.first() {
-                    top_words.insert((*first).to_owned());
-                    if atoks.len() >= 2 {
-                        sub_map
-                            .entry((*first).to_owned())
-                            .or_default()
-                            .insert(atoks[1].to_owned());
-                    }
-                }
-            }
-            verb_flags.insert(
-                row.name.clone(),
-                row.all_valid_flags().into_iter().collect(),
-            );
         }
 
         let top_list = top_words.into_iter().collect::<Vec<_>>().join(" ");
@@ -1104,37 +1087,33 @@ impl VerbRegistry {
         ));
         out.push_str("# Do not hand-edit; GATE-PARITY-DC-01 verifies zero drift.\n\n");
         out.push_str("_fdcare_completions() {\n");
-        out.push_str("  local cur prev cmd sub\n");
+        out.push_str("  local cur prefix IFS=$' \\t\\n'\n");
         out.push_str("  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n");
-        out.push_str("  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n");
-        out.push_str("  cmd=\"${COMP_WORDS[1]}\"\n");
-        out.push_str("  sub=\"${COMP_WORDS[2]}\"\n\n");
+        out.push_str("  prefix=\"${COMP_WORDS[*]:1:COMP_CWORD-1}\"\n\n");
         out.push_str(&format!(
             "  if [[ $COMP_CWORD -eq 1 ]]; then\n    COMPREPLY=( $(compgen -W \"{top_list} {global_list}\" -- \"$cur\") )\n    return 0\n  fi\n\n"
         ));
-        out.push_str("  case \"$cmd\" in\n");
+        // Resolve complete parent paths, then match a whole verb followed by a word
+        // boundary. A case selector or a preceding flag must not hide the verb.
+        out.push_str("  case \"$prefix\" in\n");
         out.push_str(&format!(
-            "    robot-docs)\n      if [[ $COMP_CWORD -eq 2 ]]; then\n        COMPREPLY=( $(compgen -W \"{topics_list}\" -- \"$cur\") )\n        return 0\n      fi\n      ;;\n"
+            "    robot-docs)\n      if [[ $cur != -* ]]; then\n        COMPREPLY=( $(compgen -W \"{topics_list}\" -- \"$cur\") )\n        return 0\n      fi\n      ;;\n"
         ));
         out.push_str(&format!(
-            "    completions)\n      if [[ $COMP_CWORD -eq 2 ]]; then\n        COMPREPLY=( $(compgen -W \"{shells_list}\" -- \"$cur\") )\n        return 0\n      fi\n      ;;\n"
+            "    completions)\n      if [[ $cur != -* ]]; then\n        COMPREPLY=( $(compgen -W \"{shells_list}\" -- \"$cur\") )\n        return 0\n      fi\n      ;;\n"
         ));
         for (parent, subs) in &sub_map {
-            let sub_str = subs.iter().cloned().collect::<Vec<_>>().join(" ");
+            let sub_str = subs.iter().copied().collect::<Vec<_>>().join(" ");
             out.push_str(&format!(
-                "    {parent})\n      if [[ $COMP_CWORD -eq 2 ]]; then\n        COMPREPLY=( $(compgen -W \"{sub_str}\" -- \"$cur\") )\n        return 0\n      fi\n      ;;\n"
+                "    \"{parent}\")\n      COMPREPLY=( $(compgen -W \"{sub_str}\" -- \"$cur\") )\n      return 0\n      ;;\n"
             ));
         }
         out.push_str("  esac\n\n");
-        out.push_str("  case \"$cmd $sub\" in\n");
-        for (vname, flags) in &verb_flags {
-            let pat = if vname.contains(' ') {
-                vname.clone()
-            } else {
-                format!("{vname} *")
-            };
+        out.push_str("  case \"$prefix \" in\n");
+        // Longer paths precede their ancestors in reverse lexical order.
+        for (vname, flags) in verb_flags.iter().rev() {
             out.push_str(&format!(
-                "    \"{pat}\")\n      COMPREPLY=( $(compgen -W \"{}\" -- \"$cur\") )\n      return 0\n      ;;\n",
+                "    \"{vname} \"*)\n      COMPREPLY=( $(compgen -W \"{}\" -- \"$cur\") )\n      return 0\n      ;;\n",
                 flags.join(" ")
             ));
         }
