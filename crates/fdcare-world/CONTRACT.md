@@ -405,6 +405,20 @@
   The custody digest binds the lineage event IDs consumed by direct links and
   container replacements as well as unit origins. Rebuild affected projections
   from their original ledger events before comparing digests across versions.
+  Every intake, return, division, transformation and reunion records the new unit's
+  `origin_at` separately from ambient exposure. An identity scan (124) or container
+  replacement (120) cannot predate the unit or its current container. A derivation
+  requires every input's current container to exist by the event instant (754).
+  A direct link requires both units to exist by that instant (754). Equal times
+  respect replay order. Refused events leave the lineage ID available for retry.
+  `cell_state_digest_v2` binds the custody cell's version 1 digest, ordered unit IDs,
+  creation times and optional recipient digests. Absence differs from a present
+  all-zero digest. The other four cell digests are unchanged. `state_digest_v2`
+  combines those five cells. Frozen reads retain `cell_state_digest` and `state_digest`
+  for compatibility. Only version 2 covers the new constraints. Neither digest
+  authorizes custody actions.
+  A storage move (120) or Give leg (126) cannot use a unit's current container
+  before that container entered custody, even if a replacement retained the tag.
   Transform and reunion inputs must share settled custody, holder, location, decedent and provider episode;
   every open discrepancy in the provider case blocks split, transform, reunion, release
   and interment, including evidence on a terminal sibling (INV-CUST-4). Objections take

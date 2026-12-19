@@ -170,6 +170,42 @@ fn assert_pending_transfer(
 }
 
 #[test]
+fn triage_binds_the_reopened_unit_origin_and_recipient_without_exposing_them() {
+    let epoch = (time(40).as_micros() / 1_000_000).to_string();
+    let private = Digest32::blake3(b"synthetic-recipient-101");
+    let mut seen = std::collections::BTreeSet::new();
+    for (offset, recipient) in [(0, None), (0, Some(private)), (1, Some(private))] {
+        let mut payloads = events();
+        for payload in &mut payloads {
+            if let RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                unit,
+                at,
+                destination_digest,
+                ..
+            }) = payload
+                && *unit == RemainsUnitId::mint(101)
+            {
+                *at = DcInstant::from_micros(at.as_micros() + offset);
+                *destination_digest = recipient;
+            }
+        }
+        let world = provision_events(&payloads);
+        let before = partition_bytes(&world.dir.join("ledger"));
+        let (bytes, triage) = call_at(&world, &epoch, &["triage", "--focus", "custody"], 4);
+        let snapshot = obj(obj(triage.data(), "context"), "custody_snapshot");
+        let digest = text(snapshot, "state_digest_v2");
+        assert_eq!(digest, world.expected.state_digest_v2().to_hex());
+        assert!(seen.insert(digest.to_owned()));
+        assert!(
+            !std::str::from_utf8(&bytes)
+                .unwrap()
+                .contains(&private.to_hex())
+        );
+        assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+    }
+}
+
+#[test]
 fn triage_and_next_surface_authenticated_custody_priorities_without_writing() {
     let world = provision_events(&events());
     let epoch = (1_700_000_000_i64 + 40 * 3600).to_string();
@@ -193,6 +229,10 @@ fn triage_and_next_surface_authenticated_custody_priorities_without_writing() {
     assert_eq!(
         text(evidence, "state_digest"),
         world.expected.state_digest().to_hex()
+    );
+    assert_eq!(
+        text(evidence, "state_digest_v2"),
+        world.expected.state_digest_v2().to_hex()
     );
     assert_eq!(arr(evidence, "heads").len(), 6);
     let priorities = arr(item(&arr(triage.data(), "next_actions")[0]), "items");
@@ -1184,6 +1224,13 @@ fn dense_custody_and_forecast_queues_fit_without_hiding_sources_or_losing_counts
     assert_eq!(
         text(obj(obj(triage.data(), "context"), "custody_snapshot"), "state_digest"),
         world.expected.state_digest().to_hex(),
+    );
+    assert_eq!(
+        text(
+            obj(obj(triage.data(), "context"), "custody_snapshot"),
+            "state_digest_v2"
+        ),
+        world.expected.state_digest_v2().to_hex(),
     );
     // A full top-eight custody queue must still link to all due forecasts.
     let cmd = triage

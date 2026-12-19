@@ -206,6 +206,9 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
         unknown custody, identity discrepancies, recorded clock breaches, transfer countersignature deadlines,
         estimated default holding deadlines, and other open discrepancies or objections.
         `data.context.custody_snapshot` binds these items to verified cell heads and projection digests.
+        Its `state_digest_v2` also binds each unit's creation instant and optional recipient
+        constraint without emitting the recipient. The existing `state_digest` remains
+        available for version 1 comparisons. Neither grants disposition authority.
         Missing or corrupt evidence makes the sources unavailable, never successfully empty.
         Every custody action is the admitted read-only `case show`; no read performs reconciliation.
         Default holding limits remain explicitly estimated and never determine the governing legal rule.

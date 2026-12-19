@@ -182,6 +182,12 @@
     ledger and the on-disk register batch. Both must refuse with `126` (exit 3). The anchor
     must remain unchanged. A valid retry with the same operation ID must replay the receiving
     holder, location and exactly one matching case receipt. This exercise performs no human act.
+    The 108, 109, 114, 122, 342 and 754 trials check the original intake time against
+    both reopened units. The 108 trial uses the verified custody head in the replay
+    anchor. The simulated observation must refuse before availability and pass at
+    the availability instant. The 122 trial starts ambient exposure one hour after intake.
+    Release at 30 hours of exposure and one microsecond past 24 hours must refuse
+    without mutation. A retry at exactly 24 hours must reach the bound recipient.
     The 124 step reopens the second unit and checks release without a stage-2 scan.
     After recording the scan in the replay projection, it checks that release and
     interment one microsecond earlier both refuse without mutation. A release to
@@ -202,6 +208,18 @@
     that would replace that recipient. It retries the same process with an omitted destination,
     requires the original constraint and a fresh scan, then checks wrong and correct release
     on the new unit. Refusals must preserve the entire reopened projection.
+    The 754 step rejects a self-loop, an identity scan (124) and a transformation
+    (754) one microsecond before intake. It retries at intake with the same lineage
+    event ID and requires a fresh, timely scan on the output.
+    BD-050 checks the verified replay anchor, both versions of the projection digest,
+    the two distinct units, their cases, initial custody and common intake time before
+    transfer. Missing unit or contract identifiers refuse with 248. An inconsistent
+    time, case binding or digest refuses with 235. The 342 trial compares the reopened
+    state to both post-transfer digests when the terminal handoff is present and
+    requires identical full projections and cell heads before and after the trial.
+    The original Give and Receive evidence must decode from the signed handoff,
+    verify as a pair and match the case receipt before any 342 trial. After all
+    22 refusals the unchanged Receive leg must reproduce the recorded holder and bay.
   - `e2e:owner-verification` invokes `check-airlock --measure --alt-target --verify-control`
     on the Linux build worker. Two fresh targets must produce identical ingest binaries.
     The first writes the control crossing under the active budget. The second verifies the

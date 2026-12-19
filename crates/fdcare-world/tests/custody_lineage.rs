@@ -94,6 +94,10 @@ enum Operation {
 
 impl Operation {
     fn event(self, order: [u64; 2]) -> CustodyEvent {
+        self.event_at(order, time(10))
+    }
+
+    fn event_at(self, order: [u64; 2], at: DcInstant) -> CustodyEvent {
         let inputs = order.into_iter().map(RemainsUnitId::mint).collect();
         match self {
             Self::Transform => CustodyEvent::TransformUnit {
@@ -107,7 +111,7 @@ impl Operation {
                     destination_digest: Some(destination()),
                 }],
                 act_ref: Digest32::blake3(b"synthetic-transformation-act"),
-                at: time(10),
+                at,
             },
             Self::Reunite => CustodyEvent::ReuniteUnits {
                 event_id: LineageEventId::mint(100),
@@ -115,7 +119,7 @@ impl Operation {
                 output: RemainsUnitId::mint(3),
                 output_tag: tag(3),
                 act_ref: Digest32::blake3(b"synthetic-reunion-act"),
-                at: time(10),
+                at,
             },
         }
     }
@@ -162,12 +166,7 @@ impl Scenario {
     }
 
     fn verify(&mut self, id: u64, hour: i64) {
-        self.record(CustodyEvent::RecordStage2Identity {
-            unit: RemainsUnitId::mint(id),
-            tag: tag(id),
-            act_ref: Digest32::blake3(b"synthetic-stage2-act"),
-            at: time(hour),
-        });
+        self.record(identity_scan(id, time(hour)));
     }
 
     fn refused(&mut self, event: CustodyEvent, expected_code: u16) {
@@ -191,6 +190,7 @@ impl Scenario {
         assert_eq!(refusal.exit_code(), 3);
         assert_eq!(self.state, before, "no input, event id or edge may change");
         assert_eq!(self.state.state_digest(), before.state_digest());
+        assert_eq!(self.state.state_digest_v2(), before.state_digest_v2());
         assert_eq!(
             self.trace.events.last().unwrap().refusal_code,
             Some(expected_code)
@@ -218,6 +218,7 @@ impl Scenario {
         assert_eq!(typed, replay);
         assert_eq!(replay, self.state);
         assert_eq!(replay.state_digest(), self.state.state_digest());
+        assert_eq!(replay.state_digest_v2(), self.state.state_digest_v2());
     }
 }
 
@@ -503,6 +504,268 @@ fn two_inputs(
     scenario
 }
 
+fn identity_scan(id: u64, at: DcInstant) -> CustodyEvent {
+    CustodyEvent::RecordStage2Identity {
+        unit: RemainsUnitId::mint(id),
+        tag: tag(id),
+        act_ref: Digest32::blake3(b"synthetic-stage2-act"),
+        at,
+    }
+}
+
+#[test]
+fn custody_v2_distinguishes_origin_and_optional_recipient() {
+    let mut digests = std::collections::BTreeSet::new();
+    let mut cells = std::collections::BTreeSet::new();
+    let mut base = Scenario::default();
+    base.open_case(case(1));
+    base.record(CustodyEvent::RegisterCoolerCapacity {
+        site: SiteId::mint(1),
+        rated_bays: 1,
+        at: time(0),
+    });
+    for offset in [0, 1] {
+        for recipient in [
+            None,
+            Some(Digest32::from_bytes([0; 32])),
+            Some(destination()),
+        ] {
+            let mut scenario = base.fork();
+            let mut event = intake(1, case(1), RemainsForm::Body, recipient, 10);
+            if let CustodyEvent::IntakeUnit { at, location, .. } = &mut event {
+                *at = DcInstant::from_micros(at.as_micros() + offset);
+                location.refrigerated = true;
+            }
+            scenario.record(event);
+            scenario.replay_matches();
+            let state = &scenario.state;
+            assert!(digests.insert(state.state_digest_v2().to_hex()));
+            assert!(
+                cells.insert(
+                    state
+                        .cell_state_digest_v2(RegisterCellKind::Custody)
+                        .to_hex()
+                )
+            );
+            for cell in RegisterCellKind::ALL_FIVE {
+                if cell != RegisterCellKind::Custody {
+                    assert_eq!(
+                        state.cell_state_digest_v2(cell),
+                        base.state.cell_state_digest(cell)
+                    );
+                }
+            }
+            scenario.verify(1, 11);
+            if let Some(dest) = recipient {
+                scenario.refused(release_to(1, 12, Digest32::blake3(b"other")), 753);
+                scenario.record(release_to(1, 12, dest));
+            } else {
+                scenario.record(release_to(1, 12, Digest32::blake3(b"other")));
+            }
+            scenario.replay_matches();
+        }
+    }
+    assert_eq!((digests.len(), cells.len()), (6, 6));
+}
+
+#[test]
+fn refrigerated_intake_and_return_require_current_unit_evidence() {
+    let mut base = Scenario::default();
+    base.open_case(case(1));
+    base.record(CustodyEvent::RegisterCoolerCapacity {
+        site: SiteId::mint(1),
+        rated_bays: 2,
+        at: time(0),
+    });
+    let at = time(10);
+    let early = DcInstant::from_micros(at.as_micros() - 1);
+    let cold = CustodyLocation {
+        refrigerated: true,
+        ..location(1, 1)
+    };
+    let unit = RemainsUnitId::mint(2);
+    base.record(intake(1, case(1), RemainsForm::Body, None, 1));
+    let change = |at| CustodyEvent::ChangeContainer {
+        event_id: LineageEventId::mint(101),
+        unit,
+        from_container: None,
+        to_container: 9,
+        expected_tag: tag(2),
+        new_tag: tag(2),
+        act_ref: Digest32::blake3(b"container-change"),
+        at,
+    };
+    let mut admitted = intake(2, case(1), RemainsForm::Body, Some(destination()), 10);
+    if let CustodyEvent::IntakeUnit { location, .. } = &mut admitted {
+        *location = cold;
+    }
+    let returned = CustodyEvent::ReturnUnit {
+        event_id: LineageEventId::mint(2),
+        unit,
+        provider_case: case(1),
+        decedent: decedent(),
+        form: RemainsForm::Part,
+        tag: tag(2),
+        location: cold,
+        holder: role("director"),
+        transfer_receipt_digest: Digest32::blake3(b"return-receipt"),
+        at,
+    };
+    for origin in [admitted, returned] {
+        let mut scenario = base.fork();
+        scenario.record(origin);
+        assert_eq!(scenario.state.units[&unit].origin_at, at);
+        assert!(matches!(
+            scenario.state.units[&unit].custody,
+            CustodyState::InCustody {
+                ambient_since: None,
+                ..
+            }
+        ));
+        scenario.refused(identity_scan(2, time(8)), 124);
+        scenario.refused(release(2, 9), 124);
+        scenario.refused(identity_scan(2, early), 124);
+        scenario.refused(change(early), 120);
+        // The sibling existed before the second unit and keeps its own clock.
+        scenario.verify(1, 8);
+        scenario.record(release(1, 9));
+        scenario.record(change(at));
+        scenario.record(identity_scan(2, at));
+        scenario.record(release(2, 10));
+        scenario.replay_matches();
+    }
+}
+
+#[test]
+fn moves_and_handoffs_require_the_current_container_even_when_the_tag_is_retained() {
+    let mut base = two_inputs(case(1), RemainsForm::Cremated, None);
+    let unit = RemainsUnitId::mint(2);
+    let give = |at| CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(20),
+        occurrence: OccurrenceId::mint(20),
+        unit,
+        from_holder: role("director"),
+        to_holder: role("other_director"),
+        tag: tag(2),
+        from_location: location(1, 1),
+        countersign_by: time(9),
+        at,
+    };
+    let relocate = |at| CustodyEvent::MoveStorage {
+        unit,
+        holder: role("director"),
+        tag: tag(2),
+        to_location: location(1, 2),
+        holding_limit_hours: 24,
+        at,
+    };
+    for at in [time(5), time(6)] {
+        let early = DcInstant::from_micros(at.as_micros() - 1);
+        if at == time(6) {
+            base.record(CustodyEvent::ChangeContainer {
+                event_id: LineageEventId::mint(102),
+                unit,
+                from_container: None,
+                to_container: 9,
+                expected_tag: tag(2),
+                new_tag: tag(2),
+                act_ref: Digest32::blake3(b"container-change"),
+                at,
+            });
+        }
+        let mut moved = base.fork();
+        moved.refused(relocate(early), 120);
+        moved.record(relocate(at));
+        moved.replay_matches();
+        let mut transferred = base.fork();
+        transferred.refused(give(early), 126);
+        transferred.record(give(at));
+        transferred.record(CustodyEvent::RecordReceiveLeg {
+            leg_id: CustodyLegId::mint(21),
+            occurrence: OccurrenceId::mint(20),
+            unit,
+            receiver_holder: role("other_director"),
+            tag: tag(2),
+            to_location: location(1, 1),
+            at,
+        });
+        transferred.replay_matches();
+    }
+}
+
+#[test]
+fn lineage_waits_for_each_input_and_starts_a_fresh_identity_clock() {
+    let base = two_inputs(case(1), RemainsForm::Cremated, None);
+    let at = time(5);
+    let early = DcInstant::from_micros(at.as_micros() - 1);
+    let split = |at| CustodyEvent::SplitUnit {
+        event_id: LineageEventId::mint(100),
+        parent: RemainsUnitId::mint(2),
+        children: vec![SplitChildSpec {
+            unit: RemainsUnitId::mint(3),
+            tag: tag(3),
+            destination_digest: destination(),
+        }],
+        act_ref: Digest32::blake3(b"synthetic-division-act"),
+        at,
+    };
+    let mut trials = vec![(split(early), split(at))];
+    for operation in [Operation::Transform, Operation::Reunite] {
+        for order in [[1, 2], [2, 1]] {
+            trials.push((
+                operation.event_at(order, early),
+                operation.event_at(order, at),
+            ));
+        }
+    }
+    for (premature, timely) in trials {
+        let mut held = base.fork();
+        held.record(CustodyEvent::OpenObjection {
+            objection_id: ObjectionId::mint(1),
+            provider_case: case(1),
+            at: time(3),
+        });
+        held.refused(premature.clone(), 128);
+        let mut scenario = base.fork();
+        scenario.refused(premature, 754);
+        scenario.record(timely);
+        assert_eq!(scenario.state.units[&RemainsUnitId::mint(3)].origin_at, at);
+        scenario.refused(identity_scan(3, early), 124);
+        scenario.record(identity_scan(3, at));
+        scenario.record(release(3, 5));
+        scenario.replay_matches();
+    }
+    for (from, to) in [(1, 2), (2, 1)] {
+        let link = |at| CustodyEvent::RecordLineageEdge {
+            event_id: LineageEventId::mint(101),
+            parent: RemainsUnitId::mint(from),
+            child: RemainsUnitId::mint(to),
+            act_ref: Digest32::blake3(b"synthetic-link"),
+            at,
+        };
+        let mut scenario = base.fork();
+        scenario.refused(link(early), 754);
+        scenario.record(link(at));
+        scenario.replay_matches();
+    }
+
+    // An input can already exist while its current container does not.
+    let mut replaced = base.fork();
+    replaced.record(CustodyEvent::ChangeContainer {
+        event_id: LineageEventId::mint(102),
+        unit: RemainsUnitId::mint(1),
+        from_container: None,
+        to_container: 9,
+        expected_tag: tag(1),
+        new_tag: tag(1),
+        act_ref: Digest32::blake3(b"container-change"),
+        at: time(6),
+    });
+    replaced.refused(Operation::Transform.event_at([2, 1], at), 754);
+    replaced.record(Operation::Transform.event_at([2, 1], time(6)));
+    replaced.replay_matches();
+}
+
 #[test]
 fn consumed_lineage_ids_distinguish_identical_units_and_edges() {
     let base = two_inputs(case(1), RemainsForm::Part, None);
@@ -544,6 +807,7 @@ fn consumed_lineage_ids_distinguish_identical_units_and_edges() {
             );
         }
         assert_ne!(left.state.state_digest(), right.state.state_digest());
+        assert_ne!(left.state.state_digest_v2(), right.state.state_digest_v2());
         left.replay_matches();
         right.replay_matches();
         // One and the same next operation has a different answer. Correcting
@@ -553,6 +817,7 @@ fn consumed_lineage_ids_distinguish_identical_units_and_edges() {
         left.record(event(102, !link));
         assert_eq!(left.state, right.state);
         assert_eq!(left.state.state_digest(), right.state.state_digest());
+        assert_eq!(left.state.state_digest_v2(), right.state.state_digest_v2());
         left.replay_matches();
         right.replay_matches();
     }
@@ -816,6 +1081,10 @@ fn lineage_preserves_the_oldest_clock_and_output_constraints_in_either_input_ord
         }
         assert_eq!(completed[0], completed[1]);
         assert_eq!(completed[0].state_digest(), completed[1].state_digest());
+        assert_eq!(
+            completed[0].state_digest_v2(),
+            completed[1].state_digest_v2()
+        );
     }
 }
 

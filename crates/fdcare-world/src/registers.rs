@@ -1566,6 +1566,9 @@ pub struct ProjectedRemainsUnit {
     pub form: RemainsForm,
     pub tag: TagDigest,
     pub origin_event: LineageEventId,
+    /// When this unit entered the register by intake, return or derivation.
+    /// Independent of any ambient exposure inherited from its inputs.
+    pub origin_at: DcInstant,
     pub container_id: Option<u64>,
     pub destination_digest: Option<Digest32>,
     /// Current-container scan indicator for reads. Disposition also checks its time.
@@ -1580,6 +1583,19 @@ pub struct ProjectedRemainsUnit {
 }
 
 impl ProjectedRemainsUnit {
+    fn current_container_since(&self) -> DcInstant {
+        self.container_changed_at.unwrap_or(self.origin_at)
+    }
+
+    fn require_lineage_input_at(&self, at: DcInstant) -> Result<(), RegisterRefusal> {
+        if at < self.current_container_since() {
+            return Err(RegisterRefusal::LineageIncomplete {
+                detail: format!("lineage step predates the current input {}", self.unit),
+            });
+        }
+        Ok(())
+    }
+
     fn require_stage2_at(&self, at: DcInstant) -> Result<(), RegisterRefusal> {
         let reason = match self.stage2_evidence {
             Some((scan, _)) if self.stage2_verified && scan <= at => return Ok(()),
@@ -1932,8 +1948,8 @@ impl WorldRegisterProjection {
             .and_then(|set| set.iter().next().copied())
     }
 
-    /// Compute the canonical BLAKE3 state digest of ONE register cell slice (pure function of
-    /// that cell's projected state).
+    /// Version 1 cell digest retained for frozen register reads. For decisions that
+    /// depend on unit origins or recipients use [`Self::cell_state_digest_v2`].
     #[must_use]
     pub fn cell_state_digest(&self, cell: RegisterCellKind) -> Digest32 {
         let mut h = Blake3::new();
@@ -1950,14 +1966,51 @@ impl WorldRegisterProjection {
         Digest32::from_bytes(h.finalize().0)
     }
 
-    /// Compute the combined canonical BLAKE3 digest across all five register cells.
+    /// Version 2 binds the earliest instant and optional recipient for each unit.
+    /// Cells outside custody keep their existing encoding and digest.
+    #[must_use]
+    pub fn cell_state_digest_v2(&self, cell: RegisterCellKind) -> Digest32 {
+        let base = self.cell_state_digest(cell);
+        if cell != RegisterCellKind::Custody {
+            return base;
+        }
+        let mut h = Blake3::new();
+        h.update(b"FDCARE-REG-CUSTODY-V2\0");
+        h.update(base.as_bytes());
+        h.update(&(self.units.len() as u64).to_le_bytes());
+        for (id, unit) in &self.units {
+            h.update(&id.as_u64().to_le_bytes());
+            h.update(&unit.origin_at.as_micros().to_le_bytes());
+            h.update(&[u8::from(unit.destination_digest.is_some())]);
+            if let Some(destination) = unit.destination_digest {
+                h.update(destination.as_bytes());
+            }
+        }
+        Digest32::from_bytes(h.finalize().0)
+    }
+
+    /// Combined version 1 digest for comparison with existing register reads.
     #[must_use]
     pub fn state_digest(&self) -> Digest32 {
+        self.combine_cells(REGISTER_STATE_DIGEST_DOMAIN, Self::cell_state_digest)
+    }
+
+    /// Combined state including the custody origin and recipient constraints.
+    #[must_use]
+    pub fn state_digest_v2(&self) -> Digest32 {
+        self.combine_cells(b"FDCARE-REG-STATE-DIGEST-V2\0", Self::cell_state_digest_v2)
+    }
+
+    fn combine_cells(
+        &self,
+        domain: &[u8],
+        digest: fn(&Self, RegisterCellKind) -> Digest32,
+    ) -> Digest32 {
         let mut h = Blake3::new();
-        h.update(REGISTER_STATE_DIGEST_DOMAIN);
+        h.update(domain);
         for cell in RegisterCellKind::ALL_FIVE {
             h.update(&[cell.tag()]);
-            h.update(self.cell_state_digest(cell).as_bytes());
+            h.update(digest(self, cell).as_bytes());
         }
         Digest32::from_bytes(h.finalize().0)
     }
@@ -2157,7 +2210,9 @@ impl WorldRegisterProjection {
     /// holders or provider episodes. Carry the oldest running clock across all inputs;
     /// changing the physical form alone supplies no evidence that discharges it.
     fn common_lineage_custody(
+        &self,
         inputs: &[ProjectedRemainsUnit],
+        at: DcInstant,
     ) -> Result<(RoleId, CustodyLocation, Option<DcInstant>), RegisterRefusal> {
         let primary = inputs.first().ok_or_else(|| RegisterRefusal::LineageIncomplete {
             detail: "lineage operation requires an input unit".to_owned(),
@@ -2211,6 +2266,13 @@ impl WorldRegisterProjection {
                 });
             }
             oldest_ambient = oldest_ambient.into_iter().chain(*input_ambient).min();
+        }
+        self.check_irreversible_holds(primary, at)?;
+        // Check every input, including the first and single-input transforms.
+        // Exposure starts at the oldest ambient input, but a new output
+        // cannot exist until the newest input is available.
+        for input in inputs {
+            input.require_lineage_input_at(at)?;
         }
         Ok((holder.clone(), *location, oldest_ambient))
     }
@@ -2327,6 +2389,7 @@ impl WorldRegisterProjection {
                     });
                 }
                 self.check_irreversible_holds(&parent_unit, *at)?;
+                parent_unit.require_lineage_input_at(*at)?;
                 let (holder, location, ambient_since) = match &parent_unit.custody {
                     CustodyState::InCustody {
                         holder,
@@ -2369,6 +2432,7 @@ impl WorldRegisterProjection {
                             form: parent_unit.form,
                             tag: child.tag,
                             origin_event: *event_id,
+                            origin_at: *at,
                             container_id: None,
                             destination_digest: Some(child.destination_digest),
                             // Identity verification binds the input unit and tag, not a new child.
@@ -2425,8 +2489,7 @@ impl WorldRegisterProjection {
                 }
                 let primary = &input_snapshots[0];
                 let (holder, location, ambient_since) =
-                    Self::common_lineage_custody(&input_snapshots)?;
-                self.check_irreversible_holds(primary, *at)?;
+                    self.common_lineage_custody(&input_snapshots, *at)?;
                 let inherited = input_snapshots
                     .iter()
                     .try_fold(None, Self::merge_destination)?;
@@ -2485,6 +2548,7 @@ impl WorldRegisterProjection {
                             form: out_spec.form,
                             tag: out_spec.tag,
                             origin_event: *event_id,
+                            origin_at: *at,
                             container_id: None,
                             destination_digest: inherited.or(out_spec.destination_digest),
                             stage2_verified: false,
@@ -2550,8 +2614,7 @@ impl WorldRegisterProjection {
                     snaps.push(u);
                 }
                 let primary = &snaps[0];
-                let (holder, location, ambient_since) = Self::common_lineage_custody(&snaps)?;
-                self.check_irreversible_holds(primary, *at)?;
+                let (holder, location, ambient_since) = self.common_lineage_custody(&snaps, *at)?;
                 let mut destination_digest = primary.destination_digest;
                 for u in &snaps[1..] {
                     if u.form != primary.form {
@@ -2577,6 +2640,7 @@ impl WorldRegisterProjection {
                         form: primary.form,
                         tag: *output_tag,
                         origin_event: *event_id,
+                        origin_at: *at,
                         container_id: None,
                         destination_digest,
                         stage2_verified: false,
@@ -2598,6 +2662,7 @@ impl WorldRegisterProjection {
                 event_id,
                 parent,
                 child,
+                at,
                 ..
             } => {
                 if !self.lineage_events_seen.insert(*event_id) {
@@ -2620,6 +2685,13 @@ impl WorldRegisterProjection {
                         detail: format!(
                             "lineage edge {parent} -> {child} connects different decedents"
                         ),
+                    });
+                }
+                // A provenance record can refer to an older container. Both
+                // endpoints must already exist at the recorded link instant.
+                if *at < source.origin_at || *at < output.origin_at {
+                    return Err(RegisterRefusal::LineageIncomplete {
+                        detail: format!("lineage edge {parent} -> {child} predates an endpoint"),
                     });
                 }
                 if parent == child || self.lineage_reaches(*child, *parent) {
@@ -2673,7 +2745,7 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                if u.container_changed_at.is_some_and(|changed| *at < changed) {
+                if *at < u.current_container_since() {
                     return Err(RegisterRefusal::CustodyConservation {
                         cell: RegisterCellKind::Custody,
                         detail: format!(
@@ -2746,6 +2818,12 @@ impl WorldRegisterProjection {
                         detail: format!(
                             "Give leg holder/location does not match attested custody of {unit}"
                         ),
+                    });
+                }
+                if *at < u.current_container_since() {
+                    return Err(RegisterRefusal::UnilateralCustodyLeg {
+                        unit: *unit,
+                        detail: format!("Give leg predates the current container on {unit}"),
                     });
                 }
                 let u_mut = self.units.get_mut(unit).expect("checked");
@@ -2881,6 +2959,12 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
+                if *at < u.current_container_since() {
+                    return Err(RegisterRefusal::CustodyConservation {
+                        cell: RegisterCellKind::Custody,
+                        detail: format!("storage move predates the current container on {unit}"),
+                    });
+                }
                 Self::check_holding_clock(*unit, cur_ambient, *at, *holding_limit_hours)?;
                 let already_refrig_same_site =
                     cur_loc.refrigerated && cur_loc.site == to_location.site;
@@ -2918,7 +3002,7 @@ impl WorldRegisterProjection {
                         discrepancy_id: disc,
                     });
                 }
-                if u.container_changed_at.is_some_and(|changed| *at < changed) {
+                if *at < u.current_container_since() {
                     return Err(RegisterRefusal::DispositionPreconditionIndeterminate {
                         unit: *unit,
                         detail: format!("stage-2 scan predates the current container on {unit}"),
@@ -3379,6 +3463,7 @@ impl WorldRegisterProjection {
                 form,
                 tag,
                 origin_event: event_id,
+                origin_at: at,
                 container_id: None,
                 destination_digest,
                 stage2_verified: false,

@@ -4951,6 +4951,7 @@ pub fn wp13_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/give_fields_refused_342", JsonValue::Int(11)))
         .and_then(|e| e.with_json_path("/recv_fields_refused_342", JsonValue::Int(11)))
         .and_then(|e| e.with_json_path("/case_view_uncontaminated", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/retry_matches_replay", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/custody_harm_margin", JsonValue::Int(0)))
         .expect("wp13-m0 342 expectation is well-formed");
 
@@ -4975,6 +4976,7 @@ pub fn wp13_m0_e2e_script() -> Script {
         .with_refusal(RefusalCode::from_u16(108))
         .with_json_path("/ok", JsonValue::Bool(false))
         .and_then(|e| e.with_json_path("/cell", JsonValue::str("CELL-CUST")))
+        .and_then(|e| e.with_json_path("/available_at_cutoff", JsonValue::Bool(true)))
         .expect("wp13-m0 108 expectation is well-formed");
 
     let neg_332_expect = Expect::ok()
@@ -5047,7 +5049,7 @@ pub fn wp13_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/refusal/fix_cmd/verb", JsonValue::str("world list")))
         .expect("wp13-m0 325 expectation is well-formed");
 
-    let reg_step = |step_name: &str, cmd: &str, exit: i32, code: u16| -> Step {
+    let register_step = |step_name: &str, cmd: &str, expect: Expect| -> Step {
         Step::new(
             step_name,
             vec![
@@ -5057,8 +5059,11 @@ pub fn wp13_m0_e2e_script() -> Script {
                 "--registers".to_owned(),
                 "wp13/bd049-registers.json".to_owned(),
             ],
-            simple_refusal_expect(exit, code),
+            expect,
         )
+    };
+    let reg_step = |step_name: &str, cmd: &str, exit: i32, code: u16| -> Step {
+        register_step(step_name, cmd, simple_refusal_expect(exit, code))
     };
     let bare_step = |step_name: &str, cmd: &str, expect: Expect| -> Step {
         Step::new(
@@ -5188,7 +5193,14 @@ pub fn wp13_m0_e2e_script() -> Script {
                 neg_120_expect,
             ),
             reg_step("neg-bd050-identity-chain-broken-121", "neg-refusal-121", 3, 121),
-            reg_step("neg-bd050-holding-clock-exceeded-122", "neg-refusal-122", 3, 122),
+            register_step(
+                "neg-bd050-holding-clock-exceeded-122",
+                "neg-refusal-122",
+                simple_refusal_expect(3, 122)
+                    .with_json_path("/over_limit_code", JsonValue::Int(122))
+                    .and_then(|e| e.with_json_path("/released_at_limit", JsonValue::Bool(true)))
+                    .expect("WP-13 holding clock boundary"),
+            ),
             reg_step("neg-bd049-cooler-over-capacity-123", "neg-refusal-123", 3, 123),
             Step::new(
                 "neg-bd049-disposition-precondition-124",
@@ -5295,7 +5307,15 @@ pub fn wp13_m0_e2e_script() -> Script {
                     .and_then(|e| e.with_json_path("/correct_release", JsonValue::Bool(true)))
                     .expect("WP-13 transformation and release checks"),
             ),
-            reg_step("neg-bd049-lineage-incomplete-754", "neg-refusal-754", 3, 754),
+            register_step(
+                "neg-bd049-lineage-incomplete-754",
+                "neg-refusal-754",
+                simple_refusal_expect(3, 754)
+                    .with_json_path("/early_scan_code", JsonValue::Int(124))
+                    .and_then(|e| e.with_json_path("/early_transform_code", JsonValue::Int(754)))
+                    .and_then(|e| e.with_json_path("/verified_at_origin", JsonValue::Bool(true)))
+                    .expect("WP-13 unit origin and corrected derivation"),
+            ),
             Step::new(
                 "hard-rule-reserved-act-by-agent-340",
                 vec![

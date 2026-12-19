@@ -85,12 +85,12 @@ use fdcare_world::custody::{
 };
 use fdcare_world::registers::{
     CaseChannel, CaseEpisodeStatus, CaseEvent, ContractEvent, CounterexampleScheduleId,
-    CustodyEvent, CustodyLocation, CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind,
-    FieldDescriptor, FieldSensitivity, LineageEventId, NoopRegisterTraceSink, ProviderCaseId,
-    RegisterCellKind, RegisterPayload, RegisterRefusal, RegisterSchemaSpec, RemainsForm,
-    S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent, SplitChildSpec, TransformOutputSpec, TrustEvent, TrustKindTag,
-    WorldRegisterProjection, audit_payload_bytes_for_pii, audit_register_schemas,
-    canonical_register_schemas,
+    CustodyEvent, CustodyLocation, CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+    DiscrepancyKind, FieldDescriptor, FieldSensitivity, LineageEventId, NoopRegisterTraceSink,
+    ProjectedContract, ProjectedRemainsUnit, ProviderCaseId, RegisterCellKind, RegisterPayload,
+    RegisterRefusal, RegisterSchemaSpec, RemainsForm, S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent,
+    SplitChildSpec, TransformOutputSpec, TrustEvent, TrustKindTag, WorldRegisterProjection,
+    audit_payload_bytes_for_pii, audit_register_schemas, canonical_register_schemas,
 };
 
 use crate::e2e::log::{JsonValue, parse_json};
@@ -1035,9 +1035,7 @@ fn step_bd049_registers(
         Err(detail) => return catalog_refusal_json(248, &detail, &[]),
     };
 
-    let anchor_digest = anchor
-        .to_anchor_ref()
-        .map_or_else(|_| Digest32::blake3(b"anchor-err"), |r| r.as_digest());
+    let anchor_digest = proj_view.anchor_ref.as_digest();
     let case_head_seq = heads
         .get(&RegisterCellKind::Case)
         .and_then(|h| h.as_ref())
@@ -1079,6 +1077,7 @@ fn step_bd049_registers(
 \"anchor_digest\":\"{}\",\
 \"replay_combined_digest\":\"{}\",\
 \"projection_digest\":\"{}\",\
+\"projection_digest_v2\":\"{}\",\
 \"total_applied_events\":{}\
 }}\n",
         json_escape(world_id),
@@ -1106,6 +1105,7 @@ fn step_bd049_registers(
         anchor_digest.to_hex(),
         replay_res.combined_digest.to_hex(),
         proj_view.state.state_digest().to_hex(),
+        proj_view.state.state_digest_v2().to_hex(),
         proj_view.state.total_applied(),
     );
 
@@ -1119,6 +1119,49 @@ fn step_bd049_registers(
 // ============================================================================
 // Step 2: BD-050 Two-Leg Custody + BD-026 LegalClocks + BD-008 Interlocks + KA-DC-8
 // ============================================================================
+
+struct Wp13Intake<'a> {
+    first: &'a ProjectedRemainsUnit,
+    second: &'a ProjectedRemainsUnit,
+    contract: &'a ProjectedContract,
+}
+
+/// These fields must still agree after transfer. The holder and bay can change.
+fn verified_intake<'a>(
+    doc: &JsonValue,
+    state: &'a WorldRegisterProjection,
+) -> Result<Wp13Intake<'a>, (i32, String, String)> {
+    let unit = |key| {
+        json_u64(doc, key)
+            .and_then(|id| state.units.get(&RemainsUnitId::mint(id)))
+            .ok_or_else(|| catalog_refusal_json(248, "missing BD-049 unit", &[]))
+    };
+    let first = unit("unit1_id")?;
+    let second = unit("unit2_id")?;
+    let contract = json_u64(doc, "contract_id")
+        .and_then(|id| state.contracts.get(&ContractId::mint(id)))
+        .ok_or_else(|| catalog_refusal_json(248, "missing BD-049 contract", &[]))?;
+    if first.unit == second.unit
+        || first.provider_case.provider != contract.operator
+        || second.provider_case.provider != contract.operator
+        || json_u64(doc, "operator_id") != Some(contract.operator.as_u64())
+        || json_u64(doc, "case1_id") != Some(first.provider_case.case_id.as_u64())
+        || json_u64(doc, "case2_id") != Some(second.provider_case.case_id.as_u64())
+        || second.origin_at != first.origin_at
+        || json_i64(doc, "intake_micros") != Some(first.origin_at.as_micros())
+    {
+        return Err(catalog_refusal_json(
+            235,
+            "BD-049 cases or intake instant disagree with the reopened units",
+            &[],
+        ));
+    }
+    Ok(Wp13Intake {
+        first,
+        second,
+        contract,
+    })
+}
 
 fn step_bd050_custody(
     args: &[String],
@@ -1183,17 +1226,21 @@ fn step_bd050_custody(
         Ok(a) => a,
         Err(err) => return ledger_refusal_json(&err, &[]),
     };
-    let pre_anchor_digest = pre_anchor
-        .to_anchor_ref()
-        .map_or_else(|_| Digest32::blake3(b"pre-anchor-err"), |r| r.as_digest());
+    let (_, pre_view) =
+        match engine.verify_bit_identical_replay(&mut store, &pre_anchor, &mut lsink) {
+            Ok(pair) => pair,
+            Err(err) => return register_ledger_error_json(&err, &[]),
+        };
+    let pre_anchor_digest = pre_view.anchor_ref.as_digest();
     let pre_anchor_hex = pre_anchor_digest.to_hex();
-    let (_, pre_view) = match engine.verify_bit_identical_replay(&mut store, &pre_anchor, &mut lsink)
-    {
-        Ok(pair) => pair,
-        Err(err) => return register_ledger_error_json(&err, &[]),
-    };
+    let replay_hex = pre_view.output_digest.to_hex();
     let pre_proj_hex = pre_view.state.state_digest().to_hex();
-    if pre_anchor_hex != expected_anchor_hex || pre_proj_hex != expected_proj_hex {
+    let pre_v2 = pre_view.state.state_digest_v2().to_hex();
+    if pre_anchor_hex != expected_anchor_hex
+        || json_str(&reg_doc, "replay_combined_digest") != Some(replay_hex.as_str())
+        || pre_proj_hex != expected_proj_hex
+        || json_str(&reg_doc, "projection_digest_v2") != Some(pre_v2.as_str())
+    {
         return catalog_refusal_json(
             235,
             "cold-reopened BD-049 ledger anchor or projection disagrees with handoff artifact",
@@ -1202,22 +1249,14 @@ fn step_bd050_custody(
     }
 
     // Extract live persisted units, cases, contract edition, and intake instant from BD-049 replay.
-    let u1_id = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
-    let u2_id = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let contract_id = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
-    let Some(u1_proj) = pre_view.state.units.get(&u1_id) else {
-        return catalog_refusal_json(248, "persisted unit1 missing from BD-049 projection", &[]);
+    let intake = match verified_intake(&reg_doc, &pre_view.state) {
+        Ok(intake) => intake,
+        Err(resp) => return resp,
     };
-    let Some(u2_proj) = pre_view.state.units.get(&u2_id) else {
-        return catalog_refusal_json(248, "persisted unit2 missing from BD-049 projection", &[]);
-    };
-    let Some(contract_proj) = pre_view.state.contracts.get(&contract_id) else {
-        return catalog_refusal_json(248, "persisted contract missing from BD-049 projection", &[]);
-    };
-    let persisted_edition = contract_proj.edition.clone();
-    let intake_at = DcInstant::from_micros(
-        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
-    );
+    let (u1_proj, u2_proj) = (intake.first, intake.second);
+    let u1_id = u1_proj.unit;
+    let persisted_edition = intake.contract.edition.clone();
+    let intake_at = u1_proj.origin_at;
 
     // 2. Assert ODR-03 CUSTODY_HARM_MARGIN == 0, 10 GATE-CUSTODY-00 zero-ActRecord-ctor clauses,
     //    50/50 reserved-act registry audit, and GATE-CUSTODY-00.toml record integrity.
@@ -1442,6 +1481,12 @@ fn step_bd050_custody(
     };
 
     for (u_proj, loc) in [(u1_proj, loc1), (u2_proj, loc2)] {
+        if !matches!(
+            &u_proj.custody,
+            CustodyState::InCustody { holder, location, .. } if holder == &giver && *location == loc
+        ) {
+            return catalog_refusal_json(235, "reopened unit disagrees with intake custody", &[]);
+        }
         if let Err(err) = bilateral.intake_unit(
             u_proj.unit,
             u_proj.decedent,
@@ -1654,9 +1699,7 @@ fn step_bd050_custody(
         .get(&RegisterCellKind::Custody)
         .and_then(|h| h.as_ref())
         .map_or(0, |h| h.seq);
-    let post_anchor_hex = post_anchor
-        .to_anchor_ref()
-        .map_or_else(|_| String::new(), |r| r.as_digest().to_hex());
+    let post_anchor_hex = post_view.anchor_ref.as_digest().to_hex();
 
     // Write signed Give leg handoff artifact for the cross-component 342 tamper negative!
     let give_json = format!(
@@ -1730,6 +1773,7 @@ fn step_bd050_custody(
 \"post_cust_head_seq\":{},\
 \"post_anchor_digest\":\"{}\",\
 \"post_projection_digest\":\"{}\",\
+\"post_projection_digest_v2\":\"{}\",\
 \"give_leg_digest\":\"{}\",\
 \"recv_leg_digest\":\"{}\"\
 }}\n",
@@ -1765,6 +1809,7 @@ fn step_bd050_custody(
         post_cust_head_seq,
         post_anchor_hex,
         post_view.state.state_digest().to_hex(),
+        post_view.state.state_digest_v2().to_hex(),
         give1.leg_digest.to_hex(),
         recv1.leg_digest.to_hex(),
     );
@@ -1782,6 +1827,44 @@ fn step_bd050_custody(
 // ============================================================================
 // Cross-Component Negatives (342, 114, 109, 108, 332)
 // ============================================================================
+
+/// Decode the two original witnesses. Recomputing their digests here would
+/// silently accept a changed handoff as the control for the tamper trial.
+fn read_transfer(doc: &JsonValue) -> Option<(GiveLegEvidence, ReceiveLegEvidence)> {
+    let digest = |key| Digest32::from_hex(json_str(doc, key)?).ok();
+    let site = SiteId::mint(json_u64(doc, "from_site_id")?);
+    let give = GiveLegEvidence {
+        unit: RemainsUnitId::mint(json_u64(doc, "unit_id")?),
+        occurrence: OccurrenceId::mint(json_u64(doc, "occurrence_id")?),
+        from_role: RoleId::mint(json_str(doc, "from_role")?).ok()?,
+        to_role: RoleId::mint(json_str(doc, "to_role")?).ok()?,
+        tag: TagDigest::from_digest(digest("tag_hex")?),
+        from_location: CustodyLocation {
+            site,
+            bay: ResourceId::mint(json_u64(doc, "from_bay_id")?),
+            refrigerated: json_bool(doc, "from_refrigerated")?,
+        },
+        signed_at: DcInstant::from_micros(json_i64(doc, "signed_at_micros")?),
+        countersign_by: DcInstant::from_micros(json_i64(doc, "countersign_by_micros")?),
+        leg_digest: digest("give_leg_digest")?,
+    };
+    let receive = ReceiveLegEvidence {
+        unit: give.unit,
+        occurrence: give.occurrence,
+        from_role: give.from_role.clone(),
+        to_role: give.to_role.clone(),
+        tag: give.tag,
+        to_location: CustodyLocation {
+            site,
+            bay: ResourceId::mint(json_u64(doc, "recv_bay_id")?),
+            refrigerated: true,
+        },
+        signed_at: DcInstant::from_micros(json_i64(doc, "recv_at_micros")?),
+        give_leg_digest: give.leg_digest,
+        leg_digest: digest("recv_leg_digest")?,
+    };
+    Some((give, receive))
+}
 
 /// Cross-component negative 1: tampered Give (11 fields) & Receive (11 fields) legs loaded from
 /// `wp13/give-leg-signed.json` attempted against the live persisted BD-049/BD-050 case & custody
@@ -1803,7 +1886,16 @@ fn step_neg_tampered_give_342(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let cust_doc = load_handoff_json(world_dir, &cust_rel, "BD-050 custody").ok();
+    // The terminal-omission rehearsal deliberately withholds this file. When
+    // present it must be readable and agree with both reopened digests.
+    let cust_doc = match resolve_sandbox_rel(world_dir, &cust_rel) {
+        Ok(path) if path.try_exists().is_ok_and(|exists| !exists) => None,
+        Ok(_) => match load_handoff_json(world_dir, &cust_rel, "BD-050 custody") {
+            Ok(doc) => Some(doc),
+            Err(resp) => return resp,
+        },
+        Err(detail) => return catalog_refusal_json(248, &detail, &[]),
+    };
     let give_doc = match load_handoff_json(world_dir, &give_rel, "BD-050 give leg") {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -1814,74 +1906,60 @@ fn step_neg_tampered_give_342(
             Ok(v) => v,
             Err(resp) => return resp,
         };
-    let expected_post_proj = cust_doc
-        .as_ref()
-        .and_then(|d| json_str(d, "post_projection_digest"))
-        .map(str::to_owned);
+    let Some((give, recv)) = read_transfer(&give_doc) else {
+        return catalog_refusal_json(248, "incomplete or invalid BD-050 leg evidence", &[]);
+    };
+    if let Some(doc) = cust_doc {
+        let legacy = proj_before.state_digest().to_hex();
+        let v2 = proj_before.state_digest_v2().to_hex();
+        if json_str(&doc, "post_projection_digest") != Some(legacy.as_str())
+            || json_str(&doc, "post_projection_digest_v2") != Some(v2.as_str())
+            || json_str(&doc, "give_leg_digest") != Some(give.leg_digest.to_hex().as_str())
+            || json_str(&doc, "recv_leg_digest") != Some(recv.leg_digest.to_hex().as_str())
+        {
+            return catalog_refusal_json(235, "BD-050 post-transfer projection mismatch", &[]);
+        }
+    }
 
-    let u1 = RemainsUnitId::mint(json_u64(&give_doc, "unit_id").unwrap_or(13_001));
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let occ = OccurrenceId::mint(json_u64(&give_doc, "occurrence_id").unwrap_or(13_701));
-    let giver = sim_role(json_str(&give_doc, "from_role").unwrap_or("licensed_director"));
-    let receiver = sim_role(json_str(&give_doc, "to_role").unwrap_or("crematory_operator"));
+    let intake = match verified_intake(&reg_doc, &proj_before) {
+        Ok(intake) => intake,
+        Err(resp) => return resp,
+    };
+    let u1_proj = intake.first;
+    let u1 = u1_proj.unit;
+    let u2 = intake.second.unit;
+    let linked = proj_before
+        .cases
+        .get(&u1_proj.provider_case)
+        .is_some_and(|case| {
+            case.linked_transfers.as_slice() == [(TransferId::mint(13_901), recv.leg_digest)]
+        });
+    if !linked
+        || give.unit != u1
+        || give.tag != u1_proj.tag
+        || give.signed_at < u1_proj.origin_at
+        || BilateralLegPair::pair(give.clone(), recv.clone()).is_err()
+    {
+        return catalog_refusal_json(235, "BD-050 leg evidence disagrees with replay", &[]);
+    }
     let stranger = sim_role("unassigned_driver");
-    let Some(u1_proj) = proj_before.units.get(&u1) else {
-        return catalog_refusal_json(248, "unit1 missing from persisted case view", &[]);
-    };
-    let site = SiteId::mint(json_u64(&give_doc, "from_site_id").unwrap_or(WP13_SITE_ID));
-    let loc_from = CustodyLocation {
-        site,
-        bay: ResourceId::mint(json_u64(&give_doc, "from_bay_id").unwrap_or(1)),
-        refrigerated: json_bool(&give_doc, "from_refrigerated").unwrap_or(true),
-    };
-    let loc_to = CustodyLocation {
-        site,
-        bay: ResourceId::mint(json_u64(&give_doc, "recv_bay_id").unwrap_or(2)),
-        refrigerated: true,
-    };
-    let signed_at =
-        DcInstant::from_micros(json_i64(&give_doc, "signed_at_micros").unwrap_or(WP13_BASE_MICROS));
-    let countersign_by = DcInstant::from_micros(
-        json_i64(&give_doc, "countersign_by_micros").unwrap_or(WP13_BASE_MICROS + MICROS_PER_HOUR),
-    );
-    let recv_at = DcInstant::from_micros(
-        json_i64(&give_doc, "recv_at_micros").unwrap_or(WP13_BASE_MICROS + 2 * MICROS_PER_HOUR),
-    );
-
-    let give = GiveLegEvidence::new_signed(
-        u1,
-        occ,
-        giver.clone(),
-        receiver.clone(),
-        u1_proj.tag,
-        loc_from,
-        signed_at,
-        countersign_by,
-    );
-    let recv = ReceiveLegEvidence::new_signed(
-        u1,
-        occ,
-        giver.clone(),
-        receiver.clone(),
-        u1_proj.tag,
-        loc_to,
-        recv_at,
-        give.leg_digest,
-    );
-
+    let countersign_by = give.countersign_by;
+    let recv_at = recv.signed_at;
     let mut sink = VecCustodyTraceSink::new();
     let mut bilateral = BilateralCustodyLedger::new();
-    let _ = bilateral.intake_unit(
+    if let Err(err) = bilateral.intake_unit(
         u1_proj.unit,
         u1_proj.decedent,
         u1_proj.provider_case,
         u1_proj.form,
         u1_proj.tag,
-        giver.clone(),
-        loc_from,
-        DcInstant::from_micros(signed_at.as_micros() - MICROS_PER_HOUR),
+        give.from_role.clone(),
+        give.from_location,
+        u1_proj.origin_at,
         &mut sink,
-    );
+    ) {
+        return custody_refusal_json(&err, &[]);
+    }
 
     // Tamper ALL 11 mutable Give fields while keeping prior leg_digest unchanged.
     let tampered_gives: [GiveLegEvidence; 11] = [
@@ -1913,7 +1991,9 @@ fn step_neg_tampered_give_342(
     }
 
     // Open the untampered Give leg and tamper ALL 11 mutable Receive fields.
-    let _ = bilateral.record_give_leg(give.clone(), &mut sink);
+    if let Err(err) = bilateral.record_give_leg(give.clone(), &mut sink) {
+        return custody_refusal_json(&err, &[]);
+    }
     let tampered_recvs: [ReceiveLegEvidence; 11] = [
         { let mut r = recv.clone(); r.unit = u2; r },
         { let mut r = recv.clone(); r.occurrence = OccurrenceId::mint(99_992); r },
@@ -1945,9 +2025,7 @@ fn step_neg_tampered_give_342(
             Err(resp) => return resp,
         };
     let case_view_uncontaminated = proj_after.state_digest() == proj_before.state_digest()
-        && expected_post_proj
-            .as_deref()
-            .is_none_or(|exp| proj_after.state_digest().to_hex() == exp)
+        && proj_after == proj_before
         && case_head_after == case_head_before
         && cust_head_after == cust_head_before
         && matches!(
@@ -1965,10 +2043,25 @@ fn step_neg_tampered_give_342(
         );
     }
 
+    let retry_matches = bilateral.record_receive_leg(recv, &mut sink).is_ok()
+        && matches!(
+            (bilateral.units.get(&u1).map(|u| &u.state), &u1_proj.custody),
+            (
+                Some(BilateralCustodyState::InCustody { holder, location }),
+                CustodyState::InCustody { holder: recorded, location: bay, .. }
+            ) if holder == recorded && location == bay
+        );
+    if !retry_matches {
+        return unexpected_refusal(
+            342,
+            "original Receive leg did not restore the recorded custody",
+        );
+    }
     catalog_refusal_json(
         342,
         &first_err_detail,
         &[
+            ("retry_matches_replay", JsonFieldVal::Bool(retry_matches)),
             ("give_fields_refused_342", JsonFieldVal::U64(give_refused_342)),
             ("recv_fields_refused_342", JsonFieldVal::U64(recv_refused_342)),
             (
@@ -2002,14 +2095,12 @@ fn step_neg_clock_edition_114(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let contract_id = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
-    let Some(contract_proj) = proj.contracts.get(&contract_id) else {
-        return catalog_refusal_json(248, "persisted contract missing", &[]);
+    let intake = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake,
+        Err(resp) => return resp,
     };
-    let persisted_edition = contract_proj.edition.clone();
-    let intake_at = DcInstant::from_micros(
-        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
-    );
+    let persisted_edition = intake.contract.edition.clone();
+    let intake_at = intake.first.origin_at;
     let eval_at = DcInstant::from_micros(intake_at.as_micros() + 8 * MICROS_PER_HOUR);
 
     // 1. Unread edition degrades fail-closed to Indeterminate(MissingEditionSemantics).
@@ -2084,13 +2175,12 @@ fn step_neg_clock_calendar_109(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let contract_id = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
-    let Some(contract_proj) = proj.contracts.get(&contract_id) else {
-        return catalog_refusal_json(248, "persisted contract missing", &[]);
+    let intake = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake,
+        Err(resp) => return resp,
     };
-    let intake_at = DcInstant::from_micros(
-        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
-    );
+    let contract_proj = intake.contract;
+    let intake_at = intake.first.origin_at;
     let tx_zone = ZoneRef::new("America/Chicago").expect("tx zone");
     let tx_cal_id = HolidayCalendarId::mint(WP13_TX_HOLIDAY_CAL).expect("tx cal");
     let other_cal_id = HolidayCalendarId::mint(WP13_OTHER_EDITION_HOLIDAY_CAL).expect("other cal");
@@ -2147,23 +2237,30 @@ fn step_neg_clock_lookahead_108(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let (_, _, cust_head_seq) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+    let (proj, _, head) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let intake_at = DcInstant::from_micros(
-        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
-    );
+    let intake_at = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake.first.origin_at,
+        Err(resp) => return resp,
+    };
     let decision_time = DcInstant::from_micros(intake_at.as_micros() + 2 * MICROS_PER_HOUR);
     let future_available = DcInstant::from_micros(decision_time.as_micros() + 4 * MICROS_PER_HOUR);
-    let seq = cust_head_seq.max(1);
-    let rec_ref = RecordRef::new("CELL-CUST", seq, future_available, None).expect("record ref");
-    let anchor_entry = AnchorEntry {
-        cell_id: "CELL-CUST".to_owned(),
-        seq,
-        digest: Digest32::blake3(b"wp13-cust-cut"),
+    let cell = head.cell.canonical_id();
+    let rec_ref = match RecordRef::new(cell, head.seq, future_available, None) {
+        Ok(record) => record,
+        Err(err) => return unexpected_refusal(108, &err.to_string()),
     };
-    let anchor_cut = AnchorCut::from_entries(&[anchor_entry]).expect("anchor cut");
+    let anchor_entry = AnchorEntry {
+        cell_id: cell.to_owned(),
+        seq: head.seq,
+        digest: head.digest,
+    };
+    let anchor_cut = match AnchorCut::from_entries(&[anchor_entry]) {
+        Ok(cut) => cut,
+        Err(err) => return unexpected_refusal(108, &err.to_string()),
+    };
     let future_record = StampedRecord {
         stamp: TemporalStamp {
             valid: Interval::point(intake_at),
@@ -2176,11 +2273,21 @@ fn step_neg_clock_lookahead_108(
         payload: "late_temp_trace",
     };
 
-    match verify_as_of_decision_inputs(&[future_record], decision_time, &anchor_cut) {
+    let records = std::slice::from_ref(&future_record);
+    let admitted = anchor_cut.contains_record(&future_record.stamp.recorded)
+        && verify_as_of_decision_inputs(records, future_available, &anchor_cut).is_ok();
+    if !admitted {
+        return unexpected_refusal(108, "record unavailable at its exact availability instant");
+    }
+    match verify_as_of_decision_inputs(records, decision_time, &anchor_cut) {
         Err(err) if err.code() == 108 => catalog_refusal_json(
             108,
             &err.to_string(),
-            &[("cell", JsonFieldVal::Str("CELL-CUST".to_owned()))],
+            &[
+                ("cell", JsonFieldVal::Str(cell.to_owned())),
+                ("cust_head_seq", JsonFieldVal::U64(head.seq)),
+                ("available_at_cutoff", JsonFieldVal::Bool(admitted)),
+            ],
         ),
         other => (
             8,
@@ -2420,8 +2527,8 @@ fn step_neg_refusal_121(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     }
 }
 
-/// `122 HoldingClockExceeded` (exit 3): ambient move past 24h on persisted unit (`CELL-CUST`) +
-/// `4.4 °C` straddle breach at 25h.
+/// `122 HoldingClockExceeded` (exit 3) measures ambient exposure from the move out
+/// of refrigeration. The separate temperature straddle is exercised by BD-050.
 fn step_neg_refusal_122(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
     let reg_rel = parse_flag(args, "--registers")
         .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
@@ -2433,51 +2540,76 @@ fn step_neg_refusal_122(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let Some(u2_proj) = proj.units.get(&u2).cloned() else {
-        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    let input = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake.second,
+        Err(resp) => return resp,
     };
-    let site = SiteId::mint(WP13_SITE_ID);
-    let intake_at = DcInstant::from_micros(
-        json_i64(&reg_doc, "intake_micros").unwrap_or(WP13_BASE_MICROS + 600_000_000),
-    );
+    let u2 = input.unit;
+    let tag = input.tag;
+    let Some(destination_digest) = input.destination_digest else {
+        return unexpected_refusal(122, "second intake has no bound recipient");
+    };
+    let start = input.origin_at.as_micros() + MICROS_PER_HOUR;
     let ambient_loc = CustodyLocation {
-        site,
+        site: SiteId::mint(WP13_SITE_ID),
         bay: ResourceId::mint(9),
         refrigerated: false,
     };
-    let mut rsink = NoopRegisterTraceSink;
-    let move_ambient = RegisterPayload::Custody(CustodyEvent::MoveStorage {
+    let move_ambient = CustodyEvent::MoveStorage {
         unit: u2,
         holder: sim_role("licensed_director"),
-        tag: u2_proj.tag,
+        tag,
         to_location: ambient_loc,
         holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
-        at: DcInstant::from_micros(intake_at.as_micros() + MICROS_PER_HOUR),
-    });
-    if let Err(err) = proj.apply_payload(&move_ambient, &mut rsink) {
-        return register_refusal_json(&err, &[]);
-    }
-    let stage2 = RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+        at: DcInstant::from_micros(start),
+    };
+    let stage2 = CustodyEvent::RecordStage2Identity {
         unit: u2,
-        tag: u2_proj.tag,
+        tag,
         act_ref: sim_digest(b"wp13-s2-122", seed, 2),
-        at: DcInstant::from_micros(intake_at.as_micros() + 2 * MICROS_PER_HOUR),
-    });
-    let _ = proj.apply_payload(&stage2, &mut rsink);
-    let late_release = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+        at: DcInstant::from_micros(start + MICROS_PER_HOUR),
+    };
+    if replay_custody_event(&mut proj, move_ambient).is_err() {
+        return unexpected_refusal(122, "move out of refrigeration failed");
+    }
+    if replay_custody_event(&mut proj, stage2).is_err() {
+        return unexpected_refusal(122, "stage-2 scan before holding-clock trial failed");
+    }
+    let release = |micros| CustodyEvent::ReleaseToDisposition {
         unit: u2,
-        tag: u2_proj.tag,
+        tag,
         to_role: sim_role("crematory_operator"),
-        destination_digest: u2_proj.destination_digest.unwrap_or(Digest32::blake3(b"d")),
+        destination_digest,
         holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
         release_act_ref: sim_digest(b"wp13-rel-122", seed, 2),
-        at: DcInstant::from_micros(intake_at.as_micros() + 31 * MICROS_PER_HOUR),
-    });
-    match proj.apply_payload(&late_release, &mut rsink) {
-        Err(err) if err.code() == 122 => register_refusal_json(&err, &[]),
-        other => unexpected_refusal(122, &format!("{other:?}")),
+        at: DcInstant::from_micros(micros),
+    };
+    let limit = start + 24 * MICROS_PER_HOUR;
+    let late = release(start + 30 * MICROS_PER_HOUR);
+    let Some(refusal) = unchanged_custody_refusal(&mut proj, late, 122) else {
+        return unexpected_refusal(122, "30 hours ambient did not refuse atomically");
+    };
+    let Some(over) = unchanged_custody_refusal(&mut proj, release(limit + 1), 122) else {
+        return unexpected_refusal(
+            122,
+            "one microsecond past 24 hours did not refuse atomically",
+        );
+    };
+    let released = replay_custody_event(&mut proj, release(limit)).is_ok()
+        && matches!(
+            proj.units.get(&u2).map(|u| &u.custody),
+            Some(CustodyState::Released { destination_digest: dest, .. }) if *dest == destination_digest
+        );
+    if !released {
+        return unexpected_refusal(122, "release at exactly 24 hours ambient failed");
     }
+    register_refusal_json(
+        &refusal,
+        &[
+            ("over_limit_code", JsonFieldVal::U64(u64::from(over.code()))),
+            ("released_at_limit", JsonFieldVal::Bool(released)),
+        ],
+    )
 }
 
 /// `123 CoolerOverCapacity` (exit 3): admitting 3rd unit into 2-bay persisted cooler.
@@ -3571,7 +3703,7 @@ fn step_neg_refusal_753(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     )
 }
 
-/// `754 LineageIncomplete` (exit 3): self-loop cycle insertion into lineage DAG on persisted unit1.
+/// `754 LineageIncomplete` (exit 3): self-loop and premature derivation on reopened units.
 fn step_neg_refusal_754(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
     let reg_rel = parse_flag(args, "--registers")
         .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
@@ -3583,19 +3715,86 @@ fn step_neg_refusal_754(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u1 = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
-    let mut rsink = NoopRegisterTraceSink;
-    let cycle = RegisterPayload::Custody(CustodyEvent::RecordLineageEdge {
-        event_id: LineageEventId::mint(13_754),
+    let intake = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake,
+        Err(resp) => return resp,
+    };
+    let u1 = intake.first.unit;
+    let input = intake.second;
+    let u2 = input.unit;
+    let scan = |unit, tag, at| CustodyEvent::RecordStage2Identity {
+        unit,
+        tag,
+        act_ref: sim_digest(b"wp13-origin-scan", seed, 754),
+        at,
+    };
+    let tag = input.tag;
+    let origin = input.origin_at;
+    let Some(before) = origin
+        .as_micros()
+        .checked_sub(1)
+        .map(DcInstant::from_micros)
+    else {
+        return unexpected_refusal(754, "no representable instant before intake");
+    };
+    let event_id = LineageEventId::mint(13_754);
+    let cycle = CustodyEvent::RecordLineageEdge {
+        event_id,
         parent: u1,
         child: u1,
         act_ref: sim_digest(b"wp13-754", seed, 1),
         at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
-    });
-    match proj.apply_payload(&cycle, &mut rsink) {
-        Err(err) if err.code() == 754 => register_refusal_json(&err, &[]),
-        other => unexpected_refusal(754, &format!("{other:?}")),
+    };
+    let Some(refusal) = unchanged_custody_refusal(&mut proj, cycle, 754) else {
+        return unexpected_refusal(754, "self-loop accepted or state changed");
+    };
+    let Some(early_scan) = unchanged_custody_refusal(&mut proj, scan(u2, tag, before), 124) else {
+        return unexpected_refusal(124, "scan before the original intake");
+    };
+    let output = RemainsUnitId::mint(13_754);
+    let output_tag = sim_tag_digest(seed, 54);
+    let transform = |at| CustodyEvent::TransformUnit {
+        event_id,
+        process_id: 754,
+        inputs: vec![u2],
+        outputs: vec![TransformOutputSpec {
+            unit: output,
+            form: RemainsForm::Cremated,
+            tag: output_tag,
+            destination_digest: None,
+        }],
+        act_ref: sim_digest(b"wp13-origin-transform", seed, 754),
+        at,
+    };
+    let Some(early_step) = unchanged_custody_refusal(&mut proj, transform(before), 754) else {
+        return unexpected_refusal(754, "transformation before the original intake");
+    };
+    let retried = replay_custody_event(&mut proj, transform(origin)).is_ok()
+        && proj.lineage_reaches(u2, output)
+        && proj
+            .units
+            .get(&output)
+            .is_some_and(|u| u.origin_at == origin)
+        && unchanged_custody_refusal(&mut proj, scan(output, output_tag, before), 124).is_some()
+        && replay_custody_event(&mut proj, scan(output, output_tag, origin)).is_ok()
+        && proj.units.get(&output).is_some_and(|u| u.stage2_verified);
+    if !retried {
+        return unexpected_refusal(754, "transform and output verification at origin failed");
     }
+    register_refusal_json(
+        &refusal,
+        &[
+            (
+                "early_scan_code",
+                JsonFieldVal::U64(u64::from(early_scan.code())),
+            ),
+            (
+                "early_transform_code",
+                JsonFieldVal::U64(u64::from(early_step.code())),
+            ),
+            ("verified_at_origin", JsonFieldVal::Bool(retried)),
+        ],
+    )
 }
 
 // ============================================================================
@@ -3996,8 +4195,9 @@ fn reopen_persisted_projection(
     world_dir: &Path,
     reg_doc: &JsonValue,
     seed: u64,
-) -> Result<(WorldRegisterProjection, u64, u64), (i32, String, String)> {
-    let ledger_rel = json_str(reg_doc, "ledger_dir").unwrap_or("wp13/ledger");
+) -> Result<(WorldRegisterProjection, CommittedHead, CommittedHead), (i32, String, String)> {
+    let ledger_rel = json_str(reg_doc, "ledger_dir")
+        .ok_or_else(|| catalog_refusal_json(248, "BD-049 handoff missing ledger_dir", &[]))?;
     let ledger_full = resolve_sandbox_rel(world_dir, ledger_rel)
         .map_err(|detail| catalog_refusal_json(248, &detail, &[]))?;
     if !ledger_full.join("cells").is_dir() {
@@ -4023,15 +4223,24 @@ fn reopen_persisted_projection(
     let (_, view) = engine
         .verify_bit_identical_replay(&mut store, &anchor, &mut lsink)
         .map_err(|err| register_ledger_error_json(&err, &[]))?;
-    let case_seq = heads
-        .get(&RegisterCellKind::Case)
-        .and_then(|h| h.as_ref())
-        .map_or(0, |h| h.seq);
-    let cust_seq = heads
-        .get(&RegisterCellKind::Custody)
-        .and_then(|h| h.as_ref())
-        .map_or(0, |h| h.seq);
-    Ok((view.state, case_seq, cust_seq))
+    let head = |kind| {
+        let head = heads
+            .get(&kind)
+            .copied()
+            .flatten()
+            .ok_or_else(|| catalog_refusal_json(248, "missing persisted register head", &[]))?;
+        if view.high_water_mark.hwm(head.cell) != Some((head.seq, head.digest)) {
+            return Err(catalog_refusal_json(
+                235,
+                "register head disagrees with replay",
+                &[],
+            ));
+        }
+        Ok(head)
+    };
+    let case = head(RegisterCellKind::Case)?;
+    let custody = head(RegisterCellKind::Custody)?;
+    Ok((view.state, case, custody))
 }
 
 fn load_reserved_registry(repo_root: &Path) -> Result<ReservedActRegistry, String> {
@@ -4465,6 +4674,65 @@ mod tests {
         assert_eq!(c1, 0, "bd049-registers failed: stdout={out1} stderr={err1}");
         assert!(tmp.join("wp13/bd049-registers.json").is_file());
 
+        // The authentic ledger and the legacy digest remain intact in every trial.
+        // A refused handoff must not consume the give leg or block the real retry.
+        let original = fs::read_to_string(tmp.join("wp13/bd049-registers.json"))
+            .expect("BD-049 handoff bytes");
+        let doc = parse_json(original.trim()).expect("BD-049 registers");
+        let v2 = json_str(&doc, "projection_digest_v2").expect("custody constraints");
+        let legacy = json_str(&doc, "projection_digest").expect("legacy projection");
+        assert_ne!(v2, legacy);
+        let at = json_i64(&doc, "intake_micros").expect("intake time");
+        let fields = doc.as_object().expect("handoff object");
+        let mismatch = (8, "FDCARE-REF-235");
+        let missing = (3, "FDCARE-REF-248");
+        let late = JsonValue::Int(i128::from(at) + 1);
+        for (key, value, (exit, refusal)) in [
+            (
+                "projection_digest_v2",
+                Some(JsonValue::str(legacy)),
+                mismatch,
+            ),
+            ("projection_digest_v2", None, mismatch),
+            ("replay_combined_digest", Some(JsonValue::str(v2)), mismatch),
+            ("intake_micros", Some(late), mismatch),
+            ("intake_micros", None, mismatch),
+            ("unit2_id", Some(fields["unit1_id"].clone()), mismatch),
+            ("case2_id", Some(fields["case1_id"].clone()), mismatch),
+            ("operator_id", None, mismatch),
+            ("unit1_id", None, missing),
+            ("contract_id", None, missing),
+        ] {
+            let mut trial = fields.clone();
+            let kind = if value.is_some() { "changed" } else { "absent" };
+            let name = format!("wp13/{key}-{kind}.json");
+            if let Some(value) = value {
+                trial.insert(key.to_owned(), value);
+            } else {
+                trial.remove(key);
+            }
+            assert_ne!(&trial, fields);
+            let altered = JsonValue::Object(trial).to_canonical_json();
+            write_sandbox_file(&tmp.join(&name), altered.as_bytes()).expect("altered handoff");
+            let (code, out, err) = execute_wp13_subcommand_in_sandbox(
+                &[
+                    "bd050-custody".to_owned(),
+                    "--registers".to_owned(),
+                    name.clone(),
+                ],
+                &repo_root,
+                &tmp,
+                WP13_DEFAULT_WORLD_ID,
+                WP13_DEFAULT_SEED,
+                None,
+            );
+            assert_eq!(code, exit, "{name}: {out} {err}");
+            let refused = parse_json(out.trim()).expect("handoff refusal");
+            assert_eq!(json_str(&refused, "refusal_code"), Some(refusal));
+            assert!(!tmp.join("wp13/give-leg-signed.json").exists());
+            assert!(!tmp.join("wp13/bd050-custody.json").exists());
+        }
+
         let (c2, out2, err2) = execute_wp13_subcommand_in_sandbox(
             &[
                 "bd050-custody".to_owned(),
@@ -4497,6 +4765,20 @@ mod tests {
         assert_eq!(json_u64(&handoff, "case_links_count"), Some(1));
         assert!(tmp.join("wp13/bd050-custody.json").is_file());
         assert!(tmp.join("wp13/give-leg-signed.json").is_file());
+
+        let (c122, out122, err122) = execute_wp13_subcommand_in_sandbox(
+            &["neg-refusal-122".to_owned()],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c122, 3, "122 holding clock failed: {out122} {err122}");
+        let clock = parse_json(out122.trim()).expect("WP-13 holding clock");
+        assert_eq!(json_str(&clock, "refusal_code"), Some("FDCARE-REF-122"));
+        assert_eq!(json_u64(&clock, "over_limit_code"), Some(122));
+        assert_eq!(json_bool(&clock, "released_at_limit"), Some(true));
 
         let (c124, out124, err124) = execute_wp13_subcommand_in_sandbox(
             &["neg-refusal-124".to_owned()],
@@ -4583,6 +4865,78 @@ mod tests {
             assert_eq!(json_bool(&recipients, key), Some(true), "{key}");
         }
 
+        let (c754, out754, err754) = execute_wp13_subcommand_in_sandbox(
+            &["neg-refusal-754".to_owned()],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c754, 3, "754 origin check failed: {out754} {err754}");
+        let timing = parse_json(out754.trim()).expect("WP-13 origin checks");
+        assert_eq!(json_str(&timing, "refusal_code"), Some("FDCARE-REF-754"));
+        assert_eq!(json_u64(&timing, "early_scan_code"), Some(124));
+        assert_eq!(json_u64(&timing, "early_transform_code"), Some(754));
+        assert_eq!(json_bool(&timing, "verified_at_origin"), Some(true));
+
+        let mut stale = handoff.as_object().expect("BD-050 handoff").clone();
+        stale.insert("post_projection_digest_v2".to_owned(), JsonValue::str(v2));
+        let stale = JsonValue::Object(stale).to_canonical_json();
+        write_sandbox_file(&tmp.join("wp13/stale.json"), stale.as_bytes()).expect("stale handoff");
+        let (stale_exit, stale_out, _) = execute_wp13_subcommand_in_sandbox(
+            &[
+                "neg-tampered-give-342".to_owned(),
+                "--custody".to_owned(),
+                "wp13/stale.json".to_owned(),
+            ],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(stale_exit, 8, "{stale_out}");
+        let rejected = parse_json(stale_out.trim()).expect("stale custody refusal");
+        assert_eq!(json_str(&rejected, "refusal_code"), Some("FDCARE-REF-235"));
+
+        let raw = fs::read_to_string(tmp.join("wp13/give-leg-signed.json")).expect("BD-050 legs");
+        let transfer = parse_json(raw.trim()).expect("transfer JSON");
+        let fields = transfer.as_object().expect("transfer object");
+        assert_eq!(fields.len(), 14);
+        for key in fields.keys() {
+            let mut trial = fields.clone();
+            trial.remove(key);
+            assert!(read_transfer(&JsonValue::Object(trial)).is_none(), "{key}");
+        }
+        for key in ["tag_hex", "give_leg_digest", "recv_leg_digest", "from_role"] {
+            let mut trial = fields.clone();
+            let replacement = if key == "from_role" {
+                "other_director".to_owned()
+            } else {
+                Digest32::blake3(b"altered-handoff").to_hex()
+            };
+            trial.insert(key.to_owned(), JsonValue::str(replacement));
+            let name = format!("wp13/altered-{key}.json");
+            let bytes = JsonValue::Object(trial).to_canonical_json();
+            write_sandbox_file(&tmp.join(&name), bytes.as_bytes()).expect("altered transfer");
+            let (code, out, err) = execute_wp13_subcommand_in_sandbox(
+                &[
+                    "neg-tampered-give-342".to_owned(),
+                    "--give-leg".to_owned(),
+                    name,
+                ],
+                &repo_root,
+                &tmp,
+                WP13_DEFAULT_WORLD_ID,
+                WP13_DEFAULT_SEED,
+                None,
+            );
+            assert_eq!(code, 8, "{key}: {out} {err}");
+            let invalid = parse_json(out.trim()).expect("transfer mismatch");
+            assert_eq!(json_str(&invalid, "refusal_code"), Some("FDCARE-REF-235"));
+        }
+
         let (c342, out342, _) = execute_wp13_subcommand_in_sandbox(
             &[
                 "neg-tampered-give-342".to_owned(),
@@ -4602,6 +4956,8 @@ mod tests {
         assert_eq!(c342, 6, "342 tamper failed: {out342}");
         assert!(out342.contains("FDCARE-REF-342"));
         assert!(out342.contains("\"case_view_uncontaminated\":true"));
+        let retried = parse_json(out342.trim()).expect("transfer replay");
+        assert_eq!(json_bool(&retried, "retry_matches_replay"), Some(true));
 
         let (c114, out114, _) = execute_wp13_subcommand_in_sandbox(
             &[
@@ -4636,6 +4992,48 @@ mod tests {
         );
         assert_eq!(c109, 3, "109 calendar mismatch failed: {out109}");
         assert!(out109.contains("FDCARE-REF-109"));
+
+        let (c108, out108, err108) = execute_wp13_subcommand_in_sandbox(
+            &["neg-clock-lookahead-108".to_owned()],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c108, 3, "108 lookahead failed: {out108} {err108}");
+        let cut = parse_json(out108.trim()).expect("WP-13 availability");
+        assert_eq!(json_str(&cut, "refusal_code"), Some("FDCARE-REF-108"));
+        assert_eq!(json_str(&cut, "cell"), Some("CELL-CUST"));
+        let post_seq = json_u64(&handoff, "post_cust_head_seq").expect("custody head");
+        assert!(post_seq > json_u64(&doc, "cust_head_seq").expect("initial custody head"));
+        assert_eq!(json_u64(&cut, "cust_head_seq"), Some(post_seq));
+        assert_eq!(json_bool(&cut, "available_at_cutoff"), Some(true));
+
+        for probe in [
+            "neg-clock-lookahead-108",
+            "neg-clock-calendar-109",
+            "neg-clock-edition-114",
+            "neg-refusal-122",
+            "neg-tampered-give-342",
+            "neg-refusal-754",
+        ] {
+            let (code, out, err) = execute_wp13_subcommand_in_sandbox(
+                &[
+                    probe.to_owned(),
+                    "--registers".to_owned(),
+                    "wp13/intake_micros-absent.json".to_owned(),
+                ],
+                &repo_root,
+                &tmp,
+                WP13_DEFAULT_WORLD_ID,
+                WP13_DEFAULT_SEED,
+                None,
+            );
+            assert_eq!(code, 8, "{probe}: {out} {err}");
+            let invalid = parse_json(out.trim()).expect("missing intake refusal");
+            assert_eq!(json_str(&invalid, "refusal_code"), Some("FDCARE-REF-235"));
+        }
 
         let (c332, out332, _) = execute_wp13_subcommand_in_sandbox(
             &[

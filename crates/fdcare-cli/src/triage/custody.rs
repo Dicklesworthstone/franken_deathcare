@@ -73,6 +73,10 @@ pub(super) fn gather(ctx: &ProbeContext<'_>) -> (Sources, Option<JsonValue>) {
         JsonValue::Str(view.state.state_digest().to_hex()),
     );
     evidence.insert(
+        "state_digest_v2",
+        JsonValue::Str(view.state.state_digest_v2().to_hex()),
+    );
+    evidence.insert(
         "projection_digest",
         JsonValue::Str(view.output_digest.to_hex()),
     );
