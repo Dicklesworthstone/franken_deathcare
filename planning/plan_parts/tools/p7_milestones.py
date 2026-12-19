@@ -48,12 +48,10 @@ def _deadlines(item, owner_due):
     raise ValueError(f"{item}: invalid owner or deadline {owner_due!r}")
 
 
-def _register_lines(lines, start):
-    """Accept the plan's plain Markdown tables, never examples or hidden rows."""
-    # The part may already contain closed fenced examples before §38.
-    # Check the boundary too, since a fence can hide the heading itself.
+def _check_visible(part, lines, index, label):
+    """A preceding example or comment can hide a heading or register fence."""
     end_block = None
-    for raw in lines[:start]:
+    for raw in lines[:index]:
         if end_block:
             if end_block.search(raw):
                 end_block = None
@@ -67,7 +65,42 @@ def _register_lines(lines, start):
             if not closing.search(raw):
                 end_block = closing
     if end_block:
-        raise ValueError(f"{OPEN_PART}:{start}: hidden OPEN heading")
+        raise ValueError(f"{part}:{index + 1}: hidden {label}")
+
+
+def _registered_open_ids(part, source):
+    """Read the terminal fenced register. The historical reader tolerates partial rows."""
+    lines = source.rstrip("\n").split("\n")
+    markers = [i for i, line in enumerate(lines) if line.strip().endswith("PART-REGISTERS")
+               and (line.strip() == "PART-REGISTERS" or line.lstrip().startswith("```"))]
+    if len(markers) != 1:
+        raise ValueError(f"{part}: expected exactly one PART-REGISTERS block, found {len(markers)}")
+    start = markers[0]
+    opening = start
+    if lines[start] == "PART-REGISTERS" and start and lines[start - 1] == "```text":
+        opening -= 1
+    elif lines[start] not in ("```PART-REGISTERS", "```text PART-REGISTERS"):
+        raise ValueError(f"{part}:{start + 1}: invalid PART-REGISTERS opening")
+    _check_visible(part, lines, opening, "PART-REGISTERS")
+    if lines[-1] != "```":
+        raise ValueError(f"{part}:{start + 1}: missing final PART-REGISTERS fence")
+    for number, raw in enumerate(lines[start + 1:-1], start + 2):
+        if raw.lstrip().startswith("```"):
+            raise ValueError(f"{part}:{number}: premature PART-REGISTERS fence")
+        # Notes and aliases can mention OPEN names but never register them.
+        if not raw.lstrip(" |\t").startswith("OPEN-"):
+            continue
+        cells = [cell.strip() for cell in raw.split("|")]
+        if (len(cells) != 3 or not re.fullmatch(r"OPEN-[A-Za-z0-9-]+", cells[0])
+                or not cells[1] or cells[1] == "?"
+                or not re.fullmatch(r"(?:§[0-9]+|App [A-Z])(?:\.[0-9]+)*", cells[2])):
+            raise ValueError(f"{part}:{number}: expected OPEN id, meaning and section")
+        yield cells[0]
+
+
+def _register_lines(lines, start):
+    """Accept the plan's plain Markdown tables, never examples or hidden rows."""
+    _check_visible(OPEN_PART, lines, start - 1, "OPEN heading")
     for number, raw in enumerate(lines[start:], start + 1):
         if raw == "```text" and lines[number:number + 1] == ["PART-REGISTERS"]:
             break
@@ -220,7 +253,11 @@ def main(argv):
             raise SystemExit("--open-schedule must be used alone")
         try:
             source = (Path(R.HERE) / OPEN_PART).read_text(encoding="utf-8")
-            ids = (rid for _, rid, _, _ in R.collect() if rid.startswith("OPEN-"))
+            ids = []
+            for part in R.PARTS:
+                path = Path(R.HERE) / (part + ".md")
+                content = source if path.name == OPEN_PART else path.read_text(encoding="utf-8")
+                ids.extend(_registered_open_ids(path.name, content))
             records = open_schedule(source, ids)
         except (ValueError, OSError) as exc:
             raise SystemExit(f"--open-schedule: {exc}") from exc

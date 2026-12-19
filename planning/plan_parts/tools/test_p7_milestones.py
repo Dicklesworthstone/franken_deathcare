@@ -26,6 +26,43 @@ LEGACY = {
 
 
 class RegisterTests(unittest.TestCase):
+    def test_section_registrations(self):
+        # Cross-check all ten parts, including the two with no OPEN entries,
+        # against the independent historical extractor before joining §38.
+        found = []
+        for part in milestones.R.PARTS:
+            path = TOOLS.parent / (part + ".md")
+            found.extend(milestones._registered_open_ids(path.name, path.read_text(encoding="utf-8")))
+        self.assertEqual(found, IDS)
+        self.assertEqual(len(found), 180)
+
+    def test_registration_block_boundaries(self):
+        row = "OPEN-LIC-1a | Build-time permission | App F.1"
+        body = f"NOTE | refers to OPEN-A | §1\n{row}\nALIAS OPEN-OLD → OPEN-LIC-1a | note | §1"
+        marker = "```PART-REGISTERS"
+        block = f"{marker}\n{body}\n```\n"
+
+        def read(text):
+            return list(milestones._registered_open_ids("P5B.md", text))
+
+        for opening in (marker, "```text PART-REGISTERS", "```text\nPART-REGISTERS"):
+            self.assertEqual(read(block.replace(marker, opening)), ["OPEN-LIC-1a"])
+        for case, text, reason in (
+            ("missing", body, "exactly one"),
+            ("duplicate", block + block, "exactly one"),
+            ("hidden", "<!--\n" + block, "hidden"),
+            ("example", "~~~~text\n" + block, "hidden"),
+            ("unfenced", block.replace(marker, "PART-REGISTERS"), "opening"),
+            ("unclosed", block.removesuffix("```\n"), "missing final"),
+            ("early end", block.replace(row, "```\n" + row), "premature"),
+        ):
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, "P5B.md.*" + reason):
+                read(text)
+        for bad in ("OPEN-LIC-1a", "OPEN-LIC-1a |", "OPEN-LIC-1a |   | App F.1",
+                    row + " | extra", row.replace("App F.1", "?"), row.replace("App F.1", "")):
+            with self.subTest(row=bad), self.assertRaisesRegex(ValueError, "P5B.md:3: expected OPEN"):
+                read(block.replace(row, bad))
+
     def test_source_and_deadlines(self):
         # Independent read of the columns, including every source location.
         rows = milestones.open_schedule(SOURCE, IDS)
