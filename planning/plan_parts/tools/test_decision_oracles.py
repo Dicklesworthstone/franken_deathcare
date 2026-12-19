@@ -45,8 +45,27 @@ class DecisionTests(unittest.TestCase):
         for x, y in [*product(grid, repeat=2), (F(1, 23), F(1, 11))]:
             with self.subTest(x=x, y=y):
                 gains = oracle._pair_gains(x, y)
-                self.assertEqual(len(gains), 16)
-                self.assertEqual(max(gains) - 17100, abs(43000 * x - 45000 * y) / 2)
+                # Each discordance transfers this much gain from *each*
+                # diagonal. The high bit trades on ++, the low bit on --.
+                shift = (43000 * x - 45000 * y) / 2
+                cells = (17100 - shift, shift, shift, -18100 - shift)
+                by_mask = tuple(sum(g for bit, g in enumerate(reversed(cells)) if mask & (1 << bit))
+                                for mask in range(16))
+                self.assertEqual(gains, by_mask)
+                self.assertEqual(max(gains) - 17100, abs(shift))
+
+    def test_guarantee_commits_to_one_rule(self):
+        # The duplicate corner masks a max/min swap on the full rectangle.
+        # On these two laws the optimal responses to discordance conflict.
+        laws = [oracle._pair_gains(F(1, 10), 0), oracle._pair_gains(0, F(1, 10))]
+        self.assertEqual([row.index(max(row)) for row in laws], [0b1110, 0b1000])
+        self.assertEqual(min(map(max, laws)) - 17100, 2150)
+        self.assertEqual(oracle._guaranteed_gain(laws) - 17100, 0)
+        for row in laws:
+            self.assertEqual(row[0b1100], 17100)  # Use only report one.
+            self.assertEqual(row[0b1010], 17100)  # Use only report two.
+        with self.assertRaises(ValueError):
+            oracle._guaranteed_gain([laws[0], laws[1][:-1]])
 
     def test_impossible_laws(self):
         for bad in (-1, F(101, 1000), 0.1, False, None):

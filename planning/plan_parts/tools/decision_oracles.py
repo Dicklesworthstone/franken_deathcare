@@ -78,6 +78,11 @@ def _rules(benefits: list[Amount]) -> tuple[Amount, ...]:
                  for rule in product((0, 1), repeat=len(benefits)))
 
 
+def _guaranteed_gain(laws: list[tuple[Amount, ...]]) -> Amount:
+    """Choose one column (policy) before learning which row (law) applies."""
+    return max(min(column) for column in zip(*laws, strict=True))
+
+
 def _pair_gains(x: Amount, y: Amount) -> tuple[Amount, ...]:
     # Equal conditional accuracies fix the diagonal given either discordance.
     # Joint signs in the order ++, +-, -+, --.
@@ -100,7 +105,7 @@ def reports() -> dict[str, Amount]:
         "duplicate": max(_pair_gains(0, 0)) - single,
         "independent": max(_pair_gains(independent, independent)) - single,
         "best": max(map(max, corners)) - single,
-        "guaranteed": max(map(min, zip(*corners))) - single,
+        "guaranteed": _guaranteed_gain(corners) - single,
     }
 
 
@@ -186,7 +191,7 @@ def deadlines() -> dict[str, object]:
                          "gross_by_rule": gains, "best_net": max(gains) - FEE})
     # For two timely positives, r is the fraction full among those positives.
     # Indifference when (2/20) * ((1-r) * SPARE + r * FULL) equals the fee.
-    guarantee = max(map(min, zip(*(row["gross_by_rule"] for row in outcomes))))
+    guarantee = _guaranteed_gain([row["gross_by_rule"] for row in outcomes])
     cutoff = Fraction(SPARE - 10 * FEE, SPARE - FULL)
     # Price using equal prior odds on two persistent mechanisms. The required
     # error guarantee may cover every nonprofitable rate, or just those two
