@@ -584,3 +584,67 @@
 
 - **Mechanical M2 split (§30.4, §30.5):** Splits mechanically into standalone crate `fdcare-authz` at M2 unlock
   without changing public signatures or introducing any new downward dependency.
+
+## Boundary Module: demand
+
+### Purpose, Layer, Closure and Unlock
+
+`fdcare-world::demand` is a Cx-free K rank 2 module in the main closure. M0 readers use it to
+replay mortality captures and evaluate proposed count views. It consumes S0 evidence without
+linking the ingest closure or importing operational registers from sibling world modules.
+
+### Owns and Does Not Own
+
+The module owns vintage selection, signed revisions, reporting triangles, reliability assessment
+and complementary suppression across retained views. The caller supplies the archive pins, observation
+cut, declared support and edition rules. Acquisition belongs to ingest. S0 owns the count codec,
+rights algebra and back-solve proof. The caller owns durable storage and the decision to retain a view.
+
+### Public Types and Formats with Versions and Determinism Class
+
+`DemandArchive`, `NativeWonderArchive` and `NativeStatCanArchive` replay the aggregate and native
+`FMT-VINTAGE-1` profiles described above. `CountReleasePlan` fixes the selected support and mask.
+`CountReleaseHistory::preview` takes a `ReleaseBatch` and returns a `CheckedCountRelease` or
+`ReleaseError`. The proof digest is Exact. Its v1 framing binds the ordered keys, vintages,
+canonical `FMT-SUPP-CELL-1` v1 bytes and margin memberships and totals. The S0 reader also accepts
+v0. Neither the input order of an equivalent batch nor the host clock selects a new mask.
+
+### Invariants and Guards
+
+Under `INV-SUP-2`, a raw suppressed WONDER count always retains the full interval `[0, 9]`.
+The publisher's stated `[1, 9]` belongs only in separate support metadata. General aggregates
+may span wider intervals. Source zero, suppression and shutdown remain distinct internally.
+Preview checks the entire declared universe and retained history. If any count fails canonical
+encoding, preview returns no digest or view and leaves history unchanged. Only `retain` appends
+a checked view bound to the same plan and previous history.
+
+### Refusals with Exit and Fix
+
+- For `FDCARE-REF-255` (exit 7), emit `Suppressed { lo: 0, hi: 9 }` for a suppressed WONDER cell.
+  If the proposed mask permits reconstruction, revise the mask and prove it against the full history.
+- For `FDCARE-REF-271` (exit 3), read the cell under its vintage's edition.
+- For `FDCARE-REF-248` (exit 3), check the plan and vintage identity and recompute a stale preview
+  against current history. Never append a vintage twice.
+
+### No-Claims
+
+A checked view grants no publication or distribution authority. A fitted baseline establishes
+neither forecast skill nor national coverage. A retained capture alone supplies no independent witness.
+
+### Stack Rows and Lifts
+
+The main build uses `FD-RUST-00`. Proof identity uses `fdcare_core::ids::Digest32` and the S0
+canonical encoder. This boundary adds no independent hash implementation, runtime or external lift.
+
+### Verbs and Gates
+
+The CLI exposes admitted reads through `demand lanes`, `demand vintage list`, `demand show` and
+`demand revisions`. No library call activates import. The count and release tests exercise
+the suppression and reliability rules of `GATE-DEMAND-00` and `GATE-DATA-02`. The module remains
+subject to `GATE-LAYER-01` and `GATE-CONTRACT-01`.
+
+### Split or Retirement Condition
+
+The allowlist schedules `fdcare-demand` for M2. The module stays in `fdcare-world` until the
+owner admits the split within the crate ceiling. Preserve the public types, proof bytes, refusals
+and dependency direction across that move.
