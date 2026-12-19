@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +25,7 @@ import p7_registers as R  # noqa: E402
 
 MS = re.compile(r"\bM([0-4])\b")
 OPEN_PART = "P6_lead.md"
+REGISTER_OPENERS = ("```PART-REGISTERS", "```text PART-REGISTERS")
 
 
 def _deadlines(item, owner_due):
@@ -38,7 +40,8 @@ def _deadlines(item, owner_due):
     else:
         owner, _, due = owner_due.partition(" · ")
         owner = owner.strip()
-        if owner and "?" not in owner and "·" not in owner and not re.search(r"\bM\d", owner):
+        if (re.search(r"[^\W\d_]|§[0-9]", owner) and "?" not in owner and "·" not in owner
+                and not re.search(r"\b(?:M\d|closed\b|never\b)", owner, re.I)):
             if due in ("closed", "never"):
                 return [(owner, due, None)]
             # §39.1 counts from the first commit. Even a three-month
@@ -60,12 +63,23 @@ def _check_visible(part, lines, index, label):
             end_block = re.compile(r"^ {0,3}" + match[1] + r"+[ \t]*$")
         elif "<!--" in raw and "-->" not in raw.rpartition("<!--")[2]:
             end_block = re.compile("-->")
+        elif re.match(r"^ {0,3}<!\[CDATA\[", raw) and "]]>" not in raw:
+            end_block = re.compile(r"\]\]>")
+        elif re.match(r"^ {0,3}<\?", raw) and "?>" not in raw:
+            end_block = re.compile(r"\?>")
         elif match := re.match(r"^ {0,3}<(pre|script|style|textarea)\b", raw, re.I):
             closing = re.compile(f"</{match[1]}>", re.I)
             if not closing.search(raw):
                 end_block = closing
     if end_block:
         raise ValueError(f"{part}:{index + 1}: hidden {label}")
+
+
+def _check_text(part, number, raw):
+    # str.splitlines() and strip() can turn invisible controls into structural
+    # Markdown separators or conceal them at a cell boundary.
+    if any(c != "\t" and unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in raw):
+        raise ValueError(f"{part}:{number}: control or invisible separator in OPEN register")
 
 
 def _registered_open_ids(part, source):
@@ -79,12 +93,13 @@ def _registered_open_ids(part, source):
     opening = start
     if lines[start] == "PART-REGISTERS" and start and lines[start - 1] == "```text":
         opening -= 1
-    elif lines[start] not in ("```PART-REGISTERS", "```text PART-REGISTERS"):
+    elif lines[start] not in REGISTER_OPENERS:
         raise ValueError(f"{part}:{start + 1}: invalid PART-REGISTERS opening")
     _check_visible(part, lines, opening, "PART-REGISTERS")
     if lines[-1] != "```":
         raise ValueError(f"{part}:{start + 1}: missing final PART-REGISTERS fence")
     for number, raw in enumerate(lines[start + 1:-1], start + 2):
+        _check_text(part, number, raw)
         if raw.lstrip().startswith("```"):
             raise ValueError(f"{part}:{number}: premature PART-REGISTERS fence")
         # Notes and aliases can mention OPEN names but never register them.
@@ -102,10 +117,11 @@ def _register_lines(lines, start):
     """Accept the plan's plain Markdown tables, never examples or hidden rows."""
     _check_visible(OPEN_PART, lines, start - 1, "OPEN heading")
     for number, raw in enumerate(lines[start:], start + 1):
-        if raw == "```text" and lines[number:number + 1] == ["PART-REGISTERS"]:
+        if raw in REGISTER_OPENERS or (raw == "```text" and lines[number:number + 1] == ["PART-REGISTERS"]):
             break
         if raw.startswith("## "):
             break
+        _check_text(OPEN_PART, number, raw)
         if ("<!--" in raw or r"\|" in raw or raw.lstrip().startswith(("```", "~~~", "<"))
                 or (raw.strip() and raw.expandtabs(4).startswith("    "))):
             raise ValueError(f"{OPEN_PART}:{number}: unsupported markup in OPEN register")
@@ -114,7 +130,7 @@ def _register_lines(lines, start):
 
 def _open_rows(source):
     """Read only the five four-column tables in §38, preserving source line numbers."""
-    lines = source.splitlines()
+    lines = source.split("\n")
     heading = "## 38. OPEN register"
     if lines.count(heading) != 1:
         raise ValueError("expected exactly one §38 OPEN register")

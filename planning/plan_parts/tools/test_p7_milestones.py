@@ -1,8 +1,10 @@
 """Run with python3 -IB planning/plan_parts/tools/test_p7_milestones.py."""
 import hashlib
 import json
+import os
 import re
 import sys
+import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -174,6 +176,10 @@ class RegisterTests(unittest.TestCase):
             ("owner · closed", "owner · M0 mo. 99", "invalid owner"),
             ("owner · closed", "?  · closed", "invalid owner"),
             ("owner · closed", "owner M1a · M3", "invalid owner"),
+            ("owner · closed", "owner closed · M0", "invalid owner"),
+            ("owner · closed", "never · M2", "invalid owner"),
+            ("owner · closed", "\u200b · closed", "invisible separator"),
+            ("owner · closed", "\x00 · closed", "invisible separator"),
         ):
             with self.subTest(change=after), self.assertRaisesRegex(ValueError, reason):
                 milestones.open_schedule(SOURCE.replace(before, after), IDS)
@@ -187,6 +193,8 @@ class RegisterTests(unittest.TestCase):
             (later, "intervening prose\n" + later, "detached OPEN row"),
             (later, "|---|---|---|---|\n" + later, "unexpected OPEN table separator"),
             ("### 38.4 Part III", "### 38.3 Part III", "one OPEN table"),
+            ("\n" + later, "\u2028" + later, "invisible separator"),
+            ("\n" + later, "\x85" + later, "invisible separator"),
         ):
             with self.subTest(mutation=after), self.assertRaisesRegex(ValueError, diagnostic):
                 milestones.open_schedule(SOURCE.replace(before, after, 1), IDS)
@@ -197,7 +205,7 @@ class RegisterTests(unittest.TestCase):
         table = SOURCE[start:SOURCE.index("\n\n", start)]
         prefix = "~~~~text\n~~~\n~~~~~\n<!-- note -->\n<pre></pre>\n"
         self.assertEqual(len(milestones.open_schedule(prefix + SOURCE, IDS)), 182)
-        for opening in ("<!--", "~~~~md\n~~~", "<PRE>"):
+        for opening in ("<!--", "~~~~md\n~~~", "<PRE>", "<![CDATA[", "<?xml"):
             with self.subTest(opening=opening), self.assertRaisesRegex(ValueError, "hidden OPEN heading"):
                 milestones.open_schedule(SOURCE.replace(heading, opening + "\n" + heading, 1), IDS)
         for case, replacement in (
@@ -214,6 +222,47 @@ class RegisterTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+    def test_source_replay(self):
+        # Run the unmodified CLI against an isolated source tree. Keep the
+        # random scratch path out of the replay digest.
+        base = Path(tempfile.mkdtemp(prefix="fdc-open-", dir=os.environ.get("BIG_SCRATCH")))
+        tools = base / TOOLS.relative_to(ROOT)
+        tools.mkdir(parents=True)
+        for name in ("p7_registers.py", "p7_milestones.py"):
+            (tools / name).write_bytes((TOOLS / name).read_bytes())
+        for part in milestones.R.PARTS:
+            name = part + ".md"
+            if name != milestones.OPEN_PART:
+                (tools.parent / name).symlink_to(TOOLS.parent / name)
+        marker = "```text\nPART-REGISTERS"
+        row = "| OPEN-LIC-1a |"
+        line = SOURCE[:SOURCE.index(row)].count("\n") + 1
+        cases = (
+            ("direct fence", SOURCE.replace(marker, "```PART-REGISTERS"), ""),
+            ("combined fence", SOURCE.replace(marker, "```text PART-REGISTERS"), ""),
+            ("joined rows", SOURCE.replace("\n" + row, "\u2028" + row),
+             f"P6_lead.md:{line - 1}: control or invisible separator in OPEN register"),
+            ("substitution", SOURCE.replace(row, "| OPEN-LIC-1A |"),
+             "OPEN register mismatch: missing ['OPEN-LIC-1a'], unregistered ['OPEN-LIC-1A']"),
+            ("duplicate block", SOURCE + "\n" + marker + "\n```\n",
+             "P6_lead.md: expected exactly one PART-REGISTERS block, found 2"),
+        )
+        for step, source, error in cases:
+            with self.subTest(step=step):
+                self.assertNotEqual(source, SOURCE)
+                (tools.parent / milestones.OPEN_PART).write_bytes(source.encode())
+                expected = {"exit": int(bool(error)), "rows": 0 if error else 182,
+                            "stderr": "--open-schedule: " + error if error else ""}
+                out, observed, _ = COMMAND.run(step, ["--open-schedule"], expected, timeout=60,
+                                               cwd=base, source_sha256=hashlib.sha256(source.encode()).hexdigest())
+                self.assertEqual(observed, expected)
+                if error:
+                    self.assertEqual(out, b"")
+                else:
+                    canonical = "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n"
+                                        for r in milestones.open_schedule(SOURCE, IDS))
+                    self.assertEqual(out, canonical.encode())
+
     def command(self, step, flags, expected):
         stdout, observed, digest = COMMAND.run(step, flags, expected, timeout=60)
         if "sha256" in expected:

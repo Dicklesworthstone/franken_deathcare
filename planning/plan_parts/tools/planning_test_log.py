@@ -17,13 +17,15 @@ class CommandLog:
         self.script = str(script.relative_to(ROOT))
         self.events = []
 
-    def run(self, step, args, expected, timeout):
+    def run(self, step, args, expected, timeout, *, cwd=ROOT, source_sha256=None):
         argv = ["-IB", "-Wd", self.script, *args]
         observed = {}
         event = {"step": step, "argv": ["python3", *argv], "expected": expected, "observed": observed}
+        if source_sha256 is not None:
+            event["source_sha256"] = source_sha256
         self.events.append(event)
         try:
-            proc = subprocess.run([sys.executable, *argv], cwd=ROOT, capture_output=True,
+            proc = subprocess.run([sys.executable, *argv], cwd=cwd, capture_output=True,
                                   timeout=timeout, check=False)
         except (OSError, subprocess.SubprocessError) as exc:
             observed["error"] = type(exc).__name__
