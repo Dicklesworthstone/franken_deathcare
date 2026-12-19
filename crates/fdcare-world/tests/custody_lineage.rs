@@ -6,12 +6,12 @@
 
 use fdcare_core::ids::{
     CaseId, CustodyLegId, Digest32, DiscrepancyId, ObjectionId, OccurrenceId, OperatorId,
-    RemainsUnitId, ResourceId, RoleId, SiteId, TagDigest, TenantDecedentKey,
+    RemainsUnitId, ResourceId, RoleId, SectionId, SiteId, SpaceId, TagDigest, TenantDecedentKey,
 };
 use fdcare_core::time::DcInstant;
 use fdcare_world::registers::{
     CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
-    LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterPayload, RemainsForm,
+    LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterPayload, RegisterRefusal, RemainsForm,
     SplitChildSpec, TransformOutputSpec, VecRegisterTraceSink, WorldRegisterProjection,
 };
 
@@ -168,6 +168,11 @@ impl Scenario {
     fn refused(&mut self, event: CustodyEvent, expected_code: u16) {
         let before = self.state.clone();
         let payload = RegisterPayload::Custody(event);
+        let typed = self
+            .state
+            .apply_payload(&payload, &mut NoopRegisterTraceSink)
+            .unwrap_err();
+        assert_eq!(self.state, before);
         let refusal = self
             .state
             .apply_canonical_bytes(
@@ -176,6 +181,7 @@ impl Scenario {
                 &mut self.trace,
             )
             .expect_err("unsafe lineage event must refuse");
+        assert_eq!(typed, refusal);
         assert_eq!(refusal.code(), expected_code);
         assert_eq!(refusal.exit_code(), 3);
         assert_eq!(self.state, before, "no input, event id or edge may change");
@@ -200,6 +206,142 @@ impl Scenario {
         assert_eq!(replay, self.state);
         assert_eq!(replay.state_digest(), self.state.state_digest());
     }
+}
+
+fn open_hold(unit: u64, id: u64, kind: DiscrepancyKind) -> CustodyEvent {
+    CustodyEvent::OpenDiscrepancy {
+        discrepancy_id: DiscrepancyId::mint(id),
+        kind,
+        unit: RemainsUnitId::mint(unit),
+        at: time(7),
+    }
+}
+
+fn close_hold(unit: u64, id: u64, hour: i64) -> CustodyEvent {
+    CustodyEvent::CloseDiscrepancy {
+        discrepancy_id: DiscrepancyId::mint(id),
+        unit: RemainsUnitId::mint(unit),
+        restored_holder: None,
+        restored_location: None,
+        act_ref: Digest32::blake3(&id.to_le_bytes()),
+        at: time(hour),
+    }
+}
+
+#[test]
+fn irreversible_steps_require_every_case_discrepancy_to_clear() {
+    let mut base = two_inputs(case(1), RemainsForm::Cremated, None);
+    base.record(intake(4, case(1), RemainsForm::Cremated, None, 5));
+    base.verify(1, 6);
+    base.verify(2, 6);
+    let steps = [
+        release(1, 10),
+        CustodyEvent::InterUnit {
+            unit: RemainsUnitId::mint(1),
+            space: SpaceId::new(SiteId::mint(1), SectionId::mint(1), 42),
+            tag: tag(1),
+            holding_limit_hours: 24,
+            release_act_ref: Digest32::blake3(b"synthetic-interment"),
+            at: time(10),
+        },
+        CustodyEvent::SplitUnit {
+            event_id: LineageEventId::mint(100),
+            parent: RemainsUnitId::mint(1),
+            children: [11, 12]
+                .map(|id| SplitChildSpec {
+                    unit: RemainsUnitId::mint(id),
+                    tag: tag(id),
+                    destination_digest: destination(),
+                })
+                .to_vec(),
+            act_ref: Digest32::blake3(b"synthetic-division"),
+            at: time(10),
+        },
+        Operation::Transform.event([1, 2]),
+        Operation::Transform.event([2, 1]),
+        Operation::Reunite.event([1, 2]),
+        Operation::Reunite.event([2, 1]),
+    ];
+    for (kind, code) in [
+        (DiscrepancyKind::IdentityMismatch, 129),
+        (DiscrepancyKind::UnilateralLeg, 129),
+        (DiscrepancyKind::RestoreGap, 129),
+        (DiscrepancyKind::UnrecordedTransfer, 124),
+        (DiscrepancyKind::ClockBreach, 124),
+        (DiscrepancyKind::StorageExcursion, 124),
+        (DiscrepancyKind::RecipientMismatch, 124),
+    ] {
+        for unit in [1, 4] {
+            let mut blocked = base.fork();
+            blocked.record(open_hold(unit, 20, kind));
+            let expected = if unit == 1 && kind == DiscrepancyKind::RestoreGap {
+                127 // The input itself is CustodyUnknown.
+            } else {
+                code
+            };
+            for step in &steps {
+                let mut scenario = blocked.fork();
+                scenario.refused(step.clone(), expected);
+                scenario.record(close_hold(unit, 20, 8));
+                scenario.record(step.clone());
+                scenario.replay_matches();
+            }
+        }
+    }
+}
+
+#[test]
+fn holds_survive_terminal_siblings_partial_and_backdated_closure() {
+    let mut scenario = two_inputs(case(1), RemainsForm::Cremated, None);
+    scenario.verify(2, 5);
+    scenario.record(release(2, 6));
+    scenario.record(open_hold(2, 10, DiscrepancyKind::StorageExcursion));
+    scenario.record(open_hold(2, 11, DiscrepancyKind::IdentityMismatch));
+    // The sibling hold blocks disposition but still permits gathering evidence.
+    scenario.verify(1, 8);
+    scenario.record(CustodyEvent::OpenObjection {
+        objection_id: ObjectionId::mint(1),
+        provider_case: case(1),
+        at: time(8),
+    });
+    scenario.refused(release(1, 10), 128);
+    scenario.record(CustodyEvent::ResolveObjection {
+        objection_id: ObjectionId::mint(1),
+        provider_case: case(1),
+        act_ref: Digest32::blake3(b"synthetic-resolution"),
+        at: time(9),
+    });
+    scenario.refused(close_hold(2, 11, 6), 120);
+    scenario.refused(close_hold(1, 11, 9), 120);
+    let result = scenario.state.apply_payload(
+        &RegisterPayload::Custody(release(1, 10)),
+        &mut NoopRegisterTraceSink,
+    );
+    assert_eq!(
+        result,
+        Err(RegisterRefusal::OpenIdentityDiscrepancy {
+            unit: RemainsUnitId::mint(2),
+            discrepancy_id: DiscrepancyId::mint(11),
+        })
+    );
+    scenario.record(close_hold(2, 11, 9));
+    scenario.refused(release(1, 10), 124);
+    scenario.record(close_hold(2, 10, 9));
+    scenario.record(release(1, 10));
+    scenario.replay_matches();
+}
+
+#[test]
+fn identical_local_case_ids_and_decedent_keys_do_not_share_holds_across_providers() {
+    let mut scenario = two_inputs(case(2), RemainsForm::Cremated, None);
+    scenario.record(open_hold(2, 11, DiscrepancyKind::IdentityMismatch));
+    scenario.verify(1, 8);
+    scenario.record(release(1, 9));
+    scenario.refused(release(2, 9), 129);
+    scenario.record(close_hold(2, 11, 9));
+    scenario.verify(2, 10);
+    scenario.record(release(2, 11));
+    scenario.replay_matches();
 }
 
 fn two_inputs(

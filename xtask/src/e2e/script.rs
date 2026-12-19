@@ -5199,7 +5199,21 @@ pub fn wp13_m0_e2e_script() -> Script {
             reg_step("neg-bd050-unilateral-custody-leg-126", "neg-refusal-126", 3, 126),
             reg_step("neg-bd050-custody-unknown-127", "neg-refusal-127", 3, 127),
             reg_step("neg-bd049-objection-open-128", "neg-refusal-128", 3, 128),
-            reg_step("neg-bd049-identity-discrepancy-129", "neg-refusal-129", 3, 129),
+            Step::new(
+                "neg-bd049-identity-discrepancy-129",
+                vec![
+                    "xtask".to_owned(),
+                    "wp13-m0".to_owned(),
+                    "neg-refusal-129".to_owned(),
+                    "--registers".to_owned(),
+                    "wp13/bd049-registers.json".to_owned(),
+                ],
+                simple_refusal_expect(3, 129)
+                    .with_json_path("/sibling_code", JsonValue::Int(129))
+                    .and_then(|e| e.with_json_path("/sibling_unit", JsonValue::Int(13_129)))
+                    .and_then(|e| e.with_json_path("/release_retries", JsonValue::Int(2)))
+                    .expect("WP-13 case discrepancy checks"),
+            ),
             reg_step("neg-bd049-space-not-saleable-130", "neg-refusal-130", 3, 130),
             reg_step("neg-bd049-right-double-issue-134", "neg-refusal-134", 3, 134),
             reg_step("neg-bd049-inter-over-capacity-135", "neg-refusal-135", 3, 135),

@@ -2741,7 +2741,7 @@ fn step_neg_refusal_128(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     }
 }
 
-/// `129 OpenIdentityDiscrepancy` (exit 3): open identity discrepancy on persisted unit blocks release.
+/// Test both the directly affected unit and a sibling on a fork of the reopened Sim projection.
 fn step_neg_refusal_129(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
     let reg_rel = parse_flag(args, "--registers")
         .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
@@ -2753,30 +2753,47 @@ fn step_neg_refusal_129(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
+    let Some(unit_id) = json_u64(&reg_doc, "unit2_id") else {
+        return catalog_refusal_json(248, "missing persisted unit2 id", &[]);
+    };
+    let u2 = RemainsUnitId::mint(unit_id);
     let Some(u2_proj) = proj.units.get(&u2).cloned() else {
         return catalog_refusal_json(248, "persisted unit2 missing", &[]);
     };
     let at = DcInstant::from_micros(WP13_BASE_MICROS + 3 * MICROS_PER_HOUR);
     let mut rsink = NoopRegisterTraceSink;
-    let _ = proj.apply_payload(
-        &RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+    let sibling = RemainsUnitId::mint(13_129);
+    let discrepancy_id = DiscrepancyId::mint(13_129);
+    let setup = [
+        CustodyEvent::IntakeUnit {
+            event_id: LineageEventId::mint(13_129),
+            unit: sibling,
+            provider_case: u2_proj.provider_case,
+            decedent: u2_proj.decedent,
+            form: RemainsForm::Part,
+            tag: sim_tag_digest(seed, 129),
+            location: CustodyLocation {
+                site: SiteId::mint(WP13_SITE_ID),
+                bay: ResourceId::mint(9),
+                refrigerated: false,
+            },
+            holder: sim_role("licensed_director"),
+            destination_digest: None,
+            stage1_act_ref: sim_digest(b"wp13-s1-129", seed, 129),
+            at,
+        },
+        CustodyEvent::RecordStage2Identity {
             unit: u2,
             tag: u2_proj.tag,
             act_ref: sim_digest(b"wp13-s2-129", seed, 2),
             at,
-        }),
-        &mut rsink,
-    );
-    let _ = proj.apply_payload(
-        &RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
-            discrepancy_id: DiscrepancyId::mint(13_129),
-            kind: DiscrepancyKind::IdentityMismatch,
-            unit: u2,
-            at,
-        }),
-        &mut rsink,
-    );
+        },
+    ];
+    for event in setup {
+        if let Err(err) = proj.apply_payload(&RegisterPayload::Custody(event), &mut rsink) {
+            return unexpected_refusal(129, &format!("setup failed: {err}"));
+        }
+    }
     let rel = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
         unit: u2,
         tag: u2_proj.tag,
@@ -2786,10 +2803,61 @@ fn step_neg_refusal_129(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         release_act_ref: sim_digest(b"wp13-rel-129", seed, 2),
         at: DcInstant::from_micros(at.as_micros() + MICROS_PER_HOUR),
     });
-    match proj.apply_payload(&rel, &mut rsink) {
-        Err(err) if err.code() == 129 => register_refusal_json(&err, &[]),
-        other => unexpected_refusal(129, &format!("{other:?}")),
+    let mut checked = Vec::new();
+    for unit in [u2, sibling] {
+        let mut trial = proj.clone();
+        let open = RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+            discrepancy_id,
+            kind: DiscrepancyKind::IdentityMismatch,
+            unit,
+            at,
+        });
+        if let Err(err) = trial.apply_payload(&open, &mut rsink) {
+            return unexpected_refusal(129, &format!("opening hold failed: {err}"));
+        }
+        let before = trial.clone();
+        let expected = fdcare_world::registers::RegisterRefusal::OpenIdentityDiscrepancy {
+            unit,
+            discrepancy_id,
+        };
+        let err = match trial.apply_canonical_bytes(
+            rel.cell_kind(),
+            &rel.to_canonical_bytes(),
+            &mut rsink,
+        ) {
+            Err(err) if err == expected && trial == before => err,
+            _ => return unexpected_refusal(129, "wrong hold or release changed the projection"),
+        };
+        let close = RegisterPayload::Custody(CustodyEvent::CloseDiscrepancy {
+            discrepancy_id,
+            unit,
+            restored_holder: None,
+            restored_location: None,
+            act_ref: sim_digest(b"wp13-close-129", seed, unit.as_u64()),
+            at: DcInstant::from_micros(at.as_micros() + 1),
+        });
+        if trial.apply_payload(&close, &mut rsink).is_err()
+            || trial.apply_payload(&rel, &mut rsink).is_err()
+            || !matches!(trial.units[&u2].custody, CustodyState::Released { .. })
+        {
+            return unexpected_refusal(129, "release did not recover after closure");
+        }
+        checked.push(err);
     }
+    let [direct, sibling_hold] = checked.as_slice() else {
+        return unexpected_refusal(129, "missing case hold check");
+    };
+    register_refusal_json(
+        direct,
+        &[
+            (
+                "sibling_code",
+                JsonFieldVal::U64(u64::from(sibling_hold.code())),
+            ),
+            ("sibling_unit", JsonFieldVal::U64(sibling.as_u64())),
+            ("release_retries", JsonFieldVal::U64(checked.len() as u64)),
+        ],
+    )
 }
 
 /// `130 SpaceNotSaleable` (exit 3): issuing right on undesignated space in persisted `CELL-SPACE`.
@@ -4161,6 +4229,21 @@ mod tests {
         assert_eq!(json_u64(&handoff, "case_links_count"), Some(1));
         assert!(tmp.join("wp13/bd050-custody.json").is_file());
         assert!(tmp.join("wp13/give-leg-signed.json").is_file());
+
+        let (c129, out129, err129) = execute_wp13_subcommand_in_sandbox(
+            &["neg-refusal-129".to_owned()],
+            &repo_root,
+            &tmp,
+            WP13_DEFAULT_WORLD_ID,
+            WP13_DEFAULT_SEED,
+            None,
+        );
+        assert_eq!(c129, 3, "129 case hold failed: {out129} {err129}");
+        let holds = parse_json(out129.trim()).expect("WP-13 case holds");
+        assert_eq!(json_str(&holds, "refusal_code"), Some("FDCARE-REF-129"));
+        assert_eq!(json_u64(&holds, "sibling_code"), Some(129));
+        assert_eq!(json_u64(&holds, "sibling_unit"), Some(13_129));
+        assert_eq!(json_u64(&holds, "release_retries"), Some(2));
 
         let (c342, out342, _) = execute_wp13_subcommand_in_sandbox(
             &[

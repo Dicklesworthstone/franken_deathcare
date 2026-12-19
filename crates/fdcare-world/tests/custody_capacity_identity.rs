@@ -111,15 +111,19 @@ struct Scenario {
 impl Scenario {
     fn new() -> Self {
         let mut scenario = Self::default();
-        scenario.apply(RegisterPayload::Case(CaseEvent::OpenEpisode {
-            provider_case: ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(1)),
+        scenario.open_case(1);
+        scenario
+    }
+
+    fn open_case(&mut self, provider: u64) {
+        self.apply(RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: ProviderCaseId::new(OperatorId::mint(provider), CaseId::mint(1)),
             site: SiteId::mint(1),
             decedent: TenantDecedentKey::derive_from_salt_and_nonce(&[0x31; 32], &[0x44; 32]),
             channel: CaseChannel::AtNeed,
             authorizing_role: role("authorizing_agent"),
             opened_at: time(0),
         }));
-        scenario
     }
 
     fn apply(&mut self, payload: RegisterPayload) {
@@ -144,10 +148,14 @@ impl Scenario {
     }
 
     fn intake(&mut self, id: u64, refrigerated: bool) {
+        self.intake_for(1, id, refrigerated);
+    }
+
+    fn intake_for(&mut self, provider: u64, id: u64, refrigerated: bool) {
         self.record(CustodyEvent::IntakeUnit {
             event_id: LineageEventId::mint(id),
             unit: RemainsUnitId::mint(id),
-            provider_case: ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(1)),
+            provider_case: ProviderCaseId::new(OperatorId::mint(provider), CaseId::mint(1)),
             decedent: TenantDecedentKey::derive_from_salt_and_nonce(&[0x31; 32], &[0x44; 32]),
             form: RemainsForm::Body,
             tag: tag(id),
@@ -229,15 +237,37 @@ fn split_cannot_mint_more_refrigerated_units_than_available_bays() {
 fn transform_counts_unresolved_units_and_only_frees_its_own_inputs() {
     let mut scenario = Scenario::new();
     scenario.capacity(3, 0);
-    for id in 1..=3 {
-        scenario.intake(id, true);
-    }
-    scenario.record(CustodyEvent::OpenDiscrepancy {
+    scenario.intake(1, true);
+    scenario.intake(2, true);
+    let gap = CustodyEvent::OpenDiscrepancy {
         discrepancy_id: DiscrepancyId::mint(1),
         kind: DiscrepancyKind::RestoreGap,
         unit: RemainsUnitId::mint(3),
         at: time(1),
+    };
+    // The same case needs reconciliation even when a fourth bay opens.
+    let mut same_case = scenario.clone();
+    same_case.intake(3, true);
+    same_case.record(gap.clone());
+    same_case.refused(transform(&[1, 2], &[4, 5, 6]), 129);
+    same_case.capacity(4, 2);
+    same_case.refused(transform(&[1, 2], &[4, 5, 6]), 129);
+    same_case.record(CustodyEvent::CloseDiscrepancy {
+        discrepancy_id: DiscrepancyId::mint(1),
+        unit: RemainsUnitId::mint(3),
+        restored_holder: None,
+        restored_location: None,
+        act_ref: act_ref(),
+        at: time(2),
     });
+    same_case.record(transform(&[1, 2], &[4, 5, 6]));
+    assert_eq!(same_case.state.refrigerated_occupancy(SiteId::mint(1)), 4);
+    same_case.replay_matches();
+
+    // An independent provider episode shares the physical capacity only.
+    scenario.open_case(2);
+    scenario.intake_for(2, 3, true);
+    scenario.record(gap);
     assert!(matches!(
         scenario.state.units[&RemainsUnitId::mint(3)].custody,
         CustodyState::CustodyUnknown { .. }

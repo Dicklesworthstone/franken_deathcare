@@ -1584,6 +1584,17 @@ pub struct ProjectedDiscrepancy {
     pub closed_by_act: Option<Digest32>,
 }
 
+impl ProjectedDiscrepancy {
+    fn blocks_identity(&self) -> bool {
+        matches!(
+            self.kind,
+            DiscrepancyKind::IdentityMismatch
+                | DiscrepancyKind::UnilateralLeg
+                | DiscrepancyKind::RestoreGap
+        )
+    }
+}
+
 /// Projected state of one cemetery space (`CELL-SPACE`).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ProjectedSpace {
@@ -1817,22 +1828,56 @@ impl WorldRegisterProjection {
         false
     }
 
-    /// Return the first open blocking discrepancy (identity/unilateral/restore) on `unit`, if any.
+    /// Unit-local check for the stage-2 identity scan. Irreversible steps also
+    /// require clearance of the entire provider episode under INV-CUST-4.
     #[must_use]
     pub fn open_blocking_discrepancy(&self, unit: RemainsUnitId) -> Option<DiscrepancyId> {
         self.discrepancies
             .values()
-            .find(|d| {
-                d.unit == unit
-                    && d.closed_by_act.is_none()
-                    && matches!(
-                        d.kind,
-                        DiscrepancyKind::IdentityMismatch
-                            | DiscrepancyKind::UnilateralLeg
-                            | DiscrepancyKind::RestoreGap
-                    )
-            })
+            .find(|d| d.unit == unit && d.closed_by_act.is_none() && d.blocks_identity())
             .map(|d| d.id)
+    }
+
+    /// A hold on a sibling (even a consumed one) survives until its own closure.
+    /// Prefer identity holds, then discrepancy ID, independently of input order.
+    fn check_irreversible_holds(
+        &self,
+        target: &ProjectedRemainsUnit,
+    ) -> Result<(), RegisterRefusal> {
+        let provider_case = target.provider_case;
+        if let Some(objection_id) = self.open_objection(provider_case) {
+            return Err(RegisterRefusal::RightToControlObjectionOpen {
+                provider_case,
+                objection_id,
+            });
+        }
+        let hold = self
+            .discrepancies
+            .values()
+            .filter(|d| {
+                d.closed_by_act.is_none()
+                    && self
+                        .units
+                        .get(&d.unit)
+                        .is_some_and(|u| u.provider_case == provider_case)
+            })
+            .min_by_key(|d| (!d.blocks_identity(), d.id));
+        let Some(d) = hold else {
+            return Ok(());
+        };
+        if d.blocks_identity() {
+            return Err(RegisterRefusal::OpenIdentityDiscrepancy {
+                unit: d.unit,
+                discrepancy_id: d.id,
+            });
+        }
+        Err(RegisterRefusal::DispositionPreconditionIndeterminate {
+            unit: target.unit,
+            detail: format!(
+                "open {:?} discrepancy {} on case unit {}",
+                d.kind, d.id, d.unit
+            ),
+        })
     }
 
     /// Return the first open right-to-control objection on `provider_case`, if any (`G-OBJECTION`).
@@ -2218,18 +2263,7 @@ impl WorldRegisterProjection {
                         detail: "cannot split a unit while a bilateral handoff is open".to_owned(),
                     });
                 }
-                if let Some(obj) = self.open_objection(parent_unit.provider_case) {
-                    return Err(RegisterRefusal::RightToControlObjectionOpen {
-                        provider_case: parent_unit.provider_case,
-                        objection_id: obj,
-                    });
-                }
-                if let Some(disc) = self.open_blocking_discrepancy(*parent) {
-                    return Err(RegisterRefusal::OpenIdentityDiscrepancy {
-                        unit: *parent,
-                        discrepancy_id: disc,
-                    });
-                }
+                self.check_irreversible_holds(&parent_unit)?;
                 let (holder, location, ambient_since) = match &parent_unit.custody {
                     CustodyState::InCustody {
                         holder,
@@ -2321,23 +2355,12 @@ impl WorldRegisterProjection {
                                 .to_owned(),
                         });
                     }
-                    if let Some(obj) = self.open_objection(u.provider_case) {
-                        return Err(RegisterRefusal::RightToControlObjectionOpen {
-                            provider_case: u.provider_case,
-                            objection_id: obj,
-                        });
-                    }
-                    if let Some(disc) = self.open_blocking_discrepancy(inp) {
-                        return Err(RegisterRefusal::OpenIdentityDiscrepancy {
-                            unit: inp,
-                            discrepancy_id: disc,
-                        });
-                    }
                     input_snapshots.push(u);
                 }
                 let primary = &input_snapshots[0];
                 let (holder, location, ambient_since) =
                     Self::common_lineage_custody(&input_snapshots)?;
+                self.check_irreversible_holds(primary)?;
                 let mut seen_out = BTreeSet::new();
                 for out_spec in outputs {
                     if !seen_out.insert(out_spec.unit)
@@ -2438,18 +2461,6 @@ impl WorldRegisterProjection {
                                 .to_owned(),
                         });
                     }
-                    if let Some(obj) = self.open_objection(u.provider_case) {
-                        return Err(RegisterRefusal::RightToControlObjectionOpen {
-                            provider_case: u.provider_case,
-                            objection_id: obj,
-                        });
-                    }
-                    if let Some(disc) = self.open_blocking_discrepancy(inp) {
-                        return Err(RegisterRefusal::OpenIdentityDiscrepancy {
-                            unit: inp,
-                            discrepancy_id: disc,
-                        });
-                    }
                     if self.lineage_reaches(*output, inp) {
                         return Err(RegisterRefusal::LineageIncomplete {
                             detail: format!("cyclic lineage edge {inp} -> {output} refused"),
@@ -2459,6 +2470,7 @@ impl WorldRegisterProjection {
                 }
                 let primary = &snaps[0];
                 let (holder, location, ambient_since) = Self::common_lineage_custody(&snaps)?;
+                self.check_irreversible_holds(primary)?;
                 let mut destination_digest = primary.destination_digest;
                 for u in &snaps[1..] {
                     if u.form != primary.form {
@@ -2926,6 +2938,12 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
+                if *at < d.opened_at {
+                    return Err(RegisterRefusal::CustodyConservation {
+                        cell: RegisterCellKind::Custody,
+                        detail: format!("closure precedes opening of discrepancy {discrepancy_id}"),
+                    });
+                }
                 let recovered_custody = if let Some(u) = self.units.get(unit)
                     && let CustodyState::CustodyUnknown {
                         since,
@@ -3071,18 +3089,7 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                if let Some(obj) = self.open_objection(u.provider_case) {
-                    return Err(RegisterRefusal::RightToControlObjectionOpen {
-                        provider_case: u.provider_case,
-                        objection_id: obj,
-                    });
-                }
-                if let Some(disc) = self.open_blocking_discrepancy(*unit) {
-                    return Err(RegisterRefusal::OpenIdentityDiscrepancy {
-                        unit: *unit,
-                        discrepancy_id: disc,
-                    });
-                }
+                self.check_irreversible_holds(&u)?;
                 if !u.stage2_verified {
                     return Err(RegisterRefusal::DispositionPreconditionIndeterminate {
                         unit: *unit,
@@ -3132,18 +3139,7 @@ impl WorldRegisterProjection {
                         detail: format!("interment TagDigest mismatch on {unit}"),
                     });
                 }
-                if let Some(obj) = self.open_objection(u.provider_case) {
-                    return Err(RegisterRefusal::RightToControlObjectionOpen {
-                        provider_case: u.provider_case,
-                        objection_id: obj,
-                    });
-                }
-                if let Some(disc) = self.open_blocking_discrepancy(*unit) {
-                    return Err(RegisterRefusal::OpenIdentityDiscrepancy {
-                        unit: *unit,
-                        discrepancy_id: disc,
-                    });
-                }
+                self.check_irreversible_holds(&u)?;
                 if !u.stage2_verified {
                     return Err(RegisterRefusal::DispositionPreconditionIndeterminate {
                         unit: *unit,

@@ -401,7 +401,12 @@
   provider-scoped `CaseId` allows at most one case episode per `(OperatorId, TenantDecedentKey)`; register cells
   carry tag digests and opaque IDs only (zero decedent name, calendar date, or T3 field; `215`/`175`).
   Transform and reunion inputs must share settled custody, holder, location, decedent and provider episode;
-  each input's objections and blocking discrepancies remain effective. Outputs preserve the earliest active
+  every open discrepancy in the provider case blocks split, transform, reunion, release
+  and interment, including evidence on a terminal sibling (INV-CUST-4). Objections take
+  precedence (128). Identity, unilateral and restore holds name their originating unit (129).
+  Other open discrepancies leave disposition clearance indeterminate (124). A closure
+  predating its own discrepancy refuses with 120. The stage-2 scan stays unit-local.
+  Outputs preserve the earliest active
   ambient clock. Reunion preserves compatible recipient constraints and refuses mixed forms or conflicting
   recipients. Every newly split, transformed or reunited unit requires its own stage-2 identity record.
   Refrigerated split and transform outputs must fit the site's rated capacity after their inputs are

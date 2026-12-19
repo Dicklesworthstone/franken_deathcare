@@ -177,6 +177,9 @@
     ledger and the on-disk register batch. Both must refuse with `126` (exit 3). The anchor
     must remain unchanged. A valid retry with the same operation ID must replay the receiving
     holder, location and exactly one matching case receipt. This exercise performs no human act.
+    The 129 step forks the reopened projection to test an identity mismatch on the target
+    and on a sibling. Both must leave the projection unchanged on refusal and release the
+    original unit after the corresponding simulated closure. Neither trial writes the ledger.
   - `e2e:owner-verification` invokes `check-airlock --measure --alt-target --verify-control`
     on the Linux build worker. Two fresh targets must produce identical ingest binaries.
     The first writes the control crossing under the active budget. The second verifies the
