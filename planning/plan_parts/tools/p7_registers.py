@@ -31,7 +31,8 @@ def rows(part, aliases=False):
     p = os.path.join(HERE, part + ".md")
     if not os.path.exists(p):
         return
-    lines = open(p, encoding="utf-8").read().split("\n")
+    with open(p, encoding="utf-8") as source:
+        lines = source.read().split("\n")
     start = None
     for k, l in enumerate(lines):
         s = l.strip()

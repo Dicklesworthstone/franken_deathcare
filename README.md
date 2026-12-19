@@ -16,6 +16,10 @@ harness. The filed [M0 bundle](evidence/M0.toml) records four historical claims,
 v0 demonstration. Run `xtask evidence-m0` to check whether the bundle still matches the checkout. A valid
 partial bundle can still have open exit criteria.
 
+The [v0 demonstration](crates/fdcare-runtime/lab/skeleton_m0.rs) exercises bilateral custody, immutable
+replay and receipt generation. It uses stand-ins for the first call, reservation, human act, service
+completion and financial event. BD-251 requires the M1 run to replace those five stages.
+
 The 57 active CLI commands cover **55 of the 66 commands in §39.2**. The other two active commands are
 `completions` and `key show`. Use `xtask check-allowlist --json` for the current counts and add
 `--strict-m0-commands` to list each missing or proposed command with its owning bead. The strict check
@@ -34,7 +38,7 @@ refuses incomplete coverage with code 524. Operator-only proposals such as `ledg
 | [`crates/fdcare-world/`](crates/fdcare-world/) | World binding (`345`/`308`/`325`/`329`/`524`), authenticated atlas and gaps census, exact demand development and vintage replay, bilateral custody chain & zero-margin schedules (`GATE-CUSTODY-00`, `KA-DC-8`), operations & known-answer kernels (`GATE-OPS-01`) |
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
-| [`crates/fdcare-gym/`](crates/fdcare-gym/) | Sim scoring domain, exploit-resistance scaffolding, scorecards (`GATE-SCORE-01`) |
+| [`crates/fdcare-gym/`](crates/fdcare-gym/) | Crate shell and [contract](crates/fdcare-gym/CONTRACT.md) for policy scoring and exploit resistance. Forecast scoring (`GATE-SCORE-01`) lives in [fdcare-ledger](crates/fdcare-ledger/src/score.rs). |
 | [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (57 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, atlas discovery/inspection/gaps, demand discovery/counts/revisions, source status, rights and gap inspection, executable firewall diagnostics |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
@@ -437,6 +441,13 @@ python3 -I planning/plan_parts/tools/phij_refresh.py --check   # generated appen
 python3 -I planning/plan_parts/tools/p7_schedule.py --scenario base   # working-day range per milestone
 ```
 
+For OPEN deadlines, run `python3 -I planning/plan_parts/tools/p7_milestones.py --open-schedule`.
+It checks the §38 tables against the registered identifiers and emits JSONL. Each dated obligation has a
+milestone, role, timing, default and source location. Keep both stages of `OPEN-TIME-2` and `OPEN-TRUST-1`.
+Rows marked `closed` or `never` have a null milestone. The owning sections govern the defaults. A schedule
+entry supplies no evidence that a ruling was made or applied. BD-064 also requires the historical
+`--family OPEN` query, which uses milestone mentions and can return a different set.
+
 Edit a part under `planning/plan_parts/`, re-assemble, then run the checks. Owner rulings live in plan §0.3a
 (ODR-01…ODR-11).
 
@@ -448,16 +459,16 @@ local; `.beads/issues.jsonl` is the tracked export.
 ```bash
 br sync --import-only        # after cloning: build the local DB from issues.jsonl
 br ready --json              # unblocked work
+br stats --json              # current counts, including follow-up work
 bv --robot-next              # graph-aware top pick (never run bare `bv`)
 br show <id> --json          # a bead is self-contained: deliverable, tests, gates, why
 br dep cycles                # must stay empty
 br sync --flush-only         # before committing bead changes
 ```
 
-The graph has 417 issues: a program epic, five milestone epics (M0–M4), 324 plan beads (`BD-001`…`BD-324`), a
+The original 417 issues comprise a program epic, five milestone epics (M0–M4), 324 plan beads (`BD-001`…`BD-324`), a
 shared end-to-end harness and 86 work-package × milestone end-to-end beads. Every plan bead carries its acceptance
-checklist, with unit tests and JSONL-logged e2e scripts. All milestones have been polished to steady state (two or more
-rounds each).
+checklist, with unit tests and JSONL-logged e2e scripts. Follow-up issues track gaps in implementation and evidence.
 
 ## Licence
 

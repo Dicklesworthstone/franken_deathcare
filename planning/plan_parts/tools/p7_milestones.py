@@ -3,27 +3,107 @@
 
 Usage (from planning/plan_parts):
   python3 -I tools/p7_milestones.py [--family GATE] [--unresolved]
+  python3 -I tools/p7_milestones.py --open-schedule
+The second form reads §38 and emits JSONL, one record per deadline or non-due item.
+It includes OPEN-OWNER. The owning sections govern. No row proves a resolution.
+The first form retains the historical discovery heuristic used by BD-064.
 Output: id<TAB>family<TAB>part<TAB>milestone<TAB>rule<TAB>part:line
 Rules, in order: R1 register meaning starts with M<n>; R2 a body definition `**ID (M<n>` or `- **ID (M<n>`;
 R3 a body table row whose first cell is the ID and some cell is `M<n>…`; R4 first `M<n>` on any body line naming
 the ID; else `?`. `each PR`/`every PR` rows resolve to M0 (machinery that runs from M0 on).
 Read-only.
 """
+import json
 import os
 import re
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import p7_registers as R  # noqa: E402
 
 MS = re.compile(r"\bM([0-4])\b")
+OPEN_PART = "P6_lead.md"
+
+
+def _deadlines(item, owner_due):
+    # A milestone in a question or default is never timing evidence.
+    # In particular, preserve both the preliminary and the later obligation.
+    if item == "OPEN-TIME-2":
+        if owner_due == "§24 · M0 TX, M1 FL":
+            return [("§24", "M0 TX", "M0"), ("§24", "M1 FL", "M1")]
+    elif item == "OPEN-TRUST-1":
+        if owner_due == "curator M0 wk 2 (Assumed); verifier ≤ M1, BD-309":
+            return [("curator", "M0 wk 2 (Assumed)", "M0"), ("verifier", "≤ M1, BD-309", "M1")]
+    else:
+        owner, _, due = owner_due.partition(" · ")
+        if owner.strip() and owner != "?" and "·" not in owner and not re.search(r"\bM\d+\b", owner):
+            if due in ("closed", "never"):
+                return [(owner, due, None)]
+            if re.fullmatch(r"M[0-4]|M0 (?:wk|mo\.) [1-9][0-9]*", due):
+                return [(owner, due, due[:2])]
+    raise ValueError(f"{item}: invalid owner or deadline {owner_due!r}")
+
+
+def _open_rows(source):
+    """Read only the five four-column tables in §38, preserving source line numbers."""
+    lines = source.splitlines()
+    heading = "## 38. OPEN register"
+    if lines.count(heading) != 1:
+        raise ValueError("expected exactly one §38 OPEN register")
+    start = lines.index(heading) + 1
+    header = "| OPEN | Item | Owner · due | Fail-closed default |"
+    tables = 0
+    for number, raw in enumerate(lines[start:], start + 1):
+        line = raw.strip()
+        if line == "PART-REGISTERS" or line.startswith("## "):
+            break
+        if line == header:
+            tables += 1
+            if number == len(lines) or lines[number].strip() != "|---|---|---|---|":
+                raise ValueError(f"{OPEN_PART}:{number}: invalid OPEN table header")
+            continue
+        # Scope notes also begin with OPEN- names. They are not table rows.
+        if line == "|---|---|---|---|" or "|" not in line:
+            continue
+        cells = [s.strip() for s in line[1:-1].split("|")]
+        if (not tables or not line.startswith("|") or not line.endswith("|")
+                or len(cells) != 4 or not all(cells) or "?" in cells
+                or not re.fullmatch(r"OPEN-[A-Za-z0-9-]+", cells[0])):
+            raise ValueError(f"{OPEN_PART}:{number}: expected four nonempty OPEN cells")
+        yield number, cells
+    if tables != 5:
+        raise ValueError(f"expected five OPEN tables in §38, found {tables}")
+
+
+def open_schedule(source, registrations):
+    """Validate both sides of the register join before returning any obligations."""
+    expected = set()
+    for item in registrations:
+        if item in expected:
+            raise ValueError(f"duplicate OPEN registration: {item}")
+        expected.add(item)
+    seen = set()
+    records = []
+    for number, (item, question, owner_due, default) in _open_rows(source):
+        if item in seen:
+            raise ValueError(f"{OPEN_PART}:{number}: duplicate row: {item}")
+        seen.add(item)
+        for owner, timing, milestone in _deadlines(item, owner_due):
+            records.append(dict(id=item, question=question, owner_due=owner_due, default=default,
+                                part=OPEN_PART, line=number, owner=owner, timing=timing,
+                                milestone=milestone, disposition="due" if milestone else timing))
+    if not expected or seen != expected:
+        raise ValueError(f"OPEN register mismatch: missing {sorted(expected - seen)}, "
+                         f"unregistered {sorted(seen - expected)}")
+    return sorted(records, key=lambda r: (r["id"], r["milestone"] or ""))
 
 
 def body_lines(part):
     p = os.path.join(R.HERE, part + ".md")
     if not os.path.exists(p):
         return []
-    lines = open(p, encoding="utf-8").read().split("\n")
+    lines = Path(p).read_text(encoding="utf-8").split("\n")
     end = len(lines)
     for k, l in enumerate(lines):
         if l.strip().endswith("PART-REGISTERS") and l.strip().startswith(("```", "PART-REGISTERS")):
@@ -79,6 +159,18 @@ def table(fam=None):
 
 
 def main(argv):
+    if "--open-schedule" in argv:
+        if argv != ["--open-schedule"]:
+            raise SystemExit("--open-schedule must be used alone")
+        try:
+            source = (Path(R.HERE) / OPEN_PART).read_text(encoding="utf-8")
+            ids = (rid for _, rid, _, _ in R.collect() if rid.startswith("OPEN-"))
+            records = open_schedule(source, ids)
+        except (ValueError, OSError) as exc:
+            raise SystemExit(f"--open-schedule: {exc}") from exc
+        for record in records:
+            print(json.dumps(record, ensure_ascii=False, sort_keys=True))
+        return
     fam = argv[argv.index("--family") + 1] if "--family" in argv else None
     for r in table(fam):
         if "--unresolved" in argv and r[3] != "?":
