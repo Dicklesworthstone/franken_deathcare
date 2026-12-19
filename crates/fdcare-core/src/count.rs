@@ -64,7 +64,8 @@ pub enum CountLane {
     /// (for example aggregated sums of multiple suppressed cells).
     General,
     /// WONDER sub-national lane (`INV-SUP-2`, refusal `255 WonderSuppressionViolation`):
-    /// requires `lo <= hi` and `hi <= 9` on every raw `Suppressed` cell.
+    /// stores the full interval `[0, 9]` on every raw `Suppressed` cell.
+    /// A publisher's narrower stated support belongs in separate metadata.
     Wonder,
 }
 
@@ -74,7 +75,7 @@ pub enum CountLane {
 pub enum CountError {
     /// `Suppressed { lo, hi }` had `lo > hi`.
     InvalidBounds { lo: u64, hi: u64 },
-    /// WONDER lane violation (`hi > 9` or `lo > hi`, or raw `Observed(1..=9)` on
+    /// WONDER lane violation (any noncanonical interval, or raw `Observed(1..=9)` on
     /// a WONDER release check): `FDCARE-REF-255` (`WonderSuppressionViolation`, exit `7`).
     WonderSuppressionViolation {
         lo: u64,
@@ -173,58 +174,32 @@ impl CountCell {
 
     /// Construct a suppressed interval validated for `lane`.
     ///
-    /// On `CountLane::Wonder`, rejects `lo > hi` and `hi > 9` with refusal `255`.
+    /// On `CountLane::Wonder`, any deviation from `[0, 9]` refuses with `255`.
     pub fn suppressed_for_lane(lo: u64, hi: u64, lane: CountLane) -> Result<Self, CountError> {
-        if lo > hi {
-            return match lane {
-                CountLane::General => Err(CountError::InvalidBounds { lo, hi }),
-                CountLane::Wonder => Err(CountError::WonderSuppressionViolation {
-                    lo,
-                    hi,
-                    detail: "WONDER suppressed cell requires lo <= hi <= 9",
-                }),
-            };
-        }
-        if matches!(lane, CountLane::Wonder) && hi > WONDER_SUPPRESSED_HI {
-            return Err(CountError::WonderSuppressionViolation {
+        match lane {
+            CountLane::General => Self::suppressed(lo, hi),
+            CountLane::Wonder if (lo, hi) == (WONDER_SUPPRESSED_LO, WONDER_SUPPRESSED_HI) => {
+                Ok(Self::wonder_suppressed())
+            }
+            CountLane::Wonder => Err(CountError::WonderSuppressionViolation {
                 lo,
                 hi,
-                detail: "WONDER suppressed cell upper bound exceeds 9",
-            });
+                detail: "WONDER suppressed cell must retain the full interval [0, 9]",
+            }),
         }
-        Ok(Self::Suppressed { lo, hi })
     }
 
     /// Validate invariants of this cell under `lane`.
     pub fn validate_for_lane(&self, lane: CountLane) -> Result<(), CountError> {
         match *self {
             Self::Observed(_) | Self::MissingShutdown => Ok(()),
-            Self::Suppressed { lo, hi } => {
-                if lo > hi {
-                    return match lane {
-                        CountLane::General => Err(CountError::InvalidBounds { lo, hi }),
-                        CountLane::Wonder => Err(CountError::WonderSuppressionViolation {
-                            lo,
-                            hi,
-                            detail: "WONDER suppressed cell requires lo <= hi <= 9",
-                        }),
-                    };
-                }
-                if matches!(lane, CountLane::Wonder) && hi > WONDER_SUPPRESSED_HI {
-                    return Err(CountError::WonderSuppressionViolation {
-                        lo,
-                        hi,
-                        detail: "WONDER suppressed cell upper bound exceeds 9",
-                    });
-                }
-                Ok(())
-            }
+            Self::Suppressed { lo, hi } => Self::suppressed_for_lane(lo, hi, lane).map(|_| ()),
         }
     }
 
     /// Validate that a cell obeys the WONDER sub-national release rule:
     /// `Observed(0)` and `Observed(>= 10)` are allowed, `Suppressed { lo, hi }`
-    /// must satisfy `lo <= hi <= 9`, and raw `Observed(1..=9)` refuses `255`.
+    /// must retain `[0, 9]`, and raw `Observed(1..=9)` refuses `255`.
     pub fn validate_wonder_release(&self) -> Result<(), CountError> {
         match *self {
             Self::Observed(n) if (1..=WONDER_SUPPRESSED_HI).contains(&n) => {
@@ -583,6 +558,60 @@ mod tests {
             }
             .checked_add(supp),
             Err(CountError::Overflow)
+        );
+    }
+
+    #[test]
+    fn wonder_requires_full_support_across_construction_release_and_both_wire_versions() {
+        let endpoints = || (0..=10).chain([u64::MAX]);
+        for lo in endpoints() {
+            for hi in endpoints() {
+                let cell = CountCell::Suppressed { lo, hi };
+                let check = |result: Result<(), CountError>| {
+                    if (lo, hi) == (0, 9) {
+                        result.expect("canonical WONDER interval");
+                    } else {
+                        let err = result.expect_err("noncanonical WONDER interval");
+                        assert_eq!(err.refusal_code(), Some(255), "{cell}");
+                        assert_eq!(err.exit_code(), Some(7));
+                        assert!(err.fix_hint().contains("Suppressed { lo: 0, hi: 9 }"));
+                    }
+                };
+                check(
+                    CountCell::suppressed_for_lane(lo, hi, CountLane::Wonder)
+                        .map(|got| assert_eq!(got, cell)),
+                );
+                check(cell.validate_for_lane(CountLane::Wonder));
+                check(cell.validate_wonder_release());
+                for version in [FMT_SUPP_CELL_VERSION_PREV, FMT_SUPP_CELL_VERSION] {
+                    let mut bytes = raw_suppressed_bytes(lo, hi);
+                    bytes[4..6].copy_from_slice(&version.to_le_bytes());
+                    let general = CountCell::from_canonical_bytes(&bytes);
+                    if lo <= hi {
+                        assert_eq!(general, Ok(cell));
+                    } else {
+                        assert_eq!(general, Err(CountError::InvalidBounds { lo, hi }));
+                    }
+                    check(
+                        CountCell::from_canonical_bytes_for_lane(&bytes, CountLane::Wonder)
+                            .map(|got| assert_eq!(got, cell)),
+                    );
+                    bytes.push(42);
+                    check(
+                        CountCell::decode_canonical_for_lane(&bytes, CountLane::Wonder)
+                            .map(|(got, tail)| assert_eq!((got, tail), (cell, &[42][..]))),
+                    );
+                    assert!(
+                        CountCell::from_canonical_bytes_for_lane(&bytes, CountLane::Wonder)
+                            .is_err()
+                    );
+                }
+            }
+        }
+        assert!(
+            CountCell::observed(u64::MAX)
+                .validate_wonder_release()
+                .is_ok()
         );
     }
 

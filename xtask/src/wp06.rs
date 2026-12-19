@@ -1837,17 +1837,28 @@ fn step_neg_ids_refusal_246() -> (i32, String, String) {
 fn step_neg_count_refusal_255() -> (i32, String, String) {
     let err = CountCell::suppressed_for_lane(0, 10, CountLane::Wonder)
         .expect_err("WONDER hi=10 must refuse 255");
-    if err.refusal_code() != Some(255) || err.exit_code() != Some(7) {
-        return (
-            8,
-            String::new(),
-            format!("expected 255 exit 7, got {:?} exit {:?}\n", err.refusal_code(), err.exit_code()),
-        );
+    // The publisher's support is a valid General interval. Its wire bytes
+    // must not be accepted as a raw WONDER suppression interval.
+    let support = CountCell::suppressed(1, 9).expect("ordered publisher support");
+    let wire = support.to_canonical_bytes().expect("General count encoding");
+    if CountCell::from_canonical_bytes(&wire) != Ok(support) {
+        return (8, String::new(), "General interval failed to round-trip\n".into());
+    }
+    let narrowed = CountCell::from_canonical_bytes_for_lane(&wire, CountLane::Wonder)
+        .expect_err("narrowed WONDER storage must refuse 255");
+    for refusal in [&err, &narrowed] {
+        if refusal.refusal_code() != Some(255) || refusal.exit_code() != Some(7) {
+            return (8, String::new(), format!("expected 255 exit 7, got {refusal}\n"));
+        }
     }
     catalog_refusal_json(
         255,
-        &format!("{err}"),
-        &[("wonder_suppressed_max", JsonFieldVal::Int(9))],
+        &format!("{err}; {narrowed}"),
+        &[
+            ("wonder_suppressed_max", JsonFieldVal::Int(9)),
+            ("wonder_intervals_refused", JsonFieldVal::Int(2)),
+            ("general_round_trip", JsonFieldVal::Bool(true)),
+        ],
     )
 }
 
@@ -3245,6 +3256,10 @@ mod tests {
             );
             assert_eq!(rc, exp_exit, "{cmd} wrong exit: out={out} err={err}");
             assert!(out.contains(exp_code), "{cmd} missing {exp_code}: {out}");
+            if cmd == "neg-refusal-255" {
+                assert!(out.contains("\"wonder_intervals_refused\":2"));
+                assert!(out.contains("\"general_round_trip\":true"));
+            }
         }
 
         // Real lane hard guard -> 325 exit 7.

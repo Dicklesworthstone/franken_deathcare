@@ -411,7 +411,7 @@ impl CountReleaseHistory {
         let inputs: Vec<_> = ordered.values().map(|input| (**input).clone()).collect();
         let rights = joined_rights(self.retained.last().map(|entry| &entry.rights), &inputs);
         let input_digest = digest_inputs(&inputs);
-        let proof_digest = digest_proof(&proof);
+        let proof_digest = digest_proof(&proof)?;
         let mut result = CheckedCountRelease {
             vintage: batch.vintage, plan: self.plan.digest, previous_history: self.digest,
             inputs, rows, rights, input_digest, proof_digest,
@@ -705,13 +705,14 @@ fn digest_inputs(inputs: &[ReleaseInputCell]) -> Digest32 {
     Digest32::blake3(&bytes)
 }
 
-fn digest_proof(proof: &CountRelease) -> Digest32 {
+fn digest_proof(proof: &CountRelease) -> Result<Digest32, ReleaseError> {
     let mut bytes = b"fdcare:demand-count-release-proof:v1\0".to_vec();
     bytes.extend_from_slice(&(proof.cells.len() as u64).to_le_bytes());
     for cell in &proof.cells {
         cell.key.encode_canonical(&mut bytes);
         bytes.extend_from_slice(cell.vintage.as_bytes());
-        bytes.extend_from_slice(&cell.count.to_canonical_bytes());
+        cell.count.encode_canonical(&mut bytes)
+            .map_err(|_| ReleaseError::new(255, "invalid count in release proof"))?;
     }
     bytes.extend_from_slice(&(proof.margins.len() as u64).to_le_bytes());
     for margin in &proof.margins {
@@ -719,7 +720,7 @@ fn digest_proof(proof: &CountRelease) -> Digest32 {
         bytes.extend_from_slice(&margin.total.to_le_bytes());
         encode_keys(&margin.members, &mut bytes);
     }
-    Digest32::blake3(&bytes)
+    Ok(Digest32::blake3(&bytes))
 }
 
 fn digest_view(view: &CheckedCountRelease) -> Digest32 {
@@ -762,4 +763,35 @@ fn digest_view(view: &CheckedCountRelease) -> Digest32 {
     }
     view.rights.encode_canonical(&mut bytes);
     Digest32::blake3(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proof_digest_binds_canonical_count_bytes_and_refuses_a_malformed_suffix() {
+        let cell = ReleasedCell {
+            key: CellKey { geo: "a".into(), period: "p".into(), stratum: "s".into() },
+            vintage: Digest32::blake3(b"v1"),
+            count: CountCell::wonder_suppressed(),
+        };
+        let mut proof = CountRelease { cells: vec![cell.clone()], margins: vec![] };
+        let mut expected = b"fdcare:demand-count-release-proof:v1\0".to_vec();
+        expected.extend_from_slice(&1_u64.to_le_bytes());
+        cell.key.encode_canonical(&mut expected);
+        expected.extend_from_slice(cell.vintage.as_bytes());
+        expected.extend_from_slice(b"FDSC\x01\x00\x01");
+        expected.extend_from_slice(&0_u64.to_le_bytes());
+        expected.extend_from_slice(&9_u64.to_le_bytes());
+        expected.extend_from_slice(&0_u64.to_le_bytes());
+        assert_eq!(digest_proof(&proof), Ok(Digest32::blake3(&expected)));
+
+        proof.cells.push(ReleasedCell {
+            count: CountCell::Suppressed { lo: 9, hi: 0 },
+            ..cell
+        });
+        let error = digest_proof(&proof).expect_err("a valid prefix cannot certify a broken proof");
+        assert_eq!((error.code(), error.exit_code()), (255, 7));
+    }
 }

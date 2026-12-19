@@ -474,9 +474,28 @@ fn malformed_counts_reserved_support_and_bounded_histories_fail_closed() {
         cells[0].cell.count = CountCell::Observed(96 + count);
         assert_eq!(history.preview(batch("v1", &cells)).unwrap_err().code(), 255);
     }
+    // Include the publisher's stated support (1, 9) among the rejected storage
+    // intervals. Only the full program interval may enter a release proof.
+    let original = history.digest();
     let mut cells = coarse_cells("v1");
-    cells[2].cell.count = CountCell::Suppressed { lo: 1, hi: 9 };
-    assert_eq!(history.preview(batch("v1", &cells)).unwrap_err().code(), 255);
+    assert_eq!(cells[2].cell.source_support, Some((1, 9)));
+    for lo in 0..=9 {
+        for hi in 0..=9 {
+            cells[2].cell.count = CountCell::Suppressed { lo, hi };
+            let preview = history.preview(batch("v1", &cells));
+            if (lo, hi) == (0, 9) {
+                let view = preview.expect("full support with separate publisher metadata");
+                assert_eq!(row(&view, "total").count, ReleaseCount::Exact(100));
+                assert_eq!(row(&view, "protected").count,
+                    ReleaseCount::Withheld(CountWithholding::Protection));
+            } else {
+                let err = preview.expect_err("a noncanonical suppressed interval must refuse");
+                assert_eq!((err.code(), err.exit_code()), (255, 7), "bounds {lo}..={hi}");
+            }
+            assert_eq!(history.digest(), original);
+            assert!(history.retained().is_empty());
+        }
+    }
     let reserved = key("\0fdcare-release-aux-v1:pretend");
     assert_eq!(CountReleasePlan::new(context(), vec![reserved.clone()], vec![], vec![reserved])
         .unwrap_err().code(), 271);
