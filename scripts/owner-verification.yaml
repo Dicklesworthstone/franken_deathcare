@@ -1,6 +1,8 @@
 # DSR quality only. No release or deployment. Set DSR_REPOS_FILE to this file.
 # Remote checks require the clean FDCARE_OWNER_REVISION and an enabled Linux
 # FDCARE_OWNER_WORKER registered under the same name in DSR and RCH.
+# fdcare-forecast retains rules-candidates.zip and orientation-candidates.zip in
+# its private DSR run directory. Review these separately from the published goldens.
 tools:
   fdcare-inputs:
     required_checks:

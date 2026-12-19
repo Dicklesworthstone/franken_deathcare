@@ -2,13 +2,16 @@
 
 import hashlib
 import io
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 import tomllib
 import unittest
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owner_verification as owner
@@ -120,8 +123,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_delivery_requires_remote_exit_command_and_worker(self):
         argv = owner.command("s0")
-        data = dict(command=" ".join(argv), location="remote", worker_id="linux",
-                    outcome="completed", remote_exit_code=0)
+        data = completion(" ".join(argv))
         self.assertEqual(owner.remote_result(data, 0, argv, "linux"), 0)
         for code in [1, 101, 103]:
             self.assertEqual(owner.remote_result(dict(data, remote_exit_code=code),
@@ -134,6 +136,23 @@ class DispatcherTests(unittest.TestCase):
         with self.assertRaises(owner.Refused):
             owner.remote_result(data, 103, argv, "linux")
 
+    def test_quoted_options_and_terminal_admission_must_match(self):
+        argv = owner.command("law")
+        line = " ".join(argv).replace("--test-threads=1", "'--test-threads=1'")
+        result = completion(line)
+        self.assertEqual(owner.remote_result(result, 0, argv, "linux"), 0)
+        for invalid in [dict(worker_id="other"), dict(strict_remote=False),
+                        dict(terminal_acknowledged=1), dict(terminal_acknowledged=False),
+                        dict(local_wrapper_id=""), dict(remote_build_id="0"),
+                        dict(remote_build_id=str(2**63)), dict(caller_command_fingerprint="other")]:
+            with self.subTest(invalid=invalid), self.assertRaises(owner.Refused):
+                owner.remote_result(dict(result, admission={**result["admission"], **invalid}),
+                                    0, argv, "linux")
+        for change in [dict(admission=None), dict(api_version="0.9"), dict(fallback_reason="local"),
+                       dict(error_code="RCH-E301"), dict(command=line + " --lib")]:
+            with self.subTest(change=change), self.assertRaises(owner.Refused):
+                owner.remote_result({**result, **change}, 0, argv, "linux")
+
     def test_unknown_job_never_dispatches(self):
         with self.assertRaises(KeyError):
             owner.command("release")
@@ -143,6 +162,119 @@ class DispatcherTests(unittest.TestCase):
                     b'{}{}', b'\xff']:
             with self.assertRaises(owner.Refused):
                 owner.read_json(raw)
+
+
+def completion(line):
+    # Protocol input to the parser only. Never supplied as worker evidence.
+    return dict(command=line, location="remote", worker_id="linux", api_version="1.0",
+                outcome="completed", remote_exit_code=0, admission=dict(
+                    worker_id="linux", remote_build_id="42", strict_remote=True,
+                    local_wrapper_id="rchw-12345678-1234-4123-8123-123456789012",
+                    terminal_acknowledged=True,
+                    caller_command_fingerprint="blake3:" + owner.digest(line.encode())))
+
+
+RULES = "rules-candidates"
+ORIENTATION = "orientation-candidates"
+SUMMARY = b"test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.15s\n"
+
+
+def framed(job, single_thread=False):
+    """Exercise both libtest layouts with the checked-in canonical CLI bytes."""
+    if job == RULES:
+        label = b"test export_rule_envelope_candidates ... "
+        group = b"RULES"
+        names = ["rules_show", "rules_coverage", "rules_evaluate", "rules_evaluate_09",
+                 "rules_show_stale"]
+    else:
+        label = b"test export_orientation_envelope_candidates ... "
+        group = b"ORIENTATION"
+        names = ["triage", "next"]
+    lines = [b"running 1 test\n"]
+    if single_thread:
+        lines.append(label)
+    for stem in names:
+        path = owner.GOLDENS / (stem + ".golden.json")
+        name = path.name.encode()
+        lines.extend([group + b"_GOLDEN_BEGIN " + name + b"\n", path.read_bytes(),
+                      group + b"_GOLDEN_END " + name + b"\n"])
+    lines.extend([b"ok\n" if single_thread else label + b"ok\n", SUMMARY])
+    return b"".join(lines)
+
+
+class CandidateTests(unittest.TestCase):
+    def test_nonzero_passes_and_named_measurement_are_required(self):
+        empty = SUMMARY.replace(b"1 passed", b"0 passed")
+        self.assertEqual(owner.test_counts("integration", empty + SUMMARY),
+                         {"suites": 2, "passed": 1, "ignored": 0})
+        for raw in [b"", empty, SUMMARY + b"test result: FAILED\n",
+                    SUMMARY.replace(b"0 failed", b"1 failed"), SUMMARY + SUMMARY]:
+            with self.subTest(raw=raw), self.assertRaises(owner.Refused):
+                owner.test_counts(RULES, raw)
+        with self.assertRaisesRegex(owner.Refused, "measurement"):
+            owner.test_counts("measure", SUMMARY)
+        names = (b"test verify_control_requires_independent_targets_without_receipt_emission ... ok\n"
+                 b"test owner_control_reproduces_and_replays_the_identical_crossing ... ok\n")
+        totals = SUMMARY.replace(b"1 passed", b"2 passed")
+        self.assertEqual(owner.test_counts("measure", names + totals)["passed"], 2)
+        with self.assertRaisesRegex(owner.Refused, "missing measurement"):
+            owner.test_counts("measure", names.replace(b"reproduces", b"renamed") + totals)
+
+    def test_seven_published_envelopes_round_trip_as_review_only(self):
+        root = Path(tempfile.mkdtemp(prefix="fdcare-review-", dir=os.environ.get("BIG_SCRATCH")))
+        for job, count in [(RULES, 5), (ORIENTATION, 2)]:
+            raw = framed(job)
+            self.assertEqual(owner.test_counts(job, raw), {"suites": 1, "passed": 1, "ignored": 0})
+            files, matches = owner.review_candidates(job, raw)
+            self.assertEqual(len(files), count)
+            self.assertTrue(all(matches.values()))
+            self.assertEqual((files, matches), owner.review_candidates(job, framed(job, True)))
+            review = owner.save_review(job, b"private diagnostic\n" + raw, root)
+            self.assertFalse(review["ratified"])
+            bundle = root / review["file"]
+            self.assertEqual(bundle.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(hashlib.sha256(bundle.read_bytes()).hexdigest(), review["sha256"])
+            with zipfile.ZipFile(bundle) as archive:
+                self.assertEqual(archive.namelist(), sorted(files))
+                for name in files:
+                    self.assertEqual(archive.read(name), (owner.GOLDENS / name).read_bytes())
+            with self.assertRaises(FileExistsError):
+                owner.save_review(job, raw, root)
+            with self.assertRaises(owner.Refused):
+                owner.save_review(job, raw, owner.GOLDENS)
+
+    def test_incomplete_duplicate_foreign_and_tampered_exports_are_rejected(self):
+        raw = framed(ORIENTATION)
+        first = raw[raw.index(b"ORIENTATION_GOLDEN_BEGIN"):raw.index(b"ORIENTATION_GOLDEN_BEGIN next")]
+        for bad in [raw.replace(first, b""), raw.replace(first, first * 2), raw + first,
+                    raw.replace(b"triage.golden", b"../triage.golden"),
+                    raw.replace(b"ORIENTATION_GOLDEN_END next", b"ORIENTATION_GOLDEN_END triage"),
+                    raw.replace(b"ORIENTATION_GOLDEN", b"RULES_GOLDEN"),
+                    raw.replace(b"export_orientation", b"export_other"),
+                    raw.replace(b'"unbound"', b'"changed"', 1),
+                    raw.replace(b'"v":"1.0"', b'"v":"1.0","v":"1.0"', 1),
+                    raw.replace(b'"execution_authorized":false', b'"execution_authorized":true', 1)]:
+            self.assertNotEqual(raw, bad)
+            with self.assertRaises(owner.Refused):
+                owner.review_candidates(ORIENTATION, bad)
+        swapped = framed(RULES).replace(b"rules_evaluate.", b"swap.").replace(
+            b"rules_evaluate_09.", b"rules_evaluate.").replace(b"swap.", b"rules_evaluate_09.")
+        with self.assertRaisesRegex(owner.Refused, "evaluation fixture"):
+            owner.review_candidates(RULES, swapped)
+
+    def test_drift_is_preserved_only_when_sealed_and_scoped(self):
+        name = "triage.golden.json"
+        original = (owner.GOLDENS / name).read_bytes()
+        changed = owner.read_json(original)
+        changed["anchor"]["heads"][0]["seq"] += 1
+        changed["certificate"] = {"class": "Exact"}
+        seal = owner.digest(b"fdcare:fmt-env-1:certificate:v1\0" + owner.compact_json(changed))
+        changed["certificate"] = {"digest": seal, "class": "Exact"}
+        new = owner.compact_json(changed) + b"\n"
+        files, matches = owner.review_candidates(ORIENTATION, framed(ORIENTATION).replace(original, new))
+        self.assertEqual(files[name], new)
+        self.assertFalse(matches[name])
+        self.assertEqual((owner.GOLDENS / name).read_bytes(), original)
 
 
 if __name__ == "__main__":

@@ -8,15 +8,19 @@ fdcare-producer check requires the admitted fingerprint to match today's bytes.
 
 import argparse
 import hashlib
+import hmac
+import io
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY = "nightly-2026-08-31"
@@ -61,6 +65,12 @@ JOBS = {
 }
 EXPORT = {"rules-candidates": "FDCARE_RULES_EXPORT_GOLDENS",
           "orientation-candidates": "FDCARE_ORIENTATION_EXPORT_GOLDENS"}
+GOLDENS = ROOT / "crates/fdcare-cli/tests/goldens/envelopes"
+EXPORT_FILES = {
+    "rules-candidates": ("rules_show", "rules_coverage", "rules_evaluate",
+                         "rules_evaluate_09", "rules_show_stale"),
+    "orientation-candidates": ("triage", "next"),
+}
 
 
 class Refused(ValueError):
@@ -184,14 +194,145 @@ def remote_result(result, status, argv, worker):
     """Never infer a build result from the wrapper exit alone."""
     if result.get("outcome") == "refused":
         raise Refused("remote refused")
-    require(result.get("command") == " ".join(argv), "worker command mismatch")
+    # RCH uses shell_words::join, which can quote options containing '='.
+    command_line = result.get("command")
+    require(isinstance(command_line, str) and shlex.split(command_line) == argv,
+            "worker command mismatch")
     require(result.get("outcome") == "completed" and result.get("location") == "remote",
             "remote completion unavailable")
     require(result.get("worker_id") == worker and worker, "wrong worker")
     code = result.get("remote_exit_code")
     require(type(code) is int and 0 <= code <= 255, "no terminal worker exit")
     require(code or status == 0, "wrapper did not confirm delivery")
+    if code == 0:
+        require(result.get("api_version") == "1.0" and not result.get("fallback_reason")
+                and not result.get("error_code"), "invalid remote completion")
+        admission = result.get("admission")
+        require(isinstance(admission, dict) and admission.get("worker_id") == worker
+                and admission.get("strict_remote") is True
+                and admission.get("terminal_acknowledged") is True,
+                "unconfirmed remote admission")
+        wrapper = admission.get("local_wrapper_id")
+        build = admission.get("remote_build_id")
+        require(isinstance(wrapper, str) and re.fullmatch(
+            r"rchw-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", wrapper)
+            and isinstance(build, str) and re.fullmatch(r"[1-9][0-9]{0,18}", build)
+            and int(build) < 2**63, "invalid remote job identity")
+        fingerprint = admission.get("caller_command_fingerprint")
+        require(isinstance(fingerprint, str)
+                and hmac.compare_digest(fingerprint, "blake3:" + digest(command_line.encode())),
+                "remote admission command mismatch")
     return code
+
+
+def test_counts(job, output):
+    """Cargo can succeed with zero tests. Count completed libtest suites, including doctests."""
+    summaries = re.findall(rb"^test result: (.*)$", output, re.MULTILINE)
+    passed = ignored = 0
+    for line in summaries:
+        counts = re.fullmatch(
+            rb"ok\. ([0-9]+) passed; 0 failed; ([0-9]+) ignored; [0-9]+ measured; "
+            rb"[0-9]+ filtered out; finished in [0-9]+\.[0-9]+s\r?", line)
+        require(counts, "failed or malformed test summary")
+        passed += int(counts[1])
+        ignored += int(counts[2])
+    require(passed > 0, "no passing tests observed")
+    if job in EXPORT:
+        require((len(summaries), passed, ignored) == (1, 1, 0)
+                and output.splitlines().count(b"running 1 test") == 1, "expected exactly one exporter")
+    if job == "measure":
+        require(passed >= 2, "incomplete measurement suite")
+        for test in (b"verify_control_requires_independent_targets_without_receipt_emission",
+                     b"owner_control_reproduces_and_replays_the_identical_crossing"):
+            require(b"test " + test + b" ... ok" in output.splitlines(), "missing measurement test")
+    return {"suites": len(summaries), "passed": passed, "ignored": ignored}
+
+
+def compact_json(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def verify_candidate(name, raw):
+    """Recheck transport integrity independently of the native exporter's decode_and_verify."""
+    require(len(raw) <= 32_768, "oversized candidate")
+    candidate = read_json(raw)
+    published = (GOLDENS / name).read_bytes()
+    reference = read_json(published)
+    require(isinstance(candidate, dict) and list(candidate) == list(reference)
+            and compact_json(candidate) == raw, "noncanonical candidate")
+    for field in ("v", "verb", "status", "exit", "world", "effect_state", "mandate"):
+        require(compact_json(candidate[field]) == compact_json(reference[field]),
+                "wrong candidate identity")
+    require(candidate["anchor"]["as_of"] == reference["anchor"]["as_of"]
+            and candidate["flags"] == reference["flags"]
+            and all(v is False for v in candidate["flags"].values()), "invalid candidate scope")
+    if reference["refusal"] is None:
+        require(candidate["refusal"] is None, "unexpected candidate refusal")
+    else:
+        require(candidate["refusal"]["code"] == reference["refusal"]["code"],
+                "wrong candidate refusal")
+    if reference["verb"] == "rules evaluate":
+        require(candidate["data"]["rules"]["inputs_ref"] == reference["data"]["rules"]["inputs_ref"],
+                "wrong evaluation fixture")
+    cert = candidate["certificate"]
+    require(isinstance(cert, dict) and list(cert) == ["digest", "class"]
+            and cert["class"] == "Exact", "invalid candidate certificate")
+    candidate["certificate"] = {"class": cert["class"]}
+    expected = digest(b"fdcare:fmt-env-1:certificate:v1\0" + compact_json(candidate))
+    require(isinstance(cert["digest"], str) and hmac.compare_digest(cert["digest"], expected),
+            "candidate certificate mismatch")
+    return raw + b"\n" == published
+
+
+def review_candidates(job, output):
+    """Keep only complete, named native envelopes. Never use worker text as an output path."""
+    group = job.split("-")[0].upper().encode()
+    begin = group + b"_GOLDEN_BEGIN "
+    end = group + b"_GOLDEN_END "
+    expected = {stem + ".golden.json" for stem in EXPORT_FILES[job]}
+    argv = command(job)
+    label = b"test " + argv[argv.index("--") - 1].encode() + b" ... "
+    lines = iter(output.splitlines())
+    files = {}
+    matches = {}
+    started = finished = False
+    for line in lines:
+        # With one test thread libtest writes the name before uncaptured output.
+        if line.startswith(label):
+            require(not started, "duplicate exporter")
+            started = True
+            line = line[len(label):]
+        if started and line == b"ok":
+            require(not finished and files.keys() == expected, "premature exporter completion")
+            finished = True
+        if line.startswith(begin):
+            name = line[len(begin):].decode("ascii")
+            require(name in expected and name not in files and not finished,
+                    "unexpected or duplicate candidate")
+            raw = next(lines, b"")
+            require(raw and next(lines, b"") == end + name.encode(), "incomplete candidate")
+            matches[name] = verify_candidate(name, raw)
+            files[name] = raw + b"\n"
+        elif b"_GOLDEN_" in line:
+            raise Refused("unexpected candidate marker")
+    require(finished and files.keys() == expected, "incomplete native export")
+    return files, matches
+
+
+def save_review(job, output, run_dir):
+    files, matches = review_candidates(job, output)
+    require(run_dir.is_absolute() and run_dir.is_dir() and not run_dir.is_symlink()
+            and not run_dir.resolve().is_relative_to(ROOT), "external DSR directory required")
+    bundle = io.BytesIO()
+    with zipfile.ZipFile(bundle, "w") as archive:
+        for name, data in sorted(files.items()):
+            archive.writestr(zipfile.ZipInfo(name), data)
+    path = run_dir / (job + ".zip")
+    with path.open("xb") as destination:
+        os.fchmod(destination.fileno(), 0o600)
+        destination.write(bundle.getvalue())
+    return {"file": path.name, "sha256": hashlib.sha256(bundle.getvalue()).hexdigest(),
+            "matches_published": matches, "ratified": False}
 
 
 def linux_worker(hosts, worker):
@@ -223,21 +364,26 @@ def run_remote(job, revision, worker, evidence):
                                               stderr=subprocess.DEVNULL, timeout=15))
     require(isinstance(hosts, dict), "invalid owner inventory")
     evidence.update(target=linux_worker(hosts, worker), worker=worker)
-    require(shutil.which("cargo") == str(Path.home() / ".rch/shims/cargo"), "managed shim required")
+    # The shim can fall back to local Cargo when its rch executable is absent.
+    require(shutil.which("cargo") == str(Path.home() / ".rch/shims/cargo")
+            and shutil.which("rch"), "managed shim and RCH required")
     require(not any(os.environ.get(k) for k in ("RCH_CARGO_WRAPPER_BYPASS", "RCH_REAL_CARGO",
                                                 "RCH_SHIM_BYPASS", "RCH_SHIM_LOCAL_IDE", "RCH_WORKERS",
                                                 "RUSTC_WORKSPACE_WRAPPER", "RUSTC_WRAPPER", "RUSTC",
-                                                "CARGO_BUILD_TARGET", "RUSTUP_TOOLCHAIN")),
+                                                "CARGO_BUILD_TARGET", "RUSTUP_TOOLCHAIN",
+                                                "RCH_CARGO_JSON_STDOUT", "RCH_SPEED_GATE_SHIM_PID")),
             "unexpected compiler override")
     require(os.environ.get("RCH_ENABLED", "1") == "1", "RCH disabled")
     subprocess.run(["sbh", "check", "--need", "20G"], cwd=ROOT, check=True,
                    stdout=subprocess.DEVNULL, timeout=30)
     subprocess.run(["df", "-h", os.environ["BUILD_SSD"]], check=True,
                    stdout=subprocess.DEVNULL, timeout=30)
-    env = dict(os.environ, RCH_REQUIRE_REMOTE="1", RCH_OUTPUT_FORMAT="json", RCH_WORKER=worker)
+    env = dict(os.environ, RCH_REQUIRE_REMOTE="1", RCH_OUTPUT_FORMAT="json", RCH_WORKER=worker,
+               CARGO_TERM_COLOR="never")
     for variable in EXPORT.values():
         env.pop(variable, None)
     if job in EXPORT:
+        require(os.environ.get("DSR_QUALITY_RUN_DIR"), "DSR review directory required")
         env[EXPORT[job]] = "1"
         env["RCH_ENV_ALLOWLIST"] = EXPORT[job]
     # The managed shim dispatches directly to RCH. Never replay a failed command locally.
@@ -255,6 +401,15 @@ def run_remote(job, revision, worker, evidence):
     require(git("rev-parse", "HEAD").decode().strip() == revision and
             not git("status", "--porcelain=v1", "--untracked-files=all") and
             inputs()["closure"] == evidence["closure"], "candidate moved")
+    if code == 0:
+        admission = result["admission"]
+        evidence["admission"] = {field: admission[field] for field in (
+            "local_wrapper_id", "remote_build_id", "terminal_acknowledged", "strict_remote",
+            "caller_command_fingerprint")}
+        if argv[2] == "test" and "--no-run" not in argv:
+            evidence["tests"] = test_counts(job, proc.stderr)
+        if job in EXPORT:
+            evidence["review"] = save_review(job, proc.stderr, Path(env["DSR_QUALITY_RUN_DIR"]))
     return code
 
 
