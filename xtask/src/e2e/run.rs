@@ -1440,6 +1440,9 @@ fn spawn_os_process(
         "ftp_proxy",
         "FDCARE_SEALED_TRUTH",
         "FDCARE_TRUTH_PATH",
+        // xtask::default_repo_root otherwise prefers the parent test's
+        // manifest directory to the checkout selected by run_script.
+        "CARGO_MANIFEST_DIR",
         // An operator's own world binding must not leak into a sealed run.
         "FDCARE_WORLD",
         "FDCARE_SESSION",

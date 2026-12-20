@@ -303,6 +303,7 @@ fn wp06_count_mismatch_names_the_failed_step_even_when_255_is_correct() {
     assert_eq!(script.steps.len(), 1);
     let opts = RunOptions {
         log_dir: Some(tmp.path().join("logs")),
+        xtask_bin: Some(xtask_bin()),
         fdcare_bin: Some(prebuilt_fdcare_bin().expect("real fdcare").to_path_buf()),
         ..RunOptions::default()
     };

@@ -170,8 +170,9 @@
     The `255` probe records the `xtask` role and compares the checkout's `fdcare-core/src/count.rs`
     with the source compiled into the harness. Its v1 JSONL assertions bind both inputs by BLAKE3
     (the two little-endian u64 bounds and the complete publisher-support wire cell), both refusals and
-    the General round-trip. A missing or changed count source fails the step. This check covers the
-    count module alone and grants no ingest admission.
+    the General round-trip. A missing or changed count source fails the step. Child processes use
+    the selected checkout with the parent's `CARGO_MANIFEST_DIR` removed. This check covers the count
+    module alone and grants no ingest admission.
   - `e2e:forecast-register` also checks gym triage after live Sim registration. The
     historical clock must give an unavailable forecast source with `248`. At the
     cutoff from the registration receipt, triage must offer both unresolved scores.
