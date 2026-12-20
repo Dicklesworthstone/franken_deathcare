@@ -147,7 +147,9 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
   digits of its snapshot digest. An unset catalog lists zero available worlds.
   `fdcare world list --json` discovers admitted worlds. Set `FDCARE_SESSION` to the desired
   session file and run `fdcare world open sim:W-demo` to save that selection. `fdcare world show`
-  resolves an explicit `--world`, then `FDCARE_WORLD`, then the saved session. A changed snapshot
+  resolves an explicit `--world`, then `FDCARE_WORLD`, then the saved session. Supply
+  `--world` once. Repeating it refuses 346, even with the same ID. An explicit Real
+  selector in any position refuses 325. Neither refusal changes the saved session. A changed snapshot
   digest requires reopening the world. Without a session file, `world open` selects context for
   its invocation only. Catalogs and sessions contain metadata and confer no authority.
   A world blocked at this milestone returns 524 (exit 8). Its recovery command lists admitted

@@ -62,33 +62,36 @@ pub(super) fn resolve(
     env: &CliEnv,
     milestone: Milestone,
 ) -> Result<(), WorldBindingError> {
-    let explicit = if row.id == "verb-world-open" {
+    if parsed.explicit_worlds.iter().any(|id| is_real_world(id)) {
+        return Err(WorldBindingError::RealClosed);
+    }
+    let target = if row.id == "verb-world-open" {
         let [selected] = rest else {
             return Err(invalid("world open requires one world ID"));
         };
-        if parsed
-            .explicit_world
-            .as_ref()
-            .is_some_and(|other| other != selected)
-        {
-            return Err(WorldBindingError::WorldMismatch {
-                detail: "world open target differs from --world".into(),
-            });
+        if is_real_world(selected) {
+            return Err(WorldBindingError::RealClosed);
         }
         Some(selected.as_str())
     } else {
-        parsed.explicit_world.as_deref()
+        None
     };
-    let environment = environment_world(env);
-    // Preserve the old CLI's refusal for legacy Real/production aliases as well.
-    if let Some(selector) = explicit.or(environment)
-        && (is_real_world(selector) || selector.starts_with("real:"))
+    let flag = match parsed.explicit_worlds.as_slice() {
+        [] => None,
+        [id] => Some(id.as_str()),
+        _ => return Err(invalid("supply --world only once")),
+    };
+    if let (Some(selected), Some(other)) = (target, flag)
+        && selected != other
     {
-        return Err(if explicit.is_some() {
-            WorldBindingError::RealClosed
-        } else {
-            WorldBindingError::ImplicitReal
+        return Err(WorldBindingError::WorldMismatch {
+            detail: "world open target differs from --world".into(),
         });
+    }
+    let explicit = target.or(flag);
+    let environment = environment_world(env);
+    if explicit.is_none() && environment.is_some_and(is_real_world) {
+        return Err(WorldBindingError::ImplicitReal);
     }
     if let Some(path) = env.get("FDCARE_WORLD_CATALOG") {
         let contents = read_bounded(Path::new(path), MAX_WORLD_CATALOG_BYTES)
@@ -142,7 +145,11 @@ pub(super) fn refused(
     // Discovery skips the saved session, but still checks the inherited world.
     // Reuse the loaded catalog to avoid suggesting a command that would loop
     // on the same rejection. Help runs before binding, even with a bad default.
-    let discovery = if matches!(error, WorldBindingError::NotAdmitted { .. })
+    let discovery = if matches!(error, WorldBindingError::InvalidInput { .. })
+        && parsed.explicit_worlds.len() > 1
+    {
+        Some(fdcare_cmd("world list", vec!["--help".to_owned()]))
+    } else if matches!(error, WorldBindingError::NotAdmitted { .. })
         && let Some(list) = regs.verbs.active_by_id("verb-world-list")
     {
         let available = parsed.world_catalog.resolve(

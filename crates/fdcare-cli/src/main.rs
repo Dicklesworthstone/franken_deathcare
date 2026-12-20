@@ -268,7 +268,9 @@ struct ParsedArgs {
     json_mode: bool,
     help_requested: bool,
     world_id: String,
-    explicit_world: Option<String>,
+    // Keep every occurrence until binding. A later Sim flag must never
+    // erase an explicit request for a closed world.
+    explicit_worlds: Vec<String>,
     bound_world: Option<fdcare_world::binding::BoundWorld>,
     world_catalog: fdcare_world::binding::WorldCatalog,
     component: Option<String>,
@@ -334,7 +336,7 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
             .any(|arg| arg == "--json"),
         help_requested: false,
         world_id: "unbound".to_owned(),
-        explicit_world: None,
+        explicit_worlds: Vec::new(),
         bound_world: None,
         world_catalog: Default::default(),
         component: None,
@@ -374,6 +376,20 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
         let (flag_name, attached) = arg
             .split_once('=')
             .map_or((arg, None), |(k, v)| (k, Some(v)));
+        if flag_name == "--world" {
+            parsed.passed_flags.push(flag_name.to_owned());
+            let value = attached.or_else(|| args.get(i + 1).map(String::as_str));
+            let Some(value) = value.filter(|v| !v.starts_with('-')) else {
+                parsed.missing_value_flag = Some((
+                    "--world",
+                    "--world requires a Sim/Replay/Shadow world identifier",
+                ));
+                break;
+            };
+            parsed.explicit_worlds.push(value.to_owned());
+            i += if attached.is_some() { 1 } else { 2 };
+            continue;
+        }
         if let Some(&flag) = LAW_VALUE_FLAGS.iter().find(|&&name| name == flag_name) {
             parsed.passed_flags.push(flag.to_owned());
             let value = attached.or_else(|| {
@@ -446,23 +462,6 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                 parsed.help_requested = true;
                 parsed.passed_flags.push(arg.to_owned());
                 i += 1;
-            }
-            other if other.starts_with("--world=") => {
-                parsed.passed_flags.push("--world".to_owned());
-                parsed.explicit_world = other.strip_prefix("--world=").map(str::to_owned);
-                i += 1;
-            }
-            "--world" => {
-                parsed.passed_flags.push("--world".to_owned());
-                if i + 1 >= args.len() {
-                    parsed.missing_value_flag = Some((
-                        "--world",
-                        "--world requires a Sim/Replay/Shadow world identifier",
-                    ));
-                    break;
-                }
-                parsed.explicit_world = Some(args[i + 1].clone());
-                i += 2;
             }
             "--cell" => {
                 parsed.passed_flags.push(arg.to_owned());
@@ -613,11 +612,7 @@ fn flag_takes_value(flag: &str, verb_name: &str) -> bool {
 
 fn is_safe_non_real_world_value(token: &str) -> bool {
     let trimmed = token.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    !trimmed.is_empty()
-        && !is_real_world(trimmed)
-        && !lower.starts_with("real:")
-        && !lower.starts_with("prod:")
+    !trimmed.is_empty() && !is_real_world(trimmed)
 }
 
 fn looks_like_non_real_world_selector(token: &str) -> bool {
@@ -2476,9 +2471,11 @@ fn path_is_agent_writable(root: &Path) -> bool {
 fn is_real_world(world_id: &str) -> bool {
     let lower = world_id.trim().to_ascii_lowercase();
     lower == "real"
+        || lower.starts_with("real:")
         || lower.starts_with("real-")
         || lower.starts_with("real_")
         || lower == "prod"
+        || lower.starts_with("prod:")
         || lower.starts_with("prod-")
         || lower.starts_with("prod_")
 }
@@ -2587,6 +2584,36 @@ mod tests {
         let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
         let regs = CliRegistries::embedded();
         dispatch_with_env(&owned, &regs, &CliEnv::default())
+    }
+
+    #[test]
+    fn world_selection_keeps_closed_aliases_and_rejects_repetition_before_dispatch() {
+        for selector in [
+            "real", "Real:a", "REAL-a", "real_a", "prod", "PROD:a", "prod-a", "prod_a",
+        ] {
+            let denied = run(&[
+                "why",
+                "340",
+                "--world",
+                selector,
+                "--world=sim:W-a",
+                "--json",
+            ]);
+            assert_eq!(denied.exit_code, 7);
+            let envelope = verify_sealed_envelope(&denied.stdout);
+            assert_eq!(envelope.refusal().unwrap().code.as_u16(), 325);
+        }
+        let repeated = run(&["why", "340", "--world=sim:W-a", "--world=sim:W-b", "--json"]);
+        assert_eq!(repeated.exit_code, 2);
+        let envelope = verify_sealed_envelope(&repeated.stdout);
+        assert_eq!(envelope.refusal().unwrap().code.as_u16(), 346);
+        let fix = envelope.refusal().unwrap().fix_cmd.as_ref().unwrap();
+        let command: Vec<_> = fix
+            .verb
+            .split_whitespace()
+            .chain(fix.argv.iter().map(String::as_str))
+            .collect();
+        assert_eq!(run(&command).exit_code, 0);
     }
 
     fn verify_sealed_envelope(raw: &str) -> Envelope {

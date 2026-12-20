@@ -227,6 +227,51 @@ fn refused_opens_preserve_session_and_explicit_context_never_falls_back() {
 }
 
 #[test]
+fn repeated_world_selectors_cannot_redirect_a_read_or_replace_a_session() {
+    let dir = sandbox("repeated-world");
+    write_catalog(&dir, &["sim:W-a", "sim:W-b"], "one");
+    let session = dir.join("session.toml");
+    run(&dir, &["world", "open", "sim:W-a"], None, 0);
+    let before = fs::read(&session).unwrap();
+    for (first, second, code, exit) in [
+        ("sim:W-a", "sim:W-b", 346, 2),
+        ("sim:W-b", "sim:W-b", 346, 2),
+        ("shadow:tenant", "sim:W-b", 346, 2),
+        ("real:tenant", "sim:W-b", 325, 7),
+        ("sim:W-b", "real:tenant", 325, 7),
+        ("prod-deploy", "sim:W-b", 325, 7),
+        ("sim:W-b", "PROD:tenant", 325, 7),
+    ] {
+        let attached = format!("--world={first}");
+        for verb in [&["world", "show"][..], &["world", "open", "sim:W-b"][..]] {
+            let mut args = vec![attached.as_str()];
+            args.extend_from_slice(verb);
+            args.extend(["--world", second]);
+            let response = run(&dir, &args, Some("sim:W-b"), exit);
+            assert!(response.world().is_none());
+            let refusal = response.refusal().unwrap();
+            assert_eq!(refusal.code.as_u16(), code);
+            let fix = refusal.fix_cmd.as_ref().unwrap();
+            assert_eq!(fix.verb, "world list");
+            if code == 346 {
+                assert_eq!(fix.argv, ["--help"]);
+            }
+            assert_eq!(fs::read(&session).unwrap(), before);
+        }
+    }
+    // A single explicit selector still overrides a stale or closed default.
+    let opened = run(
+        &dir,
+        &["world", "open", "sim:W-b", "--world=sim:W-b"],
+        Some("real:unused"),
+        0,
+    );
+    assert_eq!(opened.world().unwrap().instance, "W-b");
+    let resumed = run(&dir, &["world", "show"], None, 0);
+    assert_eq!(resumed.world(), opened.world());
+}
+
+#[test]
 fn admission_recovery_runs_under_the_same_environment_without_switching_worlds() {
     let dir = sandbox("admission-recovery");
     let session = dir.join("session.toml");
