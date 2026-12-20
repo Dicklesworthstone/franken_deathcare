@@ -59,37 +59,41 @@ class FacilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             epa.extract(io.StringIO(data.getvalue()))
 
-class LiveReplay(unittest.TestCase):
-    def test_full_export(self):
-        out, observed, _ = LOG.run("EPA", [str(archive), PIN, str(target)],
-                                   dict(exit=0, rows=1, stderr=""), 600)
-        self.assertEqual(observed, dict(exit=0, rows=1, stderr=""))
-        pin = "cc7eaae02cae83ca7a6e6216ba499baa07ce4c435956ba0d199157a8196c29db"
-        self.assertEqual(site.decode(out), dict(counts={"epa": 3651}, index_sha256=pin,
-                                               rows=3247913, unlinked=70))
-        index = site.decode(site.checked(target / "index.json", pin))
-        metadata = index["provenance"]
-        quarantined = site.decode(site.checked(target / "unlinked.json", metadata["unlinked_sha256"]))
-        self.assertEqual(sum(r["registry"] is None for r in quarantined), 9)
-        self.assertEqual(sum("unresolved_state" in r["gaps"] for r in quarantined), 61)
-        records = []
-        for state in sorted(site.US):
-            rows = list(site.read_region(target, index, state))
-            totals = metadata["by_state"][state]
-            self.assertEqual(len(rows), totals["candidates"])
-            self.assertEqual(Counter(k for r in rows for k in r["programs"]), totals["programs"])
-            records.extend(rows)
-        self.assertEqual(len({r["registry"] for r in records}), 3642)
-        self.assertEqual(sum("AIR_IDS" in r["programs"] for r in records), 2196)
-        self.assertEqual(sum(r["animal_term"] for r in records), 385)
-        self.assertTrue(all(r["review"] == "unreviewed" for r in records))
+def live_replay(archive, target):
+    """Bind the explicit USB inputs to this replay without relying on module globals."""
+    class LiveReplay(unittest.TestCase):
+        def test_full_export(self):
+            out, observed, _ = LOG.run("EPA", [str(archive), PIN, str(target)],
+                                       dict(exit=0, rows=1, stderr=""), 600)
+            self.assertEqual(observed, dict(exit=0, rows=1, stderr=""))
+            pin = "cc7eaae02cae83ca7a6e6216ba499baa07ce4c435956ba0d199157a8196c29db"
+            self.assertEqual(site.decode(out), dict(counts={"epa": 3651}, index_sha256=pin,
+                                                   rows=3247913, unlinked=70))
+            index = site.decode(site.checked(target / "index.json", pin))
+            metadata = index["provenance"]
+            quarantined = site.decode(site.checked(target / "unlinked.json", metadata["unlinked_sha256"]))
+            self.assertEqual(sum(r["registry"] is None for r in quarantined), 9)
+            self.assertEqual(sum("unresolved_state" in r["gaps"] for r in quarantined), 61)
+            records = []
+            for state in sorted(site.US):
+                rows = list(site.read_region(target, index, state))
+                totals = metadata["by_state"][state]
+                self.assertEqual(len(rows), totals["candidates"])
+                self.assertEqual(Counter(k for r in rows for k in r["programs"]), totals["programs"])
+                records.extend(rows)
+            self.assertEqual(len({r["registry"] for r in records}), 3642)
+            self.assertEqual(sum("AIR_IDS" in r["programs"] for r in records), 2196)
+            self.assertEqual(sum(r["animal_term"] for r in records), 385)
+            self.assertTrue(all(r["review"] == "unreviewed" for r in records))
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(LiveReplay)
 
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(FacilityTests)
     if len(sys.argv) == 3:
         archive, target = map(Path, sys.argv[1:])
-        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(LiveReplay))
+        suite.addTests(live_replay(archive, target))
         sys.exit(LOG.run_suite(suite, HERE.parent / "target/test-logs/us-facilities.jsonl", archive=PIN))
     if len(sys.argv) != 1:
         sys.exit(__doc__)

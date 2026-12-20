@@ -77,63 +77,67 @@ class RecordTests(unittest.TestCase):
             sites.publish(HERE, [], {})
 
 
-class LiveReplay(unittest.TestCase):
-    def test_build_search_and_damage(self):
-        def run(step, args, count, error=None):
-            expected = dict(exit=2 if error else 0, rows=count, stderr="")
-            if error:
-                expected["stderr"] = ("usage: us_sites.py [-h] {build,find} ...\n"
-                                      "us_sites.py: error: " + error)
-            output, observed, _ = LOG.run(step, list(map(str, args)), expected, 360)
-            if error:
-                self.assertEqual(output, b"")
-            self.assertEqual(observed, expected)
-            return [sites.decode(line) for line in output.splitlines()]
+def live_replay(snapshot, target):
+    """Bind the explicit USB inputs to this replay without relying on module globals."""
+    class LiveReplay(unittest.TestCase):
+        def test_build_search_and_damage(self):
+            def run(step, args, count, error=None):
+                expected = dict(exit=2 if error else 0, rows=count, stderr="")
+                if error:
+                    expected["stderr"] = ("usage: us_sites.py [-h] {build,find} ...\n"
+                                          "us_sites.py: error: " + error)
+                output, observed, _ = LOG.run(step, list(map(str, args)), expected, 360)
+                if error:
+                    self.assertEqual(output, b"")
+                self.assertEqual(observed, expected)
+                return [sites.decode(line) for line in output.splitlines()]
 
-        run("wrong capture", ["build", snapshot, "0"*64, target], 0, "size or digest mismatch: SHA256SUMS")
-        receipt, = run("national", ["build", snapshot, CAPTURE, target], 1)
-        self.assertEqual(receipt, dict(index_sha256=INDEX, counts=dict(nsd=188205, candidate=1153,
-                                                                     license=509, corp=1945, location=1767)))
-        run("immutable", ["build", snapshot, CAPTURE, target], 0, f"[Errno 17] File exists: '{target}'")
-        cmd = ["find", target, INDEX, "NY"]
-        result, = run("point", [*cmd, "--id", "nsd:7009627"], 1)
-        self.assertEqual(result["permanent_id_count"], 2)
-        self.assertEqual([r["id"] for r in run("name", [*cmd, "--name", "Albany Rural"], 4)],
-                         ["corp:01001", "location:1", "nsd:6648784", "nsd:6749532"])
-        run("no match", [*cmd, "--id", "nsd:0"], 0)
-        index = sites.decode(sites.checked(target / "index.json", INDEX))
-        counts = {"nsd": 0, "territory": 0, "license_rows": 0, "no_coordinates": 0}
-        for state in index["shards"]:
-            for r in sites.read_region(target, index, state):
-                kind = r["id"].split(":")[0]
-                if kind == "nsd":
-                    counts["nsd" if state in sites.US else "territory"] += 1
-                if kind == "license":
-                    counts["license_rows"] += len(r["rows"])
-                if kind == "location" and not r["lat_lon"]:
-                    counts["no_coordinates"] += 1
-        self.assertEqual(counts, dict(nsd=187992, territory=213, license_rows=580, no_coordinates=2))
-        damaged = target.with_name(target.name + "-negative")
-        sites.new_output(damaged, snapshot)
-        page = "raw/nsd-82010-count.json"
-        evidence = sites.Capture(snapshot, CAPTURE)
-        (damaged / "raw").mkdir()
-        sites.write_new(damaged / "SHA256SUMS", sites.checked(snapshot / "SHA256SUMS", CAPTURE))
-        sites.write_new(damaged / page, evidence.read(page) + b" ")
-        with self.assertRaisesRegex(ValueError, "digest mismatch"):
-            sites.Capture(damaged, CAPTURE).read(page)
-        sites.write_new(damaged / "index.json", sites.checked(target / "index.json", INDEX))
-        query = ["find", damaged, INDEX, "NY", "--id", "nsd:7009627"]
-        run("missing shard", query, 0, f"[Errno 2] No such file or directory: '{damaged}/NY-0000.jsonl'")
-        sites.write_new(damaged / "NY-0000.jsonl", sites.encoded(result))
-        run("truncated shard", query, 0, "size or digest mismatch: NY-0000.jsonl")
+            run("wrong capture", ["build", snapshot, "0"*64, target], 0, "size or digest mismatch: SHA256SUMS")
+            receipt, = run("national", ["build", snapshot, CAPTURE, target], 1)
+            self.assertEqual(receipt, dict(index_sha256=INDEX, counts=dict(nsd=188205, candidate=1153,
+                                                                         license=509, corp=1945, location=1767)))
+            run("immutable", ["build", snapshot, CAPTURE, target], 0, f"[Errno 17] File exists: '{target}'")
+            cmd = ["find", target, INDEX, "NY"]
+            result, = run("point", [*cmd, "--id", "nsd:7009627"], 1)
+            self.assertEqual(result["permanent_id_count"], 2)
+            self.assertEqual([r["id"] for r in run("name", [*cmd, "--name", "Albany Rural"], 4)],
+                             ["corp:01001", "location:1", "nsd:6648784", "nsd:6749532"])
+            run("no match", [*cmd, "--id", "nsd:0"], 0)
+            index = sites.decode(sites.checked(target / "index.json", INDEX))
+            counts = {"nsd": 0, "territory": 0, "license_rows": 0, "no_coordinates": 0}
+            for state in index["shards"]:
+                for r in sites.read_region(target, index, state):
+                    kind = r["id"].split(":")[0]
+                    if kind == "nsd":
+                        counts["nsd" if state in sites.US else "territory"] += 1
+                    if kind == "license":
+                        counts["license_rows"] += len(r["rows"])
+                    if kind == "location" and not r["lat_lon"]:
+                        counts["no_coordinates"] += 1
+            self.assertEqual(counts, dict(nsd=187992, territory=213, license_rows=580, no_coordinates=2))
+            damaged = target.with_name(target.name + "-negative")
+            sites.new_output(damaged, snapshot)
+            page = "raw/nsd-82010-count.json"
+            evidence = sites.Capture(snapshot, CAPTURE)
+            (damaged / "raw").mkdir()
+            sites.write_new(damaged / "SHA256SUMS", sites.checked(snapshot / "SHA256SUMS", CAPTURE))
+            sites.write_new(damaged / page, evidence.read(page) + b" ")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                sites.Capture(damaged, CAPTURE).read(page)
+            sites.write_new(damaged / "index.json", sites.checked(target / "index.json", INDEX))
+            query = ["find", damaged, INDEX, "NY", "--id", "nsd:7009627"]
+            run("missing shard", query, 0, f"[Errno 2] No such file or directory: '{damaged}/NY-0000.jsonl'")
+            sites.write_new(damaged / "NY-0000.jsonl", sites.encoded(result))
+            run("truncated shard", query, 0, "size or digest mismatch: NY-0000.jsonl")
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(LiveReplay)
 
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(RecordTests)
     if len(sys.argv) == 3:
         snapshot, target = map(Path, sys.argv[1:])
-        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(LiveReplay))
+        suite.addTests(live_replay(snapshot, target))
         sys.exit(LOG.run_suite(suite, HERE.parent / "target/test-logs/us-sites.jsonl", capture=CAPTURE))
     if len(sys.argv) != 1:
         sys.exit(__doc__)

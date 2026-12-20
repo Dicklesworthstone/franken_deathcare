@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
+<title>FrankenDeathcare · US field atlas</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f4ee;color:#173835;font:16px/1.5 system-ui,sans-serif}
+main{margin:auto;max-width:1320px;padding:24px 4vw}h1,h2{font:normal 40px/1.15 Georgia,serif;margin:14px 0}h2{font-size:26px}
+header,footer,small{font-size:13px;color:#47615d}header{font-weight:650;letter-spacing:.12em}p{margin:8px 0 18px}
+nav,.columns,.pages{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}
+nav{padding:17px 0;border-block:1px solid #a7bbb2}label{font-size:13px;flex:1;min-width:140px}label:last-child{flex:2}
+select,input,button{font:inherit;color:#173835;background:#fff;border:1px solid #91a49a;border-radius:5px;padding:9px}
+select,input{display:block;font-size:16px;width:100%;margin-top:3px}button{cursor:pointer}
+button:hover,button[aria-current=true]{background:#dcebe3}button:disabled{opacity:.5;cursor:auto}
+.columns{align-items:start;gap:25px;margin:18px 0}.list{flex:1;min-width:260px}
+article{flex:1.4;min-width:min(100%,330px);padding:0 22px 20px;background:white;border-top:4px solid #176456}
+#results button{display:block;width:100%;text-align:left;padding:10px 7px;border:0;background-color:transparent;border-bottom:1px solid #b8c7bf;border-radius:0;overflow-wrap:anywhere}
+#results button:hover,#results button[aria-current=true]{background:#dcebe3}
+#results small{display:block}.pages{margin-top:12px;align-items:center}
+dl{display:grid;grid-template-columns:minmax(92px,32%) 1fr;gap:5px;font-size:14px}
+dt{color:#536964}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+canvas{width:100%;background:#133735;border-radius:6px;display:block;cursor:crosshair}
+#context{background:#e4ece6;padding:12px;border-left:3px solid #257564}
+#detail,#count,footer{overflow-wrap:anywhere}#count{font-weight:650;margin-top:16px}footer{margin-top:26px}
+@media(max-width:700px){.columns article{order:-1}.list,article{flex-basis:100%}h1{font-size:31px}}
+</style>
+</head>
+<body><main>
+<header>FRANKENDEATHCARE &nbsp; / &nbsp; OWNER RESEARCH &nbsp; / &nbsp; DECEMBER 2026</header>
+<h1>US field atlas</h1>
+<p>Search public observations by state, county and source. Several records may describe one place. Every match needs review.</p>
+<nav>
+<label>State<select id="state"></select></label>
+<label>2023 county<select id="county"></select></label>
+<label>Evidence<select id="kind">
+<option value="">All observations</option><option value="nsd">USGS cemetery points</option>
+<option value="epa">EPA facility leads</option><option value="air">EPA air programs</option>
+<option value="location">NY locations</option><option value="license">Funeral licenses</option>
+<option value="org">IRS organizations</option><option value="corp">NY corporations</option>
+<option value="candidate">NY comparison pairs</option>
+</select></label>
+<label>Search within selection<input id="query" type="search" placeholder="Name, town, ID or address"></label>
+</nav>
+<div id="count" role="status">Loading local records…</div>
+<p id="context"></p>
+<small>County filters include only point observations with a single interior match. Choose the whole state to include licenses, filing addresses, comparison pairs and uncertain geography.</small>
+<div class="columns">
+<section class="list"><div id="results"></div>
+<div class="pages"><button id="back">Previous</button><span id="page"></span><button id="next">Next</button></div></section>
+<article>
+<h2 id="title">Evidence</h2>
+<canvas id="map" width="1100" height="520" aria-label="Relative locations of matching point observations"></canvas>
+<small id="legend"></small>
+<div id="links"></div>
+<dl id="detail"></dl>
+</article></div>
+<footer>
+<p>Employer establishments come from 2023 County Business Patterns. Missing rows remain unknown. Geographic matches use full 2023 TIGER/Line boundaries with a 0.0001° border screen. Outlines are simplified for display. A county is a reporting area. It does not establish a service territory.</p>
+<p>IRS amounts are reported by organization in dollars. A zero in the file does not prove zero activity. EPA IDs refer to regulatory programs. Animal terms, stale records and mixed-use operations require review. USGS points do not establish operation, ownership or space for new graves.</p>
+Source index SHA-256 &nbsp; __INDEX__
+</footer>
+</main>
+<script type="application/json" id="data">__STATES__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const states = JSON.parse($("data").textContent);
+const labels = {nsd:"USGS point",epa:"EPA lead",location:"NY location",corp:"NY corporation",
+                candidate:"Unreviewed comparison",license:"State license",org:"IRS organization"};
+const kind = r => r.id.split(":")[0];
+const shown = v => v == null || v === "" ? "Unknown" : typeof v === "object" ? JSON.stringify(v,null,2) : String(v);
+const number = n => n == null ? "unknown" : n.toLocaleString("en-US");
+const norm = s => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+let rows = [], selected = [], byId = new Map(), page = 0, generation = 0, plot = [];
+const limit = 10;
+for(const state of Object.keys(states)) $("state").add(new Option(state,state));
+$("state").value = "NY";
+function optionLabel(r){return r.name || r.id}
+async function loadState(initial=false) {
+  const token = ++generation, state = $("state").value;
+  rows = []; byId.clear(); selected = [];
+  $("county").replaceChildren(new Option("Whole state",""),new Option("Geography unresolved","gap"));
+  $("query").value = ""; $("kind").value = ""; render();
+  $("count").textContent = "Reading " + state + "…";
+  try {
+    const bytes = Uint8Array.from(atob(states[state]), c=>c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const data = await new Response(stream).json();
+    if (token !== generation) return;
+    byId = new Map(data.map(r=>[r.id,r]));
+    const counties = data.filter(r=>kind(r)==="county").sort((a,b)=>a.name.localeCompare(b.name));
+    for (const r of counties) $("county").add(new Option(r.name,r.county_fips));
+    rows = data.filter(r=>labels[kind(r)]).sort((a,b)=>optionLabel(a).localeCompare(optionLabel(b)));
+    for(const r of rows) r.search = norm([r.name,r.id,r.city,r.address,r.zip,r.mail_zip,r.town,r.filing_city,
+      r.permanent_id,r.gnis,r.corporation,r.parcel,r.county,r.dba,r.registry].join(" "));
+    if(initial) $("county").value="36001";
+    filter();
+  } catch(e) {
+    if (token === generation) $("count").textContent="Could not load "+state+". Use a browser supporting gzip DecompressionStream.";
+  }
+}
+function filter(){
+  const fips=$("county").value, group=$("kind").value, term=norm($("query").value);
+  selected=rows.filter(r=>(!fips || (fips==="gap" ? r.geography && !r.county_fips : r.county_fips===fips))
+    && (!group || (group==="air" ? Boolean(r.programs?.AIR_IDS) : kind(r)===group))
+    && (!term || r.search.includes(term)));
+  page=0; render();
+}
+function draw(active){
+  const ctx=$("map").getContext("2d");
+  ctx.clearRect(0,0,1100,520);
+  const points=selected.filter(r=>r.lat_lon);
+  $("map").hidden=!points.length;
+  $("map").style.display=points.length?"block":"none";
+  $("legend").textContent=points.length ? number(points.length)+" points · USGS in mint, NY locations in blue, EPA in coral. Select a point to highlight it in gold." : "No coordinates among these results.";
+  plot=[];
+  if(!points.length) return;
+  let l=180,r=-180,t=-90,b=90;
+  const longitude=x=>$("state").value==="AK" && x>0 ? x-360 : x;
+  function extend(x,y){l=Math.min(l,x);r=Math.max(r,x);t=Math.max(t,y);b=Math.min(b,y)}
+  for(const p of points) extend(longitude(p.lat_lon[1]),p.lat_lon[0]);
+  const fips=$("county").value;
+  const areas=fips && fips!=="gap" ? [byId.get("county:"+fips)] : [...byId.values()].filter(v=>v.outlines);
+  for(const area of areas) for(const line of area.outlines) {
+    for(let i=0;i<line.length;i+=2) extend(longitude(line[i]/1000),line[i+1]/1000);
+  }
+  const ratio=Math.cos((t+b)*Math.PI/360), scale=Math.min(1020/Math.max(.001,(r-l)*ratio),440/Math.max(.001,t-b));
+  const X=x=>550+(longitude(x)-(l+r)/2)*scale*ratio,Y=y=>260+((t+b)/2-y)*scale;
+  ctx.fillStyle="#20504b";ctx.strokeStyle="#68978c";ctx.lineWidth=1.5;
+  for(const area of areas){
+    ctx.beginPath();
+    for(const line of area.outlines){
+      ctx.moveTo(X(line[0]/1000),Y(line[1]/1000));
+      for(let i=2;i<line.length;i+=2) ctx.lineTo(X(line[i]/1000),Y(line[i+1]/1000));
+      ctx.closePath();
+    }
+    ctx.fill("evenodd");ctx.stroke();
+  }
+  function dot(x,y,radius,color){ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fillStyle=color;ctx.fill()}
+  for(const p of points){
+    const x=X(p.lat_lon[1]), y=Y(p.lat_lon[0]);
+    plot.push({x,y,p});dot(x,y,points.length>1500?2:5,({epa:"#ff917e",location:"#86baff"})[kind(p)]||"#a4dbcf");
+  }
+  const hit=plot.find(o=>o.p===active);
+  if(hit) dot(hit.x,hit.y,10,"#ffbf57");
+}
+function inspect(r){
+  $("detail").replaceChildren();$("links").replaceChildren();
+  $("title").textContent=r?optionLabel(r):"No matching records";
+  for(const button of $("results").children) button.setAttribute("aria-current",String(button.dataset.id===r?.id));
+  draw(r);
+  if(!r) return;
+  const refs=[r.corporation,r.location,r.point,...rows.filter(o=>o.location===r.id||o.point===r.id).map(o=>o.id)];
+  for(const id of refs.filter(id=>byId.has(id))){
+    const link=document.createElement("button"); link.textContent="Inspect "+id;
+    link.onclick=()=>inspect(byId.get(id));$("links").append(link);
+  }
+  for(const [key,value] of Object.entries(r)){
+    if(key==="search") continue;
+    const dt=document.createElement("dt"),dd=document.createElement("dd");
+    dt.textContent=key.replaceAll("_"," "); dd.textContent=shown(value);$("detail").append(dt,dd);
+  }
+}
+function render(active){
+  const county=byId.get("county:"+$("county").value);
+  $("count").textContent=number(selected.length)+" records in "+(county?county.name+", ":"")+$("state").value;
+  const reference=county || byId.get("county:"+$("county").options[2]?.value);
+  const values=county?.county_employers || reference?.state_employers;
+  $("context").textContent=values ? "2023 employer establishments in "+(county?.name || $("state").value)+" · "+number(values["812210"])+
+    " funeral services · "+number(values["812220"])+" cemeteries and crematories. Counts cover the reporting area regardless of search filters." : "";
+  $("results").replaceChildren();
+  const slice=selected.slice(page*limit,(page+1)*limit);
+  for(const r of slice){
+    const button=document.createElement("button"),note=document.createElement("small");
+    button.dataset.id=r.id;button.textContent=optionLabel(r);
+    note.textContent=[labels[kind(r)],r.city||r.filing_city||r.town,r.animal_term?"Animal term":""].filter(Boolean).join(" · ");
+    button.append(note);button.onclick=()=>inspect(r);$("results").append(button);
+  }
+  $("page").textContent=selected.length?(page+1)+" / "+Math.ceil(selected.length/limit):"0 results";
+  $("back").disabled=!page;$("next").disabled=(page+1)*limit>=selected.length;
+  inspect(active || slice[0]);
+}
+$("map").onclick=e=>{
+  const rect=$("map").getBoundingClientRect();
+  const x=(e.clientX-rect.left)*1100/rect.width,y=(e.clientY-rect.top)*520/rect.height;
+  let best=24, match;
+  for(const p of plot){const d=Math.hypot(x-p.x,y-p.y);if(d<best){best=d;match=p.p}}
+  if(match){page=Math.floor(selected.indexOf(match)/limit); render(match)}
+};
+$("state").onchange=()=>loadState();
+$("county").onchange=filter;
+$("kind").onchange=()=>{
+  if(["corp","candidate","org","license"].includes($("kind").value)) $("county").value="";
+  filter();
+};
+$("query").oninput=filter;
+$("back").onclick=()=>{page--;render()}; $("next").onclick=()=>{page++;render()};
+loadState(true);
+</script></body></html>

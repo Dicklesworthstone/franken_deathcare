@@ -51,45 +51,49 @@ class MarketTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(market.table(io.StringIO(data), ("a", "c")))
 
-class LiveReplay(unittest.TestCase):
-    def test_reconcile_live(self):
-        args = ["build", str(snapshot), CAPTURE, str(bulk / "cbp23co.zip"), ZIP, str(irs),
-                PROJECTION, str(target)]
-        out, observed, _ = LOG.run("offline build", args, dict(exit=0, rows=1, stderr=""), 600)
-        self.assertEqual(observed, dict(exit=0, rows=1, stderr=""))
-        self.assertEqual(site.decode(out), dict(counts={"cbp": 2122, "org": 9832}, index_sha256=INDEX))
-        index = site.decode(site.checked(target / "index.json", INDEX))
-        usa = list(site.read_region(target, index, "US"))
-        self.assertEqual([(r["establishments"], r["size_20_plus"]) for r in usa],
-                         [(15183, 854), (5049, 293)])
-        ny = list(site.read_region(target, index, "NY"))
-        self.assertEqual([r["establishments"] for r in ny if r.get("geo") == "36001"], [26, 6])
-        orgs, controls = [], []
-        for state in sorted(site.US):
-            for r in site.read_region(target, index, state):
-                if "usd" in r:
-                    orgs.append(r)
-                elif len(r["geo"]) == 2:
-                    controls.append(r)
-        self.assertEqual([sum(r["unallocated"] for r in controls if r["naics"] == c)
-                          for c in market.CODES], [1795, 1193])
-        self.assertEqual(len({org["id"] for org in orgs}), 9832)
-        self.assertFalse(any(set(org) & {"ICO", "STREET", "address"} for org in orgs))
-        self.assertEqual(sum(org["usd"]["REVENUE_AMT"] is None for org in orgs), 202)
-        self.assertEqual(sum(org["usd"]["REVENUE_AMT"] == 0 for org in orgs), 6767)
-        self.assertTrue(any(org["usd"]["ASSET_AMT"] for org in orgs))
-        capture = site.Capture(snapshot, CAPTURE)
-        with self.assertRaisesRegex(ValueError, "digest mismatch"):
-            list(market.organizations(capture, irs, "0" * 64))
-        with self.assertRaisesRegex(ValueError, "digest mismatch"):
-            site.checked(bulk / "cbp23co.zip", "0" * 64)
+def live_replay(snapshot, bulk, irs, target):
+    """Bind the explicit USB inputs to this replay without relying on module globals."""
+    class LiveReplay(unittest.TestCase):
+        def test_reconcile_live(self):
+            args = ["build", str(snapshot), CAPTURE, str(bulk / "cbp23co.zip"), ZIP, str(irs),
+                    PROJECTION, str(target)]
+            out, observed, _ = LOG.run("offline build", args, dict(exit=0, rows=1, stderr=""), 600)
+            self.assertEqual(observed, dict(exit=0, rows=1, stderr=""))
+            self.assertEqual(site.decode(out), dict(counts={"cbp": 2122, "org": 9832}, index_sha256=INDEX))
+            index = site.decode(site.checked(target / "index.json", INDEX))
+            usa = list(site.read_region(target, index, "US"))
+            self.assertEqual([(r["establishments"], r["size_20_plus"]) for r in usa],
+                             [(15183, 854), (5049, 293)])
+            ny = list(site.read_region(target, index, "NY"))
+            self.assertEqual([r["establishments"] for r in ny if r.get("geo") == "36001"], [26, 6])
+            orgs, controls = [], []
+            for state in sorted(site.US):
+                for r in site.read_region(target, index, state):
+                    if "usd" in r:
+                        orgs.append(r)
+                    elif len(r["geo"]) == 2:
+                        controls.append(r)
+            self.assertEqual([sum(r["unallocated"] for r in controls if r["naics"] == c)
+                              for c in market.CODES], [1795, 1193])
+            self.assertEqual(len({org["id"] for org in orgs}), 9832)
+            self.assertFalse(any(set(org) & {"ICO", "STREET", "address"} for org in orgs))
+            self.assertEqual(sum(org["usd"]["REVENUE_AMT"] is None for org in orgs), 202)
+            self.assertEqual(sum(org["usd"]["REVENUE_AMT"] == 0 for org in orgs), 6767)
+            self.assertTrue(any(org["usd"]["ASSET_AMT"] for org in orgs))
+            capture = site.Capture(snapshot, CAPTURE)
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                list(market.organizations(capture, irs, "0" * 64))
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                site.checked(bulk / "cbp23co.zip", "0" * 64)
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(LiveReplay)
 
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(MarketTests)
     if len(sys.argv) == 5:
         snapshot, bulk, irs, target = map(Path, sys.argv[1:])
-        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(LiveReplay))
+        suite.addTests(live_replay(snapshot, bulk, irs, target))
         sys.exit(LOG.run_suite(suite, HERE.parent / "target/test-logs/us-markets.jsonl", capture=CAPTURE))
     if len(sys.argv) != 1:
         sys.exit(__doc__)
