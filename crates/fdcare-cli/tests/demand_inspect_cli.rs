@@ -183,6 +183,50 @@ fn fingerprint(root: &Path) -> BTreeMap<PathBuf, Digest32> {
 }
 
 #[test]
+fn demand_rejects_overwritten_sources_and_pages_before_opening_inputs() {
+    let fixture = Fixture::new(vec![Capture::new(
+        DemandSource::WonderProvisionalResidence,
+        "v1",
+        200,
+        &[("US-TX", "15000000,observed")],
+    )]);
+    let before = fingerprint(&fixture.root);
+    for args in [
+        vec!["demand", "lanes", "--source=1.02", "--source", RESIDENCE],
+        vec!["demand", "vintage", "list", "--limit", "0", "--limit=1"],
+        vec![
+            "demand",
+            "show",
+            "--geo",
+            "US-TX",
+            "--basis",
+            "Residence",
+            "--source",
+            OCCURRENCE,
+            "--source",
+            RESIDENCE,
+        ],
+        vec!["demand", "revisions", "--limit=10", "--limit", "10"],
+        vec!["demand", "revisions", "--cursor=bad", "--cursor", "other"],
+    ] {
+        let (_, bad) = fixture.call(&args, 2);
+        refusal(&bad, 346);
+        let fix = bad.refusal().unwrap().fix_cmd.as_ref().unwrap();
+        assert_eq!(fix.verb, bad.verb());
+        assert_eq!(fix.argv, ["--help"]);
+        assert!(bad.data().get("demand").is_none());
+        let (_, no_archive) = fixture.call_at(
+            &args,
+            2,
+            1000,
+            &[("FDCARE_DEMAND_CONFIG", "/missing/never-open-this-archive")],
+        );
+        refusal(&no_archive, 346);
+    }
+    assert_eq!(fingerprint(&fixture.root), before);
+}
+
+#[test]
 fn aggregate_discovery_and_counts_keep_basis_support_and_provenance() {
     use DemandSource::{WonderProvisionalOccurrence as Occurrence, WonderProvisionalResidence as Residence};
     let fixture = Fixture::new(vec![
@@ -256,6 +300,12 @@ fn historical_cut_checks_capture_availability_and_preserves_absence() {
     let missing_lane = rows(&lanes).iter().map(object).find(|row| text(row, "basis") == "Occurrence").unwrap();
     assert_eq!(text(missing_lane, "state"), "Missing");
     assert_eq!(missing_lane.get("latest"), Some(&JsonValue::Null));
+    let (_, history) = fixture.call(&["demand", "vintage", "list", "--source", OCCURRENCE], 4);
+    assert_eq!(text(demand(&history), "selection_state"), "Missing");
+    assert!(rows(&history).is_empty());
+    assert!(history.claims().is_empty());
+    assert!(history.next_actions().is_empty());
+    assert!(next(&history).is_none());
     refusal(&fixture.call(&["demand", "show", "--geo", "US-TX", "--basis", "Residence", "--as-of", "1001"], 2).1, 346);
 }
 

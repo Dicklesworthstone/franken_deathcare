@@ -440,6 +440,120 @@ fn native_vintage_actions_are_runnable_and_follow_the_displayed_page() {
 }
 
 #[test]
+fn native_vintage_pages_link_the_first_visible_manifest_in_both_profiles() {
+    let registry = fdcare_cli::verbs::VerbRegistry::embedded_m0();
+    let row = registry.active_by_id("verb-demand-vintage-list").unwrap();
+    let example = row
+        .examples
+        .iter()
+        .find(|cmd| cmd.as_str() == "fdcare demand vintage list --json")
+        .expect("documented native entry point must remain registered");
+    let args: Vec<_> = example.split_whitespace().skip(1).collect();
+    for wonder in [true, false] {
+        let captures = ["2026-05-03", "2026-05-04", "2026-05-05", "2026-05-06"]
+            .map(|date| {
+                if wonder {
+                    Capture::wonder(date, "residence")
+                } else {
+                    Capture::statcan(date)
+                }
+            })
+            .to_vec();
+        let fixture = Fixture::new(captures);
+        let before = fingerprint(&fixture.root);
+        let follow = |page: &Envelope, verb: &str| {
+            let mut links = page
+                .next_actions()
+                .iter()
+                .filter(|a| a.command.verb == verb);
+            let command = &links.next().expect("missing page action").command;
+            assert!(links.next().is_none());
+            assert_eq!(command.program, "fdcare");
+            let output = fixture
+                .command(&[])
+                .env_remove("FDCARE_WORLD")
+                .args(command.verb.split_whitespace())
+                .args(&command.argv)
+                .output()
+                .unwrap();
+            decoded(output).1
+        };
+        let check = |page: &Envelope, start: usize, count: usize| {
+            assert_eq!(page.exit(), 0);
+            let world = page.world().unwrap();
+            assert_eq!(world.tenant.as_deref(), Some(TENANT));
+            assert_eq!(world.instance, "W-native-rights");
+            let demand = object(page.data().get("demand").unwrap());
+            assert_eq!(text(demand, "archive_digest"), fixture.archive.to_hex());
+            let rows = demand.get("rows").and_then(JsonValue::as_array).unwrap();
+            assert_eq!(rows.len(), count);
+            for (i, row) in rows.iter().enumerate() {
+                let capture = if wonder {
+                    object(object(row).get("capture").unwrap())
+                } else {
+                    object(row)
+                };
+                assert_eq!(
+                    text(capture, "manifest"),
+                    fixture.captures[start + i].digest().to_hex()
+                );
+            }
+            let rights_page = follow(page, "data rights show");
+            assert_eq!(rights_page.exit(), 4, "first of several is historical");
+            assert_eq!(rights_page.world(), page.world());
+            let source = sources(&rights_page);
+            assert_eq!(
+                text(source, "artifact"),
+                format!("native:{}", fixture.captures[start].digest())
+            );
+            for key in ["archive_digest", "world_data_digest", "observed_at"] {
+                assert_eq!(text(source, key), text(demand, key));
+            }
+        };
+        let (_, full) = decoded(fixture.command(&args).output().unwrap());
+        check(&full, 0, 4);
+        let (_, first) = decoded(
+            fixture
+                .command(&args)
+                .args(["--limit", "2"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(first.next_actions()[0].command.verb, row.name);
+        check(&first, 0, 2);
+        let last = follow(&first, &row.name);
+        check(&last, 2, 2);
+        assert!(
+            last.next_actions()
+                .iter()
+                .all(|a| a.command.verb != row.name)
+        );
+        if wonder {
+            let (_, missing) = decoded(
+                fixture
+                    .command(&args)
+                    .args(["--source", "wonder-provisional-occurrence"])
+                    .output()
+                    .unwrap(),
+            );
+            assert_eq!(missing.exit(), 4);
+            let demand = object(missing.data().get("demand").unwrap());
+            assert_eq!(text(demand, "selection_state"), "Missing");
+            assert!(
+                demand
+                    .get("rows")
+                    .and_then(JsonValue::as_array)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(missing.claims().is_empty());
+            assert!(missing.next_actions().is_empty());
+        }
+        assert_eq!(fingerprint(&fixture.root), before);
+    }
+}
+
+#[test]
 fn native_selector_profile_world_and_trace_boundaries_are_explicit() {
     let fixture = Fixture::new(vec![Capture::statcan("2026-05-03")]);
     let pin = fixture.captures[0].digest();

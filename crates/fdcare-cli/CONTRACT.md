@@ -859,7 +859,9 @@ both bases available to discovery; a lane limits the selection to that basis.
 are also accepted), and never combines them. An explicit source lane that disagrees
 with the requested basis refuses 101. `--geo` is an exact retained aggregate region,
 or an exact five-digit county FIPS code in the native profile. Invalid or missing
-selectors, positional arguments and unsupported options refuse 346.
+selectors, positional arguments and unsupported options refuse 346. Supply each
+source, cursor and limit once per command. Repeated selectors refuse 346 before
+the reader chooses a Tape or archive path. Page size may change between calls.
 
 ### Discovery records and source support
 
@@ -872,8 +874,10 @@ these inputs do not establish a release schedule. Availability of a local archiv
 never establishes live source freshness: the lane is Unknown unless it is Missing
 or Stale.
 
-`demand vintage list` returns the configured captures in deterministic source and
-vintage order: original release lower bound for aggregate captures, typed civil
+`demand vintage list` returns exit 4 and `selection_state = Missing` when the selected
+WONDER lane has no retained capture. The empty page has no capture-specific rights
+action. Configured captures appear in deterministic source and vintage order, using
+the original release lower bound for aggregate captures and the typed civil
 data-vintage date for native captures. Aggregate vintage strings remain opaque and
 are not sorted as dates. Capture metadata carries the manifest, content and terms
 digests, fetched time, edition, population vintage, rights digest, original capture

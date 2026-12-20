@@ -1049,10 +1049,10 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-key-show" => Some(key_read::handle),
         "verb-atlas-gaps" | "verb-data-gaps" => Some(atlas_read::handle),
         "verb-atlas-node-show" | "verb-atlas-search" => Some(atlas_nodes::handle),
-        "verb-demand-revisions" => Some(demand_read::handle),
-        "verb-demand-lanes" | "verb-demand-vintage-list" | "verb-demand-show" => {
-            Some(demand_inspect::handle)
-        }
+        "verb-demand-lanes"
+        | "verb-demand-vintage-list"
+        | "verb-demand-show"
+        | "verb-demand-revisions" => Some(demand_inspect::handle),
         "verb-data-rights-show" => Some(rights_read::handle),
         "verb-data-status" => Some(data_status::handle),
         "verb-data-verify-firewall" => Some(|row, rest, parsed, regs, env, _| {

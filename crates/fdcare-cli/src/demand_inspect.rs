@@ -420,10 +420,40 @@ fn counts(
     Ok(())
 }
 
+// These three selectors are stored separately from the maps that reject
+// duplicates during parsing. Check them before choosing any storage path.
+fn repeated_selector(parsed: &ParsedArgs) -> Option<&'static str> {
+    ["--source", "--limit", "--cursor"]
+        .into_iter()
+        .find(|flag| {
+            parsed
+                .passed_flags
+                .iter()
+                .filter(|v| v.as_str() == *flag)
+                .count()
+                > 1
+        })
+}
+
 pub(super) fn handle(
     row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistries,
     env: &CliEnv, as_of: &str,
 ) -> CliResult {
+    if let Some(flag) = repeated_selector(parsed) {
+        return super::refuse_usage_with_cmd(
+            &regs.catalog,
+            &row.name,
+            &parsed.world_id,
+            as_of,
+            &format!("supply {flag} only once"),
+            Some(fdcare_cmd(&row.name, vec!["--help".into()])),
+            "supply each demand selector once",
+            parsed.json_mode,
+        );
+    }
+    if row.id == "verb-demand-revisions" {
+        return super::demand_read::handle(row, rest, parsed, regs, env, as_of);
+    }
     if env.get("FDCARE_DEMAND_CONFIG").is_none() {
         return super::demand_tape_inspect::handle(row, rest, parsed, regs, env, as_of);
     }
@@ -499,6 +529,9 @@ fn read(row: &VerbRow, rest: &[String], parsed: &ParsedArgs, regs: &CliRegistrie
     selected.sort_by_key(|snapshot| snapshot.order());
     let render = Render { archive: digest, query: pin, as_of: &as_of, synthetic: bound.world().kind() == WorldKind::Sim };
     let mut page = Page::new(offset, limit as usize);
+    // An empty vintage selection has no row on which to discover staleness.
+    // Its Missing state must still reach callers that only inspect the exit.
+    page.degraded = selected.is_empty();
     let mut selected_capture = JsonValue::Null;
     match view {
         View::Vintages => for snapshot in &selected {
@@ -617,6 +650,26 @@ mod tests {
 
     fn args(values: &[&str]) -> ParsedArgs {
         parse_raw_args(&values.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn repeated_demand_selectors_cannot_overwrite_earlier_values() {
+        for flag in ["--source", "--cursor", "--limit"] {
+            let attached = format!("{flag}=first");
+            assert_eq!(
+                repeated_selector(&args(&[&attached, flag, "last"])),
+                Some(flag)
+            );
+            assert_eq!(
+                repeated_selector(&args(&[flag, "first", &attached])),
+                Some(flag)
+            );
+            assert_eq!(repeated_selector(&args(&[flag, "only"])), None);
+        }
+        assert_eq!(
+            repeated_selector(&args(&["--limit=2", "--", "--limit=1"])),
+            None
+        );
     }
 
     #[test]
