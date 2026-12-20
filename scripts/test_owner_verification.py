@@ -157,6 +157,34 @@ class DispatcherTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             owner.command("release")
 
+    def test_failed_commands_also_require_acknowledged_admission(self):
+        argv = owner.command("law")
+        failed = dict(completion(" ".join(argv)), remote_exit_code=101)
+        admission = failed["admission"]
+        evidence = {}
+        self.assertEqual(owner.record_remote_result(evidence, failed, 101, argv, "linux"), 101)
+        self.assertEqual(evidence["remote_exit"], 101)
+        self.assertEqual(evidence["admission"]["remote_build_id"], "42")
+        self.assertTrue(evidence["admission"]["terminal_acknowledged"])
+        for status, change in [
+            (0, {}), (103, {}), (101, dict(api_version="0.9")), (101, dict(admission=None)),
+            (101, dict(admission=dict(admission, worker_id="other"))),
+            (101, dict(admission=dict(admission, strict_remote=False))),
+            (101, dict(admission=dict(admission, terminal_acknowledged=False))),
+            (101, dict(admission=dict(admission, caller_command_fingerprint="other"))),
+            (101, dict(admission=dict(admission, remote_build_id="0"))),
+            (101, dict(outcome="collection_error")), (101, dict(fallback_reason="local")),
+        ]:
+            with self.subTest(status=status, change=change):
+                evidence = {}
+                with self.assertRaises(owner.Refused):
+                    owner.record_remote_result(evidence, {**failed, **change}, status, argv, "linux")
+                self.assertEqual(evidence, {"reported_remote_exit": 101})
+        evidence = {}
+        with self.assertRaisesRegex(owner.Refused, "remote refused"):
+            owner.record_remote_result(evidence, {"outcome": "refused"}, 103, argv, "linux")
+        self.assertEqual(evidence, {})
+
     def test_ambiguous_or_partial_worker_result_is_not_success(self):
         for raw in [b'{"remote_exit_code":1,"remote_exit_code":0}', b'{"outcome":',
                     b'{}{}', b'\xff']:
@@ -219,6 +247,27 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(owner.test_counts("measure", names + totals)["passed"], 2)
         with self.assertRaisesRegex(owner.Refused, "missing measurement"):
             owner.test_counts("measure", names.replace(b"reproduces", b"renamed") + totals)
+        for bad in [totals + names, names * 2 + totals,
+                    names.replace(b"... ok", b"... FAILED") + names + totals]:
+            with self.subTest(bad=bad), self.assertRaises(owner.Refused):
+                owner.test_counts("measure", bad)
+
+    def test_export_frames_must_belong_to_one_successful_named_run(self):
+        for job in (RULES, ORIENTATION):
+            for serial in (False, True):
+                raw = framed(job, serial)
+                start = b"running 1 test\n"
+                for bad in [
+                    SUMMARY + raw.removesuffix(SUMMARY),
+                    raw.removesuffix(SUMMARY),
+                    raw.replace(start, b"") + start,
+                    raw.replace(b"ok\n", b"FAILED\nok\n"),
+                    raw.replace(b"ok\n", b"test other ... ok\nok\n"),
+                    raw.replace(b"1 passed", b"0 passed"),
+                ]:
+                    self.assertNotEqual(raw, bad)
+                    with self.subTest(job=job, serial=serial), self.assertRaises(owner.Refused):
+                        owner.review_candidates(job, bad)
 
     def test_seven_published_envelopes_round_trip_as_review_only(self):
         root = Path(tempfile.mkdtemp(prefix="fdcare-review-", dir=os.environ.get("BIG_SCRATCH")))

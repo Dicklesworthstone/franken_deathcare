@@ -203,25 +203,39 @@ def remote_result(result, status, argv, worker):
     require(result.get("worker_id") == worker and worker, "wrong worker")
     code = result.get("remote_exit_code")
     require(type(code) is int and 0 <= code <= 255, "no terminal worker exit")
-    require(code or status == 0, "wrapper did not confirm delivery")
-    if code == 0:
-        require(result.get("api_version") == "1.0" and not result.get("fallback_reason")
-                and not result.get("error_code"), "invalid remote completion")
-        admission = result.get("admission")
-        require(isinstance(admission, dict) and admission.get("worker_id") == worker
-                and admission.get("strict_remote") is True
-                and admission.get("terminal_acknowledged") is True,
-                "unconfirmed remote admission")
-        wrapper = admission.get("local_wrapper_id")
-        build = admission.get("remote_build_id")
-        require(isinstance(wrapper, str) and re.fullmatch(
-            r"rchw-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", wrapper)
-            and isinstance(build, str) and re.fullmatch(r"[1-9][0-9]{0,18}", build)
-            and int(build) < 2**63, "invalid remote job identity")
-        fingerprint = admission.get("caller_command_fingerprint")
-        require(isinstance(fingerprint, str)
-                and hmac.compare_digest(fingerprint, "blake3:" + digest(command_line.encode())),
-                "remote admission command mismatch")
+    require(status == code, "wrapper did not confirm delivery")
+    # A completed, nonzero RCH exit can carry a diagnostic error code. It
+    # still needs the same terminal acknowledgment as a successful command.
+    require(result.get("api_version") == "1.0" and not result.get("fallback_reason")
+            and (code != 0 or not result.get("error_code")), "invalid remote completion")
+    admission = result.get("admission")
+    require(isinstance(admission, dict) and admission.get("worker_id") == worker
+            and admission.get("strict_remote") is True
+            and admission.get("terminal_acknowledged") is True,
+            "unconfirmed remote admission")
+    wrapper = admission.get("local_wrapper_id")
+    build = admission.get("remote_build_id")
+    require(isinstance(wrapper, str) and re.fullmatch(
+        r"rchw-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", wrapper)
+        and isinstance(build, str) and re.fullmatch(r"[1-9][0-9]{0,18}", build)
+        and int(build) < 2**63, "invalid remote job identity")
+    fingerprint = admission.get("caller_command_fingerprint")
+    require(isinstance(fingerprint, str)
+            and hmac.compare_digest(fingerprint, "blake3:" + digest(command_line.encode())),
+            "remote admission command mismatch")
+    return code
+
+
+def record_remote_result(evidence, result, status, argv, worker):
+    """Retain a reported exit on delivery failure without certifying it as a worker result."""
+    require(isinstance(result, dict), "invalid worker response")
+    reported = result.get("remote_exit_code")
+    if type(reported) is int and 0 <= reported <= 255:
+        evidence["reported_remote_exit"] = reported
+    code = remote_result(result, status, argv, worker)
+    evidence.update(remote_exit=code, admission={field: result["admission"][field] for field in (
+        "local_wrapper_id", "remote_build_id", "terminal_acknowledged", "strict_remote",
+        "caller_command_fingerprint")})
     return code
 
 
@@ -241,10 +255,12 @@ def test_counts(job, output):
         require((len(summaries), passed, ignored) == (1, 1, 0)
                 and output.splitlines().count(b"running 1 test") == 1, "expected exactly one exporter")
     if job == "measure":
-        require(passed >= 2, "incomplete measurement suite")
+        require(len(summaries) == 1 and passed >= 2, "incomplete measurement suite")
+        before_summary = output.split(b"test result: ", 1)[0].splitlines()
         for test in (b"verify_control_requires_independent_targets_without_receipt_emission",
                      b"owner_control_reproduces_and_replays_the_identical_crossing"):
-            require(b"test " + test + b" ... ok" in output.splitlines(), "missing measurement test")
+            results = [line for line in before_summary if line.startswith(b"test " + test + b" ... ")]
+            require(results == [b"test " + test + b" ... ok"], "missing measurement test or conflicting result")
     return {"suites": len(summaries), "passed": passed, "ignored": ignored}
 
 
@@ -295,19 +311,35 @@ def review_candidates(job, output):
     lines = iter(output.splitlines())
     files = {}
     matches = {}
-    started = finished = False
+    running = started = finished = summarized = False
     for line in lines:
+        if line == b"running 1 test":
+            require(not running, "duplicate exporter suite")
+            running = True
+            continue
+        if line.startswith(b"test result: "):
+            require(finished and not summarized, "misplaced exporter summary")
+            summarized = True
+            continue
+        if running and not summarized:
+            require(line != b"FAILED" and (not line.startswith(b"test ") or line.startswith(label)),
+                    "conflicting exporter result")
         # With one test thread libtest writes the name before uncaptured output.
+        # With multiple threads the name and ok follow the final frame together.
         if line.startswith(label):
-            require(not started, "duplicate exporter")
+            require(running and not started, "misplaced or duplicate exporter")
             started = True
             line = line[len(label):]
-        if started and line == b"ok":
-            require(not finished and files.keys() == expected, "premature exporter completion")
+            if not files:
+                require(not line or line.startswith(begin), "invalid exporter start")
+            else:
+                require(line == b"ok", "invalid exporter completion")
+        if running and line == b"ok":
+            require(started and not finished and files.keys() == expected, "premature exporter completion")
             finished = True
         if line.startswith(begin):
             name = line[len(begin):].decode("ascii")
-            require(name in expected and name not in files and not finished,
+            require(running and name in expected and name not in files and not finished,
                     "unexpected or duplicate candidate")
             raw = next(lines, b"")
             require(raw and next(lines, b"") == end + name.encode(), "incomplete candidate")
@@ -315,7 +347,8 @@ def review_candidates(job, output):
             files[name] = raw + b"\n"
         elif b"_GOLDEN_" in line:
             raise Refused("unexpected candidate marker")
-    require(finished and files.keys() == expected, "incomplete native export")
+    require(summarized and files.keys() == expected, "incomplete native export")
+    test_counts(job, output)
     return files, matches
 
 
@@ -394,18 +427,11 @@ def run_remote(job, revision, worker, evidence):
         raise Refused("completion unconfirmed, reconcile existing RCH job before retry") from None
     evidence.update(wrapper_exit=proc.returncode, result_sha256=hashlib.sha256(proc.stdout).hexdigest(),
                     diagnostics_sha256=hashlib.sha256(proc.stderr).hexdigest())
-    result = read_json(proc.stdout)
-    require(isinstance(result, dict), "invalid worker response")
-    code = remote_result(result, proc.returncode, argv, worker)
-    evidence.update(remote_exit=code)
+    code = record_remote_result(evidence, read_json(proc.stdout), proc.returncode, argv, worker)
     require(git("rev-parse", "HEAD").decode().strip() == revision and
             not git("status", "--porcelain=v1", "--untracked-files=all") and
             inputs()["closure"] == evidence["closure"], "candidate moved")
     if code == 0:
-        admission = result["admission"]
-        evidence["admission"] = {field: admission[field] for field in (
-            "local_wrapper_id", "remote_build_id", "terminal_acknowledged", "strict_remote",
-            "caller_command_fingerprint")}
         if argv[2] == "test" and "--no-run" not in argv:
             evidence["tests"] = test_counts(job, proc.stderr)
         if job in EXPORT:
