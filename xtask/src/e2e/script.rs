@@ -5490,6 +5490,32 @@ pub fn wp06_m0_e2e_script() -> Script {
         )
     };
 
+    let mut count_refusal = neg_step(
+        "neg-refusal-255-wonder-suppression-violation",
+        "neg-refusal-255",
+        7,
+        255,
+    );
+    let count_source = include_bytes!("../../../crates/fdcare-core/src/count.rs");
+    // Independent BLAKE3 goldens for LE64(0) || LE64(10) and FDSC v1
+    // tag 1 || LE64(1) || LE64(9). Never derive these from the encoder under test.
+    let bounds = "a6bc0c0f1dab3a2c6c4cd8d0f9ff9f4465617057e58ef5fa26edc46a888b1c4f";
+    let support = "0cd5eec8dd79d7e9d6a53acc1dea0e76cabcd93f832963c8b935d04a83cbf4ef";
+    count_refusal.expect = count_refusal
+        .expect
+        .with_json_path("/role", JsonValue::str("xtask"))
+        .and_then(|e| {
+            e.with_json_path(
+                "/count_source_blake3",
+                JsonValue::str(fdcare_core::ids::Digest32::blake3(count_source).to_hex()),
+            )
+        })
+        .and_then(|e| e.with_json_path("/bounds_blake3", JsonValue::str(bounds)))
+        .and_then(|e| e.with_json_path("/support_wire_blake3", JsonValue::str(support)))
+        .and_then(|e| e.with_json_path("/wonder_intervals_refused", JsonValue::Int(2)))
+        .and_then(|e| e.with_json_path("/general_round_trip", JsonValue::Bool(true)))
+        .expect("wp06-m0 count expectations are well-formed");
+
     Script {
         name: "wp-06-m0".to_owned(),
         description: "WP-06 M0 composed e2e: BD-305 ids/count -> BD-025 Qty/money (GATE-UNIT-01) -> BD-030 constants/MMWR -> BD-026 DcInstant/clocks (GATE-TIME-01, 0 leaks) -> BD-027 claim algebra/L-05 (GATE-CLAIM-01) + live fdcare why 101/498 + 36 refusals & 524/325 probes".to_owned(),
@@ -5600,7 +5626,7 @@ pub fn wp06_m0_e2e_script() -> Script {
             neg_step("neg-refusal-108-availability-lookahead", "neg-refusal-108", 3, 108),
             neg_step("neg-refusal-109-calendar-mismatch", "neg-refusal-109", 3, 109),
             neg_step("neg-refusal-246-key-space-mismatch", "neg-refusal-246", 3, 246),
-            neg_step("neg-refusal-255-wonder-suppression-violation", "neg-refusal-255", 7, 255),
+            count_refusal,
             neg_step("neg-refusal-341-subject-spec-mismatch", "neg-refusal-341", 7, 341),
             neg_step("neg-refusal-200-no-claim-in-domain", "neg-refusal-200", 3, 200),
             neg_step("neg-refusal-201-not-observable", "neg-refusal-201", 3, 201),

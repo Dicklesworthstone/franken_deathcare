@@ -27,7 +27,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use xtask::e2e::log::{StepResult, parse_test_log, zero_timing_fields};
+use fdcare_core::ids::Digest32;
+use xtask::e2e::log::{JsonValue, StepResult, parse_test_log, zero_timing_fields};
 use xtask::e2e::run::{RunOptions, run_script};
 use xtask::e2e::script::wp06_m0_e2e_script;
 use xtask::refusals::resolve_or_build_fdcare_bin;
@@ -256,6 +257,86 @@ fn cli_e2e_wp06_m0_passes_and_writes_complete_jsonl_log() {
             rec.step
         );
     }
+
+    // Inspect the serialized assertions, independently of the script's golden digests.
+    let source = fs::read(repo_root().join("crates/fdcare-core/src/count.rs"))
+        .expect("read S0 count source");
+    let bounds = [0_u64.to_le_bytes(), 10_u64.to_le_bytes()].concat();
+    let mut wire = b"FDSC\x01\x00\x01".to_vec();
+    wire.extend_from_slice(&1_u64.to_le_bytes());
+    wire.extend_from_slice(&9_u64.to_le_bytes());
+    for (path, value) in [
+        ("/role", JsonValue::str("xtask")),
+        (
+            "/count_source_blake3",
+            JsonValue::str(Digest32::blake3(&source).to_hex()),
+        ),
+        (
+            "/bounds_blake3",
+            JsonValue::str(Digest32::blake3(&bounds).to_hex()),
+        ),
+        (
+            "/support_wire_blake3",
+            JsonValue::str(Digest32::blake3(&wire).to_hex()),
+        ),
+        ("/wonder_intervals_refused", JsonValue::Int(2)),
+        ("/general_round_trip", JsonValue::Bool(true)),
+    ] {
+        let matches = steps[18].assertions.iter().filter(|a| {
+            a.observed.as_object().is_some_and(|obj| {
+                obj.get("json_path").and_then(JsonValue::as_str) == Some(path)
+                    && obj.get("value") == Some(&value)
+            }) && a.ok
+                && a.expect == a.observed
+        });
+        assert_eq!(matches.count(), 1, "count evidence for {path}");
+    }
+}
+
+#[test]
+fn wp06_count_mismatch_names_the_failed_step_even_when_255_is_correct() {
+    let tmp = TempDir::new("count-drift");
+    let relative = "crates/fdcare-core/src/count.rs";
+    let mut script = wp06_m0_e2e_script();
+    let name = "neg-refusal-255-wonder-suppression-violation";
+    script.steps.retain(|step| step.name == name);
+    assert_eq!(script.steps.len(), 1);
+    let opts = RunOptions {
+        log_dir: Some(tmp.path().join("logs")),
+        fdcare_bin: Some(prebuilt_fdcare_bin().expect("real fdcare").to_path_buf()),
+        ..RunOptions::default()
+    };
+    let missing = run_script(tmp.path(), &script, &opts).expect("missing count source");
+    assert_ne!(missing.effective_exit_code, 0);
+    assert_eq!(missing.steps[0].exit_code, 8);
+    assert!(missing.steps[0].refusal_code.is_none());
+
+    let mut changed = fs::read(repo_root().join(relative)).expect("read S0 count source");
+    changed.push(b'\n');
+    let path = tmp.path().join(relative);
+    fs::create_dir_all(path.parent().expect("source parent")).expect("create scratch crate");
+    fs::write(path, &changed).expect("write changed count source");
+    let drift = run_script(tmp.path(), &script, &opts).expect("changed count source");
+    assert_ne!(drift.effective_exit_code, 0);
+    assert_eq!(
+        drift.steps[0].refusal_code.as_deref(),
+        Some("FDCARE-REF-255")
+    );
+    assert_eq!(drift.steps[0].exit_code, 7);
+    let raw = fs::read_to_string(&drift.full_log_path).expect("read failed log");
+    let (_, summary) = parse_test_log(&raw).expect("parse failure summary");
+    assert_eq!(summary.failed_assertions.len(), 1);
+    let failure = &summary.failed_assertions[0];
+    assert_eq!(failure.step, name);
+    let observed = failure.observed.as_object().expect("observed assertion");
+    assert_eq!(
+        observed["json_path"],
+        JsonValue::str("/count_source_blake3")
+    );
+    assert_eq!(
+        observed["value"],
+        JsonValue::str(Digest32::blake3(&changed).to_hex())
+    );
 }
 
 #[test]

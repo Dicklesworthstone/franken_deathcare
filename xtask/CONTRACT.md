@@ -167,6 +167,11 @@
     `execute_wp06_subcommand_in_sandbox` (composes BD-305 `ids`/`count` -> BD-025 `Qty`/`i128` money &
     `GATE-UNIT-01` -> BD-030 constants/MMWR -> BD-026 `DcInstant`/clocks/`GATE-TIME-01` -> BD-027 claim algebra &
     L-05 goldens/`GATE-CLAIM-01` + live `fdcare why 101/498` + all 36 refusal codes & `524`/`325` hard-rule probes).
+    The `255` probe records the `xtask` role and compares the checkout's `fdcare-core/src/count.rs`
+    with the source compiled into the harness. Its v1 JSONL assertions bind both inputs by BLAKE3
+    (the two little-endian u64 bounds and the complete publisher-support wire cell), both refusals and
+    the General round-trip. A missing or changed count source fails the step. This check covers the
+    count module alone and grants no ingest admission.
   - `e2e:forecast-register` also checks gym triage after live Sim registration. The
     historical clock must give an unavailable forecast source with `248`. At the
     cutoff from the registration receipt, triage must offer both unresolved scores.

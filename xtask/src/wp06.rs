@@ -246,7 +246,7 @@ pub fn execute_wp06_subcommand_in_sandbox(
         "neg-refusal-108" => step_neg_time_refusal_108(),
         "neg-refusal-109" => step_neg_time_refusal_109(),
         "neg-refusal-246" => step_neg_ids_refusal_246(),
-        "neg-refusal-255" => step_neg_count_refusal_255(),
+        "neg-refusal-255" => step_neg_count_refusal_255(repo_root),
         "neg-refusal-341" => step_neg_ids_refusal_341(),
         "neg-refusal-200" => step_neg_claim_refusal(ClaimRefusalCode::NoClaimInDomain),
         "neg-refusal-201" => step_neg_claim_refusal(ClaimRefusalCode::NotObservable),
@@ -1834,9 +1834,20 @@ fn step_neg_ids_refusal_246() -> (i32, String, String) {
     )
 }
 
-fn step_neg_count_refusal_255() -> (i32, String, String) {
-    let err = CountCell::suppressed_for_lane(0, 10, CountLane::Wonder)
+fn step_neg_count_refusal_255(repo_root: &Path) -> (i32, String, String) {
+    // The script compares the checkout to the source included at compile time.
+    // A stale binary must not earn credit for a different count implementation.
+    let Ok(source) = fs::read(repo_root.join("crates/fdcare-core/src/count.rs")) else {
+        return (
+            8,
+            String::new(),
+            "cannot read WP-06 count candidate\n".into(),
+        );
+    };
+    let (lo, hi) = (0_u64, 10_u64);
+    let err = CountCell::suppressed_for_lane(lo, hi, CountLane::Wonder)
         .expect_err("WONDER hi=10 must refuse 255");
+    let bounds = [lo.to_le_bytes(), hi.to_le_bytes()].concat();
     // The publisher's support is a valid General interval. Its wire bytes
     // must not be accepted as a raw WONDER suppression interval.
     let support = CountCell::suppressed(1, 9).expect("ordered publisher support");
@@ -1855,6 +1866,19 @@ fn step_neg_count_refusal_255() -> (i32, String, String) {
         255,
         &format!("{err}; {narrowed}"),
         &[
+            ("role", JsonFieldVal::Str("xtask".into())),
+            (
+                "count_source_blake3",
+                JsonFieldVal::Str(Digest32::blake3(&source).to_hex()),
+            ),
+            (
+                "bounds_blake3",
+                JsonFieldVal::Str(Digest32::blake3(&bounds).to_hex()),
+            ),
+            (
+                "support_wire_blake3",
+                JsonFieldVal::Str(Digest32::blake3(&wire).to_hex()),
+            ),
             ("wonder_suppressed_max", JsonFieldVal::Int(9)),
             ("wonder_intervals_refused", JsonFieldVal::Int(2)),
             ("general_round_trip", JsonFieldVal::Bool(true)),
