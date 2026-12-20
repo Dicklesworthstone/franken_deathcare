@@ -7,9 +7,9 @@ to end at SCI scale, inside a simulator whose consumer-facing outputs, custody c
 under hard guards.
 
 It is built on [asupersync](https://github.com/Dicklesworthstone/asupersync) and the franken suite: FrankenSim and
-its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and franken_mining. Its public-data lane
-uses only free government sources (Census, CDC WONDER and NCHS, Statistics Canada, BLS, state and provincial
-regulators).
+its materials database, franken_accounting, fsqlite, fastmcp, frankenscipy and franken_mining. The government
+data lane uses free sources from Census, CDC WONDER and NCHS, Statistics Canada, BLS and regulators.
+The US research atlas keeps its OpenStreetMap derivative in a separate, owner-only ODbL directory.
 
 **M0 implementation is in progress.** The workspace includes the sealer, ingest closure, CLI and verification
 harness. The filed [M0 bundle](evidence/M0.toml) records four historical claims, including the Walking Skeleton
@@ -25,6 +25,18 @@ The 57 active CLI commands cover **55 of the 66 commands in §39.2**. The other 
 `--strict-m0-commands` to list each missing or proposed command with its owning bead. The strict check
 refuses incomplete coverage with code 524. Operator-only proposals such as `ledger anchor` and
 `demand vintage import` confer no agent or MCP authority.
+
+## US deathcare atlas
+
+Open **`/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html`** from the mounted research
+drive. This is the single current edition. See the [field guide and reproducible examples](scripts/US_ATLAS.md)
+for input versions, integrity checks, assumptions, replay commands and archived editions.
+
+Search the 50 states and DC for a facility or an agency record. Follow links between observations, inspect
+mapped outlines and compare local employer counts. **Access lab** shows which 2020 population centers
+change their nearest marker when a single marker disappears or state crossings are restricted. Compare
+cemetery proximity across two inventories and test sensitivity to Census geography. Coverage is incomplete.
+The experiments do not establish operation, service areas, throughput or permission to act.
 
 ## Workspace & implementation overview
 

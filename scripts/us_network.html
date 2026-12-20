@@ -149,8 +149,8 @@ td button{padding:4px 12px}
 <svg class="rose" viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor">
 <circle cx="24" cy="24" r="18"/><path d="M24 1L29 19L47 24L29 29L24 47L19 29L1 24L19 19Z" fill="#194846"/>
 <path d="M24 2V24L19 19ZM46 24H24L29 19ZM24 46V24L29 29ZM2 24H24L19 29Z" fill="currentColor"/></svg>
-<div><div class="eyebrow">United States · Research edition</div><h1>Deathcare atlas</h1></div>
-<span class="right small" id="vintage"></span><button id="coverage" disabled>Coverage</button>
+<div><div class="eyebrow" id="edition">US · Facility research</div><h1>Deathcare atlas</h1></div>
+<span class="right small" id="vintage"></span><button id="access" hidden>Access lab</button><button id="coverage" disabled>Coverage</button>
 </div></header>
 <p id="loading" role="status">Opening the local network…</p>
 <main hidden>
@@ -225,6 +225,7 @@ td button{padding:4px 12px}
 <tbody id="states"></tbody></table></div>
 <p><button id="gaps">Inspect counties with employers and no mapped home</button></p>
 </dialog>
+<!--ACCESS-->
 <script id="data" type="application/json">__DATA__</script>
 <script>
 "use strict";
@@ -403,6 +404,18 @@ function info(row,i){
   tags.append(el("span",sources[kind(r)],"pill"));
   for(const tag of r[7])tags.append(el("span",tag.replaceAll("_"," "),"pill warn"));
   target.append(tags,el("h2",title(r)),el("p",named(r)+" · "+region(r)));
+  if(data.access&&row.kind==="osm"&&row.geography==="interior"&&!row.review.length){
+    for(const role of row.roles.filter(k=>data.meta.targets.includes(k))){
+      const omit=el("button","Test removal · "+labels[role]);
+      omit.onclick=()=>accessLab.open(role,i);
+      target.append(omit);
+    }
+  }
+  if(data.access&&row.kind==="nsd"&&row.geography==="interior"){
+    const omit=el("button","Test removal · USGS cemetery");
+    omit.onclick=()=>accessLab.open("usgs_cemetery",i);
+    target.append(omit);
+  }
   const location=[row.address,row.city||row.town||row.filing_city,row.zip||f["addr:postcode"]].filter(Boolean).join(", ");
   if(location)target.append(el("p",location,"sub"));
   if(row.lat_lon){
@@ -507,6 +520,9 @@ function project(x,y,state){
     const delta=(x-lon+540)%360-180;
     return [delta*Math.cos(lat*Math.PI/180),lat-y];
   }
+  return projectNational(x,y,state);
+}
+function projectNational(x,y,state){
   if(state==="AK")return [-17+((x+152+540)%360-180)*.157,14.8+(64-y)*.33];
   if(state==="HI")return [-9+(x+157)*.69,15.3+(20.8-y)*.72];
   const rad=Math.PI/180, n=.602837, rho=Math.sqrt(1.34918-2*n*Math.sin(y*rad))/n;
@@ -797,6 +813,7 @@ canvas.addEventListener("wheel",e=>{
 },{passive:false});
 function start(){
   const summary=data.meta.summary;
+  if(data.access)accessLab.init();
   for(const [code,c] of Object.entries(counties)){
     stateControls[c.state]=c.state_employers;
     (stateNames[c.state]??=[]).push(code);

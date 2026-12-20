@@ -1,0 +1,304 @@
+<style>
+#access{background:var(--gold);color:#173c3d;border-color:#d8a55e;white-space:nowrap}
+#access:hover{background:#ffe0a0}
+#lab{width:min(1240px,96vw);max-height:94vh;padding:clamp(12px,2vw,26px);overscroll-behavior:contain}
+#lab h2{margin-top:3px}
+#lab p{margin:7px 0 12px}
+#lab .eyebrow{color:var(--leaf)}
+#labControls,.metrics,.experiment{display:grid;gap:10px}
+#labControls{grid-template-columns:1.55fr .85fr 1.55fr 1.1fr 1.2fr .8fr}
+#inventory{font-size:.88rem;padding:9px 12px;background:#f5f0de;border-left:3px solid #c4894c}
+.metrics{grid-template-columns:repeat(5,1fr);margin:12px 0}
+.metrics>div{background:#eff3ee;padding:11px;border-radius:7px}
+.metrics b,.metrics span{display:block;font-variant-numeric:tabular-nums}
+.metrics b{font-size:clamp(16px,1.7vw,23px)}
+.metrics span{font-size:.8rem;color:var(--muted)}
+.metrics>div:first-child{background:#194846;color:#fff}
+.metrics>div:first-child span{color:#d4ede0}
+.experiment{grid-template-columns:1.15fr 1fr;align-items:start}
+.experiment>div{min-width:0}
+#residents{background:#e7ede8;cursor:crosshair;touch-action:auto;aspect-ratio:1.85;height:auto}
+#lab .table{max-height:342px}
+#lab td:first-child{overflow-wrap:anywhere}
+#lab td button{padding:4px 7px;font-size:.82rem}
+#lab td small{display:block;font-size:.73rem}
+#impact{background:#f9edda;border:1px solid #e4c59b;padding:11px 13px;border-radius:7px;margin:10px 0}
+#impact .line{flex-wrap:wrap;gap:6px}
+#impact p{margin-bottom:2px}
+#origin{padding:0 14px 12px;font-size:.85rem}
+#origin button{padding:3px 7px;font-size:.8rem;margin-top:5px;max-width:100%;overflow-wrap:anywhere}
+#flow{display:flex;flex-wrap:wrap;gap:6px;max-height:120px;overflow:auto}
+#flow button{padding:4px 8px;font-size:.8rem}
+#lab h3{margin:4px 0}
+#lab .key{padding:10px 14px}
+#labNote{margin-top:12px}
+@media(max-width:950px){
+ #labControls{grid-template-columns:repeat(3,1fr)}
+ .experiment{grid-template-columns:1fr}
+ .metrics{grid-template-columns:repeat(3,1fr)}
+}
+@media(max-width:600px){
+ .top{flex-wrap:wrap;padding-block:10px;gap:6px}
+ .top button{font-size:.78rem;padding:8px}
+ .top .rose{display:none}
+ .top h1{font-size:1.23rem}
+ .top #access{margin-left:auto}
+ #labControls,.metrics{grid-template-columns:repeat(2,1fr);gap:5px}
+ .metrics>div{padding:7px}
+ #lab td,#lab th{font-size:.75rem;padding:5px}
+}
+</style>
+<dialog id="lab" aria-labelledby="labTitle">
+<div class="line"><div><div class="eyebrow">2020 population · Map experiment</div>
+<h2 id="labTitle">Access &amp; disruption</h2></div><button id="exitLab" class="right">Close</button></div>
+<p class="sub">Where is the nearest mapped destination? Compare Census centers, restrict state crossings or remove one marker. Distances are straight lines. Facility availability and travel times are unknown.</p>
+<div id="labControls">
+<label>Destination<select id="aRole"></select></label>
+<label>Residents of<select id="aState"><option value="">United States</option></select></label>
+<label>2020 county<select id="aCounty"><option value="">All counties</option></select></label>
+<label>Origin scale<select id="aLevel"><option value="BG">Block group</option><option value="TR">Tract</option></select></label>
+<label>Destinations<select id="aPolicy"><option value="all">Any state</option><option value="local">Same state</option></select></label>
+<label>Radius (mi)<select id="aMiles"><option>1</option><option>2</option><option>5</option><option selected>10</option><option>25</option><option>50</option><option>100</option></select></label>
+</div>
+<p role="status" id="labStatus" class="sub"></p>
+<div id="analysisBody" hidden>
+<div class="metrics" id="measures"></div>
+<p id="inventory"></p>
+<div id="impact" hidden>
+<div class="line"><h3 id="outage"></h3><button id="inspectOutage">Profile</button><button id="restore" class="right">Restore marker</button></div>
+<p id="delta"></p><div id="flow"></div>
+</div>
+<div class="experiment">
+<div class="card">
+<canvas id="residents" width="1184" height="640" aria-label="Population centers colored by distance to an eligible destination"></canvas>
+<div class="key"><span><i class="dot" style="background:#166a59"></i>Within</span><span><i class="dot" style="background:#bb491c"></i>Beyond</span>
+<span><i class="dot" style="background:#704285"></i>No match</span><span id="extent"></span></div>
+<div id="origin"></div>
+</div>
+<div>
+<h3>Which removals matter most?</h3>
+<p class="sub">Each row tests one marker against the intact selection. Ranked by residents newly beyond the threshold or losing their only match within it.</p>
+<div class="table"><table><thead><tr><th>Marker</th><th>Nearest for</th><th>Newly out</th><th>Test</th></tr></thead><tbody id="rank"></tbody></table></div>
+</div>
+</div>
+<p id="labNote" class="sub"></p>
+<details><summary>How to interpret this experiment</summary>
+<p>Each populated Census area contributes its entire 2020 population at its mean center. Compare the two origin scales to see how aggregation changes the result. The original 2020 county codes stay separate from the facility map’s 2023 reporting areas.</p>
+<p>OpenStreetMap destinations use clear county interiors without review flags. The separate USGS inventory includes all state-consistent interior cemetery points. Both inventories can describe the same site. Agreement here means both have a marker within range. Missing markers can exaggerate distances. Co-located duplicates can hide disruption. A removal affects one observation.</p>
+<p>Mean and 90th percentile use assigned residents only. A resident without a match stays in the population denominator. Crossings use the state of the origin, regardless of the county filter. No capacity limits, road network, preferences or legal requirements enter this model. Census source 4.19 is provisional.</p>
+</details>
+</div>
+</dialog>
+<script>
+"use strict";
+const accessLab=(()=>{
+  let ticket=0,removed=null,loaded={},states,areas;
+  const mi=m=>m==null?"—":(m/data.meta.mile_metres).toFixed(2)+" mi";
+  function profile(j){$("lab").close();show(j)}
+  function label(j){return title(catalog[j])+" · "+catalog[j][2]}
+  function countyContext(j){
+    const county=counties[catalog[j][3]];
+    return county.name+" · "+fmt(county.mapped.funeral_home)+" mapped · "+fmt(county.county_employers["812210"])+" employers";
+  }
+  function countiesForState(){
+    const code=$("aState").value;
+    choices($("aCounty"),Object.entries(areas).filter(([k])=>!code||k.startsWith(code))
+      .map(([k,name])=>[k,name+", "+states[k.slice(0,2)]+" · "+k]).sort((a,b)=>a[1].localeCompare(b[1])));
+    $("aCounty").value="";
+  }
+  function init(){
+    states=data.meta.provenance.population.states;areas=data.access.counties;
+    $("edition").textContent="US · Access edition";
+    $("access").hidden=false;
+    $("access").onclick=()=>open();
+    $("exitLab").onclick=()=>$("lab").close();
+    for(const k of data.meta.targets)$("aRole").add(new Option(k==="cemetery"?"Cemetery · OSM":labels[k],k));
+    $("aRole").add(new Option("Cemetery · USGS","usgs_cemetery"));
+    choices($("aState"),Object.entries(states).sort((a,b)=>a[1].localeCompare(b[1])));
+    countiesForState();
+    $("labControls").onchange=e=>{
+      if(e.target.id==="aState")countiesForState();
+      if(e.target.id==="aRole")removed=null;
+      refresh();
+    };
+    $("restore").onclick=()=>{removed=null;refresh()};
+    $("inspectOutage").onclick=()=>profile(removed);
+  }
+  function open(role,i){
+    if(role){
+      $("aRole").value=role;removed=i;
+      $("aState").value="";countiesForState();$("aPolicy").value="all";
+    }
+    $("lab").showModal();$("lab").scrollTop=0;refresh();
+  }
+  async function refresh(){
+    const token=++ticket,scale=$("aLevel").value,role=$("aRole").value,key=scale+role;
+    $("analysisBody").hidden=true;
+    $("labStatus").textContent="Reading local population centers…";
+    try{
+      if(loaded.key!==key){
+        const group=data.access[scale];
+        const other=role==="cemetery"?"usgs_cemetery":role==="usgs_cemetery"?"cemetery":null;
+        const [points,pairs,compare]=await Promise.all([unpack(group.points),unpack(group[role]),other&&unpack(group[other])]);
+        if(token!==ticket)return;
+        const check=data.meta.provenance.population.files[scale];
+        if(points.length!==pairs.length||points.length!==check.included-check.zero||
+           (compare&&compare.length!==points.length))throw Error("Incomplete centers");
+        loaded={key,points,pairs,compare};
+      }
+      render(loaded.points,loaded.pairs,role);
+      $("analysisBody").hidden=false;
+    }catch{
+      if(token===ticket)$("labStatus").textContent="Cannot verify this scenario. Check the atlas digest.";
+    }
+  }
+  function distances(values,pop){
+    if(!pop)return ["—","—"];
+    values.sort((a,b)=>a[0]-b[0]);
+    let total=0,cumulative=0,p90=null;
+    for(const [d,n] of values){
+      total+=d*n;cumulative+=n;
+      if(p90===null&&cumulative*10>=9*pop)p90=d;
+    }
+    return [mi(total/pop),mi(p90)];
+  }
+  function render(points,pairs,role){
+    const prefix=$("aCounty").value||$("aState").value;
+    const miles=Number($("aMiles").value),cut=miles*data.meta.mile_metres;
+    const offset=$("aPolicy").value==="local"?4:0;
+    const overlap=[0,0,0,0],compare=loaded.compare;
+    let total=0,within=0,missing=0,cross=0,constrained=0,exposed=0,lost=0,newly=0,baseMissing=0;
+    const ranks=new Map(),flows=new Map(),before=[],after=[],dots=[],affected=[];
+    for(let i=0;i<points.length;i++){
+      const [code,n]=points[i];
+      if(!code.startsWith(prefix))continue;
+      const state=states[code.slice(0,2)],p=pairs[i],a=p[offset],d=p[offset+1],b=p[offset+2],e=p[offset+3];
+      if(compare){
+        const other=compare[i][offset+1],near=d!==null&&d<=cut,alt=other!==null&&other<=cut;
+        overlap[role==="cemetery"?2*near+alt:2*alt+near]+=n;
+      }
+      total+=n;
+      if(a!==p[0])constrained+=n;
+      const hit=removed!==null&&a===removed;
+      if(a!==null){
+        before.push([d,n]);
+        if(!ranks.has(a))ranks.set(a,[a,0,0]);
+        const r=ranks.get(a);
+        r[1]+=n;
+        if(d<=cut&&(b===null||e>cut)){r[2]+=n;if(hit)newly+=n}
+      }else baseMissing+=n;
+      if(hit){
+        exposed+=n;
+        if(b===null)lost+=n;
+        flows.set(b,(flows.get(b)||0)+n);
+      }
+      const target=hit?b:a,m=hit?e:d;
+      if(target===null)missing+=n;
+      else{
+        after.push([m,n]);
+        if(m<=cut)within+=n;
+        if(catalog[target][2]!==state)cross+=n;
+      }
+      const dot=[points[i],target,m,hit,a,d];
+      dots.push(dot);if(hit)affected.push(dot);
+    }
+    const [mean,p90]=distances(after,total-missing);
+    $("labStatus").textContent=fmt(total)+" residents · "+fmt(dots.length)+" populated centers · "+
+      fmt(data.meta.access.eligible[role])+" eligible markers nationally"+
+      (offset?" · "+fmt(constrained)+" residents change or lose their nearest marker under the border rule.":" · State crossings allowed");
+    const metrics=$("measures");metrics.replaceChildren();
+    function metric(k,name,value,detail){
+      const box=el("div"),number=el("b",value);number.id=k;
+      box.append(el("span",name),number,el("span",detail));metrics.append(box);
+    }
+    metric("aWithin","Within "+miles+" mi",fmt(within),total?(100*within/total).toFixed(2)+"% of residents":"No residents");
+    metric("aBeyond","Beyond "+miles+" mi",fmt(total-within-missing),"With a match");
+    metric("aMissing","No match",fmt(missing),"Excluded from means");
+    metric("aCross","Across state lines",fmt(cross),"After any removal");
+    metric("aMean","Mean distance",mean,"90th percentile · "+p90);
+    $("inventory").textContent=compare?"Before removals, residents within "+miles+" mi by inventory · Both "+
+      fmt(overlap[3])+" · OpenStreetMap only "+fmt(overlap[2])+" · USGS only "+fmt(overlap[1])+" · Neither "+fmt(overlap[0]):
+      role==="funeral_home"?"Map gaps can inflate impacts. "+fmt(data.meta.summary.positive_cbp_no_mapped_home)+
+      " US counties report funeral-service employers without mapped homes. Each row compares all mapped home markers in the destination county with 2023 employer establishments. Units and dates differ.":
+      "Sparse map coverage. Missing matches describe gaps in the selected inventory. Operating crematories may be absent or tagged differently.";
+    $("impact").hidden=removed===null;
+    if(removed!==null){
+      const [oldMean,old90]=distances(before,total-baseMissing);
+      $("outage").textContent="Removed · "+label(removed)+" · "+catalog[removed][0]+
+        (role==="funeral_home"?" · "+countyContext(removed):"");
+      $("delta").textContent=fmt(exposed)+" residents affected · "+fmt(exposed-lost)+" reassigned · "+
+        fmt(lost)+" lose their match · "+fmt(newly)+" newly outside. Before removal, mean "+oldMean+" and 90th percentile "+old90+".";
+      const flow=$("flow");flow.replaceChildren();
+      for(const [j,n] of [...flows].sort((a,b)=>b[1]-a[1])){
+        const node=el(j===null?"span":"button",fmt(n)+" → "+(j===null?"No match":label(j)));
+        if(j!==null)node.onclick=()=>profile(j);
+        flow.append(node);
+      }
+    }
+    const list=$("rank");list.replaceChildren();list.closest(".table").scrollTop=0;
+    const ranked=[...ranks.values()].sort(([a,x,y],[b,u,v])=>v-y||u-x||
+      (catalog[a][0]<catalog[b][0]?-1:1));
+    for(const [j,n,newOut] of ranked.slice(0,20)){
+      const tr=el("tr"),name=el("td",label(j)),cell=el("td"),button=el("button",removed===j?"Out":"Remove");
+      name.append(el("small",catalog[j][0]));
+      if(role==="funeral_home")name.append(el("small",countyContext(j)));
+      button.disabled=removed===j;
+      button.onclick=()=>{removed=j;refresh();$("lab").scrollTop=0};
+      cell.append(button);tr.append(name,el("td",fmt(n)),el("td",fmt(newOut)),cell);list.append(tr);
+    }
+    $("labNote").textContent="Showing "+Math.min(20,ranks.size)+" of "+fmt(ranks.size)+
+      " nearest markers. Test other eligible markers from their atlas profiles. © OpenStreetMap contributors, ODbL. "+data.meta.access.limits;
+    draw(affected.length?affected:dots,cut,affected.length>0,!prefix&&!affected.length);
+  }
+  function draw(dots,cut,affected,nation){
+    const c=$("residents"),g=c.getContext("2d"),w=c.width,h=c.height;
+    g.clearRect(0,0,w,h);
+    $("origin").replaceChildren();c.onclick=null;
+    $("extent").textContent=affected?"Affected centers only":nation?"All centers · AK & HI inset":"Selected centers";
+    if(!dots.length)return;
+    const [, ,y0,x0]=dots[0][0];
+    const project=(x,y,s)=>nation?projectNational(x,y,s):[((x-x0+540)%360-180)*Math.cos(y0*Math.PI/180),y0-y];
+    let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+    const projected=dots.map(dot=>{
+      const [[code,,lat,lon]]=dot;
+      const [x,y]=project(lon,lat,states[code.slice(0,2)]);
+      l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+      return [x,y,dot];
+    });
+    const zoom=Math.min((w-48)/Math.max(.001,r-l),(h-48)/Math.max(.001,b-t));
+    const radius=dots.length>50000?1.8:dots.length>5000?3:dots.length>500?5:8;
+    for(const item of projected){
+      const [x,y,[,j,d]]=item;
+      item[0]=w/2+(x-(l+r)/2)*zoom;item[1]=h/2+(y-(t+b)/2)*zoom;
+      g.fillStyle=j===null?"#704285":d<=cut?"#166a59":"#bb491c";
+      g.fillRect(item[0]-radius,item[1]-radius,2*radius,2*radius);
+    }
+    const base=g.getImageData(0,0,w,h);
+    function select([x,y,[[code,n,lat,lon],j,d,hit,a,m]]){
+      g.putImageData(base,0,0);g.beginPath();g.arc(x,y,14,0,2*Math.PI);
+      g.lineWidth=8;g.strokeStyle="#fff";g.stroke();g.lineWidth=4;g.strokeStyle="#102f32";g.stroke();
+      const detail=$("origin");
+      detail.replaceChildren(el("strong",areas[code.slice(0,5)]+", "+states[code.slice(0,2)]+" · "+code),
+        el("div",fmt(n)+" residents · "+lat+", "+lon+" · Select a center on the map."));
+      function target(k,distance,prefix){
+        const node=el(k===null?"span":"button",prefix+(k===null?"No match":label(k)+" · "+mi(distance)));
+        if(k!==null)node.onclick=()=>profile(k);
+        detail.append(node);
+      }
+      if(hit)target(a,m,"Before · ");
+      target(j,d,hit?" After · ":"Nearest · ");
+    }
+    select(projected.reduce((best,p)=>p[2][0][1]>best[2][0][1]?p:best));
+    c.onclick=e=>{
+      const rect=c.getBoundingClientRect(),x=(e.clientX-rect.left)*w/rect.width,y=(e.clientY-rect.top)*h/rect.height;
+      let best=Infinity,found;
+      for(const p of projected){
+        const d=(p[0]-x)**2+(p[1]-y)**2;
+        if(d<best){best=d;found=p}
+      }
+      select(found);
+    };
+  }
+  return {init,open};
+})();
+</script>
