@@ -336,15 +336,40 @@ fn source_age_uses_release_not_recapture_and_old_cuts_cannot_hide_corruption() {
     assert_eq!(text(selected(&stale), "freshness_at_capture"), "Current");
     assert_eq!(text(selected(&stale), "freshness_at_read"), "Stale");
     assert_eq!(recorded_count(&stale, &rows(&stale)[0]), 12);
-    let fixture = Fixture::new(vec![
-        Capture::new(Residence, "v1", 100, &[("US-TX", "12000000,observed")]),
-        Capture::new(Residence, "v2", 200, &[("US-TX", "15000000,observed")]),
-    ]);
-    let path = fixture.root.join("captures/objects").join(fixture.captures[1].manifest.content_digest.to_hex());
-    fs::write(path, b"changed later capture bytes").unwrap();
-    let before = fingerprint(&fixture.root);
-    refusal(&fixture.call(&["demand", "show", "--geo", "US-TX", "--basis", "Residence", "--as-of", "150"], 8).1, 235);
-    assert_eq!(before, fingerprint(&fixture.root));
+    let old_cut = ["demand", "show", "--geo", "US-TX", "--basis", "Residence", "--as-of", "150"];
+    // Aggregate reads check the pinned manifest first (235), then the
+    // manifest's binding to its content and terms (251). Exercise both
+    // stages on fresh stores so one broken input cannot mask another.
+    enum Damage { Manifest, Content, SubstitutedCount, SharedTerms }
+    for part in [Damage::Manifest, Damage::Content, Damage::SubstitutedCount, Damage::SharedTerms] {
+        let fixture = Fixture::new(vec![
+            Capture::new(Residence, "v1", 100, &[("US-TX", "12000000,observed")]),
+            Capture::new(Residence, "v2", 200, &[("US-TX", "15000000,observed")]),
+        ]);
+        let (_, valid) = fixture.call(&old_cut, 0);
+        assert_eq!(text(selected(&valid), "vintage"), "v1");
+        assert_eq!(recorded_count(&valid, &rows(&valid)[0]), 12);
+        let later = &fixture.captures[1];
+        let objects = fixture.root.join("captures/objects");
+        let mut damaged = b"changed later capture bytes".to_vec();
+        let (path, expected) = match part {
+            Damage::Manifest => (fixture.root.join(format!("captures/manifests/{}.jsonl", later.digest())), 235),
+            Damage::SharedTerms => (objects.join(later.manifest.terms_digest.to_hex()), 251),
+            Damage::Content => (objects.join(later.manifest.content_digest.to_hex()), 251),
+            Damage::SubstitutedCount => {
+                damaged = Capture::new(Residence, "v2", 200, &[("US-TX", "16000000,observed")]).content;
+                assert_eq!(damaged.len(), later.content.len());
+                assert_ne!(damaged, later.content);
+                (objects.join(later.manifest.content_digest.to_hex()), 251)
+            }
+        };
+        fs::write(path, damaged).unwrap();
+        let before = fingerprint(&fixture.root);
+        let (_, rejected) = fixture.call(&old_cut, 8);
+        refusal(&rejected, expected);
+        assert!(rejected.data().get("demand").is_none());
+        assert_eq!(before, fingerprint(&fixture.root));
+    }
 }
 
 #[test]

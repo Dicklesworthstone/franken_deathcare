@@ -268,8 +268,32 @@ fn only_absence_selects_tape_and_continuations_cannot_switch_to_an_archive() {
         assert_eq!(output.status.code(), Some(0));
         assert_eq!(text(demand(&tape), "source_mode"), "authenticated_tape");
         assert_eq!(rows(&tape).len(), 2);
-        let (output, archive) = verified(fixture.command(verb, args).env(SELECTOR, &path)
-            .env("FDCARE_STORE_ROOT", fixture.root.join("no-ledger")).output().unwrap());
+        let archived = |query: &[&str]| {
+            verified(fixture.command(verb, query).env(SELECTOR, &path)
+                .env("FDCARE_STORE_ROOT", fixture.root.join("no-ledger")).output().unwrap())
+        };
+        let (output, archive) = if verb == "lanes" {
+            // Unfiltered discovery must report the missing basis even though
+            // the Tape has an occurrence capture it could mistakenly borrow.
+            let (output, inventory) = archived(args);
+            assert_eq!(output.status.code(), Some(4));
+            assert_eq!(text(demand(&inventory), "source_mode"), "pinned_archive");
+            assert_eq!(text(demand(&inventory), "archive_digest"), digest.to_hex());
+            assert!(inventory.anchor().heads.is_empty() && inventory.claims().is_empty());
+            assert_eq!(rows(&inventory).len(), 2);
+            let missing = rows(&inventory).iter().map(object)
+                .find(|row| text(row, "basis") == "Occurrence").unwrap();
+            assert_eq!(text(missing, "state"), "Missing");
+            assert_eq!(text(missing, "retained_vintages"), "0");
+            assert_eq!(missing.get("latest"), Some(&JsonValue::Null));
+            let present = rows(&inventory).iter()
+                .find(|row| text(object(row), "basis") == "Residence").unwrap();
+            let filtered = archived(&["--source", "wonder-provisional-residence"]);
+            assert_eq!(rows(&filtered.1), std::slice::from_ref(present));
+            filtered
+        } else {
+            archived(args)
+        };
         assert_eq!(output.status.code(), Some(0));
         assert_eq!(text(demand(&archive), "source_mode"), "pinned_archive");
         assert_eq!(text(demand(&archive), "archive_digest"), digest.to_hex());
