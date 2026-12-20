@@ -227,6 +227,88 @@ fn refused_opens_preserve_session_and_explicit_context_never_falls_back() {
 }
 
 #[test]
+fn admission_recovery_runs_under_the_same_environment_without_switching_worlds() {
+    let dir = sandbox("admission-recovery");
+    let session = dir.join("session.toml");
+    write_catalog(&dir, &["sim:W-a", "replay:anchor", "shadow:tenant"], "one");
+    // A session from a later milestone must not prevent M0 discovery.
+    let saved = format!(
+        "schema = \"fdcare.world_session/1\"\nworld = \"replay:anchor\"\ndata_hash = \"{}\"\n",
+        Digest32::blake3(b"one:replay:anchor")
+    );
+    fs::write(&session, &saved).unwrap();
+    let verify = VerifyOptions {
+        require_certificate: true,
+        ..VerifyOptions::default()
+    };
+    let show = &["world", "show"][..];
+    let open = &["world", "open", "shadow:tenant"][..];
+    for (args, world, fallback, flag) in [
+        (show, None, None, "--json"),
+        (open, Some("sim:W-a"), Some("real:unused"), "--json"),
+        (open, Some("sim:missing"), None, "--help"),
+        (show, Some("shadow:tenant"), Some("sim:W-a"), "--help"),
+        (show, None, Some("replay:anchor"), "--help"),
+    ] {
+        let process = || {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_fdcare"));
+            cmd.env_clear()
+                .env("FDCARE_WORLD_CATALOG", dir.join("worlds.toml"))
+                .env("FDCARE_SESSION", &session)
+                .env("FDCARE_TRACE_LOG", dir.join("discovery.jsonl"));
+            if let Some(value) = world {
+                cmd.env("FDCARE_WORLD", value);
+            }
+            if let Some(value) = fallback {
+                cmd.env("FDCARE_WORLD_ID", value);
+            }
+            cmd
+        };
+        let rejected = process().args(args).arg("--json").output().unwrap();
+        assert_eq!(rejected.status.code(), Some(8));
+        let response = Envelope::decode_and_verify(
+            std::str::from_utf8(&rejected.stdout).unwrap().trim(),
+            &verify,
+        )
+        .unwrap();
+        assert!(response.world().is_none());
+        let refusal = response.refusal().unwrap();
+        assert_eq!(refusal.code.as_u16(), 524);
+        let fix = refusal.fix_cmd.as_ref().unwrap();
+        assert_eq!(fix.program, "fdcare");
+        assert_eq!(fix.verb, "world list");
+        assert_eq!(fix.argv, [flag]);
+        let [action] = response.next_actions() else {
+            panic!("expected one discovery command")
+        };
+        assert_eq!(&action.command, fix);
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains(&fix.render_display()));
+        assert_eq!(fs::read_to_string(&session).unwrap(), saved);
+
+        let result = process()
+            .args(fix.verb.split_whitespace())
+            .args(&fix.argv)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(0));
+        let stdout = std::str::from_utf8(&result.stdout).unwrap();
+        if flag == "--help" {
+            assert!(stdout.starts_with("fdcare world list "));
+        } else {
+            let list = Envelope::decode_and_verify(stdout.trim(), &verify).unwrap();
+            let [only] = list.data().get("worlds").unwrap().as_array().unwrap() else {
+                panic!("expected only the admitted Sim world")
+            };
+            assert_eq!(
+                only.as_object().unwrap().get("id").unwrap().as_str(),
+                Some("sim:W-a")
+            );
+        }
+        assert_eq!(fs::read_to_string(&session).unwrap(), saved);
+    }
+}
+
+#[test]
 fn max_page_of_long_ids_respects_envelope_limit_and_continues_without_loss() {
     let dir = sandbox("bounded");
     let ids = (0..200)

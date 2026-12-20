@@ -48,6 +48,11 @@ fn read_session(path: &Path) -> Result<Option<SessionBinding>, WorldBindingError
     }
 }
 
+fn environment_world(env: &CliEnv) -> Option<&str> {
+    env.get("FDCARE_WORLD")
+        .or_else(|| env.get("FDCARE_WORLD_ID"))
+}
+
 /// Resolve the context once at the dispatch boundary. The positional target of 'world open'
 /// is explicit and can repair a stale session. No context source grants authority.
 pub(super) fn resolve(
@@ -74,9 +79,7 @@ pub(super) fn resolve(
     } else {
         parsed.explicit_world.as_deref()
     };
-    let environment = env
-        .get("FDCARE_WORLD")
-        .or_else(|| env.get("FDCARE_WORLD_ID"));
+    let environment = environment_world(env);
     // Preserve the old CLI's refusal for legacy Real/production aliases as well.
     if let Some(selector) = explicit.or(environment)
         && (is_real_world(selector) || selector.starts_with("real:"))
@@ -133,9 +136,32 @@ pub(super) fn refused(
     regs: &CliRegistries,
     as_of: &str,
     parsed: &ParsedArgs,
+    env: &CliEnv,
     error: &WorldBindingError,
 ) -> CliResult {
-    build_refusal_cli_result(
+    // Discovery skips the saved session, but still checks the inherited world.
+    // Reuse the loaded catalog to avoid suggesting a command that would loop
+    // on the same rejection. Help runs before binding, even with a bad default.
+    let discovery = if matches!(error, WorldBindingError::NotAdmitted { .. })
+        && let Some(list) = regs.verbs.active_by_id("verb-world-list")
+    {
+        let available = parsed.world_catalog.resolve(
+            None,
+            environment_world(env),
+            None,
+            regs.verbs.active_milestone(),
+        );
+        let flag = if available.is_ok() {
+            "--json"
+        } else {
+            "--help"
+        };
+        Some(fdcare_cmd(&list.name, vec![flag.to_owned()]))
+    } else {
+        None
+    };
+    let guidance = discovery.as_ref().map(CommandTemplate::render_display);
+    let mut result = build_refusal_cli_result(
         &regs.catalog,
         &row.name,
         parsed
@@ -144,10 +170,16 @@ pub(super) fn refused(
             .map(|_| parsed.world_id.as_str()),
         as_of,
         &error.to_refusal(),
-        None,
+        discovery,
         parsed.json_mode,
         None,
-    )
+    );
+    if let Some(command) = guidance {
+        result
+            .stderr
+            .push_str(&format!("For world discovery, run `{command}`.\n"));
+    }
+    result
 }
 
 /// The rename publishes a complete session in a single step, including on concurrent opens.
@@ -298,7 +330,7 @@ pub(super) fn handle_world(
     })();
     let (key, data, page, text) = match result {
         Ok(result) => result,
-        Err(error) => return refused(row, regs, as_of, parsed, &error),
+        Err(error) => return refused(row, regs, as_of, parsed, env, &error),
     };
     let digest = parsed.world_catalog.digest().to_hex();
     let stdout = if parsed.json_mode {

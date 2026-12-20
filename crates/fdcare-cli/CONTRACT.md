@@ -150,6 +150,10 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
   resolves an explicit `--world`, then `FDCARE_WORLD`, then the saved session. A changed snapshot
   digest requires reopening the world. Without a session file, `world open` selects context for
   its invocation only. Catalogs and sessions contain metadata and confer no authority.
+  A world blocked at this milestone returns 524 (exit 8). Its recovery command lists admitted
+  worlds without opening one. If `FDCARE_WORLD` or its fallback `FDCARE_WORLD_ID` would also
+  block discovery, the command opens `world list --help` instead. Clear the rejected setting
+  before listing worlds. Real requests remain closed (explicit 325, implicit 308).
 
 - **Binary & M0 verbs (BD-028, BD-032, BD-054, BD-055):**
   - `FMT-VERBS-1` (`fdcare.verbs/1`, N−1 `fdcare.verbs/0`, BD-055, `fdcare_cli::verbs`): `VerbRegistry`, `VerbRow`,

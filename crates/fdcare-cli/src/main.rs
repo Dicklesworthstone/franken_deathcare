@@ -934,7 +934,7 @@ fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) ->
                 cli_env,
                 regs.verbs.active_milestone(),
             ) {
-                return world_cli::refused(row, regs, as_of.as_str(), &parsed, &error);
+                return world_cli::refused(row, regs, as_of.as_str(), &parsed, cli_env, &error);
             }
 
             let mut res = match dispatch_active_verb(row) {
