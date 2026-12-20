@@ -255,7 +255,20 @@ struct PageCut<'a> {
     view: &'a ProjectionView<WorldRegisterProjection>,
 }
 
-impl PageCut<'_> {
+impl<'a> PageCut<'a> {
+    fn from_read(parsed: &'a ParsedArgs, reg: &'a Registers) -> Result<Self, Refuse> {
+        let bound = parsed
+            .bound_world
+            .as_ref()
+            .ok_or_else(|| Refuse::new(345, "world required"))?;
+        Ok(Self {
+            world: &parsed.world_id,
+            bundle: bound.descriptor().data_hash(),
+            tenant: &reg.tenant,
+            view: &reg.view,
+        })
+    }
+
     fn query(&self, verb: &str, selection: &[String], limit: u32, breached: usize) -> Digest32 {
         let query = format!(
             "fdcare.custody.list/1\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{limit}\0{breached}",
@@ -400,23 +413,13 @@ impl ReadPage {
                 .filter(|n| (1..=MAX_PAGE_LIMIT).contains(n) && n.to_string() == raw)
                 .ok_or_else(|| invalid("--limit must be a decimal integer in 1..=1000"))?,
         };
-        let bound = parsed
-            .bound_world
-            .as_ref()
-            .ok_or_else(|| Refuse::new(345, "world required"))?;
         // Under unchanged heads the pending set is fixed. Its breached count
         // increases exactly when a recorded inclusive cutoff has been crossed.
         let breached = deadlines
             .iter()
             .filter(|d| d.state == DeadlineState::Breached)
             .count();
-        let query = PageCut {
-            world: &parsed.world_id,
-            bundle: bound.descriptor().data_hash(),
-            tenant: &reg.tenant,
-            view: &reg.view,
-        }
-        .query(&row.name, &selection, limit, breached);
+        let query = PageCut::from_read(parsed, reg)?.query(&row.name, &selection, limit, breached);
         let (start, at) = if let Some(raw) = &parsed.cursor {
             let stale = || invalid("invalid or stale custody cursor, restart the read");
             let cursor = RetainedCursor::parse("cu1", raw).map_err(|_| stale())?;
@@ -1303,36 +1306,26 @@ fn ops_snapshot(
     builder = no_rated_capacity_warning(builder, &sites);
     if let Some(unit) = earliest {
         let case = unit.provider_case;
-        let mut command = fdcare_cmd("case show", vec![case_label(case)]);
-        // Preserve single-page snapshot actions. On a larger case, a plain
-        // case read could omit the transfer that prompted the action.
-        if proj.units.len() > UNIT_ROWS
-            && let Some(bound) = &parsed.bound_world
-        {
-            // Only this one target is needed. Avoid allocating an index
-            // of the entire partition on every snapshot page.
-            let mut counts = CaseCounts::default();
-            let mut start = 0;
-            for row in proj.units.values().filter(|row| row.provider_case == case) {
-                let offset = counts.observe(row, reg.observed_at);
-                if row.unit == unit.unit {
-                    start = offset;
-                }
-            }
-            if counts.units > UNIT_ROWS {
-                command = PageCut {
-                    world: &parsed.world_id,
-                    bundle: bound.descriptor().data_hash(),
-                    tenant: &reg.tenant,
-                    view: &reg.view,
-                }
-                .case_command(case, start, counts.breached, reg.observed_at);
+        // Even page zero needs the original world and cutoff. Count only
+        // this case, including breached transfers after the target unit.
+        let mut counts = CaseCounts::default();
+        let mut start = 0;
+        for row in proj.units.values().filter(|row| row.provider_case == case) {
+            let offset = counts.observe(row, reg.observed_at);
+            if row.unit == unit.unit {
+                start = offset;
             }
         }
+        let command = PageCut::from_read(parsed, &reg)?.case_command(
+            case,
+            start,
+            counts.breached,
+            reg.observed_at,
+        );
         builder = builder.add_next_action(NextAction {
             command,
             why: "inspect the earliest pending handoff and its accountable holder".to_owned(),
-            requires: "none".to_owned(),
+            requires: "unchanged world, tenant, register heads and deadline state".to_owned(),
         });
     }
     if !shown_sites.iter().any(|c| c.at_capacity()) {

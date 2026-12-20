@@ -140,7 +140,15 @@ fn assert_pending_transfer(
     assert!(snapshot.deadlines().contains(deadline));
     let first = &snapshot.next_actions()[0].command;
     assert_eq!(first.verb, "case show");
-    assert_eq!(first.argv, ["C-1-4"]); // U-104 is due at hour 39, before U-103.
+    // U-104 is due at hour 39, before U-103. Keep the exact case and page.
+    assert_eq!(
+        first.argv[..7],
+        [
+            "C-1-4", "--world", WORLD, "--json", "--limit", "16", "--cursor"
+        ]
+    );
+    assert_eq!(first.argv.len(), 8);
+    assert!(first.argv[7].ends_with(":0"));
     let summary = read_command(world, epoch)
         .args(["ops", "snapshot"])
         .output()
@@ -1036,6 +1044,59 @@ fn case_links(env: &Envelope) -> Vec<&fdcare_core::refusal::CommandTemplate> {
         .map(|action| &action.command)
         .filter(|cmd| cmd.verb == "case show")
         .collect()
+}
+
+#[test]
+fn snapshot_pins_a_single_unit_handoff_through_the_inclusive_cutoff() {
+    let mut history = events();
+    let world = provision_events(&history);
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let cutoff = time(39).as_micros() / 1_000_000;
+    let now = (cutoff - 1).to_string();
+    let (_, snapshot) = call_at(&world, &now, &["ops", "snapshot"], 0);
+    let (_, triage) = call_at(&world, &now, &["triage", "--focus", "custody"], 4);
+    let cmd = &snapshot.next_actions()[0].command;
+    assert_eq!(case_links(&snapshot), [cmd]);
+    assert!(case_links(&triage).contains(&cmd));
+    for at in [&now, &cutoff.to_string()] {
+        let case = run_action(&world, at, cmd, 0);
+        assert_eq!(case.anchor().heads, snapshot.anchor().heads);
+        let units = arr(obj(case.data(), "custody"), "units");
+        assert_eq!(units.len(), 1);
+        assert_eq!(text(item(&units[0]), "unit"), "U-104");
+        assert_eq!(case.deadlines()[0].state, DeadlineState::Known);
+        assert_eq!(case.deadlines()[0].due, time(39));
+    }
+
+    for offset in [-2, 1] {
+        let at = (cutoff + offset).to_string();
+        let bad = run_action(&world, &at, cmd, 2);
+        let (verb, argv, _) = refusal(&bad, 346);
+        assert_eq!(verb, "case show");
+        assert_eq!(argv, ["C-1-4", "--world", WORLD, "--json"]);
+        let fix = bad.refusal().unwrap().fix_cmd.as_ref().unwrap();
+        let case = run_action(&world, &at, fix, 0);
+        assert_eq!(
+            case.deadlines()[0].state,
+            if offset > 0 {
+                DeadlineState::Breached
+            } else {
+                DeadlineState::Known
+            }
+        );
+    }
+
+    // The transfer and its due state are identical, but the register changed.
+    history.push(RegisterPayload::Custody(CustodyEvent::OpenObjection {
+        objection_id: ObjectionId::mint(502),
+        provider_case: ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(2)),
+        at: time(34),
+    }));
+    let changed = provision_events(&history);
+    let other = partition_bytes(&changed.dir.join("ledger"));
+    refusal(&run_action(&changed, &now, cmd, 2), 346);
+    assert_eq!(partition_bytes(&changed.dir.join("ledger")), other);
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
 }
 
 #[test]

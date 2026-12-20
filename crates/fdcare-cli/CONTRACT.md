@@ -466,8 +466,10 @@ supplies a fresh read of the same selection. Restart the collection with that co
   `ops capacity show --site <site>`. A unit whose custody becomes unknown still counts
   against its last refrigerated bay, even at an unrated site. Its current location stays unknown.
   Pending transfers appear in text and in `deadlines` with the same inclusive cutoff as
-  `case show`. For a case with more than 16 units, the earliest pending handoff
-  links directly to its unit's page. Only holding clocks count
+  `case show`. The earliest pending handoff links directly to its unit's page, even for a
+  single unit. Its JSON command binds the world, tenant, register heads and case deadline
+  state. After a cutoff passes or the register changes, refresh the snapshot to find
+  the current earliest handoff. Only holding clocks count
   toward `clocks.running`, even when an ambient unit also awaits a countersignature.
 - `fdcare ops capacity show [--site S] [--class C] --json` (§16.12; the fix that `123` and `152`
   name): rated bays (`RegisterCoolerCapacity`), refrigerated occupancy, free bays, ambient units
