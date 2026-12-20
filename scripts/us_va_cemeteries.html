@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>VA cemetery inventory • Historical records</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f4ef;color:#18333a;font:16px/1.5 system-ui,sans-serif}
+header{background:#13353f;color:#f8f6ec;border-bottom:4px solid #ddb976}
+main,.intro{width:min(1190px,94%);margin:auto;padding:30px 0}
+header small{letter-spacing:.13em;color:#b0ddda;font-weight:650}
+h1{font:normal clamp(2rem,5vw,3.4rem)/1.1 Georgia,serif;margin:14px 0}
+header p{max-width:84ch;margin:12px 0 0;color:#dbe7e7}
+form{display:grid;grid-template-columns:2fr 1fr 1.5fr 1.3fr auto;gap:14px;align-items:end}
+label,th{font-weight:650;font-size:.85rem;min-width:0}
+input,select,button{font:inherit;font-size:1rem;border-radius:5px;border:1px solid #8aa3a2;
+background:white;color:#16363d;padding:9px;width:100%;margin-top:5px;min-height:46px}
+button{cursor:pointer;background:#145c60;color:white;border-color:#145c60;padding:9px 18px}
+:focus-visible{outline:3px solid #b35b0c;outline-offset:2px}
+.summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:10px 20px;margin:25px 0 6px}
+#count{font:normal 1.65rem Georgia,serif}
+#context,footer,.muted{color:#455e61}
+#context{margin:0 0 18px;max-width:96ch}
+table{width:100%;border-collapse:collapse;text-align:left;background:white;border-bottom:2px solid #93aaa5}
+th,td{padding:13px 16px;border-bottom:1px solid #dce5e2}
+th{background:#dae8e4;position:sticky;top:0}
+td:first-child{width:40%;font-weight:600}
+td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+td small{display:block;font-weight:400;color:#506b6b;margin-top:3px}
+tr:hover{background:#f4faf7}
+.candidate{color:#14605d;font-weight:650}
+#empty{border-left:4px solid #c08837;background:white;padding:20px}
+footer{border-top:1px solid #c4cfc9;margin-top:24px;font-size:.9rem;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:600;margin:16px 0}
+@media(max-width:790px){
+ main,.intro{padding:16px 0}
+ header small{font-size:.7rem}
+ h1{margin:6px 0}
+ header p,#context,main>p,#breakdown{margin:6px 0;font-size:.88rem;line-height:1.4}
+ form{grid-template-columns:1fr 1fr;gap:8px}
+ label:first-child{grid-column:1/-1}
+ label{font-size:.8rem}
+ select,button,input{margin-top:2px;padding:7px;min-height:44px;font-size:.92rem}
+ .summary{margin:15px 0 0;gap:0}
+ #count{font-size:1.4rem}
+ thead{display:none}
+ table,tbody,tr,td{display:block}
+ tr{border-bottom:2px solid #b1c9c3;padding:11px 0}
+ td,td:first-child,td:last-child{width:100%;border:none;padding:4px 12px;text-align:left}
+ td[data-field]::before{content:attr(data-field);display:inline-block;min-width:42%;color:#526566;font-weight:400;font-size:.9rem}
+ td:last-child small{display:inline-block;margin-left:8px}
+}
+</style>
+</head>
+<body>
+<header><div class="intro">
+<small>U.S. DEPARTMENT OF VETERANS AFFAIRS</small>
+<h1>VA cemetery records</h1>
+<p>The inventory covers January 1 to February 3, 2017. The VA updated the rows in September 2019.
+Current burial space is unknown.</p>
+</div></header>
+<main>
+<form id="filters" role="search">
+<label>Cemetery name<input id="query" type="search" placeholder="Search the inventory"></label>
+<label>Jurisdiction<select id="state"><option value="">All areas</option></select></label>
+<label>Historical burial space<select id="space"><option value="">All labels</option>
+<option>Open</option><option>Closed</option><option>Cremation Only</option></select></label>
+<label>Archive match<select id="match"><option value="">All results</option>
+<option value="candidate">Candidate</option><option value="ambiguous">Ambiguous</option>
+<option value="unmatched">Unmatched</option></select></label>
+<button type="button" id="clear">Clear</button>
+</form>
+<div aria-live="polite"><div class="summary"><strong id="count"></strong><span id="breakdown"></span></div>
+<p id="context"></p></div>
+<p>November 2022 archive counts appear for unique state and name matches among groups of 10 or more.
+A match cannot confirm identity or annual interments.</p>
+<p id="empty" hidden>No inventory entries match these filters. An absent listing leaves space and activity unknown.</p>
+<table id="results" aria-label="Historical VA cemetery entries">
+<thead><tr><th>Cemetery and coordinates</th><th>Area</th><th>Historical space</th><th>Archive match</th><th>Archive records</th></tr></thead>
+<tbody id="rows"></tbody></table>
+<footer>
+<details><summary>How to read the archive counts</summary>
+<p>The Gravesite Locator groups records by state and cemetery name. Matching ignores case, punctuation and spacing. A repeated normalized name in either selection makes a match ambiguous.
+Unmatched entries can reflect a different name, a missing state, fewer than 10 records or no corresponding group. No missing count is treated as zero.</p>
+<p id="scope"></p>
+<p>The VA published both datasets under CC0. Source identifiers are 53xn-r2pz for the space inventory and 3u66-fxug for the Gravesite Locator. The adjacent JSON files contain source queries, retrieval dates and digests.</p>
+</details>
+</footer>
+</main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), data=JSON.parse($("data").textContent);
+const format=n=>n.toLocaleString("en-US");
+const inventory=data.inventory.slice().sort((a,b)=>a.state.localeCompare(b.state)||a.name.localeCompare(b.name));
+for(const code of Object.keys(data.jurisdictions)) $("state").add(new Option(code,code));
+$("scope").textContent=format(data.archive.groups_at_threshold)+" groups meet the threshold across all source areas. "+
+  format(data.other_or_missing.records)+" records have a missing state or a code outside the 50 states, DC and Puerto Rico.";
+function render(){
+  const state=$("state").value, space=$("space").value, match=$("match").value;
+  const query=$("query").value.trim().toLowerCase();
+  const selected=inventory.filter(r=>(!state||r.state===state)&&(!space||r.historical_space===space)&&
+    (!match||r.match===match)&&r.name.toLowerCase().includes(query));
+  const scope=state?data.jurisdictions[state]:data.archive;
+  $("count").textContent=selected.length+" of "+inventory.length+" inventory entries";
+  const candidates=selected.filter(r=>r.match==="candidate").length;
+  $("breakdown").textContent=[candidates+(candidates===1?" candidate match":" candidate matches"),
+    ...["ambiguous","unmatched"].map(k=>selected.filter(r=>r.match===k).length+" "+k)].join("  ·  ");
+  $("context").textContent=(state||"All areas, including other and missing codes")+" · "+
+    format(scope.records)+" archive records · "+format(scope.geocoded)+" geocoded · "+
+    format(scope.below_threshold)+" in small groups. Only the jurisdiction filter changes these totals.";
+  $("empty").hidden=selected.length>0;
+  $("results").hidden=!selected.length;
+  const body=$("rows");
+  body.replaceChildren();
+  for(const r of selected){
+    const row=body.insertRow();
+    function cell(value,label,detail){
+      const item=row.insertCell();
+      item.textContent=value;
+      if(label) item.dataset.field=label;
+      if(detail){
+        const small=document.createElement("small");
+        small.textContent=detail;
+        item.append(small);
+      }
+      return item;
+    }
+    cell(r.name,null,r.lat_lon?r.lat_lon.map(v=>v.toFixed(5)).join(", "):"Coordinates unavailable");
+    cell(r.state,"Area");
+    cell(r.historical_space,"Historical space");
+    cell(r.match.charAt(0).toUpperCase()+r.match.slice(1),"Archive match").className=r.match;
+    cell(r.locator?format(r.locator.records):"Unknown","Archive records",
+      r.locator?format(r.locator.geocoded)+" geocoded":null);
+  }
+}
+$("filters").addEventListener("input",render);
+$("filters").addEventListener("submit",event=>event.preventDefault());
+$("clear").onclick=()=>{$("filters").reset();render();$("query").focus()};
+render();
+</script>
+</body>
+</html>
