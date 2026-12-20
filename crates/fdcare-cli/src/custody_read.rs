@@ -33,7 +33,7 @@ use fdcare_claim::envelope::{
     format_dc_instant_rfc3339 as instant,
 };
 use fdcare_cli::verbs::{damerau_levenshtein, fdcare_cmd};
-use fdcare_core::ids::{SiteId, WorldRef};
+use fdcare_core::ids::{RemainsUnitId, SiteId, WorldRef};
 use fdcare_core::refusal::CommandTemplate;
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::ledger::{Anchor, CellId, VecTraceSink};
@@ -58,7 +58,8 @@ const COOLER_BAY: &str = "cooler-bay";
 const CLASSES: [&str; 1] = [COOLER_BAY];
 /// Keep mandatory data below the envelope budget, leaving room for both continuations.
 /// Unit rows include a holder and two clocks. A full snapshot site also carries a command.
-const UNIT_ROWS: usize = 16;
+const CASE_LIMIT: u32 = 16;
+const UNIT_ROWS: usize = CASE_LIMIT as usize;
 const SNAPSHOT_ROWS: usize = 32;
 const CAPACITY_ROWS: usize = 64;
 const MICROS_PER_HOUR: i64 = 3_600_000_000;
@@ -246,6 +247,112 @@ fn envelope(row: &VerbRow, reg: &Registers) -> EnvelopeBuilder {
         })
 }
 
+/// An alert and a subsequent row continuation must identify the same read.
+struct PageCut<'a> {
+    world: &'a str,
+    bundle: &'a Digest32,
+    tenant: &'a str,
+    view: &'a ProjectionView<WorldRegisterProjection>,
+}
+
+impl PageCut<'_> {
+    fn query(&self, verb: &str, selection: &[String], limit: u32, breached: usize) -> Digest32 {
+        let query = format!(
+            "fdcare.custody.list/1\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{limit}\0{breached}",
+            verb,
+            self.world,
+            self.bundle,
+            self.tenant,
+            self.view.anchor_ref,
+            self.view.output_digest,
+            selection.join("\0"),
+        );
+        Digest32::blake3(query.as_bytes())
+    }
+
+    fn case_command(
+        &self,
+        case: ProviderCaseId,
+        start: usize,
+        breached: usize,
+        at: DcInstant,
+    ) -> CommandTemplate {
+        let mut argv = vec![case_label(case)];
+        let query = self.query("case show", &argv, CASE_LIMIT, breached);
+        argv.extend([
+            "--world".to_owned(),
+            self.world.to_owned(),
+            "--json".to_owned(),
+            "--limit".to_owned(),
+            CASE_LIMIT.to_string(),
+            "--cursor".to_owned(),
+            RetainedCursor::encode("cu1", query, at, start),
+        ]);
+        fdcare_cmd("case show", argv)
+    }
+}
+
+#[derive(Default)]
+struct CaseCounts {
+    units: usize,
+    breached: usize,
+}
+
+impl CaseCounts {
+    fn observe(&mut self, unit: &ProjectedRemainsUnit, at: DcInstant) -> usize {
+        let start = self.units / UNIT_ROWS * UNIT_ROWS;
+        self.units += 1;
+        if let CustodyState::InTransfer { countersign_by, .. } = &unit.custody
+            && transfer_state(at, *countersign_by) == DeadlineState::Breached
+        {
+            self.breached += 1;
+        }
+        start
+    }
+}
+
+/// Index the same ordered projection as case show once. A discrepancy can
+/// then locate its unit without rescanning the case for each alert.
+pub(super) struct CasePages<'a> {
+    cut: PageCut<'a>,
+    at: DcInstant,
+    cases: BTreeMap<ProviderCaseId, CaseCounts>,
+    pub(super) units: BTreeMap<RemainsUnitId, (&'a ProjectedRemainsUnit, usize)>,
+}
+
+impl<'a> CasePages<'a> {
+    pub(super) fn new(
+        world: &'a str,
+        bundle: &'a Digest32,
+        tenant: &'a str,
+        view: &'a ProjectionView<WorldRegisterProjection>,
+        at: DcInstant,
+    ) -> Self {
+        let mut cases = BTreeMap::<ProviderCaseId, CaseCounts>::new();
+        let mut units = BTreeMap::new();
+        for unit in view.state.units.values() {
+            let case = cases.entry(unit.provider_case).or_default();
+            units.insert(unit.unit, (unit, case.observe(unit, at)));
+        }
+        Self {
+            cut: PageCut {
+                world,
+                bundle,
+                tenant,
+                view,
+            },
+            at,
+            cases,
+            units,
+        }
+    }
+
+    pub(super) fn command(&self, case: ProviderCaseId, start: usize) -> CommandTemplate {
+        let breached = self.cases.get(&case).map_or(0, |c| c.breached);
+        self.cut.case_command(case, start, breached, self.at)
+    }
+}
+
 /// Ordinary rows and protected items are independent. Each ordinary page still
 /// presents all applicable holds and deadlines via its own protected continuation.
 struct ReadPage {
@@ -303,23 +410,21 @@ impl ReadPage {
             .iter()
             .filter(|d| d.state == DeadlineState::Breached)
             .count();
-        let query = format!(
-            "fdcare.custody.list/1\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{limit}\0{breached}",
-            row.name,
-            parsed.world_id,
-            bound.descriptor().data_hash(),
-            reg.tenant,
-            reg.view.anchor_ref,
-            reg.view.output_digest,
-            selection.join("\0"),
-        );
-        let query = Digest32::blake3(query.as_bytes());
+        let query = PageCut {
+            world: &parsed.world_id,
+            bundle: bound.descriptor().data_hash(),
+            tenant: &reg.tenant,
+            view: &reg.view,
+        }
+        .query(&row.name, &selection, limit, breached);
         let (start, at) = if let Some(raw) = &parsed.cursor {
             let stale = || invalid("invalid or stale custody cursor, restart the read");
             let cursor = RetainedCursor::parse("cu1", raw).map_err(|_| stale())?;
+            // An alert can pin the first page too, even for an objection
+            // against a case that has no units yet.
+            let first_case_page = row.id == "verb-case-show" && cursor.offset == 0;
             if cursor.at > reg.observed_at
-                || cursor.offset == 0
-                || cursor.offset >= total
+                || (!first_case_page && !(1..total).contains(&cursor.offset))
                 || !cursor.matches(query)
             {
                 return Err(stale());
@@ -591,6 +696,14 @@ fn holding_clock_due(since: DcInstant) -> DcInstant {
     )
 }
 
+fn transfer_state(observed_at: DcInstant, countersign_by: DcInstant) -> DeadlineState {
+    if observed_at > countersign_by {
+        DeadlineState::Breached
+    } else {
+        DeadlineState::Known
+    }
+}
+
 /// A pending Give is still accountable to the giver. Passing its deadline
 /// changes the read's assessment, never the recorded custody state.
 fn countersignature(
@@ -610,11 +723,7 @@ fn countersignature(
         kind: "CustodyCountersignature".to_owned(),
         due: *countersign_by,
         rule: "INV-CUST-2 recorded Give leg, inclusive countersignature deadline".to_owned(),
-        state: if observed_at > *countersign_by {
-            DeadlineState::Breached
-        } else {
-            DeadlineState::Known
-        },
+        state: transfer_state(observed_at, *countersign_by),
     };
     Some((*given_at, deadline))
 }
@@ -1068,17 +1177,17 @@ fn ops_snapshot(
     for unit in proj.units.values() {
         *by_state.entry(custody_parts(&unit.custody).0).or_insert(0) += 1;
         if let Some((_, deadline)) = countersignature(unit, reg.observed_at) {
-            transfers.push((unit.provider_case, deadline));
+            transfers.push((unit, deadline));
         }
     }
     transfers.sort_by(|a, b| a.1.urgency_cmp(&b.1));
     let mut transfer_text = String::new();
-    let earliest = transfers.first().map(|(case, _)| case_label(*case));
-    for (case, deadline) in transfers {
+    let earliest = transfers.first().map(|(unit, _)| *unit);
+    for (unit, deadline) in transfers {
         let _ = writeln!(
             transfer_text,
             "{}  {}  countersign by {} ({})",
-            case_label(case),
+            case_label(unit.provider_case),
             deadline.subject,
             instant(deadline.due),
             deadline.state.as_str(),
@@ -1192,9 +1301,36 @@ fn ops_snapshot(
         )
         .deadlines(deadlines);
     builder = no_rated_capacity_warning(builder, &sites);
-    if let Some(case) = earliest {
+    if let Some(unit) = earliest {
+        let case = unit.provider_case;
+        let mut command = fdcare_cmd("case show", vec![case_label(case)]);
+        // Preserve single-page snapshot actions. On a larger case, a plain
+        // case read could omit the transfer that prompted the action.
+        if proj.units.len() > UNIT_ROWS
+            && let Some(bound) = &parsed.bound_world
+        {
+            // Only this one target is needed. Avoid allocating an index
+            // of the entire partition on every snapshot page.
+            let mut counts = CaseCounts::default();
+            let mut start = 0;
+            for row in proj.units.values().filter(|row| row.provider_case == case) {
+                let offset = counts.observe(row, reg.observed_at);
+                if row.unit == unit.unit {
+                    start = offset;
+                }
+            }
+            if counts.units > UNIT_ROWS {
+                command = PageCut {
+                    world: &parsed.world_id,
+                    bundle: bound.descriptor().data_hash(),
+                    tenant: &reg.tenant,
+                    view: &reg.view,
+                }
+                .case_command(case, start, counts.breached, reg.observed_at);
+            }
+        }
         builder = builder.add_next_action(NextAction {
-            command: fdcare_cmd("case show", vec![case]),
+            command,
             why: "inspect the earliest pending handoff and its accountable holder".to_owned(),
             requires: "none".to_owned(),
         });

@@ -1,12 +1,14 @@
 //! Live custody priorities from one authenticated, read-only register projection.
 //! Default holding limits are estimates, never determinations of governing law.
 
-use super::{JsonObject, JsonValue, ProbeContext, SourceState, TriageItem, fdcare_cmd, store_read};
+use super::{JsonObject, JsonValue, ProbeContext, SourceState, TriageItem, store_read};
+use crate::custody_read::CasePages;
+use fdcare_core::refusal::CommandTemplate;
 use fdcare_core::time::DcInstant;
-use fdcare_ledger::ledger::NoopTraceSink;
+use fdcare_ledger::ledger::{CellId, NoopTraceSink};
+use fdcare_ledger::registers::FIVE_REGISTER_CELLS;
 use fdcare_world::registers::{
-    CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind, ProviderCaseId,
-    WorldRegisterProjection,
+    CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind, WorldRegisterProjection,
 };
 use std::collections::BTreeMap;
 
@@ -51,6 +53,14 @@ pub(super) fn gather(ctx: &ProbeContext<'_>) -> (Sources, Option<JsonValue>) {
     };
     let (mut store, _) = match store_read::read_store(ctx.env, bound.world()) {
         Ok(store) => store,
+        // The store checks the manifest and provisioned keys before it
+        // hands us a reader. Never forward storage details or key paths.
+        Err(store_read::ReadError(235, _)) => {
+            return unavailable(
+                "custody read did not authenticate a register view at open (FDCARE-REF-235)"
+                    .to_owned(),
+            );
+        }
         Err(store_read::ReadError(code, _)) => {
             return unavailable(format!(
                 "custody registers did not open read-only (FDCARE-REF-{code:03})"
@@ -83,21 +93,35 @@ pub(super) fn gather(ctx: &ProbeContext<'_>) -> (Sources, Option<JsonValue>) {
     evidence.insert(
         "heads",
         JsonValue::Array(
-            view.high_water_mark
-                .0
-                .iter()
-                .map(|(cell, seq, digest)| {
+            // register_projection requires and verifies all six cells.
+            // The replay anchor omits empty cells. Keep those visible
+            // without claiming a sequence or digest for a nonexistent row.
+            std::iter::once(CellId::OperationJournal)
+                .chain(FIVE_REGISTER_CELLS)
+                .map(|cell| {
                     let mut head = JsonObject::new();
                     head.insert("cell", JsonValue::Str(cell.canonical_id().to_owned()));
-                    head.insert("seq", JsonValue::Str(seq.to_string()));
-                    head.insert("digest", JsonValue::Str(digest.to_hex()));
+                    if let Some((seq, digest)) = view.high_water_mark.hwm(cell) {
+                        head.insert("seq", JsonValue::Str(seq.to_string()));
+                        head.insert("digest", JsonValue::Str(digest.to_hex()));
+                    } else {
+                        head.insert("seq", JsonValue::Null);
+                        head.insert("digest", JsonValue::Null);
+                    }
                     JsonValue::Object(head)
                 })
                 .collect(),
         ),
     );
+    let pages = CasePages::new(
+        &ctx.parsed.world_id,
+        bound.descriptor().data_hash(),
+        store.identity().tenant().as_str(),
+        &view,
+        now,
+    );
     (
-        project(&view.state, now)
+        project(&view.state, now, &pages)
             .into_iter()
             .map(|(id, items)| (id, SourceState::Live(items)))
             .collect(),
@@ -108,7 +132,7 @@ pub(super) fn gather(ctx: &ProbeContext<'_>) -> (Sources, Option<JsonValue>) {
 fn item(
     source: &'static str,
     id: String,
-    case: ProviderCaseId,
+    command: CommandTemplate,
     clock: &'static str,
     time_left_us: Option<i128>,
     why: &str,
@@ -118,14 +142,7 @@ fn item(
         id,
         clock,
         time_left_us,
-        command: fdcare_cmd(
-            "case show",
-            vec![format!(
-                "C-{}-{}",
-                case.provider.as_u64(),
-                case.case_id.as_u64()
-            )],
-        ),
+        command,
         why: why.to_owned(),
     }
 }
@@ -133,6 +150,7 @@ fn item(
 fn project(
     projection: &WorldRegisterProjection,
     now: DcInstant,
+    pages: &CasePages<'_>,
 ) -> BTreeMap<&'static str, Vec<TriageItem>> {
     let mut sources: BTreeMap<_, Vec<_>> =
         SOURCE_IDS.into_iter().map(|id| (id, Vec::new())).collect();
@@ -142,7 +160,8 @@ fn project(
             .expect("known custody source")
             .push(item)
     };
-    for unit in projection.units.values() {
+    for &(unit, start) in pages.units.values() {
+        let command = || pages.command(unit.provider_case, start);
         let ambient_since = match &unit.custody {
             CustodyState::CustodyUnknown {
                 last_ambient_since,
@@ -151,7 +170,7 @@ fn project(
                 push(item(
                     "custody_unknown",
                     format!("U-{}", unit.unit.as_u64()),
-                    unit.provider_case,
+                    command(),
                     "no attested custody",
                     None,
                     "custody is unknown; inspect the case, reconciliation holds and holding-clock history",
@@ -166,7 +185,7 @@ fn project(
                 ..
             } => {
                 if let Some(clock) = deadline(
-                    unit.provider_case,
+                    command,
                     format!("transfer-U-{}", unit.unit.as_u64()),
                     *countersign_by,
                     now,
@@ -185,7 +204,7 @@ fn project(
                     .saturating_add(i64::from(DEFAULT_HOLDING_CLOCK_LIMIT_HOURS) * HOUR),
             );
             if let Some(clock) = deadline(
-                unit.provider_case,
+                command,
                 format!("holding-U-{}", unit.unit.as_u64()),
                 due,
                 now,
@@ -200,7 +219,7 @@ fn project(
         .values()
         .filter(|d| d.closed_by_act.is_none())
     {
-        let Some(unit) = projection.units.get(&discrepancy.unit) else {
+        let Some(&(unit, start)) = pages.units.get(&discrepancy.unit) else {
             continue;
         };
         let (source, why) = match discrepancy.kind {
@@ -220,7 +239,7 @@ fn project(
         push(item(
             source,
             format!("D-{}", discrepancy.id.as_u64()),
-            unit.provider_case,
+            pages.command(unit.provider_case, start),
             "recorded discrepancy",
             None,
             why,
@@ -231,7 +250,7 @@ fn project(
             push(item(
                 "open_interlocks",
                 format!("O-{}", objection.as_u64()),
-                *case,
+                pages.command(*case, 0),
                 "open objection",
                 None,
                 "a right-to-control objection is open; inspect the case and its human resolution requirements",
@@ -242,7 +261,7 @@ fn project(
 }
 
 fn deadline(
-    case: ProviderCaseId,
+    command: impl FnOnce() -> CommandTemplate,
     id: String,
     due: DcInstant,
     now: DcInstant,
@@ -260,7 +279,7 @@ fn deadline(
             "clocks_due_24h"
         },
         id,
-        case,
+        command(),
         if estimated {
             "estimated default holding limit"
         } else {

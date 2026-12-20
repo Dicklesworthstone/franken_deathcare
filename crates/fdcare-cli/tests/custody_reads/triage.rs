@@ -235,6 +235,26 @@ fn triage_and_next_surface_authenticated_custody_priorities_without_writing() {
         world.expected.state_digest_v2().to_hex()
     );
     assert_eq!(arr(evidence, "heads").len(), 6);
+    let (_, ledger) = call_at(&world, &epoch, &["ledger", "head"], 0);
+    let mut cells = std::collections::BTreeSet::new();
+    for row in arr(evidence, "heads").iter().map(item) {
+        let cell = text(row, "cell");
+        assert!(cells.insert(cell));
+        if let Some(head) = ledger.anchor().heads.iter().find(|h| h.cell == cell) {
+            assert_eq!(text(row, "seq"), head.seq.to_string());
+            assert_eq!(text(row, "digest"), head.digest);
+        } else {
+            assert!(
+                arr(ledger.data(), "empty_cells")
+                    .iter()
+                    .any(|v| v.as_str() == Some(cell))
+            );
+            assert_eq!(row.get("seq"), Some(&JsonValue::Null));
+            assert_eq!(row.get("digest"), Some(&JsonValue::Null));
+        }
+    }
+    assert_eq!(cells.len(), KEYS.len());
+    assert_eq!(arr(ledger.data(), "empty_cells").len(), 3);
     let priorities = arr(item(&arr(triage.data(), "next_actions")[0]), "items");
     assert_eq!(text(item(&priorities[0]), "id"), "transfer-U-104");
     assert_eq!(text(item(&priorities[0]), "time_left_s"), "-3600");
@@ -434,7 +454,11 @@ fn closed_incidents_disappear_and_corrupt_evidence_is_never_empty_live_data() {
     ] {
         assert_eq!(text(source(&triage, name), "state"), "unavailable");
         assert!(text(source(&triage, name), "reason").contains("did not authenticate"));
+        let reason = text(source(&triage, name), "reason");
+        assert!(reason.contains("FDCARE-REF-235"));
+        assert!(!reason.contains("keys.toml") && !reason.contains(&"ff".repeat(32)));
     }
+    assert!(case_links(&triage).is_empty());
     assert!(
         obj(triage.data(), "context")
             .get("custody_snapshot")
@@ -574,8 +598,17 @@ fn execute_action(
     cmd: &fdcare_core::refusal::CommandTemplate,
     exit: i32,
 ) -> Envelope {
-    assert_eq!(cmd.program, "fdcare");
     assert_eq!(cmd.verb, first.verb());
+    run_action(world, epoch, cmd, exit)
+}
+
+fn run_action(
+    world: &World,
+    epoch: &str,
+    cmd: &fdcare_core::refusal::CommandTemplate,
+    exit: i32,
+) -> Envelope {
+    assert_eq!(cmd.program, "fdcare");
     let result = read_command(world, epoch)
         .env_remove("FDCARE_WORLD")
         .args(cmd.verb.split_whitespace())
@@ -817,8 +850,7 @@ fn capacity_continuation_retains_the_normalized_class_filter() {
     assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
 }
 
-#[test]
-fn snapshot_discovers_the_65th_case_and_every_unit_and_site() {
+fn wide_history() -> Vec<RegisterPayload> {
     let mut history = Vec::new();
     let case_id = |n| ProviderCaseId::new(OperatorId::mint(9), CaseId::mint(n));
     let key = |n| TenantDecedentKey::derive_from_salt_and_nonce(&[0x75; 32], &[n; 32]);
@@ -852,6 +884,12 @@ fn snapshot_discovers_the_65th_case_and_every_unit_and_site() {
             at: time(1),
         }));
     }
+    history
+}
+
+#[test]
+fn snapshot_discovers_the_65th_case_and_every_unit_and_site() {
+    let history = wide_history();
     let world = provision_events(&history);
     let before = partition_bytes(&world.dir.join("ledger"));
     let now = (time(2).as_micros() / 1_000_000).to_string();
@@ -924,6 +962,202 @@ fn snapshot_discovers_the_65th_case_and_every_unit_and_site() {
         page.deadlines().len() + middle.deadlines().len() + tail.deadlines().len(),
         65
     );
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+}
+
+fn alert_history() -> Vec<RegisterPayload> {
+    let mut history = wide_history();
+    // Same numeric case, another provider. U-0 must not push U-16 and
+    // U-32 off the ends of their provider's first two pages.
+    let other = ProviderCaseId::new(OperatorId::mint(8), CaseId::mint(65));
+    let decedent = TenantDecedentKey::derive_from_salt_and_nonce(&[0x75; 32], &[99; 32]);
+    history.push(RegisterPayload::Case(CaseEvent::OpenEpisode {
+        provider_case: other,
+        site: SiteId::mint(99),
+        decedent,
+        channel: CaseChannel::AtNeed,
+        authorizing_role: RoleId::mint("authorizing_agent").unwrap(),
+        opened_at: time(0),
+    }));
+    history.push(RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+        event_id: LineageEventId::mint(99),
+        unit: RemainsUnitId::mint(0),
+        provider_case: other,
+        decedent,
+        form: RemainsForm::Part,
+        tag: TagDigest::from_digest(Digest32::blake3(b"other-tag")),
+        location: CustodyLocation {
+            site: SiteId::mint(99),
+            bay: ResourceId::mint(99),
+            refrigerated: false,
+        },
+        holder: RoleId::mint("licensed_director").unwrap(),
+        destination_digest: None,
+        stage1_act_ref: Digest32::blake3(b"other-intake"),
+        at: time(1),
+    }));
+    history.sort_by_key(event_micros);
+    let projection = replay(&history);
+    let unit = &projection.units[&RemainsUnitId::mint(65)];
+    let (holder, location) = settled(&unit.custody).unwrap();
+    history.push(RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(65),
+        occurrence: OccurrenceId::mint(65),
+        unit: unit.unit,
+        from_holder: holder.clone(),
+        to_holder: RoleId::mint("receiving_director").unwrap(),
+        tag: unit.tag,
+        from_location: location,
+        countersign_by: time(4),
+        at: time(2),
+    }));
+    for (id, kind) in [
+        (16, DiscrepancyKind::RestoreGap),
+        (32, DiscrepancyKind::IdentityMismatch),
+    ] {
+        history.push(RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+            discrepancy_id: DiscrepancyId::mint(id),
+            kind,
+            unit: RemainsUnitId::mint(id),
+            at: time(2),
+        }));
+    }
+    history.push(RegisterPayload::Custody(CustodyEvent::OpenObjection {
+        objection_id: ObjectionId::mint(41),
+        provider_case: ProviderCaseId::new(OperatorId::mint(9), CaseId::mint(1)),
+        at: time(2),
+    }));
+    history
+}
+
+fn case_links(env: &Envelope) -> Vec<&fdcare_core::refusal::CommandTemplate> {
+    env.next_actions()
+        .iter()
+        .map(|action| &action.command)
+        .filter(|cmd| cmd.verb == "case show")
+        .collect()
+}
+
+#[test]
+fn custody_alerts_open_the_named_units_across_providers_and_both_page_axes() {
+    let world = provision_events(&alert_history());
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let now = (time(3).as_micros() / 1_000_000).to_string();
+    let (_, triage) = call_at(&world, &now, &["triage", "--focus", "custody"], 4);
+    let (_, next) = call_at(&world, &now, &["next", "--count", "7"], 4);
+    let (_, snapshot) = call_at(&world, &now, &["ops", "snapshot"], 0);
+    let links = case_links(&triage);
+    assert_eq!(links.len(), 7);
+    assert_eq!(links, case_links(&next));
+    assert_eq!(case_links(&snapshot), [links[0]]);
+    assert_eq!(
+        text(priority(&triage, "transfer-U-65"), "command"),
+        links[0].render_display()
+    );
+    assert_eq!(text(source(&triage, "clocks_due_24h"), "items_count"), "67");
+    let mut by_unit = BTreeMap::new();
+    for cmd in &links {
+        assert!(cmd.argv.windows(2).any(|pair| pair == ["--world", WORLD]));
+        let case = run_action(&world, &now, cmd, 0);
+        let units = arr(obj(case.data(), "custody"), "units");
+        if cmd.argv[0] == "C-9-1" {
+            assert!(units.is_empty());
+            assert_eq!(
+                text(priority(&triage, "O-41"), "command"),
+                cmd.render_display()
+            );
+        }
+        for unit in units.iter().map(item) {
+            let label = text(unit, "unit");
+            assert_eq!(
+                cmd.argv[0],
+                if label == "U-0" { "C-8-65" } else { "C-9-65" }
+            );
+            assert!(by_unit.insert(label.to_owned(), *cmd).is_none());
+        }
+    }
+    assert_eq!(by_unit.len(), 66);
+    assert_eq!(by_unit["U-65"], links[0]);
+    for (id, unit) in [("holding-U-1", "U-1"), ("U-16", "U-16"), ("D-32", "U-32")] {
+        assert_eq!(
+            text(priority(&triage, id), "command"),
+            by_unit[unit].render_display()
+        );
+    }
+    let first = run_action(&world, &now, by_unit["U-1"], 0);
+    let second = follow_rows(&world, &now, &first, 0);
+    assert_eq!(second, run_action(&world, &now, by_unit["U-32"], 0));
+    let protected = follow(&world, &now, &first, 0);
+    assert_eq!(
+        obj(protected.data(), "custody"),
+        obj(first.data(), "custody")
+    );
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+}
+
+#[test]
+fn stale_case_alerts_refuse_and_restart_without_an_ambient_world() {
+    let mut history = alert_history();
+    let world = provision_events(&history);
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let epoch = |hour| (time(hour).as_micros() / 1_000_000).to_string();
+    let (_, next) = call_at(&world, &epoch(3), &["next", "--count", "7"], 4);
+    let links = case_links(&next);
+    let last = links[0];
+    let first = *links
+        .iter()
+        .find(|cmd| cmd.argv[0] == "C-9-65" && cmd.argv.last().unwrap().ends_with(":0"))
+        .unwrap();
+    let due = run_action(&world, &epoch(4), last, 0);
+    let rows = arr(obj(due.data(), "custody"), "units");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(text(item(&rows[0]), "unit"), "U-65");
+    assert_eq!(due.deadlines()[0].state, DeadlineState::Known);
+    let late = (time(4).as_micros() / 1_000_000 + 1).to_string();
+    for cmd in [first, last] {
+        for at in [epoch(2), late.clone()] {
+            let bad = run_action(&world, &at, cmd, 2);
+            let (verb, argv, _) = refusal(&bad, 346);
+            assert_eq!(verb, "case show");
+            assert_eq!(argv, ["C-9-65", "--world", WORLD, "--json"]);
+            run_action(
+                &world,
+                &at,
+                bad.refusal().unwrap().fix_cmd.as_ref().unwrap(),
+                0,
+            );
+        }
+    }
+    let (_, refreshed) = call_at(&world, &late, &["next"], 4);
+    let overdue = run_action(&world, &late, case_links(&refreshed)[0], 0);
+    assert_eq!(overdue.deadlines()[0].state, DeadlineState::Breached);
+    let mut swapped = first.clone();
+    swapped.argv[0] = "C-8-65".to_owned();
+    assert_eq!(
+        refusal(&run_action(&world, &epoch(3), &swapped, 2), 346).1[0],
+        "C-8-65"
+    );
+
+    // A different register cut invalidates a link even when the same unit
+    // is still in the same position and no deadline has changed state.
+    history.push(RegisterPayload::Custody(CustodyEvent::OpenObjection {
+        objection_id: ObjectionId::mint(42),
+        provider_case: ProviderCaseId::new(OperatorId::mint(9), CaseId::mint(2)),
+        at: time(3),
+    }));
+    let changed = provision_events(&history);
+    refusal(&run_action(&changed, &epoch(3), last, 2), 346);
+    let replacement = WorldDescriptor::new(
+        WorldSelector::parse(WORLD).unwrap(),
+        Digest32::blake3(b"rebound custody alert"),
+    )
+    .unwrap();
+    fs::write(
+        world.dir.join("catalog.toml"),
+        WorldCatalog::new(vec![replacement]).unwrap().to_toml(),
+    )
+    .unwrap();
+    refusal(&run_action(&world, &epoch(3), first, 2), 346);
     assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
 }
 
@@ -1030,15 +1264,17 @@ fn custody_list_cursors_refuse_bad_positions_clock_rewind_and_changed_selection(
     assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
 }
 
-fn dense_events() -> Vec<RegisterPayload> {
+fn dense_events(count: u8) -> Vec<RegisterPayload> {
     let site = SiteId::mint(10);
     let provider = OperatorId::mint(7_000_000_000_000_000_000);
-    let mut events = vec![RegisterPayload::Custody(CustodyEvent::RegisterCoolerCapacity {
-        site,
-        rated_bays: 16,
-        at: time(0),
-    })];
-    for ordinal in 0..16_u8 {
+    let mut events = vec![RegisterPayload::Custody(
+        CustodyEvent::RegisterCoolerCapacity {
+            site,
+            rated_bays: u32::from(count),
+            at: time(0),
+        },
+    )];
+    for ordinal in 0..count {
         let n = u64::from(ordinal);
         let case = ProviderCaseId::new(provider, CaseId::mint(9_000_000_000_000_000_000 + n));
         let first_unit = 9_100_000_000_000_000_000 + 3 * n;
@@ -1151,7 +1387,7 @@ fn dense_world() -> World {
     ).unwrap();
     let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
     let mut expected = WorldRegisterProjection::new();
-    for (step, event) in dense_events().iter().enumerate() {
+    for (step, event) in dense_events(16).iter().enumerate() {
         engine.commit_event(
             &mut store, OperationId::from_seed_and_step(56, u64::try_from(step).unwrap()), event,
             RecordTime::new(event_micros(event), "dense_triage_clock", 0).unwrap(),
@@ -1173,6 +1409,44 @@ fn dense_world() -> World {
     writer.close(&mut store).unwrap();
     drop(store);
     World { dir, expected }
+}
+
+#[test]
+fn next_keeps_a_ranked_executable_prefix_when_fifty_case_links_exceed_the_budget() {
+    let world = provision_events(&dense_events(50));
+    let epoch = (time(40).as_micros() / 1_000_000).to_string();
+    let before = partition_bytes(&world.dir.join("ledger"));
+    let args = ["next", "--count", "50"];
+    let (raw, next) = call_at(&world, &epoch, &args, 4);
+    assert_eq!(raw, call_at(&world, &epoch, &args, 4).0);
+    assert!(next.to_canonical_json().len() <= MAX_ENVELOPE_BYTES);
+    let data = obj(next.data(), "next");
+    let moves = arr(data, "moves");
+    let omitted: usize = text(data, "moves_omitted").parse().unwrap();
+    assert!(omitted > 0 && !moves.is_empty());
+    assert_eq!(moves.len() + omitted, 50);
+    assert_eq!(moves.len(), next.next_actions().len());
+    assert_eq!(text(data, "count"), "50");
+    assert_eq!(text(data, "reserved_acts_proposed"), "0");
+    for (rank, (row, action)) in moves.iter().map(item).zip(next.next_actions()).enumerate() {
+        let cmd = &action.command;
+        assert_eq!(text(row, "rank"), (rank + 1).to_string());
+        assert_eq!(text(row, "command"), cmd.render_display());
+        assert_eq!(cmd.verb, "case show");
+        assert_eq!(
+            cmd.argv[0],
+            format!(
+                "C-7000000000000000000-{}",
+                9_000_000_000_000_000_000_u64 + rank as u64
+            )
+        );
+        let argv = arr(row, "argv").iter().map(|s| s.as_str().unwrap());
+        assert!(argv.eq(cmd.argv.iter().map(String::as_str)));
+    }
+    let cmd = &next.next_actions().last().unwrap().command;
+    let last = run_action(&world, &epoch, cmd, 0);
+    assert_eq!(arr(obj(last.data(), "custody"), "units").len(), 3);
+    assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
 }
 
 #[test]

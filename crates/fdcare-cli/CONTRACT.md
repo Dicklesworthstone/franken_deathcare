@@ -206,17 +206,27 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
         unknown custody, identity discrepancies, recorded clock breaches, transfer countersignature deadlines,
         estimated default holding deadlines, and other open discrepancies or objections.
         `data.context.custody_snapshot` binds these items to verified cell heads and projection digests.
+        Its `heads` lists the operation journal and all five required register cells.
+        A verified empty cell has null `seq` and `digest`, matching `ledger head`'s
+        `empty_cells`. An unprovisioned cell makes the source unavailable.
         Its `state_digest_v2` also binds each unit's creation instant and optional recipient
         constraint without emitting the recipient. The existing `state_digest` remains
         available for version 1 comparisons. Neither grants disposition authority.
         Missing or corrupt evidence makes the sources unavailable, never successfully empty.
-        Every custody action is the admitted read-only `case show`; no read performs reconciliation.
+        Every custody action uses read-only `case show`. No read performs reconciliation.
+        A unit alert opens the 16-row page containing that unit in its provider's case.
+        An objection opens the first page, even before intake. These commands include
+        the world, JSON mode, limit and cursor. Alerts on one page share a ranked action.
+        A stale link returns `346` with a fresh case read. Refresh triage to locate the alert again.
         Default holding limits remain explicitly estimated and never determine the governing legal rule.
         Unknown custody retains its running holding deadline in triage, case show and ops snapshot.
         Large JSON queues fit the sealed envelope's byte budget while preserving source coverage,
         priority order, total counts and exact omitted counts.
     - `fdcare next [--count N]` (1 to 50, default 5) turns ranked triage items and orientation reads into typed
       `CommandTemplate`s. It proposes only active `read` or `explain` verbs and lists every rejected candidate.
+      When the requested moves exceed the JSON byte limit, `data.next.moves` and
+      `next_actions` keep the same ranked prefix. `data.next.moves_omitted` counts
+      the remaining requested moves that would not fit. Text mode lists the full selection.
       `data.next.reserved_acts_proposed` is `"0"` (INV-P8).
     - `fdcare capabilities` lists:
       - `versions`, `allowlist_row`, `mandate: null` and the 12 claim flags, all `false`
@@ -452,7 +462,8 @@ supplies a fresh read of the same selection. Restart the collection with that co
   `ops capacity show --site <site>`. A unit whose custody becomes unknown still counts
   against its last refrigerated bay, even at an unrated site. Its current location stays unknown.
   Pending transfers appear in text and in `deadlines` with the same inclusive cutoff as
-  `case show`. The earliest pending handoff links to its case. Only holding clocks count
+  `case show`. For a case with more than 16 units, the earliest pending handoff
+  links directly to its unit's page. Only holding clocks count
   toward `clocks.running`, even when an ambient unit also awaits a countersignature.
 - `fdcare ops capacity show [--site S] [--class C] --json` (§16.12; the fix that `123` and `152`
   name): rated bays (`RegisterCoolerCapacity`), refrigerated occupancy, free bays, ambient units

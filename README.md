@@ -90,8 +90,13 @@ start with `fdcare ops snapshot --limit 20 --json`. Read the case IDs in
 `data.snapshot.cases`, then pass the selected ID to `fdcare case show <case> --json`.
 Use `fdcare ops capacity show --json` to browse just the cooler sites.
 
+For a custody alert, run `fdcare triage --focus custody --json` or `fdcare next --json`.
+Follow the complete `case show` command, including its world, limit and cursor. It opens
+the page containing the flagged unit. Several alerts can share one page. If the link
+expires, refresh triage to locate the unit again.
+
 The snapshot lists cases first and sites afterward. Follow the command containing
-`--cursor` in `next_actions` until `page.next_cursor` is empty. Counts cover the whole
+`--cursor` for the same verb in `next_actions` until `page.next_cursor` is empty. Counts cover the whole
 selection. Each page also shows holds and deadlines for the whole selection. If
 `page.protected` appears, its `--protected-after` command continues those warnings
 without advancing the rows. Collect the warnings once per snapshot. If the register

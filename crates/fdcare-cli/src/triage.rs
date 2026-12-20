@@ -860,8 +860,12 @@ pub(super) fn handle_triage(
     };
     let o = Orientation::gather(regs, env, parsed, focus, parsed.actionable);
 
+    // Several alerts can share a case page. Keep the highest-ranked reason
+    // for each action, without dropping individual alerts from their tiers.
+    let mut seen = BTreeSet::new();
     let mut actions: Vec<NextAction> = o
         .ranked_items()
+        .filter(|(_, i)| seen.insert(i.command.render_display()))
         .take(8)
         .map(|(tier, i)| NextAction {
             command: i.command.clone(),
@@ -1148,12 +1152,15 @@ pub(super) fn handle_next(
     }
     moves.truncate(count);
     // Re-check what is proposed against the reserved-act registry (reported, never assumed).
-    let reserved_named = moves
-        .iter()
-        .filter(|(cmd, ..)| {
-            cmd.argv.iter().any(|a| reserved.contains(a)) || reserved.contains(&cmd.verb)
-        })
-        .count();
+    let reserved_named = |shown: usize| {
+        moves
+            .iter()
+            .take(shown)
+            .filter(|(cmd, ..)| {
+                cmd.argv.iter().any(|a| reserved.contains(a)) || reserved.contains(&cmd.verb)
+            })
+            .count()
+    };
 
     let move_json = |(rank, (cmd, why, origin, kind)): (
         usize,
@@ -1172,40 +1179,44 @@ pub(super) fn handle_next(
         o.insert("origin", JsonValue::Str(origin.clone()));
         JsonValue::Object(o)
     };
-    let mut next = JsonObject::new();
-    next.insert("count", json_count(count));
-    next.insert("world", JsonValue::Str(parsed.world_id.clone()));
-    next.insert(
-        "moves",
-        JsonValue::Array(moves.iter().enumerate().map(move_json).collect()),
-    );
-    next.insert("candidates_screened", json_count(screened));
-    next.insert(
-        "rejected",
-        JsonValue::Array(
-            rejected
-                .iter()
-                .map(|(cmd, reason)| {
-                    let mut o = JsonObject::new();
-                    o.insert("command", JsonValue::Str(cmd.render_display()));
-                    o.insert("reason", JsonValue::Str(reason.clone()));
-                    JsonValue::Object(o)
-                })
-                .collect(),
-        ),
-    );
-    next.insert("reserved_acts_proposed", json_count(reserved_named));
-    next.insert("triage_sources_unavailable", json_count(o.unavailable));
-
-    let mut text = format!("next world={} count={count}\n", parsed.world_id);
-    for (rank, (cmd, why, origin, _)) in moves.iter().enumerate() {
-        text.push_str(&format!(
-            "{}. {}  ({origin}) {why}\n",
-            rank + 1,
-            cmd.render_display()
-        ));
-    }
-    let actions = moves
+    let data = |shown: usize| {
+        let mut next = JsonObject::new();
+        next.insert("count", json_count(count));
+        next.insert("world", JsonValue::Str(parsed.world_id.clone()));
+        next.insert(
+            "moves",
+            JsonValue::Array(
+                moves
+                    .iter()
+                    .take(shown)
+                    .enumerate()
+                    .map(move_json)
+                    .collect(),
+            ),
+        );
+        if shown < moves.len() {
+            next.insert("moves_omitted", json_count(moves.len() - shown));
+        }
+        next.insert("candidates_screened", json_count(screened));
+        next.insert(
+            "rejected",
+            JsonValue::Array(
+                rejected
+                    .iter()
+                    .map(|(cmd, reason)| {
+                        let mut o = JsonObject::new();
+                        o.insert("command", JsonValue::Str(cmd.render_display()));
+                        o.insert("reason", JsonValue::Str(reason.clone()));
+                        JsonValue::Object(o)
+                    })
+                    .collect(),
+            ),
+        );
+        next.insert("reserved_acts_proposed", json_count(reserved_named(shown)));
+        next.insert("triage_sources_unavailable", json_count(o.unavailable));
+        vec![("next", JsonValue::Object(next))]
+    };
+    let mut actions: Vec<_> = moves
         .iter()
         .map(|(cmd, why, ..)| NextAction {
             command: cmd.clone(),
@@ -1217,11 +1228,59 @@ pub(super) fn handle_next(
             },
         })
         .collect();
+    // Measure both copies of each command (move and runnable action) in
+    // the sealed envelope. Keep the longest prefix that preserves warnings.
+    let warnings = o.warnings();
+    let mut shown = moves.len();
+    if parsed.json_mode {
+        let (mut low, mut high) = (0, shown);
+        while low < high {
+            match build_read_envelope(
+                &row.name,
+                &parsed.world_id,
+                as_of,
+                regs.verbs.digest(),
+                o.degraded(),
+                data(shown),
+                o.warnings(),
+                actions.iter().take(shown).cloned().collect(),
+            ) {
+                Ok(env) if env.warnings().len() == warnings.len() => low = shown,
+                Ok(_) => high = shown - 1,
+                Err(e) if e.field() == "$" && e.detail().starts_with("envelope still exceeds") => {
+                    high = shown - 1;
+                }
+                Err(e) => {
+                    return refuse_envelope_error(
+                        regs,
+                        &row.name,
+                        &parsed.world_id,
+                        as_of,
+                        &e,
+                        true,
+                    );
+                }
+            }
+            shown = (low + high).div_ceil(2);
+        }
+        actions.truncate(shown);
+    }
+    let mut text = format!("next world={} count={count}\n", parsed.world_id);
+    for (rank, (cmd, why, origin, _)) in moves.iter().take(shown).enumerate() {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            text,
+            "{}. {}  ({origin}) {why}",
+            rank + 1,
+            cmd.render_display()
+        );
+    }
+    let reserved_named = reserved_named(shown);
     let trace = format!(
         "{}\n{{\"event\":\"next_screen\",\"candidates\":{screened},\"rejected\":{},\"proposed\":{},\"reserved_acts_proposed\":{reserved_named}}}",
         o.trace(&row.name, &parsed.world_id, regs.verbs.digest()),
         rejected.len(),
-        moves.len()
+        shown
     );
     finish(
         row,
@@ -1229,8 +1288,8 @@ pub(super) fn handle_next(
         regs,
         as_of,
         o.degraded(),
-        vec![("next", JsonValue::Object(next))],
-        o.warnings(),
+        data(shown),
+        warnings,
         actions,
         text,
         trace,
