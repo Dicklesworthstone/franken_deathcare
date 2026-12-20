@@ -22,7 +22,8 @@ use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
 use fdcare_world::demand::{NativeStatCanArchive, NativeStatCanInput, NativeWonderArchive, NativeWonderInput};
 
 const WORLD: &str = "sim:W-native-rights";
-const OTHER_WORLD: &str = "shadow:W-native-rights";
+const OTHER_WORLD: &str = "sim:W-other-native-rights";
+const SHADOW: &str = "shadow:W-native-rights";
 const TENANT: &str = "native-rights-reader";
 const REGISTRY: &[u8] = include_bytes!("../../../registries/sources.toml");
 const SOURCE_VALUE: &str = "731207";
@@ -162,7 +163,7 @@ impl Fixture {
         let fixture = Self { root, captures, archive };
         for capture in &fixture.captures { fixture.stage(capture); }
         let world = Digest32::blake3(b"synthetic native rights world");
-        let catalog = WorldCatalog::new([WORLD, OTHER_WORLD].into_iter().map(|selector|
+        let catalog = WorldCatalog::new([WORLD, OTHER_WORLD, SHADOW].into_iter().map(|selector|
             WorldDescriptor::new(WorldSelector::parse(selector).unwrap(), world).unwrap()).collect()).unwrap();
         fs::write(fixture.root.join("worlds.toml"), catalog.to_toml()).unwrap();
         fixture.config(&fixture.captures.iter().map(Capture::digest).collect::<Vec<_>>());
@@ -448,6 +449,7 @@ fn native_selector_profile_world_and_trace_boundaries_are_explicit() {
     }
     refused(decoded(fixture.rights_command(pin).args(["--artifact", &format!("native:{pin}")]).output().unwrap()), 346);
     refused(decoded(fixture.rights_command(pin).env_remove("FDCARE_DEMAND_CONFIG").output().unwrap()), 346);
+    refused(decoded(fixture.rights_command(pin).args(["--world", SHADOW]).output().unwrap()), 524);
     refused(decoded(fixture.rights_command(pin).args(["--world", OTHER_WORLD]).output().unwrap()), 308);
     refused(decoded(fixture.rights_command(pin).args(["--world", "real:W-native-rights"]).output().unwrap()), 325);
     let (_, original) = fixture.read(0);

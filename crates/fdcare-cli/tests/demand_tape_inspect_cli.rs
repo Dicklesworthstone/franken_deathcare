@@ -914,9 +914,11 @@ fn explicit_bad_archive_configuration_does_not_fall_back_and_partition_identity_
         refusal(&output, &envelope, 346);
         assert!(envelope.data().get("demand").is_none(), "an explicit invalid archive must not expose Tape data");
     }
-    for (name, value, code) in [("FDCARE_TENANT", "other-tenant", 235), ("FDCARE_WORLD", "sim:W-other-tape", 235), ("FDCARE_WORLD", "real:W-demand-tape-inspect", 325)] {
+    for (name, value, code) in [("FDCARE_TENANT", "other-tenant", 235), ("FDCARE_WORLD", "sim:W-other-tape", 235), ("FDCARE_WORLD", "real:W-demand-tape-inspect", 308)] {
         let (output, envelope) = verified(fixture.command("lanes", &[]).env(name, value).output().unwrap()); refusal(&output, &envelope, code);
     }
+    let (output, envelope) = fixture.call("lanes", &["--world", "real:W-demand-tape-inspect"]);
+    refusal(&output, &envelope, 325);
     let (output, envelope) = fixture.call("show", &["--geo", "US-TX", "--basis", "Residence", "--source", "wonder-provisional-occurrence"]);
     refusal(&output, &envelope, 101);
     let (output, envelope) = fixture.call("show", &["--geo", "US-TX", "--basis", "Residence", "--as-of", "0100"]);

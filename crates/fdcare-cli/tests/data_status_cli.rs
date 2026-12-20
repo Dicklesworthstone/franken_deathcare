@@ -926,11 +926,14 @@ fn invalid_queries_and_partition_identity_cannot_borrow_a_status_view() {
     }
     for (name, value, expected) in [("FDCARE_TENANT", "other-tenant", 235),
         ("FDCARE_WORLD", "sim:W-other-status", 235), ("FDCARE_WORLD", "shadow:W-source-status", 524),
-        ("FDCARE_WORLD", "real:W-source-status", 325)]
+        ("FDCARE_WORLD", "real:W-source-status", 308)]
     {
         let (output, envelope) = verified(fixture.command(&[]).env(name, value).output().unwrap());
         refusal(&output, &envelope, expected);
     }
+    // Explicit Real is closed even when an admitted default is configured.
+    let (output, envelope) = fixture.call(&["--world", "real:W-source-status"]);
+    refusal(&output, &envelope, 325);
     let (output, envelope) = verified(fixture.command(&[]).env_remove("FDCARE_WORLD").output().unwrap());
     refusal(&output, &envelope, 345);
     let (output, envelope) = verified(fixture.command(&[]).env_remove("FDCARE_TENANT").output().unwrap());

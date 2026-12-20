@@ -21,7 +21,8 @@ use fdcare_world::demand::{NativeStatCanArchive, NativeStatCanInput};
 
 const REGISTRY: &[u8] = include_bytes!("../../../registries/sources.toml");
 const WORLD: &str = "sim:W-native-statcan-cli";
-const OTHER_WORLD: &str = "shadow:W-native-statcan-cli";
+const OTHER_WORLD: &str = "sim:W-other-native-statcan-cli";
+const SHADOW: &str = "shadow:W-native-statcan-cli";
 const TENANT: &str = "native-statcan-reader";
 const LANE: &str = "statcan-13-10-0768";
 const WEEK: &str = "2026-05-02";
@@ -140,7 +141,7 @@ impl Fixture {
         fs::write(self.manifest_path(capture.digest()), capture.bytes()).unwrap();
     }
     fn write_world(&self, pin: Digest32) {
-        let catalog = WorldCatalog::new([WORLD, OTHER_WORLD].into_iter().map(|world|
+        let catalog = WorldCatalog::new([WORLD, OTHER_WORLD, SHADOW].into_iter().map(|world|
             WorldDescriptor::new(WorldSelector::parse(world).unwrap(), pin).unwrap()).collect()).unwrap();
         fs::write(self.root.join("worlds.toml"), catalog.to_toml()).unwrap();
     }
@@ -475,7 +476,16 @@ fn cursors_bind_the_archive_world_tenant_query_and_original_observation() {
     refused(&fixture.call("vintage list", &["--cursor", &cursor]), 346);
     fixture.write_world(Digest32::blake3(b"synthetic native StatCan world"));
     let pins = fixture.captures.iter().map(Capture::digest).collect::<Vec<_>>();
+    fixture.write_config(SHADOW, &pins, fixture.archive);
+    refused(&decoded(fixture.command("vintage list", &["--cursor", &cursor]).arg("--json")
+        .env("FDCARE_WORLD", SHADOW).output().unwrap()), 524);
+    // Admission must succeed before the reader can check cursor identity.
+    // Keep the data hash identical and verify a fresh query in the second Sim.
     fixture.write_config(OTHER_WORLD, &pins, fixture.archive);
+    let (output, fresh) = decoded(fixture.command("vintage list", &["--limit", "1"]).arg("--json")
+        .env("FDCARE_WORLD", OTHER_WORLD).output().unwrap());
+    assert!(output.status.success());
+    assert_ne!(next(&fresh).unwrap(), cursor);
     refused(&decoded(fixture.command("vintage list", &["--cursor", &cursor]).arg("--json")
         .env("FDCARE_WORLD", OTHER_WORLD).output().unwrap()), 346);
     fixture.write_config(WORLD, &pins, fixture.archive);
