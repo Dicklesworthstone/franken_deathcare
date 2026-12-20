@@ -2,7 +2,7 @@
 //! These fixtures exercise the useful exact subset and history constraints;
 //! a checked mathematical view does not authenticate geography or permit export.
 
-use fdcare_core::count::CountCell;
+use fdcare_core::count::{CountCell, CountError, CountLane};
 use fdcare_core::ids::Digest32;
 use fdcare_core::rights::{
     CellKey, CellStatus, CodingVersion, LicenceObligation, NotShownReason, RateCell,
@@ -461,6 +461,88 @@ fn full_u64_source_totals_are_preserved_without_arithmetic_overflow_or_imputatio
     cells[1].cell.count = CountCell::Observed(u64::MAX);
     cells[2] = input("protected", CountCell::Observed(10), "v1");
     assert_eq!(history.preview(batch("v1", &cells)).unwrap_err().code(), 723);
+}
+
+#[test]
+fn both_wire_versions_preserve_observations_but_refuse_small_counts_before_masking() {
+    // The reader must preserve exact observations for other lanes. Even a
+    // masked WONDER input must pass release validation before entering history.
+    let mut history =
+        CountReleaseHistory::new(plan(&["control", "raw", "suppressed"], &[], &["control"]));
+    let previous = [
+        input("control", CountCell::Observed(20), "prior"),
+        input("raw", CountCell::Observed(11), "prior"),
+        protected("suppressed", "prior"),
+    ];
+    let prior = history.preview(batch("prior", &previous)).unwrap();
+    history.retain(prior).unwrap();
+    let before = history.clone();
+    let exact = CountReleaseHistory::new(plan(&["raw"], &[], &["raw"]));
+    for version in [0_u8, 1] {
+        // Literal FDSC tags, versions and little-endian fields. Neither the
+        // encoder nor its constants supply the expected input to the reader.
+        let mut tail = b"FDSC".to_vec();
+        tail.extend([version, 0, 1]);
+        tail.extend(0_u64.to_le_bytes());
+        tail.extend(9_u64.to_le_bytes());
+        for n in (0_u64..=10).chain([u64::MAX]) {
+            let mut wire = b"FDSC".to_vec();
+            wire.extend([version, 0, 0]);
+            wire.extend(n.to_le_bytes());
+            assert_eq!(
+                CountCell::from_canonical_bytes(&wire),
+                Ok(CountCell::Observed(n))
+            );
+            wire.extend_from_slice(&tail);
+            for lane in [CountLane::General, CountLane::Wonder] {
+                assert!(matches!(
+                    CountCell::from_canonical_bytes_for_lane(&wire, lane),
+                    Err(CountError::CanonicalDecode { .. })
+                ));
+            }
+            let (raw, rest) =
+                CountCell::decode_canonical_for_lane(&wire, CountLane::Wonder).unwrap();
+            assert_eq!(raw, CountCell::Observed(n));
+            assert_eq!(rest, tail);
+            assert_eq!(CountCell::decode_canonical(&wire), Ok((raw, rest)));
+            let masked = CountCell::from_canonical_bytes_for_lane(rest, CountLane::Wonder).unwrap();
+            assert_eq!(masked, CountCell::Suppressed { lo: 0, hi: 9 });
+            let cells = [
+                input("control", CountCell::Observed(20), "next"),
+                input("raw", raw, "next"),
+                input("suppressed", masked, "next"),
+            ];
+            let preview = history.preview(batch("next", &cells));
+            if (1..=9).contains(&n) {
+                let error = raw.validate_wonder_release().unwrap_err();
+                assert_eq!(
+                    (error.refusal_code(), error.exit_code()),
+                    (Some(255), Some(7))
+                );
+                assert!(error.fix_hint().contains("Suppressed { lo: 0, hi: 9 }"));
+                let refused = preview.unwrap_err();
+                assert_eq!((refused.code(), refused.exit_code()), (255, 7));
+            } else {
+                raw.validate_wonder_release().unwrap();
+                let view = preview.unwrap();
+                assert_eq!(row(&view, "control").count, ReleaseCount::Exact(20));
+                assert_eq!(
+                    row(&view, "raw").count,
+                    ReleaseCount::Withheld(CountWithholding::Protection)
+                );
+            }
+            let requested = exact.preview(batch("next", &cells[1..2]));
+            if n <= 9 {
+                assert_eq!(requested.unwrap_err().code(), 255);
+            } else {
+                assert_eq!(
+                    row(&requested.unwrap(), "raw").count,
+                    ReleaseCount::Exact(n)
+                );
+            }
+            assert_eq!(history, before);
+        }
+    }
 }
 
 #[test]
