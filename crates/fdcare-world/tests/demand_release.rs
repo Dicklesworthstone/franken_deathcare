@@ -469,6 +469,7 @@ fn both_wire_versions_preserve_observations_but_refuse_small_counts_before_maski
     // masked WONDER input must pass release validation before entering history.
     let mut history =
         CountReleaseHistory::new(plan(&["control", "raw", "suppressed"], &[], &["control"]));
+    let fresh = history.clone();
     let previous = [
         input("control", CountCell::Observed(20), "prior"),
         input("raw", CountCell::Observed(11), "prior"),
@@ -512,7 +513,7 @@ fn both_wire_versions_preserve_observations_but_refuse_small_counts_before_maski
                 input("raw", raw, "next"),
                 input("suppressed", masked, "next"),
             ];
-            let preview = history.preview(batch("next", &cells));
+            let preview = fresh.preview(batch("next", &cells));
             if (1..=9).contains(&n) {
                 let error = raw.validate_wonder_release().unwrap_err();
                 assert_eq!(
@@ -531,10 +532,20 @@ fn both_wire_versions_preserve_observations_but_refuse_small_counts_before_maski
                     ReleaseCount::Withheld(CountWithholding::Protection)
                 );
             }
+            // A withheld large count still proves a floor of ten. The same
+            // hidden key cannot later support 0..9, even for a source zero
+            // that passed the fresh preview. No exact small count may escape.
+            let retained = history.preview(batch("next", &cells));
             let requested = exact.preview(batch("next", &cells[1..2]));
             if n <= 9 {
+                let error = retained.unwrap_err();
+                assert_eq!((error.code(), error.exit_code()), (255, 7));
                 assert_eq!(requested.unwrap_err().code(), 255);
             } else {
+                assert_eq!(
+                    row(&retained.unwrap(), "control").count,
+                    ReleaseCount::Exact(20)
+                );
                 assert_eq!(
                     row(&requested.unwrap(), "raw").count,
                     ReleaseCount::Exact(n)
