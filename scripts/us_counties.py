@@ -120,7 +120,8 @@ def membership(bands, lon, lat):
     return "inside" if inside else "outside"
 
 
-def locate(points, shapes):
+def locate(points, shapes, *, infer_missing_state=False):
+    """A unique interior may supply an absent state only for an explicitly opted-in source."""
     ordered = sorted((r["lat_lon"][0], r["lat_lon"][1], r["id"]) for r in points if r["lat_lon"])
     latitudes = [p[0] for p in ordered]
     hits = defaultdict(list)
@@ -154,6 +155,9 @@ def locate(points, shapes):
             reason = "outside"
         elif len(options) > 1:
             reason = "overlap"
+        elif infer_missing_state and point["state"] is None:
+            point["state"] = site.STATES[options[0][:2]]
+            reason = "interior"
         elif site.STATES[options[0][:2]] != point["state"]:
             reason = "state_conflict"
         else:

@@ -1,0 +1,893 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>United States · Deathcare atlas</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#162f35;--muted:#546e70;--leaf:#116853;--line:#d8e0db;--paper:#fffef9;--land:#f8f6ed;
+--clay:#ad542e;--gold:#ffc56e;--water:#dae8e8}
+body{margin:0;background:#f1f3ef;color:var(--ink);font:15px/1.45 system-ui,-apple-system,sans-serif}
+header{background:#103638;color:#fff9ed;border-bottom:3px solid #d8a55e}
+main,.top,footer{max-width:1720px;margin:auto;padding:0 3vw}
+.top,.line,.key,nav,.tags,.pair,.maptools{display:flex;align-items:center;gap:12px}
+.top{min-height:82px}
+.right{margin-left:auto}
+h1,h2,h3,p{margin:0}
+h1,h2{font:normal 2rem/1.12 Georgia,serif;letter-spacing:-.02em}
+h2{font-size:1.6rem}
+h3{font-size:1rem}
+small,.sub,.key,footer{color:var(--muted);font-size:.84rem}
+.eyebrow{font-size:.69rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase}
+header .eyebrow{color:#b1d5c8}
+header .small{font-size:.85rem;color:#e0eae5}
+.rose{width:44px;color:var(--gold)}
+button,input,select{appearance:auto;color:inherit;border:1px solid #b6c7c1;background:var(--paper);font:inherit;border-radius:7px}
+input,select{width:100%;min-width:0;min-height:42px;padding:8px 10px}
+button{cursor:pointer;font-size:.9rem;font-weight:600;padding:9px 13px}
+button:hover,summary:hover{background:#e1eee5}
+button:disabled{cursor:default;opacity:.45}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,canvas:focus-visible{outline:3px solid #cb7d2b;outline-offset:2px}
+header button{color:#fff9ed;background:#1b4948;border-color:#73918b}
+header button:hover{background:#2a615e}
+nav{gap:8px;padding:18px 0 12px;flex-wrap:wrap}
+nav button{border-radius:30px;display:flex;align-items:center;gap:9px;min-height:42px}
+nav button span{font-size:.8rem;font-weight:500;font-variant-numeric:tabular-nums}
+nav button[aria-pressed=true]{background:#143f42;color:white;border-color:#143f42}
+nav select{width:auto;border-radius:30px;font-size:.9rem}
+nav select.active{background:#143f42;color:white}
+form{display:grid;grid-template-columns:2fr 1fr 1.5fr 1.2fr 1.15fr auto;align-items:end;gap:12px;padding:0 0 18px}
+label{font-weight:650;font-size:.78rem;min-width:0}
+label :is(input,select){display:block;margin-top:4px;font-weight:400;font-size:.92rem}
+form button{min-height:42px}
+.layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(385px,1fr);gap:18px;align-items:start}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:13px;overflow:hidden}
+.sticky{position:sticky;top:10px}
+.head{padding:18px 20px}
+.head p{margin-top:6px}
+.map{position:relative;background:var(--water);border-block:1px solid var(--line)}
+canvas{display:block;width:100%;height:clamp(360px,49vh,680px);touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+.maptools{position:absolute;right:12px;top:12px;flex-direction:column;gap:4px}
+.maptools button{padding:6px;min-width:37px;min-height:37px;box-shadow:0 1px 5px #27443c1f}
+.tabs{display:flex;gap:6px;position:absolute;left:10px;top:10px}
+.tabs button{padding:7px 11px;font-size:.83rem}
+.tabs button[aria-pressed=true]{background:#143f42;color:white}
+#tip{position:absolute;max-width:240px;pointer-events:none;font-size:.82rem;padding:6px 10px;border-radius:6px;
+background:#102e31;color:#fffef9;overflow-wrap:anywhere}
+.credit{position:absolute;bottom:0;right:0;padding:3px 8px;background:#fffef9dc;color:#264242;font-size:11px}
+.key{flex-wrap:wrap;padding:12px 18px;gap:6px 14px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.context{background:#f6f8f2;border-top:1px solid var(--line);padding:14px 18px}
+.context p{margin-top:5px}
+.context strong{font-size:1.2rem}
+#radiusPanel{padding:12px 18px;border-top:1px solid var(--line)}
+#radiusPanel select{width:auto;min-width:0;font-size:.85rem;padding:6px}
+#radiusPanel .line{gap:7px;flex-wrap:wrap}
+#radiusList{max-height:228px;overflow:auto}
+#radiusList button{padding:9px 3px}
+#radiusPanel p{margin-top:8px}
+#results,#details{max-height:clamp(660px,78vh,1100px);overflow:auto;scrollbar-gutter:stable}
+#results .head,#details>.line{position:sticky;top:0;background:var(--paper);border-bottom:1px solid var(--line);z-index:2}
+.record{border:0;border-radius:0;width:100%;text-align:left;padding:14px 18px;display:block;
+border-bottom:1px solid var(--line);background:transparent;overflow-wrap:anywhere}
+.record b{display:block;font-size:1rem;font-weight:650;margin:4px 0}
+.record:hover{background:#eff5ec}
+.record .pair{justify-content:space-between;align-items:flex-start;font-size:.78rem;font-weight:600}
+.record small{display:block;font-weight:400}
+.tags{flex-wrap:wrap;gap:6px}
+.pill{display:inline-block;background:#eaf0ea;color:#295548;border-radius:5px;padding:3px 7px;font-size:.78rem;font-weight:600}
+.warn{background:#faecd6;color:#754117}
+#paging{padding:14px 16px;justify-content:space-between}
+.detail{padding:18px 20px;overflow-wrap:anywhere}
+.detail h2{margin:12px 0}
+.detail p{margin:5px 0}
+.detail h3{margin:21px 0 7px;border-top:1px solid var(--line);padding-top:14px}
+.detail .record{padding:10px 4px}
+.detail .record b{font-size:.93rem}
+.detail ul{padding-left:17px}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.facts div{border-radius:8px;background:#eff3ec;padding:12px}
+.facts b{display:block;font:normal 1.35rem Georgia,serif}
+dl{display:grid;grid-template-columns:minmax(90px,37%) 1fr;gap:5px 12px;margin:10px 0}
+dt{color:var(--muted)}
+dd{margin:0;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace;word-break:break-word}
+details{margin:12px 0}
+summary{cursor:pointer;font-weight:600;padding:6px 0}
+footer{padding-block:15px 32px}
+footer p{margin-top:6px}
+dialog{width:min(880px,94vw);max-height:88vh;background:var(--paper);color:var(--ink);border:0;border-radius:12px;padding:20px}
+dialog::backdrop{background:#0a292bc2}
+dialog p{margin:12px 0}
+.table{overflow:auto;max-height:48vh}
+table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums;font-size:.85rem}
+th,td{padding:7px;border-bottom:1px solid var(--line)}
+th{position:sticky;top:0;background:#e2eee6}
+td:first-child,th:first-child{text-align:left}
+td button{padding:4px 12px}
+#loading{margin:5vh auto;padding:24px;max-width:620px}
+[hidden]{display:none!important}
+@media(max-width:1050px){
+ form{grid-template-columns:1.3fr 1fr 1fr}
+ .layout{grid-template-columns:minmax(0,1.15fr) minmax(335px,1fr);gap:10px}
+ .small{display:none}
+ .head{padding:14px}
+}
+@media(max-width:790px){
+ body{font-size:14px}
+ .top{min-height:68px;gap:8px}
+ .rose{width:30px}
+ h1{font-size:1.48rem}
+ h2{font-size:1.28rem}
+ .eyebrow{font-size:.6rem}
+ nav{gap:5px;padding:12px 0;flex-wrap:nowrap;overflow:auto}
+ nav button,nav select{font-size:.82rem;flex:none;white-space:nowrap}
+ button{padding:8px 10px}
+ form{grid-template-columns:1fr 1fr;gap:7px;padding-bottom:12px}
+ label :is(input,select){font-size:1rem;min-height:40px}
+ .layout{display:block}
+ .sticky{position:static}
+ canvas{height:clamp(245px,38vh,400px)}
+ .key{padding:9px 12px;font-size:.75rem}
+ .context{padding:9px 12px}
+ .context strong{font-size:1rem}
+ #results,#details{max-height:none;margin-top:12px;scrollbar-gutter:auto}
+ .detail{padding:14px}
+}
+@media(max-width:410px){
+ .rose{display:none}
+ h1{font-size:1.31rem}
+ .head .line{gap:6px;flex-wrap:wrap}
+}
+</style>
+</head>
+<body>
+<header><div class="top">
+<svg class="rose" viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor">
+<circle cx="24" cy="24" r="18"/><path d="M24 1L29 19L47 24L29 29L24 47L19 29L1 24L19 19Z" fill="#194846"/>
+<path d="M24 2V24L19 19ZM46 24H24L29 19ZM24 46V24L29 29ZM2 24H24L19 29Z" fill="currentColor"/></svg>
+<div><div class="eyebrow">United States · Research edition</div><h1>Deathcare atlas</h1></div>
+<span class="right small" id="vintage"></span><button id="coverage" disabled>Coverage</button>
+</div></header>
+<p id="loading" role="status">Opening the local network…</p>
+<main hidden>
+<nav id="modes" aria-label="Facility type"></nav>
+<form id="filters" role="search">
+<label>Search all selected records<input type="search" id="query" placeholder="Name, address, ZIP or ID"></label>
+<label>State or district<select id="state"><option value="">All areas</option></select></label>
+<label>County<select id="county"><option value="">All counties</option></select></label>
+<label>Evidence<select id="source"><option value="">All sources</option></select></label>
+<label>Geometry or review<select id="screen"><option value="">All records</option>
+<option value="footprint">Footprints</option><option value="point">Point only</option>
+<option value="unlocated">No coordinates</option><option value="review">Review flags</option>
+<option value="uncertain">Unresolved county</option>
+<option value="board">Homes · board lead</option><option value="epa">Homes · EPA lead</option>
+<option value="unlinked">Homes · neither lead</option>
+<option value="none">USGS · no outline</option><option value="one">USGS · one outline</option>
+<option value="multiple">USGS · several outlines</option><option value="gnis">USGS · GNIS mismatch</option>
+<option value="gaps">Home coverage gaps</option></select></label>
+<button id="clear" type="button">Clear filters</button>
+</form>
+<div class="layout">
+<section class="card sticky" id="panel">
+<div class="head"><h2 id="area"></h2><p class="sub" id="mapcount"></p></div>
+<div class="map">
+<canvas id="map" tabindex="0" aria-label="Observation map. Drag to move, use plus or minus to zoom, or use the record list to select a location."></canvas>
+<div class="maptools"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button>
+<button id="fit" aria-label="Fit selection">Fit</button></div>
+<div id="localTabs" class="tabs" hidden><button id="siteView">Site</button><button id="networkView">Nearby</button>
+<button id="circleView">Radius</button></div>
+<div id="tip" hidden></div>
+<div class="credit">© OpenStreetMap contributors · ODbL 1.0 · Census TIGER/Line 2023</div>
+</div>
+<div class="key" id="legend"></div>
+<section id="radiusPanel" hidden>
+<div class="line"><h3>Within</h3>
+<select id="miles" aria-label="Radius in miles"><option value="1">1 mile</option><option value="5" selected>5 miles</option>
+<option value="15">15 miles</option><option value="25">25 miles</option><option value="50">50 miles</option></select>
+<select id="role" aria-label="Nearby evidence type"><option value="">All evidence</option>
+<option value="funeral_home">Funeral homes</option><option value="cemetery">Cemeteries</option>
+<option value="crematorium">Crematories</option><option value="regulatory_lead">EPA leads</option></select></div>
+<p id="radiusCount"></p><p class="sub">Other markers with clear county assignments, including review flags and possible duplicates. The circle approximates straight-line distance.</p>
+<div id="radiusList"></div><button id="expand">More records</button>
+</section>
+<div class="context" id="controls"></div>
+</section>
+<section class="card" id="results">
+<div class="head"><h2 id="count" aria-live="polite"></h2><p class="sub">Select a record to inspect sources and nearby facilities.</p></div>
+<div id="list"></div>
+<div id="paging" class="line"><button id="previous">Previous</button><small id="pages"></small><button id="next">Next</button></div>
+</section>
+<section class="card" id="details" hidden>
+<div class="line head"><button id="back">← Back</button><button id="return" class="right">Results</button></div>
+<div class="detail" id="record"></div>
+</section>
+</div>
+</main>
+<footer><p id="limits"></p>
+<details><summary>Methods, source dates and attribution</summary>
+<p>County assignments use a single interior marker and full 2023 Census boundaries with a 0.0001° border screen. A polygon can cross county lines. County outlines are simplified for display. Alaska and Hawaii appear as insets in the national view.</p>
+<p>USGS outline checks use strict containment inside mapped cemetery footprints with clear county assignments. Boundary points and holes do not count. A GNIS mismatch means the point shares an identifier with a tested outline that does not contain it. Both observations remain available for review.</p>
+<p>Board leads cover Connecticut and Colorado business histories, including prior names and expired credentials. EPA leads can include unrelated activities. Links use shared normalized names or numbered addresses in the same city and state, or a point inside a mapped footprint. The address check abbreviates common street suffixes. Co-location and matching names require review.</p>
+<p>Distances use a spherical Earth between markers. Nearby choices exclude features flagged for animal terms, lifecycle changes, tagged membership in another feature or uncertain geography. Other records may still be stale, duplicated or inactive. No route or service claim follows from distance.</p>
+<p>CBP counts covered employer establishments in 2023 under NAICS 812210 and 812220. Missing county values are unknown. USGS points include historical sites. IRS figures apply to organizations. Board records show the source’s dated statements. The VA inventory covers early 2017, with row updates in 2019 and locator counts from 2022.</p>
+<p>Internal ODbL derivative · © OpenStreetMap contributors · https://www.openstreetmap.org/copyright · via Geofabrik. Government sources include USGS, Census, EPA, IRS, VA and state agencies. The data stay in this file.</p>
+<pre id="provenance"></pre>
+</details></footer>
+<dialog id="stats"><div class="line"><h2>Coverage by jurisdiction</h2><button class="right" id="close">Close</button></div>
+<p id="scope"></p><p id="uncovered"></p><p id="leads"></p><p id="usgs"></p>
+<details><summary>Unresolved county assignments by source</summary><div id="unresolved"></div></details>
+<p>Map columns count OpenStreetMap observations with a clear county assignment. Employer counts come from the Census. These units differ. A blank map area does not establish that a county lacks providers.</p>
+<div class="table"><table><thead><tr><th>State</th><th>Funeral homes</th><th>Cemeteries</th><th>Crematories</th><th>USGS points</th><th>Funeral employers</th></tr></thead>
+<tbody id="states"></tbody></table></div>
+<p><button id="gaps">Inspect counties with employers and no mapped home</button></p>
+</dialog>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const numbers=new Intl.NumberFormat("en-US");
+const fmt=n=>n==null?"Unknown":numbers.format(n);
+const distanceLabel=m=>m<1000?fmt(m)+" m":fmt(Math.round(m/100)/10)+" km";
+const acresLabel=n=>n<.001?"<0.001 ac":fmt(n)+" ac";
+const quantity=(n,word)=>fmt(n)+" "+word+(n===1?"":"s");
+function el(tag,text,cls){
+  const node=document.createElement(tag);
+  if(text!=null) node.textContent=text;
+  if(cls) node.className=cls;
+  return node;
+}
+const sources={osm:"OpenStreetMap",nsd:"USGS",location:"NY location",epa:"EPA lead",va:"VA inventory",
+  board:"State credential",corp:"NY corporation",org:"IRS organization"};
+const types={funeral_home:"Funeral homes",cemetery:"Cemeteries",crematorium:"Crematories",all:"All evidence",
+  funeral_hall:"Funeral halls",mortuary:"Mortuaries",regulatory_lead:"EPA facilities",credential:"Business credentials",
+  corporation:"NY corporations",nonprofit:"Nonprofits"};
+const labels={funeral_home:"Funeral home",cemetery:"Cemetery",crematorium:"Crematory",funeral_hall:"Funeral hall",
+  mortuary:"Mortuary",regulatory_lead:"Regulatory lead",credential:"Credential",corporation:"Corporation",nonprofit:"Nonprofit"};
+const reasons={gnis:"Shared GNIS number",inside:"Point within mapped outline",member:"Member of mapped feature",
+  registration:"NY registration reference",ny_candidate:"NY and USGS candidate",name_city:"Same normalized name and city",
+  street_city:"Same normalized address and city"};
+const palette={home:["Funeral service","#aa4123"],cemetery:["Mapped cemetery","#116952"],cremation:["Crematory","#723c82"],
+  public:["Agency point","#41678e"],other:["EPA lead","#886121"],selected:["Selected","#f8b323"]};
+const PAGE=36;
+let data, catalog, counties, outlines, stateControls={}, stateNames={}, gaps=[], activeForm="funeral_home";
+let selected=[], page=0, focus=null, historyStack=[], regionData={}, ticket=0, national=false, nearby=false;
+let radius=false, within=[], shown=0;
+const kind=r=>r[0].split(":",1)[0];
+const outlineFilters=new Set(["none","one","multiple","gnis"]);
+const leadFilters=new Set(["board","epa","unlinked"]);
+const title=r=>r[1]||"Unnamed "+labels[r[4][0]].toLowerCase();
+const region=r=>[counties[r[3]]?.name,r[2]].filter(Boolean).join(", ");
+const named=r=>r[4].map(t=>labels[t]).join(" · ");
+function color(r){
+  if(kind(r)==="epa") return "other";
+  if(kind(r)!=="osm") return "public";
+  if(r[4].includes("funeral_home")) return "home";
+  if(r[4].includes("crematorium")) return "cremation";
+  if(r[4].includes("cemetery")) return "cemetery";
+  return "home";
+}
+function fail(){
+  $("loading").hidden=false;
+  $("loading").textContent="Cannot read the atlas. Use a current browser with gzip decompression and verify this file against the saved digest.";
+  document.querySelector("main").hidden=true;
+}
+async function unpack(block){
+  const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(block):Uint8Array.from(atob(block),c=>c.charCodeAt(0));
+  const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).json();
+}
+function choices(select,items){
+  select.length=1;
+  for(const [value,label] of items)select.add(new Option(label,value));
+}
+function fillCounties(){
+  const state=$("state").value;
+  const pairs=Object.entries(counties).filter(([,r])=>!state||r.state===state)
+    .map(([fips,r])=>[fips,r.name+", "+r.state+" · "+fips]).sort((a,b)=>a[1].localeCompare(b[1]));
+  choices($("county"),pairs);
+}
+function mode(value){
+  activeForm=value;
+  for(const b of $("modes").querySelectorAll("button")) b.setAttribute("aria-pressed",String(b.value===value));
+  $("more").value=$("more").querySelector('option[value="'+value+'"]')?value:"";
+  $("more").classList.toggle("active",!!$("more").value);
+}
+function clearFilters(){
+  $("filters").reset();fillCounties();mode("all");
+}
+function resetView(){
+  ticket++;focus=null;historyStack=[];regionData={};nearby=false;radius=false;
+  $("results").hidden=false;$("details").hidden=true;
+}
+function filter(){
+  resetView();page=0;
+  const state=$("state").value, fips=$("county").value, source=$("source").value, screen=$("screen").value;
+  const q=$("query").value.trim().toLowerCase();
+  selected=[];gaps=[];
+  if(screen==="gaps"){
+    gaps=Object.values(counties).filter(c=>(!state||c.state===state)&&(!fips||c.county_fips===fips)&&
+      c.county_employers["812210"]>0&&!c.mapped.funeral_home&&
+      (!q||(c.name+" "+c.state+" "+c.county_fips).toLowerCase().includes(q)))
+      .sort((a,b)=>b.county_employers["812210"]-a.county_employers["812210"]);
+  }else{
+    for(let i=0;i<catalog.length;i++){
+      const r=catalog[i];
+      if((state&&r[2]!==state)||(fips&&r[3]!==fips)||(source&&kind(r)!==source)) continue;
+      if(activeForm!=="all"&&!r[4].includes(activeForm))continue;
+      if(screen==="footprint"&&r[6]==null||screen==="point"&&(!r[5]||r[6]!=null)||
+         screen==="unlocated"&&r[5]||screen==="review"&&!r[7].length)continue;
+      if(screen==="uncertain"&&(r[3]||!["osm","va","nsd","location","epa"].includes(kind(r))))continue;
+      if(outlineFilters.has(screen)&&(screen==="gnis"?!r[7].includes("gnis_outside"):r[11]!==screen))continue;
+      if(leadFilters.has(screen)&&(!r[12]||(screen==="unlinked"?r[12].length:!r[12].includes(screen))))continue;
+      if(q&&![r[1],r[0],r[8],r[9],r[10]].some(s=>s&&String(s).toLowerCase().includes(q)))continue;
+      selected.push(i);
+    }
+  }
+  $("source").disabled=screen==="gaps"||outlineFilters.has(screen)||leadFilters.has(screen);
+  $("query").placeholder=screen==="gaps"?"County, state or FIPS":"Name, address, ZIP or ID";
+  $("count").textContent=screen==="gaps"?quantity(gaps.length,"county gap"):quantity(selected.length,"record");
+  $("count").nextElementSibling.textContent=screen==="gaps"?"Ranked by 2023 funeral employer establishments. Select a county to inspect its evidence.":"Select a record to inspect sources and nearby facilities.";
+  renderList();fitMap();
+}
+function item(i,caption){
+  const r=catalog[i],button=el("button",null,"record");
+  const line=el("span",null,"pair");
+  const left=el("span",caption||sources[kind(r)]);
+  left.style.color=palette[color(r)][1];
+  line.append(left,el("span",r[6]==null?region(r):acresLabel(r[6])));
+  button.append(line,el("b",title(r)),el("small",[named(r),r[6]!=null?region(r):[r[9],r[8]].filter(Boolean).join(", "),r[7].length?"Review":""].filter(Boolean).join(" · ")));
+  button.onclick=()=>show(i);
+  return button;
+}
+function chooseCounty(code){
+  clearFilters();$("state").value=counties[code].state;fillCounties();$("county").value=code;filter();
+}
+function renderList(){
+  const box=$("list");box.replaceChildren();
+  const gapMode=$("screen").value==="gaps", total=gapMode?gaps.length:selected.length;
+  const first=page*PAGE, last=Math.min(total,first+PAGE);
+  if(!total)box.append(el("p","No matching records. Try clearing filters or choosing a wider area.","head"));
+  for(let j=first;j<last;j++){
+    if(!gapMode){box.append(item(selected[j]));continue}
+    const c=gaps[j], button=el("button",null,"record");
+    button.append(el("b",c.name+", "+c.state),el("small",fmt(c.county_employers["812210"])+" employers · "+fmt(c.points.nsd||0)+" USGS cemetery points"));
+    button.onclick=()=>chooseCounty(c.county_fips);box.append(button);
+  }
+  $("paging").hidden=total<=PAGE;
+  $("pages").textContent=fmt(first+1)+" – "+fmt(last)+" of "+fmt(total);
+  $("previous").disabled=!first;$("next").disabled=last===total;
+  $("results").scrollTop=0;
+}
+function controls(state,code){
+  const target=$("controls"), county=counties[code], stats=data.meta.summary;
+  const counts=county?.county_employers||stateControls[state];
+  target.replaceChildren();
+  if(counts){
+    target.append(el("div","2023 employers · "+(county?.name||state),"eyebrow"));
+    const line=el("p");
+    line.append(el("strong",fmt(counts["812210"]))," funeral services   ·   ",
+      el("strong",fmt(counts["812220"]))," cemeteries and crematories");
+    target.append(line,el("p","Establishments in the reporting area, independent of the selected records.","sub"));
+    if(county){
+      const mapped=county.mapped, names=county.named_map_roles, hits=county.usgs_outlines;
+      target.append(el("p",fmt(mapped.funeral_home||0)+" mapped home records ("+fmt(names.funeral_home||0)+
+        " named) · "+fmt(mapped.cemetery||0)+" mapped cemetery records · "+fmt(mapped.crematorium||0)+" mapped crematories"));
+      target.append(el("p","USGS points in this county · "+fmt(hits.one||0)+" inside one cemetery outline, "+
+        fmt(hits.multiple||0)+" in several and "+fmt(hits.none||0)+" without a containment link.","sub"));
+    }
+  }else{
+    target.append(el("div","National map coverage","eyebrow"));
+    const line=el("p");
+    line.append(el("strong",fmt(stats.states_with_homes))," of 51 jurisdictions with mapped homes   ·   ",
+      el("strong",fmt(stats.counties_with_cemeteries))," counties with mapped cemeteries");
+    target.append(line,el("p","Coverage uses OpenStreetMap markers with clear county assignments. Open Coverage for gaps.","sub"));
+  }
+}
+function facts(target,fields){
+  const list=el("dl");
+  for(const [key,value] of fields){
+    if(value==null||value==="")continue;
+    list.append(el("dt",key),el("dd",value));
+  }
+  if(list.childElementCount)target.append(list);
+}
+function info(row,i){
+  const target=$("record"), r=catalog[i], f=row.fields||{};
+  target.replaceChildren();
+  const tags=el("div",null,"tags");
+  tags.append(el("span",sources[kind(r)],"pill"));
+  for(const tag of r[7])tags.append(el("span",tag.replaceAll("_"," "),"pill warn"));
+  target.append(tags,el("h2",title(r)),el("p",named(r)+" · "+region(r)));
+  const location=[row.address,row.city||row.town||row.filing_city,row.zip||f["addr:postcode"]].filter(Boolean).join(", ");
+  if(location)target.append(el("p",location,"sub"));
+  if(row.lat_lon){
+    const box=el("div",null,"facts");
+    const left=el("div"),right=el("div");
+    left.append(el("b",row.acres==null?"Unknown":acresLabel(row.acres)),
+      el("small",row.acres==null?"Mapped area":f.building&&f.building!=="no"?"Building outline":"Mapped outline"));
+    right.append(el("b",row.county_fips||"Unknown"),el("small","County FIPS"));
+    box.append(left,right);target.append(box);
+  }
+  if(row.kind==="osm"&&row.acres!=null){
+    target.append(el("p","Acreage measures the mapped outline, including any islands and subtracting holes. It cannot establish parcel size or remaining space.","sub"));
+  }
+  if(row.gnis_outside){
+    target.append(el("p","Shared GNIS number, but the USGS point is not strictly inside these cemetery outlines. Check the source positions and dates.","sub"));
+    target.append(el("p",row.gnis_outside.join(", ")));
+  }
+  if(row.agency_leads){
+    const agencies=row.agency_leads.map(k=>sources[k]).join(" and ");
+    target.append(el("p",(agencies?"Potential links · "+agencies:"No linked board or EPA evidence in this snapshot")+
+      ". Board coverage is limited to CT and CO. Operating status requires independent review.","sub"));
+  }
+  facts(target,[["Observation",row.id],["Coordinates",row.lat_lon?.map(n=>n.toFixed(6)).join(", ")],
+    ["Geography",row.geography?.replaceAll("_"," ")],["County candidates",row.possible_counties?.join(", ")],
+    ["State source",row.state_basis],["State tag",f["addr:state"]],
+    ["Geometry",row.geometry?.replaceAll("_"," ")],["Map revision",row.edited?.slice(0,10)],
+    ["Outline parts",row.dimensions?.parts],["Interior holes",row.dimensions?.holes],
+    ["Acres excluded",row.dimensions?fmt(row.dimensions.excluded_acres):null],
+    ["Outer perimeter",row.dimensions?fmt(row.dimensions.outer_metres)+" m":null],
+    ["Version",row.version],["Map tags",row.evidence&&Object.entries(row.evidence).map(([k,v])=>k+"="+v).join(", ")],
+    ["GNIS",row.gnis||f["gnis:feature_id"]],["Inside outlines",row.outline_matches],["Permanent ID",row.permanent_id],
+    ["Same ID rows",row.permanent_id_count],["Point type",row.location_type],
+    ["Source load",row.loaded_ms?new Date(row.loaded_ms).toISOString().slice(0,10):null],
+    ["Brand",f.brand],["Operator type",f["operator:type"]],["Building",f.building],["Access",f.access],
+    ["Wheelchair",f.wheelchair],["Religion",f.religion],["Denomination",f.denomination],
+    ["Start tag",f.start_date],["End tag",f.end_date],["SWIS",row.swis],["Parcel",row.parcel],
+    ["Registration",row.corporation],["Registry ID",row.registry],["Air permit types",row.air_permit_types],
+    ["Accuracy (m)",row.accuracy_m],["Coordinate method",row.method],["Status",row.status],
+    ["Crematory field",row.crematory],["Mausoleum field",row.mausoleum],["Successor",row.successor],
+    ["Historical space",row.historical_space],["VA period",row.period],["VA update",row.inventory_updated],
+    ["Locator match",row.match],["Archive records",row.locator?.records],["Locator update",row.locator_updated],
+    ["Credential class",row.license_class],["Number",row.code],["As of",row.as_of],["Tax period",row.tax_period]]);
+  if(row.kind==="va")target.append(el("p","Historical VA labels only. Archive records do not measure annual interments.","sub"));
+  if(row.kind==="epa")target.append(el("p","Regulatory lead. Program IDs alone cannot establish equipment or activity.","sub"));
+  if(row.kind==="org")target.append(el("p","Financial amounts belong to the filing organization. Reported zeros and unknowns differ.","sub"));
+  for(const [key,group] of [["Programs",row.programs],["Industry codes",row.classification],["Reported dollars",row.usd]]){
+    if(!group)continue;
+    target.append(el("h3",key));
+    facts(target,Object.entries(group).map(([k,v])=>[k.replaceAll("_"," "),key==="Reported dollars"?fmt(v):v]));
+  }
+  for(const v of row.versions||[]){
+    target.append(el("h3",v.name));
+    facts(target,[["Status",v.status],["Business as",v.dba],["Address",v.address],["City",v.city],
+      ["Issued",v.issued],["Renewed",v.renewed],["Effective",v.effective],["Expires",v.expires],
+      ["Review",v.flags.join(", ")]]);
+  }
+  if(row.links?.length){
+    target.append(el("h3","Related observations · "+row.links.length),
+      el("p","Each reason is evidence to review. Records remain separate.","sub"));
+    for(const [j,why] of row.links)target.append(item(j,why.map(k=>reasons[k]).join(" · ")));
+  }
+  if(row.nearest){
+    target.append(el("h3","Nearby mapped facilities"),
+      el("p","Straight-line marker distances can cross state lines. Sites may overlap or be inactive.","sub"));
+    for(const role of data.meta.targets){
+      const link=row.nearest[role];
+      if(!link)continue;
+      const [j,metres]=link;
+      target.append(item(j,labels[role]+" · "+distanceLabel(metres)));
+    }
+  }
+  if(row.county_fips){
+    const b=el("button","Browse "+counties[row.county_fips].name);
+    b.onclick=()=>chooseCounty(row.county_fips);target.append(b);
+  }
+  const raw=el("details");
+  raw.append(el("summary","Source fields and revision"),el("pre",JSON.stringify(row,(k,v)=>k==="polygons"?undefined:v,2)));
+  target.append(raw);
+}
+async function show(i,push=true){
+  if(focus===i&&push)return;
+  if(push&&focus!=null) historyStack.push(focus);
+  const request=++ticket;
+  const state=catalog[i][2];
+  focus=i;nearby=false;radius=false;$("details").hidden=false;$("results").hidden=true;
+  $("record").replaceChildren(el("p","Opening record…"));
+  try{
+    let region=regionData;
+    if(!region[i])region=await unpack(data.areas[state]);
+    if(request!==ticket)return;
+    regionData=region;
+    if(regionData[i].id!==catalog[i][0])throw Error("Wrong record");
+    info(regionData[i],i);$("details").scrollTop=0;fitMap();
+    if(innerWidth<=790)$("panel").scrollIntoView({block:"start"});
+  }catch{fail()}
+}
+const canvas=$("map"),ctx=canvas.getContext("2d");
+let width=0,height=0,zoom=1,baseScale=1,dx=0,dy=0,cx=0,cy=0,lat=0,lon=0,local=false;
+let paths=[], dots=[], visible=[], raf=0, projectionKey=null,drag=null;
+function project(x,y,state){
+  if(!national){
+    const delta=(x-lon+540)%360-180;
+    return [delta*Math.cos(lat*Math.PI/180),lat-y];
+  }
+  if(state==="AK")return [-17+((x+152+540)%360-180)*.157,14.8+(64-y)*.33];
+  if(state==="HI")return [-9+(x+157)*.69,15.3+(20.8-y)*.72];
+  const rad=Math.PI/180, n=.602837, rho=Math.sqrt(1.34918-2*n*Math.sin(y*rad))/n;
+  const theta=n*(x+96)*rad;
+  return [rho*Math.sin(theta)/rad,(rho*Math.cos(theta)-1.293)/rad];
+}
+function screen(p){
+  const scale=baseScale*zoom;
+  return [(p[0]-cx)*scale+width/2+dx,(p[1]-cy)*scale+height/2+dy];
+}
+function canvasSize(){
+  width=canvas.clientWidth;height=canvas.clientHeight;
+  const dpr=Math.min(2,devicePixelRatio||1);
+  canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+function preparePaths(state,code){
+  const key=[national,state,code,local?lat:0,local?lon:0].join(",");
+  if(projectionKey===key)return;
+  projectionKey=key;paths=[];
+  for(const [fips,lines] of Object.entries(outlines)){
+    const area=counties[fips].state;
+    if(!local&&((code&&fips!==code)||(state&&area!==state)))continue;
+    const path=new Path2D(),bounds=[Infinity,Infinity,-Infinity,-Infinity];
+    for(const line of lines){
+      for(let i=0;i<line.length;i+=2){
+        const [x,y]=project(line[i]/1000,line[i+1]/1000,area);
+        if(i===0)path.moveTo(x,y);else path.lineTo(x,y);
+        bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
+        bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
+      }
+      path.closePath();
+    }
+    paths.push([fips,path,bounds]);
+  }
+}
+function radiusEntries(){
+  const lat0=lat*Math.PI/180,k=data.meta.sphere_metres,limit=Number($("miles").value)*data.meta.mile_metres/k;
+  const role=$("role").value;
+  within=[];shown=0;
+  let borders=0;
+  for(let i=0;i<catalog.length;i++){
+    const r=catalog[i];
+    if(i===focus||!r[3]||!r[5]||(role&&!r[4].includes(role)))continue;
+    const y=r[5][0]*Math.PI/180;
+    if(Math.abs(y-lat0)>limit)continue;
+    const a=Math.sin((y-lat0)/2)**2+Math.cos(y)*Math.cos(lat0)*Math.sin((r[5][1]-lon)*Math.PI/360)**2;
+    const angle=2*Math.asin(Math.sqrt(Math.min(1,a)));
+    if(angle>limit)continue;
+    within.push([Math.round(angle*k),i]);
+    if(r[2]!==catalog[focus][2])borders++;
+  }
+  within.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  $("radiusCount").textContent=quantity(within.length,"record")+" · "+fmt(borders)+" across state lines";
+  $("radiusList").replaceChildren();$("radiusList").scrollTop=0;
+  moreNearby();
+  return limit*180/Math.PI;
+}
+function moreNearby(){
+  const end=Math.min(shown+20,within.length);
+  for(;shown<end;shown++){
+    const [m,i]=within[shown];
+    $("radiusList").append(item(i,distanceLabel(m)+" · "+sources[kind(catalog[i])]));
+  }
+  $("expand").hidden=shown===within.length;
+}
+function fitMap(){
+  canvasSize();
+  zoom=1;dx=0;dy=0;
+  const active=focus==null?null:catalog[focus];
+  let state=active?active[2]:$("state").value, code=active?active[3]:$("county").value;
+  if(code)state=counties[code].state;
+  const areaName=code?counties[code].name+", "+state:state||"United States";
+  $("area").textContent=active?title(active):areaName;
+  controls(state,code);
+  local=!!active?.[5];national=!local&&(!state||state==="Unassigned");
+  $("localTabs").hidden=!local||!active[3];
+  $("networkView").disabled=!regionData[focus]?.nearest;
+  $("siteView").setAttribute("aria-pressed",String(!nearby&&!radius));
+  $("networkView").setAttribute("aria-pressed",String(nearby));
+  $("circleView").setAttribute("aria-pressed",String(radius));
+  $("radiusPanel").hidden=!radius;
+  $("controls").hidden=radius;
+  if(local)[lat,lon]=active[5];
+  else if(!national){
+    const first=outlines[code||stateNames[state][0]][0];
+    lon=first[0]/1000;lat=first[1]/1000;
+  }
+  preparePaths(national?"":state,code);
+  let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+  if(local){
+    const extent=radius?radiusEntries():active[6]!=null?.0015:.006;
+    l=t=-extent;r=b=extent;
+    if(!radius)for(const poly of regionData[focus]?.polygons||[])for(const [x,y] of poly[0]){
+      const [u,v]=project(x,y,state);l=Math.min(l,u);r=Math.max(r,u);t=Math.min(t,v);b=Math.max(b,v);
+    }
+    if(nearby)for(const [j] of Object.values(regionData[focus].nearest)){
+      const [y,x]=catalog[j][5],[u,v]=project(x,y);
+      l=Math.min(l,u);r=Math.max(r,u);t=Math.min(t,v);b=Math.max(b,v);
+    }
+  }else{
+    for(const [,,box] of paths){
+      l=Math.min(l,box[0]);r=Math.max(r,box[2]);t=Math.min(t,box[1]);b=Math.max(b,box[3]);
+    }
+  }
+  cx=(l+r)/2;cy=(t+b)/2;
+  const padding=local?(nearby?120:94):48;
+  baseScale=Math.min((width-padding)/Math.max(.0001,r-l),(height-padding)/Math.max(.0001,b-t));
+  dots=[];
+  const add=i=>{
+    const row=catalog[i],p=row[5];if(!p)return;
+    const [x,y]=project(p[1],p[0],row[2]);
+    dots.push([x,y,i,color(row)]);
+  };
+  if(radius){
+    add(focus);for(const [,i] of within)add(i);
+  }else if(local){
+    for(let i=0;i<catalog.length;i++)add(i);
+  }else if(!active)for(const i of selected)add(i);
+  $("mapcount").textContent=local?areaName+" · Nearby records across all sources":active?"No source coordinates. Showing reporting geography.":
+    $("screen").value==="gaps"?"Highlighted counties have employers and no mapped home.":quantity(dots.length,"marker")+" · "+quantity(selected.length-dots.length,"record")+" without coordinates";
+  paint();
+}
+function footprint(row,chosen){
+  if(!row?.polygons)return;
+  ctx.fillStyle=chosen?"#ffc44777":"#54a6954d";
+  ctx.strokeStyle=chosen?"#92531a":"#18715f";ctx.lineWidth=chosen?2:1.15;
+  for(const polygon of row.polygons){
+    ctx.beginPath();
+    for(const ring of polygon){
+      for(let i=0;i<ring.length;i++){
+        const [x,y]=screen(project(...ring[i],row.state));
+        if(!i)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+      }
+      ctx.closePath();
+    }
+    ctx.fill("evenodd");ctx.stroke();
+  }
+}
+function connections(){
+  const [y,x]=catalog[focus][5],a=screen(project(x,y));
+  const links=regionData[focus].nearest;
+  const placed=[];
+  for(const role of data.meta.targets){
+    if(!links[role])continue;
+    const [j,m]=links[role],r=catalog[j],b=screen(project(r[5][1],r[5][0]));
+    const tone=palette[color(r)][1];
+    ctx.save();
+    ctx.strokeStyle=tone;ctx.lineWidth=2;ctx.setLineDash([5,4]);
+    ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke();
+    ctx.setLineDash([]);ctx.fillStyle=tone;
+    ctx.beginPath();ctx.arc(...b,6,0,Math.PI*2);ctx.fill();ctx.strokeStyle="#fffef9";ctx.stroke();
+    if(b[0]>=0&&b[0]<width&&b[1]>=0&&b[1]<height){
+      const label=labels[role]+" · "+distanceLabel(m);
+      ctx.font="600 12px system-ui";
+      const size=ctx.measureText(label).width+14;
+      const left=Math.max(4,Math.min(b[0]-size/2,width-size-4));
+      let top=Math.max(50,Math.min(height-47,b[1]-36));
+      for(const other of placed)if(Math.abs(other[1]-top)<24&&Math.abs(other[0]-left)<size)top=other[1]+26;
+      if(top>height-43)top=Math.max(50,Math.min(...placed.map(p=>p[1]))-26);
+      placed.push([left,top]);ctx.fillStyle="#fffef9f5";ctx.strokeStyle=tone;ctx.lineWidth=1;
+      ctx.fillRect(left,top,size,22);ctx.strokeRect(left,top,size,22);
+      ctx.fillStyle=tone;ctx.fillText(label,left+7,top+15);
+    }
+    ctx.restore();
+  }
+}
+function paint(){
+  ctx.clearRect(0,0,width,height);visible=[];
+  const scale=baseScale*zoom;
+  ctx.save();ctx.translate(width/2+dx,height/2+dy);ctx.scale(scale,scale);ctx.translate(-cx,-cy);
+  ctx.lineWidth=(national?.55:1.2)/scale;ctx.strokeStyle=national?"#d1dad3":"#a4b9ad";
+  const gapCodes=new Set(gaps.map(r=>r.county_fips));
+  for(const [fips,path,box] of paths){
+    if((box[2]-cx)*scale+width/2+dx<0||(box[0]-cx)*scale+dx>width/2||
+       (box[3]-cy)*scale+height/2+dy<0||(box[1]-cy)*scale+dy>height/2)continue;
+    ctx.fillStyle=gapCodes.has(fips)?"#e8a05f":"#fffdf5";
+    ctx.fill(path,"evenodd");ctx.stroke(path);
+  }
+  ctx.restore();
+  if(radius){
+    const degrees=Number($("miles").value)*data.meta.mile_metres/data.meta.sphere_metres*180/Math.PI;
+    ctx.save();ctx.strokeStyle="#176457";ctx.fillStyle="#86c1aa20";ctx.lineWidth=1.5;
+    ctx.setLineDash([6,3]);ctx.beginPath();ctx.arc(...screen([0,0]),degrees*scale,0,Math.PI*2);
+    ctx.fill();ctx.stroke();ctx.restore();
+  }
+  if(national&&zoom===1){
+    ctx.font="11px system-ui";ctx.fillStyle="#546e70";
+    for(const [name,x,y] of [["AK",-21,18],["HI",-10,18]])ctx.fillText(name,...screen([x,y]));
+  }
+  const colors=new Set();
+  for(const [u,v,i,key] of dots){
+    const x=(u-cx)*scale+width/2+dx,y=(v-cy)*scale+height/2+dy;
+    if(x<-12||x>width+12||y<-12||y>height+12)continue;
+    visible.push([x,y,i,key]);colors.add(key);
+  }
+  if(local){
+    for(const [,,i] of visible)if(i!==focus)footprint(regionData[i],false);
+    footprint(regionData[focus],true);
+    colors.add("selected");
+  }
+  const dotSize=visible.length>10000?1:visible.length>1200?1.6:visible.length>200?2.6:4.8;
+  ctx.globalAlpha=nearby?.38:visible.length>10000?.55:visible.length>1000?.8:1;
+  for(const key of ["public","cemetery","other","home","cremation"]){
+    if(!colors.has(key))continue;
+    ctx.fillStyle=palette[key][1];
+    for(const [x,y,i,k] of visible){
+      if(key!==k||i===focus)continue;
+      if(dotSize===1)ctx.fillRect(x-.58,y-.58,1.16,1.16);
+      else{ctx.beginPath();ctx.arc(x,y,dotSize,0,Math.PI*2);ctx.fill()}
+    }
+  }
+  ctx.globalAlpha=1;
+  if(local){
+    if(nearby)connections();
+    const [y,x]=catalog[focus][5],p=screen(project(x,y,catalog[focus][2]));
+    ctx.strokeStyle="#53350f";ctx.fillStyle=palette.selected[1];ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(...p,7,0,Math.PI*2);ctx.fill();ctx.stroke();
+    $("mapcount").textContent=region(catalog[focus])+" · "+(radius?$("miles").value+" mi radius":nearby?"Straight-line distances between markers":
+      quantity(visible.length,"visible record")+" across all sources");
+  }
+  if(!national){
+    const km=90*111.195/scale, unit=10**Math.floor(Math.log10(km));
+    const step=unit*(km/unit>=5?5:km/unit>=2?2:1);
+    const len=step*scale/111.195;
+    ctx.fillStyle="#18373b";ctx.fillRect(13,height-24,len,2);ctx.font="11px system-ui";
+    ctx.fillText("≈ "+(step<1?fmt(step*1000)+" m":fmt(step)+" km"),13,height-29);
+  }
+  const legend=$("legend");legend.replaceChildren();
+  for(const key of colors){
+    const [name,shade]=palette[key],part=el("span"),dot=el("i",null,"dot");
+    dot.style.background=shade;part.append(dot,name);legend.append(part);
+  }
+  if(!colors.size)legend.append(el("span",gaps.length?"Coverage gaps in amber":"No mapped markers in view."));
+}
+function schedulePaint(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;paint()})}
+function zoomMap(factor,x=width/2,y=height/2){
+  const level=Math.min(4000,Math.max(local?.025:1,zoom*factor));
+  const ratio=level/zoom;
+  dx=(dx-x+width/2)*ratio+x-width/2;dy=(dy-y+height/2)*ratio+y-height/2;
+  zoom=level;schedulePaint();
+}
+function hit(x,y){
+  let best=100,record=null;
+  for(const [px,py,i] of visible){
+    const distance=(px-x)**2+(py-y)**2;
+    if(distance<best){best=distance;record=i}
+  }
+  return record;
+}
+function pointAt(e){
+  const rect=canvas.getBoundingClientRect();
+  return [e.clientX-rect.left,e.clientY-rect.top];
+}
+canvas.onpointerdown=e=>{
+  canvas.setPointerCapture(e.pointerId);
+  drag={x:e.clientX,y:e.clientY,dx,dy,moved:false};$("tip").hidden=true;
+};
+canvas.onpointermove=e=>{
+  if(drag){
+    const x=e.clientX-drag.x,y=e.clientY-drag.y;
+    if(Math.hypot(x,y)>4)drag.moved=true;
+    if(drag.moved){dx=drag.dx+x;dy=drag.dy+y;schedulePaint()}
+    return;
+  }
+  const [x,y]=pointAt(e),i=hit(x,y),tip=$("tip");
+  tip.hidden=i==null;if(i==null)return;
+  tip.textContent=title(catalog[i])+" · "+sources[kind(catalog[i])];
+  tip.style.left=Math.max(4,Math.min(width-tip.offsetWidth-5,x+10))+"px";
+  tip.style.top=Math.max(4,y-tip.offsetHeight-8)+"px";
+};
+canvas.onpointerleave=()=>{$("tip").hidden=true};
+canvas.onpointercancel=()=>{drag=null};
+canvas.onpointerup=e=>{
+  if(drag&&!drag.moved){
+    const i=hit(...pointAt(e));if(i!=null)show(i);
+  }
+  drag=null;
+};
+canvas.onkeydown=e=>{
+  if(e.key==="+"||e.key==="=")zoomMap(1.6);
+  if(e.key==="-")zoomMap(1/1.6);
+  if(e.key==="0")fitMap();
+};
+canvas.addEventListener("wheel",e=>{
+  if(!e.ctrlKey&&document.activeElement!==canvas)return;
+  e.preventDefault();zoomMap(e.deltaY>0?.8:1.25,...pointAt(e));
+},{passive:false});
+function start(){
+  const summary=data.meta.summary;
+  for(const [code,c] of Object.entries(counties)){
+    stateControls[c.state]=c.state_employers;
+    (stateNames[c.state]??=[]).push(code);
+  }
+  const states=Object.keys(stateNames).sort();
+  choices($("state"),[...states,"Unassigned"].map(s=>[s,s]));
+  choices($("source"),Object.entries(sources));fillCounties();
+  $("vintage").textContent="Map snapshot · "+data.meta.provenance.map_source.replicated.slice(0,10);
+  $("limits").textContent=data.meta.limitations;
+  $("provenance").textContent=JSON.stringify({rights:data.meta.rights,...data.meta.provenance},null,2);
+  $("scope").textContent=fmt(summary.observations)+" observations · "+fmt(summary.links.pairs)+
+    " evidence pairs · "+fmt(summary.proximity_edges)+" nearest-neighbor links. "+
+    fmt(summary.named_roles.funeral_home||0)+" mapped funeral-home observations have a name and a clear county assignment.";
+  $("uncovered").textContent=fmt(summary.positive_cbp_no_mapped_home)+
+    " counties report funeral-service employers without a mapped home. "+
+    fmt(summary.sources.osm-(summary.geography.interior||0))+" map features lack a clear US county assignment.";
+  const leads=summary.mapped_home_leads;
+  $("leads").textContent="Across the full map extract, "+fmt(leads.board||0)+" funeral-home records have a possible CT or CO board link, "+
+    fmt(leads.epa||0)+" have an EPA lead and "+fmt(leads.none||0)+" have neither. These links do not establish licensure.";
+  const evidence=summary.usgs_cemetery_outlines;
+  $("usgs").textContent="USGS cemetery points · "+fmt(evidence.one||0)+" inside one mapped cemetery outline, "+
+    fmt(evidence.multiple||0)+" inside several and "+fmt(evidence.none||0)+" without a containment link. "+
+    fmt(evidence.gnis_match||0)+" share a GNIS identifier with a map feature. "+
+    fmt(evidence.gnis_outside||0)+" fall outside or on the edge of at least one tested cemetery outline with that identifier.";
+  for(const [source,counts] of Object.entries(summary.geography_by_source)){
+    const issues=Object.entries(counts).filter(([k])=>k!=="interior");
+    $("unresolved").append(el("p",sources[source]+" · "+
+      (issues.map(([k,v])=>fmt(v)+" "+k.replaceAll("_"," ")).join(", ")||"All assigned")));
+  }
+  for(const state of states){
+    const tr=$("states").insertRow(),b=el("button",state),counts=summary.states[state];
+    b.onclick=()=>{$("stats").close();clearFilters();$("state").value=state;fillCounties();filter()};
+    tr.insertCell().append(b);
+    for(const n of [counts.funeral_home||0,counts.cemetery||0,counts.crematorium||0,counts.nsd||0,stateControls[state]["812210"]])
+      tr.insertCell().textContent=fmt(n);
+  }
+  const totals={all:catalog.length};
+  for(const r of catalog)for(const k of r[4])totals[k]=(totals[k]||0)+1;
+  for(const name of ["funeral_home","cemetery","crematorium","all"]){
+    const b=el("button",types[name]);b.value=name;b.append(el("span",fmt(totals[name]||0)));
+    b.onclick=()=>{mode(name);$("source").value="";$("screen").value="";filter()};
+    $("modes").append(b);
+  }
+  const more=el("select");more.id="more";more.setAttribute("aria-label","More record types");
+  more.add(new Option("More types",""));
+  for(const name of Object.keys(types).slice(4))more.add(new Option(types[name]+" · "+fmt(totals[name]||0),name));
+  $("modes").append(more);
+  more.onchange=()=>{mode(more.value||"all");$("source").value="";$("screen").value="";filter()};
+  $("filters").onsubmit=e=>e.preventDefault();
+  $("state").onchange=()=>{fillCounties();filter()};
+  $("county").onchange=()=>{
+    const code=$("county").value;
+    if(code&&!$("state").value){$("state").value=counties[code].state;fillCounties();$("county").value=code}
+    filter();
+  };
+  $("source").onchange=()=>{mode("all");filter()};
+  $("screen").onchange=()=>{
+    const selected=$("screen").value;
+    if(selected==="gaps"){mode("all");$("source").value=""}
+    if(outlineFilters.has(selected)){mode("cemetery");$("source").value="nsd"}
+    if(leadFilters.has(selected)){mode("funeral_home");$("source").value="osm"}
+    if(selected==="uncertain"){mode("all");$("source").value="";$("county").value=""}
+    filter();
+  };
+  let frame=0;
+  $("query").oninput=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(filter)};
+  $("clear").onclick=()=>{clearFilters();filter();$("query").focus()};
+  $("previous").onclick=()=>{page--;renderList()};
+  $("next").onclick=()=>{page++;renderList()};
+  $("plus").onclick=()=>zoomMap(1.7);$("minus").onclick=()=>zoomMap(1/1.7);
+  $("fit").onclick=fitMap;
+  $("siteView").onclick=()=>{nearby=false;radius=false;fitMap()};
+  $("networkView").onclick=()=>{nearby=true;radius=false;fitMap()};
+  $("circleView").onclick=()=>{nearby=false;radius=true;fitMap()};
+  $("miles").onchange=fitMap;$("role").onchange=fitMap;$("expand").onclick=moreNearby;
+  $("return").onclick=()=>{resetView();fitMap()};
+  $("back").onclick=()=>{if(historyStack.length)show(historyStack.pop(),false);else $("return").click()};
+  $("coverage").onclick=()=>$("stats").showModal();
+  $("close").onclick=()=>$("stats").close();
+  $("gaps").onclick=()=>{$("stats").close();clearFilters();$("screen").value="gaps";filter()};
+  $("loading").hidden=true;
+  document.querySelector("main").hidden=false;
+  mode("funeral_home");filter();$("coverage").disabled=false;
+  window.addEventListener("resize",()=>{if(canvas.clientWidth!==width||canvas.clientHeight!==height)fitMap()});
+}
+async function boot(){
+  data=JSON.parse($("data").textContent);
+  [catalog,counties,outlines]=await Promise.all([data.catalog,data.counties,data.outlines].map(unpack));
+  if(catalog.length!==data.meta.summary.observations||Object.keys(counties).length!==3144)throw Error("Incomplete archive");
+  start();
+}
+boot().catch(fail);
+</script>
+</body>
+</html>

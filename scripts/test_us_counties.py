@@ -20,6 +20,21 @@ def square(lo, hi):
 
 
 class GeographyTests(unittest.TestCase):
+    def test_state_inference_is_explicit_and_requires_unique_interior(self):
+        shapes = [("01001", "A", (0, 0, 2, 2), [square(0, 2)]),
+                  ("01003", "B", (1, 1, 3, 3), [square(1, 3)])]
+        rows = [dict(state=None, id=str(i), lat_lon=p) for i, p in
+                enumerate([(0.5, 0.5), (0, 0), (1.5, 1.5), (4, 4), None, (0.5, 0.5)])]
+        rows[-1]["state"] = "NY"
+        default = rows[0].copy()
+        geo.locate([default], shapes)
+        self.assertEqual((default["state"], default["geography"]), (None, "state_conflict"))
+        geo.locate(rows, shapes, infer_missing_state=True)
+        self.assertEqual([r["state"] for r in rows], ["AL", None, None, None, None, "NY"])
+        self.assertEqual([r["county_fips"] for r in rows], ["01001"] + [None] * 5)
+        self.assertEqual([r["geography"] for r in rows],
+                         ["interior", "boundary", "overlap", "outside", "unlocated", "state_conflict"])
+
     def test_outline_only(self):
         self.assertEqual(geo.outline(square(0, 1)), [0,0, 0,1000, 1000,1000, 1000,0, 0,0])
         self.assertEqual(geo.outline(square(0, 0.001)), [])
