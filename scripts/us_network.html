@@ -301,6 +301,7 @@ function clearFilters(){
 }
 function resetView(){
   ticket++;focus=null;historyStack=[];regionData={};nearby=false;radius=false;
+  $("role").value="";$("miles").value="5";
   $("results").hidden=false;$("details").hidden=true;
 }
 function filter(){
@@ -330,7 +331,7 @@ function filter(){
   $("source").disabled=screen==="gaps"||outlineFilters.has(screen)||leadFilters.has(screen);
   $("query").placeholder=screen==="gaps"?"County, state or FIPS":"Name, address, ZIP or ID";
   $("count").textContent=screen==="gaps"?quantity(gaps.length,"county gap"):quantity(selected.length,"record");
-  $("count").nextElementSibling.textContent=screen==="gaps"?"Ranked by 2023 funeral employer establishments. Select a county to inspect its evidence.":"Select a record to inspect sources and nearby facilities.";
+  $("count").nextElementSibling.textContent=screen==="gaps"?"Ranked by 2023 funeral employer establishments. Select a county to inspect its evidence.":"Multiple records may describe one site. Select a record to explore its sources and neighbors.";
   renderList();fitMap();
 }
 function item(i,caption){
@@ -854,6 +855,7 @@ function start(){
   $("source").onchange=()=>{mode("all");filter()};
   $("screen").onchange=()=>{
     const selected=$("screen").value;
+    if($("source").disabled){mode("all");$("source").value=""}
     if(selected==="gaps"){mode("all");$("source").value=""}
     if(outlineFilters.has(selected)){mode("cemetery");$("source").value="nsd"}
     if(leadFilters.has(selected)){mode("funeral_home");$("source").value="osm"}

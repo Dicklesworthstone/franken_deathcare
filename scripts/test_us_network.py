@@ -259,6 +259,8 @@ def browser_check(folder, counts, radius_count):
                 page.select_option("#screen", screen)
                 expected = counts["mapped_home_leads"].get(key, 0)
                 yield "home leads " + screen, page.locator("#count").inner_text().split()[0], f"{expected:,}"
+            page.select_option("#screen", "")
+            yield "remove lead filter", page.locator("#count").inner_text().split()[0], f'{counts["observations"]:,}'
             page.click("#clear")
             page.fill("#query", "location:1")
             page.select_option("#source", "location")
@@ -266,6 +268,8 @@ def browser_check(folder, counts, radius_count):
             page.locator("#record h2").wait_for()
             yield "parcel", "44.3-1-1" in page.locator("#record").inner_text(), True
             page.click("#circleView")
+            yield "reset previous radius filter", page.locator("#role").input_value(), ""
+            yield "reset previous distance", page.locator("#miles").input_value(), "5"
             page.select_option("#miles", "5")
             yield "CLI and browser radius", page.locator("#radiusCount").inner_text().split()[0], f"{radius_count:,}"
             page.click("#return")
