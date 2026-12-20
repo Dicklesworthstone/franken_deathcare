@@ -135,14 +135,20 @@ impl Fixture {
             (CellId::Case, CellMacKey::from_bytes([0x72; 32]))])
     }
 
-    fn command(&self, from: usize, to: usize, extra: &[&str]) -> Command {
+    fn plain_command(&self, from: usize, to: usize, extra: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fdcare"));
         command.env_clear().current_dir(&self.root)
             .args(["demand", "revisions", "--from", &self.ids[from].to_string(), "--to", &self.ids[to].to_string()])
-            .args(extra).arg("--json")
+            .args(extra)
             .env("FDCARE_WORLD", WORLD).env("FDCARE_WORLD_CATALOG", self.root.join("worlds.toml"))
             .env("FDCARE_STORE_ROOT", self.root.join("ledger")).env("FDCARE_STORE_KEYS", self.root.join("keys.toml"))
             .env("FDCARE_TENANT", TENANT).env("SOURCE_DATE_EPOCH", "1000");
+        command
+    }
+
+    fn command(&self, from: usize, to: usize, extra: &[&str]) -> Command {
+        let mut command = self.plain_command(from, to, extra);
+        command.arg("--json");
         command
     }
 
@@ -264,7 +270,9 @@ fn protection_outside_the_pair_withholds_other_selectors_without_turning_missing
     use DemandSource::WonderProvisionalResidence as Residence;
     let fixture = Fixture::new(vec![
         Capture::new(Residence, "v1", 100, &[("A", "12000000,observed"), ("B", "20000000,observed"), ("D", ",withdrawn")]),
-        Capture::new(Residence, "v2", 200, &[("A", "11000000,observed"), ("C", "20000000,observed"), ("D", ",source-gone")]),
+        // Keep the raw scan below disjoint from release timestamps. The
+        // paged test separately covers the 200 s / 20000000 collision.
+        Capture::new(Residence, "v2", 217, &[("A", "11000000,observed"), ("C", "20000000,observed"), ("D", ",source-gone")]),
         Capture::new(Residence, "v3", 300, &[("unrelated-protected-selector", ",suppressed")]),
     ]);
     let (output, envelope) = fixture.call(0, 1, &[]);
@@ -276,6 +284,147 @@ fn protection_outside_the_pair_withholds_other_selectors_without_turning_missing
     let raw = String::from_utf8(output.stdout).unwrap();
     for secret in ["12000000", "11000000", "20000000", "\"lo\"", "\"hi\"", "net added="] {
         assert!(!raw.contains(secret), "protected payload leaked {secret}");
+    }
+}
+
+#[test]
+fn whole_history_protects_every_revision_page_in_json_and_text() {
+    use DemandSource::WonderProvisionalResidence as Residence;
+
+    // Only the state of an unrelated capture changes. A reader that looks
+    // just at the selected pair, or only backwards, would publish counts.
+    for (earlier, protected) in [(true, true), (false, true), (false, false)] {
+        let mut captures = vec![
+            Capture::new(
+                Residence,
+                "v1",
+                100,
+                &[("A", "12000000,observed"), ("B", "20000000,observed")],
+            ),
+            Capture::new(
+                Residence,
+                "v2",
+                200,
+                &[("A", "11000000,observed"), ("B", "25000000,observed")],
+            ),
+        ];
+        let state = if protected {
+            ",suppressed"
+        } else {
+            "30000000,observed"
+        };
+        let (position, vintage, release) = if earlier {
+            (0, "v0", 50)
+        } else {
+            (2, "v3", 300)
+        };
+        captures.insert(
+            position,
+            Capture::new(Residence, vintage, release, &[("C", state)]),
+        );
+        let fixture = Fixture::new(captures);
+        let before = fingerprint(&fixture.root);
+        let from = usize::from(earlier);
+        let mut cursor = None;
+        let mut seen = BTreeSet::new();
+        for page in 0..2 {
+            let mut extra = vec!["--limit", "1"];
+            if let Some(token) = cursor.as_deref() {
+                extra.extend(["--cursor", token]);
+            }
+            let (output, envelope) = fixture.call(from, from + 1, &extra);
+            let plain = fixture
+                .plain_command(from, from + 1, &extra)
+                .output()
+                .unwrap();
+            let rendered = std::str::from_utf8(&plain.stdout).unwrap();
+            let expected_exit = Some(if protected { 4 } else { 0 });
+            assert_eq!(output.status.code(), expected_exit);
+            assert_eq!(plain.status.code(), expected_exit);
+            assert!(output.stderr.is_empty() && plain.stderr.is_empty());
+            let data = demand(&envelope);
+            assert_eq!(
+                text(object(data.get("to").unwrap()), "release_available_lo_us"),
+                "200000000"
+            );
+            assert_eq!(
+                data.get("numeric_revisions_withheld").unwrap().as_bool(),
+                Some(protected)
+            );
+            assert_eq!(text(data, "history_captures"), "3");
+            assert_eq!(text(data, "total_rows"), "2");
+            let [row] = rows(&envelope) else {
+                panic!("expected one revision per page")
+            };
+            assert!(seen.insert(region(row).to_owned()));
+            let fields = object(row);
+            assert!(rendered.contains(text(fields, "selector_id")));
+            assert_eq!(text(fields, "before_state"), "Observed");
+            assert_eq!(text(fields, "after_state"), "Observed");
+            if protected {
+                assert_eq!(text(fields, "change"), "Protected");
+                assert!(envelope.claims().is_empty());
+                assert!(object(fields.get("claim_refs").unwrap()).is_empty());
+                assert_eq!(
+                    fields.keys(),
+                    [
+                        "selector_id",
+                        "selector",
+                        "before_state",
+                        "after_state",
+                        "change",
+                        "reason",
+                        "claim_refs"
+                    ]
+                );
+                assert!(rendered.contains("Protected"));
+                for marker in [
+                    "reported ",
+                    "net added=",
+                    "net removed=",
+                    "12000000",
+                    "11000000",
+                    "20000000",
+                    "25000000",
+                ] {
+                    assert!(
+                        !rendered.contains(marker),
+                        "protected revision exposed in text"
+                    );
+                }
+            } else {
+                let expected = match region(row) {
+                    "A" => [12.0, 11.0, 0.0, 1.0],
+                    "B" => [20.0, 25.0, 5.0, 0.0],
+                    _ => panic!("unexpected region"),
+                };
+                assert_eq!(envelope.claims().len(), 4);
+                for (name, value) in ["before", "after", "added", "removed"]
+                    .into_iter()
+                    .zip(expected)
+                {
+                    assert_eq!(number(&envelope, row, name), value);
+                }
+                let [old, new, added, removed] = expected;
+                assert!(rendered.contains(&format!(
+                    "reported {old} -> {new}; net added={added}; net removed={removed}"
+                )));
+            }
+            cursor = envelope
+                .page()
+                .unwrap()
+                .list
+                .as_ref()
+                .unwrap()
+                .next_cursor
+                .clone();
+            assert_eq!(cursor.is_some(), page == 0);
+            if let Some(token) = cursor.as_deref() {
+                assert!(rendered.contains(token));
+            }
+        }
+        assert_eq!(seen, BTreeSet::from(["A".to_owned(), "B".to_owned()]));
+        assert_eq!(before, fingerprint(&fixture.root));
     }
 }
 
