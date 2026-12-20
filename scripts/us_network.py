@@ -344,7 +344,7 @@ def _coverage(rows, controls):
                                                 for c in controls.values()))
 
 
-def _publish(directory, rows, controls, drawings, evidence, provenance):
+def _publish(directory, rows, controls, drawings, evidence, provenance, enrich):
     summary = _coverage(rows, controls)
     summary.update(observations=len(rows), links=evidence,
                    proximity_edges=sum(len(row.get("nearest", {})) for row in rows))
@@ -355,8 +355,10 @@ def _publish(directory, rows, controls, drawings, evidence, provenance):
         pieces[row["state"]][str(i)] = row
     data = dict(catalog=_pack([_summary(row) for row in rows]), counties=_pack(controls),
                 outlines=_pack(drawings), areas={s: _pack(records) for s, records in pieces.items()}, meta=meta)
+    extra = enrich(data, rows) if enrich else b""
     template = HERE.joinpath("us_network.html").read_bytes()
-    require(template.count(b"__DATA__") == 1, "invalid network template")
+    require(template.count(b"__DATA__") == template.count(b"<!--ACCESS-->") == 1, "invalid network template")
+    template = template.replace(b"<!--ACCESS-->", extra)
     page = template.replace(b"__DATA__", site.encoded(data).replace(b"<", b"\\u003c"))
     page_pin = site.write_new(directory / "index.html", page)
     index = dict(meta, html_sha256=page_pin)
@@ -364,7 +366,7 @@ def _publish(directory, rows, controls, drawings, evidence, provenance):
     return dict(index_sha256=pin, html_sha256=page_pin, observations=len(rows), links=evidence["pairs"])
 
 
-def build(root, mapping, pin, destination):
+def build(root, mapping, pin, destination, *, enrich=None):
     osm._lane(destination)
     osm._lane(mapping)
     require(mapping.parent == destination.parent and mapping.parent.parent == root, "separate derivative storage required")
@@ -383,7 +385,7 @@ def build(root, mapping, pin, destination):
                             "tiger2023": ["geometry", "selection", "rendering"]},
                       map_source=site.decode(site.checked(mapping / "index.json", pin))["source"],
                       border_screen_degrees=geo.MARGIN, scope="50 states and DC, unresolved map evidence separate")
-    return _publish(destination, rows, controls, shapes, evidence, provenance)
+    return _publish(destination, rows, controls, shapes, evidence, provenance, enrich)
 
 
 def read(directory, pin):

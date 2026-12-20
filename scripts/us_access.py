@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Owner-only population access experiments in the isolated US atlas. See US_ATLAS.md."""
+import argparse
+from collections import Counter, defaultdict
+import csv
+import io
+import math
+from pathlib import Path
+import sys
+import tomllib
+import urllib.request
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import us_network as net
+import us_sites as site
+from us_sites import require
+
+
+BASE = "https://www2.census.gov/geo/docs/reference/cenpop2020/"
+FILES = {
+    "US": ("", "d491fc64de4077c9360b3dc7614a14fefb37a004e5399109734ff7799ec36aba"),
+    "ST": ("", "af37e0d68c617f417ef805a94c07cbb0f788863e3cc4db21a3b35f28766f2f06"),
+    "CO": ("county/", "4f754a3bda9714e5820d73bfac44ef1dab2b8c371f6c136305474cda7a752014"),
+    "TR": ("tract/", "137d5b7bc8139a385c2022f54a9aca00ea56bc5ad81c936cf8134e977d50d2c5"),
+    "BG": ("blkgrp/", "e4a7ebbf07a8a8d846cea9d2daeb600dea50b1ec2d7703909e40d45c013cd63a"),
+}
+KEYS = ("STATEFP", "COUNTYFP", "TRACTCE", "BLKGRPCE")
+WIDTH = (2, 3, 6, 1)
+TOTAL = 331449281
+LEVELS = ("TR", "BG")
+LIMIT = ("2020 residents at mean centers. Straight-line distances to eligible OpenStreetMap markers. "
+         "Missing sites, duplicate markers and source dates affect every result. "
+         "No inference of service, demand, capacity, travel time or legal access.")
+
+
+def _registry():
+    folder = HERE.parent / "registries"
+    raw = (folder / "sources.toml").read_bytes()
+    rows = [r for r in tomllib.loads(raw.decode())["source"] if r["id"] == "4.19"]
+    expect = dict(tier="T0", publisher="US Census Bureau", status="active", disposition="Admitted",
+                  name="Census 2020 centers of population; Census Geocoder", access="bulk / API", verification="P")
+    require(len(rows) == 1 and expect.items() <= rows[0].items(), "population source changed")
+    excluded = site.checked(folder / "excluded_sources.toml",
+                            "73c5677bab1875e14abf2b749872dbc578e7b01fc21f6371fffab6eb1eb62eab")
+    require(all(r["source_id"] != "4.19" for r in tomllib.loads(excluded.decode())["excluded"]),
+            "population source excluded")
+    return dict(expect, source_id="4.19", registry_sha256=site.digest(raw), excluded_sha256=site.digest(excluded))
+
+
+def _name(level):
+    return f"CenPop2020_Mean_{level}.txt"
+
+
+def capture(directory):
+    """Download exactly the five pinned public tables into a fresh external directory."""
+    _registry()
+    site.new_output(directory)
+    for level, (prefix, pin) in FILES.items():
+        with urllib.request.urlopen(BASE + prefix + _name(level), timeout=120) as response:
+            raw = response.read(site.MAX_BYTES + 1)
+        require(site.digest(raw) == pin, "unexpected Census file")
+        site.write_new(directory / _name(level), raw)
+    return population(directory)[1]
+
+
+def _parse(level, raw):
+    depth = list(FILES).index(level)
+    records = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
+    extra = {"ST": ["STNAME"], "CO": ["COUNAME", "STNAME"]}.get(level, [])
+    require(records.fieldnames == [*KEYS[:depth], *extra, "POPULATION", "LATITUDE", "LONGITUDE"],
+            "unexpected population schema")
+    seen = set()
+    for row in records:
+        require(None not in row and all(row.values()), "incomplete population row")
+        parts = [row[k] for k in KEYS[:depth]]
+        require(all(len(p) == n and p.isascii() and p.isdigit() for p, n in zip(parts, WIDTH)),
+                "invalid population key")
+        key = "".join(parts)
+        require(key not in seen and (not key or key[:2] in site.STATES or key[:2] == "72"),
+                "duplicate or unknown population geography")
+        seen.add(key)
+        lat, lon = float(row["LATITUDE"]), float(row["LONGITUDE"])
+        require(row["POPULATION"].isascii() and row["POPULATION"].isdigit()
+                and -90 <= lat <= 90 and -180 <= lon <= 180, "invalid population or coordinate")
+        yield key, int(row["POPULATION"]), lat, lon, row.get("COUNAME")
+
+
+def _reconcile(parent, child, width):
+    sums = Counter()
+    for key, value in child.items():
+        sums[key[:width]] += value
+    require(dict(sums) == parent, "population controls disagree")
+
+
+def population(directory):
+    """Reconcile every published US parent including zeroes before filtering demand origins."""
+    meta = dict(_registry(), files={}, states=site.STATES, population=TOTAL, vintage=2020)
+    origins, counties = {}, {}
+    parent = {}
+    for depth, (level, (prefix, pin)) in enumerate(FILES.items()):
+        counts, excluded = {}, 0
+        points = []
+        for key, count, lat, lon, name in _parse(level, site.checked(directory / _name(level), pin)):
+            if key.startswith("72"):
+                excluded += 1
+                continue
+            counts[key] = count
+            if level == "CO":
+                counties[key] = name
+            if level in LEVELS and count:
+                points.append([key, count, lat, lon])
+        if level == "US":
+            require(counts == {"": TOTAL}, "invalid national population")
+        else:
+            _reconcile(parent, counts, sum(WIDTH[:depth-1]))
+        if level == "ST":
+            require(counts.keys() == site.STATES.keys(), "missing state")
+        if level in LEVELS:
+            origins[level] = sorted(points)
+        meta["files"][level] = dict(url=BASE + prefix + _name(level), sha256=pin, included=len(counts),
+                                    excluded_pr=excluded, zero=sum(n == 0 for n in counts.values()))
+        parent = counts
+    return origins, meta, counties
+
+
+def _vectors(coords):
+    import numpy as np
+    lat, lon = np.radians(coords).T
+    return np.column_stack((np.cos(lat)*np.cos(lon), np.cos(lat)*np.sin(lon), np.sin(lat)))
+
+
+def _pairs(points, markers, targets, rows):
+    """Top two distinct observation IDs. Expand a tie at the cutoff before breaking it by ID."""
+    from scipy.spatial import cKDTree
+    if not targets:
+        return [[None] * 4 for _ in points]
+    tree = cKDTree([markers[j] for j in targets])
+    distances, matches = tree.query(points, k=3)
+    result = []
+    for point, d, idx in zip(points, distances, matches, strict=True):
+        if d[2] <= d[1] + 1e-13 and math.isfinite(d[2]):
+            positions = tree.query_ball_point(point, d[1] + 1e-13)
+        else:
+            positions = idx[:min(2, len(targets))]
+        choices = []
+        for k in positions:
+            j = targets[k]
+            chord = math.dist(point, markers[j])
+            metres = 2 * net.EARTH_METRES * math.asin(min(1.0, chord / 2))
+            choices.append((round(metres, 6), rows[j]["id"], j, round(metres)))
+        pair = [None] * 4
+        for slot, (_, _, j, metres) in enumerate(sorted(choices)[:2]):
+            pair[slot*2:slot*2+2] = [j, metres]
+        result.append(pair)
+    return result
+
+
+def connections(origins, rows, role):
+    """Unrestricted first/backup then same-state first/backup, as catalog offsets and metres."""
+    require(role in net.TARGETS, "unknown role")
+    by_state = defaultdict(list)
+    for i, point in enumerate(origins):
+        by_state[site.STATES[point[0][:2]]].append(i)
+    targets = [j for j, row in enumerate(rows) if net._eligible(row) and role in row["roles"]]
+    if not targets:
+        return [[None] * 8 for _ in origins], 0
+    points = _vectors([o[2:] for o in origins])
+    markers = dict(zip(targets, _vectors([rows[j]["lat_lon"] for j in targets]), strict=True))
+    pairs = _pairs(points, markers, targets, rows)
+    groups = defaultdict(list)
+    for j in targets:
+        groups[rows[j]["state"]].append(j)
+    for state, indices in by_state.items():
+        local = _pairs(points[indices], markers, groups[state], rows)
+        for i, match in zip(indices, local, strict=True):
+            pairs[i].extend(match)
+    return pairs, len(targets)
+
+
+def build(root, mapping, pin, destination):
+    origins, meta, counties = population(root / "cenpop2020")
+
+    def enrich(data, rows):
+        data["meta"]["provenance"].update(population=meta)
+        data["meta"]["provenance"]["uses"]["cenpop2020"] = ["geometry", "value_source", "selection"]
+        data["meta"]["access"] = dict(limits=LIMIT, eligible={}, schema=1)
+        data["access"] = dict(counties=counties)
+        for level, points in origins.items():
+            group = data["access"][level] = dict(points=net._pack(points))
+            for role in net.TARGETS:
+                edges, count = connections(points, rows, role)
+                require(count > 1, "missing destination class")
+                data["meta"]["access"]["eligible"][role] = count
+                group[role] = net._pack(edges)
+        return (HERE / "us_access.html").read_bytes()
+
+    return net.build(root, mapping, pin, destination, enrich=enrich)
+
+
+
+def _distribution(histogram):
+    count = sum(histogram.values())
+    if not count:
+        return dict(mean_m=None, p90_m=None)
+    total = sum(d*n for d, n in histogram.items())
+    cumulative = 0
+    for distance in sorted(histogram):
+        cumulative += histogram[distance]
+        if cumulative * 10 >= 9 * count:
+            return dict(mean_m=round(total / count, 3), p90_m=distance)
+
+
+def simulate(points, pairs, catalog, *, area="US", miles=10, local=False, outage=None):
+    """Compare one removal to the intact network under the same border rule."""
+    require(type(miles) in (float, int) and 0 < miles <= 500, "invalid mile threshold")
+    limit = miles * net.MILE_METRES
+    require(area == "US" or area in site.US or (len(area) in (5, 11, 12) and area.isascii()
+            and area.isdigit()), "expected US, state abbreviation or Census GEOID")
+    before, after = Counter(), Counter()
+    impacts = defaultdict(Counter)
+    changes = Counter()
+    totals = dict(origins=0, residents=0, within=0, beyond=0, unassigned=0, interstate=0,
+                  exposed=0, switched=0, newly_outside=0, lost_assignment=0, constrained=0)
+    offset = 4 if local else 0
+    for (key, n, _, _), pair in zip(points, pairs, strict=True):
+        state = site.STATES[key[:2]]
+        if area not in ("US", state) and not key.startswith(area):
+            continue
+        first, distance, backup, second = pair[offset:offset+4]
+        totals["origins"] += 1
+        totals["residents"] += n
+        if pair[0] != first:
+            totals["constrained"] += n
+        if first is not None:
+            before[distance] += n
+            impact = impacts[first]
+            impact["exposed"] += n
+            if distance <= limit and (second is None or second > limit):
+                impact["newly_outside"] += n
+            if second is None:
+                impact["lost_assignment"] += n
+            if first == outage:
+                totals["exposed"] += n
+                totals["lost_assignment" if backup is None else "switched"] += n
+                if distance <= limit and (second is None or second > limit):
+                    totals["newly_outside"] += n
+                changes[backup] += n
+                first, distance = backup, second
+        if first is None:
+            totals["unassigned"] += n
+            continue
+        if catalog[first][2] != state:
+            totals["interstate"] += n
+        after[distance] += n
+        totals["within" if distance <= limit else "beyond"] += n
+    require(totals["origins"], "no populated origins in area")
+    require(totals["residents"] == totals["within"] + totals["beyond"] + totals["unassigned"]
+            and totals["exposed"] == totals["switched"] + totals["lost_assignment"], "flow imbalance")
+
+    def marker(j):
+        if j is None:
+            return dict(id=None, name=None, state=None)
+        return dict(id=catalog[j][0], name=catalog[j][1], state=catalog[j][2])
+
+    ranked = sorted(impacts, key=lambda j: (-impacts[j]["newly_outside"], -impacts[j]["exposed"], catalog[j][0]))
+    return dict(totals, area=area, miles=miles, same_state=local, before=_distribution(before),
+                after=_distribution(after), removed=marker(outage) if outage is not None else None,
+                alternatives=[dict(marker(j), residents=n) for j, n in changes.most_common()],
+                single_removals=[dict(marker(j), exposed=impacts[j]["exposed"],
+                                      newly_outside=impacts[j]["newly_outside"],
+                                      lost_assignment=impacts[j]["lost_assignment"]) for j in ranked[:20]])
+
+
+def scenario(directory, pin, role, level="BG", area="US", miles=10, local=False, remove=None):
+    data = net.read(directory, pin)
+    meta = data["meta"]
+    require(meta.get("access", {}).get("schema") == 1 and level in LEVELS and role in net.TARGETS,
+            "unknown access edition or scenario")
+    population_meta = meta["provenance"]["population"]
+    require(all(population_meta["files"][k]["sha256"] == v for k, (_, v) in FILES.items())
+            and population_meta["verification"] == "P", "unrecognized population source")
+    catalog = net._unpack(data["catalog"])
+    outage = None
+    if remove is not None:
+        outage = next((i for i, row in enumerate(catalog) if row[0] == remove), None)
+        require(outage is not None, "unknown marker")
+        row = catalog[outage]
+        require(row[0].startswith("osm:") and row[3] and role in row[4] and not row[7],
+                "ineligible marker for role")
+    group = data["access"][level]
+    points, pairs = net._unpack(group["points"]), net._unpack(group[role])
+    require(len(area) <= 5 or len(area) == (11 if level == "TR" else 12), "wrong origin resolution")
+    stats = simulate(points, pairs, catalog, area=area, miles=miles, local=local, outage=outage)
+    return dict(stats, role=role, level=level, index_sha256=pin, rights=meta["rights"], limits=LIMIT,
+                eligible=meta["access"]["eligible"][role], census="2020 · 4.19 · provisional")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    download = commands.add_parser("capture")
+    download.add_argument("directory", type=Path)
+    create = commands.add_parser("build")
+    create.add_argument("root", type=Path)
+    create.add_argument("mapping", type=Path)
+    create.add_argument("pin")
+    create.add_argument("directory", type=Path)
+    run = commands.add_parser("scenario")
+    run.add_argument("directory", type=Path)
+    run.add_argument("pin")
+    run.add_argument("role", choices=net.TARGETS)
+    run.add_argument("--level", choices=LEVELS, default="BG")
+    run.add_argument("--area", default="US", help="US, postal abbreviation, 2020 county FIPS or origin GEOID")
+    run.add_argument("--miles", type=float, default=10)
+    run.add_argument("--same-state", action="store_true")
+    run.add_argument("--remove", help="Exclude this eligible observation ID")
+    args = parser.parse_args()
+    try:
+        if args.command == "capture":
+            result = capture(args.directory)
+        elif args.command == "build":
+            result = build(args.root, args.mapping, args.pin, args.directory)
+        else:
+            result = scenario(args.directory, args.pin, args.role, args.level, args.area,
+                              args.miles, args.same_state, args.remove)
+        sys.stdout.buffer.write(site.encoded(result))
+    except (ValueError, OSError, KeyError, TypeError, IndexError, ImportError) as exc:
+        parser.error(f"access verification failed ({type(exc).__name__})")
