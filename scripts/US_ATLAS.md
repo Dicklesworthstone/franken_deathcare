@@ -2,7 +2,7 @@
 
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. **US · Access edition** and the **Access lab** button identify this view. The page reads compressed local blocks using the browser’s gzip decoder. It works offline. There is no server, account or installation step.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. **US · Population & access**, **County trends** and **Access lab** identify this edition. The page reads compressed local blocks using the browser’s gzip decoder. It works offline without a server, account or installation.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -10,23 +10,25 @@ The owner-only derivative includes © [OpenStreetMap contributors](https://www.o
 
 ### Verify before using
 
-Run from the repository root. These pins identify the access edition with a 2026-12-19 map and 2020 population. A mismatch means stop and check the drive and edition before relying on the view.
+Run from the repository root. These pins identify the edition with a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
 
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=c580ba73b4741be00d01dc33e8202c36daf4e1ed3f75d3c8c6fac2c03b666f2f
-html=cb7b0ad369fd4da7ce0f4f39809ced3478cf5c12f71de863176f38fce443eeb5
+index=14cda1900bedbd2f7bdc8d38b06fc64ee55ce2d9cb6dc365e8380dc287ad81f9
+html=44f05384e17c2e44ed63c3ddc672edcbc8a735b9ab0c25dc1e7361a8dbd05a34
 printf '%s  %s\n' "$index" "$current/index.json" "$html" "$current/index.html" | shasum -a 256 -c -
 ```
 
 Only `CURRENT` is authoritative. Old links to `field-atlas`, `national-atlas` or district builds are obsolete. Superseded browsers, previews and replay outputs are preserved under `run-20261220082150/Archive/` in separate government and ODbL directories. The specialized credential, licensing and historical VA readers remain beside their original evidence. They answer narrower questions. They do not select a national edition.
 
-## Three ways to investigate
+## Ways to investigate
 
 1. **Trace one site.** Search all evidence for `location:1` in New York. Albany Rural Cemetery has a state parcel reference and a corporation link. Inspect the public points, mapped outlines, and reasons attached to each relationship. The five-mile radius includes 115 other county-assigned observations in this edition, including flagged ones. It can cross state boundaries.
 2. **Test a missing marker.** In Access lab select Funeral home, United States, Block group, Any state and 10 miles. Remove the first ranked marker and inspect the alternative profiles. The origin map narrows to affected centers. Use **Restore marker** to return to the intact network. The same experiment is available from an eligible marker’s profile. Opening it from a profile resets the origin scope to national and permits state crossings.
 3. **Check a disagreement.** Choose Cemetery · OSM, a one-mile radius and block groups. Switch to Cemetery · USGS. Both inventories cover centers representing 114,868,887 residents within a mile. OpenStreetMap alone covers 15,421,530 and USGS alone covers 18,865,352. Neither covers 182,293,512. Those are population weights at centers. Both inventories can satisfy the radius with different cemeteries. Shared GNIS identifiers also mean the inventories can have common source history.
+4. **Find gaps worth investigating.** In **County trends** choose **National view**, then **Employer with no mapped home**. Select Marion County, FL from the ranking. Try **Share age 85+** or **Death change since 2021**. Select **View local records** to inspect the underlying evidence. A record with a county assignment links back through **Explore county history**.
+5. **Test the assumptions.** Repeat the funeral-home removal and expand **See bounds**. Switch years, then change from block groups to tracts. The year changes the weights only. The markers, distances and 2020 origin populations stay fixed.
 
 ### Reproduce the examples from a terminal
 
@@ -39,9 +41,34 @@ python3 -IB scripts/us_access.py scenario "$current" "$index" funeral_home --lev
 python3 -IB scripts/us_access.py scenario "$current" "$index" crematorium --same-state
 python3 -IB scripts/us_access.py scenario "$current" "$index" cemetery --miles 1
 python3 -IB scripts/us_access.py scenario "$current" "$index" usgs_cemetery --level TR --area 36001 --miles 1
+python3 -IB scripts/us_demography.py profile "$current" "$index" --area US --year 2025 --gaps
+python3 -IB scripts/us_demography.py profile "$current" "$index" --area 36001
+python3 -IB scripts/us_demography.py reach "$current" "$index" funeral_home --remove osm:w:220487817
+python3 -IB scripts/us_demography.py reach "$current" "$index" crematorium --same-state --year 2025
+python3 -IB scripts/us_demography.py reach "$current" "$index" cemetery --area 09001 --miles 1
 ```
 
-`--area` accepts US, a two-letter state abbreviation, five-digit 2020 county FIPS or a populated 11-digit tract or 12-digit block-group GEOID at the selected resolution. Leading zeroes matter. `--miles` accepts a positive threshold up to 500. A county selection filters origins only. The state constraint applies to destinations. Each removal excludes one observation of the selected role. An absent or ineligible ID fails. A valid marker with no nearest origins has zero impact.
+All three area selectors accept `US` or a two-letter state abbreviation. For a five-digit county code, `profile` uses Vintage 2025 geography while `scenario` and `reach` use 2020 origins. Only `scenario` also accepts a populated 11-digit tract or 12-digit block-group GEOID at the selected resolution. Leading zeroes matter. `--miles` accepts a positive threshold up to 500. A county selection filters origins only. The state constraint applies to destinations. Each removal excludes one observation of the selected role. An absent or ineligible ID fails. A valid marker with no nearest origins has zero impact.
+
+## Reading the county histories
+
+The [Census county components](https://www2.census.gov/programs-surveys/popest/technical-documentation/file-layouts/2020-2025/CO-EST2025-ALLDATA.pdf) estimate deaths **by residence**. Year 2025 covers July 1, 2024 through June 30, 2025. The April–June 2020 partial period is excluded. Each year is from the same vintage. The annual rows include July 1 population, births, net migration and the residual needed to reconcile population change. The crude death rate divides deaths by the mean of the consecutive July populations and multiplies by 1,000. Small populations can make rates volatile. Age structure and the pandemic years affect comparisons.
+
+| Period ending June 30 | Estimated US resident deaths |
+|---|---:|
+| 2021 | 3,438,423 |
+| 2022 | 3,456,354 |
+| 2023 | 3,154,285 |
+| 2024 | 3,093,940 |
+| 2025 | 3,101,603 |
+
+The July 1, 2025 population is 341,784,857. Of these residents, 64,617,088 were at least 65, 27,928,937 at least 75 and 7,041,036 at least 85. These groups are nested. Adding them would count some people multiple times. No individual histories or locations of deaths enter the model.
+
+The builder checks all 15,720 county years against the [county age tables](https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/counties/asrh/) and reconciles the annual population components to [state and national controls](https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/state/totals/). County age characteristics use source 1.09. The county and national components files are research supplements without operational admission. Selecting an earlier year does not reconstruct the facility inventory for that year.
+
+In the **373 counties** with a positive 2023 employer count and no mapped funeral home, the 2025 estimates total **252,077 resident deaths** and 22,855,211 residents. This is a way to prioritize licensing research. It cannot tell us how many families lacked service. The screen counts all county-assigned map observations, including flagged records. Another 1,665 counties lack a published employer count and are listed separately. The map recalculates its color breaks for the selection. Use the values in the table to compare across views.
+
+`profile` returns all five years for the selection and up to 25 counties ranked by resident deaths in the requested year. A filter matching no county returns an empty history. The browser supports additional rankings, including absolute change in deaths since 2021.
 
 ## What the experiment computes
 
@@ -74,7 +101,22 @@ The search ranks unit-sphere chord distances and converts them to great-circle m
 
 The leading ten-mile funeral-home experiment removes a marker in Fort Bend County, TX. Its 2023 county control reports 11 employer establishments under NAICS 812210 while the map has one funeral-home marker. Its single removal puts 538,063 modeled residents newly outside ten miles using block groups and 546,915 using tracts. This large result is a reason to research missing establishments. It cannot establish a business’s customers, share or criticality. Across the US, 373 counties report funeral-service employers without a mapped home. A missing Census row remains unknown. Business establishments, licenses and map features have different units and vintages.
 
-At national scale, 9,782,758 residents have a nearest mapped funeral-home marker across a state line using block groups. Requiring an in-state crematory leaves 14,349,147 residents without a marker. Sparse tagging, duplicates and historic features affect the result. There are no road times, ferry schedules, legal restrictions, deaths, preferences, ownership networks, opening hours, capacity constraints, verified current operations or remaining grave inventory in these assignments.
+At national scale, 9,782,758 residents have a nearest mapped funeral-home marker across a state line using block groups. Requiring an in-state crematory leaves 14,349,147 residents without a marker. Sparse tagging, duplicates and historic features affect the result. There are no road times, ferry schedules, legal restrictions, preferences, ownership networks, opening hours, capacity constraints, verified current operations or remaining grave inventory in these assignments.
+
+### What the death weights mean
+
+The death-weighted experiment holds the map and 2020 population centers fixed. It redistributes each county’s estimated resident deaths across those centers in proportion to population. The bounds allow any distribution within a county. They measure geographic uncertainty only and cannot establish a facility’s case volume.
+
+For each reporting area let `D` be the estimated resident deaths for the chosen year, `N` the full 2020 population at its centers and `n` the subset meeting a condition, such as moving out of range after removal. The proportional contribution is `D × n / N`. The lower bound includes all of `D` only if every populated center qualifies. The upper bound includes all of `D` if any center qualifies. Sum contributions across reporting areas. Within, beyond and no match add to the selected proportional total before rounding. Bounds apply to one condition at a time. They cannot be added or interpreted as confidence intervals.
+
+| Fort Bend marker removed, national origins, 10 miles, 2025 | Block groups | Tracts |
+|---|---:|---:|
+| Residents newly outside | 538,063 | 546,915 |
+| Estimated resident deaths newly outside, proportional | 3,093.971 | 3,146.454 |
+
+For block groups the bounds are **0 to 35,538**. The browser rounds the proportional value to 3,094. This sensitivity is a reason to check the local map before interpreting the result. As a separate test, requiring a crematory in the same state leaves 140,218 estimated resident deaths without a matching marker. That result is insensitive to allocation within counties because whole states lack eligible markers.
+
+Connecticut changed from eight 2020 counties to nine planning regions. The builder checks each of its 2,705 populated block-group centers and 876 tract centers against full TIGER/Line 2023 boundaries. Every center must have an unambiguous interior match. Other states use matching county codes. The denominator always includes the entire reporting area, even when the selected 2020 county covers only part of it. For example, `reach --area 09001` selects the original Fairfield County origins, while `profile --area CT` lists the nine modern reporting areas.
 
 ## Evidence and rebuild
 
@@ -101,11 +143,20 @@ run="$base/run-20261220082150"
 map="$run/L-ODBL/us-261219"
 map_pin=77186dca6954ae195e397dc6b762ed6594d89d5e206f20b0e4ddc3897e97775c
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-python3 -IB -Werror scripts/us_access.py build "$run" "$map" "$map_pin" "$run/L-ODBL/build-$stamp"
-python3 -IB -Werror scripts/test_us_access.py "$run" "$map" "$map_pin" "$run/L-ODBL/replay-$stamp" --chrome
+python3 -IB -Werror scripts/us_demography.py build "$run" "$map" "$map_pin" "$run/L-ODBL/build-$stamp"
+python3 -IB -Werror scripts/test_us_demography.py "$run" "$map" "$map_pin" "$run/L-ODBL/replay-$stamp" --chrome
+cmp "$run/L-ODBL/build-$stamp/index.json" "$run/L-ODBL/replay-$stamp/index.json"
+cmp "$run/L-ODBL/build-$stamp/index.html" "$run/L-ODBL/replay-$stamp/index.html"
 python3 -IB -Werror -m unittest discover -s scripts -p 'test_us_*.py'
 ```
 
-The run contains `counties/`, `bulk/tl_2023_us_county.zip`, `rosters/`, `va-archive/` and `cenpop2020/`. The index pins are in `us_network.PINS`, `us_counties.PINS`, `us_counties.TIGER` and `us_access.FILES`. The map pin authenticates the isolated extracted shards. The source PBF digest is in `us_osm.PBF_SHA256`. Only a fresh capture needs network access. To reproduce the five population tables separately use `python3 -IB scripts/us_access.py capture "$run/census-$stamp"`. File or registry drift fails verification. Investigate changes before adopting a new vintage.
+The run contains `counties/`, `bulk/tl_2023_us_county.zip`, `rosters/`, `va-archive/`, `cenpop2020/` and `pep2025/`. The input pins are in `us_network.PINS`, `us_counties.PINS`, `us_counties.TIGER`, `us_access.FILES` and [us_demography.FILES](us_demography.py). The map pin authenticates the isolated extracted shards. The source PBF digest is in `us_osm.PBF_SHA256`. Only a fresh capture needs network access. For independent verification, capture the five center files and three Vintage 2025 tables into fresh directories.
 
-Check the replay receipt against the candidate, the CLI results against independent distances and the logged Chrome steps in `target/test-logs/us-access.jsonl`. Discovery runs the portable cases only. Gzip and numeric library differences may change bytes across environments. A changed digest needs investigation. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.
+```sh
+python3 -IB scripts/us_access.py capture "$run/census-$stamp"
+python3 -IB scripts/us_demography.py capture "$run/pep-$stamp"
+```
+
+File or registry drift fails verification. Investigate changes before adopting a new vintage. The current builder runs the network, access and county history layers together. It does not use an older browser as input.
+
+Check the replay receipt and the logged Chrome steps in `target/test-logs/us-demography.jsonl`. The replay compares each county’s annual population and deaths with the input rows, independently reconstructs removal weights with exact fractions and exercises all three browser layers offline. Discovery runs the portable cases only. Gzip and numeric library differences may change bytes across environments. A changed digest needs investigation. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.

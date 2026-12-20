@@ -150,7 +150,7 @@ td button{padding:4px 12px}
 <circle cx="24" cy="24" r="18"/><path d="M24 1L29 19L47 24L29 29L24 47L19 29L1 24L19 19Z" fill="#194846"/>
 <path d="M24 2V24L19 19ZM46 24H24L29 19ZM24 46V24L29 29ZM2 24H24L19 29Z" fill="currentColor"/></svg>
 <div><div class="eyebrow" id="edition">US · Facility research</div><h1>Deathcare atlas</h1></div>
-<span class="right small" id="vintage"></span><button id="access" hidden>Access lab</button><button id="coverage" disabled>Coverage</button>
+<span class="right small" id="vintage"></span><button id="trends" hidden>County trends</button><button id="access" hidden>Access lab</button><button id="coverage" disabled>Coverage</button>
 </div></header>
 <p id="loading" role="status">Opening the local network…</p>
 <main hidden>
@@ -404,6 +404,7 @@ function info(row,i){
   tags.append(el("span",sources[kind(r)],"pill"));
   for(const tag of r[7])tags.append(el("span",tag.replaceAll("_"," "),"pill warn"));
   target.append(tags,el("h2",title(r)),el("p",named(r)+" · "+region(r)));
+  if(data.demography&&row.county_fips)demography.sitePanel(target,row.county_fips);
   if(data.access&&row.kind==="osm"&&row.geography==="interior"&&!row.review.length){
     for(const role of row.roles.filter(k=>data.meta.targets.includes(k))){
       const omit=el("button","Test removal · "+labels[role]);
@@ -814,6 +815,7 @@ canvas.addEventListener("wheel",e=>{
 function start(){
   const summary=data.meta.summary;
   if(data.access)accessLab.init();
+  if(data.demography)demography.init();
   for(const [code,c] of Object.entries(counties)){
     stateControls[c.state]=c.state_employers;
     (stateNames[c.state]??=[]).push(code);

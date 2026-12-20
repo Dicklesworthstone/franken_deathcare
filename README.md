@@ -33,10 +33,14 @@ drive. This is the single current edition. See the [field guide and reproducible
 for input versions, integrity checks, assumptions, replay commands and archived editions.
 
 Search the 50 states and DC for a facility or an agency record. Follow links between observations, inspect
-mapped outlines and compare local employer counts. **Access lab** shows which 2020 population centers
-change their nearest marker when a single marker disappears or state crossings are restricted. Compare
-cemetery proximity across two inventories and test sensitivity to Census geography. Coverage is incomplete.
-The experiments do not establish operation, service areas, throughput or permission to act.
+mapped outlines and open **County trends** from a local record. Compare five years of Census population,
+age and resident death estimates across 3,144 counties and equivalents. Find counties where employers
+appear in Census data yet no funeral home appears on the map.
+
+In **Access lab**, compare two cemetery inventories, restrict state crossings or remove a single marker.
+Expand the death-weighted results to see how the answer depends on where residents live within each
+county. Coverage is incomplete. These experiments establish neither actual service volumes nor authority
+to act.
 
 ## Workspace & implementation overview
 

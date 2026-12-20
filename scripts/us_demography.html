@@ -1,0 +1,303 @@
+<style>
+#trends{white-space:nowrap}
+#popLab{width:min(1320px,97vw);max-height:95vh;padding:clamp(12px,2vw,25px);overscroll-behavior:contain}
+#popLab .eyebrow{color:var(--leaf)}
+#popLab .line{flex-wrap:wrap}
+#popLab p{margin:6px 0 12px}
+#popFilters,.popView,#reachStats{display:grid;gap:10px}
+#popFilters{grid-template-columns:1fr 1.8fr 1fr 1.4fr 1.65fr}
+.popView{grid-template-columns:1.3fr 1fr;align-items:start}
+.popView>div{min-width:0}
+#popMap{background:#e5efef;aspect-ratio:1.8;height:auto;cursor:pointer;touch-action:auto}
+#popKey{padding:8px;display:flex;flex-wrap:wrap;font-size:.8rem;gap:7px}
+#popKey i{margin-right:4px}
+#popHover{padding:2px 10px 10px;font-size:.84rem;min-height:2em}
+#popLab td button{font-size:.82rem;text-align:left;padding:4px 6px}
+#popLab .table{max-height:350px}
+#popLab td,#popLab th{padding:6px}
+#popLab .activeYear{background:#f8ecd3}
+#popLab .history{overflow:auto;margin:13px 0}
+.history td{white-space:nowrap}
+.history .measure{position:relative;text-align:right;background:#e4f1eb;min-width:94px}
+.history .measure i{position:absolute;inset:0 auto 0 0;background:#addac6}
+.history .measure span{position:relative;font-weight:bold}
+#reachPanel,.pepSite{background:#ecf3ef;padding:9px 13px;margin:10px 0;border-radius:7px;font-size:.84rem}
+#reachPanel summary{font-size:.9rem;color:#125e51}
+#reachPanel label{display:flex;gap:8px;align-items:center}
+#reachPanel select{width:auto}
+#reachStats{grid-template-columns:repeat(auto-fit,minmax(125px,1fr));padding:9px 0}
+#reachStats b,#reachStats small{display:block}
+#reachStats b{font-size:1.1rem}
+.pepSite button{margin-top:5px}
+@media(max-width:980px){
+ #popFilters{grid-template-columns:repeat(3,1fr)}
+ .popView{grid-template-columns:1fr}
+ #popLab .table{max-height:310px}
+}
+@media(max-width:600px){
+ #popFilters{grid-template-columns:repeat(2,1fr)}
+ #popLab td,#popLab th{font-size:.76rem}
+ .top #trends{margin-left:auto}
+ .top #access{margin-left:0}
+}
+</style>
+<dialog id="popLab" aria-labelledby="popTitle">
+<div class="line"><div><div class="eyebrow">US Census · Vintage 2025</div>
+<h2 id="popTitle">County trends</h2></div>
+<button id="popReset" class="right">National view</button><button id="popExit">Close</button></div>
+<p class="sub">Deaths are estimated by residence for the twelve months ending June 30. Population and age counts are July 1 estimates. Where services took place is unknown.</p>
+<div id="popFilters">
+<label>State<select id="popState"><option value="">All states</option></select></label>
+<label>County or equivalent<select id="popCounty"><option value="">All counties</option></select></label>
+<label>Year ending<select id="popYear"></select></label>
+<label>Map &amp; rank by<select id="popMetric">
+<option value="deaths">Resident deaths</option><option value="rate">Deaths per 1,000</option>
+<option value="age65">Age 65+</option><option value="age75">Age 75+</option><option value="age85">Age 85+</option>
+<option value="share">Share age 85+</option><option value="migration">Net migration</option>
+<option value="growth">Death change since 2021</option></select></label>
+<label>Evidence screen<select id="popScreen"><option value="">All counties</option>
+<option value="gap">Employer with no mapped home</option>
+<option value="absent">Unknown employer count</option></select></label>
+</div>
+<p id="popScope" role="status" class="sub"></p>
+<div id="popContent">
+<div id="popMetrics" class="metrics"></div>
+<div class="popView">
+<div class="card"><canvas id="popMap" width="1440" height="800" aria-label="County map. The same areas are available from the county selector."></canvas>
+<div id="popKey"></div><div id="popHover"></div></div>
+<div><div class="line"><h3 id="rankTitle">County comparison</h3><button class="right" id="inspectCounty" hidden>View local records</button></div>
+<p class="sub" id="popCompare"></p>
+<div class="table"><table><thead><tr><th>County</th><th id="popUnit">Deaths</th><th>CBP</th><th>Homes</th><th>Cemeteries</th></tr></thead>
+<tbody id="popRows"></tbody></table></div></div>
+</div>
+<div class="history"><table><thead><tr><th>Year</th><th>Deaths</th><th>Per 1,000</th><th>Population</th><th>Age 65+</th><th>Age 75+</th><th>Age 85+</th><th>Births</th><th>Net migration</th><th>Residual</th></tr></thead>
+<tbody id="popSeries"></tbody></table></div>
+</div>
+<p class="sub">CBP counts 2023 funeral-service employer establishments. Homes and cemeteries count mapped observations with clear county assignments, including those flagged for review. A gap suggests where to check the inventory. These different units cannot establish local supply. Age groups overlap. Crude rates use the mean of consecutive July population estimates.</p>
+<details><summary>Sources and interpretation</summary><p>The 2021 and 2022 periods include pandemic disruptions. Earlier values use the same 2025 vintage. A single year can be noisy in small counties. The residual reconciles population change after births, deaths and net migration. The map shows simplified 2023 TIGER/Line boundaries with Alaska and Hawaii inset nationally.</p>
+<p>US Census Bureau county age estimates and supplemental population components. Reference estimates only. Facility evidence includes © OpenStreetMap contributors, ODbL. The principal map and access experiment use different marker eligibility rules. The access experiment retains 2020 county geography for its origin selectors.</p></details>
+</dialog>
+<script>
+"use strict";
+const demography=(()=>{
+  let histories,years,states,ids,shapes,margins;
+  const fields=["deaths","pop","prior","age65","age75","age85","births","migration","residual"];
+  const colors=["#d8e8ce","#99ceae","#52a88b","#22766d","#143d4b"];
+  const rate=r=>2000*r.deaths/(r.prior+r.pop);
+  const fixed=(n,p=2)=>n.toLocaleString("en-US",{maximumFractionDigits:p,minimumFractionDigits:p});
+  const full=k=>counties[k].name+", "+counties[k].state;
+  const firms=k=>counties[k].county_employers["812210"];
+  const homes=k=>counties[k].mapped.funeral_home||0;
+  const gap=k=>firms(k)>0&&!homes(k);
+  function metric(k,i,key){
+    const r=histories[k][i];
+    if(key==="rate")return rate(r);
+    if(key==="share")return 100*r.age85/r.pop;
+    if(key==="growth")return r.deaths-histories[k][0].deaths;
+    return r[key];
+  }
+  function format(n,key){
+    if(key==="share")return fixed(n)+"%";
+    return key==="rate"?fixed(n,3):fmt(n);
+  }
+  function restrict(){
+    const state=$("popState").value,screen=$("popScreen").value;
+    ids=Object.keys(histories).filter(k=>(!state||k.startsWith(state))&&
+      (!screen||(screen==="gap"?gap(k):firms(k)==null)));
+    choices($("popCounty"),ids.map(k=>[k,full(k)+" · "+k]).sort((a,b)=>a[1].localeCompare(b[1])));
+    $("popCounty").value="";
+  }
+  function focusOn(code){
+    $("popScreen").value="";$("popState").value=code.slice(0,2);restrict();
+    $("popCounty").value=code;render();
+  }
+  function reset(){
+    $("popMetric").value="deaths";$("popYear").value="2025";focusOn("");
+  }
+  function open(code){
+    reset();
+    if(code)focusOn(code);
+    $("popLab").showModal();$("popLab").scrollTop=0;
+  }
+  function sitePanel(target,code){
+    const r=histories[code].at(-1),box=el("div",null,"pepSite");
+    box.append(el("b",full(code)+" · 2025"),el("div",fmt(r.deaths)+" estimated resident deaths · "+
+      fmt(r.age85)+" residents age 85+ · County totals only"));
+    const button=el("button","Explore county history");button.onclick=()=>open(code);
+    box.append(button);target.append(box);
+  }
+  function init(){
+    histories=data.demography.profiles;years=data.meta.provenance.pep2025.years;
+    states=data.meta.provenance.population.states;
+    $("edition").textContent="US · Population & access";
+    $("trends").hidden=false;$("trends").onclick=()=>open($("county").value||$("state").value&&
+      Object.keys(states).find(k=>states[k]===$("state").value));
+    $("popExit").onclick=()=>$("popLab").close();$("popReset").onclick=reset;
+    choices($("popState"),Object.entries(states).sort((a,b)=>a[1].localeCompare(b[1])));
+    for(const year of years)$("popYear").add(new Option(year,year));
+    $("popFilters").onchange=e=>{
+      if(["popState","popScreen"].includes(e.target.id))restrict();
+      render();
+    };
+    $("inspectCounty").onclick=()=>{$("popLab").close();chooseCounty($("popCounty").value)};
+  }
+  function render(){
+    const code=$("popCounty").value,i=years.indexOf(Number($("popYear").value)),key=$("popMetric").value;
+    const group=code?[code]:ids;
+    $("popContent").hidden=!group.length;
+    $("popScope").textContent=group.length?fmt(group.length)+" reporting areas · "+fmt(group.filter(gap).length)+
+      " with employers and no mapped funeral home · "+fmt(group.filter(k=>firms(k)==null).length)+
+      " without a published employer count":"No counties satisfy these filters. Missing counts remain unknown.";
+    if(!group.length)return;
+    const trend=years.map((_,idx)=>{
+      const s=Object.fromEntries(fields.map(f=>[f,0]));
+      for(const k of group)for(const f of fields)s[f]+=histories[k][idx][f];
+      return s;
+    });
+    const r=trend[i],box=$("popMetrics");box.replaceChildren();
+    function stat(id,title,value,subtitle){
+      const tile=el("div"),num=el("b",value);num.id=id;
+      tile.append(el("span",title),num,el("span",subtitle));box.append(tile);
+    }
+    stat("popDeaths","Resident deaths",fmt(r.deaths),"Year ending June "+years[i]);
+    stat("popRate","Per 1,000 residents",fixed(rate(r),3),"Crude annual rate");
+    stat("popPeople","Population",fmt(r.pop),"July 1 estimate");
+    stat("popSeniors","Age 65+",fmt(r.age65),fixed(100*r.age65/r.pop)+"% of residents");
+    stat("popOldest","Age 85+",fmt(r.age85),fixed(100*r.age85/r.pop)+"% of residents");
+    const history=$("popSeries");history.replaceChildren();
+    const peak=Math.max(...trend.map(v=>v.deaths));
+    trend.forEach((v,j)=>{
+      const tr=el("tr",null,j===i?"activeYear":""),btn=el("button",years[j]),td=el("td");
+      btn.onclick=()=>{$("popYear").value=years[j];render()};td.append(btn);
+      const bar=el("td",null,"measure"),fill=el("i");
+      fill.style.width=(peak?100*v.deaths/peak:0)+"%";bar.append(fill,el("span",fmt(v.deaths)));
+      tr.append(td,bar,el("td",fixed(rate(v),3)));
+      for(const f of fields.slice(1))if(f!=="prior")tr.append(el("td",fmt(v[f])));
+      history.append(tr);
+    });
+    const sorted=group.map(k=>[k,metric(k,i,key)]).sort(([a,v],[b,w])=>w-v||a.localeCompare(b));
+    const rows=$("popRows");rows.replaceChildren();rows.closest(".table").scrollTop=0;
+    $("inspectCounty").hidden=!code;
+    $("rankTitle").textContent=code?full(code):"Highest values · "+years[i];
+    $("popUnit").textContent=$("popMetric").selectedOptions[0].textContent;
+    $("popCompare").textContent=code?"Open the local evidence or select All counties to compare this state.":
+      "Top "+Math.min(25,group.length)+" of "+fmt(group.length)+". Select a county to see its history.";
+    for(const [k,value] of sorted.slice(0,25)){
+      const tr=el("tr"),td=el("td"),button=el("button",full(k));
+      button.onclick=()=>{focusOn(k);$("popLab").scrollTop=0};td.append(button);
+      tr.append(td,el("td",format(value,key)),el("td",fmt(firms(k))),el("td",fmt(homes(k))),
+        el("td",fmt(counties[k].mapped.cemetery||0)));rows.append(tr);
+    }
+    paint(sorted,key);
+  }
+  function paths(){
+    const result={};
+    for(const [k,lines] of Object.entries(outlines)){
+      const path=new Path2D(),bounds=[Infinity,Infinity,-Infinity,-Infinity];
+      for(const line of lines){
+        for(let i=0;i<line.length;i+=2){
+          const [x,y]=projectNational(line[i]/1000,line[i+1]/1000,counties[k].state);
+          if(i)path.lineTo(x,y);else path.moveTo(x,y);
+          bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
+          bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
+        }
+        path.closePath();
+      }
+      result[k]={path,bounds};
+    }
+    return result;
+  }
+  function paint(sorted,key){
+    shapes??=paths();
+    const canvas=$("popMap"),g=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
+    let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+    for(const [id] of sorted){
+      const a=shapes[id].bounds;
+      l=Math.min(l,a[0]);t=Math.min(t,a[1]);r=Math.max(r,a[2]);b=Math.max(b,a[3]);
+    }
+    const scale=Math.min((w-30)/(r-l),(h-30)/(b-t)),dx=w/2-scale*(l+r)/2,dy=h/2-scale*(t+b)/2;
+    const cuts=[...new Set([.2,.4,.6,.8].map(p=>sorted[Math.floor((sorted.length-1)*(1-p))][1]))]
+      .filter(n=>n<sorted[0][1]);
+    function tone(i){return colors[cuts.length?Math.round(i*4/cuts.length):3]}
+    g.resetTransform();g.clearRect(0,0,w,h);g.setTransform(scale,0,0,scale,dx,dy);
+    g.strokeStyle="#fffef9";g.lineWidth=1/scale;
+    for(const [id,value] of sorted){
+      const path=shapes[id].path;g.fillStyle=tone(cuts.filter(n=>value>n).length);
+      g.fill(path,"evenodd");g.stroke(path);
+    }
+    const legend=$("popKey");legend.replaceChildren();
+    for(let i=0;i<=cuts.length;i++){
+      const tag=el("span"),dot=el("i",null,"dot");dot.style.backgroundColor=tone(i);
+      tag.append(dot,!cuts.length?format(sorted[0][1],key):i<cuts.length?"≤ "+format(cuts[i],key):"> "+format(cuts.at(-1),key));
+      legend.append(tag);
+    }
+    const note="Select a county on the map or in the list. Only selected areas are colored.";
+    function hit(e){
+      const rect=canvas.getBoundingClientRect(),px=(e.clientX-rect.left)*w/rect.width,py=(e.clientY-rect.top)*h/rect.height;
+      const x=(px-dx)/scale,y=(py-dy)/scale;
+      return sorted.find(([id])=>{
+        const {path,bounds:a}=shapes[id];
+        return x>=a[0]&&x<=a[2]&&y>=a[1]&&y<=a[3]&&g.isPointInPath(path,px,py,"evenodd");
+      });
+    }
+    $("popHover").textContent=note;
+    canvas.onpointermove=e=>{
+      const pair=hit(e);
+      $("popHover").textContent=pair?full(pair[0])+" · "+format(pair[1],key):note;
+    };
+    canvas.onclick=e=>{const pair=hit(e);if(pair)focusOn(pair[0])};
+  }
+  function exposure(points,dots,level,outage){
+    const parent=$("reachPanel"),ct=data.demography.ct[level];
+    const code=key=>key.startsWith("09")?ct[key]:key.slice(0,5);
+    if(!margins||margins.level!==level){
+      const totals={};
+      for(const [key,n] of points){
+        const k=code(key);totals[k]=(totals[k]||0)+n;
+      }
+      margins={level,totals};
+    }
+    const cut=Number($("aMiles").value)*data.meta.mile_metres;
+    const bins=new Map();
+    for(const [[id,n],j,d,hit,,before] of dots){
+      const k=code(id);
+      if(!bins.has(k))bins.set(k,[0,0,0,0,0,0,0]);
+      const v=bins.get(k);v[0]+=n;
+      v[j===null?3:d<=cut?1:2]+=n;
+      if(j!==null&&catalog[j][2]!==states[id.slice(0,2)])v[4]+=n;
+      if(hit){
+        v[5]+=n;
+        if(before<=cut&&(j===null||d>cut))v[6]+=n;
+      }
+    }
+    const names=["Selected","Within","Beyond","No match","Interstate","Affected","Newly out"];
+    const previous=$("reachYear")?.value||"2025",expanded=$("reachDetail")?.open||false;
+    const details=el("details"),summary=el("summary"),label=el("label","Annual period ending June"),year=el("select");
+    const stats=el("div");stats.id="reachStats";details.id="reachDetail";year.id="reachYear";
+    for(const y of years)year.add(new Option(y,y));
+    year.value=previous;label.append(year);
+    details.append(summary,label,stats,el("p","Each county’s estimated resident deaths are distributed in proportion to 2020 center populations. Ranges allow any distribution among populated centers in that county. They show geographic uncertainty only. Actual service volumes are unknown. Connecticut uses the planning region containing each center."));
+    details.open=expanded;parent.replaceChildren(details);parent.hidden=false;
+    function update(){
+      const columns=names.map(()=>[0,0,0]);
+      for(const [k,values] of bins){
+        const deaths=histories[k][year.selectedIndex].deaths,pop=margins.totals[k];
+        values.forEach((n,i)=>{
+          columns[i][0]+=deaths*n/pop;
+          if(n===pop)columns[i][1]+=deaths;
+          if(n)columns[i][2]+=deaths;
+        });
+      }
+      stats.replaceChildren();
+      summary.textContent=year.value+" death-weighted sensitivity · "+fmt(Math.round(columns[1][0]))+
+        " within range"+(outage?" · "+fmt(Math.round(columns[6][0]))+" newly out":"")+" · See bounds";
+      columns.slice(0,outage?7:5).forEach(([estimate,low,high],i)=>{
+        const cell=el("div"),n=el("b",fmt(Math.round(estimate)));n.id="weight"+i;
+        cell.append(el("span",names[i]),n,el("small",fmt(low)+" – "+fmt(high)));stats.append(cell);
+      });
+    }
+    year.onchange=update;update();
+  }
+  return {init,sitePanel,exposure};
+})();
+</script>

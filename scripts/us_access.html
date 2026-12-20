@@ -63,6 +63,7 @@
 <p role="status" id="labStatus" class="sub"></p>
 <div id="analysisBody" hidden>
 <div class="metrics" id="measures"></div>
+<div id="reachPanel" hidden></div>
 <p id="inventory"></p>
 <div id="impact" hidden>
 <div class="line"><h3 id="outage"></h3><button id="inspectOutage">Profile</button><button id="restore" class="right">Restore marker</button></div>
@@ -216,6 +217,7 @@ const accessLab=(()=>{
     metric("aMissing","No match",fmt(missing),"Excluded from means");
     metric("aCross","Across state lines",fmt(cross),"After any removal");
     metric("aMean","Mean distance",mean,"90th percentile · "+p90);
+    if(data.demography)demography.exposure(points,dots,$("aLevel").value,removed!==null);
     $("inventory").textContent=compare?"Before removals, residents within "+miles+" mi by inventory · Both "+
       fmt(overlap[3])+" · OpenStreetMap only "+fmt(overlap[2])+" · USGS only "+fmt(overlap[1])+" · Neither "+fmt(overlap[0]):
       role==="funeral_home"?"Map gaps can inflate impacts. "+fmt(data.meta.summary.positive_cbp_no_mapped_home)+

@@ -184,7 +184,7 @@ def connections(origins, rows, role):
     return pairs, len(targets)
 
 
-def build(root, mapping, pin, destination):
+def build(root, mapping, pin, destination, *, supplement=None):
     origins, meta, counties = population(root / "cenpop2020")
 
     def enrich(data, rows):
@@ -199,7 +199,8 @@ def build(root, mapping, pin, destination):
                 require(count > 1, "missing destination class")
                 data["meta"]["access"]["eligible"][role] = count
                 group[role] = net._pack(edges)
-        return (HERE / "us_access.html").read_bytes()
+        fragment = (HERE / "us_access.html").read_bytes()
+        return fragment + (supplement(data, origins) if supplement else b"")
 
     return net.build(root, mapping, pin, destination, enrich=enrich)
 
@@ -289,6 +290,18 @@ def simulate(points, pairs, catalog, *, area="US", miles=10, local=False, outage
                                       lost_assignment=impacts[j]["lost_assignment"]) for j in ranked[:20]])
 
 
+def _removal(catalog, role, remove):
+    if remove is None:
+        return None
+    outage = next((i for i, row in enumerate(catalog) if row[0] == remove), None)
+    require(outage is not None, "unknown marker")
+    row = catalog[outage]
+    eligible = row[0].startswith("nsd:") if role == USGS else (
+        row[0].startswith("osm:") and role in row[4] and not row[7])
+    require(row[3] and eligible, "ineligible marker for role")
+    return outage
+
+
 def scenario(directory, pin, role, level="BG", area="US", miles=10, local=False, remove=None):
     data = net.read(directory, pin)
     meta = data["meta"]
@@ -298,14 +311,7 @@ def scenario(directory, pin, role, level="BG", area="US", miles=10, local=False,
     require(all(population_meta["files"][k]["sha256"] == v for k, (_, v) in FILES.items())
             and population_meta["verification"] == "P", "unrecognized population source")
     catalog = net._unpack(data["catalog"])
-    outage = None
-    if remove is not None:
-        outage = next((i for i, row in enumerate(catalog) if row[0] == remove), None)
-        require(outage is not None, "unknown marker")
-        row = catalog[outage]
-        eligible = row[0].startswith("nsd:") if role == USGS else (
-            row[0].startswith("osm:") and role in row[4] and not row[7])
-        require(row[3] and eligible, "ineligible marker for role")
+    outage = _removal(catalog, role, remove)
     group = data["access"][level]
     points, pairs = net._unpack(group["points"]), net._unpack(group[role])
     require(len(area) <= 5 or len(area) == (11 if level == "TR" else 12), "wrong origin resolution")
