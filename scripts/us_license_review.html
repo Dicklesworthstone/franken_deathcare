@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>Business credentials · FrankenDeathcare</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#162f2d;font:15px/1.48 system-ui,sans-serif}
+header{background:#103b36;color:#f9f6eb;border-bottom:4px solid #c6874e}
+main,header div{max-width:1260px;margin:auto;padding:24px 4vw}
+header div{padding-block:27px 22px}header small{color:#aed5c8;letter-spacing:.14em;font-weight:650}
+h1,h2,h3{font-family:Georgia,serif;font-weight:400;line-height:1.12;margin:10px 0}
+h1{font-size:clamp(33px,4vw,48px)}h2{font-size:28px}h3{font-size:22px}
+header p{margin:8px 0 0;color:#f2ead7}p{margin:8px 0 15px}
+nav,.filters,.pages,.split{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+nav{border-bottom:1px solid #b4c8bd;margin-bottom:20px;gap:0}
+button,select,input{font:inherit;padding:9px 12px;color:inherit;background:white;border-radius:5px;border:1px solid #a4b6ae}
+button,summary{cursor:pointer}button:disabled{cursor:default;opacity:.5}
+button:hover:enabled{background:#e5ede6}button:focus-visible,summary:focus-visible{outline:3px solid #c28043}
+nav button{border:0;border-radius:0;background:transparent;border-bottom:3px solid transparent;font-weight:600;padding:12px 19px}
+nav [aria-pressed=true]{border-color:#176356;color:#145145}
+.filters{align-items:flex-end}label{font-size:13px;font-weight:550;flex:1;min-width:145px}
+label:first-child{flex:2;min-width:min(260px,100%)}label:last-child{flex:1.4;min-width:208px}
+input,select{display:block;width:100%;font-size:15px;font-weight:400;margin-top:4px}
+.split{align-items:flex-start;gap:25px;margin-top:14px}.list{flex:1;min-width:min(315px,100%)}
+article{flex:1.35;min-width:min(350px,100%);padding:15px 22px 22px;background:white;border-top:4px solid #176356;overflow-wrap:anywhere}
+small,dt,footer,#count,.hint{color:#506962;font-size:13px}
+#count{margin:16px 0 5px;font-weight:600}.hint{max-width:80ch}
+#list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #c7d4cd;background:transparent;border-radius:0;padding:12px;overflow-wrap:anywhere}
+#list button:hover,#list button[aria-current=true]{background:#e0ebe4}
+#list button[aria-current=true]{box-shadow:inset 4px 0 #176356}
+#list small{display:block;margin-top:4px;font-variant-numeric:tabular-nums}
+strong{font-weight:620}.pages{margin:15px 0;justify-content:space-between}
+dl{display:grid;grid-template-columns:minmax(85px,32%) 1fr;gap:6px}dd{margin:0}
+.alert{background:#fcf0db;border-left:3px solid #bd7132;color:#773e12;padding:10px 14px;margin:9px 0}
+.note{background:#e4efe7;padding:12px 15px;margin:14px 0}
+article button{font-size:13px;margin:0 5px 6px 0;text-align:left}
+details{margin-top:12px;font-size:13px}summary{font-weight:600}
+pre{font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+footer{margin-top:22px;border-top:1px solid #b4c8bd;padding:13px 0;overflow-wrap:anywhere}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;background:white;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:11px 12px;border-bottom:1px solid #d8e0db;vertical-align:top}
+th{font-size:13px;background:#e1ece5}td small{display:block}td:nth-child(3),td:nth-child(4){text-align:right}
+td:last-child{min-width:235px}tbody tr:hover{background:#faf9f3}
+@media(max-width:750px){main{padding-top:10px}article,.list{flex-basis:100%}article{order:-1;padding:12px 16px}
+nav button{font-size:14px;padding:12px 9px}.filters{gap:8px}.filters label{min-width:130px}.filters label:first-child,.filters label:last-child{flex-basis:100%}}
+</style>
+</head>
+<body>
+<header><div><small>FRANKENDEATHCARE &nbsp; / &nbsp; US FIELD ATLAS</small>
+<h1>Business credentials</h1>
+<p id="summary"></p></div></header>
+<main>
+<nav aria-label="View">
+<button id="showRecords" aria-controls="rosters">Board records</button>
+<button id="showGaps" aria-controls="gaps">US roster gaps</button>
+</nav>
+<section id="rosters">
+<div class="filters">
+<label>Search records<input type="search" id="query" placeholder="Business, DBA, city, address or ID"></label>
+<label>Jurisdiction<select id="state"><option value="">All captured</option></select></label>
+<label>Class<select id="kind"><option value="">All classes</option>
+<option value="funeral">Funeral</option><option value="crematory">Crematory</option></select></label>
+<label>Review reason<select id="flag"><option value="">All records</option></select></label>
+</div>
+<div id="count" role="status"></div>
+<div class="split">
+<section class="list"><div id="list"></div>
+<div class="pages"><button id="prev">Previous</button><small id="page"></small><button id="next">Next</button></div></section>
+<article id="detail" aria-label="Selected record" tabindex="-1"></article>
+</div>
+</section>
+<section id="gaps" hidden>
+<h2>Where a funeral roster is missing</h2>
+<p id="totals" class="note"></p>
+<p>Priority follows the number of funeral service employer establishments in 2023.
+Rows with numbered funeral credentials appear last. The Census counts establishments by primary industry.
+Boards record credentials across different dates and scopes. The two counts cannot measure market coverage.</p>
+<p class="hint">A dash means no usable observation in this capture. A licensing source may cover only a subset of businesses.
+Listed access methods describe the registry. Lookup and request sources require human review.</p>
+<div class="scroll"><table>
+<thead><tr><th>Rank</th><th>State</th><th>812210<br>Funeral</th><th>812220<br>Cemetery &amp; crematory</th>
+<th>Numbered credentials</th><th>Board evidence and access limits</th></tr></thead>
+<tbody id="states"></tbody>
+</table></div>
+</section>
+<footer>
+<p>Owner research only. A listed credential does not establish current permission, operation, ownership or service capacity.
+Each date check uses the local day of capture. A shared business address can reflect different periods or different occupants.</p>
+<details><summary>Source versions and checksums</summary><pre id="provenance"></pre></details>
+</footer>
+</main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+function readReview(){
+  try{
+    const data=JSON.parse($("data").textContent);
+    if(!Array.isArray(data.records)||!Array.isArray(data.states)||data.states.length!==51||
+       !data.provenance?.boards||!data.national?.["812210"]||!data.national?.["812220"]){
+      throw new Error("Incomplete review");
+    }
+    return data;
+  }catch(error){
+    document.querySelector("main").hidden=true;
+    $("summary").setAttribute("role","alert");
+    $("summary").textContent="The local data is damaged. Rebuild the review from the pinned source files.";
+    throw error;
+  }
+}
+const {records,states,national,provenance}=readReview();
+const labels={
+  status_date_conflict:"Active marker past expiration",conditional:"Conditional status",
+  no_license_number:"No license number",past_expiration:"Past listed expiration",
+  incomplete_dates:"Missing dates",future_date:"Future date",date_order_conflict:"Date order conflict",
+  not_active_marker:"No active marker",conflict:"Conflicting versions",shared:"Shared business address"
+};
+const n=value=>value.toLocaleString("en-US");
+const norm=s=>s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+const kind=r=>["FH","FES"].includes(r.license_class)?"funeral":"crematory";
+const byId=new Map(records.map(r=>[r.id,r]));
+const pageSize=8;
+let filtered=[],page=0;
+function add(parent,tag,value,css){
+  const el=document.createElement(tag);
+  if(value!=null) el.textContent=value;
+  if(css) el.className=css;
+  parent.append(el);
+  return el;
+}
+function field(dl,key,value){add(dl,"dt",key);add(dl,"dd",value||"Unknown")}
+function view(show){
+  $("rosters").hidden=!show;$("gaps").hidden=show;
+  $("showRecords").setAttribute("aria-pressed",String(show));
+  $("showGaps").setAttribute("aria-pressed",String(!show));
+}
+for(const state of Object.keys(provenance.boards).sort()) $("state").add(new Option(state,state));
+for(const [key,label] of Object.entries(labels)) $("flag").add(new Option(label,key));
+for(const r of records){
+  r.flags=new Set(r.versions.flatMap(v=>v.flags));
+  if(r.conflicting_versions) r.flags.add("conflict");
+  if(r.versions.some(v=>v.same_address_review?.length)) r.flags.add("shared");
+  r.search=norm([r.id,r.code,...r.versions.flatMap(v=>[v.name,v.dba,v.city,v.address,v.zip,
+    v.mail_zip,v.credential_id,...v.rows.map(p=>p.source_id)])].join(" "));
+}
+records.sort((a,b)=>Number(b.flags.has("status_date_conflict"))-Number(a.flags.has("status_date_conflict"))
+  || a.names[0].localeCompare(b.names[0]) || a.id.localeCompare(b.id));
+const numbered=records.filter(r=>r.code).length;
+$("summary").textContent=records.length?n(numbered)+" numbered credentials · "+n(records.length-numbered)
+  +" unnumbered records · "+Object.keys(provenance.boards).sort().join(" and "):"No board capture supplied";
+$("provenance").textContent=JSON.stringify(provenance,null,2);
+function focusRecord(r){
+  $("state").value=r.state;$("kind").value="";$("flag").value="";$("query").value="";
+  filter(r); $("detail").focus();
+}
+function inspect(r){
+  const box=$("detail");box.replaceChildren();
+  for(const el of $("list").children) el.setAttribute("aria-current",String(el.dataset.id===r?.id));
+  if(!r){add(box,"h2","No matching records");add(box,"p","Clear the search or broaden the filters.");return}
+  add(box,"small",r.state+"  /  "+r.license_class+"  /  "+(r.code||"Unnumbered"));
+  add(box,"h2",r.names.join(" · "));
+  add(box,"small","Captured "+r.as_of+" · Source "+r.source+" · "+r.id);
+  if(r.conflicting_versions) add(box,"p","Multiple versions share these dates. Review each observation.","alert");
+  for(const [i,v] of r.versions.entries()){
+    if(r.versions.length>1) add(box,"h3","Observation "+(i+1)+" · "+v.name);
+    const reasons=v.flags.filter(f=>f!=="past_expiration"||!v.flags.includes("status_date_conflict"));
+    if(reasons.length) add(box,"p",reasons.map(f=>labels[f]).join(" · "),"alert");
+    const dl=add(box,"dl");
+    field(dl,"Board status",v.status);
+    if(v.dba) field(dl,"DBA",v.dba);
+    if(r.state==="CT"){
+      field(dl,"Credential ID",v.credential_id);field(dl,"Active marker",v.active_marker?"Yes":"No");
+      field(dl,"Business address",[v.address,v.city,v.zip].filter(Boolean).join(", "));
+    }else{
+      field(dl,"City",v.city);field(dl,"Mail ZIP",v.mail_zip);
+    }
+    field(dl,"First issued",v.issued);
+    if(r.state==="CT") field(dl,"Effective",v.effective);else field(dl,"Last renewed",v.renewed);
+    field(dl,"Expires",v.expires);
+    if(v.same_address_review?.length){
+      add(box,"p","Other records at this address","hint");
+      for(const key of v.same_address_review){
+        const other=byId.get(key);
+        const btn=add(box,"button",other.names[0]+" · "+(other.code||"Unnumbered"));
+        btn.dataset.ref=key;btn.onclick=()=>focusRecord(other);
+      }
+    }
+    const details=add(box,"details");
+    add(details,"summary","Source rows ("+v.rows.length+")");
+    for(const p of v.rows) add(details,"p","Offset "+p.offset+" · Row "+p.position+" · "+p.source_id);
+  }
+}
+function render(active){
+  $("list").replaceChildren();
+  const slice=filtered.slice(page*pageSize,(page+1)*pageSize);
+  for(const r of slice){
+    const b=add($("list"),"button");b.dataset.id=r.id;
+    add(b,"strong",r.names[0]);
+    add(b,"small",[r.state,r.code||"Unnumbered",r.versions.length===1?r.versions[0].status:"Multiple versions"].join(" · "));
+    b.onclick=()=>{inspect(r);if(matchMedia("(max-width:750px)").matches) $("detail").focus()};
+  }
+  const conflicts=filtered.filter(r=>r.flags.has("status_date_conflict")).length;
+  $("count").textContent=n(filtered.length)+(filtered.length===1?" record":" records")
+    +(conflicts&&conflicts<filtered.length?" · "+n(conflicts)+" with active markers past expiration shown first":"");
+  $("prev").disabled=page===0;$("next").disabled=(page+1)*pageSize>=filtered.length;
+  $("page").textContent=filtered.length?(page+1)+" / "+Math.ceil(filtered.length/pageSize):"No results";
+  inspect(active||slice[0]);
+}
+function filter(active){
+  const q=norm($("query").value),state=$("state").value,group=$("kind").value,flag=$("flag").value;
+  filtered=records.filter(r=>(!state||r.state===state)&&(!group||kind(r)===group)
+    &&(!flag||r.flags.has(flag))&&(!q||r.search.includes(q)));
+  page=active?Math.floor(filtered.indexOf(active)/pageSize):0;
+  render(active);
+}
+$("totals").textContent=n(states.filter(s=>s.missing_funeral_roster).length)+" of "+states.length
+  +" jurisdictions lack a numbered funeral roster here. US employer establishments in 2023 · "
+  +n(national["812210"].employers)+" funeral services · "+n(national["812220"].employers)+" cemeteries and crematories";
+for(const s of states){
+  const tr=add($("states"),"tr");
+  add(tr,"td",s.rank??"—");add(tr,"td",s.state);
+  for(const code of ["812210","812220"]) add(tr,"td",n(s.cbp[code].employers));
+  const observed=add(tr,"td");
+  if(s.observations){
+    for(const [key,v] of Object.entries(s.observations)){
+      add(observed,"div",key+" · "+(v?n(v.numbered):"—"));
+      if(!v) add(observed,"small","No matching business rows");
+      else if(v.unnumbered) add(observed,"small",n(v.unnumbered)+" unnumbered");
+    }
+    const b=add(observed,"button","Browse "+s.state);
+    b.onclick=()=>{view(true);$("state").value=s.state;$("flag").value="";$("kind").value="";$("query").value="";filter();$("query").focus()};
+  }else observed.textContent="—";
+  const cell=add(tr,"td");
+  if(!s.lanes.length) cell.textContent="No mapped board source";
+  for(const lane of s.lanes){
+    add(cell,"div",lane.policy+" · "+lane.id);
+    add(cell,"small",lane.name+" · "+lane.tier+" · "+lane.access);
+  }
+}
+$("showRecords").disabled=!records.length;
+$("showRecords").onclick=()=>view(true);$("showGaps").onclick=()=>view(false);
+$("prev").onclick=()=>{page--;render()};$("next").onclick=()=>{page++;render()};
+for(const id of ["state","kind","flag"]) $(id).onchange=()=>filter();
+$("query").oninput=()=>filter();
+view(Boolean(records.length));filter();
+</script></body></html>
