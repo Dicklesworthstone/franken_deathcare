@@ -12,15 +12,11 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import us_journey_routes as routes
+import us_journey_trace as trace
 import us_journeys as app
 from us_journeys import graph, lab, roads, require, site
 
-FILE = "roads.fdc"
-STEP = 8192
-LIMIT = 32*1024**2
-UNIT = routes.UNIT
-SCALE = graph.POLICY["scale"]
-MAGIC = b"FDCRD001"
+from us_journey_trace import FILE, STEP, LIMIT, UNIT, SCALE, MAGIC
 SCHEMA = dict(schema=1, projection=app.CAPTURE, graph=graph.CAPTURE, rights=graph.osm.RIGHTS,
               policy=graph.POLICY, classes=list(graph.KINDS), step=STEP, scale=SCALE, unit=UNIT,
               file=FILE, layout="Little endian 32-bit words. Header and vertex/gap for each entry, home and end. "
@@ -165,6 +161,7 @@ def build(folder, graph_pin, atlas, atlas_pin, destination):
     site.new_output(destination, folder, atlas)
     routes._progress("Partitioning junctions and intermediate road positions")
     info = _write(mapping, loc, homes, ends, destination)
+    trace.validate(info, trace.CAPTURE, app.CAPTURE)
     pin = site.write_new(destination/"index.json", site.encoded(info))
     return dict(index_sha256=pin, file_sha256=info["sha256"], bytes=info["bytes"], blocks=len(info["blocks"]),
                 bends=info["bends"], vertices=info["meta"]["vertices"], directed_arcs=info["meta"]["directed_arcs"])

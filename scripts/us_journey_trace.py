@@ -16,6 +16,7 @@ UNIT = 1_000_000
 STEP = 8192
 LIMIT = 32*1024**2
 FILE = "roads.fdc"
+CAPTURE = "ec9bd64dcaf3723509b23c95395943248f90a144c83874551e3b52801394b7c4"
 SCALE = graph.POLICY["scale"]
 METHOD = dict(schema=1, closure="Omit every directed arc with a selected OSM way ID on both legs. "
               "Keep the same two listing IDs, approach points and approach costs. "

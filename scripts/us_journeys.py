@@ -12,6 +12,7 @@ sys.path.insert(0, str(HERE))
 import us_roads as roads
 import us_weather as weather
 import us_journey_model as model
+import us_journey_trace as trace
 from us_journey_model import FIRST, SECOND
 from us_roads import demo, graph, lab, net, paths, require, site
 
@@ -255,46 +256,54 @@ def _check_traces(result):
 
 def _edition():
     templates = [site.digest((HERE/name).read_bytes()) for name in
-                 ("us_journeys.html", "us_journey_capacity.js", "us_journey_compare.js", "us_network.html",
+                 ("us_journeys.html", "us_journey_capacity.js", "us_journey_compare.js", "us_journey_graph.js",
+                  "us_network.html",
                   "us_access.html", "us_demography.html", "us_places.html", "us_weather.html",
                   "us_workforce.html", "us_paths.html", "us_roads.html")]
-    return site.digest(site.encoded([LAYERS, CAPTURE, TRACE_CAPTURE, *templates]))[:20]
+    return site.digest(site.encoded([LAYERS, CAPTURE, TRACE_CAPTURE, trace.CAPTURE, *templates]))[:20]
 
 
-def _page(payload, info, tables, shapes, edition):
+def _page(payload, info, tables, shapes, directory, edition):
     require(site.digest(site.encoded(payload)) == LAYERS, "journey layer drift")
     _manifest(info, CAPTURE, payload)
     _check_traces(shapes)
+    trace.validate(directory, trace.CAPTURE, CAPTURE)
     program = (HERE/"us_journeys.html").read_bytes()
     require(program.count(b"__DATA__") == 1, "invalid journey template")
-    for name in ("capacity", "compare"):
+    for name in ("capacity", "compare", "graph"):
         tag = f"/*__{name.upper()}__*/".encode("ascii")
         require(program.count(tag) == 1, "invalid journey script")
         program = program.replace(tag, (HERE/f"us_journey_{name}.js").read_bytes())
-    chapter = dict(layers=payload, projection=info, shapes=shapes, tables=tables, edition=edition)
+    chapter = dict(layers=payload, projection=info, shapes=shapes, tables=tables, road_detail=directory, edition=edition)
     body = site.encoded(chapter).replace(b"<", b"\\u003c")
     page = program.replace(b"__DATA__", body)
     require(len(page) <= PAGE_LIMIT, "journey chapter exceeds reader limit")
     return page
 
 
-def _attach(data, directory, evidence, shapes):
+def _attach(data, directory, evidence, shapes, network):
     payload = _layers(data)
     info, tables = _projection(*evidence, payload)
     _check_geometry(data, payload, tables, info["files"])
     packed = {name: _encode(table) for name, table in tables.items()}
     edition = _edition()
-    page = _page(payload, info, packed, _trace_data(*shapes), edition)
+    source, pin = network
+    detail = site.decode(site.checked(source/"index.json", pin))
+    page = _page(payload, info, packed, _trace_data(*shapes), detail, edition)
+    with (directory/trace.FILE).open("xb") as output:
+        trace.verify(source/trace.FILE, detail, output)
     digest = site.write_new(directory/"journeys.html", page)
     provenance = data["meta"]["provenance"]
     provenance["journeys"] = dict(edition=edition, html_sha256=digest, legs_sha256=CAPTURE,
-                                  shapes_sha256=TRACE_CAPTURE, evidence_sha256=LAYERS, files=info["files"])
+                                  shapes_sha256=TRACE_CAPTURE, evidence_sha256=LAYERS, files=info["files"],
+                                  detail_sha256=trace.CAPTURE, road_file_sha256=detail["sha256"])
     provenance["uses"]["journeys"] = ["routing", "sensitivity", "geometry", "rendering"]
 
 
-def build(root, mapping, places, directory, road, evidence, shapes):
-    """Produce both chapters together. The atlas index authenticates each chapter separately."""
-    for (folder, pin), expected in zip((road, evidence, shapes), (roads.CAPTURE, CAPTURE, TRACE_CAPTURE), strict=True):
+def build(root, mapping, places, directory, road, evidence, shapes, network):
+    """Produce both chapters and the local detail file under a single atlas index."""
+    for (folder, pin), expected in zip((road, evidence, shapes, network),
+                                       (roads.CAPTURE, CAPTURE, TRACE_CAPTURE, trace.CAPTURE), strict=True):
         graph.osm._lane(folder)
         require(folder.parent == mapping[0].parent and compare_digest(pin, expected),
                 "use pinned projections beside the map")
@@ -302,14 +311,15 @@ def build(root, mapping, places, directory, road, evidence, shapes):
 
     def enrich(data):
         fragment = roads._attach(data, *road)
-        _attach(data, directory, evidence, shapes)
+        _attach(data, directory, evidence, shapes, network)
         return fragment
 
     result = paths.build_layers(root, mapping, places, directory, enrich)
     require((directory/"index.html").stat().st_size <= PAGE_LIMIT, "atlas exceeds reader limit")
     index = site.decode(site.checked(directory/"index.json", result["index_sha256"]))
     return dict(result, journeys_sha256=index["provenance"]["journeys"]["html_sha256"],
-                roads_sha256=roads.CAPTURE, legs_sha256=CAPTURE, shapes_sha256=TRACE_CAPTURE)
+                roads_sha256=roads.CAPTURE, legs_sha256=CAPTURE, shapes_sha256=TRACE_CAPTURE,
+                road_file_sha256=index["provenance"]["journeys"]["road_file_sha256"])
 
 
 def _read(directory, pin):
@@ -330,9 +340,13 @@ def _read(directory, pin):
             site.digest(site.encoded(payload)) == LAYERS, "journey evidence mismatch")
     _manifest(info, CAPTURE, payload)
     _check_traces(chapter["shapes"])
+    detail = chapter["road_detail"]
+    trace.validate(detail, trace.CAPTURE, CAPTURE)
+    require(meta["detail_sha256"] == trace.CAPTURE and meta["road_file_sha256"] == detail["sha256"],
+            "wrong street file binding")
     require(chapter["tables"].keys() == info["files"].keys(), "missing journey table")
     tables = {k: _decode(value, info["files"][k]) for k, value in chapter["tables"].items()}
-    return payload, tables, meta
+    return payload, tables, meta, detail
 
 
 def _scope(cmd, *, yearly, capacity=False):
@@ -383,11 +397,12 @@ def _main():
     create = commands.add_parser("build", help="rebuild the complete atlas from pinned evidence")
     for name in ("root", "mapping", "map_pin", "places", "places_pin", "directory"):
         create.add_argument(name, type=str if name.endswith("_pin") else Path)
-    for name in ("road", "legs", "shapes"):
+    for name in ("road", "legs", "shapes", "network"):
         create.add_argument("--"+name, nargs=2, metavar=("DIRECTORY", "SHA256"))
-    for name, text in (("verify", "check the index, both chapters and embedded trip tables"),
+    for name, text in (("verify", "check the index, both chapters, trip tables and the entire road file"),
                        ("analyze", "compare direct and road reach, substitutions and shared losses"),
                        ("compare", "compare two post-disruption rules at identical centers"),
+                       ("trace", "inspect one qualifying pair and test road losses on the same two listings"),
                        ("capacity", "bound recovery under hypothetical growth limits at both stops"),
                        ("calendar", "replay the same disruption screen on every day of 2025")):
         cmd = commands.add_parser(name, help=text)
@@ -398,6 +413,12 @@ def _main():
         if name == "compare":
             cmd.add_argument("--reference", default="{}", metavar="JSON",
                              help="changes to default reference rule. Shares current area and level")
+        if name == "trace":
+            cmd.add_argument("--home", help="first listing ID, requires --endpoint")
+            cmd.add_argument("--endpoint", help="second listing ID, requires --home")
+            cmd.add_argument("--surviving", action="store_true", help="require a pair after listing losses")
+            cmd.add_argument("--avoid-way", action="append", type=int, help="repeat for OSM ways on these paths")
+            cmd.add_argument("--geometry", action="store_true", help="include all road positions and arcs")
     args = parser.parse_args()
     try:
         if args.command == "build":
@@ -406,14 +427,20 @@ def _main():
             result = build(args.root, (args.mapping, args.map_pin), (args.places, args.places_pin), args.directory,
                            evidence(args.road, "road-trips-261219", roads.CAPTURE),
                            evidence(args.legs, "journey-legs-261219", CAPTURE),
-                           evidence(args.shapes, "journey-shapes-261219", TRACE_CAPTURE))
+                           evidence(args.shapes, "journey-shapes-261219", TRACE_CAPTURE),
+                           evidence(args.network, "journey-network-261219", trace.CAPTURE))
         else:
             rule = _rule(args) if args.command != "verify" else None
             if args.command == "compare":
                 import us_journey_compare
                 reference = us_journey_compare.reference_rule(rule, args.reference)
-            payload, tables, meta = _read(args.directory, args.pin)
+            if args.command == "trace":
+                require(args.origin, "choose an origin")
+            payload, tables, meta, detail = _read(args.directory, args.pin)
             result = {}
+            if args.command == "verify":
+                trace.verify(args.directory/trace.FILE, detail)
+                result.update(road_file_bytes=detail["bytes"], blocks=len(detail["blocks"]))
             if rule is not None:
                 study = _study(payload, tables, rule)
                 if args.command == "analyze":
@@ -421,6 +448,10 @@ def _main():
                 elif args.command == "compare":
                     other = _study(payload, tables, reference)
                     result = us_journey_compare.compare(other, reference, study, rule, args.origin)
+                elif args.command == "trace":
+                    with trace.open_graph(args.directory/trace.FILE, detail) as reader:
+                        result = trace.trace(reader, study, rule, args.origin, args.home, args.endpoint,
+                                             args.surviving, args.avoid_way or (), args.geometry)
                 elif args.command == "capacity":
                     import us_journey_capacity
                     result = us_journey_capacity.analyze(study, rule, args.growth, args.reserve, args.focus)
