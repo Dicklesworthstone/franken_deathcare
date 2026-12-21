@@ -469,7 +469,12 @@ def _shape(mapping, solution, origin, *, context=False):
         v = network.vertex[i+int(step > 0)]
         points.extend(shape if not points else shape[1:])
     require(v == network.stops[destination] and distance + snaps.gap[destination] == expected, "wrong endpoint")
-    if len(points) > 1:
+    if not points:
+        # Two different approaches can meet at one vertex. Retain the meeting
+        # point so the map does not draw a direct line between the two markers.
+        foot = _point(roads, lengths, snaps.segment[origin], snaps.along[origin])
+        points = [[round(c, 5) for c in foot]]
+    elif len(points) > 1:
         # Geometry is illustrative only. Costs always use every original arc.
         lines = LineString(points).simplify(0.0002, preserve_topology=False)
         points = [[round(lat, 5), round(lon, 5)] for lat, lon in lines.coords]

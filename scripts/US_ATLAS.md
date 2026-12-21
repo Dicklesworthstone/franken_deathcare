@@ -444,6 +444,8 @@ To verify an installed edition without rebuilding, use the guide's pinned `index
 4. Open **How much do approaches matter?** The comparison tightens **both** approaches to 250 m at the same trip limit. A center too far from its road counts first. Further losses are centers that still attach but have no sufficiently close replacement for an excluded marker. A destination switch can leave coverage unchanged.
 5. Choose **Single losses** to remove one listing. The map isolates its assigned centers and distinguishes those that retain coverage, lose coverage or already exceeded the limit. The intact totals remain visible. **Restore** reverses the loss. Changing a setting restores the intact network. A removal represents a missing marker. The roads stay open.
 
+The selected GEOID follows you across inventories, distance limits and approach settings as long as it remains in scope. Switching to tracts changes the set of centers. A profile's loss button names the inventory it will use. It keeps your selected inventory if the listing qualifies and opens a national view with the current distance, resolution, approach and year settings.
+
 ### What the six outcomes mean
 
 | Outcome | What the model found |
@@ -458,6 +460,22 @@ To verify an installed edition without rebuilding, use the guide's pinned `index
 These six groups partition residents. **Unresolved nearby** is the portion of the last three groups within the direct limit. Add it to **Within by road** and **Detour past limit** to recover direct coverage. A missing path can reflect an island, an excluded ferry, a disconnected service road, a marker far inside a property, the edge of the extract or incomplete mapping. A path can also be too optimistic. A straight approach can cross water, tracks, a divided highway or a locked gate.
 
 **One choice in range** counts residents who would lose coverage after removing their assigned marker. Summing these individual losses counts each such center once. A backup can be another record for the same site. The atlas has no evidence that a second ID guarantees independent capacity or ownership.
+
+### Why the direct and road results differ
+
+**What explains the detours?** partitions the residents who have a trip but exceed the limit by road alone. A long trip to the same listing and a short direct distance to a disconnected marker have different interpretations. The county and national CLI results include all five counts.
+
+| Field | What happened to the nearest direct listing |
+|---|---|
+| `detour_same` | It also minimizes the trip by road. Both distances refer to the same marker. |
+| `detour_backup` | It ranks second by road. Both retained trips are outside the limit. |
+| `detour_unattached` | Its approach exceeds the cap or there is no eligible segment nearby. |
+| `detour_separate` | The listing attaches to roads disconnected from the center's roads, even ignoring directions. |
+| `detour_other` | It shares the connected network but falls outside the two retained choices. Its directed distance is unknown. |
+
+**Where does a direct backup fall short?** compares exposure at the same centers. `exposed` counts one listing in road range, `exposed_direct` counts one in direct range and `exposed_both` counts one under both tests. Subtract the intersection from the road count for the residents whose apparent second choice disappears. This comparison uses the intact networks.
+
+The same distinction matters after removing a particular marker. `lost_both` counts residents losing their last option under both tests. `lost_road_only` counts those losing their last road option but retaining a direct alternative. `lost_direct_only` counts residents who already lacked a confirmed trip within range before losing their sole direct choice. A road path can never be shorter than the direct distance to the same marker. Consequently a resident with a single direct option and road coverage must use that same option. The single-loss map displays assignments by road. The direct-only count can include residents outside that map.
 
 ### Reproduce a comparison
 
@@ -512,6 +530,42 @@ The [offline view](us_roads.html) stores the measured pairs, the changes at 250 
 The [Overture Maps Foundation Places](https://docs.overturemaps.org/guides/places/) capture uses release **2026-12-16.0**. The 16 GeoParquet files total 13,038,027,426 bytes. The reader checks content ranges, part hashes, ordered composite SHA-256 and row counts. Of 99,022,406 rows, 155,480 match a deathcare term in the basic category or primary, alternate or hierarchical taxonomy. Names alone cannot qualify a row. The US address and coordinate prefilter keeps 39,939 rows. Normalizing territorial codes removes one further row. The atlas retains 39,886 county interiors, 23 boundary cases and 29 state conflicts. Only unambiguous interiors can supply a missing state. A disagreement stays unresolved.
 
 The independent projection stores the Overture feature ID, version, source file, point, categories, name, brand, state, locality, postal code, status, score and provider history where available. It omits street addresses, contact details and provider-specific record IDs. The [provider attribution](https://docs.overturemaps.org/attribution/) for this projection includes Overture, Overture-signals, Meta, Microsoft, BrightQuery, Uberall and Birdeye under CDLA-Permissive-2.0 and Foursquare under Apache-2.0. The manifest retains the reported terms for each dataset. Unrecognized combinations fail capture. Source 4.16 remains provisional. Keep all joined output in the owner-only ODbL directory.
+
+### Verify the road evidence
+
+The diagram and distances in the single offline page do not need these files at query time. The road audit uses the projected network and distance tables beside the original map under `L-ODBL`. Start with the verified `current` and `index` above. Check the atlas pin before reading any child pin. Keep graph and atlas replays in fresh external directories.
+
+```sh
+run="$base/run-20261220082150"
+lane="$run/L-ODBL"
+graph="$lane/roads-261219"
+projection="$lane/road-access-261219"
+graph_pin=$(jq -er '.provenance.roads.graph_sha256' "$current/index.json")
+projection_pin=$(jq -er '.provenance.roads.index_sha256' "$current/index.json")
+printf '%s  %s\n' "$graph_pin" "$graph/index.json" "$projection_pin" "$projection/index.json" | shasum -a 256 -c -
+python3 -IB -Werror scripts/us_road_graph.py check "$graph" "$graph_pin"
+python3 -IB -Werror scripts/test_us_road_graph.py "$graph" "$graph_pin"
+python3 -IB -Werror scripts/test_us_road_graph.py --border "$graph" "$graph_pin" "$current" "$index"
+python3 -IB -Werror scripts/test_us_roads.py --verify "$current" "$index" --chrome
+```
+
+The graph replay reads every shard and checks its SHA-256, byte layout, ordering, coordinates, allowed directions and aggregate counts. The projection binds the exact catalog, population centers, map provenance, inventory order and direct distances. The atlas builder checks every destination, component, road backup and stricter-cap change before embedding it. A listing retained under a stricter cap must keep its place relative to other retained listings.
+
+The offline `--border` audit checks the **national** graph at all 562 DC block groups. It includes nearby roads and listings beyond the District boundary. For any trip within 10 miles, the whole path must lie within that distance of its origin, up to rounding. The audit widens the search to over 22 km, covers approaches and includes long road segments crossing the area. It splits the original polylines at attachments and uses a separate forward SciPy search without contracting shape nodes. It compares both destination IDs and distances within 10 miles for all nine inventories at two approach limits. This checks routing on the projected data. It cannot establish that the roads or listings reflect conditions on the ground.
+
+To repeat the expensive derivation, use the same environment as the rebuild below with Numba 0.68.1 and llvmlite 0.50.0. The raw capture reads the dated US PBF into RAM. The distance engine loads the projected road arrays, contracts the graph and runs 18 searches. Keep the run on a large-memory machine. The final page does not retain the full graph.
+
+```sh
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+python3 -IB -Werror scripts/us_road_graph.py capture "$lane/graph-$stamp"
+cmp "$lane/graph-$stamp/index.json" "$graph/index.json"
+python3 -IB -Werror scripts/us_road_routes.py "$lane/graph-$stamp" "$graph_pin" "$current" "$index" "$lane/measure-$stamp"
+cmp "$lane/measure-$stamp/index.json" "$projection/index.json"
+```
+
+The distance engine needs only the base layers of its atlas input. For a reconstruction without the installed page, first build a temporary input with `us_paths.py build` and the same map and Places parameters as below. Pass that fresh folder and its verified index digest to `us_road_routes.py`. Preserve the original captures. The output of this intermediate step is never a replacement for `CURRENT`.
+
+[The graph tests](test_us_road_graph.py) also accept `--spatial` for geometry and direction tests and `--district "$current" "$index"` for an independent online audit using the same date's **District of Columbia** extract. That smaller scope has 562 populated block groups and 32 screened DC funeral listings. The test compares the batched projection with a whole-file reader, checks spherical bearings against all connector segments for every location and solves the original uncontracted graph forward from every origin at both caps. It compares both ranked IDs and costs, independently checks connectivity with directions ignored and follows every available primary path back to its destination. The district extract truncates some routes. It cannot substitute for national results.
 
 ### Rebuild from the pinned capture
 

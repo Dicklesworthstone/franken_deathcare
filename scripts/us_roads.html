@@ -136,6 +136,8 @@ width:100%;border:0;text-align:right;padding:3px 5px;font-size:.78rem;font-weigh
  </div>
  <div>
   <div id="roadScale"><h3>Reach by road</h3><p class="sub">Share of all residents within each distance. Choose a bar to change the limit.</p><div id="roadCurve"></div><p id="roadDistance"></p>
+   <details><summary>What explains the detours?</summary><div id="roadDiagnosis"></div></details>
+   <details><summary>Where does a direct backup fall short?</summary><p id="roadOverlap"></p></details>
    <details><summary>How much do approaches matter?</summary><p id="roadCompare"></p></details></div>
   <h3>Investigate the difference</h3>
   <div id="roadTabs" class="rd-tools"><button id="roadCounties">Counties</button><button id="roadSites">Single losses</button><button id="roadRoutes">Detours</button></div>
@@ -146,7 +148,7 @@ width:100%;border:0;text-align:right;padding:3px 5px;font-size:.78rem;font-weigh
  </div></div>
  <p id="roadCaveat" class="rd-quiet"></p>
  <details><summary>Method, uncertainty and sources</summary>
- <p>Every populated 2020 Census center and every eligible destination connects to one nearest local road segment. Both straight approaches count toward the trip. A shorter approach limit can exclude destinations and change the nearest alternative. Roads follow mapped directions and connect at shared node IDs. Routes can cross county and state lines.</p>
+ <p>Each populated 2020 Census center and eligible destination connects to its nearest local road segment if the approach fits the limit. Both straight approaches count toward the trip. A shorter approach limit can exclude destinations and change the nearest alternative. Roads follow mapped directions and connect at shared node IDs. Routes can cross county and state lines.</p>
  <p>Detours are trips that fit the direct limit and exceed it by road. “No approach” means the center lacks a connector within the cap. “Isolated” means there are no attached destinations on its connected roads even ignoring one-way rules. “Direction” means ignoring those rules would restore a path. Any gap can reflect map coverage. An approach can cross water or a fence. Travel time, turn restrictions, ferries, entrances and passability are unknown.</p>
  <p>Each state example maximizes the extra distance times the resident count among centers within 10 miles directly and 100 miles by road under the 1 km approach rule. Only examples preserving the same first destination appear at 250 m. Shapes are simplified for inspection and give no driving instructions.</p>
  <p id="roadSource"></p></details>
@@ -162,6 +164,18 @@ const roadLab=(()=>{
   const share=(x,n)=>fmt(Math.round(x/n*1000)/10)+"%";
   const label=j=>(catalog[j][1]||catalog[j][0])+" · "+catalog[j][2];
   const stateName=k=>counties[k].name+", "+counties[k].state;
+  const detourNotes=[
+    "The nearest direct listing is also the shortest road trip.",
+    "The nearest direct listing is reachable and ranks second by road.",
+    "The nearest direct listing lacks an approach within the cap.",
+    "The nearest direct listing lies on a separate road network.",
+    "The direct listing shares the network but falls outside the first two road choices. Its directed reach is unknown."
+  ];
+  function diagnosis(row,link,cap){
+    if(!link||link[0]>cap*1000)return 2;
+    if(row.approach[4]!==link[4])return 3;
+    return row.a[0]===row.r[0]?0:row.a[0]===row.r[2]?1:4;
+  }
   let cache={},model,revision=0,tab=tabs[0],highlight=null,removed=null,picked=null,examples=[],picture=false;
   function action(text,run){const b=el("button",text);b.type="button";b.onclick=run;return b}
   function press(id,on){$(id).setAttribute("aria-pressed",String(on))}
@@ -178,7 +192,8 @@ const roadLab=(()=>{
     $("roadExit").onclick=()=>$("roadLab").close();
     $("roadLab").onclose=()=>{
       revision++;cache={};model=null;examples=[];picked=null;
-      $("roadMap").onclick=null;$("roadDetail").replaceChildren();$("roadRanks").replaceChildren();
+      $("roadMap").onclick=null;$("roadCenters").onclick=null;
+      for(const id of ["roadDetail","roadRanks","roadLegend","roadLoss","roadCurve"])$(id).replaceChildren();
     };
     for(const id of tabs)$(id).onclick=()=>{tab=id;ranks()};
     new ResizeObserver(()=>{
@@ -203,15 +218,19 @@ const roadLab=(()=>{
   }
   function sitePanel(target,j){
     const r=catalog[j],type=kind(r),roles=r[4],flags=r[7];
-    if(!r[5])return;
-    let role;
-    if(type==="nsd")role="usgs_cemetery";
-    if(type==="osm"&&!flags.length)role=roles.find(k=>["funeral_home","cemetery","crematorium"].includes(k));
+    if(!r[3]||!r[5])return;
+    const eligible=[];
+    if(type==="nsd")eligible.push("usgs_cemetery");
+    if(type==="osm"&&!flags.length)eligible.push(...roles.filter(k=>["funeral_home","cemetery","crematorium"].includes(k)));
     if(type==="ov"){
-      if(!flags.length)role=roles.find(k=>["ov_funeral","ov_cremation","ov_cemetery"].includes(k));
-      if(!role&&roles.includes("ov_funeral")&&flags.every(k=>["unknown_status","moderate_confidence","unclear_service_name"].includes(k)))role="ov_extended";
+      if(!flags.length)eligible.push(...roles.filter(k=>["ov_funeral","ov_cremation","ov_cemetery"].includes(k)));
+      if(roles.includes("ov_funeral")&&flags.every(k=>["unknown_status","moderate_confidence","unclear_service_name"].includes(k)))eligible.push("ov_extended");
+      if(eligible.includes("ov_cremation")&&(r[1]||"").toLowerCase().includes(data.meta.paths.name_cue))eligible.push("ov_explicit");
     }
-    if(role)target.append(action("Test loss by road",()=>{
+    if(!eligible.length)return;
+    const choice=$("roadRole"),role=eligible.includes(choice.value)?choice.value:eligible[0];
+    const title=Array.from(choice.options).find(opt=>opt.value===role).text;
+    target.append(action("Test loss by road · "+title,()=>{
       $("roadRole").value=role;$("roadArea").value="US";tab="roadSites";open(j);
     }));
   }
@@ -241,8 +260,9 @@ const roadLab=(()=>{
       const components=new Map(counts);
       const rows=[],districts=new Map(),sites=new Map(),groups=classes.map(()=>0),curve=thresholds.map(()=>0);
       const ct=data.demography.ct[level],states=data.meta.provenance.population.states;
-      let n=0,air=0,changed=0,uncertain=0,exposed=0,extra=0,cross=0;
+      let n=0,air=0,changed=0,uncertain=0,exposed=0,extra=0,cross=0,oneDirect=0,oneBoth=0;
       const compare={wide:0,tight:0,center:0,listing:0,switch:0};
+      const detours=detourNotes.map(()=>0);
       const samples=[];
       for(let i=0;i<points.length;i++){
         const p=points[i],id=p[0],w=p[1],s=states[id.slice(0,2)],k=ct[id]||id.slice(0,5);
@@ -253,9 +273,14 @@ const roadLab=(()=>{
         const region=districts.get(k);
         n+=w;region.n+=w;groups[cls]+=w;
         if(within)air+=w;
+        if(within&&a[3]>limit){
+          oneDirect+=w;
+          if(cls===0)oneBoth+=w;
+        }
         if(cls===1)region.detour+=w;
         if(cls>=3&&within){uncertain+=w;region.gap+=w}
         const row={p,s,k,a,r,cls,approach,alt:cap===1000?tight[i]:base[i]};
+        if(cls===1)detours[diagnosis(row,markers[a[0]],cap)]+=w;
         if(base[i][0]!==null&&base[i][1]<=limit){
           compare.wide+=w;
           if(tight[i][0]!==null&&tight[i][1]<=limit){
@@ -284,6 +309,15 @@ const roadLab=(()=>{
       examples=samples.sort((a,b)=>(b.r[1]-b.a[1])*b.p[1]-(a.r[1]-a.a[1])*a.p[1]);
       $("roadBody").hidden=false;
       $("roadExample").disabled=!examples.length;
+      const breakdown=$("roadDiagnosis");
+      breakdown.replaceChildren(el("p","Residents whose direct choice fits the limit but whose shortest connected trip exceeds it."));
+      for(const [i,text] of detourNotes.entries()){
+        const line=el("p");line.append(el("b",fmt(detours[i]))," · "+text);breakdown.append(line);
+      }
+      $("roadOverlap").textContent=fmt(exposed)+" residents have one listing within road range. For "+
+        fmt(exposed-oneBoth)+" of them, direct distance suggests a backup. "+fmt(oneBoth)+
+        " have the same sole choice either way. Another "+fmt(oneDirect-oneBoth)+
+        " have a single direct choice and no confirmed trip within the limit.";
       $("roadCompare").textContent=fmt(compare.wide)+" residents are within range with 1 km approaches. "+
         fmt(compare.tight)+" remain at 250 m, including "+fmt(compare.switch)+" who switch destinations. "+
         fmt(compare.center)+" lose coverage because the center is too far from a road. Another "+fmt(compare.listing)+
@@ -310,13 +344,21 @@ const roadLab=(()=>{
     for(const d of m.districts.values())d.lost=0;
     if(j!==null){
       const stats=m.sites.get(j);
-      for(const row of m.rows)if(row.r[0]===j&&row.cls===0&&(row.r[2]===null||row.r[3]>m.limit))
-        m.districts.get(row.k).lost+=row.p[1];
+      let both=0,directOnly=0;
+      for(const row of m.rows){
+        if(row.r[0]===j&&row.cls===0&&(row.r[2]===null||row.r[3]>m.limit))
+          m.districts.get(row.k).lost+=row.p[1];
+        if(row.a[0]===j&&row.a[1]<=m.limit&&row.a[3]>m.limit){
+          if(row.cls===0)both+=row.p[1];else directOnly+=row.p[1];
+        }
+      }
       const line=el("div",null,"line");
       line.append(el("strong","Removing "+label(j)),action("Restore",()=>render(null)),action("Open profile",()=>profile(j)));
-      loss.append(line,el("p",fmt(stats?.within||0)+" residents use this marker within the limit. "+
+      loss.append(line,el("p",fmt(stats?.within||0)+" residents are assigned to this marker within the limit. "+
         fmt(lost)+" lose coverage and "+fmt((stats?.within||0)-lost)+" retain it. "+
         (stats?"The map shows centers assigned to this marker.":"This marker has no assigned centers.")));
+      loss.append(el("p",fmt(lost-both)+" lose coverage only by road. "+fmt(both)+
+        " lose it under both tests. "+fmt(directOnly)+" lose only direct coverage because they already lacked a trip within the limit."));
     }
     const totals=$("roadTotals");totals.replaceChildren();
     const labels=[["Within by road",g[0],share(g[0],m.n)+" of residents"],["Within directly",m.air,"Same inventory"],
@@ -345,7 +387,7 @@ const roadLab=(()=>{
     $("roadDeathTitle").textContent="Resident death weights · "+year;
     $("roadDeaths").textContent=j===null?"Detour past limit · "+weight("detour")+" Unresolved nearby · "+weight("gap"):
       "Newly outside the limit · "+weight("lost");
-    ranks();draw();
+    ranks();draw(picked&&m.rows.find(row=>row.p[0]===picked.p[0]));
   }
   function profile(j){$("roadLab").close();show(j)}
   function ranks(){
@@ -387,6 +429,7 @@ const roadLab=(()=>{
     const [c,g,w,h]=frame(),m=model,global=m.area==="US";
     const hit=removed!==null&&m.sites.has(removed);
     const rows=hit?m.rows.filter(r=>r.r[0]===removed):m.rows;
+    const areas=hit?new Set(rows.map(row=>row.k)):m.districts;
     const national=global&&!hit;
     const [,,a,b]=rows[0].p;
     const project=(lat,lon,s)=>national?projectNational(lon,lat,s):[((lon-b+540)%360-180)*Math.cos(a*Math.PI/180),a-lat];
@@ -402,8 +445,7 @@ const roadLab=(()=>{
     const size=rows.length>20000?2:rows.length>2000?3:rows.length>400?5:7;
     g.fillStyle="#faf9f0";g.strokeStyle="#cbdad4";g.lineWidth=1.2;
     for(const [code,lines] of Object.entries(outlines)){
-      if(!m.districts.has(code))continue;
-      if(hit&&!positions.some(q=>q[2].k===code))continue;
+      if(!areas.has(code))continue;
       const state=counties[code].state;
       g.beginPath();
       for(const line of lines){
@@ -418,6 +460,8 @@ const roadLab=(()=>{
     const weights=classes.map(()=>0);
     for(const p of positions){p[0]=cx+p[0]*k;p[1]=cy+p[1]*k;weights[p[3]]+=p[2].p[1]}
     const names=hit?["Still in range","Lost","Already beyond"]:classes;
+    c.setAttribute("aria-label",hit?"Road coverage at centers assigned to "+label(removed):
+      "Population centers by road access. Use the outcome buttons or enter a GEOID to inspect a center.");
     if(highlight!==null&&!weights[highlight])highlight=null;
     const legend=$("roadLegend");legend.replaceChildren();
     for(const [i,name] of names.entries()){
@@ -464,21 +508,24 @@ const roadLab=(()=>{
     const box=$("roadDetail"),m=model,r=row.r,a=row.a;
     $("roadCode").value=row.p[0];
     box.replaceChildren(el("strong",stateName(row.k)+" · "+fmt(row.p[1])+" residents · "+classes[row.cls]));
-    function choice(text,j,dist){
+    function choice(text,j,dist,cap=m.cap){
       const line=el("div",null,"rd-choice");line.append(el("small",text));
-      if(j===null)line.append(el("span",row.cls===3?"No center approach":"No connected destination"));
+      if(j===null)line.append(el("span",!row.approach||row.approach[0]>cap*1000?
+        "No center approach":"No connected destination"));
       else{
         const b=action(label(j),()=>profile(j));b.title=catalog[j][0];
         line.append(b,el("b",mi(dist)));
       }
       box.append(line);
     }
-    choice("Direct",a[0],a[1]);choice("Nearest road trip",r[0],r[1]);
+    choice("Direct",a[0],a[1]);choice("Direct backup",a[2],a[3]);
+    choice("Nearest road trip",r[0],r[1]);
     if(r[0]!==null)choice("Road backup",r[2],r[3]);
-    if(row.alt[0]!==r[0])choice(m.cap===1000?"With 250 m":"With 1 km",row.alt[0],row.alt[1]);
+    if(row.alt[0]!==r[0])choice(m.cap===1000?"With 250 m":"With 1 km",row.alt[0],row.alt[1],m.cap===1000?250:1000);
     if(removed!==null){
-      const offset=removed===r[0]?2:0;
-      choice("After removal",r[offset],r[offset+1]);
+      const offset=removed===r[0]?2:0,direct=removed===a[0]?2:0;
+      choice("Direct after loss",a[direct],a[direct+1]);
+      choice("Road after loss",r[offset],r[offset+1]);
     }
     function connector(link){
       if(link===null)return "none within 1 km";
@@ -489,6 +536,7 @@ const roadLab=(()=>{
     box.append(el("p","Center approach · "+connector(row.approach),"rd-quiet"));
     if(r[0]!==null)box.append(el("p","Destination approach · "+connector(m.markers[r[0]]),"rd-quiet"));
     if(a[0]!==r[0])box.append(el("p","Direct listing approach · "+connector(m.markers[a[0]]),"rd-quiet"));
+    if(row.cls===1)box.append(el("p",detourNotes[diagnosis(row,m.markers[a[0]],m.cap)],"rd-note"));
     if(row.cls===4)box.append(el("p","No attached destination shares this connected road network.","rd-note"));
     if(row.cls===5)box.append(el("p","Following mapped directions leaves no path. Ignoring them would connect "+
         fmt(m.components.get(row.approach[4]))+" listings.","rd-note"));
@@ -503,6 +551,8 @@ const roadLab=(()=>{
     picture=true;highlight=null;
     const [c,g,w,h]=frame(),shape=model.traces[row.p[0]],origin=row.p.slice(2),end=catalog[row.r[0]][5],direct=catalog[row.a[0]][5];
     $("roadMapTitle").textContent=stateName(row.k);
+    c.setAttribute("aria-label","Simplified road trip from center "+row.p[0]+" to "+label(row.r[0])+
+      ", "+mi(row.r[1])+". Nearest direct listing "+label(row.a[0])+", "+mi(row.a[1])+".");
     $("roadExample").textContent="Next detour";$("roadCenters").textContent="All centers";
     $("roadCenters").onclick=()=>draw(row);
     press("roadCenters",false);press("roadExample",true);

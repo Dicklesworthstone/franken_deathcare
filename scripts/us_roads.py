@@ -78,8 +78,10 @@ class Rule:
 
 
 CLASSES = ("within", "detour", "far", "no_origin", "isolated", "direction")
+DETOURS = ("detour_same", "detour_backup", "detour_unattached", "detour_separate", "detour_other")
 METRICS = ("residents", "centers", "direct", "routed", "changed", "changed_within", "cross_state",
-           "uncertain_inside", "exposed", "affected", "lost", "retained", "lost_direct", *CLASSES)
+           "uncertain_inside", "exposed", "exposed_direct", "exposed_both", "affected", "lost",
+           "retained", "lost_direct", "lost_both", "lost_road_only", "lost_direct_only", *CLASSES, *DETOURS)
 SWEEP = (1, 5, 10, 15, 25, 50)
 
 
@@ -94,6 +96,21 @@ def _class(inside, attached, distance, limit, same_component):
         require(inside, "road closer than direct threshold")
         return "within"
     return "detour" if inside else "far"
+
+
+def _detour(road, direct, origin_link, target_link, cap):
+    """Which evidence about the nearest direct marker survives the road test?"""
+    if not _attachable(target_link, cap):
+        return "detour_unattached"
+    if origin_link[4] != target_link[4]:
+        return "detour_separate"
+    if direct == road[0]:
+        return "detour_same"
+    if direct == road[2]:
+        return "detour_backup"
+    # A shared weak component cannot prove directed reachability to this
+    # specific marker. The two retained choices have already gone elsewhere.
+    return "detour_other"
 
 
 def _connector(row):
@@ -134,6 +151,7 @@ class Origins:
     direct: list
     components: dict
     bridge: dict
+    markers: list
 
 
 def _account(rule, catalog, origins, roads, excluded, origin):
@@ -155,13 +173,26 @@ def _account(rule, catalog, origins, roads, excluded, origin):
         j, d, other, alternative = road
         a, m = air[:2]
         inside = m <= limit
+        only_direct = inside and air[3] > limit
         if inside:
             row["direct"] += n
-            if excluded == a and air[3] > limit:
-                row["lost_direct"] += n
+        if only_direct:
+            row["exposed_direct"] += n
         shared = approach is not None and approach[4] in origins.components
         key = _class(inside, _attachable(approach, rule.cap), d, limit, shared)
         row[key] += n
+        if key == "detour":
+            row[_detour(road, a, approach, origins.markers[a], rule.cap)] += n
+        # Every in-range road option is also within the direct radius. Thus a
+        # sole direct option either accounts for both losses or was already
+        # out of reach by road before the removal.
+        if only_direct:
+            if key == "within":
+                require(j == a and (alternative is None or alternative > limit), "impossible road alternative")
+                row["exposed_both"] += n
+            if excluded == a:
+                row["lost_direct"] += n
+                row["lost_both" if key == "within" else "lost_direct_only"] += n
         if j is not None:
             require(d >= m, "road shorter than straight-line lower bound")
             row["routed"] += n
@@ -185,6 +216,8 @@ def _account(rule, catalog, origins, roads, excluded, origin):
                     markers[j]["lost"] += n
                     if j == excluded:
                         row["lost"] += n
+                        if not only_direct:
+                            row["lost_road_only"] += n
                 elif j == excluded:
                     row["retained"] += n
         elif inside:
@@ -194,8 +227,12 @@ def _account(rule, catalog, origins, roads, excluded, origin):
     require(counties and (origin is None or detail is not None), "unknown area or origin")
     totals = {k: sum(row[k] for row in counties.values()) for k in METRICS}
     require(sum(totals[k] for k in CLASSES) == totals["residents"]
+            and sum(totals[k] for k in DETOURS) == totals["detour"]
             and totals["within"]+totals["detour"]+totals["uncertain_inside"] == totals["direct"]
             and totals["routed"] == totals["within"]+totals["detour"]+totals["far"]
+            and totals["lost_both"]+totals["lost_road_only"] == totals["lost"]
+            and totals["lost_both"]+totals["lost_direct_only"] == totals["lost_direct"]
+            and totals["exposed_both"] <= min(totals["exposed"], totals["exposed_direct"])
             and sum(m["lost"] for m in markers.values()) == totals["exposed"], "unbalanced road reach")
     return totals, counties, markers, extra, distances, detail
 
@@ -247,14 +284,15 @@ def analyze(data, rule, remove=None, origin=None):
     wide, tight = (_pairs(block, cap) for cap in CAPS)
     roads = wide if rule.cap == CAPS[0] else tight
     bridge = data["demography"]["ct"][rule.level]
-    origins = Origins(points, origin_links, direct, components, bridge)
+    origins = Origins(points, origin_links, direct, components, bridge, marker_links)
     totals, counties, markers, extra, distances, picked = _account(rule, catalog, origins, roads, excluded, origin)
     sensitivity = _sensitivity(origins, wide, tight, counties, rule.metres)
     require(sensitivity["totals"][f"within_{rule.cap}"] == totals["within"], "inconsistent approach coverage")
     populations = {k: row["residents"] for k, row in counties.items()}
     deaths = {k: profiles[k][demo.YEARS.index(rule.year)]["deaths"] for k in populations}
     exposure = {key: demo._exposure({k: row[key] for k, row in counties.items()}, populations, deaths)
-                for key in ("detour", "uncertain_inside", "within", "exposed", "lost")}
+                for key in ("detour", "uncertain_inside", "within", "exposed", "exposed_direct", "exposed_both",
+                            "lost", "lost_road_only", "lost_both", "lost_direct_only")}
     ranked = sorted(markers, key=lambda j: (-markers[j]["lost"], -markers[j]["within"], catalog[j][0]))
     losses = [dict(id=catalog[j][0], name=catalog[j][1], county=catalog[j][3], **markers[j])
               for j in ranked[:30]]
@@ -277,10 +315,13 @@ def analyze(data, rule, remove=None, origin=None):
 
         detail = dict(code=code, county=county, residents=population, center=[lat, lon],
                       approach=_connector(origin_links[i]), status=key,
-                      direct=marker(straight), road=marker(road), backup=marker(road, 2),
+                      direct=marker(straight), direct_backup=marker(straight, 2),
+                      road=marker(road), backup=marker(road, 2),
                       trip_1000=marker(wide[i]), trip_250=marker(tight[i]),
                       extra_m=road[1]-straight[1] if road[0] is not None else None,
                       example=examples.get(code) if code in examples_in_scope else None)
+        if key == "detour":
+            detail["detour_evidence"] = _detour(road, straight[0], origin_links[i], marker_links[straight[0]], rule.cap)
         if _attachable(origin_links[i], rule.cap):
             group = origin_links[i][4]
             detail.update(component_vertices=net._unpack(links["sizes"])[group],
@@ -376,15 +417,22 @@ def _attach(data, folder, pin):
     return (HERE/"us_roads.html").read_bytes()
 
 
+def _verify_attachments(info, blocks):
+    """Check the embedded copy against the same manifest as a standalone road projection."""
+    manifest = {k: v for k, v in info.items() if k != "index_sha256"}
+    require(compare_digest(site.digest(site.encoded(manifest)), info["index_sha256"]), "road manifest mismatch")
+    require(set(blocks) == set(info["files"]) == {"connections", *ROLES}, "road inventory mismatch")
+    for name, block in blocks.items():
+        require(compare_digest(site.digest(site.encoded(block)), info["files"][name]), "road payload mismatch")
+
+
 def _read(folder, pin):
     data = paths._read(folder, pin)
     info = data["meta"]["provenance"].get("roads", {})
     require(info.get("method") == METHOD and info["policy"] == graph.POLICY
             and info["rights"] == graph.osm.RIGHTS and info["graph_source"] == graph._source()
-            and info["binding"] == binding(data) and set(data.get("roads", {})) == {"connections", *ROLES},
-            "wrong road edition")
-    for name, block in data["roads"].items():
-        require(compare_digest(site.digest(site.encoded(block)), info["files"][name]), "road payload mismatch")
+            and info["binding"] == binding(data), "wrong road edition")
+    _verify_attachments(info, data.get("roads", {}))
     return data
 
 

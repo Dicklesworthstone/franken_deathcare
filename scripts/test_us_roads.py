@@ -50,10 +50,11 @@ class RoadTests(unittest.TestCase):
         choices = [[0, 800, 1, 900], [1, 2000, 0, 3000], [1, 2000, None, None],
                    empty, empty, empty, [0, 0, 1, 3000]]
         scope = {p[0]: "09190" if i < 5 else "09140" for i, p in enumerate(points)}
-        args = (catalog, roads.Origins(points, approaches, direct, {4: 2}, scope), choices, 0)
+        args = (catalog, roads.Origins(points, approaches, direct, {4: 2}, scope, [link, link]), choices, 0)
         totals, by_area, markers, delta, hist, picked = roads._account(roads.Rule(miles=1), *args, points[6][0])
         self.assertEqual([totals[k] for k in roads.CLASSES], [65, 2, 4, 8, 16, 32])
         self.assertEqual(totals["residents"], 127)
+        self.assertEqual(totals["detour_same"], 2)
         self.assertEqual(totals["direct"], 123)
         self.assertEqual(totals["routed"], 71)
         self.assertEqual(totals["uncertain_inside"], 56)
@@ -75,6 +76,42 @@ class RoadTests(unittest.TestCase):
                 roads._account(roads.Rule(area=area), *args, None)
         with self.assertRaisesRegex(ValueError, "unknown"):
             roads._account(roads.Rule(area="09190"), *args, points[6][0])
+
+    def test_paired_direct_and_road_losses(self):
+        # All five centers have the same nearest direct marker. One can still
+        # reach a backup by road, one only directly, one in neither network.
+        points = [[f"3600100000{i}1", 2**i] for i in range(5)]
+        links = [[100, 9, 2, 3, 4]]*4+[None]
+        catalog = [["a", "", "NY"], ["b", "", "NY"]]
+        direct = [[0, 500, 1, d] for d in (700, 700, 2000, 2000, 2000)]
+        choices = [[0, 800, 1, 900], [0, 800, 1, 3000], [0, 800, None, None],
+                   [0, 1900, 1, 3000], [None]*4]
+        origins = roads.Origins(points, links, direct, {4: 2}, {}, links[:2])
+        rule = roads.Rule(miles=1)
+        t, areas, *_ = roads._account(rule, catalog, origins, choices, 0, None)
+        self.assertEqual(t, areas["36001"])
+        self.assertEqual((t["lost"], t["lost_direct"], t["retained"]), (6, 28, 1))
+        self.assertEqual((t["lost_both"], t["lost_road_only"], t["lost_direct_only"]), (4, 2, 24))
+        self.assertEqual((t["exposed"], t["exposed_direct"], t["exposed_both"]), (6, 28, 4))
+        for exclusion in (None, 1):
+            intact, *_ = roads._account(rule, catalog, origins, choices, exclusion, None)
+            self.assertEqual([intact[k] for k in intact if k.startswith("lost")], [0]*5)
+            self.assertEqual(intact["exposed"], 6)
+        for invalid in ([1, 800, None, None], [0, 800, 1, 900]):
+            with self.assertRaisesRegex(ValueError, "impossible road alternative"):
+                roads._account(rule, catalog, origins, choices[:2]+[invalid]+choices[3:], None, None)
+
+    def test_detour_evidence(self):
+        road = [2, 2600, 3, 3800]
+        link = [100, 20, 0, 3, 7]
+        remote = [251000, 30, 1, 1, 7]
+        split = [100, 30, 1, 1, 9]
+        self.assertEqual(roads._detour(road, 2, link, link, 250), "detour_same")
+        self.assertEqual(roads._detour(road, 3, link, link, 250), "detour_backup")
+        self.assertEqual(roads._detour(road, 0, link, None, 250), "detour_unattached")
+        self.assertEqual(roads._detour(road, 0, link, remote, 250), "detour_unattached")
+        self.assertEqual(roads._detour(road, 0, link, remote, 1000), "detour_other")
+        self.assertEqual(roads._detour(road, 0, link, split, 250), "detour_separate")
 
     def test_validate_links_and_stricter_choices(self):
         nearby = [2000, 9, 0, 2, 5]
@@ -120,7 +157,7 @@ class RoadTests(unittest.TestCase):
         tight = [[None, None], [None, None], [2, 300], [3, 1100], [1, 250], [1, 250]]
         approaches = [[250001], [250000], [5], [10], [10], [10]]
         bridge = {points[-1][0]: "01003"}
-        origins = roads.Origins(points, approaches, [], {}, bridge)
+        origins = roads.Origins(points, approaches, [], {}, bridge, [])
         s = roads._sensitivity(origins, wide, tight, {"01001"}, 1000)
         self.assertEqual(s["totals"], dict(within_1000=31, within_250=20, lost_origin=1,
                                           lost_destination=10, changed=12, changed_within=4))
@@ -160,11 +197,17 @@ def browser(folder, reports):
                 t, s = report["totals"], report["approach_comparison"]["totals"]
                 yield name+" map partition", page.locator("#roadLegend b").all_text_contents(), [
                     f"{t[k]:,}" for k in roads.CLASSES]
+                yield name+" detour evidence", page.locator("#roadDiagnosis b").all_text_contents(), [
+                    f"{t[k]:,}" for k in roads.DETOURS]
                 yield name+" summary", page.locator("#roadTotals b").all_text_contents(), [
                     f"{t[k]:,}" for k in ("within", "direct", "detour", "uncertain_inside", "exposed")]
                 status = page.inner_text("#roadStatus")
                 yield name+" cross state", f"{t['cross_state']:,} cross state" in status, True
                 yield name+" changed", f"{t['changed']:,} residents change" in status, True
+                overlap = page.locator("#roadOverlap").text_content()
+                yield name+" direct backup only", f"{t['exposed']-t['exposed_both']:,} of them" in overlap, True
+                yield name+" same lone choice", f"{t['exposed_both']:,} have the same" in overlap, True
+                yield name+" direct alone", f"{t['exposed_direct']-t['exposed_both']:,} have a single" in overlap, True
                 for key, phrase in (("within_1000", " residents"), ("within_250", " remain"),
                                     ("changed_within", " who switch"), ("lost_origin", " lose coverage"),
                                     ("lost_destination", " lose it")):
@@ -185,6 +228,9 @@ def browser(folder, reports):
             yield "road example", page.input_value("#roadCode"), origin["code"]
             yield "road geometry", "Simplified shape" in page.inner_text("#roadHint"), True
             yield "road vs direct", "dashed line" in page.inner_text("#roadLegend"), True
+            yield "accessible trip", origin["code"] in page.locator("#roadMap").get_attribute("aria-label"), True
+            yield "direct backup ID", page.locator("#roadDetail .rd-choice").nth(1).locator("button").get_attribute("title"), (
+                origin["direct_backup"]["id"])
             yield "approach evidence", str(origin["approach"]["way"]) in page.inner_text("#roadDetail"), True
             page.click("#roadExample")
             yield "next example", page.input_value("#roadCode") != origin["code"], True
@@ -192,6 +238,21 @@ def browser(folder, reports):
             page.fill("#roadCode", origin["code"])
             page.press("#roadCode", "Enter")
             yield "search by GEOID", "OSM way "+str(origin["approach"]["way"]) in page.inner_text("#roadDetail"), True
+            change("Cap", 250)
+            yield "same origin after tighter approach", page.input_value("#roadCode"), origin["code"]
+            change("Role", "cemetery")
+            yield "same origin for cemetery", page.input_value("#roadCode"), origin["code"]
+            change("Role", "ov_funeral")
+            change("Cap", 1000)
+            page.locator("#roadDetail button", has_text="Remove nearest by road").click()
+            yield "same origin after removal", page.input_value("#roadCode"), origin["code"]
+            for caption, key in (("Direct after loss", "direct_after"), ("Road after loss", "after")):
+                replacement = reports["switch"]["origin"][key]
+                group = page.locator("#roadDetail .rd-choice", has_text=caption)
+                yield caption, group.locator("button").get_attribute("title") if group.locator("button").count() else None, (
+                    replacement["id"] if replacement else None)
+            page.locator("#roadLoss button", has_text="Restore").click()
+            yield "same origin after restore", page.input_value("#roadCode"), origin["code"]
             page.fill("#roadCode", "invalid")
             page.click("#roadLocate")
             yield "missing origin", page.inner_text("#roadHint"), "Center outside this view"
@@ -204,6 +265,9 @@ def browser(folder, reports):
             result = reports["loss"]
             t = result["totals"]
             yield "leading loss", f"{t['lost']:,} lose coverage" in page.inner_text("#roadLoss"), True
+            for k, phrase in (("lost_both", " lose it under both"), ("lost_road_only", " lose coverage only by road"),
+                              ("lost_direct_only", " lose only direct")):
+                yield "loss "+k, f"{t[k]:,}"+phrase in page.inner_text("#roadLoss"), True
             yield "after loss", page.locator("#roadTotals b").last.inner_text(), f"{result['after_within']:,}"
             yield "affected partition", page.locator("#roadLegend b").all_text_contents(), [
                 f"{n:,}" for n in (t["retained"], t["lost"], t["affected"]-t["retained"]-t["lost"])]
@@ -236,6 +300,16 @@ def browser(folder, reports):
                     const d=document.getElementById("roadLab");
                     return d.scrollWidth<=d.clientWidth && document.documentElement.scrollWidth<=innerWidth;
                 }"""), True
+            for key, value in (("Area", "US"), ("Level", "BG"), ("Cap", 1000), ("Miles", 10), ("Role", "ov_explicit")):
+                change(key, value)
+            page.click("#roadSites")
+            page.locator("#roadRanks button").first.click()
+            page.locator("#roadLoss button", has_text="Open profile").click()
+            page.locator("#record button", has_text="Test loss by road").click()
+            page.locator("#roadBody").wait_for()
+            yield "name screen retained from profile", page.input_value("#roadRole"), "ov_explicit"
+            explicit = reports["ov_explicit"]["top_losses"][0]
+            yield "same name screen loss", f"{explicit['lost']:,} lose coverage" in page.inner_text("#roadLoss"), True
             page.click("#roadExit")
             page.click("#clear")
             page.fill("#query", result["remove"])
@@ -272,6 +346,12 @@ def replay(folder, chrome, pin=None):
             self.assertEqual(set(data["roads"]), set(header["files"]))
             for name, block in data["roads"].items():
                 self.assertEqual(site.digest(site.encoded(block)), header["files"][name])
+            with self.assertRaisesRegex(ValueError, "manifest mismatch"):
+                roads._verify_attachments(dict(header, graph_sha256=wrong.hex()), data["roads"])
+            with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                roads._verify_attachments(header, {k: v for k, v in data["roads"].items() if k != "cemetery"})
+            with self.assertRaisesRegex(ValueError, "payload mismatch"):
+                roads._verify_attachments(header, dict(data["roads"], ov_funeral=data["roads"]["ov_extended"]))
             with self.assertRaisesRegex(ValueError, "unknown area"):
                 roads.analyze(data, roads.Rule(area="00000"))
             with self.assertRaisesRegex(ValueError, "ineligible removal"):
@@ -297,7 +377,11 @@ def replay(folder, chrome, pin=None):
                 totals = report["totals"]
                 self.assertEqual(totals["direct"], totals["within"]+totals["detour"]+totals["uncertain_inside"])
                 self.assertEqual(totals["residents"], sum(totals[k] for k in roads.CLASSES))
+                self.assertEqual(totals["detour"], sum(totals[k] for k in roads.DETOURS))
                 self.assertEqual(totals["within"], totals["lost"]+report["after_within"])
+                self.assertEqual(totals["direct"], totals["lost_direct"]+report["after_direct"])
+                self.assertEqual(totals["lost"], totals["lost_both"]+totals["lost_road_only"])
+                self.assertEqual(totals["lost_direct"], totals["lost_both"]+totals["lost_direct_only"])
                 self.assertEqual(totals["routed"], totals["within"]+totals["detour"]+totals["far"])
                 self.assertLessEqual(totals["lost"], totals["exposed"])
                 for metric in roads.METRICS:
@@ -350,6 +434,8 @@ def replay(folder, chrome, pin=None):
             self.assertEqual(loss["totals"]["retained"]+first["lost"], first["within"])
             replacement = cli("switch", "--origin", selected, "--remove", example["road"]["id"])["origin"]
             self.assertEqual(replacement["after"], example["backup"])
+            self.assertEqual(replacement["direct_after"], example["direct_backup"] if
+                             example["road"]["id"] == example["direct"]["id"] else example["direct"])
             ct = ["--level", "TR", "--area", "CT", "--miles", "1", "--cap", "250", "--year", "2021"]
             result = cli("ct", *ct)
             self.assertEqual(result["totals"]["residents"], 3605944)

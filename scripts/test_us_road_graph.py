@@ -1,4 +1,4 @@
-"""Portable access tests. --spatial, --district ATLAS PIN or GRAPH PIN for a logged audit."""
+"""Logged audits: --spatial, --district ATLAS PIN, GRAPH PIN, or --border GRAPH PIN ATLAS PIN."""
 from collections import Counter
 import math
 from pathlib import Path
@@ -147,6 +147,20 @@ def spatial():
                 with self.assertRaises(ValueError):
                     rr.solve(nt, snap, bad, 1000)
 
+        def test_two_approaches_meeting_at_one_point(self):
+            roads = lines([(7, [1, 2])], {1: (0, 0), 2: (0, .02)})
+            lengths, snaps = rr.connect(roads, [(.003, .01), (.002, .01)])
+            network = rr.compact(roads, lengths, snaps)
+            self.assertEqual(network.stops[0], network.stops[1])
+            solution = rr.solve(network, snaps, [1], 1000)
+            groups, _ = rr.components(network)
+            mapping = rr.RoadMap(roads, lengths, np.array([2]), network, snaps, groups)
+            evidence = rr._shape(mapping, solution, 0)
+            self.assertEqual(evidence["line"], [[0., .01]])
+            self.assertEqual(evidence["road_m"], 0)
+            self.assertEqual(evidence["vertices"], 1)
+            self.assertEqual(solution[1][1][network.stops[0], 0], snaps.gap[1])
+
         def test_dateline_segment_and_interpolation(self):
             roads = lines([(7, [1, 2, 3]), (7, [4, 5])],
                           {1: (0, 179), 2: (0, -179), 3: (0, -179), 4: (.002, 179.998), 5: (.002, -179.998)})
@@ -159,6 +173,16 @@ def spatial():
             self.assertEqual(length[1], 0)
             with self.assertRaises(ValueError):
                 rr.connect(roads, [(float("inf"), 8)])
+
+        def test_border_includes_long_arcs_and_preserves_parts(self):
+            coords = {1: (38, -77), 2: (40, -77), 3: (39.01, -77), 4: (39, -77.005),
+                      5: (35, -75), 6: (35, -75.01)}
+            roads = lines([(7, [1, 2]), (5, [5, 6]), (6, [3, 4, 5])], coords)
+            local = _border_parts(roads, (38.99, 39.02, -77.01, -76.99))
+            self.assertEqual(local["refs"].tolist(), [1, 2, 3, 4, 5])
+            self.assertEqual(local["flags"].tolist(), [7, 6])
+            self.assertEqual(local["ways"].tolist(), [1, 3])
+            self.assertEqual(local["sizes"].tolist(), [2, 3])
 
         def test_corrupt_column_and_empty_capture(self):
             with self.assertRaisesRegex(ValueError, "length"):
@@ -346,9 +370,11 @@ def district(folder, pin):
                     actual = [(d, selected[k]) for k, d in zip(labels[v], costs[v], strict=True) if k >= 0]
                     self.assertEqual(actual, expected, p[0])
                     if not expected:
+                        checked[cap, "gap"] += 1
                         exists = any(components[q] == components[i] for q in selected)
                         checked[cap, "direction" if exists else "isolated"] += p[1]
-                    elif cap == 1000:
+                    else:
+                        checked[cap, "routed"] += 1
                         witness = rr._shape(mapping, solution, i, context=i==0)
                         if i == 0:
                             self.assertTrue(witness["backdrop"])
@@ -357,12 +383,112 @@ def district(folder, pin):
                     checked[cap, "verified"] += 1
                 self.assertEqual(checked[cap, "verified"], 562)
                 self.assertEqual((checked[cap, "direction"], checked[cap, "isolated"]), (2007, 16679))
-                if cap == 1000:
-                    self.assertEqual(checked[cap, "witnesses"], 547)
-                LOG.events.append(dict(step=f"Uncontracted DC graph at {cap} m", expected=562,
-                                       observed=checked[cap, "gap"]+checked[cap, "verified"],
-                                       solved=checked[cap, "verified"], gaps=checked[cap, "gap"], source_sha256=DC_PIN))
+                self.assertEqual(checked[cap, "witnesses"], 547)
+                outcome = dict(verified=checked[cap, "verified"], routed=checked[cap, "routed"],
+                               gaps=checked[cap, "gap"], direction_residents=checked[cap, "direction"],
+                               isolated_residents=checked[cap, "isolated"])
+                expected_counts = dict(verified=562, routed=547, gaps=15, direction_residents=2007,
+                                       isolated_residents=16679)
+                LOG.events.append(dict(step=f"Uncontracted DC graph at {cap} m", expected=expected_counts,
+                                       observed=outcome, source_sha256=DC_PIN))
+                self.assertEqual(outcome, expected_counts)
     return unittest.defaultTestLoader.loadTestsFromTestCase(DistrictTests)
+
+
+def _border_parts(group, bounds):
+    """Keep whole ways that could touch the test area, even with no vertex inside.
+
+    The sum of absolute angular differences bounds the length of the shorter arc.
+    A segment shorter than 10 degrees that reaches the DC box stays below 60°
+    latitude, so its longitude span is at most twice that bound. Include longer
+    arcs unconditionally. Parts split at restricted nodes remain separate.
+    """
+    import numpy as np
+    scale = graph.POLICY["scale"]
+    south, north, west, east = np.asarray(bounds)*scale
+    lat, lon = (group[k].astype("i8") for k in ("lat", "lon"))
+    span = np.abs(np.diff(lat)) + np.abs(np.diff(lon))
+    hit = ((span >= 10*scale) | ((lat[:-1]+span >= south) & (lat[:-1]-span <= north)
+                                 & (lon[:-1]+2*span >= west) & (lon[:-1]-2*span <= east)))
+    ends = np.cumsum(group["sizes"], dtype="i8")
+    hit[ends[:-1]-1] = False
+    parts = np.logical_or.reduceat(hit, np.r_[0, ends[:-1]])
+    nodes = np.repeat(parts, group["sizes"])
+    return {name: a[nodes if name in ("refs", "lat", "lon") else parts] for name, a in group.items()}
+
+
+def border(folder, pin, atlas, atlas_pin):
+    """Cross-check the installed national results on both sides of the DC boundary."""
+    import numpy as np
+    from scipy.sparse.csgraph import dijkstra
+    import us_road_routes as rr
+
+    class BorderTests(unittest.TestCase):
+        def test_national_border_without_contraction(self):
+            index = graph.manifest(folder, pin)
+            data = rr.model._read(atlas, atlas_pin)
+            self.assertEqual(pin, data["meta"]["provenance"]["roads"]["graph_sha256"])
+            catalog = rr.net._unpack(data["catalog"])
+            origins = [(i, p) for i, p in enumerate(rr.net._unpack(data["access"]["BG"]["points"]))
+                       if p[0].startswith("11")]
+            self.assertEqual(len(origins), 562)
+            # Each trip of at most 10 miles must stay inside this box. The 0.2°
+            # radius is over 22 km. It leaves room for the attachment search
+            # and even a half-micrometre rounding error on every segment.
+            self.assertLess(index["totals"]["segments"], 2_000_000_000)
+            lat, lon = zip(*(p[2:] for _, p in origins), strict=True)
+            south, north = min(lat)-.2, max(lat)+.2
+            west, east = min(lon)-.4, max(lon)+.4
+            self.assertTrue(38 < south < north < 40 and -78 < west < east < -76)
+            nearby = [j for j, row in enumerate(catalog) if row[5] and south <= row[5][0] <= north
+                      and west <= row[5][1] <= east]
+            targets, pairs = {}, {}
+            for role in rr.model.ROLES:
+                targets[role] = [j for j in nearby if rr.paths._eligible(catalog[j], role)]
+                for cap in rr.model.CAPS:
+                    choices = rr.model._pairs(data["roads"][role]["BG"], cap)
+                    pairs[role, cap] = [choices[i] for i, p in origins]
+            selected = sorted(set().union(*targets.values()))
+            positions = {j: i+len(origins) for i, j in enumerate(selected)}
+            coords = [p[2:] for _, p in origins]+[catalog[j][5] for j in selected]
+            box = (south-.01, north+.01, west-.02, east+.02)
+            groups = [_border_parts(group, box) for group in graph._shards(folder, index)]
+            roads = {k: np.concatenate([g[k] for g in groups]) for k in groups[0]}
+            lengths, snaps = rr.connect(roads, coords, batch=200_000)
+            raw, vertices = _directed_edges(roads, lengths, snaps)
+            limit = 10*rr.net.MILE_METRES
+            counts = Counter()
+            for i, (_, p) in enumerate(origins):
+                self.assertIsNotNone(vertices[i])
+                distances = dijkstra(raw, directed=True, indices=vertices[i], limit=(limit+1)*rr.UNIT)
+                for (role, cap), published in pairs.items():
+                    routes = []
+                    if snaps.gap[i] <= cap*rr.UNIT:
+                        for j in targets[role]:
+                            q = positions[j]
+                            if snaps.gap[q] > cap*rr.UNIT or not np.isfinite(distances[vertices[q]]):
+                                continue
+                            cost = int(snaps.gap[i]+distances[vertices[q]]+snaps.gap[q])
+                            metres = (cost+rr.UNIT//2)//rr.UNIT
+                            if metres <= limit:
+                                routes.append((cost, catalog[j][0], j, metres))
+                    expected = [(j, m) for _, _, j, m in sorted(routes)[:2]]
+                    row = published[i]
+                    observed = [(row[k], row[k+1]) for k in (0, 2) if row[k] is not None and row[k+1] <= limit]
+                    self.assertEqual(observed, expected, (p[0], role, cap))
+                    counts[role, cap] += 1
+                    if expected and catalog[expected[0][0]][2] != "DC":
+                        counts["outside", role, cap] += 1
+            for role, cap in pairs:
+                self.assertEqual(counts[role, cap], len(origins))
+                LOG.events.append(dict(step=f"National DC trips within ten miles, {role} at {cap} m",
+                                       expected=len(origins), observed=counts[role, cap],
+                                       first_outside_dc=counts["outside", role, cap],
+                                       candidates=len(targets[role]), segments=len(roads["refs"])-len(roads["ways"]),
+                                       graph_sha256=pin, atlas_sha256=atlas_pin))
+            self.assertGreater(counts["outside", "ov_funeral", 1000], 0)
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(BorderTests)
 
 
 def national(folder, pin):
@@ -378,9 +504,10 @@ def national(folder, pin):
             self.assertEqual(sum(totals["class_"+k] for k in graph.KINDS), totals["segments"])
             self.assertGreater(totals["connectable"], 0)
             self.assertGreater(totals["blocked_segments"], 0)
-            wrong = ("1" if pin[0] == "0" else "0") + pin[1:]
+            wrong = bytearray.fromhex(pin)
+            wrong[0] ^= 1
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
-                graph.check(folder, wrong)
+                graph.check(folder, wrong.hex())
             with self.assertRaisesRegex(ValueError, "destination exists"):
                 graph.capture(folder, b"wrong")
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):
@@ -399,6 +526,9 @@ if __name__ == "__main__":
     if len(args) == 3 and args[0] == "--district":
         suite.addTests(district(Path(args[1]), args[2]))
         log = "us-road-district"
+    elif len(args) == 5 and args[0] == "--border":
+        suite.addTests(border(Path(args[1]), args[2], Path(args[3]), args[4]))
+        log = "us-road-border"
     elif len(args) == 2:
         suite.addTests(national(Path(args[0]), args[1]))
         log = "us-road-graph"
