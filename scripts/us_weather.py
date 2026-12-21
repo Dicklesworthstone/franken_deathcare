@@ -298,7 +298,18 @@ def _quantiles(increments):
     return answer
 
 
-def stress(data, rule):
+@dataclass
+class _Network:
+    catalog: list
+    surviving: list
+    removed: set
+    unknown: set
+    inventory: Counter
+    points: list
+    pairs: list
+
+
+def _network(data, rule):
     catalog, links, stations = _layers(data)
     flags = [signal(s[-1], rule) for s in stations[rule.element]]
     column = ELEMENTS.index(rule.element)*2
@@ -321,6 +332,13 @@ def stress(data, rule):
     points, pairs = net._unpack(block["points"]), net._unpack(block[rule.role])
     require(len(points) == len(pairs) and (rule.area == "US" or rule.area in site.US or
             rule.area in data["access"]["counties"]), "invalid origin area")
+    return _Network(catalog, surviving, removed, unknown, inventory, points, pairs)
+
+
+def stress(data, rule):
+    network = _network(data, rule)
+    catalog, points, pairs = network.catalog, network.points, network.pairs
+    surviving, removed, unknown = network.surviving, network.removed, network.unknown
     offset = 4 if rule.local else 0
     ct = data["demography"]["ct"][rule.level]
     population, outside, receiving = Counter(), Counter(), Counter()
@@ -371,12 +389,33 @@ def stress(data, rule):
             and totals["unmatched_after"]-totals["unmatched_before"] == totals["lost"], "flow imbalance")
     deaths = {k: h[-1]["deaths"] for k, h in data["demography"]["profiles"].items()}
     ranked = sorted(receiving, key=lambda j: (-receiving[j], catalog[j][0]))
-    return dict(settings=vars(rule), national=inventory, totals=totals, removed=len(removed),
+    return dict(settings=vars(rule), national=network.inventory, totals=totals, removed=len(removed),
                 residents_by_county=outside, deaths_2025=demo._exposure(outside, population, deaths),
                 extra_metres=_quantiles(increments),
                 receiving=[dict(id=catalog[j][0], name=catalog[j][1], state=catalog[j][2], gained=receiving[j],
                                 before=baseline[j], after=baseline[j]+receiving[j], weather_unknown=j in unknown)
                            for j in ranked[:20]])
+
+
+def _options(model):
+    model.add_argument("directory", type=Path)
+    model.add_argument("pin")
+    model.add_argument("day")
+    model.add_argument("--role", choices=ROLES, default="ov_funeral")
+    model.add_argument("--level", choices=lab.LEVELS, default="BG")
+    model.add_argument("--area", default="US")
+    model.add_argument("--miles", type=float, default=10)
+    model.add_argument("--snow-mm", type=int, choices=(50, 150, 300))
+    model.add_argument("--same-state", action="store_true")
+    model.add_argument("--withhold-unknown", action="store_true")
+    model.add_argument("--cold-days", type=int, choices=(1, 3, 5))
+
+
+def _experiment(args):
+    require(not (args.snow_mm and args.cold_days), "choose one trigger")
+    return Experiment(args.day, args.role, "SNWD" if args.snow_mm else "TMAX",
+                      args.snow_mm or args.cold_days or 3, args.level, args.area, args.miles,
+                      args.same_state, args.withhold_unknown)
 
 
 if __name__ == "__main__":
@@ -387,20 +426,10 @@ if __name__ == "__main__":
     for arg in ("root", "mapping", "map_pin", "places", "places_pin", "directory"):
         create.add_argument(arg, type=str if arg.endswith("_pin") else Path)
     lookup = commands.add_parser("history")
-    model = commands.add_parser("stress")
-    for op in (lookup, model):
-        op.add_argument("directory", type=Path)
-        op.add_argument("pin")
+    lookup.add_argument("directory", type=Path)
+    lookup.add_argument("pin")
     lookup.add_argument("id")
-    model.add_argument("day")
-    model.add_argument("--role", choices=ROLES, default="ov_funeral")
-    model.add_argument("--level", choices=lab.LEVELS, default="BG")
-    model.add_argument("--area", default="US")
-    model.add_argument("--miles", type=float, default=10)
-    model.add_argument("--snow-mm", type=int, choices=(50, 150, 300))
-    model.add_argument("--same-state", action="store_true")
-    model.add_argument("--withhold-unknown", action="store_true")
-    model.add_argument("--cold-days", type=int, choices=(1, 3, 5))
+    _options(commands.add_parser("stress"))
     args = parser.parse_args()
     try:
         if args.command == "capture":
@@ -412,11 +441,7 @@ if __name__ == "__main__":
             if args.command == "history":
                 result = history(data, args.id)
             else:
-                require(not (args.snow_mm and args.cold_days), "choose one trigger")
-                rule = Experiment(args.day, args.role, "SNWD" if args.snow_mm else "TMAX",
-                                  args.snow_mm or args.cold_days or 3, args.level, args.area, args.miles,
-                                  args.same_state, args.withhold_unknown)
-                result = stress(data, rule)
+                result = stress(data, _experiment(args))
             result.update(source=data["meta"]["provenance"]["weather"], network_sha256=args.pin,
                           rights=data["meta"]["rights"], places=data["meta"]["provenance"]["places"]["terms"])
         sys.stdout.buffer.write(site.encoded(result))
