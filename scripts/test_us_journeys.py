@@ -140,6 +140,10 @@ class JourneyTests(unittest.TestCase):
         self.assertEqual(center["intact"]["replace_end"]["end"], "e2")
         self.assertEqual(center["intact"]["replace_home"]["home"], "h1")
         self.assertEqual(center["effect"], "joint_only")
+        shocks = center["interruptions"]
+        self.assertEqual(shocks["pairs"], dict(home=2, end=1, both=0, neither=0))
+        self.assertEqual(shocks["suspend_homes_only"]["home"], "h1")
+        self.assertEqual(shocks["suspend_ends_only"]["home"], "h0")
         self.assertEqual(center["markers"]["h0"]["removed"], True)
         self.assertIsNone(center["after"]["selected"])
 

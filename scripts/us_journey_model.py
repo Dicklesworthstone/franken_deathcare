@@ -350,6 +350,13 @@ def independent_pairs(neighbors):
     return list(left.items()), homes, list(reachable)
 
 
+def _path(study, p):
+    if p is None:
+        return None
+    h, a, j, b = p
+    return dict(home=study.homes[h][ID], end=study.ends[j][ID], first_m=a, second_m=b, total_m=a+b)
+
+
 def _routes(study, entries, options, rule, removed):
     """Full alternatives at one center including the binding budget and explicit losses."""
     _, _, budget = rule.limits
@@ -380,11 +387,6 @@ def _routes(study, entries, options, rule, removed):
     other_e = next((p for p in choices if p[2] != best[2]), None)
     require((not best and not matching) or best and
             (len(matching) >= 2) == bool(other_h and other_e), "substitute paths disagree with cut")
-    def describe(p):
-        if p is None:
-            return None
-        h, a, j, b = p
-        return dict(home=study.homes[h][ID], end=study.ends[j][ID], first_m=a, second_m=b, total_m=a+b)
     frontier = []
     for p in by_home:
         if not frontier or p[3] < frontier[-1][3]:
@@ -393,10 +395,10 @@ def _routes(study, entries, options, rule, removed):
             frontier.append(p)
     info = dict(homes=len(neighbors), ends=len({j for row in neighbors.values() for j in row}),
                 journeys=sum(map(len, neighbors.values())), independent=len(matching),
-                selected=describe(best), replace_home=describe(other_h), replace_end=describe(other_e),
-                disjoint=[describe((h, offers[h], j, neighbors[h][j])) for h, j in matching],
+                selected=_path(study, best), replace_home=_path(study, other_h), replace_end=_path(study, other_e),
+                disjoint=[_path(study, (h, offers[h], j, neighbors[h][j])) for h, j in matching],
                 minimum_cut=[study.homes[h][ID] for h in cut_h]+[study.ends[j][ID] for j in cut_e],
-                distance_frontier=[describe(p) for p in frontier])
+                distance_frontier=[_path(study, p) for p in frontier])
     return info, best
 
 
@@ -419,9 +421,34 @@ def _site_evidence(study, row, rule, removed):
     return marker
 
 
+def _interruptions(study, rule, removed, entries, options):
+    """Break down the actual pairs lost. Identify a surviving pair under each isolated shock."""
+    counts = Counter(home=0, end=0, both=0, neither=0)
+    first_only = last_only = None
+    budget = rule.limits[2]
+    for h, a in entries:
+        home_closed = h in removed[HOME]
+        for j, b in options.get(h, ()):
+            if a+b > budget:
+                break
+            end_closed = j in removed[END]
+            counts[("neither", "end", "home", "both")[2*home_closed+end_closed]] += 1
+            p = h, a, j, b
+            if not home_closed and (first_only is None or rule.priority == "total" and _shorter(first_only, p)):
+                first_only = p
+            if not end_closed and (last_only is None or rule.priority == "total" and _shorter(last_only, p)):
+                last_only = p
+
+    return dict(pairs=dict(counts), suspend_homes_only=_path(study, first_only),
+                suspend_ends_only=_path(study, last_only))
+
+
 def _detail(study, i, county, row, rule, removed, entries, options):
     intact, main = _routes(study, entries, options, rule, {HOME: set(), END: set()})
     after, fallback = _routes(study, entries, options, rule, removed)
+    losses = _interruptions(study, rule, removed, entries, options)
+    require(sum(losses["pairs"].values()) == intact["journeys"] and losses["pairs"]["neither"] == after["journeys"],
+            "pair losses do not reconcile")
     require((main, fallback) == (row.main, row.after) and row.viable == intact["homes"],
             "national and center choices differ")
     code, n, lat, lon = study.points[i]
@@ -435,7 +462,8 @@ def _detail(study, i, county, row, rule, removed, entries, options):
                 records[sites[key][ID]] = _site_evidence(study, sites[key], rule, key in removed[group])
     return dict(code=code, county=county, residents=n, coordinates=[lat, lon], category=row.category,
                 approach=roads._connector(study.entry(i, rule)[1]), geographic=row.geographic, effect=row.effect,
-                reachable_homes=row.first_count, closest=closest, intact=intact, after=after, markers=records)
+                reachable_homes=row.first_count, closest=closest, intact=intact, after=after,
+                interruptions=losses, markers=records)
 
 
 def _summary():

@@ -134,10 +134,98 @@ def spatial():
     return unittest.defaultTestLoader.loadTestsFromTestCase(SpatialTests)
 
 
+def district(folder, graph_pin, atlas, atlas_pin, projection, pin):
+    """Check every in-range leg for both DC center scales and every reachable funeral listing."""
+    import numpy as np
+    from scipy.sparse.csgraph import dijkstra
+    import test_us_road_graph as reference
+    import us_road_routes as rr
+    import us_journey_model as model
+
+    class DistrictTests(unittest.TestCase):
+        def test_every_dc_journey_without_contraction(self):
+            data = app.roads._read(atlas, atlas_pin)
+            payload = app._layers(data)
+            self.assertEqual(app.site.digest(app.site.encoded(payload)), app.LAYERS)
+            _, tables = app._projection(projection, pin, payload)
+            homes, ends = (app.net._unpack(payload[k]) for k in ("homes", "ends"))
+            # A qualifying two-leg journey travels at most 45 mi (72.43 km).
+            # At DC latitudes both margins exceed 77 km. Include another
+            # margin for the approach search and whole intersecting polylines.
+            origins = []
+            for level in app.lab.LEVELS:
+                rule = model.Rule(area="DC", level=level)
+                study = app._study(payload, tables, rule)
+                for i, _, _ in study.scope(rule):
+                    origins.append((study.points[i], study.offset+i, study.alternates.get(i, (study.offset+i,))[0]))
+            self.assertEqual(sum(p[1] for p, _, _ in origins), 2*689545)
+            lat, lon = zip(*(p[2:] for p, _, _ in origins), strict=True)
+            s, n, w, e = min(lat)-.7, max(lat)+.7, min(lon)-1.1, max(lon)+1.1
+            self.assertTrue(38 < s < n < 40 and -79 < w < e < -75)
+            index = app.graph.manifest(folder, graph_pin)
+            box = s-.015, n+.015, w-.025, e+.025
+            parts = [reference._border_parts(group, box) for group in app.graph._shards(folder, index)]
+            roads = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+            coords = [p[2:] for p, _, _ in origins]
+            positions = {}
+            for stage, rows in (("first.bin", homes), ("second.bin", ends)):
+                positions[stage] = {}
+                for k, row in enumerate(rows):
+                    y, x = row[model.COORDS]
+                    if s <= y <= n and w <= x <= e:
+                        positions[stage][k] = len(coords)
+                        coords.append((y, x))
+            lengths, snaps = rr.connect(roads, coords, batch=200_000)
+            mask = np.where(roads["classes"] == app.graph.LOCAL.index("service"), app.graph.BOTH, 7)
+            _, alternate = rr.connect(dict(roads, flags=roads["flags"] & mask), coords[:len(origins)], batch=300_000)
+            both = rr.Snaps(*(np.concatenate((getattr(snaps, k), getattr(alternate, k)))
+                              for k in ("segment", "along", "gap")))
+            raw, nodes = reference._directed_edges(roads, lengths, both)
+            print(f"Checking {len(origins):,} DC centers on {raw.shape[0]:,} uncontracted vertices", flush=True)
+            totals = {"first.bin": 0, "second.bin": 0}
+            reaches = set()
+
+            def confirm(at, key, row, miles):
+                limit = int(app.net.MILE_METRES*miles)
+                reference_pairs = []
+                if nodes[at] is not None:
+                    distances = dijkstra(raw, directed=True, indices=nodes[at], limit=(limit+1)*rr.UNIT)
+                    for k, target in positions[key].items():
+                        if nodes[target] is not None and np.isfinite(distances[nodes[target]]):
+                            cost = int(both.gap[at]+distances[nodes[target]]+both.gap[target])
+                            m = (cost+rr.UNIT//2)//rr.UNIT
+                            if m <= limit:
+                                reference_pairs.append((cost, k, m))
+                pairs = [(k, m) for _, k, m in sorted(reference_pairs)]
+                self.assertEqual(pairs, list(tables[key].choices(row, limit)), (key, row))
+                totals[key] += len(pairs)
+                if key == "first.bin":
+                    reaches.update(k for k, _ in pairs)
+
+            for i, (_, normal, alternate) in enumerate(origins):
+                confirm(i, "first.bin", normal, app.FIRST)
+                confirm(len(coords)+i, "first.bin", alternate, app.FIRST)
+            self.assertTrue(any(homes[k][model.STATE] != "DC" for k in reaches))
+            for h in sorted(reaches):
+                confirm(positions["first.bin"][h], "second.bin", h, app.SECOND)
+            self.assertGreater(totals["first.bin"], 4*len(origins))
+            self.assertGreater(totals["second.bin"], 2*len(reaches))
+            LOG.events.append(dict(step="Every ordered in-range DC leg versus raw forward searches",
+                                   expected=True, observed=True, centers=len(origins), entries=2*len(origins),
+                                   providers=len(reaches), pairs=totals, vertices=int(raw.shape[0]), directed_arcs=int(raw.nnz)))
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(DistrictTests)
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TableTests)
     if len(sys.argv) == 1:
         sys.exit(int(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()))
+    if len(sys.argv) == 8 and sys.argv[1] == "--dc":
+        folder, graph_pin, atlas, atlas_pin, projection, pin = sys.argv[2:]
+        suite.addTests(district(Path(folder), graph_pin, Path(atlas), atlas_pin, Path(projection), pin))
+        sys.exit(LOG.run_suite(suite, HERE.parent/"target/test-logs/us-journey-dc.jsonl",
+                               graph=graph_pin, atlas=atlas_pin, projection=pin))
     if sys.argv[1:] != ["--spatial"]:
         sys.exit(__doc__)
     suite.addTests(spatial())

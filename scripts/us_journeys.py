@@ -2,7 +2,6 @@
 """Two consecutive services on directed roads in the owner-only US atlas. See US_ATLAS.md."""
 import argparse
 import base64
-from collections import Counter
 import gzip
 from hmac import compare_digest
 from pathlib import Path
@@ -254,7 +253,8 @@ def _check_traces(result):
 
 
 def _edition():
-    templates = [site.digest((HERE/name).read_bytes()) for name in ("us_journeys.html", "us_network.html")]
+    templates = [site.digest((HERE/name).read_bytes()) for name in
+                 ("us_journeys.html", "us_journey_capacity.js", "us_journey_compare.js", "us_network.html")]
     return site.digest(site.encoded([LAYERS, CAPTURE, TRACE_CAPTURE, *templates]))[:20]
 
 
@@ -264,6 +264,10 @@ def _page(payload, info, tables, shapes, edition):
     _check_traces(shapes)
     program = (HERE/"us_journeys.html").read_bytes()
     require(program.count(b"__DATA__") == 1, "invalid journey template")
+    for name in ("capacity", "compare"):
+        tag = f"/*__{name.upper()}__*/".encode("ascii")
+        require(program.count(tag) == 1, "invalid journey script")
+        program = program.replace(tag, (HERE/f"us_journey_{name}.js").read_bytes())
     chapter = dict(layers=payload, projection=info, shapes=shapes, tables=tables, edition=edition)
     body = site.encoded(chapter).replace(b"<", b"\\u003c")
     page = program.replace(b"__DATA__", body)
@@ -328,7 +332,7 @@ def _read(directory, pin):
     return payload, tables, meta
 
 
-def _scope(cmd, *, yearly):
+def _scope(cmd, *, yearly, capacity=False):
     cmd.add_argument("--start", choices=paths.STARTS, default=paths.STARTS[0])
     cmd.add_argument("--end", choices=paths.ENDS, default=paths.ENDS[0])
     cmd.add_argument("--level", choices=lab.LEVELS, default="BG")
@@ -348,10 +352,16 @@ def _scope(cmd, *, yearly):
     trigger.add_argument("--cold-days", type=int, choices=(1, 3, 5))
     trigger.add_argument("--snow-mm", type=int, choices=(50, 150, 300))
     if not yearly:
-        cmd.add_argument("--day", choices=None, help="end of the weather window, 2025-MM-DD")
+        cmd.add_argument("--day", help="end of the weather window, 2025-MM-DD")
         cmd.add_argument("--withhold-unknown", action="store_true", help="suspend unmeasured listings too")
+    if not yearly and not capacity:
         cmd.add_argument("--year", type=int, choices=demo.YEARS, default=2025, help="death weights only")
         cmd.add_argument("--origin", help="inspect one Census center GEOID within scope")
+    if capacity:
+        cmd.add_argument("--growth", nargs="+", type=int, default=(0, 10, 25, 50, 100),
+                         help="one to ten percentages, each 0 through 500")
+        cmd.add_argument("--reserve", type=int, default=0, help="extra resident equivalents per listing")
+        cmd.add_argument("--focus", help="bound priority for a state or county inside the origin scope")
 
 
 def _rule(args):
@@ -374,12 +384,17 @@ def _main():
         create.add_argument("--"+name, nargs=2, metavar=("DIRECTORY", "SHA256"))
     for name, text in (("verify", "check the index, both chapters and embedded trip tables"),
                        ("analyze", "compare direct and road reach, substitutions and shared losses"),
+                       ("compare", "compare two post-disruption rules at identical centers"),
+                       ("capacity", "bound recovery under hypothetical growth limits at both stops"),
                        ("calendar", "replay the same disruption screen on every day of 2025")):
         cmd = commands.add_parser(name, help=text)
         cmd.add_argument("directory", type=Path)
         cmd.add_argument("pin", help="SHA-256 of index.json from the field guide")
         if name != "verify":
-            _scope(cmd, yearly=name == "calendar")
+            _scope(cmd, yearly=name == "calendar", capacity=name == "capacity")
+        if name == "compare":
+            cmd.add_argument("--reference", default="{}", metavar="JSON",
+                             help="changes to default reference rule. Shares current area and level")
     args = parser.parse_args()
     try:
         if args.command == "build":
@@ -391,12 +406,21 @@ def _main():
                            evidence(args.shapes, "journey-shapes-261219", TRACE_CAPTURE))
         else:
             rule = _rule(args) if args.command != "verify" else None
+            if args.command == "compare":
+                import us_journey_compare
+                reference = us_journey_compare.reference_rule(rule, args.reference)
             payload, tables, meta = _read(args.directory, args.pin)
             result = {}
             if rule is not None:
                 study = _study(payload, tables, rule)
                 if args.command == "analyze":
                     result = model.analyze(study, rule, args.origin)
+                elif args.command == "compare":
+                    other = _study(payload, tables, reference)
+                    result = us_journey_compare.compare(other, reference, study, rule, args.origin)
+                elif args.command == "capacity":
+                    import us_journey_capacity
+                    result = us_journey_capacity.analyze(study, rule, args.growth, args.reserve, args.focus)
                 else:
                     result = model.calendar(study, rule)
             result.update(network_sha256=args.pin, journeys=meta, method=METHOD,

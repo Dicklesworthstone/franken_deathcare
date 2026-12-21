@@ -1,0 +1,1487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Service journeys · US deathcare atlas</title>
+<style>
+:root{--ink:#122e34;--sub:#466267;--green:#12695a;--sea:#0d393b;--gold:#ffcd84;--clay:#a64423;
+ --paper:#fffefa;--line:#d6dfda;--mist:#e9f1ed;--navy:#335989;--water:#e3edec;--rust:#aa492b}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#f0f3ee;color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:var(--sea);color:#fffaf1;border-bottom:3px solid #d59c4f}
+header>div,main,footer{max-width:1700px;margin:auto;padding:0 clamp(14px,3vw,56px)}
+header>div,.row,.tabs,.actions,.legend,.bar,.strip{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header>div{min-height:86px;padding-block:13px;gap:18px}
+header a{color:var(--gold);padding:10px 17px 10px 0;border-right:1px solid #507570}
+header a:hover{color:white}
+header small{color:#c4dcd6;max-width:290px;text-align:right;font-size:.83rem}
+h1,h2,h3,p,figure,dl,dd{margin:0}
+h1,h2,.value,summary strong{font:normal 2rem/1.12 Georgia,serif;letter-spacing:-.025em}
+h2{font-size:1.48rem}
+h3{font-size:1rem;margin-bottom:6px}
+a{color:#095d59;text-underline-offset:3px}
+button,input,select{font:inherit;color:inherit;padding:8px 10px;border:1px solid #b8c8c4;background:var(--paper);border-radius:7px;min-width:0}
+input,select{width:100%;min-height:38px}
+button,.btn{font-size:.88rem;font-weight:600;cursor:pointer;min-height:36px;line-height:1.3}
+button:hover,summary:hover,.btn:hover{background:#e7f2eb}
+button:disabled{opacity:.55;cursor:default}
+button[aria-pressed=true],.primary{background:var(--sea);color:white;border-color:var(--sea)}
+.primary:hover{background:#175750}
+:focus-visible{outline:3px solid #dc7c2b;outline-offset:3px}
+label,.cap,dt{font-weight:650;color:var(--sub);font-size:.79rem}
+label{display:grid;gap:4px;min-width:0}
+label input,label select{font-weight:450;font-size:.89rem;color:var(--ink)}
+small,.sub,figcaption{color:var(--sub);font-size:.82rem}
+b,strong{font-weight:675}
+.kicker{text-transform:uppercase;letter-spacing:.13em;font-size:.7rem;font-weight:720;color:var(--green)}
+header .kicker{color:var(--gold);margin-bottom:3px}
+.fill{flex:1 1 auto}
+.right{margin-left:auto}
+.wrap{overflow-wrap:anywhere;min-width:0}
+#status{padding-block:12px;color:var(--sub)}
+#status:empty{display:none}
+#status.error{color:#982f12;font-weight:650}
+#status:not(:empty){position:sticky;top:0;background:#fff3de;z-index:4;border-bottom:1px solid #e5c897;padding-inline:16px}
+main{margin-top:16px}
+fieldset{padding:0;border:0;min-width:0;margin:0}
+fieldset:disabled{opacity:.75}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:13px;overflow:hidden;min-width:0;box-shadow:0 2px 4px #14383306}
+.pad{padding:16px 19px}
+.settings,.extra,.event{display:grid;grid-template-columns:.8fr 1.15fr 1fr 1.27fr 1.4fr .62fr .62fr;gap:12px;align-items:end}
+.extra{grid-template-columns:1.25fr .7fr .95fr 1.15fr 1.1fr .8fr;margin-top:11px}
+.event{grid-template-columns:1fr 1fr 1.25fr 1.1fr 1.1fr}
+.event + p{padding-top:10px}
+.strip{border-top:1px solid var(--line);background:#f9faf6;padding:10px 18px}
+.strip .sub{max-width:620px}
+#pending{color:var(--clay);font-weight:600}
+#manual{padding-top:11px}
+#manual:empty{display:none}
+.chip{border:1px solid #e2b697;padding:5px 9px;border-radius:20px;color:#85371a;background:#fff2e6;font-size:.8rem}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);margin:16px 0}
+.metrics>section{padding:16px 20px;border-left:1px solid var(--line)}
+.metrics>section:first-child{border:0;background:var(--sea);color:#fffaf1}
+.metrics>section:first-child .cap,.metrics>section:first-child .sub{color:#d1e4dc}
+.value{font-size:clamp(1.55rem,2.5vw,2.4rem);margin:5px 0;color:inherit}
+.tone{color:var(--clay)}
+.panels{display:grid;grid-template-columns:minmax(0,1.42fr) minmax(410px,1fr);gap:16px;align-items:start}
+.panels>div{display:grid;gap:16px;min-width:0}
+#map,#trace,#yearGraph{display:block;width:100%;touch-action:pan-y}
+#map{height:clamp(350px,32vw,525px);cursor:crosshair}
+#trace{height:250px;background:var(--mist)}
+#yearGraph{height:187px;cursor:crosshair}
+#geo,#journey{position:relative;background:var(--water)}
+#tip{position:absolute;pointer-events:none;color:white;background:var(--sea);padding:8px 11px;border-radius:6px;max-width:240px;font-size:.83rem}
+.legend{font-size:.78rem;gap:8px;color:var(--sub)}
+.legend i{display:inline-block;width:14px;height:10px;background:var(--c);border-radius:2px;margin-right:5px}
+.scale{display:inline-flex;height:12px;max-width:240px;flex:1}
+.scale i{height:100%;flex:1;margin-right:1px;border-radius:0}
+.key{display:inline-block;width:16px;height:4px;margin-right:4px;vertical-align:middle}
+#mapKey{padding:10px 18px 7px;background:#f7f9f5}
+.mapnote{padding:0 18px 12px;background:#f7f9f5;min-height:31px}
+.control{flex:1;min-width:110px}
+.compact{max-width:220px;font-size:.85rem}
+.tabs{gap:5px;margin-bottom:10px}
+.tabs button{font-size:.81rem;padding:6px 11px;border-radius:20px}
+.table{max-height:380px;overflow:auto;overscroll-behavior:contain}
+table{width:100%;border-collapse:collapse;font-size:.84rem}
+td,th{padding:9px 8px;text-align:right;border-bottom:1px solid var(--line)}
+th{background:#e8efea;position:sticky;top:0;font-weight:650;color:var(--sub);z-index:1}
+th:first-child,td:first-child{text-align:left}
+td a,td button{overflow-wrap:anywhere}
+td button{font-size:.8rem;min-height:31px;padding:4px 7px}
+.link{padding:0;border:0;color:#075e58;background:none;text-align:left;text-decoration:underline;text-underline-offset:3px;font-weight:600}
+.link:hover{background:none;color:var(--clay)}
+#ranks td:first-child{max-width:245px}
+#find{margin:12px 0 0;display:flex;align-items:end;gap:7px;flex-wrap:wrap}
+#find label:first-child{flex:1;min-width:135px}
+#find button{min-height:38px}
+#example{margin-top:9px}
+#centerTitle{margin:0 0 4px}
+#centerNote{margin-bottom:10px}
+#centerInfo{padding-bottom:0}
+#selectedStory{font-size:.91rem;background:#ecf4ef;border-left:3px solid var(--green);padding:11px 13px;margin-top:12px}
+#story{padding:11px 18px;background:#fafaf4}
+#story .legend{margin-bottom:5px}
+#tripList{display:grid;gap:8px;margin-top:9px}
+.stop{display:flex;gap:11px;align-items:flex-start;padding-top:8px;border-top:1px solid var(--line)}
+.stop a{font-weight:650}
+.stop b,.tag{display:inline-block;color:white;margin-top:2px;text-align:center;background:var(--green);
+ min-width:24px;border-radius:4px;padding:2px 6px;font-size:.8rem}
+.stop b.last,.tag.end{background:var(--rust)}
+.stop button{font-size:.77rem;white-space:nowrap}
+.stop .sub{line-height:1.55;margin-top:4px}
+.pairs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:10px 0;margin-top:5px}
+.pairs dd{font-size:1.19rem}
+summary{cursor:pointer;color:#075e58;font-weight:645;padding:10px 0}
+details{border-top:1px solid var(--line);margin-top:11px}
+details li{margin:8px 0}
+details ul,details ol{padding-left:1.3rem}
+.tile{padding-top:4px}
+.line{display:grid;grid-template-columns:1.45fr 1fr .8fr;gap:8px;align-items:center;padding:7px 0;font-size:.84rem}
+.line b{text-align:right}
+.line span{background:#eaf0ed;height:8px}
+.line i{display:block;height:100%;background:var(--green)}
+#breakdowns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:16px}
+#breakdowns section p{min-height:40px;margin:5px 0 12px}
+#breakdowns .line{grid-template-columns:minmax(0,1.7fr) .95fr 91px}
+#yearPanel{margin:16px 0}
+#dayReadout{padding:9px 0;min-height:37px}
+#dayRange{padding:0;min-height:18px;accent-color:var(--green)}
+#yearSummary{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}
+#yearSummary p{flex:1;min-width:154px}
+#yearSummary strong{display:block;font-size:1.17rem}
+#capacity{margin:16px 0 0}
+#capacity summary{padding:1px 0}
+#capacity .actions,#capacityResults>*{margin-top:9px}
+#capacity .actions label{max-width:190px}
+#capacityResults{margin-top:10px}
+#comparison{margin-top:16px}
+#comparison .sub,#comparison p{margin-top:6px}
+#pairTotals{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:8px;margin:12px 0}
+#pairTotals>div{background:#edf3ee;border-radius:7px;padding:9px}
+#pairTotals>div:nth-child(2){background:#fbe9db}
+#pairTotals>div:nth-child(3){background:#d8efe0}
+#pairTotals strong{font-size:1.15rem}
+#pairStory:not(:empty){margin-top:10px;padding:10px;background:#fff2dc;border-radius:7px;overflow-wrap:anywhere}
+#referenceRecipe{white-space:pre-wrap;overflow-wrap:anywhere}
+#report[data-pending=true]{opacity:.66}
+.callout{color:var(--clay);font-weight:600}
+footer{padding-block:20px 28px;color:var(--sub);font-size:.82rem}
+footer p+p{margin-top:8px}
+@media(max-width:1190px){
+ .panels{grid-template-columns:minmax(0,1.15fr) minmax(390px,1fr)}
+ .settings{grid-template-columns:repeat(4,1fr)}
+ .extra,.event{grid-template-columns:repeat(3,1fr)}
+ #breakdowns{grid-template-columns:1fr 1fr}
+ header small{max-width:205px}
+ #map{height:355px}
+ .line{font-size:.8rem}
+}
+@media(max-width:930px){
+ .panels{grid-template-columns:1fr}
+ #map{height:clamp(360px,56vw,460px)}
+ .panels>div{display:contents}
+ #ranksCard{order:2}
+ #routeCard{order:1}
+ #details{order:3}
+ #trace{height:308px}
+ #breakdowns{grid-template-columns:1fr}
+ #breakdowns section p{min-height:0}
+ .metrics{grid-template-columns:1fr 1fr}
+ .metrics>section:nth-child(3){border-left:0}
+ .metrics>section:nth-child(n+3){border-top:1px solid var(--line)}
+ header small{display:none}
+ .settings,.extra,.event{grid-template-columns:1fr 1fr}
+ .settings label:nth-child(5){grid-column:1/-1}
+}
+@media(max-width:600px){
+ body{font-size:13px}
+ main{margin-top:10px}
+ .pad{padding:13px}
+ .strip{padding:9px 12px;gap:7px}
+ .metrics{margin:10px 0}
+ .metrics>section{padding:12px}
+ .value{font-size:1.52rem}
+ h1{font-size:1.6rem}
+ h2{font-size:1.27rem}
+ header>div{min-height:67px;gap:10px}
+ header a{padding-right:10px}
+ header .kicker{font-size:.62rem}
+ header .right{display:none}
+ .settings,.extra,.event{gap:7px}
+ .panels{gap:11px}
+ #map{height:265px}
+ #trace{height:232px}
+ .compact{max-width:none}
+ .row{gap:6px}
+ .line,#breakdowns .line{grid-template-columns:1.75fr .55fr 83px}
+ .tabs button{padding:5px 9px}
+ td,th{padding:8px 5px;font-size:.78rem}
+ .stop{gap:7px;flex-wrap:wrap}
+ .stop .wrap{flex:1;min-width:140px}
+ #find label:first-child{min-width:110px}
+ label select{padding-inline:6px}
+ .table{max-height:304px}
+ #yearGraph{height:160px}
+ #mapKey,.mapnote{padding-inline:13px}
+ #breakdowns{gap:12px}
+}
+</style>
+</head>
+<body>
+<header><div><a id="back" href="index.html">← Atlas</a>
+<div><div class="kicker">US · Facility networks</div><h1>Service journeys</h1></div>
+<span class="right">Population center &nbsp;→&nbsp; Funeral listing &nbsp;→&nbsp; Second stop</span>
+<small>Offline research · 50 states and DC<br>© OpenStreetMap contributors · ODbL</small></div></header>
+<main>
+<p id="status" role="status" aria-live="polite">Opening the national road tables…</p>
+<div id="app" hidden>
+<form id="settings" class="card">
+<fieldset id="controls">
+<div class="pad">
+<div class="settings">
+<label>State<select id="state"><option value="US">United States</option></select></label>
+<label>Residents of<select id="county"><option value="">All counties</option></select></label>
+<label>Census center<select id="scale"><option value="BG">Block group</option><option value="TR">Tract</option></select></label>
+<label>Funeral listings<select id="start"><option value="ov_funeral">Places · Screened</option><option value="ov_extended">Places · Wider</option></select></label>
+<label>Second stop<select id="end">
+<optgroup label="Cremation"><option value="ov_explicit">Cremation · Name screen</option><option value="ov_cremation">Cremation · Places</option><option value="crematorium">Crematory · OSM</option></optgroup>
+<optgroup label="Cemetery"><option value="cemetery">Cemetery · OSM</option><option value="usgs_cemetery">Cemetery · USGS</option><option value="ov_cemetery">Cemetery · Places</option></optgroup>
+</select></label>
+<label>First leg · mi<input required id="first" type="number" min=".001" max="15" value="10" step="any"></label>
+<label>Next leg · mi<input required id="second" type="number" min=".001" max="30" value="25" step="any"></label>
+</div>
+<div id="options" class="extra" hidden>
+<label>Choose by<select id="priority"><option value="nearest">Nearest viable first stop</option><option value="total">Shortest total</option></select></label>
+<label>Both legs · mi<input required type="number" id="budget" min=".001" max="45" step="any" value="45"></label>
+<label>Each approach<select id="cap"><option value="1000">Up to 1 km</option><option value="250">Up to 250 m</option></select></label>
+<label>Center entry<select id="entry"><option value="nearest">Nearest local</option><option value="no-service">Exclude service</option></select></label>
+<label>Listing states<select id="local"><option value="any">Any state</option><option value="local">Origin state only</option></select></label>
+<label>Death weights<select id="year"><option>2025</option><option>2024</option><option>2023</option><option>2022</option><option>2021</option></select></label>
+</div>
+<div id="shock" hidden>
+<div class="event" style="margin-top:12px">
+<label>Weather<select id="trigger"><option value="none">No weather loss</option>
+<optgroup label="Daily high at or below freezing"><option value="TMAX-1">1 cold day</option><option value="TMAX-3">3 cold days</option><option value="TMAX-5">5 cold days</option></optgroup>
+<optgroup label="Snow depth"><option value="SNWD-50">At least 50 mm</option><option value="SNWD-150">At least 150 mm</option><option value="SNWD-300">At least 300 mm</option></optgroup></select></label>
+<label>Window ending<input type="date" id="day" required min="2025-01-01" max="2025-12-31" value="2025-01-23"></label>
+<label>Missing readings<select id="unknown"><option value="keep">Keep unmeasured</option><option value="drop">Withhold unmeasured</option></select></label>
+<label>Remove county listings<select id="drop"><option value="">None</option></select></label>
+<label>Apply both shocks to<select id="stages"><option value="both">Both stages</option><option value="homes">Funeral only</option><option value="ends">Second only</option></select></label>
+</div>
+<p class="sub">NOAA readings trigger hypothetical listing losses. Roads stay open. Selected individual losses always apply.</p>
+</div>
+<div class="row" id="manual"></div>
+</div>
+<div class="strip">
+<button type="button" aria-controls="options" aria-expanded="false" id="more">Trip options</button>
+<button type="button" aria-controls="shock" aria-expanded="false" id="stress">Disruptions</button>
+<button type="button" id="season">Explore 2025</button>
+<button type="button" id="hold" aria-pressed="false" aria-controls="comparison">Compare scenarios</button>
+<button type="button" id="recover" hidden>Restore listings</button>
+<span class="sub fill" id="scope"></span>
+<span id="pending" hidden>Changes pending</span>
+<button type="button" id="reset">Reset</button><button class="primary" id="apply">Apply</button>
+</div>
+</fieldset>
+</form>
+<section class="card pad" id="yearPanel" hidden>
+<div class="row"><h2 id="yearHeading">Daily disruption</h2>
+<button type="button" id="peak" class="right">Peak loss</button><button type="button" id="compound">Peak joint loss</button>
+<button type="button" id="closeYear">Hide year</button></div>
+<div id="yearSummary"></div>
+<div class="legend"><span><i style="--c:#ab4626"></i>Measured triggers</span>
+<span><i style="--c:#aec6c8"></i>Also withhold unknown</span>
+<span><i style="--c:#214e47"></i>Only combined losses break the journey</span></div>
+<canvas id="yearGraph" aria-label="Residents losing all journeys by day. Use the day slider below to inspect values."></canvas>
+<label for="dayRange">Choose a day</label><input id="dayRange" type="range" min="0" max="364" step="1">
+<div class="row"><p id="dayReadout" class="fill" aria-live="polite"></p>
+<button type="button" id="useDay" class="primary">Map this day</button></div>
+<p class="sub">The dark segment sits inside measured losses. The upper edge also suspends unmeasured listings. Annual totals count each resident once unless marked resident-days.</p>
+</section>
+<div id="report">
+<section class="card pad" id="comparison" hidden>
+<div class="row"><h2 class="fill">What changes at the same centers?</h2>
+<button id="unhold" type="button">Clear reference</button></div>
+<p class="sub">Change the controls and apply. Both views use the current origin area and scale. Counts include disruptions and assume unlimited room. Reset and Examples clear this comparison.</p>
+<p><strong>Reference</strong> · <span id="referenceText"></span></p>
+<p><strong>Current</strong> · <span id="currentText"></span></p>
+<div id="pairTotals"></div><p id="pairBalance"></p>
+<p class="sub">A common pair has exactly the same two listing IDs in both views. Separate sources can describe the same site with different IDs. Use Map measure for changes at each county or center.</p>
+<details><summary>Reference settings for the compare command</summary><code id="referenceRecipe"></code></details>
+</section>
+<section class="card metrics" id="metrics" aria-label="Residents at selected population centers"></section>
+<div class="panels">
+<div>
+<section class="card" id="mapCard">
+<div class="pad"><div class="row">
+<div class="fill"><div id="mapCaption" class="kicker"></div><h2 id="mapTitle">Road reach</h2></div>
+<label class="compact control">Map measure<select id="measure"></select></label>
+<button type="button" id="up" hidden>Widen area</button></div></div>
+<figure><div id="geo"><canvas id="map" aria-label="Coverage by county. Select a county or inspect its table row."></canvas><div id="tip" hidden></div></div>
+<figcaption><div id="mapKey" class="legend"></div><div id="mapNote" class="mapnote"></div></figcaption></figure>
+</section>
+<section class="card pad" id="ranksCard">
+<div class="tabs" id="rankTabs" role="group" aria-label="Rankings">
+<button value="counties" aria-pressed="true">Counties</button><button value="centers">Centers</button>
+<button value="homes">Funeral listings</button><button value="ends">Second stops</button>
+</div>
+<div class="row"><input type="search" class="control" id="filter" placeholder="Find name, county or ID" aria-label="Filter the ranking">
+<select id="order" class="control compact" aria-label="Sort the ranking"></select></div>
+<p id="rankNote" class="sub" style="margin:9px 0"></p>
+<div class="table" id="ranks"></div>
+</section>
+</div>
+<div>
+<section class="card" id="routeCard">
+<div class="pad" id="centerInfo">
+<div class="row"><div class="fill"><div class="kicker">One population center</div><h2 id="centerTitle">Inspect a journey</h2></div>
+<button id="locate" type="button">Locate</button></div>
+<p class="sub" id="centerNote"></p>
+<form id="find">
+<label>GEOID<input id="code" placeholder="Find center" inputmode="numeric" required autocomplete="off"></label>
+<button>Inspect</button>
+<button type="button" id="sample" aria-controls="example" aria-expanded="false">Examples</button>
+</form>
+<label id="example" hidden>Examples reset the current settings<select id="exampleState"></select></label>
+<p id="findNote" class="callout" role="status"></p>
+<p id="selectedStory"></p>
+<div id="pairStory"></div>
+<div class="tabs" id="whichTrip" style="margin-top:12px"></div>
+</div>
+<figure><canvas id="trace" aria-label="Selected journey"></canvas><figcaption id="story"></figcaption></figure>
+<div class="pad" id="centerDetail"></div>
+</section>
+<section class="card pad" id="details"></section>
+</div>
+</div>
+<section class="card pad" id="breakdowns"></section>
+<details class="card pad" id="capacity">
+<summary>How many could recover if both stops have limited room?</summary>
+<p class="sub">Hypothetical resident equivalents only. Keep intact US pairs in place. Each surviving listing has its original assigned population plus the selected growth and reserve. Displaced residents in the selected area compete first. Allow a center to split across different pairs. The calculation maximizes recovery, with no guarantee to any specific center.</p>
+<div class="actions">
+<label>Growth per listing · %<input id="growth" type="number" min="0" max="500" required value="25"></label>
+<label>Extra per listing<input id="reserve" type="number" min="0" max="331449281" required value="0"></label>
+<label>Focus within area<select id="allocationRegion"></select></label>
+<button class="primary" id="allocate">Test recovery</button></div>
+<div role="status" aria-live="polite" id="capacityResults"></div>
+</details>
+</div>
+</div>
+</main>
+<footer><p>Distances include both approaches on each leg. Every observation is a listing or mapped feature. Actual service relationships, timing, capacity and eligibility remain unknown. Duplicate or inactive listings can overstate alternatives.</p>
+<p>Owner-only research · © OpenStreetMap contributors, ODbL 1.0 via Geofabrik · Overture Maps Foundation · USGS · US Census Bureau · NOAA NCEI. <span id="edition"></span></p></footer>
+<script id="journeyData" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const $=key=>document.getElementById(key);
+const MILE=1609.344,R=6371008.8,rad=Math.PI/180,fmt=x=>x.toLocaleString("en-US");
+const miles=m=>fmt(Math.round(m/MILE*100)/100)+" mi";
+const pct=(a,b)=>b?fmt(Math.round(1000*a/b)/10)+"%":"—";
+const dateAt=i=>new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10);
+const dayOf=d=>(Date.parse(d+"T00:00:00Z")-Date.UTC(2025,0,1))/86400000;
+const shortDate=d=>new Date(d+"T12:00:00Z").toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"UTC"});
+const colors=["#edf0df","#c5dfcc","#83bcaa","#388d7c","#0c5a50"],warm=["#f5f1dd","#f7d59c","#e6a064","#c36336","#883416"];
+const stages=["first_only","second_only","either_alone","joint_only"];
+const titles={outside_direct:"No direct pair",within:"Both legs by road",first_only:"First leg alone",second_only:"Second leg alone",either_alone:"Either alone",joint_only:"Only together",
+  no_home:"No first stop",no_end:"No onward trip",over_total:"Over total limit",both_single:"One of each",home_single:"One first stop",end_single:"One shared end",
+  both_backed:"Backups at both",already_out:"Already outside",rerouted:"Reassigned",unchanged:"Same pair"};
+const phrases={no_home:"No qualifying first stop can be reached inside the limit.",no_end:"None of the reachable first stops has an onward trip inside the second limit.",
+  over_total:"Each leg can fit separately. No pair fits the combined distance limit.",both_single:"Only one pair fits. Losing either listing breaks the journey.",
+  home_single:"All pairs depend on one funeral listing.",end_single:"Several funeral listings depend on one second stop.",both_backed:"A journey survives any single listing loss."};
+const baseMeasures={covered:"In range by road",gap:"Straight lines only",exposed:"One loss can break it",shared:"One shared second stop",
+  saved:"Shorter total possible",interstate:"Out-of-state listing",lost:"Lost after disruption",compound:"Only a joint loss",rerouted:"Reassigned",after:"Still in range"};
+const one=(tag,text,cls)=>{
+  const n=document.createElement(tag);
+  if(text!=null)n.textContent=text;
+  if(cls)n.className=cls;
+  return n;
+};
+function action(text,f,cls){
+  const b=one("button",text,cls);b.type="button";b.onclick=f;return b;
+}
+function selectOptions(node,rows){
+  node.replaceChildren(...rows.map(([k,v])=>new Option(v,k)));
+}
+const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+const pause=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+const clean=s=>s.normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+const label=r=>r[1]||r[0];
+const place=k=>L.counties[k].name+", "+L.counties[k].state;
+function record(r){
+  const a=one("a",label(r));
+  a.href="index.html#edition="+edition+"&record="+encodeURIComponent(r[0]);
+  return a;
+}
+function unpack(block){
+  const raw=Uint8Array.fromBase64?Uint8Array.fromBase64(block):Uint8Array.from(atob(block),c=>c.charCodeAt(0));
+  return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip")));
+}
+async function matrix(str,spec){
+  const raw=await unpack(str).arrayBuffer(),n=spec.pairs,o=4*(spec.rows+1);
+  check(raw.byteLength===spec.bytes&&raw.byteLength===o+6*n,"Incomplete trip table");
+  const view=new DataView(raw),planes=new Uint8Array(raw,o),ptr=new Uint32Array(spec.rows+1),id=new Uint32Array(n),m=new Uint16Array(n);
+  for(let i=0;i<ptr.length;i++){
+    ptr[i]=view.getUint32(4*i,true);
+    if(i)check(ptr[i]>=ptr[i-1],"Invalid journey offset");
+  }
+  check(ptr[0]===0&&ptr[spec.rows]===n,"Wrong number of pairs");
+  let prev=0;
+  for(let i=0;i<n;i++){
+    id[i]=planes[i]|planes[i+n]<<8|planes[i+2*n]<<16|planes[i+3*n]<<24;
+    prev=(prev+planes[i+4*n]+(planes[i+5*n]<<8))&65535;m[i]=prev;
+    if(id[i]>=spec.columns||prev>spec.miles*MILE)throw Error("Invalid road measurement");
+  }
+  return {ptr,id,m};
+}
+let L,first,second,examples,edition,world,season,focus,traceVariant,regionShapes=[],dots=[];
+let manual=new Set(),rankTab="counties",busy=false,pending=false,plot;
+async function load(){
+  const doc=JSON.parse($("journeyData").textContent);
+  $("journeyData").textContent="";
+  L=doc.layers;edition=doc.edition;
+  const query=new URLSearchParams(location.hash.slice(1));
+  check(!query.has("edition")||query.get("edition")===edition,"The atlas chapters are from different editions");
+  $("back").href="index.html#edition="+edition;
+  $("edition").textContent="Edition "+edition+" · "+(location.pathname.includes("/CURRENT/")?"CURRENT":"Research replay");
+  const specs=doc.projection.files;
+  async function read(obj,key){obj[key]=await unpack(obj[key]).json()}
+  for(const name of ["homes","ends","counties","outlines","deaths","stations"])await read(L,name);
+  for(const name of ["points","links","alternates","direct"]){
+    for(const key of Object.keys(L[name]))await read(L[name],key);
+  }
+  examples=await unpack(doc.shapes.examples).json();
+  $("status").textContent="Reading "+fmt(specs["first.bin"].pairs+specs["second.bin"].pairs)+" measured trips…";
+  await pause();
+  first=await matrix(doc.tables["first.bin"],specs["first.bin"]);
+  second=await matrix(doc.tables["second.bin"],specs["second.bin"]);
+  L.offset={TR:0,BG:L.points.TR.length};
+  let position=L.points.TR.length+L.points.BG.length;
+  L.alt={};
+  for(const k of L.method.levels){
+    L.alt[k]=new Map(L.alternates[k].map(([i,link])=>[i,[position++,link]]));
+    check(L.points[k].length===L.links[k].length&&L.points[k].reduce((n,p)=>n+p[1],0)===331449281,"Population mismatch");
+  }
+  check(position+1===first.ptr.length&&L.homes.length+1===second.ptr.length&&L.ends.length===specs["second.bin"].columns,
+    "Incompatible entry or listing order");
+}
+function settings(){
+  const [element,threshold]=$("trigger").value.split("-");
+  const county=$("county").value;
+  return {level:$("scale").value,area:county||$("state").value,county,state:$("state").value,
+    first:Math.floor(+$("first").value*MILE),second:Math.floor(+$("second").value*MILE),budget:Math.floor(+$("budget").value*MILE),
+    start:$("start").value,end:$("end").value,cap:+$("cap").value*1000,alt:$("entry").value==="no-service",
+    local:$("local").value==="local",total:$("priority").value==="total",year:+$("year").value,
+    weather:element!=="none",element,threshold:+threshold,day:dayOf($("day").value),strict:$("unknown").value==="drop",
+    stages:$("stages").value,drop:$("drop").value,removed:new Set(manual)};
+}
+const trigger=(series,r,i)=>{
+  if(r.element==="SNWD")return series[i]==null?null:series[i]!=="T"&&series[i]>=r.threshold;
+  let missing=false;
+  for(let j=i-r.threshold+1;j<=i;j++){
+    if(series[j]==null)missing=true;
+    else if(series[j]>0)return false;
+  }
+  return missing?null:true;
+};
+const stationKey=(r,site)=>site[7][r.element==="SNWD"?2:0];
+function inventory(r,stage,mask){
+  const rows=L[stage],n=rows.length,eligible=new Uint8Array(n),open=new Uint8Array(n),off=new Uint8Array(n);
+  const shared=r.stages==="both"||r.stages===stage;
+  const counts={eligible:0,attached:0,triggered:0,unknown:0,clear:0,removed:0};
+  const flags=r.weather?L.stations[r.element].map(s=>trigger(s.at(-1),r,r.day)):[];
+  for(let k=0;k<n;k++){
+    const s=rows[k];if(!(s[5]&mask))continue;
+    eligible[k]=1;counts.eligible++;
+    open[k]=+(s[6]!=null&&s[6][0]<=r.cap);counts.attached+=open[k];
+    let suspended=r.removed.has(s[0])||shared&&s[3]===r.drop;
+    if(r.weather){
+      const hit=flags[stationKey(r,s)];
+      counts[hit==null?"unknown":hit?"triggered":"clear"]++;
+      if(shared&&(hit||hit==null&&r.strict))suspended=true;
+    }
+    off[k]=+suspended;counts.removed+=off[k];
+  }
+  return {eligible,open,off,counts,shared};
+}
+function transfers(r,homes,ends){
+  // Preserve order. A first stop can reach many ends, including multiple listings at one coordinate.
+  const n=L.homes.length,offset=new Uint32Array(n+1),valid=new Uint32Array(second.id.length),live=new Int32Array(n);
+  live.fill(-1);
+  const air=new Int32Array(n);air.fill(-1);
+  let used=0;
+  const direct=L.direct[r.end];
+  for(let h=0;h<n;h++){
+    offset[h]=used;
+    if(!homes.eligible[h])continue;
+    const m=direct[h][r.local?3:1];
+    if(m!=null&&m<=r.second)air[h]=m;
+    if(!homes.open[h])continue;
+    for(let i=second.ptr[h];i<second.ptr[h+1]&&second.m[i]<=r.second;i++){
+      const j=second.id[i];
+      if(!ends.open[j]||r.local&&L.homes[h][2]!==L.ends[j][2])continue;
+      valid[used++]=i;
+      if(live[h]<0&&!ends.off[j])live[h]=i;
+    }
+  }
+  offset[n]=used;
+  return {offset,valid,live,air};
+}
+function xyz([lat,lon]){
+  const c=Math.cos(lat*rad);
+  return [c*Math.cos(lon*rad),c*Math.sin(lon*rad),Math.sin(lat*rad)];
+}
+function directSearch(r,t){
+  const cells=new Map(),chord=(r.first+1)/R,cell=Math.max(.0003,chord);
+  const key=(x,y,z)=>x*8192*8192+y*8192+z;
+  const index=v=>Math.floor(v/cell);
+  for(let h=0;h<t.air.length;h++){
+    if(t.air[h]<0)continue;
+    const p=xyz(L.homes[h][4]),k=key(...p.map(index));
+    if(!cells.has(k))cells.set(k,[]);
+    const b=t.offset[h]<t.offset[h+1]?second.m[t.valid[t.offset[h]]]:Infinity;
+    cells.get(k).push([p,t.air[h],b,L.homes[h][2]]);
+  }
+  return (point,state)=>{
+    const p=xyz(point),[a,b,c]=p.map(index);
+    let possible=false;
+    for(let x=a-1;x<=a+1;x++)for(let y=b-1;y<=b+1;y++)for(let z=c-1;z<=c+1;z++){
+      const group=cells.get(key(x,y,z));if(!group)continue;
+      for(const [q,air,road,area] of group){
+        if(r.local&&state!==area)continue;
+        const dx=p[0]-q[0],dy=p[1]-q[1],dz=p[2]-q[2],d=Math.sqrt(dx*dx+dy*dy+dz*dz);
+        if(d>chord)continue;
+        const m=Math.round(2*R*Math.asin(d/2));
+        if(m<=r.first&&m+air<=r.budget){
+          possible=true;
+          if(m+road<=r.budget)return [true,true];
+        }
+      }
+    }
+    return [possible,false];
+  };
+}
+const stage=(firstOK,secondOK)=>firstOK?(secondOK?"joint_only":"second_only"):(secondOK?"first_only":"either_alone");
+const total=p=>p[1]+p[3];
+const same=(p,q)=>p&&q&&p[0]===q[0]&&p[2]===q[2];
+const entry=(r,i)=>r.alt&&L.alt[r.level].has(i)?L.alt[r.level].get(i):[L.offset[r.level]+i,L.links[r.level][i]];
+const includesHome=(w,h,state)=>w.homes.open[h]&&(!w.r.local||L.homes[h][2]===state);
+function assess(w,i,state,direct){
+  const {r,homes,t}=w,p=L.points[r.level][i],[idx,link]=entry(r,i);
+  let category="no_home",effect="already_out",geographic="outside_direct";
+  let nearest=null,shortest=null,after=null,closest=-1,viable=0,last=-1,multiple=false,homeOK=false,endOK=false,roadAir=false;
+  if(link&&link[0]<=r.cap){
+    for(let k=first.ptr[idx];k<first.ptr[idx+1]&&first.m[k]<=r.first;k++){
+      const h=first.id[k],a=first.m[k];
+      if(!includesHome(w,h,state))continue;
+      if(closest<0){closest=h;category="no_end"}
+      if(t.air[h]>=0&&a+t.air[h]<=r.budget)roadAir=true;
+      const pos=t.offset[h];
+      if(pos===t.offset[h+1])continue;
+      const v=t.valid[pos],j=second.id[v],b=second.m[v];
+      if(a+b>r.budget){if(!nearest)category="over_total";continue}
+      viable++;
+      if(!nearest)nearest=[h,a,j,b];
+      if(!shortest||a+b<total(shortest))shortest=[h,a,j,b];
+      if(last>=0&&last!==j||pos+1<t.offset[h+1]&&a+second.m[t.valid[pos+1]]<=r.budget)multiple=true;
+      last=j;
+      if(!homes.off[h])homeOK=true;
+      const v2=t.live[h];
+      if(v2>=0&&a+second.m[v2]<=r.budget){
+        endOK=true;
+        if(!homes.off[h]&&(!after||r.total&&a+second.m[v2]<total(after)))after=[h,a,second.id[v2],second.m[v2]];
+      }
+    }
+  }
+  const main=r.total?shortest:nearest;
+  if(main){
+    category=viable>1?(multiple?"both_backed":"end_single"):(multiple?"home_single":"both_single");
+    geographic="within";
+    effect=after?(same(after,main)?"unchanged":"rerouted"):stage(homeOK,endOK);
+  }else if(direct){
+    const [air,airRoad]=direct(p.slice(2),state);
+    check(air||!roadAir,"Direct comparison differs");
+    if(air)geographic=stage(roadAir,airRoad);
+  }
+  const saved=nearest?total(nearest)-total(shortest):0;
+  return {i,p,state,idx,link,main,after,closest,category,effect,geographic,saved,viable,nearest,shortest};
+}
+function values(row){
+  const p=row.main,k=row.paired?.outcome;
+  return {covered:!!p,gap:!p&&row.geographic!=="outside_direct",exposed:!!p&&row.category!=="both_backed",
+    shared:row.category==="end_single",saved:row.saved>0,interstate:!!p&&(L.homes[p[0]][2]!==row.state||L.ends[p[2]][2]!==row.state),
+    gained:k==="current_only",forgone:k==="reference_only",switched:k==="switched_common"||k==="no_common_pair",disjoint:k==="no_common_pair",
+    lost:!!p&&!row.after,compound:row.effect==="joint_only",rerouted:row.effect==="rerouted",after:!!row.after};
+}
+function accounts(){
+  return {residents:0,centers:0,covered:0,gap:0,exposed:0,shared:0,saved:0,interstate:0,lost:0,compound:0,rerouted:0,after:0,
+    saving:0,metres:0,bypass:0,gained:0,forgone:0,switched:0,disjoint:0};
+}
+function add(a,row,v){
+  const n=row.p[1];a.residents+=n;a.centers++;
+  for(const key of Object.keys(v))if(v[key])a[key]+=n;
+  a.saving+=n*row.saved;
+  if(row.main){a.metres+=total(row.main)*n;if(row.closest!==row.main[0])a.bypass+=n}
+}
+function slots(){
+  return {counties:new Map(),homes:new Map(),ends:new Map(),byCode:new Map(),classes:{},geography:{},disruption:{},a:accounts()};
+}
+function addSite(table,k,n,sole,after){
+  if(!table.has(k))table.set(k,{k,before:0,sole:0,after:0});
+  const row=table.get(k);row[after?"after":"before"]+=n;
+  if(sole)row.sole+=n;
+}
+async function calculate(r){
+  const homes=inventory(r,"homes",1<<L.method.starts.indexOf(r.start)),ends=inventory(r,"ends",1<<L.method.ends.indexOf(r.end));
+  const w={r,homes,ends,t:transfers(r,homes,ends),rows:[],stats:slots()};
+  const ref=comparison.start(w);
+  w.paired=ref?.counts;
+  const s=w.stats,points=L.points[r.level],ct=L.ct[r.level],direct=directSearch(r,w.t);
+  for(let i=0;i<points.length;i++){
+    const p=points[i],k=ct[p[0]]||p[0].slice(0,5),state=L.states[p[0].slice(0,2)];
+    if(r.area!=="US"&&r.area!==state&&r.area!==k)continue;
+    const row=assess(w,i,state,direct),n=p[1];
+    if(ref)comparison.classify(ref,w,row);
+    const v=values(row);
+    row.county=k;w.rows.push(row);s.byCode.set(p[0],row);
+    if(!s.counties.has(k))s.counties.set(k,{k,...accounts()});
+    add(s.counties.get(k),row,v);add(s.a,row,v);
+    s.classes[row.category]=(s.classes[row.category]||0)+n;
+    s.geography[row.geographic]=(s.geography[row.geographic]||0)+n;
+    s.disruption[row.effect]=(s.disruption[row.effect]||0)+n;
+    if(row.main){
+      addSite(s.homes,row.main[0],n,row.viable===1,false);
+      addSite(s.ends,row.main[2],n,["both_single","end_single"].includes(row.category),false);
+    }
+    if(row.after){addSite(s.homes,row.after[0],n,false,true);addSite(s.ends,row.after[2],n,false,true)}
+    if(w.rows.length%50000===0)await pause();
+  }
+  check(w.rows.length&&s.a.covered===s.a.after+s.a.lost&&s.a.covered===(s.geography.within||0),"Journey accounts differ");
+  return w;
+}
+
+// One bit per day. OR compares alternatives, AND keeps both stages of the same journey.
+const yearMask=(1n<<365n)-1n;
+function availability(r){
+  const known=new Map([[null,[yearMask,0n]]]);
+  function masks(s,stage){
+    const shared=r.stages==="both"||r.stages===stage;
+    if(r.removed.has(s[0])||shared&&r.drop===s[3])return [0n,0n];
+    if(!shared)return [yearMask,yearMask];
+    const k=stationKey(r,s);
+    if(!known.has(k)){
+      const sequence=L.stations[r.element][k].at(-1);
+      let open=0n,clear=0n;
+      for(let i=364;i>=0;i--){
+        const hit=trigger(sequence,r,i);
+        open=(open<<1n)|(hit?0n:1n);clear=(clear<<1n)|(hit===false?1n:0n);
+      }
+      known.set(k,[open,clear]);
+    }
+    return known.get(k);
+  }
+  return masks;
+}
+function daily(table){
+  const totals=new Float64Array(365);
+  for(const [key,n] of table){
+    let mask=key,day=0;
+    while(mask){
+      let bits=Number(mask&0xffffffffn);
+      while(bits){
+        const next=31-Math.clz32(bits&-bits);
+        totals[day+next]+=n;bits&=bits-1;
+      }
+      day+=32;mask>>=32n;
+    }
+  }
+  return totals;
+}
+async function simulate(w){
+  const {r,t}=w,mask=availability(r),dest=new Map();
+  const homes=[],transfer=[];
+  function forEnd(j){
+    if(!dest.has(j))dest.set(j,mask(L.ends[j],"ends"));
+    return dest.get(j);
+  }
+  for(let h=0;h<L.homes.length;h++){
+    if(t.offset[h]===t.offset[h+1])continue;
+    homes[h]=mask(L.homes[h],"homes");
+    const ranges=[];
+    let live=0n,certain=0n;
+    for(let k=t.offset[h];k<t.offset[h+1];k++){
+      const v=t.valid[k],[a,b]=forEnd(second.id[v]);
+      if(!ranges.length||(a&~live)||(b&~certain)){
+        live|=a;certain|=b;ranges.push([second.m[v],live,certain]);
+        if(certain===yearMask)break;
+      }
+    }
+    transfer[h]=ranges;
+  }
+  const tables={lost:new Map(),strict:new Map(),joint:new Map(),rerouted:new Map()};
+  function recordCount(table,key,n){if(key)table.set(key,(table.get(key)||0)+n)}
+  let ever=0,everStrict=0;
+  for(let i=0;i<w.rows.length;i++){
+    if(i&&i%30000===0)await pause();
+    const row=w.rows[i];if(!row.main)continue;
+    const n=row.p[1],idx=row.idx;
+    let both=0n,measured=0n,anyFirst=0n,anyLast=0n;
+    for(let k=first.ptr[idx];k<first.ptr[idx+1]&&first.m[k]<=r.first;k++){
+      const h=first.id[k];
+      if(!transfer[h]||!includesHome(w,h,row.state))continue;
+      const left=r.budget-first.m[k],ranges=transfer[h];
+      if(ranges[0][0]>left)continue;
+      let j=ranges.length-1;
+      while(ranges[j][0]>left)j--;
+      const [x,y]=homes[h],[,u,v]=ranges[j];
+      anyFirst|=x;anyLast|=u;both|=x&u;measured|=y&v;
+      if(measured===yearMask)break;
+    }
+    const primary=homes[row.main[0]][0]&forEnd(row.main[2])[0];
+    check(((measured|primary)&~both)===0n,"Inconsistent weather replay");
+    if(both!==yearMask)ever+=n;
+    if(measured!==yearMask)everStrict+=n;
+    recordCount(tables.lost,yearMask^both,n);recordCount(tables.strict,yearMask^measured,n);
+    recordCount(tables.joint,anyFirst&anyLast&~both,n);recordCount(tables.rerouted,both&~primary,n);
+  }
+  const result={ever,everStrict};
+  for(const [k,table] of Object.entries(tables))result[k]=daily(table);
+  for(const k of ["lost","joint"])result[k+"Peak"]=result[k].indexOf(Math.max(...result[k]));
+  check(w.stats.a.lost===result[r.strict?"strict":"lost"][r.day],"Day and calendar disagree");
+  return result;
+}
+
+function frame(id){
+  const c=$(id),g=c.getContext("2d"),w=c.clientWidth,h=c.clientHeight,d=Math.min(2,window.devicePixelRatio||1);
+  c.width=Math.round(w*d);c.height=Math.round(h*d);g.setTransform(d,0,0,d,0,0);
+  return {c,g,w,h};
+}
+const shortNumber=n=>n>=1e6?fmt(Math.round(n/1e4)/100)+"M":n>=1e3?fmt(Math.round(n/100)/10)+"k":fmt(n);
+function yearPlot(){
+  if(!season||$("yearPanel").hidden)return;
+  const {g,w,h}=frame("yearGraph"),max=Math.max(1,...season.strict),left=49,spacing=(w-left-6)/365,top=15,floor=h-24;
+  plot={left,spacing};
+  g.font="11px system-ui";g.fillStyle="#466267";g.textAlign="right";
+  for(let i=0;i<=4;i++){
+    const y=floor-(floor-top)*i/4;
+    g.fillText(shortNumber(Math.round(max*i/4)),left-6,y+4);
+    g.fillStyle="#dde6df";g.fillRect(left,y,w-left-6,1);g.fillStyle="#466267";
+  }
+  for(const [metric,color] of [["strict","#aec6c8"],["lost","#b64c2b"],["joint","#15483e"]]){
+    g.fillStyle=color;
+    for(let day=0;day<365;day++){
+      const bar=season[metric][day]*(floor-top)/max;
+      if(bar)g.fillRect(left+day*spacing,floor-bar,Math.max(.75,spacing),bar);
+    }
+  }
+  g.fillStyle="#345353";g.textAlign="left";
+  for(let month=0;month<12;month+=w<560?2:1){
+    const d=dateAt(dayOf("2025-"+String(month+1).padStart(2,"0")+"-01"));
+    g.fillText(shortDate(d).slice(0,3),left+dayOf(d)*spacing,h-5);
+  }
+  g.fillStyle="#102f35";g.fillRect(left+Number($("dayRange").value)*spacing,top,1.5,floor-top+3);
+}
+function readDay(i){
+  if(!season)return;
+  $("dayRange").value=i;
+  const day=+ $("dayRange").value;
+  $("dayReadout").textContent=shortDate(dateAt(day))+" · "+fmt(season.lost[day])+" lose all pairs · "+
+    fmt(season.joint[day])+" only under joint losses · "+fmt(season.rerouted[day])+" reassigned · "+
+    fmt(season.strict[day])+" lost if unknowns are withheld";
+  yearPlot();
+}
+function showYear(){
+  $("yearPanel").hidden=false;
+  $("yearHeading").textContent="2025 · "+$("trigger").selectedOptions[0].text;
+  const rows=[[fmt(season.ever),"Residents losing a pair on at least one day"],[fmt(season.everStrict),"Ever lost with unknowns withheld"],
+    [fmt(season.lost.reduce((a,b)=>a+b,0)),"Resident-days lost"],[shortDate(dateAt(season.lostPeak)),"Largest measured-trigger loss"]];
+  const box=$("yearSummary");box.replaceChildren();
+  for(const [n,title] of rows){
+    const p=one("p");p.append(one("strong",n),one("small",title));box.append(p);
+  }
+  readDay(world.r.day);
+}
+function statistic(k,n,text){
+  const card=one("section");card.append(one("p",k,"cap"),one("p",fmt(n),"value"),one("p",text,"sub"));
+  return card;
+}
+function weight(metric){
+  let low=0,high=0,estimate=0;
+  for(const [k,r] of world.stats.counties){
+    const n=r[metric],d=L.deaths[k][world.r.year-2021];
+    if(n>0)high+=d;
+    if(n===r.residents)low+=d;
+    estimate+=n/r.residents*d;
+  }
+  return fmt(Math.round(1000*estimate)/1000)+" · bounds "+fmt(low)+"–"+fmt(high);
+}
+function explain(){
+  comparison.display(world);
+  const {r,stats:s,homes,ends}=world,a=s.a,stress=r.weather||r.drop||r.removed.size;
+  $("scope").textContent=fmt(a.residents)+" residents · "+fmt(a.centers)+" centers · "+(r.total?"Shortest total":"Nearest viable first stop");
+  $("metrics").replaceChildren(statistic("Within both road limits",a.covered,pct(a.covered,a.residents)+" of the selected population"),
+    statistic("Straight lines only",a.gap,fmt(a.covered+a.gap)+" qualify by direct distance"),
+    statistic("One listing loss can break it",a.exposed,fmt(a.shared)+" share one second stop"),
+    stress?statistic("Lost after disruption",a.lost,fmt(a.rerouted)+" reassigned · "+fmt(a.after)+" remain"):
+      statistic("Shorter total possible",a.saved,a.saved?miles(a.saving/a.saved)+" saved on average where shorter":"Both rules choose the same length"));
+  const box=$("breakdowns");box.replaceChildren();
+  function panel(title,caption,fields,keys,c){
+    const section=one("section");section.append(one("h3",title),one("p",caption,"sub"));
+    for(const id of keys){
+      const v=fields[id]||0,line=one("div",null,"line"),outer=one("span"),bar=one("i");
+      bar.style.width=100*v/a.residents+"%";bar.style.background=c;outer.append(bar);
+      line.append(one("div",titles[id]),outer,one("b",fmt(v)));section.append(line);
+    }
+    box.append(section);
+  }
+  panel("What changes with roads?","Start with straight lines. Replace one or both legs with a road trip.",s.geography,["outside_direct",...stages,"within"],"#247564");
+  panel("How many stops are essential?","Every qualifying pair counts, including those beyond the nearest two listings.",s.classes,
+    ["no_home","no_end","over_total","both_single","home_single","end_single","both_backed"],"#315e86");
+  panel("What breaks a journey?","Apply the chosen losses at each stage separately and then at both stages.",s.disruption,["already_out",...stages,"rerouted","unchanged"],"#ad522d");
+  const notes=$("details");notes.replaceChildren(one("h2","Reading the totals"));
+  const body=one("p");
+  body.textContent=fmt(a.bypass)+" residents bypass the nearest reachable first stop. "+
+    fmt(a.interstate)+" use an out-of-state listing. "+(a.covered?"Mean combined distance is "+miles(a.metres/a.covered)+".":"No complete road pair qualifies.");
+  body.style.marginTop="9px";notes.append(body);
+  for(const [sides,group] of [["Funeral",homes],["Second service",ends]]){
+    const c=group.counts,p=one("p",null,"sub");p.style.marginTop="10px";
+    p.textContent=sides+" · "+fmt(c.eligible)+" US listings · "+fmt(c.attached)+" within approach limit · "+fmt(c.removed)+" suspended."+
+      (r.weather?" Weather readings for all eligible listings give "+fmt(c.triggered)+" triggers, "+fmt(c.clear)+" clear and "+fmt(c.unknown)+" unknown.":"");
+    notes.append(p);
+  }
+  const details=one("details");details.append(one("summary",r.year+" resident death weights"));
+  for(const key of ["covered","exposed","lost","after"])details.append(one("p",measures[key]+" · "+weight(key),"sub"));
+  details.append(one("p","The county estimate is spread in proportion to residents. The bounds allow all deaths to fall at any one center in that county. The data cover all causes and dispositions.","sub"));
+  notes.append(details);
+  const method=one("details");method.append(one("summary","Assumptions and sources"));
+  for(const text of [
+    "The fixed population comes from 2020 Census centers. Each listing has one nearest eligible road approach. A trip counts the approach at each end, including both visits to the funeral listing.",
+    "Each road leg follows the shortest permitted direction on the mapped network. Straight-line tests have no approach requirement. The combined limit applies to the sum of the two rounded metre distances.",
+    "Nearest chooses the closest feasible first stop and then its closest feasible second stop. Shortest total minimizes the sum. Both permit a different pair when the first choice disappears.",
+    "The default second service is a screened Places cremation listing with ‘cremat’ in its name. An intermediary may qualify. A cemetery marker can be historical. Geographic reach cannot establish staff, availability or a referral.",
+    "A weather test uses the nearest retained NOAA station within 50 km for the selected element. A missing day makes a cold run unknown unless a warm day rules it out. Snow traces are below every threshold.",
+    "Roads use the December 19, 2026 US map extract. Static distances omit ferry links, turns, travel times and temporary restrictions. The two trips describe a geographic scenario. They do not authorize movement or custody."
+  ]){const p=one("p",text,"sub");p.style.marginBottom="9px";method.append(p)}
+  notes.append(method);
+}
+
+function projector(lon,lat,state){
+  if(state==="AK")return [-17+((lon+152+540)%360-180)*.157,14.8+(64-lat)*.33];
+  if(state==="HI")return [-9+(lon+157)*.69,15.3+(20.8-lat)*.72];
+  const n=.602837,rho=Math.sqrt(1.34918-2*n*Math.sin(lat*rad))/n,theta=n*(lon+96)*rad;
+  return [rho*Math.sin(theta)/rad,(rho*Math.cos(theta)-1.293)/rad];
+}
+function bounds(){
+  let x1=Infinity,y1=Infinity,x2=-Infinity,y2=-Infinity;
+  return {grow(x,y){x1=Math.min(x1,x);y1=Math.min(y1,y);x2=Math.max(x2,x);y2=Math.max(y2,y)},
+    fit(w,h,pad){
+      const k=Math.min((w-2*pad)/Math.max(1e-4,x2-x1),(h-2*pad)/Math.max(1e-4,y2-y1));
+      return {k,cx:w/2-k*(x1+x2)/2,cy:h/2-k*(y1+y2)/2};
+    }};
+}
+function drawMap(){
+  if(!world)return;
+  const {r,rows,stats}=world,kind=$("measure").value,close=r.county!=="",national=r.area==="US";
+  const {w,h,g}=frame("map"),limits=bounds(),shapes=[],key=$("mapKey"),pal=["covered","after","gained"].includes(kind)?colors:warm;
+  const anchor=rows[0].p,localCos=Math.cos(anchor[2]*rad);
+  const proj=(lon,lat,state)=>national?projector(lon,lat,state):[((lon-anchor[3]+540)%360-180)*localCos,anchor[2]-lat];
+  g.fillStyle="#dceae9";g.fillRect(0,0,w,h);
+  for(const [k,a] of stats.counties){
+    const lines=L.outlines[k],path=new Path2D(),state=L.counties[k].state;
+    for(const line of lines){
+      for(let i=0;i<line.length;i+=2){
+        const [u,v]=proj(line[i]/1000,line[i+1]/1000,state);
+        limits.grow(u,v);
+        if(i)path.lineTo(u,v);else path.moveTo(u,v);
+      }
+      path.closePath();
+    }
+    shapes.push({path,k,a});
+  }
+  if(close)for(const row of rows)limits.grow(...proj(row.p[3],row.p[2],row.state));
+  const {k,cx,cy}=limits.fit(w,h,national?10:15);
+  const percentages=shapes.map(s=>s.a[kind]/s.a.residents);
+  const ceiling=Math.max(.01,Math.ceil(Math.max(...percentages)*20)/20);
+  regionShapes=[];dots=[];
+  for(const item of shapes){
+    const p=new Path2D();
+    p.addPath(item.path,new DOMMatrix([k,0,0,k,cx,cy]));
+    const ratio=item.a[kind]/item.a.residents;
+    g.fillStyle=close?"#f7f4e8":pal[Math.min(4,Math.floor(ratio/ceiling*5))];
+    g.fill(p,"evenodd");g.lineWidth=close?1.1:national?.32:.7;g.strokeStyle=close?"#59786e":"#627e766b";g.stroke(p);
+    regionShapes.push({path:p,k:item.k,a:item.a});
+  }
+  if(close){
+    for(const row of rows){
+      const [u,v]=proj(row.p[3],row.p[2],row.state),a=cx+u*k,b=cy+v*k,yes=values(row)[kind];
+      dots.push({row,a,b,yes});
+    }
+    dots.sort((a,b)=>Number(a.yes)-Number(b.yes));
+    for(const pt of dots){
+      g.beginPath();g.arc(pt.a,pt.b,Math.max(2.4,Math.min(5.5,100/Math.sqrt(rows.length))),0,Math.PI*2);
+      g.fillStyle=pt.yes?pal[4]:"#9daea6";g.fill();g.strokeStyle="#fffeef";g.lineWidth=.6;g.stroke();
+    }
+  }
+  if(focus&&stats.byCode.has(focus.p[0])){
+    const [u,v]=proj(focus.p[3],focus.p[2],focus.state),a=cx+u*k,b=cy+v*k;
+    g.beginPath();g.arc(a,b,6,0,Math.PI*2);g.strokeStyle="#fff7d4";g.lineWidth=5;g.stroke();
+    g.strokeStyle="#23373e";g.lineWidth=2;g.stroke();
+  }
+  key.replaceChildren();
+  if(close){
+    for(const [color,label] of [[pal[4],measures[kind]],["#9daea6","Other centers"]]){
+      const item=one("span"),dot=one("i");dot.style.setProperty("--c",color);item.append(dot,label);key.append(item);
+    }
+  }else{
+    const scale=one("span",null,"scale");
+    for(const c of pal){const box=one("i");box.style.setProperty("--c",c);scale.append(box)}
+    key.append("0%",scale,pct(ceiling,1),"· Share of county residents");
+  }
+  key.append(one("strong",fmt(stats.a[kind])+" residents","right"));
+  $("mapNote").textContent=(close?"Select a center for its choices.":"Select a county to inspect its centers.")+
+    " Ring marks the selected center."+(national?" Alaska and Hawaii shown as insets.":"");
+  $("mapCaption").textContent=close?place(r.county):national?"United States · "+fmt(shapes.length)+" counties":r.area+" · "+fmt(shapes.length)+" counties";
+  $("mapTitle").textContent=measures[kind];
+  $("up").hidden=national;
+  $("tip").hidden=true;
+}
+function hit(x,y){
+  if(dots.length){
+    let selected=null,min=225;
+    for(const pt of dots){
+      const d=(pt.a-x)**2+(pt.b-y)**2;
+      if(d<min){selected=pt;min=d}
+    }
+    return selected;
+  }
+  const g=$("map").getContext("2d");
+  g.save();g.resetTransform();
+  const item=regionShapes.find(r=>g.isPointInPath(r.path,x,y,"evenodd"));g.restore();
+  return item;
+}
+function point(e){
+  const rect=e.currentTarget.getBoundingClientRect();
+  return [e.clientX-rect.left,e.clientY-rect.top];
+}
+function mapTip(e){
+  if(!world||busy)return;
+  const [x,y]=point(e),item=hit(x,y),tip=$("tip"),key=$("measure").value;
+  tip.hidden=!item;if(!item)return;
+  tip.textContent=item.row?item.row.p[0]+" · "+fmt(item.row.p[1])+" residents · "+titles[item.row.category]:
+    place(item.k)+" · "+fmt(item.a[key])+" of "+fmt(item.a.residents)+" · "+pct(item.a[key],item.a.residents);
+  tip.style.left=Math.max(4,Math.min(x+10,$("map").clientWidth-tip.offsetWidth-6))+"px";
+  tip.style.top=Math.max(4,y-tip.offsetHeight-9)+"px";
+}
+function table(headers){
+  const t=one("table"),header=t.createTHead().insertRow();
+  for(const label of headers){const th=one("th",label);th.scope="col";header.append(th)}
+  return {table:t,body:t.createTBody()};
+}
+function insert(body,values){
+  const tr=body.insertRow();
+  for(const v of values){
+    const td=tr.insertCell();
+    if(v instanceof Node)td.append(v);else td.textContent=v;
+  }
+}
+function switchRank(key){
+  rankTab=key;$("filter").value="";
+  for(const b of $("rankTabs").children)b.setAttribute("aria-pressed",String(b.value===key));
+  selectOptions($("order"),key==="counties"?[["residents","Residents in measure"],["share","Share in measure"],["population","Total residents"]]:
+    key==="centers"?[["measure","In measure"],["all","All centers"],["saved","Most miles saved"]]:
+      [["sole","Most dependent"],["before","Most assigned"],["gain","Largest increase"],["after","Most after loss"]]);
+  rank();
+}
+function rank(){
+  const q=clean($("filter").value),order=$("order").value,key=$("measure").value,host=$("ranks");
+  const {rows,stats}=world;
+  let output,items,addRow,note;
+  if(rankTab==="counties"){
+    items=[...stats.counties.values()].filter(r=>!q||clean(place(r.k)+" "+r.k).includes(q));
+    const score=r=>order==="residents"?r[key]:order==="share"?r[key]/r.residents:r.residents;
+    items.sort((a,b)=>score(b)-score(a)||a.k.localeCompare(b.k));
+    output=table(["County",measures[key],"Share","Population"]);
+    addRow=r=>insert(output.body,[action(place(r.k),()=>setArea(r.k),"link"),fmt(r[key]),pct(r[key],r.residents),fmt(r.residents)]);
+    note="Ranked by residents at their home centers. Select a county to narrow the map.";
+  }else if(rankTab==="centers"){
+    items=rows.filter(row=>(order!=="measure"||values(row)[key])&&(!q||row.p[0].includes(q)||clean(place(row.county)).includes(q)));
+    items.sort((a,b)=>(order==="saved"?b.saved-a.saved:0)||b.p[1]-a.p[1]||a.i-b.i);
+    output=table(["Center","Residents","Road options",order==="saved"?"Savings":"After loss"]);
+    addRow=row=>insert(output.body,[action(row.p[0],()=>choose(row,true),"link"),fmt(row.p[1]),titles[row.category],
+      order==="saved"?miles(row.saved):titles[row.effect]]);
+    note="Select a Census center to see its journey and alternatives.";
+  }else{
+    const group=L[rankTab],eligible=world[rankTab].eligible;
+    items=[];
+    for(let k=0;k<group.length;k++){
+      const s=group[k];
+      if(!eligible[k]||!stats[rankTab].has(k)&&!q)continue;
+      if(q&&!clean(s[0]+" "+label(s)+" "+place(s[3])).includes(q))continue;
+      items.push(stats[rankTab].get(k)||{k,before:0,after:0,sole:0});
+    }
+    const score=r=>order==="gain"?r.after-r.before:r[order];
+    items.sort((a,b)=>score(b)-score(a)||b.before-a.before||a.k-b.k);
+    output=table(["Listing","Assigned","Sole","After","Test"]);
+    addRow=r=>{
+      const site=group[r.k],v=one("div");v.append(record(site),one("div",place(site[3]),"sub"));
+      insert(output.body,[v,fmt(r.before),fmt(r.sole),fmt(r.after),removeButton(site)]);
+    };
+    note="Sole counts residents who lose every pair if only that listing disappears. Search any eligible name or ID.";
+  }
+  host.replaceChildren(output.table);host.scrollTop=0;
+  let shown=0;
+  const more=action("Show more",page);
+  function page(){
+    const n=Math.min(shown+50,items.length);
+    for(;shown<n;shown++)addRow(items[shown]);
+    more.hidden=shown===items.length;
+    $("rankNote").textContent=fmt(shown)+" of "+fmt(items.length)+" · "+note;
+  }
+  page();host.append(more);
+}
+
+function independent(graph){
+  const left=new Map(),right=new Map();
+  function search(queue){
+    const seen=new Set(queue),parent=new Map();
+    for(let i=0;i<queue.length;i++){
+      const h=queue[i];
+      for(const j of graph.get(h).keys()){
+        if(left.get(h)===j||parent.has(j))continue;
+        parent.set(j,h);
+        if(!right.has(j))return {end:j,parent,seen};
+        const u=right.get(j);
+        if(!seen.has(u)){seen.add(u);queue.push(u)}
+      }
+    }
+    return {parent,seen};
+  }
+  for(const h of graph.keys()){
+    let {end,parent}=search([h]);
+    while(end!==undefined){
+      const x=parent.get(end),prior=left.get(x);
+      left.set(x,end);right.set(end,x);end=prior;
+    }
+  }
+  const {end,seen,parent}=search([...graph.keys()].filter(h=>!left.has(h)));
+  const homeCut=[...graph.keys()].filter(h=>!seen.has(h)),endCut=[...parent.keys()];
+  check(end===undefined&&left.size===right.size&&left.size===homeCut.length+endCut.length,"Invalid coverage certificate");
+  for(const h of seen)for(const j of graph.get(h).keys())check(parent.has(j),"Incomplete removal set");
+  return {pairs:[...left],cut:homeCut.map(h=>L.homes[h]).concat(endCut.map(j=>L.ends[j]))};
+}
+function proof(row,after){
+  const {r,homes,ends,t}=world,graph=new Map(),costs=new Map(),dest=new Set(),alternatives=[],frontier=[];
+  let count=0,onlyFirst=null,onlyLast=null;
+  const breaks=[0,0,0,0];
+  if(row.link&&row.link[0]<=r.cap){
+    for(let k=first.ptr[row.idx];k<first.ptr[row.idx+1]&&first.m[k]<=r.first;k++){
+      const h=first.id[k],a=first.m[k];
+      if(!includesHome(world,h,row.state)||after&&homes.off[h])continue;
+      const list=new Map();
+      for(let z=t.offset[h];z<t.offset[h+1];z++){
+        const p=t.valid[z],j=second.id[p],b=second.m[p];
+        if(a+b>r.budget)break;
+        if(after&&ends.off[j])continue;
+        breaks[2*homes.off[h]+ends.off[j]]++;
+        if(!homes.off[h]&&(!onlyFirst||r.total&&a+b<total(onlyFirst)))onlyFirst=[h,a,j,b];
+        if(!ends.off[j]&&(!onlyLast||r.total&&a+b<total(onlyLast)))onlyLast=[h,a,j,b];
+        if(list.size<2)alternatives.push([h,a,j,b]);
+        if(!list.size&&(!frontier.length||b<frontier.at(-1)[3])){
+          if(frontier.length&&frontier.at(-1)[1]===a)frontier.pop();
+          frontier.push([h,a,j,b]);
+        }
+        list.set(j,b);dest.add(j);count++;
+      }
+      if(list.size){graph.set(h,list);costs.set(h,a)}
+    }
+  }
+  if(r.total)alternatives.sort((a,b)=>total(a)-total(b));
+  const {pairs,cut}=independent(graph),chosen=alternatives[0],expected=after?row.after:row.main;
+  check(!expected&&!chosen||same(expected,chosen),"Journey reconstruction differs");
+  return {count,homes:graph.size,ends:dest.size,cut,frontier,graph,costs,breaks,onlyFirst,onlyLast,
+    pairs:pairs.map(([h,j])=>[h,costs.get(h),j,graph.get(h).get(j)]),
+    otherHome:alternatives.find(p=>p[0]!==chosen[0]),otherEnd:alternatives.find(p=>p[2]!==chosen[2])};
+}
+function removeButton(r){
+  const active=manual.has(r[0]);
+  return action(active?"Restore":"Remove",()=>{
+    if(!ready())return;
+    if(active)manual.delete(r[0]);else manual.add(r[0]);
+    run();
+  });
+}
+function stationText(site){
+  const r=world.r;
+  if(!r.weather)return "";
+  const k=stationKey(r,site);
+  if(k===null)return "No retained station within 50 km · unknown";
+  const st=L.stations[r.element][k],seq=st.at(-1),flag=trigger(seq,r,r.day);
+  const snow=r.element==="SNWD",distance=site[7][snow?3:1],start=snow?r.day:Math.max(0,r.day+1-r.threshold);
+  const readings=seq.slice(start,r.day+1).map(x=>x==null?"missing":x==="T"?"trace":snow?x+" mm":x/10+" °C");
+  return st[0]+" · "+fmt(distance)+" m away · "+shortDate(dateAt(start))+" · "+readings.join(", ")+
+    " · "+(flag===null?"unknown":flag?"triggered":"clear");
+}
+function stop(site,m,index,off){
+  const item=one("div",null,"stop"),body=one("div",null,"fill wrap"),link=site[6];
+  body.append(record(site),one("div",place(site[3])+" · "+miles(m)+" · "+fmt(m)+" m","sub"));
+  body.append(one("p","Approach "+fmt(link[0]/1000)+" m · "+L.classes[link[2]].replaceAll("_"," ")+" · OSM way "+link[1],"sub"));
+  if(world.r.weather)body.append(one("p",stationText(site),"sub"));
+  if(off)body.append(one("p","Suspended in this scenario","callout"));
+  item.append(one("b",index,index===2?"last":""),body,removeButton(site));
+  return item;
+}
+function routeShape(row,p){
+  const sample=examples[row.state];
+  if(!sample||row.p[0]!==sample.code||row.idx!==L.offset.BG+row.i||world.r.level!=="BG")return null;
+  return sample.choices.find(q=>q.home===p[0]&&q.end===p[2]&&q.first_m===p[1]&&q.second_m===p[3]);
+}
+function drawTrace(){
+  if(!focus||!traceVariant)return;
+  const row=focus,p=traceVariant,path=routeShape(row,p),start=row.p.slice(2),home=L.homes[p[0]][4],end=L.ends[p[2]][4];
+  const {w,h,g}=frame("trace"),limits=bounds(),cos=Math.cos(start[0]*rad);
+  const xy=q=>[((q[1]-start[1]+540)%360-180)*cos,start[0]-q[0]];
+  const legs=path?[[start,...path.first.line,home],[home,...path.second.line,end]]:[[start,home],[home,end]];
+  for(const line of legs)for(const p of line)limits.grow(...xy(p));
+  const {k,cx,cy}=limits.fit(w,h,32);
+  const project=p=>{const [x,y]=xy(p);return [cx+x*k,cy+y*k]};
+  g.fillStyle="#e7eee7";g.fillRect(0,0,w,h);
+  g.lineJoin="round";g.lineCap="round";
+  function stroke(points,width,color,dashes=[]){
+    g.strokeStyle=color;g.lineWidth=width;g.setLineDash(dashes);g.beginPath();
+    points.forEach((point,i)=>{const [x,y]=project(point);if(i)g.lineTo(x,y);else g.moveTo(x,y)});
+    g.stroke();g.setLineDash([]);
+  }
+  if(path){
+    for(const leg of [path.first,path.second]){
+      for(const poly of leg.backdrop){
+        const line=[];
+        for(let i=0;i<poly.length;i+=2)line.push([poly[i]/1e5,poly[i+1]/1e5]);
+        stroke(line,1,"#bbcfc7");
+      }
+    }
+  }
+  const palette=["#086857","#b74a25"];
+  legs.forEach((line,i)=>{
+    if(path){
+      stroke(line.slice(1,-1),6,"#fffdf7");stroke(line.slice(1,-1),3.6,palette[i]);
+      stroke(line.slice(0,2),2,palette[i],[3,3]);stroke(line.slice(-2),2,palette[i],[3,3]);
+    }else stroke(line,2.4,palette[i],[6,5]);
+  });
+  const used=[];
+  for(const [point,symbol,color] of [[start,"C","#18383e"],[home,"1",palette[0]],[end,"2",palette[1]]]){
+    const [x,y]=project(point);
+    let a=x,b=y;
+    for(const [dx,dy] of [[0,0],[22,-18],[-22,18],[24,20],[-24,-20]]){
+      if(used.every(([u,v])=>Math.hypot(u-x-dx,v-y-dy)>25)){a=x+dx;b=y+dy;break}
+    }
+    used.push([a,b]);
+    g.strokeStyle=color;g.lineWidth=1;g.beginPath();g.moveTo(x,y);g.lineTo(a,b);g.stroke();
+    g.beginPath();g.arc(a,b,11,0,Math.PI*2);g.fillStyle=color;g.fill();g.strokeStyle="white";g.lineWidth=2;g.stroke();
+    g.fillStyle="white";g.textBaseline="middle";g.textAlign="center";g.font="bold 12px system-ui";g.fillText(symbol,a,b);
+  }
+  const story=$("story"),legend=one("div",null,"legend");
+  story.replaceChildren(legend);
+  for(const [i,v] of [p[1],p[3]].entries()){
+    const text=one("span"),bar=one("i",null,"key");bar.style.background=palette[i];
+    text.append(bar,(i?"2 · ":"1 · ")+miles(v));legend.append(text);
+  }
+  legend.append(one("strong",miles(total(p))+" total","right"));
+  story.append(one("p",path?"Measured roads · C marks the center. Dashes show approaches. Faint roads are a sample.":
+    "Schematic links only · C marks the center. Distances use directed roads. Choose Examples for measured shapes.","sub"));
+  if(path)story.append(one("p",fmt(path.first.vertices+path.second.vertices)+" vertex visits · "+fmt(path.first.road_m+path.second.road_m)+" m on roads before approaches.","sub"));
+}
+function routeList(title,rows){
+  const box=one("details");box.append(one("summary",title+" · "+fmt(rows.length)));
+  const t=table(["Funeral listing","Second stop","Total"]);
+  for(const [h,a,j,b] of rows){
+    const button=action(miles(a+b),()=>showRoute([h,a,j,b]));
+    insert(t.body,[record(L.homes[h]),record(L.ends[j]),button]);
+  }
+  const scroller=one("div",null,"table");scroller.append(t.table);box.append(scroller);
+  return box;
+}
+function showRoute(p){
+  traceVariant=p;$("tripList").replaceChildren(stop(L.homes[p[0]],p[1],1,world.homes.off[p[0]]),
+    stop(L.ends[p[2]],p[3],2,world.ends.off[p[2]]));
+  for(const b of $("whichTrip").children)b.setAttribute("aria-pressed",String(same(b.path,p)));
+  drawTrace();
+}
+function browsePairs(intact){
+  const details=one("details");details.id="browsePairs";
+  details.append(one("summary","Inspect every intact pair · "+fmt(intact.count)));
+  const field=one("label","Choose a first stop"),select=one("select"),host=one("div",null,"table");
+  const rows=[];
+  for(const [h,links] of intact.graph){
+    const labelText=label(L.homes[h])+" · "+miles(intact.costs.get(h))+" · "+fmt(links.size)+" onward";
+    rows.push([h,labelText+(world.homes.off[h]?" · suspended":"")]);
+  }
+  selectOptions(select,rows);
+  field.append(select);details.append(field,host);
+  function refresh(){
+    const h=+select.value,a=intact.costs.get(h),grid=table(["Second stop","Lost at","Total"]);
+    for(const [j,b] of intact.graph.get(h)){
+      const reason=["Neither","End","First","Both"][2*world.homes.off[h]+world.ends.off[j]];
+      const inspect=action(miles(a+b),()=>{showRoute([h,a,j,b]);$("trace").scrollIntoView({block:"center"})});
+      insert(grid.body,[record(L.ends[j]),reason,inspect]);
+    }
+    host.replaceChildren(grid.table);
+  }
+  details.ontoggle=()=>{if(details.open)refresh()};select.onchange=refresh;
+  return details;
+}
+function showCenter(){
+  const {r}=world,row=focus,detail=$("centerDetail"),tabs=$("whichTrip"),note=$("selectedStory");
+  comparison.explain(row);
+  detail.replaceChildren();tabs.replaceChildren();traceVariant=null;
+  $("code").value=row.p[0];$("findNote").textContent="";
+  $("centerTitle").textContent=place(row.county);
+  $("centerNote").textContent=(r.level==="BG"?"Block group ":"Tract ")+row.p[0]+" · "+fmt(row.p[1])+" residents · "+
+    (row.link?"Approach "+fmt(row.link[0]/1000)+" m to "+L.classes[row.link[2]].replaceAll("_"," "):"No center approach");
+  $("trace").hidden=$("story").hidden=!row.main;
+  $("locate").hidden=r.county===row.county;
+  if(!row.main){
+    note.textContent=phrases[row.category];
+    detail.append(one("p",row.geographic==="outside_direct"?"Even two direct legs fail the selected limits.":
+      "Two direct legs fit. The road comparison fails under this change — "+titles[row.geographic].toLowerCase()+"."));
+    if(row.closest>=0)detail.append(one("p","Closest reachable first stop","cap"),record(L.homes[row.closest]));
+    return;
+  }
+  const intact=proof(row,false),after=row.effect!=="unchanged"||r.weather||r.removed.size||r.drop?proof(row,true):null;
+  let text=phrases[row.category];
+  if(row.saved>0)text+=" Choosing by the total saves "+miles(row.saved)+" across the two legs.";
+  if(!row.after)text+=" This disruption breaks every pair. "+titles[row.effect]+".";
+  else if(row.effect==="rerouted")text+=" A different pair survives.";
+  note.textContent=text;
+  function showButton(name,p){
+    if(!p||Array.from(tabs.children).some(b=>same(b.path,p)))return;
+    const b=action(name,()=>showRoute(p));b.path=p;tabs.append(b);
+  }
+  showButton(r.total?"Shortest total":"Nearest first",row.main);
+  showButton("After loss",row.after);
+  if(row.effect==="joint_only"){
+    showButton("Suspend first stops only",intact.onlyFirst);
+    showButton("Suspend ends only",intact.onlyLast);
+  }
+  showButton(r.total?"Nearest first":"Shortest total",r.total?row.nearest:row.shortest);
+  showButton("Replace first",intact.otherHome);showButton("Replace end",intact.otherEnd);
+  detail.append(one("div"));detail.firstChild.id="tripList";showRoute(row.main);
+  const counts=one("dl",null,"pairs");
+  for(const [label,total] of [["Intact pairs",intact.count],["First stops",intact.homes],["Second stops",intact.ends]]){
+    const box=one("div");box.append(one("dt",label),one("dd",fmt(total)));counts.append(box);
+  }
+  detail.append(counts);
+  detail.append(one("p",fmt(intact.pairs.length)+" journeys can coexist without reusing a listing. Removing fewer listings cannot break them all."));
+  if(after){
+    const [neither,last,first,both]=intact.breaks;
+    check(after.count===neither&&neither+last+first+both===intact.count,"Inconsistent disruption counts");
+    const summary=one("p",fmt(after.count)+" pairs remain after this disruption, including "+fmt(after.pairs.length)+
+      " without shared listings. Of the broken pairs, "+fmt(first)+" lose only the first stop, "+fmt(last)+
+      " only the second, and "+fmt(both)+" both stops.","sub");
+    summary.id="interrupted";detail.append(summary);
+  }
+  detail.append(browsePairs(intact));
+  const cut=one("details"),items=one("ul");
+  cut.append(one("summary","One minimum removal set · "+fmt(intact.cut.length)));
+  for(const marker of intact.cut){const li=one("li");li.append(record(marker));items.append(li)}
+  cut.append(items,one("p","This set blocks every pair at this center. Other sets can have the same size. It counts IDs, which can share a physical site.","sub"));
+  const test=action("Test just this set",()=>{
+    if(!ready())return;
+    resetShocks();manual=new Set(intact.cut.map(s=>s[0]));run();
+  });
+  cut.append(test);detail.append(cut,routeList("Independent intact journeys",intact.pairs),
+    routeList("First vs onward distance trade-offs",intact.frontier));
+  if(after?.pairs.length)detail.append(routeList("Independent journeys after loss",after.pairs));
+}
+function choose(row,scroll=false){
+  if(!ready())return;
+  focus=row;showCenter();drawMap();
+  if(scroll)$("routeCard").scrollIntoView({block:"start"});
+}
+
+function ready(){
+  if(pending)$("status").textContent="Apply your settings or reset before changing the map.";
+  return !busy&&!pending;
+}
+function expand(id,open){
+  $(id).hidden=!open;$(id==="options"?"more":"stress").setAttribute("aria-expanded",String(open));
+}
+function resetShocks(){
+  manual.clear();$("trigger").value="none";$("drop").value="";
+  $("stages").value="both";$("unknown").value="keep";$("day").value="2025-01-23";
+}
+function fillCounties(){
+  const region=$("state").value;
+  selectOptions($("county"),[["","All counties"],...countyNames.filter(([k])=>region==="US"||L.counties[k].state===region)]);
+}
+function setArea(k){
+  if(!ready())return;
+  $("state").value=k.length===5?L.counties[k].state:k;
+  fillCounties();if(k.length===5)$("county").value=k;
+  run({prefer:focus?.p[0]});
+}
+function defaults(){
+  $("settings").reset();fillCounties();resetShocks();
+  $("growth").value=25;$("reserve").value=0;$("allocationRegion").value="";$("capacity").open=false;
+  expand("options",false);expand("shock",false);$("measure").value="covered";rankTab="counties";
+  focus=null;$("example").hidden=true;$("sample").setAttribute("aria-expanded","false");
+  comparison.set(null);
+}
+function paintManual(){
+  const target=$("manual");target.replaceChildren();
+  if(!manual.size)return;
+  for(const name of ["homes","ends"]){
+    for(const s of L[name]){
+      if(!manual.has(s[0]))continue;
+      const chip=action(label(s)+" ×",()=>{if(ready()){manual.delete(s[0]);run()}},"chip");
+      chip.title="Restore "+s[0];target.append(chip);
+    }
+  }
+}
+function pendingSettings(){
+  pending=true;$("pending").hidden=false;
+  $("report").dataset.pending="true";
+  clearAllocation();
+  $("status").textContent="";
+  $("yearPanel").hidden=true;
+}
+function errorState(error){
+  $("status").className="error";$("status").textContent="The journey view could not be verified. Reopen both files from the same CURRENT folder. "+error.message;
+  $("app").hidden=true;
+  console.error(error);
+}
+async function run({year=false,reuse=false,prefer=null}={}){
+  if(busy||!$("settings").reportValidity())return;
+  busy=true;pending=false;
+  $("report").dataset.pending="false";
+  $("pending").hidden=true;$("status").textContent="Finding all workable pairs…";
+  $("controls").disabled=true;$("app").inert=true;$("app").setAttribute("aria-busy","true");
+  try{
+    const r=settings(),prior=prefer||focus?.p[0],previous=world?.r;
+    const needsWeather=r.weather||!!r.drop||r.removed.size>0;
+    const wasWeather=previous&&(previous.weather||previous.drop||previous.removed.size);
+    $("app").hidden=false;
+    if(!reuse){season=null;$("yearPanel").hidden=true}
+    await pause();
+    world=await calculate(r);
+    recovery.regions(world);
+    clearAllocation();
+    if(year&&!season){
+      $("status").textContent="Replaying 365 days with both treatments of missing readings…";await pause();
+      season=await simulate(world);
+    }
+    if(season){
+      check(world.stats.a.lost===season[r.strict?"strict":"lost"][r.day],"Day and year differ");
+      showYear();
+    }
+    $("recover").hidden=!needsWeather;
+    if(needsWeather&&!wasWeather)$("measure").value="lost";
+    if(!needsWeather&&["lost","compound","rerouted","after"].includes($("measure").value))$("measure").value="covered";
+    let selected=world.stats.byCode.get(prior);
+    if(!selected&&r.area==="US"&&r.level==="BG"&&!r.alt&&r.start==="ov_funeral"&&r.end==="ov_explicit"){
+      const demo=Object.values(examples).sort((a,b)=>b.saved_resident_metres-a.saved_resident_metres)[0];
+      if(demo)selected=world.stats.byCode.get(demo.code);
+    }
+    if(!selected){
+      const key=$("measure").value;
+      selected=world.rows.reduce((best,row)=>{
+        const score=v=>v.p[1]+(values(v)[key]?1e9:0)+(v.main?1e6:0);
+        return score(row)>score(best)?row:best;
+      });
+    }
+    focus=selected;
+    paintManual();explain();drawMap();showCenter();
+    if(r.county&&rankTab==="counties")rankTab="centers";
+    else if(!r.county&&previous?.county&&rankTab==="centers")rankTab="counties";
+    switchRank(rankTab);
+    $("status").textContent="";$("app").dataset.run=String(1+Number($("app").dataset.run||0));
+  }catch(e){errorState(e)}
+  finally{$("controls").disabled=false;$("app").inert=false;$("app").setAttribute("aria-busy","false");busy=false}
+}
+/*__COMPARE__*/
+const measures={...baseMeasures,...comparison.measures};
+/*__CAPACITY__*/
+function clearAllocation(){
+  $("capacityResults").replaceChildren();$("capacityResults").dataset.recovered="";
+}
+let countyNames;
+function init(){
+  $("allocate").onclick=recovery.explore;
+  $("growth").oninput=clearAllocation;$("reserve").oninput=clearAllocation;
+  $("allocationRegion").onchange=clearAllocation;
+  countyNames=Object.keys(L.counties).map(k=>[k,place(k)+" · "+k]).sort((a,b)=>a[1].localeCompare(b[1]));
+  selectOptions($("state"),[["US","United States"],...Object.values(L.states).sort().map(k=>[k,k])]);
+  selectOptions($("drop"),[["","None"],...countyNames]);
+  fillCounties();
+  selectOptions($("measure"),Object.entries(baseMeasures));
+  $("hold").onclick=()=>{if(ready()){comparison.set(comparison.capture());run()}};
+  $("unhold").onclick=()=>{if(ready()){comparison.set(null);run()}};
+  const samples=Object.entries(examples).map(([state,e])=>[e.code,state+" · "+e.code+" · Save "+
+    miles(e.choices[0].first_m+e.choices[0].second_m-e.choices[1].first_m-e.choices[1].second_m)]);
+  selectOptions($("exampleState"),[["","Select a case or traced journey"],["oh","OH · Six listings, one end"],
+    ["pa","PA · Both stages fail together"],["ct","CT · 250 m approaches and tracts"],...samples]);
+  $("more").onclick=()=>expand("options",$("options").hidden);
+  $("stress").onclick=()=>expand("shock",$("shock").hidden);
+  $("settings").onsubmit=e=>{e.preventDefault();run()};
+  $("settings").oninput=pendingSettings;
+  $("settings").onchange=e=>{
+    if(e.target.id==="state")fillCounties();
+    if(e.target.id==="county"&&e.target.value&&$("state").value==="US"){
+      const k=e.target.value;$("state").value=L.counties[k].state;fillCounties();$("county").value=k;
+    }
+    if(e.target.id==="start"||e.target.id==="end"){
+      for(const name of ["homes","ends"]){
+        const mask=1<<L.method[name==="homes"?"starts":"ends"].indexOf($(name==="homes"?"start":"end").value);
+        for(const s of L[name])if(manual.has(s[0])&&!(s[5]&mask))manual.delete(s[0]);
+      }
+      paintManual();
+    }
+    pendingSettings();
+  };
+  $("reset").onclick=()=>{defaults();run()};
+  $("recover").onclick=()=>{resetShocks();run()};
+  $("up").onclick=()=>setArea(world.r.county?world.r.state:"US");
+  $("locate").onclick=()=>setArea(focus.county);
+  $("measure").onchange=()=>{drawMap();rank()};
+  $("rankTabs").onclick=e=>{if(e.target.tagName==="BUTTON")switchRank(e.target.value)};
+  $("filter").oninput=rank;$("order").onchange=rank;
+  $("find").onsubmit=e=>{
+    e.preventDefault();
+    const row=world.stats.byCode.get($("code").value.trim());
+    if(row)choose(row);else $("findNote").textContent="Center absent from the selected area or scale.";
+  };
+  $("sample").onclick=()=>{
+    $("example").hidden=!$("example").hidden;
+    $("sample").setAttribute("aria-expanded",String(!$("example").hidden));
+  };
+  $("exampleState").onchange=e=>{
+    if(!e.target.value)return;
+    const choice=e.target.value;
+    const known={oh:["OH","39165","391650319073"],pa:["PA","42091","420912010042"],ct:["CT","09190","09001035400"]};
+    defaults();$("exampleState").value="";
+    if(known[choice]){
+      const [state,county,code]=known[choice];
+      $("state").value=state;fillCounties();$("county").value=county;
+      if(choice==="pa"){
+        $("trigger").value="TMAX-3";$("day").value="2025-01-25";expand("shock",true);
+      }else if(choice==="ct"){
+        $("scale").value="TR";$("entry").value="no-service";$("cap").value="250";expand("options",true);
+      }
+      run({prefer:code});
+    }else run({prefer:choice});
+  };
+  $("map").onpointermove=mapTip;
+  $("map").onpointerleave=()=>{$("tip").hidden=true};
+  $("map").onclick=e=>{
+    const item=hit(...point(e));if(!item)return;
+    if(item.row)choose(item.row,true);else setArea(item.k);
+  };
+  $("season").onclick=()=>{
+    if($("trigger").value==="none")$("trigger").value="TMAX-3";
+    expand("shock",true);run({year:true});
+  };
+  $("closeYear").onclick=()=>{$("yearPanel").hidden=true;season=null};
+  $("dayRange").oninput=e=>readDay(+e.target.value);
+  $("peak").onclick=()=>readDay(season.lostPeak);
+  $("compound").onclick=()=>readDay(season.jointPeak);
+  $("useDay").onclick=()=>{
+    $("day").value=dateAt(+$("dayRange").value);$("measure").value="lost";run({reuse:true});
+  };
+  function inspectDay(e){if(plot)readDay(Math.max(0,Math.min(364,Math.floor((point(e)[0]-plot.left)/plot.spacing))))}
+  $("yearGraph").onclick=inspectDay;
+  $("yearGraph").onpointermove=e=>{if(e.buttons===1)inspectDay(e)};
+  let resize=0;
+  window.addEventListener("resize",()=>{
+    cancelAnimationFrame(resize);
+    resize=requestAnimationFrame(()=>{if(world&&!busy){drawMap();drawTrace();yearPlot()}});
+  });
+}
+async function start(){
+  await load();init();await run();
+}
+start().catch(errorState);
+</script>
+</body>
+</html>
