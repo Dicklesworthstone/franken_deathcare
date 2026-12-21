@@ -543,15 +543,51 @@ def border(folder, pin, atlas, atlas_pin):
     return unittest.defaultTestLoader.loadTestsFromTestCase(BorderTests)
 
 
+def _measure_segments(folder, pin):
+    """Haversine cross-check, without the routing engine's chord distances or global arrays."""
+    import numpy as np
+    from us_network import EARTH_METRES
+    sums = []
+    flat = local_flat = total = 0
+    for part in graph._shards(folder, graph.manifest(folder, pin)):
+        lat = np.radians(part["lat"]/1e7)
+        lon = np.radians(part["lon"]/1e7)
+        hav = np.sin(np.diff(lat)/2)**2 + np.cos(lat[:-1])*np.cos(lat[1:])*np.sin(np.diff(lon)/2)**2
+        inside = np.ones(len(hav), dtype=bool)
+        inside[np.cumsum(part["sizes"], dtype="i8")[:-1]-1] = False
+        total += int(inside.sum())
+        zero = np.flatnonzero(inside & (hav == 0))
+        flat += len(zero)
+        ways = np.searchsorted(np.cumsum(part["sizes"], dtype="i8"), zero, side="right")
+        local_flat += int(np.count_nonzero(part["flags"][ways] & graph.SNAP))
+        sums.append(float((2*EARTH_METRES*np.arcsin(np.sqrt(hav[inside]))).sum()))
+    return dict(metres=round(math.fsum(sums)), segments=total, zero_length=flat, zero_local=local_flat)
+
+
 def national(folder, pin):
     class NationalTests(unittest.TestCase):
+        def test_lengths_and_duplicate_coordinates(self):
+            measured = _measure_segments(folder, pin)
+            expected = dict(metres=9273814366, segments=218319982, zero_length=22, zero_local=21)
+            LOG.events.append(dict(step="Independent haversine measurement of all segments",
+                                   observed=measured, expected=expected, graph_sha256=pin))
+            self.assertEqual(measured, expected)
+
         def test_pinned_projection(self):
             index = graph.manifest(folder, pin)
+            self.assertEqual(pin, graph.CAPTURE)
+            self.assertEqual(len(index["shards"]), 242)
             expected = dict(exit=0, rows=1, stderr="")
             data, seen, _ = LOG.run("Verify every graph column", ["check", str(folder), pin], expected, 1200)
             self.assertEqual(seen, expected)
             self.assertEqual(site.decode(data), index["totals"])
             totals = index["totals"]
+            self.assertEqual((totals["eligible_ways"], totals["parts"], totals["refs"]),
+                             (23009980, 23045942, 241365924))
+            self.assertEqual((totals["segments"], totals["connectable"], totals["blocked_segments"]),
+                             (218319982, 209943293, 663708))
+            self.assertEqual((totals["forward"], totals["reverse"], totals["two_way"]),
+                             (20308242, 28039, 197983701))
             self.assertEqual(sum(totals[k] for k in ("two_way", "forward", "reverse")), totals["segments"])
             self.assertEqual(sum(totals["class_"+k] for k in graph.KINDS), totals["segments"])
             self.assertGreater(totals["connectable"], 0)

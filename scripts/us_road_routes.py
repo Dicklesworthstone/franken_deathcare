@@ -592,7 +592,9 @@ def measure(folder, graph_pin, atlas, atlas_pin, output):
 
     save("connections", _connections(roads, loc, snaps, groups, sizes))
     stats = dict(vertices=len(network.starts)-1, directed_arcs=len(network.arcs), attached={},
-                 components_with_locations=len(sizes))
+                 components_with_locations=len(sizes), projected_metres=(int(lengths.sum())+UNIT//2)//UNIT)
+    print(f'{stats["vertices"]:,} vertices and {stats["directed_arcs"]:,} directed arcs',
+          file=sys.stderr, flush=True)
     for role in model.ROLES:
         block, counts = _screen(mapping, loc, data, role)
         stats["attached"][role] = counts

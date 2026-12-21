@@ -341,6 +341,7 @@ def _read_projection(folder, pin, data):
     graph.osm._lane(folder)
     index = site.decode(site.checked(folder / "index.json", pin))
     require(index["method"] == METHOD and index["rights"] == graph.osm.RIGHTS and index["policy"] == graph.POLICY
+            and compare_digest(index["graph_sha256"], graph.CAPTURE)
             and index["graph_source"] == graph._source() and index["binding"] == binding(data)
             and set(index["files"]) == {"connections", *ROLES}, "incompatible road projection")
     parts = {key: site.decode(site.checked(folder / (key+".json"), sha))
@@ -430,6 +431,7 @@ def _read(folder, pin):
     data = paths._read(folder, pin)
     info = data["meta"]["provenance"].get("roads", {})
     require(info.get("method") == METHOD and info["policy"] == graph.POLICY
+            and compare_digest(info["graph_sha256"], graph.CAPTURE)
             and info["rights"] == graph.osm.RIGHTS and info["graph_source"] == graph._source()
             and info["binding"] == binding(data), "wrong road edition")
     _verify_attachments(info, data.get("roads", {}))

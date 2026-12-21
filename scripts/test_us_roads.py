@@ -339,6 +339,8 @@ def replay(folder, chrome, pin=None):
             header = data["meta"]["provenance"]["roads"]
             self.assertEqual(header["method"], roads.METHOD)
             self.assertEqual(header["graph_source"]["sha256"], roads.graph.osm.PBF_SHA256)
+            self.assertEqual(header["graph_sha256"], roads.graph.CAPTURE)
+            self.assertEqual(header["stats"]["projected_metres"], 9273814366)
             self.assertEqual(header["policy"], roads.graph.POLICY)
             self.assertIn("routing", data["meta"]["provenance"]["uses"]["roads"])
             self.assertIn("roads", data)

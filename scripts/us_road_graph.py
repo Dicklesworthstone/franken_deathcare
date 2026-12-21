@@ -7,6 +7,7 @@ reopens the projected network offline. No raw map, names, instructions or contri
 import argparse
 from array import array
 from collections import Counter
+from hmac import compare_digest
 from pathlib import Path
 import sys
 
@@ -26,6 +27,7 @@ CONDITIONS = tuple(k + ":conditional" for k in (*ACCESS, "oneway", "oneway:motor
 FORWARD, REVERSE, BOTH = 1, 2, 3
 SNAP = 4
 LIMIT = 1_000_000
+CAPTURE = "b6051a9df95c45c3e25f02ad185f31f280cfb1fe814cbc9e8f60d3721867d88d"
 POLICY = dict(schema=1, local=list(LOCAL), through=list(THROUGH), service=["", "alley"],
               access=list(ACCESS), allowed=list(ALLOWED), conditional="exclude",
               default_oneway=["highway=motorway", "junction=roundabout"],
@@ -236,12 +238,15 @@ def capture(folder, raw=None):
     require(shards and totals["connectable"] and source == _source(), "incomplete road capture")
     totals["blocked_segments"] = totals["candidate_segments"] - totals["segments"]
     manifest = dict(source=source, rights=osm.RIGHTS, policy=POLICY, shards=shards, totals=totals)
-    return dict(index_sha256=write_new(folder / "index.json", encoded(manifest)), totals=totals)
+    pin = write_new(folder / "index.json", encoded(manifest))
+    require(compare_digest(pin, CAPTURE), "national road projection changed")
+    return dict(index_sha256=pin, totals=totals)
 
 
 def manifest(folder, pin):
     osm._lane(folder)
     data = decode(checked(folder / "index.json", pin))
+    require(compare_digest(pin, CAPTURE), "wrong road graph edition")
     require(data["source"] == _source() and data["rights"] == osm.RIGHTS and data["policy"] == POLICY
             and 0 < len(data["shards"]) < 1000, "road source or policy changed")
     return data

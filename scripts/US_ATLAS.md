@@ -498,6 +498,16 @@ python3 -IB scripts/us_roads.py analyze "$current" "$index" usgs_cemetery --area
 
 [The extractor](us_road_graph.py) reads the same dated Geofabrik US extract used for the facility layer. It requires the exact 12,339,419,360 bytes and SHA-256 in [us_osm.py](us_osm.py) before parsing. It keeps the PBF in RAM and emits only projected road geometry, IDs, class and direction flags in the owner-only `L-ODBL` directory. This separate experimental projection grants no new source or capability admission.
 
+The pinned projection has 242 files of road data totaling 4,184,497,972 bytes. Of 218,983,690 candidate segments, 663,708 touch restricted nodes and are cut. The surviving 218,319,982 segments fall into the following groups. Each count refers to the portion between two consecutive OSM nodes. The same physical street can have many segments or separate mapped carriageways.
+
+| Direction in the original way | Segments |
+|---|---:|
+| Both directions | 197,983,701 |
+| Forward only | 20,308,242 |
+| Reverse only | 28,039 |
+
+The surviving segments span **9,273,814 km** when counted once per mapped segment, regardless of direction. The road policy allows approaches to 209,943,293 segments and excludes 8,376,689 from approaches. An independent haversine calculation found 22 segments with coincident ends, including 21 in the first group. The model excludes them from the attachment search, leaving **209,943,272** candidate segments. Each still carries its original connectivity. The analysis checks 737,107 locations, comprising 238,437 block groups, 83,848 tracts and 414,822 distinct destination records across overlapping inventories.
+
 - Eligible local classes are residential, unclassified, living street, tertiary, secondary, primary and service. Service includes only unspecified service roads and alleys. Motorways, trunks and motorway through tertiary links carry trips but cannot accept an approach. Sections tagged as motor roads or expressways also exclude approaches. Paths, tracks, driveways, parking aisles, ferries and areas are excluded.
 - The screen checks [access tags](https://wiki.openstreetmap.org/wiki/Key:access) from motorcar through motor vehicle, vehicle and general access. Within each type, a directional value takes precedence. An explicit value must be yes, permissive, designated, official or public. The model omits conditional restrictions, impassable surfaces, fords and inactive or construction ways. At blocked nodes it omits both adjacent segments. It never joins the surviving ends across the cut.
 - The [one-way screen](https://wiki.openstreetmap.org/wiki/Key:oneway) accepts forward, reverse and two-way tags, with mode-specific overrides. Motorways and roundabouts default to forward unless overridden. Other eligible ways default to two-way. Unknown direction values exclude the way. Shared OSM node IDs create junctions. A crossing in latitude and longitude alone creates none. The static screen omits turn restrictions, temporary closures, vehicle dimensions, speeds and schedules. [Extract boundaries](https://download.geofabrik.de/technical.html) need not coincide with state or national borders.
@@ -551,7 +561,7 @@ python3 -IB -Werror scripts/test_us_road_graph.py --border "$graph" "$graph_pin"
 python3 -IB -Werror scripts/test_us_roads.py --verify "$current" "$index" --chrome
 ```
 
-The graph replay reads every shard and checks its SHA-256, byte layout, ordering, coordinates, allowed directions and aggregate counts. The projection binds the exact catalog, population centers, map provenance, inventory order and direct distances. The atlas builder checks every destination, component, road backup and stricter-cap change before embedding it. A listing retained under a stricter cap must keep its place relative to other retained listings.
+The graph replay reads every shard and checks its SHA-256, byte layout, ordering, coordinates, allowed directions and aggregate counts. The graph manifest SHA-256 is `b6051a9df95c45c3e25f02ad185f31f280cfb1fe814cbc9e8f60d3721867d88d` in [us_road_graph.CAPTURE](us_road_graph.py). The projection binds the exact catalog, population centers, map provenance, inventory order and direct distances. The atlas builder checks every destination, component, road backup and stricter-cap change before embedding it. A listing retained under a stricter cap must keep its place relative to other retained listings.
 
 The offline `--border` audit checks the **national** graph at all 562 DC block groups. It includes nearby roads and listings beyond the District boundary. For any trip within 10 miles, the whole path must lie within that distance of its origin, up to rounding. The audit widens the search to over 22 km, covers approaches and includes long road segments crossing the area. It splits the original polylines at attachments and uses a separate forward SciPy search without contracting shape nodes. It compares both destination IDs and distances within 10 miles for all nine inventories at two approach limits. This checks routing on the projected data. It cannot establish that the roads or listings reflect conditions on the ground.
 
