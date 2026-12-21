@@ -52,6 +52,11 @@ result depends on uncertain weather. **Daily station history** on a mapped recor
 stations, distances and observations behind the scenario. These are hypothetical disruptions.
 See [how Winter lab works](scripts/US_ATLAS.md#winter-lab) for the data and assumptions.
 
+The [capacity experiment](scripts/US_ATLAS.md#how-much-could-nearby-alternatives-absorb) uses the
+same atlas from the command line. Set a growth limit per destination, compare the nearest available
+site with all options within range, and see how much a state or county could gain or lose when
+several allocations produce the same national result.
+
 ## Workspace & implementation overview
 
 | Path | What it is |

@@ -224,6 +224,53 @@ python3 -IB scripts/us_weather.py stress "$current" "$index" 2025-01-22 --role o
 python3 -IB scripts/us_weather.py stress "$current" "$index" 2025-01-22 --role cemetery --area NY --level TR --same-state --snow-mm 150
 ```
 
+## How much could nearby alternatives absorb?
+
+[us_headroom.py](us_headroom.py) uses the same verified CURRENT atlas as Winter lab. This command-line experiment caps growth at each surviving destination and permits reassignment to any eligible alternative inside the radius. The cap is a scenario assumption in resident equivalents. It does not measure funeral cases, crews, cemetery space, retorts or actual facility capacity.
+
+### Read the result
+
+Use the January 22 scenario above. Of the 117,935,113 residents whose nearest listing changes, 2,522,571 already lived beyond ten miles. That leaves **115,412,542** residents who were inside ten miles and lost their first choice. The solver examines 428,207 links from displaced centers to alternatives. It finds two distinct constraints.
+
+* **Geography** leaves 73,381,892 residents with no alternative inside ten miles. Increasing capacity at the surviving sites cannot restore their proximity.
+* **Spare capacity** determines how many of the remaining 42,030,650 residents can keep a destination within ten miles. Each surviving listing retains everyone initially assigned within range. In a 25% scenario, a site starting with 123 residents can take 30 more. The model rounds down independently at each site. Of the 2,526 reachable alternatives, 26 have no initial residents within range and therefore no extra space under this rule.
+
+| Extra space per listing | Recovered with nearest only | Best recovery across all alternatives | Additional recovery from wider choice | Newly outside including both constraints |
+|---|---:|---:|---:|---:|
+| 0% | 0 | 0 | 0 | 115,412,542 |
+| 10% | 1,970,828 | 3,677,224 | 1,706,396 | 111,735,318 |
+| 25% | 4,340,036 | 8,358,588 | 4,018,552 | 107,053,954 |
+| 50% | 7,394,292 | 14,949,083 | 7,554,791 | 100,463,459 |
+| 100% | 11,935,493 | 23,833,266 | 11,897,773 | 91,579,276 |
+
+The 25% rule provides 9,689,745 extra places in total. Some are too far away to help. A group of origins representing 40,904,014 residents can reach only 1,926 of the alternatives. Together those sites have room for 7,231,952. The difference of **33,672,062** is the capacity shortfall even under the best allocation. Withholding destinations with unknown weather as well reduces the best recovery to 7,831,620 and raises the geographic loss to 88,190,442.
+
+The radius matters when reading **nearest_pressure**. The Illinois listing that gains 5,183,600 residents in the unlimited-distance browser receives only 155,676 of them within ten miles. A New Jersey listing leads this restricted ranking with 3,214,253 residents. The ranking describes where people would go before imposing the limits. It does not identify a unique optimal assignment.
+
+### Who gets the scarce space?
+
+`--area` selects which displaced residents compete. Baseline assignments still include all US origins under the selected border rule, so an out-of-area resident already assigned to a surviving site keeps that place. Other displaced residents are excluded. A local run therefore gives the selected area first claim on spare space.
+
+`--focus` keeps the competition intact and measures how different equally good allocations affect a subset. At 25% growth, between **114,608 and 175,083 Illinois residents** can be recovered while the national total stays at 8,358,588. With only New York origins competing at tract resolution, the corresponding Albany County range is 0 to 5,266. Each range describes a single subset. Multiple counties cannot necessarily achieve their upper bounds together. Both switches accept state abbreviations or 2020 county codes. Connecticut losses are reported under the later planning-area geography.
+
+### Verify the allocation
+
+The solver combines centers with identical sets of reachable destinations. A flow network connects the source to each such group with a limit equal to its population, the group to every reachable destination, and each destination to the sink with a limit equal to its spare space. The integral maximum flow permits splitting a center across sites. It maximizes proximity without optimizing travel distance, preserving family preferences or inferring road access.
+
+Every result checks flow conservation and the limits on each arc. The residual graph identifies a set of groups whose reachable sites lack enough space. The population outside those groups plus all spare space at their neighbors bounds total recovery from above. The solver requires this bound to equal the feasible flow. For a focus area it also solves the focus alone and the rest alone. The focus maximum gives the upper endpoint. Subtract the rest's maximum from the overall optimum for the lower endpoint. Either partial solution extends to an overall optimum by augmenting paths that preserve flow already leaving the source for that subset.
+
+Use the same NumPy and SciPy environment as Winter lab. `--extra-pct` accepts up to ten distinct integer percentages between 0 and 500. A run exceeding five million candidate links stops before allocating the flow graph. Reduce the radius or the origin selection to run a smaller experiment. Reducing the origin selection changes who competes.
+
+```sh
+python3 -IB scripts/us_headroom.py "$current" "$index" 2025-01-22 --focus IL
+python3 -IB scripts/us_headroom.py "$current" "$index" 2025-01-22 --withhold-unknown --extra-pct 25
+python3 -IB scripts/us_headroom.py "$current" "$index" 2025-01-22 --area NY --focus 36001 --level TR --extra-pct 25
+python3 -IB scripts/us_headroom.py "$current" "$index" 2025-01-22 --area NY --level TR --role cemetery --same-state --snow-mm 150 --extra-pct 25
+python3 -IB -Werror scripts/test_us_headroom.py "$current" "$index"
+```
+
+The last command exercises the actual edition and writes `target/test-logs/us-headroom.jsonl`. It checks the optimum and both focus endpoints against exhaustive allocations in 75 small networks, compares the top 20 destinations with a separate nearest-neighbor calculation and covers both origin scales, missing data, cross-border choices and no alternatives.
+
 ## Evidence and rebuild
 
 `index.json` records the input hashes, source metadata, category counts and HTML digest. The atlas combines **440,011 observations** and **168,448 pairs of related records**. Counts by role overlap. Source counts below are disjoint.
