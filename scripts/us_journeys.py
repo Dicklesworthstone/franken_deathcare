@@ -249,14 +249,17 @@ def _trace_data(folder, pin):
 
 
 def _check_traces(result):
-    require(site.digest(site.encoded(result)) == TRACE_CAPTURE and result["method"] == TRACES
+    require(compare_digest(site.digest(site.encoded(result)), TRACE_CAPTURE) and result["method"] == TRACES
             and result["projection"] == CAPTURE and result["rights"] == graph.osm.RIGHTS
             and result["graph"] == graph.CAPTURE, "incompatible journey shapes")
 
 
+CHAPTER_SCRIPTS = ("capacity", "compare", "graph", "counties", "footprint", "view")
+
+
 def _edition():
     templates = [site.digest((HERE/name).read_bytes()) for name in
-                 ("us_journeys.html", "us_journey_capacity.js", "us_journey_compare.js", "us_journey_graph.js",
+                 ("us_journeys.html", *(f"us_journey_{module}.js" for module in CHAPTER_SCRIPTS),
                   "us_network.html",
                   "us_access.html", "us_demography.html", "us_places.html", "us_weather.html",
                   "us_workforce.html", "us_paths.html", "us_roads.html")]
@@ -264,13 +267,13 @@ def _edition():
 
 
 def _page(payload, info, tables, shapes, directory, edition):
-    require(site.digest(site.encoded(payload)) == LAYERS, "journey layer drift")
+    require(compare_digest(site.digest(site.encoded(payload)), LAYERS), "journey layer drift")
     _manifest(info, CAPTURE, payload)
     _check_traces(shapes)
     trace.validate(directory, trace.CAPTURE, CAPTURE)
     program = (HERE/"us_journeys.html").read_bytes()
     require(program.count(b"__DATA__") == 1, "invalid journey template")
-    for name in ("capacity", "compare", "graph"):
+    for name in CHAPTER_SCRIPTS:
         tag = f"/*__{name.upper()}__*/".encode("ascii")
         require(program.count(tag) == 1, "invalid journey script")
         program = program.replace(tag, (HERE/f"us_journey_{name}.js").read_bytes())
@@ -337,7 +340,7 @@ def _read(directory, pin):
     chapter = site.decode(body)
     info, payload = chapter["projection"], chapter["layers"]
     require(chapter["edition"] == meta["edition"] and info["files"] == meta["files"] and
-            site.digest(site.encoded(payload)) == LAYERS, "journey evidence mismatch")
+            compare_digest(site.digest(site.encoded(payload)), LAYERS), "journey evidence mismatch")
     _manifest(info, CAPTURE, payload)
     _check_traces(chapter["shapes"])
     detail = chapter["road_detail"]
@@ -363,8 +366,10 @@ def _scope(cmd, *, yearly, capacity=False):
     cmd.add_argument("--priority", choices=("nearest", "total"), default="nearest")
     cmd.add_argument("--remove", action="append", metavar="ID", help="one listing ID, repeat for simultaneous loss")
     cmd.add_argument("--drop-county", metavar="FIPS", help="suspend listings in one county")
+    cmd.add_argument("--drop-at", metavar="ID", help="center one outage on this listing, even outside the screen")
+    cmd.add_argument("--radius-m", type=int, help=f"inclusive outage radius in metres, 0 through {model.MAX_RADIUS}")
     cmd.add_argument("--stages", choices=("both", "homes", "ends"), default="both",
-                     help="apply county and weather shocks to these stages")
+                     help="apply county, circular and weather shocks to these stages")
     trigger = cmd.add_mutually_exclusive_group()
     trigger.add_argument("--cold-days", type=int, choices=(1, 3, 5))
     trigger.add_argument("--snow-mm", type=int, choices=(50, 150, 300))
@@ -402,6 +407,8 @@ def _main():
     for name, text in (("verify", "check the index, both chapters, trip tables and the entire road file"),
                        ("analyze", "compare direct and road reach, substitutions and shared losses"),
                        ("compare", "compare two post-disruption rules at identical centers"),
+                       ("county-loss", "remove each service county separately after existing listing losses"),
+                       ("radius-loss", "test circular losses around each chosen stop after existing listing losses"),
                        ("trace", "inspect one qualifying pair and test road losses on the same two listings"),
                        ("capacity", "bound recovery under hypothetical growth limits at both stops"),
                        ("calendar", "replay the same disruption screen on every day of 2025")):
@@ -419,6 +426,8 @@ def _main():
             cmd.add_argument("--surviving", action="store_true", help="require a pair after listing losses")
             cmd.add_argument("--avoid-way", action="append", type=int, help="repeat for OSM ways on these paths")
             cmd.add_argument("--geometry", action="store_true", help="include all road positions and arcs")
+            cmd.add_argument("--reconsider", action="store_true",
+                             help="after road loss, find the best eligible transfer at every surviving first stop")
     args = parser.parse_args()
     try:
         if args.command == "build":
@@ -445,18 +454,29 @@ def _main():
                 study = _study(payload, tables, rule)
                 if args.command == "analyze":
                     result = model.analyze(study, rule, args.origin)
+                elif args.command == "county-loss":
+                    import us_journey_counties
+                    result = us_journey_counties.analyze(study, rule, args.origin)
+                elif args.command == "radius-loss":
+                    import us_journey_footprint
+                    result = us_journey_footprint.analyze(study, rule, args.origin)
                 elif args.command == "compare":
                     other = _study(payload, tables, reference)
                     result = us_journey_compare.compare(other, reference, study, rule, args.origin)
                 elif args.command == "trace":
                     with trace.open_graph(args.directory/trace.FILE, detail) as reader:
                         result = trace.trace(reader, study, rule, args.origin, args.home, args.endpoint,
-                                             args.surviving, args.avoid_way or (), args.geometry)
+                                             args.surviving, args.avoid_way or (), args.geometry, args.reconsider)
                 elif args.command == "capacity":
                     import us_journey_capacity
                     result = us_journey_capacity.analyze(study, rule, args.growth, args.reserve, args.focus)
                 else:
                     result = model.calendar(study, rule)
+                if rule.drop_at:
+                    center = model.anchor(study, rule)
+                    result["circle"] = dict(model._marker(center), coordinates=center[model.COORDS],
+                                            radius_m=rule.radius_m, stages=rule.stages,
+                                            sphere_m=net.EARTH_METRES, inclusive=True)
             result.update(network_sha256=args.pin, journeys=meta, method=METHOD,
                           rights=payload["rights"], places=payload["places"], weather_limits=weather.LIMITS)
     except (OSError, ValueError, KeyError, TypeError, IndexError, ImportError, OverflowError, EOFError) as exc:

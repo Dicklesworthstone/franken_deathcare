@@ -7,6 +7,7 @@ external L-ODBL directory beside the road graph. See US_ATLAS.md for inputs and 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from heapq import heappop, heappush
+from hmac import compare_digest
 from pathlib import Path
 import sys
 
@@ -200,7 +201,8 @@ def measure(folder, pin, atlas, atlas_pin, destination, workers=2):
     forward = _transpose(*reverse)
     save("second.bin", *pairs(forward, providers, markers(ends), model.SECOND, incoming=False, workers=workers))
     manifest = dict(method=model.METHOD, binding=binding, rights=graph.osm.RIGHTS, files=files)
-    require(site.digest(site.encoded(manifest)) == model.CAPTURE, "measurement differs from the pinned edition")
+    require(compare_digest(site.digest(site.encoded(manifest)), model.CAPTURE),
+            "measurement differs from the pinned edition")
     digest = site.write_new(destination/"index.json", site.encoded(manifest))
     return dict(index_sha256=digest, files=files)
 

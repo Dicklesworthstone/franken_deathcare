@@ -1,4 +1,4 @@
-"""Spatial checks for the measured journey tables. Run with --spatial in the GIS environment."""
+"""Spatial checks for the measured journey tables. Use --spatial, --dc or --closures in the GIS environment."""
 from itertools import permutations, product
 from pathlib import Path
 import sys
@@ -22,6 +22,9 @@ class TableTests(unittest.TestCase):
         self.assertEqual(list(table.choices(0, 25)), [(8, 25)])
         self.assertEqual(list(table.choices(1, 100)), [])
         self.assertEqual(list(table.choices(2, 3)), [(7, 2)])
+        for i in (-1, 3):
+            with self.assertRaisesRegex(ValueError, "unknown trip row"):
+                list(table.choices(i, 25))
         for corrupt in (dict(rows=2), dict(pairs=5), dict(sha256="0"*64), dict(bytes=0)):
             with self.assertRaisesRegex(ValueError, "matrix"):
                 Matrix.read(raw, spec | corrupt)
@@ -134,6 +137,104 @@ def spatial():
     return unittest.defaultTestLoader.loadTestsFromTestCase(SpatialTests)
 
 
+def closures(folder, graph_pin, atlas, key):
+    """Compare fixed and reselected pairs with the original ways in two different metro areas."""
+    import numpy as np
+    from scipy.sparse.csgraph import dijkstra
+    import test_us_road_graph as reference
+    import us_journey_model as model
+    import us_road_routes as rr
+
+    class ClosureTests(unittest.TestCase):
+        def test_every_alternative_after_way_loss(self):
+            payload, tables, _, info = app._read(atlas, key)
+            study = app._study(payload, tables, model.Rule())
+            index = app.graph.manifest(folder, graph_pin)
+            with app.trace.open_graph(atlas/app.trace.FILE, info) as reader:
+                for code, ways in (("120570140071", (763602322, 10978146)),
+                                   ("391650319073", (542874375, 702324593))):
+                    self._region(index, reader, study, code, ways)
+
+        def _region(self, index, reader, study, code, ways):
+            i = next(i for i, p in enumerate(study.points) if p[0] == code)
+            y, x = study.points[i][2:]
+            # Even the two legs together cannot exceed 35 mi (56.33 km).
+            # These margins exceed 60 km at both latitudes. Allow a further
+            # margin for finding the same approaches before cutting ways.
+            self.assertTrue(25 < y < 40 and -90 < x < -80)
+            box = y-.58, y+.58, x-.83, x+.83
+            parts = [reference._border_parts(group, box) for group in app.graph._shards(folder, index)]
+            road = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+            coords = [(y, x)]
+
+            def local(rows):
+                positions = {}
+                for n, row in enumerate(rows):
+                    lat, lon = row[model.COORDS]
+                    if row[model.ROLES] & 1 and abs(lat-y) <= .55 and abs(lon-x) <= .8:
+                        positions[n] = len(coords)
+                        coords.append((lat, lon))
+                return positions
+
+            homes, ends = local(study.homes), local(study.ends)
+            lengths, snaps = rr.connect(road, coords)
+            # Only these two baseline screens, the standard center entry and a 1 km gap.
+            self.assertTrue(snaps.eligible(1000).all())
+            selected = None
+            first, second, _ = model.Rule().limits
+            for removed in ((), ways[:1], ways[1:], ways):
+                closed = np.isin(road["ways"], removed)
+                self.assertEqual(set(road["ways"][closed].tolist()), set(removed))
+                flags = np.where(closed, 0, road["flags"])
+                raw, nodes = reference._directed_edges(dict(road, flags=flags), lengths, snaps)
+
+                def costs(start, targets, limit):
+                    result = []
+                    dist = dijkstra(raw, directed=True, indices=nodes[start], limit=(limit+1)*rr.UNIT)
+                    for marker, stop in targets.items():
+                        if np.isfinite(dist[nodes[stop]]):
+                            exact = int(snaps.gap[start]+dist[nodes[stop]]+snaps.gap[stop])
+                            metres = (exact+rr.UNIT//2)//rr.UNIT
+                            if metres <= limit:
+                                result.append((exact, marker, metres))
+                    return [(v, m) for _, v, m in sorted(result)]
+
+                entries = costs(0, homes, first)
+                forward = {h: costs(homes[h], ends, second) for h, _ in entries}
+                options = [(h, a, j, b) for h, a in entries for j, b in forward[h]]
+                if not removed:
+                    selected = options[0]
+                    candidates = [(h, a, j, b) for h, a in study.first.choices(study.offset+i, first)
+                                  if study.homes[h][model.ROLES] & 1
+                                  for j, b in study.second.choices(h, second) if study.ends[j][model.ROLES] & 1]
+                    self.assertEqual(options, candidates)
+                    self.assertEqual(len(options), 8 if code.startswith("12") else 6)
+                h0, _, j0, _ = selected
+                if h0 not in forward:
+                    forward[h0] = costs(homes[h0], ends, second)
+                fixed = [dict(entries).get(h0), dict(forward[h0]).get(j0)]
+                best = [(h, a, *forward[h][0]) for h, a in entries if forward[h]]
+                for mode in ("nearest", "total"):
+                    result = app.trace.trace(reader, study, model.Rule(priority=mode), code,
+                                             study.homes[h0][0], study.ends[j0][0],
+                                             avoid=removed, reconsider=bool(removed))
+                    active = result["after"] if removed else result["intact"]
+                    self.assertEqual([leg and leg["metres"] for leg in active["legs"]], fixed)
+                    if removed:
+                        choices = sorted(best, key=lambda p: p[1]+p[3]) if mode == "total" else best
+                        rows = result["alternatives"]["best_by_first"]
+                        self.assertEqual([(r["home"], r["first_m"], r["end"], r["second_m"]) for r in rows],
+                                         [(study.homes[h][0], a, study.ends[j][0], b) for h, a, j, b in choices])
+                        self.assertEqual(result["alternatives"]["selected"], rows[0] if rows else None)
+                LOG.events.append(dict(step="Independent raw way exclusions and all replacements",
+                                       expected=fixed, observed=[leg and leg["metres"] for leg in active["legs"]],
+                                       origin=code, excluded=list(removed), vertices=int(raw.shape[0]),
+                                       directed_arcs=int(raw.nnz), feasible_pairs=len(options), first_stops=len(best)))
+                print(f"{code} omit {removed} · {fixed} · {len(options)} pairs, {len(best)} first stops", flush=True)
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(ClosureTests)
+
+
 def district(folder, graph_pin, atlas, atlas_pin, projection, pin):
     """Check every in-range leg for both DC center scales and every reachable funeral listing."""
     import numpy as np
@@ -226,6 +327,11 @@ if __name__ == "__main__":
         suite.addTests(district(Path(folder), graph_pin, Path(atlas), atlas_pin, Path(projection), pin))
         sys.exit(LOG.run_suite(suite, HERE.parent/"target/test-logs/us-journey-dc.jsonl",
                                graph=graph_pin, atlas=atlas_pin, projection=pin))
+    if len(sys.argv) == 6 and sys.argv[1] == "--closures":
+        folder, graph_pin, atlas, atlas_pin = sys.argv[2:]
+        suite.addTests(closures(Path(folder), graph_pin, Path(atlas), atlas_pin))
+        sys.exit(LOG.run_suite(suite, HERE.parent/"target/test-logs/us-journey-closures.jsonl",
+                               graph=graph_pin, atlas=atlas_pin))
     if sys.argv[1:] != ["--spatial"]:
         sys.exit(__doc__)
     suite.addTests(spatial())

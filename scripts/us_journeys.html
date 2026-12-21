@@ -147,6 +147,41 @@ details ul,details ol{padding-left:1.3rem}
 #pairTotals strong{font-size:1.15rem}
 #pairStory:not(:empty){margin-top:10px;padding:10px;background:#fff2dc;border-radius:7px;overflow-wrap:anywhere}
 #referenceRecipe{white-space:pre-wrap;overflow-wrap:anywhere}
+#streetLab{width:min(1440px,97vw);max-width:97vw;max-height:96vh;padding:0;color:var(--ink);background:var(--paper);
+ border:0;border-radius:14px;box-shadow:0 22px 70px #00191344;overscroll-behavior:contain}
+#streetLab::backdrop{background:#122e34a6}
+#streetLab .topline{position:sticky;top:0;z-index:4;background:var(--sea);color:white;padding:13px 18px}
+#streetClose{color:var(--ink)}
+#streetLab input[type=file]{max-width:278px;font-size:.8rem;overflow:hidden}
+#streetStats{display:grid;grid-template-columns:repeat(3,1fr);margin:12px 0}
+#streetStats section{padding:10px 12px;background:#edf4ed;border-left:2px solid white}
+#streetStats strong{font-size:1.14rem}
+#streetBody{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(390px,1fr);gap:16px}
+#streetBody>div{min-width:0}
+#streetBody p{margin-top:6px}
+#streetMap{width:100%;height:clamp(310px,46vh,590px);display:block;touch-action:none;cursor:grab;border-radius:9px;background:var(--mist)}
+#streetMap:active{cursor:grabbing}
+#streetLab .legend{padding:6px 0}
+#streetLab .toolbar{margin-bottom:8px;gap:6px}
+#streetLab .toolbar select{font-size:.8rem;flex:1 1 110px;max-width:185px}
+#streetWays{max-height:clamp(275px,43vh,510px);margin-top:6px}
+#streetWays td,#streetWays th{padding:7px}
+#streetWays input{width:20px;min-height:20px;accent-color:#963448;justify-self:center}
+#streetWays button{font-variant-numeric:tabular-nums}
+#streetOutcome{font-weight:670;color:var(--sea)}
+#streetList{overflow-wrap:anywhere;color:#9b2540}
+#streetAlternatives{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+#streetChoices p{margin-top:6px}
+#streetChoices .table{margin-top:10px}
+#streetChoices tbody tr:first-child{background:#e0efe5}
+#streetFilter{flex:1 1 125px;width:auto}
+#streetOpen{width:100%;margin-bottom:8px}
+@media(max-width:920px){
+ #streetBody{grid-template-columns:1fr}
+ #streetLab .pad{padding:12px}
+ #streetStats{grid-template-columns:1fr 1fr}
+ #streetStats section:last-child{grid-column:1 / -1}
+}
 #report[data-pending=true]{opacity:.66}
 .callout{color:var(--clay);font-weight:600}
 footer{padding-block:20px 28px;color:var(--sub);font-size:.82rem}
@@ -209,6 +244,66 @@ footer p+p{margin-top:8px}
  #mapKey,.mapnote{padding-inline:13px}
  #breakdowns{gap:12px}
 }
+#countyPanel,#radiusPanel{margin:0 0 12px}
+#countyPanel>summary,#radiusPanel>summary{padding:13px 18px;background:#f6faf3}
+#circleFields{margin-top:12px;align-items:end}
+#circleFields label:first-child{flex:2 1 220px}
+#circleFields label:nth-child(2){width:128px}
+#circleName{flex:1 1 200px}
+#circleFields+p{margin-top:8px}
+#radiusResults .table{max-height:none;margin:10px 0}
+#radiusResults p{margin-top:6px}
+#radiusResults th,#radiusResults td,#radiusResults td button{white-space:nowrap}
+#radiusResults button{overflow-wrap:normal}
+#radiusSelector{max-width:126px}
+@media(max-width:879px){
+ #radiusResults table,#radiusResults tbody{display:block}
+ #radiusResults thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ #radiusResults tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border:1px solid var(--line);border-radius:9px;padding:10px;margin-bottom:8px}
+ #radiusResults tbody td{font-size:.83rem;border:0;text-align:left;padding:0}
+ #radiusResults tbody td::before{display:block;content:attr(data-label);font-size:.72rem;font-weight:600;color:var(--sub);margin-bottom:2px}
+ #radiusResults tbody td:first-child{position:static;grid-column:1/-1;font-size:.94rem;color:var(--green)}
+ #radiusResults tbody td:first-child::before{display:none}
+ #radiusResults tbody td button{font-size:.83rem;min-height:28px}
+}
+@media(max-width:435px){#radiusResults tbody tr{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#radiusResults td:first-child{background:var(--paper);position:sticky;left:0;font-weight:600}
+#radiusProof .tabs{margin:12px 0}
+#radiusProof p{margin:7px 0}
+.circlePreview{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:center;gap:14px;padding:12px;border-radius:10px;background:#f0f5f1}
+.circlePreview canvas{width:100%;max-width:280px;display:block;margin:auto}
+.circlePreview input[type=range]{padding-inline:0;accent-color:var(--green)}
+.circlePreview .row button{font-size:.8rem}
+#trialPairs{font-weight:600}
+@media(max-width:500px){.circlePreview{grid-template-columns:1fr}.circlePreview canvas{max-width:215px}}
+#countyLabel,#radiusLabel{color:var(--sub);font-size:.83rem;font-weight:500;margin-left:8px}
+#countyFigures{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+#countyFigures button{display:grid;text-align:left;align-content:start;gap:4px;font-size:.84rem}
+#countyFigures strong{font-size:1.17rem;letter-spacing:-.025em}
+#countyFigures span{font-weight:500}
+#countyPanel .panels{margin-top:16px;gap:22px}
+#countyPanel .panels>div{gap:8px}
+#countyPanel .table{max-height:290px}
+#countyImpact{background:#f7f7ed;border-radius:9px;padding:15px;scroll-margin:15px}
+#countyImpact h3{font-size:1.06rem}
+#countyImpact .primary{justify-self:start}
+#countyStory:not(:empty){margin-top:8px}
+@media(max-width:780px){
+ #countyFigures{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #countyLabel,#radiusLabel{display:block;margin:3px 0 0}
+ #countyFigures button{padding:8px;overflow-wrap:anywhere}
+ #countyFigures strong{font-size:1rem}
+}
+#savePanel{width:min(620px,95vw);max-width:95vw;background:var(--paper);border:0;border-radius:12px;padding:22px;color:var(--ink)}
+#savePanel::backdrop{background:#092c30a8}
+#savePanel p,#savedLink{margin-top:12px;overflow-wrap:anywhere}
+#savedUrl{min-width:0;background:#f3f6f1;border:1px solid #9baea7;border-radius:5px;display:block;resize:vertical;width:100%;padding:10px;font:13px/1.45 ui-monospace,monospace;color:var(--ink)}
+#savedOpen{font-weight:650}
+#savedStatus{font-size:.78rem;overflow-wrap:anywhere;color:var(--green)}
+#countyRanking tr:has(button[aria-pressed=true]){background:#e2efe6}
+#countyRanking button[aria-pressed=true]{text-decoration:underline;background:transparent;color:#103b36}
+#countyRanking td:first-child{min-width:98px}
+#countyImpact td:first-child{min-width:98px}
 </style>
 </head>
 <body>
@@ -250,9 +345,14 @@ footer p+p{margin-top:8px}
 <label>Window ending<input type="date" id="day" required min="2025-01-01" max="2025-12-31" value="2025-01-23"></label>
 <label>Missing readings<select id="unknown"><option value="keep">Keep unmeasured</option><option value="drop">Withhold unmeasured</option></select></label>
 <label>Remove county listings<select id="drop"><option value="">None</option></select></label>
-<label>Apply both shocks to<select id="stages"><option value="both">Both stages</option><option value="homes">Funeral only</option><option value="ends">Second only</option></select></label>
+<label>Apply shared losses to<select id="stages"><option value="both">Both stages</option><option value="homes">Funeral only</option><option value="ends">Second only</option></select></label>
 </div>
-<p class="sub">NOAA readings trigger hypothetical listing losses. Roads stay open. Selected individual losses always apply.</p>
+<div class="row" id="circleFields">
+<label>Center a circle on a listing ID<input id="dropAt" type="text" autocomplete="off" spellcheck="false" placeholder="Optional listing ID"></label>
+<label>Radius · m<input required id="dropRadius" type="number" min="0" step="1" value="250" disabled></label>
+<p class="sub wrap" id="circleName" aria-live="polite"></p><button type="button" id="circleClear" hidden>Clear circle</button>
+</div>
+<p class="sub">One fixed circle suspends listings on or inside its boundary. Zero includes coincident coordinates. NOAA readings trigger hypothetical listing losses. Roads stay open. Selected individual losses always apply.</p>
 </div>
 <div class="row" id="manual"></div>
 </div>
@@ -261,8 +361,10 @@ footer p+p{margin-top:8px}
 <button type="button" aria-controls="shock" aria-expanded="false" id="stress">Disruptions</button>
 <button type="button" id="season">Explore 2025</button>
 <button type="button" id="hold" aria-pressed="false" aria-controls="comparison">Compare scenarios</button>
+<button type="button" id="saveView" aria-haspopup="dialog">Save view</button>
 <button type="button" id="recover" hidden>Restore listings</button>
 <span class="sub fill" id="scope"></span>
+<span id="savedStatus" hidden></span>
 <span id="pending" hidden>Changes pending</span>
 <button type="button" id="reset">Reset</button><button class="primary" id="apply">Apply</button>
 </div>
@@ -294,12 +396,39 @@ footer p+p{margin-top:8px}
 <details><summary>Reference settings for the compare command</summary><code id="referenceRecipe"></code></details>
 </section>
 <section class="card metrics" id="metrics" aria-label="Residents at selected population centers"></section>
+<details class="card" id="countyPanel">
+<summary>What if a county loses all its listings? <span id="countyLabel"></span></summary>
+<div class="pad">
+<p class="sub" id="countySummary"></p>
+<div id="countyFigures"></div>
+<p class="sub">Remove both stages in one service county at a time. Roads stay open and available space is unlimited. Different counties can affect the same residents. A real disruption can cross county lines or affect only a few sites.</p>
+<div class="panels">
+<div>
+<div class="row">
+<label class="control">Service county<input type="search" id="countySearch" placeholder="Name, state or FIPS"></label>
+<label class="control">Rank by<select id="countyOrder"></select></label>
+</div>
+<p id="countyShown" class="sub"></p>
+<div class="table" id="countyRanking"></div>
+<p class="sub"><b>With backups</b> counts residents who survive any single listing loss but lose all pairs in this county test. <b>Joint only</b> requires both stages to fail together. Search includes counties with no assigned trips.</p>
+</div>
+<div id="countyImpact" aria-live="polite"></div>
+</div>
+</div>
+</details>
+<details class="card" id="radiusPanel">
+<summary>How close are the backups? <span id="radiusLabel"></span></summary>
+<div class="pad"><p>For each center with a surviving journey, test one circular outage around the chosen funeral listing and another around the chosen second stop. Count residents who lose all pairs. Each test affects both stages.</p>
+<p class="sub">These are separate events at different locations. Inspect an example to apply one fixed circle across the map. Distances come from listing coordinates. Roads stay open and capacity is unlimited.</p>
+<div id="radiusResults" aria-live="polite"></div></div>
+</details>
 <div class="panels">
 <div>
 <section class="card" id="mapCard">
 <div class="pad"><div class="row">
 <div class="fill"><div id="mapCaption" class="kicker"></div><h2 id="mapTitle">Road reach</h2></div>
 <label class="compact control">Map measure<select id="measure"></select></label>
+<label class="control" id="radiusSelector" hidden>Test radius<select id="reachRadius"></select></label>
 <button type="button" id="up" hidden>Widen area</button></div></div>
 <figure><div id="geo"><canvas id="map" aria-label="Coverage by county. Select a county or inspect its table row."></canvas><div id="tip" hidden></div></div>
 <figcaption><div id="mapKey" class="legend"></div><div id="mapNote" class="mapnote"></div></figcaption></figure>
@@ -329,11 +458,13 @@ footer p+p{margin-top:8px}
 <label id="example" hidden>Examples reset the current settings<select id="exampleState"></select></label>
 <p id="findNote" class="callout" role="status"></p>
 <p id="selectedStory"></p>
+<p id="countyStory" class="sub"></p>
 <div id="pairStory"></div>
 <div class="tabs" id="whichTrip" style="margin-top:12px"></div>
 </div>
 <figure><canvas id="trace" aria-label="Selected journey"></canvas><figcaption id="story"></figcaption></figure>
-<div class="pad" id="centerDetail"></div>
+<div class="pad"><button type="button" id="streetOpen">Inspect roads and test a closure</button>
+<div id="centerDetail"></div></div>
 </section>
 <section class="card pad" id="details"></section>
 </div>
@@ -354,6 +485,57 @@ footer p+p{margin-top:8px}
 </main>
 <footer><p>Distances include both approaches on each leg. Every observation is a listing or mapped feature. Actual service relationships, timing, capacity and eligibility remain unknown. Duplicate or inactive listings can overstate alternatives.</p>
 <p>Owner-only research · © OpenStreetMap contributors, ODbL 1.0 via Geofabrik · Overture Maps Foundation · USGS · US Census Bureau · NOAA NCEI. <span id="edition"></span></p></footer>
+<dialog id="savePanel" aria-labelledby="savedHeading">
+<div class="row"><h2 class="fill" id="savedHeading">Save this scenario</h2><button id="savedClose" type="button">Close</button></div>
+<p class="kicker" id="savedEdition"></p>
+<p id="savedSummary"></p>
+<p id="savedReference" class="sub"></p>
+<div id="savedLink">
+<label>Link on this drive<textarea id="savedUrl" rows="4" readonly></textarea></label>
+<p><a id="savedOpen">Open this view</a> and bookmark it, or copy the selected link into a private note. Keep this link with the research drive. It includes your filters and removed listing IDs.</p>
+</div>
+<p class="callout" id="savedLimit" hidden>This selection is too large for a saved link. Reduce individual removals first.</p>
+<p class="sub">The link restores applied rules, the reference, the map measure and the selected center. Road exclusions, recovery tests and the open annual chart stay in this session. A different edition will refuse this link.</p>
+</dialog>
+<dialog id="streetLab" aria-labelledby="streetHeading">
+<div class="row topline"><h2 class="fill" id="streetHeading">Road inspection</h2><button id="streetClose">Close</button></div>
+<div class="pad">
+<p id="streetTitle" class="wrap"></p>
+<p id="streetAlert" class="callout"></p>
+<div class="row" style="margin-top:10px">
+<label>Local road graph<input type="file" id="streetFile" accept=".fdc"></label>
+<p class="sub fill" id="streetNote" role="status"></p></div>
+<div id="streetResult" hidden>
+<div id="streetStats"></div>
+<div id="streetBody">
+<div>
+<div class="row toolbar">
+<select id="streetLeg" aria-label="Visible legs"><option value="both">Both legs</option><option value="0">First leg</option><option value="1">Second leg</option></select>
+<select id="streetLayer" aria-label="Visible paths"><option value="base">Original</option><option value="overlay">Overlay changes</option><option value="after">After closure</option><option value="alternative" id="streetAlternative" disabled>Alternative</option></select>
+<button id="streetMore" aria-label="Zoom in">+</button><button id="streetLess" aria-label="Zoom out">−</button>
+<button id="streetFit">Fit</button></div>
+<canvas id="streetMap" tabindex="0" aria-label="Measured road shapes. Drag or use arrow keys to pan."></canvas>
+<div class="legend"><span><i style="--c:#086857"></i>C to 1</span><span><i style="--c:#aa4323"></i>1 to 2</span>
+<span><i style="--c:#614783"></i>Both legs</span><span><i style="--c:#a61332"></i>Excluded</span>
+<span><i style="--c:#838f8a"></i>Old route</span><span><i style="--c:#ffcb55"></i>Selected way</span></div>
+<p id="streetOutcome" aria-live="polite"></p><p id="streetCheck" class="sub"></p>
+<p class="sub">Drag to pan. Faint roads are a sample. Dashes at markers are approaches. Shared spans count once. Nearby lanes can look identical at small scales.</p>
+</div>
+<div><h3>What if a road is unavailable?</h3>
+<div class="row"><input type="search" id="streetFilter" placeholder="Find way ID or road class" aria-label="Find road by way ID or class">
+<button id="streetUndo">Restore roads</button></div>
+<p id="streetCount" class="sub"></p><p id="streetList"></p>
+<div class="table" id="streetWays"></div>
+<p class="sub">Select an ID to zoom to that way on the original pair. A check excludes that mapped way in both directions. The table gives original distances. Both listings and all approaches stay fixed for this test.</p>
+</div></div>
+<section id="streetAlternatives" hidden>
+<div class="row"><h3 class="fill">Can another pair still work?</h3>
+<button id="streetReroute" class="primary">Check every first stop</button></div>
+<p class="sub">Reconsider all pairs for this center under the road exclusions and current listing suspensions. The national map stays unchanged. This test assumes unlimited room.</p>
+<div id="streetChoices" aria-live="polite"></div></section>
+</div>
+<p class="sub" style="margin-top:9px">© OpenStreetMap contributors · ODbL 1.0 · Static motorcar screen with no turn, traffic or schedule model. Closures are hypothetical. No travel guidance.</p>
+</div></dialog>
 <script id="journeyData" type="application/json">__DATA__</script>
 <script>
 "use strict";
@@ -373,7 +555,10 @@ const phrases={no_home:"No qualifying first stop can be reached inside the limit
   over_total:"Each leg can fit separately. No pair fits the combined distance limit.",both_single:"Only one pair fits. Losing either listing breaks the journey.",
   home_single:"All pairs depend on one funeral listing.",end_single:"Several funeral listings depend on one second stop.",both_backed:"A journey survives any single listing loss."};
 const baseMeasures={covered:"In range by road",gap:"Straight lines only",exposed:"One loss can break it",shared:"One shared second stop",
-  saved:"Shorter total possible",interstate:"Out-of-state listing",lost:"Lost after disruption",compound:"Only a joint loss",rerouted:"Reassigned",after:"Still in range"};
+  saved:"Shorter total possible",interstate:"Out-of-state listing",lost:"Lost after disruption",compound:"Only a joint loss",rerouted:"Reassigned",after:"Still in range",
+  ctyLoss:"One county loss can break it",ctyAdditional:"County loss despite backups",ctyOut:"Depend on another county",
+  ctyFar:"Depend on another state",ctyDouble:"Either county loss",ctyJoint:"County loss at both stages",
+  radiusLoss:"Local loss around either stop",radiusExtra:"Local loss despite backups"};
 const one=(tag,text,cls)=>{
   const n=document.createElement(tag);
   if(text!=null)n.textContent=text;
@@ -426,7 +611,7 @@ async function load(){
   const query=new URLSearchParams(location.hash.slice(1));
   check(!query.has("edition")||query.get("edition")===edition,"The atlas chapters are from different editions");
   $("back").href="index.html#edition="+edition;
-  const live=location.pathname.endsWith("/franken_deathcare/L-ODBL/CURRENT/journeys.html");
+  const live=location.protocol==="file:"&&location.pathname==="/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/journeys.html";
   $("edition").textContent="Edition "+edition+" · "+(live?"CURRENT":"Research replay");
   window.addEventListener("hashchange",()=>location.reload());
   const specs=doc.projection.files;
@@ -440,6 +625,7 @@ async function load(){
   await pause();
   first=await matrix(doc.tables["first.bin"],specs["first.bin"]);
   second=await matrix(doc.tables["second.bin"],specs["second.bin"]);
+  street.init(doc.road_detail);
   L.offset={TR:0,BG:L.points.TR.length};
   let position=L.points.TR.length+L.points.BG.length;
   L.alt={};
@@ -450,6 +636,7 @@ async function load(){
   check(position+1===first.ptr.length&&L.homes.length+1===second.ptr.length&&L.ends.length===specs["second.bin"].columns,
     "Incompatible entry or listing order");
 }
+const hasLoss=r=>r.weather||!!r.drop||!!r.center||r.removed.size>0;
 function settings(){
   const [element,threshold]=$("trigger").value.split("-");
   const county=$("county").value;
@@ -457,8 +644,9 @@ function settings(){
     first:Math.floor(+$("first").value*MILE),second:Math.floor(+$("second").value*MILE),budget:Math.floor(+$("budget").value*MILE),
     start:$("start").value,end:$("end").value,cap:+$("cap").value*1000,alt:$("entry").value==="no-service",
     local:$("local").value==="local",total:$("priority").value==="total",year:+$("year").value,
-    weather:element!=="none",element,threshold:+threshold,day:dayOf($("day").value),strict:$("unknown").value==="drop",
-    stages:$("stages").value,drop:$("drop").value,removed:new Set(manual)};
+    weather:element!=="none",element,threshold:+threshold,day:dayOf($("day").value),strict:element!=="none"&&$("unknown").value==="drop",
+    center:circleRisk.anchor(),radius:$("dropAt").value?+$("dropRadius").value:null,
+    stages:element!=="none"||$("drop").value||$("dropAt").value?$("stages").value:"both",drop:$("drop").value,removed:new Set(manual)};
 }
 const trigger=(series,r,i)=>{
   if(r.element==="SNWD")return series[i]==null?null:series[i]!=="T"&&series[i]>=r.threshold;
@@ -470,24 +658,32 @@ const trigger=(series,r,i)=>{
   return missing?null:true;
 };
 const stationKey=(r,site)=>site[7][r.element==="SNWD"?2:0];
+const causes={manual:"individual removal",regional:"county",circle:"circle",weather_loss:"weather",unknown_loss:"missing reading"};
 function inventory(r,stage,mask){
   const rows=L[stage],n=rows.length,eligible=new Uint8Array(n),open=new Uint8Array(n),off=new Uint8Array(n);
   const shared=r.stages==="both"||r.stages===stage;
-  const counts={eligible:0,attached:0,triggered:0,unknown:0,clear:0,removed:0};
+  const counts={eligible:0,attached:0,triggered:0,unknown:0,clear:0,regional:0,circle:0,manual:0,
+    weather_loss:0,unknown_loss:0,overlap:0,removed:0};
+  const reasons=new Uint8Array(n);
   const flags=r.weather?L.stations[r.element].map(s=>trigger(s.at(-1),r,r.day)):[];
   for(let k=0;k<n;k++){
     const s=rows[k];if(!(s[5]&mask))continue;
     eligible[k]=1;counts.eligible++;
     open[k]=+(s[6]!=null&&s[6][0]<=r.cap);counts.attached+=open[k];
-    let suspended=r.removed.has(s[0])||shared&&s[3]===r.drop;
+    const individual=r.removed.has(s[0]),regional=shared&&!!r.drop&&s[3]===r.drop,circle=shared&&circleRisk.includes(r,s);
+    counts.manual+=individual;counts.regional+=regional;counts.circle+=circle;
+    let why=+individual+2*regional+4*circle;
     if(r.weather){
       const hit=flags[stationKey(r,s)];
       counts[hit==null?"unknown":hit?"triggered":"clear"]++;
-      if(shared&&(hit||hit==null&&r.strict))suspended=true;
+      if(shared&&hit){why+=8;counts.weather_loss++}
+      if(shared&&hit==null&&r.strict){why+=16;counts.unknown_loss++}
     }
-    off[k]=+suspended;counts.removed+=off[k];
+    reasons[k]=why;
+    if(why){off[k]=1;counts.removed++}
+    if(why&(why-1))counts.overlap++;
   }
-  return {eligible,open,off,counts,shared};
+  return {eligible,open,off,counts,shared,reasons};
 }
 function transfers(r,homes,ends){
   // Preserve order. A first stop can reach many ends, including multiple listings at one coordinate.
@@ -593,13 +789,17 @@ function assess(w,i,state,direct){
 }
 function values(row){
   const p=row.main,k=row.paired?.outcome;
-  return {covered:!!p,gap:!p&&row.geographic!=="outside_direct",exposed:!!p&&row.category!=="both_backed",
+  return {ctyLoss:!!row.ctyLoss,ctySingle:!!row.ctySingle,ctyAdditional:!!row.ctyLoss&&!row.ctySingle,
+    radiusLoss:row.radiusLimit<=world?.mapRadius,radiusExtra:row.radiusLimit<=world?.mapRadius&&!row.ctySingle,
+    ctyOut:!!row.ctyOut,ctyFar:!!row.ctyFar,ctyDouble:!!row.ctyDouble,ctyJoint:!!row.ctyJoint,
+    covered:!!p,gap:!p&&row.geographic!=="outside_direct",exposed:!!p&&row.category!=="both_backed",
     shared:row.category==="end_single",saved:row.saved>0,interstate:!!p&&(L.homes[p[0]][2]!==row.state||L.ends[p[2]][2]!==row.state),
     gained:k==="current_only",forgone:k==="reference_only",switched:k==="switched_common"||k==="no_common_pair",disjoint:k==="no_common_pair",
     lost:!!p&&!row.after,compound:row.effect==="joint_only",rerouted:row.effect==="rerouted",after:!!row.after};
 }
 function accounts(){
-  return {residents:0,centers:0,covered:0,gap:0,exposed:0,shared:0,saved:0,interstate:0,lost:0,compound:0,rerouted:0,after:0,
+  return {radiusLoss:0,radiusExtra:0,ctyLoss:0,ctySingle:0,ctyAdditional:0,ctyOut:0,ctyFar:0,ctyDouble:0,ctyJoint:0,
+    residents:0,centers:0,covered:0,gap:0,exposed:0,shared:0,saved:0,interstate:0,lost:0,compound:0,rerouted:0,after:0,
     saving:0,metres:0,bypass:0,gained:0,forgone:0,switched:0,disjoint:0};
 }
 function add(a,row,v){
@@ -619,6 +819,7 @@ function addSite(table,k,n,sole,after){
 async function calculate(r){
   const homes=inventory(r,"homes",1<<L.method.starts.indexOf(r.start)),ends=inventory(r,"ends",1<<L.method.ends.indexOf(r.end));
   const w={r,homes,ends,t:transfers(r,homes,ends),rows:[],stats:slots()};
+  countyRisk.start(w);
   const ref=comparison.start(w);
   w.paired=ref?.counts;
   const s=w.stats,points=L.points[r.level],ct=L.ct[r.level],direct=directSearch(r,w.t);
@@ -627,8 +828,10 @@ async function calculate(r){
     if(r.area!=="US"&&r.area!==state&&r.area!==k)continue;
     const row=assess(w,i,state,direct),n=p[1];
     if(ref)comparison.classify(ref,w,row);
+    row.county=k;
+    countyRisk.assessRisk(w,row);
     const v=values(row);
-    row.county=k;w.rows.push(row);s.byCode.set(p[0],row);
+    w.rows.push(row);s.byCode.set(p[0],row);
     if(!s.counties.has(k))s.counties.set(k,{k,...accounts()});
     add(s.counties.get(k),row,v);add(s.a,row,v);
     s.classes[row.category]=(s.classes[row.category]||0)+n;
@@ -642,6 +845,7 @@ async function calculate(r){
     if(w.rows.length%50000===0)await pause();
   }
   check(w.rows.length&&s.a.covered===s.a.after+s.a.lost&&s.a.covered===(s.geography.within||0),"Journey accounts differ");
+  countyRisk.finish(w);
   return w;
 }
 
@@ -651,7 +855,7 @@ function availability(r){
   const known=new Map([[null,[yearMask,0n]]]);
   function masks(s,stage){
     const shared=r.stages==="both"||r.stages===stage;
-    if(r.removed.has(s[0])||shared&&r.drop===s[3])return [0n,0n];
+    if(r.removed.has(s[0])||shared&&(r.drop===s[3]||circleRisk.includes(r,s)))return [0n,0n];
     if(!shared)return [yearMask,yearMask];
     const k=stationKey(r,s);
     if(!known.has(k)){
@@ -802,7 +1006,8 @@ function weight(metric){
 }
 function explain(){
   comparison.display(world);
-  const {r,stats:s,homes,ends}=world,a=s.a,stress=r.weather||r.drop||r.removed.size;
+  countyRisk.display();
+  const {r,stats:s,homes,ends}=world,a=s.a,stress=hasLoss(r);
   $("scope").textContent=fmt(a.residents)+" residents · "+fmt(a.centers)+" centers · "+(r.total?"Shortest total":"Nearest viable first stop");
   $("metrics").replaceChildren(statistic("Within both road limits",a.covered,pct(a.covered,a.residents)+" of the selected population"),
     statistic("Straight lines only",a.gap,fmt(a.covered+a.gap)+" qualify by direct distance"),
@@ -831,6 +1036,8 @@ function explain(){
   for(const [sides,group] of [["Funeral",homes],["Second service",ends]]){
     const c=group.counts,p=one("p",null,"sub");p.style.marginTop="10px";
     p.textContent=sides+" · "+fmt(c.eligible)+" US listings · "+fmt(c.attached)+" within approach limit · "+fmt(c.removed)+" suspended."+
+      (r.center?" The "+fmt(r.radius)+" m circle at "+label(r.center)+" suspends "+fmt(c.circle)+" of these.":"")+
+      (c.overlap?" "+fmt(c.overlap)+" with multiple causes counted once.":"")+
       (r.weather?" Weather readings for all eligible listings give "+fmt(c.triggered)+" triggers, "+fmt(c.clear)+" clear and "+fmt(c.unknown)+" unknown.":"");
     notes.append(p);
   }
@@ -923,7 +1130,9 @@ function drawMap(){
     key.append("0%",scale,pct(ceiling,1),"· Share of county residents");
   }
   key.append(one("strong",fmt(stats.a[kind])+" residents","right"));
-  $("mapNote").textContent=(close?"Select a center for its choices.":"Select a county to inspect its centers.")+
+  $("radiusSelector").hidden=!circleRisk.metric(kind);
+  $("mapNote").textContent=(circleRisk.metric(kind)?"Separate "+fmt(world.mapRadius)+" m losses around each selected stop. ":"")+
+    (kind.startsWith("cty")?"One additional service county loss at a time. ":"")+(close?"Select a center for its choices.":"Select a county to inspect its centers.")+
     " Ring marks the selected center."+(national?" Alaska and Hawaii shown as insets.":"");
   $("mapCaption").textContent=close?place(r.county):national?"United States · "+fmt(shapes.length)+" counties":r.area+" · "+fmt(shapes.length)+" counties";
   $("mapTitle").textContent=measures[kind];
@@ -1009,7 +1218,9 @@ function rank(){
     output=table(["Listing","Assigned","Sole","After","Test"]);
     addRow=r=>{
       const site=group[r.k],v=one("div");v.append(record(site),one("div",place(site[3]),"sub"));
-      insert(output.body,[v,fmt(r.before),fmt(r.sole),fmt(r.after),removeButton(site)]);
+      const actions=one("div",null,"row");
+      actions.append(removeButton(site),circleRisk.centerButton(site));
+      insert(output.body,[v,fmt(r.before),fmt(r.sole),fmt(r.after),actions]);
     };
     note="Sole counts residents who lose every pair if only that listing disappears. Search any eligible name or ID.";
   }
@@ -1106,12 +1317,21 @@ function stationText(site){
   return st[0]+" · "+fmt(distance)+" m away · "+shortDate(dateAt(start))+" · "+readings.join(", ")+
     " · "+(flag===null?"unknown":flag?"triggered":"clear");
 }
-function stop(site,m,index,off){
+function stop(site,m,index,why){
   const item=one("div",null,"stop"),body=one("div",null,"fill wrap"),link=site[6];
   body.append(record(site),one("div",place(site[3])+" · "+miles(m)+" · "+fmt(m)+" m","sub"));
   body.append(one("p","Approach "+fmt(link[0]/1000)+" m · "+L.classes[link[2]].replaceAll("_"," ")+" · OSM way "+link[1],"sub"));
   if(world.r.weather)body.append(one("p",stationText(site),"sub"));
-  if(off)body.append(one("p","Suspended in this scenario","callout"));
+  if(world.r.center){
+    const d=circleRisk.distance(world.r.center[4],site[4]);
+    body.append(one("p",fmt(d)+" m from the outage center"+(d<=world.r.radius?" · inside":" · outside"),"sub"));
+  }
+  body.append(circleRisk.centerButton(site));
+  if(why){
+    const keys=Object.keys(causes).filter((key,i)=>why&(1<<i));
+    const note=one("p","Suspended · "+keys.map(k=>causes[k]).join(" + "),"callout");
+    note.dataset.causes=keys.join(" ");body.append(note);
+  }
   item.append(one("b",index,index===2?"last":""),body,removeButton(site));
   return item;
 }
@@ -1186,8 +1406,8 @@ function routeList(title,rows){
   return box;
 }
 function showRoute(p){
-  traceVariant=p;$("tripList").replaceChildren(stop(L.homes[p[0]],p[1],1,world.homes.off[p[0]]),
-    stop(L.ends[p[2]],p[3],2,world.ends.off[p[2]]));
+  traceVariant=p;$("tripList").replaceChildren(stop(L.homes[p[0]],p[1],1,world.homes.reasons[p[0]]),
+    stop(L.ends[p[2]],p[3],2,world.ends.reasons[p[2]]));
   for(const b of $("whichTrip").children)b.setAttribute("aria-pressed",String(same(b.path,p)));
   drawTrace();
 }
@@ -1217,12 +1437,13 @@ function browsePairs(intact){
 function showCenter(){
   const {r}=world,row=focus,detail=$("centerDetail"),tabs=$("whichTrip"),note=$("selectedStory");
   comparison.explain(row);
+  countyRisk.explain(row);
   detail.replaceChildren();tabs.replaceChildren();traceVariant=null;
   $("code").value=row.p[0];$("findNote").textContent="";
   $("centerTitle").textContent=place(row.county);
   $("centerNote").textContent=(r.level==="BG"?"Block group ":"Tract ")+row.p[0]+" · "+fmt(row.p[1])+" residents · "+
     (row.link?"Approach "+fmt(row.link[0]/1000)+" m to "+L.classes[row.link[2]].replaceAll("_"," "):"No center approach");
-  $("trace").hidden=$("story").hidden=!row.main;
+  $("trace").hidden=$("story").hidden=$("streetOpen").hidden=!row.main;
   $("locate").hidden=r.county===row.county;
   if(!row.main){
     note.textContent=phrases[row.category];
@@ -1231,7 +1452,7 @@ function showCenter(){
     if(row.closest>=0)detail.append(one("p","Closest reachable first stop","cap"),record(L.homes[row.closest]));
     return;
   }
-  const intact=proof(row,false),after=row.effect!=="unchanged"||r.weather||r.removed.size||r.drop?proof(row,true):null;
+  const intact=proof(row,false),after=row.effect!=="unchanged"||hasLoss(r)?proof(row,true):null;
   let text=phrases[row.category];
   if(row.saved>0)text+=" Choosing by the total saves "+miles(row.saved)+" across the two legs.";
   if(!row.after)text+=" This disruption breaks every pair. "+titles[row.effect]+".";
@@ -1255,15 +1476,17 @@ function showCenter(){
     const box=one("div");box.append(one("dt",label),one("dd",fmt(total)));counts.append(box);
   }
   detail.append(counts);
-  detail.append(one("p",fmt(intact.pairs.length)+" journeys can coexist without reusing a listing. Removing fewer listings cannot break them all."));
+  detail.append(one("p",intact.pairs.length===1?"One listing appears in every qualifying pair. Removing it breaks every journey.":
+    fmt(intact.pairs.length)+" journeys can coexist without reusing a listing. Removing fewer listings cannot break them all."));
   if(after){
     const [neither,last,first,both]=intact.breaks;
     check(after.count===neither&&neither+last+first+both===intact.count,"Inconsistent disruption counts");
-    const summary=one("p",fmt(after.count)+" pairs remain after this disruption, including "+fmt(after.pairs.length)+
-      " without shared listings. Of the broken pairs, "+fmt(first)+" lose only the first stop, "+fmt(last)+
+    const summary=one("p",fmt(after.count)+(after.count===1?" pair remains":" pairs remain")+" after this disruption, including "+fmt(after.pairs.length)+
+      " without shared listings. Of the broken pairs, "+fmt(first)+(first===1?" loses":" lose")+" only the first stop, "+fmt(last)+
       " only the second, and "+fmt(both)+" both stops.","sub");
     summary.id="interrupted";detail.append(summary);
   }
+  if(row.after)detail.append(circleRisk.inspect(row,after??intact));
   detail.append(browsePairs(intact));
   const cut=one("details"),items=one("ul");
   cut.append(one("summary","One minimum removal set · "+fmt(intact.cut.length)));
@@ -1279,7 +1502,7 @@ function showCenter(){
 }
 function choose(row,scroll=false){
   if(!ready())return;
-  focus=row;showCenter();drawMap();
+  savedView.clear();focus=row;showCenter();drawMap();
   if(scroll)$("routeCard").scrollIntoView({block:"start"});
 }
 
@@ -1291,8 +1514,15 @@ function expand(id,open){
   $(id).hidden=!open;$(id==="options"?"more":"stress").setAttribute("aria-expanded",String(open));
 }
 function resetShocks(){
-  manual.clear();$("trigger").value="none";$("drop").value="";
+  manual.clear();$("trigger").value="none";$("drop").value="";circleRisk.set();
   $("stages").value="both";$("unknown").value="keep";$("day").value="2025-01-23";
+  enableShocks();
+}
+function enableShocks(){
+  const off=$("trigger").value==="none";
+  $("unknown").disabled=off;$("day").disabled=off;
+  circleRisk.controls();
+  $("stages").disabled=off&&!$("drop").value&&!$("dropAt").value;
 }
 function fillCounties(){
   const region=$("state").value;
@@ -1305,6 +1535,8 @@ function setArea(k){
   run({prefer:focus?.p[0]});
 }
 function defaults(){
+  $("countyPanel").open=false;$("countyOrder").value="lost";
+  $("radiusPanel").open=false;$("reachRadius").value=250;
   HTMLFormElement.prototype.reset.call($("settings"));fillCounties();resetShocks();
   $("growth").value=25;$("reserve").value=0;$("allocationRegion").value="";$("capacity").open=false;
   expand("options",false);expand("shock",false);$("measure").value="covered";rankTab="counties";
@@ -1313,6 +1545,11 @@ function defaults(){
 }
 function paintManual(){
   const target=$("manual");target.replaceChildren();
+  if(world?.r.center){
+    const r=world.r;
+    const chip=action("Circle · "+label(r.center)+" · "+fmt(r.radius)+" m ×",()=>{if(ready())circleRisk.clear()},"chip");
+    chip.title="Clear this circular outage";chip.id="circleChip";target.append(chip);
+  }
   if(!manual.size)return;
   for(const name of ["homes","ends"]){
     for(const s of L[name]){
@@ -1323,27 +1560,29 @@ function paintManual(){
   }
 }
 function pendingSettings(){
-  pending=true;$("pending").hidden=false;
+  savedView.clear();pending=true;$("pending").hidden=false;
   $("report").dataset.pending="true";
+  enableShocks();
   clearAllocation();
   $("status").textContent="";
   $("yearPanel").hidden=true;
 }
 function errorState(error){
-  $("status").className="error";$("status").textContent="The journey view could not be verified. Reopen both files from the same CURRENT folder. "+error.message;
+  $("status").className="error";$("status").textContent="The journey view could not be verified. Reopen index.html in L-ODBL/CURRENT. "+error.message;
   $("app").hidden=true;
   console.error(error);
 }
-async function run({year=false,reuse=false,prefer=null}={}){
+async function run({year=false,reuse=false,prefer=null,restoredMeasure=null}={}){
+  enableShocks();
   if(busy||!$("settings").reportValidity())return;
+  savedView.clear();
   busy=true;pending=false;
   $("report").dataset.pending="false";
   $("pending").hidden=true;$("status").textContent="Finding all workable pairs…";
   $("controls").disabled=true;$("app").inert=true;$("app").setAttribute("aria-busy","true");
   try{
     const r=settings(),prior=prefer||focus?.p[0],previous=world?.r;
-    const needsWeather=r.weather||!!r.drop||r.removed.size>0;
-    const wasWeather=previous&&(previous.weather||previous.drop||previous.removed.size);
+    const disrupted=hasLoss(r),wasDisrupted=previous&&hasLoss(previous);
     $("app").hidden=false;
     if(!reuse){season=null;$("yearPanel").hidden=true}
     await pause();
@@ -1358,9 +1597,11 @@ async function run({year=false,reuse=false,prefer=null}={}){
       check(world.stats.a.lost===season[r.strict?"strict":"lost"][r.day],"Day and year differ");
       showYear();
     }
-    $("recover").hidden=!needsWeather;
-    if(needsWeather&&!wasWeather)$("measure").value="lost";
-    if(!needsWeather&&["lost","compound","rerouted","after"].includes($("measure").value))$("measure").value="covered";
+    $("recover").hidden=!disrupted;
+    if(disrupted&&!wasDisrupted)$("measure").value="lost";
+    if(!disrupted&&["lost","compound","rerouted","after"].includes($("measure").value))$("measure").value="covered";
+    if(restoredMeasure!==null)$("measure").value=restoredMeasure;
+    await circleRisk.prepare(world);
     let selected=world.stats.byCode.get(prior);
     if(!selected&&r.area==="US"&&r.level==="BG"&&!r.alt&&r.start==="ov_funeral"&&r.end==="ov_explicit"){
       const demo=Object.values(examples).sort((a,b)=>b.saved_resident_metres-a.saved_resident_metres)[0];
@@ -1378,18 +1619,24 @@ async function run({year=false,reuse=false,prefer=null}={}){
     if(r.county&&rankTab==="counties")rankTab="centers";
     else if(!r.county&&previous?.county&&rankTab==="centers")rankTab="counties";
     switchRank(rankTab);
+    if(restoredMeasure!==null)savedView.mark();
     $("status").textContent="";$("app").dataset.run=String(1+Number($("app").dataset.run||0));
   }catch(e){errorState(e)}
   finally{$("controls").disabled=false;$("app").inert=false;$("app").setAttribute("aria-busy","false");busy=false}
 }
+/*__VIEW__*/
+/*__COUNTIES__*/
+/*__FOOTPRINT__*/
 /*__COMPARE__*/
 const measures={...baseMeasures,...comparison.measures};
+/*__GRAPH__*/
 /*__CAPACITY__*/
 function clearAllocation(){
   $("capacityResults").replaceChildren();$("capacityResults").dataset.recovered="";
 }
 let countyNames;
 function init(){
+  countyRisk.init();circleRisk.init();
   $("allocate").onclick=recovery.explore;
   $("growth").oninput=clearAllocation;$("reserve").oninput=clearAllocation;
   $("allocationRegion").onchange=clearAllocation;
@@ -1407,6 +1654,10 @@ function init(){
   $("more").onclick=()=>expand("options",$("options").hidden);
   $("stress").onclick=()=>expand("shock",$("shock").hidden);
   $("settings").onsubmit=e=>{e.preventDefault();run()};
+  $("settings").addEventListener("invalid",e=>{
+    if($("options").contains(e.target))expand("options",true);
+    if($("shock").contains(e.target))expand("shock",true);
+  },true);
   $("settings").oninput=pendingSettings;
   $("settings").onchange=e=>{
     if(e.target.id==="state")fillCounties();
@@ -1426,7 +1677,7 @@ function init(){
   $("recover").onclick=()=>{resetShocks();run()};
   $("up").onclick=()=>setArea(world.r.county?world.r.state:"US");
   $("locate").onclick=()=>setArea(focus.county);
-  $("measure").onchange=()=>{drawMap();rank()};
+  $("measure").onchange=()=>{savedView.clear();circleRisk.activate()};
   $("rankTabs").onclick=e=>{if(e.target.tagName==="BUTTON")switchRank(e.target.value)};
   $("filter").oninput=rank;$("order").onchange=rank;
   $("find").onsubmit=e=>{
@@ -1481,7 +1732,7 @@ function init(){
   });
 }
 async function start(){
-  await load();init();await run();
+  await load();init();await run(savedView.init());
 }
 start().catch(errorState);
 </script>

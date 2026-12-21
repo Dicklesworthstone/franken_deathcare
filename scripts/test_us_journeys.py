@@ -216,3 +216,291 @@ class JourneyTests(unittest.TestCase):
                 model.calendar(study, bad)
         with self.assertRaisesRegex(ValueError, "incomplete"):
             model._station_masks([], Rule(day="2025-04-04"))
+
+
+END_LOSS = "ov:2ff46d35-ba6d-4f1c-a8c8-4c04cf9c790a"
+OH, PA, CT = "391650319073", "420912010042", "09001035400"
+FL, TX = "120570140071", "480291619021"
+
+
+def replay(folder, chrome, supplied=None):
+    """Run the installed application for every scenario. Check observations before opening Chrome."""
+
+    class NationalJourneys(unittest.TestCase):
+        def test_two_stages(self):
+            import us_journey_compare as paired
+            key = supplied if supplied is not None else site.digest((folder/"index.json").read_bytes())
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                app._read(folder, "0"*64)
+            for file in ("journeys.html", "index.html"):
+                self.assertLessEqual((folder/file).stat().st_size, app.PAGE_LIMIT)
+            header = site.decode(site.checked(folder/"index.json", key))["provenance"]["journeys"]
+            self.assertEqual(header["edition"], app._edition())
+            self.assertEqual(header["legs_sha256"], app.CAPTURE)
+            self.assertEqual(header["shapes_sha256"], app.TRACE_CAPTURE)
+            self.assertEqual(header["detail_sha256"], app.trace.CAPTURE)
+            self.assertEqual(header["evidence_sha256"], app.LAYERS)
+            for name, expected in (("first.bin", (375503, 32788, 23322516)), ("second.bin", (32788, 376243, 17110873))):
+                self.assertEqual(tuple(header["files"][name][k] for k in ("rows", "columns", "pairs")), expected)
+            reports = {}
+
+            def cli(label, command, *args):
+                expected = dict(exit=0, rows=1, stderr="")
+                raw, observed, _ = LOG.run("journeys "+label, [command, str(folder), key, *args], expected, 900)
+                self.assertEqual(observed, expected, label)
+                r = reports[label] = site.decode(raw)
+                self.assertEqual(r["network_sha256"], key)
+                self.assertEqual(r["journeys"], header)
+                self.assertEqual(r["rights"], app.graph.osm.RIGHTS)
+                self.assertEqual(r["method"], app.METHOD)
+                if command == "analyze":
+                    model._balance(r)
+                    for group in ("totals", "geography", "classes", "disruption"):
+                        for field, count in r[group].items():
+                            self.assertEqual(sum(v[group][field] for v in r["counties"].values()), count, field)
+                    if r["origin"]:
+                        origin = r["origin"]
+                        for phase in ("intact", "after"):
+                            choice = origin[phase]
+                            independent = choice["disjoint"]
+                            self.assertEqual(choice["independent"], len(choice["minimum_cut"]))
+                            for field in ("home", "end"):
+                                self.assertEqual(choice["independent"], len({x[field] for x in independent}))
+                        self.assertEqual(origin["after"]["journeys"], origin["interruptions"]["pairs"]["neither"])
+                return r
+
+            verified = cli("installed", "verify")
+            self.assertEqual((verified["road_file_bytes"], verified["blocks"]), (2789154611, 4510))
+            base = cli("base", "analyze", "--origin", OH)
+            t = base["totals"]
+            self.assertEqual(len(base["counties"]), 3144)
+            self.assertEqual([t[v] for v in ("residents", "centers", "direct", "covered", "exposed", "total_saves",
+                                             "saved_resident_metres", "bypass", "interstate")],
+                             [331449281, 238437, 238437915, 214009524, 44057765, 137585342,
+                              347984181947, 10039108, 10563537])
+            self.assertEqual([base["geography"][v] for v in model.STAGES],
+                             [11761856, 7207887, 2768541, 2690107])
+            self.assertEqual([base["classes"][v] for v in model.CATEGORIES],
+                             [28743581, 88696176, 0, 6649210, 4299493, 33109062, 169951759])
+            self.assertEqual(base["resident_death_weights"]["covered"],
+                             dict(lower=16542, upper=2223547, proportional=1830277.199))
+            self.assertEqual(base["ends"]["critical"][0]["id"], END_LOSS)
+            oh = base["origin"]["intact"]
+            self.assertEqual([oh[v] for v in ("journeys", "homes", "ends", "independent")], [6, 6, 1, 1])
+            self.assertEqual(oh["minimum_cut"], [oh["selected"]["end"]])
+            self.assertIsNone(oh["replace_end"])
+            self.assertEqual(base["origin"]["residents"], 8959)
+            for end, coverage, exposed in (("ov_cremation", 229004180, 42337314), ("crematorium", 142785909, 76536127),
+                                           ("cemetery", 302546324, 21781975), ("ov_cemetery", 224710800, 65674685),
+                                           ("usgs_cemetery", 302575422, 21758943)):
+                v = cli(end, "analyze", "--end", end)["totals"]
+                self.assertEqual((v["covered"], v["exposed"]), (coverage, exposed))
+            for name, args, covered in (
+                    ("budget", ["--budget", "20"], 180476457),
+                    ("local", ["--local"], 207625324),
+                    ("wide", ["--start", "ov_extended"], 217757440),
+                    ("full", ["--first", "15", "--second", "30"], 236998391),
+                    ("tight", ["--cap", "250"], 206761258),
+                    ("entry", ["--entry", "no-service", "--origin", TX], 218061585),
+                    ("tract", ["--level", "TR", "--entry", "no-service", "--cap", "250", "--origin", CT], 207175452)):
+                r = cli(name, "analyze", *args)
+                self.assertEqual(r["totals"]["covered"], covered)
+            self.assertEqual(reports["local"]["totals"]["interstate"], 0)
+            self.assertEqual(reports["tract"]["origin"]["county"], "09190")
+            self.assertEqual(reports["tract"]["origin"]["intact"]["journeys"], 20)
+            self.assertEqual(reports["tract"]["totals"]["centers"], 83848)
+            met = cli("DC only", "analyze", "--area", "DC", "--local")
+            self.assertEqual((met["totals"]["covered"], met["totals"]["direct"]), (0, 0))
+            lost = cli("single", "analyze", "--remove", END_LOSS)["totals"]
+            self.assertEqual([lost[v] for v in ("affected", "lost", "rerouted")], [1757709, 1652398, 105311])
+            joint = cli("joint", "analyze", "--area", "42091", "--origin", PA, "--day", "2025-01-25")
+            self.assertEqual(joint["disruption"]["joint_only"], 79944)
+            proof = joint["origin"]
+            self.assertEqual((proof["effect"], proof["residents"]), ("joint_only", 3102))
+            self.assertEqual([proof["intact"][k] for k in ("journeys", "homes", "ends", "independent")],
+                             [84, 16, 7, 7])
+            self.assertEqual(proof["interruptions"]["pairs"], dict(home=36, end=6, both=42, neither=0))
+            for stage in ("homes", "ends"):
+                r = cli("keep "+stage, "analyze", "--area", "42091", "--origin", PA, "--day", "2025-01-25",
+                        "--stages", "ends" if stage == "homes" else "homes")
+                self.assertIsNotNone(r["origin"]["after"]["selected"])
+            manual = cli("layered", "analyze", "--area", "IN", "--remove", END_LOSS, "--drop-county", "18097",
+                         "--day", "2025-01-23", "--stages", "homes", "--year", "2021")
+            self.assertEqual(manual["inventory"]["ends"]["removed"], 1)
+            self.assertEqual(manual["inventory"]["ends"]["regional"], 0)
+            self.assertGreater(manual["inventory"]["homes"]["regional"], 0)
+            for name, args, day, loss, unknown, any_day in (
+                    ("cold", [], "2025-01-23", 88436462, 96856079, 107734084),
+                    ("snow", ["--snow-mm", "150"], "2025-11-30", 14511741, 34877293, 58627261)):
+                calendar = cli(name+" year", "calendar", *args)
+                self.assertEqual(len(calendar["days"]), 365)
+                self.assertEqual(calendar["peak"]["lost"], day)
+                self.assertEqual(calendar["totals"]["ever_lost"], any_day)
+                self.assertEqual(calendar["totals"]["resident_days"], sum(d["lost"] for d in calendar["days"]))
+                for d in calendar["days"]:
+                    self.assertLessEqual(d["lost"], d["lost_including_unknown"])
+                    self.assertEqual(d["lost"], sum(d[k] for k in model.STAGES))
+                peak = cli(name, "analyze", "--day", day, *args)
+                self.assertEqual(peak["totals"]["lost"], loss)
+                daily = next(d for d in calendar["days"] if d["day"] == day)
+                self.assertEqual((daily["lost"], daily["lost_including_unknown"]), (loss, unknown))
+                self.assertEqual(daily["rerouted"], peak["totals"]["rerouted"])
+                for k in model.STAGES:
+                    self.assertEqual(daily[k], peak["disruption"][k])
+            strict = cli("strict", "analyze", "--day", "2025-01-23", "--withhold-unknown")
+            self.assertEqual(strict["totals"]["lost"], 96856079)
+            self.assertEqual(reports["cold year"]["peak"]["joint_only"], "2025-01-25")
+            self.assertEqual(reports["cold year"]["days"][24]["joint_only"], 1076232)
+            for name, args, values in (
+                    ("vs entry", ["--entry", "no-service", "--origin", TX],
+                     [113113059, 274637, 4326698, 212666534, 1063044, 5309]),
+                    ("vs total", ["--priority", "total"], [117439757, 0, 0, 76424182, 137585342, 0]),
+                    ("vs states", ["--cap", "250", "--entry", "no-service", "--reference", '{"local":true}'],
+                     [114851818, 8826992, 8972139, 193971027, 4825849, 1456])):
+                compared = cli(name, "compare", *args)
+                self.assertEqual(compared["comparison"], paired.METHOD)
+                self.assertEqual([compared["totals"][k] for k in paired.OUTCOMES], values)
+            self.assertEqual(reports["vs entry"]["origin"]["outcome"], "no_common_pair")
+            self.assertIsNone(reports["vs entry"]["origin"]["common"])
+            peak = cli("allocation", "capacity", "--day", "2025-01-23", "--focus", "PA")
+            self.assertEqual(peak["totals"]["reachable"], reports["cold"]["totals"]["rerouted"])
+            self.assertEqual([s["recovered"] for s in peak["scenarios"]], [263005, 900813, 1691399, 2397423, 3358237])
+            self.assertEqual(peak["scenarios"][2]["focus_recovered"], dict(lower=168430, upper=249153))
+            self.assertEqual(peak["scenarios"][2]["coupling_gap"], 2018208)
+            for row in peak["scenarios"]:
+                self.assertEqual(row["recovered"], row["min_cut"])
+            local = cli("allowance", "capacity", "--remove", END_LOSS, "--reserve", "500", "--growth", "15",
+                        "--area", "IN", "--focus", "18097")
+            self.assertLessEqual(local["scenarios"][0]["recovered"], local["totals"]["reachable"])
+            for name, code, way, distance, count, alt in (
+                    ("detour", FL, 763602322, 41891, 3, 39930), ("both ways", FL, 10978146, None, 2, 39930),
+                    ("one end", OH, 542874375, None, 5, 36696)):
+                r = cli(name, "trace", "--origin", code, "--avoid-way", str(way), "--reconsider", "--geometry")
+                self.assertEqual(r["after"]["total_m"], distance)
+                self.assertEqual(r["alternatives"]["remaining_first_stops"], count)
+                self.assertEqual(r["alternatives"]["selected"]["total_m"], alt)
+                self.assertEqual(r["intact"]["shared_um"], 245241637 if code == FL else 0)
+                for v in r["after"]["legs"]:
+                    if v:
+                        self.assertEqual(v["road_um"], sum(a["micrometres"] for a in v["arcs"]))
+                        self.assertFalse(any(a["way"] == way for a in v["arcs"]))
+            import us_journey_counties as counties
+            sweep = cli("counties", "county-loss", "--origin", "420034090013")
+            self.assertEqual(sweep["experiment"], counties.METHOD)
+            self.assertEqual([sweep["totals"][k] for k in counties.RESIDENCE], [
+                331449281, 238437, 214009524, 44057765, 136922037, 92864272,
+                17933326, 31289642, 4661699, 2817929])
+            self.assertEqual((len(sweep["service_counties"]), len(sweep["counties"]), len(sweep["flows"]),
+                              sum(map(len, sweep["flows"].values()))), (3144, 3144, 795, 2612))
+            self.assertEqual(sweep["origin"]["failures"], ["42003"])
+            joint_case = sweep["origin"]["scenarios"]["42003"]
+            self.assertEqual(joint_case["effect"], "joint_only")
+            self.assertEqual(joint_case["remove_homes"]["total_m"], 21115)
+            self.assertEqual(joint_case["remove_ends"]["total_m"], 54618)
+            self.assertIsNone(joint_case["remove_both"])
+            for fips in ("42003", "48201"):
+                full = cli("loss "+fips, "analyze", "--drop-county", fips)
+                for group, fields in (("totals", ("affected", "rerouted", "lost")), ("disruption", model.STAGES)):
+                    for k in fields:
+                        self.assertEqual(full[group][k], sweep["service_counties"][fips][k])
+                        for home, actual in full["counties"].items():
+                            self.assertEqual(actual[group][k], sweep["flows"][fips].get(home, {}).get(k, 0))
+            self.assertEqual(sweep["service_counties"]["48201"]["outside"], 1727939)
+            self.assertEqual(sweep["service_counties"]["42003"]["joint_only"], 306349)
+            shocked = cli("counties cold", "county-loss", "--day", "2025-01-23")
+            self.assertEqual(shocked["totals"]["covered"], reports["cold"]["totals"]["after"])
+            self.assertEqual(shocked["totals"]["additional"], 67247225)
+            border = cli("counties local", "county-loss", "--local")
+            self.assertEqual(border["totals"]["other_state"], 0)
+            self.assertEqual(border["totals"]["vulnerable"], 137953343)
+            limited = cli("counties budget", "county-loss", "--area", "TX", "--level", "TR",
+                          "--priority", "total", "--entry", "no-service", "--end", "cemetery", "--budget", "20")
+            self.assertEqual(limited["totals"]["additional"], 17983021)
+            import us_journey_footprint as nearby
+            co = "081230021051"
+            circles = cli("circles", "radius-loss", "--origin", co)
+            self.assertEqual(circles["experiment"], nearby.METHOD)
+            self.assertEqual(circles["totals"]["covered"], t["covered"])
+            self.assertEqual(circles["totals"]["single_listing"], t["exposed"])
+            self.assertEqual([row["additional"] for row in circles["totals"]["by_radius"]],
+                             [24517, 488337, 567513, 1485873, 9194274, 33455516, 169932898])
+            self.assertEqual(circles["additional_examples"][2], dict(code=co, residents=5543, radius_m=250, stop=1))
+            proof, other = circles["origin"]["after"]["footprints"]
+            self.assertEqual((proof["radius_m"], other["radius_m"], proof["effect"]), (250, 308, "first_only"))
+            self.assertEqual(proof["remaining"], [4, 4, 0, 0, 0, 0, 0])
+            anchor = proof["anchor"]["id"]
+            self.assertEqual(anchor, "ov:77ba4dfd-5c48-40df-ab55-3b31221bd067")
+            for m, lost, rerouted, count in ((249, 280576, 254356, 1), (250, 391562, 143370, 0)):
+                case = cli(f"circle {m}", "analyze", "--origin", co, "--drop-at", anchor, "--radius-m", str(m))
+                self.assertEqual(case["circle"], dict(proof["anchor"], radius_m=m, stages="both",
+                                                       sphere_m=6371008.8, inclusive=True))
+                self.assertEqual((case["totals"]["lost"], case["totals"]["rerouted"]), (lost, rerouted))
+                self.assertEqual(case["origin"]["after"]["journeys"], count)
+                if m == 249:
+                    self.assertEqual(case["origin"]["after"]["selected"], proof["last_pair"])
+                else:
+                    self.assertEqual(case["origin"]["effect"], proof["effect"])
+            fl = "120210104241"
+            zero = cli("circle zero", "analyze", "--origin", fl, "--drop-at",
+                       "ov:538d37cb-2879-4922-8efa-0f1b78dcf6fc", "--radius-m", "0")
+            self.assertEqual((zero["inventory"]["homes"]["circle"], zero["inventory"]["ends"]["circle"]), (2, 0))
+            self.assertEqual((zero["totals"]["lost"], zero["totals"]["rerouted"]), (14447, 48895))
+            self.assertEqual(zero["origin"]["intact"]["independent"], 2)
+            self.assertEqual(zero["origin"]["after"]["journeys"], 0)
+            large = cli("circles budget", "radius-loss", "--area", "TX", "--level", "TR",
+                        "--priority", "total", "--entry", "no-service", "--end", "cemetery", "--budget", "20")
+            self.assertEqual(large["totals"]["covered"], limited["totals"]["covered"])
+            self.assertEqual([v["additional"] for v in large["totals"]["by_radius"]],
+                             [0, 32899, 68913, 628713, 3642699, 7148784, 25212746])
+            winter = cli("circles cold", "radius-loss", "--day", "2025-01-23")
+            self.assertEqual(winter["totals"]["covered"], shocked["totals"]["covered"])
+            self.assertEqual(winter["totals"]["single_listing"], shocked["totals"]["single_listing"])
+            self.assertEqual([v["additional"] for v in winter["totals"]["by_radius"]],
+                             [19512, 1093092, 1154065, 1481170, 5888495, 22425563, 94978981])
+            if chrome:
+                import test_us_journey_browser
+                for step, observed, expected in test_us_journey_browser.browser(folder, reports):
+                    LOG.events.append(dict(step="Chrome journeys "+step, observed=observed, expected=expected))
+                    self.assertEqual(observed, expected, step)
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(NationalJourneys)
+
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(JourneyTests)
+    args = sys.argv[1:]
+    if not args:
+        sys.exit(int(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()))
+    import test_us_journey_compare as compare
+    import test_us_journey_capacity as capacity
+    import test_us_journey_trace as geometry
+    import test_us_journey_counties as county
+    import test_us_journey_footprint as nearby
+    for tests in (compare.PairedReach, capacity.CapacityInputs, geometry.RoadInspection, county.CountyLosses,
+                  nearby.Circles):
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(tests))
+    chrome = args[-1] == "--chrome"
+    if chrome:
+        args = args[:-1]
+    metadata = dict(chrome=chrome, legs=app.CAPTURE, shapes=app.TRACE_CAPTURE, graph=app.trace.CAPTURE)
+    if len(args) == 3 and args[0] == "--verify":
+        suite.addTests(replay(Path(args[1]), chrome, args[2]))
+        sys.exit(LOG.run_suite(suite, HERE.parent/"target/test-logs/us-journeys-verify.jsonl",
+                               index_sha256=args[2], **metadata))
+    if len(args) != 6:
+        sys.exit("Run with --verify DIRECTORY PIN [--chrome] or RUN MAP MAP_PIN PLACES PLACES_PIN NEW [--chrome]")
+    import test_us_roads as old
+    root, mapping, map_pin, source, pin, output = args
+    target = Path(output)
+    LOG.events = old.LOG.events
+    old.previous.LOG = old.LOG
+    suite.addTests(old.previous.spatial_tests())
+    suite.addTests(old.previous.replay(Path(root), (Path(mapping), map_pin), (Path(source), pin), target,
+                                       chrome, builder="us_journeys"))
+    suite.addTests(old.winter.replay(target, chrome))
+    suite.addTests(old.payroll.replay(target, chrome))
+    suite.addTests(old.service.replay(target, chrome))
+    suite.addTests(old.replay(target, chrome))
+    suite.addTests(replay(target, chrome))
+    sys.exit(LOG.run_suite(suite, HERE.parent/"target/test-logs/us-journeys.jsonl",
+                           workforce=old.payroll.labor.CAPTURE, places_sha256=pin, map_sha256=map_pin, **metadata))

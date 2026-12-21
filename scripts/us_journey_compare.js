@@ -6,20 +6,21 @@ const comparison=(()=>{
   };
   const measures={gained:"Gained vs reference",forgone:"Lost vs reference",switched:"Pair changed",disjoint:"No common pair"};
   let held=null;
-  function capture(){
-    const r=world.r;
+  function capture(r=world.r){
     const recipe={start:r.start,end:r.end,first:+$("first").value,second:+$("second").value,budget:+$("budget").value,
       priority:r.total?"total":"nearest",cap:r.cap/1000,entry:r.alt?"no-service":"nearest",local:r.local};
     if(r.drop)recipe.drop_county=r.drop;
+    if(r.center)Object.assign(recipe,{drop_at:r.center[0],radius_m:r.radius});
     if(r.weather)Object.assign(recipe,{day:dateAt(r.day),element:r.element,threshold:r.threshold,withhold_unknown:r.strict});
-    if(r.weather||r.drop)recipe.stages=r.stages;
+    if(r.weather||r.drop||r.center)recipe.stages=r.stages;
     if(r.removed.size)recipe.remove=[...r.removed];
     const title=id=>$(id).selectedOptions[0].text;
     const fields=[title("start"),title("end"),recipe.first+" + "+recipe.second+" mi","combined "+recipe.budget+" mi",
       title("priority"),title("cap"),title("entry"),title("local")];
     if(r.drop)fields.push("Remove "+place(r.drop));
+    if(r.center)fields.push(fmt(r.radius)+" m around "+label(r.center));
     if(r.weather)fields.push(title("trigger")+" to "+recipe.day,title("unknown"));
-    if(r.weather||r.drop)fields.push(title("stages"));
+    if(r.weather||r.drop||r.center)fields.push(title("stages"));
     if(r.removed.size)fields.push(r.removed.size+" individual losses");
     return {r,recipe,text:fields.join(" · ")};
   }
@@ -117,5 +118,5 @@ const comparison=(()=>{
       if(common[0][1]!==common[1][1])box.append(one("p","This pair totals "+miles(total(common[0]))+" in the reference.","sub"));
     }
   }
-  return {measures,set,start,classify,display,explain,capture};
+  return {measures,set,start,classify,display,explain,capture,reference:()=>held?.recipe??null};
 })();

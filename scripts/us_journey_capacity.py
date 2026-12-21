@@ -30,7 +30,7 @@ def _problem(study, rule, focus):
     """Fix all unbroken assignments nationally before scoping the displaced population."""
     first, second, budget = rule.limits
     require(first+second <= budget, "capacity requires a nonbinding combined limit")
-    require(rule.day or rule.remove or rule.drop_county, "choose a disruption")
+    require(rule.day or rule.remove or rule.drop_county or rule.drop_at, "choose a disruption")
     require(focus is None or focus in site.US or focus in study.counties, "unknown focus")
     selected, removed, _ = model._scenario(study, rule)
     options, live, airline = model._transfers(study, rule, selected, removed)

@@ -927,7 +927,7 @@ function start(){
   filter();$("coverage").disabled=false;
   const chapter=data.meta.provenance.journeys;
   if(chapter){
-    const live=location.pathname.endsWith("/franken_deathcare/L-ODBL/CURRENT/index.html");
+    const live=location.protocol==="file:"&&location.pathname==="/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html";
     const tag=el("span",(live?"CURRENT":"Research replay")+" · "+chapter.edition);
     tag.id="editionTag";$("vintage").append(tag);
     const a=el("a","Service journeys ↗");a.id="journeyOpen";
@@ -939,14 +939,17 @@ function start(){
       if(index<0)throw Error("Unknown marker");
       show(index,false);
     }
+  }else{
+    const tag=el("span","Individual lab build · Open CURRENT for the full atlas");
+    tag.id="editionTag";$("vintage").append(tag);
   }
   window.addEventListener("resize",()=>{if(canvas.clientWidth!==width||canvas.clientHeight!==height)fitMap()});
 }
 async function boot(){
   data=JSON.parse($("data").textContent);
   const query=new URLSearchParams(location.hash.slice(1));
-  if(query.has("edition")&&query.get("edition")!==data.meta.provenance.journeys?.edition)throw Error("Edition mismatch");
-  if(query.has("record")&&!query.has("edition"))throw Error("Edition mismatch");
+  if(query.size&&(query.get("edition")!==data.meta.provenance.journeys?.edition||
+      query.size!==(query.has("record")?2:1)))throw Error("Edition mismatch");
   window.addEventListener("hashchange",()=>location.reload());
   [catalog,counties,outlines]=await Promise.all([data.catalog,data.counties,data.outlines].map(unpack));
   if(catalog.length!==data.meta.summary.observations||Object.keys(counties).length!==3144)throw Error("Incomplete archive");

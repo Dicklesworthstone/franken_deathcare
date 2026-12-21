@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import gzip
 import hashlib
 from heapq import heappop, heappush
+from hmac import compare_digest
+from itertools import pairwise
 import struct
 import sys
 
@@ -28,7 +30,8 @@ METHOD = dict(schema=1, closure="Omit every directed arc with a selected OSM way
 
 def validate(info, pin, projection):
     """The field edition binds both the chunk directory and the order of the three attachment arrays."""
-    require(sys.byteorder == "little" and site.digest(site.encoded(info)) == pin, "wrong road detail edition")
+    require(sys.byteorder == "little" and compare_digest(site.digest(site.encoded(info)), pin),
+            "wrong road detail edition")
     m = info["meta"]
     require(m["file"] == FILE and m["schema"] == 1 and m["projection"] == projection
             and m["graph"] == graph.CAPTURE and m["rights"] == graph.osm.RIGHTS and m["policy"] == graph.POLICY
@@ -48,11 +51,11 @@ def verify(source, info, destination=None):
     with source.open("rb") as src:
         for n, *_, pin in (info["header"], *info["blocks"]):
             payload = src.read(n)
-            require(len(payload) == n and site.digest(payload) == pin, "road detail block digest mismatch")
+            require(len(payload) == n and compare_digest(site.digest(payload), pin), "road detail block digest mismatch")
             if destination is not None:
                 require(destination.write(payload) == n, "short road detail copy")
             state.update(payload)
-        require(not src.read(1) and state.hexdigest() == info["sha256"], "road detail digest mismatch")
+        require(not src.read(1) and compare_digest(state.hexdigest(), info["sha256"]), "road detail digest mismatch")
 
 
 @dataclass
@@ -64,18 +67,34 @@ class Block:
 
     @classmethod
     def decode(cls, data, size, expected):
-        require(len(data) == size and len(data) % 4 == 0, "wrong road block length")
+        require(16 <= len(data) == size <= LIMIT and size % 4 == 0, "wrong road block length")
         words = memoryview(data).cast("I")
         n, m = words[0], words[1]
         start, end = 3+3*n, 3+3*n+6*m
-        require(n == expected and end < len(words) and words[2] == 0 and words[2+n] == m
+        require(0 < n == expected <= STEP and end < len(words) and words[2] == 0 and words[2+n] == m
                 and len(words) == end+1+2*words[end], "wrong road block dimensions")
+        ptr = words[2:3+n]
+        bends = words[start+5:end:6]
+        require(all(a <= b for a, b in pairwise(ptr)), "unordered vertex offsets")
+        require((not m and not words[end]) or (m and not bends[0] and bends[-1] <= words[end]
+                and all(a <= b for a, b in pairwise(bends))), "invalid intermediate point offsets")
         signed = memoryview(data).cast("i")
-        return cls(words[2:3+n], signed[3+n:start], words[start:end+1], signed[end+1:])
+        return cls(ptr, signed[3+n:start], words[start:end+1], signed[end+1:])
 
     def coordinate(self, v):
         i = 2*(v % STEP)
-        return [self.xy[i]/SCALE, self.xy[i+1]/SCALE]
+        require(v >= 0 and i < len(self.xy), "unknown road coordinate")
+        lat, lon = self.xy[i:i+2]
+        return [lat/SCALE, lon/SCALE]
+
+    def incoming(self, v):
+        """Walk whole six-word edge records in the verified offset range for this vertex."""
+        slot = v % STEP
+        require(v >= 0 and slot < len(self.ptr)-1, "unknown road vertex")
+        start, stop = self.ptr[slot:slot+2]
+        for k in range(6*start, 6*stop, 6):
+            tail, low, high, way = self.edges[k:k+4]
+            yield k, tail, low+((high & 65535) << 32), way
 
 
 class Reader:
@@ -86,7 +105,8 @@ class Reader:
         self.info = info
         n, key = info["header"]
         header = stream.read(n)
-        require(len(header) == n and site.digest(header) == key and header[:8] == MAGIC, "wrong road detail header")
+        require(len(header) == n and compare_digest(site.digest(header), key) and header[:8] == MAGIC,
+                "wrong road detail header")
         count = struct.unpack_from("<I", header, 8)[0]
         require(site.decode(header[12:12+count]) == info["meta"], "road detail header mismatch")
         self.links = memoryview(header)[12+count+(-count)%4:].cast("I")
@@ -105,12 +125,13 @@ class Reader:
         return v, gap
 
     def block(self, v):
+        require(0 <= v < self.info["meta"]["vertices"], "unknown road vertex")
         key = v//STEP
         if key not in self.cache:
             length, size, digest = self.info["blocks"][key]
             self.stream.seek(self.offsets[key])
             payload = self.stream.read(length)
-            require(len(payload) == length and site.digest(payload) == digest, "road detail block mismatch")
+            require(len(payload) == length and compare_digest(site.digest(payload), digest), "road detail block mismatch")
             n = min(STEP, self.info["meta"]["vertices"]-key*STEP)
             chunk = Block.decode(gzip.decompress(payload), size, n)
             self.cache[key] = chunk
@@ -134,17 +155,42 @@ class Reader:
                 continue
             if v == start:
                 return self._path(via, start, finish, d, entry, exit_gap, excluded)
-            b = self.block(v)
-            t = v % STEP
-            edges = b.edges
-            for k in range(6*b.ptr[t], 6*b.ptr[t+1], 6):
-                tail = edges[k]
-                alt = d+edges[k+1]+((edges[k+2] & 65535) << 32)
-                if alt < costs.get(tail, bound+1) and edges[k+3] not in excluded:
+            for k, tail, cost, way in self.block(v).incoming(v):
+                alt = d+cost
+                if alt < costs.get(tail, bound+1) and way not in excluded:
                     costs[tail] = alt
                     via[tail] = v, k
                     heappush(heap, (alt, tail))
         return None
+
+    def nearest(self, starts, destinations, limit, excluded):
+        """Nearest remaining endpoint from each first stop, including approaches and exact rank ties."""
+        starts = tuple(starts)
+        goals = {self.link(start)[0] for start in starts}
+        costs, heap = {}, []
+        cap = limit*UNIT+UNIT//2-1
+        for target in destinations:
+            vertex, gap = self.link(target)
+            if (gap, target) < costs.get(vertex, (cap+1, 0)):
+                costs[vertex] = gap, target
+                heappush(heap, (gap, target, vertex))
+        while heap and goals:
+            d, key, v = heappop(heap)
+            if (d, key) != costs[v]:
+                continue
+            goals.discard(v)
+            for _, tail, cost, way in self.block(v).incoming(v):
+                alt = d+cost
+                if way not in excluded and (alt, key) < costs.get(tail, (cap+1, 0)):
+                    costs[tail] = alt, key
+                    heappush(heap, (alt, key, tail))
+        result = {}
+        for i in starts:
+            v, gap = self.link(i)
+            if v in costs and costs[v][0]+gap <= cap:
+                d, key = costs[v]
+                result[i] = (key, (d+gap+UNIT//2)//UNIT)
+        return result
 
     def _path(self, via, start, finish, distance, entry, exit_gap, excluded):
         line = [self.block(start).coordinate(start)]
@@ -165,7 +211,8 @@ class Reader:
             parts.append(dict(way=way, span=span, reverse=bool(high & (1 << 24)), road_class=kind,
                               two_way=bool(high & (1 << 25)), micrometres=cost, point=len(line)-1))
             spent += cost
-            line.extend([b.bends[j]/SCALE, b.bends[j+1]/SCALE] for j in range(2*begin, 2*end, 2))
+            line.extend([lat/SCALE, lon/SCALE] for lat, lon in
+                        zip(b.bends[2*begin:2*end:2], b.bends[2*begin+1:2*end:2], strict=True))
             line.append(b.coordinate(u))
             v = u
         require(spent == distance, "incorrect road witness length")
@@ -227,16 +274,51 @@ def _select(study, rule, code, home, endpoint, surviving):
         require(p is not None, "pair outside the selected limits")
         off = [p[0] in lost[model.HOME], p[2] in lost[model.END]]
         require(not surviving or not any(off), "selected pair is suspended")
-        return study.entry(i, rule)[0], county, p, off
+        candidates = {}
+        for h, a in entries:
+            if h not in lost[model.HOME]:
+                ends = {j: b for j, b in options.get(h, ()) if a+b <= budget and j not in lost[model.END]}
+                if ends:
+                    candidates[h] = a, ends
+        return study.entry(i, rule)[0], county, p, off, candidates
     raise ValueError("unknown center or outside scope")
 
 
-def trace(reader, study, rule, origin, home=None, endpoint=None, surviving=False, avoid=(), detailed=False):
+def _alternatives(reader, study, entry, rule, candidates, blocked):
+    # A closure can only remove pairs. The original eligible set bounds both searches.
+    a, b, _ = reader.info["meta"]["links"]
+    first, second, joint = rule.limits
+    ends = {a+b+j for _, choices in candidates.values() for j in choices}
+    nearest = reader.nearest([a+h for h in candidates], ends, second, blocked)
+    options = []
+    for h, (old, transfers) in candidates.items():
+        if a+h not in nearest:
+            continue
+        dest, cost = nearest[a+h]
+        leg = reader.path(entry, a+h, min(first, joint-cost), blocked)
+        if leg:
+            j = dest-a-b
+            require(j in transfers and cost >= transfers[j] and leg["metres"] >= old,
+                    "road loss created a new option")
+            exact = leg["road_um"]+sum(leg["approaches_um"])
+            total = leg["metres"]+cost
+            order = (total if rule.priority == "total" else 0, exact, h)
+            options.append((order, model._path(study, (h, leg["metres"], j, cost))))
+    rows = [row for _, row in sorted(options)]
+    return dict(original_pairs=sum(len(x) for _, x in candidates.values()), original_first_stops=len(candidates),
+                remaining_first_stops=len(rows), best_by_first=rows, selected=rows[0] if rows else None,
+                method="Keep all listing suspensions. For each viable first stop give its nearest surviving "
+                       "endpoint after the same way exclusions. No competition for capacity.")
+
+
+def trace(reader, study, rule, origin, home=None, endpoint=None, surviving=False, avoid=(), detailed=False,
+          reconsider=False):
     """Inspect a qualifying pair, with an optional re-solve omitting ways on its baseline path."""
     require(isinstance(origin, str) and origin, "a Census origin is required")
     require(len(set(avoid)) == len(avoid) and all(type(k) is int and k > 0 for k in avoid),
             "invalid way selection")
-    entry, county, pair, off = _select(study, rule, origin, home, endpoint, surviving)
+    require(not reconsider or avoid, "choose a road exclusion before testing alternatives")
+    entry, county, pair, off, candidates = _select(study, rule, origin, home, endpoint, surviving)
     a, b, c = reader.info["meta"]["links"]
     require(a == len(study.first.ptr)-1 and b == len(study.homes) and c == len(study.ends),
             "wrong road link counts")
@@ -254,5 +336,7 @@ def trace(reader, study, rule, origin, home=None, endpoint=None, surviving=False
         require(all(x is None or x["metres"] >= cost for x, cost in zip(after, (d, m), strict=True)),
                 "road loss shortened a trip")
         change = _summary(after, budget, detailed)
+    alternatives = _alternatives(reader, study, entry, rule, candidates, frozenset(avoid)) if reconsider else None
     return dict(origin=origin, county=county, settings=vars(rule), selected=model._path(study, pair),
+                alternatives=alternatives,
                 suspended=off, experiment=METHOD, intact=original, avoid=list(avoid), after=change)

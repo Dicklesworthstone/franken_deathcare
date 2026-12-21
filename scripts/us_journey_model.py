@@ -2,6 +2,7 @@
 from bisect import bisect_right
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
+from hmac import compare_digest
 import math
 
 import us_roads as roads
@@ -9,6 +10,7 @@ import us_weather as weather
 from us_roads import demo, lab, net, paths, require, site
 
 FIRST, SECOND = 15, 30
+MAX_RADIUS = math.ceil(math.pi*net.EARTH_METRES)
 ID, NAME, STATE, COUNTY, COORDS, ROLES, LINK, STATIONS = range(8)
 HOME, END = ("homes", "ends")
 CATEGORIES = ("no_home", "no_end", "over_total", "both_single", "home_single", "end_single", "both_backed")
@@ -38,6 +40,8 @@ class Rule:
     year: int = 2025
     remove: tuple = ()
     drop_county: str | None = None
+    drop_at: str | None = None
+    radius_m: int | None = None
     day: str | None = None
     element: str = "TMAX"
     threshold: int = 3
@@ -59,8 +63,12 @@ class Rule:
                 "invalid disruption scope")
         require(self.day is not None or (self.element == "TMAX" and self.threshold == 3
                 and not self.withhold_unknown), "weather settings require a date")
-        require(self.stages == "both" or self.day is not None or self.drop_county is not None,
-                "stage filter requires a regional or weather disruption")
+        if self.drop_at is not None or self.radius_m is not None:
+            require(isinstance(self.drop_at, str) and self.drop_at.strip()
+                    and type(self.radius_m) is int and 0 <= self.radius_m <= MAX_RADIUS,
+                    "a circular outage needs a listing ID and a whole-metre radius")
+        require(self.stages == "both" or self.day is not None or self.drop_county is not None
+                or self.drop_at is not None, "stage filter requires a shared disruption")
         if self.day is not None:
             require(type(self.threshold) is int, "invalid weather threshold")
             weather.Experiment(self.day, element=self.element, threshold=self.threshold)
@@ -82,7 +90,7 @@ class Matrix:
         n, m = spec["rows"], spec["pairs"]
         require(type(n) is int and type(m) is int and n > 0 and m >= 0
                 and len(raw) == (n+1)*4 + m*6 == spec["bytes"]
-                and site.digest(raw) == spec["sha256"], "journey matrix differs")
+                and compare_digest(site.digest(raw), spec["sha256"]), "journey matrix differs")
         buf = memoryview(raw)
         off = 4*(n+1)
         ptr = buf[:off].cast("I")
@@ -91,7 +99,9 @@ class Matrix:
         return cls(ptr, buf[off:off+m*4].cast("I"), buf[off+m*4:].cast("H"))
 
     def choices(self, row, limit):
-        for i in range(self.ptr[row], self.ptr[row+1]):
+        require(0 <= row < len(self.ptr)-1, "unknown trip row")
+        start, end = self.ptr[row:row+2]
+        for i in range(start, end):
             m = self.metres[i]
             if m > limit:
                 break
@@ -132,12 +142,51 @@ def _marker(row):
     return dict(id=row[ID], name=row[NAME], state=row[STATE], county=row[COUNTY])
 
 
-def _scenario(study, rule):
+def radius(a, b):
+    """Spherical separation, rounded up for an inclusive whole-metre radius."""
+    lat, lon = a
+    y, x = b
+    gap = math.remainder(x-lon, 360)
+    if lat == y and (gap == 0 or abs(lat) == 90):
+        return 0
+    h = (math.sin(math.radians(y-lat)*.5)**2 +
+         math.cos(math.radians(lat))*math.cos(math.radians(y))*math.sin(math.radians(gap)*.5)**2)
+    return math.ceil(2*net.EARTH_METRES*math.asin(math.sqrt(min(1.0, h))))
+
+
+def anchor(study, rule):
+    """The fixed point remains the same when inventory filters change."""
+    if rule.drop_at is None:
+        return None
+    for rows in (study.homes, study.ends):
+        for row in rows:
+            if row[ID] == rule.drop_at:
+                return row
+    raise ValueError("unknown outage location")
+
+
+def _causes(row, rule, shared, manual, distance, hit):
+    """Simultaneous causes can overlap. A stage filter never cancels a manual removal."""
+    reasons = ["manual"] if row[ID] in manual else []
+    if shared:
+        if rule.drop_county is not None and rule.drop_county == row[COUNTY]:
+            reasons.append("regional")
+        if distance is not None and distance <= rule.radius_m:
+            reasons.append("circle")
+        if hit:
+            reasons.append("weather_loss")
+        elif hit is None and rule.withhold_unknown:
+            reasons.append("unknown_loss")
+    return reasons
+
+
+def _scenario(study, rule, *, static_only=False):
     """Manual suspensions always apply. Only shared shocks are filtered by stage."""
     require(rule.drop_county is None or rule.drop_county in study.counties, "unknown disrupted county")
+    center = anchor(study, rule)
     flags = []
     slot = weather.ELEMENTS.index(rule.element)*2
-    if rule.day:
+    if rule.day and not static_only:
         flags = [weather.signal(s[-1], rule) for s in study.stations[rule.element]]
     manual = set(rule.remove)
     selected, removed, report = {}, {}, {}
@@ -145,7 +194,8 @@ def _scenario(study, rule):
     for group, rows, bit in ((HOME, study.homes, 1 << paths.STARTS.index(rule.start)),
                              (END, study.ends, 1 << paths.ENDS.index(rule.end))):
         chosen, off = set(), set()
-        summary = Counter(eligible=0, attached=0, triggered=0, clear=0, unknown=0, manual=0, regional=0, removed=0)
+        summary = Counter(eligible=0, attached=0, triggered=0, clear=0, unknown=0, manual=0, regional=0,
+                          circle=0, weather_loss=0, unknown_loss=0, overlap=0, removed=0)
         shared = rule.stages in (group, "both")
         for j, r in enumerate(rows):
             if not r[ROLES] & bit:
@@ -153,19 +203,19 @@ def _scenario(study, rule):
             chosen.add(j)
             summary["eligible"] += 1
             summary["attached"] += roads._attachable(r[LINK], rule.cap)
-            if r[ID] in manual:
-                matched.add(r[ID])
-                summary["manual"] += 1
-                off.add(j)
-            if shared and rule.drop_county is not None and rule.drop_county == r[COUNTY]:
-                summary["regional"] += 1
-                off.add(j)
-            if rule.day:
+            distance = radius(center[COORDS], r[COORDS]) if shared and center is not None else None
+            hit = False
+            if rule.day and not static_only:
                 k = r[STATIONS][slot]
                 hit = flags[k] if k is not None else None
                 summary["unknown" if hit is None else "triggered" if hit else "clear"] += 1
-                if shared and (hit or (hit is None and rule.withhold_unknown)):
-                    off.add(j)
+            reasons = _causes(r, rule, shared, manual, distance, hit)
+            if reasons:
+                off.add(j)
+                summary.update(reasons)
+                summary["overlap"] += len(reasons) > 1
+                if "manual" in reasons:
+                    matched.add(r[ID])
         summary["removed"] = len(off)
         selected[group], removed[group], report[group] = chosen, off, dict(summary)
     require(manual == matched, "removed listing not in the selected inventories")
@@ -402,10 +452,14 @@ def _routes(study, entries, options, rule, removed):
     return info, best
 
 
-def _site_evidence(study, row, rule, removed):
+def _site_evidence(study, row, rule, role, center, removed):
     marker = _marker(row)
     marker.update(coordinates=row[COORDS], approach=roads._connector(row[LINK]), removed=removed)
+    if center is not None:
+        marker["circle_distance_m"] = radius(center[COORDS], row[COORDS])
+    hit = False
     if rule.day:
+        hit = None
         slot = weather.ELEMENTS.index(rule.element)*2
         k, distance = row[STATIONS][slot:slot+2]
         marker["station"] = None
@@ -414,10 +468,14 @@ def _site_evidence(study, row, rule, removed):
             i = weather.DATES.index(rule.day)
             n = 1 if rule.element == "SNWD" else rule.threshold
             start = max(0, i+1-n)
+            hit = weather.signal(values, rule)
             marker["station"] = dict(code=code, name=name, state=state, distance_m=distance,
                                      from_date=weather.DATES[start], values=values[start:i+1],
                                      units="mm or trace" if rule.element == "SNWD" else "tenths of a degree C",
-                                     triggered=weather.signal(values, rule))
+                                     triggered=hit)
+    marker["suspended_by"] = _causes(row, rule, rule.stages in ("both", role), rule.remove,
+                                      marker.get("circle_distance_m"), hit)
+    require(bool(marker["suspended_by"]) == removed, "listing loss evidence differs")
     return marker
 
 
@@ -456,10 +514,11 @@ def _detail(study, i, county, row, rule, removed, entries, options):
     if row.closest:
         closest = dict(id=study.homes[row.closest[0]][ID], metres=row.closest[1])
     records = {}
+    center = anchor(study, rule)
     for pair in (main, fallback):
         if pair:
             for key, group, sites in ((pair[0], HOME, study.homes), (pair[2], END, study.ends)):
-                records[sites[key][ID]] = _site_evidence(study, sites[key], rule, key in removed[group])
+                records[sites[key][ID]] = _site_evidence(study, sites[key], rule, group, center, key in removed[group])
     return dict(code=code, county=county, residents=n, coordinates=[lat, lon], category=row.category,
                 approach=roads._connector(study.entry(i, rule)[1]), geographic=row.geographic, effect=row.effect,
                 reachable_homes=row.first_count, closest=closest, intact=intact, after=after,
@@ -625,18 +684,17 @@ def _station_masks(values, rule):
     return available, known
 
 
-def _availability(study, rule, selected):
+def _availability(study, rule, selected, static):
     series = study.stations[rule.element]
     slot = weather.ELEMENTS.index(rule.element)*2
     station = {None: (YEAR_MASK, 0)}
-    manual = set(rule.remove)
     result = {}
     for stage, sites in ((HOME, study.homes), (END, study.ends)):
         records = {}
         shared = rule.stages in ("both", stage)
         for k in selected[stage]:
             r = sites[k]
-            if r[ID] in manual or (shared and rule.drop_county is not None and r[COUNTY] == rule.drop_county):
+            if k in static[stage]:
                 records[k] = (0, 0)
             elif not shared:
                 records[k] = (YEAR_MASK, YEAR_MASK)
@@ -712,9 +770,9 @@ def _daily(counts):
 def calendar(study, rule):
     """All days of 2025. Unknown observations are tested on and off for the same journeys."""
     require(rule.day is not None and not rule.withhold_unknown, "calendar reports both unknown policies")
-    selected, removed, _ = _scenario(study, rule)
-    options, _, _ = _transfers(study, rule, selected, removed)
-    availability = _availability(study, rule, selected)
+    selected, static, _ = _scenario(study, rule, static_only=True)
+    options, _, _ = _transfers(study, rule, selected, static)
+    availability = _availability(study, rule, selected, static)
     prefix = {h: _prefix(rows, availability[END]) for h, rows in options.items()}
     first, _, budget = rule.limits
     metrics = ("lost", "lost_including_unknown", "rerouted", *STAGES)
