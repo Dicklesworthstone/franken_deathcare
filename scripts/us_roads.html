@@ -68,6 +68,7 @@ width:100%;border:0;text-align:right;padding:3px 5px;font-size:.78rem;font-weigh
 #roadTests .rd-yes{background:#d7eee0;color:#0c513d}
 #roadTests .rd-no{background:#fcebdd;color:#863b18}
 #roadLab #roadTests button{font:inherit;color:inherit;background:transparent;border:0;padding:3px 0;text-decoration:underline}
+#roadTests .rd-backup,#roadTests .rd-single{display:block;font-size:.75rem}
 #roadLab :is(#roadPairOutput,#roadEntrySummary) button{display:inline-block;width:auto;background:white;border:1px solid #adc5bb;
 padding:5px 8px;margin:0 5px 5px 0;text-align:left;min-height:34px}
 #roadLab :is(#roadPairOutput,#roadEntrySummary) button:hover{background:#d5e9de}
@@ -229,7 +230,8 @@ const roadLab=(()=>{
     $("roadPair").ontoggle=compareInventories;
     $("roadExit").onclick=()=>$("roadLab").close();
     $("roadLab").onclose=()=>{
-      revision++;cache={};model=null;examples=[];picked=null;comparisonMap=null;
+      if($("roadLab").open)return;
+      revision++;pairRevision++;cache={};model=null;examples=[];picked=null;comparisonMap=null;
       $("roadMap").onclick=null;$("roadCenters").onclick=null;
       for(const id of ["roadDetail","roadRanks","roadLegend","roadLoss","roadCurve","roadPairOutput","roadEntrySummary"])$(id).replaceChildren();
     };
@@ -285,6 +287,13 @@ const roadLab=(()=>{
     for(const [k,...pair] of streetDelta)streetTight[links[k][0]]=pair;
     return [[wide,tight],[streetWide,streetTight]];
   }
+  async function inventory(role,level,changes){
+    const block=data.roads[role][level];
+    const [wide,delta,streets,streetDelta,direct,links]=await Promise.all([
+      unpack(block.nearest),unpack(block.tight),unpack(block.streets.nearest),unpack(block.streets.tight),
+      unpack(block.direct||data.access[level][role]),changes]);
+    return {options:variants(wide,delta,streets,streetDelta,links),direct};
+  }
   async function refresh(j=null){
     const ticket=++revision;
     $("roadBody").hidden=true;$("roadStatus").textContent="Opening local road evidence…";
@@ -292,20 +301,22 @@ const roadLab=(()=>{
     const area=$("roadArea").value, limit=+$("roadMiles").value*data.meta.mile_metres;
     const entry=Number($("roadEntry").value==="no-service");
     try{
-      const block=data.roads[role][level],access=data.access[level];
-      if(cache.role!==role||cache.level!==level||cache.entry!==entry){
-        cache={role,level,entry,base:unpack(block.nearest),delta:unpack(block.tight),
-          street:unpack(block.streets.nearest),streetDelta:unpack(block.streets.tight),
-          changes:unpack(data.roads.connections.streets[level]),traces:unpack((entry?block.streets:block).examples),
-          points:unpack(access.points),direct:unpack(block.direct||access[role]),
-          origins:unpack(data.roads.connections[level]),markers:cache.markers||unpack(data.roads.connections.markers)};
+      // Keep at most the open pair of inventories. Changes to the radius,
+      // area, approach or year reuse their decoded national distance tables.
+      const block=data.roads[role][level],links=data.roads.connections;
+      if(cache.level!==level){
+        cache={level,changes:unpack(links.streets[level]),points:unpack(data.access[level].points),
+          origins:unpack(links[level]),markers:cache.markers||unpack(links.markers)};
       }
-      const [nearest,delta,traces,points,direct,original,markers,street,streetDelta,changes,counts]=await Promise.all(
-        [cache.base,cache.delta,cache.traces,cache.points,cache.direct,cache.origins,cache.markers,
-         cache.street,cache.streetDelta,cache.changes,
-         unpack(data.roads[role].components[cap])]);
+      if(cache.role!==role){
+        cache.role=role;cache.main=inventory(role,level,cache.changes);
+        cache.traces=[];cache.counts={};cache.peer=null;
+      }
+      cache.traces[entry]??=unpack((entry?block.streets:block).examples);
+      cache.counts[cap]??=unpack(data.roads[role].components[cap]);
+      const [{options,direct},traces,points,original,markers,changes,counts]=await Promise.all(
+        [cache.main,cache.traces[entry],cache.points,cache.origins,cache.markers,cache.changes,cache.counts[cap]]);
       if(ticket!==revision)return;
-      const options=variants(nearest,delta,street,streetDelta,changes);
       const approaches=[original,original.slice()];
       for(const [i,link] of changes)approaches[1][i]=link;
       const [base,tight]=options[entry],origins=approaches[entry],capIndex=Number(cap===250);
@@ -373,7 +384,7 @@ const roadLab=(()=>{
       if(!n||groups[0]+groups[1]+uncertain!==air||groups.reduce((x,y)=>x+y,0)!==n)throw Error("unbalanced");
       if(ticket!==revision)return;
       if(groups[0]!==test.both+(entry?test.gain:test.loss))throw Error("entry coverage mismatch");
-      model={role,level,area,cap,entry,changes,options,limit,rows,districts,sites,groups,n,air,changed,uncertain,exposed,cross,curve,extra,traces,markers,components};
+      model={role,level,area,cap,entry,options,limit,rows,districts,sites,groups,n,air,changed,uncertain,exposed,cross,curve,extra,traces,markers,components};
       examples=samples.sort((a,b)=>(b.r[1]-b.a[1])*b.p[1]-(a.r[1]-a.a[1])*a.p[1]);
       $("roadBody").hidden=false;
       $("roadExample").disabled=!examples.length;
@@ -426,23 +437,21 @@ const roadLab=(()=>{
     if(!m||$("roadBody").hidden)return;
     if(m.pair){
       m.pair=null;
-      if(comparisonMap==="pair"||comparisonMap==="tests"){comparisonMap=null;highlight=null;draw(picked)}
+      if(comparisonMap&&comparisonMap!=="entry"){comparisonMap=null;highlight=null;draw(picked)}
       else if(picked)detail(picked);
     }
-    if(!role||!$("roadPair").open)return;
+    if(!role||!$("roadPair").open){cache.peer=null;return}
     const otherName=other.selectedOptions[0].text;
     const names=[$("roadRole").selectedOptions[0].text,otherName].map(s=>s.split(" · ").at(-1));
     output.textContent="Comparing the same centers…";
     try{
-      const block=data.roads[role][m.level];
-      const [base,delta,street,streetDelta,air]=await Promise.all([unpack(block.nearest),unpack(block.tight),
-        unpack(block.streets.nearest),unpack(block.streets.tight),
-        unpack(block.direct||data.access[m.level][role])]);
+      if(cache.peer?.role!==role)cache.peer={role,table:inventory(role,m.level,cache.changes)};
+      const {options:second,direct:air}=await cache.peer.table;
       if(ticket!==pairRevision||m!==model||$("roadBody").hidden)return;
-      const second=variants(base,delta,street,streetDelta,m.changes);
       const routes=second[m.entry][Number(m.cap===250)];
-      const tests=new Uint8Array(base.length),categories=[0,0,0,0];
-      let byInventory=0,byEntry=0,byCap=0;
+      const tests=new Uint8Array(routes.length),categories=[0,0,0,0];
+      const backups=new Uint8Array(routes.length),backed=[0,0,0,0];
+      let byInventory=0,byEntry=0,byCap=0,sameSole=0;
       const direct=[0,0,0,0],road=[0,0,0,0],gap=[0,0,0,0],example=[];
       let newDifference=0,resolved=0;
       for(const row of m.rows){
@@ -459,6 +468,17 @@ const roadLab=(()=>{
         const unresolved=((d&1)&&missing(m.options))||((d&2)&&missing(second));
         const key=passes===8?3:passes?2:unresolved?1:0;
         tests[row.i]=key;categories[key]+=n;
+        if(passes===8){
+          let count=0,same=true;
+          for(const inventory of [m.options,second])for(const entry of inventory)for(const cap of entry){
+            const trip=cap[row.i];
+            if(trip[2]!==null&&trip[3]<=m.limit)count++;
+            if(trip[0]!==row.r[0])same=false;
+          }
+          backups[row.i]=count===8?3:count?2:1;
+          if(!count&&same)sameSole+=n;
+        }
+        backed[backups[row.i]]+=n;
         if(a0!==b0||a1!==b1)byInventory+=n;
         if(a0!==a1||b0!==b1)byEntry+=n;
         if(a0===1||a1===1||b0===1||b1===1)byCap+=n;
@@ -490,7 +510,11 @@ const roadLab=(()=>{
         el("p","Changing just the inventory can change coverage for "+fmt(byInventory)+" residents, "+
         "entry for "+fmt(byEntry)+" and the approach limit for "+fmt(byCap)+". These groups can overlap."),
         action("Map all eight tests",()=>mapComparison("tests")));
-      m.pair={routes,otherName,names,tests,second};
+      if(categories[3])output.append(el("p","Among residents in range under all eight tests, "+fmt(backed[3])+
+        " have a backup in every test, "+fmt(backed[2])+" in some and "+fmt(backed[1])+" in none. "+
+        fmt(sameSole)+" rely on the same sole marker throughout. Two IDs can represent one site."),
+        action("Map backups",()=>mapComparison("backups")));
+      m.pair={routes,otherName,names,tests,backups,second};
       if(picked)detail(picked);
     }catch{
       if(ticket===pairRevision&&m===model)output.textContent="Inventory comparison unavailable. Check the atlas pins.";
@@ -619,8 +643,9 @@ const roadLab=(()=>{
     }
     const weights=classes.map(()=>0);
     const pair=comparisonMap==="pair",entry=comparisonMap==="entry",tests=comparisonMap==="tests";
-    if(tests){
-      for(const p of positions)p[3]=m.pair.tests[p[2].i];
+    const backups=comparisonMap==="backups";
+    if(tests||backups){
+      for(const p of positions)p[3]=m.pair[comparisonMap][p[2].i];
     }else if(comparisonMap){
       for(const p of positions){
         const r=p[2],a=entry&&m.entry?r.otherTrip:r.r;
@@ -629,10 +654,12 @@ const roadLab=(()=>{
       }
     }
     for(const p of positions){p[0]=cx+p[0]*k;p[1]=cy+p[1]*k;weights[p[3]]+=p[2].p[1]}
-    const names=tests?["Too far","Nearby gap","Some pass","All eight"]:pair?["Neither",...m.pair.names.map(s=>s+" only"),"Both"]:
+    const names=backups?["Fewer than eight pass","Never","Sometimes","Always"]:
+      tests?["Too far","Nearby gap","Some pass","All eight"]:pair?["Neither",...m.pair.names.map(s=>s+" only"),"Both"]:
       entry?["Neither","Nearest local only","Skip service only","Both"]:hit?["Still in range","Lost","Already beyond"]:classes;
     const inks=tests?[colors[2],colors[4],colors[1],colors[0]]:comparisonMap?[colors[2],colors[1],colors[4],colors[0]]:colors;
-    const title=tests?"Across eight tests":pair?"Inventory comparison":entry?"Center entry rules":hit?"Centers using the removed marker":"Population centers";
+    const title=backups?"Backup in range across eight tests":tests?"Across eight tests":pair?"Inventory comparison":
+      entry?"Center entry rules":hit?"Centers using the removed marker":"Population centers";
     c.setAttribute("aria-label",comparisonMap?title+" by road. Use the legend to highlight centers with each outcome.":
       hit?"Road coverage at centers assigned to "+label(removed):
       "Population centers by road access. Use the outcome buttons or enter a GEOID to inspect a center.");
@@ -682,9 +709,9 @@ const roadLab=(()=>{
     const box=$("roadDetail"),m=model,r=row.r,a=row.a;
     $("roadCode").value=row.p[0];
     box.replaceChildren(el("strong",stateName(row.k)+" · "+fmt(row.p[1])+" residents · "+classes[row.cls]));
-    if(comparisonMap==="tests"){
+    if(comparisonMap==="tests"||comparisonMap==="backups"){
       const table=el("table"),head=table.createTHead().insertRow(),body=table.createTBody();
-      table.id="roadTests";let hits=0;
+      table.id="roadTests";let hits=0,backups=0;
       for(const title of ["Center entry · cap",...m.pair.names])head.append(el("th",title));
       for(const [e,name] of ["Nearest local","Skip service"].entries()){
         for(const [c,cap] of ["1 km","250 m"].entries()){
@@ -695,10 +722,17 @@ const roadLab=(()=>{
             const b=action((pass?"In · ":"Out · ")+mi(trip[1]),()=>profile(trip[0]));
             b.title=label(trip[0]);b.setAttribute("aria-label",b.textContent+" · "+b.title);
             cell.className=pass?"rd-yes":"rd-no";cell.append(b);hits+=Number(pass);
+            if(pass){
+              if(trip[2]!==null&&trip[3]<=m.limit){
+                const other=action("Backup · "+mi(trip[3]),()=>profile(trip[2]));
+                other.title=label(trip[2]);other.className="rd-backup";
+                other.setAttribute("aria-label",other.textContent+" · "+other.title);cell.append(other);backups++;
+              }else cell.append(el("small","Sole marker","rd-single"));
+            }
           }
         }
       }
-      table.createCaption().textContent=hits+" of 8 tests in range · Choose a trip to inspect the marker";
+      table.createCaption().textContent=hits+" of 8 tests in range · "+backups+" with a backup · Choose a trip to inspect the marker";
       box.append(table,el("p","These settings test sensitivity. They have no probability weights. The selected trip follows below.","rd-quiet"));
     }
     function choice(text,j,dist,cap=m.cap,approach=row.approach){

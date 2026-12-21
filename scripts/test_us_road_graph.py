@@ -285,6 +285,7 @@ def spatial():
 def _directed_edges(roads, lengths, snaps):
     """Independent, uncontracted graph. Split each touched segment in original ID order."""
     from collections import defaultdict
+    from itertools import pairwise
     import numpy as np
     from scipy.sparse import csr_matrix
     attachments = defaultdict(dict)
@@ -304,9 +305,9 @@ def _directed_edges(roads, lengths, snaps):
             stops.append(attachments[i].setdefault(d, vertex((i, d))))
     i = 0
     for size, mode in zip(roads["sizes"].tolist(), roads["flags"].tolist(), strict=True):
-        for j in range(i, i+size-1):
-            a = vertex(roads["refs"][j])
-            b = vertex(roads["refs"][j+1])
+        part = roads["refs"][i:i+size]
+        for j, (first, last) in enumerate(pairwise(part), start=i):
+            a, b = vertex(first), vertex(last)
             parts = [(0, a), *sorted(attachments.get(j, {}).items()), (lengths[j], b)]
             for (x, left), (y, right) in zip(parts, parts[1:]):
                 if mode & 1:
@@ -373,8 +374,10 @@ def _exhaustive_approaches(case, roads, coords, snaps):
     idx = np.flatnonzero(edges)
     lat = np.radians(roads["lat"]/1e7)
     lon = np.radians(roads["lon"]/1e7)
-    a, b = lat[idx], lon[idx]
-    end_lat, end_lon = lat[idx+1], lon[idx+1]
+    case.assertEqual(len(lat), len(lon))
+    case.assertTrue(np.all(idx < len(lat)-1))
+    a, b = lat[:-1][idx], lon[:-1][idx]
+    end_lat, end_lon = lat[1:][idx], lon[1:][idx]
     cos_a, sin_a = np.cos(a), np.sin(a)
 
     def arc(y, x, p, q):
@@ -672,7 +675,9 @@ def border(folder, pin, atlas, atlas_pin):
                         for cap in rr.model.CAPS:
                             expected = options(at, distances, role, cap)
                             row = pairs[entry, role, cap][i]
-                            observed = [(row[k], row[k+1]) for k in (0, 2) if row[k] is not None and row[k+1] <= limit]
+                            self.assertEqual(len(row), 4)
+                            observed = [(j, d) for j, d in zip(row[::2], row[1::2], strict=True)
+                                        if j is not None and d <= limit]
                             self.assertEqual(observed, expected, (p[0], entry, role, cap))
                             counts[entry, role, cap] += 1
                             if expected and catalog[expected[0][0]][2] != "DC":

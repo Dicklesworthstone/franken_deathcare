@@ -17,6 +17,7 @@ ROLES = ("ov_funeral", "ov_extended", "funeral_home", *paths.ENDS)
 FAMILIES = (ROLES[:3], ROLES[3:6], ROLES[6:])
 CAPS = (1000, 250)
 ENTRIES = ("nearest", "no-service")
+DIRECTIONS = {graph.FORWARD: "forward", graph.REVERSE: "reverse", graph.BOTH: "both"}
 METHOD = dict(schema=2, roles=list(ROLES), connectors_m=list(CAPS), direction="center to marker",
               sphere_metres=net.EARTH_METRES, connector="nearest eligible arc, then way ID then segment order",
               entry_test="Exclude service roads at the center only. Keep destination attachments and through travel.",
@@ -142,8 +143,9 @@ def _connector(row):
     if row is None:
         return None
     mm, way, kind, bits, group = row
-    return dict(metres=mm/1000, way=way, road_class=graph.KINDS[kind], component=group,
-                direction=("forward", "reverse", "both")[bits-1])
+    require(type(bits) is int and bits in DIRECTIONS and type(kind) is int and 0 <= kind < len(graph.LOCAL),
+            "invalid approach road")
+    return dict(metres=mm/1000, way=way, road_class=graph.LOCAL[kind], component=group, direction=DIRECTIONS[bits])
 
 
 def _marker(catalog, links, j, distance):
@@ -373,6 +375,7 @@ def _compare(origins, counties, left, right, other_direct, limit, excluded):
 
 
 CONSENSUS = ("none_distance", "none_gap", "some", "all")
+BACKUPS = ("backed_none", "backed_some", "backed_all")
 
 
 def _eight_tests(origins, counties, variants, other_direct, roles, limit):
@@ -383,7 +386,9 @@ def _eight_tests(origins, counties, variants, other_direct, roles, limit):
     """
     settings = [dict(role=role, cap=cap, entry=entry, within=0)
                 for role in roles for cap in CAPS for entry in ENTRIES]
-    fields = (*CONSENSUS, "by_inventory", "by_cap", "by_entry")
+    # Hold inventory and entry fixed in each (1 km, 250 m) pair.
+    limits = ((0, 2), (1, 3), (4, 6), (5, 7))
+    fields = (*CONSENSUS, "by_inventory", "by_cap", "by_entry", *BACKUPS, "same_sole")
     areas = {k: dict.fromkeys(fields, 0) for k in counties}
     histogram = [0]*9
     require(len(variants) == len(settings) == 8, "incomplete road sensitivity")
@@ -394,7 +399,7 @@ def _eight_tests(origins, counties, variants, other_direct, roles, limit):
         row, n = areas[county], p[1]
         fits = [r[1] is not None and r[1] <= limit for r in routes]
         require((not any(fits[:4]) or left[1] <= limit) and (not any(fits[4:]) or right[1] <= limit)
-                and all(not fits[i+2] or fits[i] for i in (0, 1, 4, 5)), "inconsistent road sensitivity")
+                and all(not fits[tight] or fits[wide] for wide, tight in limits), "inconsistent road sensitivity")
         count = sum(fits)
         histogram[count] += n
         for setting, hit in zip(settings, fits, strict=True):
@@ -402,6 +407,19 @@ def _eight_tests(origins, counties, variants, other_direct, roles, limit):
                 setting["within"] += n
         if count == 8:
             row["all"] += n
+            # Compare redundancy only where all eight intact networks cover
+            # this center. Distinct IDs are the units of a single loss.
+            backups = [r[3] is not None and r[3] <= limit for r in routes]
+            require(all(not backups[tight] or backups[wide] for wide, tight in limits),
+                    "tighter approach created a backup")
+            if all(backups):
+                row["backed_all"] += n
+            elif any(backups):
+                row["backed_some"] += n
+            else:
+                row["backed_none"] += n
+                if len({r[0] for r in routes}) == 1:
+                    row["same_sole"] += n
         elif count:
             row["some"] += n
             if fits[:4] != fits[4:]:
@@ -418,6 +436,8 @@ def _eight_tests(origins, counties, variants, other_direct, roles, limit):
     require(sum(histogram) == sum(r["residents"] for r in counties.values())
             and histogram[0] == totals["none_gap"]+totals["none_distance"] and histogram[8] == totals["all"]
             and sum(histogram[1:8]) == totals["some"]
+            and sum(totals[k] for k in BACKUPS) == totals["all"]
+            and totals["same_sole"] <= totals["backed_none"]
             and sum(i*n for i, n in enumerate(histogram)) == sum(s["within"] for s in settings),
             "unbalanced road sensitivity")
     return dict(scenarios=settings, totals=totals, residents_by_tests_passed=histogram, counties=areas)
@@ -535,7 +555,8 @@ def analyze(data, rule, remove=None, origin=None, *, compare_role=None):
             if excluded is not None:
                 comparison["origin"]["after"] = marker(pair, 2 if pair[0] == excluded else 0)
             tests["origin"] = [dict(role=s["role"], cap=s["cap"], entry=s["entry"], road=marker(rows[i]),
-                                    within=rows[i][1] is not None and rows[i][1] <= rule.metres)
+                                    backup=marker(rows[i], 2), within=rows[i][1] is not None and rows[i][1] <= rule.metres,
+                                    backed=rows[i][3] is not None and rows[i][3] <= rule.metres)
                                for s, rows in zip(tests["scenarios"], variants, strict=True)]
     sweep = {str(m): sum(n for d, n in distances.items() if d <= m*net.MILE_METRES) for m in SWEEP}
     return dict(settings=vars(rule), remove=remove, totals=totals, counties=counties, exposure=exposure,
@@ -562,7 +583,7 @@ def _validate_links(rows, groups):
         if row is not None:
             gap, way, road_class, direction, group = row
             require(all(type(k) is int for k in row) and 0 <= gap <= CAPS[0]*1000 and way > 0
-                    and 0 <= road_class < len(graph.LOCAL) and direction in (1, 2, 3) and 0 <= group < groups,
+                    and 0 <= road_class < len(graph.LOCAL) and direction in DIRECTIONS and 0 <= group < groups,
                     "invalid road attachment")
 
 
@@ -667,22 +688,28 @@ def build(root, mapping, places, output, evidence):
 def _main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    create = commands.add_parser("build")
+    create = commands.add_parser("build", help="assemble a fresh external atlas from pinned inputs")
     for name in ("root", "mapping", "map_pin", "places", "places_pin", "directory"):
         create.add_argument(name, type=str if name.endswith("_pin") else Path)
     create.add_argument("--evidence", nargs=2, metavar=("ROAD_PROJECTION", "SHA256"), required=True)
-    run = commands.add_parser("analyze")
-    run.add_argument("directory", type=Path)
-    run.add_argument("pin")
-    run.add_argument("role", choices=ROLES, nargs="?", default=ROLES[0])
-    run.add_argument("--compare-role", choices=ROLES, help="compare another inventory for the same service")
-    run.add_argument("--level", choices=lab.LEVELS, default="BG")
-    run.add_argument("--area", default="US")
-    run.add_argument("--miles", type=float, default=10)
+    run = commands.add_parser("analyze", help="compare direct and road reach offline",
+                              description="Compare one-way trips from Census centers to a single service. "
+                                          "Distances include both approaches. Missing paths stay unresolved.",
+                              formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+                              epilog="Returns one JSON object with resident counts and county results. "
+                                     "See scripts/US_ATLAS.md for the current pins, examples and limitations.")
+    run.add_argument("directory", type=Path, help="directory containing both atlas files")
+    run.add_argument("pin", help="expected SHA-256 of index.json from the field guide")
+    run.add_argument("role", choices=ROLES, nargs="?", default=ROLES[0], help="destination inventory")
+    run.add_argument("--compare-role", choices=ROLES, help="pair another inventory of the same service and test "
+                                                          "eight combinations of inventory, center entry and cap")
+    run.add_argument("--level", choices=lab.LEVELS, default="BG", help="block groups or tracts")
+    run.add_argument("--area", default="US", help="US, state abbreviation or current five-digit county FIPS")
+    run.add_argument("--miles", type=float, default=10, help="inclusive total trip limit, greater than zero through 500")
     run.add_argument("--cap", type=int, choices=CAPS, default=CAPS[0], help="metres per approach")
     run.add_argument("--entry", choices=ENTRIES, default=ENTRIES[0],
                      help="include or exclude service roads at the population center only")
-    run.add_argument("--year", type=int, choices=demo.YEARS, default=demo.YEARS[-1])
+    run.add_argument("--year", type=int, choices=demo.YEARS, default=demo.YEARS[-1], help="resident death weights only")
     run.add_argument("--remove", help="test losing one observation ID")
     run.add_argument("--origin", help="inspect one populated Census GEOID in scope")
     args = parser.parse_args()

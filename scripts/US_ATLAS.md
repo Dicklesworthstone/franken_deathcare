@@ -445,6 +445,8 @@ To verify an installed edition without rebuilding, use the guide's pinned `index
 5. Choose **Single losses** to remove one listing. The map isolates its assigned centers and distinguishes those that retain coverage, lose coverage or already exceeded the limit. The intact totals remain visible. **Restore** reverses the loss. Changing a setting restores the intact network. A removal represents a missing marker. The roads stay open.
 6. Under **What if centers skip service roads?**, choose **Map entry rules**. Highlight either group with coverage under one rule alone. Select a point to see both trips and the two approach distances. Change **Center entry** to **Skip service** to recalculate the whole view with that rule, including alternative destinations, losses and death weights.
 7. Choose **Compare a second inventory** and select another source for the same service. **Map inventories** shows who is within the road limit under each source, both or neither. The four rows in the table compare the same residents by direct distance and by road. Either comparison map restores an intact network. The cards above the map still summarize the selected main inventory and entry rule.
+8. Choose **Map all eight tests**. Select **Some pass** to find a place where a single assumption changes the answer. The four rows below the map pair each center entry rule with both approach limits. The two columns use the selected inventories. Choose a trip in a cell to inspect its destination. **All eight** means a trip fits under every combination, even if they lead to different markers.
+9. Choose **Map backups** to see where a second marker is also in reach. **Always**, **Sometimes** and **Never** divide only the residents who have a trip in all eight tests. Everyone else stays visible under **Fewer than eight pass**. Each cell with a trip in range shows the distance to an in-range backup or identifies a sole marker. Choose a backup to inspect its record.
 
 The selected GEOID follows you across inventories, distance limits and approach settings as long as it remains in scope. Switching to tracts changes the set of centers. A profile's loss button names the inventory it will use. It keeps your selected inventory if the listing qualifies and opens a national view with the current distance, resolution, approach and year settings.
 
@@ -472,7 +474,30 @@ The table uses the same 238,437 block group centers, 331,449,281 residents and n
 
 For screened Places funeral listings, **56,335,155** residents change nearest listing when switching from direct to road distance. Of these, 51,138,617 have a road trip within ten miles. Among 21,740,862 residents with only one listing in road range, **11,094,979** appear to have a backup under direct distance.
 
+The gap between straight-line and road coverage is **18,892,541** residents. Only 8,980,322 have a measured trip past the limit. For the other 9,912,219 the model cannot resolve a trip from a center with a marker in direct range. If we hold every measured trip fixed and give **every** unresolved nearby center a qualifying trip, the total reaches 312,617,919. That calculation isolates missing paths. It says nothing about closures, duplicate records or unobserved entrances.
+
 The 250 m approach limit removes 18,450,584 residents from the original 302,705,700 in road range. Most of that difference comes from the center approach (18,414,486). A further 36,098 lose every option within range because of the destination approach. Another 58,152 stay in range but change their assignment. These counts test the placement of representative centers and map markers.
+
+### Does the road at the center matter?
+
+The closest road to an abstract population center can be an alley on the wrong side of a block or a short road on a disconnected property. **Skip service** tests another interpretation of that center. It changes only the origin approach. It keeps the same roads for travel and the same approach at each destination. Both rules can make mistakes.
+
+The four count columns below partition all residents for screened Places funeral listings at ten miles. Read across a row to compare rules for exactly the same centers. Moving between block groups and tracts changes the centers themselves.
+
+| Centers | Approach limit | In range under both | Nearest local only | Skip service only | Neither |
+|---|---:|---:|---:|---:|---:|
+| Block groups | 1 km | 302,295,293 | 410,407 | 5,438,062 | 23,305,519 |
+| Block groups | 250 m | 280,674,984 | 3,580,132 | 3,760,454 | 43,433,711 |
+| Tracts | 1 km | 303,109,670 | 489,563 | 5,326,263 | 22,523,785 |
+| Tracts | 250 m | 278,730,340 | 3,827,905 | 3,566,772 | 45,324,264 |
+
+With block groups and 1 km approaches, **5,354,622** of the 5,438,062 gains come from previously unresolved centers. Another 83,440 had a measured trip that was too long. In the other direction, 366,140 of the 410,407 losses become unresolved and 44,267 acquire a longer trip outside the limit. Among residents in range under both rules, **1,455,303** change nearest listing. These are changes in the evidence available to the model.
+
+At 250 m the national coverage difference shrinks to **180,322** residents, even though **7,340,586** switch sides. The net effect reverses for tracts. An approach rule that raises a national total can still lose coverage at particular centers.
+
+- In **Washington, DC**, 13 of the 15 block groups with no default path gain one within ten miles under **Skip service**, representing 15,915 residents. Another 12,291 residents keep a nearby trip but change listing. Inspect `110010056022` for the one-way example above.
+- In **Etowah County, AL**, `010550106023` represents 1,007 residents. The same listing, Glencoe-Hokes Bluff Funeral Home, is 16,044 m away by way of a service road and 16,263 m by way of a residential road. This small change crosses the ten-mile limit.
+- In **Mobile County, AL**, `010970037111` has an approach of 167.210 m and a trip of 4,371 m to Cottage Hill Memorial Funeral Home. The alternative approach reaches a residential road 183.690 m away on a separate network. The model can no longer establish a trip for these 1,549 residents.
 
 ### Where the cemetery inventories disagree
 
@@ -486,6 +511,17 @@ Set **Cemetery · OSM**, one mile, nearest local and 1 km approaches. Compare wi
 | Both | 57,055,304 | 3,741,866 | 5,471,994 | 48,599,723 |
 
 Only one inventory gives an in-range trip for **22,419,715** residents. OSM alone accounts for 9,333,751 and USGS alone for 13,085,964. For 45,193 of those residents the other inventory has no resolved trip. For the rest its shortest trip exceeds one mile. The largest disagreements by resident count occur in Los Angeles County, CA, Queens County, NY and Maricopa County, AZ. Even when both sources cover a center they can point to different sites. A historical marker says nothing about space for a new burial.
+
+### Read all eight tests together
+
+Keep the same two cemetery inventories and one-mile limit. Each center now has eight answers, one for each combination of inventory, entry rule and approach limit. Each resident counts once in the legend. The number of tests passed measures sensitivity to these choices. The tests share inputs and have no probability weights.
+
+- **Too far** means no combination fits and distance rules them all out. For each inventory either the nearest direct marker is already too far away or both entry rules yield trips over the limit with 1 km approaches. Tightening the approaches to 250 m cannot restore coverage.
+- **Nearby gap** means no combination fits, but at least one inventory has a direct marker in range and an unresolved 1 km approach or path under at least one entry rule. A missing trip does not establish how far someone would have to travel.
+- **Some pass** includes one to seven successes. The text beside the inventory comparison reports how many residents switch between a trip in range and no confirmed trip in range when just one setting changes. For each switch the other two settings stay fixed. A resident can appear under several settings.
+- **All eight** requires an in-range trip even at 250 m under either inventory and either entry rule. Check the individual choices before inferring that the same site matters in every case.
+
+For centers in the last group, a backup in every test means the model can lose any one marker and still find a trip in range under each setting. A center can also have exactly one option in every test, yet depend on different markers. The common sole marker count requires the **same observation ID** in all eight. It can be positive when comparing two screens of the same inventory. It must be zero for OSM versus USGS because the IDs belong to separate systems. This test cannot identify an unobserved common owner, shared building or duplicate record.
 
 ### What the six outcomes mean
 
@@ -526,9 +562,12 @@ Use the pinned `current` and `index` above. These queries need only the Python s
 python3 -IB scripts/us_roads.py analyze "$current" "$index"
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --origin 350539781001
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --area DC --origin 110010056022 --entry no-service
+python3 -IB scripts/us_roads.py analyze "$current" "$index" --area 01055 --origin 010550106023
+python3 -IB scripts/us_roads.py analyze "$current" "$index" --area 01097 --origin 010970037111
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --compare-role ov_extended \
   --remove ov:0b0db69b-b8e5-4577-b8e0-d7ba8cc13e8d
-python3 -IB scripts/us_roads.py analyze "$current" "$index" cemetery --compare-role usgs_cemetery --miles 1
+python3 -IB scripts/us_roads.py analyze "$current" "$index" cemetery --compare-role usgs_cemetery --miles 1 \
+  --origin 110010056022
 python3 -IB scripts/us_roads.py analyze "$current" "$index" ov_funeral --area DC --miles 1 --cap 250
 python3 -IB scripts/us_roads.py analyze "$current" "$index" cemetery --level TR --area CT --year 2021
 python3 -IB scripts/us_roads.py analyze "$current" "$index" usgs_cemetery --area 12087 --miles 5
@@ -542,6 +581,8 @@ python3 -IB scripts/us_roads.py analyze "$current" "$index" usgs_cemetery --area
 - `--entry nearest` uses the closest eligible local road. `--entry no-service` excludes service roads **only at the population center**. Both include eligible service roads for travel and destination approaches. Each selects the closest eligible segment before testing connectivity. `origin.other_entry` reports the other rule at the same center. The atlas never picks the better of the two rules for a particular center.
 - `entry_comparison.transitions` counts residents by the six outcomes, with nearest local on rows and skip service on columns. The order stays fixed when you switch the main rule. The totals and county rows partition residents into `nearest_only`, `street_only`, `both` and `neither`. `from_gap` and `to_gap` isolate changes in coverage involving an unresolved path. `changed_within` counts destination switches among residents in range under both. The `lost_*` counts compare the effects of the same removal on the two networks.
 - `--compare-role` selects a second funeral, cremation or cemetery inventory in the same family. `comparison.direct_to_road` counts residents by direct coverage on rows and road coverage on columns. Both axes use `neither`, `left_only`, `right_only` and `both`. Left means your main inventory. A gap does not count as a trip. See `left_only_missing_right` and `right_only_missing_left` for the share of one-sided coverage with no resolved path on the other side. `same_first` and `same_sole` compare IDs among residents in range under both inventories. A removal must be eligible on the left and has no effect on the right if the right excludes it. The paired loss counts compare each inventory with its own intact network.
+- `comparison.eight_tests` always uses the intact networks. Read `scenarios` for the settings and covered population in each run, `residents_by_tests_passed` for the counts from zero through eight and `origin` for one center's eight trips. In `totals` and `counties`, the four legend groups are `none_distance`, `none_gap`, `some` and `all`. The overlapping counts `by_inventory`, `by_entry` and `by_cap` each require at least one change in coverage when that setting alone changes.
+- Within `all`, `backed_none`, `backed_some` and `backed_all` partition residents by the presence of an in-range second ID. `same_sole` is a subset of `backed_none`. Each origin result gives the second trip in `backup` when one exists, even beyond the limit. Check `backed` for whether it fits.
 
 ### Road evidence and assumptions
 
@@ -557,14 +598,14 @@ The pinned projection has 242 files of road data totaling 4,184,497,972 bytes. O
 
 The surviving segments span **9,273,814 km** when counted once per mapped segment, regardless of direction. The road policy allows approaches to 209,943,293 segments and excludes 8,376,689 from approaches. An independent haversine calculation found 22 segments with coincident ends, including 21 in the first group. The model excludes them from the attachment search, leaving **209,943,272** candidate segments. Each still carries its original connectivity. The analysis checks 737,107 locations, comprising 238,437 block groups, 83,848 tracts and 414,822 distinct destination records across overlapping inventories.
 
-The routing graph has **36,899,128 vertices and 88,049,419 directed arcs** after adding the attachment points and contracting intermediate shape nodes. Ignoring direction, 11,305 separate connected components contain at least one center or destination. The largest has 35,177,219 vertices. A center and a marker in that component still need a directed path and two admissible approaches.
+The routing graph has **36,941,939 vertices and 88,130,318 directed arcs** after adding the attachment points and contracting intermediate shape nodes. Ignoring direction, 11,740 separate connected components contain at least one center or destination under either entry rule. The largest has 35,219,445 vertices. A center and a marker in that component still need a directed path and two admissible approaches.
 
 | Approach cap | Block groups without an approach | Residents there | Tracts without an approach | Residents there | Attached destination records |
 |---|---:|---:|---:|---:|---:|
 | 1,000 m | 1,671 | 1,839,680 | 843 | 2,374,095 | 412,029 |
 | 250 m | 21,832 | 27,538,920 | 8,882 | 31,008,078 | 384,660 |
 
-The two center resolutions each cover the same national population. Do not add their counts. At 1 km, 162,740 block groups attach to a residential road and 38,829 to a service road. These classifications come from the nearest selected map segments. They say nothing about the road a particular resident actually uses.
+The two center resolutions each cover the same national population. Do not add their counts. With the nearest local rule and 1 km approaches, 162,740 block groups attach to a residential road. Another 38,829 block groups and 14,389 tracts attach to a service road. The alternative rule repeats the search at these 53,218 locations. These classifications come from the nearest selected map segments. They say nothing about the road a particular resident actually uses.
 
 - Eligible local classes are residential, unclassified, living street, tertiary, secondary, primary and service. Service includes only unspecified service roads and alleys. Motorways, trunks and motorway through tertiary links carry trips but cannot accept an approach. Sections tagged as motor roads or expressways also exclude approaches. Paths, tracks, driveways, parking aisles, ferries and areas are excluded.
 - The screen checks [access tags](https://wiki.openstreetmap.org/wiki/Key:access) from motorcar through motor vehicle, vehicle and general access. Within each type, a directional value takes precedence. An explicit value must be yes, permissive, designated, official or public. The model omits conditional restrictions, impassable surfaces, fords and inactive or construction ways. At blocked nodes it omits both adjacent segments. It never joins the surviving ends across the cut.
@@ -621,7 +662,11 @@ python3 -IB -Werror scripts/test_us_roads.py --verify "$current" "$index" --chro
 
 The graph replay reads every shard and checks its SHA-256, byte layout, ordering, coordinates, allowed directions and aggregate counts. The graph manifest SHA-256 is `b6051a9df95c45c3e25f02ad185f31f280cfb1fe814cbc9e8f60d3721867d88d` in [us_road_graph.CAPTURE](us_road_graph.py). The projection binds the exact catalog, population centers, map provenance, inventory order and direct distances. The atlas builder checks every destination, component, road backup and stricter-cap change before embedding it. A listing retained under a stricter cap must keep its place relative to other retained listings.
 
-The offline `--border` audit checks the **national** graph at all 562 DC block groups. It includes nearby roads and listings beyond the District boundary. For any trip within 10 miles, the whole path must lie within that distance of its origin, up to rounding. The audit widens the search to over 22 km, covers approaches and includes long road segments crossing the area. It splits the original polylines at attachments and uses a separate forward SciPy search without contracting shape nodes. It compares both destination IDs and distances within 10 miles for all nine inventories at two approach limits. This checks routing on the projected data. It cannot establish that the roads or listings reflect conditions on the ground.
+The offline `--border` audit checks the **national** graph at all 562 DC block groups. It includes nearby roads and listings beyond the District boundary. For any trip within 10 miles, the whole path must lie within that distance of its origin, up to rounding. The audit widens the search to over 22 km, covers approaches and includes long road segments crossing the area. It splits the original polylines at attachments and uses a separate forward SciPy search without contracting shape nodes. It compares both destination IDs and distances within 10 miles for all nine inventories, two approach limits and both entry rules. That gives 20,232 comparisons, including centers with no qualifying route.
+
+The same audit checks **23,204,520** possible first and second choices nationwide across both geographic resolutions, both entry rules, both limits and nine inventories. It preserves missing choices and compares each known distance with the direct distance to the **returned** marker. It also checks that widening a nested inventory cannot increase either ranked distance and that each example shape agrees with its approaches, road class lengths and total. An independent shortest-path calculation covers the DC comparison. The national checks are consistency tests. Neither can establish that the roads or listings reflect conditions on the ground.
+
+Read `target/test-logs/us-road-graph.jsonl` for the shard replay, `target/test-logs/us-road-border.jsonl` for the route audit and `target/test-logs/us-roads-verify.jsonl` for the installed atlas checks. The last command above runs the CLI and offline Chrome against the installed page, including single losses, comparisons in both directions and the eight-test maps.
 
 To repeat the expensive derivation, use the same environment as the rebuild below with Numba 0.68.1 and llvmlite 0.50.0. The raw capture reads the dated US PBF into RAM. The distance engine loads the projected road arrays, contracts the graph and runs nine searches with two approach limits each. Keep the run on a large-memory machine. The final page does not retain the full graph.
 
