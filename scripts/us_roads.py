@@ -682,6 +682,13 @@ def _cemetery_edges(areas, catalog):
     return sorted(edges)
 
 
+def _verify_cemetery_edges(edges):
+    """Bind the number, order and evidence flags of the OSM to USGS links."""
+    require(len(edges) == CEMETERY_LINKS["pairs"]
+            and compare_digest(site.digest(site.encoded(edges)), CEMETERY_LINKS["sha256"]),
+            "cemetery link evidence changed")
+
+
 def _attach(data, folder, pin):
     index, roads = _read_projection(folder, pin, data)
     data["roads"] = roads
@@ -723,8 +730,7 @@ def _attach(data, folder, pin):
     provenance["roads"] = dict(index, index_sha256=pin)
     provenance["uses"]["roads"] = ["routing", "geometry", "sensitivity", "rendering"]
     edges = _cemetery_edges(data["areas"], catalog)
-    require(len(edges) == CEMETERY_LINKS["pairs"] and site.digest(site.encoded(edges)) == CEMETERY_LINKS["sha256"],
-            "cemetery link evidence changed")
+    _verify_cemetery_edges(edges)
     data["road_links"] = net._pack(edges)
     provenance["road_links"] = CEMETERY_LINKS
     return (HERE/"us_roads.html").read_bytes()
@@ -748,9 +754,9 @@ def _read(folder, pin):
             and info["rights"] == graph.osm.RIGHTS and info["graph_source"] == graph._source()
             and info["binding"] == binding(data), "wrong road edition")
     _verify_attachments(info, data.get("roads", {}))
-    require(data["meta"]["provenance"].get("road_links") == CEMETERY_LINKS and
-            site.digest(site.encoded(net._unpack(data["road_links"]))) == CEMETERY_LINKS["sha256"],
+    require(data["meta"]["provenance"].get("road_links") == CEMETERY_LINKS,
             "wrong cemetery link evidence")
+    _verify_cemetery_edges(net._unpack(data["road_links"]))
     return data
 
 

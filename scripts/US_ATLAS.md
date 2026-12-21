@@ -2,7 +2,7 @@
 
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **US · Facility networks** with **Service paths**, **Workforce** and **Winter lab**. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **US · Facility networks** with **Road access**, **Service paths**, **Workforce** and **Winter lab**. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -10,17 +10,17 @@ The owner-only derivative includes © [OpenStreetMap contributors](https://www.o
 
 ### Verify before using
 
-Run from the repository root. These pins identify the Service paths edition with BLS employment histories from 2019 through 2025, 2025 NOAA daily observations, Overture Places 2026-12-16.0, a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
+Run from the repository root. These pins identify the Road access edition with the 2026-12-19 US map and road graph, Overture Places 2026-12-16.0, 2020 population centers, Census Vintage 2025 histories, BLS employment histories from 2019 through 2025 and 2025 NOAA daily observations. A mismatch means stop and check the drive and edition before relying on the view.
 
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=ad76889cbe3e1367d58ddcddca2c080a122c0e1792868adcb5ae9f1840188a33
-html=a0280e04ba4e38b874207ec65dfaa0c338a575da1db08c8ab5d315acd038c8cc
+index=c5335b5e3a3e844adf450dd8fce08397c9b999c037561c39e6cc4b3e4c6820c7
+html=4620fafd3ead10835034a40fbb3b668d2b5fe4e76dbbca94134144cd80c68d3e
 printf '%s  %s\n' "$index" "$current/index.json" "$html" "$current/index.html" | shasum -a 256 -c -
 ```
 
-Only `CURRENT` is authoritative. Old links to `field-atlas`, `national-atlas` or district builds are obsolete. Superseded browsers, previews and replay outputs are preserved under `run-20261220082150/Archive/` in separate government and ODbL directories. The specialized credential, licensing and historical VA readers remain beside their original evidence. They answer narrower questions. They do not select a national edition.
+The same folder contains three previews. `preview.png` shows the national map, `trip.png` traces the Socorro detour and `loss.png` shows the Dallas cemetery loss. Old links to `field-atlas`, `national-atlas` or district builds are obsolete. Superseded browsers, previews and replay outputs are preserved under `run-20261220082150/Archive/` in separate government and ODbL directories. The public cemetery explorer in `us-sites-20261220T080511Z/` is part of a checksummed source capture. Keep it there alongside its records. Like the credential, licensing and historical VA readers, it answers narrower source questions.
 
 ## Ways to investigate
 
@@ -28,7 +28,7 @@ Only `CURRENT` is authoritative. Old links to `field-atlas`, `national-atlas` or
 2. **Test a missing marker.** In Access lab select Funeral home · OSM, United States, Block group, Any state and 10 miles. Remove the first ranked marker and inspect the alternative profiles. The origin map narrows to affected centers. Use **Restore marker** to return to the intact network. The same experiment is available from an eligible marker’s profile. Opening it from a profile resets the origin scope to national and permits state crossings.
 3. **Check a disagreement.** Choose Cemetery · OSM, a one-mile radius and block groups. Switch to Cemetery · USGS. Both inventories cover centers representing 114,868,887 residents within a mile. OpenStreetMap alone covers 15,421,530 and USGS alone covers 18,865,352. Neither covers 182,293,512. Those are population weights at centers. Both inventories can satisfy the radius with different cemeteries. Shared GNIS identifiers also mean the inventories can have common source history.
 4. **Find gaps worth investigating.** In **County trends** choose **National view**, then **Employer with no mapped home**. Select Marion County, FL from the ranking. Try **Share age 85+** or **Death change since 2021**. Select **View local records** to inspect the underlying evidence. A record with a county assignment links back through **Explore county history**.
-5. **Test the assumptions.** Repeat the funeral-home removal and expand **See bounds**. Switch years, then change from block groups to tracts. The year changes the weights only. The markers, distances and 2020 origin populations stay fixed.
+5. **Test the assumptions.** Repeat the funeral-home removal and expand **See bounds**. Switch years, then change from block groups to tracts. The year changes the weights only. The markers, distances and 2020 origin populations stay fixed. To check a route, open [Road access](#road-access) and enter `350539781001`. A listing just over five miles away is more than 55 miles away by mapped roads. Then [investigate the backup](#why-is-there-only-one-trip-in-range) at a center whose first trip fits.
 
 ### Reproduce the examples from a terminal
 
@@ -448,6 +448,7 @@ To verify an installed edition without rebuilding, use the guide's pinned `index
 8. Choose **Map all eight tests**. Select **Some pass** to find a place where a single assumption changes the answer. The four rows below the map pair each center entry rule with both approach limits. The two columns use the selected inventories. Choose a trip in a cell to inspect its destination. **All eight** means a trip fits under every combination, even if they lead to different markers.
 9. Choose **Map backups** to see where a second marker is also in reach. **Always**, **Sometimes** and **Never** divide only the residents who have a trip in all eight tests. Everyone else stays visible under **Fewer than eight pass**. Each cell with a trip in range shows the distance to an in-range backup or identifies a sole marker. Choose a backup to inspect its record.
 10. For the OSM and USGS cemetery comparison, choose **Map cemetery links**. It highlights centers with exactly one in-range marker in each of the eight tests. Select **Both links** or **No link** and inspect the two records. **Other centers** keeps the rest of the population visible.
+11. Open **Why is there only one trip in range?** and choose **Map sole choices**. Select a reason in the legend or enter a GEOID. Choose **Remove nearest by road**, then **Map reasons for loss** to see who relies on that marker and why. Choose the button again to return to the three outcomes for affected centers. **Map sole choices** restores the intact network.
 
 The selected GEOID follows you across inventories, distance limits and approach settings as long as it remains in scope. Switching to tracts changes the set of centers. A profile's loss button names the inventory it will use. It keeps your selected inventory if the listing qualifies and opens a national view with the current distance, resolution, approach and year settings.
 
@@ -576,6 +577,22 @@ These six groups partition residents. **Unresolved nearby** is the portion of th
 
 **One choice in range** counts residents who would lose coverage after removing their assigned marker. Summing these individual losses counts each such center once. A backup can be another record for the same site. The atlas has no evidence that a second ID guarantees independent capacity or ownership.
 
+### Why is there only one trip in range?
+
+The first trip works in all three cases below. **Map sole choices** uses the current inventory, entry rule and approach limit. It counts everyone with either two trips in range or no confirmed trip in range under **Other centers**. The separate **Map backups** comparison asks how often a second marker fits across eight sets of assumptions.
+
+| Reason | What can be concluded | Screened Places funeral at 10 mi | OSM cemetery at 1 mi |
+|---|---|---:|---:|
+| Backup too far | A second marker has a measured trip beyond the limit. | 21,693,311 | 41,089,424 |
+| Only marker on network | No other eligible marker attaches to these connected roads, even ignoring direction. | 47,551 | 121,244 |
+| Blocked by direction | At least one other marker attaches to the same network. Following mapped directions leaves no path to any of them. | 0 | 4,163 |
+| **One choice in range** | **Residents represented by the three groups** | **21,740,862** | **41,214,831** |
+
+Both columns use block groups, **Nearest local** and 1 km per approach. Only the first row gives a distance to a backup. A missing path does not tell us how far a real trip would be.
+
+- **Dukes County, MA.** Keep the default funeral settings. At `250072003004`, the center representing 2,514 residents has a 3,787 m trip to Chapman Funerals & Cremations. This is the only screened marker on the connected roads. Removing it leaves 16,109 residents in the county without a trip in range, all for that same reason.
+- **Dallas County, TX.** Choose **Cemetery · OSM**, one mile and the national view. At `481130136302`, the first trip is 225 m to White Rock Garden of Memories. Remove it and choose **Map reasons for loss**. Of the 7,877 residents who lose coverage, 6,606 have a longer measured backup. The other 1,271 are represented by this center, where mapped directions prevent a second trip. **Already beyond** counts people assigned to the marker whose trip exceeded the limit before removal.
+
 ### Why the direct and road results differ
 
 **What explains the detours?** partitions the residents who have a trip but exceed the limit by road alone. A long trip to the same listing and a short direct distance to a disconnected marker have different interpretations. The county and national CLI results include all five counts.
@@ -602,6 +619,10 @@ python3 -IB scripts/us_roads.py analyze "$current" "$index" --origin 35053978100
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --area DC --origin 110010056022 --entry no-service
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --area 01055 --origin 010550106023
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --area 01097 --origin 010970037111
+python3 -IB scripts/us_roads.py analyze "$current" "$index" --area 25007 --origin 250072003004 \
+  --remove ov:bf8befe4-26f5-4332-845c-87f9681ec929
+python3 -IB scripts/us_roads.py analyze "$current" "$index" cemetery --miles 1 --origin 481130136302 \
+  --remove osm:w:606479073
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --compare-role ov_extended --origin 480291821051 \
   --remove ov:659e01ef-c8da-472a-8c00-a9896180002e
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --compare-role ov_extended --origin 320030058281
@@ -625,6 +646,7 @@ python3 -IB scripts/us_roads.py analyze "$current" "$index" usgs_cemetery --area
 - `--miles` accepts a positive number through 500. `--cap` accepts 1000 or 250 metres. The trip limit applies to rounded metres, inclusively. `--year` from 2021 to 2025 changes only the [resident death weights](#what-the-death-weights-mean). The county bounds permit arbitrary within-county allocations. These are exposures to a geographic scenario, with no inference about actual disposition.
 - `totals` and `counties` describe the intact network except for the fields tied to `--remove`. `changed` counts different nearest IDs among centers with any route. `cross_state` compares the origin and destination states, without inspecting intervening states. `road_m` and `extra_m` weight routed residents only. Extra distance compares the **two minima**, potentially to different destinations. `approach_comparison` pairs exactly the same centers under both caps.
 - `--remove` takes an eligible observation ID. `affected` counts all centers' resident weights assigned to it, even beyond the limit. `lost` and `retained` partition the subset initially within road range. `after_within` and `after_direct` use each network's own backup. `top_losses` ranks 30 separate single-marker losses by residents lost, then residents within range, then ID. The county ranking uses residents with a measured detour, then unresolved nearby residents.
+- In `totals` and each county, `exposed_beyond`, `exposed_isolated` and `exposed_direction` sum to `exposed`. For a removal, `lost_beyond`, `lost_isolated` and `lost_direction` sum to `lost`. When `origin.status` is `within`, `origin.backup_gap` gives the reason (`beyond`, `isolated` or `direction`) or null for a backup in range. Other statuses omit this field. `origin.backup` can give a measured trip even if it is too long.
 - `--entry nearest` uses the closest eligible local road. `--entry no-service` excludes service roads **only at the population center**. Both include eligible service roads for travel and destination approaches. Each selects the closest eligible segment before testing connectivity. `origin.other_entry` reports the other rule at the same center. The atlas never picks the better of the two rules for a particular center.
 - `entry_comparison.transitions` counts residents by the six outcomes, with nearest local on rows and skip service on columns. The order stays fixed when you switch the main rule. The totals and county rows partition residents into `nearest_only`, `street_only`, `both` and `neither`. `from_gap` and `to_gap` isolate changes in coverage involving an unresolved path. `changed_within` counts destination switches among residents in range under both. The `lost_*` counts compare the effects of the same removal on the two networks.
 - `--compare-role` selects a second funeral, cremation or cemetery inventory in the same family. `comparison.direct_to_road` counts residents by direct coverage on rows and road coverage on columns. Both axes use `neither`, `left_only`, `right_only` and `both`. Left means your main inventory. A gap does not count as a trip. See `left_only_missing_right` and `right_only_missing_left` for the share of one-sided coverage with no resolved path on the other side. `same_first` and `same_sole` compare IDs among residents in range under both inventories. A removal must be eligible on the left and has no effect on the right if the right excludes it. The paired loss counts compare each inventory with its own intact network.
@@ -716,7 +738,7 @@ The offline `--border` audit checks the **national** graph at all 562 DC block g
 
 The same audit checks **23,204,520** possible first and second choices nationwide across both geographic resolutions, both entry rules, both limits and nine inventories. It preserves missing choices and compares each known distance with the direct distance to the **returned** marker. It also checks that widening a nested inventory cannot increase either ranked distance and that each example shape agrees with its approaches, road class lengths and total. An independent shortest-path calculation covers the DC comparison. The national checks are consistency tests. Neither can establish that the roads or listings reflect conditions on the ground.
 
-Read `target/test-logs/us-road-graph.jsonl` for the shard replay, `target/test-logs/us-road-border.jsonl` for the route audit and `target/test-logs/us-roads-verify.jsonl` for the installed atlas checks. The last command above runs the CLI and offline Chrome against the installed page, including single losses, comparisons in both directions and the eight-test maps.
+Read `target/test-logs/us-road-graph.jsonl` for the shard replay, `target/test-logs/us-road-border.jsonl` for the route audit and `target/test-logs/us-roads-verify.jsonl` for the installed atlas checks. The last command above runs the CLI and offline Chrome against the installed page. It checks single losses and their causes, comparisons in both directions and the eight-test maps. It also presents tract routes in place of block group routes in memory. An invalid primary selection must hide its results. An invalid comparison must leave the primary view usable. Both must recover when the correct tables are read again.
 
 To repeat the expensive derivation, use the same environment as the rebuild below with Numba 0.68.1 and llvmlite 0.50.0. The raw capture reads the dated US PBF into RAM. The distance engine loads the projected road arrays, contracts the graph and runs nine searches with two approach limits each. Keep the run on a large-memory machine. The final page does not retain the full graph.
 

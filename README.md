@@ -52,6 +52,14 @@ listings together. Expand the death-weighted results to see how the answer depen
 live within each county. Listings can be duplicates, closed businesses or intermediaries. The atlas
 cannot establish operating status, actual service volumes or authority to act.
 
+Open [**Road access**](scripts/US_ATLAS.md#road-access) to compare straight-line distance with the
+shortest trip over mapped roads. In the default ten-mile test, block group centers representing
+18.9 million residents have a nearby funeral listing but no confirmed trip in range. A measured
+detour accounts for 9.0 million of them. For the other 9.9 million the model cannot establish a
+trip. Remove a listing to see whether a backup is too far away, disconnected or blocked by road
+direction. The [offline commands](scripts/US_ATLAS.md#reproduce-a-comparison) read the same
+research edition. The Rust `fdcare atlas` commands use a separate, authenticated core atlas.
+
 Open [**Service paths**](scripts/US_ATLAS.md#service-paths) to follow a population center to a funeral
 listing and then to a cemetery or cremation service. Remove either stop to see which alternatives
 remain. With the default 10-mile and 25-mile limits, centers representing 34.4 million residents
@@ -74,7 +82,7 @@ several allocations produce the same national result.
 
 | Path | What it is |
 |---|---|
-| [`Cargo.toml`](Cargo.toml) | Cargo workspace (toolchain `nightly-2026-08-31`; `fdcare-core` targets stable 1.100 under `GATE-TOOLCHAIN-01`) with 10 M0 main crates + `xtask` |
+| [`Cargo.toml`](Cargo.toml) | Cargo workspace with 10 M0 members including `xtask`. The workspace uses `nightly-2026-08-31` and `fdcare-core` also targets stable 1.100 under `GATE-TOOLCHAIN-01`. |
 | [`crates/fdcare-core/`](crates/fdcare-core/) | S0 std-only spine: IDs, `CountCell`, `i128` money & exact-rational units, legal clocks & MMWR/Gregorian calendars, refusal catalog, registry parsers, rights & lane × sink firewall (`GATE-TIME-01`, `GATE-UNIT-01`, `GATE-DATA-01`) |
 | [`crates/fdcare-claim/`](crates/fdcare-claim/) | Claim algebra (`FMT-CLAIM-1`), `NL-1..NL-20` monotonic provenance laws, `FMT-ENV-1` sealed envelopes, no-claim lexicon (`GATE-CLAIM-01`, `GATE-ENV-DC-01`) |
 | [`crates/fdcare-law/`](crates/fdcare-law/) | Statutory edition kernel (`FMT-EDITION-1`), Texas assumed/synthetic editions, coverage map, verifier route, source watch (`GATE-LAW-VERIFIER-00`) |

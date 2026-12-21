@@ -8,7 +8,6 @@
 #roadLab h3{margin:0}
 #roadLab p{margin:7px 0}
 #roadLab button{font-size:.86rem;overflow-wrap:anywhere}
-#roadLab button[aria-pressed=true]{background:#143f42;color:white;border-color:#143f42}
 #roadLab .rd-head{padding:17px 23px 12px;border-bottom:1px solid var(--line);background:#f6f8f2}
 #roadLab .rd-head h2{margin-right:12px}
 #roadLab .rd-head .sub{max-width:74ch}
@@ -46,9 +45,6 @@
 #roadDetail button{text-align:left;padding:5px 9px}
 #roadLab .rd-note{border-left:3px solid #c18540;padding:8px 12px;background:#fff4e2;font-size:.84rem;margin-bottom:12px}
 #roadLoss{font-variant-numeric:tabular-nums}
-#roadLab :is(#roadSoleMap,#roadLossMap){display:inline-block;width:auto;padding:6px 10px;border:1px solid #adc5bb;
-background:white;text-align:left}
-#roadLab :is(#roadSoleMap,#roadLossMap):hover{background:#d5e9de}
 #roadRanks{max-height:321px;scrollbar-gutter:stable;margin:8px 0 14px}
 #roadRanks th{font-size:.75rem}
 #roadRanks td{padding:6px;vertical-align:middle}
@@ -60,6 +56,10 @@ width:100%;border:0;text-align:right;padding:3px 5px;font-size:.78rem;font-weigh
 #roadScale i{background:#d6e1db;height:9px;border-radius:2px;overflow:hidden;display:block}
 #roadScale i b{display:block;height:100%;background:#258268}
 #roadScale button:hover{background:#e1eae5}
+#roadLab button:where(#roadSoleMap,#roadLossMap){display:inline-block;width:auto;padding:6px 10px;border:1px solid #adc5bb;
+background:white;text-align:left}
+#roadLab button:where(#roadSoleMap,#roadLossMap):hover{background:#d5e9de}
+#roadLab button[aria-pressed=true]{background:#143f42;color:white;border-color:#143f42}
 #roadScale button[aria-pressed=true] i b{background:#ffc56e}
 #roadScale p{font-size:.78rem}
 #roadPair select{margin-top:5px;background:white}
@@ -238,6 +238,13 @@ const roadLab=(()=>{
   }
   function action(text,run){const b=el("button",text);b.type="button";b.onclick=run;return b}
   function press(id,on){$(id).setAttribute("aria-pressed",String(on))}
+  function roadTable(columns){
+    const table=el("table"),row=table.createTHead().insertRow();
+    for(const title of columns){
+      const heading=el("th",title);heading.scope="col";row.append(heading);
+    }
+    return {table,body:table.createTBody()};
+  }
   function init(){
     const b=action("Road access",()=>open());b.id="roads";$("access").after(b);
     for(const state of Object.values(data.meta.provenance.population.states).sort())$("roadArea").add(new Option(state,state));
@@ -310,12 +317,22 @@ const roadLab=(()=>{
     for(const [k,...pair] of streetDelta)streetTight[links[k][0]]=pair;
     return [[wide,tight],[streetWide,streetTight]];
   }
+  class InventoryError extends Error{}
   async function inventory(role,level,changes){
-    const block=data.roads[role][level];
-    const [wide,delta,streets,streetDelta,direct,links]=await Promise.all([
-      unpack(block.nearest),unpack(block.tight),unpack(block.streets.nearest),unpack(block.streets.tight),
-      unpack(block.direct||data.access[level][role]),changes]);
-    return {options:variants(wide,delta,streets,streetDelta,links),direct};
+    try{
+      const block=data.roads[role][level];
+      const [wide,delta,streets,streetDelta,direct,links]=await Promise.all([
+        unpack(block.nearest),unpack(block.tight),unpack(block.streets.nearest),unpack(block.streets.tight),
+        unpack(block.direct||data.access[level][role]),changes]);
+      if(wide.length!==direct.length)throw Error("unmatched center counts");
+      return {options:variants(wide,delta,streets,streetDelta,links),direct};
+    }catch(cause){
+      const name=Array.from($("roadRole").options).find(o=>o.value===role)?.text||role;
+      throw new InventoryError(`Could not read ${name} at the ${level==="BG"?"block group":"tract"} level.`,{cause});
+    }
+  }
+  function failure(error,fallback){
+    return (error instanceof InventoryError?error.message:fallback)+" Check the edition pins.";
   }
   async function refresh(j=null){
     const ticket=++revision;
@@ -433,9 +450,9 @@ const roadLab=(()=>{
         fmt(compare.center)+" lose coverage because the center is too far from a road. Another "+fmt(compare.listing)+
         " lose it because the marker is too far and no alternative fits. This compares the intact networks.";
       const entryBox=$("roadEntrySummary");
-      entryBox.replaceChildren(el("p","Skip service changes only the street where a center enters the network. "+
-        "Service roads still carry trips and accept destination approaches. Before any removal, "+
-        fmt(test.both)+" residents are in range under both rules, including "+fmt(test.switched)+" who change listings."),
+      entryBox.replaceChildren(el("p",`Skip service changes only the street where a center enters the network.
+        Service roads still carry trips and accept destination approaches. Before any removal,
+        ${fmt(test.both)} residents are in range under both rules, including ${fmt(test.switched)} who change listings.`),
         el("p",fmt(test.gain)+" gain coverage when centers skip service roads. "+fmt(test.restored)+
         " of them originally had no resolved path. "+fmt(test.loss)+" lose coverage, including "+
         fmt(test.unresolved)+" left without a resolved path."),action("Map entry rules",()=>mapComparison("entry")));
@@ -458,8 +475,10 @@ const roadLab=(()=>{
         if(opt.value!==role)other.add(new Option(opt.text,opt.value,false,opt.value===last));
       }
       render(j);compareInventories();
-    }catch{
-      if(ticket===revision){model=null;cache={};$("roadStatus").textContent="Road evidence could not be verified. Check the edition pins.";$("roadBody").hidden=true}
+    }catch(error){
+      if(ticket!==revision)return;
+      model=null;cache={};$("roadBody").hidden=true;
+      $("roadStatus").textContent=failure(error,"Road evidence could not be verified.");
     }
   }
   async function compareInventories(){
@@ -535,15 +554,14 @@ const roadLab=(()=>{
           if(!example[r]||n>example[r].p[1])example[r]=row;
         }else if(d===1||d===2)resolved+=n;
       }
-      const table=el("table"),head=table.createTHead().insertRow(),body=table.createTBody();
-      for(const title of ["In range","Direct","By road"])head.append(el("th",title));
+      const {table,body}=roadTable(["In range","Direct","By road"]);
       for(const [i,name] of ["Neither",names[0]+" only",names[1]+" only","Both"].entries()){
         const tr=body.insertRow();tr.insertCell().textContent=name;
         tr.insertCell().textContent=fmt(direct[i]);tr.insertCell().textContent=fmt(road[i]);
       }
       output.replaceChildren(el("p","Residents before any removal. A missing path does not count as coverage."),table,
-        el("p",fmt(road[1]+road[2])+" residents have a trip in range under just one inventory. "+
-          fmt(gap[1]+gap[2])+" of those have no resolved path under the other."),
+        el("p",`${fmt(road[1]+road[2])} residents have a trip in range under just one inventory.
+          ${fmt(gap[1]+gap[2])} of those have no resolved path under the other.`),
         el("p",fmt(newDifference)+" move from both in direct range to one by road. "+
           fmt(resolved)+" move from one to neither."),action("Map inventories",()=>mapComparison("pair")));
       for(const i of [1,2])if(example[i])output.append(action("Inspect "+names[i-1]+" only",()=>{
@@ -553,26 +571,27 @@ const roadLab=(()=>{
       output.append(el("p",fmt(categories[3])+" residents have a trip under all eight combinations of these inventories, "+
         "entry rules and approach limits. "+fmt(categories[2])+" pass some tests. "+
         fmt(categories[1])+" pass none with a nearby gap. Distance rules out "+fmt(categories[0])+"."),
-        el("p","Changing just the inventory can change coverage for "+fmt(byInventory)+" residents, "+
-        "entry for "+fmt(byEntry)+" and the approach limit for "+fmt(byCap)+". These groups can overlap."),
+        el("p",`Changing just the inventory can change coverage for ${fmt(byInventory)} residents,
+        entry for ${fmt(byEntry)} and the approach limit for ${fmt(byCap)}. These groups can overlap.`),
         action("Map all eight tests",()=>mapComparison("tests")));
-      if(categories[3])output.append(el("p","Among residents in range under all eight tests, "+fmt(backed[3])+
-        " have a backup in every test, "+fmt(backed[2])+" in some and "+fmt(backed[1])+" in none. "+
-        fmt(sameSole)+" rely on the same sole observation ID throughout. Two IDs can represent one site."),
+      if(categories[3])output.append(el("p",`Among residents in range under all eight tests, ${fmt(backed[3])}
+        have a backup in every test, ${fmt(backed[2])} in some and ${fmt(backed[1])} in none.
+        ${fmt(sameSole)} rely on the same sole observation ID throughout. Two IDs can represent one site.`),
         action("Map backups",()=>mapComparison("backups")));
       if(links&&backed[1]){
         const linked=evidenceCounts[2]+evidenceCounts[3]+evidenceCounts[4];
         if(linked+evidenceCounts[1]+evidenceCounts[5]!==backed[1])throw Error("unbalanced cemetery links");
-        output.append(el("p","OSM and USGS use different IDs. Of the "+fmt(backed[1])+
-          " residents with one choice in every test, "+fmt(linked)+
-          " have a stable pair linked by a shared GNIS identifier or a USGS point inside the OSM outline. "+
-          "Either can suggest a common site. Records remain separate."),
+        output.append(el("p",`OSM and USGS use different IDs. Of the ${fmt(backed[1])} residents with one choice in every test,
+          ${fmt(linked)} have a stable pair linked by a shared GNIS identifier or a USGS point inside the OSM outline.
+          Either can suggest a common site. Records remain separate.`),
           action("Map cemetery links",()=>mapComparison("evidence")));
       }
       m.pair={routes,otherName,names,tests,backups,second,evidence};
       if(picked)detail(picked);
-    }catch{
-      if(ticket===pairRevision&&m===model)output.textContent="Inventory comparison unavailable. Check the atlas pins.";
+    }catch(error){
+      if(ticket!==pairRevision||m!==model||$("roadBody").hidden)return;
+      cache.peer=null;cache.links=null;
+      output.textContent=failure(error,"Inventory comparison unavailable.");
     }
   }
   function render(j){
@@ -651,9 +670,8 @@ const roadLab=(()=>{
       regional?"Ranked by residents who pass the direct limit and miss it by road. Gaps are unresolved nearby.":"Select a marker to remove it. Each loss is measured against the intact network.";
     const root=$("roadRanks");root.replaceChildren();
     if(!rows.length)return;
-    const table=el("table"),head=table.createTHead().insertRow(),body=table.createTBody();
-    for(const text of samples?["Center","Direct","Road"]:regional?["County","Detour","Gaps"]:["Listing","In range","Lost"])
-      head.append(el("th",text));
+    const {table,body}=roadTable(samples?["Center","Direct","Road"]:
+      regional?["County","Detour","Gaps"]:["Listing","In range","Lost"]);
     for(const r of rows.slice(0,samples?rows.length:30)){
       const tr=body.insertRow(),cell=tr.insertCell();
       const b=action(samples||regional?stateName(r.k):label(r.k),()=>{
@@ -805,9 +823,8 @@ const roadLab=(()=>{
       }
     }
     if(["tests","backups","evidence"].includes(comparisonMap)){
-      const table=el("table"),head=table.createTHead().insertRow(),body=table.createTBody();
+      const {table,body}=roadTable(["Center entry · cap",...m.pair.names]);
       table.id="roadTests";let hits=0,backups=0;
-      for(const title of ["Center entry · cap",...m.pair.names])head.append(el("th",title));
       for(const [e,name] of ["Nearest local","Skip service"].entries()){
         for(const [c,cap] of ["1 km","250 m"].entries()){
           const line=body.insertRow();line.insertCell().textContent=name+" · "+cap;
@@ -881,8 +898,8 @@ const roadLab=(()=>{
     picture=true;highlight=null;comparisonMap=null;
     const [c,g,w,h]=frame(),shape=model.traces[row.p[0]],origin=row.p.slice(2),end=catalog[row.r[0]][5],direct=catalog[row.a[0]][5];
     $("roadMapTitle").textContent=stateName(row.k);
-    c.setAttribute("aria-label","Simplified road trip from center "+row.p[0]+" to "+label(row.r[0])+
-      ", "+mi(row.r[1])+". Nearest direct listing "+label(row.a[0])+", "+mi(row.a[1])+".");
+    c.setAttribute("aria-label",`Simplified road trip from center ${row.p[0]} to ${label(row.r[0])},
+      ${mi(row.r[1])}. Nearest direct listing ${label(row.a[0])}, ${mi(row.a[1])}.`);
     $("roadExample").textContent="Next trip";$("roadCenters").textContent="All centers";
     $("roadCenters").onclick=()=>draw(row);
     press("roadCenters",false);press("roadExample",true);
@@ -901,7 +918,7 @@ const roadLab=(()=>{
     for(let z=w/2%unit;z<w;z+=unit){g.beginPath();g.moveTo(z,0);g.lineTo(z,h);g.stroke()}
     for(let z=h/2%unit;z<h;z+=unit){g.beginPath();g.moveTo(0,z);g.lineTo(w,z);g.stroke()}
     g.strokeStyle="#395e5a";g.lineWidth=3;g.beginPath();g.moveTo(25,h-30);g.lineTo(25+unit,h-30);g.stroke();
-    g.font="22px system-ui";g.fillStyle="#254a4a";g.fillText("≈ "+fmt(km)+" km",25,h-42);
+    g.font="22px system-ui";g.fillStyle="#254a4a";g.fillText(`≈ ${fmt(km)} km`,25,h-42);
     g.fillText("N ↑",w-70,40);
     function stroke(points,color,width,dashes=[]){
       g.beginPath();g.strokeStyle=color;g.lineWidth=width;g.lineJoin="round";g.lineCap="round";g.setLineDash(dashes);
@@ -927,9 +944,9 @@ const roadLab=(()=>{
     const mix=Object.entries(shape.by_class_m).sort((a,b)=>b[1]-a[1]).slice(0,3)
         .map(([i,m])=>mi(m)+" "+roadKinds[i].replaceAll("_"," ")).join(" · ");
     legend.replaceChildren(el("b","C · Census center   →   R · Nearest by road · "+mi(row.r[1])),
-      el("span","Green follows the mapped road. Purple shows approaches. The dashed line runs "+mi(row.a[1])+
-        (row.a[0]===row.r[0]?" to the same marker.":" to D, the nearest direct listing.")+
-        " Faint lines show a sample of connecting roads.","rd-quiet"));
+      el("span",`Green follows the mapped road. Purple shows approaches. The dashed line runs ${mi(row.a[1])}
+        to ${row.a[0]===row.r[0]?"the same marker":"D, the nearest direct listing"}.
+        Faint lines show a sample of connecting roads.`,"rd-quiet"));
     if(mix)legend.append(el("span","Longest road classes · "+mix,"rd-quiet"));
     $("roadHint").textContent="Simplified shape · "+mi(shape.road_m)+" on roads";
     detail(row);

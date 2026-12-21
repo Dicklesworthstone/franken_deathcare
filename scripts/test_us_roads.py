@@ -340,6 +340,8 @@ class RoadTests(unittest.TestCase):
             "1": dict(kind="nsd", links=[[2, ["gnis"]]])}
         edges = roads._cemetery_edges({"NY": net._pack(records)}, catalog)
         self.assertEqual(edges, [[0, 2, 1], [0, 3, 2], [0, 4, 3]])
+        with self.assertRaisesRegex(ValueError, "cemetery link evidence changed"):
+            roads._verify_cemetery_edges(edges)
         links = {(a, b): flag for a, b, flag in edges}
         points = [[f"36001{i:07d}", 1 << i] for i in range(8)]
         # Bridge one origin to another reporting area and leave the last outside the selection.
@@ -431,6 +433,33 @@ def browser(folder, reports):
                 page.select_option("#road"+control, str(value))
                 page.locator("#roadBody").wait_for()
 
+            def readable(selector):
+                # Selected controls can inherit white text over a light hover background.
+                return page.locator(selector).evaluate(r"""button=>{
+                    const s=getComputedStyle(button);
+                    function luminance(rgb){
+                        const channels=rgb.match(/\d+/g).map(n=>n/255);
+                        if(channels.length!==3)throw Error("expected an opaque button");
+                        const [r,g,b]=channels.map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+                        return .2126*r+.7152*g+.0722*b;
+                    }
+                    const fg=luminance(s.color),bg=luminance(s.backgroundColor);
+                    return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5;
+                }""")
+
+            def wrong_resolution(control, role):
+                # Exercise a real, decodable tract table paired with block group distances.
+                # Restore the original bytes as soon as the change event starts the read.
+                page.evaluate("""([control,role])=>{
+                    const field=document.getElementById(control),layer=data.roads[role];
+                    const original=layer.BG.nearest;
+                    try{
+                        layer.BG.nearest=layer.TR.nearest;
+                        field.value=role;
+                        field.dispatchEvent(new Event("change",{bubbles:true}));
+                    }finally{layer.BG.nearest=original}
+                }""", [control, role])
+
             def compare(name):
                 page.locator("#roadBody").wait_for()
                 report = reports[name]
@@ -474,6 +503,15 @@ def browser(folder, reports):
                 if page.input_value("#roadRole") != role:
                     change("Role", role)
                 yield from compare(role)
+            yield "rank column headers", page.locator("#roadRanks th[scope=col]").count(), 3
+            wrong_resolution("roadRole", "ov_funeral")
+            page.locator("#roadStatus", has_text="Could not read Funeral · Places screened").wait_for()
+            yield "inconsistent centers hide results", page.locator("#roadBody").is_visible(), False
+            page.dispatch_event("#roadRole", "change")
+            page.locator("#roadBody").wait_for()
+            yield "intact primary can retry", page.locator("#roadTotals b").first.inner_text(), (
+                f"{reports['ov_funeral']['totals']['within']:,}")
+            change("Role", roads.ROLES[-1])
             # Native dialogs queue close events. A previous close must not
             # discard the tables of a view reopened before that event runs.
             page.evaluate("""() => {
@@ -489,6 +527,7 @@ def browser(folder, reports):
             change("Role", "ov_funeral")
             page.click("#roadSole summary")
             page.click("#roadSoleMap")
+            yield "sole map button contrast", readable("#roadSoleMap"), True
             base = reports["ov_funeral"]["totals"]
             yield "single choice funeral map", page.locator("#roadLegend b").all_text_contents(), [
                 f"{base['residents']-base['exposed']:,}", "21,693,311", "47,551", "0"]
@@ -569,6 +608,12 @@ def browser(folder, reports):
             yield "Dallas loss split", "6,606 have a backup beyond" in page.inner_text("#roadLoss") and (
                 "1,271 lack a second path" in page.inner_text("#roadLoss")), True
             page.click("#roadLossMap")
+            yield "reasons pressed", page.get_attribute("#roadLossMap", "aria-pressed"), "true"
+            page.hover("#roadLossMap")
+            yield "selected reasons hover contrast", readable("#roadLossMap"), True
+            page.hover("#roadCurve button[aria-pressed=true]")
+            yield "selected distance hover contrast", readable("#roadCurve button[aria-pressed=true]"), True
+            yield "selected reasons contrast", readable("#roadLossMap"), True
             yield "reasons after loss", page.locator("#roadLegend b").all_text_contents(), [
                 "0", "6,606", "0", "1,271", f"{dallas['totals']['affected']-7877:,}"]
             yield "after loss selected center", page.input_value("#roadCode"), dallas["origin"]["code"]
@@ -584,15 +629,23 @@ def browser(folder, reports):
             yield "loss reason mobile layout", page.locator("#roadLab").evaluate("d=>d.scrollWidth<=d.clientWidth"), True
             page.set_viewport_size({"width": 1460, "height": 1180})
             page.click("#roadLossMap")
+            yield "reasons released", page.get_attribute("#roadLossMap", "aria-pressed"), "false"
+            yield "unselected reasons contrast", readable("#roadLossMap"), True
             yield "return to affected centers", page.locator("#roadLegend b").count(), 3
             page.click("#roadSoleMap")
             yield "sole map restores marker", page.locator("#roadLoss").is_visible(), False
             page.click("#roadSole summary")
             page.click("#roadCenters")
             page.click("#roadPair summary")
+            wrong_resolution("roadOther", "usgs_cemetery")
+            page.locator("#roadPairOutput", has_text="Could not read Cemetery · USGS").wait_for()
+            yield "inconsistent comparison withheld", page.locator("#roadPairOutput table").count(), 0
+            yield "primary survives bad comparison", page.locator("#roadTotals b").first.inner_text(), (
+                f"{cemetery['within']:,}")
             page.select_option("#roadOther", "usgs_cemetery")
             results = page.locator("#roadPairOutput tbody tr")
             results.first.wait_for()
+            yield "comparison column headers", page.locator("#roadPairOutput th[scope=col]").count(), 3
             paired = reports["paired"]["comparison"]
             amounts = paired["totals"]
             for i, category in enumerate(roads.PAIR):
@@ -618,6 +671,7 @@ def browser(folder, reports):
             page.press("#roadCode", "Enter")
             cells = page.locator("#roadTests tbody tr")
             yield "eight test rows", cells.count(), 4
+            yield "scenario column headers", page.locator("#roadTests th[scope=col]").count(), 3
             for n, ix in enumerate((0, 2, 1, 3)):
                 for column in range(2):
                     case = grid["origin"][ix+4*column]
@@ -836,8 +890,13 @@ def replay(folder, chrome, pin=None):
                             if mask:
                                 reverse_edges.append([j, int(i), mask])
             self.assertEqual(Counter(x[2] for x in reverse_edges), {1: 31403, 2: 43756, 3: 77776})
-            self.assertEqual(sorted(reverse_edges), net._unpack(data["road_links"]))
+            reverse_edges.sort()
+            self.assertEqual(reverse_edges, net._unpack(data["road_links"]))
             self.assertEqual(len({(a, b) for a, b, _ in reverse_edges}), 152935)
+            roads._verify_cemetery_edges(reverse_edges)
+            a, b, flags = reverse_edges[0]
+            with self.assertRaisesRegex(ValueError, "cemetery link evidence changed"):
+                roads._verify_cemetery_edges([[a, b, 1 if flags == 2 else 2], *reverse_edges[1:]])
             self.assertIn("roads", data)
             self.assertEqual(set(header["files"]), {"connections", *roads.ROLES})
             self.assertEqual(set(data["roads"]), set(header["files"]))

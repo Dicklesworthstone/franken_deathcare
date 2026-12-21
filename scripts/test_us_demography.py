@@ -152,7 +152,10 @@ def browser(folder, reports):
             page.select_option("#reachYear", "2021")
             yield "year change", page.inner_text("#weight0"), "3,438,423"
             page.select_option("#aLevel", "TR")
-            page.wait_for_function("document.getElementById('labStatus').textContent.includes('83,848')")
+            # The offline page disallows string evaluation. Wait for the rendered tract count.
+            status = page.locator("#labStatus", has_text="83,848 populated centers")
+            status.wait_for()
+            yield "populated tracts", status.inner_text().split(" · ")[1], "83,848 populated centers"
             yield "persistent period", page.input_value("#reachYear"), "2021"
             page.select_option("#reachYear", "2025")
             yield "tract sensitivity", page.inner_text("#weight6"), "3,146"
