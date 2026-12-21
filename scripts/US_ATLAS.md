@@ -447,6 +447,7 @@ To verify an installed edition without rebuilding, use the guide's pinned `index
 7. Choose **Compare a second inventory** and select another source for the same service. **Map inventories** shows who is within the road limit under each source, both or neither. The four rows in the table compare the same residents by direct distance and by road. Either comparison map restores an intact network. The cards above the map still summarize the selected main inventory and entry rule.
 8. Choose **Map all eight tests**. Select **Some pass** to find a place where a single assumption changes the answer. The four rows below the map pair each center entry rule with both approach limits. The two columns use the selected inventories. Choose a trip in a cell to inspect its destination. **All eight** means a trip fits under every combination, even if they lead to different markers.
 9. Choose **Map backups** to see where a second marker is also in reach. **Always**, **Sometimes** and **Never** divide only the residents who have a trip in all eight tests. Everyone else stays visible under **Fewer than eight pass**. Each cell with a trip in range shows the distance to an in-range backup or identifies a sole marker. Choose a backup to inspect its record.
+10. For the OSM and USGS cemetery comparison, choose **Map cemetery links**. It highlights centers with exactly one in-range marker in each of the eight tests. Select **Both links** or **No link** and inspect the two records. **Other centers** keeps the rest of the population visible.
 
 The selected GEOID follows you across inventories, distance limits and approach settings as long as it remains in scope. Switching to tracts changes the set of centers. A profile's loss button names the inventory it will use. It keeps your selected inventory if the listing qualifies and opens a national view with the current distance, resolution, approach and year settings.
 
@@ -515,6 +516,8 @@ The last column covers **5,495 block groups** in the first row and **1,796 tract
 - In **Bexar County, TX**, find `480291821051`. All eight tests give the 12,469 residents a 15,268 m trip to Porter Loring Mortuary West. The backup is 17,996 m away, outside ten miles. Inspect the marker, choose **Test loss by road** and check this center again. The listing's loss moves the center outside the limit.
 - In **Clark County, NV**, find `320030058281`. For 9,551 residents the screened listing is 13,527 m away and the next option is 16,438 m away. The broader screen introduces The Dove Connection at 1,760 m and the original listing becomes a backup. Check what services that record actually represents before treating the difference as extra capacity. Both screens use the same underlying source.
 
+The result changes substantially for cremation. Keep the ten-mile limit and compare the **name screen** and **category** within Places at block groups. Centers representing **121,614,616** residents have a trip in every test. Of these, 70,349,574 have a backup in every test, 11,805,936 in some and **39,459,106** depend on a single marker per center throughout. These last residents live in 27,300 block groups. In Los Angeles County, CA, `060372653011` has a 14,517 m trip to Smart Cremation and a second trip of 20,470 m under both screens. The listing alone cannot establish whether cremation occurs on site.
+
 ### Where the cemetery inventories disagree
 
 Set **Cemetery · OSM**, one mile, nearest local and 1 km approaches. Compare with **Cemetery · USGS**. The rows below describe intact direct coverage at the same block groups. Read across to see where those residents end up by road.
@@ -538,6 +541,25 @@ Keep the same two cemetery inventories and one-mile limit. Each center now has e
 - **All eight** requires an in-range trip even at 250 m under either inventory and either entry rule. Check the individual choices before inferring that the same site matters in every case.
 
 For centers in the last group, a backup in every test means the model can lose any one marker and still find a trip in range under each setting. A center can also have exactly one option in every test, yet depend on different markers. The common sole marker count requires the **same observation ID** in all eight. It can be positive when comparing two screens of the same inventory. It must be zero for OSM versus USGS because the IDs belong to separate systems. This test cannot identify an unobserved common owner, shared building or duplicate record.
+
+### When two records may describe one cemetery
+
+At one mile, **45,660,740** residents have a cemetery trip under both inventories, both entry rules and both approach limits. A second trip fits every time for 11,559,309 residents and sometimes for 7,386,312. That leaves **26,715,119** with exactly one option under each setting. The ID comparison above cannot tell us whether the OSM and USGS markers describe the same property.
+
+Choose **Map cemetery links**. First check whether each source keeps the same marker across its four settings. For a stable pair, look for a shared Geographic Names Information System (GNIS) identifier and for the USGS point strictly inside the OSM cemetery polygon. The [network builder](us_network.py) stores those two observations separately. Of the 26,715,119 residents, **25,872,154** have a stable pair with at least one of the two links. The map never merges the records. Containment can reflect a larger site with several cemeteries, and the sources can share a history.
+
+| One marker in each test | Block group residents | Tract residents | Block group to inspect |
+|---|---:|---:|---|
+| Both links | 13,116,354 | 13,313,722 | `250158204001` |
+| GNIS only | 1,577,035 | 1,534,885 | `391650319073` |
+| Inside only | 11,178,765 | 11,419,195 | `511076110262` |
+| No link | 818,961 | 824,093 | `480291720062` |
+| Pair changes | 24,004 | 20,657 | `181410112032` |
+| **Total with one option throughout** | **26,715,119** | **27,112,552** | |
+
+In Hampshire County, MA, `250158204001` represents 13,131 residents. Both markers are named **West Cemetery**. At the nearest local entry, the trip to the OSM marker is 1,462 m and the trip to the USGS marker is 1,491 m. Both links are present. Removing `osm:w:29908842` leaves the OSM backup 1,918 m away, outside one mile. The USGS trip to `nsd:6447738` stays intact because the experiment removes one record. A real closure could affect both.
+
+For contrast, in Warren County, OH, `391650319073` gives **Gilbert Cemetery** and **Unity Cemetery**. The records share a GNIS identifier despite the name difference. In Bexar County, TX, the Padilla-Zimmerle records at `480291720062` are about 18 m apart, but neither link is recorded. A missing link leaves the question open. The comparison uses only the two direct links between the selected records, with no inference from names, proximity or chains of other records.
 
 ### What the six outcomes mean
 
@@ -587,6 +609,12 @@ python3 -IB scripts/us_roads.py analyze "$current" "$index" --compare-role ov_ex
   --remove ov:0b0db69b-b8e5-4577-b8e0-d7ba8cc13e8d
 python3 -IB scripts/us_roads.py analyze "$current" "$index" cemetery --compare-role usgs_cemetery --miles 1 \
   --origin 110010056022
+python3 -IB scripts/us_roads.py analyze "$current" "$index" cemetery --compare-role usgs_cemetery --miles 1 \
+  --area 25015 --origin 250158204001 --remove osm:w:29908842
+python3 -IB scripts/us_roads.py analyze "$current" "$index" usgs_cemetery --compare-role cemetery --miles 1 \
+  --level TR --origin 09001035400
+python3 -IB scripts/us_roads.py analyze "$current" "$index" ov_explicit --compare-role ov_cremation \
+  --origin 060372653011
 python3 -IB scripts/us_roads.py analyze "$current" "$index" ov_funeral --area DC --miles 1 --cap 250
 python3 -IB scripts/us_roads.py analyze "$current" "$index" cemetery --level TR --area CT --year 2021
 python3 -IB scripts/us_roads.py analyze "$current" "$index" usgs_cemetery --area 12087 --miles 5
@@ -602,6 +630,7 @@ python3 -IB scripts/us_roads.py analyze "$current" "$index" usgs_cemetery --area
 - `--compare-role` selects a second funeral, cremation or cemetery inventory in the same family. `comparison.direct_to_road` counts residents by direct coverage on rows and road coverage on columns. Both axes use `neither`, `left_only`, `right_only` and `both`. Left means your main inventory. A gap does not count as a trip. See `left_only_missing_right` and `right_only_missing_left` for the share of one-sided coverage with no resolved path on the other side. `same_first` and `same_sole` compare IDs among residents in range under both inventories. A removal must be eligible on the left and has no effect on the right if the right excludes it. The paired loss counts compare each inventory with its own intact network.
 - `comparison.eight_tests` always uses the intact networks. Read `scenarios` for the settings and covered population in each run, `residents_by_tests_passed` for the counts from zero through eight and `origin` for one center's eight trips. In `totals` and `counties`, the four legend groups are `none_distance`, `none_gap`, `some` and `all`. The overlapping counts `by_inventory`, `by_entry` and `by_cap` each require at least one change in coverage when that setting alone changes.
 - Within `all`, `backed_none`, `backed_some` and `backed_all` partition residents by the presence of an in-range second ID. `same_sole` is a subset of `backed_none`. Each origin result gives the second trip in `backup` when one exists, even beyond the limit. Check `backed` for whether it fits.
+- Only the OSM and USGS cemetery pair adds `comparison.eight_tests.sole_evidence`. Read `totals` or `counties` for the five groups above. Their sum equals `backed_none` within each geography. `origin` gives the selected center's group or null outside this subset. Swapping the inventory order leaves the evidence counts unchanged.
 
 ### Road evidence and assumptions
 
@@ -633,6 +662,8 @@ The two center resolutions each cover the same national population. Do not add t
 [The distance engine](us_road_routes.py) searches for the closest point on a minor great-circle segment, including endpoints, on a sphere of radius 6,371,008.8 m. It uses a spatial index of segment midpoints. The triangle inequality guarantees that a competing midpoint can be no farther than the best gap plus half its segment length. Searching by length bands keeps long segments in contention. Equal micrometre gaps use ascending way ID and then segment position. Each entry rule allows only one nearest attachment. Only a center whose first choice is a service road can change. The engine repeats the search for those centers with the service class excluded from approaches. It adds both positions to the same graph without a shortcut between them.
 
 Each attachment splits the original segment in order. A trip along a one-way segment can only use the permitted direction, even between two interior attachments. Intermediate shape nodes collapse into summed arc costs. Every original segment contributes its spherical length rounded to the nearest micrometre. The destination approach seeds a reverse multi-source shortest-path search. At every junction it retains the first two **distinct** destination IDs by distance, then ID. Any third ID is also behind those two on every incoming edge. The origin approach is added once.
+
+The search compares approach limits and ranks trips in integer micrometres. To preserve the inclusive cap test, the stored approach lengths round **up** to millimetres. Trip totals round to the nearest metre, with half metres rounding up. Two markers displaying the same metres can therefore have different ranks before the ID tie rule applies. Adding the separately displayed road and approach lengths can differ slightly from the rounded total. This precision makes the calculation repeatable. It says nothing about the accuracy of the coordinates.
 
 The 250 m limit can exclude both of the closest listings and make a third listing the winner. The engine therefore keeps two independent pairs of choices in one traversal. A listing eligible under the stricter limit continues until two better strict choices exclude it. Those choices also beat it under the more permissive limit. A long-approach listing competes for the 1 km pair alone. Tests compare the joint search with two separate searches, including every directed graph on three vertices with four listings and every subset eligible at 250 m.
 
@@ -690,11 +721,11 @@ Read `target/test-logs/us-road-graph.jsonl` for the shard replay, `target/test-l
 To repeat the expensive derivation, use the same environment as the rebuild below with Numba 0.68.1 and llvmlite 0.50.0. The raw capture reads the dated US PBF into RAM. The distance engine loads the projected road arrays, contracts the graph and runs nine searches with two approach limits each. Keep the run on a large-memory machine. The final page does not retain the full graph.
 
 ```sh
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
-python3 -IB -Werror scripts/us_road_graph.py capture "$lane/graph-$stamp"
-cmp "$lane/graph-$stamp/index.json" "$graph/index.json"
-python3 -IB -Werror scripts/us_road_routes.py "$lane/graph-$stamp" "$graph_pin" "$current" "$index" "$lane/measure-$stamp"
-cmp "$lane/measure-$stamp/index.json" "$projection/index.json"
+road_stamp=$(date -u +%Y%m%dT%H%M%SZ)
+python3 -IB -Werror scripts/us_road_graph.py capture "$lane/graph-$road_stamp"
+cmp "$lane/graph-$road_stamp/index.json" "$graph/index.json"
+python3 -IB -Werror scripts/us_road_routes.py "$lane/graph-$road_stamp" "$graph_pin" "$current" "$index" "$lane/measure-$road_stamp"
+cmp "$lane/measure-$road_stamp/index.json" "$projection/index.json"
 ```
 
 The distance engine needs only the base layers of its atlas input. For a reconstruction without the installed page, first build a temporary input with `us_paths.py build` and the same map and Places parameters as below. Pass that fresh folder and its verified index digest to `us_road_routes.py`. Preserve the original captures. The output of this intermediate step is never a replacement for `CURRENT`.
@@ -712,8 +743,8 @@ map_pin=77186dca6954ae195e397dc6b762ed6594d89d5e206f20b0e4ddc3897e97775c
 places="$run/places-261216"
 places_pin=632b58863acc7047628d7db517b400db71a73b12d5a846d302bf367041dc325f
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-python3 -IB -Werror scripts/us_paths.py build "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/build-$stamp"
-python3 -IB -Werror scripts/test_us_paths.py "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/replay-$stamp" --chrome
+python3 -IB -Werror scripts/us_roads.py build "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/build-$stamp"
+python3 -IB -Werror scripts/test_us_roads.py "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/replay-$stamp" --chrome
 cmp "$run/L-ODBL/build-$stamp/index.json" "$run/L-ODBL/replay-$stamp/index.json"
 cmp "$run/L-ODBL/build-$stamp/index.html" "$run/L-ODBL/replay-$stamp/index.html"
 python3 -IB -Werror -m unittest discover -s scripts -p 'test_us_*.py'
@@ -730,8 +761,10 @@ python3 -IB scripts/us_workforce.py capture "$run/qcew-check-$stamp"
 cmp "$run/qcew-2019-2025/index.json" "$run/qcew-check-$stamp/index.json"
 ```
 
-The Places recapture transfers about 13 GB and processes one file at a time in memory. Only the projected records and manifest persist. Compare the resulting index digest against `places_pin`. NOAA revises its files over time. The weather capture refuses a change in any of the five files, including the release marker and format notes. BLS can revise earlier quarters. Preserve the original `ghcn-2025/` and `qcew-2019-2025/` for exact replay. The workforce capture rejects a changed manifest. Investigate any file or registry drift before adopting a new vintage. Use `us_paths.py build` for the complete atlas. Earlier builders produce partial views and never select a current edition.
+The Places recapture transfers about 13 GB and processes one file at a time in memory. Only the projected records and manifest persist. Compare the resulting index digest against `places_pin`. NOAA revises its files over time. The weather capture refuses a change in any of the five files, including the release marker and format notes. BLS can revise earlier quarters. Preserve the original `ghcn-2025/` and `qcew-2019-2025/` for exact replay. The workforce capture rejects a changed manifest. Investigate any file or registry drift before adopting a new vintage.
 
-Check the replay receipt and logged Chrome steps in `target/test-logs/us-paths.jsonl`. The replay checks source projections, group and individual distances at both scales, county controls, loss scenarios and all seven browser layers offline. It verifies workforce disclosure, monthly values, year changes, county filters and navigation from a named facility. An independent calculation compares every New York origin with all eligible cremation listings in a five-day cold scenario. It checks block groups with state crossings and tracts without them. The service path checks compare the browser with CLI partitions for all six second-service inventories, test tied providers and compare Albany block groups with a separate enumeration of every qualifying pair. Discovery runs the portable cases only.
+Use `us_roads.py build` for the complete atlas. It reads `road-trips-261219/` beside the map and verifies its manifest against [us_roads.CAPTURE](us_roads.py). To test a fresh reproduction in that same directory tree, append `--evidence "$lane/measure-$road_stamp" "$projection_pin"` using the path and pin from the [road audit](#verify-the-road-evidence). Both copies must match the pinned edition. Earlier builders produce partial views and never select a current edition.
+
+Check the replay receipt and logged Chrome steps in `target/test-logs/us-roads.jsonl`. The replay checks source projections, group and individual distances at both scales, county controls, loss scenarios and all eight browser layers offline. It verifies workforce disclosure, monthly values, year changes, county filters and navigation from a named facility. An independent calculation compares every New York origin with all eligible cremation listings in a five-day cold scenario. It checks block groups with state crossings and tracts without them. The service path checks compare the browser with CLI partitions for all six second-service inventories, test tied providers and compare Albany block groups with a separate enumeration of every qualifying pair. The road checks cover nine destination inventories, both entry rules, alternate approaches, intact and missing listings and comparisons of first and backup choices. Discovery runs the portable cases only.
 
 Gzip and numeric library differences may change bytes across environments. Investigate a changed digest. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.

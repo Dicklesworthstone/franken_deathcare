@@ -650,7 +650,9 @@ def measure(folder, graph_pin, atlas, atlas_pin, output):
     manifest = dict(method=model.METHOD, graph_sha256=graph_pin, graph_totals=index["totals"],
                     rights=graph.osm.RIGHTS, graph_source=index["source"], policy=graph.POLICY,
                     binding=binding, stats=stats, files=files)
-    return dict(index_sha256=site.write_new(output / "index.json", site.encoded(manifest)), stats=stats)
+    digest = site.write_new(output / "index.json", site.encoded(manifest))
+    require(digest == model.CAPTURE, "national road distances changed")
+    return dict(index_sha256=digest, stats=stats)
 
 
 if __name__ == "__main__":

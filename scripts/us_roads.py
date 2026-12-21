@@ -13,6 +13,11 @@ import us_paths as paths
 import us_road_graph as graph
 from us_paths import demo, lab, net, require, site
 
+CAPTURE = "ce1c437071a7f5a998d25674c95affec988fc07d9e4feba2d4b026951b245e36"
+CEMETERIES = frozenset(("cemetery", "usgs_cemetery"))
+# Reuse direct network edges only. Never infer identity from a name, a nearby point or a chain of links.
+CEMETERY_LINKS = dict(schema=1, pairs=152935, bits=["gnis", "inside"],
+                      sha256="6df0eaa362859c9287a2915e5fe59b67e73216f4cd26e99d1463bc85c56243b0")
 ROLES = ("ov_funeral", "ov_extended", "funeral_home", *paths.ENDS)
 FAMILIES = (ROLES[:3], ROLES[3:6], ROLES[6:])
 CAPS = (1000, 250)
@@ -105,9 +110,11 @@ class Rule:
 
 CLASSES = ("within", "detour", "far", "no_origin", "isolated", "direction")
 DETOURS = ("detour_same", "detour_backup", "detour_unattached", "detour_separate", "detour_other")
+NO_BACKUP = ("beyond", "isolated", "direction")
 METRICS = ("residents", "centers", "direct", "routed", "changed", "changed_within", "cross_state",
            "uncertain_inside", "exposed", "exposed_direct", "exposed_both", "affected", "lost",
-           "retained", "lost_direct", "lost_both", "lost_road_only", "lost_direct_only", *CLASSES, *DETOURS)
+           "retained", "lost_direct", "lost_both", "lost_road_only", "lost_direct_only", *CLASSES, *DETOURS,
+           *("exposed_"+k for k in NO_BACKUP), *("lost_"+k for k in NO_BACKUP))
 SWEEP = (1, 5, 10, 15, 25, 50)
 
 
@@ -122,6 +129,15 @@ def _class(inside, attached, distance, limit, same_component):
         require(inside, "road closer than direct threshold")
         return "within"
     return "detour" if inside else "far"
+
+
+def _backup_gap(alternative, component_count, limit):
+    """The first listing is in range. A missing second path need not imply a long trip."""
+    require(component_count >= 1, "missing primary component")
+    if alternative is None:
+        return "isolated" if component_count == 1 else "direction"
+    require(component_count >= 2, "backup outside component")
+    return "beyond" if alternative > limit else None
 
 
 def _detour(road, direct, origin_link, target_link, cap):
@@ -238,11 +254,14 @@ def _account(rule, catalog, origins, roads, excluded, origin):
                 if a != j:
                     row["changed_within"] += n
                 markers[j]["within"] += n
-                if alternative is None or alternative > limit:
+                gap = _backup_gap(alternative, origins.components[approach[4]], limit)
+                if gap is not None:
                     row["exposed"] += n
+                    row["exposed_"+gap] += n
                     markers[j]["lost"] += n
                     if j == excluded:
                         row["lost"] += n
+                        row["lost_"+gap] += n
                         if not only_direct:
                             row["lost_road_only"] += n
                 elif j == excluded:
@@ -259,6 +278,7 @@ def _account(rule, catalog, origins, roads, excluded, origin):
             and totals["routed"] == totals["within"]+totals["detour"]+totals["far"]
             and totals["lost_both"]+totals["lost_road_only"] == totals["lost"]
             and totals["lost_both"]+totals["lost_direct_only"] == totals["lost_direct"]
+            and all(sum(totals[k+"_"+tag] for tag in NO_BACKUP) == totals[k] for k in ("exposed", "lost"))
             and totals["exposed_both"] <= min(totals["exposed"], totals["exposed_direct"])
             and sum(m["lost"] for m in markers.values()) == totals["exposed"], "unbalanced road reach")
     return totals, counties, markers, extra, distances, detail
@@ -376,9 +396,19 @@ def _compare(origins, counties, left, right, other_direct, limit, excluded):
 
 CONSENSUS = ("none_distance", "none_gap", "some", "all")
 BACKUPS = ("backed_none", "backed_some", "backed_all")
+SOLE_EVIDENCE = ("no_link", "gnis_only", "inside_only", "both_links", "pair_changes")
 
 
-def _eight_tests(origins, counties, variants, other_direct, roles, limit):
+def _sole_pair(routes, roles, links):
+    """Classify a center with exactly one marker under each of the eight settings."""
+    left, right = routes[0][0], routes[4][0]
+    if any(r[0] != left for r in routes[1:4]) or any(r[0] != right for r in routes[5:]):
+        return "pair_changes"
+    osm, usgs = (left, right) if roles[0] == "cemetery" else (right, left)
+    return SOLE_EVIDENCE[links.get((osm, usgs), 0)]
+
+
+def _eight_tests(origins, counties, variants, other_direct, roles, limit, *, links=None, origin=None):
     """Cross two inventories with both connector limits and both center entry rules.
 
     A tighter limit can only remove choices. A measured trip outside the limit at
@@ -391,6 +421,11 @@ def _eight_tests(origins, counties, variants, other_direct, roles, limit):
     fields = (*CONSENSUS, "by_inventory", "by_cap", "by_entry", *BACKUPS, "same_sole")
     areas = {k: dict.fromkeys(fields, 0) for k in counties}
     histogram = [0]*9
+    evidence = None
+    if links is not None:
+        require(set(roles) == CEMETERIES, "wrong cemetery inventories")
+        evidence = {k: dict.fromkeys(SOLE_EVIDENCE, 0) for k in counties}
+    outcome = None
     require(len(variants) == len(settings) == 8, "incomplete road sensitivity")
     for p, left, right, *routes in zip(origins.points, origins.direct, other_direct, *variants, strict=True):
         county = origins.bridge.get(p[0], p[0][:5])
@@ -420,6 +455,11 @@ def _eight_tests(origins, counties, variants, other_direct, roles, limit):
                 row["backed_none"] += n
                 if len({r[0] for r in routes}) == 1:
                     row["same_sole"] += n
+                if evidence is not None:
+                    group = _sole_pair(routes, roles, links)
+                    evidence[county][group] += n
+                    if p[0] == origin:
+                        outcome = group
         elif count:
             row["some"] += n
             if fits[:4] != fits[4:]:
@@ -440,7 +480,13 @@ def _eight_tests(origins, counties, variants, other_direct, roles, limit):
             and totals["same_sole"] <= totals["backed_none"]
             and sum(i*n for i, n in enumerate(histogram)) == sum(s["within"] for s in settings),
             "unbalanced road sensitivity")
-    return dict(scenarios=settings, totals=totals, residents_by_tests_passed=histogram, counties=areas)
+    result = dict(scenarios=settings, totals=totals, residents_by_tests_passed=histogram, counties=areas)
+    if evidence is not None:
+        require(totals["same_sole"] == 0 and all(sum(row.values()) == areas[k]["backed_none"]
+                for k, row in evidence.items()), "unbalanced sole cemetery evidence")
+        counts = {k: sum(row[k] for row in evidence.values()) for k in SOLE_EVIDENCE}
+        result["sole_evidence"] = dict(totals=counts, counties=evidence, origin=outcome)
+    return result
 
 
 def analyze(data, rule, remove=None, origin=None, *, compare_role=None):
@@ -489,7 +535,12 @@ def analyze(data, rule, remove=None, origin=None, *, compare_role=None):
         other = variants[4+choice]
         other_direct = _straight(data, rule.level, compare_role)
         comparison = _compare(origins, counties, roads, other, other_direct, rule.metres, excluded)
-        tests = _eight_tests(origins, counties, variants, other_direct, (rule.role, compare_role), rule.metres)
+        roles = (rule.role, compare_role)
+        pairs = None
+        if set(roles) == CEMETERIES:
+            pairs = {(a, b): flags for a, b, flags in net._unpack(data["road_links"])}
+        tests = _eight_tests(origins, counties, variants, other_direct, roles, rule.metres,
+                             links=pairs, origin=origin)
         comparison["eight_tests"] = tests
         comparison.update(left=rule.role, right=compare_role, removal_applies_right=None if excluded is None else
                           paths._eligible(catalog[excluded], compare_role))
@@ -533,6 +584,8 @@ def analyze(data, rule, remove=None, origin=None, *, compare_role=None):
                       example=examples.get(code) if code in examples_in_scope else None)
         if key == "detour":
             detail["detour_evidence"] = _detour(road, straight[0], origin_links[i], marker_links[straight[0]], rule.cap)
+        if key == "within":
+            detail["backup_gap"] = _backup_gap(road[3], components[origin_links[i][4]], rule.metres)
         if _attachable(origin_links[i], rule.cap):
             group = origin_links[i][4]
             detail.update(component_vertices=net._unpack(links["sizes"])[group],
@@ -568,6 +621,7 @@ def analyze(data, rule, remove=None, origin=None, *, compare_role=None):
 
 def _read_projection(folder, pin, data):
     graph.osm._lane(folder)
+    require(compare_digest(pin, CAPTURE), "wrong road projection edition")
     index = site.decode(site.checked(folder / "index.json", pin))
     require(index["method"] == METHOD and index["rights"] == graph.osm.RIGHTS and index["policy"] == graph.POLICY
             and compare_digest(index["graph_sha256"], graph.CAPTURE)
@@ -613,6 +667,21 @@ def _validate_rows(wide, tight, direct, links, targets, allowed):
             require(all(pair == second[2*i:2*i+2] for i, pair in enumerate(retained)), "changed retained order")
 
 
+def _cemetery_edges(areas, catalog):
+    """Index the existing GNIS and containment links for the offline sensitivity map."""
+    edges = []
+    for block in areas.values():
+        for i, row in net._unpack(block).items():
+            if row["kind"] != "osm" or "cemetery" not in row["roles"]:
+                continue
+            for j, reasons in row.get("links", []):
+                if catalog[j][0].startswith("nsd:"):
+                    flags = int("gnis" in reasons) + 2*int("inside" in reasons)
+                    if flags:
+                        edges.append([int(i), j, flags])
+    return sorted(edges)
+
+
 def _attach(data, folder, pin):
     index, roads = _read_projection(folder, pin, data)
     data["roads"] = roads
@@ -653,6 +722,11 @@ def _attach(data, folder, pin):
     provenance = data["meta"]["provenance"]
     provenance["roads"] = dict(index, index_sha256=pin)
     provenance["uses"]["roads"] = ["routing", "geometry", "sensitivity", "rendering"]
+    edges = _cemetery_edges(data["areas"], catalog)
+    require(len(edges) == CEMETERY_LINKS["pairs"] and site.digest(site.encoded(edges)) == CEMETERY_LINKS["sha256"],
+            "cemetery link evidence changed")
+    data["road_links"] = net._pack(edges)
+    provenance["road_links"] = CEMETERY_LINKS
     return (HERE/"us_roads.html").read_bytes()
 
 
@@ -660,6 +734,7 @@ def _verify_attachments(info, blocks):
     """Check the embedded copy against the same manifest as a standalone road projection."""
     manifest = {k: v for k, v in info.items() if k != "index_sha256"}
     require(compare_digest(site.digest(site.encoded(manifest)), info["index_sha256"]), "road manifest mismatch")
+    require(compare_digest(info["index_sha256"], CAPTURE), "wrong road projection edition")
     require(set(blocks) == set(info["files"]) == {"connections", *ROLES}, "road inventory mismatch")
     for name, block in blocks.items():
         require(compare_digest(site.digest(site.encoded(block)), info["files"][name]), "road payload mismatch")
@@ -673,6 +748,9 @@ def _read(folder, pin):
             and info["rights"] == graph.osm.RIGHTS and info["graph_source"] == graph._source()
             and info["binding"] == binding(data), "wrong road edition")
     _verify_attachments(info, data.get("roads", {}))
+    require(data["meta"]["provenance"].get("road_links") == CEMETERY_LINKS and
+            site.digest(site.encoded(net._unpack(data["road_links"]))) == CEMETERY_LINKS["sha256"],
+            "wrong cemetery link evidence")
     return data
 
 
@@ -680,6 +758,9 @@ def build(root, mapping, places, output, evidence):
     """Enrich the complete atlas using a separately pinned projection in the same research lane."""
     directory, pin = evidence
     require(directory.parent == mapping[0].parent, "roads in a different research lane")
+    require(compare_digest(pin, CAPTURE), "wrong road projection edition")
+    graph.osm._lane(directory)
+    site.checked(directory / "index.json", pin)
     result = paths.build_layers(root, mapping, places, output, lambda data: _attach(data, directory, pin))
     require((output/"index.html").stat().st_size <= 256*1024**2, "atlas exceeds reader limit")
     return dict(result, roads_sha256=pin)
@@ -691,7 +772,8 @@ def _main():
     create = commands.add_parser("build", help="assemble a fresh external atlas from pinned inputs")
     for name in ("root", "mapping", "map_pin", "places", "places_pin", "directory"):
         create.add_argument(name, type=str if name.endswith("_pin") else Path)
-    create.add_argument("--evidence", nargs=2, metavar=("ROAD_PROJECTION", "SHA256"), required=True)
+    create.add_argument("--evidence", nargs=2, metavar=("ROAD_PROJECTION", "SHA256"),
+                        help="verified copy of the same edition (default: road-trips-261219 beside the map)")
     run = commands.add_parser("analyze", help="compare direct and road reach offline",
                               description="Compare one-way trips from Census centers to a single service. "
                                           "Distances include both approaches. Missing paths stay unresolved.",
@@ -715,7 +797,7 @@ def _main():
     args = parser.parse_args()
     try:
         if args.command == "build":
-            folder, pin = args.evidence
+            folder, pin = args.evidence or (args.mapping.parent/"road-trips-261219", CAPTURE)
             result = build(args.root, (args.mapping, args.map_pin), (args.places, args.places_pin),
                            args.directory, (Path(folder), pin))
         else:
