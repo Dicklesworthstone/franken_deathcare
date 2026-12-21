@@ -2,7 +2,7 @@
 
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **US · Facility networks** with **Workforce** and **Winter lab**. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **US · Facility networks** with **Service paths**, **Workforce** and **Winter lab**. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -10,13 +10,13 @@ The owner-only derivative includes © [OpenStreetMap contributors](https://www.o
 
 ### Verify before using
 
-Run from the repository root. These pins identify the edition with BLS employment histories from 2019 through 2025, 2025 NOAA daily observations, Overture Places 2026-12-16.0, a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
+Run from the repository root. These pins identify the Service paths edition with BLS employment histories from 2019 through 2025, 2025 NOAA daily observations, Overture Places 2026-12-16.0, a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
 
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=41cddec1c2fcecb57a90f4bcdbe89ad8e4343cfc3b92bcee0232a410f2ca452d
-html=983064d0d0cfdced73241e2fd673a43663b1936d76f063f08cc1a65c14c929c3
+index=ad76889cbe3e1367d58ddcddca2c080a122c0e1792868adcb5ae9f1840188a33
+html=a0280e04ba4e38b874207ec65dfaa0c338a575da1db08c8ab5d315acd038c8cc
 printf '%s  %s\n' "$index" "$current/index.json" "$html" "$current/index.html" | shasum -a 256 -c -
 ```
 
@@ -345,6 +345,93 @@ python3 -IB scripts/us_network.py find "$current" "$index" --state ID --name "Pi
 python3 -IB scripts/us_workforce.py gaps "$current" "$index" --industry 812220 --screen unscreened
 ```
 
+## Service paths
+
+**Service paths** follows a 2020 Census population center to a qualifying funeral listing and then to a cemetery or cremation listing. It tests whether another complete path exists if either marker disappears. Multiple nearby funeral listings can all depend on the same second stop. The atlas measures geographic alternatives. It has no evidence that a particular pair exchanges referrals or serves a particular family.
+
+### Try a single loss
+
+Select **Service paths**, leave the national defaults in place and choose **Advantage Cremation Care of Greater Cincinnati** under **Second services**. The map narrows to affected block groups. Rust means the center loses every path within the limits. Green means an alternative survives. The intact counts remain visible. Use **Restore** to return to the full map. Changing a setting also restores the network.
+
+- The model assigns this Ohio marker centers representing **1,990,397 residents**. Of those, **1,750,510** lose every qualifying path and **239,887** retain one. Among the latter, 158,520 need a different funeral listing too. Those are simulated population weights. The listing's actual customers and operating role are unknown.
+- Inspect center `391650319073` in Warren County, OH. The intact choice goes 1.8 miles to Shorten and Ryan Funeral Home Inc., then 11.6 miles to the Cincinnati listing. Replacing just the first marker leads to Mueller Funeral Home and the same second stop. Removing the Cincinnati marker instead changes both stops to Mueller Hicks Funeral Home & Crematory and Baker-hazel & Snider Funeral Home And Crematories. The legs are 7.7 and 23.2 miles.
+- Click a name to open the source record. **Test loss in service paths** on an eligible record returns to a national scenario with that marker removed. Check the distance, border and other inventory settings because the dialog retains them. The **Counties** tab ranks residents by where they live, even if a path crosses a county line.
+
+### What the alternatives mean
+
+The default uses **19,726** [screened funeral listings](#compare-named-services), **10 miles** from center to provider and **25 miles** from provider to second stop, with state crossings allowed. The default second stop is one of **591** screened Places cremation listings containing `cremat` in its name, ignoring case. We added this screen after seeing names suggesting pet services and unrelated retail in the wider category. It will miss some brands. This is a sensitivity check on the same records, without independent validation. Even an explicit cremation name can belong to an intermediary.
+
+Every resident belongs to exactly one of six groups. The counts below sum to 331,449,281. A backup means that at least one complete path remains after removing that marker, allowing both stops to change.
+
+| Intact options at the center | Residents | What would break all paths |
+|---|---:|---|
+| No qualifying funeral listing in range | 9,851,040 | Already outside the first limit |
+| Funeral listing nearby but no qualifying pair | 83,160,326 | Already outside the second limit for every possible first stop |
+| One first and one second stop | 5,395,418 | Loss of either |
+| One first stop with several second stops | 2,917,974 | Loss of the first stop |
+| Several first stops sharing one second stop | 34,413,492 | Loss of the second stop |
+| Backups at both stages | 195,711,031 | Neither single loss |
+
+Of the **238,437,915** residents with a complete path, **42,726,884** depend on at least one irreplaceable marker. That total counts each resident once. Summing the two loss rankings would double count centers with just one of each. The [2025 resident death weights](#what-the-death-weights-mean) give 437,715.073 proportionally in exposed centers, with bounds of 65,058 to 1,656,826 across possible distributions within counties. These figures cover deaths from all causes and dispositions. They cannot estimate cremations sold or cases handled.
+
+### Change one assumption
+
+Each row changes one setting from the default. The last two columns refer only to residents with a complete path. The shared second stop column requires at least two viable first stops. A smaller exposed count can reflect more people starting without a path.
+
+| Setting | Complete path | Shared second stop | Exposed to either single loss |
+|---|---:|---:|---:|
+| Default | 238,437,915 | 34,413,492 | 42,726,884 |
+| First leg 5 miles | 214,475,181 | 28,283,855 | 52,138,983 |
+| First leg 25 miles | 268,055,608 | 30,134,530 | 34,545,553 |
+| Second leg 10 miles | 193,378,993 | 34,845,320 | 44,109,369 |
+| Second leg 50 miles | 275,618,185 | 23,087,462 | 32,681,396 |
+| Both stops in the origin state | 230,607,465 | 33,864,291 | 41,674,785 |
+| Tracts instead of block groups | 238,605,861 | 34,523,611 | 42,903,496 |
+| Broader funeral screen, 32,788 listings | 241,685,049 | 35,605,346 | 41,068,472 |
+| Places cremation category, 794 listings | 253,591,040 | 29,542,990 | 38,354,097 |
+| OSM crematorium, 199 markers | 186,811,400 | 65,800,565 | 73,470,509 |
+| OSM cemetery, 186,786 markers | 321,582,878 | 20,608 | 14,722,028 |
+| USGS cemetery, 187,790 markers | 321,598,241 | 0 | 14,716,783 |
+| Places cemetery, 674 listings | 257,218,983 | 53,983,325 | 64,404,727 |
+
+The wider cremation category adds 15,153,125 residents with a path. With the narrower screen, 14,610,334 residents have a default path crossing a state line, yet only 7,830,450 lose every path under the state restriction. The rest have in-state alternatives. Cemetery inventories answer different questions. A historical burial site can count as a marker without space for a new burial. Closely spaced records can represent one site. Neither high coverage nor multiple IDs establish independent operating capacity.
+
+### Reproduce a path
+
+Use the verified variables at the top of the guide and the Python environment below. The CLI defaults match the initial browser settings. `--area` selects US, a state abbreviation or current county FIPS. `--origin` adds one 12-digit block group or 11-digit tract in that selection without changing the totals. `--first` and `--second` accept miles greater than zero through 500. `--same-state` applies at both stops. `--start` accepts `ov_funeral` or `ov_extended`. The second-stop choices in table order are `ov_explicit` (default), `ov_cremation`, `crematorium`, `cemetery`, `usgs_cemetery` and `ov_cemetery`.
+
+```sh
+python3 -IB scripts/us_paths.py analyze "$current" "$index" --origin 391650319073 \
+  --remove ov:6bca6f97-6bbd-4b4a-8d1e-b5ca138384df
+python3 -IB scripts/us_paths.py analyze "$current" "$index" --area 36001 --end usgs_cemetery
+python3 -IB scripts/us_paths.py analyze "$current" "$index" --area NY --start ov_extended \
+  --end ov_cemetery --same-state --first 5 --second 10
+python3 -IB scripts/us_paths.py analyze "$current" "$index" --level TR --end crematorium --same-state
+```
+
+[The builder](us_paths.py) stores each provider's nearest two distinct second stops in each inventory, nationally and within its state. Two suffice because any one removal leaves the other available if in range. The origin search must go further. It scans for the nearest **viable** first stop, then takes that provider's nearest endpoint. It can bypass many closer listings with no qualifying second stop. In the default scenario 10,299,705 residents bypass their nearest listing. This rule prioritizes the first leg over total distance. Both legs use the inclusive rounded-metre limits and observation ID tie rule described above.
+
+For a first-stop loss, the next viable provider can reuse the original endpoint. For a second-stop loss, the search can keep the first provider or continue past any number of providers that all rely on the lost marker. The [offline browser](us_paths.html) searches a spatial tree and skips entire groups that can only reach the removed marker. The CLI expands the neighbor search until it finds both alternatives or runs out of candidates. Both rank the top 30 independent losses per stage by lost residents, then assigned residents, then ID. These calculations omit road networks, service times, capacity, contractual relationships, common ownership and simultaneous failures.
+
+### Compare the same residents across inventories
+
+The CLI's `--compare-end` keeps the same origins, first-stage inventory, radii and border policy. Within `comparison`, `left` is the original second-service inventory and `right` is the alternative. The two runs remain separate. A provider can reach a qualifying endpoint under one screen and fail the other.
+
+```sh
+python3 -IB scripts/us_paths.py analyze "$current" "$index" \
+  --end cemetery --compare-end usgs_cemetery --second 5
+python3 -IB scripts/us_paths.py analyze "$current" "$index" \
+  --compare-end ov_cremation --remove ov:6bca6f97-6bbd-4b4a-8d1e-b5ca138384df
+```
+
+With a five-mile second leg, USGS gives **29,640** more residents a path than OSM. The national difference hides **421,118** residents whose result changes. Only OSM qualifies for 195,739 and only USGS for 225,379. Of the 321,013,789 with paths under both inventories, **2,704,713** switch their first stop. Inspect `comparison.counties["06073"]` for San Diego County, where 46,986 qualify only with USGS. At the default 25-mile second leg, all 15,363 residents who differ are in Monroe County, FL, and qualify only with USGS.
+
+The Cincinnati example is especially sensitive to what qualifies as a cremation service. Of 1,750,510 residents losing a path under the name screen, **28,938** also lose it under the wider category. The remaining 1,721,572 have an alternative under the broader assumption. Across the country, the wider screen gives 15,664,078 residents with a shared second stop backups at both stages. Verifying those additional listings would materially change how we interpret the map.
+
+Read `transitions` by row for the left screen and column for the right. It counts intact population in the six groups above. Within `totals` and each county, `both`, `neither`, `left_only` and `right_only` partition all residents. The other counts overlap. `different_provider` compares first stops where both paths exist. `same_dependency` counts residents for whom losing the same marker would break both paths, once even if either marker could do it. It tests marker IDs only. The three `lost_*` counts apply to the specific `--remove` choice and measure new losses relative to each inventory's own intact network. The removal must be eligible on the left. If the right inventory excludes it, the right network is unaffected.
+
+To verify an installed edition without rebuilding, use the guide's pinned `index` and the environment below. `python3 -IB -Werror scripts/test_us_paths.py --verify "$current" "$index" --chrome` checks the installed files, paired results in both directions, national losses, Albany distances and offline interactions. The receipt is `target/test-logs/us-paths-verify.jsonl`.
+
 ## Evidence and rebuild
 
 `index.json` records the input hashes, source metadata, category counts and HTML digest. The atlas combines **440,011 observations** and **168,448 pairs of related records**. Counts by role overlap. Source counts below are disjoint.
@@ -379,8 +466,8 @@ map_pin=77186dca6954ae195e397dc6b762ed6594d89d5e206f20b0e4ddc3897e97775c
 places="$run/places-261216"
 places_pin=632b58863acc7047628d7db517b400db71a73b12d5a846d302bf367041dc325f
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-python3 -IB -Werror scripts/us_workforce.py build "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/build-$stamp"
-python3 -IB -Werror scripts/test_us_workforce.py "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/replay-$stamp" --chrome
+python3 -IB -Werror scripts/us_paths.py build "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/build-$stamp"
+python3 -IB -Werror scripts/test_us_paths.py "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/replay-$stamp" --chrome
 cmp "$run/L-ODBL/build-$stamp/index.json" "$run/L-ODBL/replay-$stamp/index.json"
 cmp "$run/L-ODBL/build-$stamp/index.html" "$run/L-ODBL/replay-$stamp/index.html"
 python3 -IB -Werror -m unittest discover -s scripts -p 'test_us_*.py'
@@ -397,8 +484,8 @@ python3 -IB scripts/us_workforce.py capture "$run/qcew-check-$stamp"
 cmp "$run/qcew-2019-2025/index.json" "$run/qcew-check-$stamp/index.json"
 ```
 
-The Places recapture transfers about 13 GB and processes one file at a time in memory. Only the projected records and manifest persist. Compare the resulting index digest against `places_pin`. NOAA revises its files over time. The weather capture refuses a change in any of the five files, including the release marker and format notes. BLS can revise earlier quarters. Preserve the original `ghcn-2025/` and `qcew-2019-2025/` for exact replay. The workforce capture rejects a changed manifest. Investigate any file or registry drift before adopting a new vintage. Use `us_workforce.py build` for the complete atlas. Earlier builders produce partial views and never select a current edition.
+The Places recapture transfers about 13 GB and processes one file at a time in memory. Only the projected records and manifest persist. Compare the resulting index digest against `places_pin`. NOAA revises its files over time. The weather capture refuses a change in any of the five files, including the release marker and format notes. BLS can revise earlier quarters. Preserve the original `ghcn-2025/` and `qcew-2019-2025/` for exact replay. The workforce capture rejects a changed manifest. Investigate any file or registry drift before adopting a new vintage. Use `us_paths.py build` for the complete atlas. Earlier builders produce partial views and never select a current edition.
 
-Check the replay receipt and logged Chrome steps in `target/test-logs/us-workforce.jsonl`. The replay checks source projections, group and individual distances at both scales, county controls, loss scenarios and all six browser layers offline. It verifies workforce disclosure, monthly values, year changes, county filters and navigation from a named facility. An independent calculation compares every New York origin with all eligible cremation listings in a five-day cold scenario. It checks block groups with state crossings and tracts without them. Discovery runs the portable cases only.
+Check the replay receipt and logged Chrome steps in `target/test-logs/us-paths.jsonl`. The replay checks source projections, group and individual distances at both scales, county controls, loss scenarios and all seven browser layers offline. It verifies workforce disclosure, monthly values, year changes, county filters and navigation from a named facility. An independent calculation compares every New York origin with all eligible cremation listings in a five-day cold scenario. It checks block groups with state crossings and tracts without them. The service path checks compare the browser with CLI partitions for all six second-service inventories, test tied providers and compare Albany block groups with a separate enumeration of every qualifying pair. Discovery runs the portable cases only.
 
 Gzip and numeric library differences may change bytes across environments. Investigate a changed digest. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.

@@ -211,9 +211,12 @@ def _attach(data, records):
     return (HERE/"us_workforce.html").read_bytes()
 
 
-def build(root, mapping, map_pin, folder, pin, output):
+def build(root, mapping, map_pin, folder, pin, output, *, supplement=None):
     records = load_capture(root/"qcew-2019-2025")
-    result = wx.build(root, mapping, map_pin, folder, pin, output, supplement=lambda data: _attach(data, records))
+    def enrich(data):
+        fragment = _attach(data, records)
+        return fragment + (supplement(data) if supplement else b"")
+    result = wx.build(root, mapping, map_pin, folder, pin, output, supplement=enrich)
     return dict(result, workforce_years=records[1]["series_years"])
 
 

@@ -1,0 +1,359 @@
+<style>
+#paths{background:#f5d9bd;border-color:#f5d9bd;color:#193d3e;white-space:nowrap}
+#paths:hover{background:#fff0dc}
+#pathLab{width:min(96vw,1390px);max-height:95vh;padding:clamp(12px,1.7vw,25px);overscroll-behavior:contain}
+#pathLab p{margin:7px 0 12px}
+#pathLab .line{flex-wrap:wrap;gap:8px}
+#pathControls{grid-template-columns:1.3fr 1fr 1.65fr 1fr 1.85fr 1fr 1fr;gap:8px;padding:8px 0}
+#pathControls label{min-width:0}
+#pathControls select{display:block;font-size:.87rem;padding:6px}
+#pathPanels{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:18px}
+#pathMap{width:100%;height:auto;background:#e9f0ee;cursor:crosshair}
+#pathBars{display:flex;height:13px;border-radius:5px;overflow:hidden;margin-top:9px}
+#pathLegend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+#pathLegend div{border-left:5px solid;padding-left:8px}
+#pathLegend b{display:block;font-size:1.08rem;font-variant-numeric:tabular-nums}
+#pathRanks{max-height:425px}
+#pathLab button{font-size:.85rem;overflow-wrap:anywhere}
+#pathLab td{padding:5px 7px;vertical-align:middle}
+#pathRanks button,#pathDetail button{text-align:left;font-weight:550;padding:4px 7px}
+#pathLab .active{background:#143f42;color:white}
+#pathRanks small{display:block;font-size:.77rem}
+#pathDetail{padding:12px;overflow-wrap:anywhere}
+#pathDetail .line{margin-top:7px}
+#pathDetail .line small{width:115px}
+#pathLoss{background:#fff0d5;border-left:4px solid #d1904d;padding:8px 11px;margin:8px 0}
+#pathLoss strong{margin-right:10px}
+#pathFind{display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:10px 12px 0}
+#pathFind input{min-height:35px;flex:1;width:auto;min-width:100px;max-width:190px}
+#pathFind button{padding:6px}
+#pathStatus{color:var(--leaf);font-weight:600}
+#pathTotals>div:first-child small{color:#d6ede3}
+#pathCaution{padding:7px 11px;background:#fff0d5;border-left:4px solid #d1904d}
+#pathBody h3{margin:4px 0 9px}
+@media(max-width:1120px){#pathControls{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:950px){#pathPanels{grid-template-columns:100%}}
+@media(max-width:630px){
+ #pathControls,#pathLegend{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #pathControls label:nth-child(5){grid-column:1/-1}
+ #pathLab .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #pathRanks td{padding:5px 3px}
+ #pathLab td,#pathLab th{font-size:.78rem}
+ #pathLab td button{font-size:.76rem}
+}
+</style>
+<dialog id="pathLab" aria-labelledby="pathTitle">
+<div class="line"><div><div class="eyebrow">Population center → funeral provider → second service</div>
+<h2 id="pathTitle">Service paths</h2></div><button class="right" id="pathExit">Close</button></div>
+<p class="sub">Test two straight-line limits. Each center uses its nearest qualifying funeral listing with a second service in range. Compare backups or remove a single marker. These are geographic possibilities. Actual referrals, roads, opening status and capacity are unknown.</p>
+<form id="pathControls">
+<label>Funeral listings<select id="pathStart"><option value="ov_funeral">Screened</option><option value="ov_extended">Broader</option></select></label>
+<label>First leg · mi<select id="pathFirst"></select></label>
+<label>Second service<select id="pathEnd">
+<option value="ov_explicit">Cremation · name cue</option><option value="ov_cremation">Cremation · category</option><option value="crematorium">Crematory · OSM</option>
+<option value="cemetery">Cemetery · OSM</option><option value="usgs_cemetery">Cemetery · USGS</option>
+<option value="ov_cemetery">Cemetery · Places</option></select></label>
+<label>Next leg · mi<select id="pathSecond"></select></label>
+<label>Residents of<select id="pathArea"><option value="US">United States</option></select></label>
+<label>Origins<select id="pathLevel"><option value="BG">Block groups</option><option value="TR">Tracts</option></select></label>
+<label>Both stops<select id="pathBorder"><option value="all">Any state</option><option value="local">In state</option></select></label>
+</form>
+<p id="pathCaution" class="sub"></p>
+<p id="pathStatus" class="sub" role="status"></p>
+<div id="pathBody" hidden>
+<div id="pathTotals" class="metrics"></div>
+<div id="pathLoss" hidden></div>
+<div id="pathPanels">
+<div>
+<div id="pathBars"></div><div id="pathLegend"></div>
+<div class="card"><canvas id="pathMap" width="1480" height="760" aria-label="Resident centers colored by the number of available alternatives"></canvas>
+<div id="pathFind"><label for="pathCode">Center ID</label><input id="pathCode" inputmode="numeric" maxlength="12">
+<button id="pathLocate">Inspect</button><small id="pathHint"></small></div><div id="pathDetail"></div></div>
+</div>
+<div>
+<h3>Which single loss affects the most people?</h3>
+<div class="line"><button id="pathBack">Second services</button><button id="pathFront">Funeral listings</button><button id="pathCounties">Counties</button></div>
+<p class="sub" id="pathRankNote"></p>
+<div class="table" id="pathRanks"></div>
+<h3>Estimated resident deaths · 2025</h3><p id="pathDeaths" class="sub"></p>
+<p class="sub">The estimate weights county deaths by the share of 2020 residents in the selected centers. Bounds allow deaths anywhere in each county. These are geographic exposures. They do not measure service volumes or disposition choices.</p>
+</div></div>
+<details><summary>How to read the paths</summary>
+<p>Each limit applies to its own leg. Choose the nearest viable first stop, then its nearest second stop. This can bypass a closer funeral listing. The two legs need not minimize total distance. State restrictions apply to both markers. The ranking always tests one removal at a time against the intact network.</p>
+<p>“Only one” means deleting that marker eliminates every feasible path for the center, even after changing providers. An independent backup at each stage protects against either single loss. Co-located listings or shared operators could still fail together. The Places screens can miss real businesses. A cremation service can outsource the procedure. A cemetery marker can mark a historical site.</p>
+<p>2020 Census population centers · Census Vintage 2025 · Overture Places · USGS · © OpenStreetMap contributors, ODbL. Owner-only research. Coordinates indicate representative points.</p>
+</details>
+</div>
+</dialog>
+<script>
+"use strict";
+const pathLab=(()=>{
+  const labels=["No funeral listing in range","No second service in range","Only one of each","Only one funeral listing","Only one second service","Backups at both stages"];
+  const colors=["#838b94","#96578b","#b34028","#d48925","#3468a0","#157562"];
+  let states,revision=0,cache={},model,tab="pathBack",removed=null;
+  const label=j=>title(catalog[j])+" · "+catalog[j][2];
+  const mi=d=>fmt(Math.round(d/data.meta.mile_metres*10)/10)+" mi";
+  function action(text,fn){const b=el("button",text);b.onclick=fn;return b}
+  function init(){
+    const b=action("Service paths",()=>open());b.id="paths";$("access").after(b);
+    states=data.meta.provenance.population.states;
+    for(const id of ["pathFirst","pathSecond"]){
+      for(const n of [1,5,10,15,25,50,100,250,500])$(id).add(new Option(n,n));
+      $(id).value=id==="pathFirst"?"10":"25";
+    }
+    for(const s of Object.values(states).sort())$("pathArea").add(new Option(s,s));
+    for(const [id,c] of Object.entries(counties).sort((a,b)=>a[1].name.localeCompare(b[1].name)))
+      $("pathArea").add(new Option(c.name+", "+c.state+" · "+id,id));
+    $("pathControls").onsubmit=e=>e.preventDefault();
+    $("pathControls").onchange=()=>refresh();
+    for(const id of ["pathBack","pathFront","pathCounties"])$(id).onclick=()=>{tab=id;ranks()};
+    $("pathExit").onclick=()=>$("pathLab").close();
+    $("pathLab").onclose=()=>{revision++;cache={};model=null;$("pathMap").onclick=null;$("pathLocate").onclick=null};
+    $("pathCode").onkeydown=e=>{if(e.key==="Enter")$("pathLocate").click()};
+  }
+  function sitePanel(target,j){
+    const r=catalog[j],type=kind(r),roles=r[4];
+    const front=type==="ov"&&roles.includes("ov_funeral")&&r[7].every(k=>["unknown_status","moderate_confidence","unclear_service_name"].includes(k));
+    let end=type==="nsd"?"usgs_cemetery":r[7].length?null:
+      roles.find(k=>(type==="ov"&&["ov_cremation","ov_cemetery"].includes(k))||(type==="osm"&&["crematorium","cemetery"].includes(k)));
+    if(end==="ov_cremation"&&r[1]?.toLowerCase().includes(data.meta.paths.name_cue))end="ov_explicit";
+    if(!front&&!end)return;
+    target.append(action("Test loss in service paths",()=>{
+      $("pathArea").value="US";
+      if(front)$("pathStart").value=r[7].length?"ov_extended":"ov_funeral";
+      else $("pathEnd").value=end;
+      tab=front?"pathFront":"pathBack";open(j);
+    }));
+  }
+  function open(j=null){$("pathLab").showModal();$("pathLab").scrollTop=0;refresh(j)}
+  function vec([lat,lon]){
+    const y=lat*Math.PI/180,x=lon*Math.PI/180;
+    return [Math.cos(y)*Math.cos(x),Math.cos(y)*Math.sin(x),Math.sin(y)];
+  }
+  // Median subtrees carry exact bounds and the sole endpoint, if they all rely on one.
+  function tree(nodes,depth=0){
+    if(!nodes.length)return null;
+    const axis=depth%3;
+    nodes.sort((a,b)=>a.v[axis]-b.v[axis]);
+    const mid=nodes.length>>1,n=nodes[mid];
+    n.left=tree(nodes.slice(0,mid),depth+1);n.right=tree(nodes.slice(mid+1),depth+1);
+    n.low=n.v.slice();n.high=n.v.slice();n.only=n.alt===null?n.end:-1;
+    for(const child of [n.left,n.right])if(child){
+      if(n.only!==child.only)n.only=-1;
+      for(let i=0;i<3;i++){n.low[i]=Math.min(n.low[i],child.low[i]);n.high[i]=Math.max(n.high[i],child.high[i])}
+    }
+    return n;
+  }
+  function nearest(root,v,limit,skipHome=null,skipEnd=null){
+    const R=data.meta.sphere_metres;
+    let best=null,key=Infinity,cap=((limit+1)/R)**2;
+    function visit(node,axis){
+      if(!node||node.only===skipEnd)return;
+      let box=0,sq=0;
+      for(let i=0;i<3;i++){
+        box+=Math.max(0,node.low[i]-v[i],v[i]-node.high[i])**2;
+        sq+=(node.v[i]-v[i])**2;
+      }
+      if(box>cap)return;
+      if(sq<=cap&&node.j!==skipHome&&(node.end!==skipEnd||node.alt!==null)){
+        const m=2*R*Math.asin(Math.min(1,Math.sqrt(sq)/2)),d=Math.round(m*1e6);
+        if(Math.round(m)<=limit&&(d<key||(d===key&&catalog[node.j][0]<catalog[best[0]][0]))){
+          best=route(node,Math.round(m),skipEnd);key=d;cap=sq+1e-12;
+        }
+      }
+      const left=v[axis]<node.v[axis],next=(axis+1)%3;
+      visit(left?node.left:node.right,next);visit(left?node.right:node.left,next);
+    }
+    visit(root,0);return best;
+  }
+  function route(n,d,skip=null){return n.end===skip?[n.j,d,n.alt,n.extra]:[n.j,d,n.end,n.metres]}
+  async function refresh(j=null){
+    const ticket=++revision;
+    $("pathBody").hidden=true;$("pathStatus").textContent="Matching providers and alternatives…";
+    const start=$("pathStart").value,end=$("pathEnd").value,level=$("pathLevel").value;
+    $("pathCaution").textContent=end==="ov_explicit"?
+      "591 screened Places listings also contain “cremat” in the name. This misses some brands. A listing may outsource cremation.":
+      end==="ov_cremation"?"All 794 screened Places cremation listings. This category includes ambiguous names and possible pet services. Compare the name screen before interpreting losses.":
+      end==="crematorium"?"199 mapped crematorium markers. Mapping is sparse and operating status is unknown.":
+      "Cemetery points can describe historical sites. A marker does not confirm room for new interments.";
+    try{
+      const group=data.access[level];
+      if(cache.level!==level||cache.start!==start)cache={level,start,points:unpack(group.points),pairs:unpack(group[start]),homes:unpack(data.paths.homes)};
+      if(cache.end!==end){cache.end=end;cache.links=unpack(data.paths[end])}
+      const layers=await Promise.all([cache.points,cache.pairs,cache.homes,cache.links]);
+      if(ticket!==revision)return;
+      model=await compute(ticket,level,start,...layers);
+      if(ticket!==revision)return;
+      $("pathBody").hidden=false;render(j);
+    }catch{
+      if(ticket===revision){$("pathStatus").textContent="Unable to verify service paths.";$("pathBody").hidden=true}
+    }
+  }
+  async function compute(ticket,level,start,points,pairs,homes,links){
+    const first=+$("pathFirst").value*data.meta.mile_metres,second=+$("pathSecond").value*data.meta.mile_metres;
+    const local=$("pathBorder").value==="local",off=local?4:0,area=$("pathArea").value,ct=data.demography.ct[level];
+    const buckets={},roots={},viable=new Map();
+    for(let i=0;i<homes.length;i++){
+      const [j,strict]=homes[i],a=links[i];
+      if((!strict&&start==="ov_funeral")||a[off]===null||a[off+1]>second)continue;
+      const r=catalog[j],n={j,v:vec(r[5]),end:a[off],metres:a[off+1],alt:a[off+3]<=second?a[off+2]:null,extra:a[off+3]};
+      (buckets[local?r[2]:"US"]??=[]).push(n);viable.set(j,n);
+    }
+    for(const [s,list] of Object.entries(buckets))roots[s]=tree(list);
+    const rows=[],population={},groups=labels.map(()=>0),front=new Map(),back=new Map();
+    let residents=0,cross=0,bypass=0;
+    function add(map,k,n,backup){
+      if(!map.has(k))map.set(k,{k,assigned:0,lost:0});
+      const entry=map.get(k);entry.assigned+=n;if(!backup)entry.lost+=n;
+    }
+    for(let i=0;i<points.length;i++){
+      if(i%16000===0){
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        if(revision!==ticket)return;
+      }
+      const p=points[i],[code,n,y,x]=p,s=states[code.slice(0,2)],county=ct[code]||code.slice(0,5);
+      if(area!=="US"&&area!==s&&area!==county)continue;
+      const a=pairs[i],root=roots[local?s:"US"],j=a[off],d=a[off+1];
+      let base=null,h=null,e=null,t=0;
+      if(j!==null&&d<=first){
+        t=1;
+        const v=vec([y,x]);
+        base=viable.has(j)?route(viable.get(j),d):nearest(root,v,first);
+        if(base){
+          const [home,metres,end]=base,node=viable.get(home);
+          if(home!==j)bypass+=n;
+          if(catalog[home][2]!==s||catalog[end][2]!==s)cross+=n;
+          h=nearest(root,v,first,home);
+          if(node.alt!==null)e=route(node,metres,end);
+          else if(h)e=h[2]!==end?h:nearest(root,v,first,null,end);
+          t=2+(h?2:0)+(e?1:0);
+          add(front,home,n,h);add(back,end,n,e);
+        }
+      }
+      groups[t]+=n;residents+=n;population[county]=(population[county]||0)+n;
+      rows.push({p,s,county,base,h,e,t,j,d});
+    }
+    return {area,rows,population,groups,front,back,residents,cross,bypass};
+  }
+  function render(j){
+    removed=j;
+    const m=model,g=m.groups,covered=m.residents-g[0]-g[1],loss=$("pathLoss");
+    const affected=[],weights={},districts={};
+    let lost=0,exposed=0;
+    for(const r of m.rows){
+      const n=r.p[1],a=r.base;
+      r.hit=j!==null&&a&&(a[0]===j||a[2]===j);r.after=r.hit?(a[0]===j?r.h:r.e):a;
+      if(r.hit){exposed+=n;affected.push(r);if(!r.after)lost+=n}
+      const k=r.county;
+      if(j===null?!a:r.hit&&!r.after)weights[k]=(weights[k]||0)+n;
+      const district=districts[k]??={k,covered:0,lost:0};
+      if(a)district.covered+=n;
+      if(j===null?r.t>=2&&r.t<5:r.hit&&!r.after)district.lost+=n;
+    }
+    m.districts=districts;
+    $("pathStatus").textContent=fmt(m.residents)+" residents · "+fmt(m.rows.length)+" centers · "+fmt(m.bypass)+" bypass a closer listing · "+fmt(m.cross)+" use at least one out-of-state marker.";
+    loss.hidden=j===null;
+    if(j!==null){
+      loss.replaceChildren(el("strong","Without "+label(j)),el("span",fmt(exposed)+" assigned · "+fmt(exposed-lost)+" rerouted · "+fmt(lost)+" lose both-leg access "));
+      loss.append(action("Restore",()=>render(null)),action("Open profile",()=>profile(j)));
+    }
+    const totals=$("pathTotals");totals.replaceChildren();
+    for(const [name,value] of [["Intact · complete path",covered],["Backups at both stages",g[5]],["Providers share one endpoint",g[4]],["No complete path",m.residents-covered],[j===null?"Single-loss exposure":"After removal",j===null?covered-g[5]:covered-lost]]){
+      const box=el("div");box.append(el("small",name),el("b",fmt(value)));totals.append(box);
+    }
+    $("pathLegend").replaceChildren();$("pathBars").replaceChildren();
+    for(let i=0;i<6;i++){
+      const box=el("div");box.style.borderColor=colors[i];box.append(el("small",labels[i]),el("b",fmt(g[i])));$("pathLegend").append(box);
+      const bar=el("div");bar.style.width=100*g[i]/m.residents+"%";bar.style.background=colors[i];$("pathBars").append(bar);
+    }
+    function exposure(areas){
+      let lower=0,upper=0,share=0;
+      for(const [k,n] of Object.entries(areas)){
+        if(!n)continue;
+        const deaths=data.demography.profiles[k].at(-1).deaths;
+        if(n===m.population[k])lower+=deaths;
+        upper+=deaths;share+=deaths*n/m.population[k];
+      }
+      return fmt(Math.round(share*1000)/1000)+" proportional · "+fmt(lower)+" to "+fmt(upper)+" possible.";
+    }
+    $("pathDeaths").textContent=(j===null?"Without a complete path":"Newly without a path")+" · "+exposure(weights);
+    if(j===null)$("pathDeaths").append(el("span"," Single-loss exposure · "+exposure(Object.fromEntries(Object.values(districts).map(r=>[r.k,r.lost])))));
+    ranks();draw(affected.length?affected:m.rows,affected.length>0);
+  }
+  function ranks(){
+    for(const id of ["pathBack","pathFront","pathCounties"])$(id).classList.toggle("active",tab===id);
+    const area=tab==="pathCounties",rows=area?Object.values(model.districts):[...(tab==="pathFront"?model.front:model.back).values()];
+    const key=r=>area?r.k:catalog[r.k][0];
+    rows.sort((a,b)=>b.lost-a.lost||(b.assigned??b.covered)-(a.assigned??a.covered)||(key(a)<key(b)?-1:1));
+    const t=el("table"),head=t.createTHead().insertRow(),body=t.createTBody();
+    for(const name of area?["County","Covered",removed===null?"At risk":"Lost"]:["Marker","Assigned","Lost"])head.append(el("th",name));
+    for(const row of rows.slice(0,30)){
+      const k=row.k,line=body.insertRow(),cell=line.insertCell();
+      const button=action(area?counties[k].name+", "+counties[k].state:title(catalog[k]),()=>{
+        if(area){$("pathArea").value=k;refresh()}else render(k);
+      });
+      if(!area&&k===removed)button.className="active";
+      cell.append(button);if(!area)cell.append(el("small",region(catalog[k])));
+      line.insertCell().textContent=fmt(row.assigned??row.covered);line.insertCell().textContent=fmt(row.lost);
+    }
+    $("pathRankNote").textContent="Showing "+Math.min(30,rows.length)+" of "+fmt(rows.length)+". "+
+      (area?"Select a county to inspect its intact network. At risk counts centers vulnerable to either single loss.":
+       "Select a marker to remove it. Each row is a separate test. Losses cannot be added.");
+    $("pathRanks").replaceChildren(t);
+  }
+  function profile(j){$("pathLab").close();show(j)}
+  function draw(rows,hit){
+    const c=$("pathMap"),g=c.getContext("2d"),w=c.width,h=c.height;
+    const nation=model.area==="US"&&!hit,[,,a,b]=rows[0].p;
+    let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
+    g.clearRect(0,0,w,h);
+    const points=rows.map(row=>{
+      const [,,lat,lon]=row.p,[x,y]=nation?projectNational(lon,lat,row.s):[((lon-b+540)%360-180)*Math.cos(a*Math.PI/180),a-lat];
+      l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);d=Math.max(d,y);
+      return [x,y,row];
+    });
+    const scale=Math.min((w-52)/Math.max(.001,r-l),(h-52)/Math.max(.001,d-t)),size=rows.length>15000?2:rows.length>900?4:7;
+    for(const p of points){
+      p[0]=w/2+(p[0]-(l+r)/2)*scale;p[1]=h/2+(p[1]-(d+t)/2)*scale;
+      g.fillStyle=hit?(p[2].after?colors[5]:colors[2]):colors[p[2].t];
+      g.fillRect(p[0]-size,p[1]-size,size*2,size*2);
+    }
+    const image=g.getImageData(0,0,w,h),hint=hit?"Affected only · rust lost, green rerouted":nation?"Select a center · AK & HI inset":"Select a center";
+    function select([x,y,row]){
+      g.putImageData(image,0,0);g.beginPath();g.arc(x,y,14,0,2*Math.PI);
+      g.lineWidth=9;g.strokeStyle="white";g.stroke();g.lineWidth=4;g.strokeStyle="#103638";g.stroke();
+      const box=$("pathDetail");$("pathCode").value=row.p[0];$("pathHint").textContent=hint;
+      box.replaceChildren(el("strong",counties[row.county].name+", "+row.s+" · "+fmt(row.p[1])+" residents · "+labels[row.t]));
+      function link(text,path){
+        const line=el("div",null,"line");line.append(el("small",text));
+        if(!path)line.append(el("span","No complete path"));
+        else for(const z of [0,2])line.append(action(label(path[z])+" · "+mi(path[z+1]),()=>profile(path[z])));
+        box.append(line);
+      }
+      if(row.j!==null&&row.j!==row.base?.[0])box.append(el("div","Closest funeral listing · "+label(row.j)+" · "+mi(row.d),"sub"));
+      if(row.base){
+        link("Intact",row.base);link("Replace first",row.h);link("Replace second",row.e);
+        if(hit)link("After loss",row.after);
+        const controls=el("div",null,"line");
+        controls.append(action("Remove first",()=>render(row.base[0])),action("Remove second",()=>render(row.base[2])));
+        box.append(controls);
+      }
+    }
+    select(points.reduce((a,b)=>a[2].p[1]>=b[2].p[1]?a:b));
+    $("pathLocate").onclick=()=>{
+      const p=points.find(v=>v[2].p[0]===$("pathCode").value.trim());
+      if(p)select(p);else $("pathHint").textContent="Center outside this view";
+    };
+    c.onclick=e=>{
+      const rect=c.getBoundingClientRect(),x=(e.clientX-rect.left)*w/rect.width,y=(e.clientY-rect.top)*h/rect.height;
+      let best=Infinity,pick;
+      for(const p of points){
+        const d=(p[0]-x)**2+(p[1]-y)**2;
+        if(d<best){best=d;pick=p}
+      }
+      select(pick);
+    };
+  }
+  return {init,sitePanel};
+})();
+</script>

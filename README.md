@@ -52,6 +52,12 @@ listings together. Expand the death-weighted results to see how the answer depen
 live within each county. Listings can be duplicates, closed businesses or intermediaries. The atlas
 cannot establish operating status, actual service volumes or authority to act.
 
+Open [**Service paths**](scripts/US_ATLAS.md#service-paths) to follow a population center to a funeral
+listing and then to a cemetery or cremation service. Remove either stop to see which alternatives
+remain. With the default 10-mile and 25-mile limits, centers representing 34.4 million residents
+have several funeral listings that all depend on the same qualifying cremation listing. Change the
+screen or the distance limits to see how much of that result comes from the available records.
+
 Open **Winter lab** to test a widespread disruption on any day of 2025. Compare cold spells and
 snow depth, follow a population center to its next available destination and inspect the sites
 receiving the largest increases. Switch the treatment of missing readings to see how much the
