@@ -432,6 +432,64 @@ Read `transitions` by row for the left screen and column for the right. It count
 
 To verify an installed edition without rebuilding, use the guide's pinned `index` and the environment below. `python3 -IB -Werror scripts/test_us_paths.py --verify "$current" "$index" --chrome` checks the installed files, paired results in both directions, national losses, Albany distances and offline interactions. The receipt is `target/test-logs/us-paths-verify.jsonl`.
 
+## Road access
+
+**Road access** compares a straight line with a trip over the mapped road network. Start at one populated 2020 Census center. Count the approach to the road, directed travel on connected roads and the approach from the road to the destination. Choose the least total distance. The direct and road choices can be different listings. This is an owner-only geographic experiment. It cannot establish driving instructions, legal access, travel time, use of a provider or an available service.
+
+### Try it
+
+1. Choose **Road access**. The first view uses block groups, screened Places funeral listings, residents of all 50 states and DC, a 10-mile total trip limit and up to 1 km **per approach**. Choose a distance bar to change the limit. The bars include all residents, including those at unresolved centers, in the denominator.
+2. Select **Detour** under the map to highlight places where direct distance puts a listing in range but the shortest connected trip exceeds the limit. Select a point or enter a GEOID. **Direct** shows the closest marker in the inventory, even if it cannot connect to a road. **Nearest road trip** and **Road backup** use different observation IDs. Click a name to inspect its record. An eligible record offers **Test loss by road**.
+3. Select **See a detour** or use the **Detours** ranking. Green follows the measured path. The dashed line goes to the direct choice. Purple shows off-road approaches. Faint lines sample neighboring roads, with no implication about traffic or unshown streets. **All centers** returns to the map.
+4. Open **How much do approaches matter?** The comparison tightens **both** approaches to 250 m at the same trip limit. A center too far from its road counts first. Further losses are centers that still attach but have no sufficiently close replacement for an excluded marker. A destination switch can leave coverage unchanged.
+5. Choose **Single losses** to remove one listing. The map isolates its assigned centers and distinguishes those that retain coverage, lose coverage or already exceeded the limit. The intact totals remain visible. **Restore** reverses the loss. Changing a setting restores the intact network. A removal represents a missing marker. The roads stay open.
+
+### What the six outcomes mean
+
+| Outcome | What the model found |
+|---|---|
+| Within limit | The shortest road trip, including both approaches, fits. |
+| Detour | The closest direct marker fits. A road trip exists but even the shortest exceeds the limit. |
+| Beyond both | A trip exists and both distances exceed the limit. |
+| No approach | The origin cannot reach an eligible road segment within the approach limit. |
+| Isolated | The origin attaches. Ignoring all one-way rules still leaves no attached destination on those connected roads. |
+| Direction | At least one destination shares the connected network. The directed graph has no path to any eligible destination. |
+
+These six groups partition residents. **Unresolved nearby** is the portion of the last three groups within the direct limit. Add it to **Within by road** and **Detour past limit** to recover direct coverage. A missing path can reflect an island, an excluded ferry, a disconnected service road, a marker far inside a property, the edge of the extract or incomplete mapping. A path can also be too optimistic. A straight approach can cross water, tracks, a divided highway or a locked gate.
+
+**One choice in range** counts residents who would lose coverage after removing their assigned marker. Summing these individual losses counts each such center once. A backup can be another record for the same site. The atlas has no evidence that a second ID guarantees independent capacity or ownership.
+
+### Reproduce a comparison
+
+Use the pinned `current` and `index` above. These queries need only the Python standard library. They do not need the raw extract, the road shards, a server or an internet connection.
+
+```sh
+python3 -IB scripts/us_roads.py analyze "$current" "$index"
+python3 -IB scripts/us_roads.py analyze "$current" "$index" ov_funeral --area DC --miles 1 --cap 250
+python3 -IB scripts/us_roads.py analyze "$current" "$index" cemetery --level TR --area CT --year 2021
+python3 -IB scripts/us_roads.py analyze "$current" "$index" usgs_cemetery --area 12087 --miles 5
+```
+
+- Choose `ov_funeral`, `ov_extended` or `funeral_home` for screened Places, broader Places or OSM funeral markers. The other choices are `ov_explicit`, `ov_cremation`, `crematorium`, `cemetery`, `usgs_cemetery` and `ov_cemetery`, using the [same screens as Service paths](#what-the-alternatives-mean). This experiment measures a **single** trip from the center to the chosen service. Service paths retains its two straight-line legs.
+- `--level BG` uses 238,437 populated block groups. `--level TR` uses 83,848 populated tracts. Each accounts for 331,449,281 residents. `--area` accepts `US`, a state abbreviation or a current five-digit reporting county, including Connecticut planning regions. It selects residents. Routes and destinations may cross boundaries. `--origin` inspects one 12-digit block group or 11-digit tract inside that selection without changing the denominator.
+- `--miles` accepts a positive number through 500. `--cap` accepts 1000 or 250 metres. The trip limit applies to rounded metres, inclusively. `--year` from 2021 to 2025 changes only the [resident death weights](#what-the-death-weights-mean). The county bounds permit arbitrary within-county allocations. These are exposures to a geographic scenario, with no inference about actual disposition.
+- `totals` and `counties` describe the intact network except for the fields tied to `--remove`. `changed` counts different nearest IDs among centers with any route. `cross_state` compares the origin and destination states, without inspecting intervening states. `road_m` and `extra_m` weight routed residents only. Extra distance compares the **two minima**, potentially to different destinations. `approach_comparison` pairs exactly the same centers under both caps.
+- `--remove` takes an eligible observation ID. `affected` counts all centers' resident weights assigned to it, even beyond the limit. `lost` and `retained` partition the subset initially within road range. `after_within` and `after_direct` use each network's own backup. `top_losses` ranks 30 separate single-marker losses by residents lost, then residents within range, then ID. The county ranking uses residents with a measured detour, then unresolved nearby residents.
+
+### Road evidence and assumptions
+
+[The extractor](us_road_graph.py) reads the same dated Geofabrik US extract used for the facility layer. It requires the exact 12,339,419,360 bytes and SHA-256 in [us_osm.py](us_osm.py) before parsing. It keeps the PBF in RAM and emits only projected road geometry, IDs, class and direction flags in the owner-only `L-ODBL` directory. This separate experimental projection grants no new source or capability admission.
+
+- Eligible local classes are residential, unclassified, living street, tertiary, secondary, primary and service. Service includes only unspecified service roads and alleys. Motorways, trunks and motorway through tertiary links carry trips but cannot accept an approach. Sections tagged as motor roads or expressways also exclude approaches. Paths, tracks, driveways, parking aisles, ferries and areas are excluded.
+- The screen checks [access tags](https://wiki.openstreetmap.org/wiki/Key:access) from motorcar through motor vehicle, vehicle and general access. Within each type, a directional value takes precedence. An explicit value must be yes, permissive, designated, official or public. The model omits conditional restrictions, impassable surfaces, fords and inactive or construction ways. At blocked nodes it omits both adjacent segments. It never joins the surviving ends across the cut.
+- The [one-way screen](https://wiki.openstreetmap.org/wiki/Key:oneway) accepts forward, reverse and two-way tags, with mode-specific overrides. Motorways and roundabouts default to forward unless overridden. Other eligible ways default to two-way. Unknown direction values exclude the way. Shared OSM node IDs create junctions. A crossing in latitude and longitude alone creates none. The static screen omits turn restrictions, temporary closures, vehicle dimensions, speeds and schedules. [Extract boundaries](https://download.geofabrik.de/technical.html) need not coincide with state or national borders.
+
+[The distance engine](us_road_routes.py) searches for the closest point on a minor great-circle segment, including endpoints, on a sphere of radius 6,371,008.8 m. It uses a spatial index of segment midpoints. The triangle inequality guarantees that a competing midpoint can be no farther than the best gap plus half its segment length. Searching by length bands keeps long segments in contention. Equal micrometre gaps use ascending way ID and then segment position. Only one nearest attachment is allowed. The model never moves to another road because its connectivity looks better.
+
+Each attachment splits the original segment in order. A trip along a one-way segment can only use the permitted direction, even between two interior attachments. Intermediate shape nodes collapse into summed arc costs. Every original segment contributes its spherical length rounded to the nearest micrometre. The destination approach seeds a reverse multi-source shortest-path search. At every junction it retains the first two **distinct** destination IDs by distance, then ID. Any third ID is also behind those two on every incoming edge. The origin approach is added once. The 250 m network is solved separately because exclusion of the closest two listings can make a third listing the winner.
+
+The [offline view](us_roads.html) stores the measured pairs, the changes at 250 m, attachment evidence and selected trip shapes. State examples maximize resident count times extra distance among centers at most 10 miles directly and 100 miles by road with 1 km approaches. They illustrate large discrepancies and have no sampling interpretation. A shape follows the chosen arcs back to its destination. Its direction, continuity and length are checked before display simplification. The road data and the UI give no turn-by-turn instructions.
+
 ## Evidence and rebuild
 
 `index.json` records the input hashes, source metadata, category counts and HTML digest. The atlas combines **440,011 observations** and **168,448 pairs of related records**. Counts by role overlap. Source counts below are disjoint.

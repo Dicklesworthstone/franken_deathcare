@@ -260,12 +260,13 @@ def analyze(data, rule, remove=None, origin=None):
               for j in ranked[:30]]
     losses_by_area = sorted(counties, key=lambda k: (-counties[k]["detour"], -counties[k]["uncertain_inside"], k))
     examples = net._unpack(block["examples"])
-    examples_in_scope = []
+    scores = []
     detail = None
     for i, p in enumerate(points):
         if p[0] in examples and bridge.get(p[0], p[0][:5]) in counties:
             if roads[i][0] is not None and roads[i][0] == wide[i][0]:
-                examples_in_scope.append(p[0])
+                scores.append((-(roads[i][1]-direct[i][1])*p[1], p[0]))
+    examples_in_scope = [code for _, code in sorted(scores)]
     if picked is not None:
         i, county, key = picked
         code, population, lat, lon = points[i]
@@ -385,3 +386,53 @@ def _read(folder, pin):
     for name, block in data["roads"].items():
         require(compare_digest(site.digest(site.encoded(block)), info["files"][name]), "road payload mismatch")
     return data
+
+
+def build(root, mapping, places, output, evidence):
+    """Enrich the complete atlas using a separately pinned projection in the same research lane."""
+    directory, pin = evidence
+    require(directory.parent == mapping[0].parent, "roads in a different research lane")
+    result = paths.build_layers(root, mapping, places, output, lambda data: _attach(data, directory, pin))
+    require((output/"index.html").stat().st_size <= 256*1024**2, "atlas exceeds reader limit")
+    return dict(result, roads_sha256=pin)
+
+
+def _main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("build")
+    for name in ("root", "mapping", "map_pin", "places", "places_pin", "directory"):
+        create.add_argument(name, type=str if name.endswith("_pin") else Path)
+    create.add_argument("--evidence", nargs=2, metavar=("ROAD_PROJECTION", "SHA256"), required=True)
+    run = commands.add_parser("analyze")
+    run.add_argument("directory", type=Path)
+    run.add_argument("pin")
+    run.add_argument("role", choices=ROLES, nargs="?", default=ROLES[0])
+    run.add_argument("--level", choices=lab.LEVELS, default="BG")
+    run.add_argument("--area", default="US")
+    run.add_argument("--miles", type=float, default=10)
+    run.add_argument("--cap", type=int, choices=CAPS, default=CAPS[0], help="metres per approach")
+    run.add_argument("--year", type=int, choices=demo.YEARS, default=demo.YEARS[-1])
+    run.add_argument("--remove", help="test losing one observation ID")
+    run.add_argument("--origin", help="inspect one populated Census GEOID in scope")
+    args = parser.parse_args()
+    try:
+        if args.command == "build":
+            folder, pin = args.evidence
+            result = build(args.root, (args.mapping, args.map_pin), (args.places, args.places_pin),
+                           args.directory, (Path(folder), pin))
+        else:
+            rule = Rule(args.role, args.level, args.area, args.miles, args.cap, args.year)
+            data = _read(args.directory, args.pin)
+            result = analyze(data, rule, args.remove, args.origin)
+            source = data["meta"]["provenance"]
+            result.update(network_sha256=args.pin, rights=data["meta"]["rights"], method=METHOD,
+                          places=source["places"]["terms"], roads_sha256=source["roads"]["index_sha256"],
+                          graph_sha256=source["roads"]["graph_sha256"])
+        sys.stdout.buffer.write(site.encoded(result))
+    except (OSError, ValueError, KeyError, TypeError, IndexError, ImportError, OverflowError, EOFError) as exc:
+        parser.error(f"road access verification failed ({type(exc).__name__})")
+
+
+if __name__ == "__main__":
+    _main()
