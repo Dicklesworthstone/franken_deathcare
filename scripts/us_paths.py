@@ -69,11 +69,16 @@ def _attach(data):
     return (HERE/"us_paths.html").read_bytes()
 
 
-def build(root, mapping, map_pin, folder, pin, output, *, supplement=None):
+def build_layers(root, mapping, places, output, supplement=None):
+    """Compose the path experiment with an optional downstream atlas layer."""
     def enrich(data):
         fragment = _attach(data)
         return fragment + (supplement(data) if supplement else b"")
-    return labor.build(root, mapping, map_pin, folder, pin, output, supplement=enrich)
+    return labor.build(root, *mapping, *places, output, supplement=enrich)
+
+
+def build(root, mapping, map_pin, folder, pin, output):
+    return build_layers(root, (mapping, map_pin), (folder, pin), output)
 
 
 def _read(folder, pin):
@@ -106,7 +111,8 @@ def _viable(homes, links, rule):
     for (j, strict), row in zip(homes, links, strict=True):
         if not strict and rule.start == "ov_funeral":
             continue
-        choices = [(row[z], row[z+1]) for z in (off, off+2) if row[z] is not None and row[z+1] <= cutoff]
+        first, d, backup, alt = row[off:off+4]
+        choices = [(k, m) for k, m in ((first, d), (backup, alt)) if k is not None and m <= cutoff]
         if choices:
             options[j] = choices
     return options
@@ -260,7 +266,8 @@ def analyze(data, rule, remove=None, origin=None, *, compare_end=None):
             continue
         selected[i] = county
         population[county] += n
-        if pair[off] is not None and pair[off+1] <= rule.first * net.MILE_METRES:
+        nearest, metres = pair[off:off+2]
+        if nearest is not None and metres <= rule.first * net.MILE_METRES:
             active.append(i)
     require(population and (origin is None or any(points[i][0] == origin for i in selected)), "unknown origin")
     routes = _alternatives(catalog, points, active, options, rule)

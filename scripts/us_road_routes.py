@@ -60,7 +60,8 @@ def _foot(q, a, b):
 
 
 @njit
-def _refine(queries, vectors, candidates, starts, ids, base, gaps, offsets, matches):
+def _refine(queries, vectors, candidates, starts, ids, output):
+    base, gaps, offsets, matches = output
     for row, q in enumerate(ids):
         for j in range(starts[row], starts[row+1]):
             i = candidates[j]
@@ -92,8 +93,8 @@ def _nearest(queries, vectors, indices, half, base, snaps):
     relevant = np.flatnonzero(d*R <= snaps.gap/UNIT + half + 0.001)
     if not len(relevant):
         return
-    _refine(queries, vectors, indices[first[relevant]], np.arange(len(relevant)+1), relevant, base,
-            snaps.gap, snaps.along, snaps.segment)
+    output = (base, snaps.gap, snaps.along, snaps.segment)
+    _refine(queries, vectors, indices[first[relevant]], np.arange(len(relevant)+1), relevant, output)
     for chunk in range(0, len(relevant), 4096):
         ids = relevant[chunk:chunk+4096]
         radius = (snaps.gap[ids]/UNIT + half + 0.001)/R
@@ -101,8 +102,7 @@ def _nearest(queries, vectors, indices, half, base, snaps):
         starts = np.cumsum([0, *(len(group) for group in groups)])
         if starts[-1]:
             candidates = np.fromiter((i for group in groups for i in group), dtype=np.intp, count=starts[-1])
-            _refine(queries, vectors, indices[candidates], starts, ids, base, snaps.gap,
-                    snaps.along, snaps.segment)
+            _refine(queries, vectors, indices[candidates], starts, ids, output)
 
 
 def connect(roads, coords, *, batch=BATCH):
@@ -419,9 +419,21 @@ def _context(roads, lengths, network, chain, used):
     return lines
 
 
-def _shape(roads, lengths, ends, network, snaps, solution, origin, *, context=False):
+@dataclass
+class RoadMap:
+    roads: dict
+    lengths: np.ndarray
+    ends: np.ndarray
+    network: Network
+    snaps: Snaps
+    groups: np.ndarray
+
+
+def _shape(mapping, solution, origin, *, context=False):
     """Reconstruct a real chain for inspection and verify every directed hop and cost."""
     from shapely.geometry import LineString
+    roads, lengths, ends = mapping.roads, mapping.lengths, mapping.ends
+    network, snaps = mapping.network, mapping.snaps
     selected, (labels, costs, onward) = solution
     v = network.stops[origin]
     rank = labels[v, 0]
@@ -466,7 +478,7 @@ def _shape(roads, lengths, ends, network, snaps, solution, origin, *, context=Fa
                 road_m=round(int(distance)/UNIT), vertices=len(seen))
 
 
-def _examples(roads, lengths, ends, network, snaps, solution, points, group, pairs, direct):
+def _examples(mapping, solution, points, group, pairs, direct):
     """Choose a conspicuous, inspectable detour in each state for each screen and scale."""
     picks = {}
     for i, (p, (j, road, *_), (_, air, *_)) in enumerate(zip(points, pairs, direct, strict=True)):
@@ -478,14 +490,14 @@ def _examples(roads, lengths, ends, network, snaps, solution, points, group, pai
             score = (road-air)*p[1]
             if key not in picks or score > picks[key][0]:
                 picks[key] = (score, i)
-    return {points[i][0]: _shape(roads, lengths, ends, network, snaps, solution, group[i], context=True)
+    return {points[i][0]: _shape(mapping, solution, group[i], context=True)
             for _, i in picks.values()}
 
 
-def _screen(roads, lengths, network, snaps, locations, data, role, components):
+def _screen(mapping, locations, data, role):
     chosen = locations.inventories[role]
     targets = [locations.offsets[j] for j in chosen]
-    ends = np.cumsum(roads["sizes"], dtype="i8")
+    network, snaps = mapping.network, mapping.snaps
     result, counts = {"components": {}}, {}
     wide = {}
     markers = {j: {"id": locations.catalog[j][0]} for j in chosen}
@@ -493,7 +505,7 @@ def _screen(roads, lengths, network, snaps, locations, data, role, components):
         print(f"Solving {role} at {cap} m", file=sys.stderr, flush=True)
         solution = solve(network, snaps, targets, cap)
         counts[str(cap)] = len(solution[0])
-        by_group = Counter(components[solution[0]].tolist())
+        by_group = Counter(mapping.groups[solution[0]].tolist())
         result["components"][str(cap)] = net._pack(sorted(by_group.items()))
         for level, group in locations.groups.items():
             points = locations.points[level]
@@ -508,8 +520,7 @@ def _screen(roads, lengths, network, snaps, locations, data, role, components):
                     block["direct"] = net._pack(direct)
                 else:
                     direct = net._unpack(data["access"][level][role])
-                block["examples"] = net._pack(_examples(roads, lengths, ends, network, snaps, solution, points,
-                                                       group, pairs, direct))
+                block["examples"] = net._pack(_examples(mapping, solution, points, group, pairs, direct))
                 result[level] = block
             else:
                 changes = [[i, *row] for i, row in enumerate(pairs) if row != wide[level][i]]
@@ -533,6 +544,7 @@ def measure(folder, graph_pin, atlas, atlas_pin, output):
     print("Contracting shape points", file=sys.stderr, flush=True)
     network = compact(roads, lengths, snaps)
     groups, sizes = components(network)
+    mapping = RoadMap(roads, lengths, np.cumsum(roads["sizes"], dtype="i8"), network, snaps, groups)
     site.new_output(output, folder, atlas)
     files = {}
 
@@ -543,7 +555,7 @@ def measure(folder, graph_pin, atlas, atlas_pin, output):
     stats = dict(vertices=len(network.starts)-1, directed_arcs=len(network.arcs), attached={},
                  components_with_locations=len(sizes))
     for role in model.ROLES:
-        block, counts = _screen(roads, lengths, network, snaps, loc, data, role, groups)
+        block, counts = _screen(mapping, loc, data, role)
         stats["attached"][role] = counts
         save(role, block)
     manifest = dict(method=model.METHOD, graph_sha256=graph_pin, graph_totals=index["totals"],

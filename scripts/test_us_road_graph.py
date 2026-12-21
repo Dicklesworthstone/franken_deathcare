@@ -261,6 +261,45 @@ def _check_dc(case, dc):
     return group
 
 
+def _exhaustive_approaches(case, roads, coords, snaps):
+    """Independent spherical bearings. Test every eligible segment, without a spatial index."""
+    import numpy as np
+    from us_network import EARTH_METRES
+    edges = np.repeat(roads["flags"], roads["sizes"]) & graph.SNAP
+    edges[np.cumsum(roads["sizes"], dtype="i8")-1] = 0
+    idx = np.flatnonzero(edges)
+    lat = np.radians(roads["lat"]/1e7)
+    lon = np.radians(roads["lon"]/1e7)
+    a, b = lat[idx], lon[idx]
+    end_lat, end_lon = lat[idx+1], lon[idx+1]
+    cos_a, sin_a = np.cos(a), np.sin(a)
+
+    def arc(y, x, p, q):
+        value = np.sin((y-p)/2)**2 + np.cos(y)*np.cos(p)*np.sin((x-q)/2)**2
+        return 2*np.arcsin(np.sqrt(value))
+
+    def azimuth(y, x):
+        return np.arctan2(np.sin(x-b)*np.cos(y), cos_a*np.sin(y)-sin_a*np.cos(y)*np.cos(x-b))
+
+    length = arc(a, b, end_lat, end_lon)
+    heading = azimuth(end_lat, end_lon)
+    for i, (y, x) in enumerate(np.radians(coords)):
+        start = arc(a, b, y, x)
+        end = arc(end_lat, end_lon, y, x)
+        turn = azimuth(y, x)-heading
+        along = np.arctan2(np.sin(start)*np.cos(turn), np.cos(start))
+        interior = (along > 0) & (along < length)
+        cross = np.abs(np.arcsin(np.sin(start)*np.sin(turn)))
+        gap = np.where(interior, cross, np.minimum(start, end))
+        gap[length == 0] = np.inf
+        costs = np.rint(gap*EARTH_METRES*1e6)
+        j = np.argmin(costs)
+        case.assertEqual(idx[j], snaps.segment[i], coords[i])
+        case.assertEqual(costs[j], snaps.gap[i], coords[i])
+        case.assertAlmostEqual(float(np.clip(along[j], 0, length[j])*EARTH_METRES),
+                               snaps.along[i]/1e6, delta=1e-6)
+
+
 def district(folder, pin):
     import numpy as np
     from scipy.sparse.csgraph import dijkstra, connected_components
@@ -282,6 +321,7 @@ def district(folder, pin):
             self.assertEqual((len(origins), len(homes)), (562, 32))
             coords = [p[2:] for p in origins] + [catalog[j][5] for _, j in homes]
             length, snaps = rr.connect(roads, coords, batch=75001)
+            _exhaustive_approaches(self, roads, coords, snaps)
             net = rr.compact(roads, length, snaps)
             raw, vertices = _directed_edges(roads, length, snaps)
             _, partition = connected_components(raw, directed=False)
@@ -290,6 +330,7 @@ def district(folder, pin):
             np.testing.assert_array_equal(components[:, None] == components[None, :],
                                           partition[vertices, None] == partition[None, vertices])
             ends = np.cumsum(roads["sizes"], dtype="i8")
+            mapping = rr.RoadMap(roads, length, ends, net, snaps, components)
             targets = list(range(len(origins), len(coords)))
             checked = Counter()
             for cap in (1000, 250):
@@ -297,9 +338,7 @@ def district(folder, pin):
                 selected, (labels, costs, _) = solution
                 self.assertEqual(selected.tolist(), [j for j in targets if snaps.gap[j] <= cap*rr.UNIT])
                 for i, p in enumerate(origins):
-                    if not snaps.eligible(cap)[i]:
-                        checked[cap, "gap"] += 1
-                        continue
+                    self.assertLessEqual(snaps.gap[i], cap*rr.UNIT)
                     distances = dijkstra(raw, directed=True, indices=vertices[i])
                     expected = sorted((int(distances[vertices[j]])+snaps.gap[j], j) for j in selected
                                       if np.isfinite(distances[vertices[j]]))[:2]
@@ -310,7 +349,9 @@ def district(folder, pin):
                         exists = any(components[q] == components[i] for q in selected)
                         checked[cap, "direction" if exists else "isolated"] += p[1]
                     elif cap == 1000:
-                        witness = rr._shape(roads, length, ends, net, snaps, solution, i)
+                        witness = rr._shape(mapping, solution, i, context=i==0)
+                        if i == 0:
+                            self.assertTrue(witness["backdrop"])
                         self.assertEqual(witness["road_m"], round((expected[0][0]-snaps.gap[expected[0][1]])/rr.UNIT))
                         checked[cap, "witnesses"] += 1
                     checked[cap, "verified"] += 1
