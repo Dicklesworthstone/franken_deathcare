@@ -32,6 +32,10 @@ button:disabled{cursor:default;opacity:.45}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,canvas:focus-visible{outline:3px solid #cb7d2b;outline-offset:2px}
 header button{color:#fff9ed;background:#1b4948;border-color:#73918b}
 header button:hover{background:#2a615e}
+#journeyOpen{background:#ffe2aa;color:#2a3935;border:1px solid #e5bf7a;padding:10px 14px;
+border-radius:8px;font-weight:700;text-decoration:none;font-size:.89rem;white-space:nowrap}
+#journeyOpen:hover,#journeyOpen:focus-visible{background:#fff1d6;text-decoration:underline}
+.top:has(#journeyOpen){flex-wrap:wrap;gap:9px;padding-block:12px}
 nav{gap:8px;padding:18px 0 12px;flex-wrap:wrap}
 nav button{border-radius:30px;display:flex;align-items:center;gap:9px;min-height:42px}
 nav button span{font-size:.8rem;font-weight:500;font-variant-numeric:tabular-nums}
@@ -918,6 +922,19 @@ function start(){
   mode(withPlaces?"ov_funeral":"funeral_home");
   if(withPlaces)$("screen").value="ov_funeral";
   filter();$("coverage").disabled=false;
+  const chapter=data.meta.provenance.journeys;
+  if(chapter){
+    const a=el("a","Service journeys ↗");a.id="journeyOpen";
+    a.href="journeys.html#edition="+chapter.edition;
+    $("roads").before(a);
+    const query=new URLSearchParams(location.hash.slice(1));
+    if(query.has("edition")&&query.get("edition")!==chapter.edition)throw Error("Edition mismatch");
+    if(query.has("record")){
+      const requested=query.get("record"),index=catalog.findIndex(row=>row[0]===requested);
+      if(index<0)throw Error("Unknown marker");
+      show(index,false);
+    }
+  }
   window.addEventListener("resize",()=>{if(canvas.clientWidth!==width||canvas.clientHeight!==height)fitMap()});
 }
 async function boot(){
