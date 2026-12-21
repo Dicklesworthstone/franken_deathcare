@@ -1,0 +1,367 @@
+"""Portable access tests. --spatial, --district ATLAS PIN or GRAPH PIN for a logged audit."""
+from collections import Counter
+import math
+from pathlib import Path
+import sys
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "planning/plan_parts/tools")]
+from planning_test_log import CommandLog
+import us_road_graph as graph
+import us_sites as site
+
+LOG = CommandLog(HERE / "us_road_graph.py")
+
+
+class PolicyTests(unittest.TestCase):
+    def test_directions(self):
+        for tag in ("yes", "true", "1"):
+            self.assertEqual(graph.road(dict(highway="primary", oneway=tag)), graph.FORWARD | graph.SNAP)
+        for tag in ("-1", "reverse"):
+            self.assertEqual(graph.road(dict(highway="primary", oneway=tag)), graph.REVERSE | graph.SNAP)
+        self.assertEqual(graph.road(dict(highway="motorway")), graph.FORWARD)
+        self.assertEqual(graph.road(dict(highway="motorway", oneway="no")), graph.BOTH)
+        self.assertEqual(graph.road(dict(highway="trunk", junction="roundabout")), graph.FORWARD)
+        self.assertEqual(graph.road(dict(highway="trunk", junction="roundabout", oneway="0")), graph.BOTH)
+        self.assertEqual(graph.road({"highway": "primary", "oneway": "yes", "oneway:motorcar": "-1"}), 6)
+        self.assertEqual(graph.road({"highway": "trunk", "motor_vehicle:forward": "private"}), 2)
+        self.assertEqual(graph.road({"highway": "trunk", "oneway": "yes", "vehicle:forward": "no"}), 0)
+        self.assertEqual(graph.road({"highway": "trunk", "access": "no", "motorcar:backward": "yes"}), 2)
+
+    def test_motorcar_screen(self):
+        for kind in graph.KINDS:
+            self.assertEqual(bool(graph.road({"highway": kind}) & graph.SNAP), kind in graph.LOCAL)
+        for k in ("motorroad", "expressway"):
+            self.assertEqual(graph.road({"highway": "primary", k: "yes"}), 3)
+        self.assertEqual(graph.road(dict(highway="service", service="alley")), 7)
+        self.assertEqual(graph.road(dict(highway="primary", motorcar="yes", access="private")), 7)
+        for key, value in (("service", "driveway"), ("service", "parking_aisle"), ("oneway", "alternating"),
+                           ("area", "yes"), ("construction", "yes"), ("highway", "cycleway"),
+                           ("disused", "yes"), ("access", "destination"), ("vehicle", "agricultural"),
+                           ("motor_vehicle", "no"), ("motorcar", "customers"), ("smoothness", "impassable"),
+                           ("motor_vehicle:conditional", "yes @ Su"), ("ford", "yes"),
+                           ("vehicle:forward:conditional", "no @ Mo"), ("oneway:conditional", "yes @ Su")):
+            self.assertEqual(graph.road({"highway": "service", key: value}), 0, key)
+        self.assertEqual(graph.road({}), 0)
+
+    def test_barriers(self):
+        for tags in (dict(barrier="bollard"), dict(barrier="gate"), dict(access="private"),
+                     dict(highway="ford"), dict(ford="yes"), {"access:conditional": "yes @ Mo"}):
+            self.assertTrue(graph.blocked(tags))
+        for tags in ({}, dict(barrier="gate", motor_vehicle="permissive"), dict(barrier="toll_booth"),
+                     dict(access="no", motorcar="yes"), dict(barrier="cattle_grid")):
+            self.assertFalse(graph.blocked(tags))
+
+    def test_split_and_encode(self):
+        from collections import namedtuple
+        point = namedtuple("Node", "ref x y")
+        columns = graph._columns()
+        graph._append(columns, 33, 5, 0, [point(i, 2*i, -i) for i in range(1, 13)], {1, 3, 6, 7, 11})
+        self.assertEqual(list(columns["ways"]), [33, 33])
+        self.assertEqual(list(columns["sizes"]), [2, 3])
+        self.assertEqual(list(columns["refs"]), [4, 5, 8, 9, 10])
+        self.assertEqual(list(columns["lat"]), [-4, -5, -8, -9, -10])
+        self.assertEqual(len(graph._encode(columns)), 2*14+5*16)
+
+    def test_external_lane_and_source(self):
+        with self.assertRaisesRegex(ValueError, "L-ODBL"):
+            graph.capture(HERE / "invalid", b"wrong")
+        with self.assertRaisesRegex(ValueError, "L-ODBL"):
+            graph.manifest(HERE, "0"*64)
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            graph.osm._verify(b"wrong")
+        self.assertEqual(graph._source()["sha256"], graph.osm.PBF_SHA256)
+
+
+def spatial():
+    import numpy as np
+    import us_road_routes as rr
+
+    def lines(ways, points):
+        group = graph._columns()
+        for i, (flags, part) in enumerate(ways):
+            group["ways"].append(i+1)
+            group["sizes"].append(len(part))
+            group["flags"].append(flags)
+            group["classes"].append(0)
+            for key in part:
+                group["refs"].append(key)
+                group["lat"].append(round(points[key][0]*rr.SCALE))
+                group["lon"].append(round(points[key][1]*rr.SCALE))
+        return graph._decode(graph._encode(group), len(ways), len(group["refs"]))
+
+    class SpatialTests(unittest.TestCase):
+        def test_shortcuts_and_junctions(self):
+            # A directed diamond through a long bend. Another way crosses
+            # the short branch at the same coordinates with a different node ID.
+            xy = {1: (0, 0), 2: (0, .01), 3: (0, .02), 4: (.04, 0),
+                  5: (0, .01), 6: (.01, .01), 7: (-.01, .01), 8: (.04, .02)}
+            roads = lines([(5, [1, 2, 3]), (5, [1, 4, 8, 3]), (7, [6, 5, 7])], xy)
+            coords = [(0, .001), (0, .019), (.009, .01), (0, .007), (0, .007), (42, -77), (.001, .018)]
+            length, snap = rr.connect(roads, coords, batch=2)
+            nt = rr.compact(roads, length, snap)
+            groups, sizes = rr.components(nt)
+            self.assertEqual(groups[0], groups[1])
+            self.assertNotEqual(groups[0], groups[2])
+            self.assertEqual(groups[5], -1)
+            self.assertEqual(sum(sizes), len(nt.starts)-1)
+            self.assertEqual(snap.segment[3], 0)
+            self.assertEqual(nt.stops[3], nt.stops[4])
+            self.assertEqual(nt.stops[5], -1)
+            self.assertAlmostEqual(snap.gap[6]/rr.UNIT, 111.195, places=3)
+            selected, (label, cost, _) = rr.solve(nt, snap, [1, 2, 5, 6], 1000)
+            self.assertEqual(selected.tolist(), [1, 2, 6])
+            self.assertEqual(set(label[nt.stops[0]]), {0, 2})
+            self.assertEqual(label[nt.stops[2]].tolist(), [1, -1])
+            self.assertAlmostEqual(cost[nt.stops[0], 0]/rr.UNIT, .018*math.pi*rr.R/180, places=5)
+            strict, (labels, _, _) = rr.solve(nt, snap, [1, 2, 5, 6], 100)
+            self.assertEqual(strict.tolist(), [1, 2])
+            self.assertEqual(labels[nt.stops[0]].tolist(), [0, -1])
+            _, (reverse, _, _) = rr.solve(nt, snap, [0], 1000)
+            self.assertEqual(reverse[nt.stops[1]].tolist(), [-1, -1])
+            self.assertEqual(groups[0], groups[1])
+            _, (tied, _, _) = rr.solve(nt, snap, [4, 3, 1], 1000)
+            self.assertEqual(tied[nt.stops[0]].tolist(), [0, 1])
+            diagonal = lines([(7, [1, 3]), (7, [8, 3])], {**xy, 8: (.006, .012)})
+            _, nearer = rr.connect(diagonal, [coords[6]])
+            self.assertEqual(nearer.segment[0], 2)
+            self.assertAlmostEqual(nearer.gap[0]/rr.UNIT, 44.478, places=3)
+
+        def test_reverse_and_through_road(self):
+            nodes = {1: (0, .04), 2: (0, .02), 3: (0, 0), 4: (0, -.02)}
+            roads = lines([(6, [1, 2]), (2, [2, 3]), (7, [3, 4])], nodes)
+            length, snap = rr.connect(roads, [(0, .038), (0, -.018), (0, .01), (0, .04)])
+            self.assertEqual(snap.segment.tolist(), [0, 4, -1, 0])
+            nt = rr.compact(roads, length, snap)
+            self.assertEqual(nt.stops[3], nt.vertex[0])
+            _, (label, cost, _) = rr.solve(nt, snap, [0], 1000)
+            self.assertEqual(label[nt.stops[1], 0], 0)
+            self.assertAlmostEqual(cost[nt.stops[1], 0]/rr.UNIT, .056*math.pi*rr.R/180, places=5)
+            self.assertEqual(label[nt.stops[3], 0], -1)
+            _, (other, _, _) = rr.solve(nt, snap, [1], 1000)
+            self.assertEqual(other[nt.stops[0], 0], -1)
+            _, (empty, _, _) = rr.solve(nt, snap, [2], 1000)
+            self.assertTrue(np.all(empty == -1))
+            for bad in ([1, 1], [-1], [4]):
+                with self.assertRaises(ValueError):
+                    rr.solve(nt, snap, bad, 1000)
+
+        def test_dateline_segment_and_interpolation(self):
+            roads = lines([(7, [1, 2, 3]), (7, [4, 5])],
+                          {1: (0, 179), 2: (0, -179), 3: (0, -179), 4: (.002, 179.998), 5: (.002, -179.998)})
+            length, snap = rr.connect(roads, [(.0003, 180), (0, 179), (0, -179), (.002, -180)])
+            self.assertEqual(snap.segment.tolist(), [0, 0, 0, 3])
+            self.assertLessEqual(abs(2*snap.along[0] - length[0]), 1)
+            self.assertAlmostEqual(snap.gap[0]/rr.UNIT, 33.3585, places=3)
+            self.assertEqual(snap.along[1], 0)
+            self.assertEqual(snap.along[2], length[0])
+            self.assertEqual(length[1], 0)
+            with self.assertRaises(ValueError):
+                rr.connect(roads, [(float("inf"), 8)])
+
+        def test_corrupt_column_and_empty_capture(self):
+            with self.assertRaisesRegex(ValueError, "length"):
+                graph._decode(b"", 0, 0)
+            cols = graph._columns()
+            for key, values in dict(ways=[7], sizes=[2], flags=[3], classes=[1], refs=[1, 2],
+                                    lat=[100, 500], lon=[0, 1]).items():
+                cols[key].extend(values)
+            body = graph._encode(cols)
+            self.assertEqual(graph._decode(body, 1, 2)["lat"].tolist(), [100, 500])
+            for corrupt in (body[:-1], body+b"x", body[:12]+b"\x04"+body[13:], body[:8]+bytes(4)+body[12:],
+                            body[:12]+bytes([7, len(graph.LOCAL)])+body[14:], body[:14]+bytes(8)+body[22:]):
+                with self.assertRaisesRegex(ValueError, "invalid"):
+                    graph._decode(corrupt, 1, 2)
+            with self.assertRaises(ValueError):
+                list(graph._parts(b"wrong", Counter()))
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(SpatialTests)
+
+
+def _directed_edges(roads, lengths, snaps):
+    """Independent, uncontracted graph. Split each touched segment in original ID order."""
+    from collections import defaultdict
+    import numpy as np
+    from scipy.sparse import csr_matrix
+    attachments = defaultdict(dict)
+    vertices = {}
+    arcs = {}
+
+    def vertex(key):
+        return vertices.setdefault(key, len(vertices))
+
+    stops = []
+    for i, d in zip(snaps.segment, snaps.along, strict=True):
+        if i < 0:
+            stops.append(None)
+        elif d == 0 or d == lengths[i]:
+            stops.append(vertex(roads["refs"][i+int(d > 0)]))
+        else:
+            stops.append(attachments[i].setdefault(d, vertex((i, d))))
+    i = 0
+    for size, mode in zip(roads["sizes"].tolist(), roads["flags"].tolist(), strict=True):
+        for j in range(i, i+size-1):
+            a = vertex(roads["refs"][j])
+            b = vertex(roads["refs"][j+1])
+            parts = [(0, a), *sorted(attachments.get(j, {}).items()), (lengths[j], b)]
+            for (x, left), (y, right) in zip(parts, parts[1:]):
+                if mode & 1:
+                    arcs[left, right] = min(y-x, arcs.get((left, right), y-x))
+                if mode & 2:
+                    arcs[right, left] = min(y-x, arcs.get((right, left), y-x))
+        i += size
+    u, v = zip(*arcs, strict=True)
+    raw = csr_matrix((np.array(list(arcs.values()), dtype="f8"), (u, v)), shape=(len(vertices), len(vertices)))
+    return raw, stops
+
+
+def _check_dc(case, dc):
+    """Read the same source without batching. Compare every included segment in original order."""
+    import osmium as io
+    totals = Counter()
+    parts = list(graph._parts(dc, totals))
+    case.assertEqual(len(parts), 1)
+    body = graph._encode(parts[0])
+    group = graph._decode(body, len(parts[0]["ways"]), len(parts[0]["refs"]))
+    graph._count(totals, group)
+    case.assertEqual(totals["segments"], 155541)
+    case.assertEqual(totals["candidate_segments"] - totals["segments"], 817)
+    case.assertEqual(site.digest(body), "169d809e80c71e3ddd97b0b1034bdd922b4e6948d3199378c3702d32a3bfd64b")
+    blocked = set()
+    way_pos = ref_pos = 0
+    end = int(group["sizes"][0])-1
+    whole = io.FileProcessor(io.io.FileBuffer(dc, "pbf")).with_locations()
+    for obj in whole.with_filter(io.filter.KeyFilter("highway", "ford", "barrier", *graph.ACCESS, *graph.CONDITIONS)):
+        if obj.is_node():
+            if graph.blocked(dict(obj.tags)):
+                blocked.add(obj.id)
+        elif obj.is_way():
+            flags = graph.road(dict(obj.tags))
+            if not flags:
+                continue
+            prev = None
+            for node in obj.nodes:
+                if node.ref in blocked:
+                    prev = None
+                    continue
+                if prev is not None:
+                    first, last = ref_pos, ref_pos+1
+                    case.assertEqual((group["ways"][way_pos], group["flags"][way_pos]), (obj.id, flags))
+                    case.assertEqual((group["refs"][first], group["refs"][last]), (prev, node.ref))
+                    case.assertEqual((group["lat"][last], group["lon"][last]), (node.y, node.x))
+                    ref_pos += 1
+                prev = node.ref
+                if ref_pos == end:
+                    ref_pos += 1
+                    way_pos += 1
+                    if way_pos < len(group["ways"]):
+                        end += int(group["sizes"][way_pos])
+    case.assertEqual((way_pos, ref_pos), (len(group["ways"]), len(group["refs"])))
+    return group
+
+
+def district(folder, pin):
+    import numpy as np
+    from scipy.sparse.csgraph import dijkstra, connected_components
+    from urllib.request import urlopen
+    from test_us_osm import DC, DC_PIN
+    import us_road_routes as rr
+
+    class DistrictTests(unittest.TestCase):
+        def test_real_district_uncontracted(self):
+            with urlopen(DC, timeout=90) as response:
+                self.assertEqual(response.url, DC)
+                dc = response.read(24 * 1024**2)
+            self.assertEqual(site.digest(dc), DC_PIN)
+            roads = _check_dc(self, dc)
+            atlas = rr.paths._read(folder, pin)
+            catalog = rr.net._unpack(atlas["catalog"])
+            origins = [p for p in rr.net._unpack(atlas["access"]["BG"]["points"]) if p[0][:2] == "11"]
+            homes = sorted((r[0], j) for j, r in enumerate(catalog) if r[2] == "DC" and rr.paths._eligible(r, "ov_funeral"))
+            self.assertEqual((len(origins), len(homes)), (562, 32))
+            coords = [p[2:] for p in origins] + [catalog[j][5] for _, j in homes]
+            length, snaps = rr.connect(roads, coords, batch=75001)
+            net = rr.compact(roads, length, snaps)
+            raw, vertices = _directed_edges(roads, length, snaps)
+            _, partition = connected_components(raw, directed=False)
+            components, sizes = rr.components(net)
+            self.assertEqual(len(sizes), len(set(partition[vertices])))
+            np.testing.assert_array_equal(components[:, None] == components[None, :],
+                                          partition[vertices, None] == partition[None, vertices])
+            ends = np.cumsum(roads["sizes"], dtype="i8")
+            targets = list(range(len(origins), len(coords)))
+            checked = Counter()
+            for cap in (1000, 250):
+                solution = rr.solve(net, snaps, targets, cap)
+                selected, (labels, costs, _) = solution
+                self.assertEqual(selected.tolist(), [j for j in targets if snaps.gap[j] <= cap*rr.UNIT])
+                for i, p in enumerate(origins):
+                    if not snaps.eligible(cap)[i]:
+                        checked[cap, "gap"] += 1
+                        continue
+                    distances = dijkstra(raw, directed=True, indices=vertices[i])
+                    expected = sorted((int(distances[vertices[j]])+snaps.gap[j], j) for j in selected
+                                      if np.isfinite(distances[vertices[j]]))[:2]
+                    v = net.stops[i]
+                    actual = [(d, selected[k]) for k, d in zip(labels[v], costs[v], strict=True) if k >= 0]
+                    self.assertEqual(actual, expected, p[0])
+                    if not expected:
+                        exists = any(components[q] == components[i] for q in selected)
+                        checked[cap, "direction" if exists else "isolated"] += p[1]
+                    elif cap == 1000:
+                        witness = rr._shape(roads, length, ends, net, snaps, solution, i)
+                        self.assertEqual(witness["road_m"], round((expected[0][0]-snaps.gap[expected[0][1]])/rr.UNIT))
+                        checked[cap, "witnesses"] += 1
+                    checked[cap, "verified"] += 1
+                self.assertEqual(checked[cap, "verified"], 562)
+                self.assertEqual((checked[cap, "direction"], checked[cap, "isolated"]), (2007, 16679))
+                if cap == 1000:
+                    self.assertEqual(checked[cap, "witnesses"], 547)
+                LOG.events.append(dict(step=f"Uncontracted DC graph at {cap} m", expected=562,
+                                       observed=checked[cap, "gap"]+checked[cap, "verified"],
+                                       solved=checked[cap, "verified"], gaps=checked[cap, "gap"], source_sha256=DC_PIN))
+    return unittest.defaultTestLoader.loadTestsFromTestCase(DistrictTests)
+
+
+def national(folder, pin):
+    class NationalTests(unittest.TestCase):
+        def test_pinned_projection(self):
+            index = graph.manifest(folder, pin)
+            expected = dict(exit=0, rows=1, stderr="")
+            data, seen, _ = LOG.run("Verify every graph column", ["check", str(folder), pin], expected, 1200)
+            self.assertEqual(seen, expected)
+            self.assertEqual(site.decode(data), index["totals"])
+            totals = index["totals"]
+            self.assertEqual(sum(totals[k] for k in ("two_way", "forward", "reverse")), totals["segments"])
+            self.assertEqual(sum(totals["class_"+k] for k in graph.KINDS), totals["segments"])
+            self.assertGreater(totals["connectable"], 0)
+            self.assertGreater(totals["blocked_segments"], 0)
+            wrong = ("1" if pin[0] == "0" else "0") + pin[1:]
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                graph.check(folder, wrong)
+            with self.assertRaisesRegex(ValueError, "destination exists"):
+                graph.capture(folder, b"wrong")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                graph.capture(folder.parent / "refuse-invalid-road-source", b"wrong")
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(NationalTests)
+
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(PolicyTests)
+    args = sys.argv[1:]
+    if not args:
+        sys.exit(int(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()))
+    suite.addTests(spatial())
+    log = "us-road-spatial"
+    if len(args) == 3 and args[0] == "--district":
+        suite.addTests(district(Path(args[1]), args[2]))
+        log = "us-road-district"
+    elif len(args) == 2:
+        suite.addTests(national(Path(args[0]), args[1]))
+        log = "us-road-graph"
+    elif args != ["--spatial"]:
+        sys.exit(__doc__)
+    sys.exit(LOG.run_suite(suite, HERE.parent / f"target/test-logs/{log}.jsonl",
+                           graph_schema=graph.POLICY["schema"], source_sha256=graph.osm.PBF_SHA256, args=args))

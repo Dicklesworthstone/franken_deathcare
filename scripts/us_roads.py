@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""US road access and sensitivity analysis. See US_ATLAS.md for the guide and edition pins."""
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+import math
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import us_paths as paths
+import us_road_graph as graph
+from us_paths import demo, lab, net, require, site
+
+ROLES = ("ov_funeral", "ov_extended", "funeral_home", *paths.ENDS)
+CAPS = (1000, 250)
+METHOD = dict(schema=1, roles=list(ROLES), connectors_m=list(CAPS), direction="center to marker",
+              sphere_metres=net.EARTH_METRES, connector="nearest eligible arc, then way ID then segment order",
+              route="two distinct observation IDs, shortest distance including both approaches, then ID",
+              precision="micrometre costs on minor arcs, rounded to metres for reporting and inclusive limits",
+              limitations="Static map screen. Approaches can cross barriers. Missing connections stay unresolved. "
+                          "No ferries, turn restrictions, speed, operating status, capacity or driving guidance.")
+
+
+def binding(data):
+    """Bind every positional join and the straight-line baselines, independent of UI packaging."""
+    provenance = data["meta"]["provenance"]
+    source = graph._source()
+    require(all(provenance["map_source"][k] == source[k] for k in ("url", "sha256", "bytes", "registry_sha256"))
+            and data["meta"]["rights"] == graph.osm.RIGHTS, "road and observation maps differ")
+    return dict(inputs=provenance["inputs"], places=provenance["places"]["index_sha256"],
+                population=provenance["population"]["files"], catalog=site.digest(data["catalog"].encode("ascii")),
+                origins={level: {k: site.digest(data["access"][level][k].encode("ascii"))
+                                 for k in ("points", *ROLES) if k != "ov_explicit"} for level in lab.LEVELS})
+
+
+def _pairs(group, cap):
+    rows = net._unpack(group["nearest"])
+    if cap == CAPS[1]:
+        for i, *pair in net._unpack(group["tight"]):
+            rows[i] = pair
+    return rows
+
+
+def _straight(data, level, role):
+    block = data["roads"][role][level]["direct"] if role == "ov_explicit" else data["access"][level][role]
+    return net._unpack(block)
+
+
+def _attachable(link, cap):
+    return link is not None and link[0] <= cap*1000
+
+
+@dataclass(frozen=True)
+class Rule:
+    role: str = "ov_funeral"
+    level: str = "BG"
+    area: str = "US"
+    miles: float = 10
+    cap: int = CAPS[0]
+    year: int = 2025
+
+    def __post_init__(self):
+        require(self.role in ROLES and self.level in lab.LEVELS, "unknown inventory or resolution")
+        require(type(self.cap) is int and self.cap in CAPS and type(self.year) is int and self.year in demo.YEARS,
+                "invalid connector or year")
+        require(type(self.miles) in (float, int) and 0 < self.miles <= 500, "invalid distance")
+
+    @property
+    def metres(self):
+        return self.miles*net.MILE_METRES
+
+
+CLASSES = ("within", "detour", "far", "no_origin", "isolated", "direction")
+METRICS = ("residents", "centers", "direct", "routed", "changed", "changed_within", "cross_state",
+           "uncertain_inside", "exposed", "affected", "lost", "retained", "lost_direct", *CLASSES)
+SWEEP = (1, 5, 10, 15, 25, 50)
+
+
+def _class(inside, attached, distance, limit, same_component):
+    if not attached:
+        require(distance is None, "unattached origin has route")
+        return "no_origin"
+    if distance is None:
+        return "direction" if same_component else "isolated"
+    require(same_component, "route across disconnected components")
+    if distance <= limit:
+        require(inside, "road closer than direct threshold")
+        return "within"
+    return "detour" if inside else "far"
+
+
+def _connector(row):
+    if row is None:
+        return None
+    mm, way, kind, bits, group = row
+    return dict(metres=mm/1000, way=way, road_class=graph.KINDS[kind], component=group,
+                direction=("forward", "reverse", "both")[bits-1])
+
+
+def _marker(catalog, links, j, distance):
+    if j is None:
+        return None
+    row = catalog[j]
+    return dict(id=row[0], name=row[1], state=row[2], county=row[3], location=row[5],
+                metres=distance, approach=_connector(links[j]))
+
+
+def _histogram(values):
+    """Resident-weighted distances on origins with a known road route."""
+    total = sum(values.values())
+    if not total:
+        return dict(p50_m=None, p90_m=None, p99_m=None, mean_m=None)
+    result = dict(mean_m=round(sum(k*n for k, n in values.items())/total, 3))
+    n = 0
+    for distance, weight in sorted(values.items()):
+        n += weight
+        for p in (50, 90, 99):
+            if n*100 >= total*p:
+                result.setdefault(f"p{p}_m", distance)
+    return result
+
+
+def _account(rule, catalog, points, approaches, direct, roads, components, county_map, excluded, origin):
+    limit = rule.metres
+    counties, markers, extra, distances = {}, {}, Counter(), Counter()
+    detail = None
+    for i, (point, approach, air, road) in enumerate(zip(points, approaches, direct, roads, strict=True)):
+        code, n = point[:2]
+        state = site.STATES[code[:2]]
+        county = county_map.get(code, code[:5])
+        if rule.area not in ("US", state, county):
+            continue
+        if county not in counties:
+            counties[county] = dict.fromkeys(METRICS, 0)
+        row = counties[county]
+        row["residents"] += n
+        row["centers"] += 1
+        j, d, other, alternative = road
+        a, m = air[:2]
+        inside = m <= limit
+        if inside:
+            row["direct"] += n
+            if excluded == a and air[3] > limit:
+                row["lost_direct"] += n
+        key = _class(inside, _attachable(approach, rule.cap), d, limit, approach is not None and approach[4] in components)
+        row[key] += n
+        if j is not None:
+            require(d >= m, "road shorter than straight-line lower bound")
+            row["routed"] += n
+            distances[d] += n
+            extra[d-m] += n
+            if a != j:
+                row["changed"] += n
+            if state != catalog[j][2]:
+                row["cross_state"] += n
+            if j not in markers:
+                markers[j] = dict(assigned=0, within=0, lost=0)
+            markers[j]["assigned"] += n
+            if j == excluded:
+                row["affected"] += n
+            if key == "within":
+                if a != j:
+                    row["changed_within"] += n
+                markers[j]["within"] += n
+                if alternative is None or alternative > limit:
+                    row["exposed"] += n
+                    markers[j]["lost"] += n
+                    if j == excluded:
+                        row["lost"] += n
+                elif j == excluded:
+                    row["retained"] += n
+        elif inside:
+            row["uncertain_inside"] += n
+        if code == origin:
+            detail = (i, county, key)
+    require(counties and (origin is None or detail is not None), "unknown area or origin")
+    totals = {k: sum(row[k] for row in counties.values()) for k in METRICS}
+    require(sum(totals[k] for k in CLASSES) == totals["residents"]
+            and totals["within"]+totals["detour"]+totals["uncertain_inside"] == totals["direct"]
+            and totals["routed"] == totals["within"]+totals["detour"]+totals["far"]
+            and sum(m["lost"] for m in markers.values()) == totals["exposed"], "unbalanced road reach")
+    return totals, counties, markers, extra, distances, detail
+
+
+def analyze(data, rule, remove=None, origin=None):
+    """Hold origin, inventory and geographic scope fixed when measuring road access."""
+    profiles = data["demography"]["profiles"]
+    require(rule.area in profiles or rule.area in site.US | {"US"}, "unknown area")
+    catalog = net._unpack(data["catalog"])
+    links = data["roads"]["connections"]
+    origin_links = net._unpack(links[rule.level])
+    marker_links = net._unpack(links["markers"])
+    excluded = None
+    if remove is not None:
+        excluded = next((j for j, r in enumerate(catalog) if r[0] == remove), None)
+        require(excluded is not None and paths._eligible(catalog[excluded], rule.role), "ineligible removal")
+    block = data["roads"][rule.role][rule.level]
+    components = dict(net._unpack(data["roads"][rule.role]["components"][str(rule.cap)]))
+    points = net._unpack(data["access"][rule.level]["points"])
+    direct = _straight(data, rule.level, rule.role)
+    roads = _pairs(block, rule.cap)
+    bridge = data["demography"]["ct"][rule.level]
+    totals, counties, markers, extra, distances, picked = _account(
+        rule, catalog, points, origin_links, direct, roads, components, bridge, excluded, origin)
+    populations = {k: row["residents"] for k, row in counties.items()}
+    deaths = {k: profiles[k][demo.YEARS.index(rule.year)]["deaths"] for k in populations}
+    exposure = {key: demo._exposure({k: row[key] for k, row in counties.items()}, populations, deaths)
+                for key in ("detour", "uncertain_inside", "within", "exposed", "lost")}
+    ranked = sorted(markers, key=lambda j: (-markers[j]["lost"], -markers[j]["within"], catalog[j][0]))
+    losses = [dict(id=catalog[j][0], name=catalog[j][1], county=catalog[j][3], **markers[j])
+              for j in ranked[:30]]
+    losses_by_area = sorted(counties, key=lambda k: (-counties[k]["detour"], -counties[k]["uncertain_inside"], k))
+    examples = net._unpack(block["examples"])
+    examples_in_scope = []
+    intact = roads if rule.cap == CAPS[0] else _pairs(block, CAPS[0])
+    detail = None
+    for i, p in enumerate(points):
+        if p[0] in examples and bridge.get(p[0], p[0][:5]) in counties:
+            if roads[i][0] is not None and roads[i][0] == intact[i][0]:
+                examples_in_scope.append(p[0])
+    if picked is not None:
+        i, county, key = picked
+        code, population, lat, lon = points[i]
+        straight, road = direct[i], roads[i]
+
+        def marker(pair, offset=0):
+            return _marker(catalog, marker_links, *pair[offset:offset+2])
+
+        detail = dict(code=code, county=county, residents=population, center=[lat, lon],
+                      approach=_connector(origin_links[i]), status=key,
+                      direct=marker(straight), road=marker(road), backup=marker(road, 2),
+                      extra_m=road[1]-straight[1] if road[0] is not None else None,
+                      example=examples.get(code) if code in examples_in_scope else None)
+        if _attachable(origin_links[i], rule.cap):
+            group = origin_links[i][4]
+            detail.update(component_vertices=net._unpack(links["sizes"])[group],
+                          destinations_ignoring_directions=components.get(group, 0))
+        if excluded is not None:
+            detail.update(after=marker(road, 2 if road[0] == excluded else 0),
+                          direct_after=marker(straight, 2 if straight[0] == excluded else 0))
+    sweep = {str(m): sum(n for d, n in distances.items() if d <= m*net.MILE_METRES) for m in SWEEP}
+    return dict(settings=vars(rule), remove=remove, totals=totals, counties=counties, exposure=exposure,
+                road_m=_histogram(distances), extra_m=_histogram(extra), within_by_miles=sweep,
+                after_within=totals["within"]-totals["lost"], after_direct=totals["direct"]-totals["lost_direct"],
+                top_losses=losses, top_counties=losses_by_area[:30], origin=detail, examples=examples_in_scope)
+
+
+def _read_projection(folder, pin, data):
+    graph.osm._lane(folder)
+    index = site.decode(site.checked(folder / "index.json", pin))
+    require(index["method"] == METHOD and index["rights"] == graph.osm.RIGHTS and index["policy"] == graph.POLICY
+            and index["graph_source"] == graph._source() and index["binding"] == binding(data)
+            and set(index["files"]) == {"connections", *ROLES}, "incompatible road projection")
+    parts = {key: site.decode(site.checked(folder / (key+".json"), sha))
+             for key, sha in index["files"].items()}
+    return index, parts
+
+
+def _validate_links(rows, groups):
+    for row in rows:
+        if row is not None:
+            gap, way, road_class, direction, group = row
+            require(all(type(k) is int for k in row) and 0 <= gap <= CAPS[0]*1000 and way > 0
+                    and 0 <= road_class < len(graph.LOCAL) and direction in (1, 2, 3) and 0 <= group < groups,
+                    "invalid road attachment")
+
+
+def _validate_rows(wide, tight, direct, links, targets, allowed):
+    for first, second, air, link in zip(wide, tight, direct, links, strict=True):
+        for i, pair in enumerate((first, second)):
+            j, d, other, cost = pair
+            cap = CAPS[i]
+            require((j is None) == (d is None) and (other is None) == (cost is None), "incomplete road choice")
+            if j is None:
+                require(other is None, "orphan road backup")
+                continue
+            require(_attachable(link, cap) and j in allowed and _attachable(targets[j], cap) and link[4] == targets[j][4]
+                    and type(d) is int and d >= air[1], "invalid road choice")
+            if other is not None:
+                require(other in allowed and j != other and _attachable(targets[other], cap)
+                        and link[4] == targets[other][4] and type(cost) is int and cost >= d and cost >= air[3],
+                        "invalid road alternative")
+        for k in (0, 2):
+            if second[k] is not None:
+                require(first[k] is not None and second[k+1] >= first[k+1], "tighter access improved distance")
+        # Under restriction every old choice still eligible must stay in the same
+        # relative order, ahead of any previously unreported alternatives.
+        if _attachable(link, CAPS[1]):
+            retained = [first[k:k+2] for k in (0, 2) if first[k] is not None and _attachable(targets[first[k]], CAPS[1])]
+            require(all(pair == second[2*i:2*i+2] for i, pair in enumerate(retained)), "changed retained order")
+
+
+def _attach(data, folder, pin):
+    index, roads = _read_projection(folder, pin, data)
+    data["roads"] = roads
+    catalog = net._unpack(data["catalog"])
+    links = roads["connections"]
+    markers = net._unpack(links["markers"])
+    require(len(markers) == len(catalog), "road inventory length")
+    sizes = net._unpack(links["sizes"])
+    require(len(sizes) == index["stats"]["components_with_locations"] and all(n > 0 for n in sizes),
+            "invalid component sizes")
+    _validate_links(markers, len(sizes))
+    origin_links = {}
+    for level in lab.LEVELS:
+        origin_links[level] = net._unpack(links[level])
+        _validate_links(origin_links[level], len(sizes))
+        require(len(origin_links[level]) == len(net._unpack(data["access"][level]["points"])), "road origin length")
+    eligible = data["meta"]["access"]["eligible"]
+    for role in ROLES:
+        allowed = {j for j, row in enumerate(catalog) if paths._eligible(row, role)}
+        require(len(allowed) == (591 if role == "ov_explicit" else eligible[role]), "road target count")
+        for cap in CAPS:
+            counts = Counter(markers[j][4] for j in allowed if _attachable(markers[j], cap))
+            require(counts.total() == index["stats"]["attached"][role][str(cap)] and
+                    sorted(counts.items()) == [tuple(r) for r in net._unpack(roads[role]["components"][str(cap)])],
+                    "attached inventory differs")
+        for level in lab.LEVELS:
+            block = roads[role][level]
+            _validate_rows(_pairs(block, CAPS[0]), _pairs(block, CAPS[1]), _straight(data, level, role),
+                           origin_links[level], markers, allowed)
+    provenance = data["meta"]["provenance"]
+    provenance["roads"] = dict(index, index_sha256=pin)
+    provenance["uses"]["roads"] = ["routing", "geometry", "sensitivity", "rendering"]
+    return (HERE/"us_roads.html").read_bytes()
+
+
+def _read(folder, pin):
+    data = paths._read(folder, pin)
+    info = data["meta"]["provenance"].get("roads", {})
+    require(info.get("method") == METHOD and info["policy"] == graph.POLICY
+            and info["rights"] == graph.osm.RIGHTS and info["graph_source"] == graph._source()
+            and info["binding"] == binding(data) and set(data.get("roads", {})) == {"connections", *ROLES},
+            "wrong road edition")
+    for name, block in data["roads"].items():
+        require(site.digest(site.encoded(block)) == info["files"][name], "road payload mismatch")
+    return data

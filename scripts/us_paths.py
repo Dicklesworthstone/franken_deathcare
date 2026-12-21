@@ -69,8 +69,11 @@ def _attach(data):
     return (HERE/"us_paths.html").read_bytes()
 
 
-def build(root, mapping, map_pin, folder, pin, output):
-    return labor.build(root, mapping, map_pin, folder, pin, output, supplement=_attach)
+def build(root, mapping, map_pin, folder, pin, output, *, supplement=None):
+    def enrich(data):
+        fragment = _attach(data)
+        return fragment + (supplement(data) if supplement else b"")
+    return labor.build(root, mapping, map_pin, folder, pin, output, supplement=enrich)
 
 
 def _read(folder, pin):
