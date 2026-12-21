@@ -8,8 +8,14 @@ const SHOWN = 24;
 /** Titles that begin with the first word come first, then titles that contain every word, then the rest. */
 const rank = (title: string, words: string[]) => (!words.length || title.startsWith(words[0]!) ? 0 : words.every((w) => title.includes(w)) ? 1 : 2);
 
-let dialog: HTMLDialogElement | undefined;
+let finder: ReturnType<typeof build> | undefined;
 let entries: { entry: Entry; text: string }[] = [];
+let index: "missing" | "loading" | "ready" | "failed" = "missing";
+/** Enter was pressed before the index arrived. */
+let eager = false;
+
+const nothing = (typed: string) =>
+  index === "ready" ? `Nothing matches “${esc(typed)}”.` : index === "failed" ? "The search index didn’t load. Close this and open it again to retry." : "Loading…";
 
 function build() {
   const d = document.createElement("dialog");
@@ -39,17 +45,25 @@ function build() {
       ? hits
           .map(({ entry: [kind, title, sub, chapter, to, figure, id] }, i) => `<li role="presentation"><a role="option" id="find-${i}" tabindex="-1" class="on-${chapter}" href="${to}"${figure ? ` data-figure="${figure}" data-id="${esc(id!)}"` : ""}><span class="micro">${kind}</span><b>${esc(title)}</b><small>${esc(sub)}</small></a></li>`)
           .join("")
-      : `<li class="none" role="presentation">Nothing matches “${esc(input.value)}”.</li>`;
+      : `<li class="none" role="presentation">${nothing(input.value)}</li>`;
     mark(0);
+    if (eager && index === "ready") {
+      eager = false;
+      list.querySelector("a")?.click();
+    }
   };
-  input.addEventListener("input", draw);
+  input.addEventListener("input", () => {
+    eager = false;
+    draw();
+  });
   input.addEventListener("keydown", (event) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       mark(active + (event.key === "ArrowDown" ? 1 : -1));
     } else if (event.key === "Enter") {
       event.preventDefault();
-      list.querySelectorAll("a")[active]?.click();
+      if (index === "loading") eager = true;
+      else list.querySelectorAll("a")[active]?.click();
     }
   });
   list.addEventListener("click", (event) => {
@@ -64,17 +78,34 @@ function build() {
   d.addEventListener("click", (event) => event.target === d && d.close());
   d.addEventListener("close", () => {
     input.value = "";
+    eager = false;
   });
-  return Object.assign(d, { draw });
+  return { d, draw };
 }
 
-export async function open() {
-  if (!dialog) {
-    dialog = build();
-    dialog.showModal();
+async function load() {
+  index = "loading";
+  try {
     const response = await fetch(document.body.dataset.index!);
     if (!response.ok) throw Error(`The search index returned ${response.status}`);
     entries = ((await response.json()) as Entry[]).map((entry) => ({ entry, text: `${entry[0]} ${entry[1]} ${entry[2]}`.toLowerCase() }));
-  } else if (!dialog.open) dialog.showModal();
-  (dialog as HTMLDialogElement & { draw(): void }).draw();
+    index = "ready";
+  } catch (error) {
+    index = "failed";
+    throw error;
+  }
+}
+
+export async function open() {
+  finder ??= build();
+  const { d, draw } = finder;
+  if (!d.open) d.showModal();
+  const waiting = index === "missing" || index === "failed" ? load() : undefined;
+  draw();
+  if (!waiting) return;
+  try {
+    await waiting;
+  } finally {
+    draw();
+  }
 }

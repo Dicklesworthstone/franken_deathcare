@@ -1,5 +1,6 @@
-/** The hero map: one light per county, as bright as the number of residents who died there in the last Census year. */
+/** The atlas map: one light per county, as bright as the number of residents who died there in the last Census year. */
 import { counties, glow, latest, nearest, type Counties } from "./_counties";
+import { countyLight, lightMap } from "./_glow";
 import { $, fit, fmt, loop, reduced } from "./lib";
 
 /** 3,101,603 deaths in the year to June 2025 is one every 10.2 seconds. */
@@ -23,27 +24,22 @@ export default async function mount(root: HTMLElement) {
   let top = 0;
   let ratio = 1;
   const at = (i: number): [number, number] => [left + data.x[i]! * scale, top + data.y[i]! * scale];
-  // On a small map the counties sit closer together, so each light shrinks and dims to keep the East from burning out.
+  // On a small map the counties sit closer together, so each flicker shrinks and dims.
   const near = () => Math.min(1, scale / 760);
   const size = (i: number) => 0.7 + 1.2 * near() + Math.sqrt(latest(data, i)) * 0.115 * Math.min(1.25, scale / 760);
 
   fit(still, (cw, ch, r) => {
     [w, h, ratio] = [cw, ch, r];
-    scale = Math.min(w * 0.93, (h * 0.96) / data.height);
+    scale = Math.min(w * 0.97, (h * 0.97) / data.height);
     left = (w - scale) / 2;
     top = (h - scale * data.height) / 2;
     moving.width = still.width;
     moving.height = still.height;
-    const g = still.getContext("2d")!;
-    g.setTransform(ratio, 0, 0, ratio, 0, 0);
-    g.clearRect(0, 0, w, h);
-    g.globalCompositeOperation = "lighter";
-    for (const i of order) {
+    const lit = order.map((i) => {
       const [x, y] = at(i);
-      const s = size(i) * 2.1;
-      g.globalAlpha = Math.min(0.95, 0.42 + Math.sqrt(latest(data, i)) / 110) * (0.45 + 0.55 * near());
-      g.drawImage(lamp, x - s, y - s, s * 2, s * 2);
-    }
+      return countyLight(x * ratio, y * ratio, latest(data, i), scale * ratio);
+    });
+    still.getContext("2d")!.drawImage(lightMap(still.width, still.height, lit), 0, 0);
   });
   root.classList.add("lit");
 
@@ -70,8 +66,8 @@ export default async function mount(root: HTMLElement) {
     for (const i of flicker) {
       const [x, y] = at(i);
       const wave = Math.sin(t * (1.1 + (i % 7) * 0.23) + i) * Math.sin(t * (0.61 + (i % 5) * 0.17) + i * 1.7);
-      const s = size(i) * (2.3 + wave * 0.5);
-      g.globalAlpha = (0.16 + wave * 0.13) * near();
+      const s = size(i) * (1.7 + wave * 0.5);
+      g.globalAlpha = (0.12 + wave * 0.12) * near();
       g.drawImage(lamp, x - s, y - s, s * 2, s * 2);
     }
     for (const f of flares) {

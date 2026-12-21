@@ -1360,7 +1360,8 @@
     padding-inline: 0.4rem;
   }
   .side .btn {
-    padding-inline: 0.6rem;
+    padding-inline: 0.35rem;
+    font-size: 0.84rem;
   }
 }
 
@@ -2948,7 +2949,7 @@ pre.term-line {
   letter-spacing: -0.03em;
 }
 .treemap code {
-  color: var(--muted);
+  color: var(--soft);
   font-size: 0.76rem;
 }
 .treemap small {
@@ -2977,6 +2978,27 @@ pre.term-line {
 @container (max-height: 7rem) {
   .treemap small,
   .treemap code {
+    display: none;
+  }
+}
+@container (max-height: 3.6rem) {
+  .treemap li > div {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-block: 0;
+    white-space: nowrap;
+  }
+  .treemap b {
+    font-size: 0.86rem;
+  }
+  .treemap span {
+    margin: 0;
+  }
+}
+@container (max-height: 3.6rem) and (max-width: 13rem) {
+  .treemap span {
     display: none;
   }
 }
@@ -3147,6 +3169,8 @@ pre.term-line {
     border-top: 0 !important;
     border-left: 2px dashed var(--line-2);
   }
+}
+@media (max-width: 960px) {
   .treemap {
     height: 36rem;
   }
@@ -3162,13 +3186,16 @@ pre.term-line {
 @media (max-width: 640px) {
   /* Inside a figure the row bleeds to the frame, elsewhere to the edge of the screen. */
   .command-map,
-  .act-board {
+  .act-board,
+  .act .flow {
     --gutter: clamp(1.1rem, 2.2vw, 1.7rem);
   }
   /* Long rows of cards swipe sideways, with the next one showing at the edge. */
   .people-cards,
   .bets,
   .act-board,
+  .act .flow,
+  .nation,
   .command-map {
     display: flex;
     gap: 0.8rem;
@@ -3183,8 +3210,16 @@ pre.term-line {
   .people-cards > *,
   .bets > *,
   .act-board > *,
+  .act .flow > li,
+  .nation > *,
   .command-map > * {
     flex: 0 0 min(17.5rem, 80%);
     scroll-snap-align: start;
+  }
+  .nation > * {
+    flex-basis: min(21rem, 88%);
+  }
+  .act .flow > li + li::before {
+    display: none;
   }
 }

@@ -22,6 +22,7 @@ export interface Still {
   exposure?: number;
   /** Overrides the look's own framing. */
   shift?: [number, number];
+  fov?: number;
 }
 const night: Live = { bays: 14, occupied: 11, vans: [{ place: "nursing", along: 0.42, back: true }, null], waiting: [] };
 const wide: [number, number] = [1600, 900];
@@ -57,7 +58,7 @@ window.shoot = (o) => {
   const canvas = document.createElement("canvas");
   document.body.replaceChildren(canvas);
   const town = createTown(canvas, { bloom: true, shadows: true, samples: 8 });
-  town.look({ ...looks[o.look], ...(o.shift ? { shift: o.shift } : {}) });
+  town.look({ ...looks[o.look], ...(o.shift ? { shift: o.shift } : {}), ...(o.fov ? { fov: o.fov } : {}) });
   town.size(o.size[0], o.size[1], o.ratio ?? 1);
   if (o.exposure) town.exposure(o.exposure);
   if (o.bloom) town.bloomBy(o.bloom);

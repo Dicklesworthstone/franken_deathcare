@@ -13,7 +13,7 @@ export const chapter: Chapter = {
   number: "02",
   label: "Boundary",
   title: "The agent *can’t sign*.",
-  thesis: `Releasing someone to cremation can’t be taken back. It is one of ${actCount} acts that FrankenDeathcare keeps for people. The agent gathers the evidence, a person decides, and the Rust types leave no way around that.`,
+  thesis: `Releasing someone to cremation can’t be taken back. It is one of ${actCount} acts that FrankenDeathcare keeps for people. The agent gathers the evidence, a person decides, and agent code that skips that step doesn’t compile.`,
   facts: [
     [String(actCount), "acts kept for people"],
     [String(permanent), "of them can’t be undone"],

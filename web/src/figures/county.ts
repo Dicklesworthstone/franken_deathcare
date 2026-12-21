@@ -1,5 +1,6 @@
 /** Look up a county: five years of resident deaths, and its place on the map. */
-import { counties, glow, latest, nearest } from "./_counties";
+import { counties, latest, nearest } from "./_counties";
+import { countyLight, lightMap } from "./_glow";
 import { $, esc, fit, fmt } from "./lib";
 
 const YEARS = [2021, 2022, 2023, 2024, 2025];
@@ -21,9 +22,8 @@ export default async function mount(root: HTMLElement) {
   const place = new Map(rank.map((i, k) => [i, k + 1]));
   let chosen = label.indexOf(START);
 
-  /* ---------- The map: lighter where a larger share of residents died ---------- */
-  const dim = glow(48, "rgba(166,142,118,.9)", "rgba(120,98,78,.55)", "rgba(70,56,44,.16)");
-  const warm = glow(48, "rgba(255,214,150,1)", "rgba(226,150,66,.7)", "rgba(150,82,28,.18)");
+  /* ---------- The map: amber where the death rate is well above the national one, blue elsewhere ---------- */
+  let picture: HTMLCanvasElement | undefined;
   let at: (i: number) => [number, number] = () => [0, 0];
   let ratio = 1;
   let [w, h] = [0, 0];
@@ -31,23 +31,15 @@ export default async function mount(root: HTMLElement) {
     const g = canvas.getContext("2d")!;
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, w, h);
-    g.globalCompositeOperation = "lighter";
-    for (const i of rank) {
-      const [x, y] = at(i);
-      const s = (3.4 + Math.sqrt(latest(data, i)) * 0.085) * Math.min(1.2, w / 720) * 1.5;
-      g.globalAlpha = 0.85;
-      g.drawImage(rate(i) > national * 1.15 ? warm : dim, x - s, y - s, s * 2, s * 2);
-    }
+    if (picture) g.drawImage(picture, 0, 0, w, h);
     if (chosen < 0) return;
     const [x, y] = at(chosen);
-    g.globalCompositeOperation = "source-over";
-    g.globalAlpha = 1;
-    g.strokeStyle = "#0b0c0e";
+    g.strokeStyle = "#07090d";
     g.lineWidth = 6;
     g.beginPath();
     g.arc(x, y, 10, 0, 7);
     g.stroke();
-    g.strokeStyle = "#f2ede2";
+    g.strokeStyle = "#fff";
     g.lineWidth = 2;
     g.stroke();
   };
@@ -56,6 +48,14 @@ export default async function mount(root: HTMLElement) {
     const scale = Math.min(w * 0.98, (h * 0.97) / data.height);
     const [left, top] = [(w - scale) / 2, (h - scale * data.height) / 2];
     at = (i) => [left + data.x[i]! * scale, top + data.y[i]! * scale];
+    picture = lightMap(
+      canvas.width,
+      canvas.height,
+      rank.map((i) => {
+        const [x, y] = at(i);
+        return countyLight(x * ratio, y * ratio, latest(data, i), scale * ratio, rate(i) > national * 1.15 ? 1 : 0);
+      }),
+    );
     draw();
   });
   canvas.addEventListener("click", (event) => {

@@ -71,7 +71,7 @@ interface Tile {
   h: number;
 }
 /** Splits a box so each tile's area matches its value, always cutting the longer side. Values come largest first. `aspect` is the box's width over its height on screen. */
-function treemap(values: number[], aspect: number, box: Tile = { x: 0, y: 0, w: 100, h: 100 }): Tile[] {
+export function treemap(values: number[], aspect: number, box: Tile = { x: 0, y: 0, w: 100, h: 100 }): Tile[] {
   if (values.length < 2) return values.length ? [box] : [];
   const sum = values.reduce((a, b) => a + b, 0);
   let cut = 1;
