@@ -294,7 +294,7 @@ def places_browser(folder, reports):
             ctx.close()
 
 
-def replay(root, osm, places, output, chrome):
+def replay(root, osm, places, output, chrome, builder="us_places"):
     mapping, map_pin = osm
     folder, pin = places
 
@@ -344,7 +344,7 @@ def replay(root, osm, places, output, chrome):
                                         for o, p in zip(points, pairs, strict=True)))
 
         def test_full_release_and_atlas(self):
-            result = self.cli("us_places", "full atlas", "build", root, mapping, map_pin, folder, pin, output)
+            result = self.cli(builder, "full atlas", "build", root, mapping, map_pin, folder, pin, output)
             key = result["index_sha256"]
             data = demo._read(output, key)
             self.verify_sources(data)

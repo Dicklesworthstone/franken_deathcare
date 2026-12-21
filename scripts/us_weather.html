@@ -1,0 +1,431 @@
+<style>
+#winter{color:#123e4d;background:#bde3ee;border-color:#bde3ee;white-space:nowrap}
+#winter:hover{background:#e2f6fa}
+#ice{width:min(96vw,1280px);padding:clamp(12px,2vw,26px);max-height:94vh;overscroll-behavior:contain}
+#ice h2{font-size:1.8rem}
+#ice p{margin:6px 0 10px}
+#ice select,#ice input{font-size:.88rem}
+#ice select{padding-inline:5px}
+#ice form{display:grid;gap:9px;grid-template-columns:1.45fr 1fr 1fr 1fr}
+#ice label{min-width:0}
+#ice label>select,#ice label>input{display:block}
+#icePanel{display:grid;gap:16px;grid-template-columns:1.42fr 1fr}
+#icePanel>div{min-width:0}
+#ice .table{max-height:305px}
+#ice .table button{font-size:.83rem;overflow-wrap:anywhere;text-align:left;padding:5px 8px}
+#ice .table td{font-size:.85rem;padding:6px}
+#ice .key{display:flex;flex-wrap:wrap;padding:8px 12px}
+#ice .metrics>div:first-child{background:#163e56}
+#iceMap{width:100%;height:auto;background:#e3ecee;cursor:crosshair}
+#iceDay{color:#0f5668;font-weight:600}
+#iceDetail{padding:10px 12px;overflow-wrap:anywhere}
+#iceDetail button{max-width:100%;overflow-wrap:anywhere;text-align:left;padding:5px 8px;font-size:.82rem;margin:2px}
+#iceRows small{display:block;font-size:.76rem;color:#3c5658;margin-top:3px}
+#iceNote{font-size:.87rem;background:#faf0d8;border-left:3px solid #c78642;padding:9px 12px}
+#iceTabs{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
+#iceTabs button{font-size:.82rem;padding:5px 9px}
+#iceTabs .active{background:#163e56;color:white}
+#iceDays{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px}
+#iceDays button{line-height:1.15;display:flex;min-width:0;flex-direction:column;align-items:center;padding:5px 2px;border-radius:5px;font-size:.73rem;gap:5px}
+#iceDays button[aria-pressed=true]{border-color:#123e4d;box-shadow:0 0 0 1px #123e4d}
+#iceDays i{display:block;width:90%;height:6px;overflow:hidden;border-radius:3px;background:#ebeee9}
+#iceDays i span{display:block;background:#b44727;height:100%}
+#iceStatus{min-height:21px}
+.iceSite{background:#edf4f6;border:1px solid #ccdbdf;border-radius:8px;padding:10px 12px;margin:10px 0}
+.iceSite details{margin-top:7px}
+.iceSite summary{font-weight:600;cursor:pointer}
+.iceSite .calendar{display:grid;grid-template-columns:repeat(31,minmax(0,1fr));gap:1px;margin:6px 0}
+.iceSite .calendar span{height:8px;border-radius:1px}
+@media(max-width:1100px){.top{flex-wrap:wrap;padding-block:8px}}
+@media(max-width:880px){
+ #ice form,#icePanel{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #icePanel{grid-template-columns:1fr}
+ #iceDays{grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@media(max-width:540px){
+ #ice form{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ #ice .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #ice .metrics>div{min-width:0;padding:7px}
+ #ice .metrics b{font-size:.92rem}
+ #ice h2{font-size:1.3rem}
+ #ice .line{flex-wrap:wrap}
+ #ice select,#ice input{font-size:.75rem;min-width:0}
+ #iceDays{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+</style>
+<dialog id="ice" aria-labelledby="iceTitle">
+<div class="line"><div><div class="eyebrow">NOAA · 2025 daily observations</div>
+<h2 id="iceTitle">Winter disruption</h2></div><button class="right" id="iceExit">Close</button></div>
+<p class="sub">What if every destination meeting a weather threshold became unavailable on the selected day? We assign residents to the nearest remaining marker by straight-line distance, with no capacity limit. The population and initial inventory stay fixed.</p>
+<form id="iceControls">
+<label>Inventory<select id="iceRole"></select></label>
+<label>Threshold<select id="iceRule">
+<option value="T3">3 days ≤ 0°C</option><option value="T1">1 day ≤ 0°C</option><option value="T5">5 days ≤ 0°C</option>
+<option value="S50">Snow depth ≥ 5 cm</option><option value="S150">Snow depth ≥ 15 cm</option><option value="S300">Snow depth ≥ 30 cm</option>
+</select></label>
+<label>Observation date<input type="date" id="iceDate" min="2025-01-01" max="2025-12-31" value="2025-01-22" required></label>
+<label>Unknown weather<select id="iceMissing"><option value="keep">Keep in network</option><option value="drop">Withhold too</option></select></label>
+<label>Residents of<select id="iceArea"><option value="US">United States</option></select></label>
+<label>Origin scale<select id="iceLevel"><option value="BG">Block group</option><option value="TR">Census tract</option></select></label>
+<label>Destinations<select id="iceBorder"><option value="all">Any state</option><option value="local">Same state</option></select></label>
+<label>Radius (mi)<select id="iceMiles"><option>1</option><option>5</option><option selected>10</option><option>25</option><option>50</option><option>100</option></select></label>
+</form>
+<p id="iceStatus" class="sub" role="status"></p>
+<div id="iceBody" hidden>
+<div class="line"><b id="iceDay"></b><span class="sub">National trigger counts by month · select a month to visit its peak day</span></div>
+<div id="iceDays"></div>
+<div id="iceMetrics" class="metrics"></div>
+<div id="icePanel">
+<div class="card">
+<canvas id="iceMap" width="1420" height="760" aria-label="Population centers and modeled changes in proximity"></canvas>
+<div class="key" id="iceKey"></div>
+<div id="iceDetail"></div>
+</div>
+<div><h3>Where does the impact fall?</h3>
+<div id="iceTabs"><button id="iceLosses">Counties</button><button id="iceReceivers">Receiving sites</button><button id="iceAffected">Removed sites</button></div>
+<div id="iceCaption" class="sub"></div>
+<div class="table"><table><thead><tr><th id="iceUnit">Origin</th><th id="iceMeasure">Newly out</th></tr></thead><tbody id="iceRows"></tbody></table></div>
+<p id="iceSpill" class="sub"></p><p id="iceUnknown" class="sub"></p></div>
+</div>
+<p id="iceNote"></p>
+<details><summary>How to read the weather scenarios</summary>
+<p>Air temperature uses the daily maximum on each day ending on the selected date. Snow depth uses one observation day. A warm day breaks a cold run. Otherwise a missing day makes the run unknown. Traces are below every depth threshold. Each element uses its own nearest qualified station within 50 km. Stations need at least 60 usable days across January–March and November–December 2025.</p>
+<p>Withholding all unknown destinations is a sensitivity test. A station record cannot establish the weather at a grave, frozen ground, blocked roads, staffing, service availability or actual closures. Different observation times, terrain, limited station coverage and duplicate records all matter. Distances use straight lines. The experiment has no capacity constraint.</p>
+<p>Source · NOAA NCEI GHCN-Daily 3.35-upd-2026121918 · doi.org/10.7289/V5D21VHZ · provisional. © OpenStreetMap contributors, ODbL. See Coverage for the source manifests.</p></details>
+</div>
+</dialog>
+<script>
+"use strict";
+const winter=(()=>{
+  const names={ov_funeral:"Funeral · screened",ov_extended:"Funeral · broader",funeral_home:"Funeral home · OSM",
+    ov_cremation:"Cremation service · Places",crematorium:"Crematory · OSM",ov_cemetery:"Cemetery · Places",
+    cemetery:"Cemetery · OSM",usgs_cemetery:"Cemetery · USGS"};
+  const months="Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  const start=Date.UTC(2025,0,1),dates=Array.from({length:365},(_,i)=>new Date(start+i*86400000).toISOString().slice(0,10));
+  const active=()=>$("iceDate").value;
+  const colors=["#8aa5a7","#167565","#c64223","#653d78"];
+  let linkTask,cache={},version=0,states,tab=0;
+  function layers(){
+    if(!linkTask)linkTask=Promise.all([unpack(data.weather.links),unpack(data.weather.stations)]);
+    return linkTask;
+  }
+  function signal(values,i,snow,t){
+    if(snow)return values[i]==null?null:values[i]!=="T"&&values[i]>=t;
+    let missing=false;
+    for(let d=i;d>i-t;--d){
+      if(values[d]==null)missing=true;
+      else if(values[d]>0)return false;
+    }
+    return missing?null:true;
+  }
+  function eligible(r,role){
+    if(!r[3]||!r[5])return false;
+    if(role==="usgs_cemetery")return kind(r)==="nsd";
+    if(role.startsWith("ov_"))return role==="ov_extended"?places.accept(r,role):
+      kind(r)==="ov"&&r[4].includes(role)&&!r[7].length;
+    return kind(r)==="osm"&&r[4].includes(role)&&!r[7].length;
+  }
+  function profile(box,i){
+    const panel=el("details",null,"iceSite");
+    panel.append(el("summary","Daily station history · 2025"));box.append(panel);
+    panel.ontoggle=async()=>{
+      if(!panel.open)return;
+      panel.ontoggle=null;
+      try{
+        const [links,stations]=await layers();
+        for(const [offset,type,label] of [[0,"TMAX","Daily high"],[2,"SNWD","Snow depth"]]){
+          const j=links[i][offset];
+          if(j===null){panel.append(el("p",label+" · no qualifying station within 50 km"));continue}
+          const [id,name,state,y,x,z,winter,values]=stations[type][j],grid=el("div",null,"calendar");
+          const snow=offset===2,cut=snow?150:3;
+          const measurement=v=>v==null?"Missing":v==="T"?"Trace":(v/10).toFixed(1)+(snow?" cm":"°C");
+          panel.append(el("h3",label+" · "+fmt(values.filter(v=>v!==null).length)+" days"),
+            el("p",name+", "+state+" · "+distanceLabel(links[i][offset+1])+" away"),
+            el("div",id+" · "+y+", "+x+(z==null?"":" · "+z+" m elevation")+" · "+winter+" winter days","sub"));
+          const readout=el("div"),select=d=>{
+            readout.textContent=dates[d]+" · "+measurement(values[d]);
+          };
+          let hits=0;
+          for(let d=0;d<365;d++){
+            const cell=el("span"),flag=signal(values,d,snow,cut);
+            if(flag)hits++;
+            cell.style.gridColumn=Number(dates[d].slice(8));
+            cell.style.backgroundColor=flag?"#ac4226":values[d]==null?"#d0d8d9":"#548997";
+            cell.title=dates[d]+" · "+measurement(values[d]);
+            cell.onpointerenter=cell.onclick=()=>select(d);
+            grid.append(cell);
+          }
+          select(Math.max(0,dates.indexOf(active())));
+          panel.append(el("div",fmt(hits)+" days in red · "+(snow?"depth ≥ 15 cm":"third or later high ≤ 0°C in a row"),"sub"),grid,readout);
+        }
+        panel.append(el("p","Jan–Dec in rows. Blue indicates other readings. Gray means missing. Select a square for the value. Nearby station observations cannot establish site conditions.","sub"));
+        const role=Object.keys(names).find(k=>eligible(catalog[i],k));
+        if(role){
+          const button=el("button","Explore winter disruption");
+          button.onclick=()=>{ $("iceArea").value=catalog[i][3].startsWith("09")?"CT":catalog[i][3];$("iceRole").value=role;open() };
+          panel.append(button);
+        }
+      }catch{panel.append(el("p","Cannot verify station data."))}
+    };
+  }
+  function init(){
+    const button=el("button","Winter lab");button.id="winter";button.onclick=open;$("coverage").before(button);
+    states=data.meta.provenance.population.states;
+    for(const [id,name] of Object.entries(names))$("iceRole").add(new Option(name,id));
+    for(const state of Object.values(states).sort())$("iceArea").add(new Option(state,state));
+    for(const [id,name] of Object.entries(data.access.counties).sort((a,b)=>a[1].localeCompare(b[1])))
+      $("iceArea").add(new Option(name+", "+states[id.slice(0,2)]+" · "+id,id));
+    $("iceExit").onclick=()=>$("ice").close();
+    $("ice").onclose=()=>{version++;cache={}};
+    $("iceControls").onchange=refresh;$("iceControls").onsubmit=e=>e.preventDefault();
+  }
+  function open(){
+    $("ice").showModal();$("ice").scrollTop=0;refresh();
+  }
+  function schedule(key,role,rule,links,stations){
+    const snow=rule[0]==="S",column=snow?2:0,t=Number(rule.slice(1));
+    const sites=[],series=stations[snow?"SNWD":"TMAX"],weights=new Uint32Array(series.length);
+    for(let j=0;j<catalog.length;j++){
+      if(!eligible(catalog[j],role))continue;
+      sites.push(j);
+      if(links[j][column]!==null)weights[links[j][column]]++;
+    }
+    if(sites.length!==data.meta.access.eligible[role])throw Error("Incomplete network");
+    const counts=new Uint32Array(365);
+    for(let k=0;k<series.length;k++){
+      if(weights[k])for(let i=0;i<365;i++)if(signal(series[k][7],i,snow,t))counts[i]+=weights[k];
+    }
+    const peaks=[];
+    dates.forEach((d,i)=>{
+      const m=Number(d.slice(5,7))-1;
+      if(peaks[m]==null||counts[i]>counts[peaks[m]])peaks[m]=i;
+    });
+    return {key,sites,series,counts,peaks,snow,t,column};
+  }
+  function calendar(view,day){
+    const box=$("iceDays");box.replaceChildren();
+    const high=Math.max(...view.counts,1);
+    view.peaks.forEach((d,i)=>{
+      const button=el("button",months[i]+" "+Number(dates[d].slice(8))),bar=el("i"),fill=el("span");
+      button.setAttribute("aria-pressed",String(day===d));
+      button.title="Use "+dates[d]+" nationally";
+      fill.style.width=100*view.counts[d]/high+"%";bar.append(fill);button.append(el("b",fmt(view.counts[d])),bar);
+      button.onclick=()=>{$("iceDate").value=dates[d];refresh()};
+      box.append(button);
+    });
+    $("iceDay").textContent=dates[day]+" · "+fmt(view.counts[day])+" triggered";
+  }
+  async function refresh(){
+    const request=++version,role=$("iceRole").value,level=$("iceLevel").value,rule=$("iceRule").value;
+    const day=dates.indexOf(active()),block=data.access[level];
+    $("iceBody").hidden=true;$("iceStatus").textContent="Calculating alternative destinations…";
+    if(day<0){$("iceStatus").textContent="Choose a 2025 observation date.";return}
+    try{
+      const [[links,stations],points,pairs]=await Promise.all([layers(),
+        cache.level===level?cache.points:unpack(block.points),
+        cache.level===level&&cache.role===role?cache.pairs:unpack(block[role])]);
+      if(version!==request)return;
+      if(points.length!==pairs.length||links.length!==catalog.length)throw Error("Incomplete data");
+      const key=role+rule;
+      const view=cache.view?.key===key?cache.view:schedule(key,role,rule,links,stations);
+      cache={points,pairs,level,role,view};
+      calendar(view,day);calculate(view,day,links);$("iceBody").hidden=false;
+    }catch{
+      if(version===request)$("iceStatus").textContent="Cannot verify the winter model. Check the atlas digest.";
+    }
+  }
+  function vector(lat,lon){
+    const phi=lat*Math.PI/180,lambda=lon*Math.PI/180,c=Math.cos(phi);
+    return [c*Math.cos(lambda),c*Math.sin(lambda),Math.sin(phi)];
+  }
+  // The median tree indexes unit vectors. Chord distance bounds the untouched half-space.
+  function tree(entries,axis=0){
+    if(!entries.length)return null;
+    entries.sort((a,b)=>a[axis]-b[axis]);
+    const mid=entries.length>>1,next=(axis+1)%3;
+    return [entries[mid],axis,tree(entries.slice(0,mid),next),tree(entries.slice(mid+1),next)];
+  }
+  function nearest(root,p){
+    let best=null,min=Infinity,bound=Infinity;
+    function visit(node){
+      if(!node)return;
+      const [q,a,left,right]=node,delta=p[a]-q[a],j=q[3];
+      const chord=Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);
+      const m=2*data.meta.sphere_metres*Math.asin(Math.min(1,chord/2));
+      if(Math.round(m*1e6)<Math.round(min*1e6)||
+         (Math.round(m*1e6)===Math.round(min*1e6)&&catalog[j][0]<catalog[best][0])){
+        min=m;best=j;bound=chord+1e-12;
+      }
+      visit(delta<0?left:right);
+      if(Math.abs(delta)<=bound)visit(delta<0?right:left);
+    }
+    visit(root);
+    return [best,best===null?null:Math.round(min)];
+  }
+  function calculate(view,day,links){
+    const {points,pairs,level}=cache,area=$("iceArea").value,cut=Number($("iceMiles").value)*data.meta.mile_metres;
+    const local=$("iceBorder").value==="local",off=local?4:0,drop=$("iceMissing").value==="drop";
+    const flags=view.series.map(s=>signal(s[7],day,view.snow,view.t));
+    const gone=new Set(),live=new Map(),trees=new Map(),missing=new Set();
+    for(const j of view.sites){
+      const flag=flags[links[j][view.column]]??null;
+      if(flag===null)missing.add(j);
+      if(flag||flag===null&&drop){gone.add(j);continue}
+      const region=local?catalog[j][2]:"US";
+      if(!live.has(region))live.set(region,[]);
+      live.get(region).push(j);
+    }
+    function further(region,y,x){
+      if(!trees.has(region)){
+        const positions=(live.get(region)||[]).map(j=>[...vector(...catalog[j][5]),j]);
+        trees.set(region,tree(positions));
+      }
+      return nearest(trees.get(region),vector(y,x));
+    }
+    const lost=new Map(),gains=new Map(),source=new Map(),population=new Map(),marks=[];
+    const initial=new Map(),increments=new Map();
+    const add=(map,k,n)=>map.set(k,(map.get(k)||0)+n);
+    let total=0,before=0,after=0,moved=0,noBackup=0,third=0,additional=0,cross=0,unmatched=0;
+    const ct=data.demography.ct[level];
+    for(let i=0;i<points.length;i++){
+      const [code,n,y,x]=points[i],state=states[code.slice(0,2)],county=ct[code]||code.slice(0,5);
+      add(population,county,n);
+      if(area!=="US"&&state!==area&&code.slice(0,5)!==area)continue;
+      const p=pairs[i],a=p[off],d=p[off+1],hit=gone.has(a);
+      add(initial,a,n);
+      let j=a,m=d;
+      if(hit){
+        add(source,a,n);
+        j=p[off+2];m=p[off+3];
+        if(gone.has(j)){
+          [j,m]=further(local?state:"US",y,x);
+          if(j!==null)third+=n;
+        }
+        if(j===null)noBackup+=n;
+        else{
+          if(m<d||gone.has(j))throw Error("Invalid reassignment");
+          moved+=n;add(gains,j,n);additional+=(m-d)*n;
+          add(increments,m-d,n);
+        }
+      }
+      const was=a!==null&&d<=cut,now=j!==null&&m<=cut;
+      total+=n;if(was)before+=n;if(now)after+=n;
+      if(j===null)unmatched+=n;
+      else if(catalog[j][2]!==state)cross+=n;
+      if(was&&!now)add(lost,county,n);
+      marks.push([points[i],a,d,j,m,j===null?3:was&&!now?2:hit?1:0]);
+    }
+    const sum=map=>[...map.values()].reduce((a,b)=>a+b,0);
+    if(!total||before-after!==sum(lost)||moved+noBackup!==sum(source)||moved!==sum(gains))throw Error("Unbalanced");
+    $("iceStatus").textContent=fmt(total)+" residents · National inventory "+fmt(view.sites.length)+
+      " · "+fmt(missing.size)+" unknown · "+fmt(gone.size)+" removed · "+(local?"Same state":"State crossings allowed");
+    const box=$("iceMetrics");box.replaceChildren();
+    function metric(id,label,n,detail){
+      const tile=el("div"),b=el("b",fmt(n));b.id=id;
+      tile.append(el("span",label),b,el("span",detail));box.append(tile);
+    }
+    metric("iceNew","Newly outside",before-after,"residents beyond radius or unmatched");
+    metric("iceMove","Reassigned",moved,fmt(third)+" past first backup");
+    metric("iceAfter","Within radius",after,fmt(before)+" before");
+    metric("iceGone","Lost last match",noBackup,fmt(unmatched)+" unmatched in total");
+    metric("iceCross","Across state lines",cross,"residents after disruption");
+    const miles=m=>(m/data.meta.mile_metres).toFixed(2)+" mi";
+    const steps=[...increments].sort(([a],[b])=>a-b);
+    function percentile(p){
+      let n=0;
+      for(const [m,count] of steps){n+=count;if(n*100>=moved*p)return miles(m)}
+    }
+    $("iceSpill").textContent=moved?"Extra distance for reassigned residents · mean "+miles(additional/moved)+
+      " · median "+percentile(50)+" · 90th "+percentile(90)+" · 99th "+percentile(99):"No residents reassigned.";
+    let uncertain=0;
+    for(const [j,n] of gains)if(missing.has(j))uncertain+=n;
+    $("iceUnknown").textContent=fmt(uncertain)+" reassigned to sites with unknown weather. Gains count selected residents, without a capacity check.";
+    let low=0,high=0,estimate=0;
+    for(const [k,n] of lost){
+      const deaths=data.demography.profiles[k].at(-1).deaths;
+      high+=deaths;if(n===population.get(k))low+=deaths;
+      estimate+=deaths*n/population.get(k);
+    }
+    $("iceNote").textContent="Annual sensitivity · Newly outside centers represent "+fmt(Math.round(estimate))+
+      " estimated resident deaths in the year ending June 2025 under population weighting. Geographic bounds "+
+      fmt(low)+" – "+fmt(high)+". This is an annual weight. No deaths are attributed to the selected day or weather.";
+    function inspect(j){$("ice").close();show(j)}
+    const tabs=["iceLosses","iceReceivers","iceAffected"];
+    function rank(t){
+      tab=t;
+      const entries=[...[lost,gains,source][t]];
+      const key=k=>t===0?k:catalog[k][0];
+      entries.sort(([a,n],[b,v])=>v-n||(key(a)<key(b)?-1:1));
+      tabs.forEach((id,i)=>{$(id).classList.toggle("active",t===i);$(id).setAttribute("aria-pressed",String(t===i))});
+      $("iceCaption").textContent=["Origins newly beyond the radius or unmatched","Residents reassigned here",
+        "Removed sites that were nearest to selected residents"][t]+" · "+fmt(entries.length)+" results, up to 25 shown";
+      $("iceUnit").textContent=t?"Destination":"Origin reporting area";
+      $("iceMeasure").textContent=["Newly out","Gained","Displaced"][t];
+      const rows=$("iceRows");rows.replaceChildren();rows.closest(".table").scrollTop=0;
+      for(const [k,n] of entries.slice(0,25)){
+        const tr=el("tr"),cell=el("td"),button=el("button",t?title(catalog[k])+", "+catalog[k][2]:counties[k].name+", "+counties[k].state);
+        button.onclick=()=>{if(t)inspect(k);else{$("ice").close();demography.open(k)}};
+        button.title=key(k);cell.append(button);
+        if(t===1){
+          const base=initial.get(k)||0;
+          cell.append(el("small",fmt(base)+" → "+fmt(base+n)+" residents"+(missing.has(k)?" · weather unknown":"")));
+        }
+        tr.append(cell,el("td",fmt(n)));rows.append(tr);
+      }
+    }
+    tabs.forEach((id,i)=>$(id).onclick=()=>rank(i));rank(tab);
+    draw(marks,area==="US",inspect);
+  }
+  function draw(marks,national,inspect){
+    const c=$("iceMap"),g=c.getContext("2d"),w=c.width,h=c.height;
+    const key=$("iceKey");key.replaceChildren();
+    ["Unchanged","Reassigned","Newly outside","Unmatched"].forEach((v,i)=>{
+      const label=el("span"),dot=el("i",null,"dot");dot.style.background=colors[i];label.append(dot,v);key.append(label);
+    });
+    const groups=[[],[],[],[]],y0=marks[0][0][2],x0=marks[0][0][3];
+    let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+    for(const row of marks){
+      const [code,,y,x]=row[0];
+      const [xx,yy]=national?projectNational(x,y,states[code.slice(0,2)]):
+        [((x-x0+540)%360-180)*Math.cos(y0*Math.PI/180),y0-y];
+      l=Math.min(l,xx);r=Math.max(r,xx);t=Math.min(t,yy);b=Math.max(b,yy);
+      groups[row[5]].push([xx,yy,row]);
+    }
+    const scale=Math.min((w-45)/Math.max(.001,r-l),(h-45)/Math.max(.001,b-t));
+    const R=marks.length>30000?1.8:marks.length>2000?3:6;
+    g.clearRect(0,0,w,h);
+    groups.forEach((group,k)=>{
+      g.fillStyle=colors[k];
+      for(const p of group){
+        p[0]=(p[0]-(l+r)/2)*scale+w/2;p[1]=(p[1]-(t+b)/2)*scale+h/2;
+        g.fillRect(p[0]-R,p[1]-R,2*R,2*R);
+      }
+    });
+    const img=g.getImageData(0,0,w,h);
+    function select([x,y,[[code,n],a,d,j,m]]){
+      g.putImageData(img,0,0);g.beginPath();g.arc(x,y,13,0,Math.PI*2);
+      g.lineWidth=9;g.strokeStyle="white";g.stroke();g.lineWidth=4;g.strokeStyle="#133841";g.stroke();
+      const box=$("iceDetail");
+      box.replaceChildren(el("b",code+" · "+fmt(n)+" residents"),el("p","Select a 2020 center to inspect both destinations.","sub"));
+      for(const [label,k,metres] of [["Before",a,d],["After",j,m]]){
+        const item=el(k===null?"span":"button",label+" · "+(k===null?"Unmatched":title(catalog[k])+
+          ", "+catalog[k][2]+" · "+(metres/data.meta.mile_metres).toFixed(2)+" mi"));
+        if(k!==null)item.onclick=()=>inspect(k);
+        box.append(item);
+      }
+    }
+    const initial=[2,3,1,0].map(i=>groups[i]).find(v=>v.length);
+    select(initial.reduce((a,p)=>a[2][0][1]<p[2][0][1]?p:a));
+    c.onclick=e=>{
+      const rect=c.getBoundingClientRect(),x=(e.clientX-rect.left)*w/rect.width,y=(e.clientY-rect.top)*h/rect.height;
+      let min=Infinity,best;
+      for(const group of groups)for(const p of group){
+        const d=(p[0]-x)**2+(p[1]-y)**2;
+        if(d<=min){min=d;best=p}
+      }
+      select(best);
+    };
+  }
+  return {init,profile};
+})();
+</script>

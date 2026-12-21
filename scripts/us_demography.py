@@ -163,7 +163,7 @@ def _bridge(root, origins, profiles):
     return bridge
 
 
-def build(root, mapping, pin, destination, *, places=None):
+def build(root, mapping, pin, destination, *, places=None, weather=None):
     profiles, source = histories(root / "pep2025")
 
     def supplement(data, origins):
@@ -173,7 +173,9 @@ def build(root, mapping, pin, destination, *, places=None):
         data["meta"]["provenance"]["pep2025"] = source
         data["meta"]["provenance"]["uses"]["pep2025"] = ["value_source", "geography", "sensitivity"]
         fragment = (HERE / "us_demography.html").read_bytes()
-        return fragment + ((HERE / "us_places.html").read_bytes() if places else b"")
+        if places:
+            fragment += (HERE / "us_places.html").read_bytes()
+        return fragment + (weather(data) if weather else b"")
 
     return lab.build(root, mapping, pin, destination, supplement=supplement, places=places)
 
