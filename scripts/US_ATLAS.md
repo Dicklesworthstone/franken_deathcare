@@ -2,7 +2,7 @@
 
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **US · Facility networks** and **Winter lab**. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **US · Facility networks** with **Workforce** and **Winter lab**. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -10,13 +10,13 @@ The owner-only derivative includes © [OpenStreetMap contributors](https://www.o
 
 ### Verify before using
 
-Run from the repository root. These pins identify the edition with 2025 NOAA daily observations, Overture Places 2026-12-16.0, a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
+Run from the repository root. These pins identify the edition with BLS employment histories from 2019 through 2025, 2025 NOAA daily observations, Overture Places 2026-12-16.0, a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
 
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=fc25b02fb8b3d24a676073f64d416f5cf0294458e9ea64de47bf6ae20bcd973b
-html=7d226d9b6cb7d6405f832db55d6a268b2e8b2f0c0a93f442644447ee6029ecf6
+index=41cddec1c2fcecb57a90f4bcdbe89ad8e4343cfc3b92bcee0232a410f2ca452d
+html=983064d0d0cfdced73241e2fd673a43663b1936d76f063f08cc1a65c14c929c3
 printf '%s  %s\n' "$index" "$current/index.json" "$html" "$current/index.html" | shasum -a 256 -c -
 ```
 
@@ -271,6 +271,80 @@ python3 -IB -Werror scripts/test_us_headroom.py "$current" "$index"
 
 The last command exercises the actual edition and writes `target/test-logs/us-headroom.jsonl`. It checks the optimum and both focus endpoints against exhaustive allocations in 75 small networks, compares the top 20 destinations with a separate nearest-neighbor calculation and covers both origin scales, missing data, cross-border choices and no alternatives.
 
+## Workforce and payroll
+
+**Workforce** links any county-assigned atlas record to BLS quarterly and annual evidence for the surrounding area from 2019 through 2025. Compare funeral homes and funeral services (812210) with cemeteries and crematories (812220). The measurements describe local employment by industry and ownership. They cannot supply staffing or throughput for a named facility.
+
+### Read one market
+
+From Albany Rural Cemetery (`location:1`), choose **Explore county workforce**. The shortcut selects private employment as a starting point. It makes no determination about that cemetery’s ownership. In Albany County, NY, 2025 private cemetery and crematory employers reported four establishments, 67 average jobs and $3,635,185 in wages. Switch to funeral services for 18 establishments, 80 average jobs and $3,812,214 in wages. Compare the latter to 4,267 jobs statewide. Annual changes use the same area, ownership and industry.
+
+Use a year button to inspect the four quarters. Each row lists employment in its first, second and third month. The green scale spans published months within the selection, so colors across different markets have different scales. Select **Largest job losses** with the United States and private funeral services in 2025. New York leads the comparable declines with 522 fewer jobs than in 2019. Select the state to inspect its counties. Jobs and pay rankings require published values. An establishment ranking can include rows with withheld wages.
+
+| US private industry | Annual averages or totals | 2019 | 2025 |
+|---|---|---:|---:|
+| Funeral services | Establishments | 13,868 | 13,813 |
+| | Jobs | 105,949 | 102,204 |
+| | Wages | $4,129,660,786 | $5,062,420,946 |
+| Cemeteries and crematories | Establishments | 4,416 | 4,458 |
+| | Jobs | 29,737 | 31,578 |
+| | Wages | $1,299,790,643 | $1,795,389,925 |
+
+Public activity matters. Switch the cemetery industry to local government for 703 establishments and 2,525 jobs in 2025, then federal for 72 and 1,575. State government shows eight establishments with jobs and wages withheld. Never infer missing jobs by subtracting other rows. The private series alone excludes these public employers.
+
+### Find places to check
+
+From **Workforce**, choose **Compare 2025 private employers with listings**. This switches the year to 2025, sets ownership to private and compares all counties in the selected state or the US. Each row requires a positive annual average establishment count. Use the dropdown to compare either inventory or both. Choose a county to inspect its history and **View county records** to inspect individual records, including flagged ones.
+
+| Industry | Positive employer counties | No screened Places listing | No OSM feature | Neither |
+|---|---:|---:|---:|---:|
+| Funeral services | 2,656 | 45 | 1,062 | 32 |
+| Cemeteries and crematories | 1,387 | 863 | 0 | 0 |
+
+Twenty-nine of the 32 funeral counties in the last column reported positive averages in all seven years. The 32 together had an estimated 5,365 resident deaths in the year ending June 2025. Sutter County, CA ranks first with 883. It has six broader candidates. A private employer may operate outside the consumer-facing categories used for the listing screen. A 2025 employer may also have changed or closed before the December 2026 inventories.
+
+**Follow a gap through to the evidence.** The broader screen finds candidates in 22 of the 32 counties. The other ten all had positive establishment averages in every year. Their combined resident death estimate is 733. In **Neither source**, look for zeros in the **Broader** column. Select Clearwater County, ID, then **View county records**. Search for Pine Hills Funeral Chapel across all evidence. The Places record reports open status but a score of 0.35. It falls below both thresholds. The source can supply a name to verify even when the listing fails the screen. Nothing ties that listing to the employer in the payroll data.
+
+| No broader listing either | County FIPS | Estimated resident deaths |
+|---|---|---:|
+| Rolette County, ND | 38079 | 163 |
+| Clearwater County, ID | 16035 | 151 |
+| Converse County, WY | 56009 | 137 |
+| Polk County, NE | 31143 | 76 |
+| Sheridan County, MT | 30091 | 52 |
+| Franklin County, NE | 31061 | 45 |
+| Clay County, GA | 13061 | 41 |
+| Bennett County, SD | 46007 | 35 |
+| Kiowa County, CO | 08061 | 19 |
+| Wichita County, KS | 20203 | 14 |
+
+The funeral comparison checks the [screened and broader Places rules](#compare-named-services) and the presence of an interior OpenStreetMap funeral home. The cemetery comparison combines screened cemetery and cremation-service listings and checks for either a mapped cemetery or crematorium. It includes historical cemeteries. A map feature in every positive cemetery county says little about the number of active operators. No identity link is implied. Deaths rank the areas by residence, independent of where care occurred.
+
+This comparison uses a different denominator from **Check gaps**, which uses Census County Business Patterns for 2023. For instance, that series reports three funeral establishments in Sutter, while the 2025 QCEW average is one. Those two measurements cannot establish two closures. Even within one source, changes can reflect classification, reporting or geography.
+
+### Measurement and disclosure
+
+[BLS Quarterly Census of Employment and Wages](https://www.bls.gov/cew/additional-resources/open-data/csv-data-slices.htm) supplies 70 industry files totaling 28,059,995 bytes. The capture index SHA-256 is `fb99ee925731e1182e94f546fa96849548664b24319fa5900cc3e23354fc31b1`. The builder checks source 2.02, every input hash, slice identity and field layout. **Definitions and source files** gives the URL, modification header and digest for each selected file.
+
+- Employment counts covered full-time and part-time jobs by place of work during the pay period containing the 12th. One person can hold multiple jobs. The counts give neither hours nor full-time equivalents. Wages are nominal, unadjusted dollars. BLS publishes weekly wage and annual pay per job directly. Dividing payroll by a rounded job count can produce a different number.
+- The reader retains 167,125 of 197,865 rows. It excludes 25,625 metro rows, 3,175 territorial rows and 1,940 unallocated county rows. National and state benchmarks use published controls. County averages are rounded independently and need not sum to their state total.
+- There are 33,425 combinations of area, year, industry and ownership with an annual record and four quarters. Across the five periods, 49,303 records are published, 117,228 carry `N` and 594 carry `-`. [BLS disclosure rules](https://www.bls.gov/cew/questions-and-answers.htm) allow establishment counts in `N` rows. The reader discards the other zero-filled fields. It treats `-` as unavailable, distinguishes missing rows and preserves published zeros. In 8,966 fully published combinations the twelve monthly job counts reconcile to the rounded annual average and quarterly wages sum exactly to annual payroll.
+- In 2025 private funeral services, 489 of 3,144 counties disclose annual jobs, 2,178 withhold them and 477 have no row. For cemeteries and crematories the counts are 322, 1,074 and 1,748. A published quarter can be inspected independently even when the annual value is withheld.
+- [Connecticut changed QCEW geography in 2024](https://www.bls.gov/cew/classifications/areas/area-guide.htm). The eight former counties and nine planning regions have distinct histories. The browser labels years outside each geography as **Other geography**. Compare statewide for a continuous series. The national denominator is 3,143 counties through 2023 and 3,144 thereafter.
+
+### Reproduce the comparison
+
+Use the verified variables at the top of this guide. `profile` returns all seven years with selected-year benchmarks, available annual differences, and the high and low months when all twelve are reported. Ownership codes are private `5`, local `3`, state `2` and federal `1`. `gaps` returns every qualifying county, including the exact years with positive averages. Screens are `all`, `unscreened`, `unmapped` and `neither`. Both commands accept US, a state abbreviation or a current five-digit FIPS. Only `profile` accepts a former Connecticut code.
+
+```sh
+python3 -IB scripts/us_workforce.py profile "$current" "$index" --area 36001 --industry 812220
+python3 -IB scripts/us_workforce.py profile "$current" "$index" --area US --industry 812220 --owner 3
+python3 -IB scripts/us_workforce.py profile "$current" "$index" --area 09001 --year 2019
+python3 -IB scripts/us_workforce.py gaps "$current" "$index" --screen neither
+python3 -IB scripts/us_network.py find "$current" "$index" --state ID --name "Pine Hills Funeral Chapel"
+python3 -IB scripts/us_workforce.py gaps "$current" "$index" --industry 812220 --screen unscreened
+```
+
 ## Evidence and rebuild
 
 `index.json` records the input hashes, source metadata, category counts and HTML digest. The atlas combines **440,011 observations** and **168,448 pairs of related records**. Counts by role overlap. Source counts below are disjoint.
@@ -305,24 +379,26 @@ map_pin=77186dca6954ae195e397dc6b762ed6594d89d5e206f20b0e4ddc3897e97775c
 places="$run/places-261216"
 places_pin=632b58863acc7047628d7db517b400db71a73b12d5a846d302bf367041dc325f
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-python3 -IB -Werror scripts/us_weather.py build "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/build-$stamp"
-python3 -IB -Werror scripts/test_us_weather.py "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/replay-$stamp" --chrome
+python3 -IB -Werror scripts/us_workforce.py build "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/build-$stamp"
+python3 -IB -Werror scripts/test_us_workforce.py "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/replay-$stamp" --chrome
 cmp "$run/L-ODBL/build-$stamp/index.json" "$run/L-ODBL/replay-$stamp/index.json"
 cmp "$run/L-ODBL/build-$stamp/index.html" "$run/L-ODBL/replay-$stamp/index.html"
 python3 -IB -Werror -m unittest discover -s scripts -p 'test_us_*.py'
 ```
 
-The run contains `counties/`, `bulk/tl_2023_us_county.zip`, `rosters/`, `va-archive/`, `cenpop2020/`, `pep2025/` and `ghcn-2025/`. The input pins are in `us_network.PINS`, `us_counties.PINS`, `us_counties.TIGER`, `us_access.FILES`, [us_demography.FILES](us_demography.py) and [us_weather.FILES](us_weather.py). The map pin authenticates the isolated extracted shards. The source PBF digest is in `us_osm.PBF_SHA256`. Only a fresh capture needs network access. For independent verification, use separate destinations.
+The run contains `counties/`, `bulk/tl_2023_us_county.zip`, `rosters/`, `va-archive/`, `cenpop2020/`, `pep2025/`, `ghcn-2025/` and `qcew-2019-2025/`. The input pins are in `us_network.PINS`, `us_counties.PINS`, `us_counties.TIGER`, `us_access.FILES`, [us_demography.FILES](us_demography.py), [us_weather.FILES](us_weather.py) and [us_workforce.CAPTURE](us_workforce.py). The map pin authenticates the isolated extracted shards. The source PBF digest is in `us_osm.PBF_SHA256`. Only a fresh capture needs network access. For independent verification, use separate destinations.
 
 ```sh
 python3 -IB scripts/us_access.py capture "$run/census-$stamp"
 python3 -IB scripts/us_demography.py capture "$run/pep-$stamp"
 python3 -IB scripts/us_places.py capture "$run/places-$stamp"
 python3 -IB scripts/us_weather.py capture "$run/ghcn-check-$stamp"
+python3 -IB scripts/us_workforce.py capture "$run/qcew-check-$stamp"
+cmp "$run/qcew-2019-2025/index.json" "$run/qcew-check-$stamp/index.json"
 ```
 
-The Places recapture transfers about 13 GB and processes one file at a time in memory. Only the projected records and manifest persist. Compare the resulting index digest against `places_pin`. NOAA revises its files over time. The weather capture refuses a change in any of the five files, including the release marker and format notes. Preserve the original `ghcn-2025/` for exact replay. Investigate any file or registry drift before adopting a new vintage. Use `us_weather.py build` for the complete atlas. Earlier builders produce partial views and never select a current edition.
+The Places recapture transfers about 13 GB and processes one file at a time in memory. Only the projected records and manifest persist. Compare the resulting index digest against `places_pin`. NOAA revises its files over time. The weather capture refuses a change in any of the five files, including the release marker and format notes. BLS can revise earlier quarters. Preserve the original `ghcn-2025/` and `qcew-2019-2025/` for exact replay. The workforce capture rejects a changed manifest. Investigate any file or registry drift before adopting a new vintage. Use `us_workforce.py build` for the complete atlas. Earlier builders produce partial views and never select a current edition.
 
-Check the replay receipt and logged Chrome steps in `target/test-logs/us-weather.jsonl`. The replay checks source projections, group and individual distances at both scales, county controls, loss scenarios and all five browser layers offline. An independent calculation compares every New York origin with all eligible cremation listings in a five-day cold scenario. It checks block groups with state crossings and tracts without them. Discovery runs the portable cases only.
+Check the replay receipt and logged Chrome steps in `target/test-logs/us-workforce.jsonl`. The replay checks source projections, group and individual distances at both scales, county controls, loss scenarios and all six browser layers offline. It verifies workforce disclosure, monthly values, year changes, county filters and navigation from a named facility. An independent calculation compares every New York origin with all eligible cremation listings in a five-day cold scenario. It checks block groups with state crossings and tracts without them. Discovery runs the portable cases only.
 
 Gzip and numeric library differences may change bytes across environments. Investigate a changed digest. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.

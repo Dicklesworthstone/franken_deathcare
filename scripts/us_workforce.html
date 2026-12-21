@@ -1,0 +1,279 @@
+<style>
+.top{flex-wrap:wrap;padding-block:10px}
+#workforce{background:#ffe0a3;color:#163938;border-color:#ffe0a3}
+#workforce:hover{background:#fff2d7}
+#labor{width:min(96vw,1360px);max-height:94vh;padding:clamp(12px,1.8vw,24px);overscroll-behavior:contain}
+#labor p{margin:7px 0 12px}
+#labor .line{flex-wrap:wrap}
+#laborControls{display:grid;grid-template-columns:2.3fr 1.4fr 1fr 1.8fr .8fr;gap:10px;margin-top:14px;padding-bottom:12px}
+#laborControls label{min-width:0}
+#laborControls select{display:block;font-size:.88rem;padding-inline:5px}
+#laborPanels{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px}
+#laborPanels h3{margin:14px 0 6px}
+#laborPanels .table{max-height:385px}
+#laborPanels table{white-space:nowrap}
+#laborPanels th{font-size:.78rem}
+#laborPanels td{padding:5px 7px}
+#laborPanels button{font-size:.83rem;padding:4px 7px}
+#laborPanels .chosen{background:#fff0cf}
+#laborPanels .chosen button{background:#193f41;color:white}
+#laborStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#laborStats>div{padding:10px 13px;background:#eef1e8;border-radius:9px}
+#laborStats b{display:block;font:normal clamp(1.1rem,2vw,1.55rem) Georgia,serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#laborStats>div:first-child{background:#123f41;color:#fff}
+#laborStats>div:first-child small{color:#d0e5df}
+#laborHeat td,#laborHeat th{font-size:.78rem;padding:5px 4px;border:2px solid var(--paper);text-align:center}
+#laborHeat .empty{background:#edf0ee;color:#4b6662}
+#laborNote{border-left:3px solid #bd8142;padding:7px 11px;background:#fff3da;font-size:.87rem}
+#laborRank{width:auto;font-size:.85rem;min-height:32px}
+#laborSources{overflow-wrap:anywhere}
+#laborReview{margin:10px 0;background:#fff5df;border-color:#cfac6d}
+#laborReview[aria-pressed=true]{color:white;background:#194748;border-color:#194748}
+#laborScreen{width:auto;max-width:100%;font-size:.88rem}
+#laborGaps .table{max-height:45vh}
+#laborGaps table{white-space:nowrap}
+#laborGaps td button{font-size:.82rem;text-align:left}
+#laborGaps tbody tr:hover{background:#f1f4ef}
+@media(max-width:1080px){#laborPanels{grid-template-columns:100%}}
+@media(max-width:760px){
+ #laborControls,#laborStats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #laborControls label:first-child{grid-column:1/-1}
+ #laborStats>div{padding:8px}
+ #laborPanels .table td:first-child{position:sticky;left:0;background:var(--paper)}
+}
+</style>
+<dialog id="labor" aria-labelledby="laborTitle">
+<div class="line"><div><div class="eyebrow">BLS · Quarterly Census of Employment and Wages</div>
+<h2 id="laborTitle">Workforce &amp; payroll</h2></div><button class="right" id="laborExit">Close</button></div>
+<form id="laborControls">
+<label>Industry<select id="laborIndustry"></select></label>
+<label>Ownership<select id="laborOwner"></select></label>
+<label>State<select id="laborState"><option value="US">United States</option></select></label>
+<label>County or equivalent<select id="laborCounty"></select></label>
+<label>Year<select id="laborYear"></select></label>
+</form>
+<div class="line"><h3 id="laborArea" aria-live="polite"></h3>
+<button id="laborReview" aria-pressed="false" aria-controls="laborGaps">Compare 2025 private employers with listings</button>
+<button class="right" id="laborSites">View county records</button></div>
+<div id="laborGaps" hidden>
+<div class="line"><h3 id="laborGapTitle"></h3><select class="right" id="laborScreen" aria-label="Inventory gaps">
+<option value="neither">Neither source</option><option value="unscreened">No screened Places listing</option>
+<option value="unmapped">No mapped feature</option><option value="all">All positive counties</option></select></div>
+<p id="laborGapCount" aria-live="polite"></p>
+<div class="table" id="laborGapRows"></div>
+<p class="sub" id="laborGapRule"></p>
+<p class="sub">Ranked by estimated resident deaths in the year ending June 2025. The years column counts positive annual establishment averages since 2019 on this geography. December 2026 listings and map features can be stale or incomplete. A gap warrants investigation. It does not prove an area lacks service. Choose a county to open its history.</p>
+</div>
+<div id="laborHistory">
+<p class="sub">Covered jobs by place of work, including part-time jobs. Dollars are nominal. Each figure covers the selected industry and ownership across the area. Individual facilities may have very different staffing.</p>
+<div id="laborStats"></div>
+<p id="laborNote" hidden></p>
+<div id="laborPanels" hidden>
+<div>
+<h3>Annual averages and total payroll</h3>
+<div class="table" id="laborAnnual"></div>
+<h3>Monthly jobs · January to December</h3>
+<div class="table" id="laborHeat"></div>
+<p id="laborKey" class="sub"></p>
+<h3 id="laborQuarterTitle"></h3><div class="table" id="laborQuarters"></div>
+<p class="sub">Employment counts jobs during the pay period including the 12th. Wages reflect payments during the quarter. Neither series is seasonally adjusted.</p>
+</div>
+<div>
+<h3>Area benchmarks</h3><div class="table" id="laborCompare"></div>
+<p class="sub">Each benchmark uses its own published row. State totals may include work outside assigned counties.</p>
+<div class="line"><h3 id="laborScope"></h3>
+<select class="right" aria-label="Rank by" id="laborRank">
+<option value="jobs">Most jobs</option><option value="up">Largest job gains</option><option value="down">Largest job losses</option>
+<option value="establishments">Most establishments</option><option value="pay">Highest average pay</option>
+<option value="payroll">Largest payroll</option></select></div>
+<p id="laborCoverage" class="sub"></p><div class="table" id="laborPeers"></div>
+<p class="sub">Changes compare the selected year with 2019 on the same geography. Withheld jobs and wages stay blank even when establishment counts are published. Missing rows carry no zero assumption.</p>
+</div></div></div>
+<details id="laborSources"><summary>Definitions and source files</summary>
+<p>Annual jobs and establishments are rounded averages. Pay per job and weekly wage come directly from BLS. Average pay includes part-time work. Neither jobs nor wages establish hours, capacity, ownership of a named facility or case volume. Census County Business Patterns has separate coverage and timing.</p>
+<div id="laborFiles"></div></details>
+</dialog>
+<script>
+"use strict";
+const workforce=(()=>{
+  const months="Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  const status={withheld:"Withheld",unavailable:"Unavailable",boundary:"Other geography",absent:"No row"};
+  const money=n=>n==null?"—":"$"+fmt(n), num=n=>n==null?"—":fmt(n);
+  const diff=(x,y)=>x==null||y==null?null:x-y;
+  const signed=n=>n==null?"—":(n>0?"+":"")+fmt(n);
+  let source,loading,accounts,inventory,review=false;
+  function init(){
+    source=data.meta.provenance.workforce;
+    const b=el("button","Workforce");b.id="workforce";$("trends").after(b);
+    b.onclick=()=>open($("county").value||$("state").value);
+    for(const [k,v] of Object.entries(source.industries))$("laborIndustry").add(new Option(v,k));
+    for(const k of ["5","3","2","1"])$("laborOwner").add(new Option(source.owners[k],k));
+    for(const y of [...source.years].reverse())$("laborYear").add(new Option(y,y));
+    for(const s of Object.values(data.meta.provenance.population.states).sort())$("laborState").add(new Option(s,s));
+    $("laborExit").onclick=()=>$("labor").close();
+    $("laborControls").onsubmit=e=>e.preventDefault();
+    $("laborControls").onchange=e=>{
+      if(e.target.id==="laborState")fill("");
+      if(["laborCounty","laborOwner","laborYear"].includes(e.target.id))review=false;
+      if(e.target.id==="laborIndustry")defaultScreen();
+      render();
+    };
+    $("laborRank").onchange=render;
+    $("laborScreen").onchange=render;
+    $("laborReview").onclick=()=>{
+      review=!review;
+      if(review){
+        $("laborYear").value="2025";$("laborOwner").value="5";fill("");defaultScreen();
+      }
+      render();
+    };
+    $("laborSites").onclick=()=>{$("labor").close();chooseCounty($("laborCounty").value)};
+  }
+  function sitePanel(target,code,r){
+    const b=el("button","Explore county workforce");
+    const burial=r[4].some(role=>/cemeter|cremat/.test(role))||["nsd","location"].includes(kind(r));
+    b.onclick=()=>open(code,burial?"812220":"812210");target.append(b);
+  }
+  const name=k=>counties[k]?.name||(source.former_ct[k]?source.former_ct[k]+" (former)":k);
+  function fill(code){
+    const state=$("laborState").value,box=$("laborCounty");
+    box.replaceChildren(new Option(state==="US"?"All states":"Statewide",""));box.disabled=state==="US";
+    const ids=Object.keys(counties).filter(k=>counties[k].state===state);
+    if(state==="CT")ids.push(...Object.keys(source.former_ct));
+    for(const k of ids.sort((a,b)=>name(a).localeCompare(name(b))))box.add(new Option(name(k)+" · "+k,k));
+    box.value=ids.includes(code)?code:"";
+  }
+  async function open(code,industry){
+    review=false;
+    $("laborState").value=counties[code]?.state||code||"US";
+    if(!$("laborState").value)$("laborState").value="US";
+    fill(code);
+    if(industry){$("laborIndustry").value=industry;$("laborOwner").value="5"}
+    $("labor").showModal();$("labor").scrollTop=0;
+    $("laborArea").textContent="Reading local records…";
+    try{
+      loading??=Promise.all([unpack(data.workforce),unpack(data.labor_gaps)]);
+      [accounts,inventory]=await loading;render();
+    }catch{ $("laborArea").textContent="Unable to read workforce records."; $("laborPanels").hidden=true }
+  }
+  function table(id,columns){
+    const t=el("table"),head=t.createTHead().insertRow();
+    for(const label of columns)head.append(el("th",label));
+    const body=t.createTBody();$(id).replaceChildren(t);
+    return (items,active=false)=>{
+      const row=body.insertRow();
+      if(active)row.className="chosen";
+      for(const item of items)row.insertCell().append(item);
+      return row;
+    };
+  }
+  function jump(text,handler){
+    const b=el("button",text);b.onclick=handler;return b;
+  }
+  function defaultScreen(){
+    $("laborScreen").value=$("laborIndustry").value==="812210"?"neither":"unscreened";
+  }
+  function compareInventories(industry,state){
+    const screen=$("laborScreen").value,funeral=industry==="812210";
+    const region=inventory[industry].filter(r=>state==="US"||r.state===state);
+    const matches=region.filter(r=>(!["neither","unscreened"].includes(screen)||!r.screened)&&
+                                      (!["neither","unmapped"].includes(screen)||!r.mapped));
+    $("laborGapTitle").textContent=source.industries[industry]+" · "+state;
+    const deaths=matches.reduce((sum,r)=>sum+r.deaths,0);
+    $("laborGapCount").textContent=fmt(matches.length)+" of "+fmt(region.length)+" counties with positive private establishment counts meet this filter · "+
+      fmt(matches.filter(r=>r.positive_years.length===7).length)+" positive in all seven years · "+fmt(deaths)+" resident deaths.";
+    const columns=["County","FIPS","Estab.","Years","Screened"];
+    if(funeral)columns.push("Broader");
+    const add=table("laborGapRows",[...columns,"OSM feature","Deaths"]);
+    for(const r of matches){
+      const pick=jump(r.name+", "+r.state,()=>{
+        $("laborState").value=r.state;fill(r.county);review=false;render();$("labor").scrollTop=0;
+      });
+      const cells=[pick,r.county,fmt(r.establishments),fmt(r.positive_years.length),fmt(r.screened)];
+      if(funeral)cells.push(fmt(r.broader_funeral));
+      const row=add([...cells,r.mapped?"Yes":"No",fmt(r.deaths)]);
+      row.cells[3].title=r.positive_years.join(", ");
+    }
+    $("laborGapRule").textContent=funeral?
+      "Screened and broader counts use funeral-service listings from Overture Places. The broader count includes screened listings. OSM checks for a mapped funeral home.":
+      "Screened counts combine Overture cemetery and cremation-service listings. OSM checks for a cemetery or crematorium. A mapped cemetery can be historical or inactive.";
+  }
+  function render(){
+    if(!accounts)return;
+    const industry=$("laborIndustry").value,owner=$("laborOwner").value,year=$("laborYear").value;
+    const state=$("laborState").value,code=$("laborCounty").value||state;
+    const series=accounts[industry][owner]||{};
+    const period=(k,y,q="A")=>series[k]?.[y]?.[q]||{status:k.startsWith("09")&&
+      (Object.hasOwn(source.former_ct,k)!==(y<"2024"))?"boundary":"absent"};
+    const a=period(code,year),base=period(code,"2019"),change=k=>year==="2019"?null:diff(a[k],base[k]);
+    $("laborArea").textContent=[name(code),code!==state?state:"",source.owners[owner],year].filter(Boolean).join(" · ");
+    $("laborSites").hidden=!counties[code];$("laborPanels").hidden=false;
+    $("laborReview").setAttribute("aria-pressed",String(review));
+    $("laborReview").textContent=review?"Return to workforce history":"Compare 2025 private employers with listings";
+    $("laborHistory").hidden=review;$("laborGaps").hidden=!review;
+    const files=$("laborFiles");files.replaceChildren();
+    for(const q of "a1234"){
+      const f=source.files[year+"-"+q+"-"+industry+".csv"];
+      files.append(el("p",f.url+" · "+f.updated+" · SHA-256 "+f.sha256,"sub"));
+    }
+    if(review){compareInventories(industry,state);return}
+    const stats=$("laborStats");stats.replaceChildren();
+    for(const [key,label,format] of [["jobs","Average jobs",num],["establishments","Establishments",num],["pay","Annual pay per job",money],["payroll","Total wages",money]]){
+      const box=el("div"),v=change(key);
+      box.append(el("small",label),el("b",a[key]==null?status[a.status]:format(a[key])),
+        el("small",year==="2019"?"Base year":v==null?"No comparable change":signed(v)+(format===money?" USD":"")+" since 2019"));
+      stats.append(box);
+    }
+    const note=$("laborNote");note.hidden=state!=="CT"&&a.status==="published";
+    note.textContent=[state==="CT"?"Connecticut uses former counties through 2023 and planning regions from 2024. Choose statewide to compare across the change.":"",
+      a.status==="published"?"":"Annual detail · "+status[a.status]+". See the quarter rows for separate disclosures."].join(" ");
+    const annual=table("laborAnnual",["Year","Estab.","Jobs","Wages","Pay / job","Weekly","Disclosure"]);
+    const heat=table("laborHeat",["Year",...months]);
+    const monthly=y=>["1","2","3","4"].flatMap(q=>period(code,y,q).months||[null,null,null]);
+    const values=source.years.flatMap(monthly).filter(n=>n!=null);
+    const min=Math.min(...values),max=Math.max(...values);
+    for(const y of source.years){
+      const r=period(code,y),pick=()=>jump(y,()=>{$("laborYear").value=y;render()});
+      annual([pick(),num(r.establishments),num(r.jobs),money(r.payroll),money(r.pay),money(r.weekly),status[r.status]||"Published"],y===year);
+      const jobs=monthly(y),row=heat([pick(),...jobs.map(num)],y===year);
+      jobs.forEach((v,i)=>{
+        const cell=row.cells[i+1],q=period(code,y,String(1+Math.floor(i/3)));
+        cell.title=months[i]+" "+y+" · "+(v==null?status[q.status]:fmt(v)+" jobs");
+        if(v==null){cell.className="empty";return}
+        const f=(v-min)/Math.max(1,max-min);
+        cell.style.backgroundColor="hsl(168 39% "+(93-68*f)+"%)";cell.style.color=f>.76?"white":"#051918";
+      });
+    }
+    $("laborKey").textContent=values.length?fmt(values.length)+" of 84 months published · Light to dark green spans "+fmt(min)+" to "+fmt(max)+" jobs. Dashes mark gaps.":"No published months for this selection.";
+    $("laborQuarterTitle").textContent=year+" · Quarterly detail";
+    const quarter=table("laborQuarters",["Months","Estab.","1st","2nd","3rd","Wages","Weekly","Disclosure"]);
+    for(let i=0;i<4;i++){
+      const r=period(code,year,String(i+1));
+      quarter([months[i*3]+"–"+months[i*3+2],num(r.establishments),...(r.months||[null,null,null]).map(num),
+        money(r.payroll),money(r.weekly),status[r.status]||"Published"]);
+    }
+    const compare=table("laborCompare",["Area","Estab.","Jobs","Pay / job","Weekly"]);
+    for(const k of new Set([code,state,"US"])){
+      const r=period(k,year);
+      compare([name(k),num(r.establishments),num(r.jobs),money(r.pay),money(r.weekly)],k===code);
+    }
+    const mode=$("laborRank").value,national=state==="US";
+    let ids=national?Object.keys(stateNames):Object.keys(counties).filter(k=>counties[k].state===state);
+    if(state==="CT"&&year<"2024")ids=Object.keys(source.former_ct);
+    const rows=ids.map(k=>{
+      const r=period(k,year),d=year==="2019"?null:diff(r.jobs,period(k,"2019").jobs);
+      return {k,r,d,score:mode==="up"?(d>0?d:null):mode==="down"?(d<0?-d:null):r[mode]};
+    });
+    const ranked=rows.filter(o=>o.score!=null).sort((a,b)=>b.score-a.score||name(a.k).localeCompare(name(b.k)));
+    $("laborScope").textContent=national?"States and DC":state+" counties and equivalents";
+    $("laborCoverage").textContent=rows.filter(o=>o.r.jobs!=null).length+" of "+ids.length+" publish jobs · "+
+      rows.filter(o=>o.r.status==="withheld").length+" withheld · "+ranked.length+" qualify for this ranking.";
+    const peers=table("laborPeers",["Area","Jobs","Δ jobs","Estab.","Pay / job","Payroll"]);
+    for(const {k,r,d} of ranked){
+      const b=jump(name(k),()=>{if(national){$("laborState").value=k;fill("")}else $("laborCounty").value=k;render();$("labor").scrollTop=0});
+      peers([b,num(r.jobs),signed(d),num(r.establishments),money(r.pay),money(r.payroll)],k===code);
+    }
+  }
+  return {init,sitePanel};
+})();
+</script>

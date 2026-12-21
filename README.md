@@ -39,6 +39,13 @@ population, age and resident death estimates across 3,144 counties and equivalen
 371 have at least one [Overture Places](https://docs.overturemaps.org/guides/places/) listing that
 passes the funeral-service screen.
 
+Open [**Workforce**](scripts/US_ATLAS.md#workforce-and-payroll) to compare monthly jobs, quarterly
+wages and annual establishment counts from 2019 through 2025. Select a county from a record or
+rank states by changes in employment. **Compare 2025 private employers with listings** finds 32
+counties with positive funeral-service establishment counts and neither a screened Places listing
+nor a mapped funeral home. Open a county to inspect the broader evidence. Payroll describes the
+area as a whole. The atlas leaves confidential jobs and wages undisclosed.
+
 Choose **Compare inventories** to see where the two sources disagree. In **Access lab**, change the
 listing criteria, compare cemetery inventories, restrict state crossings or remove a nearby group of
 listings together. Expand the death-weighted results to see how the answer depends on where residents

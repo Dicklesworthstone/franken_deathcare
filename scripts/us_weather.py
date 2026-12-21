@@ -191,10 +191,13 @@ def _attach(data, source):
     return (HERE / "us_weather.html").read_bytes()
 
 
-def build(root, mapping, map_pin, folder, pin, output):
+def build(root, mapping, map_pin, folder, pin, output, *, supplement=None):
     inventory = ov.Inventory(root, folder, pin)
     source = observations(root / "ghcn-2025")
-    result = demo.build(root, mapping, map_pin, output, places=inventory, weather=lambda data: _attach(data, source))
+    def enrich(data):
+        fragment = _attach(data, source)
+        return fragment + (supplement(data) if supplement else b"")
+    result = demo.build(root, mapping, map_pin, output, places=inventory, weather=enrich)
     return dict(result, places=inventory.metadata["observations"], stations={
         k: len(v) for k, v in source[0].items()})
 
