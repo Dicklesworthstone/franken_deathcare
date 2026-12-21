@@ -425,6 +425,24 @@ def browser(folder, reports):
             change("Cap", 1000)
             change("Entry", "nearest")
             change("Area", "US")
+            page.click("#roadPair summary")
+            page.select_option("#roadOther", "ov_extended")
+            page.locator("#roadPairOutput button", has_text="Map backups").click()
+            funeral = reports["loss"]["comparison"]["eight_tests"]["totals"]
+            yield "same sole across funeral screens", f"{funeral['same_sole']:,} rely on the same" in (
+                page.inner_text("#roadPairOutput")), True
+            for county, expected in (("Bexar", 0), ("Clark", 4)):
+                visit = reports[county]["origin"]
+                page.fill("#roadCode", visit["code"])
+                page.press("#roadCode", "Enter")
+                yield county+" all in range", page.locator("#roadTests .rd-yes").count(), 8
+                yield county+" with backups", page.locator("#roadTests .rd-backup").count(), expected
+                yield county+" sole marker", page.locator("#roadTests .rd-single").count(), 8-expected
+                yield county+" primary marker", page.locator("#roadTests tbody tr").first.locator(
+                    "td").nth(1).locator("button").first.get_attribute("title"), (
+                    visit["road"]["name"]+" · "+visit["road"]["state"])
+            page.click("#roadPair summary")
+            page.locator("#roadLegend b").nth(5).wait_for()
             change("Role", "cemetery")
             change("Miles", 1)
             page.click("#roadPair summary")
@@ -841,6 +859,15 @@ def replay(folder, chrome, pin=None):
             self.assertEqual([loss["entry_comparison"]["totals"][k] for k in (
                 "lost_both", "lost_nearest_only", "lost_street_only")], [153959, 0, 3701])
             extended = loss["comparison"]
+            screens = extended["eight_tests"]
+            self.assertEqual(screens["totals"], dict(
+                all=280674984, some=33190288, none_gap=4785216, none_distance=12798793,
+                by_inventory=5804813, by_cap=24952877, by_entry=9463131,
+                backed_all=263851616, backed_some=10019435, backed_none=6803933, same_sole=6803933))
+            self.assertEqual(screens["residents_by_tests_passed"],
+                             [17584009, 88792, 3174934, 120496, 26385238, 8653, 3412175, 0, 280674984])
+            self.assertEqual([s["within"] for s in screens["scenarios"]],
+                             [302705700, 307733355, 284255116, 284435438, 308352823, 313434593, 288628222, 288712040])
             self.assertTrue(extended["removal_applies_right"])
             self.assertEqual(extended["origin"]["code"], selected)
             self.assertEqual(extended["totals"]["left_only"], 0)
@@ -850,6 +877,24 @@ def replay(folder, chrome, pin=None):
             self.assertEqual(extended["origin"]["after"], wider["origin"]["after"])
             self.assertEqual(extended["totals"]["lost_both"]+extended["totals"]["lost_right_only"],
                              wider["totals"]["lost"])
+            west = "ov:659e01ef-c8da-472a-8c00-a9896180002e"
+            local = cli("Bexar", "--origin", "480291821051", "--compare-role", "ov_extended", "--remove", west)
+            self.assertEqual(local["origin"]["residents"], 12469)
+            self.assertEqual(local["origin"]["after"]["metres"], 17996)
+            self.assertEqual(local["comparison"]["origin"]["after"], local["origin"]["after"])
+            self.assertEqual(local["comparison"]["eight_tests"]["totals"], screens["totals"])
+            for result in local["comparison"]["eight_tests"]["origin"]:
+                self.assertEqual(result["road"]["id"], west)
+                self.assertEqual((result["road"]["metres"], result["backup"]["metres"]), (15268, 17996))
+                self.assertTrue(result["within"] and not result["backed"])
+            mixed = cli("Clark", "--origin", "320030058281", "--compare-role", "ov_extended")
+            self.assertEqual(mixed["origin"]["residents"], 9551)
+            for i, result in enumerate(mixed["comparison"]["eight_tests"]["origin"]):
+                self.assertEqual((result["road"]["metres"], result["backup"]["metres"]),
+                                 (13527, 16438) if i < 4 else (1760, 13527))
+                self.assertEqual(result["backed"], i >= 4)
+                if i >= 4:
+                    self.assertEqual(result["backup"], mixed["origin"]["road"])
             self.assertEqual(loss["totals"]["affected"], first["assigned"])
             self.assertEqual(loss["totals"]["retained"]+first["lost"], first["within"])
             replacement = cli("switch", "--origin", selected, "--remove", example["road"]["id"])["origin"]
@@ -863,7 +908,11 @@ def replay(folder, chrome, pin=None):
             self.assertTrue(all(k.startswith("091") for k in result["counties"]))
             usgs = cli("ct_usgs", "usgs_cemetery", *ct)
             self.assertEqual(usgs["totals"]["centers"], result["totals"]["centers"])
-            tracts = cli("tracts", "--level", "TR")
+            tracts = cli("tracts", "--level", "TR", "--compare-role", "ov_extended")
+            self.assertEqual(tracts["comparison"]["eight_tests"]["totals"], dict(
+                all=278730340, some=35894364, none_gap=5034122, none_distance=11790455,
+                by_inventory=5830521, by_cap=28149521, by_entry=9706777,
+                backed_all=262735565, backed_some=9631990, backed_none=6362785, same_sole=6362785))
             self.assertEqual(tracts["totals"]["centers"], 83848)
             self.assertEqual(tracts["totals"]["residents"], 331449281)
             tracts_tight = cli("tracts tight", "--level", "TR", "--entry", "no-service", "--cap", "250")

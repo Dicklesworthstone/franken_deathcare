@@ -499,6 +499,22 @@ At 250 m the national coverage difference shrinks to **180,322** residents, even
 - In **Etowah County, AL**, `010550106023` represents 1,007 residents. The same listing, Glencoe-Hokes Bluff Funeral Home, is 16,044 m away by way of a service road and 16,263 m by way of a residential road. This small change crosses the ten-mile limit.
 - In **Mobile County, AL**, `010970037111` has an approach of 167.210 m and a trip of 4,371 m to Cottage Hill Memorial Funeral Home. The alternative approach reaches a residential road 183.690 m away on a separate network. The model can no longer establish a trip for these 1,549 residents.
 
+### Which funeral listings have no nearby substitute?
+
+Choose **Funeral · Places screened** at ten miles, then compare **Funeral · Places broader**. Choose **Map all eight tests** to cross the two listing screens, two entry rules and two approach limits. In the block group view 33,190,288 residents have a trip in some settings and 17,584,009 in none. Of those with no trip, distance rules out 12,798,793 and 4,785,216 have a nearby gap.
+
+Now choose **Map backups**. The table looks at the residents with a trip under **every** setting. It asks whether the loss of one observation could take away the last qualifying trip. A substitute must be a different marker within the same distance limit. Comparing rows tests a different population geography.
+
+| Centers | In range in all eight | Backup in all eight | Backup in some | Same sole marker in all eight |
+|---|---:|---:|---:|---:|
+| Block groups | 280,674,984 | 263,851,616 | 10,019,435 | 6,803,933 |
+| Tracts | 278,730,340 | 262,735,565 | 9,631,990 | 6,362,785 |
+
+The last column covers **5,495 block groups** in the first row and **1,796 tracts** in the second. For these two screens, every center without a backup in any setting also has the same sole marker throughout. Each center can depend on a different listing. The column sums many separate exposures.
+
+- In **Bexar County, TX**, find `480291821051`. All eight tests give the 12,469 residents a 15,268 m trip to Porter Loring Mortuary West. The backup is 17,996 m away, outside ten miles. Inspect the marker, choose **Test loss by road** and check this center again. The listing's loss moves the center outside the limit.
+- In **Clark County, NV**, find `320030058281`. For 9,551 residents the screened listing is 13,527 m away and the next option is 16,438 m away. The broader screen introduces The Dove Connection at 1,760 m and the original listing becomes a backup. Check what services that record actually represents before treating the difference as extra capacity. Both screens use the same underlying source.
+
 ### Where the cemetery inventories disagree
 
 Set **Cemetery · OSM**, one mile, nearest local and 1 km approaches. Compare with **Cemetery · USGS**. The rows below describe intact direct coverage at the same block groups. Read across to see where those residents end up by road.
@@ -564,6 +580,9 @@ python3 -IB scripts/us_roads.py analyze "$current" "$index" --origin 35053978100
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --area DC --origin 110010056022 --entry no-service
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --area 01055 --origin 010550106023
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --area 01097 --origin 010970037111
+python3 -IB scripts/us_roads.py analyze "$current" "$index" --compare-role ov_extended --origin 480291821051 \
+  --remove ov:659e01ef-c8da-472a-8c00-a9896180002e
+python3 -IB scripts/us_roads.py analyze "$current" "$index" --compare-role ov_extended --origin 320030058281
 python3 -IB scripts/us_roads.py analyze "$current" "$index" --compare-role ov_extended \
   --remove ov:0b0db69b-b8e5-4577-b8e0-d7ba8cc13e8d
 python3 -IB scripts/us_roads.py analyze "$current" "$index" cemetery --compare-role usgs_cemetery --miles 1 \
