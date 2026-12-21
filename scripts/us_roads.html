@@ -135,7 +135,8 @@ width:100%;border:0;text-align:right;padding:3px 5px;font-size:.78rem;font-weigh
   <div id="roadDetail"></div>
  </div>
  <div>
-  <div id="roadScale"><h3>Reach by road</h3><p class="sub">Share of all residents within each distance. Choose a bar to change the limit.</p><div id="roadCurve"></div><p id="roadDistance"></p></div>
+  <div id="roadScale"><h3>Reach by road</h3><p class="sub">Share of all residents within each distance. Choose a bar to change the limit.</p><div id="roadCurve"></div><p id="roadDistance"></p>
+   <details><summary>How much do approaches matter?</summary><p id="roadCompare"></p></details></div>
   <h3>Investigate the difference</h3>
   <div id="roadTabs" class="rd-tools"><button id="roadCounties">Counties</button><button id="roadSites">Single losses</button><button id="roadRoutes">Detours</button></div>
   <p class="rd-quiet" id="roadRankNote"></p>
@@ -234,12 +235,14 @@ const roadLab=(()=>{
         [cache.base,cache.delta,cache.traces,cache.points,cache.direct,cache.origins,cache.markers,
          unpack(data.roads[role].components[cap])]);
       if(ticket!==revision)return;
-      const routes=cap===1000?base:base.slice();
-      if(cap===250)for(const [i,...pair] of delta)routes[i]=pair;
+      const tight=base.slice();
+      for(const [i,...pair] of delta)tight[i]=pair;
+      const routes=cap===1000?base:tight;
       const components=new Map(counts);
       const rows=[],districts=new Map(),sites=new Map(),groups=classes.map(()=>0),curve=thresholds.map(()=>0);
       const ct=data.demography.ct[level],states=data.meta.provenance.population.states;
       let n=0,air=0,changed=0,uncertain=0,exposed=0,extra=0,cross=0;
+      const compare={wide:0,tight:0,center:0,listing:0,switch:0};
       const samples=[];
       for(let i=0;i<points.length;i++){
         const p=points[i],id=p[0],w=p[1],s=states[id.slice(0,2)],k=ct[id]||id.slice(0,5);
@@ -252,7 +255,15 @@ const roadLab=(()=>{
         if(within)air+=w;
         if(cls===1)region.detour+=w;
         if(cls>=3&&within){uncertain+=w;region.gap+=w}
-        const row={p,s,k,a,r,cls,approach};
+        const row={p,s,k,a,r,cls,approach,alt:cap===1000?tight[i]:base[i]};
+        if(base[i][0]!==null&&base[i][1]<=limit){
+          compare.wide+=w;
+          if(tight[i][0]!==null&&tight[i][1]<=limit){
+            compare.tight+=w;
+            if(base[i][0]!==tight[i][0])compare.switch+=w;
+          }else if(approach[0]>250000)compare.center+=w;
+          else compare.listing+=w;
+        }
         rows.push(row);
         if(r[0]===null)continue;
         if(traces[id]&&base[i][0]===r[0])samples.push(row);
@@ -273,6 +284,10 @@ const roadLab=(()=>{
       examples=samples.sort((a,b)=>(b.r[1]-b.a[1])*b.p[1]-(a.r[1]-a.a[1])*a.p[1]);
       $("roadBody").hidden=false;
       $("roadExample").disabled=!examples.length;
+      $("roadCompare").textContent=fmt(compare.wide)+" residents are within range with 1 km approaches. "+
+        fmt(compare.tight)+" remain at 250 m, including "+fmt(compare.switch)+" who switch destinations. "+
+        fmt(compare.center)+" lose coverage because the center is too far from a road. Another "+fmt(compare.listing)+
+        " lose it because the marker is too far and no alternative fits. This compares the intact networks.";
       const inv=data.meta.provenance.roads.stats.attached[role][cap],all=role==="ov_explicit"?591:data.meta.access.eligible[role];
       $("roadStatus").textContent=fmt(n)+" residents · "+fmt(rows.length)+" centers · "+fmt(inv)+" of "+fmt(all)+
         " destinations attached nationwide · "+fmt(changed)+" residents change nearest listing · "+fmt(cross)+" cross state lines.";
@@ -460,6 +475,7 @@ const roadLab=(()=>{
     }
     choice("Direct",a[0],a[1]);choice("Nearest road trip",r[0],r[1]);
     if(r[0]!==null)choice("Road backup",r[2],r[3]);
+    if(row.alt[0]!==r[0])choice(m.cap===1000?"With 250 m":"With 1 km",row.alt[0],row.alt[1]);
     if(removed!==null){
       const offset=removed===r[0]?2:0;
       choice("After removal",r[offset],r[offset+1]);
