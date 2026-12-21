@@ -161,6 +161,52 @@ def spatial():
             self.assertEqual(evidence["vertices"], 1)
             self.assertEqual(solution[1][1][network.stops[0], 0], snaps.gap[1])
 
+        def test_nested_limits_exhaustive(self):
+            # All 64 simple directed graphs on three vertices, including
+            # disconnected components, cycles with zero cost and ties. Two
+            # markers share a vertex. Each can be lost under the strict cap.
+            from itertools import permutations
+            edges = list(permutations(range(3), 2))
+            sites = np.array([2, 1, 2, 0], dtype="i4")
+            for mask in range(1 << len(edges)):
+                ref = np.full((3, 3), np.inf)
+                np.fill_diagonal(ref, 0)
+                tails, costs = [], []
+                starts = [0]
+                for v in range(3):
+                    for k, (a, b) in enumerate(edges):
+                        if b == v and mask & (1 << k):
+                            cost = (a+b) % 3 * 500*rr.UNIT
+                            tails.append(a)
+                            costs.append(cost)
+                            ref[a, b] = cost
+                    starts.append(len(tails))
+                for k in range(3):
+                    ref = np.minimum(ref, ref[:, k, None]+ref[None, k, :])
+                network = rr.Network(np.array(starts), np.array(tails, dtype="i4"), np.array(costs, dtype="i8"),
+                                     np.arange(1, len(tails)+1, dtype="i4"), *[np.empty(0, dtype="i4")]*3, sites)
+                for subset in range(16):
+                    gaps = np.array([250 if subset & (1 << i) else 750 for i in range(4)], dtype="i8")*rr.UNIT
+                    snaps = rr.Snaps(np.arange(4), np.zeros(4, dtype="i8"), gaps)
+                    joint = rr.solve_limits(network, snaps, range(4), 1000, 250)
+                    for cap, (ids, (labels, distances, onward)) in joint.items():
+                        singles, columns = rr.solve(network, snaps, range(4), cap)
+                        self.assertTrue(np.array_equal(ids, singles))
+                        for x, y in zip((labels, distances, onward), columns, strict=True):
+                            self.assertTrue(np.array_equal(x, y), (mask, subset, cap))
+                        for v in range(3):
+                            expected = sorted((int(ref[v, s])+int(gaps[i]), i) for i, s in enumerate(sites)
+                                              if math.isfinite(ref[v, s]) and gaps[i] <= cap*rr.UNIT)[:2]
+                            actual = [(d, ids[r]) for r, d in zip(labels[v], distances[v], strict=True) if r >= 0]
+                            self.assertEqual(actual, expected, (mask, subset, cap, v))
+            for cap in (0, 1000, 2000):
+                with self.assertRaises(ValueError):
+                    rr.solve_limits(network, snaps, [1, 2], 1000, cap)
+            empty = rr.solve_limits(network, snaps, [], 1000, 250)
+            for ids, (labels, distances, _) in empty.values():
+                self.assertEqual(len(ids), 0)
+                self.assertTrue(np.all(labels == -1) and np.all(distances == -1))
+
         def test_dateline_segment_and_interpolation(self):
             roads = lines([(7, [1, 2, 3]), (7, [4, 5])],
                           {1: (0, 179), 2: (0, -179), 3: (0, -179), 4: (.002, 179.998), 5: (.002, -179.998)})
@@ -357,9 +403,13 @@ def district(folder, pin):
             mapping = rr.RoadMap(roads, length, ends, net, snaps, components)
             targets = list(range(len(origins), len(coords)))
             checked = Counter()
+            paired = rr.solve_limits(net, snaps, targets, 1000, 250)
             for cap in (1000, 250):
                 solution = rr.solve(net, snaps, targets, cap)
                 selected, (labels, costs, _) = solution
+                np.testing.assert_array_equal(selected, paired[cap][0])
+                for single, together in zip(solution[1], paired[cap][1], strict=True):
+                    np.testing.assert_array_equal(single, together)
                 self.assertEqual(selected.tolist(), [j for j in targets if snaps.gap[j] <= cap*rr.UNIT])
                 for i, p in enumerate(origins):
                     self.assertLessEqual(snaps.gap[i], cap*rr.UNIT)

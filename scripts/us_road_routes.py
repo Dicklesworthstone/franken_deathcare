@@ -228,40 +228,68 @@ def compact(roads, lengths, snaps):
 
 
 @njit
-def _dijkstra(starts, tails, costs, arcs, sites, connectors):
-    """Settle the two cheapest different destination IDs at each vertex, including co-located IDs."""
+def _dijkstra(starts, tails, costs, arcs, sites, connectors, strict_ranks):
+    """Settle two different destination IDs per limit, including co-located IDs.
+
+    An eligible destination outside the top two of the stricter subset is
+    also outside the top two of the full set. The converse need not hold.
+    For a strict candidate, prune on the strict pair only. Each heap entry
+    then suffices for both limits, with identical cost, ID order and next hop.
+    """
     n = len(starts)-1
-    labels = np.full((n, 2), -1, dtype=np.int32)
-    dist = np.full((n, 2), -1, dtype=np.int64)
-    onward = np.zeros((n, 2), dtype=np.int32)
+    shape = (n, 4 if len(strict_ranks) else 2)
+    labels = np.full(shape, -1, dtype=np.int32)
+    dist = np.full(shape, -1, dtype=np.int64)
+    onward = np.zeros(shape, dtype=np.int32)
     heap = [(np.int64(0), np.int64(0), np.int64(0), np.int64(0)) for _ in range(0)]
     for rank in range(len(sites)):
         heappush(heap, (connectors[rank], np.int64(rank), np.int64(sites[rank]), np.int64(0)))
     while heap:
         d, rank, v, arc = heappop(heap)
-        if labels[v, 1] >= 0 or labels[v, 0] == rank:
+        strict = strict_ranks[rank] if len(strict_ranks) else -1
+        col = 2 if strict >= 0 else 0
+        key = strict if strict >= 0 else rank
+        if labels[v, col+1] >= 0 or labels[v, col] == key:
             continue
-        slot = int(labels[v, 0] >= 0)
-        labels[v, slot], dist[v, slot], onward[v, slot] = rank, d, arc
+        if strict >= 0:
+            slot = 2 + int(labels[v, 2] >= 0)
+            labels[v, slot], dist[v, slot], onward[v, slot] = strict, d, arc
+        if labels[v, 1] < 0:
+            slot = int(labels[v, 0] >= 0)
+            labels[v, slot], dist[v, slot], onward[v, slot] = rank, d, arc
         # A third label cannot outrank either of the two better labels on any
         # incoming arc. Propagate each distinct settled label just once.
         for e in range(starts[v], starts[v+1]):
             u = tails[e]
-            if labels[u, 1] < 0 and labels[u, 0] != rank:
+            if labels[u, col+1] < 0 and labels[u, col] != key:
                 heappush(heap, (d+costs[e], rank, np.int64(u), np.int64(arcs[e])))
     return labels, dist, onward
 
 
-def solve(network, snaps, targets, cap):
-    """targets are point offsets in observation-ID order. Re-solve when the connector cap changes."""
-    require(0 < cap <= CAP and len(np.unique(targets)) == len(targets), "invalid road destinations")
+def solve_limits(network, snaps, targets, cap, tighter=None):
+    """Point offsets must be in observation-ID order. Ranks are local to each subset."""
+    require(0 < cap <= CAP and (tighter is None or 0 < tighter < cap)
+            and len(np.unique(targets)) == len(targets), "invalid road destinations")
     require(all(0 <= i < len(network.stops) for i in targets), "unknown destination")
     selected = np.array(targets, dtype="i8")
     selected = selected[snaps.eligible(cap)[selected]]
     stops = network.stops[selected]
     require(np.all((stops >= 0) & (stops < len(network.starts)-1)), "destination without vertex")
-    return selected, _dijkstra(network.starts, network.tails, network.costs, network.arcs,
-                               stops, snaps.gap[selected])
+    connectors = snaps.gap[selected]
+    ranks = np.empty(0, dtype="i4")
+    if tighter is not None:
+        keep = connectors <= tighter*UNIT
+        ranks = np.where(keep, np.cumsum(keep)-1, -1).astype("i4")
+    arrays = _dijkstra(network.starts, network.tails, network.costs, network.arcs, stops, connectors, ranks)
+    solutions = {cap: (selected, tuple(a[:, :2] for a in arrays))}
+    if tighter is not None:
+        solutions[tighter] = selected[keep], tuple(a[:, -2:] for a in arrays)
+    return solutions
+
+
+def solve(network, snaps, targets, cap):
+    """Single-limit reference for independent replay."""
+    return solve_limits(network, snaps, targets, cap)[cap]
 
 
 @njit
@@ -506,9 +534,10 @@ def _screen(mapping, locations, data, role):
     result, counts = {"components": {}}, {}
     wide = {}
     markers = {j: {"id": locations.catalog[j][0]} for j in chosen}
+    print(f"Solving {role} at {model.CAPS} m", file=sys.stderr, flush=True)
+    solutions = solve_limits(network, snaps, targets, *model.CAPS)
     for cap in model.CAPS:
-        print(f"Solving {role} at {cap} m", file=sys.stderr, flush=True)
-        solution = solve(network, snaps, targets, cap)
+        solution = solutions[cap]
         counts[str(cap)] = len(solution[0])
         by_group = Counter(mapping.groups[solution[0]].tolist())
         result["components"][str(cap)] = net._pack(sorted(by_group.items()))
@@ -530,7 +559,6 @@ def _screen(mapping, locations, data, role):
             else:
                 changes = [[i, *row] for i, row in enumerate(pairs) if row != wide[level][i]]
                 result[level]["tight"] = net._pack(changes)
-        del solution
     return result, counts
 
 
