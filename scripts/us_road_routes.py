@@ -105,7 +105,7 @@ def _nearest(queries, vectors, indices, half, base, snaps):
             _refine(queries, vectors, indices[candidates], starts, ids, output)
 
 
-def connect(roads, coords, *, batch=BATCH):
+def connect(roads, coords, *, batch=BATCH, progress=None):
     """Return the segment lengths and one deterministic nearest attachment per location."""
     require(len(coords) > 0 and batch > 0, "no coordinates or invalid batch")
     coords = np.asarray(coords, dtype="f8")
@@ -136,6 +136,8 @@ def connect(roads, coords, *, batch=BATCH):
                 _nearest(vectors, nodes, group, metres[group].max()/2, a, snaps)
             left = left[~mask]
             hi *= 4
+        if progress is not None:
+            progress(b, size-1)
     lengths[ends] = 0
     matched = snaps.segment >= 0
     snaps.along[matched] = np.minimum(snaps.along[matched], lengths[snaps.segment[matched]])
@@ -572,8 +574,12 @@ def measure(folder, graph_pin, atlas, atlas_pin, output):
     loc = locations(data)
     print(f"Reading road graph for {len(loc.coordinates):,} locations", file=sys.stderr, flush=True)
     roads = graph.load(folder, graph_pin)
+    def progress(done, total):
+        if done == total or done % (5*BATCH) == 0:
+            print(f"Checked road positions {done:,} / {total:,}", file=sys.stderr, flush=True)
+
     print("Projecting onto road segments", file=sys.stderr, flush=True)
-    lengths, snaps = connect(roads, loc.coordinates)
+    lengths, snaps = connect(roads, loc.coordinates, progress=progress)
     print("Contracting shape points", file=sys.stderr, flush=True)
     network = compact(roads, lengths, snaps)
     groups, sizes = components(network)

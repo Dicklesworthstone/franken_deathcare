@@ -99,7 +99,9 @@ def spatial():
                   5: (0, .01), 6: (.01, .01), 7: (-.01, .01), 8: (.04, .02)}
             roads = lines([(5, [1, 2, 3]), (5, [1, 4, 8, 3]), (7, [6, 5, 7])], xy)
             coords = [(0, .001), (0, .019), (.009, .01), (0, .007), (0, .007), (42, -77), (.001, .018)]
-            length, snap = rr.connect(roads, coords, batch=2)
+            progress = []
+            length, snap = rr.connect(roads, coords, batch=2, progress=lambda n, total: progress.append((n, total)))
+            self.assertEqual(progress, [(2, 9), (4, 9), (6, 9), (8, 9), (9, 9)])
             nt = rr.compact(roads, length, snap)
             groups, sizes = rr.components(nt)
             self.assertEqual(groups[0], groups[1])
