@@ -1,0 +1,422 @@
+/** The national twin: play a winter, drop an outage or close a county, then ask for the best recovery. */
+import type { Hazard } from "../client/twin";
+import type { Event, Outcome, Recovery } from "../model/twin";
+import { counties } from "./_counties";
+import { COLORS, css, Nation } from "./_nation";
+import { ask, open } from "./_twin";
+import { $, $$, esc, fit, fmt, loop, onFind, range, reduced, seg, soon, took } from "./lib";
+
+export const LISTINGS = 19_726;
+export const EVERYONE = 331_449_281;
+/** Thursday, January 23, 2025: the day the cold reached the most people. */
+export const PEAK = 22;
+export const EXTRA = 25;
+const KM = 1.609344;
+/** A run of freezing days, or snow on the ground in centimeters. */
+export const rules: Record<Hazard, [threshold: number, name: string, text: string][]> = {
+  cold: [
+    [1, "1 day", "A home closes after one day at or below 32 °F"],
+    [3, "3 days", "A home closes after three days in a row at or below 32 °F"],
+    [5, "5 days", "A home closes after five days in a row at or below 32 °F"],
+  ],
+  snow: [
+    [5, "2 in", "A home closes with two inches of snow on the ground"],
+    [15, "6 in", "A home closes with six inches of snow on the ground"],
+    [30, "12 in", "A home closes with a foot of snow on the ground"],
+  ],
+};
+
+export const millions = (n: number) => (n >= 999_950 ? `${fmt(n / 1e6, 1)} million` : fmt(n));
+const short = (n: number) => (n >= 999_950 ? `${fmt(n / 1e6, 1)}M` : n >= 9_950 ? `${fmt(n / 1e3)}K` : fmt(n));
+const date = (day: number, o: Intl.DateTimeFormatOptions) => new Date(Date.UTC(2025, 0, 1 + day)).toLocaleDateString("en-US", { timeZone: "UTC", ...o });
+export const longDate = (day: number) => date(day, { weekday: "long", month: "long", day: "numeric" });
+const shortDate = (day: number) => date(day, { month: "short", day: "numeric" });
+
+/** Everyone in the country, in five groups. Without a plan the third one waits its turn. */
+export function readout(o: Outcome, plan?: Recovery, ms?: number) {
+  const rows: [key: keyof typeof COLORS, label: string, n: number | undefined][] = [
+    ["same", "Nearest home still open", o.same],
+    ["placed", plan ? "Placed at another open home" : "Another home open in range", plan ? plan.best : o.moved],
+    ["full", "Another is open, but it’s full", plan ? plan.reachable - plan.best : undefined],
+    ["out", "Nothing open within ten miles", o.out],
+    ["far", "Farther than ten miles already", o.far],
+  ];
+  return `<p class="lab-big"><b>${millions(o.out)}</b><span>people lose every funeral home within ten miles</span></p>
+<p class="lab-closed"><b>${fmt(o.closed)}</b> of ${fmt(LISTINGS)} listings closed${ms === undefined ? "" : `. Whole country rechecked in <b>${took(ms)}</b>`}</p>
+<div class="lab-bar" aria-hidden="true">${rows.map(([key, , n]) => `<i style="flex-grow:${((n ?? 0) / EVERYONE).toFixed(5)};background:${css(COLORS[key])}"></i>`).join("")}</div>
+<ul class="lab-key">${rows.map(([key, label, n]) => `<li${n === undefined ? ' class="wait"' : ""}><i style="background:${css(COLORS[key])}"></i><span>${label}</span><b>${n === undefined ? "" : short(n)}</b></li>`).join("")}</ul>`;
+}
+
+export function planView(o: Outcome, plan: Recovery, ms?: number) {
+  if (!o.closed) return '<p class="plan-say">Nothing is closed, so nobody needs a new place.</p>';
+  if (!plan.reachable) return '<p class="plan-say">Everyone who lost their nearest home lost the rest too. Room elsewhere can’t reach them.</p>';
+  const bar = (name: string, n: number, key: string) => `<p class="${key}"><span>${name}</span><i style="--w:${((n / plan.reachable) * 100).toFixed(1)}%"></i><b>${short(n)}</b></p>`;
+  const ratio = plan.nearest ? plan.best / plan.nearest : 0;
+  return `<div class="plan-bars">${bar("Best plan", plan.best, "best")}${bar("Nearest open door", plan.nearest, "near")}</div>
+<p class="plan-say">${short(plan.reachable)} displaced people have a home open in range. ${
+    !plan.best ? "With no extra room, nobody new gets in." : ratio >= 1.05 ? `Choosing who goes where places <b>${ratio.toFixed(1)} times</b> as many as sending each to the nearest one.` : "Here the nearest open door is about as good as it gets."
+  }</p>
+<p class="plan-proof"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 19 6v5.500c0 4.4-2.9 7.6-7 9.3-4.1-1.7-7-4.9-7-9.300V6z"/><path d="m9 12 2.2 2.200L15.2 10"/></svg><span><b>Proved best.</b> A cut through the network holds ${fmt(plan.cut)}, so no plan can place more.${ms === undefined ? "" : ` <em>${took(ms)}</em>`}</span></p>`;
+}
+
+/** The two highest days, at least ten days apart. */
+export function peaks(out: number[]) {
+  const order = out.map((n, day) => [n, day] as const).sort((a, b) => b[0] - a[0]);
+  const first = order[0]!;
+  const second = order.find(([, day]) => Math.abs(day - first[1]) >= 10)!;
+  return [first, second].filter(([n]) => n > 0);
+}
+export function season(out: number[]) {
+  const [W, H] = [900, 100];
+  const top = Math.max(...out, 1) * 1.05;
+  const at = (n: number, day: number) => `${((day / (out.length - 1)) * W).toFixed(1)} ${(H - (n / top) * H).toFixed(1)}`;
+  const line = out.map((n, day) => at(n, day)).join("L");
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="M0 ${H}L${line}L${W} ${H}Z"/><path class="line" d="M${line}" vector-effect="non-scaling-stroke"/></svg>${peaks(out)
+    .map(([n, day]) => `<button type="button" class="season-peak" data-day="${day}" style="left:${(day / (out.length - 1)) * 100}%;top:${(1 - n / top) * 100}%"><b>${short(n)}</b> ${shortDate(day)}</button>`)
+    .join("")}`;
+}
+export interface Worst {
+  name: string;
+  out: number;
+  i: number;
+}
+export const worstView = (list: Worst[], on: number) =>
+  list.map((w) => `<li><button type="button" data-worst="${w.i}" aria-pressed="${w.i === on}" style="--w:${((w.out / list[0]!.out) * 100).toFixed(1)}%"><span>${esc(w.name)}</span><b>${short(w.out)}</b></button></li>`).join("");
+
+export const when = (head: string, text: string) => `<b>${esc(head)}</b><span>${esc(text)}</span>`;
+export const winterText = (kind: Hazard, threshold: number) => rules[kind].find(([t]) => t === threshold)![2];
+
+type Mode = "winter" | "circle" | "county";
+
+export default async function mount(root: HTMLElement) {
+  const canvas = $<HTMLCanvasElement>(root, ".lab-map canvas");
+  const [out, plan, label] = [$(root, "[data-out]"), $(root, "[data-plan]"), $(root, "[data-when]")];
+  const wait = $(root, "[data-wait]");
+  const [country, places] = await Promise.all([open(root.dataset.twin!), counties()]);
+  const { meta, centers } = country;
+  const nation = new Nation({ ...country, fine: meta.fine, grid: meta.grid });
+  const name = places.names.map((n, i) => `${n}, ${places.states[i]}`);
+  const [lat, lon] = [centers[0].map((v) => v / 100), centers[1].map((v) => v / 100)];
+
+  let mode: Mode = "winter";
+  let [kind, day, miles]: [Hazard, number, number] = ["cold", PEAK, 40];
+  const threshold: Record<Hazard, number> = { cold: 3, snow: 15 };
+  let spot = { lat: 29.76, lon: -95.37 };
+  let county = name.indexOf("Harris County, TX");
+  let extra = EXTRA;
+  let playing = false;
+  let outcome: Outcome | undefined;
+
+  /* ---------- Drawing ---------- */
+  let queued = 0;
+  const paint = () => {
+    queued ||= requestAnimationFrame((now) => {
+      queued = 0;
+      nation.paint(canvas, now);
+      if (nation.moving) paint();
+    });
+  };
+  fit(canvas, (w, h, ratio) => {
+    nation.resize(w, h, ratio, w < 600 ? 4 : 14);
+    nation.paint(canvas);
+  });
+
+  /* ---------- Asking ---------- */
+  const event = (): Event =>
+    mode === "winter" ? { kind, threshold: threshold[kind], day } : mode === "circle" ? { kind: "circle", ...spot, km: miles * KM } : { kind: "county", county };
+  const title = () => {
+    if (mode === "winter") return when(longDate(day), winterText(kind, threshold[kind]));
+    if (mode === "circle") return when(`${miles} miles around ${name[nearest(spot)]}`, "Every listing inside the circle closes");
+    return when(name[county]!, "Every listing in the county closes");
+  };
+  function nearest(p: { lat: number; lon: number }) {
+    let [best, least] = [0, Infinity];
+    const wide = Math.cos((p.lat * Math.PI) / 180);
+    for (let i = 0; i < lat.length; i++) {
+      const d = (lat[i]! - p.lat) ** 2 + ((lon[i]! - p.lon) * wide) ** 2;
+      if (d < least) [best, least] = [i, d];
+    }
+    return best;
+  }
+  /** Only the newest question matters: a drag or a slider can ask faster than the twin answers. */
+  let [busy, again]: [boolean, { spread: boolean; replan?: boolean } | undefined] = [false, undefined];
+  let slow = false;
+  let spent = 0;
+  async function answer(spread = false, replan = false) {
+    if (busy) {
+      again = { spread, replan: replan && (again?.replan ?? true) };
+      return;
+    }
+    busy = true;
+    try {
+      let next: typeof again = { spread, replan };
+      while (next) {
+        again = undefined;
+        if (!next.replan || !outcome) {
+          const e = event();
+          const [[{ outcome: o, state }, ms], sky] = await Promise.all([ask("apply", { event: e }), e.kind === "cold" || e.kind === "snow" ? ask("readings", { kind: e.kind, day: e.day }) : undefined]);
+          outcome = o;
+          nation.field = sky && { kind: (e as { kind: Hazard }).kind, values: sky[0].values };
+          nation.marks = e.kind === "circle" ? [{ lat: e.lat, lon: e.lon, km: e.km }] : e.kind === "county" ? [{ lat: lat[e.county]!, lon: lon[e.county]!, label: name[e.county]! }] : [];
+          const from = e.kind === "circle" ? e : { lat: lat[county]!, lon: lon[county]!, km: 60 };
+          nation.show(state, undefined, next.spread && !reduced && mode !== "winter" ? from : undefined);
+          label.innerHTML = title();
+          spent = ms;
+          paint();
+        }
+        // While the winter plays, the plan is worked out only if this device can keep up.
+        if (outcome.closed && !(playing && slow)) {
+          const [{ recovery, share }, ms] = await ask("recover", { extra });
+          slow = ms > 70;
+          nation.placed(share);
+          out.innerHTML = readout(outcome, recovery, spent);
+          plan.innerHTML = planView(outcome, recovery, ms);
+        } else {
+          out.innerHTML = readout(outcome, undefined, spent);
+          if (!outcome.closed) plan.innerHTML = planView(outcome, { extra, best: 0, nearest: 0, cut: 0, reachable: 0, sites: 0, full: 0 });
+        }
+        paint();
+        next = again;
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  /* ---------- The winter ---------- */
+  const chart = $(root, "[data-season]");
+  const scrub = $<HTMLInputElement>(root, "[data-scrub]");
+  const play = $<HTMLButtonElement>(root, "[data-play]");
+  const setDay = (d: number) => {
+    day = d;
+    scrub.value = String(d);
+    scrub.style.setProperty("--p", `${(d / (meta.days - 1)) * 100}%`);
+    scrub.setAttribute("aria-valuetext", longDate(d));
+  };
+  async function year() {
+    const [{ out: days }] = await ask("season", { kind, threshold: threshold[kind] });
+    chart.innerHTML = season(days);
+    return peaks(days)[0]?.[1] ?? PEAK;
+  }
+  let until = 0;
+  function run(from: number, to: number) {
+    if (from >= meta.days - 1) from = 1;
+    setDay(from);
+    until = to;
+    playing = true;
+    play.setAttribute("aria-pressed", "true");
+    play.setAttribute("aria-label", "Pause the winter");
+    out.removeAttribute("aria-live");
+    void step();
+  }
+  function stop() {
+    if (!playing) return;
+    playing = false;
+    play.setAttribute("aria-pressed", "false");
+    play.setAttribute("aria-label", "Play the winter");
+    out.setAttribute("aria-live", "polite");
+    void answer();
+  }
+  async function step() {
+    while (playing) {
+      const from = performance.now();
+      await answer();
+      if (day >= until) return stop();
+      await new Promise((done) => setTimeout(done, Math.max(16, 150 - (performance.now() - from))));
+      if (playing) setDay(day + 1);
+    }
+  }
+  play.addEventListener("click", () => {
+    touched = true;
+    if (playing) stop();
+    else run(day, meta.days - 1);
+  });
+  scrub.addEventListener("input", () => {
+    touched = true;
+    stop();
+    setDay(Number(scrub.value));
+    void answer();
+  });
+  chart.addEventListener("click", (e) => {
+    const peak = (e.target as Element).closest<HTMLElement>("[data-day]");
+    if (!peak) return;
+    touched = true;
+    stop();
+    setDay(Number(peak.dataset.day));
+    void answer();
+  });
+  const ruleButtons = $$(root, '[data-seg="rule"] button');
+  const rule = seg(root, "rule", (v) => void change(kind, Number(v)));
+  seg(root, "hazard", (v) => void change(v as Hazard, threshold[v as Hazard]));
+  async function change(k: Hazard, t: number) {
+    touched = true;
+    stop();
+    kind = k;
+    threshold[k] = t;
+    rules[k].forEach(([value, text], i) => {
+      ruleButtons[i]!.dataset.v = String(value);
+      ruleButtons[i]!.textContent = text;
+    });
+    rule.set(String(t));
+    setDay(await year());
+    void answer();
+  }
+
+  /* ---------- An outage, or a county ---------- */
+  const lists: Record<"circle" | "county", { el: HTMLElement; note: HTMLElement; list: Worst[] }> = {
+    circle: { el: $(root, '[data-list="circle"]'), note: $(root, '[data-tried="circle"]'), list: [] },
+    county: { el: $(root, '[data-list="county"]'), note: $(root, '[data-tried="county"]'), list: [] },
+  };
+  const rank = (which: "circle" | "county", lost: number[], ms: number, apart = 0) => {
+    const l = lists[which];
+    l.list = [];
+    for (const [n, i] of lost.map((n, i) => [n, i] as const).sort((a, b) => b[0] - a[0])) {
+      if (l.list.length === 6 || !n) break;
+      const clear = l.list.every((w) => Math.hypot((lat[i]! - lat[w.i]!) * 111.2, (lon[i]! - lon[w.i]!) * 111.2 * Math.cos((lat[i]! * Math.PI) / 180)) > apart);
+      if (clear) l.list.push({ name: name[i]!, out: n, i });
+    }
+    l.note.textContent = `${fmt(lost.length)} tried in ${took(ms)}`;
+    mark();
+  };
+  const mark = () => {
+    lists.circle.el.innerHTML = worstView(lists.circle.list, lists.circle.list.find((w) => lat[w.i] === spot.lat && lon[w.i] === spot.lon)?.i ?? -1);
+    lists.county.el.innerHTML = worstView(lists.county.list, county);
+  };
+  const search = async () => {
+    const km = miles * KM;
+    const [{ out: lost }, ms] = await ask("circles", { km, lat, lon });
+    if (km === miles * KM) rank("circle", lost, ms, km * 1.4);
+  };
+  let later = 0;
+  range(root, "miles", (v) => `${v} miles`, (v) => {
+    miles = v;
+    void answer();
+    clearTimeout(later);
+    later = window.setTimeout(() => void search(), 260);
+  });
+  for (const which of ["circle", "county"] as const)
+    lists[which].el.addEventListener("click", (e) => {
+      const button = (e.target as Element).closest<HTMLElement>("[data-worst]");
+      if (!button) return;
+      const i = Number(button.dataset.worst);
+      if (which === "circle") spot = { lat: lat[i]!, lon: lon[i]! };
+      else county = i;
+      mark();
+      $(lists[which].el, `[data-worst="${i}"]`).focus({ preventScroll: true });
+      void answer(true);
+    });
+
+  /* ---------- The map as a control ---------- */
+  const place = (e: PointerEvent) => {
+    const box = canvas.getBoundingClientRect();
+    return nation.place(e.clientX - box.left, e.clientY - box.top);
+  };
+  let dragging = false;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (mode === "winter") return;
+    const p = place(e);
+    if (mode === "county") {
+      county = nearest(p);
+      mark();
+      void answer(true);
+      return;
+    }
+    dragging = true;
+    canvas.setPointerCapture(e.pointerId);
+    spot = p;
+    mark();
+    void answer(true);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (dragging) {
+      spot = place(e);
+      void answer();
+    } else if (mode === "county" && e.pointerType === "mouse") {
+      const i = nearest(place(e));
+      nation.marks = [{ lat: lat[county]!, lon: lon[county]!, label: i === county ? name[county]! : undefined }, ...(i === county ? [] : [{ lat: lat[i]!, lon: lon[i]!, label: name[i]!, faint: true }])];
+      paint();
+    } else if (mode === "circle" && e.pointerType === "mouse") {
+      nation.marks = [{ ...spot, km: miles * KM }, { ...place(e), km: miles * KM, faint: true }];
+      paint();
+    }
+  });
+  const drop = () => {
+    if (dragging) mark();
+    dragging = false;
+  };
+  for (const end of ["pointerup", "pointercancel"]) canvas.addEventListener(end, drop);
+  canvas.addEventListener("pointerleave", () => {
+    if (dragging || mode === "winter") return;
+    nation.marks = nation.marks.slice(0, 1).map((m) => (mode === "county" ? { ...m, label: name[county]! } : m));
+    paint();
+  });
+
+  // The arrow keys move the outage half its own radius at a time.
+  const arrows: Record<string, [north: number, east: number]> = { ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
+  canvas.addEventListener("keydown", (e) => {
+    const way = arrows[e.key];
+    if (!way || mode !== "circle") return;
+    e.preventDefault();
+    const step = (miles * KM) / 2 / 111.2;
+    spot = {
+      lat: Math.min(71, Math.max(19, spot.lat + way[0] * step)),
+      lon: Math.min(-66, Math.max(-179, spot.lon + (way[1] * step) / Math.cos((spot.lat * Math.PI) / 180))),
+    };
+    mark();
+    void answer();
+  });
+
+  /* ---------- Switching ---------- */
+  const decks = $$(root, "[data-deck]");
+  const modes = seg(root, "mode", (v) => enter(v as Mode));
+  function enter(m: Mode) {
+    touched = true;
+    stop();
+    mode = m;
+    root.dataset.mode = m;
+    if (m === "circle") canvas.tabIndex = 0;
+    else canvas.removeAttribute("tabindex");
+    for (const d of decks) d.hidden = d.dataset.deck !== m;
+    void answer(true);
+    if (m === "circle" && !lists.circle.list.length) void search();
+    if (m === "county" && !lists.county.list.length) void ask("sweep", { counties: name.length }).then(([{ out: lost }, ms]) => rank("county", lost, ms));
+  }
+  range(root, "extra", (v) => `${v}%`, (v) => {
+    extra = v;
+    replan();
+  });
+  const replan = soon(() => void answer(false, true));
+
+  /* ---------- Starting ---------- */
+  let touched = false;
+  setDay(PEAK);
+  await answer();
+  wait.hidden = true;
+  void year();
+  onFind("lab", (id) => {
+    if (id === "winter" || id === "circle" || id === "county") {
+      modes.set(id);
+      enter(id);
+    }
+  });
+  // The first time the map is in view, the first cold wave plays up to its worst day.
+  let started = false;
+  loop(canvas, () => {
+    if (started || touched) return;
+    const box = canvas.getBoundingClientRect();
+    if (box.top > innerHeight * 0.55 || box.bottom < innerHeight * 0.35) return;
+    started = true;
+    run(1, PEAK);
+  });
+  // Scrolling away pauses the winter, and coming back picks it up again.
+  let left = false;
+  new IntersectionObserver(([e]) => {
+    if (e!.isIntersecting) {
+      if (left && !touched && mode === "winter") run(day, until);
+      left = false;
+    } else if (playing) {
+      stop();
+      left = true;
+    }
+  }).observe(canvas);
+}

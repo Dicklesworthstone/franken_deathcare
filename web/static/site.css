@@ -37,6 +37,7 @@
   --no: #ff8a8f;
   --maybe: #b8a6ff;
   /* One color per chapter. */
+  --twin: #cfe0ff;
   --company: #f7b955;
   --boundary: #ff8d6e;
   --custody: #4fd6c8;
@@ -549,6 +550,7 @@ em.g {
   height: 100%;
   background: linear-gradient(
     90deg,
+    var(--twin),
     var(--company),
     var(--boundary),
     var(--custody),
@@ -560,6 +562,9 @@ em.g {
   );
   transform: scaleX(0);
   transform-origin: left;
+}
+.on-twin {
+  --c: var(--twin);
 }
 .on-company {
   --c: var(--company);

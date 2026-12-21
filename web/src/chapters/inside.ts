@@ -17,7 +17,7 @@ const goldens = readdirSync(join(repoRoot, "crates/fdcare-cli/tests/goldens/enve
 
 export const chapter: Chapter = {
   id: "inside",
-  number: "08",
+  number: "09",
   label: "Inside",
   title: "Nothing here *asks for your trust*.",
   thesis: `${grouped(lines)} lines of Rust and ${grouped(tests)} tests. The five crates that make decisions use no outside packages and forbid unsafe code. Same inputs, same bytes, on any machine: run it yourself and compare the digest.`,

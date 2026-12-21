@@ -28,7 +28,7 @@ const refused = Object.keys(codes).length;
 
 export const chapter: Chapter = {
   id: "company",
-  number: "01",
+  number: "02",
   label: "Company",
   title: "It’s six in the morning. *You have the keys.*",
   thesis: `Five people came in overnight. The cooler is full, a relative has objected, one tag doesn’t match and nobody signed for the last van. Everything below runs the project’s own Rust, compiled for your browser. Make a move and the engine answers.`,

@@ -1,4 +1,4 @@
-/** The page: the opening scene, what sets the project apart, the eight chapters, and who it is for. */
+/** The page: the opening scene, the national twin, what sets the project apart, the other chapters, and who it is for. */
 import * as agents from "./chapters/agents";
 import * as atlas from "./chapters/atlas";
 import * as boundary from "./chapters/boundary";
@@ -7,6 +7,7 @@ import * as custody from "./chapters/custody";
 import * as evidence from "./chapters/evidence";
 import * as inside from "./chapters/inside";
 import * as money from "./chapters/money";
+import * as twin from "./chapters/twin";
 import { actCount, countyCount, interlockCount, refusalCount, tests } from "./data";
 import { stats, tape, ticks } from "./figures/night";
 import { night } from "./kernel";
@@ -14,7 +15,7 @@ import { planUrl, repo } from "./layout";
 import { clock, NIGHT } from "./model/shift";
 import { embed, grouped, icon, title, type Chapter } from "./parts";
 
-export const chapters: Chapter[] = [company, boundary, custody, evidence, money, atlas, agents, inside].map((c) => c.chapter);
+export const chapters: Chapter[] = [twin, company, boundary, custody, evidence, money, atlas, agents, inside].map((c) => c.chapter);
 export const homeNav = chapters.map((c) => `<a class="on-${c.id}" href="#${c.id}" data-spy="${c.id}">${c.label}</a>`).join("");
 
 /* ---------- The opening ---------- */
@@ -26,8 +27,8 @@ const hours = [0, 180, 360, 540, 720];
 const hero = `<section class="hero" data-fig="night">${embed("night", night.entries)}<div class="hero-scene"><picture><source media="(max-width: 860px)" srcset="/media/scene/hero-tall.webp"><img src="/media/scene/hero.webp" width="1920" height="1080" alt="A model town at night: a funeral home with its cooler room open to view, a crematory with one lamp lit over its door, and a cemetery on the hill behind." fetchpriority="high"></picture><canvas aria-hidden="true"></canvas><div class="pins" aria-hidden="true"></div></div>
 <div class="wrap hero-copy"><p class="joint"><i></i>Open source, in Rust, running in this tab</p>
 <h1 class="d1">${title(H1)}</h1>
-<p class="lede">FrankenDeathcare is a flight simulator for funeral companies. An agent sends the vans, fills the cooler and plans the crematory against a Rust engine that seals every entry in a ledger. ${actCount} acts wait for a person, and the compiler makes sure of it.</p>
-<div class="cta"><a class="btn go" href="#shift">Take the 6 am shift${icon("down")}</a><a class="btn" href="#terminal">${icon("code")}Open the command line</a></div></div>
+<p class="lede">A flight simulator for funeral companies, from one cooler at two in the morning to a digital twin of 331 million US residents. Agents run the vans, the cooler and the crematory on a Rust engine that seals every entry. ${actCount} acts wait for a person, and the compiler makes sure of it.</p>
+<div class="cta"><a class="btn go" href="#shift">Take the 6 am shift${icon("down")}</a><a class="btn" href="#lab">${icon("pin")}Break the national twin</a></div></div>
 <div class="wrap deck-wrap"><div class="deck" role="group" aria-label="One night at the practice company">
 <div class="deck-time"><button type="button" class="play" data-play aria-pressed="false" aria-label="Play the night">${icon("play")}${icon("pause")}</button><p><b data-clock>${clock(FIRST)}</b><span>One night, as the engine recorded it</span></p>
 <div class="night-track"><div class="night-ticks" aria-hidden="true">${ticks(night.entries)}</div><input type="range" data-scrub aria-label="Time of night" min="0" max="${NIGHT}" step="1" value="${FIRST}" style="--p:${(FIRST / NIGHT) * 100}%"><p aria-hidden="true">${hours.map((m) => `<span>${clock(m).replace(":00", "")}</span>`).join("")}</p></div></div>
@@ -38,10 +39,11 @@ const hero = `<section class="hero" data-fig="night">${embed("night", night.entr
 /* ---------- Scale ---------- */
 const scale = `<ul class="scale-strip wrap reveal">${(
   [
+    ["twin", "#lab", "pin", "331M", "residents in the national twin"],
     ["boundary", "#acts", "flame", String(actCount), "acts only a person can sign"],
     ["custody", "#locks", "lock", String(interlockCount), "interlocks nobody can override"],
     ["agents", "#refusals", "shield", String(refusalCount), "refusals that name a next step"],
-    ["atlas", "#county", "pin", grouped(countyCount), "counties you can plan for"],
+    ["atlas", "#county", "coins", grouped(countyCount), "counties you can plan for"],
     ["inside", "#inside", "check", grouped(tests), "tests in the Rust workspace"],
   ] as const
 )
@@ -105,6 +107,7 @@ const cards: [tone: string, to: string, size: string, head: string, text: string
   ],
 ];
 const versus: [what: string, usual: string, here: string, to: string][] = [
+  ["A storm", "Phone calls and guesswork", "331 million residents rerouted, and proof that no plan does better", "#lab"],
   ["Releasing somebody", "A checkbox on a form", "A signature the compiler won’t let an agent make", "#forge"],
   ["The audit trail", "A log table an administrator can edit", "Chained records. Change one bit and the check fails", "#audit"],
   ["Saying no", "“Permission denied”", "A code, the reason, and the command to run next", "#refusals"],
@@ -122,15 +125,18 @@ const people: [tone: string, mark: Parameters<typeof icon>[0], who: string, gets
   ["custody", "pin", "Cemetery superintendents", "One grave, one deed. A second sale of the same space is refused, and marking a space for sale stays your act.", [["Sell a grave twice", "#shift"], ["The acts", "#acts"]]],
   ["money", "coins", "Trustees and controllers", "Follow each prepaid dollar from payment to trust to refund, under a dated edition of the rule.", [["Trust floors", "#florida"], ["Refunds", "#preneed"]]],
   ["evidence", "shield", "Auditors and regulators", "Replay a night and get the same bytes. Read which rule applied, which version, and who acted.", [["Tamper with it", "#audit"], ["The proofs", "#proof"]]],
+  ["twin", "pin", "Emergency planners", "See who loses every funeral home when a storm, an outage or a county goes down, and how many a better plan places.", [["The winter", "#lab"], ["Two stops", "#journey"]]],
+  ["inside", "search", "Researchers", "Rerun the national question thirteen ways, from pinned public data, and read the solver behind each answer.", [["The runs", "#swing"], ["Five scales", "#scales"]]],
   ["agents", "code", "People who build agents", "A serious business with hard limits to practice on: typed commands, ranked next steps and refusals that teach.", [["The terminal", "#terminal"], ["Refusals", "#refusals"]]],
 ];
-const who = `<section class="sec who" id="who" aria-labelledby="who-title"><div class="wrap sec-grid"><header class="sec-head reveal"><h2 class="d3" id="who-title">${title("For the people who *answer for the outcome*.")}</h2><div><p class="kicker">Six jobs, and where each one should start.</p></div></header>
+const who = `<section class="sec who" id="who" aria-labelledby="who-title"><div class="wrap sec-grid"><header class="sec-head reveal"><h2 class="d3" id="who-title">${title("For the people who *answer for the outcome*.")}</h2><div><p class="kicker">Eight jobs, and where each one should start.</p></div></header>
 <ul class="people-cards reveal">${people.map(([tone, mark, name, gets, links]) => `<li class="on-${tone}">${icon(mark)}<h3>${name}</h3><p>${gets}</p><p class="chips">${links.map(([t, to]) => `<a class="chip" href="${to}">${t}</a>`).join("")}</p></li>`).join("")}</ul></div></section>`;
 const close = `<section class="close"><img src="/media/scene/money.webp" width="1600" height="900" alt="" loading="lazy" decoding="async"><div class="wrap reveal"><h2 class="d2">${title("The phone rings *at ten past two*.")}</h2><p class="lede">See what your agent does with it. The code, the registries behind this page and the full design are open.</p><div class="cta"><a class="btn go" href="${repo}">Source on GitHub${icon("out")}</a><a class="btn" href="#shift">Take the shift</a><a class="btn" href="${planUrl}">Read the design</a></div></div></section>`;
 
-export const home = (urls: { refusals: string; verbs: string }) =>
+export const home = (urls: { refusals: string; verbs: string; twin: string }) =>
   hero +
   scale +
+  twin.render(urls.twin) +
   apart +
   company.render() +
   boundary.render() +

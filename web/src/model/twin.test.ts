@@ -1,0 +1,80 @@
+/** The page's twin against the project's own solver: tools/twin.py asked scripts/us_headroom.py the same questions of the same network. */
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { geoAlbersUsa } from "d3-geo";
+import check from "../../data/twin-check.json";
+import meta from "../../data/twin.json";
+import { Flow, OUT, project, Twin, unproject, type Event } from "./twin";
+
+const twin = new Twin(gunzipSync(readFileSync(`${import.meta.dir}/../../data/twin.bin`)), meta);
+
+test("carries every resident and every listing", () => {
+  expect(twin.people.reduce((a, b) => a + b, 0)).toBe(331_449_281);
+  expect(twin.listings.reduce((a, b) => a + b, 0)).toBe(19_726);
+  expect(twin.within + twin.apply({ kind: "none" }).far).toBe(331_449_281);
+});
+
+for (const want of check.answers)
+  test(`agrees with us_headroom.py: ${JSON.stringify(want.ask)}`, () => {
+    const got = twin.apply(want.ask as Event);
+    expect(twin.closed.reduce((a, b) => a + b, 0)).toBe(want.sites);
+    expect([twin.within, got.moved + got.out, got.out, got.moved]).toEqual([want.within, want.displaced, want.outside, want.reachable]);
+    for (const [extra, best, nearest] of want.curve) {
+      const r = twin.recover(extra!);
+      expect([r.best, r.nearest, r.cut]).toEqual([best!, nearest!, best!]);
+    }
+  });
+
+test("agrees with the solver through the winter", () => {
+  for (const { day, sites, outside } of check.days) {
+    const got = twin.apply({ kind: "cold", threshold: 3, day });
+    expect([twin.closed.reduce((a, b) => a + b, 0), got.out]).toEqual([sites, outside]);
+  }
+});
+
+test("the county sweep gives what losing the county gives", () => {
+  for (const county of [100, 1500, 2600, 3000, ...check.answers.flatMap((a) => ("county" in a.ask ? [a.ask.county!] : []))]) {
+    expect(twin.loseCounty(county)).toBe(twin.apply({ kind: "county", county }).out);
+  }
+});
+
+test("a circle loses the same people either way", () => {
+  for (const [lat, lon, km] of [[29.76, -95.37, 60], [41.88, -87.63, 40], [61.2, -149.9, 90]] as const)
+    expect(twin.loseCircle(lat, lon, km)).toBe(twin.apply({ kind: "circle", lat, lon, km }).out);
+});
+
+test("the tracts the plan places add up to the plan", () => {
+  twin.apply({ kind: "cold", threshold: 3, day: 22 });
+  const plan = twin.recover(25);
+  let placed = 0;
+  twin.share.forEach((s, i) => (placed += (s / 255) * twin.people[i]!));
+  expect(Math.abs(placed / plan.best - 1)).toBeLessThan(0.01);
+});
+
+test("nobody marked out has anywhere open", () => {
+  const o = twin.apply({ kind: "circle", lat: 39.96, lon: -83, km: 80 });
+  let n = 0;
+  twin.state.forEach((s, i) => (n += s === OUT ? twin.people[i]! : 0));
+  expect(n).toBe(o.out);
+  expect(o.far + o.same + o.moved + o.out).toBe(331_449_281);
+});
+
+test("maximum flow on a graph small enough to do by hand", () => {
+  const f = new Flow(6, 7);
+  for (const [a, b, room] of [[0, 1, 10], [0, 2, 10], [1, 3, 4], [1, 4, 8], [2, 4, 9], [3, 5, 10], [4, 5, 10]] as const) f.add(a, b, room);
+  expect(f.maximum()).toEqual({ value: 14, cut: 14 });
+});
+
+test("the map matches d3’s, both ways", () => {
+  const d3 = geoAlbersUsa().scale(1).translate([0, 0]);
+  for (const [lon, lat] of [[-74, 40.7], [-122.4, 37.8], [-95.4, 29.8], [-149.9, 61.2], [-157.9, 21.3], [-80.2, 25.8], [-131.6, 55.3]] as const) {
+    const [x, y] = project(lon, lat);
+    const want = d3([lon, lat])!;
+    expect(x).toBeCloseTo(want[0], 6);
+    expect(y).toBeCloseTo(want[1], 6);
+    const [backLon, backLat] = unproject(x, y);
+    expect(backLon).toBeCloseTo(lon, 6);
+    expect(backLat).toBeCloseTo(lat, 6);
+  }
+});

@@ -9,7 +9,7 @@ import { chapterClose, chapterOpen, figure, embed, icon, section, type Chapter }
 
 export const chapter: Chapter = {
   id: "agents",
-  number: "07",
+  number: "08",
   label: "Agents",
   title: "A command line *an agent can work from*.",
   thesis:

@@ -1,78 +1,82 @@
-/** Ten miles, four ways: each light is a million residents, colored by what the atlas finds for them. */
-import { $, $$, fmt, seg } from "./lib";
+/** A funeral takes two stops: each light is a million residents, and each test of the atlas's road journeys puts some of them out. */
+import { $, $$, fmt, picker, reduced } from "./lib";
 
-type Part = [tone: "ok" | "warm" | "ring" | "rose" | "dim", people: number, label: string];
-export interface Test {
+/** From scripts/US_ATLAS.md, Service journeys: residents at 2020 Census block group centers, by road. */
+export const RESIDENTS = 331_449_281;
+type Tone = "ok" | "dim" | "warm" | "rose" | "ring";
+export interface Step {
+  id: string;
   name: string;
-  parts: Part[];
+  /** Who this test puts out, and how many. */
+  lost?: [tone: Tone, people: number, label: string];
   say: string;
 }
-/** From scripts/US_ATLAS.md: 331,449,281 residents at 2020 Census block group centers. */
-export const RESIDENTS = 331_449_281;
-export const tests: Record<string, Test> = {
-  lists: {
-    name: "Straight line",
-    parts: [
-      ["ok", 269_777_227, "Near a funeral home on both lists"],
-      ["warm", 51_821_014, "Only on the Overture list"],
-      ["ring", 836_157, "Only on OpenStreetMap"],
-      ["dim", 9_014_883, "Near neither"],
-    ],
-    say: "The two public lists disagree about 52.7 million people. A single list would have hidden that.",
+export const steps: Step[] = [
+  { id: "all", name: "Everyone", say: "Every resident of the 50 states and DC, placed at one of 238,437 census block group centers." },
+  {
+    id: "first",
+    name: "Drive to a funeral home",
+    lost: ["dim", 28_743_581, "have no listed funeral home within a ten-mile drive"],
+    say: "Trips follow real roads, one-way streets included. In Socorro County, New Mexico, a listing 5.4 miles away on the map is 55.6 miles by road.",
   },
-  road: {
-    name: "By road",
-    parts: [
-      ["ok", 302_705_700, "A listed funeral home within a ten-mile drive"],
-      ["warm", 8_980_322, "Close on the map, over ten miles by road"],
-      ["rose", 9_912_219, "Close on the map, and no route the model can confirm"],
-      ["dim", 9_851_040, "More than ten miles away in a straight line"],
-    ],
-    say: "In Socorro County, New Mexico, one listing is 8.6 km away on the map and 89.5 km by road.",
+  {
+    id: "second",
+    name: "Go on to a cremation service",
+    lost: ["warm", 88_696_176, "reach a funeral home, with no cremation service in the next 25 miles"],
+    say: "Both legs have to fit together. The atlas finds 31,195,407 pairs of stops that do.",
   },
-  shared: {
-    name: "One second stop",
-    parts: [
-      ["rose", 34_400_000, "Several funeral homes nearby, all depending on one cremation listing"],
-      ["ok", RESIDENTS - 34_400_000, "Everyone else"],
-    ],
-    say: "Counting nearby funeral homes makes these places look well served. Take away one cremation listing and every path within the limits goes with it.",
+  {
+    id: "listing",
+    name: "Lose any one listing",
+    lost: ["rose", 44_057_765, "have a trip that a single closure would end"],
+    say: "In one Ohio neighborhood six funeral homes are in range, and all six need the same second stop.",
   },
-  winter: {
-    name: "A cold week",
-    parts: [
-      ["ok", 248_216_349, "Still within ten miles of a listing"],
-      ["rose", 73_381_892, "Newly outside ten miles"],
-      ["dim", 9_851_040, "Outside already"],
-    ],
-    say: "A what-if for January 22, 2025: it removes every listing whose nearest weather station had three straight days at or below freezing. No closures were observed.",
+  {
+    id: "county",
+    name: "Lose any one county",
+    lost: ["ring", 92_864_272, "can take any one closure, but not the loss of one county"],
+    say: "The atlas closes all 3,144 counties, one at a time. Without Harris County, Texas, six million people have no complete trip, and 1.7 million of them live somewhere else.",
   },
-};
-for (const [id, t] of Object.entries(tests)) {
-  const sum = t.parts.reduce((s, [, n]) => s + n, 0);
-  if (sum !== RESIDENTS) throw Error(`The parts of "${id}" add up to ${sum}`);
-}
+];
+export const remaining = (at: number) => RESIDENTS - steps.slice(0, at + 1).reduce((sum, s) => sum + (s.lost?.[1] ?? 0), 0);
+if (remaining(steps.length - 1) !== 77_087_487) throw Error("The journeys don’t add up to the atlas’s own count");
 
 const LIGHTS = Math.round(RESIDENTS / 1e6);
-/** Rounds each part to whole lights, keeping the total exact. */
-export function lights(t: Test): Part[0][] {
-  const exact = t.parts.map(([, n]) => (n / RESIDENTS) * LIGHTS);
-  const whole = exact.map(Math.floor);
-  const order = exact.map((v, i) => [v - whole[i]!, i] as const).sort((a, b) => b[0] - a[0]);
-  for (let left = LIGHTS - whole.reduce((a, b) => a + b, 0), k = 0; left > 0; left--, k++) whole[order[k]![1]]!++;
-  return t.parts.flatMap(([tone], i) => Array<Part[0]>(whole[i]!).fill(tone));
-}
-export const field = (id: string) => `<div class="people" aria-hidden="true">${lights(tests[id]!).map((tone) => `<i class="${tone}"></i>`).join("")}</div>`;
-export const legend = (id: string) =>
-  `<ul class="reach-key">${tests[id]!.parts.map(([tone, n, label]) => `<li class="${tone}"><i></i><b>${n >= 1e6 ? `${fmt(n / 1e6, 1)} million` : fmt(n)}</b><span>${label}</span></li>`).join("")}</ul><p class="reach-say">${tests[id]!.say}</p>`;
+/** The step that puts each light out, or one past the last if none does. The last lights in the grid go first. */
+export const fates: number[] = (() => {
+  const out = Array<number>(LIGHTS).fill(steps.length);
+  for (let at = 1, end = LIGHTS; at < steps.length; at++) {
+    const start = Math.round((remaining(at) / RESIDENTS) * LIGHTS);
+    out.fill(at, start, end);
+    end = start;
+  }
+  return out;
+})();
+const tone = (fate: number, at: number): Tone => (fate <= at ? steps[fate]!.lost![0] : "ok");
+export const field = (at: number) => `<div class="people" aria-hidden="true">${fates.map((f) => `<i class="${tone(f, at)}"></i>`).join("")}</div>`;
+const millions = (n: number) => `${fmt(n / 1e6, 1)} million`;
+const holds = ["people", "can drive to a funeral home", "have a complete trip", "still have a trip after any single closure", "still have a trip after losing any county"];
+export const legend = (at: number) =>
+  `<p class="reach-left"><b>${millions(remaining(at))}</b><span>${holds[at]}</span></p>
+<ul class="reach-key">${steps
+    .slice(1, at + 1)
+    .map(({ lost }) => `<li class="${lost![0]}"><i></i><p><b>${millions(lost![1])}</b> ${lost![2]}</p></li>`)
+    .join("")}</ul><p class="reach-say">${steps[at]!.say}</p>`;
+export const buttons = (at: number) => steps.map((s, i) => `<button type="button" data-pick="${s.id}" aria-pressed="${i === at}"><i>${i + 1}</i><span>${s.name}</span><b>${fmt(remaining(i) / 1e6)}M</b></button>`).join("");
 
 export default function mount(root: HTMLElement) {
   const spots = $$(root, ".people i");
   const key = $(root, "[data-out]");
-  seg(root, "test", (id) => {
-    lights(tests[id]!).forEach((tone, i) => {
-      spots[i]!.className = tone;
+  let shown = $$(root, "[data-pick]").findIndex((b) => b.getAttribute("aria-pressed") === "true");
+  picker(root, (id) => {
+    const at = steps.findIndex((s) => s.id === id);
+    fates.forEach((f, i) => {
+      // Going forward, the lights go out one after another.
+      const wait = f <= at && f > shown && !reduced ? (spots.length - i) * 4 : 0;
+      spots[i]!.style.transitionDelay = `${wait}ms`;
+      spots[i]!.className = tone(f, at);
     });
-    key.innerHTML = legend(id);
+    shown = at;
+    key.innerHTML = legend(at);
   });
 }

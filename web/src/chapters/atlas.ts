@@ -2,7 +2,6 @@ import deathsFile from "../../data/deaths.json";
 import { census, countyCount, need } from "../data";
 import type { Seasons } from "../figures/_counties";
 import { lever, request, START, view as planView, type Plan } from "../figures/county";
-import { field, legend, tests } from "../figures/reach";
 import { ask } from "../kernel";
 import { chapterClose, chapterOpen, figure, grouped, icon, range, section, seg, type Chapter } from "../parts";
 
@@ -12,7 +11,7 @@ const pace = Math.round(31_557_600 / latest);
 export const seasons = deathsFile.seasons as unknown as Seasons;
 export const chapter: Chapter = {
   id: "atlas",
-  number: "06",
+  number: "07",
   label: "Atlas",
   title: "Open a funeral home *in any county*.",
   thesis:
@@ -25,7 +24,6 @@ export const chapter: Chapter = {
   ],
   sections: [
     ["county", "Plan a funeral home"],
-    ["reach", "Ten miles away"],
     ["nation", "The country in numbers"],
   ],
   blurb: `Plan a funeral home in any of ${grouped(countyCount)} US counties from Census deaths and CDC seasons, sized by the project’s own queueing kernels in your browser.`,
@@ -81,19 +79,6 @@ export const render = () =>
       source: "crates/fdcare-world/src/ops/queues.rs",
       note: "Resident deaths by county: [Census Bureau, Vintage 2025](https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/counties/totals/). Seasons by state: weekly counts from [CDC’s National Center for Health Statistics](https://data.cdc.gov/d/r8kw-7aab).",
       body: `<div class="county"><div class="county-map"><canvas role="img" aria-label="Map of US counties. Use the search box to choose one."></canvas></div><div class="county-side"><div class="finder-box"><label for="county-q">County</label><input id="county-q" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="county-list" placeholder="Type a county or state" value="${START}" disabled><ul id="county-list" role="listbox" aria-label="Matching counties" hidden></ul></div><button type="button" class="btn sm" data-any>${icon("redo")}Somewhere else</button><div class="controls stack">${range("share", "Share of the county’s deaths", 1, 40, 1, lever.share, `${lever.share}%`)}${range("days", "Days in care", 2, 14, 1, lever.days, `${lever.days} days`)}${range("sites", "Homes sharing a cooler", 1, 12, 1, lever.sites, `${lever.sites} homes`)}${seg("target", "Chance of turning a family away", [["0.05", "1 in 20"], ["0.01", "1 in 100"], ["0.001", "1 in 1,000"]], String(lever.target))}</div></div></div><div class="plan" data-out>${planView(lever, START, startDeaths, startSeason, plan)}</div>`,
-    }),
-  }) +
-  section({
-    id: "reach",
-    title: "“Ten miles away” depends on *how you measure*.",
-    kicker: "Each light is a million residents, colored by what the atlas finds for them. Change the test and see how many move.",
-    body: figure({
-      name: "reach",
-      todo: "Change the test",
-      kind: "registry",
-      source: "scripts/US_ATLAS.md",
-      note: "Straight-line and road distances from 2020 Census block group centers. Uses © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL) and [Overture Maps Foundation](https://docs.overturemaps.org/attribution/) Places.",
-      body: `<div class="controls">${seg("test", "Test", Object.entries(tests).map(([id, t]) => [id, t.name]), "lists")}</div><div class="reach">${field("lists")}<div data-out aria-live="polite">${legend("lists")}</div></div>`,
     }),
   }) +
   section({

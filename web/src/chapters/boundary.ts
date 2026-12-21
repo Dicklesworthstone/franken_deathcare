@@ -9,7 +9,7 @@ import { actText, basisText, lockText, packetFor } from "../words";
 const permanent = acts.filter((a) => a.irreversible).length;
 export const chapter: Chapter = {
   id: "boundary",
-  number: "02",
+  number: "03",
   label: "Boundary",
   title: "The agent *can’t sign*.",
   thesis: `Releasing someone to cremation can’t be taken back. It is one of ${actCount} acts that FrankenDeathcare keeps for people. The agent gathers the evidence, a person decides, and agent code that tries to skip that step doesn’t compile.`,

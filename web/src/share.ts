@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import type { Page } from "playwright-core";
 import { actViews } from "./chapters/boundary";
 import { cast, reports } from "./chapters/evidence";
-import { actCount, countyCount, refusalCount } from "./data";
+import { actCount, refusalCount } from "./data";
 import { request as castRequest, START, view as castView, type Answer as Cast } from "./figures/nowcast";
 import { initial, request as preneedRequest, view as preneedView, type Answer as Refund } from "./figures/preneed";
 import { chapters } from "./home";
@@ -20,6 +20,7 @@ import { ask, company as practice, night } from "./kernel";
 import { escape, mark, origin } from "./layout";
 import { stays as people } from "./model/custody";
 import { moves } from "./model/shift";
+import { outcome, recovery } from "./nation";
 import { grouped, ICONS, title } from "./parts";
 import { serve } from "./serve";
 import { studio, type Still } from "./stills";
@@ -32,8 +33,8 @@ if (!existsSync(join(site, "index.html"))) throw Error(`${site} has no build: ru
 mkdirSync(into, { recursive: true });
 
 interface Card {
-  /** The photograph, or the county lights: left edge, top and width of the country. */
-  shot: Omit<Still, "size"> | { lights: [number, number, number] };
+  /** The photograph, or the county lights or the national twin: left edge, top and width of the country. */
+  shot: Omit<Still, "size"> | { lights: [number, number, number] } | { country: [number, number, number] };
   /** Widest the headline may be, and the size it starts from. */
   width: number;
   size: number;
@@ -48,7 +49,7 @@ const stats = `<dl class="stats">${(
   [
     [String(actCount), "acts wait for a person"],
     [String(refusalCount), "refusals that explain themselves"],
-    [grouped(countyCount), "counties you can plan for"],
+    ["331M", "residents in a live national twin"],
   ] as const
 )
   .map(([n, what]) => `<div><dt>${what}</dt><dd>${n}</dd></div>`)
@@ -87,6 +88,10 @@ const agents = `<div class="glass term"><p><i>$</i> fdcare next</p>${list.map(([
 
 const inside = `<div class="glass seal"><code>${night.output.slice(0, 32)}<br>${night.output.slice(32)}</code><p>One night at the practice company, run in your browser, ends on these 64 characters every time.</p></div>`;
 
+/** What the coldest day does, and what the plan gives back. */
+const million = (n: number) => (n / 1e6).toFixed(1);
+const storm = `<dl class="stats storm"><div class="out"><dt>people lose every funeral home within ten miles</dt><dd>${million(outcome.out)}M</dd></div><div class="back"><dt>placed by the best plan with ${recovery.extra}% more room</dt><dd>${million(recovery.best)}M</dd></div><div><dt>if everyone goes to the nearest open door</dt><dd>${million(recovery.nearest)}M</dd></div></dl><p class="credit">January 23, 2025, if three freezing days close a home. 2020 Census, NOAA GHCN-Daily, Overture Maps.</p>`;
+
 const pin = (x: number, y: number, tone: string, head: string, text: string) => `<div class="pin ${tone}" style="left:${x}px;top:${y}px"><b>${head}</b><span>${text}</span></div>`;
 
 const cards: Record<string, Card> = {
@@ -97,6 +102,7 @@ const cards: Record<string, Card> = {
     body: stats,
     over: pin(1068, 256, "no", "Crematory", "1002 is on hold") + pin(826, 330, "no", "Cooler", "Full, 1 waiting outside") + pin(812, 176, "may", "Grave 214", "Sold once"),
   },
+  twin: { shot: { country: [330, 40, 940] }, width: 560, size: 92, body: storm },
   company: { shot: { look: "company", shift: [0.24, -0.1] }, width: 620, size: 80, body: shift },
   boundary: { shot: { look: "door", shift: [0.17, -0.09] }, width: 640, size: 104, body: acts },
   custody: { shot: { look: "cooler", shift: [0.22, -0.06] }, width: 560, size: 84, body: custody },
@@ -120,8 +126,10 @@ body::after{opacity:.05}
 .shot,.shade{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;max-width:none}
 .shade{background:linear-gradient(90deg,rgb(7 9 13/.93) 0%,rgb(7 9 13/.72) 34%,transparent 64%),linear-gradient(0deg,rgb(7 9 13/.94) 0%,rgb(7 9 13/.6) 30%,transparent 56%),linear-gradient(180deg,rgb(7 9 13/.7),transparent 24%)}
 .is-atlas .shade{background:none}
+.is-twin .shade{background:linear-gradient(90deg,rgb(7 9 13/.95) 0%,rgb(7 9 13/.8) 34%,transparent 60%),linear-gradient(0deg,rgb(7 9 13/.96) 0%,rgb(7 9 13/.78) 24%,transparent 44%),linear-gradient(180deg,rgb(7 9 13/.7),transparent 22%)}
+.storm dt{max-width:215px}.storm .out{border-color:rgb(255 72 92/.9)}.storm .out dd{color:#ff8b96}.storm .back{border-color:rgb(72 226 206/.9)}.storm .back dd{color:rgb(120 238 222)}
 .is-home .shade{background:linear-gradient(90deg,rgb(7 9 13/.94) 0%,rgb(7 9 13/.78) 38%,transparent 66%),linear-gradient(0deg,rgb(7 9 13/.6),transparent 26%),linear-gradient(180deg,rgb(7 9 13/.7),transparent 24%)}
-.edge{position:absolute;left:0;right:0;bottom:0;height:7px;background:linear-gradient(90deg,var(--company),var(--boundary),var(--custody),var(--evidence),var(--money),var(--atlas),var(--agents),var(--inside))}
+.edge{position:absolute;left:0;right:0;bottom:0;height:7px;background:linear-gradient(90deg,var(--twin),var(--company),var(--boundary),var(--custody),var(--evidence),var(--money),var(--atlas),var(--agents),var(--inside))}
 .chapter .edge{background:linear-gradient(90deg,var(--c),color-mix(in srgb,var(--c) 30%,transparent))}
 .card{position:absolute;inset:44px 56px 50px;display:flex;flex-direction:column}
 .row{display:flex;align-items:center;justify-content:space-between}
@@ -211,7 +219,7 @@ const fit = (page: Page) =>
   });
 
 const server = serve(site, 0);
-const { browser, shoot, lights, close } = await studio();
+const { browser, shoot, lights, country, close } = await studio();
 const failures: string[] = [];
 try {
   const base = `http://localhost:${server.port}`;
@@ -222,7 +230,9 @@ try {
       const sizes: string[] = [];
       for (const [name, height] of [[j.id, 630], [`${j.id}-wide`, 600]] as const) {
         const shot =
-          "lights" in card.shot ? await lights([2400, height * 2], [card.shot.lights[0] * 2, (card.shot.lights[1] + height - 630) * 2, card.shot.lights[2] * 2], "image/png") : await shoot({ ...card.shot, size: [1200, height], ratio: 2 }, "image/png");
+          "country" in card.shot
+            ? await country({ size: [2400, height * 2], box: [card.shot.country[0] * 2, (card.shot.country[1] + height - 630) * 2, card.shot.country[2] * 2], extra: recovery.extra, ground: "#07090d" }, "image/png")
+            : "lights" in card.shot ? await lights([2400, height * 2], [card.shot.lights[0] * 2, (card.shot.lights[1] + height - 630) * 2, card.shot.lights[2] * 2], "image/png") : await shoot({ ...card.shot, size: [1200, height], ratio: 2 }, "image/png");
         await page.setViewportSize({ width: 1200, height });
         await page.setContent(html(j, card, base, shot), { waitUntil: "networkidle" });
         const size = await fit(page);

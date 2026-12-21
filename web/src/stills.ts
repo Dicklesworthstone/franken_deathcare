@@ -1,5 +1,5 @@
 /**
- * Photographs the miniature (src/scene/town.ts) for the poster and the chapter openings, and draws the county lights.
+ * Photographs the miniature (src/scene/town.ts) for the poster and the chapter openings, and draws the county lights and the national twin.
  * src/share.ts uses the same studio for the share images.
  *
  *   CHROME=/path/to/chrome bun src/stills.ts [name…]
@@ -8,6 +8,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { geoAlbersUsa } from "d3-geo";
 import { chromium } from "playwright-core";
+import type { Event } from "./model/twin";
+import { packed, storm, twinFile } from "./nation";
 import type { Live, LookId } from "./scene/town";
 
 const root = resolve(import.meta.dir, "..");
@@ -38,6 +40,22 @@ export const stills: Record<string, Still> = {
   inside: { look: "plan", size: wide },
 };
 
+/** A picture of the national twin after an event, with the country's left edge, top and width in the picture. */
+export interface Country {
+  size: [width: number, height: number];
+  box: [left: number, top: number, width: number];
+  event?: Event;
+  /** Extra room in the recovery plan, in percent. Without it, everyone who can move counts as placed. */
+  extra?: number;
+  ground?: string;
+}
+export const countries: Record<string, Country> = {
+  // Close up over the Mississippi and the Ohio, where the cold met the people.
+  twin: { size: wide, box: [-1500, -560, 3300], ground: "#07090d" },
+  // The whole map, on no background, for the places that show it small and while the live one loads.
+  "twin-map": { size: [1200, 760], box: [10, 8, 1180] },
+};
+
 /** One light per US county: [x, y, deaths] in a box one unit wide, brightest first. */
 async function countyLights() {
   const file = (await Bun.file(join(root, "data/counties.json")).json()) as { fields: string[]; counties: (string | number)[][] };
@@ -54,6 +72,36 @@ async function countyLights() {
 /** Runs in the browser. */
 const entry = `import { createTown, looks } from ${JSON.stringify(join(root, "src/scene/town.ts"))};
 import { countyLight, lightMap } from ${JSON.stringify(join(root, "src/figures/_glow.ts"))};
+import { Nation } from ${JSON.stringify(join(root, "src/figures/_nation.ts"))};
+import { Twin } from ${JSON.stringify(join(root, "src/model/twin.ts"))};
+let nation, twin;
+window.load = async (file, base64) => {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const plain = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  twin = new Twin(new Uint8Array(plain), file.meta);
+  nation = new Nation({ outline: file.outline, lat: twin.lat, lon: twin.lon, stations: twin.stations, fine: file.meta.fine, grid: file.meta.grid });
+};
+window.country = ({ size: [w, h], box, event, extra, ground, type }) => {
+  // Drawn at twice the size and scaled down, so every light is round.
+  const ratio = 2;
+  twin.apply(event);
+  const share = extra === undefined ? undefined : (twin.recover(extra), twin.share);
+  nation.resize(w, h, ratio, 0, box);
+  nation.field = event.kind === "cold" || event.kind === "snow" ? { kind: event.kind, values: twin.readings(event.kind, event.day) } : undefined;
+  nation.show(twin.state, share);
+  const c = document.createElement("canvas");
+  nation.paint(c);
+  const under = document.createElement("canvas");
+  [under.width, under.height] = [w, h];
+  const g = under.getContext("2d");
+  if (ground) {
+    g.fillStyle = ground;
+    g.fillRect(0, 0, w, h);
+  }
+  g.imageSmoothingQuality = "high";
+  g.drawImage(c, 0, 0, w, h);
+  return under.toDataURL(type ?? "image/webp", 0.86);
+};
 window.shoot = (o) => {
   const canvas = document.createElement("canvas");
   document.body.replaceChildren(canvas);
@@ -80,6 +128,8 @@ window.lights = ({ size: [w, h], points, box: [left, top, wide], type }) => {
 interface Window_ {
   shoot(o: unknown): string;
   lights(o: unknown): string;
+  load(file: unknown, base64: string): Promise<void>;
+  country(o: unknown): string;
 }
 
 export async function studio() {
@@ -104,6 +154,7 @@ export async function studio() {
   await page.addScriptTag({ content: await bundle.outputs[0]!.text(), type: "module" });
   await page.waitForFunction("window.lights");
   const points = await countyLights();
+  await page.evaluate(([file, base64]) => (window as unknown as Window_).load(file, base64 as string), [twinFile(""), packed.toString("base64")]);
   return {
     browser,
     /** A photograph, as a data URL. */
@@ -111,6 +162,8 @@ export async function studio() {
       page.evaluate((o) => (window as unknown as Window_).shoot(o), { ...still, type, live: { ...night, ...still.live } }),
     /** The county lights. `box` is the left edge, the top and the width of the country in the picture. */
     lights: (size: [number, number], box: [number, number, number], type?: string) => page.evaluate((o) => (window as unknown as Window_).lights(o), { size, box, points, type }),
+    /** The national twin, on the coldest day unless told otherwise. */
+    country: (o: Country, type?: string) => page.evaluate((v) => (window as unknown as Window_).country(v), { event: storm, ...o, type }),
     close: () => browser.close(),
   };
 }
@@ -119,13 +172,14 @@ if (import.meta.main) {
   const only = process.argv.slice(2);
   const out = resolve(root, "media/scene");
   mkdirSync(out, { recursive: true });
-  const { shoot, lights, close } = await studio();
+  const { shoot, lights, country, close } = await studio();
   const save = (name: string, url: string) => {
     const data = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
     writeFileSync(join(out, `${name}.webp`), data);
     console.log(name.padEnd(10), `${Math.round(data.length / 1024)} KB`);
   };
   for (const [name, still] of Object.entries(stills)) if (!only.length || only.includes(name)) save(name, await shoot(still));
+  for (const [name, o] of Object.entries(countries)) if (!only.length || only.includes(name)) save(name, await country(o));
   if (!only.length || only.includes("atlas")) save("atlas", await lights([1600, 1000], [80, 45, 1440]));
   await close();
 }

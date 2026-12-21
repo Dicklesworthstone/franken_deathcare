@@ -1,0 +1,144 @@
+{
+ "source": "scripts/us_weather.py and scripts/us_headroom.py rules on 2020 Census tracts, Overture Places 2026-12-16.0 counts and NOAA GHCN-Daily 3.35-upd-2026121918",
+ "layout": [
+  {
+   "name": "tractLat",
+   "count": 83848,
+   "width": 3,
+   "delta": true
+  },
+  {
+   "name": "tractLon",
+   "count": 83848,
+   "width": 3,
+   "delta": true
+  },
+  {
+   "name": "residents",
+   "count": 83848,
+   "width": 3,
+   "delta": false
+  },
+  {
+   "name": "cellLat",
+   "count": 17224,
+   "width": 2,
+   "delta": true
+  },
+  {
+   "name": "cellLon",
+   "count": 17224,
+   "width": 3,
+   "delta": true
+  },
+  {
+   "name": "cellCounty",
+   "count": 17224,
+   "width": 2,
+   "delta": true
+  },
+  {
+   "name": "listings",
+   "count": 17224,
+   "width": 1,
+   "delta": false
+  },
+  {
+   "name": "cellCold",
+   "count": 17224,
+   "width": 2,
+   "delta": false
+  },
+  {
+   "name": "cellSnow",
+   "count": 17224,
+   "width": 2,
+   "delta": false
+  },
+  {
+   "name": "coldLat",
+   "count": 3791,
+   "width": 3,
+   "delta": true
+  },
+  {
+   "name": "coldLon",
+   "count": 3791,
+   "width": 3,
+   "delta": true
+  },
+  {
+   "name": "snowLat",
+   "count": 4359,
+   "width": 3,
+   "delta": true
+  },
+  {
+   "name": "snowLon",
+   "count": 4359,
+   "width": 3,
+   "delta": true
+  },
+  {
+   "name": "cold",
+   "count": 341190,
+   "width": 2,
+   "delta": true
+  },
+  {
+   "name": "snow",
+   "count": 392310,
+   "width": 2,
+   "delta": true
+  }
+ ],
+ "bytes": 2477220,
+ "days": 90,
+ "start": "2025-01-01",
+ "miles": 10,
+ "grid": 100,
+ "fine": 1000,
+ "missing": -128,
+ "residents": 331449281,
+ "tracts": 83848,
+ "cells": 17224,
+ "listings": 19726,
+ "stations": 3791,
+ "blockGroups": 238437,
+ "full": {
+  "storm": "2025-01-22",
+  "listings": 9026,
+  "within": 321598241,
+  "displaced": 115412542,
+  "outside": 73381892,
+  "reachable": 42030650,
+  "groups": 7257,
+  "curve": [
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    10,
+    3677224,
+    1970828
+   ],
+   [
+    25,
+    8358588,
+    4340036
+   ],
+   [
+    50,
+    14949083,
+    7394292
+   ],
+   [
+    100,
+    23833266,
+    11935493
+   ]
+  ]
+ }
+}

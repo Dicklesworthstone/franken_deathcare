@@ -11,7 +11,7 @@ const usd = (dollars: number) => `$${dollars.toLocaleString("en-US")}`;
 
 export const chapter: Chapter = {
   id: "money",
-  number: "05",
+  number: "06",
   label: "Money",
   title: "Money taken now for *a funeral years away*.",
   thesis:

@@ -15,7 +15,7 @@ if (!(cast.estimated * 5 < cast.reported)) throw Error("The nowcast no longer be
 
 export const chapter: Chapter = {
   id: "evidence",
-  number: "04",
+  number: "05",
   label: "Evidence",
   title: "Know the count *before it’s in*.",
   thesis: `The CDC’s first count for a week is missing most of that week’s deaths, because certificates take time to arrive. The kernel learns how past weeks filled in and estimates the rest the same day. Over ${cast.n} weekly reports, that cut the average miss from ${pct(cast.reported)} to ${pct(cast.estimated)}.`,

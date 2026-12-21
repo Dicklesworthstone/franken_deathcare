@@ -30,7 +30,7 @@ export interface Shell {
 }
 
 export const tagline =
-  "A flight simulator for funeral companies. AI agents run the coolers, crews and crematory, people sign for the dead, and you can take the controls in your browser. Open source, written in Rust.";
+  "A flight simulator for funeral companies, with a digital twin of 331 million US residents. AI agents run the coolers and crews, people sign for the dead, and you can take the controls in your browser.";
 
 const site = () =>
   [
@@ -75,5 +75,5 @@ export function shell(o: Shell) {
     [planUrl, "The plan"],
     [readmeUrl, "README"],
     [`${repo}/blob/main/LICENSE`, "MIT with the OpenAI/Anthropic rider"],
-  ])}${column("Franken projects", family.map(([to, name]) => [to, name]))}</div><p class="fine">Simulated company, synthetic people. Not legal, tax, investment or funeral advice, and not affiliated with any company measured here. Data: U.S. Census Bureau, Bureau of Labor Statistics, CDC’s National Center for Health Statistics, and Delphi Epidata at Carnegie Mellon University. Place listings: © <a class="txt" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL) and <a class="txt" href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation</a>.</p></div></footer></body></html>`;
+  ])}${column("Franken projects", family.map(([to, name]) => [to, name]))}</div><p class="fine">Simulated company, synthetic people. Not legal, tax, investment or funeral advice, and not affiliated with any company measured here. Data: U.S. Census Bureau, Bureau of Labor Statistics, CDC’s National Center for Health Statistics, NOAA’s National Centers for Environmental Information, U.S. Geological Survey, and Delphi Epidata at Carnegie Mellon University. Place listings: © <a class="txt" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL) and <a class="txt" href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation</a>.</p></div></footer></body></html>`;
 }

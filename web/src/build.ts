@@ -7,6 +7,7 @@ import { actViews, lockViews } from "./chapters/boundary";
 import { census } from "./data";
 import type { Counties } from "./figures/_counties";
 import type { Entry } from "./figures/_find";
+import { packed, twinFile } from "./nation";
 import { seasons } from "./chapters/atlas";
 import { chapters, home, homeNav } from "./home";
 import { moduleBytes, modules } from "./kernel";
@@ -25,8 +26,8 @@ function emit(path: string, data: string | Uint8Array) {
   writeFileSync(dest, data);
 }
 const hash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart(16, "0").slice(0, 10);
-function hashed(name: string, data: string) {
-  const path = `/data/${name}.${hash(data)}.json`;
+function hashed(name: string, data: string | Uint8Array, type = "json") {
+  const path = `/data/${name}.${hash(data)}.${type}`;
   emit(path, data);
   return path;
 }
@@ -61,7 +62,9 @@ const countyFile: Counties = {
 const countiesUrl = hashed("counties", JSON.stringify(countyFile));
 const refusalsUrl = hashed("refusals", JSON.stringify(refusalItems));
 const verbsUrl = hashed("commands", JSON.stringify(commandItems));
-const body = home({ refusals: refusalsUrl, verbs: verbsUrl });
+// The national twin: its packed network, and the outline and county centers drawn with it.
+const twinUrl = hashed("twin", JSON.stringify(twinFile(hashed("twin", packed, "bin"))));
+const body = home({ refusals: refusalsUrl, verbs: verbsUrl, twin: twinUrl });
 const index: Entry[] = [
   ...chapters.flatMap((c): Entry[] => [
     ["Chapter", c.label, c.title.replaceAll("*", ""), c.id, `#${c.id}`],
@@ -79,7 +82,7 @@ const index: Entry[] = [
 const indexUrl = hashed("find", JSON.stringify(index));
 
 /* ---------- Styles ---------- */
-const css = ["home", "engine", "figures"].map((name) => readFileSync(join(root, `static/${name}.css`), "utf8")).join("\n");
+const css = ["home", "engine", "figures", "twin"].map((name) => readFileSync(join(root, `static/${name}.css`), "utf8")).join("\n");
 const homeCss = `/home.${hash(css)}.css`;
 emit(homeCss, css);
 const asset = (file: string) => `${file}?v=${hash(readFileSync(join(root, "static", file)))}`;
@@ -117,12 +120,16 @@ for (const file of bundle.outputs) {
   if (file.kind === "entry-point") client = path;
   emit(path, new Uint8Array(await file.arrayBuffer()));
 }
-// The practice company and the command line run in a worker, so a slow command never freezes the page.
-const worker = await Bun.build({ entrypoints: [join(root, "src/client/worker.ts")], target: "browser", format: "esm", minify: true, naming: "[name]-[hash].[ext]" });
-if (!worker.success) throw new AggregateError(worker.logs, "The worker did not bundle");
-const workerFile = worker.outputs.find((f) => f.kind === "entry-point")!;
-const engineFiles: [name: string, path: string][] = [["worker", `/assets/${workerFile.path.replace(/^\.?\//, "")}`]];
-emit(engineFiles[0]![1], new Uint8Array(await workerFile.arrayBuffer()));
+// The practice company with its command line and the national twin each run in a worker, so neither ever freezes the page.
+const engineFiles: [name: string, path: string][] = [];
+for (const name of ["worker", "twin"]) {
+  const worker = await Bun.build({ entrypoints: [join(root, `src/client/${name}.ts`)], target: "browser", format: "esm", minify: true, naming: "[name]-[hash].[ext]" });
+  if (!worker.success) throw new AggregateError(worker.logs, `The ${name} did not bundle`);
+  const file = worker.outputs.find((f) => f.kind === "entry-point")!;
+  const path = `/assets/${file.path.replace(/^\.?\//, "")}`;
+  engineFiles.push([name, path]);
+  emit(path, new Uint8Array(await file.arrayBuffer()));
+}
 
 /* ---------- The compiled Rust ---------- */
 for (const name of modules) {
@@ -151,7 +158,7 @@ const common = { body, nav: homeNav, index: indexUrl, chapters: chapters.map((c)
 page({
   path: "/",
   title: "FrankenDeathcare · AI agents that can’t sign for the dead",
-  share: share("home", "A model town at night with a funeral home, a crematory and a cemetery, beside the words: AI agents that can run a funeral company but can’t sign for the dead. 41 acts wait for a person, 360 refusals explain themselves, 3,144 counties you can plan for."),
+  share: share("home", "A model town at night with a funeral home, a crematory and a cemetery, beside the words: AI agents that can run a funeral company but can’t sign for the dead. 41 acts wait for a person, 360 refusals explain themselves, 331 million residents in a national twin."),
   ...common,
   head: `<link rel="preload" as="image" href="/media/scene/hero.webp" media="(min-width: 861px)"><link rel="preload" as="image" href="/media/scene/hero-tall.webp" media="(max-width: 860px)">${head}`,
 });
@@ -181,7 +188,7 @@ emit(
 );
 
 /* ---------- Files ---------- */
-cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !/(home|engine|figures)\.css$|\.DS_Store$/.test(from) });
+cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !/(home|engine|figures|twin)\.css$|\.DS_Store$/.test(from) });
 cpSync(join(root, "media"), join(out, "media"), { recursive: true, filter: (from) => !from.endsWith(".DS_Store") });
 for (const [font, pkg, file] of [
   ["serif-italic", "source-serif-4", "source-serif-4-latin-opsz-italic"],

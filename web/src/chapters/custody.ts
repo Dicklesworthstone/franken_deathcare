@@ -5,7 +5,7 @@ import { chapterClose, chapterOpen, figure, range, section, seg, toggle, type Ch
 
 export const chapter: Chapter = {
   id: "custody",
-  number: "03",
+  number: "04",
   label: "Custody",
   title: "Every person, *one at a time*.",
   thesis:
