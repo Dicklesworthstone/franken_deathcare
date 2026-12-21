@@ -368,7 +368,38 @@ def locations(data):
                      np.array([-1]*start+ids, dtype="i8"), coords)
 
 
-def _connections(roads, locations, snaps, groups, sizes):
+def _street_approaches(roads, coords, groups, lengths, snaps):
+    """Also locate the nearest non-service street for every center that picked a service road.
+
+    This is a second origin scenario. All destinations keep their original attachment.
+    Adding both positions to the same graph splits arcs without adding any connection
+    between them. The solver never gets a free choice of which origin to use.
+    """
+    ends = np.cumsum(roads["sizes"], dtype="i8")
+    service = roads["classes"] == graph.LOCAL.index("service")
+    tests = {}
+    queries = []
+    for level, group in groups.items():
+        segments = snaps.segment[group]
+        indices = np.flatnonzero((segments >= 0) & service[np.searchsorted(ends, segments, side="right")])
+        start = len(coords)+len(queries)
+        tests[level] = (indices, np.arange(start, start+len(indices)))
+        queries.extend(coords[q] for q in group[indices])
+    if not queries:
+        return snaps, tests
+    flags = roads["flags"].copy()
+    flags[service] &= graph.BOTH
+    distances, alternate = connect(dict(roads, flags=flags), queries)
+    require(np.array_equal(distances, lengths), "street test changed road lengths")
+    for level, (indices, added) in tests.items():
+        original = groups[level][indices]
+        require(np.all(alternate.gap[added-len(coords)] >= snaps.gap[original]),
+                "excluding service roads shortened an approach")
+    return Snaps(np.concatenate((snaps.segment, alternate.segment)), np.concatenate((snaps.along, alternate.along)),
+                 np.concatenate((snaps.gap, alternate.gap))), tests
+
+
+def _connections(roads, locations, snaps, groups, sizes, tests):
     """Millimetres rounded up preserve both inclusive connector thresholds exactly."""
     attached = np.flatnonzero(snaps.segment >= 0)
     parts = np.searchsorted(np.cumsum(roads["sizes"], dtype="i8"), snaps.segment[attached], side="right")
@@ -380,9 +411,12 @@ def _connections(roads, locations, snaps, groups, sizes):
     markers = [None]*len(locations.catalog)
     for j, i in locations.offsets.items():
         markers[j] = connections[i]
-    result = dict(markers=net._pack(markers), sizes=net._pack(sizes))
+    result = dict(markers=net._pack(markers), sizes=net._pack(sizes), streets={})
     for level, ids in locations.groups.items():
         result[level] = net._pack([connections[i] for i in ids])
+        indices, positions = tests[level]
+        result["streets"][level] = net._pack([[int(i), connections[q]]
+                                              for i, q in zip(indices, positions, strict=True)])
     return result
 
 
@@ -529,12 +563,12 @@ def _examples(mapping, solution, points, group, pairs, direct):
             for _, i in picks.values()}
 
 
-def _screen(mapping, locations, data, role):
+def _screen(mapping, locations, data, role, tests):
     chosen = locations.inventories[role]
     targets = [locations.offsets[j] for j in chosen]
     network, snaps = mapping.network, mapping.snaps
     result, counts = {"components": {}}, {}
-    wide = {}
+    wide, streets = {}, {}
     markers = {j: {"id": locations.catalog[j][0]} for j in chosen}
     print(f"Solving {role} at {model.CAPS} m", file=sys.stderr, flush=True)
     solutions = solve_limits(network, snaps, targets, *model.CAPS)
@@ -546,9 +580,11 @@ def _screen(mapping, locations, data, role):
         for level, group in locations.groups.items():
             points = locations.points[level]
             pairs = _pairs(network, snaps, locations, solution, group, cap)
+            other = _pairs(network, snaps, locations, solution, tests[level][1], cap)
             if cap == CAP:
-                block = dict(nearest=net._pack(pairs))
+                block = dict(nearest=net._pack(pairs), streets=dict(nearest=net._pack(other)))
                 wide[level] = pairs
+                streets[level] = other
                 if role == "ov_explicit":
                     positions = lab._vectors([p[2:] for p in points])
                     sites = lab._vectors([locations.catalog[j][5] for j in chosen])
@@ -557,10 +593,19 @@ def _screen(mapping, locations, data, role):
                 else:
                     direct = net._unpack(data["access"][level][role])
                 block["examples"] = net._pack(_examples(mapping, solution, points, group, pairs, direct))
+                indices, positions = tests[level]
+                alternate = pairs.copy()
+                for i, pair in zip(indices, other, strict=True):
+                    alternate[i] = pair
+                entries = group.copy()
+                entries[indices] = positions
+                block["streets"]["examples"] = net._pack(_examples(mapping, solution, points, entries, alternate, direct))
                 result[level] = block
             else:
                 changes = [[i, *row] for i, row in enumerate(pairs) if row != wide[level][i]]
                 result[level]["tight"] = net._pack(changes)
+                changes = [[i, *row] for i, row in enumerate(other) if row != streets[level][i]]
+                result[level]["streets"]["tight"] = net._pack(changes)
     return result, counts
 
 
@@ -580,6 +625,8 @@ def measure(folder, graph_pin, atlas, atlas_pin, output):
 
     print("Projecting onto road segments", file=sys.stderr, flush=True)
     lengths, snaps = connect(roads, loc.coordinates, progress=progress)
+    print("Checking center approaches without service roads", file=sys.stderr, flush=True)
+    snaps, tests = _street_approaches(roads, loc.coordinates, loc.groups, lengths, snaps)
     print("Contracting shape points", file=sys.stderr, flush=True)
     network = compact(roads, lengths, snaps)
     groups, sizes = components(network)
@@ -590,13 +637,14 @@ def measure(folder, graph_pin, atlas, atlas_pin, output):
     def save(key, part):
         files[key] = site.write_new(output / (key+".json"), site.encoded(part))
 
-    save("connections", _connections(roads, loc, snaps, groups, sizes))
+    save("connections", _connections(roads, loc, snaps, groups, sizes, tests))
     stats = dict(vertices=len(network.starts)-1, directed_arcs=len(network.arcs), attached={},
+                 service_origins={level: len(rows) for level, (rows, _) in tests.items()},
                  components_with_locations=len(sizes), projected_metres=(int(lengths.sum())+UNIT//2)//UNIT)
     print(f'{stats["vertices"]:,} vertices and {stats["directed_arcs"]:,} directed arcs',
           file=sys.stderr, flush=True)
     for role in model.ROLES:
-        block, counts = _screen(mapping, loc, data, role)
+        block, counts = _screen(mapping, loc, data, role, tests)
         stats["attached"][role] = counts
         save(role, block)
     manifest = dict(method=model.METHOD, graph_sha256=graph_pin, graph_totals=index["totals"],

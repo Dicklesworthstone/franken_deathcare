@@ -163,6 +163,37 @@ def spatial():
             self.assertEqual(evidence["vertices"], 1)
             self.assertEqual(solution[1][1][network.stops[0], 0], snaps.gap[1])
 
+        def test_service_road_entry_is_an_independent_origin(self):
+            points = {1: (0, 0), 2: (0, .02), 3: (.001, 0), 4: (.001, .02), 5: (.009, .02),
+                      6: (1, 1), 7: (1, 1.02)}
+            roads = lines([(7, [1, 2]), (7, [3, 4]), (5, [4, 5]), (7, [6, 7])], points)
+            service = graph.LOCAL.index("service")
+            roads["classes"] = np.array([service, 0, service, service], dtype="u1")
+            coords = [(0, .003), (.001, .004), (1, 1.01), (5, 5), (0, .01), (.008, .02)]
+            groups = {"BG": np.array([0, 1, 2, 3]), "TR": np.array([4])}
+            lengths, base = rr.connect(roads, coords)
+            snaps, changes = rr._street_approaches(roads, coords, groups, lengths, base)
+            self.assertEqual([a.tolist() for a in changes["BG"]], [[0, 2], [6, 7]])
+            self.assertEqual([a.tolist() for a in changes["TR"]], [[0], [8]])
+            self.assertEqual(snaps.segment.tolist(), [0, 2, 6, -1, 0, 4, 2, -1, 2])
+            self.assertAlmostEqual(snaps.gap[6]/rr.UNIT, 111.195, places=3)
+            self.assertEqual(snaps.gap[7], 1000*rr.UNIT+1)
+            self.assertEqual(roads["flags"].tolist(), [7, 7, 5, 7])
+            network = rr.compact(roads, lengths, snaps)
+            # The original point stays isolated. The other street reaches the
+            # listing via a one-way service road, which still accepts its marker.
+            _, (labels, distances, _) = rr.solve(network, snaps, [5], 250)
+            self.assertEqual(labels[network.stops[0], 0], -1)
+            self.assertEqual(labels[network.stops[6], 0], 0)
+            self.assertGreater(distances[network.stops[6], 0], 2500*rr.UNIT)
+            _, (reverse, _, _) = rr.solve(network, snaps, [6], 250)
+            self.assertEqual(reverse[network.stops[5], 0], -1)
+            only, changes = rr._street_approaches(roads, coords, {"BG": np.array([1, 3])}, lengths, base)
+            self.assertIs(only, base)
+            self.assertEqual(len(changes["BG"][0]), 0)
+            with self.assertRaisesRegex(ValueError, "road lengths"):
+                rr._street_approaches(roads, coords, groups, lengths+1, base)
+
         def test_nested_limits_exhaustive(self):
             # All 64 simple directed graphs on three vertices, including
             # disconnected components, cycles with zero cost and ties. Two
@@ -394,6 +425,16 @@ def district(folder, pin):
             coords = [p[2:] for p in origins] + [catalog[j][5] for _, j in homes]
             length, snaps = rr.connect(roads, coords, batch=75001)
             _exhaustive_approaches(self, roads, coords, snaps)
+            joined, tested = rr._street_approaches(roads, coords, {"BG": np.arange(len(origins))}, length, snaps)
+            indices, added = tested["BG"]
+            flags = roads["flags"].copy()
+            flags[roads["classes"] == graph.LOCAL.index("service")] &= graph.BOTH
+            self.assertGreater(len(added), 0)
+            self.assertTrue(np.all(indices < len(origins)))
+            alternate = rr.Snaps(joined.segment[added], joined.along[added], joined.gap[added])
+            _exhaustive_approaches(self, dict(roads, flags=flags), [coords[i] for i in indices], alternate)
+            LOG.events.append(dict(step="Independent bearings to non-service streets", expected=len(indices),
+                                   observed=int(np.count_nonzero(alternate.segment >= 0)), source_sha256=DC_PIN))
             net = rr.compact(roads, length, snaps)
             raw, vertices = _directed_edges(roads, length, snaps)
             _, partition = connected_components(raw, directed=False)
@@ -476,6 +517,89 @@ def border(folder, pin, atlas, atlas_pin):
     import us_road_routes as rr
 
     class BorderTests(unittest.TestCase):
+        def _measurements(self, pairs, coords, sites, start, gaps, cap, checked):
+            matrix = np.array(pairs, dtype="f8")
+            self.assertEqual(matrix.shape, (len(coords), 4))
+            for k in (0, 2):
+                present = np.isfinite(matrix[:, k])
+                np.testing.assert_array_equal(present, np.isfinite(matrix[:, k+1]))
+                chosen = matrix[present, k].astype("i8")
+                metres = matrix[present, k+1]
+                self.assertTrue(np.all(start[present] <= cap*1000))
+                self.assertTrue(np.all(gaps[chosen] <= cap*1000))
+                # Connector millimetres round up, totals round to nearest metre.
+                self.assertTrue(np.all(metres*1000+502 >= start[present]+gaps[chosen]))
+                y, x = coords[present].T
+                v, u = sites[chosen].T
+                hav = np.sin((v-y)/2)**2 + np.cos(v)*np.cos(y)*np.sin((u-x)/2)**2
+                direct = 2*rr.net.EARTH_METRES*np.arcsin(np.sqrt(hav))
+                self.assertTrue(np.all(metres >= np.rint(direct)), k)
+                checked["known"] += len(metres)
+                checked["missing"] += len(coords)-len(metres)
+            distances = np.nan_to_num(matrix[:, 1::2], nan=np.inf)
+            self.assertTrue(np.all(distances[:, 0] <= distances[:, 1]))
+            return distances
+
+        def _check_shapes(self, block, points, pairs, catalog, start, gaps):
+            shapes = rr.net._unpack(block["examples"])
+            self.assertTrue(shapes)
+            count = len(shapes)
+            for i, p in enumerate(points):
+                if p[0] not in shapes:
+                    continue
+                shape = shapes.pop(p[0])
+                marker, total = pairs[i][:2]
+                self.assertIsNotNone(marker)
+                self.assertAlmostEqual(total, shape["road_m"]+(start[i]+gaps[marker])/1000, delta=1.002)
+                parts = shape["by_class_m"]
+                self.assertAlmostEqual(shape["road_m"], sum(parts.values()), delta=(len(parts)+1)/2)
+                self.assertTrue(all(0 <= int(k) < len(graph.KINDS) for k in parts))
+                line = shape["line"]
+                self.assertGreaterEqual(len(line), 1)
+                # Endpoints round to 1e-5 degrees for display.
+                for a, b, mm in ((p[2:], line[0], start[i]), (catalog[marker][5], line[-1], gaps[marker])):
+                    self.assertAlmostEqual(site._distance(a, b), mm/1000, delta=.80)
+            self.assertFalse(shapes)
+            return count
+
+        def test_national_distances_and_shapes(self):
+            # Check distances to the IDs actually returned, not just to the
+            # closest direct marker. Missing values stay out of the denominator.
+            data = rr.model._read(atlas, atlas_pin)
+            self.assertEqual(pin, data["meta"]["provenance"]["roads"]["graph_sha256"])
+            catalog = rr.net._unpack(data["catalog"])
+            sites = np.radians([r[5] or (np.nan, np.nan) for r in catalog])
+            links = data["roads"]["connections"]
+            building = rr.net._unpack(links["markers"])
+            gaps = np.array([r[0] if r else np.inf for r in building])
+            for level in rr.lab.LEVELS:
+                points = rr.net._unpack(data["access"][level]["points"])
+                coords = np.radians([p[2:] for p in points])
+                near = rr.net._unpack(links[level])
+                indices, streets = rr.model._street_links(near, links["streets"][level])
+                limits = [np.array([r[0] if r else np.inf for r in rows]) for rows in (near, streets)]
+                subset = {}
+                checked = Counter()
+                for role in rr.model.ROLES:
+                    block = data["roads"][role][level]
+                    for cap in rr.model.CAPS:
+                        variants = rr.model._variants(block, cap, indices)
+                        for entry, pairs, start in zip(rr.model.ENTRIES, variants, limits, strict=True):
+                            distances = self._measurements(pairs, coords, sites, start, gaps, cap, checked)
+                            if role in ("ov_funeral", "ov_explicit"):
+                                subset[cap, entry] = distances
+                            if role in ("ov_extended", "ov_cremation"):
+                                self.assertTrue(np.all(distances <= subset.pop((cap, entry))))
+                            if cap == 1000:
+                                source = block if entry == "nearest" else block["streets"]
+                                checked["examples"] += self._check_shapes(source, points, pairs, catalog, start, gaps)
+                self.assertFalse(subset)
+                slots = len(points)*len(rr.model.ROLES)*len(rr.model.ENTRIES)*len(rr.model.CAPS)*2
+                LOG.events.append(dict(step=f"National road choices and backups, {level}", expected=slots,
+                                       observed=checked["known"]+checked["missing"], counts=dict(checked),
+                                       graph_sha256=pin, atlas_sha256=atlas_pin))
+                self.assertEqual(checked["known"]+checked["missing"], slots)
+
         def test_national_border_without_contraction(self):
             index = graph.manifest(folder, pin)
             data = rr.model._read(atlas, atlas_pin)
@@ -495,50 +619,72 @@ def border(folder, pin, atlas, atlas_pin):
             nearby = [j for j, row in enumerate(catalog) if row[5] and south <= row[5][0] <= north
                       and west <= row[5][1] <= east]
             targets, pairs = {}, {}
+            links = data["roads"]["connections"]
+            nearest = rr.net._unpack(links["BG"])
+            indices, streets = rr.model._street_links(nearest, links["streets"]["BG"])
+            self.assertEqual(sum(streets[i] != nearest[i] for i, _ in origins), 244)
             for role in rr.model.ROLES:
                 targets[role] = [j for j in nearby if rr.paths._eligible(catalog[j], role)]
                 for cap in rr.model.CAPS:
-                    choices = rr.model._pairs(data["roads"][role]["BG"], cap)
-                    pairs[role, cap] = [choices[i] for i, p in origins]
+                    variants = rr.model._variants(data["roads"][role]["BG"], cap, indices)
+                    for entry, choices in zip(rr.model.ENTRIES, variants, strict=True):
+                        pairs[entry, role, cap] = [choices[i] for i, _ in origins]
             selected = sorted(set().union(*targets.values()))
             positions = {j: i+len(origins) for i, j in enumerate(selected)}
             coords = [p[2:] for _, p in origins]+[catalog[j][5] for j in selected]
             box = (south-.01, north+.01, west-.02, east+.02)
             groups = [_border_parts(group, box) for group in graph._shards(folder, index)]
             roads = {k: np.concatenate([g[k] for g in groups]) for k in groups[0]}
-            lengths, snaps = rr.connect(roads, coords, batch=200_000)
+            lengths, original = rr.connect(roads, coords, batch=200_000)
+            # Independently locate *all* origins a second time, without using the
+            # service-only subset optimization or moving any destination.
+            mask = np.where(roads["classes"] == graph.LOCAL.index("service"), graph.BOTH, 7)
+            _, alternate = rr.connect(dict(roads, flags=roads["flags"] & mask), coords[:len(origins)], batch=300_000)
+            snaps = rr.Snaps(*(np.concatenate((getattr(original, key), getattr(alternate, key)))
+                               for key in ("segment", "along", "gap")))
+            ends = np.cumsum(roads["sizes"], dtype="i8")
             raw, vertices = _directed_edges(roads, lengths, snaps)
             limit = 10*rr.net.MILE_METRES
             counts = Counter()
-            for i, (_, p) in enumerate(origins):
-                self.assertIsNotNone(vertices[i])
-                distances = dijkstra(raw, directed=True, indices=vertices[i], limit=(limit+1)*rr.UNIT)
-                for (role, cap), published in pairs.items():
-                    routes = []
-                    if snaps.gap[i] <= cap*rr.UNIT:
-                        for j in targets[role]:
-                            q = positions[j]
-                            if snaps.gap[q] > cap*rr.UNIT or not np.isfinite(distances[vertices[q]]):
-                                continue
-                            cost = int(snaps.gap[i]+distances[vertices[q]]+snaps.gap[q])
-                            metres = (cost+rr.UNIT//2)//rr.UNIT
-                            if metres <= limit:
-                                routes.append((cost, catalog[j][0], j, metres))
-                    expected = [(j, m) for _, _, j, m in sorted(routes)[:2]]
-                    row = published[i]
-                    observed = [(row[k], row[k+1]) for k in (0, 2) if row[k] is not None and row[k+1] <= limit]
-                    self.assertEqual(observed, expected, (p[0], role, cap))
-                    counts[role, cap] += 1
-                    if expected and catalog[expected[0][0]][2] != "DC":
-                        counts["outside", role, cap] += 1
-            for role, cap in pairs:
-                self.assertEqual(counts[role, cap], len(origins))
-                LOG.events.append(dict(step=f"National DC trips within ten miles, {role} at {cap} m",
-                                       expected=len(origins), observed=counts[role, cap],
-                                       first_outside_dc=counts["outside", role, cap],
+
+            def options(at, distances, role, cap):
+                routes = []
+                if snaps.gap[at] <= cap*rr.UNIT:
+                    for j in targets[role]:
+                        q = positions[j]
+                        if snaps.gap[q] > cap*rr.UNIT or not np.isfinite(distances[vertices[q]]):
+                            continue
+                        cost = int(snaps.gap[at]+distances[vertices[q]]+snaps.gap[q])
+                        metres = (cost+rr.UNIT//2)//rr.UNIT
+                        if metres <= limit:
+                            routes.append((cost, catalog[j][0], j, metres))
+                return [(j, m) for _, _, j, m in sorted(routes)[:2]]
+
+            for entry, offset, approaches in zip(rr.model.ENTRIES, (0, len(coords)), (nearest, streets), strict=True):
+                for i, (source_row, p) in enumerate(origins):
+                    at = i+offset
+                    self.assertIsNotNone(vertices[at])
+                    part = np.searchsorted(ends, snaps.segment[at], side="right")
+                    self.assertEqual(approaches[source_row][:4], [(snaps.gap[at]+999)//1000, roads["ways"][part],
+                                                                 roads["classes"][part], roads["flags"][part] & 3])
+                    distances = dijkstra(raw, directed=True, indices=vertices[at], limit=(limit+1)*rr.UNIT)
+                    for role in rr.model.ROLES:
+                        for cap in rr.model.CAPS:
+                            expected = options(at, distances, role, cap)
+                            row = pairs[entry, role, cap][i]
+                            observed = [(row[k], row[k+1]) for k in (0, 2) if row[k] is not None and row[k+1] <= limit]
+                            self.assertEqual(observed, expected, (p[0], entry, role, cap))
+                            counts[entry, role, cap] += 1
+                            if expected and catalog[expected[0][0]][2] != "DC":
+                                counts["outside", entry, role, cap] += 1
+            for entry, role, cap in pairs:
+                self.assertEqual(counts[entry, role, cap], len(origins))
+                LOG.events.append(dict(step=f"National DC trips within ten miles, {entry}, {role} at {cap} m",
+                                       expected=len(origins), observed=counts[entry, role, cap],
+                                       first_outside_dc=counts["outside", entry, role, cap],
                                        candidates=len(targets[role]), segments=len(roads["refs"])-len(roads["ways"]),
                                        graph_sha256=pin, atlas_sha256=atlas_pin))
-            self.assertGreater(counts["outside", "ov_funeral", 1000], 0)
+            self.assertEqual(counts["outside", "nearest", "ov_funeral", 1000], 28)
 
     return unittest.defaultTestLoader.loadTestsFromTestCase(BorderTests)
 

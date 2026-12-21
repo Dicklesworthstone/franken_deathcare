@@ -14,13 +14,25 @@ from us_roads import net, site
 from test_us_paths import previous, payroll, winter, LOG
 
 
+def _nearest_digest(blocks):
+    """Compare both ranks and both caps with a solve before inserting alternate entry vertices."""
+    outcomes = {role: {level: [blocks[role][level][k] for k in ("nearest", "tight")]
+                       for level in roads.lab.LEVELS} for role in roads.ROLES}
+    # Extra split points can renumber weak components. The segment choices,
+    # connector lengths, directions and classes themselves must be identical.
+    for key in ("markers", *roads.lab.LEVELS):
+        rows = net._unpack(blocks["connections"][key])
+        outcomes[key] = site.digest(site.encoded([r[:4] if r else None for r in rows]))
+    return site.digest(site.encoded(outcomes))
+
+
 class RoadTests(unittest.TestCase):
     def test_selection_and_distance_boundary(self):
         rule = roads.Rule(miles=10)
         self.assertAlmostEqual(rule.metres, 16093.44)
         for bad in ({"miles": float("nan")}, {"miles": float("inf")}, {"miles": 0}, {"miles": -1},
                     {"miles": 500.01}, {"miles": True}, {"cap": 249}, {"cap": 1000.0}, {"level": "block"},
-                    {"role": "ov_cluster"}, {"role": "home"}, {"year": 2026}):
+                    {"role": "ov_cluster"}, {"role": "home"}, {"year": 2026}, {"entry": "best"}):
             with self.assertRaises(ValueError):
                 roads.Rule(**bad)
         self.assertTrue(roads._attachable([250000], 250))
@@ -113,6 +125,31 @@ class RoadTests(unittest.TestCase):
         self.assertEqual(roads._detour(road, 0, link, remote, 1000), "detour_other")
         self.assertEqual(roads._detour(road, 0, link, split, 250), "detour_separate")
 
+    def test_inventory_transitions(self):
+        points = [[f"0900100000{i}1", 2**i] for i in range(8)]
+        bridge = {p[0]: "09110" if i < 4 else "09120" for i, p in enumerate(points)}
+        bridge[points[-1][0]] = "09190"
+        one, two, far, gap = [0, 100, None, None], [1, 80, 0, 90], [2, 101, None, None], [None]*4
+        a = [one, one, gap, one, far, far, one, two]
+        b = [gap, one, one, two, far, one, far, gap]
+        direct = [[0, n] for n in (90, 80, 90, 50, 80, 101, 30, 40)]
+        other = [[2, n] for n in (70, 80, 90, 70, 101, 80, 101, 40)]
+        origins = roads.Origins(points, [], direct, {}, bridge, [])
+        selection = {"09110", "09120"}
+        result = roads._compare(origins, selection, a, b, other, 100, 0)
+        self.assertEqual(result["totals"], dict(
+            neither=16, left_only=65, right_only=36, both=10, direct_neither=0,
+            direct_left_only=80, direct_right_only=32, direct_both=15, left_only_missing_right=1,
+            right_only_missing_left=4, same_first=2, same_sole=2, lost_both=2, lost_left_only=73,
+            lost_right_only=36))
+        self.assertEqual(result["top_disagreements"], ["09120", "09110"])
+        self.assertEqual(result["direct_to_road"]["both"], dict(neither=0, left_only=1, right_only=4, both=10))
+        self.assertEqual(result["counties"]["09120"]["left_only"], 64)
+        with self.assertRaisesRegex(ValueError, "outside direct"):
+            roads._compare(origins, selection, a, b, [[2, 110]]*8, 100, 0)
+        with self.assertRaises(ValueError):
+            roads._compare(origins, selection, a, b[:-1], other, 100, 0)
+
     def test_validate_links_and_stricter_choices(self):
         nearby = [2000, 9, 0, 2, 5]
         far = [250001, 201, 0, 1, 5]
@@ -136,6 +173,7 @@ class RoadTests(unittest.TestCase):
         verify(base, tight)
         verify(base, [1, 680, None, None])
         for bad in ([2, 710, None, None], [1, 680, 1, 850], [1, 680, 3, 710], [1, 680, 2, 679],
+                    [True, 680, 2, 1000], [1, 680, 2.0, 1000],
                     [None, 200, None, None], [None, None, 1, 680], [1, 680, 4, 700], [1, 680, 0, 900],
                     [1, 680, 5, 700], [1, 679, None, None]):
             with self.assertRaises(ValueError):
@@ -150,6 +188,86 @@ class RoadTests(unittest.TestCase):
     def test_radius_distribution(self):
         hist = Counter({0: 10, 71: 40, 500: 40, 1403: 10})
         self.assertEqual(roads._histogram(hist), dict(p50_m=71, p90_m=500, p99_m=1403, mean_m=368.7))
+
+    def test_street_indices_and_caps(self):
+        street = [5000, 20, 0, 3, 0]
+        service = [3000, 10, 6, 3, 1]
+        baseline = [service, street, None, service]
+        indices, alternate = roads._street_links(baseline, net._pack([[0, street], [3, None]]))
+        self.assertEqual(indices, [0, 3])
+        self.assertEqual(alternate, [street, street, None, None])
+        self.assertIs(baseline[0], service)
+        for bad in ([], [[3, street], [0, street]], [[0, street], [0, None]], [[0, service], [3, None]],
+                    [[0, [2999, 7, 0, 3, 8]], [3, None]], [[0, street], [3, None], [3, None]]):
+            with self.assertRaises(ValueError):
+                roads._street_links(baseline, net._pack(bad))
+        a, b, empty = [1, 30, 2, 50], [2, 31, None, None], [None]*4
+        block = dict(nearest=net._pack([a, b, empty, a]), tight=net._pack([[1, *empty]]),
+                     streets=dict(nearest=net._pack([b, empty]), tight=net._pack([[0, *empty]])))
+        self.assertEqual(roads._variants(block, 1000, indices), ([a, b, empty, a], [b, b, empty, empty]))
+        self.assertEqual(roads._variants(block, 250, indices), ([a, empty, empty, a], [empty]*4))
+        with self.assertRaises(ValueError):
+            roads._variants(block, 250, [0])
+
+    def test_eight_screen_sensitivity(self):
+        from itertools import product
+        # At fixed inventory and entry there are three possible states. A
+        # shorter connector allowance cannot create an extra trip in range.
+        cases = list(product(range(3), repeat=4))
+        near, far, gap = [0, 100], [1, 101], [None, None]
+        choices = []
+        for left, right in ((0, 1), (2, 3)):
+            for need in (1, 2):
+                for column in (left, right):
+                    choices.append([near if row[column] >= need else far for row in cases])
+        points = [[f"36001{i:07d}", 1] for i in range(len(cases))]
+        origins = roads.Origins(points, [], [near]*len(cases), {}, {}, [])
+        roles = ("cemetery", "usgs_cemetery")
+
+        def cross(rows, other):
+            return roads._eight_tests(origins, {"36001": {"residents": len(cases)}}, rows, other, roles, 100)
+
+        report = cross(choices, origins.direct)
+        self.assertEqual(report["residents_by_tests_passed"], [1, 4, 10, 16, 19, 16, 10, 4, 1])
+        self.assertEqual(report["totals"], dict(none_gap=0, none_distance=1, all=1, some=79,
+                                                by_inventory=72, by_entry=72, by_cap=65))
+        self.assertEqual(report["totals"], report["counties"]["36001"])
+        self.assertEqual([s["within"] for s in report["scenarios"]], [54, 54, 27, 27]*2)
+        self.assertEqual(report["scenarios"][6], dict(role=roles[1], entry="nearest", cap=250, within=27))
+        choices[6][0] = gap
+        self.assertEqual(cross(choices, origins.direct)["totals"]["none_gap"], 0)
+        choices[4][0] = gap
+        self.assertEqual(cross(choices, origins.direct)["totals"]["none_gap"], 1)
+        self.assertEqual(cross(choices, [far, *origins.direct[1:]])["totals"]["none_gap"], 0)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            cross(choices[:-1], origins.direct)
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            cross(choices, [far]*len(cases))
+        choices[6][0] = near
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            cross(choices, origins.direct)
+
+    def test_street_gains_losses_and_switches(self):
+        points = [[f"3600100000{i}1", 2**i] for i in range(8)]
+        bridge = {points[-1][0]: "36003"}
+        one, two, far, gap = [0, 100, None, None], [1, 80, 0, 90], [2, 1800, None, None], [None]*4
+        a = [one, one, gap, one, far, far, one, two]
+        b = [gap, one, one, two, far, one, far, gap]
+        link = [0, 50, 0, 3, 1]
+        old = [link, link, [10, 70, 6, 3, 0], link, link, link, link, link]
+        new = [None]+[link]*7
+        origins = roads.Origins(points, old, [[0, 50]]*8, {1: 2}, bridge, [])
+        result = roads._entry_comparison(origins, {"36001": {"residents": 127}}, (old, new), (a, b),
+                                         roads.Rule(miles=1), 0)
+        self.assertEqual(result["totals"], dict(
+            neither=16, nearest_only=65, street_only=36, both=10, changed_within=8,
+            from_gap=4, to_gap=1, lost_both=2, lost_nearest_only=73, lost_street_only=36))
+        self.assertEqual(result["totals"], result["counties"]["36001"])
+        self.assertEqual(result["transitions"]["isolated"]["within"], 4)
+        self.assertEqual(result["transitions"]["within"]["detour"], 64)
+        self.assertEqual(result["transitions"]["within"]["no_origin"], 1)
+        with self.assertRaisesRegex(ValueError, "unbalanced street"):
+            roads._entry_comparison(origins, {"36001": {"residents": 200}}, (old, new), (a, b), roads.Rule(), None)
 
     def test_paired_approaches(self):
         points = [[f"0100100000{i}1", 1 << i] for i in range(6)]
@@ -212,6 +330,12 @@ def browser(folder, reports):
                                     ("changed_within", " who switch"), ("lost_origin", " lose coverage"),
                                     ("lost_destination", " lose it")):
                     yield name+" "+key, f"{s[key]:,}"+phrase in page.locator("#roadCompare").text_content(), True
+                entry = report["entry_comparison"]["totals"]
+                content = page.locator("#roadEntrySummary").text_content()
+                for key, phrase in (("both", " residents"), ("street_only", " gain coverage"),
+                                    ("nearest_only", " lose coverage"), ("changed_within", " who change"),
+                                    ("from_gap", " of them originally"), ("to_gap", " left without")):
+                    yield name+" entry "+key, f"{entry[key]:,}"+phrase in content, True
                 yield name+" first county", page.locator("#roadRanks tbody tr").first.locator("td").nth(1).inner_text(), (
                     f"{report['counties'][report['top_counties'][0]]['detour']:,}")
                 death = report["exposure"]["detour"]
@@ -222,7 +346,97 @@ def browser(folder, reports):
                 if page.input_value("#roadRole") != role:
                     change("Role", role)
                 yield from compare(role)
+            change("Role", "ov_funeral")
+            page.click("#roadStreetTest summary")
+            page.locator("#roadEntrySummary button", has_text="Map entry rules").click()
+            entry = reports["ov_funeral"]["entry_comparison"]["totals"]
+            yield "entry map", page.locator("#roadLegend b").all_text_contents(), [
+                f"{entry[k]:,}" for k in ("neither", "nearest_only", "street_only", "both")]
+            for caption, inside in (("gain", False), ("loss", True)):
+                page.locator("#roadEntrySummary button", has_text="Inspect a "+caption).click()
+                yield "entry "+caption, "Within limit" in page.inner_text("#roadDetail"), inside
+            page.click("#roadCenters")
+            change("Area", "DC")
+            yield from compare("district")
+            code = reports["district"]["origin"]["code"]
+            page.fill("#roadCode", code)
+            page.press("#roadCode", "Enter")
+            info = page.inner_text("#roadDetail")
+            yield "District direction", "Direction" in info and "11.364 m to service" in info, True
+            change("Entry", "no-service")
+            yield from compare("district street")
+            yield "same center after entry change", page.input_value("#roadCode"), code
+            info = page.inner_text("#roadDetail")
+            yield "District gain", "26.1 m to primary" in info and "Within limit" in info, True
+            yield "District new listing", page.locator("#roadDetail .rd-choice").nth(2).locator("button").get_attribute(
+                "title"), reports["district street"]["origin"]["road"]["id"]
+            change("Cap", 250)
+            yield from compare("district tight")
+            page.click("#roadStreetTest summary")
+            change("Cap", 1000)
+            change("Entry", "nearest")
+            change("Area", "US")
+            change("Role", "cemetery")
+            change("Miles", 1)
+            page.click("#roadPair summary")
+            page.select_option("#roadOther", "usgs_cemetery")
+            results = page.locator("#roadPairOutput tbody tr")
+            results.first.wait_for()
+            paired = reports["paired"]["comparison"]
+            amounts = paired["totals"]
+            for i, category in enumerate(roads.PAIR):
+                yield "paired "+category, results.nth(i).locator("td").all_text_contents()[1:], [
+                    f"{amounts[k]:,}" for k in ("direct_"+category, category)]
+            unknown = amounts["left_only_missing_right"]+amounts["right_only_missing_left"]
+            yield "paired unresolved", f"{unknown:,} of those" in page.inner_text("#roadPairOutput"), True
+            page.locator("#roadPairOutput button", has_text="Map inventories").click()
+            yield "paired map", page.locator("#roadLegend b").all_text_contents(), [
+                f"{amounts[k]:,}" for k in roads.PAIR]
+            for caption in ("OSM", "USGS"):
+                page.locator("#roadPairOutput button", has_text=caption).click()
+                yield "inspect "+caption+" only", "Cemetery · USGS · intact" in page.inner_text("#roadDetail"), True
+                yield "inspect "+caption+" outcome", ("Within limit" in page.inner_text("#roadDetail")), caption=="OSM"
+            grid = paired["eight_tests"]
+            page.locator("#roadPairOutput button", has_text="Map all eight tests").click()
+            yield "eight combinations", page.locator("#roadLegend b").all_text_contents(), [
+                f"{grid['totals'][k]:,}" for k in roads.CONSENSUS]
+            for name, text in (("by_inventory", " residents, entry"), ("by_entry", " and the approach"),
+                               ("by_cap", ". These groups")):
+                yield name+" sensitivity", f"{grid['totals'][name]:,}"+text in page.inner_text("#roadPairOutput"), True
+            page.fill("#roadCode", paired["origin"]["code"])
+            page.press("#roadCode", "Enter")
+            cells = page.locator("#roadTests tbody tr")
+            yield "eight test rows", cells.count(), 4
+            for n, ix in enumerate((0, 2, 1, 3)):
+                for column in range(2):
+                    case = grid["origin"][ix+4*column]
+                    cell = cells.nth(n).locator("td").nth(1+column)
+                    expected = "Unresolved" if case["road"] is None else "In" if case["within"] else "Out"
+                    yield f"entry cell {n} {column}", cell.inner_text().split(" · ")[0], expected
+            page.locator("#roadLegend button").nth(2).click()
+            hits = page.locator("#roadTests .rd-yes").count()
+            yield "partial coverage", 0 < hits < 8, True
+            page.locator("#roadLegend button").nth(3).click()
+            yield "in range under every combination", page.locator("#roadTests .rd-yes").count(), 8
+            page.set_viewport_size({"width": 320, "height": 824})
+            yield "paired mobile layout", page.locator("#roadLab").evaluate("d=>d.scrollWidth<=d.clientWidth"), True
+            page.set_viewport_size({"width": 1460, "height": 1180})
+            change("Entry", "no-service")
+            results.first.wait_for()
+            page.locator("#roadPairOutput button", has_text="Map inventories").click()
+            amounts = reports["paired street"]["comparison"]["totals"]
+            yield "paired map without service entrances", page.locator("#roadLegend b").all_text_contents(), [
+                f"{amounts[k]:,}" for k in roads.PAIR]
+            page.click("#roadPair summary")
+            page.locator("#roadLegend b").nth(5).wait_for()
+            yield "paired map closes", page.locator("#roadLegend b").count(), len(roads.CLASSES)
+            page.click("#roadPair summary")
+            change("Entry", "nearest")
             change("Role", roads.ROLES[0])
+            yield "clear ineligible comparison", page.input_value("#roadOther"), ""
+            yield "clear stale inventory", results.count(), 0
+            page.click("#roadPair summary")
+            change("Miles", 10)
             page.click("#roadExample")
             origin = reports["example"]["origin"]
             yield "road example", page.input_value("#roadCode"), origin["code"]
@@ -341,6 +555,28 @@ def replay(folder, chrome, pin=None):
             self.assertEqual(header["graph_source"]["sha256"], roads.graph.osm.PBF_SHA256)
             self.assertEqual(header["graph_sha256"], roads.graph.CAPTURE)
             self.assertEqual(header["stats"]["projected_metres"], 9273814366)
+            self.assertEqual(header["stats"]["vertices"], 36899128)
+            self.assertEqual(header["stats"]["directed_arcs"], 88049419)
+            self.assertEqual(header["stats"]["components_with_locations"], 11305)
+            links = data["roads"]["connections"]
+            self.assertEqual(_nearest_digest(data["roads"]),
+                             "7d894d05c78fd280324a9ee0ffc9b1d9b3f2ebca6141b9e42364a9f2a562e570")
+            self.assertEqual(header["stats"]["service_origins"], {"BG": 38829, "TR": 14389})
+            self.assertEqual(header["files"]["connections"],
+                             "03d65caad2d2a90fe6f1282cbbc05dfc49ef29de476dc1463fef1d26c3b2fe15")
+            self.assertEqual(max(net._unpack(links["sizes"])), 35177219)
+            inventory = net._unpack(links["markers"])
+            self.assertEqual(len(inventory), 440011)
+            self.assertEqual([sum(r is not None and r[0] <= cap for r in inventory)
+                              for cap in (1000000, 250000)], [412029, 384660])
+            for level, expected in (("BG", [(1671, 1839680), (21832, 27538920)]),
+                                    ("TR", [(843, 2374095), (8882, 31008078)])):
+                centers = net._unpack(data["access"][level]["points"])
+                attachments = net._unpack(links[level])
+                for cap, counts in zip((1000000, 250000), expected, strict=True):
+                    missing = [p[1] for p, link in zip(centers, attachments, strict=True)
+                               if link is None or link[0] > cap]
+                    self.assertEqual((len(missing), sum(missing)), counts)
             self.assertEqual(header["policy"], roads.graph.POLICY)
             self.assertIn("routing", data["meta"]["provenance"]["uses"]["roads"])
             self.assertIn("roads", data)
@@ -356,6 +592,9 @@ def replay(folder, chrome, pin=None):
                 roads._verify_attachments(header, dict(data["roads"], ov_funeral=data["roads"]["ov_extended"]))
             with self.assertRaisesRegex(ValueError, "unknown area"):
                 roads.analyze(data, roads.Rule(area="00000"))
+            for role in ("ov_funeral", "cemetery", "ov_explicit", "unknown"):
+                with self.assertRaisesRegex(ValueError, "same service"):
+                    roads.analyze(data, roads.Rule(), compare_role=role)
             with self.assertRaisesRegex(ValueError, "ineligible removal"):
                 roads.analyze(data, roads.Rule(), "nsd:6648784")
             with self.assertRaisesRegex(ValueError, "unknown area or origin"):
@@ -392,6 +631,30 @@ def replay(folder, chrome, pin=None):
                 self.assertEqual(caps["totals"][f"within_{report['settings']['cap']}"], totals["within"])
                 for k, v in caps["totals"].items():
                     self.assertEqual(v, sum(row[k] for row in caps["counties"].values()))
+                test = report["entry_comparison"]
+                entries = test["totals"]
+                for k, v in entries.items():
+                    self.assertEqual(v, sum(row[k] for row in test["counties"].values()))
+                nearest = report["settings"]["entry"] == "nearest"
+                side = "nearest_only" if nearest else "street_only"
+                self.assertEqual(entries["both"]+entries[side], totals["within"])
+                self.assertEqual(entries["lost_both"]+entries["lost_"+side], totals["lost"])
+                for k, counts in test["transitions"].items():
+                    value = sum(counts.values()) if nearest else sum(r[k] for r in test["transitions"].values())
+                    self.assertEqual(value, totals[k])
+                if report["comparison"] is not None:
+                    grid = report["comparison"]["eight_tests"]
+                    hist, counts = grid["residents_by_tests_passed"], grid["totals"]
+                    self.assertEqual(sum(hist), totals["residents"])
+                    self.assertEqual([hist[0], sum(hist[1:8]), hist[8]],
+                                     [counts["none_gap"]+counts["none_distance"], counts["some"], counts["all"]])
+                    self.assertEqual(len(grid["scenarios"]), 8)
+                    for name, n in counts.items():
+                        self.assertEqual(n, sum(c[name] for c in grid["counties"].values()))
+                        if name.startswith("by_"):
+                            self.assertLessEqual(n, counts["some"])
+                    for i in (0, 1, 4, 5):
+                        self.assertLessEqual(grid["scenarios"][i+2]["within"], grid["scenarios"][i]["within"])
                 for deaths in report["exposure"].values():
                     self.assertLessEqual(deaths["lower"], deaths["proportional"])
                     self.assertLessEqual(deaths["proportional"], deaths["upper"])
@@ -399,9 +662,25 @@ def replay(folder, chrome, pin=None):
                 self.assertEqual(curve, sorted(curve))
                 return report
 
+            # Direct, road, detour, nearby gap, sole road option, stricter road, example count.
+            expected = {
+                "ov_funeral": (321598241, 302705700, 8980322, 9912219, 21740862, 284255116, 51),
+                "ov_extended": (325384444, 308352823, 6907435, 10124186, 13044114, 288628222, 51),
+                "funeral_home": (270613384, 240580707, 22085991, 7946686, 50017047, 230640485, 51),
+                "ov_explicit": (150462449, 124285251, 21335919, 4841279, 53045123, 122415083, 49),
+                "ov_cremation": (169354680, 140728056, 23220367, 5406257, 56418473, 138380752, 50),
+                "crematorium": (77966149, 49377365, 26471471, 2117313, 37619690, 48633059, 43),
+                "cemetery": (330645476, 317886940, 2082114, 10676422, 6840343, 294127141, 51),
+                "usgs_cemetery": (330833547, 318281158, 1819624, 10732765, 5003332, 294492120, 51),
+                "ov_cemetery": (149839478, 114801403, 30823896, 4214179, 62880223, 112577155, 49),
+            }
+            self.assertEqual(set(expected), set(roads.ROLES))
             for role in roads.ROLES:
                 report = cli(role, role)
                 totals = report["totals"]
+                observed = tuple(totals[k] for k in ("direct", "within", "detour", "uncertain_inside", "exposed"))
+                self.assertEqual((*observed, report["approach_comparison"]["totals"]["within_250"],
+                                  len(report["examples"])), expected[role], role)
                 self.assertEqual(totals["residents"], 331449281)
                 self.assertEqual(totals["centers"], 238437)
                 self.assertEqual(len(report["counties"]), 3144)
@@ -412,6 +691,32 @@ def replay(folder, chrome, pin=None):
                 self.assertGreaterEqual(header["stats"]["attached"][role]["1000"],
                                         header["stats"]["attached"][role]["250"])
             default = cases["ov_funeral"]
+            self.assertEqual([default["totals"][k] for k in roads.CLASSES],
+                             [302705700, 8980322, 8527969, 1839680, 8997642, 397968])
+            self.assertEqual([default["totals"][k] for k in roads.DETOURS],
+                             [5929780, 1291881, 0, 534323, 1224338])
+            self.assertEqual(default["totals"]["uncertain_inside"], 9912219)
+            self.assertEqual(default["totals"]["exposed"]-default["totals"]["exposed_both"], 11094979)
+            self.assertEqual(default["totals"]["changed"], 56335155)
+            self.assertEqual(default["approach_comparison"]["totals"],
+                             dict(within_1000=302705700, within_250=284255116, lost_origin=18414486,
+                                  lost_destination=36098, changed=109676, changed_within=58152))
+            district = ["--area", "DC", "--origin", "110010056022"]
+            dc = cli("district", *district)
+            street = cli("district street", *district, "--entry", "no-service")
+            self.assertEqual(dc["entry_comparison"], street["entry_comparison"])
+            self.assertEqual(dc["entry_comparison"]["totals"], dict(
+                both=670859, nearest_only=0, street_only=15915, neither=2771, from_gap=15915, to_gap=0,
+                changed_within=12291, lost_nearest_only=0, lost_street_only=0, lost_both=0))
+            self.assertEqual(dc["origin"]["status"], "direction")
+            self.assertIsNone(dc["origin"]["road"])
+            self.assertEqual(street["origin"]["status"], "within")
+            self.assertEqual(street["origin"]["road"]["metres"], 4149)
+            for k in ("approach", "status", "road", "backup"):
+                self.assertEqual(dc["origin"]["other_entry"][k], street["origin"][k])
+                self.assertEqual(street["origin"]["other_entry"][k], dc["origin"][k])
+            change = cli("district tight", *district, "--entry", "no-service", "--cap", "250")
+            self.assertEqual(change["entry_comparison"]["totals"]["street_only"], 13736)
             tight = cli("tight", "--cap", "250")
             self.assertEqual(tight["approach_comparison"], default["approach_comparison"])
             self.assertEqual(tight["totals"]["direct"], default["totals"]["direct"])
@@ -422,16 +727,33 @@ def replay(folder, chrome, pin=None):
             self.assertGreater(default["totals"]["changed_within"], 0)
             self.assertGreater(default["totals"]["exposed"], 0)
             selected = default["examples"][0]
+            self.assertEqual(selected, "350539781001")
             example = cli("example", "--origin", selected)["origin"]
             self.assertEqual(example["code"], selected)
             self.assertGreater(len(example["example"]["line"]), 1)
             self.assertGreater(example["extra_m"], 0)
+            self.assertEqual((example["direct"]["metres"], example["road"]["metres"]), (8626, 89485))
+            self.assertEqual(example["detour_evidence"], "detour_same")
+            self.assertIsNone(example["trip_250"])
             self.assertGreaterEqual(example["destinations_ignoring_directions"], 1)
             self.assertAlmostEqual(example["road"]["metres"], example["example"]["road_m"]+
                                    example["approach"]["metres"]+example["road"]["approach"]["metres"], delta=1.002)
             first = default["top_losses"][0]
-            loss = cli("loss", "--remove", first["id"])
+            self.assertEqual(first["id"], "ov:0b0db69b-b8e5-4577-b8e0-d7ba8cc13e8d")
+            loss = cli("loss", "--remove", first["id"], "--compare-role", "ov_extended", "--origin", selected)
             self.assertEqual(loss["totals"]["lost"], first["lost"])
+            self.assertEqual([loss["totals"][k] for k in ("lost", "lost_both", "lost_road_only", "lost_direct_only")],
+                             [153959, 27160, 126799, 42472])
+            extended = loss["comparison"]
+            self.assertTrue(extended["removal_applies_right"])
+            self.assertEqual(extended["origin"]["code"], selected)
+            self.assertEqual(extended["totals"]["left_only"], 0)
+            self.assertEqual(extended["totals"]["both"]+extended["totals"]["right_only"],
+                             cases["ov_extended"]["totals"]["within"])
+            wider = cli("wider", "ov_extended", "--remove", first["id"], "--origin", selected)
+            self.assertEqual(extended["origin"]["after"], wider["origin"]["after"])
+            self.assertEqual(extended["totals"]["lost_both"]+extended["totals"]["lost_right_only"],
+                             wider["totals"]["lost"])
             self.assertEqual(loss["totals"]["affected"], first["assigned"])
             self.assertEqual(loss["totals"]["retained"]+first["lost"], first["within"])
             replacement = cli("switch", "--origin", selected, "--remove", example["road"]["id"])["origin"]
@@ -448,6 +770,35 @@ def replay(folder, chrome, pin=None):
             tracts = cli("tracts", "--level", "TR")
             self.assertEqual(tracts["totals"]["centers"], 83848)
             self.assertEqual(tracts["totals"]["residents"], 331449281)
+            paired = cli("paired", "cemetery", "--miles", "1", "--compare-role", "usgs_cemetery",
+                         "--origin", "110010056022")["comparison"]
+            alternate = cli("paired street", "cemetery", "--miles", "1", "--compare-role", "usgs_cemetery",
+                            "--entry", "no-service", "--origin", "110010056022")["comparison"]
+            self.assertEqual(paired["eight_tests"], alternate["eight_tests"])
+            self.assertEqual(paired["eight_tests"]["origin"][0]["road"], cases["paired"]["origin"]["road"])
+            self.assertEqual(paired["eight_tests"]["origin"][5]["road"], alternate["origin"]["road"])
+            self.assertEqual([paired["totals"]["direct_"+k] for k in roads.PAIR],
+                             [alternate["totals"]["direct_"+k] for k in roads.PAIR])
+            reverse = cli("reverse", "usgs_cemetery", "--miles", "1", "--compare-role", "cemetery")["comparison"]
+            for field in ("totals", "counties", "residents_by_tests_passed"):
+                self.assertEqual(paired["eight_tests"][field], reverse["eight_tests"][field])
+            grid = paired["eight_tests"]["scenarios"]
+            self.assertEqual(grid[4:]+grid[:4], reverse["eight_tests"]["scenarios"])
+            self.assertEqual([paired["totals"]["direct_"+k] for k in roads.PAIR],
+                             [182293512, 15421530, 18865352, 114868887])
+            self.assertEqual([paired["totals"][k] for k in roads.PAIR], [260429843, 9333751, 13085964, 48599723])
+            self.assertEqual([paired["direct_to_road"]["both"][k] for k in roads.PAIR],
+                             [57055304, 3741866, 5471994, 48599723])
+            self.assertEqual(paired["top_disagreements"][:3], ["06037", "36081", "04013"])
+            self.assertEqual(paired["top_disagreements"], reverse["top_disagreements"])
+            mirror = dict(zip(roads.PAIR, ("neither", "right_only", "left_only", "both"), strict=True))
+            for first_test, counts in paired["direct_to_road"].items():
+                for second_test, value in counts.items():
+                    self.assertEqual(value, reverse["direct_to_road"][mirror[first_test]][mirror[second_test]])
+            for county, values in paired["counties"].items():
+                flip = reverse["counties"][county]
+                self.assertEqual(values["left_only"], flip["right_only"])
+                self.assertEqual(values["left_only_missing_right"], flip["right_only_missing_left"])
             if chrome:
                 for step, observed, expected in browser(folder, cases):
                     LOG.events.append(dict(step="Chrome roads "+step, observed=observed, expected=expected))

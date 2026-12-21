@@ -14,9 +14,12 @@ import us_road_graph as graph
 from us_paths import demo, lab, net, require, site
 
 ROLES = ("ov_funeral", "ov_extended", "funeral_home", *paths.ENDS)
+FAMILIES = (ROLES[:3], ROLES[3:6], ROLES[6:])
 CAPS = (1000, 250)
-METHOD = dict(schema=1, roles=list(ROLES), connectors_m=list(CAPS), direction="center to marker",
+ENTRIES = ("nearest", "no-service")
+METHOD = dict(schema=2, roles=list(ROLES), connectors_m=list(CAPS), direction="center to marker",
               sphere_metres=net.EARTH_METRES, connector="nearest eligible arc, then way ID then segment order",
+              entry_test="Exclude service roads at the center only. Keep destination attachments and through travel.",
               route="two distinct observation IDs, shortest distance including both approaches, then ID",
               precision="micrometre costs on minor arcs, rounded to metres for reporting and inclusive limits",
               limitations="Static map screen. Approaches can cross barriers. Missing connections stay unresolved. "
@@ -48,6 +51,26 @@ def _pairs(group, cap):
     return rows
 
 
+def _street_links(original, packed):
+    """Only a center originally closest to a service road can move under this test."""
+    service = graph.LOCAL.index("service")
+    expected = [i for i, row in enumerate(original) if row is not None and row[2] == service]
+    rows = original.copy()
+    for i, (position, link) in zip(expected, net._unpack(packed), strict=True):
+        require(type(position) is int and position == i and
+                (link is None or (link[2] != service and link[0] >= original[i][0])), "invalid alternate approach")
+        rows[i] = link
+    return expected, rows
+
+
+def _variants(block, cap, indices):
+    nearest = _pairs(block, cap)
+    streets = nearest.copy()
+    for i, row in zip(indices, _pairs(block["streets"], cap), strict=True):
+        streets[i] = row
+    return nearest, streets
+
+
 def _straight(data, level, role):
     block = data["roads"][role][level]["direct"] if role == "ov_explicit" else data["access"][level][role]
     return net._unpack(block)
@@ -65,9 +88,11 @@ class Rule:
     miles: float = 10
     cap: int = CAPS[0]
     year: int = 2025
+    entry: str = ENTRIES[0]
 
     def __post_init__(self):
         require(self.role in ROLES and self.level in lab.LEVELS, "unknown inventory or resolution")
+        require(self.entry in ENTRIES, "invalid center entry")
         require(type(self.cap) is int and self.cap in CAPS and type(self.year) is int and self.year in demo.YEARS,
                 "invalid connector or year")
         require(type(self.miles) in (float, int) and 0 < self.miles <= 500, "invalid distance")
@@ -265,13 +290,153 @@ def _sensitivity(origins, wide, tight, counties, limit):
     return dict(totals=result, counties=areas)
 
 
-def analyze(data, rule, remove=None, origin=None):
+def _entry_comparison(origins, counties, approaches, choices, rule, excluded):
+    """Keep the center, inventory, cap and destination approaches fixed. Report both directions."""
+    keys = ("neither", "nearest_only", "street_only", "both", "changed_within", "from_gap", "to_gap",
+            "lost_both", "lost_nearest_only", "lost_street_only")
+    areas = {k: dict.fromkeys(keys, 0) for k in counties}
+    transitions = {k: dict.fromkeys(CLASSES, 0) for k in CLASSES}
+    limit = rule.metres
+    rows = zip(origins.points, origins.direct, *approaches, *choices, strict=True)
+    for point, direct, a, b, first, second in rows:
+        county = origins.bridge.get(point[0], point[0][:5])
+        if county not in areas:
+            continue
+        outcomes = []
+        losses = []
+        for link, pair in ((a, first), (b, second)):
+            status = _class(direct[1] <= limit, _attachable(link, rule.cap), pair[1], limit,
+                            link is not None and link[4] in origins.components)
+            outcomes.append(status)
+            losses.append(status == "within" and pair[0] == excluded and (pair[3] is None or pair[3] > limit))
+        left, right = outcomes
+        n, row = point[1], areas[county]
+        transitions[left][right] += n
+        row[keys[int(left == "within")+2*int(right == "within")]] += n
+        if left == right == "within" and first[0] != second[0]:
+            row["changed_within"] += n
+        if first[0] is None and right == "within":
+            row["from_gap"] += n
+        if second[0] is None and left == "within":
+            row["to_gap"] += n
+        if any(losses):
+            row["lost_both" if all(losses) else "lost_nearest_only" if losses[0] else "lost_street_only"] += n
+    totals = {k: sum(r[k] for r in areas.values()) for k in keys}
+    require(sum(totals[k] for k in keys[:4]) == sum(r["residents"] for r in counties.values())
+            and totals["both"] == transitions["within"]["within"]
+            and totals["from_gap"] <= totals["street_only"] and totals["to_gap"] <= totals["nearest_only"],
+            "unbalanced street test")
+    return dict(totals=totals, transitions=transitions, counties=areas)
+
+
+PAIR = ("neither", "left_only", "right_only", "both")
+
+
+def _compare(origins, counties, left, right, other_direct, limit, excluded):
+    """Pair direct and road outcomes by center. A gap never establishes a distance."""
+    keys = (*PAIR, *("direct_"+k for k in PAIR), "left_only_missing_right", "right_only_missing_left",
+            "same_first", "same_sole", "lost_both", "lost_left_only", "lost_right_only")
+    areas = {k: dict.fromkeys(keys, 0) for k in counties}
+    moves = {k: dict.fromkeys(PAIR, 0) for k in PAIR}
+    rows = zip(origins.points, origins.direct, other_direct, left, right, strict=True)
+    for point, first, second, a, b in rows:
+        county = origins.bridge.get(point[0], point[0][:5])
+        if county not in areas:
+            continue
+        n = point[1]
+        direct = int(first[1] <= limit) + 2*int(second[1] <= limit)
+        road = int(a[1] is not None and a[1] <= limit) + 2*int(b[1] is not None and b[1] <= limit)
+        require((road & direct) == road, "road outside direct inventory")
+        moves[PAIR[direct]][PAIR[road]] += n
+        row = areas[county]
+        row[PAIR[road]] += n
+        row["direct_"+PAIR[direct]] += n
+        if road == 1 and b[1] is None:
+            row["left_only_missing_right"] += n
+        if road == 2 and a[1] is None:
+            row["right_only_missing_left"] += n
+        sole_a = bool(road & 1) and (a[3] is None or a[3] > limit)
+        sole_b = bool(road & 2) and (b[3] is None or b[3] > limit)
+        if road == 3 and a[0] == b[0]:
+            row["same_first"] += n
+            if sole_a and sole_b:
+                row["same_sole"] += n
+        lost_a, lost_b = sole_a and a[0] == excluded, sole_b and b[0] == excluded
+        if lost_a or lost_b:
+            row["lost_both" if lost_a and lost_b else "lost_left_only" if lost_a else "lost_right_only"] += n
+    totals = {k: sum(r[k] for r in areas.values()) for k in keys}
+    require(all(sum(moves[k].values()) == totals["direct_"+k]
+                and sum(r[k] for r in moves.values()) == totals[k] for k in PAIR), "unbalanced transitions")
+    ranked = sorted((k for k, r in areas.items() if r["left_only"] or r["right_only"]),
+                    key=lambda k: (-areas[k]["left_only"]-areas[k]["right_only"], k))
+    return dict(totals=totals, direct_to_road=moves, counties=areas, top_disagreements=ranked[:30])
+
+
+CONSENSUS = ("none_distance", "none_gap", "some", "all")
+
+
+def _eight_tests(origins, counties, variants, other_direct, roles, limit):
+    """Cross two inventories with both connector limits and both center entry rules.
+
+    A tighter limit can only remove choices. A measured trip outside the limit at
+    1 km therefore rules out coverage at 250 m even when that trip vanishes.
+    """
+    settings = [dict(role=role, cap=cap, entry=entry, within=0)
+                for role in roles for cap in CAPS for entry in ENTRIES]
+    fields = (*CONSENSUS, "by_inventory", "by_cap", "by_entry")
+    areas = {k: dict.fromkeys(fields, 0) for k in counties}
+    histogram = [0]*9
+    require(len(variants) == len(settings) == 8, "incomplete road sensitivity")
+    for p, left, right, *routes in zip(origins.points, origins.direct, other_direct, *variants, strict=True):
+        county = origins.bridge.get(p[0], p[0][:5])
+        if county not in areas:
+            continue
+        row, n = areas[county], p[1]
+        fits = [r[1] is not None and r[1] <= limit for r in routes]
+        require((not any(fits[:4]) or left[1] <= limit) and (not any(fits[4:]) or right[1] <= limit)
+                and all(not fits[i+2] or fits[i] for i in (0, 1, 4, 5)), "inconsistent road sensitivity")
+        count = sum(fits)
+        histogram[count] += n
+        for setting, hit in zip(settings, fits, strict=True):
+            if hit:
+                setting["within"] += n
+        if count == 8:
+            row["all"] += n
+        elif count:
+            row["some"] += n
+            if fits[:4] != fits[4:]:
+                row["by_inventory"] += n
+            if fits[::2] != fits[1::2]:
+                row["by_entry"] += n
+            if fits[:2] != fits[2:4] or fits[4:6] != fits[6:]:
+                row["by_cap"] += n
+        else:
+            gap = ((left[1] <= limit and any(r[1] is None for r in routes[:2]))
+                   or (right[1] <= limit and any(r[1] is None for r in routes[4:6])))
+            row["none_gap" if gap else "none_distance"] += n
+    totals = {k: sum(r[k] for r in areas.values()) for k in fields}
+    require(sum(histogram) == sum(r["residents"] for r in counties.values())
+            and histogram[0] == totals["none_gap"]+totals["none_distance"] and histogram[8] == totals["all"]
+            and sum(histogram[1:8]) == totals["some"]
+            and sum(i*n for i, n in enumerate(histogram)) == sum(s["within"] for s in settings),
+            "unbalanced road sensitivity")
+    return dict(scenarios=settings, totals=totals, residents_by_tests_passed=histogram, counties=areas)
+
+
+def analyze(data, rule, remove=None, origin=None, *, compare_role=None):
     """Hold origin, inventory and geographic scope fixed when measuring road access."""
     profiles = data["demography"]["profiles"]
     require(rule.area in profiles or rule.area in site.US | {"US"}, "unknown area")
+    require(compare_role is None or (compare_role != rule.role and
+            any(rule.role in family and compare_role in family for family in FAMILIES)),
+            "compare different inventories of the same service")
     catalog = net._unpack(data["catalog"])
     links = data["roads"]["connections"]
-    origin_links = net._unpack(links[rule.level])
+    nearest_links = net._unpack(links[rule.level])
+    indices, street_links = _street_links(nearest_links, links["streets"][rule.level])
+    approaches = nearest_links, street_links
+    entry = ENTRIES.index(rule.entry)
+    origin_links = approaches[entry]
     marker_links = net._unpack(links["markers"])
     excluded = None
     if remove is not None:
@@ -281,13 +446,39 @@ def analyze(data, rule, remove=None, origin=None):
     components = dict(net._unpack(data["roads"][rule.role]["components"][str(rule.cap)]))
     points = net._unpack(data["access"][rule.level]["points"])
     direct = _straight(data, rule.level, rule.role)
-    wide, tight = (_pairs(block, cap) for cap in CAPS)
-    roads = wide if rule.cap == CAPS[0] else tight
+    wide_pair, tight_pair = (_variants(block, cap, indices) for cap in CAPS)
+    wide, tight = wide_pair[entry], tight_pair[entry]
+    choices = wide_pair if rule.cap == CAPS[0] else tight_pair
+    roads = choices[entry]
     bridge = data["demography"]["ct"][rule.level]
     origins = Origins(points, origin_links, direct, components, bridge, marker_links)
     totals, counties, markers, extra, distances, picked = _account(rule, catalog, origins, roads, excluded, origin)
     sensitivity = _sensitivity(origins, wide, tight, counties, rule.metres)
     require(sensitivity["totals"][f"within_{rule.cap}"] == totals["within"], "inconsistent approach coverage")
+    entries = _entry_comparison(origins, counties, approaches, choices, rule, excluded)
+    selected = ("nearest_only", "street_only")[entry]
+    paired = entries["totals"]
+    require(paired["both"]+paired[selected] == totals["within"]
+            and paired["lost_both"]+paired["lost_"+selected] == totals["lost"], "inconsistent center entry")
+    comparison = None
+    if compare_role is not None:
+        other_block = data["roads"][compare_role][rule.level]
+        variants = [*wide_pair, *tight_pair, *_variants(other_block, CAPS[0], indices),
+                    *_variants(other_block, CAPS[1], indices)]
+        choice = 2*CAPS.index(rule.cap)+entry
+        other = variants[4+choice]
+        other_direct = _straight(data, rule.level, compare_role)
+        comparison = _compare(origins, counties, roads, other, other_direct, rule.metres, excluded)
+        tests = _eight_tests(origins, counties, variants, other_direct, (rule.role, compare_role), rule.metres)
+        comparison["eight_tests"] = tests
+        comparison.update(left=rule.role, right=compare_role, removal_applies_right=None if excluded is None else
+                          paths._eligible(catalog[excluded], compare_role))
+        t = comparison["totals"]
+        require(t["left_only"]+t["both"] == totals["within"] and t["lost_both"]+t["lost_left_only"] == totals["lost"]
+                and tests["scenarios"][choice]["within"] == totals["within"]
+                and tests["scenarios"][4+choice]["within"] == t["right_only"]+t["both"]
+                and t["direct_left_only"]+t["direct_both"] == totals["direct"]
+                and sum(t[k] for k in PAIR) == totals["residents"], "unbalanced inventory comparison")
     populations = {k: row["residents"] for k, row in counties.items()}
     deaths = {k: profiles[k][demo.YEARS.index(rule.year)]["deaths"] for k in populations}
     exposure = {key: demo._exposure({k: row[key] for k, row in counties.items()}, populations, deaths)
@@ -297,7 +488,7 @@ def analyze(data, rule, remove=None, origin=None):
     losses = [dict(id=catalog[j][0], name=catalog[j][1], county=catalog[j][3], **markers[j])
               for j in ranked[:30]]
     losses_by_area = sorted(counties, key=lambda k: (-counties[k]["detour"], -counties[k]["uncertain_inside"], k))
-    examples = net._unpack(block["examples"])
+    examples = net._unpack((block["streets"] if entry else block)["examples"])
     scores = []
     detail = None
     for i, p in enumerate(points):
@@ -329,9 +520,26 @@ def analyze(data, rule, remove=None, origin=None):
         if excluded is not None:
             detail.update(after=marker(road, 2 if road[0] == excluded else 0),
                           direct_after=marker(straight, 2 if straight[0] == excluded else 0))
+        alternate = choices[1-entry][i]
+        link = approaches[1-entry][i]
+        test = dict(entry=ENTRIES[1-entry], approach=_connector(link), road=marker(alternate),
+                    backup=marker(alternate, 2), status=_class(straight[1] <= rule.metres, _attachable(link, rule.cap),
+                    alternate[1], rule.metres, link is not None and link[4] in components))
+        if excluded is not None:
+            test["after"] = marker(alternate, 2 if alternate[0] == excluded else 0)
+        detail["other_entry"] = test
+        if comparison is not None:
+            pair = other[i]
+            comparison["origin"] = dict(code=code, direct=marker(other_direct[i]), road=marker(pair),
+                                        backup=marker(pair, 2))
+            if excluded is not None:
+                comparison["origin"]["after"] = marker(pair, 2 if pair[0] == excluded else 0)
+            tests["origin"] = [dict(role=s["role"], cap=s["cap"], entry=s["entry"], road=marker(rows[i]),
+                                    within=rows[i][1] is not None and rows[i][1] <= rule.metres)
+                               for s, rows in zip(tests["scenarios"], variants, strict=True)]
     sweep = {str(m): sum(n for d, n in distances.items() if d <= m*net.MILE_METRES) for m in SWEEP}
     return dict(settings=vars(rule), remove=remove, totals=totals, counties=counties, exposure=exposure,
-                approach_comparison=sensitivity,
+                approach_comparison=sensitivity, entry_comparison=entries, comparison=comparison,
                 road_m=_histogram(distances), extra_m=_histogram(extra), within_by_miles=sweep,
                 after_within=totals["within"]-totals["lost"], after_direct=totals["direct"]-totals["lost_direct"],
                 top_losses=losses, top_counties=losses_by_area[:30], origin=detail, examples=examples_in_scope)
@@ -367,10 +575,11 @@ def _validate_rows(wide, tight, direct, links, targets, allowed):
             if j is None:
                 require(other is None, "orphan road backup")
                 continue
-            require(_attachable(link, cap) and j in allowed and _attachable(targets[j], cap) and link[4] == targets[j][4]
+            require(_attachable(link, cap) and type(j) is int and j in allowed and _attachable(targets[j], cap)
+                    and link[4] == targets[j][4]
                     and type(d) is int and d >= air[1], "invalid road choice")
             if other is not None:
-                require(other in allowed and j != other and _attachable(targets[other], cap)
+                require(type(other) is int and other in allowed and j != other and _attachable(targets[other], cap)
                         and link[4] == targets[other][4] and type(cost) is int and cost >= d and cost >= air[3],
                         "invalid road alternative")
         for long_cap, short_cap in ((first[1], second[1]), (first[3], second[3])):
@@ -394,11 +603,15 @@ def _attach(data, folder, pin):
     require(len(sizes) == index["stats"]["components_with_locations"] and all(n > 0 for n in sizes),
             "invalid component sizes")
     _validate_links(markers, len(sizes))
-    origin_links = {}
+    origin_links, tests = {}, {}
     for level in lab.LEVELS:
         origin_links[level] = net._unpack(links[level])
         _validate_links(origin_links[level], len(sizes))
         require(len(origin_links[level]) == len(net._unpack(data["access"][level]["points"])), "road origin length")
+        indices, alternate = _street_links(origin_links[level], links["streets"][level])
+        require(len(indices) == index["stats"]["service_origins"][level], "alternate origin count")
+        tests[level] = indices, [alternate[i] for i in indices]
+        _validate_links(tests[level][1], len(sizes))
     eligible = data["meta"]["access"]["eligible"]
     for role in ROLES:
         allowed = {j for j, row in enumerate(catalog) if paths._eligible(row, role)}
@@ -410,8 +623,12 @@ def _attach(data, folder, pin):
                     "attached inventory differs")
         for level in lab.LEVELS:
             block = roads[role][level]
-            _validate_rows(_pairs(block, CAPS[0]), _pairs(block, CAPS[1]), _straight(data, level, role),
-                           origin_links[level], markers, allowed)
+            direct = _straight(data, level, role)
+            _validate_rows(_pairs(block, CAPS[0]), _pairs(block, CAPS[1]), direct, origin_links[level], markers, allowed)
+            indices, alternate = tests[level]
+            streets = block["streets"]
+            _validate_rows(_pairs(streets, CAPS[0]), _pairs(streets, CAPS[1]), [direct[i] for i in indices],
+                           alternate, markers, allowed)
     provenance = data["meta"]["provenance"]
     provenance["roads"] = dict(index, index_sha256=pin)
     provenance["uses"]["roads"] = ["routing", "geometry", "sensitivity", "rendering"]
@@ -458,10 +675,13 @@ def _main():
     run.add_argument("directory", type=Path)
     run.add_argument("pin")
     run.add_argument("role", choices=ROLES, nargs="?", default=ROLES[0])
+    run.add_argument("--compare-role", choices=ROLES, help="compare another inventory for the same service")
     run.add_argument("--level", choices=lab.LEVELS, default="BG")
     run.add_argument("--area", default="US")
     run.add_argument("--miles", type=float, default=10)
     run.add_argument("--cap", type=int, choices=CAPS, default=CAPS[0], help="metres per approach")
+    run.add_argument("--entry", choices=ENTRIES, default=ENTRIES[0],
+                     help="include or exclude service roads at the population center only")
     run.add_argument("--year", type=int, choices=demo.YEARS, default=demo.YEARS[-1])
     run.add_argument("--remove", help="test losing one observation ID")
     run.add_argument("--origin", help="inspect one populated Census GEOID in scope")
@@ -472,9 +692,9 @@ def _main():
             result = build(args.root, (args.mapping, args.map_pin), (args.places, args.places_pin),
                            args.directory, (Path(folder), pin))
         else:
-            rule = Rule(args.role, args.level, args.area, args.miles, args.cap, args.year)
+            rule = Rule(args.role, args.level, args.area, args.miles, args.cap, args.year, args.entry)
             data = _read(args.directory, args.pin)
-            result = analyze(data, rule, args.remove, args.origin)
+            result = analyze(data, rule, args.remove, args.origin, compare_role=args.compare_role)
             source = data["meta"]["provenance"]
             result.update(network_sha256=args.pin, rights=data["meta"]["rights"], method=METHOD,
                           places=source["places"]["terms"], roads_sha256=source["roads"]["index_sha256"],
