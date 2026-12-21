@@ -35,6 +35,7 @@ header button:hover{background:#2a615e}
 #journeyOpen{background:#ffe2aa;color:#2a3935;border:1px solid #e5bf7a;padding:10px 14px;
 border-radius:8px;font-weight:700;text-decoration:none;font-size:.89rem;white-space:nowrap}
 #journeyOpen:hover,#journeyOpen:focus-visible{background:#fff1d6;text-decoration:underline}
+#editionTag{display:block;color:#ffdf9f;font-size:.72rem;letter-spacing:.04em}
 .top:has(#journeyOpen){flex-wrap:wrap;gap:9px;padding-block:12px}
 nav{gap:8px;padding:18px 0 12px;flex-wrap:wrap}
 nav button{border-radius:30px;display:flex;align-items:center;gap:9px;min-height:42px}
@@ -276,9 +277,11 @@ function color(r){
   if(r[4].includes("cemetery")) return "cemetery";
   return "home";
 }
-function fail(){
+function fail(error){
   $("loading").hidden=false;
-  $("loading").textContent="Cannot read the atlas. Use a current browser with gzip decompression and verify this file against the saved digest.";
+  $("loading").textContent=error?.message==="Edition mismatch"?
+    "These chapters have different editions. Reopen index.html from L-ODBL/CURRENT.":
+    "Cannot read the atlas. Use a current browser with gzip decompression and verify this file against the saved digest.";
   document.querySelector("main").hidden=true;
 }
 async function unpack(block){
@@ -924,11 +927,13 @@ function start(){
   filter();$("coverage").disabled=false;
   const chapter=data.meta.provenance.journeys;
   if(chapter){
+    const live=location.pathname.endsWith("/franken_deathcare/L-ODBL/CURRENT/index.html");
+    const tag=el("span",(live?"CURRENT":"Research replay")+" · "+chapter.edition);
+    tag.id="editionTag";$("vintage").append(tag);
     const a=el("a","Service journeys ↗");a.id="journeyOpen";
     a.href="journeys.html#edition="+chapter.edition;
     $("roads").before(a);
     const query=new URLSearchParams(location.hash.slice(1));
-    if(query.has("edition")&&query.get("edition")!==chapter.edition)throw Error("Edition mismatch");
     if(query.has("record")){
       const requested=query.get("record"),index=catalog.findIndex(row=>row[0]===requested);
       if(index<0)throw Error("Unknown marker");
@@ -939,6 +944,10 @@ function start(){
 }
 async function boot(){
   data=JSON.parse($("data").textContent);
+  const query=new URLSearchParams(location.hash.slice(1));
+  if(query.has("edition")&&query.get("edition")!==data.meta.provenance.journeys?.edition)throw Error("Edition mismatch");
+  if(query.has("record")&&!query.has("edition"))throw Error("Edition mismatch");
+  window.addEventListener("hashchange",()=>location.reload());
   [catalog,counties,outlines]=await Promise.all([data.catalog,data.counties,data.outlines].map(unpack));
   if(catalog.length!==data.meta.summary.observations||Object.keys(counties).length!==3144)throw Error("Incomplete archive");
   start();

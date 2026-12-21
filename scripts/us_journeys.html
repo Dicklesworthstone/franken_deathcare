@@ -426,7 +426,9 @@ async function load(){
   const query=new URLSearchParams(location.hash.slice(1));
   check(!query.has("edition")||query.get("edition")===edition,"The atlas chapters are from different editions");
   $("back").href="index.html#edition="+edition;
-  $("edition").textContent="Edition "+edition+" · "+(location.pathname.includes("/CURRENT/")?"CURRENT":"Research replay");
+  const live=location.pathname.endsWith("/franken_deathcare/L-ODBL/CURRENT/journeys.html");
+  $("edition").textContent="Edition "+edition+" · "+(live?"CURRENT":"Research replay");
+  window.addEventListener("hashchange",()=>location.reload());
   const specs=doc.projection.files;
   async function read(obj,key){obj[key]=await unpack(obj[key]).json()}
   for(const name of ["homes","ends","counties","outlines","deaths","stations"])await read(L,name);
@@ -1303,7 +1305,7 @@ function setArea(k){
   run({prefer:focus?.p[0]});
 }
 function defaults(){
-  $("settings").reset();fillCounties();resetShocks();
+  HTMLFormElement.prototype.reset.call($("settings"));fillCounties();resetShocks();
   $("growth").value=25;$("reserve").value=0;$("allocationRegion").value="";$("capacity").open=false;
   expand("options",false);expand("shock",false);$("measure").value="covered";rankTab="counties";
   focus=null;$("example").hidden=true;$("sample").setAttribute("aria-expanded","false");
