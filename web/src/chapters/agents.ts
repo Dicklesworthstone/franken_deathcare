@@ -1,10 +1,11 @@
-import { flowAllowed, flowCount, flows, golden, lanes, refusal, refusalCount, refusalFamilies, refusals, sinks, verbCount, verbs, verbsActive } from "../data";
-import { view as envelopeView, type Reply } from "../figures/envelope";
+import { flowAllowed, flowCount, flows, lanes, refusal, refusalCount, refusalFamilies, refusals, sinks, verbs, verbsActive } from "../data";
 import { view as cellView, type Cell } from "../figures/firewall";
 import { RECOVERY, SHOWN, TONE, view as codesView, type Item } from "../figures/refusals";
+import { entry, starts } from "../figures/terminal";
 import { view as commandView, type Command } from "../figures/verbs";
+import { company } from "../kernel";
 import { escape } from "../layout";
-import { chapterClose, chapterOpen, embed, figure, icon, section, seg, type Chapter } from "../parts";
+import { chapterClose, chapterOpen, figure, embed, icon, section, type Chapter } from "../parts";
 
 export const chapter: Chapter = {
   id: "agents",
@@ -12,38 +13,26 @@ export const chapter: Chapter = {
   label: "Agents",
   title: "A command line *an agent can work from*.",
   thesis:
-    "Every `fdcare` command returns one JSON envelope. It says what happened, what that rests on, whether it is fit for a decision, and which command to run next. A refusal names the way forward, or says that there isn’t one.",
+    "An agent that has just arrived types `fdcare next` and gets a ranked list of what needs doing, with the command for each. Every reply says what it rests on. Every refusal carries a code and the way forward, so the agent never has to guess.",
   facts: [
-    [`${verbsActive} of ${verbCount}`, "planned commands work today"],
-    ["32 KB", "most a reply can weigh"],
+    [String(verbsActive), "commands, all typed"],
     [String(refusalCount), `refusal codes in ${refusalFamilies} families`],
+    ["32 KB", "most a reply can weigh"],
+    [String(flowCount), "data routes checked, one by one"],
   ],
   sections: [
-    ["envelope", "Read a reply"],
+    ["terminal", "Run it yourself"],
     ["refusals", `${refusalCount} ways to say no`],
     ["commands", "The command map"],
     ["firewall", "Where data may go"],
   ],
-  blurb: "Typed commands, one JSON envelope per reply, and refusals that name the next step.",
-  alt: "An office at night with three screens lit and two empty chairs, beside the words: A command line an agent can work from.",
+  blurb: "Run the project’s real command line in your browser: ranked next steps, replayable answers and refusals that name the way forward.",
+  alt: "An office at night with three screens lit and two empty chairs, beside the words: A command line an agent can work from. Below, the first three lines of fdcare next.",
 };
 
-/* ---------- Replies ---------- */
-const reply = (id: string, command: string, why: string): Reply => ({ id, command, why, json: golden(id) });
-export const replies: Reply[] = [
-  reply("world_open", "fdcare world open real-prod-001", "The agent tries to open a real company instead of a simulated one."),
-  reply("ops_capacity_show", "fdcare ops capacity show --site S-10", "The agent checks for a free cooler bay before it books a removal."),
-  reply("case_show", "fdcare case show C-1-3", "The agent reads where one synthetic person is, and who holds them."),
-  reply("next", "fdcare next", "An agent that has just arrived asks what to do first."),
-  reply("replay", "fdcare replay", "Someone checks an earlier answer by computing it again."),
-];
-const names: Record<string, string> = {
-  world_open: "Open a real company",
-  ops_capacity_show: "Find a cooler bay",
-  case_show: "Read a case",
-  next: "Ask what’s next",
-  replay: "Replay an answer",
-};
+/* ---------- The terminal's first screen ---------- */
+const FIRST_COMMAND = starts[0]![0];
+const { ms: _, ...firstRun } = company().fdcare(FIRST_COMMAND.split(" "));
 
 /* ---------- Refusals ---------- */
 /** Codes a visitor is most likely to care about lead the list; the rest follow in order. */
@@ -78,12 +67,14 @@ const clusters: Record<string, string> = {
   fa: "Accounting",
 };
 for (const v of verbs) if (!clusters[v.cluster]) throw Error(`No words for the cluster ${v.cluster}`);
-export const commandItems: Command[] = verbs.map((v) => [v.name, v.active, v.milestone, v.summary, v.example]);
+const live = verbs.filter((v) => v.active);
+export const commandItems: Command[] = live.map((v) => [v.name, v.summary, v.example]);
 const SHOW = "clock explain";
 const commandMap = `<div class="command-map">${Object.entries(clusters)
-  .map(([id, name]) => [name, verbs.filter((v) => v.cluster === id)] as const)
+  .map(([id, name]) => [name, live.filter((v) => v.cluster === id)] as const)
+  .filter(([, list]) => list.length)
   .sort((a, b) => b[1].length - a[1].length)
-  .map(([name, list]) => `<div role="group" aria-label="${name}"><p>${name}<b>${list.filter((v) => v.active).length}/${list.length}</b></p><ul>${list.map((v) => `<li><button type="button" data-pick="${escape(v.name)}" aria-pressed="${v.name === SHOW}" class="${v.active ? "on" : "off"}">${escape(v.name)}</button></li>`).join("")}</ul></div>`)
+  .map(([name, list]) => `<div role="group" aria-label="${name}"><p>${name}<b>${list.length}</b></p><ul>${list.map((v) => `<li><button type="button" data-pick="${escape(v.name)}" aria-pressed="${v.name === SHOW}" class="on">${escape(v.name)}</button></li>`).join("")}</ul></div>`)
   .join("")}</div>`;
 
 /* ---------- The data firewall ---------- */
@@ -119,18 +110,18 @@ const FIRST = flows.findIndex((f) => f.lane === "PII" && f.sink === "agent_conte
 export const render = (urls: { refusals: string; verbs: string }) =>
   chapterOpen(chapter) +
   section({
-    id: "envelope",
-    title: "Read *what an agent reads*.",
-    kicker: "These replies are test fixtures from the repository. A test fails if the real program’s output drifts from them.",
+    id: "terminal",
+    title: "This is *the actual program*.",
+    kicker: "The same `fdcare` binary, compiled for WebAssembly and pointed at your practice company. Release somebody on the shift board and run `next` again: the answer changes. Anything highlighted is a command you can press.",
     body: figure({
-      name: "envelope",
-      todo: "Pick a request",
-      kind: "registry",
-      source: "crates/fdcare-cli/tests/goldens/envelopes",
-      sourceLabel: "goldens/envelopes",
-      body: `${embed("replies", replies)}<div class="envelope"><div class="controls"><ul class="picks row">${replies
-        .map((r, i) => `<li><button type="button" data-pick="${r.id}" aria-pressed="${i === 0}">${names[r.id]}</button></li>`)
-        .join("")}</ul>${seg("form", "Show the reply as", [["read", "Explained"], ["json", "JSON"]], "read")}</div><div data-out aria-live="polite">${envelopeView(replies[0]!, false)}</div></div>`,
+      name: "terminal",
+      todo: "Run a command",
+      kind: "rust",
+      source: "crates/fdcare-cli/src/lib.rs",
+      className: "bare",
+      body: `<div class="terminal"><div class="term-starts" role="group" aria-label="Commands to try">${starts
+        .map(([command, does], i) => `<button type="button" data-run="${escape(command)}" aria-pressed="${i === 0}"><b>${does}</b><code>${escape(command.replace(" $CERT", ""))}</code></button>`)
+        .join("")}</div><div class="term-window"><p class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>fdcare, in this tab</span></p><div class="term-screen" data-screen tabindex="0" role="log" aria-label="What the program printed">${entry({ command: FIRST_COMMAND, run: firstRun })}</div><form class="term-form"><label><span aria-hidden="true">$ fdcare</span><span class="sr">A command for fdcare</span><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="why 126"></label><button type="submit" class="btn go sm">Run</button></form></div></div>`,
     }),
   }) +
   section({
@@ -151,8 +142,8 @@ export const render = (urls: { refusals: string; verbs: string }) =>
   }) +
   section({
     id: "commands",
-    title: `${verbCount} commands, *${verbsActive} working*.`,
-    kicker: "Solid commands run today. Outlined ones are registered, with their limits and refusals written down, and wait for their milestone.",
+    title: `${verbsActive} commands, *one kind of answer*.`,
+    kicker: "Every command returns the same JSON envelope: what happened, which world it read, how to replay it, and what to run next.",
     body: figure({
       name: "verbs",
       todo: "Pick a command",
@@ -165,13 +156,12 @@ export const render = (urls: { refusals: string; verbs: string }) =>
   section({
     id: "firewall",
     title: "Personal data has *no open route*.",
-    kicker: `The project lists every route data could take: ${flowCount} combinations of source, destination and form. ${flowAllowed} are open. None leads to a public release.`,
+    kicker: `The project lists every route data could take: ${flowCount} combinations of source, destination and form. ${flowAllowed} are open. None of them carries personal data, and none leads to a public release.`,
     body: figure({
       name: "firewall",
       todo: "Pick a square",
       kind: "registry",
       source: "registries/lane_sink_matrix.toml",
-      note: "Four ways per square: raw or derived, written or read.",
       body: `${embed("cells", cells)}<div class="firewall"><div class="matrix-wrap"><table class="matrix" data-width="${sinks.length}"><thead><tr><td></td>${sinks.map((s) => `<th scope="col"><span>${sinkNames[s]}</span></th>`).join("")}</tr></thead><tbody>${lanes
         .map(
           (l, r) =>
@@ -187,3 +177,4 @@ export const render = (urls: { refusals: string; verbs: string }) =>
     }),
   }) +
   chapterClose;
+if (flows.some((f) => (f.lane === "PII" || f.sink === "public_release") && f.allowed.length)) throw Error("The firewall copy no longer matches the registry");

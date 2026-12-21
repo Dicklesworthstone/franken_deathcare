@@ -1,0 +1,125 @@
+/** Six in the morning at the practice company: who is where, what the reader can try, and what the engine says back. */
+import type { Entry, Night } from "../client/practice";
+import { BAYS, cellName, clock, explain, happened, minute, moves as options, NIGHT, people, type Move, type Person } from "../model/shift";
+import { move, moves, night, onChange, restart } from "./_practice";
+import { $, embedded, esc, fmt, reveal, took } from "./lib";
+
+/** What the registry calls each refusal. */
+export type Codes = Record<string, string>;
+
+const waited = (p: Person) => {
+  const m = NIGHT - p.since!;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+};
+function standing(p: Person): [tone: string, text: string] {
+  if (p.spot === "released") return ["done", "Released to the crematory"];
+  if (p.mismatch) return ["no", "Wrong tag seen at the bay"];
+  if (p.objection) return ["no", "A relative objects"];
+  if (p.spot === "between") return ["sign", "One signature of two"];
+  if (p.spot === "receiving") return ["sign", `Out of the cooler ${waited(p)}`];
+  if (p.authorized && p.checked) return ["ok", "Authorized, checked twice"];
+  return ["ok", "In care"];
+}
+const card = (p: Person) => {
+  const [tone, text] = standing(p);
+  return `<div class="soul ${tone}"><b>${p.id}</b><span>${text}</span></div>`;
+};
+function board(all: Person[], soldTwice: boolean) {
+  const bay = (n: number) => all.find((p) => p.spot === n);
+  const out = all.filter((p) => p.spot === "receiving" || p.spot === "between");
+  const left = all.filter((p) => p.spot === "released");
+  return `<div class="board"><div class="ward cold"><p>Cooler<b>${all.filter((p) => typeof p.spot === "number").length} of ${BAYS} bays</b></p><div class="bays">${Array.from({ length: BAYS }, (_, i) => {
+    const p = bay(i + 1);
+    return `<div class="bay${p ? " full" : ""}"><i>${i + 1}</i>${p ? card(p) : '<span class="free">Free</span>'}</div>`;
+  }).join("")}</div></div>
+<div class="ward warm"><p>Receiving<b>no refrigeration</b></p><div class="queue">${out.map(card).join("") || '<span class="free">Empty</span>'}</div></div>${left.length ? `<div class="ward gone"><p>Released<b>custody handed over</b></p><div class="queue">${left.map(card).join("")}</div></div>` : ""}
+<div class="assets"><div class="${soldTwice ? "no" : ""}"><span>Grave 214</span><b>Sold once</b></div><div><span>Cemetery care fund</span><b>$412,000 <small>principal</small></b></div><div><span>Prepaid funeral</span><b>$9,000 <small>in trust</small></b></div></div></div>`;
+}
+
+const short = (digest: string) => `${digest.slice(0, 8)}…${digest.slice(-6)}`;
+export function verdict(m: Move | undefined, e: (Entry & { ms?: number }) | undefined, codes: Codes, count: number) {
+  if (!m || !e)
+    return `<div class="verdict idle"><p class="micro">The engine’s answer</p><p class="v-head">Your shift starts now.</p><p>Five people came in overnight. Two of these moves are safe this minute. Find out what the ledger does with the others.</p></div>`;
+  const [head, says] = explain(m, e);
+  return `<div class="verdict ${e.ok ? "yes" : "no"}"><p class="micro">${e.ok ? `On the record, entry ${count}` : `Refusal ${e.code}`}${e.ms === undefined ? "" : `<span>${took(e.ms)}</span>`}</p><p class="v-head">${head}</p><p>${says}</p>${
+    e.ok
+      ? `<dl><dt>Ledger</dt><dd>${esc(cellName(e.cell))}, ${fmt(e.bytes)} bytes</dd><dt>Digest</dt><dd><code title="${e.digest}">${short(e.digest!)}</code></dd></dl>`
+      : `<dl><dt>In the registry</dt><dd><code>${codes[e.code!] ?? ""}</code></dd></dl><pre>${esc(e.detail!.replace(/^FDCARE-REF-/, "REF-"))}</pre>`
+  }</div>`;
+}
+
+const tone: Record<string, string> = { "CELL-CUST": "custody", "CELL-CASE": "company", "CELL-SPACE": "atlas", "CELL-CONTRACT": "boundary", "CELL-TRUST": "money" };
+/** The night's record as a chain: one link for each entry, in the color of the ledger it went to. */
+export const chain = (entries: Entry[]) =>
+  `<ol class="chain" aria-label="The ledger, ${entries.length} entries">${entries
+    .map((e, i) => `<li class="on-${tone[e.cell] ?? "company"}${i >= 36 ? " mine" : ""}"><button type="button" data-link="${i}" aria-label="Entry ${i + 1}, ${clock(minute(e))}: ${esc(happened[e.id] ?? options.find((m) => m.id === e.id)?.name ?? e.id)}"></button></li>`)
+    .join("")}</ol>`;
+export const link = (e: Entry, i: number) =>
+  `<b>${clock(minute(e))}</b><span>${esc(happened[e.id] ?? options.find((m) => m.id === e.id)!.name)}</span><code>#${i + 1} ${short(e.digest!)}</code>`;
+
+export function view(n: Pick<Night, "entries">, done: Entry[], codes: Codes, chosen?: string, last?: Entry & { ms?: number }) {
+  const entries = [...n.entries, ...done.filter((e) => e.ok)];
+  const used = new Set(entries.map((e) => e.id));
+  const about = [...new Set(options.map((m) => m.about))];
+  return `<div class="shift"><div class="shift-board"><p class="shift-at"><b>${clock(NIGHT)}</b>Your turn to run it</p>${board(people(entries), last?.id === "resell-grave")}</div>
+<div class="shift-moves" role="group" aria-label="Moves">${about
+    .map(
+      (a) =>
+        `<div><p>${/^\d{4}$/.test(a) ? `Case ${a}` : a === "214" ? "Grave 214" : "Care fund"}</p>${options
+          .filter((m) => m.about === a)
+          .map((m) => `<button type="button" data-move="${m.id}" aria-pressed="${m.id === chosen}"${used.has(m.id) ? ' class="spent"' : ""}>${esc(m.name)}</button>`)
+          .join("")}</div>`,
+    )
+    .join("")}</div>
+<div class="shift-out" aria-live="polite">${verdict(options.find((m) => m.id === chosen), last, codes, entries.length)}</div>
+<div class="shift-chain"><p>The ledger<b>${entries.length} sealed entries</b></p>${chain(entries)}<p class="link" data-link-out>${link(entries.at(-1)!, entries.length - 1)}</p></div></div>`;
+}
+
+export default function mount(root: HTMLElement) {
+  const out = $(root, "[data-out]");
+  const codes = embedded<Codes>(root, "codes");
+  const status = $(root, "[data-took]");
+  let entries = embedded<Entry[]>(document.body, "night");
+  let chosen: string | undefined;
+  let last: (Entry & { ms: number }) | undefined;
+  let busy = false;
+  const draw = () => {
+    const focus = document.activeElement?.closest<HTMLElement>("[data-move]")?.dataset.move;
+    // On a phone the moves swipe sideways, and a redraw shouldn't send them back to the start.
+    const along = out.querySelector(".shift-moves")?.scrollLeft ?? 0;
+    out.innerHTML = view({ entries }, moves, codes, chosen, last);
+    $(out, ".shift-moves").scrollLeft = along;
+    if (focus) root.querySelector<HTMLElement>(`[data-move="${focus}"]`)?.focus({ preventScroll: true });
+  };
+  onChange(draw);
+  void night().then((n) => {
+    entries = n.entries;
+    status.textContent = took(n.ms);
+  });
+  out.addEventListener("click", async (event) => {
+    const target = event.target as Element;
+    const at = target.closest<HTMLElement>("[data-link]")?.dataset.link;
+    if (at) {
+      const all = [...entries, ...moves.filter((e) => e.ok)];
+      $(out, "[data-link-out]").innerHTML = link(all[Number(at)]!, Number(at));
+      return;
+    }
+    const id = target.closest<HTMLElement>("[data-move]")?.dataset.move;
+    if (!id || busy) return;
+    busy = true;
+    try {
+      last = await move(id);
+      chosen = id;
+      draw();
+      reveal($(out, ".verdict"));
+    } catch (error) {
+      $(out, ".shift-out").textContent = `The engine stopped: ${error instanceof Error ? error.message : error}`;
+    } finally {
+      busy = false;
+    }
+  });
+  $(root, "[data-restart]").addEventListener("click", async () => {
+    chosen = last = undefined;
+    await restart();
+  });
+}

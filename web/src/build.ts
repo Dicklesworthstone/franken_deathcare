@@ -7,9 +7,11 @@ import { actViews, lockViews } from "./chapters/boundary";
 import { census } from "./data";
 import type { Counties } from "./figures/_counties";
 import type { Entry } from "./figures/_find";
+import { seasons } from "./chapters/atlas";
 import { chapters, home, homeNav } from "./home";
+import { moduleBytes, modules } from "./kernel";
 import { origin, shell, type Shell } from "./layout";
-import { icon } from "./parts";
+import { icon, introduced } from "./parts";
 
 const root = resolve(import.meta.dir, "..");
 // OUT_DIR lets a preview build sit beside the real one.
@@ -54,24 +56,30 @@ const countyFile: Counties = {
   y: ys.map((y) => unit(y - y0)),
   pop: column("pop2025") as number[],
   deaths: census.counties.flatMap((_, i) => deaths.map((d) => d[i]!)),
+  seasons,
 };
 const countiesUrl = hashed("counties", JSON.stringify(countyFile));
 const refusalsUrl = hashed("refusals", JSON.stringify(refusalItems));
 const verbsUrl = hashed("commands", JSON.stringify(commandItems));
+const body = home({ refusals: refusalsUrl, verbs: verbsUrl });
 const index: Entry[] = [
   ...chapters.flatMap((c): Entry[] => [
     ["Chapter", c.label, c.title.replaceAll("*", ""), c.id, `#${c.id}`],
-    ...c.sections.map(([id, label]): Entry => ["Section", label, c.label, c.id, `#${id}`]),
+    ...c.sections.map(([id, label]): Entry => {
+      const [heading, intro] = introduced.get(id) ?? [];
+      if (!heading) throw Error(`#${id} has no section`);
+      return ["Section", label, heading, c.id, `#${id}`, undefined, undefined, `${c.label} ${intro}`];
+    }),
   ]),
   ...actViews.map((a): Entry => ["Act", a.name, a.what, "boundary", "#acts", "acts", a.id]),
   ...lockViews.map((l): Entry => ["Interlock", l.text, `Refusal ${l.code}`, "boundary", "#locks", "locks", l.id]),
-  ...commandItems.map(([name, active, , summary]): Entry => ["Command", name, active ? summary : `Planned. ${summary}`, "agents", "#commands", "verbs", name]),
+  ...commandItems.map(([name, summary]): Entry => ["Command", name, summary, "agents", "#commands", "verbs", name]),
   ...refusalItems.map(([code, name, , hint]): Entry => ["Refusal", `${code} ${name}`, hint, "agents", "#refusals", "refusals", String(code)]),
 ];
 const indexUrl = hashed("find", JSON.stringify(index));
 
 /* ---------- Styles ---------- */
-const css = ["home", "figures"].map((name) => readFileSync(join(root, `static/${name}.css`), "utf8")).join("\n");
+const css = ["home", "engine", "figures"].map((name) => readFileSync(join(root, `static/${name}.css`), "utf8")).join("\n");
 const homeCss = `/home.${hash(css)}.css`;
 emit(homeCss, css);
 const asset = (file: string) => `${file}?v=${hash(readFileSync(join(root, "static", file)))}`;
@@ -109,6 +117,20 @@ for (const file of bundle.outputs) {
   if (file.kind === "entry-point") client = path;
   emit(path, new Uint8Array(await file.arrayBuffer()));
 }
+// The practice company and the command line run in a worker, so a slow command never freezes the page.
+const worker = await Bun.build({ entrypoints: [join(root, "src/client/worker.ts")], target: "browser", format: "esm", minify: true, naming: "[name]-[hash].[ext]" });
+if (!worker.success) throw new AggregateError(worker.logs, "The worker did not bundle");
+const workerFile = worker.outputs.find((f) => f.kind === "entry-point")!;
+const engineFiles: [name: string, path: string][] = [["worker", `/assets/${workerFile.path.replace(/^\.?\//, "")}`]];
+emit(engineFiles[0]![1], new Uint8Array(await workerFile.arrayBuffer()));
+
+/* ---------- The compiled Rust ---------- */
+for (const name of modules) {
+  const bytes = moduleBytes(name);
+  const path = `/assets/${name}-${hash(bytes)}.wasm`;
+  engineFiles.push([name, path]);
+  emit(path, bytes);
+}
 
 /* ---------- Pages ---------- */
 // The overview, and one page per chapter: the same document opened at that chapter, with its own
@@ -122,14 +144,14 @@ function share(name: string, alt: string): Shell["share"] {
   return { src: file(name) ?? file("home") ?? "/media/share/home.jpg", wide: file(`${name}-wide`) ?? file("home-wide"), alt };
 }
 const js = `<script>document.documentElement.classList.add("js")</script>`;
-const head = `${js}<link rel="stylesheet" href="${homeCss}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
+const engineMeta = engineFiles.map(([name, path]) => `<meta name="wasm-${name}" content="${path}">`).join("");
+const head = `${js}${engineMeta}<link rel="stylesheet" href="${homeCss}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
 const page = (o: Omit<Shell, "version">) => emit(`${o.path}index.html`, shell({ ...o, version: asset }));
-const body = home({ refusals: refusalsUrl, verbs: verbsUrl });
 const common = { body, nav: homeNav, index: indexUrl, chapters: chapters.map((c): [string, string] => [`/${c.id}/`, c.label]) };
 page({
   path: "/",
   title: "FrankenDeathcare · AI agents that can’t sign for the dead",
-  share: share("home", "A model town at night with a funeral home, a crematory and a cemetery, beside the words: AI agents that can run a funeral company but can’t sign for the dead."),
+  share: share("home", "A model town at night with a funeral home, a crematory and a cemetery, beside the words: AI agents that can run a funeral company but can’t sign for the dead. 41 acts wait for a person, 360 refusals explain themselves, 3,144 counties you can plan for."),
   ...common,
   head: `<link rel="preload" as="image" href="/media/scene/hero.webp" media="(min-width: 861px)"><link rel="preload" as="image" href="/media/scene/hero-tall.webp" media="(max-width: 860px)">${head}`,
 });
@@ -159,7 +181,7 @@ emit(
 );
 
 /* ---------- Files ---------- */
-cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !/(home|figures)\.css$|\.DS_Store$/.test(from) });
+cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !/(home|engine|figures)\.css$|\.DS_Store$/.test(from) });
 cpSync(join(root, "media"), join(out, "media"), { recursive: true, filter: (from) => !from.endsWith(".DS_Store") });
 for (const [font, pkg, file] of [
   ["serif-italic", "source-serif-4", "source-serif-4-latin-opsz-italic"],
@@ -177,6 +199,6 @@ emit(
 emit("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 emit(
   "_headers",
-  `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n${["/assets/*", "/fonts/*", "/data/*", "/home.*"].map((p) => `${p}\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`,
+  `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n${["/assets/*", "/fonts/*", "/data/*", "/home.*"].map((p) => `${p}\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}/assets/*.wasm\n  Content-Type: application/wasm\n`,
 );
 console.log(`Built ${out} with ${names.length} figures; client ${client}`);

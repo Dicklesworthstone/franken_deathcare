@@ -1,9 +1,13 @@
-import { editionId, preneedEdition } from "../data";
-import { initial, pack, view as preneedView } from "../figures/preneed";
-import { fields, view as priceView } from "../figures/price";
-import { first, local, view as waitView } from "../figures/wait";
-import { escape, planUrl } from "../layout";
-import { chapterClose, chapterOpen, embed, figure, icon, range, section, seg, type Chapter } from "../parts";
+import { initial as flInitial, request as flRequest, view as flView, type Answer as Florida } from "../figures/trust";
+import { initial, request, view as preneedView, type Answer } from "../figures/preneed";
+import { request as waitRequest, START, view as waitView, type Answer as Wait } from "../figures/wait";
+import { ask } from "../kernel";
+import { chapterClose, chapterOpen, figure, range, section, seg, type Chapter } from "../parts";
+
+const florida = ask<Florida>(flRequest(flInitial));
+if (!florida.short) throw Error("The Florida example no longer shows a gap");
+const texas = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm";
+const usd = (dollars: number) => `$${dollars.toLocaleString("en-US")}`;
 
 export const chapter: Chapter = {
   id: "money",
@@ -11,68 +15,59 @@ export const chapter: Chapter = {
   label: "Money",
   title: "Money taken now for *a funeral years away*.",
   thesis:
-    "People pay for funerals in advance. Someone has to hold that money, invest it, and give it back when a buyer changes their mind. Each state sets its own caps, floors and deadlines, so FrankenDeathcare computes them from dated rule files, in whole cents.",
+    "Families prepay for funerals. Somebody has to hold that money, invest it and give it back when a buyer changes their mind, and every state writes its own caps, floors and deadlines. FrankenDeathcare reads them from dated rule files and works in whole cents, so an auditor can rerun any answer.",
   facts: [
-    ["10 years", "average time to a preneed funeral, says the largest operator"],
+    ["10 years", "average wait before a prepaid funeral, says the largest operator"],
     ["30 days", "to deposit a payment in Texas"],
     ["90%", "refund floor in the first year"],
+    ["0", "floating-point numbers in the rule kernel"],
   ],
   sections: [
+    ["florida", "The shortcut that underfunds"],
     ["preneed", "Canceling a prepaid funeral"],
     ["waiting", "A wait across a clock change"],
-    ["prices", "Prices without a caller"],
   ],
-  blurb: "Preneed trust deposits, refunds, waiting periods and price lists, computed from dated rule files in whole cents.",
-  alt: "A hillside cemetery at night, lit by path lamps, beside the words: Money taken now for a funeral years away.",
+  blurb: "Preneed trust deposits, refunds and waiting periods, computed in whole cents from dated rule files and checkable by digest.",
+  alt: "A hillside cemetery at night, lit by path lamps, beside the words: Money taken now for a funeral years away. A diagram follows $2,000 in payments to a $1,800 refund.",
 };
-
-const statute = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm";
 
 export const render = () =>
   chapterOpen(chapter) +
   section({
+    id: "florida",
+    title: "The spreadsheet shortcut that *underfunds a trust*.",
+    kicker: "Florida’s trust rule sets a floor for each item: 30% of its price or 110% of its cost, whichever is larger. Add the items up first and the total looks right. The trust comes up short on every contract.",
+    body: figure({
+      name: "trust",
+      todo: "Change the contract",
+      kind: "rust",
+      source: "crates/fdcare-world/src/ops/trade.rs",
+      body: `<div class="controls grid five">${range("casket", "Casket, price", 500, 9000, 100, flInitial.casket, usd(flInitial.casket))}${range("casketCost", "Casket, cost", 100, 6000, 50, flInitial.casketCost, usd(flInitial.casketCost))}${range("marker", "Marker, price", 200, 4000, 50, flInitial.marker, usd(flInitial.marker))}${range("markerCost", "Marker, cost", 100, 3000, 50, flInitial.markerCost, usd(flInitial.markerCost))}${range("contracts", "Contracts like this", 10, 2000, 10, flInitial.contracts, String(flInitial.contracts))}</div><div data-out aria-live="polite">${flView(flInitial, florida)}</div>`,
+    }),
+  }) +
+  section({
     id: "preneed",
     title: "What comes back when *a buyer cancels*?",
-    kicker: "The seller keeps part of each payment, up to a cap. The rest goes to trust. When the trust holds less than the first-year floor, the seller pays the difference.",
+    kicker: "In Texas the seller keeps part of each payment, up to a cap, and the rest goes to trust. When the trust holds less than the first-year floor, the seller makes up the difference.",
     body: figure({
       name: "preneed",
       todo: "Change the contract",
-      kind: "live",
-      source: "registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml",
-      sourceLabel: editionId,
-      note: `Modeled on [Texas Finance Code chapter 154](${statute}). No second reader has checked this rule file, so the project labels it Synthetic. Don’t use it for a real contract. The arithmetic here reproduces the file’s three known answers.`,
-      body: `${embed("edition", pack(preneedEdition))}<div class="preneed"><div class="controls stack">${range("price", "Contract price", 2000, 20000, 500, initial.price, "$10,000")}${range("earnings", "Trust earnings so far", 0, 3000, 50, initial.earnings, "$0")}${seg("plan", "Payments so far", [["parts", "Three installments"], ["full", "Paid in full"]], initial.plan)}${seg("cancel", "Who cancels, and when", [["first-year", "Buyer, first year"], ["later", "Buyer, later"], ["seller", "At the seller’s request"]], initial.cancel)}</div><div data-out aria-live="polite">${preneedView(initial, preneedEdition)}</div></div>`,
+      kind: "rust",
+      source: "crates/fdcare-law/src/kernel.rs",
+      note: `Modeled on [Texas Finance Code chapter 154](${texas}).`,
+      body: `<div class="preneed"><div class="controls stack">${range("price", "Contract price", 2000, 20000, 500, initial.price, usd(initial.price))}${range("earnings", "Trust earnings so far", 0, 3000, 50, initial.earnings, usd(initial.earnings))}${seg("plan", "Payments so far", [["parts", "Three installments"], ["full", "Paid in full"]], initial.plan)}${seg("cancel", "Who cancels, and when", [["first-year", "Buyer, first year"], ["standard", "Buyer, later"], ["seller", "At the seller’s request"]], initial.cancel)}</div><div data-out aria-live="polite">${preneedView(initial, ask<Answer>(request(initial)))}</div></div>`,
     }),
   }) +
   section({
     id: "waiting",
     title: "48 hours that *end after 47*.",
-    kicker: "Texas asks for 48 hours between death and cremation unless an official waives them. When the clocks go forward, “the same time two days later” comes an hour early. The later reading applies.",
+    kicker: "Texas asks for 48 hours between death and cremation unless an official waives them. When the clocks go forward, “the same time two days later” comes an hour early. The kernel reads the wait both ways and holds to the later one.",
     body: figure({
       name: "wait",
       todo: "Choose a night, or set your own",
-      kind: "live",
-      source: "registries/editions/US-TX/waiting/tx-waiting-2026-synth.toml",
-      sourceLabel: "US-TX-WAITING-2026-SYNTH",
-      note: "Texas Central time. This rule file is also marked Synthetic.",
-      body: `<div class="controls">${seg("start", "Night of the death", [["spring", "Clocks go forward"], ["plain", "No change"], ["autumn", "Clocks go back"]], "spring")}<label class="when"><span>Time of death</span><input type="datetime-local" min="2007-01-01T00:00" max="2060-12-31T23:59" value="${local(first)}"></label></div><div data-out aria-live="polite">${waitView(first)}</div>`,
-    }),
-  }) +
-  section({
-    id: "prices",
-    layout: "split",
-    title: "The price can’t know *who is asking*.",
-    kicker: "Grieving families are easy to overcharge. In this design a price depends on the location, the item and the date. An agent can propose a new list, and a person publishes it for everyone.",
-    more: ["Pricing decisions, section 17 of the plan", planUrl],
-    body: figure({
-      name: "price",
-      todo: "Try to add a field",
-      kind: "design",
-      source: "COMPREHENSIVE_PLAN_FOR_FRANKEN_DEATHCARE.md",
-      sourceLabel: "ADR-PRICE-03",
-      body: `<div class="price"><p class="price-key"><code>price</code><span>${icon("pin")}location</span><span>${icon("doc")}item</span><span>${icon("clock")}date</span></p><div class="price-try"><p class="micro">Try adding</p><ul>${Object.entries(fields)
-        .map(([id, [name]], i) => `<li><button type="button" class="chip" data-pick="${id}" aria-pressed="${i === 0}">${escape(name)}</button></li>`)
-        .join("")}</ul></div><div class="price-out" data-out aria-live="polite">${priceView("family")}</div></div>`,
+      kind: "rust",
+      source: "crates/fdcare-core/src/time.rs",
+      body: `<div class="controls line">${seg("start", "Night of the death", [["spring", "Clocks go forward"], ["plain", "No change"], ["autumn", "Clocks go back"]], "spring")}<label class="when"><span>Time of death, Central</span><input type="datetime-local" min="2007-01-01T00:00" max="2060-12-31T23:59" value="${START}"></label></div><div data-out aria-live="polite">${waitView(ask<Wait>(waitRequest(START)!))}</div>`,
     }),
   }) +
   chapterClose;

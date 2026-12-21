@@ -16,7 +16,7 @@ function rows(path: string, key?: string): Row[] {
   if (!Array.isArray(list) || !list.length) throw Error(`${path} has no ${key ?? "table"} rows`);
   return list as Row[];
 }
-function need<T>(v: T | undefined | null, what: string): T {
+export function need<T>(v: T | undefined | null, what: string): T {
   if (v === undefined || v === null) throw Error(`Missing ${what}`);
   return v;
 }
@@ -166,7 +166,7 @@ export const noClaims: NoClaim[] = rows("registries/no_claim_words.toml").map((w
 /* ---------- The Texas preneed edition ---------- */
 const edition = toml("registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml");
 export const editionId = edition.id as string;
-if (edition.verification !== "Synthetic") throw Error(`${editionId} is ${edition.verification}: the page calls it Synthetic.`);
+if (edition.verification !== "Synthetic") throw Error(`${editionId} is ${edition.verification}: the page says it is modeled on the statute.`);
 const ratio = (name: string): Ratio => {
   const p = need((edition.params as Row[]).find((x) => x.name === name), `edition parameter ${name}`);
   return [BigInt(p.num), BigInt(p.den)];

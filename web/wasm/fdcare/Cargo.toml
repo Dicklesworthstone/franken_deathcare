@@ -1,0 +1,28 @@
+# The `fdcare` command line, compiled from its own unchanged sources, and `company`, which seeds the
+# practice company it reads on the website.
+[package]
+name = "fdcare-cli"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "fdcare_cli"
+path = "../../../crates/fdcare-cli/src/lib.rs"
+
+[[bin]]
+name = "fdcare"
+path = "../../../crates/fdcare-cli/src/main.rs"
+
+[[bin]]
+name = "company"
+path = "src/company.rs"
+
+[dependencies]
+fdcare-core.workspace = true
+fdcare-claim.workspace = true
+fdcare-ledger.workspace = true
+fdcare-law.workspace = true
+fdcare-world.workspace = true
+fdcare-runtime.workspace = true

@@ -62,7 +62,7 @@ export const lockText: Record<string, string> = {
 
 export const basisText: Record<string, string> = {
   EthicalPolicy: "Reserved by the program’s ethical policy.",
-  LegalIndeterminate: "The governing rule hasn’t been read and checked yet, so it stays with a person.",
+  LegalIndeterminate: "No ruling is on file, so the act stays with a person.",
   ExternalAuthority: "The authority sits with someone outside the agent’s operator.",
   LicensedAct: "Reserved to a licensed person.",
   OwnerPreference: "Reserved by the owner’s choice.",

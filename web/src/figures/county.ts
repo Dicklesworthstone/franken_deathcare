@@ -1,47 +1,144 @@
-/** Look up a county: five years of resident deaths, and its place on the map. */
-import { counties, latest, nearest } from "./_counties";
+/** Put a funeral home in any US county: Census deaths and CDC seasons go in, and the project's queueing kernels size its cooler. */
+import { counties, latest, nearest, type Seasons } from "./_counties";
 import { countyLight, lightMap } from "./_glow";
-import { $, esc, fit, fmt } from "./lib";
+import { $, esc, fit, fmt, kernel, plural, range, seg, soon } from "./lib";
 
-const YEARS = [2021, 2022, 2023, 2024, 2025];
-const START = "Bexar County, TX";
+export interface Lever {
+  /** Percent of the county's deaths this home cares for. */
+  share: number;
+  /** Days a person stays. */
+  days: number;
+  /** The chance a family is turned away, in the worst week of the year. */
+  target: number;
+  sites: number;
+}
+export const lever: Lever = { share: 8, days: 6, target: 0.01, sites: 4 };
+export const START = "Allegheny County, PA";
+
+export interface Plan {
+  mean: number;
+  peak: number;
+  averageBays: number;
+  bays: number;
+  /** People in care on 53 days a week apart, starting a quarter of a year before arrivals peak. */
+  curve: number[];
+  /** The chance of being over the bays an average year would call for, on the same days. */
+  over: number[];
+  turnedAway: number[];
+  separateBays: number;
+  pooledBays: number;
+  saved: number;
+}
+const callsFor = (l: Lever, deaths: number) => Math.max(1, (deaths * l.share) / 100);
+export const request = (l: Lever, deaths: number, [swing]: Seasons[string]) => ({ op: "plan", cases: callsFor(l, deaths), amplitude: swing, days: l.days, target: l.target, sites: l.sites });
+
+const date = (day: number) => new Date(Date.UTC(2026, 0, 1 + (((Math.round(day) % 365) + 365) % 365))).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const MONTHS = ["Jan", "Mar", "May", "Jul", "Sep", "Nov"];
+const percent = (p: number) => (p < 0.001 ? "<0.1%" : p < 0.1 ? `${(p * 100).toFixed(1)}%` : `${Math.round(p * 100)}%`);
+
+/** The year from January to December, with the bays it takes drawn over it. */
+function year(p: Plan, peakDay: number) {
+  const [W, H, L, B] = [640, 210, 38, 24];
+  const top = Math.max(p.bays, p.peak) * 1.14;
+  const y = (v: number) => 8 + (1 - v / top) * (H - B - 8);
+  const x = (day: number) => L + (day / 365) * (W - L);
+  const at = (day: number) => {
+    const w = ((((day - peakDay + 365 / 4) % 365) + 365) % 365) / 7;
+    const i = Math.min(51, Math.floor(w));
+    return p.curve[i]! + (p.curve[i + 1]! - p.curve[i]!) * (w - i);
+  };
+  const line = Array.from({ length: 74 }, (_, i) => `${x(i * 5).toFixed(1)} ${y(at(i * 5)).toFixed(1)}`);
+  let worst = 0;
+  for (let d = 1; d < 365; d++) if (at(d) > at(worst)) worst = d;
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((s) => top / s <= 5) ?? 1000;
+  const grid = Array.from({ length: Math.floor(top / step) + 1 }, (_, i) => i * step);
+  return {
+    worst,
+    svg: `<svg class="year" viewBox="0 0 ${W} ${H}" role="img" aria-label="People in care through the year: ${fmt(p.mean, 1)} on average, ${fmt(p.peak, 1)} around ${date(worst)}. It takes ${p.bays} bays."><defs><linearGradient id="yr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--c)" stop-opacity=".5"/><stop offset="1" stop-color="var(--c)" stop-opacity=".04"/></linearGradient></defs>
+${grid.map((v) => `<path class="g" d="M${L} ${y(v).toFixed(1)}H${W}"/><text x="${L - 8}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${v}</text>`).join("")}${MONTHS.map((m, i) => `<text x="${x((i * 2 * 365) / 12 + 15).toFixed(1)}" y="${H - 5}" text-anchor="middle">${m}</text>`).join("")}
+<path class="area" d="M${L} ${y(0)}L${line.join("L")}V${y(0)}Z"/><path class="line" d="M${line.join("L")}"/>
+<path class="need" d="M${L} ${y(p.bays).toFixed(1)}H${W}"/><text class="need-t" x="${W - 4}" y="${(y(p.bays) - 7).toFixed(1)}" text-anchor="end">${plural(p.bays, "bay")}</text>
+<path class="stem" d="M${x(worst).toFixed(1)} ${y(at(worst)).toFixed(1)}V${y(0)}"/><circle cx="${x(worst).toFixed(1)}" cy="${y(at(worst)).toFixed(1)}" r="4.5"/></svg>`,
+  };
+}
+
+/** The cooler: people there on a usual day, the extra in the worst week, and the bays that keep the promise. */
+function wall(p: Plan) {
+  const usual = Math.round(p.mean);
+  const most = Math.max(usual, Math.round(p.peak));
+  const across = p.bays <= 24 ? 8 : p.bays <= 60 ? 12 : p.bays <= 160 ? 20 : 34;
+  return `<div class="wall" style="--n:${across}" aria-hidden="true">${Array.from({ length: Math.min(p.bays, 760) }, (_, i) => `<i${i < usual ? ' class="in"' : i < most ? ' class="peak"' : ""}></i>`).join("")}</div><p class="wall-key"><span class="in">${fmt(usual)} on a usual day</span>${most > usual ? `<span class="peak">${fmt(most - usual)} more at the peak</span>` : ""}<span>${fmt(p.bays - most)} held open</span></p>`;
+}
+
+export function view(l: Lever, place: string, deaths: number, season: Seasons[string], p: Plan) {
+  const { svg, worst } = year(p, season[1]);
+  const first = Math.max(0, p.bays - 5);
+  const chances = p.turnedAway.slice(first, p.bays + 3).map((v, i) => [first + i, v] as const);
+  const tallest = Math.max(...chances.map(([, v]) => v), 1e-9);
+  return `<dl class="plan-top"><div><dt>First calls a year</dt><dd>${fmt(callsFor(l, deaths))}</dd></div><div><dt>In care, on average</dt><dd>${fmt(p.mean, p.mean < 10 ? 1 : 0)}</dd></div><div><dt>In care around ${date(worst)}</dt><dd>${fmt(p.peak, p.peak < 10 ? 1 : 0)}</dd></div><div class="lead"><dt>Cooler bays to build</dt><dd>${fmt(p.bays)}</dd></div></dl>
+<div class="plan-grid"><div class="tile wide"><h5>People in care, week by week</h5>${svg}</div>
+<div class="tile"><h5>Chance of turning a family away in the worst week</h5><div class="odds">${chances.map(([n, v]) => `<div${n === p.bays ? ' class="on"' : v <= l.target ? ' class="fine"' : ""}><b>${percent(v)}</b><i style="height:${Math.max(2, (v / tallest) * 100).toFixed(1)}%"></i><span>${n}</span></div>`).join("")}</div><p class="tile-note">Bays in the cooler</p></div>
+<div class="tile wide"><h5>The cooler</h5>${wall(p)}</div>
+<div class="tile"><h5>${l.sites === 1 ? "One home on its own" : `${l.sites} homes like this one, sharing a cooler`}</h5><div class="pool"><p><span>One each</span><i style="--w:100%"></i><b>${fmt(p.separateBays)}</b></p><p class="on"><span>Shared</span><i style="--w:${((p.pooledBays / p.separateBays) * 100).toFixed(1)}%"></i><b>${fmt(p.pooledBays)}</b></p></div><p class="saved"><b>${plural(p.saved, "bay")}</b> nobody has to build</p></div></div>
+<p class="plan-from">${esc(place)}: ${fmt(deaths)} residents died in the year to June 2025. In its worst week the state runs ${Math.round(season[0] * 100)}% above its yearly average.</p>`;
+}
 
 export default async function mount(root: HTMLElement) {
   const canvas = $<HTMLCanvasElement>(root, "canvas");
-  const input = $<HTMLInputElement>(root, "input");
+  const input = $<HTMLInputElement>(root, "input[role=combobox]");
   const list = $(root, "[role=listbox]");
   const out = $(root, "[data-out]");
-  const data = await counties();
+  const [data, ask] = await Promise.all([counties(), kernel(root)]);
   const n = data.names.length;
   const label = Array.from({ length: n }, (_, i) => `${data.names[i]}, ${data.states[i]}`);
   const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const keys = label.map(fold);
-  const rate = (i: number) => (latest(data, i) / data.pop[i]!) * 1000;
-  const national = (data.deaths.reduce((s, v, k) => (k % 5 === 4 ? s + v : s), 0) / data.pop.reduce((a, b) => a + b, 0)) * 1000;
   const rank = Array.from({ length: n }, (_, i) => i).sort((a, b) => latest(data, b) - latest(data, a));
-  const place = new Map(rank.map((i, k) => [i, k + 1]));
-  let chosen = label.indexOf(START);
+  let chosen = Math.max(0, label.indexOf(START));
+  const l: Lever = { ...lever };
 
-  /* ---------- The map: amber where the death rate is well above the national one, blue elsewhere ---------- */
+  const plan = soon(() => {
+    const season = data.seasons[data.states[chosen]!]!;
+    const deaths = latest(data, chosen);
+    out.innerHTML = view(l, label[chosen]!, deaths, season, ask<Plan>(request(l, deaths, season)));
+  });
+
+  /* ---------- The map ---------- */
   let picture: HTMLCanvasElement | undefined;
   let at: (i: number) => [number, number] = () => [0, 0];
   let ratio = 1;
   let [w, h] = [0, 0];
+  let hover = -1;
   const draw = () => {
     const g = canvas.getContext("2d")!;
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, w, h);
     if (picture) g.drawImage(picture, 0, 0, w, h);
-    if (chosen < 0) return;
-    const [x, y] = at(chosen);
-    g.strokeStyle = "#07090d";
-    g.lineWidth = 6;
+    const ring = (i: number, r: number, color: string) => {
+      const [x, y] = at(i);
+      for (const [style, width] of [["#07090d", 6], [color, 2]] as const) {
+        g.strokeStyle = style;
+        g.lineWidth = width;
+        g.beginPath();
+        g.arc(x, y, r, 0, 7);
+        g.stroke();
+      }
+    };
+    const named = hover >= 0 ? hover : chosen;
+    if (named !== chosen) ring(named, 7, "rgb(255 255 255 / .6)");
+    ring(chosen, 10, "#fff");
+    const [x, y] = at(named);
+    const text = label[named]!;
+    g.font = "650 13px Inter, sans-serif";
+    const wide = g.measureText(text).width;
+    const left = Math.min(w - wide - 14, Math.max(8, x - wide / 2));
+    const top = y > 46 ? y - 24 : y + 34;
+    g.fillStyle = "rgb(7 9 13 / .82)";
     g.beginPath();
-    g.arc(x, y, 10, 0, 7);
-    g.stroke();
-    g.strokeStyle = "#fff";
-    g.lineWidth = 2;
-    g.stroke();
+    g.roundRect(left - 7, top - 14, wide + 14, 21, 6);
+    g.fill();
+    g.fillStyle = "#fff";
+    g.fillText(text, left, top + 1);
   };
   fit(canvas, (cw, ch, r) => {
     [w, h, ratio] = [cw, ch, r];
@@ -53,31 +150,36 @@ export default async function mount(root: HTMLElement) {
       canvas.height,
       rank.map((i) => {
         const [x, y] = at(i);
-        return countyLight(x * ratio, y * ratio, latest(data, i), scale * ratio, rate(i) > national * 1.15 ? 1 : 0);
+        return countyLight(x * ratio, y * ratio, latest(data, i), scale * ratio, 0);
       }),
     );
     draw();
   });
-  canvas.addEventListener("click", (event) => {
+  const under = (event: MouseEvent) => {
     const box = canvas.getBoundingClientRect();
-    const i = nearest(data, at, event.clientX - box.left, event.clientY - box.top, 24);
+    return nearest(data, at, event.clientX - box.left, event.clientY - box.top, 24);
+  };
+  const point = (i: number) => {
+    if (i === hover) return;
+    hover = i;
+    draw();
+  };
+  canvas.addEventListener("click", (event) => {
+    const i = under(event);
     if (i >= 0) choose(i);
   });
+  canvas.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse") point(under(event));
+  });
+  canvas.addEventListener("pointerleave", () => point(-1));
 
-  /* ---------- The county's numbers ---------- */
   function choose(i: number) {
     chosen = i;
-    const years = data.deaths.slice(i * 5, i * 5 + 5);
-    const top = Math.max(...years, 1);
-    const change = years[0] ? ((years[4]! - years[0]) / years[0]) * 100 : 0;
-    const r = rate(i);
-    const against = r / national;
-    out.innerHTML = `<h4>${esc(label[i]!)}</h4><p class="county-sub">${fmt(data.pop[i]!)} residents in July 2025</p>
-<div class="years" role="img" aria-label="${YEARS.map((y, k) => `${y}: ${fmt(years[k]!)}`).join(", ")}">${YEARS.map((y, k) => `<div><b>${fmt(years[k]!)}</b><span><i style="height:${(years[k]! / top) * 100}%"></i></span><small>${y}</small></div>`).join("")}</div>
-<dl><dt>Deaths per 1,000 residents</dt><dd>${fmt(r, 1)}<span>${against > 1.02 ? `${fmt((against - 1) * 100)}% above` : against < 0.98 ? `${fmt((1 - against) * 100)}% below` : "about"} the national ${fmt(national, 1)}</span></dd><dt>Change since 2021</dt><dd>${change > 0 ? "+" : ""}${fmt(change, 0)}%</dd><dt>Rank by deaths</dt><dd>${fmt(place.get(i)!)} of ${fmt(n)}</dd></dl>`;
+    hover = -1;
     input.value = label[i]!;
     shut();
     draw();
+    plan();
   }
 
   /* ---------- Search ---------- */
@@ -127,5 +229,17 @@ export default async function mount(root: HTMLElement) {
     event.preventDefault();
     choose(Number(item.dataset.i));
   });
-  choose(chosen < 0 ? rank[0]! : chosen);
+  // Somewhere with enough deaths that the answer isn't always one bay.
+  $(root, "[data-any]").addEventListener("click", () => choose(rank[Math.floor(Math.random() * 900)]!));
+
+  /* ---------- Levers ---------- */
+  const set = (key: "share" | "days" | "sites" | "target") => (v: number) => {
+    l[key] = v;
+    plan();
+  };
+  range(root, "share", (v) => `${v}%`, set("share"));
+  range(root, "days", (v) => plural(v, "day"), set("days"));
+  range(root, "sites", (v) => plural(v, "home"), set("sites"));
+  seg(root, "target", (v) => set("target")(Number(v)));
+  choose(chosen);
 }

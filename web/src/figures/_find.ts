@@ -1,12 +1,16 @@
 /** Search over the whole page: sections, acts, interlocks, commands and refusals. Loads its index the first time it opens. */
 import { esc, wanted } from "./lib";
 
-/** What a result opens: a place on the page, and the item to show there. */
-export type Entry = [kind: string, title: string, sub: string, chapter: string, to: string, figure?: string, id?: string];
+/** What a result opens: a place on the page, and the item to show there. `also` is searched but not shown. */
+export type Entry = [kind: string, title: string, sub: string, chapter: string, to: string, figure?: string, id?: string, also?: string];
 const SHOWN = 24;
 
-/** Titles that begin with the first word come first, then titles that contain every word, then the rest. */
-const rank = (title: string, words: string[]) => (!words.length || title.startsWith(words[0]!) ? 0 : words.every((w) => title.includes(w)) ? 1 : 2);
+/** Titles that begin with the first word come first, then places on the page, then titles that contain every word, then the rest. */
+const rank = ([kind, name]: Entry, words: string[]) => {
+  const title = name.toLowerCase();
+  if (!words.length || title.startsWith(words[0]!)) return 0;
+  return kind === "Section" || kind === "Chapter" ? 1 : words.every((w) => title.includes(w)) ? 2 : 3;
+};
 
 let finder: ReturnType<typeof build> | undefined;
 let entries: { entry: Entry; text: string }[] = [];
@@ -38,7 +42,7 @@ function build() {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = entries
       .filter(({ text }) => words.every((w) => text.includes(w)))
-      .map((e) => ({ ...e, score: rank(e.entry[1].toLowerCase(), words) }))
+      .map((e) => ({ ...e, score: rank(e.entry, words) }))
       .sort((a, b) => a.score - b.score)
       .slice(0, SHOWN);
     list.innerHTML = hits.length
@@ -88,7 +92,7 @@ async function load() {
   try {
     const response = await fetch(document.body.dataset.index!);
     if (!response.ok) throw Error(`The search index returned ${response.status}`);
-    entries = ((await response.json()) as Entry[]).map((entry) => ({ entry, text: `${entry[0]} ${entry[1]} ${entry[2]}`.toLowerCase() }));
+    entries = ((await response.json()) as Entry[]).map((entry) => ({ entry, text: `${entry[0]} ${entry[1]} ${entry[2]} ${entry[7] ?? ""}`.toLowerCase() }));
     index = "ready";
   } catch (error) {
     index = "failed";

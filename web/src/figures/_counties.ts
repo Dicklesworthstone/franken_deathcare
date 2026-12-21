@@ -9,7 +9,10 @@ export interface Counties {
   pop: number[];
   /** Resident deaths, five values per county: years to June 30, 2021 through 2025. */
   deaths: number[];
+  seasons: Seasons;
 }
+/** How far each state's deaths swing over a year, and the day of the year they peak. From CDC's weekly counts. */
+export type Seasons = Record<string, [swing: number, peak: number]>;
 export const latest = (c: Counties, i: number) => c.deaths[i * 5 + 4]!;
 let request: Promise<Counties> | undefined;
 export const counties = () =>

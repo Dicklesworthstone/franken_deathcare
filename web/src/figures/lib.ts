@@ -1,4 +1,5 @@
 /** Small shared pieces for the figures: a frame loop that sleeps off screen, canvases that fit, controls, and safe markup. */
+import { engine, timed } from "../client/engine";
 
 // Figures are also imported by the build, which draws their first state, so there may be no window here.
 export const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -151,6 +152,32 @@ export function onFind(figure: string, show: (id: string) => void) {
     if (which === figure) show(id);
   });
 }
+
+/** How long the engine took, in words. Browsers round their clocks, some to a whole millisecond. */
+export const took = (ms: number) => (ms < 1 ? "under 1 ms" : ms < 10 ? `${ms.toFixed(1)} ms` : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+/** Loads the project's kernels for a figure. The time each answer took goes in the figure's heading. */
+export async function kernel(root: ParentNode) {
+  const ask = await engine();
+  const clock = root.querySelector("[data-took]");
+  return <T>(request: object): T => {
+    const [answer, ms] = timed<T>(ask, request);
+    if (clock) clock.textContent = took(ms);
+    return answer;
+  };
+}
+/** Redraws at most once a frame, however fast a slider moves. */
+export function soon(draw: () => void) {
+  let queued = 0;
+  return () => {
+    queued ||= requestAnimationFrame(() => {
+      queued = 0;
+      draw();
+    });
+  };
+}
+export const plural = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
+/** Money from whole cents. */
+export const dollars = (cents: number) => `${cents < 0 ? "−" : ""}$${fmt(Math.abs(cents) / 100, cents % 100 ? 2 : 0)}`;
 
 /** On a phone the answer sits under the choices: bring it into view when it is off screen. */
 export function reveal(el: Element) {

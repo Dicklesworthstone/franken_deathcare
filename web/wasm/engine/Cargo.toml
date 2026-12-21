@@ -1,0 +1,19 @@
+[package]
+name = "engine"
+description = "The website's figures' bridge to the project's kernels: one JSON request in, one JSON answer out."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+fdcare-core.workspace = true
+fdcare-claim.workspace = true
+fdcare-law.workspace = true
+fdcare-world.workspace = true

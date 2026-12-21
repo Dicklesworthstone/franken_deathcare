@@ -30,7 +30,7 @@ export interface Shell {
 }
 
 export const tagline =
-  "An open-source simulation of funeral homes, crematories and cemeteries, built so AI agents can manage one while people keep every act that needs a signature. Written in Rust. In development, simulation only.";
+  "A flight simulator for funeral companies. AI agents run the coolers, crews and crematory, people sign for the dead, and you can take the controls in your browser. Open source, written in Rust.";
 
 const site = () =>
   [
@@ -43,12 +43,12 @@ const site = () =>
 const brand = `<a href="/" class="brand">${mark}<span>Franken<b>Deathcare</b></span></a>`;
 const column = (name: string, links: [to: string, label: string][]) =>
   `<nav aria-label="${name}"><p class="micro">${name}</p>${links.map(([to, label]) => `<a href="${to}">${label}</a>`).join("")}</nav>`;
-/** The sibling projects, each a real business run against explicit rules. */
-const family: [to: string, label: string][] = [
-  ["https://frankenaccounting.com/", "FrankenAccounting"],
-  ["https://frankenmining.com/", "FrankenMining"],
-  ["https://frankenrobotics.com/", "FrankenRobotics"],
-  ["https://frankensim.org/", "FrankenSim"],
+/** The sibling projects. */
+export const family: [to: string, name: string, what: string][] = [
+  ["https://frankenaccounting.com/", "FrankenAccounting", "Double-entry books where every balance can be recomputed from the journal."],
+  ["https://frankenmining.com/", "FrankenMining", "The evidence behind every assay, truckload and cost per ounce."],
+  ["https://frankenrobotics.com/", "FrankenRobotics", "Describe a job, get every robot that can do it, and see why the others fail."],
+  ["https://frankensim.org/", "FrankenSim", "Structures, fluids, heat, electromagnetics and more in a single simulator."],
 ];
 
 export function shell(o: Shell) {
@@ -70,10 +70,10 @@ export function shell(o: Shell) {
     o.index ? `<button type="button" class="finder-open" data-find aria-label="Search this site">${icon("search")}<span>Search</span><kbd>/</kbd></button>` : ""
   }<a class="btn go sm" href="${repo}">GitHub${icon("out")}</a><details class="menu"><summary aria-label="Menu">${icon("menu")}</summary><nav aria-label="Menu">${(o.nav ?? "") + site()}<a class="btn go" href="${repo}">GitHub${icon("out")}</a></nav></details></div></div><span class="progress" aria-hidden="true"><i></i></span></header>
 <main id="main">${o.body}</main>
-<footer class="end"><div class="wrap"><div class="end-grid"><div class="end-brand">${brand}<p>An open-source simulation of funeral homes, crematories and cemeteries, written in Rust.</p></div>${column("Chapters", o.chapters ?? [["/", "Overview"]])}${column("Project", [
+<footer class="end"><div class="wrap"><div class="end-grid"><div class="end-brand">${brand}<p>A flight simulator for funeral companies, open source and written in Rust.</p></div>${column("Chapters", o.chapters ?? [["/", "Overview"]])}${column("Project", [
     [repo, "Source code"],
     [planUrl, "The plan"],
     [readmeUrl, "README"],
     [`${repo}/blob/main/LICENSE`, "MIT with the OpenAI/Anthropic rider"],
-  ])}${column("Franken projects", family)}</div><p class="fine">A research simulation with synthetic people and cases. It gives no legal, tax, investment or funeral advice, and no company named or measured on this site is affiliated with it. Census and labor figures are from the U.S. Census Bureau and the Bureau of Labor Statistics. Place listings: © <a class="txt" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL) and <a class="txt" href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation</a>.</p></div></footer></body></html>`;
+  ])}${column("Franken projects", family.map(([to, name]) => [to, name]))}</div><p class="fine">Simulated company, synthetic people. Not legal, tax, investment or funeral advice, and not affiliated with any company measured here. Data: U.S. Census Bureau, Bureau of Labor Statistics, CDC’s National Center for Health Statistics, and Delphi Epidata at Carnegie Mellon University. Place listings: © <a class="txt" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL) and <a class="txt" href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation</a>.</p></div></footer></body></html>`;
 }

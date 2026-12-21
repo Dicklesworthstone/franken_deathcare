@@ -1,0 +1,37 @@
+# The website's bridge to the project's own Rust. Its own workspace: the root workspace lists its
+# members by name and does not claim this folder. Path dependencies only, no external crates.
+[workspace]
+resolver = "2"
+members = ["engine", "runtime", "fdcare"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[workspace.dependencies]
+fdcare-core = { path = "../../crates/fdcare-core" }
+fdcare-claim = { path = "../../crates/fdcare-claim" }
+fdcare-ledger = { path = "../../crates/fdcare-ledger" }
+fdcare-law = { path = "../../crates/fdcare-law" }
+fdcare-world = { path = "../../crates/fdcare-world" }
+fdcare-runtime = { path = "runtime" }
+
+[workspace.lints.rust]
+# deny, not forbid: engine/src/lib.rs has to allow `#[unsafe(no_mangle)]` on its three exports.
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

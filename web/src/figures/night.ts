@@ -1,52 +1,66 @@
-/** The opening scene: one night at a small funeral company, played from the queue in model/night.ts on the miniature in scene/town.ts. */
-import { busiest, inCooler, NIGHT, NIGHT_START, places, type Case, type Night } from "../model/night";
+/** The opening scene: the practice company's night, entry by entry as the engine recorded it, played on the miniature in scene/town.ts. */
+import type { Entry } from "../client/practice";
+import { BAYS, clock, happened, minute, NIGHT, people, trips, type Trip } from "../model/shift";
 import type { Live, Town } from "../scene/town";
-import { change, current, listen, people } from "./_lever";
-import { $, $$, clamp, esc, fmt, loop, range, reduced } from "./lib";
+import { night } from "./_practice";
+import { $, $$, clamp, embedded, esc, loop, reduced, took } from "./lib";
 
-/** Minutes of the night that pass in a second. */
-const PACE = 7.5;
-export const clock = (minutes: number) => {
-  const m = Math.floor(NIGHT_START + minutes) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-};
-const hours = (m: number) => (m < 90 ? `${Math.round(m)} min` : `${fmt(m / 60, 1)} h`);
+/** Minutes of the night that pass in a second, and how many seconds six in the morning is held before the night starts again. */
+const PACE = 13;
+const HOLD = 9;
+const VANS = 2;
 
-export const readout = () => {
-  const { lever, result: r } = current();
-  return `<div><dt>One call in ten waits longer than</dt><dd>${hours(r.slow)}</dd></div><div class="${r.over >= 1 ? "bad" : "good"}"><dt>Days a year with more people than bays</dt><dd>${fmt(r.over)}</dd></div><div><dt>Hours the ${lever.crews === 1 ? "crew is" : "crews are"} out</dt><dd>${fmt(r.crewBusy * 100)}%</dd></div><div><dt>Bays in use, on average</dt><dd>${fmt(r.bayBusy * 100)}%</dd></div>`;
-};
-export const ticks = (night: Night) =>
-  night.calls.map((c) => `<i style="left:${((c.call - night.start) / NIGHT) * 100}%;width:${(Math.min(c.door - c.call, night.start + NIGHT - c.call) / NIGHT) * 100}%"></i>`).join("");
+const tone: Record<string, string> = { "CELL-CUST": "custody", "CELL-CASE": "company", "CELL-SPACE": "atlas", "CELL-CONTRACT": "boundary", "CELL-TRUST": "money" };
+export const ticks = (entries: Entry[]) => entries.map((e) => `<i class="on-${tone[e.cell]}" style="left:${((minute(e) / NIGHT) * 100).toFixed(2)}%"></i>`).join("");
+const TAPE = 4;
+const until = (entries: Entry[], minutes: number) => entries.filter((e) => minute(e) <= minutes);
+/** The newest entries in the ledger at a minute of the night, newest first. */
+export const tape = (entries: Entry[], minutes: number) =>
+  `<ol>${until(entries, minutes)
+    .slice(-TAPE)
+    .reverse()
+    .map((e) => `<li class="on-${tone[e.cell]}"><time>${clock(minute(e))}</time><span>${esc(happened[e.id]!)}</span><code>${e.digest!.slice(0, 8)}</code></li>`)
+    .join("")}</ol>`;
+export function stats(entries: Entry[], minutes: number) {
+  const seen = until(entries, minutes);
+  const here = people(seen).filter((p) => p.spot !== "away");
+  const cooled = here.filter((p) => typeof p.spot === "number").length;
+  return `<div><dt>People in care</dt><dd>${here.length}</dd></div><div class="${cooled >= BAYS ? "bad" : ""}"><dt>Cooler bays in use</dt><dd>${cooled}<small> of ${BAYS}</small></dd></div><div><dt>Sealed entries</dt><dd>${seen.length}</dd></div>`;
+}
 
 interface Moment {
   live: Live;
   pins: [spot: string, height: number, tone: string, head: string, text: string][];
 }
-export function moment(cases: Case[], night: Night, minutes: number, crews: number, bays: number): Moment {
-  const now = night.start + minutes;
-  const occupied = inCooler(cases, now);
-  const near = cases.filter((c) => c.call <= now && c.home > now);
-  const waiting = near.filter((c) => c.door > now);
-  const vans = Array.from({ length: crews }, (_, i) => {
-    const c = near.find((x) => x.crew === i && x.out <= now);
-    if (!c) return null;
-    const drive = c.door - c.out;
-    const back = now >= c.leave;
-    return { place: places[c.place]!.id, along: back ? 1 - Math.min(1, (now - c.leave) / drive) : Math.min(1, (now - c.out) / drive), back };
+const named: Record<string, [title: string, to: string]> = {
+  hospital: ["Hospital", "the hospital"],
+  hospice: ["Hospice", "the hospice"],
+  nursing: ["Nursing home", "a nursing home"],
+  home: ["A family’s home", "a family’s home"],
+  examiner: ["Medical examiner", "the medical examiner"],
+};
+export function moment(entries: Entry[], drives: Trip[], now: number): Moment {
+  const all = people(entries, now);
+  const cooled = all.filter((p) => typeof p.spot === "number").length;
+  const outside = all.filter((p) => p.spot === "receiving" || p.spot === "between").length;
+  const waiting = drives.filter((t) => t.call <= now && t.door > now);
+  const vans = Array.from({ length: VANS }, (_, i) => {
+    const t = drives.find((x) => x.van === i && x.out <= now && x.home > now);
+    if (!t) return null;
+    const back = now >= t.leave;
+    return { place: t.place, along: back ? 1 - (now - t.leave) / (t.home - t.leave) : Math.min(1, (now - t.out) / (t.door - t.out)), back };
   });
+  const full = outside > 0 && cooled >= BAYS;
+  const held = all.some((p) => p.objection);
+  const sold = entries.some((e) => e.id === "grave-sold" && minute(e) <= now);
   const pins: Moment["pins"] = [
-    ["cooler", 3.6, occupied > bays ? "no" : "cold", "Cooler", occupied > bays ? `${occupied - bays} more ${occupied - bays === 1 ? "person" : "people"} than bays` : `${occupied} of ${bays} bays in use`],
-    ["crematory", 5.2, "sign", "Release to cremation", "Waits for a signature"],
-    ["office", 3.4, "may", "The agent", "Books crews and bays"],
-    ["grave", 5.4, "sign", "Sell a grave", "Waits for a signature"],
+    ["cooler", 3.6, full ? "no" : "cold", "Cooler", full ? `Full, ${outside} waiting outside` : `${cooled} of ${BAYS} bays in use`],
+    ["crematory", 5.2, held ? "no" : "sign", "Crematory", held ? "1002 is on hold: a relative objects" : "Opens for a signed release"],
+    ["grave", 5.4, "may", "Grave 214", sold ? "Sold once" : "Surveyed"],
   ];
-  for (const place of new Set(waiting.map((c) => c.place))) {
-    const first = waiting.filter((c) => c.place === place).reduce((a, b) => (a.call < b.call ? a : b));
-    pins.push([places[place]!.id, 5, "no", places[place]!.name, `Waiting ${Math.round(now - first.call)} min`]);
-  }
-  vans.forEach((v, i) => v && v.along > 0.02 && v.along < 0.98 && pins.push([`van${i}`, 1.7, "may", `Crew ${i + 1}`, v.back ? "Coming back" : `To ${v.place === "home" ? "a home" : `the ${places.find((p) => p.id === v.place)!.name.toLowerCase()}`}`]));
-  return { live: { bays, occupied: Math.min(24, occupied), vans, waiting: waiting.map((c) => places[c.place]!.id) }, pins };
+  for (const t of waiting) pins.push([t.place, 5, "no", named[t.place]![0], `First call, case ${t.id}`]);
+  vans.forEach((v, i) => v && v.along > 0.02 && v.along < 0.98 && pins.push([`van${i}`, 1.7, "may", `Van ${i + 1}`, v.back ? "Bringing them into care" : `To ${named[v.place]![1]}`]));
+  return { live: { bays: BAYS, occupied: cooled, vans, waiting: waiting.map((t) => t.place) }, pins };
 }
 
 export default async function mount(root: HTMLElement) {
@@ -54,13 +68,16 @@ export default async function mount(root: HTMLElement) {
   const canvas = $<HTMLCanvasElement>(scene, "canvas");
   const pinBox = $(scene, ".pins");
   const face = $(root, "[data-clock]");
-  const out = $(root, "[data-out]");
-  const track = $(root, ".night-ticks");
+  const list = $(root, "[data-tape]");
+  const numbers = $(root, "[data-stats]");
   const scrub = $<HTMLInputElement>(root, "[data-scrub]");
   const play = $<HTMLButtonElement>(root, "[data-play]");
-  let night = busiest(current().result.cases);
+  const proof = $(root, "[data-proof]");
+  const entries = embedded<Entry[]>(root, "night");
+  const drives = trips(entries);
   let minutes = Number(scrub.value);
   let playing = !reduced;
+  let held = 0;
   let town: Town | undefined;
   let time = 0;
 
@@ -82,13 +99,14 @@ export default async function mount(root: HTMLElement) {
   const paintPins = (pins: Moment["pins"]) => {
     const seen = new Set<string>();
     if (town)
-      for (const [spot, height, tone, head, text] of pins) {
-        if (small.matches && (spot === "office" || spot === "grave" || spot.startsWith("van"))) continue;
+      for (const [spot, height, tint, head, text] of pins) {
+        if (small.matches && (spot === "grave" || spot.startsWith("van"))) continue;
         const [px, py, inside] = town.find(spot, height);
         // A label near an edge or under the header moves inward, and its stem still points at the place.
-        const x = clamp(px, 84, scene.clientWidth - 92);
+        const half = Math.max(76, (6.4 * Math.max(head.length, text.length) + 26) / 2);
+        const x = clamp(px, half + 8, scene.clientWidth - half - 12);
         const y = Math.max(py, small.matches ? 70 : 134);
-        if (!inside || Math.abs(px - x) > 60 || y - py > 60) continue;
+        if (!inside || Math.abs(px - x) > half - 14 || y - py > 60) continue;
         if (words.some((r) => x > r.left && x < r.right && y > r.top && y < r.bottom)) continue;
         seen.add(spot);
         let el = pinned.get(spot);
@@ -102,7 +120,7 @@ export default async function mount(root: HTMLElement) {
           el.dataset.html = html;
           el.innerHTML = html;
         }
-        el.className = `pin ${tone}`;
+        el.className = `pin ${tint}`;
         el.style.setProperty("--stem", `${(px - x).toFixed(1)}px`);
         el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`;
       }
@@ -114,14 +132,22 @@ export default async function mount(root: HTMLElement) {
   };
 
   let [dx, dy, tx, ty] = [0, 0, 0, 0];
+  let shown = -1;
   const draw = () => {
-    const { lever, result } = current();
-    const m = moment(result.cases, night, minutes, lever.crews, lever.bays);
     face.textContent = clock(minutes);
     scrub.value = String(minutes);
     scrub.style.setProperty("--p", `${(minutes / NIGHT) * 100}%`);
     scrub.setAttribute("aria-valuetext", clock(minutes));
+    const count = until(entries, minutes).length;
+    if (count !== shown) {
+      list.classList.toggle("step", count === shown + 1);
+      shown = count;
+      list.innerHTML = tape(entries, minutes);
+      numbers.innerHTML = stats(entries, minutes);
+    }
+    root.classList.toggle("dawn", minutes >= NIGHT);
     if (!town) return;
+    const m = moment(entries, drives, minutes);
     town.show(m.live, time);
     town.lean(dx + Math.sin(time * 0.12) * 0.022, dy);
     town.render();
@@ -134,26 +160,14 @@ export default async function mount(root: HTMLElement) {
     play.setAttribute("aria-label", on ? "Pause the night" : "Play the night");
   };
   press(playing);
-  play.addEventListener("click", () => press(!playing));
+  play.addEventListener("click", () => {
+    if (minutes >= NIGHT) minutes = held = 0;
+    press(!playing);
+  });
   scrub.addEventListener("input", () => {
     minutes = Number(scrub.value);
+    held = 0;
     press(false);
-    draw();
-  });
-  const lever = current().lever;
-  range(root, "crews", people, (v) => change({ crews: v })).set(lever.crews);
-  range(root, "bays", (v) => `${v} bays`, (v) => change({ bays: v })).set(lever.bays);
-  range(root, "calls", (v) => fmt(v), (v) => change({ calls: v })).set(lever.calls);
-  listen(() => {
-    night = busiest(current().result.cases);
-    out.innerHTML = readout();
-    track.innerHTML = ticks(night);
-    for (const [name, v] of Object.entries(current().lever)) {
-      const input = $<HTMLInputElement>(root, `[data-range="${name}"] input`);
-      if (Number(input.value) === v) continue;
-      input.value = String(v);
-      input.dispatchEvent(new Event("input"));
-    }
     draw();
   });
   draw();
@@ -161,6 +175,15 @@ export default async function mount(root: HTMLElement) {
 
   // The scene comes after the words: its code is large, and the photograph under it already shows the town.
   await new Promise<void>((go) => (document.readyState === "complete" ? go() : addEventListener("load", () => go(), { once: true })));
+  // The whole night again, on this computer. The last digest covers every entry before it.
+  void night().then(
+    (n) => {
+      const same = n.output === proof.dataset.proof;
+      proof.classList.add(same ? "same" : "differs");
+      $(proof, "span").textContent = same ? `Your browser just ran this whole night in ${took(n.ms)} and got the same digest` : "Your browser got a different digest";
+    },
+    (error) => console.info("The night was not run again:", error),
+  );
   try {
     const { createTown, looks } = await import("../scene/town");
     const rich = !small.matches && !matchMedia("(pointer: coarse)").matches;
@@ -194,7 +217,7 @@ export default async function mount(root: HTMLElement) {
       );
     let slow = 0;
     let owed = 0;
-    loop(scene, (dt) => {
+    loop(root, (dt) => {
       // Sixty frames a second is enough on a faster display.
       owed += dt;
       if (owed < 0.0145) return;
@@ -202,8 +225,8 @@ export default async function mount(root: HTMLElement) {
       owed = 0;
       time += step;
       if (playing) {
-        minutes += step * PACE;
-        if (minutes >= NIGHT) minutes = 0;
+        if (minutes < NIGHT) minutes = Math.min(NIGHT, minutes + step * PACE);
+        else if ((held += step) > HOLD) minutes = held = 0;
       }
       dx += (tx - dx) * 0.04;
       dy += (ty - dy) * 0.04;

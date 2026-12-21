@@ -9,6 +9,8 @@ export default {
       url.protocol = "https:";
       return Response.redirect(url.href, 308);
     }
+    // The last chapter used to live at /progress/.
+    if (/^\/progress\/?$/.test(url.pathname)) return Response.redirect(new URL("/inside/", url).href, 301);
     return env.ASSETS.fetch(request);
   },
 };

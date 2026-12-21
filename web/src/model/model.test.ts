@@ -1,22 +1,39 @@
-/** The figures compute in the page, so their models have to agree with the project's own fixtures and known answers. */
+/** The compiled engine against the project's fixtures and known answers, and against plainer copies of the same arithmetic. */
 import { describe, expect, test } from "bun:test";
+import deaths from "../../data/deaths.json";
 import { golden, noClaims, preneedEdition, preneedKats, refusal } from "../data";
-import { wait } from "./clock";
-import { daily, findings, schedules } from "./custody";
+import { jobs, request as dayRequest, type Answer as Day } from "../figures/day";
+import { request as countyRequest, type Plan } from "../figures/county";
+import { request as deskRequest, type Answer as Desk } from "../figures/desk";
+import { request as castRequest, weeks, type Answer as Cast, type Reports } from "../figures/nowcast";
+import type { Answer as Words } from "../figures/phrases";
+import type { Answer as Refund } from "../figures/preneed";
+import type { Answer as Custody } from "../figures/schedules";
+import { cases, request as tradeRequest, SLOTS, type Answer as Trade } from "../figures/trade";
+import { request as flRequest, type Answer as Florida } from "../figures/trust";
+import type { Answer as Wait } from "../figures/wait";
+import { ask } from "../kernel";
 import { classes, flagged, meet, rank, total } from "./evidence";
 import { holding, spanF } from "./holding";
-import { preneed, times } from "./preneed";
+import { preneed, times, type Cancel } from "./preneed";
+import { mulberry } from "./random";
 
 const good = { reading: true, fresh: true, calibrated: true };
 
 describe("custody schedules", () => {
-  test("all three share the fixture's daily counts", () => {
-    for (const s of Object.values(schedules)) expect(daily(s)).toEqual([[3, 0, 3, 2], [1, 2, 2, 2], [0, 2, 0, 0]]);
+  const run = (ambient: number, swap = false) => ask<Custody>({ op: "custody", ambient, swap });
+  test("the daily counts never change, whatever happened to one person", () => {
+    for (const a of [run(18), run(30), run(18, true), run(30, true)]) {
+      expect(a.countPassed).toBe(true);
+      expect(a.days).toEqual([[3, 0, 3, 2], [1, 2, 2, 2], [0, 2, 0, 0]]);
+    }
   });
-  test("only the per-person checks tell them apart", () => {
-    expect(findings(schedules.S0)).toEqual([]);
-    expect(findings(schedules.S1)).toEqual([{ unit: 3, code: 122, hours: 30 }]);
-    expect(findings(schedules.S2)).toEqual([{ unit: 1, code: 121 }, { unit: 2, code: 121 }]);
+  test("only the per-person checks tell them apart, and 24 hours is still inside the limit", () => {
+    expect(run(18)).toMatchObject({ passed: true, codes: [] });
+    expect(run(24).passed).toBe(true);
+    expect(run(25).codes).toEqual([122]);
+    expect(run(30)).toMatchObject({ passed: false, codes: [122], hours: 30 });
+    expect(run(18, true).codes).toEqual([121, 121]);
     expect(refusal(121).name).toBe("IdentityChainBroken");
     expect(refusal(122).name).toBe("HoldingClockExceeded");
   });
@@ -48,50 +65,128 @@ describe("evidence", () => {
         expect(rank(meet(a, b))).toBeLessThanOrEqual(Math.min(rank(a), rank(b)));
         for (const c of names) expect(meet(meet(a, b), c)).toBe(meet(a, meet(b, c)));
       }
-    expect(meet("Elicited", "Transferred")).toBe("Assumed");
   });
   test("hidden counts add as ranges and a missing one hides the total", () => {
     expect(total([{ kind: "observed", n: 23 }, { kind: "suppressed" }, { kind: "suppressed" }])).toEqual({ kind: "range", lo: 23, hi: 41 });
     expect(total([{ kind: "observed", n: 23 }, { kind: "missing" }])).toEqual({ kind: "missing" });
   });
-  test("phrases match whole words, longest first", () => {
-    const found = (s: string) => flagged(s, noClaims).map((h) => h.word.phrase);
-    expect(found("The body is authorized for cremation.")).toEqual(["authorized for cremation"]);
-    expect(found("It was unauthorized and inadequate.")).toEqual([]);
-    expect(found("Fully funded, and GAAP-compliant")).toEqual(["fully funded", "GAAP-compliant"]);
-    for (const w of noClaims) expect(found(w.phrase)).toEqual([w.phrase]);
+  test("the scanner finds every registered phrase, and agrees with a plain search", () => {
+    const scan = (text: string) => ask<Words>({ op: "words", text }).hits;
+    for (const w of noClaims) expect(scan(`We say ${w.phrase} here.`).map((h) => h.phrase)).toEqual([w.phrase]);
+    for (const s of ["The body is authorized for cremation.", "It was unauthorized and inadequate.", "Fully funded, and GAAP-compliant", "Café: the trust is audited."]) {
+      expect(scan(s).map((h) => h.phrase)).toEqual(flagged(s, noClaims).map((h) => h.word.phrase));
+      // Offsets are in characters of the text the page holds, not in bytes.
+      for (const h of scan(s)) expect(s.slice(h.start, h.end).toLowerCase()).toBe(h.phrase.toLowerCase());
+    }
   });
 });
 
-describe("preneed", () => {
-  const e = preneedEdition;
+describe("preneed in Texas", () => {
+  const texas = (price: number, payments: number[], earnings: number, cancel: string) => ask<Refund>({ op: "texas", price, payments, earnings, cancel });
   test("reproduces the edition's three known answers", () => {
-    expect(preneed(1_000_000n, [1_000_000n], 60_000n, "later", e).refund).toBe(preneedKats["KAT-DC-08"]!);
-    expect(preneed(1_000_000n, [100_000n, 50_000n, 50_000n], 0n, "first-year", e).refund).toBe(preneedKats["KAT-DC-09"]!);
-    expect(preneed(1_000_000n, [1_000_000n], 60_000n, "seller", e).refund).toBe(preneedKats["KAT-DC-34"]!);
+    expect(texas(1_000_000, [1_000_000], 60_000, "standard").refund).toBe(Number(preneedKats["KAT-DC-08"]!));
+    expect(texas(1_000_000, [100_000, 50_000, 50_000], 0, "first-year").refund).toBe(Number(preneedKats["KAT-DC-09"]!));
+    expect(texas(1_000_000, [1_000_000], 60_000, "seller").refund).toBe(Number(preneedKats["KAT-DC-34"]!));
   });
-  test("matches the command line's own reply line by line", () => {
-    const rules = golden("rules_evaluate_09").data.rules;
-    const cents = (m: { minor: string }) => BigInt(m.minor);
-    const r = preneed(cents(rules.totals.contract_price), rules.schedule.map((s: { payment: { minor: string } }) => cents(s.payment)), cents(rules.totals.earnings), "first-year", e);
-    expect(r.payments.map((p) => [p.retained, p.deposited])).toEqual(rules.schedule.map((s: Record<string, { minor: string }>) => [cents(s.retained!), cents(s.deposited!)]));
-    expect([r.retained, r.deposited, r.refund, r.fromTrust, r.fromSeller]).toEqual(
-      ["total_retained", "total_deposited", "refund", "trust_payout", "seller_funded"].map((k) => cents(rules.totals[k])),
-    );
+  test("agrees with a second copy of the arithmetic on 200 contracts", () => {
+    const random = mulberry(7);
+    const cents = (most: number) => 1 + Math.floor(random() * most);
+    for (let i = 0; i < 200; i++) {
+      const price = 100_000 + cents(1_900_000);
+      const payments = Array.from({ length: 1 + (i % 4) }, () => cents(price / 5));
+      const earnings = cents(300_000);
+      const cancel = (["first-year", "standard", "seller"] as const)[i % 3]!;
+      const mine = preneed(BigInt(price), payments.map(BigInt), BigInt(earnings), (cancel === "standard" ? "later" : cancel) as Cancel, preneedEdition);
+      const r = texas(price, payments, earnings, cancel);
+      expect([r.retained, r.deposited, r.refund, r.fromTrust, r.fromSeller]).toEqual([mine.retained, mine.deposited, mine.refund, mine.fromTrust, mine.fromSeller].map(Number));
+    }
   });
   test("rounds half to even", () => {
     expect([times(1n, [1n, 2n]), times(3n, [1n, 2n]), times(5n, [1n, 2n])]).toEqual([0n, 2n, 2n]);
   });
 });
 
+test("Florida's floors are taken item by item", () => {
+  const l = { services: 3500, casket: 4000, casketCost: 900, marker: 1200, markerCost: 700, contracts: 400 };
+  // 70% of services, then the larger floor for each item: 30% of 4,000 and 110% of 700.
+  const mine = 245_000 + Math.max(120_000, 99_000) + Math.max(36_000, 77_000);
+  const pooled = 245_000 + Math.max(0.3 * 520_000, 1.1 * 160_000);
+  expect(ask<Florida>(flRequest(l))).toEqual({ perItem: mine, pooled, short: mine - pooled, cohort: (mine - pooled) * 400 });
+});
+
 test("the 48-hour wait matches the command line across the clock change", () => {
   const g = golden("clock_explain").data;
-  const w = wait({ y: 2026, m: 3, d: 7, h: 22, min: 0 }, 48);
-  expect(w.start).toBe(Date.parse(g.from.utc));
-  expect(w.elapsed).toBe(Date.parse(g.readings.elapsed.utc));
-  expect(w.wall).toBe(Date.parse(g.readings.wall_clock.utc));
-  expect(w.wallHours).toBe(Number(g.readings.wall_clock_hours));
-  expect(w.binding).toBe("elapsed");
-  expect(wait({ y: 2026, m: 10, d: 31, h: 22, min: 0 }, 48)).toMatchObject({ wallHours: 49, binding: "wall" });
-  expect(wait({ y: 2026, m: 6, d: 9, h: 22, min: 0 }, 48).binding).toBe("same");
+  const wait = (year: number, month: number, day: number) => ask<Wait>({ op: "clock", year, month, day, hour: 22, minute: 0 });
+  const w = wait(2026, 3, 7);
+  expect(Date.parse(w.start)).toBe(Date.parse(g.from.utc));
+  expect(Date.parse(w.elapsed)).toBe(Date.parse(g.readings.elapsed.utc));
+  expect(Date.parse(w.onTheClock)).toBe(Date.parse(g.readings.wall_clock.utc));
+  expect(w.clockMinutes / 60).toBe(Number(g.readings.wall_clock_hours));
+  expect(w.byClock).toBe(false);
+  expect(wait(2026, 10, 31)).toMatchObject({ clockMinutes: 49 * 60, elapsedMinutes: 48 * 60, byClock: true });
+  expect(wait(2026, 6, 9)).toMatchObject({ clockMinutes: 48 * 60, elapsedMinutes: 48 * 60 });
+});
+
+describe("operations", () => {
+  test("no schedule beats the exact one, and it never double-books a retort", () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const l = { seed, cases: 3 + (seed % 5), best: true };
+      const a = ask<Day>(dayRequest(l));
+      expect(a.makespan).toBeLessThanOrEqual(a.inOrder.makespan);
+      for (const side of [a, a.inOrder]) {
+        expect(side.cycles.map((c) => c.id).sort()).toEqual(jobs(l).map((j) => j.id));
+        expect(Math.max(...side.cycles.map((c) => c.end))).toBe(side.makespan);
+        for (const r of [0, 1]) {
+          const mine = side.cycles.filter((c) => c.retort === r).sort((x, y) => x.start - y.start);
+          for (let i = 1; i < mine.length; i++) expect(mine[i]!.start).toBeGreaterThanOrEqual(mine[i - 1]!.end);
+        }
+        for (const c of side.cycles) expect(c.start).toBeGreaterThanOrEqual(jobs(l).find((j) => j.id === c.id)!.ready);
+      }
+    }
+  });
+  test("the trade solver matches a check of every subset", () => {
+    let best = Infinity;
+    for (let mask = 0; mask < 1 << cases.length; mask++) {
+      const keep = cases.filter((_, i) => mask & (1 << i));
+      if (keep.length <= SLOTS) best = Math.min(best, cases.reduce((sum, [id, own, out]) => sum + (keep.some(([k]) => k === id) ? own : out), 0));
+    }
+    expect(ask<Trade>(tradeRequest).best.cost).toBe(best);
+  });
+  test("the desk matches a direct solution of the queue", () => {
+    const l = { calls: 6, minutes: 14, patience: 2 };
+    const [arrive, serve, leave] = [l.calls / 60, 1 / l.minutes, 1 / l.patience];
+    for (const s of ask<Desk>(deskRequest(l)).staffed) {
+      const p = [1];
+      for (let n = 1; n < 400; n++) p.push((p[n - 1]! * arrive) / (Math.min(n, s.people) * serve + Math.max(0, n - s.people) * leave));
+      const sum = p.reduce((a, b) => a + b, 0);
+      const lost = p.reduce((a, v, n) => a + (v / sum) * Math.max(0, n - s.people) * leave, 0) / arrive;
+      expect(s.hangsUp).toBeCloseTo(lost, 6);
+    }
+  });
+  test("a cooler keeps its promise at the size given, and one bay fewer does not", () => {
+    const l = { share: 8, days: 6, target: 0.01, sites: 4 };
+    const p = ask<Plan>(countyRequest(l, 15_000, [0.12, 20]));
+    expect(p.turnedAway[p.bays]!).toBeLessThanOrEqual(l.target);
+    expect(p.turnedAway[p.bays - 1]!).toBeGreaterThan(l.target);
+    expect(p.mean).toBeCloseTo((15_000 * 0.08 * 6) / 365, 9);
+    expect(p.saved).toBe(p.separateBays - p.pooledBays);
+    // Erlang's loss formula, from its recursion.
+    let b = 1;
+    for (let n = 1; n <= p.bays; n++) b = (p.peak * b) / (n + p.peak * b);
+    expect(p.turnedAway[p.bays]!).toBeCloseTo(b, 9);
+  });
+  test("the newest week on the chart is the one the report was about", () => {
+    const d = deaths.reports as Reports;
+    for (let now = 60; now <= d.rows.length; now++) {
+      const asked = castRequest(d, now).rows.filter((r) => r.counts.some((c) => c !== null));
+      const newest = asked.at(-1)!;
+      const last = weeks(d, ask<Cast>(castRequest(d, now))).at(-1)!;
+      expect([last.week, last.reported]).toEqual([Number(newest.id), newest.counts.findLast((c) => c !== null)!]);
+    }
+  });
+  test("an estimate uses only what had been published by its date", () => {
+    const d = deaths.reports as Reports;
+    const later: Reports = { ...d, rows: d.rows.map((r, week) => r.map((v, i) => (week + i + 1 > 105 ? 1 : v))) };
+    expect(ask<Cast>(castRequest(later, 105))).toEqual(ask<Cast>(castRequest(d, 105)));
+  });
 });

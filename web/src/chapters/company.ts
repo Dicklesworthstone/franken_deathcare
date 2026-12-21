@@ -1,94 +1,120 @@
-import { current, start } from "../figures/_lever";
-import { lanes, view as stepView, type Step } from "../figures/firstcall";
-import { view as staffView } from "../figures/staffing";
-import { planUrl } from "../layout";
-import { chapterClose, chapterOpen, embed, figure, range, section, type Chapter } from "../parts";
+import { need, refusals } from "../data";
+import { dump, finding } from "../figures/audit";
+import { initial as dayInitial, request as dayRequest, view as dayView, type Answer as Day } from "../figures/day";
+import { initial as deskInitial, request as deskRequest, view as deskView, type Answer as Desk } from "../figures/desk";
+import { view as shiftView, type Codes } from "../figures/shift";
+import { cases, request as tradeRequest, SLOTS, view as tradeView, type Answer as Trade } from "../figures/trade";
+import { ask, company, night } from "../kernel";
+import { moves } from "../model/shift";
+import { chapterClose, chapterOpen, duo, embed, figure, icon, range, section, toggle, type Chapter } from "../parts";
+
+/** The same company the reader's browser builds, with every move tried once, so the page knows each code's name in advance. */
+const trial = company();
+const codes: Codes = {};
+const learn = (code: number) => {
+  codes[code] = need(refusals.find((x) => x.code === code), `refusal ${code}`).name;
+};
+for (const m of moves) {
+  const e = trial.move(m.id);
+  // A move that goes through changes the answers after it, so the next one gets a fresh six o'clock.
+  if (e.ok) trial.restart();
+  else learn(e.code!);
+}
+export const bytes = company().peek();
+export const day = ask<Day>(dayRequest(dayInitial));
+const refused = Object.keys(codes).length;
+// Two more only come up once another move has gone through.
+[120, 124].forEach(learn);
 
 export const chapter: Chapter = {
   id: "company",
   number: "01",
   label: "Company",
-  title: "Practice on *synthetic people* first.",
-  thesis:
-    "A bad staffing rule or a rushed trust decision lands on a family. FrankenDeathcare lets an operator try the decision on generated cases, over ten years or eighty, and read what happened to each one.",
+  title: "It’s six in the morning. *You have the keys.*",
+  thesis: `Five people came in overnight. The cooler is full, a relative has objected, one tag doesn’t match and nobody signed for the last van. Everything below runs the project’s own Rust, compiled for your browser. Make a move and the engine answers.`,
   facts: [
-    ["3", "kinds of company to simulate"],
-    ["10 to 80", "years in a run"],
-    ["0", "real people in the data"],
+    [String(night.entries.length), "ledger entries since six last night"],
+    [String(moves.length), "moves to try"],
+    [String(refused), "kinds of refusal waiting for you"],
+    [String(day.evaluated.toLocaleString("en-US")), "schedules compared for one crematory day"],
   ],
   sections: [
-    ["staffing", "Staff it"],
-    ["first-call", "A first call at 02:10"],
-    ["horizon", "Minutes to decades"],
+    ["shift", "Take the shift"],
+    ["audit", "Tamper with the books"],
+    ["day", "Plan the crematory"],
+    ["trade", "Beat the solver"],
+    ["desk", "Staff the phones"],
   ],
-  blurb: "Try staffing, cooler, preneed and capital decisions on synthetic cases before any family depends on them.",
-  alt: "A model funeral home at night with its rooms open to view, beside the words: Practice on synthetic people first.",
+  blurb: "Take over a funeral company at six in the morning. Every move goes to the project’s own Rust engine, running in your browser.",
+  alt: "A model funeral home at night with its rooms open to view, beside the words: It’s six in the morning. You have the keys. Below are six moves: five refused with a code, one allowed.",
 };
-
-export const steps: Step[] = [
-  { id: "call", who: "world", name: "The phone rings", state: "stand", text: "A hospice nurse reports a death at 02:10. The world opens a case for a synthetic person.", leaves: "A case, under a key that holds no name" },
-  { id: "crew", who: "agent", name: "Books a crew and a van", state: "stand", text: "Dispatch is ordinary operations, so the agent does it alone. It reads which crews, vans and cooler bays are free.", leaves: "A reservation, and the snapshot it was planned on" },
-  { id: "packet", who: "agent", name: "Prepares two packets", state: "design", text: "Accepting the case and transferring custody are both reserved. The agent collects what each one needs and stops there.", leaves: "Two unsigned packets, each with a digest of its contents" },
-  { id: "accept", who: "person", name: "A director accepts the case", state: "stand", text: "In simulation, a model of a human plays the director and takes a realistic time to answer. If the packet changes afterwards, the signature no longer applies.", leaves: "A human act bound to that exact packet" },
-  { id: "hand", who: "person", name: "Two people sign the hand-off", state: "today", text: "The nurse’s side releases and the crew’s side receives. Custody moves when both signatures carry the same tag.", leaves: "One transfer in the custody ledger, with two signers" },
-  { id: "clock", who: "kernel", name: "The holding clock starts", state: "today", text: "It counts from the recorded time of death. A calibrated reading from the right cooler can stop it. A thermostat setting can’t.", leaves: "A deadline that every later plan has to meet" },
-  { id: "receipt", who: "kernel", name: "The night can be replayed", state: "today", text: "Running the certified commands again reproduces the output digest exactly, so anyone can check what the agent saw and did.", leaves: "A receipt that names every input" },
-];
-
-/* ---------- Minutes to decades, on a logarithmic axis ---------- */
-const [MINUTE, HOUR, DAY, YEAR] = [1, 60, 1440, 525_600];
-const LAST = 100 * YEAR;
-const along = (minutes: number) => (Math.log(minutes) / Math.log(LAST)) * 100;
-type Row = [tone: "agent" | "rule" | "world", name: string, from: number, to: number, shown: string, what: string];
-const horizons: Row[] = [
-  ["agent", "Send a crew", MINUTE, 20 * MINUTE, "minutes", "Which crew, which van, which bay"],
-  ["rule", "Refrigerate", MINUTE, 24 * HOUR, "24 hours", "The project’s default holding limit"],
-  ["rule", "Wait before cremation", MINUTE, 48 * HOUR, "48 hours", "Texas, unless an official waives it"],
-  ["rule", "Deposit preneed money", MINUTE, 30 * DAY, "30 days", "From the payment to the trust, in Texas"],
-  ["rule", "Honor a preneed contract", MINUTE, 10 * YEAR, "about 10 years", "The average reported by the largest operator"],
-  ["world", "Simulate a city cluster", MINUTE, 10 * YEAR, "10 years", "8 to 15 homes, 2 to 4 cemeteries, one crematory. Month 12"],
-  ["world", "Simulate a cemetery", 30 * YEAR, 80 * YEAR, "30 to 80 years", "150 to 250 acres, a care trust, partly paper records. Month 18"],
-  ["world", "Simulate a public company", 10 * YEAR, 20 * YEAR, "10 to 20 years", "Several regions across the US and Canada. Month 24"],
-];
-const marks: [number, string][] = [[HOUR, "hour"], [DAY, "day"], [30 * DAY, "month"], [YEAR, "year"], [10 * YEAR, "decade"]];
-const horizon = `<div class="horizon-chart panel reveal"><div class="axis" aria-hidden="true">${marks.map(([m, name]) => `<span style="left:${along(m).toFixed(2)}%">${name}</span>`).join("")}</div><ul>${horizons
-  .map(([tone, name, from, to, shown, what]) => {
-    const [a, b] = [along(from), along(to)];
-    return `<li class="${tone}"><p><b>${name}</b><span>${what}</span></p><div class="track"><i style="left:0;width:${b.toFixed(2)}%${from > MINUTE ? `;--solid:${((a / b) * 100).toFixed(1)}%` : ""}"></i><em style="left:${b.toFixed(2)}%">${shown}</em></div></li>`;
-  })
-  .join("")}</ul><p class="keys"><span class="agent">The agent decides</span><span class="rule">A rule or contract sets it</span><span class="world">A world in the plan, with its target month</span></p></div>`;
 
 export const render = () =>
   chapterOpen(chapter) +
   section({
-    id: "staffing",
-    title: "What does *one more crew* buy?",
-    kicker: "Every setting replays the same ten years of calls, so a change in the answer comes from the change you made. Crews are idle most of the day because two calls can still land in the same hour.",
+    id: "shift",
+    title: "Run it for *five minutes*.",
+    kicker: "Try the reckless ones first. Each refusal comes from the engine with a code and a reason, and a refused move leaves the ledger exactly as it was.",
     body: figure({
-      name: "staffing",
-      todo: "Move a slider",
-      kind: "live",
-      note: "Invented inputs: five kinds of place, 14 to 38 minutes away, and a median stay of 3.2 days. The scene at the top of the page uses the same settings. The project’s own company simulation is still being built.",
-      body: `<div class="controls thirds">${range("crews", "Crews on call", 1, 4, 1, start.crews, `${start.crews} crews`)}${range("bays", "Cooler bays", 4, 24, 1, start.bays, `${start.bays} bays`)}${range("calls", "Calls a year", 200, 1500, 50, start.calls, String(start.calls))}</div><div data-out aria-live="polite">${staffView(current())}</div>`,
+      name: "shift",
+      todo: "Pick a move",
+      kind: "rust",
+      source: "crates/fdcare-world/src/custody.rs",
+      className: "bare",
+      body: `${embed("codes", codes)}<div data-out>${shiftView(night, [], codes)}</div><button type="button" class="btn sm" data-restart>${icon("redo")}Start the shift again</button>`,
     }),
   }) +
   section({
-    id: "first-call",
-    title: "A first call at *02:10*.",
-    kicker: "Seven steps from the first ring to the receipt, in the lane of whoever acts. Stand-ins use a simple substitute in today’s demonstration.",
-    more: ["Worked journeys in the plan", planUrl],
+    id: "audit",
+    title: "Now try to *cook the books*.",
+    kicker: "These bytes are the custody ledger from your shift, as they sit on disk. Each record carries a checksum and the digest of the one before it, so a quiet edit breaks the chain.",
     body: figure({
-      name: "firstcall",
-      todo: "Walk through the night",
-      kind: "example",
-      source: "crates/fdcare-runtime/lab/skeleton_m0.rs",
-      body: `${embed("steps", steps)}${lanes(steps, "crew")}<div data-out aria-live="polite">${stepView(steps[1]!)}</div>`,
+      name: "audit",
+      todo: "Press a byte, then check the books",
+      kind: "rust",
+      source: "crates/fdcare-ledger/src/ledger.rs",
+      body: `${embed("bytes", bytes)}<div class="audit"><div><div data-bytes>${dump(bytes)}</div></div><div class="audit-side"><div class="audit-do"><button type="button" class="btn go" data-check="verify">${icon("shield")}Check the books</button><button type="button" class="btn" data-check="replay">${icon("redo")}Replay the night</button><button type="button" class="btn" data-check="mend" disabled>Undo my edits</button></div><div data-out aria-live="polite">${finding("idle")}</div></div></div>`,
     }),
   }) +
   section({
-    id: "horizon",
-    title: "From twenty minutes to *eighty years*.",
-    kicker: "The same company answers a phone tonight and owes care to a grave in 2106. Each mark to the right is a longer promise.",
-    body: horizon,
+    id: "day",
+    title: "The best schedule, *out of every schedule*.",
+    kicker: "Two retorts, a list of cases, and paperwork that clears at different hours. A retort that is still warm needs less gas and no preheating. The kernel compares every order there is and returns the one that finishes first.",
+    body: figure({
+      name: "day",
+      todo: "Shuffle the morning",
+      kind: "rust",
+      source: "crates/fdcare-world/src/ops/retort.rs",
+      body: `<div class="controls line">${range("cases", "Cases today", 3, 8, 1, dayInitial.cases, String(dayInitial.cases))}${toggle("best", "Use the exact schedule", true)}<button type="button" class="btn sm" data-shuffle>${icon("redo")}Another morning</button></div><div data-out aria-live="polite">${dayView(dayInitial, day)}</div>`,
+    }),
   }) +
+  duo(
+    section({
+      id: "trade",
+      layout: "half",
+      title: "Think you can *beat the solver*?",
+      kicker: "A busy day, eight cases and room for four. Keep the ones that save the most and send the rest to a partner.",
+      body: figure({
+        name: "trade",
+        todo: "Pick four to keep in house",
+        kind: "rust",
+        source: "crates/fdcare-world/src/ops/trade.rs",
+        body: `<div data-out aria-live="polite">${tradeView([], ask<Trade>(tradeRequest), false)}</div><div class="fig-do"><button type="button" class="btn go sm" data-solve>Show the solver’s answer</button><button type="button" class="btn sm" data-clear>Clear</button></div>`,
+      }),
+    }),
+    section({
+      id: "desk",
+      layout: "half",
+      title: "How many people *answer at 2 am*?",
+      kicker: "A family that can’t get through calls somebody else. Set the night and see how many hang up.",
+      body: figure({
+        name: "desk",
+        todo: "Set the night",
+        kind: "rust",
+        source: "crates/fdcare-world/src/ops/queues.rs",
+        body: `<div class="controls stack">${range("calls", "Calls", 1, 20, 1, deskInitial.calls, `${deskInitial.calls} an hour`)}${range("minutes", "Time on each call", 4, 30, 1, deskInitial.minutes, `${deskInitial.minutes} min`)}${range("patience", "A caller will hold for", 1, 10, 1, deskInitial.patience, `${deskInitial.patience} min`)}</div><div data-out aria-live="polite">${deskView(deskInitial, ask<Desk>(deskRequest(deskInitial)))}</div>`,
+      }),
+    }),
+  ) +
   chapterClose;
+if (cases.length <= SLOTS) throw Error("The solver needs a choice to make");

@@ -35,7 +35,7 @@ export const stills: Record<string, Still> = {
   evidence: { look: "street", size: wide },
   money: { look: "cemetery", size: wide },
   agents: { look: "office", size: wide },
-  progress: { look: "plan", size: wide },
+  inside: { look: "plan", size: wide },
 };
 
 /** One light per US county: [x, y, deaths] in a box one unit wide, brightest first. */

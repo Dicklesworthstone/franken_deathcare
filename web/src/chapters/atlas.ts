@@ -1,31 +1,48 @@
-import { census, countyCount } from "../data";
+import deathsFile from "../../data/deaths.json";
+import { census, countyCount, need } from "../data";
+import type { Seasons } from "../figures/_counties";
+import { lever, request, START, view as planView, type Plan } from "../figures/county";
 import { field, legend, tests } from "../figures/reach";
-import { chapterClose, chapterOpen, figure, grouped, section, seg, type Chapter } from "../parts";
+import { ask } from "../kernel";
+import { chapterClose, chapterOpen, figure, grouped, icon, range, section, seg, type Chapter } from "../parts";
 
 const latest = census.totals.deaths[4]!;
 /** Seconds in a year over deaths in a year. */
 const pace = Math.round(31_557_600 / latest);
+export const seasons = deathsFile.seasons as unknown as Seasons;
 export const chapter: Chapter = {
   id: "atlas",
   number: "06",
   label: "Atlas",
-  title: "Where people die, and *who is listed nearby*.",
+  title: "Open a funeral home *in any county*.",
   thesis:
-    "A simulated company needs a believable country around it. The research atlas joins public lists of funeral homes, cemeteries and cremation services, then measures them against Census counts of where people live and die.",
+    "Pick a place and the engine plans for it: how many families will call, how full the cooler gets in the worst week of winter, how many bays to build and what neighbors save by sharing. Behind it is an atlas of every US county and 440,011 listed funeral homes, cemeteries and crematories.",
   facts: [
-    [grouped(countyCount), "US counties"],
-    ["440,011", "listings joined"],
+    [grouped(countyCount), "US counties to plan for"],
+    ["440,011", "listings joined in the atlas"],
     [`${pace} s`, "between deaths in the US, on average"],
+    ["331M", "residents measured to the nearest listing"],
   ],
   sections: [
-    ["county", "Look up a county"],
+    ["county", "Plan a funeral home"],
     ["reach", "Ten miles away"],
     ["nation", "The country in numbers"],
   ],
-  blurb: "Distances from 331 million residents to listed funeral homes, by straight line and by road, beside Census deaths for every US county.",
-  alt: "The United States drawn as thousands of candle-like lights, one per county, beside the words: Where people die, and who is listed nearby.",
+  blurb: `Plan a funeral home in any of ${grouped(countyCount)} US counties from Census deaths and CDC seasons, sized by the project’s own queueing kernels in your browser.`,
+  alt: "The United States drawn as thousands of candle-like lights, one per county, beside the words: Open a funeral home in any county.",
 };
 const art = `<div class="lights" data-fig="lights"><img src="/media/scene/atlas.webp" width="1600" height="1000" alt="" loading="lazy" decoding="async"><canvas class="still" aria-hidden="true"></canvas><canvas class="moving" aria-hidden="true"></canvas><div class="tip" hidden></div></div>`;
+
+/* ---------- The planner's first answer ---------- */
+const at = (name: string) => census.fields.indexOf(name);
+const [startName, startState] = START.split(", ") as [string, string];
+const row = need(
+  census.counties.find((c) => c[at("name")] === startName && c[at("state")] === startState),
+  START,
+);
+const startDeaths = row[at("deaths2025")] as number;
+const startSeason = need(seasons[startState], `seasons for ${startState}`);
+const plan = ask<Plan>(request(lever, startDeaths, startSeason));
 
 /* ---------- National numbers ---------- */
 const deathsTop = Math.max(...census.totals.deaths);
@@ -55,16 +72,15 @@ export const render = () =>
   chapterOpen(chapter, art) +
   section({
     id: "county",
-    title: "Look up *a county*.",
-    kicker: "Deaths of residents in every county for five years. Amber marks a death rate well above the national one, which usually means an older population.",
+    title: "How many bays *does it take*?",
+    kicker: "A cooler sized for an average day turns families away on a bad one. Choose a county and the home’s share of its deaths, and the kernels size the cooler for the worst week of winter.",
     body: figure({
       name: "county",
       todo: "Search, or press the map",
-      kind: "live",
-      source: "https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/counties/totals/",
-      sourceLabel: "Census, Vintage 2025",
-      note: "Each year runs from July 1 to June 30. The rates are crude: they aren’t adjusted for age.",
-      body: `<div class="county"><div class="county-map"><canvas role="img" aria-label="Map of US counties. Use the search box to choose one."></canvas></div><div class="county-side"><div class="finder-box"><label for="county-q">County</label><input id="county-q" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="county-list" placeholder="Type a county or state" disabled><ul id="county-list" role="listbox" aria-label="Matching counties" hidden></ul></div><div class="county-out" data-out aria-live="polite"><p class="county-sub">${grouped(latest)} residents of the United States died in the year to June 2025.</p></div></div></div>`,
+      kind: "rust",
+      source: "crates/fdcare-world/src/ops/queues.rs",
+      note: "Resident deaths by county: [Census Bureau, Vintage 2025](https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/counties/totals/). Seasons by state: weekly counts from [CDC’s National Center for Health Statistics](https://data.cdc.gov/d/r8kw-7aab).",
+      body: `<div class="county"><div class="county-map"><canvas role="img" aria-label="Map of US counties. Use the search box to choose one."></canvas></div><div class="county-side"><div class="finder-box"><label for="county-q">County</label><input id="county-q" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="county-list" placeholder="Type a county or state" value="${START}" disabled><ul id="county-list" role="listbox" aria-label="Matching counties" hidden></ul></div><button type="button" class="btn sm" data-any>${icon("redo")}Somewhere else</button><div class="controls stack">${range("share", "Share of the county’s deaths", 1, 40, 1, lever.share, `${lever.share}%`)}${range("days", "Days in care", 2, 14, 1, lever.days, `${lever.days} days`)}${range("sites", "Homes sharing a cooler", 1, 12, 1, lever.sites, `${lever.sites} homes`)}${seg("target", "Chance of turning a family away", [["0.05", "1 in 20"], ["0.01", "1 in 100"], ["0.001", "1 in 1,000"]], String(lever.target))}</div></div></div><div class="plan" data-out>${planView(lever, START, startDeaths, startSeason, plan)}</div>`,
     }),
   }) +
   section({
@@ -76,13 +92,13 @@ export const render = () =>
       todo: "Change the test",
       kind: "registry",
       source: "scripts/US_ATLAS.md",
-      note: "Straight-line and road distances from 2020 Census block group centers. Uses © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL) and [Overture Maps Foundation](https://docs.overturemaps.org/attribution/) Places. A listing can be closed, duplicated or wrong, and the atlas can’t show that a listed business would take a case.",
+      note: "Straight-line and road distances from 2020 Census block group centers. Uses © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL) and [Overture Maps Foundation](https://docs.overturemaps.org/attribution/) Places.",
       body: `<div class="controls">${seg("test", "Test", Object.entries(tests).map(([id, t]) => [id, t.name]), "lists")}</div><div class="reach">${field("lists")}<div data-out aria-live="polite">${legend("lists")}</div></div>`,
     }),
   }) +
   section({
     id: "nation",
-    title: "What a staffing model *has to start from*.",
+    title: "The country *behind the plan*.",
     kicker: "Fewer deaths than in the pandemic, a large older population, more cremation, and a wage bill that grew while funeral home jobs shrank.",
     body: nation,
   }) +

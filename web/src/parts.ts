@@ -1,15 +1,19 @@
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { escape, repo } from "./layout";
 
-/** What a figure is. `live` computes in the page, `registry` was read from the repository at build time, `design` is planned work. */
-export type Kind = "live" | "registry" | "design" | "example";
+const repoRoot = resolve(import.meta.dir, "../..");
+
+/** What a figure is. `rust` runs the project's compiled code in the page, `live` computes in the page, `registry` was read from the repository when the site was built. */
+export type Kind = "rust" | "live" | "registry";
 const KIND: Record<Kind, string> = {
+  rust: "Real Rust, in your browser",
   live: "Computed in this page",
-  registry: "Read from the repository",
-  design: "In design",
-  example: "Worked example",
+  registry: "From the source code",
 };
 
 export const ICONS = {
+  bolt: '<path d="M13 2.8 5.5 13.500H11l-1 7.700 7.500-10.700H12z" fill="currentColor" stroke="none"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   right: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   out: '<path d="M8 6h10v10M18 6 6 18"/>',
@@ -63,25 +67,31 @@ export interface Chapter {
 export const chapterOpen = (c: Chapter, art = "") => `
 <div class="chapter on-${c.id}" data-chapter="${c.id}">
 <section class="opener" aria-labelledby="${c.id}-title"><div class="opener-art">${art || `<img src="/media/scene/${c.id}.webp" width="1600" height="900" alt="" loading="lazy" decoding="async">`}</div>
-<div class="wrap" id="${c.id}"><div class="opener-copy reveal"><p class="joint"><i></i><b>${c.number}</b>${escape(c.label)}</p><h2 class="d2" id="${c.id}-title">${title(c.title)}</h2><p class="lede">${copy(c.thesis)}</p></div>
+<div class="wrap" id="${c.id}"><div class="opener-copy reveal"><p class="joint"><i></i><b>${c.number}</b>${escape(c.label)}</p><h2 class="d2" id="${c.id}-title">${title(c.title)}</h2><p class="lede">${copy(c.thesis)}</p></div><b class="opener-n" aria-hidden="true">${c.number}</b>
 <dl class="facts reveal">${c.facts.map(([v, l]) => `<div><dt>${escape(l)}</dt><dd>${escape(v)}</dd></div>`).join("")}</dl>
 <ul class="jump reveal">${c.sections.map(([id, label]) => `<li><a class="chip" href="#${id}">${escape(label)}${icon("down")}</a></li>`).join("")}</ul></div></section>`;
 export const chapterClose = "</div>";
 
-/** `wide` puts the figure under its heading. `split` and `flip` put them side by side, heading first or figure first. */
-export function section(o: { id: string; title: string; kicker?: string; more?: [text: string, href: string]; body: string; layout?: "wide" | "split" | "flip" }) {
+/** `wide` puts the figure under its heading. `split` and `flip` put them side by side, heading first or figure first. `half` is one of a `duo`. */
+/** The heading of every section drawn so far, and its introduction with the names of its figures, for the search index. */
+export const introduced = new Map<string, [heading: string, intro: string]>();
+export function section(o: { id: string; title: string; kicker?: string; more?: [text: string, href: string]; body: string; layout?: "wide" | "split" | "flip" | "half" }) {
+  introduced.set(o.id, [o.title.replaceAll("*", ""), `${(o.kicker ?? "").replace(/[*`]/g, "")} ${[...o.body.matchAll(/data-fig="(\w+)"/g)].map(([, name]) => name).join(" ")}`]);
   const side = `${o.kicker ? `<p class="kicker">${copy(o.kicker)}</p>` : ""}${o.more ? `<a class="more" href="${o.more[1]}">${escape(o.more[0])}${icon("right")}</a>` : ""}`;
   return `<section class="sec ${o.layout ?? "wide"}" id="${o.id}" aria-labelledby="${o.id}-title"><div class="wrap sec-grid"><header class="sec-head reveal"><h3 class="d3" id="${o.id}-title">${title(o.title)}</h3><div>${side}</div></header><div class="sec-body">${o.body}</div></div></section>`;
 }
+/** Two smaller sections side by side. */
+export const duo = (a: string, b: string) => `<div class="wrap duo">${a}${b}</div>`;
 
 /** A figure: a line that says what to do with it, the thing itself, and where its numbers come from. */
 export function figure(o: { name: string; todo: string; kind: Kind; source?: string; sourceLabel?: string; note?: string; body: string; className?: string; data?: string }) {
   const name = o.source?.split("/").at(-1);
+  if (o.source && !o.source.startsWith("http") && !existsSync(join(repoRoot, o.source))) throw Error(`${o.name} links to ${o.source}, which isn't in the repository`);
   const source = o.source
     ? `<a class="src" href="${o.source.startsWith("http") ? o.source : `${repo}/blob/main/${o.source}`}" title="${escape(o.source)}">${escape(o.sourceLabel ?? name!)}${icon("out")}</a>`
     : "";
   return `<figure class="fig reveal ${o.className ?? ""}" id="fig-${o.name}" data-fig="${o.name}"${o.data ?? ""}>
-<div class="fig-head"><p class="todo">${escape(o.todo)}</p><p class="fig-tags"><span class="kind ${o.kind}">${KIND[o.kind]}</span>${source}</p></div>
+<div class="fig-head"><p class="todo">${escape(o.todo)}</p><p class="fig-tags">${source}<span class="kind ${o.kind}">${o.kind === "rust" ? icon("bolt") : ""}${KIND[o.kind]}${o.kind === "rust" ? "<b data-took></b>" : ""}</span></p></div>
 <div class="fig-body">${o.body}</div>${o.note ? `
 <figcaption class="fig-foot">${copy(o.note)}</figcaption>` : ""}</figure>`;
 }
@@ -97,6 +107,4 @@ export const toggle = (name: string, label: string, on = false) =>
 /** Embeds data for a figure's script in its markup, so the figure needs no second request. */
 export const embed = (name: string, data: unknown) =>
   `<script type="application/json" data-embed="${name}">${JSON.stringify(data).replaceAll("<", "\\u003c")}</script>`;
-export const status = (kind: "today" | "stand" | "design", text?: string) =>
-  `<span class="status ${kind}">${escape(text ?? { today: "Runs today", stand: "Stand-in today", design: "In design" }[kind])}</span>`;
 export const grouped = (n: number) => n.toLocaleString("en-US");

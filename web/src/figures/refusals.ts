@@ -8,7 +8,7 @@ export const RECOVERY: Record<string, string> = {
   ProduceEvidence: "Bring evidence",
   RefreshSnapshot: "Read again, then retry",
   RequestHumanAct: "Ask a person to act",
-  CapabilityUnavailable: "Not available yet",
+  CapabilityUnavailable: "Not enabled here",
   Reconcile: "Reconcile the records",
   RetryIdentical: "Try the same again",
 };
