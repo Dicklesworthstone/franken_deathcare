@@ -7,18 +7,23 @@ import { chapterClose, chapterOpen, embed, figure, icon, range, section, seg, ty
 
 export const chapter: Chapter = {
   id: "money",
-  number: "5",
+  number: "05",
   label: "Money",
   title: "Money taken now for *a funeral years away*.",
   thesis:
-    "People pay for funerals in advance, and the industry’s largest operator says those contracts come due about ten years later on average. Someone has to hold that money, invest it and give it back when a buyer changes their mind. The rules are written per state, with their own caps, floors and deadlines, so FrankenDeathcare computes them from dated rule files.",
+    "People pay for funerals in advance. Someone has to hold that money, invest it, and give it back when a buyer changes their mind. Each state sets its own caps, floors and deadlines, so FrankenDeathcare computes them from dated rule files, in whole cents.",
+  facts: [
+    ["10 years", "average time to a preneed funeral, says the largest operator"],
+    ["30 days", "to deposit a payment in Texas"],
+    ["90%", "refund floor in the first year"],
+  ],
   sections: [
     ["preneed", "Canceling a prepaid funeral"],
     ["waiting", "A wait across a clock change"],
     ["prices", "Prices without a caller"],
   ],
   blurb: "Preneed trust deposits, refunds, waiting periods and price lists, computed from dated rule files in whole cents.",
-  card: { figure: "preneed", crop: ".ledger-flow", headline: "Money taken now for *a funeral years away*.", line: "What the seller keeps, what goes to trust, and what a family gets back on canceling." },
+  alt: "A hillside cemetery at night, lit by path lamps, beside the words: Money taken now for a funeral years away.",
 };
 
 const statute = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm";
@@ -28,22 +33,21 @@ export const render = () =>
   section({
     id: "preneed",
     title: "What comes back when *a buyer cancels*?",
-    kicker: "The seller can keep part of each payment up to a cap. The rest goes to trust. In the first year the refund has a floor, and when the trust holds less than the floor, the seller pays the difference.",
+    kicker: "The seller keeps part of each payment, up to a cap. The rest goes to trust. When the trust holds less than the first-year floor, the seller pays the difference.",
     body: figure({
       name: "preneed",
       todo: "Change the contract",
       kind: "live",
-      source: `registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml`,
+      source: "registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml",
       sourceLabel: editionId,
-      note: `Modeled on [Texas Finance Code chapter 154](${statute}). No second reader has checked this rule file, so the project labels it Synthetic. Don’t use it for a real contract. The arithmetic on this page reproduces the file’s three known answers.`,
-      body: `${embed("edition", pack(preneedEdition))}<div class="preneed"><div class="controls stack">${range("price", "Contract price", 2000, 20000, 500, initial.price, "$10,000")}${seg("plan", "Payments so far", [["parts", "Three installments"], ["full", "Paid in full"]], initial.plan)}${range("earnings", "Trust earnings so far", 0, 3000, 50, initial.earnings, "$0")}${seg("cancel", "Who cancels, and when", [["first-year", "Buyer, first year"], ["later", "Buyer, later"], ["seller", "At the seller’s request"]], initial.cancel)}</div><div data-out aria-live="polite">${preneedView(initial, preneedEdition)}</div></div>`,
+      note: `Modeled on [Texas Finance Code chapter 154](${statute}). No second reader has checked this rule file, so the project labels it Synthetic. Don’t use it for a real contract. The arithmetic here reproduces the file’s three known answers.`,
+      body: `${embed("edition", pack(preneedEdition))}<div class="preneed"><div class="controls stack">${range("price", "Contract price", 2000, 20000, 500, initial.price, "$10,000")}${range("earnings", "Trust earnings so far", 0, 3000, 50, initial.earnings, "$0")}${seg("plan", "Payments so far", [["parts", "Three installments"], ["full", "Paid in full"]], initial.plan)}${seg("cancel", "Who cancels, and when", [["first-year", "Buyer, first year"], ["later", "Buyer, later"], ["seller", "At the seller’s request"]], initial.cancel)}</div><div data-out aria-live="polite">${preneedView(initial, preneedEdition)}</div></div>`,
     }),
   }) +
   section({
     id: "waiting",
-    layout: "split",
     title: "48 hours that *end after 47*.",
-    kicker: "Texas asks for 48 hours between death and cremation unless an official waives them. On the weekend the clocks go forward, “the same time two days later” comes an hour early. The rule file doesn’t say which reading it means, so the later one applies.",
+    kicker: "Texas asks for 48 hours between death and cremation unless an official waives them. When the clocks go forward, “the same time two days later” comes an hour early. The later reading applies.",
     body: figure({
       name: "wait",
       todo: "Choose a night, or set your own",
@@ -66,7 +70,7 @@ export const render = () =>
       kind: "design",
       source: "COMPREHENSIVE_PLAN_FOR_FRANKEN_DEATHCARE.md",
       sourceLabel: "ADR-PRICE-03",
-      body: `<div class="price"><div class="price-form"><p>What a price depends on</p><ul><li>${icon("check")}Location</li><li>${icon("check")}Item</li><li>${icon("check")}Effective date</li></ul></div><div class="price-try"><p>Try adding</p><ul>${Object.entries(fields)
+      body: `<div class="price"><p class="price-key"><code>price</code><span>${icon("pin")}location</span><span>${icon("doc")}item</span><span>${icon("clock")}date</span></p><div class="price-try"><p class="micro">Try adding</p><ul>${Object.entries(fields)
         .map(([id, [name]], i) => `<li><button type="button" class="chip" data-pick="${id}" aria-pressed="${i === 0}">${escape(name)}</button></li>`)
         .join("")}</ul></div><div class="price-out" data-out aria-live="polite">${priceView("family")}</div></div>`,
     }),

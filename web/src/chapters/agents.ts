@@ -1,25 +1,34 @@
-import { flowAllowed, flowCount, flows, golden, lanes, refusal, refusalCount, refusals, sinks, verbCount, verbsActive } from "../data";
+import { flowAllowed, flowCount, flows, golden, lanes, refusal, refusalCount, refusalFamilies, refusals, sinks, verbCount, verbs, verbsActive } from "../data";
 import { view as envelopeView, type Reply } from "../figures/envelope";
 import { view as cellView, type Cell } from "../figures/firewall";
-import { RECOVERY, SHOWN, view as codesView, type Item } from "../figures/refusals";
+import { RECOVERY, SHOWN, TONE, view as codesView, type Item } from "../figures/refusals";
+import { view as commandView, type Command } from "../figures/verbs";
 import { escape } from "../layout";
-import { chapterClose, chapterOpen, embed, figure, section, seg, type Chapter } from "../parts";
+import { chapterClose, chapterOpen, embed, figure, icon, section, seg, type Chapter } from "../parts";
 
 export const chapter: Chapter = {
   id: "agents",
-  number: "7",
+  number: "07",
   label: "Agents",
   title: "A command line *an agent can work from*.",
-  thesis: `Every \`fdcare\` command returns one JSON envelope of at most 32 KB. It says what happened, what that rests on, whether it is fit for a decision, and which command to run next. ${verbsActive} of ${verbCount} planned commands work today.`,
+  thesis:
+    "Every `fdcare` command returns one JSON envelope. It says what happened, what that rests on, whether it is fit for a decision, and which command to run next. A refusal names the way forward, or says that there isn’t one.",
+  facts: [
+    [`${verbsActive} of ${verbCount}`, "planned commands work today"],
+    ["32 KB", "most a reply can weigh"],
+    [String(refusalCount), `refusal codes in ${refusalFamilies} families`],
+  ],
   sections: [
-    ["envelope", "One reply, start to finish"],
+    ["envelope", "Read a reply"],
     ["refusals", `${refusalCount} ways to say no`],
+    ["commands", "The command map"],
     ["firewall", "Where data may go"],
   ],
   blurb: "Typed commands, one JSON envelope per reply, and refusals that name the next step.",
-  card: { figure: "envelope", headline: "A command line *an agent can work from*.", line: "Real output from the project’s test suite: what happened, what it rests on, and what to run next." },
+  alt: "An office at night with three screens lit and two empty chairs, beside the words: A command line an agent can work from.",
 };
 
+/* ---------- Replies ---------- */
 const reply = (id: string, command: string, why: string): Reply => ({ id, command, why, json: golden(id) });
 export const replies: Reply[] = [
   reply("world_open", "fdcare world open real-prod-001", "The agent tries to open a real company instead of a simulated one."),
@@ -36,6 +45,48 @@ const names: Record<string, string> = {
   replay: "Replay an answer",
 };
 
+/* ---------- Refusals ---------- */
+/** Codes a visitor is most likely to care about lead the list; the rest follow in order. */
+const lead = [340, 126, 462, 127, 255, 325, 128, 494];
+export const refusalItems: Item[] = [...lead.map(refusal), ...refusals.filter((r) => !lead.includes(r.code))].map((r) => [r.code, r.name, r.family, r.hint, r.recovery]);
+for (const r of new Set(refusals.map((x) => x.recovery))) if (!RECOVERY[r]) throw Error(`No words for the recovery ${r}`);
+const byTone = [...new Set(Object.values(TONE))].map((tone) => {
+  const kinds = Object.keys(TONE).filter((r) => TONE[r] === tone);
+  return { tone, n: refusals.filter((r) => kinds.includes(r.recovery)).length, name: kinds.length > 1 ? "Something else" : RECOVERY[kinds[0]!]! };
+});
+
+/* ---------- Commands ---------- */
+const clusters: Record<string, string> = {
+  surface: "Finding the way",
+  world: "Worlds",
+  scope: "Scope",
+  ops: "Operations",
+  custody: "Custody",
+  auth: "Acts and effects",
+  law: "Rules and clocks",
+  claim: "Claims and units",
+  ledger: "Ledger and replay",
+  data: "Data",
+  demand: "Demand",
+  forecast: "Forecasts",
+  atlas: "Atlas",
+  comms: "Families and prices",
+  finance: "Preneed and trust",
+  cemetery: "Cemetery",
+  gym: "Scoring",
+  substrate: "Build stack",
+  fa: "Accounting",
+};
+for (const v of verbs) if (!clusters[v.cluster]) throw Error(`No words for the cluster ${v.cluster}`);
+export const commandItems: Command[] = verbs.map((v) => [v.name, v.active, v.milestone, v.summary, v.example]);
+const SHOW = "clock explain";
+const commandMap = `<div class="command-map">${Object.entries(clusters)
+  .map(([id, name]) => [name, verbs.filter((v) => v.cluster === id)] as const)
+  .sort((a, b) => b[1].length - a[1].length)
+  .map(([name, list]) => `<div role="group" aria-label="${name}"><p>${name}<b>${list.filter((v) => v.active).length}/${list.length}</b></p><ul>${list.map((v) => `<li><button type="button" data-pick="${escape(v.name)}" aria-pressed="${v.name === SHOW}" class="${v.active ? "on" : "off"}">${escape(v.name)}</button></li>`).join("")}</ul></div>`)
+  .join("")}</div>`;
+
+/* ---------- The data firewall ---------- */
 const laneNames: Record<string, string> = {
   "L-CORE": "Open government data",
   "L-ODBL": "OpenStreetMap data",
@@ -65,13 +116,7 @@ const cells: Cell[] = flows.map((f) => ({
 }));
 const FIRST = flows.findIndex((f) => f.lane === "PII" && f.sink === "agent_context");
 
-/** Codes a visitor is most likely to care about lead the list; the rest follow in order. */
-const lead = [340, 126, 462, 127, 255, 325, 128, 494];
-export const refusalItems: Item[] = [...lead.map(refusal), ...refusals.filter((r) => !lead.includes(r.code))].map((r) => [r.code, r.name, r.family, r.hint, r.recovery]);
-const recoveries = [...new Set(refusals.map((r) => r.recovery))];
-for (const r of recoveries) if (!RECOVERY[r]) throw Error(`No words for the recovery ${r}`);
-
-export const render = (refusalsUrl: string) =>
+export const render = (urls: { refusals: string; verbs: string }) =>
   chapterOpen(chapter) +
   section({
     id: "envelope",
@@ -91,14 +136,31 @@ export const render = (refusalsUrl: string) =>
   section({
     id: "refusals",
     title: `${refusalCount} refusals, *each with a next step*.`,
-    kicker: "An agent that only hears “permission denied” will guess. These codes say what was wrong and how to recover: change the request, bring evidence, ask a person, or stop.",
+    kicker: "An agent that only hears “permission denied” will guess. Each square is a code, colored by how to recover from it.",
     body: figure({
       name: "refusals",
-      todo: "Search the codes",
+      todo: "Press a color or a square, or search",
       kind: "registry",
       source: "registries/refusals.toml",
-      body: `<div class="controls"><label class="search"><span class="sr">Search refusals</span><input type="search" placeholder="custody, price, 340…" autocomplete="off" spellcheck="false"></label><label class="select"><span class="sr">How to recover</span><select><option value="">Any recovery</option>${recoveries.map((r) => `<option value="${r}">${RECOVERY[r]}</option>`).join("")}</select></label></div><div data-out aria-live="polite">${codesView(refusalItems.slice(0, SHOWN), refusalItems.length)}</div><button type="button" class="btn sm" data-more>Show more</button>`,
-    }).replace('data-fig="refusals"', `data-fig="refusals" data-src="${refusalsUrl}"`),
+      data: ` data-src="${urls.refusals}"`,
+      body: `<div class="refusals"><div><div class="mosaic" aria-hidden="true">${[...refusals]
+        .sort((a, b) => a.code - b.code)
+        .map((r) => `<i class="${TONE[r.recovery]}" data-code="${r.code}" title="${r.code} ${escape(r.name)}"></i>`)
+        .join("")}</div><div class="tones" role="group" aria-label="How to recover">${byTone.map((t) => `<button type="button" class="${t.tone}" data-recovery="${t.tone}" aria-pressed="false"><i></i>${t.name}<b>${t.n}</b></button>`).join("")}</div></div><div><label class="search">${icon("search")}<span class="sr">Search refusals</span><input type="search" placeholder="custody, price, 340…" autocomplete="off" spellcheck="false"></label><div data-out aria-live="polite">${codesView(refusalItems.slice(0, SHOWN), refusalItems.length)}</div><button type="button" class="btn sm" data-more>Show more</button></div></div>`,
+    }),
+  }) +
+  section({
+    id: "commands",
+    title: `${verbCount} commands, *${verbsActive} working*.`,
+    kicker: "Solid commands run today. Outlined ones are registered, with their limits and refusals written down, and wait for their milestone.",
+    body: figure({
+      name: "verbs",
+      todo: "Pick a command",
+      kind: "registry",
+      source: "registries/verbs.toml",
+      data: ` data-src="${urls.verbs}"`,
+      body: `<div class="command-out" data-out aria-live="polite">${commandView(commandItems.find(([name]) => name === SHOW)!)}</div>${commandMap}`,
+    }),
   }) +
   section({
     id: "firewall",

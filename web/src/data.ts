@@ -77,6 +77,7 @@ if (locks.some((l) => l.overridable !== false)) throw Error("An interlock is ove
 export const interlocks = locks.map((l) => ({
   id: l.id as string,
   code: l.refusal_code as number,
+  clears: l.clears_on as string,
   blocks: (l.blocks as string[]).map((b) => b.split(":")[0]!),
 }));
 export const interlockCount = interlocks.length;
@@ -184,9 +185,24 @@ export const preneedKats: Record<string, bigint> = Object.fromEntries(
 /* ---------- Command output ---------- */
 const goldenDir = "crates/fdcare-cli/tests/goldens/envelopes";
 export const golden = (name: string): Row => JSON.parse(text(`${goldenDir}/${name}.golden.json`)) as Row;
-const verbs = rows("registries/verbs.toml");
+export interface Verb {
+  name: string;
+  cluster: string;
+  active: boolean;
+  milestone: string;
+  summary: string;
+  example: string;
+}
+export const verbs: Verb[] = rows("registries/verbs.toml").map((v) => ({
+  name: v.name,
+  cluster: v.cluster,
+  active: v.status === "active",
+  milestone: v.milestone,
+  summary: clean(v.summary),
+  example: v.examples?.[0] ?? `fdcare ${v.name}`,
+}));
 export const verbCount = verbs.length;
-export const verbsActive = verbs.filter((v) => v.status === "active").length;
+export const verbsActive = verbs.filter((v) => v.active).length;
 
 /* ---------- Gates and the milestone ---------- */
 const gateDir = join(repoRoot, "gate_records");
@@ -208,19 +224,23 @@ const walk = (dir: string): string[] =>
     const path = join(dir, name);
     return statSync(path).isDirectory() ? walk(path) : [path];
   });
-let testCount = 0;
-let lineCount = 0;
+/** Lines of Rust and tests in each crate, the largest first. */
+const sizes = new Map<string, { lines: number; tests: number }>();
 for (const dir of ["crates", "closures", "xtask"]) {
   if (!existsSync(join(repoRoot, dir))) continue;
   for (const f of walk(join(repoRoot, dir))) {
     if (!f.endsWith(".rs")) continue;
     const s = readFileSync(f, "utf8");
-    testCount += s.match(/^\s*#\[test\]/gm)?.length ?? 0;
-    lineCount += s.split("\n").length - 1;
+    const name = f.slice(repoRoot.length + 1).split("/")[dir === "crates" ? 1 : 0]!;
+    const size = sizes.get(name) ?? { lines: 0, tests: 0 };
+    size.tests += s.match(/^\s*#\[test\]/gm)?.length ?? 0;
+    size.lines += s.split("\n").length - 1;
+    sizes.set(name, size);
   }
 }
-export const tests = testCount;
-export const lines = lineCount;
+export const crates = [...sizes].map(([name, size]) => ({ name, ...size })).sort((a, b) => b.lines - a.lines);
+export const tests = crates.reduce((n, c) => n + c.tests, 0);
+export const lines = crates.reduce((n, c) => n + c.lines, 0);
 
 /* ---------- Census ---------- */
 interface Counties {

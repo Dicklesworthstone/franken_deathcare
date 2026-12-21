@@ -21,6 +21,16 @@ export const ICONS = {
   none: '<circle cx="12" cy="12" r="8.2"/><path d="m6.3 17.7 11.4-11.4"/>',
   flame: '<path d="M12 2.8c3.4 4 5.2 7 5.2 10a5.2 5.2 0 0 1-10.4 0c0-3 1.8-6 5.2-10z"/>',
   redo: '<path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v5h5"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
+  pause: '<path d="M9 6v12M15 6v12" stroke-width="3"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2.4"/><path d="M8.2 10.5V7.8a3.8 3.8 0 0 1 7.6 0v2.7"/>',
+  code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>',
+  pin: '<path d="M12 21c4.6-5 7-8.3 7-11.4A7 7 0 0 0 5 9.6C5 12.7 7.4 16 12 21z"/><circle cx="12" cy="9.6" r="2.4"/>',
+  shield: '<path d="M12 3.2 19 6v5.500c0 4.4-2.9 7.6-7 9.3-4.1-1.7-7-4.9-7-9.300V6z"/><path d="m9 12 2.2 2.200L15.2 10"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.300l3.4 2"/>',
+  coins: '<ellipse cx="12" cy="7" rx="7" ry="3"/><path d="M5 7v5c0 1.7 3.1 3 7 3s7-1.3 7-3V7M5 12v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/>',
+  doc: '<path d="M7 3.500h7l4 4V20.500H7zM14 3.500V8h4M10 12h5M10 15.500h5"/>',
+  person: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.6-3.9 3.3-6 7-6s6.4 2.1 7 6"/>',
 } as const;
 export const icon = (name: keyof typeof ICONS) =>
   `<svg class="i i-${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -34,45 +44,43 @@ export const copy = (s: string) =>
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/\[(.+?)\]\((.+?)\)/g, (_, text, to) => `<a class="txt" href="${to}">${text}</a>`);
 
-/** A share image: the chapter's headline beside a photograph of one of its figures (src/share.ts). */
-export interface Card {
-  figure: string;
-  crop?: string;
-  steps?: ({ click: string } | { fill: [selector: string, text: string] } | { wait: number })[];
-  headline?: string;
-  line: string;
-}
 export interface Chapter {
   id: string;
   number: string;
   label: string;
   title: string;
   thesis: string;
+  /** Three or four numbers that set the scale of the chapter. */
+  facts: [value: string, label: string][];
   sections: [id: string, label: string][];
   /** One plain sentence for search results and link previews. */
   blurb: string;
-  card: Card;
+  /** Alt text for the share image. */
+  alt: string;
 }
 
-export const chapterOpen = (c: Chapter) => `
-<div class="chapter" data-chapter="${c.id}">
-<section class="opener" aria-labelledby="${c.id}-title"><div class="wrap opener-grid reveal" id="${c.id}"><p class="opener-num"><span aria-hidden="true">${c.number}</span>${escape(c.label)}</p>
-<h2 class="d2" id="${c.id}-title">${title(c.title)}</h2><div class="opener-side"><p class="lede">${copy(c.thesis)}</p>
-<ul class="opener-index">${c.sections.map(([id, label]) => `<li><a href="#${id}">${escape(label)}</a></li>`).join("")}</ul></div></div></section>`;
+/** `art` is a photograph of the miniature (media/scene/<name>.webp), or markup to use in its place. */
+export const chapterOpen = (c: Chapter, art = "") => `
+<div class="chapter on-${c.id}" data-chapter="${c.id}">
+<section class="opener" aria-labelledby="${c.id}-title"><div class="opener-art">${art || `<img src="/media/scene/${c.id}.webp" width="1600" height="900" alt="" loading="lazy" decoding="async">`}</div>
+<div class="wrap" id="${c.id}"><div class="opener-copy reveal"><p class="joint"><i></i><b>${c.number}</b>${escape(c.label)}</p><h2 class="d2" id="${c.id}-title">${title(c.title)}</h2><p class="lede">${copy(c.thesis)}</p></div>
+<dl class="facts reveal">${c.facts.map(([v, l]) => `<div><dt>${escape(l)}</dt><dd>${escape(v)}</dd></div>`).join("")}</dl>
+<ul class="jump reveal">${c.sections.map(([id, label]) => `<li><a class="chip" href="#${id}">${escape(label)}${icon("down")}</a></li>`).join("")}</ul></div></section>`;
 export const chapterClose = "</div>";
 
-export function section(o: { id: string; title: string; kicker?: string; more?: [text: string, href: string]; body: string; layout?: "wide" | "split" }) {
-  const head = `<h3 class="d3" id="${o.id}-title">${title(o.title)}</h3>${o.kicker ? `<p class="kicker">${copy(o.kicker)}</p>` : ""}${o.more ? `<a class="more" href="${o.more[1]}">${escape(o.more[0])}${icon("right")}</a>` : ""}`;
-  return `<section class="sec ${o.layout === "split" ? "split" : ""}" id="${o.id}" aria-labelledby="${o.id}-title"><div class="wrap sec-grid"><div class="sec-head reveal">${head}</div><div class="sec-body">${o.body}</div></div></section>`;
+/** `wide` puts the figure under its heading. `split` and `flip` put them side by side, heading first or figure first. */
+export function section(o: { id: string; title: string; kicker?: string; more?: [text: string, href: string]; body: string; layout?: "wide" | "split" | "flip" }) {
+  const side = `${o.kicker ? `<p class="kicker">${copy(o.kicker)}</p>` : ""}${o.more ? `<a class="more" href="${o.more[1]}">${escape(o.more[0])}${icon("right")}</a>` : ""}`;
+  return `<section class="sec ${o.layout ?? "wide"}" id="${o.id}" aria-labelledby="${o.id}-title"><div class="wrap sec-grid"><header class="sec-head reveal"><h3 class="d3" id="${o.id}-title">${title(o.title)}</h3><div>${side}</div></header><div class="sec-body">${o.body}</div></div></section>`;
 }
 
 /** A figure: a line that says what to do with it, the thing itself, and where its numbers come from. */
-export function figure(o: { name: string; todo: string; kind: Kind; source?: string; sourceLabel?: string; note?: string; body: string; className?: string }) {
+export function figure(o: { name: string; todo: string; kind: Kind; source?: string; sourceLabel?: string; note?: string; body: string; className?: string; data?: string }) {
   const name = o.source?.split("/").at(-1);
   const source = o.source
-    ? `<a class="src" href="${o.source.startsWith("http") ? o.source : `${repo}/blob/main/${o.source}`}" title="${escape(o.source)}">${escape(o.sourceLabel ?? name!)}</a>`
+    ? `<a class="src" href="${o.source.startsWith("http") ? o.source : `${repo}/blob/main/${o.source}`}" title="${escape(o.source)}">${escape(o.sourceLabel ?? name!)}${icon("out")}</a>`
     : "";
-  return `<figure class="fig reveal ${o.className ?? ""}" id="fig-${o.name}" data-fig="${o.name}">
+  return `<figure class="fig reveal ${o.className ?? ""}" id="fig-${o.name}" data-fig="${o.name}"${o.data ?? ""}>
 <div class="fig-head"><p class="todo">${escape(o.todo)}</p><p class="fig-tags"><span class="kind ${o.kind}">${KIND[o.kind]}</span>${source}</p></div>
 <div class="fig-body">${o.body}</div>${o.note ? `
 <figcaption class="fig-foot">${copy(o.note)}</figcaption>` : ""}</figure>`;

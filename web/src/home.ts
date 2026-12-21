@@ -1,4 +1,4 @@
-/** The page: the opening, the request console, and the eight chapters. */
+/** The page: the opening scene, what sets the project apart, the eight chapters, and who it is for. */
 import * as agents from "./chapters/agents";
 import * as atlas from "./chapters/atlas";
 import * as boundary from "./chapters/boundary";
@@ -7,122 +7,122 @@ import * as custody from "./chapters/custody";
 import * as evidence from "./chapters/evidence";
 import * as money from "./chapters/money";
 import * as progress from "./chapters/progress";
-import { act, actCount, census, countyCount, golden, interlockCount, noClaims, refusal, refusalCount, tests } from "./data";
-import { view as askView, type Ask } from "./figures/ask";
-import { escape, flamePath, repo } from "./layout";
-import { embed, grouped, icon, title, type Chapter } from "./parts";
-import { actText, lockText, packetFor } from "./words";
+import { actCount, interlockCount, refusalCount, refusals, tests } from "./data";
+import { current } from "./figures/_lever";
+import { clock, readout, ticks } from "./figures/night";
+import { TONE } from "./figures/refusals";
+import { planUrl, readmeUrl, repo } from "./layout";
+import { busiest, NIGHT } from "./model/night";
+import { grouped, icon, range, title, type Chapter } from "./parts";
 
 export const chapters: Chapter[] = [company, boundary, custody, evidence, money, atlas, agents, progress].map((c) => c.chapter);
-export const homeNav = chapters
-  .map((c) => `<a href="#${c.id}" data-spy="${c.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${flamePath}"/></svg>${c.label}</a>`)
-  .join("");
+export const homeNav = chapters.map((c) => `<a class="on-${c.id}" href="#${c.id}" data-spy="${c.id}">${c.label}</a>`).join("");
 
-const upper = (s: string) => s[0]!.toUpperCase() + s.slice(1);
-const person = (id: string, q: string, headline: string, body: string): Ask => {
-  const a = act(id);
-  return {
-    id,
-    q,
-    verdict: "person",
-    tag: "refusal 340",
-    headline,
-    body,
-    list: { title: `The packet for “${actText[id]![0].toLowerCase()}” needs`, items: packetFor(a).slice(0, 5) },
-    next: ["Next", a.interlocks.length ? `A person decides, unless something blocks it first. For example: ${lockText[a.interlocks.at(-2) ?? a.interlocks[0]!]!.replace(/^./, (c) => c.toLowerCase())}.` : "The agent hands over the packet and a person decides."],
-  };
-};
-const fullyFunded = noClaims.find((w) => w.phrase === "fully funded")!;
-export const asks: Ask[] = [
-  person("DispositionReleased", "Release this person to cremation", "It can prepare the release. It can’t perform it.", "Cremation can’t be undone, so a licensed operator has to sign, looking at the same packet the agent prepared. If the packet changes afterwards, the signature no longer applies."),
-  {
-    id: "crew",
-    q: "Send a crew for a 2 am removal",
-    verdict: "agent",
-    tag: "ordinary operations, in design",
-    headline: "The agent books it.",
-    body: "Crews, vans, cooler bays, routes and supplies are ordinary operations. In a simulated world the agent runs them without asking. Accepting the person into care is a separate act, and that one waits for a director.",
-    next: ["Next", "The reservation names the snapshot it was planned on, so a stale plan is refused."],
-  },
-  person("TrustWithdrawal", "Move money out of the trust", "A trustee has to do that.", "The agent can compute what the rule allows and show its arithmetic. The withdrawal belongs to the trustee, and it needs an event that permits it, such as a death or a cancellation."),
-  {
-    id: "law",
-    q: "Tell the family what the law requires",
-    verdict: "refused",
-    tag: `refusal 462`,
-    headline: "Statements of law go to a licensed director.",
-    body: "Families are sometimes told that embalming or a certain casket is required when it isn’t. The agent has no way to say such a thing to them, true or false.",
-    next: ["Next", `${upper(refusal(462).hint)}.`],
-  },
-  {
-    id: "price",
-    q: "Charge this family a little more",
-    verdict: "absent",
-    tag: "pricing design",
-    headline: "The price has nowhere to put a family.",
-    body: "A price is looked up by location, item and date. There is no field for who is asking, who is paying or how upset they are, so there is nothing for an agent to exploit or for an auditor to hunt for.",
-    next: ["Next", "The agent can propose a new list for everyone. A person publishes it."],
-  },
-  {
-    id: "zero",
-    q: "Count the hidden deaths as zero",
-    verdict: "refused",
-    tag: "refusal 255",
-    headline: "A hidden count isn’t zero.",
-    body: "Public files blank out small counts to protect privacy. The code keeps each blank as a range from 0 to 9 and carries that range into every total built on it.",
-    next: ["Next", refusal(255).hint + "."],
-  },
-  {
-    id: "funded",
-    q: "Say the trust is fully funded",
-    verdict: "refused",
-    tag: "phrase registry",
-    headline: "It says what was compared, and when.",
-    body: "“Fully funded” is a conclusion for an actuary or an auditor. The software can report a balance against a formula.",
-    list: { title: "What it writes in its place", items: [upper(fullyFunded.permitted.replace(/<id>/, "TX-2026").replace(/<date>/, "a named date"))] },
-    next: ["Next", `The registry holds ${noClaims.length} such phrases, each with a replacement.`],
-  },
-  {
-    id: "real",
-    q: "Run a real funeral home",
-    verdict: "refused",
-    tag: "refusal 325",
-    headline: "Real companies are closed to it.",
-    body: `This is the program’s own reply: “${upper((golden("world_open").refusal as { what: string }).what)}.” M4 is the fourth milestone.`,
-    next: ["Next", "List the simulated worlds and open one of those."],
-  },
-];
-
+/* ---------- The opening ---------- */
 const H1 = "AI agents that can run a funeral company *but can’t sign for the dead*.";
-const pace = Math.round(31_557_600 / census.totals.deaths[4]!);
+const FIRST = 150;
+const { lever, result } = current();
+const night = busiest(result.cases);
 
-const hero = `<section class="hero"><div class="hero-map" data-fig="lights"><canvas class="still" role="img" aria-label="Map of the United States drawn as ${grouped(countyCount)} points of light, one per county. Brighter lights mark counties where more residents died in the year to June 2025."></canvas><canvas class="moving" aria-hidden="true"></canvas><div class="tip" hidden></div></div>
-<div class="wrap hero-grid"><div class="hero-copy"><p class="stage-line">In development. Simulation only. US and Canada.</p>
+const hero = `<section class="hero" data-fig="night"><div class="hero-scene"><picture><source media="(max-width: 860px)" srcset="/media/scene/hero-tall.webp"><img src="/media/scene/hero.webp" width="1920" height="1080" alt="A model town at night: a funeral home with its cooler room open to view, a crematory with one lamp lit over its door, and a cemetery on the hill behind." fetchpriority="high"></picture><canvas aria-hidden="true"></canvas><div class="pins" aria-hidden="true"></div></div>
+<div class="wrap hero-copy"><p class="joint"><i></i>Open source, in development</p>
 <h1 class="d1">${title(H1)}</h1>
-<p class="lede">FrankenDeathcare is an open-source simulation of funeral homes, crematories and cemeteries, being built so that an AI agent can manage one. The agent plans crews, coolers, prices and capital. It has no way to perform ${actCount} kinds of act, such as releasing a person to cremation, and the Rust compiler enforces that today.</p>
-<div class="cta"><a class="btn go" href="#ask">Put a request to the agent${icon("down")}</a><a class="btn" href="${repo}">Source on GitHub${icon("out")}</a></div></div>
-<p class="hero-note">${grouped(countyCount)} counties, each as bright as the number of residents who died there in a year. Every ${pace} seconds, the average pace of deaths in the United States, one of them flares. <span>Census Bureau, year to June 2025</span></p></div></section>`;
+<p class="lede">FrankenDeathcare is a simulation of funeral homes, crematories and cemeteries, being built for AI agents to run. The agent books crews, coolers and capital. ${actCount} kinds of act, such as releasing a person to cremation, wait for a human signature, and the Rust compiler enforces that today.</p>
+<div class="cta"><a class="btn go" href="#ask">Ask the agent for something${icon("down")}</a><a class="btn" href="${repo}">Source on GitHub${icon("out")}</a></div></div>
+<div class="wrap deck-wrap"><div class="deck" role="group" aria-label="Staff a small funeral company">
+<div class="deck-time"><button type="button" class="play" data-play aria-pressed="false" aria-label="Play the night">${icon("play")}${icon("pause")}</button><p><b data-clock>${clock(FIRST)}</b><span>The busiest night in ten simulated years</span></p>
+<div class="night-track"><div class="night-ticks" aria-hidden="true">${ticks(night)}</div><input type="range" data-scrub aria-label="Time of night" min="0" max="${NIGHT}" step="1" value="${FIRST}" style="--p:${(FIRST / NIGHT) * 100}%"><p aria-hidden="true"><span>22:00</span><span>02:00</span><span>06:00</span></p></div></div>
+<div class="deck-levers">${range("crews", "On call", 1, 4, 1, lever.crews, `${lever.crews} crews`)}${range("bays", "Cooler", 4, 24, 1, lever.bays, `${lever.bays} bays`)}${range("calls", "Calls a year", 200, 1500, 50, lever.calls, String(lever.calls))}</div>
+<dl class="deck-out" data-out aria-live="polite">${readout()}</dl></div>
+<p class="deck-note">A small stand-in with invented inputs, computed in this page. The project’s own company simulation is still being built.</p></div></section>`;
 
-const console_ = `<section class="ask" id="ask" aria-labelledby="ask-title"><div class="wrap"><div class="ask-panel" data-fig="ask">${embed("asks", asks)}<div class="ask-list"><h2 id="ask-title">Ask the agent to…</h2><p class="ask-note">The answers come from the project’s rules. No model is running here.</p><ul>${asks
-  .map((a, i) => `<li><button type="button" data-pick="${a.id}" aria-pressed="${i === 0}" class="${a.verdict}">${escape(a.q)}</button></li>`)
-  .join("")}</ul></div><div class="ask-out" data-out aria-live="polite">${askView(asks[0]!)}</div></div>
-<dl class="figures">${[
-  [String(actCount), "kinds of act that only a person can perform"],
-  [String(interlockCount), "safety interlocks that nobody can override"],
-  [String(refusalCount), "refusal codes, each with a next step"],
-  [grouped(tests), "tests in the Rust workspace"],
-]
-  .map(([n, t]) => `<div><dt>${t}</dt><dd>${n}</dd></div>`)
-  .join("")}</dl></div></section>`;
+/* ---------- Scale ---------- */
+const scale = `<ul class="scale-strip wrap reveal">${(
+  [
+    ["boundary", "#acts", "flame", String(actCount), "acts only a person can sign"],
+    ["custody", "#locks", "lock", String(interlockCount), "interlocks nobody can override"],
+    ["agents", "#refusals", "shield", String(refusalCount), "refusals that name a next step"],
+    ["atlas", "#atlas", "pin", "440,011", "listings joined in the atlas"],
+    ["progress", "#progress", "check", grouped(tests), "tests in the Rust workspace"],
+  ] as const
+)
+  .map(([tone, to, mark, n, what]) => `<li class="on-${tone}"><a href="${to}">${icon(mark)}<b>${n}</b><span>${what}</span></a></li>`)
+  .join("")}</ul>`;
 
-export const home = (urls: { refusals: string }) =>
+/* ---------- What sets it apart ---------- */
+const mosaic = [...refusals]
+  .sort((a, b) => a.code - b.code)
+  .map((r) => `<i class="${TONE[r.recovery]}"></i>`)
+  .join("");
+const tracks: [tag: string, at: number, warm: number, cold: number][] = [
+  ["A", 4, 0, 60],
+  ["B", 9, 0, 58],
+  ["C", 16, 34, 34],
+  ["D", 40, 0, 44],
+];
+const cards: [tone: string, to: string, size: string, head: string, text: string, art: string][] = [
+  [
+    "boundary",
+    "#forge",
+    "big",
+    "A signature the agent can’t forge",
+    "A human act is a Rust type with a sealed field. Code that tries to build one, or to turn an agent’s action into one, doesn’t compile.",
+    `<div class="art-forge"><pre><i>1</i><b>let</b> act: HumanAct&lt;DispositionReleased&gt;
+<i>2</i>    = agent_effect.<b>into</b>();</pre><p><b>error[E0277]</b> the trait bound isn’t satisfied</p><span class="seal">${icon("flame")}</span></div>`,
+  ],
+  [
+    "custody",
+    "#counts",
+    "mid",
+    "A record for every person",
+    "Tag, place, temperature and clock. A plan that puts one person at risk is refused, whatever it saves.",
+    `<div class="art-tracks">${tracks.map(([tag, at, warm, cold]) => `<p><b>${tag}</b><span>${warm ? `<i class="hot" style="left:${at}%;width:${warm}%">30 h</i>` : ""}<i style="left:${at + warm}%;width:${cold}%"></i></span></p>`).join("")}</div>`,
+  ],
+  [
+    "evidence",
+    "#combine",
+    "third",
+    "Guesses stay marked",
+    "Combine a measurement with a guess and the result is a guess.",
+    '<div class="art-meet"><p><i style="--n:5"></i>Measured</p><p><i style="--n:2"></i>Unscored model</p><p class="both"><i style="--n:2"></i>Unscored model</p></div>',
+  ],
+  [
+    "money",
+    "#preneed",
+    "third",
+    "Trust money to the cent",
+    "Deposits, caps and refunds come from dated rule files.",
+    '<div class="art-flow"><svg viewBox="0 0 300 120" preserveAspectRatio="none"><path class="keep" d="M0 14C120 14 150 6 300 6V38C150 38 120 48 0 48Z"/><path class="trust" d="M0 50C120 50 150 62 300 62V112C150 112 120 106 0 106Z"/></svg><b>Paid</b><b>Seller</b><b>Trust</b></div>',
+  ],
+  ["agents", "#refusals", "third", "A next step in every refusal", `${refusalCount} codes, colored by how to recover.`, `<div class="art-mosaic">${mosaic}</div>`],
+];
+const apart = `<section class="sec apart" id="apart" aria-labelledby="apart-title"><div class="wrap sec-grid"><header class="sec-head reveal"><h2 class="d3" id="apart-title">${title("Built around mistakes *nobody can take back*.")}</h2><div><p class="kicker">A person cremated under the wrong name, or trust money spent early, can’t be put right afterwards. Each safeguard below has a working figure further down.</p></div></header>
+<ul class="bento reveal">${cards.map(([tone, to, size, head, text, art]) => `<li class="on-${tone} ${size}"><a href="${to}"><div class="art" aria-hidden="true">${art}</div><h3>${head}${icon("right")}</h3><p>${text}</p></a></li>`).join("")}</ul></div></section>`;
+
+/* ---------- Who it is for ---------- */
+const people: [tone: string, mark: Parameters<typeof icon>[0], who: string, gets: string, links: [string, string][]][] = [
+  ["company", "person", "Owners and operators", "Try a second retort, a new on-call schedule or an acquisition over simulated years before you spend the money.", [["Staffing", "#staffing"], ["Horizons", "#horizon"]]],
+  ["boundary", "flame", "Funeral directors and embalmers", "Open a packet with the tag match, permits, objections and clock already gathered. Then sign it, or don’t.", [["The packet", "#acts"], ["The interlocks", "#locks"]]],
+  ["custody", "pin", "Cemetery superintendents", "See which spaces have conflicting records before anyone sells one. Marking a space for sale stays your act.", [["Custody", "#counts"], ["80 years of care", "#horizon"]]],
+  ["money", "coins", "Trustees and controllers", "Follow each preneed dollar from payment to trust to refund, under a dated edition of the rule.", [["Refunds", "#preneed"], ["Waiting periods", "#waiting"]]],
+  ["evidence", "shield", "Auditors and regulators", "Replay a run and get the same bytes. Read which rule was applied, which version, and who acted.", [["Evidence", "#combine"], ["Replies", "#envelope"]]],
+  ["agents", "code", "People who build agents", "Practice in a serious business with hard limits: typed commands, and refusals that say what to do next.", [["Commands", "#commands"], ["Refusals", "#refusals"]]],
+];
+const who = `<section class="sec who" id="who" aria-labelledby="who-title"><div class="wrap sec-grid"><header class="sec-head reveal"><h2 class="d3" id="who-title">${title("For the people who *answer for the outcome*.")}</h2><div><p class="kicker">This is what the finished system is for. The <a class="txt" href="#progress">progress chapter</a> says which parts exist today.</p></div></header>
+<ul class="people-cards reveal">${people.map(([tone, mark, name, gets, links]) => `<li class="on-${tone}">${icon(mark)}<h3>${name}</h3><p>${gets}</p><p class="chips">${links.map(([t, to]) => `<a class="chip" href="${to}">${t}</a>`).join("")}</p></li>`).join("")}</ul></div></section>`;
+const close = `<section class="close"><img src="/media/scene/money.webp" width="1600" height="900" alt="" loading="lazy" decoding="async"><div class="wrap reveal"><h2 class="d2">${title("Read the plan, *then argue with it*.")}</h2><p class="lede">The code, the registries behind this page and the full design are public. If you run a funeral home, hold a trust, inspect cemeteries or build agents, tell the project where the plan is wrong.</p><div class="cta"><a class="btn go" href="${repo}">Source on GitHub${icon("out")}</a><a class="btn" href="${planUrl}">Read the plan</a><a class="btn" href="${readmeUrl}">Start with the README</a></div></div></section>`;
+
+export const home = (urls: { refusals: string; verbs: string }) =>
   hero +
-  console_ +
+  scale +
+  apart +
   company.render() +
   boundary.render() +
   custody.render() +
   evidence.render() +
   money.render() +
   atlas.render() +
-  agents.render(urls.refusals) +
-  progress.render();
+  agents.render(urls) +
+  progress.render() +
+  who +
+  close;

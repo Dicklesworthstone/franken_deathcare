@@ -23,6 +23,10 @@ export interface Shell {
   start?: string;
   share: { src: string; wide?: string; alt: string };
   version: (file: string) => string;
+  /** The search index, where the page has one. */
+  index?: string;
+  /** Chapter addresses and names for the footer. */
+  chapters?: [to: string, label: string][];
 }
 
 export const tagline =
@@ -36,6 +40,16 @@ const site = () =>
   ]
     .map(([to, label]) => `<a href="${to}">${label}</a>`)
     .join("");
+const brand = `<a href="/" class="brand">${mark}<span>Franken<b>Deathcare</b></span></a>`;
+const column = (name: string, links: [to: string, label: string][]) =>
+  `<nav aria-label="${name}"><p class="micro">${name}</p>${links.map(([to, label]) => `<a href="${to}">${label}</a>`).join("")}</nav>`;
+/** The sibling projects, each a real business run against explicit rules. */
+const family: [to: string, label: string][] = [
+  ["https://frankenaccounting.com/", "FrankenAccounting"],
+  ["https://frankenmining.com/", "FrankenMining"],
+  ["https://frankenrobotics.com/", "FrankenRobotics"],
+  ["https://frankensim.org/", "FrankenSim"],
+];
 
 export function shell(o: Shell) {
   const description = o.description ?? tagline;
@@ -51,8 +65,15 @@ export function shell(o: Shell) {
     `<meta name="twitter:title" content="${escape(full)}"><meta name="twitter:description" content="${escape(description)}">`,
     `<meta name="twitter:image" content="${origin + (o.share.wide ?? o.share.src)}"><meta name="twitter:image:alt" content="${escape(o.share.alt)}">`,
   ].join("");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0b0c0e"><title>${escape(full)}</title>${meta}<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/serif-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${o.version("/site.css")}">${o.head ?? ""}<noscript><style>.hero-map,.hero-note{display:none}</style></noscript><script type="module" src="${o.version("/site.js")}"></script></head>
-<body class="${o.solid ? "solid" : ""}"${o.start ? ` data-start="${o.start}"` : ""}><a class="skip" href="#${o.start ?? "main"}">Skip to content</a><header class="top"><div class="bar"><a href="/" class="brand">${mark}<span>FrankenDeathcare</span></a><nav class="chapters" aria-label="${o.nav ? "Chapters" : "Site"}">${o.nav ?? site()}</nav><div class="tools"><a class="btn sm" href="${planUrl}">The plan</a><a class="btn go sm" href="${repo}">GitHub${icon("out")}</a><details class="menu"><summary aria-label="Menu">${icon("menu")}</summary><nav aria-label="Menu">${(o.nav ?? "") + site()}<a class="btn go" href="${repo}">GitHub${icon("out")}</a></nav></details></div></div><span class="progress" aria-hidden="true"><i></i></span></header>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#07090d"><title>${escape(full)}</title>${meta}<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/serif-italic.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${o.version("/site.css")}">${o.head ?? ""}<script type="module" src="${o.version("/site.js")}"></script></head>
+<body class="${o.solid ? "solid" : ""}"${o.start ? ` data-start="${o.start}"` : ""}${o.index ? ` data-index="${o.index}"` : ""}><a class="skip" href="#${o.start ?? "main"}">Skip to content</a><header class="top"><div class="bar">${brand}<nav class="chapters" aria-label="${o.nav ? "Chapters" : "Site"}">${o.nav ?? site()}</nav><div class="tools">${
+    o.index ? `<button type="button" class="finder-open" data-find aria-label="Search this site">${icon("search")}<span>Search</span><kbd>/</kbd></button>` : ""
+  }<a class="btn go sm" href="${repo}">GitHub${icon("out")}</a><details class="menu"><summary aria-label="Menu">${icon("menu")}</summary><nav aria-label="Menu">${(o.nav ?? "") + site()}<a class="btn go" href="${repo}">GitHub${icon("out")}</a></nav></details></div></div><span class="progress" aria-hidden="true"><i></i></span></header>
 <main id="main">${o.body}</main>
-<footer class="end"><div class="wrap"><div class="end-brand"><a href="/" class="brand">${mark}<span>FrankenDeathcare</span></a><p>A research simulation with synthetic people and cases. It gives no legal, tax, investment or funeral advice, and no company named or measured on this site is affiliated with it.</p></div><nav aria-label="Footer"><a href="${planUrl}">The plan</a><a href="${readmeUrl}">README</a><a href="${repo}">Source code</a><a href="${repo}/blob/main/LICENSE">MIT with the OpenAI/Anthropic rider</a></nav></div></footer></body></html>`;
+<footer class="end"><div class="wrap"><div class="end-grid"><div class="end-brand">${brand}<p>An open-source simulation of funeral homes, crematories and cemeteries, written in Rust.</p></div>${column("Chapters", o.chapters ?? [["/", "Overview"]])}${column("Project", [
+    [repo, "Source code"],
+    [planUrl, "The plan"],
+    [readmeUrl, "README"],
+    [`${repo}/blob/main/LICENSE`, "MIT with the OpenAI/Anthropic rider"],
+  ])}${column("Franken projects", family)}</div><p class="fine">A research simulation with synthetic people and cases. It gives no legal, tax, investment or funeral advice, and no company named or measured on this site is affiliated with it. Census and labor figures are from the U.S. Census Bureau and the Bureau of Labor Statistics. Place listings: © <a class="txt" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL) and <a class="txt" href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation</a>.</p></div></footer></body></html>`;
 }

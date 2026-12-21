@@ -140,6 +140,18 @@ export function picker(root: ParentNode, onPick: (id: string) => void, selector 
 /** Reads data a figure's markup carries (parts.ts `embed`). */
 export const embedded = <T>(root: ParentNode, name: string): T => JSON.parse($(root, `script[data-embed="${name}"]`).textContent!) as T;
 
+/** What the search dialog last asked each figure to show, kept for a figure that hasn't loaded yet. */
+export const wanted = new Map<string, string>();
+/** Calls back when a search result asks this figure for one of its items. */
+export function onFind(figure: string, show: (id: string) => void) {
+  const waiting = wanted.get(figure);
+  if (waiting !== undefined) show(waiting);
+  addEventListener("find", (event) => {
+    const { figure: which, id } = (event as CustomEvent<{ figure: string; id: string }>).detail;
+    if (which === figure) show(id);
+  });
+}
+
 /** On a phone the answer sits under the choices: bring it into view when it is off screen. */
 export function reveal(el: Element) {
   const box = el.getBoundingClientRect();

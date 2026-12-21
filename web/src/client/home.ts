@@ -61,7 +61,18 @@ const shown = new IntersectionObserver(
 );
 for (const el of document.querySelectorAll(".reveal")) shown.observe(el);
 
-// Marks the chapter being read in the header, and lights the ones already passed.
+// The search dialog and its index load on first use.
+const find = () => void import("../figures/_find").then((m) => m.open()).catch((error) => console.error("Search did not open", error));
+for (const b of document.querySelectorAll("[data-find]")) b.addEventListener("click", find);
+document.addEventListener("keydown", (event) => {
+  const typing = (event.target as Element).closest?.("input,textarea,select,[contenteditable]");
+  if ((event.key === "/" && !typing && !event.metaKey && !event.ctrlKey) || (event.key === "k" && (event.metaKey || event.ctrlKey))) {
+    event.preventDefault();
+    find();
+  }
+});
+
+// Marks the chapter being read in the header.
 const spies = [...document.querySelectorAll<HTMLElement>("[data-spy]")];
 const chapters = [...document.querySelectorAll<HTMLElement>("[data-chapter]")];
 const order = chapters.map((c) => c.dataset.chapter!);
@@ -75,7 +86,6 @@ const spy = () => {
   current = at;
   for (const a of spies) {
     const i = order.indexOf(a.dataset.spy!);
-    a.classList.toggle("lit", i <= at);
     if (i === at) a.setAttribute("aria-current", "true");
     else a.removeAttribute("aria-current");
   }

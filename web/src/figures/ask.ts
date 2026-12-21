@@ -21,7 +21,7 @@ const ICON: Record<Verdict, string> = {
 const SAY: Record<Verdict, string> = { agent: "The agent may", person: "A person signs", refused: "Refused", absent: "No such input" };
 
 export const view = (a: Ask) => `<div class="answer ${a.verdict}"><p class="verdict"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[a.verdict]}</svg>${SAY[a.verdict]}<span>${esc(a.tag)}</span></p>
-<h3>${esc(a.headline)}</h3><p class="why">${esc(a.body)}</p>${
+<h4>${esc(a.headline)}</h4><p class="why">${esc(a.body)}</p>${
   a.list ? `<div class="needs"><p>${esc(a.list.title)}</p><ul>${a.list.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>` : ""
 }<p class="next"><span>${esc(a.next[0])}</span>${esc(a.next[1])}</p></div>`;
 

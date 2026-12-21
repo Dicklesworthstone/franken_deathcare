@@ -1,4 +1,4 @@
-/** The Texas preneed arithmetic: what the seller keeps, what goes to trust, and what comes back on cancellation. */
+/** The Texas preneed arithmetic as a flow: what the seller keeps, what goes to trust, and what comes back on cancellation. */
 import { dollars, preneed, type Cancel, type Edition, type Ratio } from "../model/preneed";
 import { $, embedded, range, seg } from "./lib";
 
@@ -19,24 +19,54 @@ export const paymentsFor = (s: State) => {
   const price = BigInt(s.price) * 100n;
   return s.plan === "full" ? [price] : [price / 10n, price / 20n, price / 20n];
 };
-const share = (part: bigint, whole: bigint) => (whole ? Number((part * 10000n) / whole) / 100 : 0);
+
+interface Box {
+  x: number;
+  top: number;
+  size: number;
+}
+/** A band from the right edge of one box to the left edge of another. */
+function ribbon(a: Box, b: Box, from: number, to: number, size: number, tone: string) {
+  if (size <= 0) return "";
+  const [x0, x1, y0, y1] = [a.x + 1.6, b.x, a.top + from, b.top + to];
+  const mid = (x0 + x1) / 2;
+  return `<path class="${tone}" d="M${x0} ${y0}C${mid} ${y0} ${mid} ${y1} ${x1} ${y1}V${y1 + size}C${mid} ${y1 + size} ${mid} ${y0 + size} ${x0} ${y0 + size}Z"/>`;
+}
 
 export function view(s: State, e: Edition) {
-  const price = BigInt(s.price) * 100n;
-  const r = preneed(price, paymentsFor(s), BigInt(s.earnings) * 100n, s.cancel, e);
+  const earned = BigInt(s.earnings) * 100n;
+  const r = preneed(BigInt(s.price) * 100n, paymentsFor(s), earned, s.cancel, e);
   const why = {
     "first-year": r.fromSeller
       ? "The first-year floor is 90% of what was paid. The trust holds less than that, so the seller makes up the rest."
       : "The trust already holds at least 90% of what was paid.",
     later: "The buyer gets back what was deposited and half of what it earned.",
-    seller: "When the seller asked for the cancellation, the buyer gets back everything paid and everything earned.",
+    seller: "The seller asked for the cancellation, so the buyer gets back everything paid and everything earned.",
   }[s.cancel];
-  return `<div class="ledger-flow"><div class="flow-row"><p><span>Paid so far</span><b>${dollars(r.paid)}</b></p><div class="bar2" aria-hidden="true"><i class="keep" style="width:${share(r.retained, r.paid)}%"></i><i class="trust" style="width:${share(r.deposited, r.paid)}%"></i></div><ul><li class="keep"><span>Seller keeps</span>${dollars(r.retained)}</li><li class="trust"><span>Goes to trust within 30 days</span>${dollars(r.deposited)}</li></ul></div>
-<div class="flow-row refund"><p><span>Refund on canceling</span><b>${dollars(r.refund)}</b></p><div class="bar2" aria-hidden="true"><i class="trust" style="width:${share(r.fromTrust, r.refund)}%"></i><i class="keep" style="width:${share(r.fromSeller, r.refund)}%"></i></div><ul><li class="trust"><span>From the trust</span>${dollars(r.fromTrust)}</li><li class="keep"><span>From the seller</span>${dollars(r.fromSeller)}</li></ul></div>
+
+  // Heights are shares of a 100-unit picture; the most money there is takes 62 of them.
+  const scale = 62 / Number(r.paid + earned);
+  const h = (v: bigint) => Number(v) * scale;
+  const inTrust = r.deposited + earned;
+  const paid: Box = { x: 0, top: 22, size: h(r.paid) };
+  const seller: Box = { x: 46, top: 15, size: h(r.retained) };
+  const trust: Box = { x: 46, top: 15 + seller.size + 19, size: h(inTrust) };
+  const refund: Box = { x: 98.4, top: 15, size: h(r.refund) };
+  const left = r.retained - r.fromSeller;
+  const stays = inTrust - r.fromTrust;
+  const kept: Box = { x: 98.4, top: refund.top + refund.size + 17, size: h(left > 0n ? left : 0n) };
+  const rest: Box = { x: 98.4, top: kept.top + (left > 0n ? kept.size + 15 : 0), size: h(stays) };
+  const box = (b: Box, tone: string) => (b.size > 0 ? `<rect class="${tone}" x="${b.x}" y="${b.top}" width="1.6" height="${b.size}" rx=".4"/>` : "");
+  const label = (b: Box, at: "l" | "m" | "r", name: string, value: bigint, tone: string) =>
+    `<p class="${at} ${tone}" style="top:${b.top}%"><span>${name}</span><b>${dollars(value)}</b></p>`;
+  return `<div class="sankey"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${dollars(r.paid)} paid. The seller keeps ${dollars(r.retained)} and ${dollars(r.deposited)} goes to trust. The refund is ${dollars(r.refund)}: ${dollars(r.fromTrust)} from the trust and ${dollars(r.fromSeller)} from the seller.">
+${ribbon(paid, seller, 0, 0, seller.size, "keep")}${ribbon(paid, trust, seller.size, 0, h(r.deposited), "trust")}${ribbon(seller, refund, 0, 0, h(r.fromSeller), "keep back")}${ribbon(trust, refund, 0, h(r.fromSeller), h(r.fromTrust), "trust back")}${left > 0n ? ribbon(seller, kept, h(r.fromSeller), 0, kept.size, "keep rest") : ""}${ribbon(trust, rest, h(r.fromTrust), 0, rest.size, "trust rest")}
+${box(paid, "paid")}${box(seller, "keep")}${box(trust, "trust")}${box(refund, "refund")}${box(kept, "keep")}${box(rest, "trust")}</svg>
+${label(paid, "l", "Paid so far", r.paid, "")}${label(seller, "m", "Seller keeps", r.retained, "keep")}${label(trust, "m", earned ? "In trust, with earnings" : "To trust in 30 days", inTrust, "trust")}${label(refund, "r", "Refund on canceling", r.refund, "refund")}${left > 0n ? label(kept, "r", "Left with the seller", left, "keep") : ""}${stays > 0n ? label(rest, "r", "Left in the trust", stays, "trust") : ""}</div>
 <p class="flow-why">${why}</p>
 <table class="sched"><caption>Each payment</caption><thead><tr><th scope="col">Payment</th><th scope="col">Paid</th><th scope="col">Kept</th><th scope="col">To trust</th></tr></thead><tbody>${r.payments
     .map((p, i) => `<tr><th scope="row">${i + 1}</th><td>${dollars(p.paid)}</td><td>${dollars(p.retained)}</td><td>${dollars(p.deposited)}</td></tr>`)
-    .join("")}</tbody></table></div>`;
+    .join("")}</tbody></table>`;
 }
 
 export default function mount(root: HTMLElement) {

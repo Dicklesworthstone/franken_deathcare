@@ -2,9 +2,11 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { geoAlbersUsa } from "d3-geo";
-import { refusalItems } from "./chapters/agents";
+import { commandItems, refusalItems } from "./chapters/agents";
+import { actViews, lockViews } from "./chapters/boundary";
 import { census } from "./data";
 import type { Counties } from "./figures/_counties";
+import type { Entry } from "./figures/_find";
 import { chapters, home, homeNav } from "./home";
 import { origin, shell, type Shell } from "./layout";
 import { icon } from "./parts";
@@ -55,9 +57,21 @@ const countyFile: Counties = {
 };
 const countiesUrl = hashed("counties", JSON.stringify(countyFile));
 const refusalsUrl = hashed("refusals", JSON.stringify(refusalItems));
+const verbsUrl = hashed("commands", JSON.stringify(commandItems));
+const index: Entry[] = [
+  ...chapters.flatMap((c): Entry[] => [
+    ["Chapter", c.label, c.title.replaceAll("*", ""), c.id, `#${c.id}`],
+    ...c.sections.map(([id, label]): Entry => ["Section", label, c.label, c.id, `#${id}`]),
+  ]),
+  ...actViews.map((a): Entry => ["Act", a.name, a.what, "boundary", "#acts", "acts", a.id]),
+  ...lockViews.map((l): Entry => ["Interlock", l.text, `Refusal ${l.code}`, "boundary", "#locks", "locks", l.id]),
+  ...commandItems.map(([name, active, , summary]): Entry => ["Command", name, active ? summary : `Planned. ${summary}`, "agents", "#commands", "verbs", name]),
+  ...refusalItems.map(([code, name, , hint]): Entry => ["Refusal", `${code} ${name}`, hint, "agents", "#refusals", "refusals", String(code)]),
+];
+const indexUrl = hashed("find", JSON.stringify(index));
 
 /* ---------- Styles ---------- */
-const css = readFileSync(join(root, "static/home.css"), "utf8");
+const css = ["home", "figures"].map((name) => readFileSync(join(root, `static/${name}.css`), "utf8")).join("\n");
 const homeCss = `/home.${hash(css)}.css`;
 emit(homeCss, css);
 const asset = (file: string) => `${file}?v=${hash(readFileSync(join(root, "static", file)))}`;
@@ -110,14 +124,14 @@ function share(name: string, alt: string): Shell["share"] {
 const js = `<script>document.documentElement.classList.add("js")</script>`;
 const head = `${js}<link rel="stylesheet" href="${homeCss}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
 const page = (o: Omit<Shell, "version">) => emit(`${o.path}index.html`, shell({ ...o, version: asset }));
-const body = home({ refusals: refusalsUrl });
+const body = home({ refusals: refusalsUrl, verbs: verbsUrl });
+const common = { body, nav: homeNav, index: indexUrl, chapters: chapters.map((c): [string, string] => [`/${c.id}/`, c.label]) };
 page({
   path: "/",
   title: "FrankenDeathcare · AI agents that can’t sign for the dead",
-  share: share("home", "A map of the United States drawn as thousands of candle-like lights, beside the words: AI agents that can run a funeral company but can’t sign for the dead."),
-  body,
-  nav: homeNav,
-  head: `<link rel="preload" href="${countiesUrl}" as="fetch" crossorigin>${head}`,
+  share: share("home", "A model town at night with a funeral home, a crematory and a cemetery, beside the words: AI agents that can run a funeral company but can’t sign for the dead."),
+  ...common,
+  head: `<link rel="preload" as="image" href="/media/scene/hero.webp" media="(min-width: 861px)"><link rel="preload" as="image" href="/media/scene/hero-tall.webp" media="(max-width: 860px)">${head}`,
 });
 const plain = (s: string) => s.replace(/[*`]/g, "");
 for (const c of chapters) {
@@ -125,9 +139,8 @@ for (const c of chapters) {
     path: `/${c.id}/`,
     title: plain(c.title).replace(/\.$/, ""),
     description: c.blurb,
-    share: share(c.id, `${c.label}: ${plain(c.card.headline ?? c.title)} ${c.card.line}`),
-    body,
-    nav: homeNav,
+    share: share(c.id, c.alt),
+    ...common,
     head,
     start: c.id,
   });
@@ -146,10 +159,10 @@ emit(
 );
 
 /* ---------- Files ---------- */
-cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !from.endsWith("home.css") && !from.endsWith(".DS_Store") });
+cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !/(home|figures)\.css$|\.DS_Store$/.test(from) });
 cpSync(join(root, "media"), join(out, "media"), { recursive: true, filter: (from) => !from.endsWith(".DS_Store") });
 for (const [font, pkg, file] of [
-  ["serif-latin", "source-serif-4", "source-serif-4-latin-opsz-normal"],
+  ["serif-italic", "source-serif-4", "source-serif-4-latin-opsz-italic"],
   ["inter-latin", "inter", "inter-latin-wght-normal"],
   ["mono-latin", "jetbrains-mono", "jetbrains-mono-latin-wght-normal"],
 ] as const) {
