@@ -200,6 +200,7 @@ def measure(folder, pin, atlas, atlas_pin, destination, workers=2):
     forward = _transpose(*reverse)
     save("second.bin", *pairs(forward, providers, markers(ends), model.SECOND, incoming=False, workers=workers))
     manifest = dict(method=model.METHOD, binding=binding, rights=graph.osm.RIGHTS, files=files)
+    require(site.digest(site.encoded(manifest)) == model.CAPTURE, "measurement differs from the pinned edition")
     digest = site.write_new(destination/"index.json", site.encoded(manifest))
     return dict(index_sha256=digest, files=files)
 
@@ -313,6 +314,7 @@ def illustrate(folder, graph_pin, atlas, atlas_pin, directory, projection, pin):
     site.new_output(directory, folder, atlas, projection)
     payload = dict(method=model.TRACES, projection=pin, graph=graph_pin, rights=manifest["rights"],
                    examples=net._pack(examples))
+    model._check_traces(payload)
     digest = site.write_new(directory/"index.json", site.encoded(payload))
     return dict(index_sha256=digest, states=len(examples), directed_legs=4*len(examples))
 

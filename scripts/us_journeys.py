@@ -17,6 +17,7 @@ from us_roads import demo, graph, lab, net, paths, require, site
 
 PAGE_LIMIT = 256 * 1024**2
 CAPTURE = "2ebe30c8902c2117a5796fdfdd146afe41e7250b57b90cfea3fdc405b1dd8e6b"
+TRACE_CAPTURE = "8341870cf13b11e318055dffaa7f8081d471bc730b05461d93d67e9041db4607"
 LAYERS = "3edcd310a6a531f4c39cf21c1038eaf596d86bf5a59bd368b9616160a6ba5a15"
 TRACES = dict(schema=1, choice="Default BG journeys with greatest positive resident-metres saved per state "
               "by choosing minimum total instead of nearest feasible provider. Ties use ascending center ID.",
@@ -254,7 +255,9 @@ def _check_traces(result):
 
 def _edition():
     templates = [site.digest((HERE/name).read_bytes()) for name in
-                 ("us_journeys.html", "us_journey_capacity.js", "us_journey_compare.js", "us_network.html")]
+                 ("us_journeys.html", "us_journey_capacity.js", "us_journey_compare.js", "us_network.html",
+                  "us_access.html", "us_demography.html", "us_places.html", "us_weather.html",
+                  "us_workforce.html", "us_paths.html", "us_roads.html")]
     return site.digest(site.encoded([LAYERS, CAPTURE, TRACE_CAPTURE, *templates]))[:20]
 
 
