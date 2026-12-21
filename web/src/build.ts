@@ -1,0 +1,169 @@
+/** Builds the site into `out/`: one document per chapter address, hashed assets, and the files a crawler asks for. */
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { geoAlbersUsa } from "d3-geo";
+import { refusalItems } from "./chapters/agents";
+import { census } from "./data";
+import type { Counties } from "./figures/_counties";
+import { chapters, home, homeNav } from "./home";
+import { origin, shell, type Shell } from "./layout";
+import { icon } from "./parts";
+
+const root = resolve(import.meta.dir, "..");
+// OUT_DIR lets a preview build sit beside the real one.
+const out = resolve(root, process.env.OUT_DIR ?? "out");
+if (!out.startsWith(root) || out === root) throw Error("OUT_DIR has to be a folder inside web/");
+rmSync(out, { recursive: true, force: true });
+
+function emit(path: string, data: string | Uint8Array) {
+  const dest = join(out, path);
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, data);
+}
+const hash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart(16, "0").slice(0, 10);
+function hashed(name: string, data: string) {
+  const path = `/data/${name}.${hash(data)}.json`;
+  emit(path, data);
+  return path;
+}
+
+/* ---------- Data the figures fetch ---------- */
+const column = (name: string) => {
+  const i = census.fields.indexOf(name);
+  if (i < 0) throw Error(`counties.json has no ${name}`);
+  return census.counties.map((c) => c[i]!);
+};
+const projection = geoAlbersUsa().scale(1000).translate([0, 0]);
+const points = census.counties.map((_, i) => {
+  const [lat, lon] = [column("lat")[i] as number, column("lon")[i] as number];
+  const p = projection([lon, lat]);
+  if (!p) throw Error(`${column("name")[i]} is off the map`);
+  return p;
+});
+const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
+const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+const unit = (v: number) => Math.round((v / (x1 - x0)) * 1e4) / 1e4;
+const deaths = [2021, 2022, 2023, 2024, 2025].map((y) => column(`deaths${y}`) as number[]);
+const countyFile: Counties = {
+  height: unit(y1 - y0),
+  names: column("name") as string[],
+  states: column("state") as string[],
+  x: xs.map((x) => unit(x - x0)),
+  y: ys.map((y) => unit(y - y0)),
+  pop: column("pop2025") as number[],
+  deaths: census.counties.flatMap((_, i) => deaths.map((d) => d[i]!)),
+};
+const countiesUrl = hashed("counties", JSON.stringify(countyFile));
+const refusalsUrl = hashed("refusals", JSON.stringify(refusalItems));
+
+/* ---------- Styles ---------- */
+const css = readFileSync(join(root, "static/home.css"), "utf8");
+const homeCss = `/home.${hash(css)}.css`;
+emit(homeCss, css);
+const asset = (file: string) => `${file}?v=${hash(readFileSync(join(root, "static", file)))}`;
+
+/* ---------- Scripts ---------- */
+// Every module in src/figures/ draws the figure of the same name, except lib.ts and files that start with an underscore.
+const figureDir = join(root, "src/figures");
+const names = readdirSync(figureDir)
+  .filter((f) => f.endsWith(".ts") && !f.startsWith("_") && f !== "lib.ts")
+  .map((f) => f.slice(0, -3))
+  .sort();
+const figuresModule = `export const figures = {\n${names.map((n) => `  ${JSON.stringify(n)}: () => import(${JSON.stringify(join(figureDir, `${n}.ts`))}),`).join("\n")}\n};\n`;
+const bundle = await Bun.build({
+  plugins: [
+    {
+      name: "figures",
+      setup(b) {
+        b.onResolve({ filter: /^virtual:figures$/ }, () => ({ path: "virtual:figures", namespace: "figures" }));
+        b.onLoad({ filter: /.*/, namespace: "figures" }, () => ({ contents: figuresModule, loader: "js" }));
+      },
+    },
+  ],
+  entrypoints: [join(root, "src/client/home.ts")],
+  target: "browser",
+  format: "esm",
+  splitting: true,
+  minify: true,
+  naming: { entry: "[name]-[hash].[ext]", chunk: "[name]-[hash].[ext]" },
+  define: { COUNTIES_URL: JSON.stringify(countiesUrl) },
+});
+if (!bundle.success) throw new AggregateError(bundle.logs, "The figures did not bundle");
+let client = "";
+for (const file of bundle.outputs) {
+  const path = `/assets/${file.path.replace(/^\.?\//, "")}`;
+  if (file.kind === "entry-point") client = path;
+  emit(path, new Uint8Array(await file.arrayBuffer()));
+}
+
+/* ---------- Pages ---------- */
+// The overview, and one page per chapter: the same document opened at that chapter, with its own
+// title, description and share image (media/share/<id>.jpg and <id>-wide.jpg, from src/share.ts).
+function share(name: string, alt: string): Shell["share"] {
+  const file = (n: string) => {
+    const path = `/media/share/${n}.jpg`;
+    const disk = join(root, path);
+    return existsSync(disk) ? `${path}?v=${hash(readFileSync(disk))}` : undefined;
+  };
+  return { src: file(name) ?? file("home") ?? "/media/share/home.jpg", wide: file(`${name}-wide`) ?? file("home-wide"), alt };
+}
+const js = `<script>document.documentElement.classList.add("js")</script>`;
+const head = `${js}<link rel="stylesheet" href="${homeCss}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
+const page = (o: Omit<Shell, "version">) => emit(`${o.path}index.html`, shell({ ...o, version: asset }));
+const body = home({ refusals: refusalsUrl });
+page({
+  path: "/",
+  title: "FrankenDeathcare · AI agents that can’t sign for the dead",
+  share: share("home", "A map of the United States drawn as thousands of candle-like lights, beside the words: AI agents that can run a funeral company but can’t sign for the dead."),
+  body,
+  nav: homeNav,
+  head: `<link rel="preload" href="${countiesUrl}" as="fetch" crossorigin>${head}`,
+});
+const plain = (s: string) => s.replace(/[*`]/g, "");
+for (const c of chapters) {
+  page({
+    path: `/${c.id}/`,
+    title: plain(c.title).replace(/\.$/, ""),
+    description: c.blurb,
+    share: share(c.id, `${c.label}: ${plain(c.card.headline ?? c.title)} ${c.card.line}`),
+    body,
+    nav: homeNav,
+    head,
+    start: c.id,
+  });
+}
+emit(
+  "404.html",
+  shell({
+    path: "/404/",
+    title: "Page not found",
+    share: share("home", "FrankenDeathcare"),
+    body: `<section class="missing"><div class="wrap"><h1 class="d2">There is no record of <em class="g">this page</em>.</h1><p class="lede">The address may have changed, or it was never here.</p><div class="cta"><a class="btn go" href="/">Go to the overview${icon("right")}</a></div></div></section>`,
+    head: `${js}<link rel="stylesheet" href="${homeCss}">`,
+    solid: true,
+    version: asset,
+  }),
+);
+
+/* ---------- Files ---------- */
+cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !from.endsWith("home.css") && !from.endsWith(".DS_Store") });
+cpSync(join(root, "media"), join(out, "media"), { recursive: true, filter: (from) => !from.endsWith(".DS_Store") });
+for (const [font, pkg, file] of [
+  ["serif-latin", "source-serif-4", "source-serif-4-latin-opsz-normal"],
+  ["inter-latin", "inter", "inter-latin-wght-normal"],
+  ["mono-latin", "jetbrains-mono", "jetbrains-mono-latin-wght-normal"],
+] as const) {
+  const dir = join(root, "node_modules/@fontsource-variable", pkg);
+  emit(`fonts/${font}.woff2`, readFileSync(join(dir, "files", `${file}.woff2`)));
+  emit(`fonts/${pkg}-license.txt`, readFileSync(join(dir, "LICENSE")));
+}
+emit(
+  "sitemap.xml",
+  `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${["/", ...chapters.map((c) => `/${c.id}/`)].map((p) => `<url><loc>${origin}${p}</loc></url>`).join("")}</urlset>`,
+);
+emit("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
+emit(
+  "_headers",
+  `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n${["/assets/*", "/fonts/*", "/data/*", "/home.*"].map((p) => `${p}\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}`,
+);
+console.log(`Built ${out} with ${names.length} figures; client ${client}`);
