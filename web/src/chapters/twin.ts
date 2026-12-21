@@ -90,7 +90,7 @@ export const render = (url: string) =>
       name: "swing",
       todo: "Compare the runs",
       kind: "registry",
-      source: "scripts/us_journey_sensitivity.py",
+      source: "scripts/US_ATLAS.md",
       note: "Uses © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), [Overture Maps Foundation](https://docs.overturemaps.org/attribution/) Places and U.S. Geological Survey cemeteries.",
       body: `<div class="controls">${seg("measure", "Measure", [["covered", "People with a complete trip"], ["fragile", "People one closure away"]], "covered")}</div><div data-out>${swingView("covered")}</div>`,
     }),
