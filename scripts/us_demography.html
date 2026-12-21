@@ -103,7 +103,8 @@ const demography=(()=>{
   function restrict(){
     const state=$("popState").value,screen=$("popScreen").value;
     ids=Object.keys(histories).filter(k=>(!state||k.startsWith(state))&&
-      (!screen||(screen==="gap"?gap(k):firms(k)==null)));
+      (!screen||(screen==="gap"?gap(k):screen==="absent"?firms(k)==null:
+        gap(k)&&Boolean(counties[k].places.ov_funeral)===(screen==="found"))));
     choices($("popCounty"),ids.map(k=>[k,full(k)+" · "+k]).sort((a,b)=>a[1].localeCompare(b[1])));
     $("popCounty").value="";
   }
@@ -187,6 +188,7 @@ const demography=(()=>{
       button.onclick=()=>{focusOn(k);$("popLab").scrollTop=0};td.append(button);
       tr.append(td,el("td",format(value,key)),el("td",fmt(firms(k))),el("td",fmt(homes(k))),
         el("td",fmt(counties[k].mapped.cemetery||0)));rows.append(tr);
+      if(counties[k].places)tr.append(el("td",fmt(counties[k].places.ov_funeral||0)));
     }
     paint(sorted,key);
   }
@@ -298,6 +300,6 @@ const demography=(()=>{
     }
     year.onchange=update;update();
   }
-  return {init,sitePanel,exposure};
+  return {init,open,sitePanel,exposure};
 })();
 </script>

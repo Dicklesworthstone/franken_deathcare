@@ -214,7 +214,7 @@ def link_evidence(rows, leads):
             link(i, by_id[row["corporation"]], "registration")
         if kind == "nsd" and (code := _gnis(row.get("gnis"))):
             gnis[code].append(i)
-        if kind in {"va", "nsd", "location", "epa"} and row.get("lat_lon"):
+        if kind in {"va", "nsd", "location", "epa", "ov"} and row.get("lat_lon"):
             points_to_test.append(i)
         if kind == "osm":
             for parent in row.get("mapped_parents", ()):
@@ -256,7 +256,7 @@ def link_evidence(rows, leads):
 def _summary(row):
     fields = row.get("fields", {})
     label = row.get("name") or fields.get("brand")
-    flags = list(row.get("review", [])) if row["kind"] == "osm" else []
+    flags = list(row.get("review", [])) if row["kind"] in ("osm", "ov") else []
     if row.get("animal_term"):
         flags.append("animal_term")
     if row.get("geography") and row["geography"] != "interior":
@@ -268,7 +268,7 @@ def _summary(row):
     return [row["id"], label, row["state"], row.get("county_fips"), row["roles"],
             row.get("lat_lon"), row.get("acres"), flags, row.get("city") or row.get("town")
             or row.get("filing_city"), row.get("address"), row.get("zip") or fields.get("addr:postcode"),
-            row.get("outline_matches"), row.get("agency_leads")]
+            row.get("outline_matches"), row.get("agency_leads")] + ([row["anchor"]] if "anchor" in row else [])
 
 
 def _pack(value):
@@ -344,12 +344,15 @@ def _coverage(rows, controls):
                                                 for c in controls.values()))
 
 
-def _publish(directory, rows, controls, drawings, evidence, provenance, enrich):
+def _metadata(rows, controls, evidence, provenance):
     summary = _coverage(rows, controls)
     summary.update(observations=len(rows), links=evidence,
                    proximity_edges=sum(len(row.get("nearest", {})) for row in rows))
-    meta = dict(summary=summary, provenance=provenance, rights=osm.RIGHTS,
+    return dict(summary=summary, provenance=provenance, rights=osm.RIGHTS,
                 limitations=LIMITATIONS, targets=TARGETS, sphere_metres=EARTH_METRES, mile_metres=MILE_METRES)
+
+
+def _publish(directory, rows, controls, drawings, meta, enrich):
     pieces = defaultdict(dict)
     for i, row in enumerate(rows):
         pieces[row["state"]][str(i)] = row
@@ -363,10 +366,10 @@ def _publish(directory, rows, controls, drawings, evidence, provenance, enrich):
     page_pin = site.write_new(directory / "index.html", page)
     index = dict(meta, html_sha256=page_pin)
     pin = site.write_new(directory / "index.json", site.encoded(index))
-    return dict(index_sha256=pin, html_sha256=page_pin, observations=len(rows), links=evidence["pairs"])
+    return dict(index_sha256=pin, html_sha256=page_pin, observations=len(rows), links=meta["summary"]["links"]["pairs"])
 
 
-def build(root, mapping, pin, destination, *, enrich=None):
+def build(root, mapping, pin, destination, *, enrich=None, places=None):
     osm._lane(destination)
     osm._lane(mapping)
     require(mapping.parent == destination.parent and mapping.parent.parent == root, "separate derivative storage required")
@@ -375,6 +378,9 @@ def build(root, mapping, pin, destination, *, enrich=None):
     rows.extend(_map_row(r) for r in osm.observations(mapping, pin))
     rows.sort(key=lambda r: (r["kind"] != "osm", not r.get("name"), r.get("name") or "", r["id"]))
     shapes = _geography(root, controls, rows)
+    if places:
+        rows.extend(places.rows)
+        places.annotate(controls)
     evidence = link_evidence(rows, leads)
     nearest(rows)
     provenance = dict(inputs=dict(PINS, osm=pin, tiger2023=geo.TIGER),
@@ -385,7 +391,10 @@ def build(root, mapping, pin, destination, *, enrich=None):
                             "tiger2023": ["geometry", "selection", "rendering"]},
                       map_source=site.decode(site.checked(mapping / "index.json", pin))["source"],
                       border_screen_degrees=geo.MARGIN, scope="50 states and DC, unresolved map evidence separate")
-    return _publish(destination, rows, controls, shapes, evidence, provenance, enrich)
+    if places:
+        provenance["places"] = places.metadata
+        provenance["uses"]["places"] = ["selection", "geometry", "entity_match", "proximity", "rendering"]
+    return _publish(destination, rows, controls, shapes, _metadata(rows, controls, evidence, provenance), enrich)
 
 
 def read(directory, pin):
@@ -449,6 +458,8 @@ def find(directory, pin, identifier=None, name=None, state=None, radius_miles=No
             r.pop("polygons", None)
             result = dict(record=r, county=county.get(r.get("county_fips")), nearby=close, evidence=links,
                           rights=osm.RIGHTS, limitations=LIMITATIONS, network_sha256=pin)
+            if "places" in payload["meta"]["provenance"]:
+                result["places_attribution"] = payload["meta"]["provenance"]["places"]["terms"]
             if radius_miles is not None:
                 result["radius_miles"] = radius_miles
                 result["within_radius"] = [dict(reference(j), metres=d, flags=catalog[j][7])

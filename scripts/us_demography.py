@@ -163,7 +163,7 @@ def _bridge(root, origins, profiles):
     return bridge
 
 
-def build(root, mapping, pin, destination):
+def build(root, mapping, pin, destination, *, places=None):
     profiles, source = histories(root / "pep2025")
 
     def supplement(data, origins):
@@ -172,9 +172,10 @@ def build(root, mapping, pin, destination):
         data["demography"] = dict(profiles=profiles, ct=bridge)
         data["meta"]["provenance"]["pep2025"] = source
         data["meta"]["provenance"]["uses"]["pep2025"] = ["value_source", "geography", "sensitivity"]
-        return (HERE / "us_demography.html").read_bytes()
+        fragment = (HERE / "us_demography.html").read_bytes()
+        return fragment + ((HERE / "us_places.html").read_bytes() if places else b"")
 
-    return lab.build(root, mapping, pin, destination, supplement=supplement)
+    return lab.build(root, mapping, pin, destination, supplement=supplement, places=places)
 
 
 def _read(folder, pin):
@@ -234,9 +235,11 @@ def _exposure(weights, totals, deaths):
     return dict(proportional=round(math.fsum(estimates), 3), lower=low, upper=high)
 
 
-def reach(data, role, area="US", year=2025, level="BG", miles=10, local=False, remove=None):
+def reach(data, role, *, year=2025, level="BG", remove=None, **scope):
     """Allocation sensitivity at 2020 origin scope, using complete county reference totals."""
-    require(role in lab.ROLES and year in YEARS and level in lab.LEVELS, "invalid model selection")
+    area, miles, local = lab.Scope(**scope)
+    require(role in lab.SCENARIOS and year in YEARS and level in lab.LEVELS
+            and role in data["access"][level], "invalid model selection")
     require(area == "US" or area in site.US or area in data["access"]["counties"], "unknown 2020 area")
     require(type(miles) in (float, int) and 0 < miles <= 500, "invalid threshold")
     catalog = net._unpack(data["catalog"])
@@ -294,7 +297,7 @@ if __name__ == "__main__":
         command.add_argument("pin")
         command.add_argument("--year", type=int, choices=YEARS, default=2025)
     report.add_argument("--area", default="US", help="US, postal abbreviation or PEP county FIPS")
-    model.add_argument("role", choices=lab.ROLES)
+    model.add_argument("role", choices=lab.SCENARIOS)
     model.add_argument("--area", default="US", help="US, postal abbreviation or original 2020 county FIPS")
     model.add_argument("--level", choices=lab.LEVELS, default="BG")
     model.add_argument("--miles", type=float, default=10)
@@ -311,8 +314,11 @@ if __name__ == "__main__":
             if args.command == "profile":
                 result = profile(atlas, args.area, args.year, args.gaps)
             else:
-                result = reach(atlas, args.role, args.area, args.year, args.level, args.miles, args.same_state, args.remove)
+                result = reach(atlas, args.role, area=args.area, year=args.year, level=args.level,
+                               miles=args.miles, local=args.same_state, remove=args.remove)
             result.update(limits=LIMITS, vintage=2025, network_sha256=args.pin, rights=atlas["meta"]["rights"])
+            if args.command == "reach" and args.role in lab.PLACES:
+                result["places"] = atlas["meta"]["provenance"]["places"]
         sys.stdout.buffer.write(site.encoded(result))
     except (ValueError, OSError, KeyError, TypeError, IndexError, ImportError) as exc:
         parser.error(f"demography verification failed ({type(exc).__name__})")

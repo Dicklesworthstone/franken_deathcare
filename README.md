@@ -32,15 +32,18 @@ Open **`/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html`** from
 drive. This is the single current edition. See the [field guide and reproducible examples](scripts/US_ATLAS.md)
 for input versions, integrity checks, assumptions, replay commands and archived editions.
 
-Search the 50 states and DC for a facility or an agency record. Follow links between observations, inspect
-mapped outlines and open **County trends** from a local record. Compare five years of Census population,
-age and resident death estimates across 3,144 counties and equivalents. Find counties where employers
-appear in Census data yet no funeral home appears on the map.
+Search **US · Facility networks** across the 50 states and DC. Follow a named listing to its source,
+compare it with agency records and mapped outlines, then open **County trends** for five years of
+population, age and resident death estimates across 3,144 counties and equivalents. **Check gaps** finds
+373 counties with reported funeral-service employers and no OpenStreetMap funeral home. Of these,
+371 have at least one [Overture Places](https://docs.overturemaps.org/guides/places/) listing that
+passes the funeral-service screen.
 
-In **Access lab**, compare two cemetery inventories, restrict state crossings or remove a single marker.
-Expand the death-weighted results to see how the answer depends on where residents live within each
-county. Coverage is incomplete. These experiments establish neither actual service volumes nor authority
-to act.
+Choose **Compare inventories** to see where the two sources disagree. In **Access lab**, change the
+listing criteria, compare cemetery inventories, restrict state crossings or remove a nearby group of
+listings together. Expand the death-weighted results to see how the answer depends on where residents
+live within each county. Listings can be duplicates, closed businesses or intermediaries. The atlas
+cannot establish operating status, actual service volumes or authority to act.
 
 ## Workspace & implementation overview
 

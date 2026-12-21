@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import sys
 import tomllib
+from typing import NamedTuple
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
@@ -32,7 +33,10 @@ TOTAL = 331449281
 LEVELS = ("TR", "BG")
 USGS = "usgs_cemetery"
 ROLES = (*net.TARGETS, USGS)
-LIMIT = ("2020 residents at mean centers. Straight-line distances to eligible OpenStreetMap or USGS markers. "
+PLACES = {"ov_funeral": "funeral_home", "ov_cremation": "crematorium", "ov_cemetery": "cemetery",
+          "ov_extended": "funeral_home", "ov_cluster": "funeral_home"}
+SCENARIOS = (*ROLES, *PLACES)
+LIMIT = ("2020 residents at mean centers. Straight-line distances to markers of the selected inventory. "
          "Missing sites, duplicate markers and source dates affect every result. "
          "No inference of service, demand, capacity, travel time or legal access.")
 
@@ -133,19 +137,22 @@ def _vectors(coords):
     return np.column_stack((np.cos(lat)*np.cos(lon), np.cos(lat)*np.sin(lon), np.sin(lat)))
 
 
-def _pairs(points, markers, targets, rows):
-    """Top two distinct observation IDs. Expand a tie at the cutoff before breaking it by ID."""
+def _pairs(points, markers, targets, rows, clusters=None):
+    """Nearest two distinct units. For groups use actual member distances and report the group anchor."""
     from scipy.spatial import cKDTree
     if not targets:
         return [[None] * 4 for _ in points]
     tree = cKDTree([markers[j] for j in targets])
-    distances, matches = tree.query(points, k=3)
+    # A group of size m could occupy all m closest positions. Get one more candidate
+    # and a sentinel for equal distances. This also works for a single group.
+    k_max = max(Counter(clusters[j] for j in targets).values()) + 2 if clusters else 3
+    distances, matches = tree.query(points, k=k_max)
     result = []
     for point, d, idx in zip(points, distances, matches, strict=True):
-        if d[2] <= d[1] + 1e-13 and math.isfinite(d[2]):
-            positions = tree.query_ball_point(point, d[1] + 1e-13)
+        if d[-1] <= d[-2] + 1e-13 and math.isfinite(d[-1]):
+            positions = tree.query_ball_point(point, d[-2] + 1e-13)
         else:
-            positions = idx[:min(2, len(targets))]
+            positions = idx[:min(k_max-1, len(targets))]
         choices = []
         for k in positions:
             j = targets[k]
@@ -153,38 +160,62 @@ def _pairs(points, markers, targets, rows):
             metres = 2 * net.EARTH_METRES * math.asin(min(1.0, chord / 2))
             choices.append((round(metres, 6), rows[j]["id"], j, round(metres)))
         pair = [None] * 4
-        for slot, (_, _, j, metres) in enumerate(sorted(choices)[:2]):
-            pair[slot*2:slot*2+2] = [j, metres]
+        slot = 0
+        for _, _, j, metres in sorted(choices):
+            unit = clusters[j] if clusters else j
+            if unit == pair[0]:
+                continue
+            pair[slot:slot+2] = [unit, metres]
+            slot += 2
+            if slot == 4:
+                break
         result.append(pair)
     return result
 
 
+def _place_target(roles, flags, role):
+    if role == "ov_extended":
+        return "ov_funeral" in roles and set(flags) <= {"unknown_status", "moderate_confidence", "unclear_service_name"}
+    if role == "ov_cluster":
+        return "ov_funeral" in roles and not flags
+    return role in roles and not flags
+
+
 def connections(origins, rows, role):
     """Unrestricted first/backup then same-state first/backup, as catalog offsets and metres."""
-    require(role in ROLES, "unknown role")
+    require(role in SCENARIOS, "unknown role")
     by_state = defaultdict(list)
     for i, point in enumerate(origins):
         by_state[site.STATES[point[0][:2]]].append(i)
     if role == USGS:
         targets = [j for j, row in enumerate(rows) if row["kind"] == "nsd" and row["geography"] == "interior"]
+    elif role in PLACES:
+        targets = [j for j, r in enumerate(rows) if r["kind"] == "ov" and r["geography"] == "interior"
+                   and _place_target(r["roles"], r["review"], role)]
     else:
         targets = [j for j, row in enumerate(rows) if net._eligible(row) and role in row["roles"]]
     if not targets:
         return [[None] * 8 for _ in origins], 0
     points = _vectors([o[2:] for o in origins])
     markers = dict(zip(targets, _vectors([rows[j]["lat_lon"] for j in targets]), strict=True))
-    pairs = _pairs(points, markers, targets, rows)
+    clusters = None
+    if role == "ov_cluster":
+        by_id = {rows[j]["id"]: j for j in targets}
+        clusters = {j: by_id[rows[j]["anchor"]] for j in targets}
+        require(all(rows[j]["state"] == rows[v]["state"] and clusters[v] == v for j, v in clusters.items()),
+                "invalid disruption group")
+    pairs = _pairs(points, markers, targets, rows, clusters)
     groups = defaultdict(list)
     for j in targets:
         groups[rows[j]["state"]].append(j)
     for state, indices in by_state.items():
-        local = _pairs(points[indices], markers, groups[state], rows)
+        local = _pairs(points[indices], markers, groups[state], rows, clusters)
         for i, match in zip(indices, local, strict=True):
             pairs[i].extend(match)
-    return pairs, len(targets)
+    return pairs, len(set(clusters.values())) if clusters else len(targets)
 
 
-def build(root, mapping, pin, destination, *, supplement=None):
+def build(root, mapping, pin, destination, *, supplement=None, places=None):
     origins, meta, counties = population(root / "cenpop2020")
 
     def enrich(data, rows):
@@ -194,7 +225,7 @@ def build(root, mapping, pin, destination, *, supplement=None):
         data["access"] = dict(counties=counties)
         for level, points in origins.items():
             group = data["access"][level] = dict(points=net._pack(points))
-            for role in ROLES:
+            for role in SCENARIOS if places else ROLES:
                 edges, count = connections(points, rows, role)
                 require(count > 1, "missing destination class")
                 data["meta"]["access"]["eligible"][role] = count
@@ -202,7 +233,7 @@ def build(root, mapping, pin, destination, *, supplement=None):
         fragment = (HERE / "us_access.html").read_bytes()
         return fragment + (supplement(data, origins) if supplement else b"")
 
-    return net.build(root, mapping, pin, destination, enrich=enrich)
+    return net.build(root, mapping, pin, destination, enrich=enrich, places=places)
 
 
 
@@ -218,8 +249,27 @@ def _distribution(histogram):
             return dict(mean_m=round(total / count, 3), p90_m=distance)
 
 
-def simulate(points, pairs, catalog, *, area="US", miles=10, local=False, outage=None, comparison=None):
+class Scope(NamedTuple):
+    """Resident origins, straight-line radius, and state constraint shared by both weighting methods."""
+    area: str = "US"
+    miles: float = 10
+    local: bool = False
+
+
+class Comparison(NamedTuple):
+    osm: list
+    alternative: list
+    places: bool = False
+    singles: list | None = None
+
+
+def simulate(points, pairs, catalog, *, outage=None, comparison=None, **scope):
     """Compare one removal to the intact network under the same border rule."""
+    area, miles, local = Scope(**scope)
+    if comparison is not None and not isinstance(comparison, Comparison):
+        comparison = Comparison(*comparison)
+    places = comparison is not None and comparison.places
+    singles = comparison.singles if comparison is not None else None
     require(type(miles) in (float, int) and 0 < miles <= 500, "invalid mile threshold")
     limit = miles * net.MILE_METRES
     require(area == "US" or area in site.US or (len(area) in (5, 11, 12) and area.isascii()
@@ -230,21 +280,31 @@ def simulate(points, pairs, catalog, *, area="US", miles=10, local=False, outage
     totals = dict(origins=0, residents=0, within=0, beyond=0, unassigned=0, interstate=0,
                   exposed=0, switched=0, newly_outside=0, lost_assignment=0, constrained=0)
     offset = 4 if local else 0
-    overlap = dict(both=0, osm_only=0, usgs_only=0, neither=0)
+    other = "places_only" if places else "usgs_only"
+    overlap = dict.fromkeys(("both", "osm_only", other, "neither"), 0)
     if comparison is not None:
-        osm, usgs = comparison
-        require(len(osm) == len(usgs) == len(points), "unaligned inventories")
+        osm, alternative = comparison.osm, comparison.alternative
+        require(len(osm) == len(alternative) == len(points), "unaligned inventories")
+    if singles is not None:
+        require(len(singles) == len(points), "unaligned individual markers")
     for i, ((key, n, _, _), pair) in enumerate(zip(points, pairs, strict=True)):
         state = site.STATES[key[:2]]
         if area not in ("US", state) and not key.startswith(area):
             continue
         first, distance, backup, second = pair[offset:offset+4]
+        if singles is not None:
+            member, direct, _, runner = singles[i][offset:offset+4]
+            require(distance == direct and (member is None) == (first is None)
+                    and (member is None or catalog[member][13] == catalog[first][0]), "group mismatch")
+            if first is not None and distance <= limit and runner is not None and runner <= limit:
+                if second is None or second > limit:
+                    impacts[first]["shared"] += n
         totals["origins"] += 1
         totals["residents"] += n
         if comparison is not None:
-            d1, d2 = osm[i][offset+1], usgs[i][offset+1]
+            d1, d2 = osm[i][offset+1], alternative[i][offset+1]
             near1, near2 = d1 is not None and d1 <= limit, d2 is not None and d2 <= limit
-            overlap[("neither", "usgs_only", "osm_only", "both")[2*near1+near2]] += n
+            overlap[("neither", other, "osm_only", "both")[2*near1+near2]] += n
         if pair[0] != first:
             totals["constrained"] += n
         if first is not None:
@@ -281,7 +341,13 @@ def simulate(points, pairs, catalog, *, area="US", miles=10, local=False, outage
     ranked = sorted(impacts, key=lambda j: (-impacts[j]["newly_outside"], -impacts[j]["exposed"], catalog[j][0]))
     if comparison is not None:
         require(sum(overlap.values()) == totals["residents"], "comparison imbalance")
-        totals["intact_cemetery_comparison"] = overlap
+        totals["intact_places_comparison" if places else "intact_cemetery_comparison"] = overlap
+    if singles is not None:
+        shared = [j for j in ranked if impacts[j]["shared"]]
+        shared.sort(key=lambda j: (-impacts[j]["shared"], catalog[j][0]))
+        totals["shared_exposure"] = dict(groups=len(shared), additional=impacts[outage]["shared"] if outage is not None else None,
+            top=[dict(marker(j), additional=impacts[j]["shared"], newly_outside=impacts[j]["newly_outside"])
+                 for j in shared[:20]])
     return dict(totals, area=area, miles=miles, same_state=local, before=_distribution(before),
                 after=_distribution(after), removed=marker(outage) if outage is not None else None,
                 alternatives=[dict(marker(j), residents=n) for j, n in changes.most_common()],
@@ -298,14 +364,22 @@ def _removal(catalog, role, remove):
     row = catalog[outage]
     eligible = row[0].startswith("nsd:") if role == USGS else (
         row[0].startswith("osm:") and role in row[4] and not row[7])
+    if role in PLACES:
+        eligible = row[0].startswith("ov:") and _place_target(row[4], row[7], role)
     require(row[3] and eligible, "ineligible marker for role")
+    if role == "ov_cluster":
+        anchor = next((i for i, entry in enumerate(catalog) if entry[0] == row[13]), None)
+        require(anchor is not None, "missing cluster anchor")
+        return anchor
     return outage
 
 
-def scenario(directory, pin, role, level="BG", area="US", miles=10, local=False, remove=None):
+def scenario(directory, pin, role, level="BG", *, remove=None, **scope):
+    area = Scope(**scope).area
     data = net.read(directory, pin)
     meta = data["meta"]
-    require(meta.get("access", {}).get("schema") == 1 and level in LEVELS and role in ROLES,
+    require(meta.get("access", {}).get("schema") == 1 and level in LEVELS and role in SCENARIOS
+            and role in meta["access"]["eligible"],
             "unknown access edition or scenario")
     population_meta = meta["provenance"]["population"]
     require(all(population_meta["files"][k]["sha256"] == v for k, (_, v) in FILES.items())
@@ -317,9 +391,15 @@ def scenario(directory, pin, role, level="BG", area="US", miles=10, local=False,
     require(len(area) <= 5 or len(area) == (11 if level == "TR" else 12), "wrong origin resolution")
     comparison = None
     if role in ("cemetery", USGS):
-        comparison = tuple(pairs if k == role else net._unpack(group[k]) for k in ("cemetery", USGS))
-    stats = simulate(points, pairs, catalog, area=area, miles=miles, local=local, outage=outage,
-                     comparison=comparison)
+        comparison = Comparison(*(pairs if k == role else net._unpack(group[k]) for k in ("cemetery", USGS)))
+    if role in PLACES:
+        comparison = Comparison(net._unpack(group[PLACES[role]]), pairs, places=True,
+                                singles=net._unpack(group["ov_funeral"]) if role == "ov_cluster" else None)
+    stats = simulate(points, pairs, catalog, outage=outage, comparison=comparison, **scope)
+    if role in PLACES:
+        stats.update(places=meta["provenance"]["places"], compared_to=PLACES[role])
+        if role == "ov_cluster" and outage is not None:
+            stats["removed_members"] = [r[0] for r in catalog if len(r) > 13 and r[13] == catalog[outage][0]]
     if role == "funeral_home":
         controls = net._unpack(data["counties"])
         by_id = {r[0]: r[3] for r in catalog if r[0].startswith("osm:")}
@@ -345,7 +425,7 @@ if __name__ == "__main__":
     run = commands.add_parser("scenario")
     run.add_argument("directory", type=Path)
     run.add_argument("pin")
-    run.add_argument("role", choices=ROLES)
+    run.add_argument("role", choices=SCENARIOS)
     run.add_argument("--level", choices=LEVELS, default="BG")
     run.add_argument("--area", default="US", help="US, postal abbreviation, 2020 county FIPS or origin GEOID")
     run.add_argument("--miles", type=float, default=10)
@@ -358,8 +438,8 @@ if __name__ == "__main__":
         elif args.command == "build":
             result = build(args.root, args.mapping, args.pin, args.directory)
         else:
-            result = scenario(args.directory, args.pin, args.role, args.level, args.area,
-                              args.miles, args.same_state, args.remove)
+            result = scenario(args.directory, args.pin, args.role, args.level, area=args.area,
+                              miles=args.miles, local=args.same_state, remove=args.remove)
         sys.stdout.buffer.write(site.encoded(result))
     except (ValueError, OSError, KeyError, TypeError, IndexError, ImportError) as exc:
         parser.error(f"access verification failed ({type(exc).__name__})")

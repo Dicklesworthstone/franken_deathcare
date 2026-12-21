@@ -2,7 +2,7 @@
 
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. **US · Population & access**, **County trends** and **Access lab** identify this edition. The page reads compressed local blocks using the browser’s gzip decoder. It works offline without a server, account or installation.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. **US · Facility networks**, **Compare inventories** and **Check gaps** identify this edition. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -10,13 +10,13 @@ The owner-only derivative includes © [OpenStreetMap contributors](https://www.o
 
 ### Verify before using
 
-Run from the repository root. These pins identify the edition with a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
+Run from the repository root. These pins identify the edition with Overture Places 2026-12-16.0, a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
 
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=14cda1900bedbd2f7bdc8d38b06fc64ee55ce2d9cb6dc365e8380dc287ad81f9
-html=44f05384e17c2e44ed63c3ddc672edcbc8a735b9ab0c25dc1e7361a8dbd05a34
+index=f8342899b8d633c31f343990ccebb53415ff4b96d4b2d7fd31944f19b1e8a3dc
+html=d06b14c3c229b22c34a8005b91669d69a2fc238d88384f9d48a01e624544adbb
 printf '%s  %s\n' "$index" "$current/index.json" "$html" "$current/index.html" | shasum -a 256 -c -
 ```
 
@@ -24,8 +24,8 @@ Only `CURRENT` is authoritative. Old links to `field-atlas`, `national-atlas` or
 
 ## Ways to investigate
 
-1. **Trace one site.** Search all evidence for `location:1` in New York. Albany Rural Cemetery has a state parcel reference and a corporation link. Inspect the public points, mapped outlines, and reasons attached to each relationship. The five-mile radius includes 115 other county-assigned observations in this edition, including flagged ones. It can cross state boundaries.
-2. **Test a missing marker.** In Access lab select Funeral home, United States, Block group, Any state and 10 miles. Remove the first ranked marker and inspect the alternative profiles. The origin map narrows to affected centers. Use **Restore marker** to return to the intact network. The same experiment is available from an eligible marker’s profile. Opening it from a profile resets the origin scope to national and permits state crossings.
+1. **Trace one site.** Select **All evidence** and search for `location:1` in New York. Albany Rural Cemetery has a state parcel reference and a corporation link. Inspect the public points, mapped outlines and reasons attached to each relationship. The five-mile radius includes 170 other county-assigned observations in this edition, including flagged ones. It can cross state boundaries.
+2. **Test a missing marker.** In Access lab select Funeral home · OSM, United States, Block group, Any state and 10 miles. Remove the first ranked marker and inspect the alternative profiles. The origin map narrows to affected centers. Use **Restore marker** to return to the intact network. The same experiment is available from an eligible marker’s profile. Opening it from a profile resets the origin scope to national and permits state crossings.
 3. **Check a disagreement.** Choose Cemetery · OSM, a one-mile radius and block groups. Switch to Cemetery · USGS. Both inventories cover centers representing 114,868,887 residents within a mile. OpenStreetMap alone covers 15,421,530 and USGS alone covers 18,865,352. Neither covers 182,293,512. Those are population weights at centers. Both inventories can satisfy the radius with different cemeteries. Shared GNIS identifiers also mean the inventories can have common source history.
 4. **Find gaps worth investigating.** In **County trends** choose **National view**, then **Employer with no mapped home**. Select Marion County, FL from the ranking. Try **Share age 85+** or **Death change since 2021**. Select **View local records** to inspect the underlying evidence. A record with a county assignment links back through **Explore county history**.
 5. **Test the assumptions.** Repeat the funeral-home removal and expand **See bounds**. Switch years, then change from block groups to tracts. The year changes the weights only. The markers, distances and 2020 origin populations stay fixed.
@@ -48,7 +48,7 @@ python3 -IB scripts/us_demography.py reach "$current" "$index" crematorium --sam
 python3 -IB scripts/us_demography.py reach "$current" "$index" cemetery --area 09001 --miles 1
 ```
 
-All three area selectors accept `US` or a two-letter state abbreviation. For a five-digit county code, `profile` uses Vintage 2025 geography while `scenario` and `reach` use 2020 origins. Only `scenario` also accepts a populated 11-digit tract or 12-digit block-group GEOID at the selected resolution. Leading zeroes matter. `--miles` accepts a positive threshold up to 500. A county selection filters origins only. The state constraint applies to destinations. Each removal excludes one observation of the selected role. An absent or ineligible ID fails. A valid marker with no nearest origins has zero impact.
+Area selectors accept `US` or a two-letter state abbreviation. For a five-digit county code, `profile` and `audit` use Vintage 2025 reporting areas while `scenario` and `reach` use 2020 origins. Only `scenario` also accepts a populated 11-digit tract or 12-digit block-group GEOID at the selected resolution. Leading zeroes matter. `--miles` accepts a positive threshold up to 500. In access experiments a county selection filters origins only. The state constraint applies to destinations. A removal excludes one observation, or its entire group in group mode. An absent or ineligible ID fails. A valid marker with no nearest origins has zero impact in individual mode.
 
 ## Reading the county histories
 
@@ -79,7 +79,7 @@ In the **373 counties** with a positive 2023 employer count and no mapped funera
 | Block groups (BG) | 239,780 | 1,343 | 238,437 |
 | Tracts (TR) | 84,414 | 566 | 83,848 |
 
-Each populated origin assigns its full population to the nearest eligible marker. There are four destination inventories.
+Each populated origin assigns its full population to the nearest eligible marker. These four baseline inventories remain available alongside the [five Places scenarios](#compare-named-services).
 
 | Destination | Eligible markers | Selection |
 |---|---:|---|
@@ -90,7 +90,7 @@ Each populated origin assigns its full population to the nearest eligible marker
 
 All four require a clear county interior. An angular screen of 0.0001° identifies boundary cases. It does not bound positional error. OpenStreetMap markers with review flags, including animal, lifecycle or tagged-member concerns, are excluded. A polygon contributes a representative interior point of its largest component. It may be far from an entrance. USGS points remain independent observations in the calculation, including points with no corresponding outline. The cemetery comparison always uses both **intact** inventories under the chosen border rule.
 
-The search ranks unit-sphere chord distances and converts them to great-circle metres with radius 6,371,008.8 m. Ties to a micrometre break by observation ID. Distances are stored to the nearest metre. A mile is 1,609.344 m. The threshold is inclusive. For each origin, scale and inventory the file stores the closest two distinct observations nationwide and the closest two in the origin state. Co-located records stay separate. The first available marker wins. Removing it selects the runner-up if available. The page and CLI can evaluate every single-marker loss without rerunning a spatial search. Multiple simultaneous closures require additional neighbors and are outside this model.
+The search ranks unit-sphere chord distances and converts them to great-circle metres with radius 6,371,008.8 m. Ties to a micrometre break by observation ID. Distances are stored to the nearest metre. A mile is 1,609.344 m. The threshold is inclusive. For each origin, scale and inventory the file stores the closest two distinct observations nationwide and the closest two in the origin state. Group mode uses two distinct groups. The first available destination wins. Removing it selects the runner-up if available. The page and CLI can evaluate a single loss without rerunning a spatial search. Arbitrary combinations of losses require additional neighbors.
 
 - **Within + beyond + no match** equals the selected population. No match remains visible even when the distance mean falls after a constraint. The mean and 90th percentile weight assigned residents only. The percentile is the first distance reaching 90% of that weight.
 - **Exposed** counts residents whose nearest marker is removed under the selected policy. Reassigned residents plus those losing a match equal exposed residents. **Newly out** counts only those previously within range and now beyond it or unmatched.
@@ -99,7 +99,7 @@ The search ranks unit-sphere chord distances and converts them to great-circle m
 
 ### A useful warning from the data
 
-The leading ten-mile funeral-home experiment removes a marker in Fort Bend County, TX. Its 2023 county control reports 11 employer establishments under NAICS 812210 while the map has one funeral-home marker. Its single removal puts 538,063 modeled residents newly outside ten miles using block groups and 546,915 using tracts. This large result is a reason to research missing establishments. It cannot establish a business’s customers, share or criticality. Across the US, 373 counties report funeral-service employers without a mapped home. A missing Census row remains unknown. Business establishments, licenses and map features have different units and vintages.
+The leading ten-mile OpenStreetMap funeral-home experiment removes a marker in Fort Bend County, TX. Its 2023 county control reports 11 employer establishments under NAICS 812210 while the map has one funeral-home marker. Its single removal puts 538,063 modeled residents newly outside ten miles using block groups and 546,915 using tracts. This large result is a reason to research missing establishments. It cannot establish a business’s customers, share or criticality. A missing Census row remains unknown. Business establishments, licenses and map features have different units and vintages.
 
 At national scale, 9,782,758 residents have a nearest mapped funeral-home marker across a state line using block groups. Requiring an in-state crematory leaves 14,349,147 residents without a marker. Sparse tagging, duplicates and historic features affect the result. There are no road times, ferry schedules, legal restrictions, preferences, ownership networks, opening hours, capacity constraints, verified current operations or remaining grave inventory in these assignments.
 
@@ -118,13 +118,63 @@ For block groups the bounds are **0 to 35,538**. The browser rounds the proporti
 
 Connecticut changed from eight 2020 counties to nine planning regions. The builder checks each of its 2,705 populated block-group centers and 876 tract centers against full TIGER/Line 2023 boundaries. Every center must have an unambiguous interior match. Other states use matching county codes. The denominator always includes the entire reporting area, even when the selected 2020 county covers only part of it. For example, `reach --area 09001` selects the original Fairfield County origins, while `profile --area CT` lists the nine modern reporting areas.
 
+## Compare named services
+
+The opening view shows the screened funeral listings. Click **Funeral listings** to see all 35,216 primary funeral-service records, including flagged ones. Select **All evidence** to search across sources. A profile shows provider update dates, release, revision, score, reported status, review reasons and possible links. A high score can accompany a wrong category. A listing may describe a trade name, an intermediary, a historical site or a business already represented by another record.
+
+| Access lab selection | CLI role | Eligible destinations |
+|---|---|---:|
+| Places · Funeral · screened | `ov_funeral` | 19,726 listings |
+| Places · Funeral · broader | `ov_extended` | 32,788 listings |
+| Places · Funeral · group loss | `ov_cluster` | 18,783 groups |
+| Places · Cremation service | `ov_cremation` | 794 listings |
+| Places · Cemetery | `ov_cemetery` | 674 listings |
+
+The primary category must match the selected service. All screens require a name, clear county interior and no flagged animal terms. The strict screen requires reported open status and a score of at least 0.80. For funeral services it also requires a word in the name or brand such as funeral, funeraria, mortuary or undertaker. See [the exact expressions and source checks](us_places.py). The broader screen accepts a missing status, a score down to 0.50 and a name without that cue. It still excludes closures and missing scores. Both thresholds are research choices. Neither is a calibrated probability of operation. A cremation service can outsource the procedure.
+
+**Check gaps** starts with 371 of the 373 employer counties missing an OpenStreetMap home. Each of these 371 has a screened listing. Their 2025 resident death estimates sum to 250,822. Select **OSM gap · none screened** to inspect the remaining two. Sutter County, CA has six broader candidates and Orleans County, VT has five. Together they account for 1,255 estimated resident deaths. Each reports three funeral-service employers. In Sutter, three listings fail only the name check. In Orleans, a listing named Curtis Britch Funeral Home lacks reported status. Select a county, then **View local records** and inspect the broader-only records beneath the map. The reasons partition the extra listings, so an ambiguous name with unknown status counts once.
+
+**Compare inventories** measures the same population against both sources. At ten miles with block groups and state crossings allowed, centers representing 321,598,241 residents are near a screened listing. The broader rule raises this to 325,384,444. The table splits all 331,449,281 residents into four exclusive sets for the strict comparison. The bar always shows intact inventories, even during a removal. Both sources can describe the same site or different sites within range.
+
+| Within ten straight-line miles | Residents at 2020 centers |
+|---|---:|
+| Both a screened listing and an eligible OpenStreetMap funeral home | 269,777,227 |
+| Screened listing only | 51,821,014 |
+| OpenStreetMap home only | 836,157 |
+| Neither | 9,014,883 |
+
+### Can two listings fail together?
+
+Group loss removes all screened funeral listings connected by steps of at most 100 metres within one state. Distances use the nearest actual member of each group. The next choice must belong to a different group. The smallest observation ID names the group. Proximity never merges identities or establishes common ownership.
+
+This sensitivity test has 852 groups with multiple members. The largest has seven. A chain can span more than 100 metres and can cross county lines. The extra-impact ranking counts residents whose nearest and backup listings were both in range but whose nearest alternative group is outside it or absent. Each row is a separate experiment. Distinct establishments can share a building and duplicates can lie farther apart.
+
+Try **Places · Funeral · group loss** at the national ten-mile default. In Lewis and Clark County, MT, the Retz and Anderson Stevenson Wilke entries illustrate the difference. Removing either alone puts zero additional residents outside the radius. Losing both reassigns 76,005 residents and moves 68,959 beyond ten miles. With 2025 weights the proportional estimate is 714.998 resident deaths with bounds of 0 to 875. The origins can span several counties. These are hypothetical geographic exposures. They provide no evidence of a closure or a firm's workload.
+
+```sh
+python3 -IB scripts/us_places.py audit "$current" "$index" --screen found
+python3 -IB scripts/us_places.py audit "$current" "$index" --screen missing
+python3 -IB scripts/us_places.py audit "$current" "$index" --area 06101
+member=ov:ad7d4150-816e-4551-bcd3-9e19303181ea
+python3 -IB scripts/us_network.py find "$current" "$index" --id "$member"
+python3 -IB scripts/us_access.py scenario "$current" "$index" ov_funeral --remove "$member"
+python3 -IB scripts/us_access.py scenario "$current" "$index" ov_cluster --remove "$member"
+python3 -IB scripts/us_access.py scenario "$current" "$index" ov_extended
+python3 -IB scripts/us_access.py scenario "$current" "$index" ov_cremation --same-state --level TR
+python3 -IB scripts/us_access.py scenario "$current" "$index" ov_cemetery --area NY
+python3 -IB scripts/us_demography.py reach "$current" "$index" ov_cluster --remove "$member"
+```
+
+`audit` reports totals and up to 25 counties ranked by estimated resident deaths. Use `--screen gap` for the parent set. Missing employer counts stay unknown. The grouped scenario accepts any member ID and returns the representative, the full member list and `shared_exposure`. A county's group count uses the representative's county. The protocol compares sources separately and never adds their facility counts together.
+
 ## Evidence and rebuild
 
-`index.json` records the input hashes, source metadata, category counts and HTML digest. The atlas combines **400,073 observations** and **158,578 pairs of related records**. Counts by role overlap. Source counts below are disjoint.
+`index.json` records the input hashes, source metadata, category counts and HTML digest. The atlas combines **440,011 observations** and **168,448 pairs of related records**. Counts by role overlap. Source counts below are disjoint.
 
 | Layer | Observations | Meaning and lineage |
 |---|---:|---|
 | OpenStreetMap | 193,866 | [us_osm.py](us_osm.py) filters the dated US PBF, retaining map tags, outlines and review flags. Geodesic mapped area subtracts holes. It does not measure usable acreage. |
+| Overture Places | 39,938 | [us_places.py](us_places.py) preserves dated listings including 352 reported closures and 9,198 with unknown status. |
 | USGS | 187,992 | [us_sites.py](us_sites.py) retains cemetery points, identifiers and possible duplicates. |
 | New York | 1,767 locations and 1,945 corporations | Registration references, parcel strings and possible point matches have distinct link reasons. |
 | CT and CO | 860 | [us_boards.py](us_boards.py) retains business credential histories. Status and date evidence do not establish current authority. |
@@ -134,17 +184,25 @@ Connecticut changed from eight 2020 counties to nine planning regions. The build
 
 [us_counties.py](us_counties.py) assigns clear interiors with full TIGER boundaries. Browser outlines are simplified. [us_network.py](us_network.py) retains competing symmetric evidence links from point containment, shared identifiers, registration, membership, names and addresses. It also stores proximity links for inspection. [us_access.py](us_access.py) adds the access layer to that same build. Its [browser fragment](us_access.html) loads only the selected resolution and inventories on demand. Source 4.19 remains **provisional (P)**. The reader uses the pinned Census tables only. It does not geocode resident addresses.
 
+### Places provenance
+
+The [Overture Maps Foundation Places](https://docs.overturemaps.org/guides/places/) capture uses release **2026-12-16.0**. The 16 GeoParquet files total 13,038,027,426 bytes. The reader checks content ranges, part hashes, ordered composite SHA-256 and row counts. Of 99,022,406 rows, 155,480 match a deathcare term in the basic category or primary, alternate or hierarchical taxonomy. Names alone cannot qualify a row. The US address and coordinate prefilter keeps 39,939 rows. Normalizing territorial codes removes one further row. The atlas retains 39,886 county interiors, 23 boundary cases and 29 state conflicts. Only unambiguous interiors can supply a missing state. A disagreement stays unresolved.
+
+The independent projection stores the Overture feature ID, version, source file, point, categories, name, brand, state, locality, postal code, status, score and provider history where available. It omits street addresses, contact details and provider-specific record IDs. The [provider attribution](https://docs.overturemaps.org/attribution/) for this projection includes Overture, Overture-signals, Meta, Microsoft, BrightQuery, Uberall and Birdeye under CDLA-Permissive-2.0 and Foursquare under Apache-2.0. The manifest retains the reported terms for each dataset. Unrecognized combinations fail capture. Source 4.16 remains provisional. Keep all joined output in the owner-only ODbL directory.
+
 ### Rebuild from the pinned capture
 
-Use the existing external inputs. The reference build used Python 3.13.9, NumPy 2.5.5, SciPy 1.18.1, Shapely 2.2.0 and Playwright 1.56.0 with installed Chrome. For raw map extraction only, the environment also included osmium 4.4.0 and pyproj 3.8.0. Use an external scratch directory for browser profiles. Every output below requires a fresh destination.
+Use the existing external inputs. The reference build used Python 3.13.9, NumPy 2.5.5, SciPy 1.18.1, Shapely 2.2.0 and Playwright 1.56.0 with installed Chrome. Places capture and replay use PyArrow 26.0.1. For raw map extraction only, the environment also included osmium 4.4.0 and pyproj 3.8.0. Use an external scratch directory for browser profiles. Every output below requires a fresh destination.
 
 ```sh
 run="$base/run-20261220082150"
 map="$run/L-ODBL/us-261219"
 map_pin=77186dca6954ae195e397dc6b762ed6594d89d5e206f20b0e4ddc3897e97775c
+places="$run/places-261216"
+places_pin=632b58863acc7047628d7db517b400db71a73b12d5a846d302bf367041dc325f
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-python3 -IB -Werror scripts/us_demography.py build "$run" "$map" "$map_pin" "$run/L-ODBL/build-$stamp"
-python3 -IB -Werror scripts/test_us_demography.py "$run" "$map" "$map_pin" "$run/L-ODBL/replay-$stamp" --chrome
+python3 -IB -Werror scripts/us_places.py build "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/build-$stamp"
+python3 -IB -Werror scripts/test_us_places.py "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/replay-$stamp" --chrome
 cmp "$run/L-ODBL/build-$stamp/index.json" "$run/L-ODBL/replay-$stamp/index.json"
 cmp "$run/L-ODBL/build-$stamp/index.html" "$run/L-ODBL/replay-$stamp/index.html"
 python3 -IB -Werror -m unittest discover -s scripts -p 'test_us_*.py'
@@ -155,8 +213,9 @@ The run contains `counties/`, `bulk/tl_2023_us_county.zip`, `rosters/`, `va-arch
 ```sh
 python3 -IB scripts/us_access.py capture "$run/census-$stamp"
 python3 -IB scripts/us_demography.py capture "$run/pep-$stamp"
+python3 -IB scripts/us_places.py capture "$run/places-$stamp"
 ```
 
-File or registry drift fails verification. Investigate changes before adopting a new vintage. The current builder runs the network, access and county history layers together. It does not use an older browser as input.
+The Places recapture transfers about 13 GB and processes one file at a time in memory. Only the projected records and manifest persist. Compare the resulting index digest against `places_pin`. Investigate any file or registry drift before adopting a new vintage. The current builder runs all four layers together from source captures. Earlier builders produce partial views and never select a current edition.
 
-Check the replay receipt and the logged Chrome steps in `target/test-logs/us-demography.jsonl`. The replay compares each county’s annual population and deaths with the input rows, independently reconstructs removal weights with exact fractions and exercises all three browser layers offline. Discovery runs the portable cases only. Gzip and numeric library differences may change bytes across environments. A changed digest needs investigation. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.
+Check the replay receipt and the logged Chrome steps in `target/test-logs/us-places.jsonl`. The replay checks source projections, group and individual distances at both scales, exhaustive distance comparisons at sampled origins, county controls, loss scenarios and all four browser layers offline. Discovery runs the portable cases only. Gzip and numeric library differences may change bytes across environments. A changed digest needs investigation. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.

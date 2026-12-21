@@ -1,0 +1,175 @@
+<style>
+#placesIntro{display:flex;align-items:center;gap:16px;padding:12px 17px;background:#e1eee9;border-radius:10px;margin-bottom:15px}
+#placesIntro .sub{flex:1;color:#355950}
+#placesIntro button{background:#184c46;color:white;border:0;white-space:nowrap}
+#placesIntro button:hover{background:#286659}
+#placesIntro strong{font-family:Georgia,serif;font-size:1.35rem;font-weight:400}
+#ovCompare{margin:10px 0;padding:12px 16px;border-radius:9px;background:#fcfaf3;border:1px solid var(--line)}
+#ovStrip{display:flex;overflow:hidden;height:14px;border-radius:4px;margin:9px 0}
+#ovKeys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#ovKeys b{display:block;font-variant-numeric:tabular-nums;font-size:1.12rem}
+.ovButtons{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}
+.ovButtons button{font-size:.82rem;padding:6px 10px}
+#ovCompare .line{flex-wrap:wrap;gap:6px}
+#ovCompare .line b{font-size:1rem}
+#ovCompare .sub{margin:5px 0}
+#ovCompare .line small{margin-left:auto}
+#ovMethods{color:var(--muted);font-size:.83rem}
+#ovShared .ovButtons{max-height:110px;overflow:auto}
+#ovShared button{overflow-wrap:anywhere;text-align:left}
+#popRows th,#popRows td{white-space:normal}
+#popLab .table{overflow:auto}
+@media(max-width:960px){
+ #placesIntro{flex-wrap:wrap;gap:7px}
+ #placesIntro .sub{flex:1 1 100%;order:3}
+ #placesIntro button{white-space:normal;padding:6px 9px;font-size:.8rem}
+ #placesIntro strong{margin-right:auto}
+ #ovKeys{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #ovCompare .line small{margin:0}
+ nav select{max-width:100%}
+}
+</style>
+<script>
+"use strict";
+const places=(()=>{
+  const scenarios={ov_funeral:"Funeral · screened",ov_extended:"Funeral · broader",
+    ov_cluster:"Funeral · group loss",ov_cremation:"Cremation service",ov_cemetery:"Cemetery"};
+  const names={ov_funeral:"Funeral service",ov_cremation:"Cremation service",ov_cemetery:"Cemetery",
+    ov_pet:"Pet services",ov_memorial:"Memorial park",ov_other:"Other category"};
+  const basic="Screened listings have a clear county, a name, open status, a score of at least 0.80 and no flagged animal terms. Funeral listings also need a funeral or mortuary name cue.";
+  const broad="The broader screen permits unknown status, scores down to 0.50 and names without that cue. Closed listings stay out.";
+  const grouped="Group loss removes all screened funeral listings connected by steps of at most 100 m within one state. A group can span more than 100 m. Distances use the nearest member. The displayed group name is a representative.";
+  const members=new Map();
+  let meta;
+  function action(text,run){
+    const b=el("button",text);b.onclick=run;return b;
+  }
+  function init(){
+    meta=data.meta.provenance.places;
+    $("edition").textContent="US · Facility networks";
+    sources.ov="Overture Places";
+    palette.directory=["Overture listing","#713557"];
+    types.funeral_home="OSM homes";types.crematorium="OSM crematories";
+    for(const [role,name] of Object.entries(names)){
+      types[role]=role==="ov_funeral"?"Funeral listings":name+" · Places";
+      labels[role]=name+" · Places";
+    }
+    for(let i=0;i<catalog.length;i++){
+      const anchor=catalog[i][13];if(!anchor)continue;
+      if(!members.has(anchor))members.set(anchor,[]);
+      members.get(anchor).push(i);
+    }
+    for(const [role,name] of Object.entries(scenarios)){
+      $("aRole").add(new Option("Places · "+name,role));
+    }
+    $("aRole").options[0].textContent="Funeral home · OSM";
+    $("aRole").options[1].textContent="Crematory · OSM";
+    for(const [value,label] of [["ov_funeral","Places · screened funeral"],["ov_extended","Places · broader funeral"],
+        ["ov_delta","Places · broader only"],["ov_multiple","Places · near another listing"],["ov_check","Places · review flags"]]){
+      $("screen").add(new Option(label,value));
+    }
+    $("popScreen").add(new Option("OSM gap · screened listing","found"));
+    $("popScreen").add(new Option("OSM gap · none screened","missing"));
+    $("popRows").closest("table").querySelector("thead tr").append(el("th","Screened"));
+    $("popContent").before(el("p","Homes and cemeteries count OpenStreetMap observations. Screened counts Overture funeral listings. Both gap filters require a reported funeral employer and no mapped OSM home.","sub"));
+    const bar=el("div");bar.id="placesIntro";
+    bar.append(el("strong",fmt(meta.observations)+" Places records"),
+      el("span","Compare named services with mapped premises. A listing can describe an intermediary, a duplicate or a closed location.","sub"),
+      action("Compare inventories",()=>accessLab.open("ov_funeral",null)),
+      action("Check gaps",()=>{
+        demography.open("");
+        $("popScreen").value="found";$("popScreen").dispatchEvent(new Event("change",{bubbles:true}));
+      }));
+    $("modes").after(bar);
+    $("provenance").before(el("p","Overture Maps Foundation · Places "+meta.release+" · US research projection. "+
+      Object.values(meta.terms).map(v=>v.dataset+" ("+v.license+")").join(", ")+". "+meta.guide+" · "+meta.limits));
+    const methods=el("details");methods.id="ovMethods";
+    methods.append(el("summary","How the Places screens and group losses work"),el("p",basic+" "+broad+" "+grouped),
+      el("p","Scores refer to the listing. They are not calibrated probabilities of a licensed service. Overture Maps Foundation · "+meta.release+". "+meta.limits));
+    $("inventory").after(methods);
+  }
+  function accept(r,screen){
+    if(kind(r)!=="ov")return false;
+    if(screen==="ov_check")return r[7].length>0;
+    if(screen==="ov_multiple")return members.get(r[13])?.length>1;
+    if(!r[3]||!r[4].includes("ov_funeral"))return false;
+    if(screen==="ov_funeral")return !r[7].length;
+    return (screen==="ov_extended"||screen==="ov_delta"&&r[7].length>0)&&
+      r[7].every(x=>["unknown_status","moderate_confidence","unclear_service_name"].includes(x));
+  }
+  function local(box,county){
+    const group=county.places;
+    box.append(el("p","Overture · "+fmt(group.listings||0)+" funeral listings · "+fmt(group.ov_funeral||0)+
+       " screened · "+fmt(group.ov_extended||0)+" in the broader screen"));
+    if(group.listings){
+      const buttons=el("div",null,"ovButtons");
+      buttons.append(action("Show funeral listings",()=>{chooseCounty(county.county_fips);mode("ov_funeral");filter()}));
+      const reasons=Object.entries(county.broader_only),extra=(group.ov_extended||0)-(group.ov_funeral||0);
+      if(extra){
+        const why={unclear_service_name:"no service name cue",unknown_status:"unknown status",moderate_confidence:"score below 0.80"};
+        const counts=reasons.sort((a,b)=>b[1]-a[1]).map(([flags,n])=>
+          fmt(n)+" with "+flags.split("+").map(x=>why[x]).join(" and "));
+        box.append(el("p","Broader only · "+counts.join(" · "),"sub"));
+        buttons.append(action("Inspect "+fmt(extra)+" broader only",()=>{
+          chooseCounty(county.county_fips);mode("ov_funeral");$("screen").value="ov_delta";filter();
+        }));
+      }
+      box.append(buttons);
+    }
+  }
+  function detail(box,row,i){
+    const buttons=el("div",null,"ovButtons");
+    const role=row.roles[0],r=catalog[i];
+    facts(box,[["Primary category",row.taxonomy?.primary],["Directory status",row.status?.replaceAll("_"," ")||"Unknown"],
+      ["Source score",row.confidence==null?"Unknown":row.confidence.toFixed(3)],["Brand",row.brand],
+      ["Release",meta.release+" · revision "+row.version],["Providers",row.sources.map(([name,when])=>name+" "+when.slice(0,10)).join(" · ")]]);
+    box.append(el("p",meta.limits,"sub"));
+    if(row.county_fips&&scenarios[role]&&!row.review.length){
+      buttons.append(action("Remove listing",()=>accessLab.open(role,i)));
+      if(role==="ov_funeral"){
+        const group=members.get(row.anchor);
+        const j=group.find(k=>catalog[k][0]===row.anchor);
+        buttons.append(action("Remove group · "+group.length,()=>accessLab.open("ov_cluster",j)));
+        if(group.length>1){
+          box.append(el("h3","Nearby listings in the same disruption group"));
+          for(const k of group)if(k!==i)box.append(item(k));
+        }
+      }
+    }
+    if(accept(r,"ov_extended"))buttons.append(action("Test broader screen",()=>accessLab.open("ov_extended",i)));
+    if(buttons.childElementCount)box.append(buttons);
+  }
+  function compare(role,values,total,miles){
+    const box=$("ovCompare"),strip=el("div"),key=el("div"),line=el("div",null,"line");
+    const portion=n=>total?(n*100/total).toFixed(1)+"%":"—";
+    line.append(el("b","Within "+miles+" mi · intact inventories"),el("small","OpenStreetMap · "+
+      portion(values[3]+values[2])+"     /     Overture · "+portion(values[3]+values[1])));
+    strip.id="ovStrip";key.id="ovKeys";
+    for(const [n,title,color] of [[3,"Both","#175e54"],[1,"Places only","#965379"],[2,"OSM only","#ce853f"],[0,"Neither","#a4b6be"]]){
+      const part=el("div"),cell=el("div"),dot=el("i",null,"dot"),label=el("span",title,"sub");
+      dot.style.backgroundColor=part.style.backgroundColor=color;
+      part.style.width=(total?100*values[n]/total:0)+"%";
+      cell.append(dot,label,el("b",fmt(values[n])),el("small",portion(values[n])));
+      strip.append(part);key.append(cell);
+    }
+    box.replaceChildren(line,strip,key,el("p","Residents at 2020 centers. The two markers may refer to different sites. Overlap is counted once.","sub"));
+    return (role==="ov_cluster"?grouped:role==="ov_extended"?broad:basic)+" "+
+      (role==="ov_cremation"?"Cremation services can outsource cremation.":"Listings cannot establish actual service or available capacity.");
+  }
+  function shared(ranks,removed,remove){
+    const list=[...ranks.values()].filter(r=>r[3]).sort((a,b)=>b[3]-a[3]||
+      (catalog[a[0]][0]<catalog[b[0]][0]?-1:1));
+    const box=$("ovShared"),buttons=el("div",null,"ovButtons");
+    box.replaceChildren(el("h3","Where does losing a group change the answer?"),
+      el("div",fmt(list.length)+" groups have residents whose backup is in the same group. "+
+        "Each number counts residents newly outside only when the group is removed. Showing the largest 20.","sub"));
+    if(removed!==null)box.append(el("b",fmt(ranks.get(removed)?.[3]||0)+" additional residents for the selected group"));
+    for(const [j,,,n] of list.slice(0,20)){
+      const r=catalog[j],b=action("+"+fmt(n)+" · "+title(r)+", "+r[2],()=>remove(j));
+      b.disabled=j===removed;buttons.append(b);
+    }
+    box.append(buttons);
+  }
+  return {init,accept,local,detail,compare,shared};
+})();
+</script>

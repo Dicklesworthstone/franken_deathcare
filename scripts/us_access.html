@@ -51,7 +51,7 @@
 <dialog id="lab" aria-labelledby="labTitle">
 <div class="line"><div><div class="eyebrow">2020 population · Map experiment</div>
 <h2 id="labTitle">Access &amp; disruption</h2></div><button id="exitLab" class="right">Close</button></div>
-<p class="sub">Where is the nearest mapped destination? Compare Census centers, restrict state crossings or remove one marker. Distances are straight lines. Facility availability and travel times are unknown.</p>
+<p class="sub">Where is the nearest destination? Compare Census centers, restrict state crossings or test a removal. Distances are straight lines. Facility availability and travel times are unknown.</p>
 <div id="labControls">
 <label>Destination<select id="aRole"></select></label>
 <label>Residents of<select id="aState"><option value="">United States</option></select></label>
@@ -64,6 +64,8 @@
 <div id="analysisBody" hidden>
 <div class="metrics" id="measures"></div>
 <div id="reachPanel" hidden></div>
+<div id="ovCompare" hidden></div>
+<div id="ovShared" hidden></div>
 <p id="inventory"></p>
 <div id="impact" hidden>
 <div class="line"><h3 id="outage"></h3><button id="inspectOutage">Profile</button><button id="restore" class="right">Restore marker</button></div>
@@ -78,14 +80,14 @@
 </div>
 <div>
 <h3>Which removals matter most?</h3>
-<p class="sub">Each row tests one marker against the intact selection. Ranked by residents newly beyond the threshold or losing their only match within it.</p>
-<div class="table"><table><thead><tr><th>Marker</th><th>Nearest for</th><th>Newly out</th><th>Test</th></tr></thead><tbody id="rank"></tbody></table></div>
+<p class="sub">Each row tests one removal against the intact selection. Ranked by residents newly beyond the threshold or losing their only match within it.</p>
+<div class="table"><table><thead><tr><th id="rankUnit">Marker</th><th>Nearest for</th><th>Newly out</th><th>Test</th></tr></thead><tbody id="rank"></tbody></table></div>
 </div>
 </div>
 <p id="labNote" class="sub"></p>
 <details><summary>How to interpret this experiment</summary>
 <p>Each populated Census area contributes its entire 2020 population at its mean center. Compare the two origin scales to see how aggregation changes the result. The original 2020 county codes stay separate from the facility map’s 2023 reporting areas.</p>
-<p>OpenStreetMap destinations use clear county interiors without review flags. The separate USGS inventory includes all state-consistent interior cemetery points. Both inventories can describe the same site. Agreement here means both have a marker within range. Missing markers can exaggerate distances. Co-located duplicates can hide disruption. A removal affects one observation.</p>
+<p>OpenStreetMap destinations use clear county interiors without review flags. The separate USGS inventory includes all state-consistent interior cemetery points. Agreement means both inventories have a marker within range. Missing markers can exaggerate distances. Co-located duplicates can hide disruption.</p>
 <p>Mean and 90th percentile use assigned residents only. A resident without a match stays in the population denominator. Crossings use the state of the origin, regardless of the county filter. No capacity limits, road network, preferences or legal requirements enter this model. Census source 4.19 is provisional.</p>
 </details>
 </div>
@@ -139,13 +141,15 @@ const accessLab=(()=>{
     try{
       if(loaded.key!==key){
         const group=data.access[scale];
-        const other=role==="cemetery"?"usgs_cemetery":role==="usgs_cemetery"?"cemetery":null;
-        const [points,pairs,compare]=await Promise.all([unpack(group.points),unpack(group[role]),other&&unpack(group[other])]);
+        const other=role==="cemetery"?"usgs_cemetery":role==="usgs_cemetery"?"cemetery":
+          data.meta.provenance.places?.comparisons[role];
+        const [points,pairs,compare,singles]=await Promise.all([unpack(group.points),unpack(group[role]),other&&unpack(group[other]),
+          role==="ov_cluster"&&unpack(group.ov_funeral)]);
         if(token!==ticket)return;
         const check=data.meta.provenance.population.files[scale];
         if(points.length!==pairs.length||points.length!==check.included-check.zero||
-           (compare&&compare.length!==points.length))throw Error("Incomplete centers");
-        loaded={key,points,pairs,compare};
+           (compare&&compare.length!==points.length)||(singles&&singles.length!==points.length))throw Error("Incomplete centers");
+        loaded={key,points,pairs,compare,singles};
       }
       render(loaded.points,loaded.pairs,role);
       $("analysisBody").hidden=false;
@@ -183,10 +187,16 @@ const accessLab=(()=>{
       const hit=removed!==null&&a===removed;
       if(a!==null){
         before.push([d,n]);
-        if(!ranks.has(a))ranks.set(a,[a,0,0]);
+        if(!ranks.has(a))ranks.set(a,[a,0,0,0]);
         const r=ranks.get(a);
         r[1]+=n;
-        if(d<=cut&&(b===null||e>cut)){r[2]+=n;if(hit)newly+=n}
+        if(d<=cut&&(b===null||e>cut)){
+          r[2]+=n;if(hit)newly+=n;
+          if(loaded.singles){
+            const runner=loaded.singles[i][offset+3];
+            if(runner!==null&&runner<=cut)r[3]+=n;
+          }
+        }
       }else baseMissing+=n;
       if(hit){
         exposed+=n;
@@ -205,7 +215,7 @@ const accessLab=(()=>{
     }
     const [mean,p90]=distances(after,total-missing);
     $("labStatus").textContent=fmt(total)+" residents · "+fmt(dots.length)+" populated centers · "+
-      fmt(data.meta.access.eligible[role])+" eligible markers nationally"+
+      fmt(data.meta.access.eligible[role])+(loaded.singles?" groups nationally":" eligible markers nationally")+
       (offset?" · "+fmt(constrained)+" residents change or lose their nearest marker under the border rule.":" · State crossings allowed");
     const metrics=$("measures");metrics.replaceChildren();
     function metric(k,name,value,detail){
@@ -218,7 +228,12 @@ const accessLab=(()=>{
     metric("aCross","Across state lines",fmt(cross),"After any removal");
     metric("aMean","Mean distance",mean,"90th percentile · "+p90);
     if(data.demography)demography.exposure(points,dots,$("aLevel").value,removed!==null);
-    $("inventory").textContent=compare?"Before removals, residents within "+miles+" mi by inventory · Both "+
+    $("ovCompare").hidden=!role.startsWith("ov_");
+    $("ovShared").hidden=!loaded.singles;
+    $("restore").textContent=loaded.singles?"Restore group":"Restore marker";
+    $("rankUnit").textContent=loaded.singles?"Group representative":"Marker";
+    if(loaded.singles)places.shared(ranks,removed,j=>{removed=j;refresh();$("lab").scrollTop=0});
+    $("inventory").textContent=role.startsWith("ov_")?places.compare(role,overlap,total,miles):compare?"Before removals, residents within "+miles+" mi by inventory · Both "+
       fmt(overlap[3])+" · OpenStreetMap only "+fmt(overlap[2])+" · USGS only "+fmt(overlap[1])+" · Neither "+fmt(overlap[0]):
       role==="funeral_home"?"Map gaps can inflate impacts. "+fmt(data.meta.summary.positive_cbp_no_mapped_home)+
       " US counties report funeral-service employers without mapped homes. Each row compares all mapped home markers in the destination county with 2023 employer establishments. Units and dates differ.":
@@ -249,7 +264,7 @@ const accessLab=(()=>{
       cell.append(button);tr.append(name,el("td",fmt(n)),el("td",fmt(newOut)),cell);list.append(tr);
     }
     $("labNote").textContent="Showing "+Math.min(20,ranks.size)+" of "+fmt(ranks.size)+
-      " nearest markers. Test other eligible markers from their atlas profiles. © OpenStreetMap contributors, ODbL. "+data.meta.access.limits;
+      (loaded.singles?" nearest groups. ":" nearest markers. ")+"Test other destinations from their atlas profiles. © OpenStreetMap contributors, ODbL. "+data.meta.access.limits;
     draw(affected.length?affected:dots,cut,affected.length>0,!prefix&&!affected.length);
   }
   function draw(dots,cut,affected,nation){
