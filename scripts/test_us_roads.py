@@ -131,3 +131,267 @@ class RoadTests(unittest.TestCase):
         for changes in ([[1, 3, 5, 6, 7]], [[-1, 3, 5, 6, 7]], [[0, 1, 2, 3, 4]], [[0, 1, 100]]):
             with self.assertRaisesRegex(ValueError, "invalid connector delta"):
                 roads._pairs(dict(nearest=net._pack([[1, 2, 3, 4]]), tight=net._pack(changes)), 250)
+
+
+def browser(folder, reports):
+    from playwright.sync_api import sync_playwright
+    profile = Path(os.environ.get("BIG_SCRATCH", folder.parent)).resolve(strict=True) / ("fdc-road-"+uuid.uuid4().hex)
+    site.new_output(profile)
+    errors, requests = [], []
+    with sync_playwright() as pw:
+        ctx = pw.chromium.launch_persistent_context(profile, channel="chrome", offline=True, headless=True,
+                                                   viewport={"width": 1460, "height": 1180})
+        try:
+            page = ctx.pages[0]
+            page.set_default_timeout(60000)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("request", lambda r: requests.append(r.url.split(":")[0]))
+            page.goto((folder / "index.html").as_uri())
+            page.locator("#coverage:enabled").wait_for()
+            page.click("#roads")
+
+            def change(control, value):
+                page.select_option("#road"+control, str(value))
+                page.locator("#roadBody").wait_for()
+
+            def compare(name):
+                page.locator("#roadBody").wait_for()
+                report = reports[name]
+                t, s = report["totals"], report["approach_comparison"]["totals"]
+                yield name+" map partition", page.locator("#roadLegend b").all_text_contents(), [
+                    f"{t[k]:,}" for k in roads.CLASSES]
+                yield name+" summary", page.locator("#roadTotals b").all_text_contents(), [
+                    f"{t[k]:,}" for k in ("within", "direct", "detour", "uncertain_inside", "exposed")]
+                status = page.inner_text("#roadStatus")
+                yield name+" cross state", f"{t['cross_state']:,} cross state" in status, True
+                yield name+" changed", f"{t['changed']:,} residents change" in status, True
+                for key, phrase in (("within_1000", " residents"), ("within_250", " remain"),
+                                    ("changed_within", " who switch"), ("lost_origin", " lose coverage"),
+                                    ("lost_destination", " lose it")):
+                    yield name+" "+key, f"{s[key]:,}"+phrase in page.locator("#roadCompare").text_content(), True
+                yield name+" first county", page.locator("#roadRanks tbody tr").first.locator("td").nth(1).inner_text(), (
+                    f"{report['counties'][report['top_counties'][0]]['detour']:,}")
+                death = report["exposure"]["detour"]
+                yield name+" death bounds", (f"{death['lower']:,} to {death['upper']:,} possible."
+                                             in page.inner_text("#roadDeaths")), True
+
+            for role in roads.ROLES:
+                if page.input_value("#roadRole") != role:
+                    change("Role", role)
+                yield from compare(role)
+            change("Role", roads.ROLES[0])
+            page.click("#roadExample")
+            origin = reports["example"]["origin"]
+            yield "road example", page.input_value("#roadCode"), origin["code"]
+            yield "road geometry", "Simplified shape" in page.inner_text("#roadHint"), True
+            yield "road vs direct", "dashed line" in page.inner_text("#roadLegend"), True
+            yield "approach evidence", str(origin["approach"]["way"]) in page.inner_text("#roadDetail"), True
+            page.click("#roadExample")
+            yield "next example", page.input_value("#roadCode") != origin["code"], True
+            page.click("#roadCenters")
+            page.fill("#roadCode", origin["code"])
+            page.press("#roadCode", "Enter")
+            yield "search by GEOID", "OSM way "+str(origin["approach"]["way"]) in page.inner_text("#roadDetail"), True
+            page.fill("#roadCode", "invalid")
+            page.click("#roadLocate")
+            yield "missing origin", page.inner_text("#roadHint"), "Center outside this view"
+            for index, status in ((4, "Isolated"), (5, "Direction")):
+                page.locator("#roadLegend button").nth(index).click()
+                yield status+" filter", status in page.inner_text("#roadDetail"), True
+                page.click("#roadCenters")
+            page.click("#roadSites")
+            page.locator("#roadRanks button").first.click()
+            result = reports["loss"]
+            t = result["totals"]
+            yield "leading loss", f"{t['lost']:,} lose coverage" in page.inner_text("#roadLoss"), True
+            yield "after loss", page.locator("#roadTotals b").last.inner_text(), f"{result['after_within']:,}"
+            yield "affected partition", page.locator("#roadLegend b").all_text_contents(), [
+                f"{n:,}" for n in (t["retained"], t["lost"], t["affected"]-t["retained"]-t["lost"])]
+            page.locator("#roadLoss button", has_text="Restore").click()
+            yield "restore", page.locator("#roadLoss").is_visible(), False
+            page.click("#roadCounties")
+            page.locator("#roadRanks button").first.click()
+            page.locator("#roadBody").wait_for()
+            yield "county selection", page.input_value("#roadArea"), reports[roads.ROLES[0]]["top_counties"][0]
+            change("Area", "US")
+            change("Cap", 250)
+            yield from compare("tight")
+            change("Level", "TR")
+            change("Area", "CT")
+            change("Year", 2021)
+            page.locator("#roadCurve button").first.click()
+            yield from compare("ct")
+            yield "year selected", "2021" in page.inner_text("#roadDeathTitle"), True
+            # Change inventory before the first decompression resolves. A stale load must not win.
+            page.evaluate("""() => {
+                const s=document.getElementById("roadRole");
+                for (const v of ["cemetery","ov_cremation","usgs_cemetery"]){
+                    s.value=v; s.dispatchEvent(new Event("change",{bubbles:true}));
+                }
+            }""")
+            yield from compare("ct_usgs")
+            for width in (320, 390, 800, 1440):
+                page.set_viewport_size({"width": width, "height": 824})
+                yield str(width)+" road layout", page.evaluate("""() => {
+                    const d=document.getElementById("roadLab");
+                    return d.scrollWidth<=d.clientWidth && document.documentElement.scrollWidth<=innerWidth;
+                }"""), True
+            page.click("#roadExit")
+            page.click("#clear")
+            page.fill("#query", result["remove"])
+            page.locator("#list button").first.click()
+            page.locator("#record button", has_text="Test loss by road").click()
+            page.locator("#roadBody").wait_for()
+            yield "site role", page.input_value("#roadRole"), "ov_funeral"
+            yield "site scope", page.input_value("#roadArea"), "US"
+            yield "selected site", reports[roads.ROLES[0]]["top_losses"][0]["name"] in page.inner_text("#roadLoss"), True
+            page.locator("#roadLoss button", has_text="Open profile").click()
+            yield "return to profile", page.locator("#roadLab").is_visible(), False
+            yield "roads offline", sorted(set(requests)), ["file"]
+            yield "roads browser errors", errors, []
+        finally:
+            ctx.close()
+
+
+def replay(folder, chrome, pin=None):
+    class NationalRoads(unittest.TestCase):
+        def test_road_access(self):
+            key = pin if pin is not None else site.digest((folder / "index.json").read_bytes())
+            wrong = bytearray.fromhex(key)
+            wrong[0] ^= 1
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                roads._read(folder, wrong.hex())
+            data = roads._read(folder, key)
+            header = data["meta"]["provenance"]["roads"]
+            self.assertEqual(header["method"], roads.METHOD)
+            self.assertEqual(header["graph_source"]["sha256"], roads.graph.osm.PBF_SHA256)
+            self.assertEqual(header["policy"], roads.graph.POLICY)
+            self.assertIn("routing", data["meta"]["provenance"]["uses"]["roads"])
+            self.assertIn("roads", data)
+            self.assertEqual(set(header["files"]), {"connections", *roads.ROLES})
+            self.assertEqual(set(data["roads"]), set(header["files"]))
+            for name, block in data["roads"].items():
+                self.assertEqual(site.digest(site.encoded(block)), header["files"][name])
+            with self.assertRaisesRegex(ValueError, "unknown area"):
+                roads.analyze(data, roads.Rule(area="00000"))
+            with self.assertRaisesRegex(ValueError, "ineligible removal"):
+                roads.analyze(data, roads.Rule(), "nsd:6648784")
+            with self.assertRaisesRegex(ValueError, "unknown area or origin"):
+                roads.analyze(data, roads.Rule(area="NY"), origin="010730111141")
+            self.assertLessEqual((folder / "index.html").stat().st_size, 256*1024**2)
+            cases = {}
+            runner = previous.CommandLog(HERE / "us_roads.py")
+            runner.events = LOG.events
+
+            def cli(label, *options):
+                expected = dict(exit=0, rows=1, stderr="")
+                command = ["analyze", str(folder), key, *options]
+                raw, observed, _ = runner.run("roads "+label, command, expected, 300)
+                self.assertEqual(observed, expected)
+                report = cases[label] = site.decode(raw)
+                self.assertEqual(report["method"], roads.METHOD)
+                self.assertEqual(report["network_sha256"], key)
+                self.assertEqual(report["roads_sha256"], header["index_sha256"])
+                self.assertEqual(report["graph_sha256"], header["graph_sha256"])
+                self.assertEqual(report["rights"], roads.graph.osm.RIGHTS)
+                totals = report["totals"]
+                self.assertEqual(totals["direct"], totals["within"]+totals["detour"]+totals["uncertain_inside"])
+                self.assertEqual(totals["residents"], sum(totals[k] for k in roads.CLASSES))
+                self.assertEqual(totals["within"], totals["lost"]+report["after_within"])
+                self.assertEqual(totals["routed"], totals["within"]+totals["detour"]+totals["far"])
+                self.assertLessEqual(totals["lost"], totals["exposed"])
+                for metric in roads.METRICS:
+                    self.assertEqual(totals[metric], sum(r[metric] for r in report["counties"].values()))
+                caps = report["approach_comparison"]
+                self.assertEqual(caps["totals"][f"within_{report['settings']['cap']}"], totals["within"])
+                for k, v in caps["totals"].items():
+                    self.assertEqual(v, sum(row[k] for row in caps["counties"].values()))
+                for deaths in report["exposure"].values():
+                    self.assertLessEqual(deaths["lower"], deaths["proportional"])
+                    self.assertLessEqual(deaths["proportional"], deaths["upper"])
+                curve = [report["within_by_miles"][str(m)] for m in roads.SWEEP]
+                self.assertEqual(curve, sorted(curve))
+                return report
+
+            for role in roads.ROLES:
+                report = cli(role, role)
+                totals = report["totals"]
+                self.assertEqual(totals["residents"], 331449281)
+                self.assertEqual(totals["centers"], 238437)
+                self.assertEqual(len(report["counties"]), 3144)
+                self.assertGreater(totals["detour"], 0)
+                self.assertGreater(totals["within"], 0)
+                self.assertEqual(report["within_by_miles"]["10"], totals["within"])
+                self.assertEqual(report["settings"]["role"], role)
+                self.assertGreaterEqual(header["stats"]["attached"][role]["1000"],
+                                        header["stats"]["attached"][role]["250"])
+            default = cases["ov_funeral"]
+            tight = cli("tight", "--cap", "250")
+            self.assertEqual(tight["approach_comparison"], default["approach_comparison"])
+            self.assertEqual(tight["totals"]["direct"], default["totals"]["direct"])
+            self.assertLess(tight["totals"]["within"], default["totals"]["within"])
+            self.assertGreater(default["totals"]["isolated"], 0)
+            self.assertGreater(default["totals"]["direction"], 0)
+            self.assertGreater(default["totals"]["no_origin"], 0)
+            self.assertGreater(default["totals"]["changed_within"], 0)
+            self.assertGreater(default["totals"]["exposed"], 0)
+            selected = default["examples"][0]
+            example = cli("example", "--origin", selected)["origin"]
+            self.assertEqual(example["code"], selected)
+            self.assertGreater(len(example["example"]["line"]), 1)
+            self.assertGreater(example["extra_m"], 0)
+            self.assertGreaterEqual(example["destinations_ignoring_directions"], 1)
+            self.assertAlmostEqual(example["road"]["metres"], example["example"]["road_m"]+
+                                   example["approach"]["metres"]+example["road"]["approach"]["metres"], delta=1.002)
+            first = default["top_losses"][0]
+            loss = cli("loss", "--remove", first["id"])
+            self.assertEqual(loss["totals"]["lost"], first["lost"])
+            self.assertEqual(loss["totals"]["affected"], first["assigned"])
+            self.assertEqual(loss["totals"]["retained"]+first["lost"], first["within"])
+            replacement = cli("switch", "--origin", selected, "--remove", example["road"]["id"])["origin"]
+            self.assertEqual(replacement["after"], example["backup"])
+            ct = ["--level", "TR", "--area", "CT", "--miles", "1", "--cap", "250", "--year", "2021"]
+            result = cli("ct", *ct)
+            self.assertEqual(result["totals"]["residents"], 3605944)
+            self.assertEqual(len(result["counties"]), 9)
+            self.assertTrue(all(k.startswith("091") for k in result["counties"]))
+            usgs = cli("ct_usgs", "usgs_cemetery", *ct)
+            self.assertEqual(usgs["totals"]["centers"], result["totals"]["centers"])
+            tracts = cli("tracts", "--level", "TR")
+            self.assertEqual(tracts["totals"]["centers"], 83848)
+            self.assertEqual(tracts["totals"]["residents"], 331449281)
+            if chrome:
+                for step, observed, expected in browser(folder, cases):
+                    LOG.events.append(dict(step="Chrome roads "+step, observed=observed, expected=expected))
+                    self.assertEqual(observed, expected, step)
+
+    return unittest.defaultTestLoader.loadTestsFromTestCase(NationalRoads)
+
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(RoadTests)
+    args = sys.argv[1:]
+    if not args:
+        sys.exit(int(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()))
+    chrome = args[-1] == "--chrome"
+    if chrome:
+        args = args[:-1]
+    if len(args) == 3 and args[0] == "--verify":
+        suite.addTests(replay(Path(args[1]), chrome, args[2]))
+        sys.exit(LOG.run_suite(suite, HERE.parent / "target/test-logs/us-roads-verify.jsonl",
+                               roads_schema=roads.METHOD["schema"], index_sha256=args[2], chrome=chrome))
+    if len(args) != 6:
+        sys.exit(__doc__)
+    root, mapping, map_pin, source, pin, output = args
+    target = Path(output)
+    previous.LOG = LOG
+    suite.addTests(previous.spatial_tests())
+    suite.addTests(previous.replay(Path(root), (Path(mapping), map_pin), (Path(source), pin), target,
+                                   chrome, builder="us_roads"))
+    suite.addTests(winter.replay(target, chrome))
+    suite.addTests(payroll.replay(target, chrome))
+    suite.addTests(service.replay(target, chrome))
+    suite.addTests(replay(target, chrome))
+    sys.exit(LOG.run_suite(suite, HERE.parent / "target/test-logs/us-roads.jsonl",
+                           roads_schema=roads.METHOD["schema"], workforce=payroll.labor.CAPTURE,
+                           places_sha256=pin, map_sha256=map_pin, chrome=chrome))
