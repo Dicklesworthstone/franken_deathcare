@@ -2,7 +2,7 @@
 
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. **US · Facility networks**, **Compare inventories** and **Check gaps** identify this edition. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **US · Facility networks** and **Winter lab**. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -10,13 +10,13 @@ The owner-only derivative includes © [OpenStreetMap contributors](https://www.o
 
 ### Verify before using
 
-Run from the repository root. These pins identify the edition with Overture Places 2026-12-16.0, a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
+Run from the repository root. These pins identify the edition with 2025 NOAA daily observations, Overture Places 2026-12-16.0, a 2026-12-19 map, 2020 population centers and Census Vintage 2025 histories. A mismatch means stop and check the drive and edition before relying on the view.
 
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=f8342899b8d633c31f343990ccebb53415ff4b96d4b2d7fd31944f19b1e8a3dc
-html=d06b14c3c229b22c34a8005b91669d69a2fc238d88384f9d48a01e624544adbb
+index=fc25b02fb8b3d24a676073f64d416f5cf0294458e9ea64de47bf6ae20bcd973b
+html=7d226d9b6cb7d6405f832db55d6a268b2e8b2f0c0a93f442644447ee6029ecf6
 printf '%s  %s\n' "$index" "$current/index.json" "$html" "$current/index.html" | shasum -a 256 -c -
 ```
 
@@ -32,7 +32,7 @@ Only `CURRENT` is authoritative. Old links to `field-atlas`, `national-atlas` or
 
 ### Reproduce the examples from a terminal
 
-The read-only commands use the Python standard library. Each requires the external index pin and verifies both files. Output is JSON Lines. Observation IDs are snapshot-specific.
+The commands in this section use the Python standard library. Each requires the external index pin and verifies both files. Output is JSON Lines. Observation IDs are snapshot-specific.
 
 ```sh
 python3 -IB scripts/us_network.py find "$current" "$index" --id location:1 --radius-miles 5
@@ -167,6 +167,63 @@ python3 -IB scripts/us_demography.py reach "$current" "$index" ov_cluster --remo
 
 `audit` reports totals and up to 25 counties ranked by estimated resident deaths. Use `--screen gap` for the parent set. Missing employer counts stay unknown. The grouped scenario accepts any member ID and returns the representative, the full member list and `shared_exposure`. A county's group count uses the representative's county. The protocol compares sources separately and never adds their facility counts together.
 
+## Winter lab
+
+**Winter lab** asks how far residents would be from another destination if a weather event took many sites out of the network together. Choose a date in 2025, or select a month to jump to its earliest day with the highest national trigger count. The bars count triggered destinations before any decision about missing data. A local selection changes the residents under study. Weather still affects destinations nationwide.
+
+Start with **Funeral · screened**, January 22, three consecutive days with highs at or below 0°C, block groups, any state and ten miles. The screen has 19,726 listings. Station readings trigger 9,026 of them, leave 9,715 below the disruption threshold and give no conclusive answer for another 985. The model keeps those 985 available by default. Change **Unknown weather** to **Withhold too** to see how sensitive the answer is.
+
+| January 22, 2025 scenario | Keep unknown | Withhold unknown |
+|---|---:|---:|
+| Listings removed nationally | 9,026 | 10,011 |
+| Residents reassigned | 117,935,113 | 128,260,967 |
+| Residents needing a third or later option | 112,030,059 | 122,672,566 |
+| Residents reassigned to listings with unknown weather | 54,570,297 | 0 |
+| Residents newly outside ten miles | 73,381,892 | 88,190,442 |
+| Residents still within ten miles | 248,216,349 | 233,407,799 |
+| Median extra distance among reassigned residents | 19.397 km | 35.158 km |
+| 90th percentile extra distance | 67.679 km | 210.747 km |
+
+The missing-weather rule changes the number newly beyond ten miles by **14,808,550**. Select **Receiving sites** to see why. The largest modeled gain in the default run goes to an Illinois listing with unknown weather. Its nearest-center population increases from 38,988 to 5,222,588. This implausibly large catchment identifies where the unconstrained model breaks down. Neither that location's availability nor its ability to serve the displaced population has been established.
+
+Select any center on the map for the before and after distances. Open either record to examine the station history and source evidence. **Counties** ranks the newly uncovered population and links to annual histories. **Removed sites** ranks displaced population at each original destination. **Receiving sites** shows the 25 largest gains among retained destinations, with population before and after for the selected origins. The CLI returns the top 20 and all affected county totals.
+
+### What was measured
+
+The [NOAA GHCN-Daily station catalog and documentation](https://www.ncei.noaa.gov/pub/data/ghcn/daily/readme.txt) and [calendar-year file](https://www.ncei.noaa.gov/pub/data/ghcn/daily/by_year/) are pinned to release `3.35-upd-2026121918`, [DOI 10.7289/V5D21VHZ](https://doi.org/10.7289/V5D21VHZ). Source 5.06 remains provisional. [us_weather.py](us_weather.py) scans 36,431,093 rows, selects US stations in the 50 states and DC and rejects readings with a nonblank quality flag. Days with no usable measurement stay missing. Station days can end at different local times.
+
+| Field | Usable readings | Flagged readings excluded | Qualifying stations | Linked markers out of 426,719 |
+|---|---:|---:|---:|---:|
+| Daily maximum air temperature (TMAX) | 2,603,573 | 4,371 | 7,427 | 425,596 |
+| Snow depth on the ground (SNWD) | 2,525,876 | 1,366 | 7,693 | 413,354 |
+
+For each field separately, a station needs at least 60 usable days across January–March and November–December combined. Each county-assigned point uses the nearest such station within 50 km, with station ID breaking ties. The station stays fixed through the year, including on days with gaps. There is no interpolation. This range and coverage rule is an analyst choice. Mountains, coastlines and local conditions can make a nearby station a poor proxy.
+
+For example, find `location:1` and expand **Daily station history**. Albany Rural Cemetery uses Albany International Airport for daily highs (6,881 m away, 365 readings) and Troy L&D for snow depth (6,264 m, 269 readings). On January 22 the reported high was −7.7°C. Snow depth was missing. Select a calendar square to read a value. Red marks a third or later consecutive nonpositive high or at least 15 cm of snow on the respective calendar. Those two reference thresholds stay fixed in the site view.
+
+* Cold runs use one, three or five days ending on the selected date. TMAX values use tenths of a degree Celsius, including 505,239 maxima derived from hourly observations. Any positive high rules out a run. Otherwise incomplete history, including dates before January 1, yields unknown.
+* Snow uses one day's depth in millimetres. Thresholds are 50, 150 or 300 mm. The 67,057 traces stay distinct from zero and missing values and fall below every selectable threshold. Depth does not measure new snowfall.
+
+### How reassignment works
+
+Pick one of the eight ungrouped inventories. Each marker is evaluated separately, so nearby listings sharing a station can disappear together. The experiment holds the initial inventory and 2020 population constant. It replays 2025 observations against those inputs, including records collected later. The single-group removal in Access lab remains a separate test of duplicate risk.
+
+For each affected origin the Python solver searches all remaining eligible destinations on the sphere. The browser uses the stored backup if it survives and searches the remaining points when both original choices fail. **Same state** applies to the initial and replacement choices. The radius classifies the result after assignment. A replacement can lie beyond it. **Lost last match** counts residents whose original match disappeared without a replacement. Residents unmatched before the shock stay outside that count. Median and tail distances use population-weighted nearest ranks of the increase in rounded metres among reassigned residents only. The annual weighting uses the [county allocation bounds](#what-the-death-weights-mean) above. It cannot estimate deaths on the selected day or attribute a death to weather.
+
+Air and snow observations cannot establish frozen ground, grave availability, road closures, provider operations or losses of actual service. No site has a maximum load in this experiment. Inspect very large gains, unknown readings, duplicate candidates and changes across geographic resolutions before interpreting a result.
+
+### Replay a disruption
+
+Use the verified `current` and `index` above. History uses the Python standard library. The stress solver also requires NumPy and SciPy. The first two stress commands reproduce the table. The last two compare different inventories, geographic scales and border rules.
+
+```sh
+python3 -IB scripts/us_weather.py history "$current" "$index" location:1
+python3 -IB scripts/us_weather.py stress "$current" "$index" 2025-01-22
+python3 -IB scripts/us_weather.py stress "$current" "$index" 2025-01-22 --withhold-unknown
+python3 -IB scripts/us_weather.py stress "$current" "$index" 2025-01-22 --role ov_cremation --area NY --cold-days 5
+python3 -IB scripts/us_weather.py stress "$current" "$index" 2025-01-22 --role cemetery --area NY --level TR --same-state --snow-mm 150
+```
+
 ## Evidence and rebuild
 
 `index.json` records the input hashes, source metadata, category counts and HTML digest. The atlas combines **440,011 observations** and **168,448 pairs of related records**. Counts by role overlap. Source counts below are disjoint.
@@ -201,21 +258,24 @@ map_pin=77186dca6954ae195e397dc6b762ed6594d89d5e206f20b0e4ddc3897e97775c
 places="$run/places-261216"
 places_pin=632b58863acc7047628d7db517b400db71a73b12d5a846d302bf367041dc325f
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-python3 -IB -Werror scripts/us_places.py build "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/build-$stamp"
-python3 -IB -Werror scripts/test_us_places.py "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/replay-$stamp" --chrome
+python3 -IB -Werror scripts/us_weather.py build "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/build-$stamp"
+python3 -IB -Werror scripts/test_us_weather.py "$run" "$map" "$map_pin" "$places" "$places_pin" "$run/L-ODBL/replay-$stamp" --chrome
 cmp "$run/L-ODBL/build-$stamp/index.json" "$run/L-ODBL/replay-$stamp/index.json"
 cmp "$run/L-ODBL/build-$stamp/index.html" "$run/L-ODBL/replay-$stamp/index.html"
 python3 -IB -Werror -m unittest discover -s scripts -p 'test_us_*.py'
 ```
 
-The run contains `counties/`, `bulk/tl_2023_us_county.zip`, `rosters/`, `va-archive/`, `cenpop2020/` and `pep2025/`. The input pins are in `us_network.PINS`, `us_counties.PINS`, `us_counties.TIGER`, `us_access.FILES` and [us_demography.FILES](us_demography.py). The map pin authenticates the isolated extracted shards. The source PBF digest is in `us_osm.PBF_SHA256`. Only a fresh capture needs network access. For independent verification, capture the five center files and three Vintage 2025 tables into fresh directories.
+The run contains `counties/`, `bulk/tl_2023_us_county.zip`, `rosters/`, `va-archive/`, `cenpop2020/`, `pep2025/` and `ghcn-2025/`. The input pins are in `us_network.PINS`, `us_counties.PINS`, `us_counties.TIGER`, `us_access.FILES`, [us_demography.FILES](us_demography.py) and [us_weather.FILES](us_weather.py). The map pin authenticates the isolated extracted shards. The source PBF digest is in `us_osm.PBF_SHA256`. Only a fresh capture needs network access. For independent verification, use separate destinations.
 
 ```sh
 python3 -IB scripts/us_access.py capture "$run/census-$stamp"
 python3 -IB scripts/us_demography.py capture "$run/pep-$stamp"
 python3 -IB scripts/us_places.py capture "$run/places-$stamp"
+python3 -IB scripts/us_weather.py capture "$run/ghcn-check-$stamp"
 ```
 
-The Places recapture transfers about 13 GB and processes one file at a time in memory. Only the projected records and manifest persist. Compare the resulting index digest against `places_pin`. Investigate any file or registry drift before adopting a new vintage. The current builder runs all four layers together from source captures. Earlier builders produce partial views and never select a current edition.
+The Places recapture transfers about 13 GB and processes one file at a time in memory. Only the projected records and manifest persist. Compare the resulting index digest against `places_pin`. NOAA revises its files over time. The weather capture refuses a change in any of the five files, including the release marker and format notes. Preserve the original `ghcn-2025/` for exact replay. Investigate any file or registry drift before adopting a new vintage. Use `us_weather.py build` for the complete atlas. Earlier builders produce partial views and never select a current edition.
 
-Check the replay receipt and the logged Chrome steps in `target/test-logs/us-places.jsonl`. The replay checks source projections, group and individual distances at both scales, exhaustive distance comparisons at sampled origins, county controls, loss scenarios and all four browser layers offline. Discovery runs the portable cases only. Gzip and numeric library differences may change bytes across environments. A changed digest needs investigation. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.
+Check the replay receipt and logged Chrome steps in `target/test-logs/us-weather.jsonl`. The replay checks source projections, group and individual distances at both scales, county controls, loss scenarios and all five browser layers offline. An independent calculation compares every New York origin with all eligible cremation listings in a five-day cold scenario. It checks block groups with state crossings and tracts without them. Discovery runs the portable cases only.
+
+Gzip and numeric library differences may change bytes across environments. Investigate a changed digest. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.

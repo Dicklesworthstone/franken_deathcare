@@ -45,6 +45,13 @@ listings together. Expand the death-weighted results to see how the answer depen
 live within each county. Listings can be duplicates, closed businesses or intermediaries. The atlas
 cannot establish operating status, actual service volumes or authority to act.
 
+Open **Winter lab** to test a widespread disruption on any day of 2025. Compare cold spells and
+snow depth, follow a population center to its next available destination and inspect the sites
+receiving the largest increases. Switch the treatment of missing readings to see how much the
+result depends on uncertain weather. **Daily station history** on a mapped record shows the source
+stations, distances and observations behind the scenario. These are hypothetical disruptions.
+See [how Winter lab works](scripts/US_ATLAS.md#winter-lab) for the data and assumptions.
+
 ## Workspace & implementation overview
 
 | Path | What it is |
