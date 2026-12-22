@@ -2,7 +2,7 @@
 [Open and verify](#open-the-current-edition) · [Sites](#ways-to-investigate) · [Counties](#reading-the-county-histories) · [Listings](#compare-named-services) · [Winter](#winter-lab) · [Workforce](#workforce-and-payroll) · [Straight-line paths](#service-paths) · [Road access](#road-access) · [Service journeys](#service-journeys) · [Dates](#how-do-the-service-dates-change-access) · [Daily slots](#who-can-fit-into-the-same-dates) · [Two services](#how-many-appointments-can-both-services-share) · [Evidence](#evidence-and-rebuild)
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **CURRENT · 354846a1b124fc73dbda** and open [**Service journeys**](#service-journeys) for two-leg road trips and disruption tests. Select **Field guide** from either page for a searchable copy of this document with 18 worked examples. You can also open `guide.html` beside `index.html`. After an update open a fresh tab from `CURRENT`. Only this folder selects the national atlas. All three pages work offline without a server, account or installation. For an inspection or a population road test, choose `roads.fdc` from this same folder.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **CURRENT · 3eb63dc3b1b7afbcb805** and open [**Service journeys**](#service-journeys) for two-leg road trips and disruption tests. Select **Field guide** from either page for a searchable copy of this document with 18 worked examples. You can also open `guide.html` beside `index.html`. After an update open a fresh tab from `CURRENT`. Only this folder selects the national atlas. All three pages work offline without a server, account or installation. For an inspection or a population road test, choose `roads.fdc` from this same folder.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -15,7 +15,7 @@ Run from the repository root. This index identifies the Service journeys edition
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=d0adbb987addd97bc36299e702c2223cf39c5261da22ce39d1cae393d4d0354b
+index=9efb0ab0dc0fde18af592c6bb267d24dd4bc8257d6589fc362f9001553cd8782
 printf '%s  %s\n' "$index" "$current/index.json" | shasum -a 256 -c - &&
   (cd "$current" && jq -er '.provenance.journeys as $j | "\(.html_sha256)  index.html", "\($j.html_sha256)  journeys.html", "\($j.road_file_sha256)  roads.fdc"' index.json | shasum -a 256 -c -)
 ```
@@ -1407,16 +1407,18 @@ The distance engine needs only the base layers of its atlas input. For a reconst
 
 ### Verify the journey evidence
 
-The [opening check](#verify-before-using) verifies the index first, then reads the three file digests from that verified index. Look for four successful checks. These four files contain the data and both research chapters for edition `354846a1b124fc73dbda`.
+The [opening check](#verify-before-using) verifies the index first, then reads the three file digests from that verified index. Look for four successful checks. These four files contain the data and both research chapters for edition `3eb63dc3b1b7afbcb805`.
 
 | File | Bytes | SHA-256 |
 |---|---:|---|
-| `index.json` | 48,349 | `d0adbb987addd97bc36299e702c2223cf39c5261da22ce39d1cae393d4d0354b` |
-| `index.html` | 245,410,476 | `e693d43bace6c89886e24cd6ea6eaf687d016e39f6c0596effc08cb92abff192` |
-| `journeys.html` | 217,559,002 | `61ffb21d5a451672546394a5f9ecafa5fc6e193c7a3b2da8b06d7e7a53fd69c5` |
+| `index.json` | 48,349 | `9efb0ab0dc0fde18af592c6bb267d24dd4bc8257d6589fc362f9001553cd8782` |
+| `index.html` | 245,411,425 | `89b9ec025a53c7edf9fd743b25ae16ae22d5c21f0fc151978fa4709d79273968` |
+| `journeys.html` | 217,559,002 | `901e15f3d1a8e5506b09da6390b1f4a3a03bf6878bdcc2520f2ed670b9591dcf` |
 | `roads.fdc` | 2,789,154,611 | `e6f1ac6d80d2dce3679e9f491ce340f3cdc31b3ea1fc9ac6caeaf5db33e99821` |
 
 To reproduce the previous calendar studies in their original edition, use `run-20261220082150/Archive/L-ODBL/installed-958329b86e9e6a7ba690-before-354846a1b124fc73dbda/`. Verify its own `index.json` against `3645926a04acfdb0df72957caee1bb1f16f055f4f2fc4253cb76d11f3074e83b` and follow the checks in that folder’s guide. Each edition has its own study links.
+
+For a saved two-service link from `354846a1b124fc73dbda`, use `run-20261220082150/Archive/L-ODBL/installed-354846a1b124fc73dbda-before-3eb63dc3b1b7afbcb805/`. Check its `index.json` against `d0adbb987addd97bc36299e702c2223cf39c5261da22ce39d1cae393d4d0354b`. Replace only the directory before `journeys.html` in the link. Keep the part starting with `#` intact. On narrow screens, open the archived `guide.html` directly.
 
 Start with the four verified files under `CURRENT` and the variables in [Verify the road evidence](#verify-the-road-evidence). The journey tables, street graph and example geometry are reproducible inputs to the same two-page edition. The map, layer order, eligibility masks, dimensions and checksums are part of its identity. Treat every join by observation ID as specific to this capture.
 

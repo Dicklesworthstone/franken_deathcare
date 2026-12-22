@@ -148,6 +148,23 @@ td button{padding:4px 12px}
  h1{font-size:1.31rem}
  .head .line{gap:6px;flex-wrap:wrap}
 }
+@media(max-width:1050px){
+ .top:has(#journeyOpen) #vintage{display:grid;grid-template-columns:minmax(0,max-content) auto;
+   flex:1 1 53%;justify-content:end;align-items:center;column-gap:14px}
+ #vintage #editionTag{overflow-wrap:anywhere}
+ #vintage #fieldGuide{grid-area:1/2/3/3;display:flex;align-items:center;min-height:44px;padding:0 10px;
+   border:1px solid #73918b;border-radius:7px;font-weight:650;text-decoration:none}
+ #vintage #fieldGuide:is(:hover,:focus-visible){background:#2a615e;text-decoration:underline}
+ .top:has(#journeyOpen) > :is(button,#journeyOpen){margin:0;flex:auto;text-align:center;min-height:42px;align-content:center}
+}
+@media(min-width:621px) and (max-width:1050px){
+ .top:has(#journeyOpen)>div{flex:1 0 30%}
+ .top:has(#journeyOpen) > :is(button,#journeyOpen){flex-basis:21%}
+}
+@media(max-width:620px){
+ .top:has(#journeyOpen) #vintage{flex-basis:100%;justify-content:space-between}
+ .top:has(#journeyOpen){gap:6px}
+}
 </style>
 </head>
 <body>
