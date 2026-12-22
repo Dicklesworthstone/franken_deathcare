@@ -118,6 +118,18 @@ same atlas from the command line. Set a growth limit per destination, compare th
 site with all options within range, and see how much a state or county could gain or lose when
 several allocations produce the same national result.
 
+## Establishment records and service specialties
+
+Use the [offline establishment readers](scripts/US_BOARD_HISTORY.md) to compare Connecticut and Colorado
+business credentials across dates, follow New York public cemetery corporations to their locations and
+inspect EPA environmental records. **State gaps** ranks missing funeral rosters across the 50 states and DC.
+In **Colorado services**, select several specialties to find credential numbers that list them together on
+one source row. Check the original status, expiration and action dates before interpreting a match.
+
+Illinois cemetery authorities and exemption categories have a separate owner-only ODbL reader. Neither
+reader establishes current operating authority or available capacity. Both are independent of the road
+atlas and the authenticated simulation inputs.
+
 ## Workspace & implementation overview
 
 | Path | What it is |

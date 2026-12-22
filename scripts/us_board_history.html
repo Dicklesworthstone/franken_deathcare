@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-__HASH__'">
+<title>Establishment records · FrankenDeathcare</title>
+<style>
+:root{color-scheme:light dark;--page:#f3f2eb;--paper:#fffefa;--ink:#122d32;--muted:#506363;--rule:#cdd7d1;--sea:#14665e;--tint:#e1f0e8;--alert:#803d12;--amber:#ffeed9;--focus:#a6571f;--slate:#112f35;--invert:#fafaf2}
+@media(prefers-color-scheme:dark){
+ :root{--page:#0e1c21;--paper:#16292e;--ink:#f3f3e9;--muted:#b0c5bf;--rule:#3b5655;--sea:#90dac2;--tint:#1c403c;--alert:#ffd19b;--amber:#4d3324;--focus:#ffd19b;--slate:#153338}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--page);color:var(--ink);overflow-wrap:anywhere}
+header{background:var(--slate);color:var(--invert);padding:22px 0 26px}
+main,header>div{max-width:1450px;margin:auto;padding:0 clamp(14px,3vw,45px)}
+h1,h2,h3,p{margin:0}
+h1,h2,.number{font:normal clamp(2.3rem,4.4vw,4rem)/1.08 Georgia,serif;letter-spacing:-.025em}
+h2{font-size:clamp(1.55rem,2.4vw,2.4rem)}
+h3{font-size:1.04rem;line-height:1.3;margin-bottom:7px}
+.small,small,dt,footer{font-size:.86rem;color:var(--muted)}
+.eyebrow,th,.label{font-size:.75rem;letter-spacing:.09em;text-transform:uppercase;font-weight:680}
+.eyebrow{display:flex;flex-wrap:wrap;gap:5px 16px;justify-content:space-between;color:#b8e6d5;margin-bottom:14px}
+header p{margin-top:10px;color:#dbe8e5;max-width:91ch}
+#metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--rule);border:1px solid var(--rule);margin-top:18px;border-radius:11px;overflow:hidden}
+.metric{background:var(--paper);padding:13px 18px 14px}
+.number{font-size:clamp(1.8rem,2.4vw,2.45rem);color:var(--sea);display:block;font-variant-numeric:lining-nums}
+nav,.row,.toolbar,.chips{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+nav{border-bottom:1px solid var(--rule);margin:14px 0 17px;gap:0 5px}
+button,select,input{font:inherit;cursor:pointer;color:var(--ink);background:var(--paper);border:1px solid var(--rule);padding:8px 12px;border-radius:8px;min-height:44px;max-width:100%}
+select,input{width:100%}input{cursor:text}
+input::placeholder{color:var(--muted);opacity:1}
+button:disabled{opacity:.5;cursor:default}
+button:hover:enabled,summary:hover{color:var(--sea);border-color:var(--sea)}
+button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+button[aria-pressed=true]{background:var(--tint);border-color:var(--sea);color:var(--sea)}
+nav button{border:none;border-bottom:3px solid transparent;border-radius:0;font-weight:620;background:none}
+nav button[aria-pressed=true]{border-bottom:3px solid var(--sea);background:none}
+.filters{display:grid;align-items:end;grid-template-columns:minmax(200px,1.8fr) minmax(110px,.55fr) 1fr 1.1fr auto;gap:11px}
+label{font-size:.86rem;color:var(--muted);font-weight:600}
+label select,label input{margin-top:5px;font-size:1rem;font-weight:400;display:block}
+#examples{margin:11px 0 9px;gap:6px}
+#examples button,#back{font-size:.85rem;min-height:36px;padding:6px 10px;border-radius:20px}
+#count{margin:13px 0 12px;color:var(--muted)}
+.split{display:grid;grid-template-columns:minmax(280px, .8fr) minmax(0,1.65fr);gap:18px;align-items:start}
+.results,.panel,.box{background:var(--paper);border:1px solid var(--rule);border-radius:12px;min-width:0}
+.panel{padding:clamp(15px,2.3vw,31px)}
+.results{padding:6px}
+.item{display:grid;gap:4px;text-align:left;width:100%;border-radius:8px;border:1px solid transparent;border-bottom-color:var(--rule);padding:13px}
+.item .label,.kicker,.term-id{color:var(--sea);font-size:.78rem;font-weight:650}
+.item strong{font-size:1rem;line-height:1.3}
+.item small{font-size:.8rem}
+.item[aria-pressed=true]{box-shadow:inset 4px 0 0 var(--sea)}
+.toolbar{justify-content:space-between;gap:4px;padding:10px 5px 4px}
+.toolbar button{font-size:.88rem}
+.kicker{margin-bottom:8px;letter-spacing:.04em;text-transform:uppercase}
+.scope{margin:10px 0 11px}
+.chips{gap:6px;margin:6px 0}
+.tag{font-size:.82rem;background:var(--amber);color:var(--alert);padding:4px 9px;border-radius:6px}
+.neutral{background:var(--tint);color:var(--sea)}
+.box,.notice{padding:14px 16px;margin-top:16px}
+.notice{background:var(--tint);border-radius:8px;color:var(--ink)}
+.box h3,.notice h3{color:var(--sea)}
+.link{display:block;width:100%;text-align:left;margin-top:7px}
+.link small{display:block}
+.comparison{color:var(--sea);font-weight:650;font-size:.9rem;margin-top:6px}
+.term{border-left:3px solid var(--rule);padding:2px 0 2px 14px;margin:15px 0 8px}
+.term:last-child{margin-bottom:0}
+.action{padding:10px 0;border-top:1px solid var(--rule);font-variant-numeric:tabular-nums}
+.action strong,.action small{display:block}
+dl{display:grid;grid-template-columns:minmax(105px,32%) 1fr;margin:10px 0 2px;gap:3px 14px}
+dt,dd{margin:0;padding:3px 0}
+dd{font-size:.95rem;font-variant-numeric:tabular-nums}
+details{margin-top:14px;border-top:1px solid var(--rule);padding-top:10px}
+summary{cursor:pointer;color:var(--sea);font-weight:620;padding:7px 0}
+pre,code{font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{background:var(--page);padding:12px;border-radius:6px;max-height:400px;overflow:auto}
+#states p,#sources p{max-width:90ch;margin:10px 0}
+#services p{max-width:90ch;margin:11px 0}
+#serviceTable th:first-child{width:38%}
+#serviceTable th:not(:first-child){width:auto}
+#serviceTable label{color:var(--ink);display:flex;align-items:center;gap:12px;cursor:pointer;min-height:44px}
+#serviceTable td{vertical-align:middle;padding-block:5px}
+#serviceTable input{width:20px;height:20px;min-height:20px;flex:none;margin:0;accent-color:var(--sea)}
+#serviceTable tr.selected td{background:var(--tint)}
+#serviceCount{font-weight:620}
+#openServices{background:var(--sea);color:var(--paper)}
+#activeServices{margin-bottom:14px}
+.scope-labels{margin:11px 0 6px}
+.scope-labels li{margin:3px 0}
+.scroll{overflow:auto;margin-top:15px}
+table{border-collapse:collapse;width:100%;table-layout:fixed}
+th,td{border-bottom:1px solid var(--rule);text-align:left;padding:12px 11px;vertical-align:top;font-variant-numeric:tabular-nums}
+th{letter-spacing:.025em;font-size:.76rem;color:var(--muted)}
+th:nth-child(1){width:6%}th:nth-child(2){width:11%}th:nth-child(3),th:nth-child(4){width:12%}th:nth-child(5){width:19%}
+td small{display:block;margin-top:5px}
+tr:last-child td{border:0}
+tr:hover td{background:var(--page)}
+footer{border-top:1px solid var(--rule);margin-top:24px;padding:16px 0 32px}
+footer p+p{margin-top:8px}
+[hidden]{display:none!important}
+@media(max-width:970px){
+ .filters{grid-template-columns:1fr 1fr auto}
+ .filters label:first-child{grid-column:span 2}
+ #metrics{grid-template-columns:1fr 1fr}
+ .split{grid-template-columns:minmax(240px, .7fr) minmax(0,1fr);gap:12px}
+ th,td{padding:11px 6px}
+}
+@media(max-width:740px){
+ .split{display:block}.results{margin-bottom:14px}
+ .filters{grid-template-columns:1fr 1fr;gap:9px}
+ .filters label:nth-child(4){grid-column:span 2}
+ .filters button{grid-column:span 2}
+ .metric{padding:10px 12px}
+ .metric .small{font-size:.8rem}
+ nav button{padding:8px 7px;font-size:.88rem}
+ .toolbar{padding:7px 0 2px}
+ .item{padding:11px}
+ select,input{padding:7px}
+ #examples button{min-height:42px}
+ table,tbody,tr,td{display:block}
+ thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+ td{display:grid;grid-template-columns:115px 1fr;border:none;gap:4px 5px;padding:4px 0}
+ td::before{content:attr(data-label);font-size:.82rem;color:var(--muted)}
+ td small{grid-column:2}
+ tr{padding:12px 0;border-bottom:1px solid var(--rule)}
+ tr:last-child{border:none}
+ #serviceTable tr{padding:10px}
+ #serviceTable td{grid-template-columns:minmax(98px,48%) 1fr;padding-block:2px}
+ #serviceTable td:first-child{display:block}
+ #serviceTable td:first-child::before{display:none}
+ #serviceTable tr.selected{background:var(--tint)}
+ dl{grid-template-columns:1fr;gap:0}
+ dd{padding:0 0 5px}
+ .term{padding-left:10px}
+ .box{padding:12px}
+}
+</style>
+</head>
+<body>
+<header>
+ <div>
+  <div class="eyebrow"><span>FrankenDeathcare &nbsp; / &nbsp; Source research</span><span id="lane">Owner only · Offline</span></div>
+  <h1 id="title">Establishment records</h1>
+  <p id="intro">A listed name does not establish current authority, operating status, ownership or capacity.</p>
+ </div>
+</header>
+<main>
+ <noscript>This local reader needs JavaScript. The offline command line can also read the accompanying index.</noscript>
+ <p id="problem" role="alert" hidden></p>
+ <div id="app" hidden>
+  <section id="metrics" aria-label="What the sources measure"></section>
+  <nav aria-label="Views">
+   <button id="browseTab" aria-controls="browse" aria-pressed="true">Records</button>
+   <button id="statesTab" aria-controls="states" aria-pressed="false">State gaps</button>
+   <button id="servicesTab" aria-controls="services" aria-pressed="false">Colorado services</button>
+   <button id="sourcesTab" aria-controls="sources" aria-pressed="false">Sources &amp; dates</button>
+  </nav>
+  <section id="browse" aria-label="Records">
+   <p id="activeServices" class="notice" tabindex="-1" hidden></p>
+   <div class="filters">
+    <label>Search records<input type="search" id="query" placeholder="Name, DBA, city, ZIP or ID" autocomplete="off"></label>
+    <label>Jurisdiction<select id="state"><option value="">All states</option></select></label>
+    <label>Record class<select id="category"><option value="">All classes</option></select></label>
+    <label>Review reason<select id="flag"><option value="">All reasons</option></select></label>
+    <button id="reset">Clear filters</button>
+   </div>
+   <div class="row" id="examples" aria-label="Examples"><span class="small">Explore</span></div>
+   <div id="count" role="status"></div>
+   <div class="split">
+    <section class="results" id="results" aria-label="Matches" tabindex="-1">
+     <div id="list"></div>
+     <div class="toolbar"><button id="prev">Previous</button><small id="page"></small><button id="next">Next</button></div>
+    </section>
+    <article id="detail" class="panel" aria-label="Selected record" tabindex="-1"></article>
+   </div>
+  </section>
+  <section id="services" class="panel" aria-label="Colorado services" hidden>
+   <h2>Which services appear together?</h2>
+   <p id="serviceIntro"></p>
+   <p>Select one or more Colorado specialty labels. A credential counts once if one source row carries every selected label. Each table row shows how many would also match that label. Counts can overlap. The class and specialty fields cannot establish present authority, staffing or capacity.</p>
+   <div class="row">
+    <button id="servicePair">Transport + refrigeration</button>
+    <button id="serviceFour">Transport + refrigeration + embalming + cremation</button>
+    <button id="clearServices">Clear selection</button>
+   </div>
+   <p id="serviceCount" role="status"></p>
+   <button id="openServices">Inspect matching credentials</button>
+   <div class="scroll">
+    <table id="serviceTable" aria-label="Colorado service labels on matching credentials">
+     <thead><tr><th>Published specialty</th><th>Numbers</th><th>FES</th><th>FH</th><th>CM</th>
+       <th>Past listed expiration</th><th>Conditional</th></tr></thead>
+     <tbody id="serviceRows"></tbody>
+    </table>
+   </div>
+   <p class="small">FES describes the establishment class. FH denotes funeral home and CM denotes crematory. Primary and secondary labels remain distinct. The generic natural reduction and legacy services labels add no unreported details. Dates use the local observation day.</p>
+  </section>
+  <section id="states" class="panel" aria-label="State gaps" hidden>
+   <h2>Where funeral rosters are missing</h2>
+   <p id="controls"></p>
+   <p>States without a numbered funeral roster come first, ranked by funeral employer establishments in 2023. The controls measure establishments by primary industry. A credential, a corporation or an environmental record can span other dates or refer to the same place. These counts cannot measure market coverage.</p>
+   <p class="small">Choose a state to inspect the available records. A dash means no roster in this reader. Environmental totals include unreviewed candidates and possible animal services.</p>
+   <div class="scroll">
+    <table aria-label="State priorities and access limits">
+     <thead><tr><th>Rank</th><th>State</th><th>812210<br>Funeral</th><th>812220<br>Cemetery &amp; crematory</th><th>Observations</th><th>Roster scope and limits</th></tr></thead>
+     <tbody id="stateRows"></tbody>
+    </table>
+   </div>
+  </section>
+  <section id="sources" class="panel" aria-label="Source provenance" hidden><h2>Sources &amp; dates</h2></section>
+  <footer><p>For owner research only. These records cannot authorize a service, establish identity or verify an operating business. All review links preserve separate records.</p><p id="terms"></p></footer>
+ </div>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>__CODE__</script>
+</body>
+</html>

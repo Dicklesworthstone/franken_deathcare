@@ -61,7 +61,8 @@ nav button{font-size:14px;padding:12px 9px}.filters{gap:8px}.filters label{min-w
 <label>Search records<input type="search" id="query" placeholder="Business, DBA, city, address or ID"></label>
 <label>Jurisdiction<select id="state"><option value="">All captured</option></select></label>
 <label>Class<select id="kind"><option value="">All classes</option>
-<option value="funeral">Funeral</option><option value="crematory">Crematory</option></select></label>
+<option value="funeral">Funeral home</option><option value="crematory">Crematory</option>
+<option value="establishment">Colorado establishment (FES)</option></select></label>
 <label>Review reason<select id="flag"><option value="">All records</option></select></label>
 </div>
 <div id="count" role="status"></div>
@@ -119,7 +120,7 @@ const labels={
 };
 const n=value=>value.toLocaleString("en-US");
 const norm=s=>s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
-const kind=r=>["FH","FES"].includes(r.license_class)?"funeral":"crematory";
+const kind=r=>({FH:"funeral",FES:"establishment",CM:"crematory",CREM:"crematory"})[r.license_class];
 const byId=new Map(records.map(r=>[r.id,r]));
 const pageSize=8;
 let filtered=[],page=0;

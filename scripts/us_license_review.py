@@ -88,13 +88,14 @@ def priorities(cbp, catalog, sources):
             require(state in board.BOARDS and source["source"] == board.BOARDS[state]
                     and catalog[source["source"]]["tier"] == "T0", "outside roster scope")
             observations = {}
-            for kind in board.CLASSES[state]:
+            # A historical capture cannot establish absence in a class it never queried.
+            observed = sorted(set(source["counts"]) | set(source.get("no_business_rows", ())))
+            for kind in observed:
                 observations[kind] = (dict(rows=source["counts"][kind][0],
                                            numbered=source["numbered"].get(kind, 0),
                                            unnumbered=source["unnumbered"].get(kind, 0))
                                       if kind in source["counts"] else None)
-        funeral = (observations or {}).get("FH" if state == "CT" else "FES")
-        missing = not funeral or not funeral["numbered"]
+        missing = not any(v and v["numbered"] for k, v in (observations or {}).items() if k in {"FH", "FES"})
         result.append(dict(state=state, cbp=cbp[state], lanes=lanes, observations=observations,
                            missing_funeral_roster=missing, rank=None))
     result.sort(key=lambda r: (not r["missing_funeral_roster"], -r["cbp"]["812210"]["employers"], r["state"]))
@@ -117,6 +118,8 @@ def build(directory, output, capture=None, pin=None):
     cbp = reconcile(controls(directory))
     records, sources = [], {}
     if capture is not None:
+        board.check_lane(capture, False)
+        board.check_lane(output, False)
         bundle = site.decode(site.checked(capture / "capture.json", pin))
         records, sources = board.replay(bundle)
         require(bundle["registry_sha256"] == registry_pin, "changed registry")
