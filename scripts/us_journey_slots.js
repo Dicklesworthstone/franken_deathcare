@@ -25,7 +25,7 @@ const dailyRoom=(()=>{
     const rank=((d-phase+365)*rankStep)%365;
     return (book.released[stage].get(id)??0)+intake.reserve+Math.floor(extra/365)+(rank<extra%365);
   };
-  async function book(c,intake,tick){
+  async function book(c,intake,tick,partition=null){
     const {w,plan,start}=c,r=w.r,points=L.points[r.level],ct=L.ct[r.level];
     const county=code=>ct[code]||code.slice(0,5);
     const regions=new Map();
@@ -35,7 +35,9 @@ const dailyRoom=(()=>{
     for(const [k,pop] of regions){
       const annual=L.deaths[k]?.[r.year-2021],base=mix(mix(+k)^intake.seed);
       check(pop>0&&Number.isInteger(annual)&&annual>=0&&annual<2**31,"Invalid annual county volume.");
-      volumes.set(k,{pop,annual,base,remainder:offset(mix(base^0x68bc21eb),pop),assigned:0});
+      const state=L.states[k.slice(0,2)],inside=r.area==="US"||r.area===state||r.area===k;
+      const stream=partition?.county(k,state,inside,annual,base);
+      volumes.set(k,{pop,annual,base,remainder:offset(mix(base^0x68bc21eb),pop),assigned:0,inside,stream});
     }
     const annual={homes:new Int32Array(L.homes.length),ends:new Int32Array(L.ends.length)};
     const released={homes:new Map(),ends:new Map()},displaced=[];
@@ -45,11 +47,22 @@ const dailyRoom=(()=>{
       if(!(i%50000))await tick("Reserving intact work · "+fmt(i)+" of "+fmt(points.length)+" US centers");
       const [code,n]=points[i],v=volumes.get(county(code)),mass=n*v.annual+v.remainder;
       check(Number.isSafeInteger(mass),"Population weight exceeds the precision of this reader.");
-      const units=Math.floor(mass/v.pop),begin=v.assigned;
-      v.assigned+=units;v.remainder=mass%v.pop;
+      const begin=v.assigned,inside=v.inside;
+      v.assigned+=Math.floor(mass/v.pop);v.remainder=mass%v.pop;
+      if(v.assigned===begin)continue;
+      const arrivals=new Map(),pool=inside||intake.national;
+      let units=0;
+      for(let a=begin;a<v.assigned;a++){
+        const group=v.stream?.[a],match=!partition||partition.kind===group;
+        if(match)units++;
+        if(!pool)continue;
+        const d=day(v.base+a);
+        if(d<start||d>=start+intake.days)continue;
+        if(partition?.kind===0)partition.arrive(county(code),inside,group,d-start);
+        if(match)add(arrivals,d,1);
+      }
       if(!units)continue;
-      const local=w.stats.byCode.get(code),inside=!!local;
-      const row=local??assess(w,i,L.states[code.slice(0,2)],null);
+      const row=w.stats.byCode.get(code)??assess(w,i,L.states[code.slice(0,2)],null);
       totals.annual_us+=units;
       if(inside)totals.annual_area+=units;
       if(row.main){
@@ -57,12 +70,6 @@ const dailyRoom=(()=>{
         annual.ends[row.main[2]]+=units;
         totals.annual_covered_us+=units;
         if(inside)totals.annual_covered_area+=units;
-      }
-      if(!inside&&!intake.national)continue;
-      const arrivals=new Map();
-      for(let a=begin;a<v.assigned;a++){
-        const d=day(v.base+a);
-        if(d>=start&&d<start+intake.days)add(arrivals,d,1);
       }
       if(!arrivals.size)continue;
       const incoming=c.incoming.get(row.idx);
@@ -284,5 +291,5 @@ const dailyRoom=(()=>{
     }
     return {...result,replays:samples};
   }
-  return {analyze,offset};
+  return {analyze,offset,book,build,mix};
 })();

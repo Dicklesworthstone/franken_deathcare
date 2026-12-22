@@ -1,4 +1,4 @@
-"""Capture the nine owner-local previews through the verified reader, with networking off."""
+"""Capture the ten owner-local previews through the verified reader, with networking off."""
 import os
 from pathlib import Path
 from struct import unpack
@@ -6,7 +6,7 @@ import uuid
 
 from us_sites import checked, new_output, write_new
 
-NAMES = ("preview", "trip", "loss", "journey", "closure", "radius", "impact", "calendar", "slots")
+NAMES = ("preview", "trip", "loss", "journey", "closure", "radius", "impact", "calendar", "slots", "mix")
 
 
 class PreviewError(ValueError):
@@ -162,6 +162,14 @@ def _capture(page, folder, edition, studies, images):
     _check("2,663" in page.inner_text("#slotCards") and page.locator("#slotMatrix tbody tr").count() == 8
             and page.locator("#slotSeeds tbody tr").count() == 3, "unexpected dated allocation")
     capture("slots", "#timingPanel")
+
+    open_journey(studies["how-many-appointments-can-both-services-share"])
+    page.click("#mixRun")
+    page.locator('#mixResult[data-run="1"]').wait_for()
+    _check("2,794" in page.inner_text("#mixCards") and "694" in page.inner_text("#mixCards")
+           and page.locator("#mixShared tbody tr").count() == 12
+           and page.evaluate("timingView.trial().verification") == "winter", "unexpected shared appointments")
+    capture("mix", "#mixStudy")
 
 
 def create(folder, edition, studies, before):

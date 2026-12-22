@@ -32,7 +32,7 @@ Open **`/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html`** from
 drive. This is the single current edition. Select **Field guide** from either atlas page or
 open `guide.html` in the same folder. The searchable [field guide](scripts/US_ATLAS.md) covers
 source versions, integrity checks, assumptions, replay commands and archived editions. Each of its
-17 worked examples opens the matching study settings in the offline atlas.
+18 worked examples opens the matching study settings in the offline atlas.
 
 Search **US · Facility networks** across the 50 states and DC. Follow a named listing to its source,
 compare it with agency records and mapped outlines, then open **County trends** for five years of
@@ -105,6 +105,13 @@ In the January 21–27 trial, 9,534 synthetic arrivals lose their original pair.
 of them a geographic option. Only 2,663 fit the modeled room at both stops. Inspect the timetable,
 change the competing region or repeat the trial across seeds. These are simulated arrivals and
 allowances. The underlying observations provide no daily booking or availability records.
+
+Select [**Try competing services**](scripts/US_ATLAS.md#how-many-appointments-can-both-services-share)
+to split the same arrivals between cremation and cemetery journeys. Both services draw on one
+pool of funeral appointments. In the January example, testing them separately suggests that 3,488
+displaced arrivals could recover. Only **2,794** fit together. Inspect the shared dates, adjust
+the historical state cremation shares or leave some arrivals unassigned. The cemetery share is
+a scenario assumption. The reader shows a range whenever it cannot verify an exact maximum.
 
 Open **Winter lab** to test a widespread disruption on any day of 2025. Compare cold spells and
 snow depth, follow a population center to its next available destination and inspect the sites

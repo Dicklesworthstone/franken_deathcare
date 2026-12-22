@@ -21,7 +21,7 @@ import us_sites as site
 class GuideTests(unittest.TestCase):
     def test_preview_headers_and_destinations(self):
         self.assertEqual(previews.NAMES, ("preview", "trip", "loss", "journey", "closure", "radius", "impact",
-                                         "calendar", "slots"))
+                                         "calendar", "slots", "mix"))
         for wrong in (b"", b"not an image", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"):
             with self.assertRaises(ValueError):
                 previews.dimensions(wrong)
@@ -30,7 +30,7 @@ class GuideTests(unittest.TestCase):
 
     def test_all_examples_are_edition_bound(self):
         cases = guide._cases()
-        self.assertEqual(len(cases), 17)
+        self.assertEqual(len(cases), 18)
         self.assertEqual(sum("timing" not in view for *_, view in cases), 13)
         self.assertEqual(len({case[0] for case in cases}), len(cases))
         self.assertEqual(sum(view["roads"] is not None for *_, view in cases if "timing" not in view), 4)
@@ -64,19 +64,23 @@ class GuideTests(unittest.TestCase):
 
     def test_calendar_cases_and_refusals(self):
         views = [v for *_, v in guide._cases() if "timing" in v]
-        self.assertEqual([v["area"] for v in views], ["US", "FL", "US", "PA"])
+        self.assertEqual([v["area"] for v in views], ["US", "FL", "US", "PA", "US"])
         for v in views:
             x = v["timing"]
             self.assertEqual(list(x), ["arrival", "lag", "first_wait", "second_wait", "weekdays_only",
-                                       "site_window", "road_window", "roads", "intake"])
+                                       "site_window", "road_window", "roads", "intake"]+(["mix"] if v is views[4] else []))
             self.assertEqual(list(x["intake"]), ["days", "seed", "growth", "reserve", "national", "replays"])
             self.assertEqual(bool(v["roads"]), x["roads"])
         self.assertEqual(views[1]["timing"]["road_window"], ["2025-01-25"]*2)
         self.assertEqual(views[1]["timing"]["site_window"], ["2025-01-23"]*2)
         self.assertEqual(views[2]["timing"]["intake"]["replays"], 3)
-        self.assertTrue(views[-1]["timing"]["intake"]["national"])
+        self.assertTrue(views[3]["timing"]["intake"]["national"])
+        self.assertEqual(views[4]["timing"]["mix"], dict(cremation="ov_explicit", cemetery="ov_cemetery",
+                                                      shift=0, remainder=1000))
         d = "2025-01-23"
-        for settings in (dict(area="CA"), dict(intake=guide.Intake()), dict(replays=3),
+        for settings in (dict(area="CA"), dict(intake=guide.Intake()), dict(replays=3), dict(mix=guide.Mix()),
+                         dict(schedule=guide.Schedule(d), mix=guide.Mix(cremation="crematorium")),
+                         dict(schedule=guide.Schedule(d), mix={}),
                          dict(schedule=guide.Schedule(d, site_window=(d, d))),
                          dict(schedule=guide.Schedule(d, road_window=(d, d))),
                          dict(schedule=guide.Schedule("2025-12-26"), intake=guide.Intake(days=2)),
@@ -190,16 +194,30 @@ def _read_browser(folder, edition):
                     page.locator(selector, has_text=edition).wait_for()
                     yield key+" edition", edition in page.inner_text(selector), True
                     yield key+" return link", page.is_visible("#fieldGuide"), live
+                    # Both chapters must identify themselves on narrow screens.
+                    # Only the installed edition offers a route back to the guide.
+                    for width in (1051, 1050, 791, 790, 621, 620, 410, 390, 320, 375):
+                        page.set_viewport_size({"width": width, "height": 812})
+                        visible = page.locator(selector).evaluate("""node=>{
+                            const r=node.getBoundingClientRect();
+                            return r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth &&
+                                node.scrollWidth<=node.clientWidth+1;
+                        }""")
+                        yield f"{key} navigation at {width}", [
+                            page.is_visible(selector) and visible, page.is_visible("#fieldGuide")], [True, live]
                     if live:
-                        with ctx.expect_page() as returning:
-                            page.click("#fieldGuide")
-                        back = returning.value
-                        try:
-                            back.locator("#mode").wait_for()
-                            yield key+" round trip", back.inner_text("#mode"), "CURRENT"
-                            yield key+" chapter", urlsplit(back.url).fragment, "service-journeys" if key == "journeys" else ""
-                        finally:
-                            back.close()
+                        for width in (375, 1440):
+                            page.set_viewport_size({"width": width, "height": 960})
+                            with ctx.expect_page() as returning:
+                                page.click("#fieldGuide")
+                            back = returning.value
+                            try:
+                                back.locator("#mode").wait_for()
+                                yield f"{key} round trip at {width}", back.inner_text("#mode"), "CURRENT"
+                                yield f"{key} chapter at {width}", urlsplit(back.url).fragment, (
+                                    "service-journeys" if key == "journeys" else "")
+                            finally:
+                                back.close()
                 finally:
                     page.close()
             for key, title, _, _, view in guide._cases():
@@ -239,6 +257,17 @@ def _read_browser(folder, edition):
                         yield title+" awaiting replay", [
                             page.is_visible("#timeRun"), page.is_visible("#calendarResult"),
                             page.is_visible("#slotResult")], [True, False, False]
+                        if "mix" in timing:
+                            yield title+" service controls", [
+                                page.is_visible("#mixRun"), page.input_value("#mixOther"),
+                                page.input_value("#mixFile"), page.is_visible("#mixResult")], [True, "ov_cemetery", "", False]
+                            page.click("#mixRun")
+                            page.locator('#mixResult[data-run="1"], #mixStatus.tone').first.wait_for()
+                            yield title+" joint schedule", page.evaluate("""() => {
+                                const v=timingView.trial();
+                                return v && [v.verification, v.fixed.recovered, v.both.recovered, v.both.upper,
+                                  v.both.shared_dates, v.separate_overcount];
+                            }"""), ["winter", 639, 2794, 2794, 135, [694, 694]]
                     initial = {"120570140071": 8, "391650319073": 6, "09001035400": 20, "420034090013": 33,
                                "081230021051": 6, "120570141192": 6, "371190059261": 4, "420912010042": 84,
                                "480291619021": 2, "550939603003": 4}
@@ -259,7 +288,8 @@ def _read_browser(folder, edition):
                                  "how-do-the-service-dates-change-access": 88436462,
                                  "when-outages-fall-on-different-days": 54456,
                                  "who-can-fit-into-the-same-dates": 39857606,
-                                 "who-gets-the-available-room": 9879987}
+                                 "who-gets-the-available-room": 9879987,
+                                 "how-many-appointments-can-both-services-share": 39857606}
                     yield title+" map residents", page.inner_text("#mapKey strong"), f"{residents[key]:,} residents"
                     if key == "follow-the-same-residents-across-scenarios":
                         yield title+" exclusive sets", page.inner_text("#mapKey strong"), "5,309 residents"
@@ -299,7 +329,7 @@ def _national(folder, pin, log, chrome, capture=False):
             self.assertFalse(reader.resources)
             self.assertEqual(len(reader.ids), len(set(reader.ids)))
             self.assertEqual(reader.commands, guide.SOURCE.read_text().count("\n```sh\n"))
-            self.assertEqual(len(reader.studies), 17)
+            self.assertEqual(len(reader.studies), 18)
             self.assertEqual(reader.studies, {k: guide._case_link(v, version) for k, *_, v in guide._cases()})
             for url in reader.links:
                 if url.startswith("#"):

@@ -14,6 +14,7 @@ import us_weather as weather
 import us_journey_model as model
 import us_journey_trace as trace
 import us_journey_ways as ways
+import us_disposition as disposition
 from us_journey_model import FIRST, SECOND
 from us_roads import demo, graph, lab, net, paths, require, site
 
@@ -21,6 +22,8 @@ PAGE_LIMIT = 256 * 1024**2
 CAPTURE = "2ebe30c8902c2117a5796fdfdd146afe41e7250b57b90cfea3fdc405b1dd8e6b"
 TRACE_CAPTURE = "8341870cf13b11e318055dffaa7f8081d471bc730b05461d93d67e9041db4607"
 LAYERS = "3edcd310a6a531f4c39cf21c1038eaf596d86bf5a59bd368b9616160a6ba5a15"
+DISPOSITION = "6c440834c8e4f2bc150bf938dff4121ca4d6fe830349ab90c38efa7c4128ecaa"
+WINTER_ALLOCATION = "63650f52d880d23368bc0113efb7ec8ec0790efb2777cfefebe08453aacde075"
 TRACES = dict(schema=1, choice="Default BG journeys with greatest positive resident-metres saved per state "
               "by choosing minimum total instead of nearest feasible provider. Ties use ascending center ID.",
               geometry="Directed arcs verified before simplification. Backdrop is a sample of nearby roads.")
@@ -256,7 +259,7 @@ def _check_traces(result):
 
 
 CHAPTER_SCRIPTS = ("capacity", "compare", "graph", "counties", "footprint", "view", "impact", "impact_view",
-                   "timing", "slots", "timing_view")
+                   "timing", "slots", "joint", "mix", "mix_view", "timing_view")
 
 
 def _edition():
@@ -265,10 +268,35 @@ def _edition():
                   "us_network.html",
                   "us_access.html", "us_demography.html", "us_places.html", "us_weather.html",
                   "us_workforce.html", "us_paths.html", "us_roads.html")]
-    return site.digest(site.encoded([LAYERS, CAPTURE, TRACE_CAPTURE, trace.CAPTURE, ways.PIN, *templates]))[:20]
+    return site.digest(site.encoded([LAYERS, CAPTURE, TRACE_CAPTURE, trace.CAPTURE, ways.PIN,
+                                     DISPOSITION, WINTER_ALLOCATION, *templates]))[:20]
 
 
-def _page(payload, info, tables, shapes, directory, way_index, edition):
+def _winter_allocation(payload, tables, source):
+    """Generate just the two sets of paths and prices. The reader recomputes all outcomes."""
+    import us_journey_mix as mixed
+    from us_journey_slots import Intake
+    from us_journey_timing import Schedule
+
+    plan = Schedule("2025-01-21")
+    rule = model.Rule(day=plan.arrival)
+    mix = mixed.Mix()
+    study = _study(payload, tables, rule)
+    result = mixed.analyze(study, rule, net._unpack(payload["direct"][mix.cemetery]),
+                           plan, Intake(), mix, source)
+    require(all(result[k]["gap"] == 0 for k in ("fixed", "both")), "winter allocations not certified")
+    return mixed.allocation(result)
+
+
+def _check_mix(source, proof):
+    """Bind the two small additions separately from the immutable road projections."""
+    require(compare_digest(site.digest(site.encoded(source)), DISPOSITION) and
+            source == disposition.evidence(source["per_thousand"]), "wrong disposition evidence")
+    require(compare_digest(site.digest(site.encoded(proof)), WINTER_ALLOCATION), "wrong winter allocation")
+
+
+def _page(payload, info, tables, shapes, directory, way_index, edition, source, allocation):
+    _check_mix(source, allocation)
     require(compare_digest(site.digest(site.encoded(payload)), LAYERS), "journey layer drift")
     _manifest(info, CAPTURE, payload)
     _check_traces(shapes)
@@ -279,18 +307,22 @@ def _page(payload, info, tables, shapes, directory, way_index, edition):
         tag = f"/*__{name.upper()}__*/".encode("ascii")
         require(program.count(tag) == 1, "invalid journey script")
         program = program.replace(tag, (HERE/f"us_journey_{name}.js").read_bytes())
+    for tag, value in ((b"__DISPOSITION_PIN__", DISPOSITION), (b"__WINTER_PIN__", WINTER_ALLOCATION)):
+        require(program.count(tag) == 1, "missing service evidence pin")
+        program = program.replace(tag, value.encode("ascii"))
     chapter = dict(layers=payload, projection=info, shapes=shapes, tables=tables, road_detail=directory,
-                   way_index=way_index, edition=edition)
+                   way_index=way_index, edition=edition, disposition=source, winter_allocation=allocation)
     body = site.encoded(chapter).replace(b"<", b"\\u003c")
     page = program.replace(b"__DATA__", body)
     require(len(page) <= PAGE_LIMIT, "journey chapter exceeds reader limit")
     return page
 
 
-def _attach(data, directory, evidence, shapes, network):
+def _attach(data, directory, evidence, shapes, network, historical):
     payload = _layers(data)
     info, tables = _projection(*evidence, payload)
     _check_geometry(data, payload, tables, info["files"])
+    allocation = _winter_allocation(payload, tables, historical)
     packed = {name: _encode(table) for name, table in tables.items()}
     edition = _edition()
     source, pin = network
@@ -300,7 +332,7 @@ def _attach(data, directory, evidence, shapes, network):
         raw = ways.build(reader)
     way_index = dict(meta=ways.metadata(raw), data=ways.encode(raw))
     ways.decode(way_index["data"], way_index["meta"], ways.PIN, detail)
-    page = _page(payload, info, packed, _trace_data(*shapes), detail, way_index, edition)
+    page = _page(payload, info, packed, _trace_data(*shapes), detail, way_index, edition, historical, allocation)
     with (directory/trace.FILE).open("xb") as output:
         trace.verify(source/trace.FILE, detail, output)
     digest = site.write_new(directory/"journeys.html", page)
@@ -308,12 +340,14 @@ def _attach(data, directory, evidence, shapes, network):
     provenance["journeys"] = dict(edition=edition, html_sha256=digest, legs_sha256=CAPTURE,
                                   shapes_sha256=TRACE_CAPTURE, evidence_sha256=LAYERS, files=info["files"],
                                   detail_sha256=trace.CAPTURE, road_file_sha256=detail["sha256"],
-                                  way_index=way_index["meta"])
+                                  way_index=way_index["meta"], disposition=historical,
+                                  winter_allocation_sha256=WINTER_ALLOCATION)
     provenance["uses"]["journeys"] = ["routing", "sensitivity", "geometry", "rendering"]
 
 
 def build(root, mapping, places, directory, road, evidence, shapes, network):
     """Produce both chapters and the local detail file under a single atlas index."""
+    historical = disposition.read(root/disposition.FOLDER)
     for (folder, pin), expected in zip((road, evidence, shapes, network),
                                        (roads.CAPTURE, CAPTURE, TRACE_CAPTURE, trace.CAPTURE), strict=True):
         graph.osm._lane(folder)
@@ -323,7 +357,7 @@ def build(root, mapping, places, directory, road, evidence, shapes, network):
 
     def enrich(data):
         fragment = roads._attach(data, *road)
-        _attach(data, directory, evidence, shapes, network)
+        _attach(data, directory, evidence, shapes, network, historical)
         return fragment
 
     result = paths.build_layers(root, mapping, places, directory, enrich)
@@ -347,6 +381,9 @@ def _read_all(directory, pin):
     page = site.checked(directory/"journeys.html", meta["html_sha256"], PAGE_LIMIT)
     body = page.split(b'id="journeyData" type="application/json">', 1)[1].split(b"</script>", 1)[0]
     chapter = site.decode(body)
+    _check_mix(chapter.get("disposition"), chapter.get("winter_allocation"))
+    require(site.encoded(meta.get("disposition")) == site.encoded(chapter["disposition"]) and
+            meta.get("winter_allocation_sha256") == WINTER_ALLOCATION, "mixed journey index mismatch")
     info, payload = chapter["projection"], chapter["layers"]
     require(chapter["edition"] == meta["edition"] and info["files"] == meta["files"] and
             compare_digest(site.digest(site.encoded(payload)), LAYERS), "journey evidence mismatch")
@@ -424,6 +461,15 @@ def _timing_options(cmd, slots):
         cmd.add_argument("--origin", help="inspect actual appointment dates at one center in scope")
 
 
+def _mix_settings(args, rule):
+    import us_journey_mix as mix
+    if rule.end in mix.INVENTORIES[mix.CREMATION]:
+        cremation, cemetery = rule.end, args.other_end or "ov_cemetery"
+    else:
+        cremation, cemetery = args.other_end or "ov_explicit", rule.end
+    return mix.Mix(cremation, cemetery, args.shift, args.remainder)
+
+
 def _appointment_inputs(args, rule):
     """Reject bad calendar settings before reading the two large offline chapters."""
     import us_journey_timing as timing
@@ -432,15 +478,26 @@ def _appointment_inputs(args, rule):
                            tuple(args.road_window) if args.road_window else None, args.weekdays_only)
     plan.validate(rule, bool(args.avoid_way))
     intake = None
-    if args.command == "slots":
+    if args.command in ("slots", "mix"):
         import us_journey_slots as slots
         intake = slots.Intake(args.days, args.seed, args.growth, args.reserve, args.national)
         intake.validate(plan, rule, args.replays)
     return plan, intake
 
 
-def _timing(args, rule, study, detail, lookup, plan, intake):
+def _timing(args, rule, study, detail, lookup, plan, intake, *, mixed=None):
     import us_journey_timing as timing
+    if mixed is not None:
+        import us_journey_mix as mix
+
+        def run(closures):
+            settings, direct, source = mixed
+            return mix.analyze(study, rule, direct, plan, intake, settings, source, args.replays,
+                               closures=closures, optimize=not args.screen_only)
+        if args.avoid_way:
+            with trace.open_graph(args.directory/trace.FILE, detail) as reader:
+                return run(ways.Closures(reader, lookup, args.avoid_way, max(rule.limits[:2])))
+        return run(None)
     if args.avoid_way:
         with trace.open_graph(args.directory/trace.FILE, detail) as reader:
             cut = ways.Closures(reader, lookup, args.avoid_way, max(rule.limits[:2]))
@@ -455,7 +512,7 @@ def _timing(args, rule, study, detail, lookup, plan, intake):
 
 def _rule(args):
     settings = vars(args)
-    if args.command in ("timing", "slots"):
+    if args.command in ("timing", "slots", "mix"):
         day = args.arrival if args.snow_mm or args.cold_days else None
     else:
         day = weather.DATES[0] if args.command == "calendar" else args.day
@@ -484,18 +541,25 @@ def _main():
                        ("capacity", "bound recovery under hypothetical growth limits at both stops"),
                        ("timing", "compare appointment dates and waiting allowances across 2025"),
                        ("slots", "test overlapping synthetic arrivals against daily room at both stops"),
+                       ("mix", "compete for shared funeral room across cremation and cemetery journeys"),
                        ("calendar", "replay the same disruption screen on every day of 2025")):
         cmd = commands.add_parser(name, help=text)
         cmd.add_argument("directory", type=Path)
         cmd.add_argument("pin", help="SHA-256 of index.json from the field guide")
         if name != "verify":
-            _scope(cmd, yearly=name in ("calendar", "timing", "slots"), capacity=name == "capacity")
-        if name in ("timing", "slots"):
-            _timing_options(cmd, name == "slots")
+            _scope(cmd, yearly=name in ("calendar", "timing", "slots", "mix"), capacity=name == "capacity")
+        if name in ("timing", "slots", "mix"):
+            _timing_options(cmd, name != "timing")
+        if name == "mix":
+            cmd.add_argument("--other-end", choices=paths.ENDS, help="inventory for the other service type")
+            cmd.add_argument("--shift", type=int, default=0, help="add to each historical rate per 1,000, -1000 to 1000")
+            cmd.add_argument("--remainder", type=int, default=1000,
+                             help="out of 1,000 remaining arrivals how many take a cemetery journey, 0 to 1000")
+            cmd.add_argument("--screen-only", action="store_true", help="bound recovery without joint optimization")
         if name == "compare":
             cmd.add_argument("--reference", default="{}", metavar="JSON",
                              help="changes to default reference rule. Shares current area and level")
-        if name in ("impact", "capacity", "timing", "slots"):
+        if name in ("impact", "capacity", "timing", "slots", "mix"):
             cmd.add_argument("--avoid-way", action="append", type=int, required=name == "impact",
                              help="exclude this complete mapped OSM way on both legs, repeat for a joint loss")
         if name == "trace":
@@ -518,9 +582,11 @@ def _main():
                            evidence(args.network, "journey-network-261219", trace.CAPTURE))
         else:
             rule = _rule(args) if args.command != "verify" else None
-            if args.command in ("timing", "slots"):
+            if args.command in ("timing", "slots", "mix"):
                 try:
                     appointments = _appointment_inputs(args, rule)
+                    if args.command == "mix":
+                        mix = _mix_settings(args, rule)
                 except ValueError as exc:
                     parser.error(str(exc))
             if args.command == "compare":
@@ -537,6 +603,10 @@ def _main():
                 study = _study(payload, tables, rule)
                 if args.command == "analyze":
                     result = model.analyze(study, rule, args.origin)
+                elif args.command == "mix":
+                    other = mix.cemetery if rule.end == mix.cremation else mix.cremation
+                    result = _timing(args, rule, study, detail, lookup, *appointments,
+                                     mixed=(mix, net._unpack(payload["direct"][other]), meta["disposition"]))
                 elif args.command in ("timing", "slots"):
                     result = _timing(args, rule, study, detail, lookup, *appointments)
                 elif args.command == "county-loss":

@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import us_atlas_previews as previews
 import us_journeys as journeys
+from us_journey_mix import Mix
 from us_journey_slots import Intake
 from us_journey_timing import Schedule
 from us_sites import STATES, checked, decode, digest, encoded, require, write_new
@@ -42,7 +43,7 @@ def _rule(*, entry="nearest", cap=1000, county=None, radius=None, day=None, remo
 
 
 def _view(code, measure, *, rule=None, reference=None, reach=None, ways=(), room=None,
-          area="US", schedule=None, intake=None, replays=1):
+          area="US", schedule=None, intake=None, replays=1, mix=None):
     level = "TR" if len(code) == 11 else "BG"
     require(len(code) in (11, 12) and code.isascii() and code.isdigit()
             and (measure == "radiusExtra") == (reach is not None), "invalid example center or radius")
@@ -60,7 +61,7 @@ def _view(code, measure, *, rule=None, reference=None, reach=None, ways=(), room
     view = dict(v=3, roads=roads, room=room, area=area, level=level, year=2025, origin=code, measure=measure,
                 reach=reach, rule=_rule() if rule is None else rule, reference=reference)
     if schedule is None:
-        require(intake is None and replays == 1, "dated trial needs a schedule")
+        require(intake is None and replays == 1 and mix is None, "dated trial needs a schedule")
         return view
     settings = dict(view["rule"])
     settings["remove"] = tuple(settings.get("remove", ()))
@@ -73,6 +74,10 @@ def _view(code, measure, *, rule=None, reference=None, reach=None, ways=(), room
                           site_window=list(schedule.site_window) if schedule.site_window else None,
                           road_window=list(schedule.road_window) if schedule.road_window else None,
                           roads=bool(roads), intake=dict(**vars(trial), replays=replays))
+    if mix is not None:
+        require(isinstance(mix, Mix) and applied.end in (mix.cremation, mix.cemetery),
+                "mixed study needs both compatible inventories")
+        view["timing"]["mix"] = vars(mix).copy()
     return view
 
 
@@ -135,6 +140,10 @@ def _cases():
          "Test daily slots with the entire US competing. Switch to the selected area and run the trial again.",
          _view("420912010042", "covered", area="PA", rule=_rule(day="2025-01-21"),
                schedule=Schedule("2025-01-21"), intake=Intake(national=True))),
+        ("how-many-appointments-can-both-services-share", "Two services in the January cold spell",
+         "694 fewer recover together",
+         "Select Test both services. Inspect a shared funeral date, then vary the share assigned to cemeteries.",
+         _view("420912010042", "lost", rule=_rule(day="2025-01-21"), schedule=Schedule("2025-01-21"), mix=Mix())),
     ]
 
 

@@ -31,6 +31,9 @@ const savedView=(()=>{
     if(timing)$("savedSummary").textContent+=" · Arrival "+timing.arrival+" · "+timing.lag+
       " days between stops · waits "+timing.first_wait+" and "+timing.second_wait+" · "+
       timing.intake.days+" intake days from seed "+timing.intake.seed+(timing.roads?" · road test required":" · original roads");
+    if(timing?.mix)$("savedSummary").textContent+=" · Shared funeral appointments · "+timing.mix.cremation+
+      " and "+timing.mix.cemetery+" · shift "+timing.mix.shift+"/1,000 · cemetery "+timing.mix.remainder+
+      "/1,000 remaining. Attach any local allocation report again.";
     $("savedReference").textContent=obj.reference?"Reference · "+$("referenceText").textContent:"";
     $("savedLink").hidden=!fits;
     $("savedLimit").hidden=fits;

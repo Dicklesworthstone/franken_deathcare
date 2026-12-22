@@ -370,7 +370,24 @@ footer p+p{margin-top:8px}
 #timingPanel label[for=timeRange]{display:block}
 .timeInset{padding:14px 16px;border-radius:9px;background:#f3f7f1;margin:12px 0;overflow-wrap:anywhere}
 #timingPanel .tone{font-weight:625}
-#timeStatus:empty,#slotStatus:empty{display:none}
+#timeStatus:empty,#slotStatus:empty,#mixStatus:empty{display:none}
+#mixStudy,#mixResult{border-top:1px solid #bdd0c9;padding-top:15px;margin-top:16px}
+#mixStudy .timeFields{grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr))}
+#mixStudy .fill{min-width:0;overflow-wrap:anywhere}
+#mixStudy input[type=file]{font-size:.84rem;width:100%}
+#mixFileHelp{margin:8px 0}
+#mixResult .value{overflow-wrap:anywhere}
+#mixBreakdown{align-items:stretch;margin-bottom:16px}
+#mixResult .mixRule{border-radius:9px;background:#edf4ef;padding:10px 16px}
+#mixResult .mixRule .row{justify-content:space-between;align-items:baseline}
+#mixResult .mixRule b{color:var(--navy);font-size:1.05rem;font-variant-numeric:tabular-nums}
+#mixResult .mixBar{display:flex;background:#e3e9e7;height:16px;border-radius:4px;overflow:hidden;margin:5px 0}
+#mixResult .mixBar i{box-shadow:inset -1px 0 #ffffff8c}
+#mixResult .legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0}
+#mixResult .table td:not(:first-child){white-space:nowrap}
+#mixResult #mixShared td:nth-child(2){white-space:normal;min-width:125px}
+#mixResult details{margin-top:12px}
+#mixStates tr.picked{font-weight:680}
 .timeSplit{margin-top:15px;gap:18px}
 #timingPanel .timeSplit>section{min-width:0}
 #timingPanel .line{grid-template-columns:minmax(0,1.6fr) 1fr minmax(78px,.8fr)}
@@ -497,6 +514,7 @@ footer p+p{margin-top:8px}
 <div class="pad">
 <div class="row"><h2 class="fill">Two appointments, one journey</h2>
 <button id="timingExample">Try the January cold spell</button>
+<button id="mixExample">Try competing services</button>
 <button id="timingReset">Reset dates &amp; slots</button></div>
 <p id="timingRule" class="sub wrap"></p>
 <p class="timeNote">Use the applied map rules. Weather follows each stop’s service date. Arrival, waiting, weekday limits and outages are assumptions. The records do not establish operating hours, closures or bookings.</p>
@@ -570,6 +588,36 @@ footer p+p{margin-top:8px}
 <p>Book the preferred intact pair on arrival and after the planned gap. Keep it if both stops still work, even with a detour. For a displaced arrival, search every feasible pair of listings and dates. A first stop on a given date can serve several arrival cohorts. All must face the same onward choices, so the combined mileage limit must cover the sum of both leg limits.</p>
 <p>At each listing, round annual intact load times growth down to a whole count. Spread it over the calendar, advancing 64 dates with wraparound from a listing-specific start. Add released slots and the fixed daily extra. Appointments still need an eligible listing and road on the service day. Room never carries forward. The trial omits staffing, travel time and storage.</p>
 <p>Maximize the number of complete journeys. A matching upper bound checks each maximum. Distances and waits may differ between equally good allocations. Seeds show sensitivity to simulated dates. These are research scenarios, with no individual cases or observed daily capacity.</p>
+</details></section>
+<section id="mixStudy">
+<div class="kicker">Cremation &amp; cemetery · shared appointments</div>
+<h2>What happens when both services need the same first stop?</h2>
+<p>Keep the dates, intake and room above. Split one stream of synthetic arrivals between two services.
+Both use the same funeral listings. Each arrival keeps its service even when a different destination has room.</p>
+<form id="mixForm">
+<div class="timeFields">
+<label>Pair the map with<select id="mixOther" required></select></label>
+<label>Shift cremation per 1,000<input id="mixShift" type="number" min="-1000" max="1000" value="0" required></label>
+<label>Cemetery per 1,000 remaining<input id="mixRemainder" type="number" min="0" max="1000" value="1000" required></label>
+</div>
+<p class="sub" id="mixInputs"></p>
+<details id="mixFileHelp"><summary>Check a local allocation from the mix command</summary>
+<p>Optional. Choose a JSON report for this edition, experiment and first seed. The reader checks each proposed journey and the upper bound against local roads, dates and room. Saved views omit the file and all results.</p>
+<div class="row"><label class="fill">Local mix report · up to 16 MiB<input type="file" id="mixFile" accept=".json,application/json"></label>
+<button type="button" id="mixForget">Clear file</button></div></details>
+<div class="row"><button id="mixRun" type="submit" class="primary">Test both services</button>
+<button id="mixSave" type="button">Save view</button><button id="mixCancel" type="button" hidden>Cancel</button></div>
+</form>
+<p role="status" id="mixStatus"></p>
+<section id="mixResult" hidden></section>
+<details><summary>Where the mix comes from and how to read the bounds</summary>
+<p id="mixSource"></p>
+<p>Apply the shift to the historical share and clip at 0 or 1,000. The cemetery share is an assumption about the remainder. Keep the rest unassigned. An unassigned arrival uses no appointment and stays in the total. No individual preference is inferred.</p>
+<p>Use the same annual county resident estimates and seeded arrival dates as the daily trial. Round cumulative shares with one random offset per county. Shuffle the service labels before distributing them to centers. A different map scale can change routes while keeping county counts and dates.</p>
+<p>Reserve all intact US work first. Calculate growth once on the combined annual load at each funeral listing. Add the daily extra once there. A disrupted booking in the pool releases its two slots. Compare fixed dates with waiting at either stop, always using the actual service date for closures.</p>
+<p>Split scarce room according to nearby demand, giving less weight to groups with more choices. Match whole journeys within each service. Keep the fixed schedule if it fits more. The two deliberately permissive comparisons can each overstate recovery. Neither is used to assign a journey.</p>
+<p>The winter example also includes candidate schedules and weights for all possible paths. The reader verifies that every permitted journey consumes at least one unit of weight. Applying these weights to available room and demand bounds the total from above. Only a matching feasible count establishes a maximum.</p>
+<p>These estimates describe hypothetical journeys. They do not establish actual burial rates, openings, throughput, staffing, referrals, market share or operating advice. No real appointments are created.</p>
 </details></section>
 </div>
 </details>
@@ -830,6 +878,7 @@ async function load(){
   const doc=JSON.parse($("journeyData").textContent);
   $("journeyData").textContent="";
   L=doc.layers;edition=doc.edition;
+  L.disposition=doc.disposition;L.winter=doc.winter_allocation;
   const query=new URLSearchParams(location.hash.slice(1));
   check(!query.has("edition")||query.get("edition")===edition,"The atlas chapters are from different editions");
   $("back").href="index.html#edition="+edition;
@@ -1866,6 +1915,9 @@ const measures={...baseMeasures,...comparison.measures};
 /*__CAPACITY__*/
 /*__TIMING__*/
 /*__SLOTS__*/
+/*__JOINT__*/
+/*__MIX__*/
+/*__MIX_VIEW__*/
 /*__TIMING_VIEW__*/
 function clearAllocation(){
   $("capacityResults").replaceChildren();$("capacityResults").dataset.recovered="";

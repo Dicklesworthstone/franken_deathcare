@@ -61,8 +61,8 @@ def _mix(value):
     return x ^ (x >> 16)
 
 
-def _draws(study, year, seed, start, count):
-    """Return each center's annual count and sampled arrivals during the intake window."""
+def _allocations(study, year, seed):
+    """Give each center a half-open range in its county's shared annual stream."""
     residents = Counter()
     for code, n, _, _ in study.points:
         residents[study.bridge.get(code, code[:5])] += n
@@ -78,14 +78,19 @@ def _draws(study, year, seed, start, count):
         units, remainder[county] = divmod(n*annual[county]+remainder[county], residents[county])
         begin = assigned[county]
         assigned[county] += units
+        yield i, county, bases[county], begin, begin+units
+    require(dict(assigned) == annual, "synthetic annual totals differ from county estimates")
+
+
+def _draws(study, year, seed, start, count):
+    """Return each center's annual count and sampled arrivals during the intake window."""
+    for i, county, base, begin, end in _allocations(study, year, seed):
         daily = {}
-        base = bases[county]
-        for k in range(begin, begin+units):
+        for k in range(begin, end):
             d = (_mix(base+k)*DAYS) >> 32
             if start <= d < start+count:
                 daily[d] = daily.get(d, 0)+1
-        yield i, county, units, daily
-    require(dict(assigned) == annual, "synthetic annual totals differ from county estimates")
+        yield i, county, end-begin, daily
 
 
 def _incumbent(entries, options, total):
@@ -114,7 +119,7 @@ class Bookings:
     totals: dict
 
 
-def _book(ctx, intake):
+def _book(ctx, intake, *, draws=None):
     """Only a failed appointment releases its two linked bookings. Keep detoured but feasible pairs."""
     plan, rule, study = ctx.schedule, ctx.rule, ctx.study
     intake.validate(plan, rule, 1)
@@ -126,7 +131,9 @@ def _book(ctx, intake):
     total = dict(annual_us=0, annual_covered_us=0, annual_area=0, annual_covered_area=0, pool=_counts(), area=_counts())
     # Validate scope even for a county with an annual count of zero.
     require(next(study.scope(rule), None) is not None, "unknown intake area")
-    for i, county, units, daily in _draws(study, rule.year, intake.seed, plan.start, intake.days):
+    if draws is None:
+        draws = _draws(study, rule.year, intake.seed, plan.start, intake.days)
+    for i, county, units, daily in draws:
         if not units:
             continue
         state = site.STATES[study.points[i][0][:2]]
@@ -139,7 +146,9 @@ def _book(ctx, intake):
                 row = dates[d-plan.start]
                 row["pool"]["arrivals"] += n
                 row["area"]["arrivals"] += n*inside
-        entries = ctx.original(i, state)
+        # Only displaced arrivals need the complete list again. With nearest-first
+        # selection most incumbent searches stop after a handful of choices.
+        entries = timing.model._entries(study, rule, ctx.selected, i, state, rule.limits[0])
         base = _incumbent(entries, ctx.options, rule.priority == "total")
         if base is None:
             continue
@@ -152,6 +161,7 @@ def _book(ctx, intake):
             continue
         index = study.entry(i, rule)[0]
         incoming = ctx.incoming.get(index)
+        alternatives = None
         detour1 = incoming is not None and not any(k == h for k, _ in incoming)
         detour2 = h in ctx.outgoing and not any(k == j for k, _ in ctx.outgoing[h])
         for d, n in daily.items():
@@ -166,7 +176,9 @@ def _book(ctx, intake):
             row["area"]["displaced"] += n*inside
             released[HOME][h, d] += n
             released[END][j, e] += n
-            displaced.append((d, n, inside, entries, incoming))
+            if alternatives is None:
+                alternatives = ctx.original(i, state)
+            displaced.append((d, n, inside, alternatives, incoming))
     for row in dates:
         for label in ("pool", "area"):
             for key, n in row[label].items():

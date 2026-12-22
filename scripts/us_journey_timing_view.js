@@ -2,6 +2,7 @@
 // availability, a graph handle or a claim that real services were offered.
 const timingView=(()=>{
   let token=0,active=false,calendar=null,allocation=null,inspect=null,running="",position;
+  let mixed=false,trial=null;
   const names={first_only:"First wait alone",second_only:"Second wait alone",either_alone:"Either wait suffices",
     both_required:"Both waits required",lost:"Still out of reach",scheduled_lost:"Scheduled loss",
     lost_open:"Keep unknowns",lost_known:"Withhold unknowns",unknown_sensitive:"Missing data matter",
@@ -18,7 +19,7 @@ const timingView=(()=>{
   }
   function lock(part){
     running=part;
-    for(const key of ["time","slot"]){
+    for(const key of ["time","slot","mix"]){
       $(key+"Run").disabled=!!part;
       $(key+"Cancel").hidden=part!==key;
     }
@@ -27,8 +28,9 @@ const timingView=(()=>{
   function clear(onlySlots=false){
     if(onlySlots&&running==="time")onlySlots=false;
     token++;lock("");
-    message("slot");
-    allocation=null;
+    message("slot");message("mix");
+    allocation=trial=null;
+    $("mixResult").hidden=true;$("mixResult").replaceChildren();
     $("slotResult").hidden=true;$("slotResult").replaceChildren();
     if(onlySlots){
       const v=calendar?.result.selected;
@@ -42,7 +44,7 @@ const timingView=(()=>{
     for(const id of ["timeCenter","timeCounties","timeCards","timeDelays","waitReasons","annualDetails"])$(id).replaceChildren();
   }
   function reset(){
-    clear();active=false;
+    clear();active=mixed=false;mixView.reset();
     $("timingForm").reset();$("intakeForm").reset();
     $("timingPanel").open=false;$("timeMore").open=false;$("timeSearch").value="";
     if(world)describe();
@@ -61,7 +63,8 @@ const timingView=(()=>{
       "Check the intake and seed range. The last seed must fit in 32 bits.");
     return {arrival:x.arrival,lag:x.lag,first_wait:x.first_wait,second_wait:x.second_wait,weekdays_only:x.weekdays_only,
       site_window:x.site_window,road_window:x.road_window,roads:x.roads,
-      intake:{days:z.days,seed:z.seed,growth:z.growth,reserve:z.reserve,national:z.national,replays:z.replays}};
+      intake:{days:z.days,seed:z.seed,growth:z.growth,reserve:z.reserve,national:z.national,replays:z.replays},
+      ...(x.mix===undefined?{}:{mix:mixView.canonical(x.mix,r)})};
   }
   function span(key){
     if($(key+"Dates").hidden||$(key+"Span").value==="all")return null;
@@ -73,6 +76,7 @@ const timingView=(()=>{
       road_window:span("road"),roads:$("timingRoads").value==="closed",
       intake:{days:+$("intakeDays").value,seed:+$("slotSeed").value,growth:+$("slotGrowth").value,
         reserve:+$("slotReserve").value,national:$("slotPool").value==="national",replays:+$("slotRuns").value}};
+    if(mixed)input.mix=mixView.read(world.r);
     return canonical(input,world.r,roadTest.snapshot());
   }
   function snapshot(){
@@ -83,6 +87,7 @@ const timingView=(()=>{
         if($("timingForm").reportValidity())$("intakeForm").reportValidity();
         return undefined;
       }
+      if(mixed&&!$("mixForm").reportValidity())return undefined;
       return read();
     }catch(e){
       $("timingPanel").open=true;
@@ -100,13 +105,17 @@ const timingView=(()=>{
       $(key+"Span").value=pair?"some":"all";
       if(pair){$(key+"Start").value=pair[0];$(key+"Stop").value=pair[1]}
     }
+    mixed=!!x.mix;
+    if(mixed)mixView.describe(world.r,x.mix);
     $("timingPanel").open=true;describe();
     check(JSON.stringify(read())===JSON.stringify(x),"Invalid saved calendar settings.");
     message("time",x.roads?"Reconnect roads.fdc and test the saved ways before replaying.":"Saved dates restored. Replay to calculate results.");
+    if(mixed)message("mix","Saved service assumptions restored. Rerun both services to calculate recovery.");
   }
   function describe(){
     if(!world)return;
     const r=world.r,roads=$("timingRoads").value==="closed",source=roadTest.snapshot();
+    mixView.describe(r);
     $("siteDates").hidden=!hasSites(r);
     $("roadDates").hidden=!roads;
     $("timeToRoads").hidden=!roads;
@@ -417,8 +426,10 @@ const timingView=(()=>{
   }
   async function test(part){
     if(!ready()){message(part,"Apply the journey settings before running this test.",true);return}
-    if(!$("timingForm").reportValidity()||part==="slot"&&!$("intakeForm").reportValidity())return;
-    const slots=part==="slot",w=world;
+    if(!$("timingForm").reportValidity()||part!=="time"&&!$("intakeForm").reportValidity()||
+        part==="mix"&&!$("mixForm").reportValidity())return;
+    const slots=part!=="time",w=world;
+    mixed=part==="mix";
     active=true;
     clear(slots);
     const attempt=token;
@@ -430,7 +441,10 @@ const timingView=(()=>{
       check(!input.roads||patch,"Reconnect roads.fdc and run Test roads for these exclusions first.");
       await tick("Checking service dates…");
       const c=appointments.prepare(w,input,patch);
-      if(slots){
+      if(mixed){
+        const output=await serviceMix.analyze(c,patch,$("mixFile").files[0],tick,valid);
+        valid();mixView.summary(output,input,grid);trial=output;
+      }else if(slots){
         const output=await dailyRoom.analyze(c,input.intake,input.intake.replays,tick);
         valid();slotsSummary(output,input);allocation=output;
       }else{
@@ -441,7 +455,7 @@ const timingView=(()=>{
         annual();select(c.start,false);
       }
       message(part);
-      const panel=$(slots?"slotResult":"calendarResult");
+      const panel=$(slots?part+"Result":"calendarResult");
       panel.dataset.run=String(1+Number(panel.dataset.run||0));
       panel.scrollIntoView({block:"nearest"});
     }catch(e){
@@ -449,26 +463,29 @@ const timingView=(()=>{
       clear(slots);message(part,e.message,true);
     }finally{if(token===attempt)lock("")}
   }
-  async function example(){
+  async function example(isMix=false){
     if(!ready())return;
-    defaults();$("day").value="2025-01-23";$("trigger").value="TMAX-3";expand("shock",true);
-    await run({prefer:"550939603003"});
+    defaults();$("day").value=isMix?"2025-01-21":"2025-01-23";$("trigger").value="TMAX-3";expand("shock",true);
+    if(isMix)$("arrival").value=$("day").value;
+    await run({prefer:isMix?"420912010042":"550939603003"});
     if(!ready()||$("app").hidden)return;
-    $("timingPanel").open=true;describe();await test("time");
+    $("timingPanel").open=true;describe();await test(isMix?"mix":"time");
   }
   function init(){
     $("timingPanel").ontoggle=()=>{if($("timingPanel").open){describe();paint()}};
     $("timeMore").ontoggle=()=>{if($("timeMore").open)counties()};
     $("timeSearch").oninput=counties;
-    $("timingExample").onclick=example;
+    $("timingExample").onclick=()=>example();
+    $("mixExample").onclick=()=>example(true);
+    $("mixForget").onclick=()=>{$("mixFile").value="";$("mixForm").dispatchEvent(new Event("input"))};
     $("timingReset").onclick=()=>{savedView.clear();reset();$("timingPanel").open=true};
     $("timeToRoads").onclick=()=>{$("impactPanel").open=true;$("impactPanel").scrollIntoView({block:"start"})};
-    for(const [id,key] of [["timingForm","time"],["intakeForm","slot"]]){
+    for(const [id,key] of [["timingForm","time"],["intakeForm","slot"],["mixForm","mix"]]){
       const form=$(id);
       form.onsubmit=e=>{e.preventDefault();test(key)};
-      form.oninput=()=>{active=true;savedView.clear();clear(key==="slot");describe()};
-      $(key+"Cancel").onclick=()=>{clear(key==="slot");message(key,"Canceled. No result was retained for this run.")};
-      $(key+"Save").onclick=()=>{active=true;savedView.present()};
+      form.oninput=()=>{active=true;if(key==="mix")mixed=true;savedView.clear();clear(key!=="time");describe()};
+      $(key+"Cancel").onclick=()=>{clear(key!=="time");message(key,"Canceled. No result was retained for this run.")};
+      $(key+"Save").onclick=()=>{active=true;mixed=key==="mix";savedView.present()};
     }
     $("timeRange").oninput=e=>select(+e.target.value);
     $("timeChart").onclick=e=>{
@@ -481,5 +498,5 @@ const timingView=(()=>{
     $("peakFlexible").onclick=()=>select(dayOf(calendar.result.peak.lost));
   }
   return {init,describe,clear,reset,canonical,snapshot,restore,center,paint,
-    report:()=>calendar?.result,detail:()=>inspect,allocation:()=>allocation};
+    report:()=>calendar?.result,detail:()=>inspect,allocation:()=>allocation,trial:()=>trial};
 })();
