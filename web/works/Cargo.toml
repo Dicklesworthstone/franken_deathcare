@@ -1,0 +1,39 @@
+# The machines and trees of the website's 3D scenes, stepped by FrankenSim.
+#
+# Its own workspace, apart from web/wasm, because FrankenSim brings asupersync and a few external
+# crates with it. FrankenSim is an export of a pinned commit beside this repository; tools/engine.py
+# names the commit and makes the export.
+[workspace]
+resolver = "2"
+
+[package]
+name = "works"
+description = "Real gear teeth, hoists, brakes, a van and trees in the wind, for the website's 3D scenes."
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+engine = { path = "../../../franken_deathcare_web_engine/frankensim" }
+
+[lints.rust]
+# deny, not forbid: src/lib.rs has to allow `#[unsafe(no_mangle)]` on its exports.
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

@@ -13,6 +13,7 @@
     "share": "bun src/share.ts",
     "stills": "bun src/stills.ts",
     "wasm": "bun src/wasm.ts",
+    "works": "bun src/works.ts",
     "test": "tsc && bun test src",
     "deploy": "bun run build && wrangler deploy"
   },
