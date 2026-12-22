@@ -1,15 +1,17 @@
 /**
- * Photographs the miniature (src/scene/town.ts) for the poster and the chapter openings, and draws the county lights and the national twin.
+ * Photographs the town (src/scene/town.ts) for the poster and the chapter openings and the machines (src/scene/bench.ts) for
+ * their figures, and draws the county lights and the national twin.
  * src/share.ts uses the same studio for the share images.
  *
  *   CHROME=/path/to/chrome bun src/stills.ts [name…]
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { geoAlbersUsa } from "d3-geo";
 import { chromium } from "playwright-core";
 import type { Event } from "./model/twin";
 import { packed, storm, twinFile } from "./nation";
+import type { BenchId } from "./scene/bench";
 import type { Live, LookId } from "./scene/town";
 
 const root = resolve(import.meta.dir, "..");
@@ -20,22 +22,26 @@ export interface Still {
   /** Pixels per CSS pixel. */
   ratio?: number;
   live?: Partial<Live>;
-  bloom?: number;
+  /** Seconds since the van in the picture set off for home from the nursing home. */
+  driven?: number;
   exposure?: number;
   /** Overrides the look's own framing. */
   shift?: [number, number];
   fov?: number;
 }
-const night: Live = { bays: 14, occupied: 11, vans: [{ place: "nursing", along: 0.42, back: true }, null], waiting: [] };
+const night: Live = { bays: 3, occupied: 2, vans: [null, null], waiting: [], minutes: 95 };
 const wide: [number, number] = [1600, 900];
+/** The machines at work, for the chapters they belong to: the door on its way up, a tray going in, a burial. */
+export const working: Record<string, MachineShot> = {
+  boundary: { id: "hoist", size: wide, set: [["sign", 1], ["want", 1]], seconds: 11 },
+  custody: { id: "lift", size: wide, set: [["stow", 5]], seconds: 17 },
+  money: { id: "lowering", size: wide, set: [["hold", 0]], seconds: 1.2 },
+};
 export const stills: Record<string, Still> = {
   hero: { look: "hero", size: [1920, 1080] },
   "hero-tall": { look: "heroTall", size: [900, 900] },
   company: { look: "company", size: wide },
-  boundary: { look: "door", size: wide },
-  custody: { look: "cooler", size: wide },
-  evidence: { look: "street", size: wide },
-  money: { look: "cemetery", size: wide },
+  evidence: { look: "street", size: wide, driven: 11.6 },
   agents: { look: "office", size: wide },
   inside: { look: "plan", size: wide },
 };
@@ -71,6 +77,8 @@ async function countyLights() {
 
 /** Runs in the browser. */
 const entry = `import { createTown, looks } from ${JSON.stringify(join(root, "src/scene/town.ts"))};
+import { createBench } from ${JSON.stringify(join(root, "src/scene/bench.ts"))};
+import { Works } from ${JSON.stringify(join(root, "src/scene/works.ts"))};
 import { countyLight, lightMap } from ${JSON.stringify(join(root, "src/figures/_glow.ts"))};
 import { Nation } from ${JSON.stringify(join(root, "src/figures/_nation.ts"))};
 import { Twin } from ${JSON.stringify(join(root, "src/model/twin.ts"))};
@@ -102,18 +110,40 @@ window.country = ({ size: [w, h], box, event, extra, ground, type }) => {
   g.drawImage(c, 0, 0, w, h);
   return under.toDataURL(type ?? "image/webp", 0.86);
 };
-window.shoot = (o) => {
+let works;
+window.engine = async (base64) => {
+  works = new Works(await WebAssembly.compile(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))));
+};
+const paper = () => {
   const canvas = document.createElement("canvas");
   document.body.replaceChildren(canvas);
-  const town = createTown(canvas, { bloom: true, shadows: true, samples: 8 });
-  town.look({ ...looks[o.look], ...(o.shift ? { shift: o.shift } : {}), ...(o.fov ? { fov: o.fov } : {}) });
+  return canvas;
+};
+window.shoot = async (o) => {
+  const canvas = paper();
+  const look = { ...looks[o.look], ...(o.shift ? { shift: o.shift } : {}), ...(o.fov ? { fov: o.fov } : {}) };
+  const town = createTown(canvas, { bloom: true, shadows: true, samples: 8, works, look, aspect: o.size[0] / o.size[1] });
   town.size(o.size[0], o.size[1], o.ratio ?? 1);
   if (o.exposure) town.exposure(o.exposure);
-  if (o.bloom) town.bloomBy(o.bloom);
+  if (o.driven) o.live.vans = [{ place: "nursing", along: town.drive(0, "nursing", true, 0, o.driven), back: true }, null];
+  await town.ready();
   town.show(o.live, 0);
   town.render();
   const url = canvas.toDataURL(o.type ?? "image/webp", 0.88);
   town.dispose();
+  return url;
+};
+window.bench = (o) => {
+  const canvas = paper();
+  const b = createBench(canvas, o.id, works, { rich: true, samples: 8, shift: o.shift, room: o.room });
+  b.size(o.size[0], o.size[1], o.ratio ?? 1);
+  if (o.id === "lowering") b.machine.set("hold", 1);
+  for (const [input, value] of o.set ?? []) b.machine.set(input, value);
+  if (o.view) b.view(o.view, true);
+  for (let i = 0; i < (o.seconds ?? 1.5) * 60; i++) b.step(1 / 60);
+  b.render();
+  const url = canvas.toDataURL(o.type ?? "image/webp", 0.88);
+  b.dispose();
   return url;
 };
 window.lights = ({ size: [w, h], points, box: [left, top, wide], type }) => {
@@ -125,8 +155,22 @@ window.lights = ({ size: [w, h], points, box: [left, top, wide], type }) => {
   g.drawImage(lightMap(w, h, points.map(([x, y, d]) => countyLight(left + x * wide, top + y * wide, d, wide))), 0, 0);
   return c.toDataURL(type ?? "image/webp", 0.88);
 };`;
+/** A machine photographed after it has been told some things and has run for a while: at rest unless told. */
+export interface MachineShot {
+  id: BenchId;
+  size: [number, number];
+  set?: [input: string, value: number][];
+  seconds?: number;
+  view?: string;
+  shift?: [number, number];
+  room?: number;
+  ratio?: number;
+  type?: string;
+}
 interface Window_ {
-  shoot(o: unknown): string;
+  engine(base64: string): Promise<void>;
+  shoot(o: unknown): Promise<string>;
+  bench(o: MachineShot): string;
   lights(o: unknown): string;
   load(file: unknown, base64: string): Promise<void>;
   country(o: unknown): string;
@@ -155,8 +199,12 @@ export async function studio() {
   await page.waitForFunction("window.lights");
   const points = await countyLights();
   await page.evaluate(([file, base64]) => (window as unknown as Window_).load(file, base64 as string), [twinFile(""), packed.toString("base64")]);
+  const works = readFileSync(join(root, "works/pkg/works.wasm"));
+  await page.evaluate((base64) => (window as unknown as Window_).engine(base64), works.toString("base64"));
   return {
     browser,
+    /** A machine as a data URL. */
+    bench: (o: MachineShot) => page.evaluate((o) => (window as unknown as Window_).bench(o), o),
     /** A photograph, as a data URL. */
     shoot: (still: Still, type?: string) =>
       page.evaluate((o) => (window as unknown as Window_).shoot(o), { ...still, type, live: { ...night, ...still.live } }),
@@ -172,13 +220,15 @@ if (import.meta.main) {
   const only = process.argv.slice(2);
   const out = resolve(root, "media/scene");
   mkdirSync(out, { recursive: true });
-  const { shoot, lights, country, close } = await studio();
+  const { shoot, bench, lights, country, close } = await studio();
   const save = (name: string, url: string) => {
     const data = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
     writeFileSync(join(out, `${name}.webp`), data);
     console.log(name.padEnd(10), `${Math.round(data.length / 1024)} KB`);
   };
   for (const [name, still] of Object.entries(stills)) if (!only.length || only.includes(name)) save(name, await shoot(still));
+  for (const [name, o] of Object.entries(working)) if (!only.length || only.includes(name)) save(name, await bench(o));
+  for (const id of ["hoist", "lift", "lowering"] as const) if (!only.length || only.includes(`bench-${id}`)) save(`bench-${id}`, await bench({ id, size: [1600, 900] }));
   for (const [name, o] of Object.entries(countries)) if (!only.length || only.includes(name)) save(name, await country(o));
   if (!only.length || only.includes("atlas")) save("atlas", await lights([1600, 1000], [80, 45, 1440]));
   await close();

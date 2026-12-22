@@ -24,7 +24,7 @@ const H1 = "AI agents that can run a funeral company *but can’t sign for the d
 const FIRST = 500;
 const hours = [0, 180, 360, 540, 720];
 
-const hero = `<section class="hero" data-fig="night">${embed("night", night.entries)}<div class="hero-scene"><picture><source media="(max-width: 860px)" srcset="/media/scene/hero-tall.webp"><img src="/media/scene/hero.webp" width="1920" height="1080" alt="A model town at night: a funeral home with its cooler room open to view, a crematory with one lamp lit over its door, and a cemetery on the hill behind." fetchpriority="high"></picture><canvas aria-hidden="true"></canvas><div class="pins" aria-hidden="true"></div></div>
+const hero = `<section class="hero" data-fig="night">${embed("night", night.entries)}<div class="hero-scene"><picture><source media="(max-width: 860px)" srcset="/media/scene/hero-tall.webp"><img src="/media/scene/hero.webp" width="1920" height="1080" alt="A small town on a December night: a brick funeral home with its windows lit, two vans in the drive, a crematory next door, and a cemetery on the hill behind." fetchpriority="high"></picture><canvas aria-hidden="true"></canvas><div class="pins" aria-hidden="true"></div></div>
 <div class="wrap hero-copy"><p class="joint"><i></i>Open source, in Rust, running in this tab</p>
 <h1 class="d1">${title(H1)}</h1>
 <p class="lede">A flight simulator for funeral companies, from one cooler at two in the morning to a digital twin of 331 million US residents. Agents run the vans, the cooler and the crematory on a Rust engine that seals every entry. ${actCount} acts wait for a person, and the compiler makes sure of it.</p>

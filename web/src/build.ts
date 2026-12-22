@@ -90,10 +90,10 @@ emit(homeCss, css);
 const asset = (file: string) => `${file}?v=${hash(readFileSync(join(root, "static", file)))}`;
 
 /* ---------- Scripts ---------- */
-// Every module in src/figures/ draws the figure of the same name, except lib.ts and files that start with an underscore.
+// Every module in src/figures/ draws the figure of the same name, except lib.ts, tests and files that start with an underscore.
 const figureDir = join(root, "src/figures");
 const names = readdirSync(figureDir)
-  .filter((f) => f.endsWith(".ts") && !f.startsWith("_") && f !== "lib.ts")
+  .filter((f) => f.endsWith(".ts") && !f.startsWith("_") && f !== "lib.ts" && !f.endsWith(".test.ts"))
   .map((f) => f.slice(0, -3))
   .sort();
 const figuresModule = `export const figures = {\n${names.map((n) => `  ${JSON.stringify(n)}: () => import(${JSON.stringify(join(figureDir, `${n}.ts`))}),`).join("\n")}\n};\n`;
@@ -122,9 +122,9 @@ for (const file of bundle.outputs) {
   if (file.kind === "entry-point") client = path;
   emit(path, new Uint8Array(await file.arrayBuffer()));
 }
-// The practice company with its command line and the national twin each run in a worker, so neither ever freezes the page.
+// The practice company with its command line, the national twin and the 3D scenes each run in a worker, so none of them ever freezes the page.
 const engineFiles: [name: string, path: string][] = [];
-for (const name of ["worker", "twin"]) {
+for (const name of ["worker", "twin", "stage"]) {
   const worker = await Bun.build({ entrypoints: [join(root, `src/client/${name}.ts`)], target: "browser", format: "esm", minify: true, naming: "[name]-[hash].[ext]" });
   if (!worker.success) throw new AggregateError(worker.logs, `The ${name} did not bundle`);
   const file = worker.outputs.find((f) => f.kind === "entry-point")!;
@@ -134,8 +134,9 @@ for (const name of ["worker", "twin"]) {
 }
 
 /* ---------- The compiled Rust ---------- */
-for (const name of modules) {
-  const bytes = moduleBytes(name);
+for (const name of [...modules, "works"] as const) {
+  // The scene engine: web/works, packed by src/works.ts.
+  const bytes = name === "works" ? readFileSync(join(root, "works/pkg/works.wasm")) : moduleBytes(name);
   const path = `/assets/${name}-${hash(bytes)}.wasm`;
   engineFiles.push([name, path]);
   emit(path, bytes);
@@ -160,7 +161,7 @@ const common = { body, nav: homeNav, index: indexUrl, chapters: chapters.map((c)
 page({
   path: "/",
   title: "FrankenDeathcare · AI agents that can’t sign for the dead",
-  share: share("home", "A model town at night with a funeral home, a crematory and a cemetery, beside the words: AI agents that can run a funeral company but can’t sign for the dead. 41 acts wait for a person, 360 refusals explain themselves, 331 million residents in a national twin."),
+  share: share("home", "A small town at night with a brick funeral home, a crematory and a cemetery on the hill, beside the words: AI agents that can run a funeral company but can’t sign for the dead. 41 acts wait for a person, 360 refusals explain themselves, 331 million residents in a national twin."),
   ...common,
   head: `<link rel="preload" as="image" href="/media/scene/hero.webp" media="(min-width: 861px)"><link rel="preload" as="image" href="/media/scene/hero-tall.webp" media="(max-width: 860px)">${head}`,
 });

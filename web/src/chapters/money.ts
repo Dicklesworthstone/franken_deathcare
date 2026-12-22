@@ -1,3 +1,4 @@
+import { view as loweringView } from "../figures/lowering";
 import { initial as flInitial, request as flRequest, view as flView, type Answer as Florida } from "../figures/trust";
 import { initial, request, view as preneedView, type Answer } from "../figures/preneed";
 import { request as waitRequest, START, view as waitView, type Answer as Wait } from "../figures/wait";
@@ -26,9 +27,10 @@ export const chapter: Chapter = {
     ["florida", "The shortcut that underfunds"],
     ["preneed", "Canceling a prepaid funeral"],
     ["waiting", "A wait across a clock change"],
+    ["lowering", "What the money was for"],
   ],
   blurb: "Preneed trust deposits, refunds and waiting periods, computed in whole cents from dated rule files and checkable by digest.",
-  alt: "A hillside cemetery at night, lit by path lamps, beside the words: Money taken now for a funeral years away. A diagram follows $2,000 in payments to a $1,800 refund.",
+  alt: "A casket on a lowering device over a grave, under oaks in December, beside the words: Money taken now for a funeral years away. A diagram follows $2,000 in payments to a $1,800 refund.",
 };
 
 export const render = () =>
@@ -68,6 +70,19 @@ export const render = () =>
       kind: "rust",
       source: "crates/fdcare-core/src/time.rs",
       body: `<div class="controls line">${seg("start", "Night of the death", [["spring", "Clocks go forward"], ["plain", "No change"], ["autumn", "Clocks go back"]], "spring")}<label class="when"><span>Time of death, Central</span><input type="datetime-local" min="2007-01-01T00:00" max="2060-12-31T23:59" value="${START}"></label></div><div data-out aria-live="polite">${waitView(ask<Wait>(waitRequest(START)!))}</div>`,
+    }),
+  }) +
+  section({
+    id: "lowering",
+    title: "Years later, *at the graveside*.",
+    kicker: "A lowering device has no motor. The casket’s own weight turns the rollers, a gear train spins a small governor 45 times as fast, and its shoes swing out against a drum until the descent is steady. Let the brake off and watch the governor find its speed.",
+    body: figure({
+      name: "lowering",
+      todo: "Ease the brake off",
+      kind: "rust",
+      source: "web/works/src/lowering.rs",
+      note: "Rollers, straps, gears, governor and brake are worked out by [FrankenSim](https://frankensim.org/) as you move the lever. The trees move in its wind.",
+      body: loweringView(),
     }),
   }) +
   chapterClose;

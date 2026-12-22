@@ -63,7 +63,7 @@ export interface Chapter {
   alt: string;
 }
 
-/** `art` is a photograph of the miniature (media/scene/<name>.webp), or markup to use in its place. */
+/** `art` is a photograph of the town or a machine (media/scene/<name>.webp), or markup to use in its place. */
 export const chapterOpen = (c: Chapter, art = "") => `
 <div class="chapter on-${c.id}" data-chapter="${c.id}">
 <section class="opener" aria-labelledby="${c.id}-title"><div class="opener-art">${art || `<img src="/media/scene/${c.id}.webp" width="1600" height="900" alt="" loading="lazy" decoding="async">`}</div>

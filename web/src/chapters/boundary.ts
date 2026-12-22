@@ -1,3 +1,4 @@
+import { view as hoistView } from "../figures/hoist";
 import { act, actCount, acts, convert, forges, groups, interlockCount, interlocks } from "../data";
 import { view as actView, type ActView } from "../figures/acts";
 import { view as forgeView, type Attempt } from "../figures/forge";
@@ -22,10 +23,11 @@ export const chapter: Chapter = {
   sections: [
     ["forge", "Forge a signature"],
     ["acts", `The ${actCount} acts`],
+    ["hoist", "A door that waits for a name"],
     ["locks", "The interlocks"],
   ],
   blurb: `${actCount} acts, from accepting a case to releasing cremated remains, wait for a person. The Rust compiler rejects code that tries to give one to an agent.`,
-  alt: "A crematory at night with one lamp lit over its closed door, beside the words: The agent can’t sign. 41 flames below stand for the acts that wait for a person; 11 are filled because they can’t be undone.",
+  alt: "The door of a cremation chamber rising on its chains with the firebrick glowing behind it, beside the words: The agent can’t sign. 41 flames below stand for the acts that wait for a person; 11 are filled because they can’t be undone.",
 };
 
 /* ---------- Acts and interlocks ---------- */
@@ -107,6 +109,19 @@ export const render = () =>
             .join("")}</ul></div>`,
         )
         .join("")}</div><div data-out aria-live="polite">${actView(actViews.find((a) => a.id === FIRST)!)}</div>`,
+    }),
+  }) +
+  section({
+    id: "hoist",
+    title: "310 kilos of door, and *nobody has signed*.",
+    kicker: "This is the door of a cremation chamber. A brake motor turns a 90 to 1 gear train, and two roller chains lift the steel and firebrick against a counterweight. Ask for the door and the hoist refuses. Sign, and the bolt draws, the brake lets go and the load goes onto the teeth.",
+    body: figure({
+      name: "hoist",
+      todo: "Ask for the door, then sign for it",
+      kind: "rust",
+      source: "web/works/src/hoist.rs",
+      note: "The mechanics are [FrankenSim](https://frankensim.org/), compiled for this page: involute gear teeth, a spring-set brake, chain and counterweight, and heat moving through the door. The drawing only puts each part where the engine says it is.",
+      body: hoistView(),
     }),
   }) +
   section({

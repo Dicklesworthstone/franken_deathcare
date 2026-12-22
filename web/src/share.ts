@@ -1,7 +1,7 @@
 /**
  * Renders the share images: media/share/<id>.jpg (1200x630, Open Graph) and <id>-wide.jpg (1200x600, X)
- * for the overview and each chapter. Every card is a fresh photograph of the miniature (src/stills.ts), the county
- * lights or the national twin, the chapter's headline, and one of its figures, answered by the same engine as the page.
+ * for the overview and each chapter. Every card is a fresh photograph of the town or of a machine at work (src/stills.ts), the
+ * county lights or the national twin, the chapter's headline, and one of its figures, answered by the same engine as the page.
  *
  *   bun run build && CHROME=/path/to/chrome bun src/share.ts [ids...]
  *
@@ -23,7 +23,7 @@ import { moves } from "./model/shift";
 import { outcome, recovery } from "./nation";
 import { grouped, ICONS, title } from "./parts";
 import { serve } from "./serve";
-import { studio, type Still } from "./stills";
+import { studio, working, type MachineShot, type Still } from "./stills";
 
 const root = resolve(import.meta.dir, "..");
 const site = join(root, "out");
@@ -33,8 +33,8 @@ if (!existsSync(join(site, "index.html"))) throw Error(`${site} has no build: ru
 mkdirSync(into, { recursive: true });
 
 interface Card {
-  /** The photograph, or the county lights or the national twin: left edge, top and width of the country. */
-  shot: Omit<Still, "size"> | { lights: [number, number, number] } | { country: [number, number, number] };
+  /** The town, a machine, or the county lights or the national twin: left edge, top and width of the country. */
+  shot: Omit<Still, "size"> | { machine: Omit<MachineShot, "size"> } | { lights: [number, number, number] } | { country: [number, number, number] };
   /** Widest the headline may be, and the size it starts from. */
   width: number;
   size: number;
@@ -96,7 +96,7 @@ const pin = (x: number, y: number, tone: string, head: string, text: string) => 
 
 const cards: Record<string, Card> = {
   home: {
-    shot: { look: "hero", shift: [0.125, 0.05], fov: 26, exposure: 1.3 },
+    shot: { look: "hero", shift: [0.1, 0.03], fov: 32 },
     width: 600,
     size: 68,
     body: stats,
@@ -104,13 +104,13 @@ const cards: Record<string, Card> = {
   },
   twin: { shot: { country: [330, 40, 940] }, width: 560, size: 92, body: storm },
   company: { shot: { look: "company", shift: [0.24, -0.1] }, width: 620, size: 80, body: shift },
-  boundary: { shot: { look: "door", shift: [0.17, -0.09] }, width: 640, size: 104, body: acts },
-  custody: { shot: { look: "cooler", shift: [0.22, -0.06] }, width: 560, size: 84, body: custody },
-  evidence: { shot: { look: "street", shift: [0.15, -0.1] }, width: 700, size: 84, body: evidence },
-  money: { shot: { look: "cemetery", shift: [0.18, -0.13] }, width: 760, size: 64, body: money },
+  boundary: { shot: { machine: { ...working.boundary!, shift: [0.21, -0.03], room: 1.24 } }, width: 640, size: 104, body: acts },
+  custody: { shot: { machine: { ...working.custody!, shift: [0.2, 0.05], room: 1.32 } }, width: 560, size: 84, body: custody },
+  evidence: { shot: { look: "street", shift: [0.04, -0.2], driven: 12.8 }, width: 700, size: 84, body: evidence },
+  money: { shot: { machine: { ...working.money!, shift: [0.2, 0.2], room: 1.2 } }, width: 760, size: 64, body: money },
   atlas: { shot: { lights: [500, 122, 672] }, width: 430, size: 64, body: '<p class="cap long">Pick any light. The engine sizes the cooler for the worst week of its winter.</p><p class="credit">One light per US county, as bright as its deaths in the year to June 2025. US Census Bureau, Vintage 2025.</p>' },
   agents: { shot: { look: "office", shift: [0.2, -0.12] }, width: 660, size: 80, body: agents },
-  inside: { shot: { look: "plan", shift: [0.12, -0.06], exposure: 1.15 }, width: 640, size: 84, body: inside },
+  inside: { shot: { look: "plan", shift: [0.12, -0.06] }, width: 640, size: 84, body: inside },
 };
 
 const jobs = [
@@ -219,7 +219,7 @@ const fit = (page: Page) =>
   });
 
 const server = serve(site, 0);
-const { browser, shoot, lights, country, close } = await studio();
+const { browser, shoot, bench, lights, country, close } = await studio();
 const failures: string[] = [];
 try {
   const base = `http://localhost:${server.port}`;
@@ -232,6 +232,7 @@ try {
         const shot =
           "country" in card.shot
             ? await country({ size: [2400, height * 2], box: [card.shot.country[0] * 2, (card.shot.country[1] + height - 630) * 2, card.shot.country[2] * 2], extra: recovery.extra, ground: "#07090d" }, "image/png")
+            : "machine" in card.shot ? await bench({ ...card.shot.machine, size: [1200, height], ratio: 2, type: "image/png" })
             : "lights" in card.shot ? await lights([2400, height * 2], [card.shot.lights[0] * 2, (card.shot.lights[1] + height - 630) * 2, card.shot.lights[2] * 2], "image/png") : await shoot({ ...card.shot, size: [1200, height], ratio: 2 }, "image/png");
         await page.setViewportSize({ width: 1200, height });
         await page.setContent(html(j, card, base, shot), { waitUntil: "networkidle" });

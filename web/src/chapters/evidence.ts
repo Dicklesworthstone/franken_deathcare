@@ -31,7 +31,7 @@ export const chapter: Chapter = {
     ["words", "Words it won’t say"],
   ],
   blurb: `A kernel that estimates this week’s deaths from the CDC’s partial first count. Its average miss over ${cast.n} real reports is ${pct(cast.estimated)}.`,
-  alt: "A town at night with a few windows lit, beside the words: Know the count before it’s in. A chart of weekly deaths shows the average miss falling from 61% to 7%.",
+  alt: "A van driving through a small town at night, beside the words: Know the count before it’s in. A chart of weekly deaths shows the average miss falling from 61% to 7%.",
 };
 
 export const render = () =>

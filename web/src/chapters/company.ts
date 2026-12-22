@@ -46,7 +46,7 @@ export const chapter: Chapter = {
     ["desk", "Staff the phones"],
   ],
   blurb: "Take over a funeral company at six in the morning. Every move goes to the project’s own Rust engine, running in your browser.",
-  alt: "A model funeral home at night with its rooms open to view, beside the words: It’s six in the morning. You have the keys. Below are six moves: five refused with a code, one allowed.",
+  alt: "A brick funeral home at night with its windows lit and a van in the drive, beside the words: It’s six in the morning. You have the keys. Below are six moves: five refused with a code, one allowed.",
 };
 
 export const render = () =>

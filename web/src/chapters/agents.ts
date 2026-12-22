@@ -27,7 +27,7 @@ export const chapter: Chapter = {
     ["firewall", "Where data may go"],
   ],
   blurb: "Run the project’s real command line in your browser: ranked next steps, replayable answers and refusals that name the way forward.",
-  alt: "An office at night with three screens lit and two empty chairs, beside the words: A command line an agent can work from. Below, the first three lines of fdcare next.",
+  alt: "The lit windows of a funeral home’s offices at night, beside the words: A command line an agent can work from. Below, the first three lines of fdcare next.",
 };
 
 /* ---------- The terminal's first screen ---------- */

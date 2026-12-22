@@ -33,7 +33,7 @@ export const chapter: Chapter = {
     ["family", "The Franken suite"],
   ],
   blurb: `${grouped(lines)} lines of Rust, ${grouped(tests)} tests, no outside packages in the kernels, and the same digest on every machine that runs it.`,
-  alt: "The whole model town seen from above at night, beside the words: Nothing here asks for your trust. Below is the digest of one night.",
+  alt: "The whole town seen from above at night, beside the words: Nothing here asks for your trust. Below is the digest of one night.",
 };
 
 /* ---------- How it proves itself ---------- */
