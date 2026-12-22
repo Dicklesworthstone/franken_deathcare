@@ -125,7 +125,7 @@ const people: [tone: string, mark: Parameters<typeof icon>[0], who: string, gets
   ["custody", "pin", "Cemetery superintendents", "One grave, one deed. A second sale of the same space is refused, and marking a space for sale stays your act.", [["Sell a grave twice", "#shift"], ["The acts", "#acts"]]],
   ["money", "coins", "Trustees and controllers", "Follow each prepaid dollar from payment to trust to refund, under a dated edition of the rule.", [["Trust floors", "#florida"], ["Refunds", "#preneed"]]],
   ["evidence", "shield", "Auditors and regulators", "Replay a night and get the same bytes. Read which rule applied, which version, and who acted.", [["Tamper with it", "#audit"], ["The proofs", "#proof"]]],
-  ["twin", "pin", "Emergency planners", "See who loses every funeral home when a storm, an outage or a county goes down, and how many a better plan places.", [["The winter", "#lab"], ["Two stops", "#journey"]]],
+  ["twin", "pin", "Emergency planners", "See who loses every funeral home when a storm hits or a county goes dark, and how many people a better plan places.", [["The winter", "#lab"], ["Two stops", "#journey"]]],
   ["inside", "search", "Researchers", "Rerun the national question thirteen ways, from pinned public data, and read the solver behind each answer.", [["The runs", "#swing"], ["Five scales", "#scales"]]],
   ["agents", "code", "People who build agents", "A serious business with hard limits to practice on: typed commands, ranked next steps and refusals that teach.", [["The terminal", "#terminal"], ["Refusals", "#refusals"]]],
 ];

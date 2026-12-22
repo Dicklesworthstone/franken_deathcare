@@ -17,7 +17,7 @@ export const chapter: Chapter = {
     [grouped(meta.residents), "residents, each one placed"],
     [grouped(meta.listings), "funeral listings"],
     [grouped(twin.links), "tract-to-listing links in your browser"],
-    [grouped(meta.stations), "weather stations read every day"],
+    [grouped(meta.stations), "weather stations behind the winter"],
   ],
   sections: [
     ["lab", "Break the country"],
@@ -26,8 +26,15 @@ export const chapter: Chapter = {
     ["scales", "Five scales"],
   ],
   blurb: "A digital twin of 331 million US residents and every funeral home they could reach. Play the winter of 2025, drop an outage anywhere, and get a recovery plan with its proof.",
-  alt: "A map of the United States at night made of census tracts, with a cold wave across it and millions of lights turned red, beside the words: The whole country, running in this tab.",
+  alt: "A map of the United States at night made of census tracts, with a cold wave across it and thousands of its lights turned red, beside the words: The whole country, running in this tab.",
 };
+
+/** What the search box can ask the map to do: [mode, title, summary]. */
+export const disasters: [mode: string, name: string, what: string][] = [
+  ["winter", "Play the winter of 2025", "Funeral homes close as the cold arrives, day by day"],
+  ["circle", "Drop an outage anywhere", "Everything inside a circle closes, and the worst places for it"],
+  ["county", "Close a county", `All ${grouped(countyCount)} counties, ranked by who loses every funeral home`],
+];
 
 const lab = (url: string) =>
   figure({
@@ -65,7 +72,7 @@ export const render = (url: string) =>
   chapterOpen(chapter) +
   section({
     id: "lab",
-    title: "Break the country. *Then fix it.*",
+    title: "Break the country. *Then\u00a0fix\u00a0it.*",
     kicker: `If three freezing days close a funeral home, January 23, 2025 takes every one in reach from ${(outcome.out / 1e6).toFixed(0)} million people. Play the winter, then ask for the best way back.`,
     body: lab(url),
   }) +
@@ -85,7 +92,7 @@ export const render = (url: string) =>
   section({
     id: "swing",
     title: `One trip, *measured ${runs.length === 13 ? "thirteen" : runs.length} ways*.`,
-    kicker: "Change where the crematories come from, how far people drive or what counts as a funeral home, and the twin runs the whole country again. You can see which choice the answer depends on.",
+    kicker: "The atlas ran the whole country again with other lists of crematories, longer and shorter drives, and burial in place of cremation. You can see which choice moves the answer.",
     body: figure({
       name: "swing",
       todo: "Compare the runs",

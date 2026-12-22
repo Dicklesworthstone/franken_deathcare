@@ -9,6 +9,7 @@ import type { Counties } from "./figures/_counties";
 import type { Entry } from "./figures/_find";
 import { packed, twinFile } from "./nation";
 import { seasons } from "./chapters/atlas";
+import { disasters } from "./chapters/twin";
 import { chapters, home, homeNav } from "./home";
 import { moduleBytes, modules } from "./kernel";
 import { origin, shell, type Shell } from "./layout";
@@ -74,6 +75,7 @@ const index: Entry[] = [
       return ["Section", label, heading, c.id, `#${id}`, undefined, undefined, `${c.label} ${intro}`];
     }),
   ]),
+  ...disasters.map(([mode, name, what]): Entry => ["Disaster", name, what, "twin", "#lab", "lab", mode]),
   ...actViews.map((a): Entry => ["Act", a.name, a.what, "boundary", "#acts", "acts", a.id]),
   ...lockViews.map((l): Entry => ["Interlock", l.text, `Refusal ${l.code}`, "boundary", "#locks", "locks", l.id]),
   ...commandItems.map(([name, summary]): Entry => ["Command", name, summary, "agents", "#commands", "verbs", name]),
