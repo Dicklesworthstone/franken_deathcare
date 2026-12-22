@@ -16,7 +16,7 @@ from us_journey_model import Rule, site
 
 def encoded_graph(n, arcs, links, counts):
     """Serialize a small hand-specified network independently of the spatial packer."""
-    meta = dict(vertices=n, links=counts)
+    meta = dict(vertices=n, links=counts, directed_arcs=len(arcs))
     text = site.encoded(meta)
     header = detail.MAGIC+pack("<I", len(text))+text+b"\0"*(-len(text)%4)
     header += b"".join(pack("<II", *pair) for pair in links)
