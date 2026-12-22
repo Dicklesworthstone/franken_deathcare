@@ -4,7 +4,7 @@ import type { Event, Outcome, Recovery } from "../model/twin";
 import { counties } from "./_counties";
 import { COLORS, css, Nation } from "./_nation";
 import { ask, open } from "./_twin";
-import { $, $$, esc, fit, fmt, loop, onFind, range, reduced, seg, soon, took } from "./lib";
+import { $, $$, clamp, esc, fit, fmt, onFind, range, reduced, seg, soon, took } from "./lib";
 
 export const LISTINGS = 19_726;
 export const EVERYONE = 331_449_281;
@@ -27,7 +27,7 @@ export const rules: Record<Hazard, [threshold: number, name: string, text: strin
 };
 
 export const millions = (n: number) => (n >= 999_950 ? `${fmt(n / 1e6, 1)} million` : fmt(n));
-const short = (n: number) => (n >= 999_950 ? `${fmt(n / 1e6, 1)}M` : n >= 9_950 ? `${fmt(n / 1e3)}K` : fmt(n));
+const short = (n: number) => (n >= 999_500 ? `${fmt(n / 1e6, 1)}M` : n >= 9_950 ? `${fmt(n / 1e3)}K` : fmt(n));
 const date = (day: number, o: Intl.DateTimeFormatOptions) => new Date(Date.UTC(2025, 0, 1 + day)).toLocaleDateString("en-US", { timeZone: "UTC", ...o });
 export const longDate = (day: number) => date(day, { weekday: "long", month: "long", day: "numeric" });
 const shortDate = (day: number) => date(day, { month: "short", day: "numeric" });
@@ -49,13 +49,21 @@ export function readout(o: Outcome, plan?: Recovery, ms?: number) {
 
 export function planView(o: Outcome, plan: Recovery, ms?: number) {
   if (!o.closed) return '<p class="plan-say">Nothing is closed, so nobody needs a new place.</p>';
-  if (!plan.reachable) return '<p class="plan-say">Everyone who lost their nearest home lost the rest too. Room elsewhere can’t reach them.</p>';
+  if (!plan.reachable)
+    return `<p class="plan-say">${o.out ? "Everyone who lost their nearest home lost the rest too. Room elsewhere can’t reach them." : "Everyone’s nearest home is still open, so nobody needs a new place."}</p>`;
   const bar = (name: string, n: number, key: string) => `<p class="${key}"><span>${name}</span><i style="--w:${((n / plan.reachable) * 100).toFixed(1)}%"></i><b>${short(n)}</b></p>`;
-  const ratio = plan.nearest ? plan.best / plan.nearest : 0;
+  const ratio = plan.best / plan.nearest;
+  const say = !plan.best
+    ? plan.extra
+      ? "That much extra room isn’t enough for anybody new."
+      : "With no extra room, nobody new gets in."
+    : !plan.nearest
+      ? "Sending each to the nearest one would place nobody."
+      : ratio >= 1.05
+        ? `Choosing who goes where places <b>${ratio.toFixed(1)} times</b> as many as sending each to the nearest one.`
+        : "Here the nearest open door is about as good as it gets.";
   return `<div class="plan-bars">${bar("Best plan", plan.best, "best")}${bar("Nearest open door", plan.nearest, "near")}</div>
-<p class="plan-say">${short(plan.reachable)} displaced people have a home open in range. ${
-    !plan.best ? "With no extra room, nobody new gets in." : ratio >= 1.05 ? `Choosing who goes where places <b>${ratio.toFixed(1)} times</b> as many as sending each to the nearest one.` : "Here the nearest open door is about as good as it gets."
-  }</p>
+<p class="plan-say">${short(plan.reachable)} displaced people have a home open in range. ${say}</p>
 <p class="plan-proof"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 19 6v5.500c0 4.4-2.9 7.6-7 9.3-4.1-1.7-7-4.9-7-9.300V6z"/><path d="m9 12 2.2 2.200L15.2 10"/></svg><span><b>Proved best.</b> A cut through the network holds ${fmt(plan.cut)}, so no plan can place more.${ms === undefined ? "" : ` <em>${took(ms)}</em>`}</span></p>`;
 }
 
@@ -101,8 +109,8 @@ export default async function mount(root: HTMLElement) {
   let mode: Mode = "winter";
   let [kind, day, miles]: [Hazard, number, number] = ["cold", PEAK, 40];
   const threshold: Record<Hazard, number> = { cold: 3, snow: 15 };
-  let spot = { lat: 29.76, lon: -95.37 };
   let county = name.indexOf("Harris County, TX");
+  let spot = { lat: lat[county]!, lon: lon[county]! };
   let extra = EXTRA;
   let playing = false;
   let outcome: Outcome | undefined;
@@ -126,7 +134,10 @@ export default async function mount(root: HTMLElement) {
     mode === "winter" ? { kind, threshold: threshold[kind], day } : mode === "circle" ? { kind: "circle", ...spot, km: miles * KM } : { kind: "county", county };
   const title = () => {
     if (mode === "winter") return when(longDate(day), winterText(kind, threshold[kind]));
-    if (mode === "circle") return when(`${miles} miles around ${name[nearest(spot)]}`, "Every listing inside the circle closes");
+    if (mode === "circle") {
+      const i = nearest(spot);
+      return when(`${lat[i] === spot.lat && lon[i] === spot.lon ? "" : "Near "}${name[i]}`, `Every listing within ${miles} miles closes`);
+    }
     return when(name[county]!, "Every listing in the county closes");
   };
   function nearest(p: { lat: number; lon: number }) {
@@ -173,7 +184,7 @@ export default async function mount(root: HTMLElement) {
           plan.innerHTML = planView(outcome, recovery, ms);
         } else {
           out.innerHTML = readout(outcome, undefined, spent);
-          if (!outcome.closed) plan.innerHTML = planView(outcome, { extra, best: 0, nearest: 0, cut: 0, reachable: 0, sites: 0, full: 0 });
+          if (!outcome.closed) plan.innerHTML = planView(outcome, { extra, best: 0, nearest: 0, cut: 0, reachable: 0 });
         }
         paint();
         next = again;
@@ -199,6 +210,8 @@ export default async function mount(root: HTMLElement) {
     return peaks(days)[0]?.[1] ?? PEAK;
   }
   let until = 0;
+  /** Counts the starts, so a clock left over from before a pause stops itself. */
+  let turn = 0;
   function run(from: number, to: number) {
     if (from >= meta.days - 1) from = 1;
     setDay(from);
@@ -207,7 +220,7 @@ export default async function mount(root: HTMLElement) {
     play.setAttribute("aria-pressed", "true");
     play.setAttribute("aria-label", "Pause the winter");
     out.removeAttribute("aria-live");
-    void step();
+    void step(++turn);
   }
   function stop() {
     if (!playing) return;
@@ -217,13 +230,15 @@ export default async function mount(root: HTMLElement) {
     out.setAttribute("aria-live", "polite");
     void answer();
   }
-  async function step() {
-    while (playing) {
+  async function step(mine: number) {
+    const on = () => playing && mine === turn;
+    while (on()) {
       const from = performance.now();
       await answer();
+      if (!on()) return;
       if (day >= until) return stop();
       await new Promise((done) => setTimeout(done, Math.max(16, 150 - (performance.now() - from))));
-      if (playing) setDay(day + 1);
+      if (on()) setDay(day + 1);
     }
   }
   play.addEventListener("click", () => {
@@ -309,26 +324,32 @@ export default async function mount(root: HTMLElement) {
   /* ---------- The map as a control ---------- */
   const place = (e: PointerEvent) => {
     const box = canvas.getBoundingClientRect();
-    return nation.place(e.clientX - box.left, e.clientY - box.top);
+    // A drag keeps hold of the pointer past the edge of the map.
+    return nation.place(clamp(e.clientX - box.left, 0, box.width), clamp(e.clientY - box.top, 0, box.height));
   };
-  let dragging = false;
-  canvas.addEventListener("pointerdown", (e) => {
-    if (mode === "winter") return;
-    const p = place(e);
-    if (mode === "county") {
-      county = nearest(p);
-      mark();
-      void answer(true);
-      return;
-    }
-    dragging = true;
-    canvas.setPointerCapture(e.pointerId);
-    spot = p;
+  const press = (e: PointerEvent) => {
+    if (mode === "county") county = nearest(place(e));
+    else spot = place(e);
     mark();
     void answer(true);
+  };
+  let dragging = false;
+  /** A finger has landed and not moved. It may be about to scroll the page, so the map waits to see. */
+  let resting = false;
+  let before = spot;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (mode === "winter" || !e.isPrimary || e.button) return;
+    resting = e.pointerType === "touch";
+    before = spot;
+    if (!resting) press(e);
+    if (mode !== "circle") return;
+    dragging = true;
+    canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (!e.isPrimary) return;
     if (dragging) {
+      resting = false;
       spot = place(e);
       void answer();
     } else if (mode === "county" && e.pointerType === "mouse") {
@@ -340,11 +361,22 @@ export default async function mount(root: HTMLElement) {
       paint();
     }
   });
-  const drop = () => {
-    if (dragging) mark();
-    dragging = false;
-  };
-  for (const end of ["pointerup", "pointercancel"]) canvas.addEventListener(end, drop);
+  canvas.addEventListener("pointerup", (e) => {
+    if (!e.isPrimary) return;
+    if (resting) press(e);
+    else if (dragging) mark();
+    dragging = resting = false;
+  });
+  // The finger was scrolling after all: the outage goes back where it was.
+  canvas.addEventListener("pointercancel", (e) => {
+    if (!e.isPrimary) return;
+    if (dragging && !resting) {
+      spot = before;
+      mark();
+      void answer();
+    }
+    dragging = resting = false;
+  });
   canvas.addEventListener("pointerleave", () => {
     if (dragging || mode === "winter") return;
     nation.marks = nation.marks.slice(0, 1).map((m) => (mode === "county" ? { ...m, label: name[county]! } : m));
@@ -394,29 +426,23 @@ export default async function mount(root: HTMLElement) {
   wait.hidden = true;
   void year();
   onFind("lab", (id) => {
-    if (id === "winter" || id === "circle" || id === "county") {
-      modes.set(id);
-      enter(id);
-    }
+    modes.set(id);
+    enter(id as Mode);
+    if (id === "winter" && !reduced) run(1, meta.days - 1);
   });
-  // The first time the map is in view, the first cold wave plays up to its worst day.
-  let started = false;
-  loop(canvas, () => {
-    if (started || touched) return;
-    const box = canvas.getBoundingClientRect();
-    if (box.top > innerHeight * 0.55 || box.bottom < innerHeight * 0.35) return;
-    started = true;
-    run(1, PEAK);
-  });
-  // Scrolling away pauses the winter, and coming back picks it up again.
-  let left = false;
-  new IntersectionObserver(([e]) => {
-    if (e!.isIntersecting) {
-      if (left && !touched && mode === "winter") run(day, until);
-      left = false;
-    } else if (playing) {
-      stop();
-      left = true;
-    }
-  }).observe(canvas);
+  // Once half the map is in view, the first cold wave plays up to its worst day. Scrolling away pauses it, and coming back picks it up again.
+  let next: [from: number, to: number] | undefined = reduced ? undefined : [1, PEAK];
+  new IntersectionObserver(
+    (entries) => {
+      const seen = entries.at(-1)!;
+      if (playing && !seen.isIntersecting) {
+        next = [day, until];
+        stop();
+      } else if (next && !playing && !touched && seen.intersectionRatio >= 0.5) {
+        run(...next);
+        next = undefined;
+      }
+    },
+    { threshold: [0, 0.5] },
+  ).observe(canvas);
 }

@@ -52,9 +52,6 @@ export interface Recovery {
   cut: number;
   /** Displaced residents with somewhere open within ten miles. */
   reachable: number;
-  /** Open listings' cells that somebody displaced could reach, and how many of them end up full. */
-  sites: number;
-  full: number;
 }
 
 const EARTH = 6_371_008.8;
@@ -125,6 +122,7 @@ export class Twin {
   readonly #seen: Int32Array;
   readonly #gone: Int32Array;
   #round = 0;
+  #event: Event = { kind: "none" };
   readonly within: number;
 
   constructor(
@@ -274,6 +272,7 @@ export class Twin {
   /** Closes the listings an event touches and works out what that does to every tract. */
   apply(event: Event): Outcome {
     const { closed, state, people } = this;
+    this.#event = event;
     closed.fill(0);
     let count = 0;
     const shut = (j: number) => {
@@ -294,6 +293,14 @@ export class Twin {
     }
     const [far, same, moved, out] = totals as [number, number, number, number];
     return { closed: count, far, same, moved, out };
+  }
+
+  /** Residents with nothing open within ten miles on each day of the winter, under one rule. The event on show stays as it was. */
+  season(kind: "cold" | "snow", threshold: number) {
+    const shown = this.#event;
+    const out = Array.from({ length: this.meta.days }, (_, day) => this.apply({ kind, threshold, day }).out);
+    this.apply(shown);
+    return out;
   }
 
   #status(i: number) {
@@ -367,7 +374,7 @@ export class Twin {
       for (const j of options) flow.add(g, groups.size + 1 + sites.get(j)!, n + 1);
       g++;
     }
-    const doors = [...sites].map(([j, k]) => flow.add(groups.size + 1 + k, sink, room(j)));
+    for (const [j, k] of sites) flow.add(groups.size + 1 + k, sink, room(j));
     const { value, cut } = flow.maximum();
     if (cut !== value) throw Error("The recovery plan has no proof");
     share.fill(0);
@@ -378,7 +385,7 @@ export class Twin {
     }
     let fixed = 0;
     for (const [j, n] of nearest) fixed += Math.min(n, room(j));
-    return { extra, best: value, nearest: fixed, cut, reachable, sites: sites.size, full: doors.filter((e) => !flow.left(e)).length };
+    return { extra, best: value, nearest: fixed, cut, reachable };
   }
 }
 
@@ -494,7 +501,9 @@ function cone(rotate: number, centerLon: number, centerLat: number, p0: number, 
       const x = (px - dx) / scale + cx;
       const y = r0 - ((dy - py) / scale + cy);
       const lon = Math.atan2(x, y) / n / DEGREE - rotate;
-      return [((lon + 540) % 360) - 180, Math.asin((c - (x * x + y * y) * n * n) / (2 * n)) / DEGREE];
+      // Far enough off the map there is no such latitude, so the nearest one stands in.
+      const sine = (c - (x * x + y * y) * n * n) / (2 * n);
+      return [((lon + 540) % 360) - 180, Math.asin(Math.min(1, Math.max(-1, sine))) / DEGREE];
     },
   };
 }

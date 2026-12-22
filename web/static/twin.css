@@ -33,14 +33,22 @@
   flex-direction: column;
   min-width: 0;
 }
+/* The heading keeps its height whatever it says, so the map stays put under a finger. */
 .lab-when {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
   gap: 0.1rem 1rem;
-  min-height: 2.2rem;
+  min-height: 2.4rem;
+  white-space: nowrap;
+}
+.lab-when > * {
+  overflow: hidden;
+  padding-bottom: 0.12em;
+  text-overflow: ellipsis;
 }
 .lab-when b {
+  flex: none;
+  max-width: 100%;
   font-weight: 760;
   font-size: clamp(1.35rem, 2.3vw, 2rem);
   line-height: 1.1;
@@ -75,7 +83,7 @@
 .lab-fig[data-mode="circle"] .lab-map canvas,
 .lab-fig[data-mode="county"] .lab-map canvas {
   cursor: crosshair;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 .lab-wait {
   position: absolute;
@@ -111,8 +119,17 @@
   }
 }
 html:not(.js) .lab-wait,
-.failed ~ .lab-wait {
+.lab-fig:has(.failed) .lab-wait {
   display: none;
+}
+
+@media (max-width: 760px) {
+  .lab-when {
+    flex-direction: column;
+  }
+  .lab-when span {
+    white-space: normal;
+  }
 }
 
 /* On a wide screen the tags share a row with the choices, so the whole instrument fits one screen. */
@@ -524,6 +541,7 @@ html:not(.js) .lab-wait,
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0.8rem;
     align-items: center;
+    min-height: 4.2rem;
   }
   .lab-big b {
     font-size: 2.1rem;

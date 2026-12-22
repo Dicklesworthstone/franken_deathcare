@@ -18,7 +18,7 @@ export const twin = new Twin(gunzipSync(packed), meta);
 export const storm: Event = { kind: "cold", threshold: 3, day: PEAK };
 export const outcome = twin.apply(storm);
 export const recovery = twin.recover(EXTRA);
-export const winter = Array.from({ length: meta.days }, (_, day) => twin.apply({ kind: "cold", threshold: 3, day }).out);
+export const winter = twin.season("cold", 3);
 if (winter.indexOf(Math.max(...winter)) !== PEAK) throw Error("The page opens on a day that isn’t the worst");
 
 const column = (name: string) => {

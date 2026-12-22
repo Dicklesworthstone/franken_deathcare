@@ -5,6 +5,7 @@ import { gunzipSync } from "node:zlib";
 import { geoAlbersUsa } from "d3-geo";
 import check from "../../data/twin-check.json";
 import meta from "../../data/twin.json";
+import { planView } from "../figures/lab";
 import { Flow, OUT, project, Twin, unproject, type Event } from "./twin";
 
 const twin = new Twin(gunzipSync(readFileSync(`${import.meta.dir}/../../data/twin.bin`)), meta);
@@ -31,6 +32,31 @@ test("agrees with the solver through the winter", () => {
     const got = twin.apply({ kind: "cold", threshold: 3, day });
     expect([twin.closed.reduce((a, b) => a + b, 0), got.out]).toEqual([sites, outside]);
   }
+});
+
+test("looking over the winter leaves the event on show, and its plan, as they were", () => {
+  const event: Event = { kind: "cold", threshold: 3, day: 22 };
+  const outcome = twin.apply(event);
+  const plan = twin.recover(50);
+  const winter = twin.season("snow", 15);
+  expect(winter).toHaveLength(90);
+  expect(winter[50]).toBe(twin.apply({ kind: "snow", threshold: 15, day: 50 }).out);
+  twin.apply(event);
+  twin.season("cold", 5);
+  expect(twin.recover(50)).toEqual(plan);
+  expect(plan.reachable).toBe(outcome.moved);
+});
+
+test("the plan is described by what it does", () => {
+  const outcome = { closed: 9, far: 0, same: 0, moved: 500, out: 100 };
+  const said = (plan: Partial<Parameters<typeof planView>[1]>, o = outcome) => planView(o, { extra: 25, best: 0, nearest: 0, cut: 0, reachable: 500, ...plan });
+  expect(said({ best: 300, nearest: 100 })).toContain("3.0 times");
+  expect(said({ best: 102, nearest: 100 })).toContain("about as good as it gets");
+  expect(said({ best: 300 })).toContain("would place nobody");
+  expect(said({ extra: 0 })).toContain("With no extra room");
+  expect(said({})).toContain("isn’t enough for anybody new");
+  expect(said({ reachable: 0 }, { ...outcome, moved: 0 })).toContain("lost the rest too");
+  expect(said({ reachable: 0 }, { ...outcome, moved: 0, out: 0 })).toContain("still open");
 });
 
 test("the county sweep gives what losing the county gives", () => {
@@ -77,4 +103,8 @@ test("the map matches d3’s, both ways", () => {
     expect(backLon).toBeCloseTo(lon, 6);
     expect(backLat).toBeCloseTo(lat, 6);
   }
+});
+
+test("a point far off the map is still a place", () => {
+  for (const [x, y] of [[0, -0.9], [0, -2], [3, 3], [-2, 0]] as const) for (const v of unproject(x, y)) expect(Number.isFinite(v)).toBe(true);
 });

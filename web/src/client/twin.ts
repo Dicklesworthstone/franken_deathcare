@@ -4,8 +4,8 @@ import { Twin, type Event, type Meta, type Outcome, type Recovery } from "../mod
 export interface Questions {
   open: { ask: { url: string; meta: Meta }; answer: { lat: Int32Array; lon: Int32Array; stations: Record<Hazard, [lat: Int32Array, lon: Int32Array]>; links: number } };
   apply: { ask: { event: Event }; answer: { outcome: Outcome; state: Uint8Array } };
-  /** What each day of the winter does, under one rule. */
-  season: { ask: { kind: Hazard; threshold: number }; answer: { out: number[]; closed: number[] } };
+  /** Residents cut off on each day of the winter, under one rule. */
+  season: { ask: { kind: Hazard; threshold: number }; answer: { out: number[] } };
   /** Each station's reading for a day. */
   readings: { ask: { kind: Hazard; day: number }; answer: { values: Int8Array } };
   recover: { ask: { extra: number }; answer: { recovery: Recovery; share: Uint8Array } };
@@ -38,10 +38,8 @@ async function answer(q: Asked): Promise<[value: Questions[Op]["answer"], move?:
       const state = ready().state.slice();
       return [{ outcome, state }, [state.buffer]];
     }
-    case "season": {
-      const days = Array.from({ length: ready().meta.days }, (_, day) => ready().apply({ kind: q.kind, threshold: q.threshold, day }));
-      return [{ out: days.map((d) => d.out), closed: days.map((d) => d.closed) }];
-    }
+    case "season":
+      return [{ out: ready().season(q.kind, q.threshold) }];
     case "readings":
       return [{ values: ready().readings(q.kind, q.day) }];
     case "recover": {
