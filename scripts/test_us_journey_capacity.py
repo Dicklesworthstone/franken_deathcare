@@ -44,6 +44,30 @@ class CapacityInputs(unittest.TestCase):
         self.assertEqual(p.onward, {0: (2,)})
         self.assertEqual(p.fixed["ends"], {1: 11})
 
+    def test_road_detour_preserves_a_feasible_incumbent(self):
+        s = examples._study()
+        # A detour now makes h1 preferable at the first center. Its old pair
+        # still fits, so all 44 occupants retain their original room.
+        revised = {0: [(1, 100), (0, 140), (2, 200)]}
+        p = capacity._problem(s, Rule(), None, changes=(revised, {}))
+        self.assertEqual(p.fixed, p.baseline)
+        self.assertEqual(p.totals["displaced"], 0)
+        # Removing the incumbent transfer displaces both centers using h0.
+        # The center outside the selected area must also release its room.
+        p = capacity._problem(s, Rule(area="CT"), "09110", changes=(revised, {0: [(2, 800)]}))
+        self.assertEqual(p.fixed["homes"], {1: 11})
+        self.assertEqual(p.fixed["ends"], {1: 11})
+        self.assertEqual(p.totals["displaced"], 13)
+        self.assertEqual(p.demand, Counter({(0,): 13}))
+        self.assertEqual(p.onward, {0: (2,)})
+        # Geographic loss, permission to reassign, and focus are distinct.
+        p = capacity._problem(s, Rule(), "DC", changes=({3: []}, {0: []}))
+        self.assertEqual(p.totals["geographic_loss"], 13)
+        self.assertEqual(p.totals["focus_reachable"], 20)
+        self.assertEqual(p.demand, Counter({(1,): 20}))
+        with self.assertRaisesRegex(ValueError, "nonbinding"):
+            capacity._problem(s, Rule(budget=31), None, changes=(revised, {}))
+
 
 def _brute(demand, onward, first, second):
     """Enumerate serving or declining each unit, without an optimization library."""
@@ -62,6 +86,29 @@ def _brute(demand, onward, first, second):
 
 def flows():
     class FlowTests(unittest.TestCase):
+        def test_first_sufficient_whole_percent_against_linear_scan(self):
+            for original, end, n, reserve in ((100, 100, 37, 0), (2, 1, 3, 0), (1, 1, 5, 0),
+                                               (1, 0, 6, 0), (0, 0, 3, 3), (0, 0, 0, 0),
+                                               (9, 8, 6, 2), (33, 11, 6, 1)):
+                baseline = {"homes": Counter({0: original}), "ends": Counter({0: end})}
+                p = capacity.Problem(Counter({(0,): n}) if n else Counter(), Counter(), {0: (0,)},
+                                     baseline, baseline, Counter(displaced=n))
+                expected = next((pct for pct in range(501)
+                                 if min(original*pct//100, end*pct//100)+reserve >= n), None)
+                curve = capacity._curve(p, (50, 100), reserve, None)
+                result = capacity._threshold(p, reserve, curve)
+                self.assertEqual(result["growth_pct"], expected)
+                if expected is not None:
+                    self.assertEqual(result["attainable"]["recovered"], n)
+                if expected != 0:
+                    prior = result["last_insufficient"]
+                    self.assertEqual(prior["growth_pct"], expected-1 if expected is not None else 500)
+                    self.assertGreater(prior["shortfall"], 0)
+                    self.assertEqual(prior["recovered"], prior["min_cut"])
+                    self.assertEqual(prior["recovered"]+prior["shortfall"], n)
+                else:
+                    self.assertIsNone(result["last_insufficient"])
+
         def test_independent_allocation_oracle(self):
             choices = ((0,), (1,), (0, 1))
             demand = Counter({k: 1 for k in choices})

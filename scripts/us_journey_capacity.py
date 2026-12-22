@@ -12,6 +12,8 @@ METHOD = dict(schema=1, unit="2020 resident equivalents",
                          "All eligible alternatives compete for both remaining allowances.",
               bounds="A feasible integer flow and a cut of equal value certify maximum recovery. "
                      "A focus interval describes different allocations of the same maximum.",
+              threshold="First whole percentage from 0 through 500 at the stated reserve that admits every "
+                        "displaced resident with a geographic alternative. Null if none in that range.",
               limits="Hypothetical capacity only. No case counts, measured spare space, priority right, "
                      "travel time, referral or operational assignments.")
 
@@ -26,14 +28,19 @@ class Problem:
     totals: Counter
 
 
-def _problem(study, rule, focus):
+def _problem(study, rule, focus, *, changes=None):
     """Fix all unbroken assignments nationally before scoping the displaced population."""
     first, second, budget = rule.limits
     require(first+second <= budget, "capacity requires a nonbinding combined limit")
-    require(rule.day or rule.remove or rule.drop_county or rule.drop_at, "choose a disruption")
+    require(rule.day or rule.remove or rule.drop_county or rule.drop_at or changes is not None,
+            "choose a disruption")
     require(focus is None or focus in site.US or focus in study.counties, "unknown focus")
     selected, removed, _ = model._scenario(study, rule)
     options, live, airline = model._transfers(study, rule, selected, removed)
+    incoming, outgoing = changes if changes is not None else ({}, {})
+    revised = options | outgoing
+    available = {h for h, row in revised.items() if h not in removed[HOME]
+                 and any(j not in removed[END] for j, _ in row)}
     baseline = {HOME: Counter(), END: Counter()}
     fixed = {HOME: Counter(), END: Counter()}
     demand, group = Counter(), Counter()
@@ -54,17 +61,26 @@ def _problem(study, rule, focus):
         h, _, j, _ = row.main
         baseline[HOME][h] += n
         baseline[END][j] += n
-        if row.effect == "unchanged":
+        # Preserve the original pair whenever it remains possible. A different
+        # pair can be preferred after a detour without displacing this load.
+        start = study.entry(i, rule)[0]
+        current = incoming.get(start, entries)
+        retained = (row.effect == "unchanged" and
+                    (start not in incoming or any(k == h for k, _ in current)) and
+                    (h not in outgoing or any(k == j for k, _ in outgoing[h])))
+        if retained:
             fixed[HOME][h] += n
             fixed[END][j] += n
         elif chosen:
             totals["displaced"] += n
             totals["focus_displaced"] += n*inside
-            if not row.after:
+            homes = tuple(sorted(k for k, _ in current if k in available))
+            if changes is None:
+                require(bool(homes) == bool(row.after) and (not homes or row.after[0] in homes),
+                        "missing viable home")
+            if not homes:
                 totals["geographic_loss"] += n
                 continue
-            homes = tuple(sorted(k for k, _ in entries if k in live and k not in removed[HOME]))
-            require(homes and row.after[0] in homes, "missing viable home")
             demand[homes] += n
             totals["reachable"] += n
             if inside:
@@ -76,7 +92,7 @@ def _problem(study, rule, focus):
             and baseline[HOME].total() == baseline[END].total() and fixed[HOME].total() == fixed[END].total()
             and fixed[HOME] <= baseline[HOME] and fixed[END] <= baseline[END], "unbalanced capacity inputs")
     relevant = {h for homes in demand for h in homes}
-    onward = {h: tuple(j for j, _ in options[h] if j not in removed[END]) for h in sorted(relevant)}
+    onward = {h: tuple(j for j, _ in revised[h] if j not in removed[END]) for h in sorted(relevant)}
     return Problem(demand, group, onward, baseline, fixed, totals)
 
 
@@ -156,18 +172,54 @@ def _solve(demand, onward, homes, ends):
                          funeral_listings=len(blocked_homes), endpoints=len(blocked_ends)))
 
 
+def _allowances(p, pct, reserve, targets):
+    def spare(stage, k):
+        initial = p.baseline[stage][k]
+        return initial-p.fixed[stage][k]+initial*pct//100+reserve
+
+    return {h: spare(HOME, h) for h in p.onward}, {j: spare(END, j) for j in targets}
+
+
+def _threshold(problem, reserve, scenarios):
+    """Room only increases with growth. Verify the first passing percentage and its predecessor."""
+    p = problem
+    targets = sorted({j for group in p.onward.values() for j in group})
+    known = {row["growth_pct"]: {k: row[k] for k in ("recovered", "min_cut", "cut")} for row in scenarios}
+    size = p.demand.total()
+
+    def test(pct):
+        if pct not in known:
+            homes, ends = _allowances(p, pct, reserve, targets)
+            known[pct] = _solve(p.demand, p.onward, homes, ends)
+        return known[pct]
+
+    lo, hi = -1, 501
+    for pct, result in known.items():
+        if result["recovered"] < size:
+            lo = max(lo, pct)
+        else:
+            hi = min(hi, pct)
+    require(lo < hi, "nonmonotone capacity schedule")
+    while lo+1 < hi:
+        mid = (lo+hi)//2
+        if test(mid)["recovered"] == size:
+            hi = mid
+        else:
+            lo = mid
+    require((lo < 0 or test(lo)["recovered"] < size) and (hi > 500 or test(hi)["recovered"] == size),
+            "inconsistent growth threshold")
+    return dict(growth_pct=hi if hi <= 500 else None, attainable=test(hi) if hi <= 500 else None,
+                last_insufficient=dict(growth_pct=lo, shortfall=size-test(lo)["recovered"], **test(lo))
+                if lo >= 0 else None)
+
+
 def _curve(problem, growth, reserve, focus):
     results = []
     p = problem
     targets = sorted({j for group in p.onward.values() for j in group})
     reachable = p.demand.total()
     for pct in sorted(growth):
-        def spare(stage, k):
-            initial = p.baseline[stage][k]
-            return initial-p.fixed[stage][k]+initial*pct//100+reserve
-
-        homes = {h: spare(HOME, h) for h in p.onward}
-        ends = {j: spare(END, j) for j in targets}
+        homes, ends = _allowances(p, pct, reserve, targets)
         solution = _solve(p.demand, p.onward, homes, ends)
         best = solution["recovered"]
         only_homes = _solve(p.demand, p.onward, homes, dict.fromkeys(ends, reachable))["recovered"]
@@ -187,13 +239,14 @@ def _curve(problem, growth, reserve, focus):
     return results
 
 
-def analyze(study, rule, growth=(0, 10, 25, 50, 100), reserve=0, focus=None):
+def analyze(study, rule, growth=(0, 10, 25, 50, 100), reserve=0, focus=None, *, changes=None):
     """Maximum recoverable population for an explicitly hypothetical capacity schedule."""
     require(1 <= len(growth) <= 10 and len(growth) == len(set(growth))
             and all(type(p) is int and 0 <= p <= 500 for p in growth), "invalid growth schedule")
     require(type(reserve) is int and 0 <= reserve <= lab.TOTAL, "invalid extra allowance")
-    problem = _problem(study, rule, focus)
+    problem = _problem(study, rule, focus, changes=changes)
+    scenarios = _curve(problem, growth, reserve, focus)
     return dict(settings=vars(rule), experiment=METHOD, focus=focus, reserve=reserve, totals=dict(problem.totals),
                 networks=dict(groups=len(problem.demand), first_links=sum(map(len, problem.demand)),
                               transfer_links=sum(map(len, problem.onward.values()))),
-                scenarios=_curve(problem, growth, reserve, focus))
+                scenarios=scenarios, threshold=_threshold(problem, reserve, scenarios))
