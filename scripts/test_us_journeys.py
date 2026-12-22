@@ -384,6 +384,82 @@ def replay(folder, chrome, supplied=None):
                     if v:
                         self.assertEqual(v["road_um"], sum(a["micrometres"] for a in v["arcs"]))
                         self.assertFalse(any(a["way"] == way for a in v["arcs"]))
+            import us_journey_impact as impact
+            from test_us_journey_impact import LEWERS
+            self.assertEqual(header["way_index"]["sha256"], app.ways.PIN)
+            self.assertEqual(header["way_index"]["bytes"], 16977596)
+            road_fl = ["--avoid-way", "10978146"]
+            road_oh = ["--avoid-way", "542874375", "--avoid-way", "702324593"]
+            combination = [*road_fl, "--remove", LEWERS]
+            road_nc = ["--avoid-way", "16676785"]
+            palmetto = "ov:ddcea681-0b1c-443c-819e-bc1488b7fd21"
+            shared_nc = [*road_nc, "--remove", palmetto]
+            for name, args, values in (
+                    ("road Florida", [*road_fl, "--origin", FL], [4915, 0, 45403, 0, 139588, 70228]),
+                    ("road joint", [*combination, "--origin", "120570141192"], [75143, 70228, 29631, 0, 139588, 22154]),
+                    ("road Ohio", [*road_oh, "--origin", OH], [0, 0, 41779, 433081, 294309, 0]),
+                    ("road cold", [*road_oh, "--origin", OH, "--day", "2025-01-23"], [0, 0, 0, 198705, 21369, 0]),
+                    ("road Carolinas", [*road_nc, "--origin", "371190059261"], [0, 0, 0, 12313, 4828, 4828]),
+                    ("road Palmetto", [*shared_nc, "--origin", "371190059261"], [4828, 4828, 0, 5244, 4828, 0]),
+                    ("road tracts", [*combination, "--area", "12057", "--level", "TR", "--entry", "no-service",
+                                     "--priority", "total", "--local", "--budget", "25"],
+                     [47679, 39178, 0, 0, 82492, 34813]),
+                    ("road border", [*road_oh, "--area", "OH", "--level", "TR", "--entry", "no-service",
+                                     "--priority", "total", "--local", "--budget", "25"],
+                     [28442, 0, 120269, 210857, 402523, 0])):
+                r = cli(name, "impact", *args)
+                self.assertEqual(r["experiment"], impact.METHOD)
+                self.assertEqual([r["totals"][k] for k in ("lost", "joint_only", "switched", "detour",
+                                                            "fewer", "newly_exposed")], values)
+                for k in impact.STAT:
+                    self.assertEqual(r["totals"][k], sum(row[k] for row in r["counties"].values()))
+                if r["origin"]:
+                    info = r["origin"]
+                    self.assertEqual(info["combined"]["pairs"], info["proof"]["journeys"])
+                    self.assertEqual(info["combined"]["selected"], info["proof"]["selected"])
+                    self.assertEqual(info["combined"]["pairs"], sum(x["choices"] for x in info["best_by_first"]))
+                    self.assertEqual(info["proof"]["independent"], len(info["proof"]["minimum_cut"]))
+            florida = reports["road Florida"]
+            self.assertEqual((len(florida["counties"]), len(florida["changed_centers"])), (3144, 46))
+            self.assertEqual((florida["totals"]["intact_pairs"], florida["totals"]["combined_pairs"]),
+                             (31195407, 31195269))
+            self.assertEqual(florida["totals"]["intact_single"], t["exposed"])
+            self.assertEqual(florida["origin"]["combined"]["selected"], reports["both ways"]["alternatives"]["selected"])
+            self.assertEqual(florida["dependencies"]["homes"][0]["id"], LEWERS)
+            self.assertEqual(florida["dependencies"]["homes"][0]["joint_only"], reports["road joint"]["totals"]["joint_only"])
+            self.assertEqual(reports["road joint"]["origin"]["loss"], "joint_only")
+            self.assertEqual(reports["road joint"]["origin"]["road_stage"], "either_leg")
+            self.assertEqual(reports["road cold"]["totals"]["listings"], reports["cold"]["totals"]["after"])
+            self.assertEqual(reports["road Ohio"]["origin"]["combined"]["selected"]["total_m"], 38082)
+            self.assertEqual(reports["road border"]["totals"]["one_left"], 12821)
+            shared = reports["road Carolinas"]
+            self.assertEqual(shared["dependencies"]["homes"][0]["id"], palmetto)
+            self.assertEqual(shared["origin"]["combined"]["selected"]["total_m"], 39420)
+            self.assertEqual(shared["origin"]["proof"]["independent"], 1)
+            self.assertEqual(reports["road Palmetto"]["origin"]["loss"], "joint_only")
+            self.assertEqual(reports["road Palmetto"]["origin"]["road_stage"], "first_only")
+            no_demand = cli("road Carolinas room", "capacity", *road_nc)
+            self.assertEqual(no_demand["totals"]["displaced"], 0)
+            self.assertEqual(no_demand["threshold"]["growth_pct"], 0)
+            self.assertIsNone(no_demand["threshold"]["last_insufficient"])
+            self.assertEqual(no_demand["threshold"]["attainable"]["min_cut"], 0)
+            for name, args, extent, recoveries, pct, delta in (
+                    ("road Palmetto", shared_nc, 76362, [0, 38917, 69293, 69293, 69293], 25, 1474),
+                    ("road Florida", [*road_fl, "--focus", "12057"], 50318, [0, 21716, 39360, 45403, 45403], 37, 53),
+                    ("road joint", combination, 104774, [0, 16271, 29631, 29631, 29631], 19, 342),
+                    ("road Ohio", [*road_oh, "--focus", "39165"], 41779, [0, 32004, 41779, 41779, 41779], 14, 171)):
+                alloc = cli(name+" room", "capacity", *args)
+                geo = reports[name]["totals"]
+                self.assertEqual(alloc["totals"]["displaced"], extent)
+                self.assertEqual(alloc["totals"]["geographic_loss"], geo["intact"]-geo["combined"])
+                self.assertEqual(alloc["search"], reports[name]["search"])
+                self.assertEqual([s["recovered"] for s in alloc["scenarios"]], recoveries)
+                self.assertEqual([s["min_cut"] for s in alloc["scenarios"]], recoveries)
+                self.assertEqual(alloc["threshold"]["growth_pct"], pct)
+                self.assertEqual(alloc["threshold"]["last_insufficient"]["shortfall"], delta)
+                self.assertEqual(alloc["threshold"]["attainable"]["min_cut"], alloc["totals"]["reachable"])
+            from test_us_journey_impact import REGIONS
+            self.assertEqual([v["way"] for v in reports["road Ohio"]["exclusions"]], list(REGIONS[1][0]))
             import us_journey_counties as counties
             sweep = cli("counties", "county-loss", "--origin", "420034090013")
             self.assertEqual(sweep["experiment"], counties.METHOD)
@@ -476,13 +552,18 @@ if __name__ == "__main__":
     import test_us_journey_trace as geometry
     import test_us_journey_counties as county
     import test_us_journey_footprint as nearby
+    import test_us_journey_impact as impact
+    import test_us_journey_ways as ways
     for tests in (compare.PairedReach, capacity.CapacityInputs, geometry.RoadInspection, county.CountyLosses,
-                  nearby.Circles):
+                  nearby.Circles, impact.ImpactInputs, ways.DirectoryInputs):
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(tests))
+    suite.addTests(impact.spatial_tests())
+    suite.addTests(ways.spatial_tests())
     chrome = args[-1] == "--chrome"
     if chrome:
         args = args[:-1]
-    metadata = dict(chrome=chrome, legs=app.CAPTURE, shapes=app.TRACE_CAPTURE, graph=app.trace.CAPTURE)
+    metadata = dict(chrome=chrome, legs=app.CAPTURE, shapes=app.TRACE_CAPTURE, graph=app.trace.CAPTURE,
+                    way_index=app.ways.PIN)
     if len(args) == 3 and args[0] == "--verify":
         suite.addTests(replay(Path(args[1]), chrome, args[2]))
         sys.exit(LOG.run_suite(suite, HERE.parent/"target/test-logs/us-journeys-verify.jsonl",

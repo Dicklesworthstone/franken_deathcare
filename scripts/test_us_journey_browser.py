@@ -36,6 +36,237 @@ def verify_counties(page, report):
         yield label, site.digest(site.encoded(rows[label])), site.digest(site.encoded(truth))
 
 
+def verify_impacts(page, report):
+    """Compare every centered result, flow, changed dependency, ledger and route witness with the CLI."""
+    result = page.evaluate("""code=>{
+      const r=roadTest.report();
+      const name=(group,key)=>L[group][key][0];
+      function path(p){
+        return p?{home:name("homes",p[0]),end:name("ends",p[2]),first_m:p[1],second_m:p[3],total_m:total(p)}:null;
+      }
+      function center(v){
+        const data={county:v.row.county,code:v.row.p[0],residents:v.row.p[1],effect:v.effect,
+          loss:v.loss,road_stage:v.road_stage,newly_exposed:v.newly_exposed};
+        for(const k of roadImpact.cases){
+          const z=v[k];
+          data[k]={pairs:z.pairs,first_stops:z.first,single:z.single,single_end:z.singleEnd,selected:path(z.p)};
+        }
+        return data;
+      }
+      function sites(group,keys){
+        return Object.fromEntries(Object.entries(group).map(([key,rows])=>[key,rows.map(v=>{
+          const [id,title,state,county]=L[key][v.key];
+          return {id,name:title,state,county,...Object.fromEntries(keys.map(k=>[k,v[k]]))};
+        })]));
+      }
+      const detail=code?r.inspect(world.stats.byCode.get(code)):null;
+      const proof=detail?roadImpact.witness(world,detail,r.patch):null;
+      return {totals:r.totals,exclusions:r.patch.exclusions,search:r.patch.search,
+        counties:Object.fromEntries(r.counties),changed_centers:r.changed.map(center),
+        movements:sites(r.movements,["left","arrived","lost","net"]),
+        dependencies:sites(r.dependencies,["before","overlap","after","joint_only"]),
+        resident_death_weights:r.weights,
+        origin:detail?{...center(detail),best_by_first:proof.best.map(v=>({...path(v.p),choices:v.choices})),
+          independent:proof.pairs.length,disjoint:proof.pairs.map(path),minimum_cut:proof.cut.map(v=>v[0])}:null};
+      }""", report["origin"]["code"] if report["origin"] else None)
+    for key, observed in result.items():
+        expected = report[key]
+        if key == "origin" and expected:
+            expected = dict(expected)
+            proof = expected.pop("proof")
+            expected.update({k: proof[k] for k in ("independent", "disjoint", "minimum_cut")})
+        if key in ("counties", "changed_centers", "movements", "dependencies"):
+            yield "full "+key, site.digest(site.encoded(observed)), site.digest(site.encoded(expected))
+        elif key == "resident_death_weights":
+            for k, item in observed.items():
+                yield k+" bounds", (item["lower"], item["upper"]), (expected[k]["lower"], expected[k]["upper"])
+                yield k+" proportional weights", abs(item["proportional"]-expected[k]["proportional"]) <= .001001, True
+        else:
+            yield key, observed, expected
+
+
+def impact_checks(p, folder, chapter, cases):
+    """Exercise real road selection, scoped counts, alternative witnesses, allocation and bookmarks."""
+    p.set_viewport_size({"width": 1440, "height": 1140})
+    p.goto("about:blank")
+    p.goto(chapter)
+    p.locator('#app[data-run="1"][aria-busy=false]').wait_for()
+    p.click("#impactPanel>summary")
+    p.click("#impactFlorida")
+    p.locator('#app[data-run="2"][aria-busy=false]').wait_for()
+    yield "sample requires file", p.is_visible("#impactResult"), False
+    p.locator("#impactFile").set_input_files(folder/"index.json")
+    p.locator("#impactStatus.error").wait_for()
+    yield "wrong road file blocked", p.evaluate("()=>street.current()===null"), True
+
+    def connect():
+        p.locator("#impactFile").set_input_files(folder/"roads.fdc")
+        p.locator("#impactStatus", has_text="Graph connected").wait_for()
+
+    def test(name, button="#impactRun"):
+        n = int(p.get_attribute("#impactPanel", "data-run") or "0")
+        p.click(button)
+        p.locator(f'#impactPanel[data-run="{n+1}"][aria-busy=false],#impactStatus.error').first.wait_for()
+        yield name+" verified", p.is_visible("#impactResult"), True
+        for label, actual, expected in verify_impacts(p, cases[name]):
+            yield name+" "+label, actual, expected
+
+    def room(name):
+        curve = cases[name+" room"]
+        p.locator("#capacity").evaluate("node=>node.open=true")
+        p.select_option("#allocationRegion", curve["focus"] or "")
+        p.click("#impactRoom")
+        p.locator("#roomThreshold").wait_for()
+        yield name+" road limits active", p.input_value("#allocationRoads"), "closed"
+        yield name+" smallest sufficient allowance", p.get_attribute("#roomThreshold", "data-pct"), str(
+            curve["threshold"]["growth_pct"])
+        expected = []
+        for v in curve["scenarios"]:
+            row = [str(v["growth_pct"])+"%"]+[f"{v[k]:,}" for k in (
+                "recovered_if_only_homes_capped", "recovered_if_only_ends_capped", "recovered")]
+            if curve["focus"]:
+                f = v["focus_recovered"]
+                row.append(f"{f['lower']:,}–{f['upper']:,}")
+            expected.append(row)
+        actual = p.locator("#capacityResults tbody tr").evaluate_all("rows=>rows.map(r=>Array.from(r.cells,c=>c.textContent))")
+        yield name+" capacity by stage and focus bounds", actual, expected
+
+    connect()
+    for value in ("0", "10978146, 10978146", "4294967296", "10978146.5", "10978146, 4294967295"):
+        p.fill("#impactWays", value)
+        p.click("#impactRun")
+        p.locator("#impactStatus.error").wait_for()
+        yield "invalid exclusions "+value, p.is_visible("#impactResult"), False
+    p.fill("#impactWays", "10978146")
+    p.evaluate("()=>{$('impactRun').click();$('impactCancel').click()}")
+    yield "canceled result absent", p.evaluate("()=>!roadTest.report()&&$('impactResult').hidden"), True
+    yield from test("road Florida", "#impactFlorida")
+    yield from room("road Florida")
+    p.locator("#impactDetail button", has_text="Map selected alternative").click()
+    p.locator('#streetLab[open][aria-busy=false]').wait_for()
+    yield "road population to mapped alternative", p.get_attribute("#streetOutcome", "data-sum"), "39930"
+    yield "road layer after transfer", p.input_value("#streetLayer"), "alternative"
+    yield from test("road Florida", "#streetImpact")
+    yield "road test clears prior allocation", p.inner_text("#capacityResults"), ""
+    p.click("#impactDependencies summary")
+    yield from test("road joint", "#dependency-homes tbody tr:first-child button")
+    yield from room("road joint")
+    p.select_option("#impactFilter", "joint_only")
+    p.fill("#impactSearch", "120570141192")
+    p.locator("#impactCenters button").first.click()
+    yield "only together detail", "Neither loss alone" in p.inner_text("#impactDetail"), True
+    p.fill("#growth", "501")
+    p.click("#saveRoom")
+    yield "reject invalid recovery input", p.is_visible("#savePanel"), False
+    p.fill("#growth", "19")
+    p.fill("#reserve", "7")
+    p.select_option("#allocationRegion", "12057")
+    p.click("#saveRoom")
+    both = p.input_value("#savedUrl")
+    yield "recovery in saved summary", "19% growth, 7 extra per listing, focus 12057" in p.inner_text("#savedSummary"), True
+    p.click("#savedClose")
+    p.click("#impactSave")
+    url = p.input_value("#savedUrl")
+    yield "both actions save the same settings", site.digest(url.encode()), site.digest(both.encode())
+    p.click("#savedClose")
+    p.goto("about:blank")
+    p.goto(url)
+    p.locator("#savedStatus:visible").wait_for()
+    yield "restored road inputs require checking", [p.input_value("#impactWays"), p.is_visible("#impactResult"),
+                                                    p.evaluate("()=>street.current()==null")], ["10978146", False, True]
+    yield "saved recovery settings", [
+        p.input_value("#"+k) for k in ("growth", "reserve", "allocationRegion", "allocationRoads")
+    ], ["19", "7", "12057", "closed"]
+    p.click("#allocate")
+    yield "saved recovery requires the graph", "run Test roads" in p.inner_text("#capacityResults"), True
+    p.locator("#impactFile").set_input_files(folder/"index.json")
+    p.locator("#impactStatus.error").wait_for()
+    yield "wrong file keeps the requested exclusions", p.input_value("#allocationRoads"), "closed"
+    connect()
+    yield from test("road joint")
+    yield "restored road center", "120570141192" in p.inner_text("#impactDetail"), True
+    yield "saved use of rerouted journeys", p.input_value("#allocationRoads"), "closed"
+    p.click("#allocate")
+    p.locator("#roomThreshold").wait_for()
+    yield "recovery uses restored growth and reserve", [
+        p.get_attribute("#roomThreshold", "data-pct"), "at 19% growth" in p.inner_text("#capacityResults"),
+        "stays at 7" in p.inner_text("#roomThreshold"), p.is_visible("#savedStatus")], ["19", True, True, True]
+    p.fill("#reserve", "0")
+    yield "edited reserve clears result and saved link", [
+        p.inner_text("#capacityResults"), p.is_visible("#savedStatus"), "view=" in p.url], ["", False, False]
+    p.fill("#growth", "25")
+    if p.locator("#options").is_hidden():
+        p.click("#more")
+    p.select_option("#priority", "total")
+    yield "edits hide stale impact", p.is_visible("#impactResult"), False
+    p.select_option("#scale", "TR")
+    p.select_option("#state", "FL")
+    p.select_option("#county", "12057")
+    p.select_option("#local", "local")
+    p.select_option("#entry", "no-service")
+    p.fill("#budget", "25")
+    p.click("#apply")
+    p.locator('#app[data-run="2"][aria-busy=false]').wait_for()
+    yield from test("road tracts")
+    p.click("#impactRoom")
+    yield "a binding total blocks finite room", "combined limit" in p.inner_text("#capacityResults"), True
+    yield from test("road Ohio", "#impactOhio")
+    yield from room("road Ohio")
+    p.click("#impactNext")
+    yield "page changed centers", "51–100" in p.inner_text("#impactRange"), True
+    p.click("#impactPrev")
+    for width in (1440, 1024, 688, 390, 320):
+        p.set_viewport_size({"width": width, "height": 865})
+        p.locator("#impactLedger details,#impactDetail details").evaluate_all(
+            "rows=>rows.forEach(x=>x.open=true)")
+        fits = p.evaluate("""()=>document.body.scrollWidth<=innerWidth&&[...document.querySelectorAll(
+            "#impactPanel .impactTable,#impactPanel td,#impactPanel td a,#impactPanel td button"
+            )].every(e=>!e.clientWidth||e.scrollWidth<=e.clientWidth+1)""")
+        yield "road experiment and result tables at "+str(width), fits, True
+    p.set_viewport_size({"width": 1340, "height": 1020})
+    p.click("#stress")
+    p.select_option("#trigger", "TMAX-3")
+    n = int(p.get_attribute("#app", "data-run"))
+    p.click("#apply")
+    p.locator(f'#app[data-run="{n+1}"][aria-busy=false]').wait_for()
+    yield from test("road cold")
+    p.fill("#impactWays", "")
+    yield "invalidated closed-road ledger", p.evaluate("()=>roadTest.report()===null"), True
+    yield "invalidated capacity selector", p.is_visible("#allocationRoads"), False
+    yield from test("road Carolinas", "#impactCarolinas")
+    yield "cross-border center", "371190059261" in p.inner_text("#impactDetail"), True
+    p.click("#impactRoom")
+    p.locator("#roomThreshold").wait_for()
+    yield "detours alone need no additional room", [
+        p.get_attribute("#roomThreshold", "data-pct"), p.get_attribute("#capacityResults", "data-recovered")
+    ], [str(cases["road Carolinas room"]["threshold"]["growth_pct"]), "0"]
+    p.locator("#impactDetail button", has_text="Map selected alternative").click()
+    p.locator('#streetLab[open][aria-busy=false]').wait_for()
+    yield "replacement crosses the border", p.get_attribute("#streetOutcome", "data-sum"), "39420"
+    p.click("#streetClose")
+    if not p.locator("#impactDependencies").evaluate("e=>e.open"):
+        p.click("#impactDependencies summary")
+    yield from test("road Palmetto", "#dependency-homes tbody tr:first-child button")
+    yield "road loss in addition to listing loss", [
+        "7,069 lose coverage in all" in p.inner_text("#impactLabel"),
+        "4,828 after adding road loss" in p.inner_text("#impactLabel"),
+        "Neither loss alone" in p.inner_text("#impactDetail")], [True, True, True]
+    yield from room("road Palmetto")
+    for what, wrong in (("missing way", url.replace("10978146", "0")),
+                        ("wrong road center", url.replace("120570141192", "999999999999")),
+                        ("wrong version", url.replace("v%22%3A3", "v%22%3A2")),
+                        ("excess growth", url.replace("growth%22%3A19", "growth%22%3A501")),
+                        ("fractional reserve", url.replace("reserve%22%3A7", "reserve%22%3A0.1")),
+                        ("unknown focus", url.replace("focus%22%3A%2212057", "focus%22%3A%2299999")),
+                        ("road input type", url.replace("roads%22%3Atrue", "roads%22%3A1"))):
+        if wrong == url:
+            raise AssertionError("unchanged refusal input for "+what)
+        p.goto("about:blank")
+        p.goto(wrong)
+        p.locator("#status.error").wait_for()
+        yield "saved "+what+" refused", p.is_visible("#app"), False
+
+
 def browser(folder, cases):
     from playwright.sync_api import sync_playwright
     scratch = Path(os.environ.get("BIG_SCRATCH", folder.parent)).resolve(strict=True)
@@ -58,11 +289,18 @@ def browser(folder, cases):
             yield "edition tag", p.inner_text("#editionTag").endswith(edition), True
             live = folder == Path("/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT")
             yield "current marker", p.inner_text("#editionTag").startswith("CURRENT"), live
+            yield "atlas guide visibility", p.is_visible("#fieldGuide"), live
+            if live:
+                yield "atlas guide link", p.get_attribute("#fieldGuide", "href"), "guide.html?edition="+edition
             yield "paired link", p.get_attribute("#journeyOpen", "href"), "journeys.html#edition="+edition
             p.click("#journeyOpen")
             p.locator('#app[data-run="1"][aria-busy=false]').wait_for()
 
             yield "journey marker", p.inner_text("#edition").endswith("CURRENT"), live
+            yield "journey guide visibility", p.is_visible("#fieldGuide"), live
+            if live:
+                yield "journey guide link", p.get_attribute("#fieldGuide", "href"), (
+                    "guide.html?edition="+edition+"#service-journeys")
 
             def run(target="#apply", choice=None):
                 n = int(p.get_attribute("#app", "data-run"))
@@ -485,6 +723,7 @@ def browser(folder, cases):
             p.click("#saveView")
             yield "save link fits phone", p.evaluate("()=>{const e=$('savePanel');return e.scrollWidth<=e.clientWidth}"), True
             p.click("#savedClose")
+            yield from impact_checks(p, folder, chapter, cases)
             for label, bad in (("obsolete scenario", link.replace(edition, "obsolete", 1)),
                                ("no edition", link.replace("edition="+edition+"&", "", 1)),
                                ("removed record", single_url.replace(star["id"].split(":")[-1], "absent")),

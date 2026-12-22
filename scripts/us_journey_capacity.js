@@ -75,9 +75,37 @@ const recovery=(()=>{
     node.disabled=!states.length&&!areas.length;
     if(prior&&[...states,...areas].some(([k])=>k===prior))node.value=prior;
   }
-  async function prepare(w,region){
+  function snapshot(){
+    const growth=$("growth").valueAsNumber,reserve=$("reserve").valueAsNumber;
+    const focus=$("allocationRegion").value,roads=$("allocationRoads").value==="closed";
+    if(!$("capacity").open&&!$("capacityResults").textContent&&growth===25&&reserve===0&&!focus&&!roads)return null;
+    return {growth,reserve,focus,roads};
+  }
+  function canonical(data,area,exclusions){
+    if(data===null)return null;
+    const {growth,reserve,focus,roads}=data??{};
+    check(Number.isInteger(growth)&&growth>=0&&growth<=500&&Number.isInteger(reserve)&&reserve>=0&&reserve<=331449281
+      &&typeof roads==="boolean"&&(!roads||exclusions)&&typeof focus==="string"&&(!focus
+        ||area==="US"&&Object.values(L.states).includes(focus)
+        ||Object.hasOwn(L.counties,focus)&&(area==="US"||L.counties[focus].state===area)),
+      "Invalid recovery settings in the saved view.");
+    return {growth,reserve,focus,roads};
+  }
+  function restore(room){
+    $("capacity").open=true;
+    $("growth").value=room.growth;$("reserve").value=room.reserve;
+    $("allocationRegion").value=room.focus;
+    check($("allocationRegion").value===room.focus,"Unknown focus in this area.");
+    $("allocationRoads").value=room.roads?"closed":"open";
+    $("allocationChoice").hidden=!room.roads;note();
+  }
+  async function prepare(w,region,road=null){
     const {r,t}=w,groups=new Map(),homes=sites(L.homes.length),ends=sites(L.ends.length),points=L.points[r.level];
-    let links=0,demand=0,priority=0;
+    let links=0,demand=0,priority=0,displaced=0,loss=0;
+    const revised=new Map();
+    if(road)for(const [h,row] of road.patch.outgoing){
+      revised.set(h,new Set(row.map(([j])=>j).filter(j=>!w.ends.off[j])));
+    }
     for(let i=0;i<points.length;i++){
       if(i&&i%40000===0)await pause();
       const p=points[i],inside=w.stats.byCode.get(p[0]);
@@ -85,14 +113,21 @@ const recovery=(()=>{
       if(!row.main)continue;
       const h=row.main[0],j=row.main[2],n=p[1];
       homes.intact[h]+=n;ends.intact[j]+=n;
-      if(row.effect==="unchanged"){homes.fixed[h]+=n;ends.fixed[j]+=n}
-      if(!inside||row.effect!=="rerouted")continue;
-      const available=[];
-      for(let k=first.ptr[row.idx];k<first.ptr[row.idx+1]&&first.m[k]<=r.first;k++){
-        const q=first.id[k];
-        if(t.live[q]>=0&&!w.homes.off[q]&&includesHome(w,q,row.state))available.push(local(homes,q));
+      const firstLeg=road?.patch.incoming.get(row.idx);
+      // A different pair may now be preferred. Keep the incumbent in place
+      // if the very same two listings are still within the limits.
+      if(row.effect==="unchanged"&&(!firstLeg||firstLeg.some(([id])=>id===h))
+        &&(!revised.has(h)||revised.get(h).has(j))){
+        homes.fixed[h]+=n;ends.fixed[j]+=n;continue;
       }
-      check(available.length,"Empty recovery neighborhood");
+      if(!inside)continue;
+      displaced+=n;
+      const available=[];
+      for(const [q] of firstLeg||roadImpact.entries(w,row)){
+        const transfer=revised.has(q)?revised.get(q).size>0:t.live[q]>=0;
+        if(transfer&&!w.homes.off[q])available.push(local(homes,q));
+      }
+      if(!available.length){loss+=n;continue}
       available.sort((a,b)=>a-b);
       const key=available.join(",");
       if(!groups.has(key)){links+=available.length;groups.set(key,{choices:available,n:0,focus:0})}
@@ -103,15 +138,18 @@ const recovery=(()=>{
     const onward=[];
     for(const h of homes.used){
       const allowed=[];
-      for(let k=t.offset[h];k<t.offset[h+1];k++){
+      if(revised.has(h)){
+        for(const j of revised.get(h))allowed.push(local(ends,j));
+      }else for(let k=t.offset[h];k<t.offset[h+1];k++){
         const j=second.id[t.valid[k]];
         if(!w.ends.off[j])allowed.push(local(ends,j));
       }
       check(allowed.length,"Empty transfer neighborhood");
       onward.push(allowed);links+=allowed.length;
     }
-    check(demand===w.stats.a.rerouted,"Inconsistent displaced population");
-    return {groups,homes,ends,links,demand,onward,priority};
+    check(demand+loss===displaced&&(road?loss===road.totals.intact-road.totals.combined:
+      demand===w.stats.a.rerouted&&loss===w.stats.a.lost),"Inconsistent displaced population");
+    return {groups,homes,ends,links,demand,onward,priority,displaced,loss};
   }
   function solve(p,pct,reserve,relax,subset="all",proof=null){
     const {groups,homes,ends,links,demand,onward}=p;
@@ -145,6 +183,40 @@ const recovery=(()=>{
     }
     return value;
   }
+  async function threshold(p,reserve,known){
+    let lo=-1,hi=501;
+    for(const [pct,value] of known){
+      if(value===p.demand)hi=Math.min(hi,pct);
+      else lo=Math.max(lo,pct);
+    }
+    check(lo<hi,"Recovery curve is not monotone");
+    while(hi-lo>1){
+      await pause();
+      const mid=(lo+hi)>>>1,amount=solve(p,mid,reserve,null);
+      known.set(mid,amount);
+      if(amount===p.demand)hi=mid;else lo=mid;
+    }
+    check((hi>500||known.get(hi)===p.demand)&&(lo<0||known.get(lo)<p.demand),"Recovery threshold differs");
+    const text=hi<=500?
+      hi+"% is the smallest whole increase that fits everyone with an alternative.":
+      "Even 500% growth cannot fit everyone with an alternative.";
+    return {pct:hi<=500?String(hi):"none",text:text+(lo>=0?
+      " At "+lo+"%, "+fmt(p.demand-known.get(lo))+" still cannot fit.":"")+" Extra allowance per listing stays at "+fmt(reserve)+"."};
+  }
+  function note(){
+    const ids=roadTest.report()?.patch.exclusions.map(v=>v.way);
+    const closed=$("allocationRoads").value==="closed";
+    $("allocationNote").textContent=!ids?(closed?"Run Test roads to restore the saved exclusions before testing recovery.":""):closed?
+      "Excluding ways "+ids.join(", ")+". A longer journey between the same stops still reserves room if both legs fit.":
+      "Using original roads. Choose Use road test to include the current exclusions.";
+  }
+  function none(box,lost){
+    box.textContent=lost?fmt(lost)+" lose every geographic alternative. Extra room alone cannot restore these journeys.":
+      "Every original pair still fits. No reassignment is needed, even if another pair is now preferred.";
+    const finding=one("p","0% additional growth is needed for the zero displaced residents who still have a route.");
+    finding.id="roomThreshold";finding.dataset.pct="0";box.append(finding);
+    box.dataset.recovered="0";
+  }
   async function explore(){
     if(!ready())return;
     const r=world.r,a=world.stats.a,box=$("capacityResults");
@@ -153,9 +225,14 @@ const recovery=(()=>{
       box.textContent="Raise the combined limit to at least the sum of the two leg limits. A tighter budget couples each center to specific transfers.";
       return;
     }
-    if(!a.rerouted){
-      box.textContent=a.lost?"No displaced center has a surviving pair. Extra room alone cannot restore these journeys.":
-        "Use Disruptions or remove a listing to test competition for surviving pairs.";
+    const closed=$("allocationRoads").value==="closed",road=closed?roadTest.report():null;
+    if(closed&&!road){
+      box.textContent="Choose roads.fdc and run Test roads before testing recovery with exclusions.";
+      return;
+    }
+    if(!road&&!a.rerouted){
+      if(a.lost||hasLoss(r))none(box,a.lost);
+      else box.textContent="Use Disruptions or remove a listing to test competition for surviving pairs.";
       return;
     }
     const growth=$("growth").valueAsNumber,reserve=$("reserve").valueAsNumber;
@@ -164,12 +241,13 @@ const recovery=(()=>{
     box.setAttribute("aria-busy","true");
     try{
       box.textContent="Reserving intact US assignments…";await pause();
-      const region=$("allocationRegion").value,p=await prepare(world,region),proof={};
+      const region=$("allocationRegion").value,p=await prepare(world,region,road),proof={};
+      if(!p.demand){none(box,p.loss);return}
       const name=region.length===5?place(region):region;
       const steps=[...new Set([0,10,25,50,100,growth])].sort((a,b)=>a-b);
       const headers=["Growth","First cap only","End cap only","Both caps"];
       if(region)headers.push("Focus range");
-      const grid=table(headers);
+      const grid=table(headers),known=new Map();
       let previous=0,selected=0,gap=0,range="";
       for(const pct of steps){
         box.textContent="Checking both stages at "+pct+"% growth…";await pause();
@@ -177,7 +255,7 @@ const recovery=(()=>{
         const both=solve(p,pct,reserve,null,"all",pct===growth?proof:null);
         check(both>=previous&&both<=Math.min(firstOnly,lastOnly)&&Math.max(firstOnly,lastOnly)<=p.demand,
           "Inconsistent capacity results");
-        previous=both;
+        previous=both;known.set(pct,both);
         const cells=[pct+"%",fmt(firstOnly),fmt(lastOnly),fmt(both)];
         if(region){
           const lo=both-solve(p,pct,reserve,null,"others"),hi=solve(p,pct,reserve,null,"focus");
@@ -191,14 +269,17 @@ const recovery=(()=>{
           grid.body.lastChild.style.background="#e0efe5";
         }
       }
+      box.textContent="Checking the first percentage with room at both stops…";
+      const limit=await threshold(p,reserve,known);
       const tableWrap=one("div",null,"table");tableWrap.append(grid.table);
       box.replaceChildren(one("p",fmt(selected)+" of "+fmt(p.demand)+" recover at "+growth+"% growth.","callout"),tableWrap,
-        one("p",fmt(a.lost)+" lose all geographic alternatives. Both caps prevent another "+fmt(p.demand-selected)+
+        one("p",fmt(p.displaced)+" must find another pair. "+fmt(p.loss)+" lose all geographic alternatives. Both caps prevent another "+fmt(p.demand-selected)+
           " from recovering, including "+fmt(gap)+" missed by checking the tighter of the two single-stage results.","sub"));
       if(region){
         box.append(one("p",name+" · "+fmt(p.priority)+" displaced residents have a geographic alternative. "+
           range+" of them can recover across allocations reaching the same overall maximum. The interval shows how much the allocation matters."));
       }
+      const finding=one("p",limit.text);finding.id="roomThreshold";finding.dataset.pct=limit.pct;box.append(finding);
       const why=one("details");
       why.append(one("summary","Why is this the maximum?"),
         one("p","The model found a feasible allocation. One minimum cut gives the same upper bound. Every qualifying journey "+
@@ -211,5 +292,5 @@ const recovery=(()=>{
       box.textContent="Capacity check failed. Use the verified command line for this scenario.";console.error(e);
     }finally{busy=false;$("app").inert=false;box.setAttribute("aria-busy","false")}
   }
-  return {explore,regions};
+  return {explore,regions,note,snapshot,canonical,restore};
 })();

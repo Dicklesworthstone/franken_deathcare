@@ -13,6 +13,7 @@ import us_roads as roads
 import us_weather as weather
 import us_journey_model as model
 import us_journey_trace as trace
+import us_journey_ways as ways
 from us_journey_model import FIRST, SECOND
 from us_roads import demo, graph, lab, net, paths, require, site
 
@@ -254,7 +255,7 @@ def _check_traces(result):
             and result["graph"] == graph.CAPTURE, "incompatible journey shapes")
 
 
-CHAPTER_SCRIPTS = ("capacity", "compare", "graph", "counties", "footprint", "view")
+CHAPTER_SCRIPTS = ("capacity", "compare", "graph", "counties", "footprint", "view", "impact", "impact_view")
 
 
 def _edition():
@@ -263,10 +264,10 @@ def _edition():
                   "us_network.html",
                   "us_access.html", "us_demography.html", "us_places.html", "us_weather.html",
                   "us_workforce.html", "us_paths.html", "us_roads.html")]
-    return site.digest(site.encoded([LAYERS, CAPTURE, TRACE_CAPTURE, trace.CAPTURE, *templates]))[:20]
+    return site.digest(site.encoded([LAYERS, CAPTURE, TRACE_CAPTURE, trace.CAPTURE, ways.PIN, *templates]))[:20]
 
 
-def _page(payload, info, tables, shapes, directory, edition):
+def _page(payload, info, tables, shapes, directory, way_index, edition):
     require(compare_digest(site.digest(site.encoded(payload)), LAYERS), "journey layer drift")
     _manifest(info, CAPTURE, payload)
     _check_traces(shapes)
@@ -277,7 +278,8 @@ def _page(payload, info, tables, shapes, directory, edition):
         tag = f"/*__{name.upper()}__*/".encode("ascii")
         require(program.count(tag) == 1, "invalid journey script")
         program = program.replace(tag, (HERE/f"us_journey_{name}.js").read_bytes())
-    chapter = dict(layers=payload, projection=info, shapes=shapes, tables=tables, road_detail=directory, edition=edition)
+    chapter = dict(layers=payload, projection=info, shapes=shapes, tables=tables, road_detail=directory,
+                   way_index=way_index, edition=edition)
     body = site.encoded(chapter).replace(b"<", b"\\u003c")
     page = program.replace(b"__DATA__", body)
     require(len(page) <= PAGE_LIMIT, "journey chapter exceeds reader limit")
@@ -292,14 +294,20 @@ def _attach(data, directory, evidence, shapes, network):
     edition = _edition()
     source, pin = network
     detail = site.decode(site.checked(source/"index.json", pin))
-    page = _page(payload, info, packed, _trace_data(*shapes), detail, edition)
+    trace.validate(detail, trace.CAPTURE, CAPTURE)
+    with trace.open_graph(source/trace.FILE, detail) as reader:
+        raw = ways.build(reader)
+    way_index = dict(meta=ways.metadata(raw), data=ways.encode(raw))
+    ways.decode(way_index["data"], way_index["meta"], ways.PIN, detail)
+    page = _page(payload, info, packed, _trace_data(*shapes), detail, way_index, edition)
     with (directory/trace.FILE).open("xb") as output:
         trace.verify(source/trace.FILE, detail, output)
     digest = site.write_new(directory/"journeys.html", page)
     provenance = data["meta"]["provenance"]
     provenance["journeys"] = dict(edition=edition, html_sha256=digest, legs_sha256=CAPTURE,
                                   shapes_sha256=TRACE_CAPTURE, evidence_sha256=LAYERS, files=info["files"],
-                                  detail_sha256=trace.CAPTURE, road_file_sha256=detail["sha256"])
+                                  detail_sha256=trace.CAPTURE, road_file_sha256=detail["sha256"],
+                                  way_index=way_index["meta"])
     provenance["uses"]["journeys"] = ["routing", "sensitivity", "geometry", "rendering"]
 
 
@@ -325,7 +333,7 @@ def build(root, mapping, places, directory, road, evidence, shapes, network):
                 road_file_sha256=index["provenance"]["journeys"]["road_file_sha256"])
 
 
-def _read(directory, pin):
+def _read_all(directory, pin):
     """Verify the index, both pages, then the embedded source joins and decoded trip tables."""
     graph.osm._lane(directory)
     require(sys.byteorder == "little", "little-endian platform required")
@@ -349,7 +357,14 @@ def _read(directory, pin):
             "wrong street file binding")
     require(chapter["tables"].keys() == info["files"].keys(), "missing journey table")
     tables = {k: _decode(value, info["files"][k]) for k, value in chapter["tables"].items()}
-    return payload, tables, meta, detail
+    index = chapter["way_index"]
+    require(index["meta"] == meta["way_index"], "incompatible road lookup")
+    lookup = ways.decode(index["data"], index["meta"], ways.PIN, detail)
+    return payload, tables, meta, detail, lookup
+
+
+def _read(directory, pin):
+    return _read_all(directory, pin)[:4]
 
 
 def _scope(cmd, *, yearly, capacity=False):
@@ -409,6 +424,7 @@ def _main():
                        ("compare", "compare two post-disruption rules at identical centers"),
                        ("county-loss", "remove each service county separately after existing listing losses"),
                        ("radius-loss", "test circular losses around each chosen stop after existing listing losses"),
+                       ("impact", "exclude mapped ways across the full origin scope and test listing losses"),
                        ("trace", "inspect one qualifying pair and test road losses on the same two listings"),
                        ("capacity", "bound recovery under hypothetical growth limits at both stops"),
                        ("calendar", "replay the same disruption screen on every day of 2025")):
@@ -420,6 +436,9 @@ def _main():
         if name == "compare":
             cmd.add_argument("--reference", default="{}", metavar="JSON",
                              help="changes to default reference rule. Shares current area and level")
+        if name in ("impact", "capacity"):
+            cmd.add_argument("--avoid-way", action="append", type=int, required=name == "impact",
+                             help="exclude this complete mapped OSM way on both legs, repeat for a joint loss")
         if name == "trace":
             cmd.add_argument("--home", help="first listing ID, requires --endpoint")
             cmd.add_argument("--endpoint", help="second listing ID, requires --home")
@@ -445,7 +464,7 @@ def _main():
                 reference = us_journey_compare.reference_rule(rule, args.reference)
             if args.command == "trace":
                 require(args.origin, "choose an origin")
-            payload, tables, meta, detail = _read(args.directory, args.pin)
+            payload, tables, meta, detail, lookup = _read_all(args.directory, args.pin)
             result = {}
             if args.command == "verify":
                 trace.verify(args.directory/trace.FILE, detail)
@@ -463,10 +482,19 @@ def _main():
                 elif args.command == "compare":
                     other = _study(payload, tables, reference)
                     result = us_journey_compare.compare(other, reference, study, rule, args.origin)
+                elif args.command == "impact":
+                    import us_journey_impact
+                    with trace.open_graph(args.directory/trace.FILE, detail) as reader:
+                        result = us_journey_impact.analyze(reader, lookup, study, rule, args.avoid_way, args.origin)
                 elif args.command == "trace":
                     with trace.open_graph(args.directory/trace.FILE, detail) as reader:
                         result = trace.trace(reader, study, rule, args.origin, args.home, args.endpoint,
                                              args.surviving, args.avoid_way or (), args.geometry, args.reconsider)
+                elif args.command == "capacity" and args.avoid_way:
+                    import us_journey_impact
+                    with trace.open_graph(args.directory/trace.FILE, detail) as reader:
+                        result = us_journey_impact.recovery(reader, lookup, study, rule, args.avoid_way,
+                                                            args.growth, args.reserve, args.focus)
                 elif args.command == "capacity":
                     import us_journey_capacity
                     result = us_journey_capacity.analyze(study, rule, args.growth, args.reserve, args.focus)

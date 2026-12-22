@@ -294,6 +294,51 @@ footer p+p{margin-top:8px}
  #countyFigures button{padding:8px;overflow-wrap:anywhere}
  #countyFigures strong{font-size:1rem}
 }
+#mapCard .compact{flex:1 1 255px;max-width:310px}
+#mapCard .fill{flex:2 1 196px}
+#impactPanel{margin:0 0 12px;scroll-margin:12px}
+#impactPanel>summary{background:#f6faf3;padding:13px 18px}
+#impactLabel{color:var(--sub);font-size:.83rem;font-weight:500;margin-left:8px}
+#impactPanel p,#impactPanel .row{margin-bottom:9px}
+#impactPanel h3{margin:10px 0 6px}
+#impactControls,#impactFilters{align-items:end}
+#impactControls label,#impactFilters label{flex:1 1 208px}
+#impactStatus{color:var(--green);min-height:20px;font-weight:600}
+#impactStatus.error{color:var(--clay)}
+.impactSplit{display:grid;grid-template-columns:1fr 1fr;gap:22px;align-items:start}
+.impactSplit>div{min-width:0}
+#impactMap{display:block;width:100%;height:clamp(300px,29vw,450px);background:var(--mist);border-radius:9px;cursor:crosshair}
+#impactLegend{margin:10px 0 6px}
+#impactLegend i{border-radius:10px;width:10px}
+#impactDetail{background:#f7f7ed;border-radius:9px;padding:14px;scroll-margin:20px}
+#impactDetail .sub{margin:5px 0}
+#impactPanel .table{max-height:305px;margin:8px 0}
+#impactPanel td{min-width:70px}
+#impactPanel th:first-child{min-width:90px}
+#impactPanel .table tr:has(button[aria-pressed=true]){background:#e2efe6}
+#impactCases .table,#impactDetail .table{max-height:340px}
+#impactPanel #impactWorlds,#impactPanel #impactChoices{max-height:none}
+#impactLedger{margin:14px 0}
+#impactLedger>details{border-top:1px solid var(--line)}
+#impactLedger>details:last-child{border-bottom:1px solid var(--line)}
+#impactPages{justify-content:center}
+#impactPanel .impactTable{container:impactGrid / inline-size}
+#impactCenters button{white-space:nowrap}
+#impactChoices td:has(a){min-width:145px;overflow-wrap:normal}
+#impactLedger td:has(a){min-width:152px}
+@container impactGrid (max-width:655px){
+ #impactPanel .impactTable table,#impactPanel .impactTable tbody{display:block}
+ #impactPanel .impactTable thead{clip-path:inset(100%);position:absolute;max-width:1px;height:1px;overflow:hidden}
+ #impactPanel .impactTable tr{display:block;border-bottom:1px solid #bfcfca;padding:6px 0}
+ #impactPanel .impactTable td{display:grid;grid-template-columns:minmax(75px,.8fr) minmax(0,1.42fr);gap:7px;min-width:0;padding:3px 7px;align-items:center;text-align:right;border:0}
+ #impactPanel .impactTable td:first-child{font-weight:650;color:var(--sea);background:#eaf0e8;padding-block:6px}
+ #impactPanel .impactTable td::before{content:attr(data-field);text-align:left;color:var(--sub);font-size:.77rem;font-weight:600}
+ #impactPanel .impactTable td a,#impactPanel .impactTable td button{overflow-wrap:anywhere;min-width:0;justify-self:end}
+ #impactPanel #impactCenters td:first-child button{justify-self:end}
+}
+#impactLegend span{display:inline-flex;align-items:center}
+@media(max-width:950px){.impactSplit{grid-template-columns:minmax(0,1fr);gap:8px}}
+@media(max-width:590px){#impactLabel{display:block;margin:3px 0 0}#impactPanel .pad{padding:12px}#impactPanel .value{font-size:clamp(1.15rem,5.7vw,1.5rem)}#impactDetail{padding:10px}#mapCard .compact{max-width:none}}
 #savePanel{width:min(620px,95vw);max-width:95vw;background:var(--paper);border:0;border-radius:12px;padding:22px;color:var(--ink)}
 #savePanel::backdrop{background:#092c30a8}
 #savePanel p,#savedLink{margin-top:12px;overflow-wrap:anywhere}
@@ -308,6 +353,7 @@ footer p+p{margin-top:8px}
 </head>
 <body>
 <header><div><a id="back" href="index.html">← Atlas</a>
+<a id="fieldGuide" hidden target="_blank" rel="noopener">Field guide ↗</a>
 <div><div class="kicker">US · Facility networks</div><h1>Service journeys</h1></div>
 <span class="right">Population center &nbsp;→&nbsp; Funeral listing &nbsp;→&nbsp; Second stop</span>
 <small>Offline research · 50 states and DC<br>© OpenStreetMap contributors · ODbL</small></div></header>
@@ -422,6 +468,47 @@ footer p+p{margin-top:8px}
 <p class="sub">These are separate events at different locations. Inspect an example to apply one fixed circle across the map. Distances come from listing coordinates. Roads stay open and capacity is unlimited.</p>
 <div id="radiusResults" aria-live="polite"></div></div>
 </details>
+<details class="card" id="impactPanel">
+<summary>Who depends on the same roads? <span id="impactLabel">Test a closure across the map</span></summary>
+<div class="pad">
+<div class="row">
+<p class="fill wrap">Compare journeys at every selected center with and without the same mapped roads. Combine this test with the listing losses above.</p>
+</div>
+<div class="row" id="impactExamples">
+<span class="cap">Start from defaults</span>
+<button id="impactFlorida">Florida · backups</button><button id="impactJoint">Florida · two losses</button>
+<button id="impactOhio">Ohio · detours</button>
+<button id="impactCarolinas">Carolinas · shared road</button>
+</div>
+<p class="sub" id="impactRule"></p>
+<div class="row" id="impactControls">
+<label>Road graph from CURRENT<input id="impactFile" type="file" accept=".fdc"></label>
+<label>OSM way IDs, separated by commas<input id="impactWays" type="text" autocomplete="off" spellcheck="false" placeholder="10978146"></label>
+<button class="primary" id="impactRun">Test roads</button><button id="impactCancel" hidden>Cancel</button>
+<button id="impactClear">Clear test</button></div>
+<p class="sub">Choose <b>roads.fdc</b> once. Enter IDs or send them from Road inspection. Every mapped part of each way is removed in every mapped direction. Approaches stay fixed. The main map keeps its original roads.</p>
+<p role="status" id="impactStatus"></p>
+<div id="impactResult" hidden>
+<div id="impactStats" class="card metrics"></div>
+<div class="impactSplit">
+<div><h3>Where do journeys change?</h3>
+<div class="row" id="impactFilters"><label>Origin county<select id="impactCounty"></select></label>
+<label>Show centers<select id="impactFilter"></select></label></div>
+<figure><canvas id="impactMap" aria-label="Changed population centers and excluded road geometry. Use the center table to select a point."></canvas>
+<figcaption><div class="legend" id="impactLegend"></div><p id="impactCaption"></p></figcaption></figure>
+<div class="row"><input type="search" id="impactSearch" class="control" aria-label="Find center by GEOID" placeholder="Find a GEOID">
+<button id="impactHere">Use main selection</button></div>
+<div id="impactCenters" class="table"></div>
+<div class="row" id="impactPages"><button id="impactPrev">Previous</button><span id="impactRange" class="sub"></span><button id="impactNext">Next</button></div>
+</div>
+<div><h3>What changes for residents?</h3><div id="impactCases"></div>
+<div id="impactDetail" class="wrap"></div>
+</div></div>
+<div id="impactLedger"></div>
+<div class="row"><button class="primary" id="impactRoom">Test limited room</button><button id="impactSave">Save this experiment</button>
+<span class="sub fill">A link stores the inputs and center. Reconnect the graph and repeat the test after reopening.</span></div>
+<p class="sub">© OpenStreetMap contributors · ODbL 1.0 · Hypothetical closures, static distances and unlimited room. No observed road status, travel times, access permissions, operational assignments or service availability.</p>
+</div></div></details>
 <div class="panels">
 <div>
 <section class="card" id="mapCard">
@@ -477,7 +564,10 @@ footer p+p{margin-top:8px}
 <label>Growth per listing · %<input id="growth" type="number" min="0" max="500" required value="25"></label>
 <label>Extra per listing<input id="reserve" type="number" min="0" max="331449281" required value="0"></label>
 <label>Focus within area<select id="allocationRegion"></select></label>
-<button class="primary" id="allocate">Test recovery</button></div>
+<label id="allocationChoice" hidden>Roads<select id="allocationRoads"><option value="open">Original</option><option value="closed">Use road test</option></select></label>
+<button class="primary" id="allocate">Test recovery</button>
+<button id="saveRoom" type="button">Save settings</button></div>
+<p class="sub wrap" id="allocationNote"></p>
 <div role="status" aria-live="polite" id="capacityResults"></div>
 </details>
 </div>
@@ -495,7 +585,7 @@ footer p+p{margin-top:8px}
 <p><a id="savedOpen">Open this view</a> and bookmark it, or copy the selected link into a private note. Keep this link with the research drive. It includes your filters and removed listing IDs.</p>
 </div>
 <p class="callout" id="savedLimit" hidden>This selection is too large for a saved link. Reduce individual removals first.</p>
-<p class="sub">The link restores applied rules, the reference, the map measure and the selected center. Road exclusions, recovery tests and the open annual chart stay in this session. A different edition will refuse this link.</p>
+<p class="sub">The link restores applied rules, the reference, the map measure, the selected center, tested road exclusions and any recovery settings shown above. Reconnect roads.fdc and rerun Test roads before using exclusions. Run Test recovery to recompute the allocation. Single-pair inspection and the open annual chart stay in this session. A different edition will refuse this link.</p>
 </dialog>
 <dialog id="streetLab" aria-labelledby="streetHeading">
 <div class="row topline"><h2 class="fill" id="streetHeading">Road inspection</h2><button id="streetClose">Close</button></div>
@@ -530,7 +620,8 @@ footer p+p{margin-top:8px}
 </div></div>
 <section id="streetAlternatives" hidden>
 <div class="row"><h3 class="fill">Can another pair still work?</h3>
-<button id="streetReroute" class="primary">Check every first stop</button></div>
+<button id="streetReroute" class="primary">Check every first stop</button>
+<button id="streetImpact">Test across the map</button></div>
 <p class="sub">Reconsider all pairs for this center under the road exclusions and current listing suspensions. The national map stays unchanged. This test assumes unlimited room.</p>
 <div id="streetChoices" aria-live="polite"></div></section>
 </div>
@@ -612,6 +703,8 @@ async function load(){
   check(!query.has("edition")||query.get("edition")===edition,"The atlas chapters are from different editions");
   $("back").href="index.html#edition="+edition;
   const live=location.protocol==="file:"&&location.pathname==="/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/journeys.html";
+  $("fieldGuide").hidden=!live;
+  if(live)$("fieldGuide").href="guide.html?edition="+edition+"#service-journeys";
   $("edition").textContent="Edition "+edition+" · "+(live?"CURRENT":"Research replay");
   window.addEventListener("hashchange",()=>location.reload());
   const specs=doc.projection.files;
@@ -625,7 +718,7 @@ async function load(){
   await pause();
   first=await matrix(doc.tables["first.bin"],specs["first.bin"]);
   second=await matrix(doc.tables["second.bin"],specs["second.bin"]);
-  street.init(doc.road_detail);
+  street.init(doc.road_detail);roadImpact.init(doc.way_index,doc.road_detail);
   L.offset={TR:0,BG:L.points.TR.length};
   let position=L.points.TR.length+L.points.BG.length;
   L.alt={};
@@ -1036,6 +1129,9 @@ function explain(){
   for(const [sides,group] of [["Funeral",homes],["Second service",ends]]){
     const c=group.counts,p=one("p",null,"sub");p.style.marginTop="10px";
     p.textContent=sides+" · "+fmt(c.eligible)+" US listings · "+fmt(c.attached)+" within approach limit · "+fmt(c.removed)+" suspended."+
+      (c.manual?" "+fmt(c.manual)+" individual suspensions.":"")+
+      (r.drop?" "+fmt(c.regional)+" suspended in the selected county.":"")+
+      (r.weather?" "+fmt(c.weather_loss)+" suspended by the weather trigger and "+fmt(c.unknown_loss)+" for missing readings.":"")+
       (r.center?" The "+fmt(r.radius)+" m circle at "+label(r.center)+" suspends "+fmt(c.circle)+" of these.":"")+
       (c.overlap?" "+fmt(c.overlap)+" with multiple causes counted once.":"")+
       (r.weather?" Weather readings for all eligible listings give "+fmt(c.triggered)+" triggers, "+fmt(c.clear)+" clear and "+fmt(c.unknown)+" unknown.":"");
@@ -1535,6 +1631,7 @@ function setArea(k){
   run({prefer:focus?.p[0]});
 }
 function defaults(){
+  roadTest.reset();
   $("countyPanel").open=false;$("countyOrder").value="lost";
   $("radiusPanel").open=false;$("reachRadius").value=250;
   HTMLFormElement.prototype.reset.call($("settings"));fillCounties();resetShocks();
@@ -1560,6 +1657,7 @@ function paintManual(){
   }
 }
 function pendingSettings(){
+  roadTest.clear();
   savedView.clear();pending=true;$("pending").hidden=false;
   $("report").dataset.pending="true";
   enableShocks();
@@ -1572,10 +1670,10 @@ function errorState(error){
   $("app").hidden=true;
   console.error(error);
 }
-async function run({year=false,reuse=false,prefer=null,restoredMeasure=null}={}){
+async function run({year=false,reuse=false,prefer=null,restoredMeasure=null,restoredRoom=null}={}){
   enableShocks();
   if(busy||!$("settings").reportValidity())return;
-  savedView.clear();
+  savedView.clear();roadTest.clear();
   busy=true;pending=false;
   $("report").dataset.pending="false";
   $("pending").hidden=true;$("status").textContent="Finding all workable pairs…";
@@ -1589,6 +1687,7 @@ async function run({year=false,reuse=false,prefer=null,restoredMeasure=null}={})
     world=await calculate(r);
     recovery.regions(world);
     clearAllocation();
+    if(restoredRoom)recovery.restore(restoredRoom);
     if(year&&!season){
       $("status").textContent="Replaying 365 days with both treatments of missing readings…";await pause();
       season=await simulate(world);
@@ -1615,7 +1714,7 @@ async function run({year=false,reuse=false,prefer=null,restoredMeasure=null}={})
       });
     }
     focus=selected;
-    paintManual();explain();drawMap();showCenter();
+    paintManual();explain();drawMap();showCenter();roadTest.describe();
     if(r.county&&rankTab==="counties")rankTab="centers";
     else if(!r.county&&previous?.county&&rankTab==="centers")rankTab="counties";
     switchRank(rankTab);
@@ -1630,16 +1729,21 @@ async function run({year=false,reuse=false,prefer=null,restoredMeasure=null}={})
 /*__COMPARE__*/
 const measures={...baseMeasures,...comparison.measures};
 /*__GRAPH__*/
+/*__IMPACT__*/
+/*__IMPACT_VIEW__*/
 /*__CAPACITY__*/
 function clearAllocation(){
   $("capacityResults").replaceChildren();$("capacityResults").dataset.recovered="";
 }
 let countyNames;
 function init(){
-  countyRisk.init();circleRisk.init();
+  countyRisk.init();circleRisk.init();roadTest.init();
   $("allocate").onclick=recovery.explore;
-  $("growth").oninput=clearAllocation;$("reserve").oninput=clearAllocation;
-  $("allocationRegion").onchange=clearAllocation;
+  const changeRoom=()=>{savedView.clear();clearAllocation()};
+  $("growth").oninput=changeRoom;$("reserve").oninput=changeRoom;
+  $("allocationRegion").onchange=changeRoom;
+  $("allocationRoads").onchange=()=>{changeRoom();recovery.note()};
+  $("saveRoom").onclick=savedView.present;
   countyNames=Object.keys(L.counties).map(k=>[k,place(k)+" · "+k]).sort((a,b)=>a[1].localeCompare(b[1]));
   selectOptions($("state"),[["US","United States"],...Object.values(L.states).sort().map(k=>[k,k])]);
   selectOptions($("drop"),[["","None"],...countyNames]);
@@ -1728,11 +1832,13 @@ function init(){
   let resize=0;
   window.addEventListener("resize",()=>{
     cancelAnimationFrame(resize);
-    resize=requestAnimationFrame(()=>{if(world&&!busy){drawMap();drawTrace();yearPlot()}});
+    resize=requestAnimationFrame(()=>{if(world&&!busy){drawMap();drawTrace();yearPlot();roadTest.paint()}});
   });
 }
 async function start(){
-  await load();init();await run(savedView.init());
+  await load();init();
+  const saved=savedView.init();await run(saved);
+  if(saved.roads&&world)roadTest.restore(saved.roads);
 }
 start().catch(errorState);
 </script>

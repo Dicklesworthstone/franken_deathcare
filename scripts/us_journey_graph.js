@@ -16,9 +16,9 @@ const street=(()=>{
     check(Array.from(digest,n=>n.toString(16).padStart(2,"0")).join("")===pin,"This road file differs from the atlas");
     return buf;
   }
-  async function loadFile(file,q){
+  async function loadFile(file,requireActive){
     check(file.size===meta.bytes,"The size of this file differs from roads.fdc");
-    const buf=await read(file,0,...meta.header);valid(q);
+    const buf=await read(file,0,...meta.header);requireActive();
     const header=new Uint32Array(buf),n=header[2];
     check(new TextDecoder().decode(new Uint8Array(buf,0,8))==="FDCRD001","Wrong road file header");
     const links=header.subarray(3+Math.ceil(n/4));
@@ -549,7 +549,7 @@ const street=(()=>{
     }
     try{
       if(file){
-        const loaded=await loadFile(file,q);valid(q);reader=loaded;
+        const loaded=await loadFile(file,()=>valid(q));valid(q);reader=loaded;
       }
       if(!base){
         const original=await solve(new Set(),q);
@@ -574,8 +574,14 @@ const street=(()=>{
       }
     }
   }
-  function inspect(){
+  async function attach(file,requireActive){
+    reader=null;$("streetFile").value="";
+    const graph=await loadFile(file,requireActive);
+    requireActive();reader=graph;
+  }
+  async function inspect(ids=[],replacement=null){
     if(!ready()||!traceVariant)return;
+    roadTest.stop();
     const lab=$("streetLab"),p=traceVariant;
     const suspended=world.homes.off[p[0]]||world.ends.off[p[2]];
     ++visit;avoided=new Set();base=null;trial=null;selected=null;alternative=null;
@@ -588,11 +594,17 @@ const street=(()=>{
     $("streetNote").textContent="Choose roads.fdc from CURRENT once per visit. Only the needed parts are read on this device.";
     lab.showModal();lab.scrollTop=0;
     window.addEventListener("resize",paint);
-    if(reader)solveAgain(new Set());
+    if(reader){
+      await solveAgain(new Set(ids));
+      if(replacement&&lab.open&&reader&&trial&&p===traceVariant)await reconsider(replacement);
+    }
   }
   function init(info){
     meta=info;
-    $("streetOpen").onclick=inspect;
+    $("streetOpen").onclick=()=>inspect();
+    $("streetImpact").onclick=()=>{
+      $("streetLab").close();roadTest.fromTrace([...avoided]);
+    };
     $("streetClose").onclick=()=>$("streetLab").close();
     $("streetLab").onclose=()=>{
       if($("streetLab").open)return;
@@ -602,6 +614,7 @@ const street=(()=>{
     $("streetFile").onchange=e=>{
       const file=e.target.files[0];
       if(file){
+        roadTest.disconnect();
         $("streetFilter").value="";
         solveAgain(new Set(),file);
       }
@@ -626,5 +639,5 @@ const street=(()=>{
       if(d){e.preventDefault();view.x+=d[0];view.y+=d[1];paint()}
     };
   }
-  return {init};
+  return {init,heap,cost,at,bends,attach,current:()=>reader,inspect};
 })();

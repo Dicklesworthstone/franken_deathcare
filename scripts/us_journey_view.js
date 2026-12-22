@@ -2,19 +2,29 @@
 const savedView=(()=>{
   const limit=65536;
   let restored=false;
-  function snapshot(code,measure,current,reference){
+  function snapshot(code,measure,current,reference,roads=roadTest.snapshot(),room=recovery.snapshot()){
     const r=current.r;
-    return {v:1,area:r.area,level:r.level,year:r.year,origin:code,measure,
+    return {v:3,roads,room,area:r.area,level:r.level,year:r.year,origin:code,measure,
       reach:circleRisk.metric(measure)?circleRisk.radius():null,rule:current.recipe,reference};
   }
   function present(){
     if(!ready())return;
+    if(!$("growth").checkValidity()||!$("reserve").checkValidity()){
+      $("capacity").open=true;
+      if($("growth").reportValidity())$("reserve").reportValidity();
+      return;
+    }
     const current=comparison.capture(),obj=snapshot(focus.p[0],$("measure").value,current,comparison.reference());
     const raw=JSON.stringify(obj),url=new URL(location.href);
     url.hash=new URLSearchParams({edition,view:raw}).toString();
     const fits=raw.length<=limit;
     $("savedEdition").textContent="Edition "+edition+" · "+obj.area+" · "+obj.origin;
-    $("savedSummary").textContent=current.text;
+    $("savedSummary").textContent=current.text+(obj.roads?
+      " · Exclude ways "+obj.roads.ids.join(", ")+" · "+obj.roads.code:
+      " · No population road experiment included.");
+    if(obj.room)$("savedSummary").textContent+=" · Recovery with "+obj.room.growth+"% growth, "+
+      fmt(obj.room.reserve)+" extra per listing, "+(obj.room.focus?"focus "+obj.room.focus:"no focus")+
+      (obj.room.roads?", using road exclusions.":", using original roads.");
     $("savedReference").textContent=obj.reference?"Reference · "+$("referenceText").textContent:"";
     $("savedLink").hidden=!fits;
     $("savedLimit").hidden=fits;
@@ -68,22 +78,24 @@ const savedView=(()=>{
     validate(q.size===2&&q.get("edition")===edition&&raw.length<=limit);
     let obj;
     try{obj=JSON.parse(raw)}catch{validate(false)}
-    validate(obj?.v===1&&typeof obj.area==="string"&&typeof obj.origin==="string");
+    validate(obj?.v===3&&typeof obj.area==="string"&&typeof obj.origin==="string");
     const county=Object.hasOwn(L.counties,obj.area)?obj.area:"";
     field("state",county?L.counties[county].state:obj.area);
     fillCounties();field("county",county);field("scale",obj.level);field("year",obj.year);
     const k=L.ct[obj.level][obj.origin]||obj.origin.slice(0,5);
     validate(L.points[obj.level].some(p=>p[0]===obj.origin)
       &&[k,L.counties[k].state,"US"].includes(obj.area));
+    const roads=roadTest.canonical(obj.roads,obj.level,obj.area);
+    const room=recovery.canonical(obj.room,obj.area,roads);
     comparison.set(obj.reference===null?null:applyRecipe(obj.reference));
     const current=applyRecipe(obj.rule);
     field("measure",obj.measure);
     if(circleRisk.metric(obj.measure))field("reachRadius",obj.reach);
     // Reject duplicate keys, coercions, unknown fields, or removals lost in a Set.
-    validate(raw===JSON.stringify(snapshot(obj.origin,obj.measure,current,comparison.reference())));
+    validate(raw===JSON.stringify(snapshot(obj.origin,obj.measure,current,comparison.reference(),roads,room)));
     expand("shock",hasLoss(current.r));
     expand("options",true);
-    return {prefer:obj.origin,restoredMeasure:obj.measure};
+    return {prefer:obj.origin,restoredMeasure:obj.measure,roads,restoredRoom:room};
   }
   function mark(){
     restored=true;
@@ -100,5 +112,5 @@ const savedView=(()=>{
       $("savedStatus").hidden=false;
     }
   }
-  return {init,mark,clear};
+  return {init,mark,clear,present};
 })();
