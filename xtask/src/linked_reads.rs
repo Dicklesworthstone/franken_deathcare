@@ -68,10 +68,13 @@ const RELEASES: [Release; 6] = [
 const LATE: Release = release("res-late", RESIDENCE, 500, [4199, 4198]);
 /// Filed under other terms in one more store.
 const TERMS: Release = release("occ-terms", OCCURRENCE, 500, [6130, 7240]);
-/// Name, basis, registered, cutoff. The first freezes the first month of `res-1` when it is
-/// registered and is settled by it at second 130.
+/// The start of the settled month. Its thirty days end, and twelve weeks pass, at second 90, so
+/// `res-1` is the first release that may settle it.
+const SETTLED_FROM: i64 = 90 - (30 + 12 * 7) * 86_400;
+/// Name, basis, registered, cutoff. The first two freeze a month of `res-1` each when they are
+/// registered. `res-1` settles the first at second 130. The second has only begun by then.
 const FORECASTS: [(&str, DemandSource, i64, i64); 4] = [
-    ("settled", RESIDENCE, 10, 90),
+    ("settled", RESIDENCE, SETTLED_FROM - 80, SETTLED_FROM),
     ("due-residence", RESIDENCE, 20, 500),
     ("due-occurrence", OCCURRENCE, 30, 600),
     ("not-yet", RESIDENCE, 40, 4_070_908_800),
@@ -269,15 +272,17 @@ fn main_plan() -> String {
     for (name, basis, registered, cutoff) in FORECASTS {
         let lane = basis.lane();
         plan += &format!("forecast\t{name}\t{lane}\t{registered}\t{cutoff}");
-        if name == "settled" {
-            plan += &format!("\tres-1\t{}", SLOTS[0]);
+        match name {
+            "settled" => plan += &format!("\tres-1\t{}", SLOTS[0]),
+            "due-residence" => plan += &format!("\tres-1\t{}", SLOTS[1]),
+            _ => {}
         }
         plan.push('\n');
     }
     for release in RELEASES {
         plan += &captured(release.name, release.at + 1, 0);
         if release.name == "res-1" {
-            plan += "resolve\tsettled\t130\n";
+            plan += "resolve\tsettled\t130\nrefused\tdue-residence\t234\t140\n";
         }
     }
     plan

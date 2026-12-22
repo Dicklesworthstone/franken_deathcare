@@ -3455,13 +3455,13 @@ pub fn check_envelopes_e2e_script() -> Script {
         .and_then(|e| {
             e.with_json_path(
                 "/goldens_manifest_digest",
-                JsonValue::str("a5502d9349afd63488d9fca65c293c6d617fe1b768d266c6f018f3823c8424d2"),
+                JsonValue::str("9a04cce9473b75f959b566dc9b8db630378556b2eb655a84dea17d1e65320064"),
             )
         })
         .and_then(|e| {
             e.with_json_path(
                 "/full_manifest_digest",
-                JsonValue::str("1e8963ae064811b1a544ce329801b67130bbad051d3b16d7245678d463952517"),
+                JsonValue::str("09f69fc3ed941b6b0e91c08b60bc32d6e6019d20103b0544bbd65dd069165817"),
             )
         })
         .and_then(|e| e.with_json_path("/n_minus_1_verified", JsonValue::Bool(true)))

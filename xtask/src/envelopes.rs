@@ -952,11 +952,11 @@ mod tests {
         assert_ne!(report.full_manifest_digest, report.goldens_manifest_digest);
         assert_eq!(
             report.goldens_manifest_digest,
-            "a5502d9349afd63488d9fca65c293c6d617fe1b768d266c6f018f3823c8424d2"
+            "9a04cce9473b75f959b566dc9b8db630378556b2eb655a84dea17d1e65320064"
         );
         assert_eq!(
             report.full_manifest_digest,
-            "1e8963ae064811b1a544ce329801b67130bbad051d3b16d7245678d463952517"
+            "09f69fc3ed941b6b0e91c08b60bc32d6e6019d20103b0544bbd65dd069165817"
         );
         assert_eq!(report.freeze_vectors_checked, 7);
         assert!(report.n_minus_1_verified);

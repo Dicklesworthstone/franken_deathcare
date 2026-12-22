@@ -260,7 +260,7 @@ pub fn steps() -> Vec<Step> {
             "calendar-source",
             expect(0, &[
                 ("/data/calendar", s("source")),
-                ("/data/lanes/0/outcome_vintage_rule", s("first provisional release 4 weeks after period end")),
+                ("/data/lanes/0/outcome_vintage_rule", s("first provisional release 12 weeks after period end")),
                 ("/data/lanes/0/max_age_days", s("45")),
             ]),
         ),
