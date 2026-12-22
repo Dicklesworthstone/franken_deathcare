@@ -582,7 +582,7 @@ impl Section10Lane {
     pub fn default_outcome_rule(self) -> OutcomeVintageRule {
         match self {
             Self::WonderProvisionalResidence | Self::WonderProvisionalOccurrence => {
-                OutcomeVintageRule::ProvisionalFixedLagWeeks { weeks: 4 }
+                OutcomeVintageRule::ProvisionalFixedLagWeeks { weeks: 12 }
             }
             Self::StatCan13100768 | Self::CpiSegd02 => OutcomeVintageRule::ReleaseBatch {
                 source: self.source_id(),

@@ -64,8 +64,8 @@ use crate::scalar::{
     format_i128_decimal_str, parse_i128_decimal_str, parse_text_f64,
 };
 use crate::tape::{
-    FMT_TAPE_MAGIC, FMT_TAPE_VERSION, LaneState, QuestionId, Section10Lane, SnapshotId,
-    SourceManifestRef, TapeEntry,
+    FMT_TAPE_MAGIC, FMT_TAPE_VERSION, LaneState, OutcomeVintageRule, QuestionId, Section10Lane,
+    SnapshotId, SourceManifestRef, TapeEntry,
 };
 use crate::witness::{
     AcceptedTimeSource, FMT_WITNESS_MAGIC, FMT_WITNESS_VERSION_CURRENT, GitAnchorMintInput,
@@ -1362,6 +1362,8 @@ pub fn build_fmt_fcst_1_bundle() -> Result<FrozenFormatBundle, String> {
     let t_reg = DcInstant::from_secs(1_770_000_000).map_err(|e| e.to_string())?;
     let t_cut = DcInstant::from_secs(1_770_086_400).map_err(|e| e.to_string())?;
     let lane = Section10Lane::WonderProvisionalResidence;
+    // Frozen with the four weeks that were the default then. The samples fix the bytes, not the wait.
+    let outcome_rule = OutcomeVintageRule::ProvisionalFixedLagWeeks { weeks: 4 };
 
     let make_null = || -> Result<NullContract, String> {
         Ok(NullContract {
@@ -1400,7 +1402,7 @@ pub fn build_fmt_fcst_1_bundle() -> Result<FrozenFormatBundle, String> {
         test_regime: TestRegime::FixedN { target_n: 100 },
         registration_rule: RegistrationRule::Strict,
         cutoff_rule: CutoffRule::StrictValidStart(t_cut),
-        outcome_rule: lane.default_outcome_rule(),
+        outcome_rule: outcome_rule.clone(),
         scoring_rule: ScoringRule::Brier,
         null_contract: make_null()?,
         required_baselines: vec![],
@@ -1436,7 +1438,7 @@ pub fn build_fmt_fcst_1_bundle() -> Result<FrozenFormatBundle, String> {
             lower_bound: t_cut,
             author_non_access_attested: true,
         },
-        outcome_rule: lane.default_outcome_rule(),
+        outcome_rule: outcome_rule.clone(),
         scoring_rule: ScoringRule::Log {
             min_mass: Ratio::new(1, 100).map_err(|e| e.to_string())?,
         },

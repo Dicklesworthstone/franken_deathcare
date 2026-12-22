@@ -199,6 +199,9 @@
     measurand, region and horizon. The Sim-only `resolve_source_snapshot` requires leased forecast and
     tape writers, verifies bytes and prior baseline bindings, derives the typed observation or void,
     preflights the proper score before publishing, and returns the durable `ForecastOutcomeRecord`.
+    `ForecastRecord::outcome_release_lo` is the earliest release a lag rule accepts: for a WONDER lane 12
+    weeks after the period, which ends `horizon_days` after its strict valid start (OPEN-FCST-1). An earlier
+    release refuses `234`, whether it holds a count or a void, and so does reopening a ledger that has one.
     Numeric observations use tagged `FDCO` v2 evidence and require source provenance; categorical `FDCO`
     v1 remains readable. Replay rederives the exact observation, not only its loss, so different values
     with equal interval scores cannot substitute for each other. Observed zero is distinct from void.

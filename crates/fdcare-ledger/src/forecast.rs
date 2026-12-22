@@ -165,7 +165,7 @@ use fdcare_core::lift::hash::Blake3;
 use fdcare_core::refusal::{
     Locator, RaiseContext, Refusal, RefusalBasis, RefusalCatalog, RefusalCode,
 };
-use fdcare_core::time::DcInstant;
+use fdcare_core::time::{DcInstant, MICROS_PER_DAY};
 
 mod cut;
 mod evidence;
@@ -2258,6 +2258,26 @@ impl ForecastRecord {
         self.distribution
             .validate_against_scoring_rule(&self.scoring_rule)?;
         Ok(())
+    }
+
+    /// The earliest release that may settle this forecast, where its vintage rule names a lag.
+    ///
+    /// The lag runs from the end of the period. A strict cutoff gives only its start, and the period
+    /// is taken to end `horizon_days` later. An availability cutoff already is the earliest release.
+    /// A date too far off to be written down is never reached.
+    #[must_use]
+    pub fn outcome_release_lo(&self) -> Option<DcInstant> {
+        let OutcomeVintageRule::ProvisionalFixedLagWeeks { weeks } = self.outcome_rule else {
+            return None;
+        };
+        Some(match self.cutoff_rule {
+            CutoffRule::StrictValidStart(start) => {
+                let days = i64::from(self.segment.horizon_days) + 7 * i64::from(weeks);
+                let wait = days.saturating_mul(MICROS_PER_DAY);
+                DcInstant::from_micros(start.as_micros().saturating_add(wait))
+            }
+            CutoffRule::AvailabilityLowerBound { lower_bound, .. } => lower_bound,
+        })
     }
 
     /// Encode to canonical `FMT-FCST-1` little-endian bytes (`b"FDFC" || v1 || ...`).

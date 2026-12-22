@@ -486,6 +486,19 @@ fn update_observation(fixture: &mut Fixture, observation: &str) {
     update_capture(fixture, content);
 }
 
+/// When the counts of the WONDER fixture are due: its period starts at second 100 and lasts 30 days,
+/// and twelve weeks follow.
+const WONDER_RELEASE: i64 = 100 + (30 + 12 * 7) * 86_400;
+
+/// Move the capture to a release at `available`, fetched ten seconds later.
+fn release_at(fixture: &mut Fixture, available: DcInstant) {
+    let fetched = available.try_add_micros(10_000_000).unwrap();
+    let day = fetched.as_micros().div_euclid(86_400_000_000);
+    fixture.manifest.release_available_lo = available;
+    fixture.manifest.fetched = fetched;
+    fixture.manifest.pull_date_utc = CivilDate::from_unix_days(day).unwrap();
+}
+
 fn wonder_fixture(observation: &str) -> Fixture {
     let mut f = Fixture::new("301250000,observed", false);
     f.binding.source_id = "1.02".into();
@@ -499,6 +512,7 @@ fn wonder_fixture(observation: &str) -> Fixture {
     f.manifest.pop_vintage = f.binding.population_vintage.clone();
     f.manifest.edition = Some("provisional-2026-11".into());
     f.manifest.endpoint_url = "https://wonder.cdc.gov/mcd-icd10-provisional.html".into();
+    release_at(&mut f, instant(WONDER_RELEASE));
     update_observation(&mut f, observation);
     (f.primary, f.baseline) =
         register_binding(&mut f.store, &mut f.forecast_writer, &f.binding, false);
@@ -513,7 +527,7 @@ fn wonder_released_zero_is_scored_from_authenticated_source_and_reopens() {
     ] {
         let mut f = wonder_fixture(observation);
         let primary = f.primary.clone();
-        let result = f.resolve(&primary, 121).unwrap();
+        let result = f.resolve(&primary, WONDER_RELEASE + 11).unwrap();
         assert_eq!(result.kind, ResolutionKind::First);
         assert_eq!(result.proper_loss_ppm, Some(loss));
         let binding_digest = f.binding.digest().unwrap();
@@ -566,20 +580,112 @@ fn wonder_unsafe_counts_publish_nothing_and_suppression_remains_void() {
         );
     for observation in unsafe_counts {
         update_observation(&mut f, &observation);
-        let refusal = f.resolve(&primary, 121).unwrap_err();
+        let refusal = f.resolve(&primary, WONDER_RELEASE + 11).unwrap_err();
         assert_eq!(refusal.code(), 255, "{observation}");
         assert_eq!(refusal.exit_code(), 7);
         assert_eq!(f.tape_head(), None);
         assert_eq!(f.forecast_writer.committed_head(), forecast_head);
     }
     update_observation(&mut f, ",suppressed");
-    let result = f.resolve(&primary, 121).unwrap();
+    let result = f.resolve(&primary, WONDER_RELEASE + 11).unwrap();
     assert_eq!(result.kind, ResolutionKind::Void(VoidReason::Suppressed));
     assert_eq!(result.proper_loss_ppm, None);
     f.restart(1);
     let registry =
         ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
     assert_eq!(registry.outcome(&primary), Some(&result));
+}
+
+#[test]
+fn a_wonder_release_before_its_twelfth_week_settles_nothing() {
+    for observation in ["10000000,observed", ",suppressed"] {
+        let mut f = wonder_fixture(observation);
+        let primary = f.primary.clone();
+        let heads = (f.forecast_writer.committed_head(), f.tape_head());
+        let just_early = instant(WONDER_RELEASE).try_add_micros(-1).unwrap();
+        // Both captures are fresh when they are used, so nothing else refuses them.
+        for (available, now) in [(instant(101), 112), (just_early, WONDER_RELEASE + 11)] {
+            release_at(&mut f, available);
+            let refusal = f.resolve(&primary, now).unwrap_err();
+            assert_eq!((refusal.code(), refusal.exit_code()), (234, 6));
+            assert!(refusal.to_string().contains("vintage rule"), "{refusal}");
+            assert_eq!((f.forecast_writer.committed_head(), f.tape_head()), heads);
+        }
+        release_at(&mut f, instant(WONDER_RELEASE));
+        f.resolve(&primary, WONDER_RELEASE + 11).unwrap();
+    }
+}
+
+#[test]
+fn the_wait_runs_from_the_end_of_the_period_where_the_rule_names_one() {
+    let mut record = base_record();
+    record.segment.horizon_days = 30;
+    for lane in Section10Lane::ALL {
+        record.outcome_rule = lane.default_outcome_rule();
+        record.cutoff_rule = CutoffRule::StrictValidStart(instant(100));
+        let waits = lane.source_slug() == "cdc-wonder-1.02";
+        let due = waits.then(|| instant(WONDER_RELEASE));
+        assert_eq!(record.outcome_release_lo(), due, "{}", lane.slug());
+        record.cutoff_rule = CutoffRule::AvailabilityLowerBound {
+            lower_bound: instant(500),
+            author_non_access_attested: true,
+        };
+        let due = waits.then(|| instant(500));
+        assert_eq!(record.outcome_release_lo(), due, "{}", lane.slug());
+    }
+    record.outcome_rule = OutcomeVintageRule::ProvisionalFixedLagWeeks { weeks: u16::MAX };
+    record.segment.horizon_days = u32::MAX;
+    record.cutoff_rule = CutoffRule::StrictValidStart(instant(100));
+    let never = Some(DcInstant::from_micros(i64::MAX));
+    assert_eq!(record.outcome_release_lo(), never);
+}
+
+/// A forecast of the same month under a rule without a lag settles from the early release, which
+/// puts that release on the Tape. An outcome citing it for the forecast that has to wait is then
+/// written by hand, and the ledger does not open. After the wait the same records do.
+#[test]
+fn a_ledger_with_an_early_wonder_outcome_does_not_reopen() {
+    for (release, now, opens) in [
+        (101, 112, false),
+        (WONDER_RELEASE, WONDER_RELEASE + 11, true),
+    ] {
+        let mut f = wonder_fixture("10000000,observed");
+        release_at(&mut f, instant(release));
+        let mut registry =
+            ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+        let mut record = registry.get(&f.baseline).unwrap().record.clone();
+        record.author = Principal::new(PrincipalKind::Baseline, "release-day").unwrap();
+        record.segment.author = record.author.clone();
+        record.purpose = ForecastPurpose::Baseline {
+            baseline_name: "release-day".into(),
+        };
+        record.outcome_rule = OutcomeVintageRule::ReleaseBatch {
+            source: Section10Lane::WonderProvisionalResidence.source_id(),
+        };
+        let hasty = registry
+            .register(
+                &mut f.store,
+                &mut f.forecast_writer,
+                record,
+                None,
+                record_time(12),
+                &mut NoopTraceSink,
+            )
+            .unwrap()
+            .forecast_id;
+        f.resolve(&hasty, now).unwrap();
+        let primary = f.primary.clone();
+        append_outcome(&mut f, &primary, ForecastObservation::Category(1), now + 1);
+        let reopened = ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink);
+        if opens {
+            assert_eq!(
+                reopened.unwrap().outcome(&primary).unwrap().proper_loss_ppm,
+                Some(720_000)
+            );
+        } else {
+            assert_eq!(reopened.unwrap_err().code(), 235);
+        }
+    }
 }
 
 #[test]
@@ -954,9 +1060,66 @@ fn numeric_binding_requires_v2_and_cannot_reinterpret_categorical_v1() {
     );
 }
 
+/// Commit an outcome by hand: two well-formed, authenticated records that cite the first Tape
+/// resolution of the question, past every check of the resolver.
+fn append_outcome(
+    f: &mut Fixture,
+    id: &ForecastId,
+    observation: ForecastObservation,
+    seconds: i64,
+) {
+    use crate::ledger::{Anchor, ResolutionPayload};
+    let forecasts =
+        ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+    let registered = forecasts.get(id).unwrap().clone();
+    let tape = TapeRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink).unwrap();
+    let taped = tape.resolutions_for_question(&registered.record.question)[0].clone();
+    let mut append = |kind, body_bytes, deps| {
+        f.forecast_writer
+            .append(
+                &mut f.store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind,
+                    recorded: record_time(seconds),
+                    body_bytes,
+                    deps,
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: None,
+                },
+                &mut NoopTraceSink,
+            )
+            .unwrap()
+    };
+    let mut deps = vec![
+        (CellId::Forecast, registered.reg_seq),
+        (CellId::Tape, taped.seq),
+    ];
+    let observed = append(
+        RecordKind::ClaimCommit,
+        observation.to_canonical_bytes().unwrap(),
+        deps.clone(),
+    );
+    let payload = ResolutionPayload {
+        question_id: registered.record.question.to_string(),
+        forecast_id: Some(id.to_string()),
+        availability_cutoff_lo_us: registered.record.cutoff_rule.lower_bound().as_micros(),
+        outcome_digest: taped.resolution_digest,
+        resolution_anchor: Anchor(vec![
+            (CellId::Forecast, observed.record.seq, observed.digest),
+            (CellId::Tape, taped.seq, taped.record_digest),
+        ]),
+    };
+    deps.push((CellId::Forecast, observed.record.seq));
+    append(
+        RecordKind::Resolution,
+        payload.to_canonical_bytes().unwrap(),
+        deps,
+    );
+}
+
 #[test]
 fn equal_loss_numeric_forgery_is_rejected_before_publication_and_during_replay() {
-    use crate::ledger::{Anchor, ResolutionPayload};
     let mut f = Fixture::with_predictions(
         "500000,observed",
         false,
@@ -1011,53 +1174,7 @@ fn equal_loss_numeric_forgery_is_rejected_before_publication_and_during_replay()
 
     // Even a well-formed, MAC-authenticated ledger append must rederive the actual
     // observation from the source bytes rather than accepting its unchanged loss.
-    let deps = vec![
-        (CellId::Forecast, registered.reg_seq),
-        (CellId::Tape, taped.seq),
-    ];
-    let observation = f
-        .forecast_writer
-        .append(
-            &mut f.store,
-            AppendRequest {
-                world: WorldKind::Sim,
-                kind: RecordKind::ClaimCommit,
-                recorded: record_time(122),
-                body_bytes: forged.to_canonical_bytes().unwrap(),
-                deps: deps.clone(),
-                metadata: MetadataContract::non_personal(),
-                expected_seq: None,
-            },
-            &mut NoopTraceSink,
-        )
-        .unwrap();
-    let payload = ResolutionPayload {
-        question_id: registered.record.question.to_string(),
-        forecast_id: Some(primary.to_string()),
-        availability_cutoff_lo_us: registered.record.cutoff_rule.lower_bound().as_micros(),
-        outcome_digest: taped.resolution_digest,
-        resolution_anchor: Anchor(vec![
-            (CellId::Forecast, observation.record.seq, observation.digest),
-            (CellId::Tape, taped.seq, taped.record_digest),
-        ]),
-    };
-    let mut deps = deps;
-    deps.push((CellId::Forecast, observation.record.seq));
-    f.forecast_writer
-        .append(
-            &mut f.store,
-            AppendRequest {
-                world: WorldKind::Sim,
-                kind: RecordKind::Resolution,
-                recorded: record_time(122),
-                body_bytes: payload.to_canonical_bytes().unwrap(),
-                deps,
-                metadata: MetadataContract::non_personal(),
-                expected_seq: None,
-            },
-            &mut NoopTraceSink,
-        )
-        .unwrap();
+    append_outcome(&mut f, &primary, forged, 122);
     assert_eq!(
         ForecastRegistry::open(&mut f.store, WorldKind::Sim, &mut NoopTraceSink)
             .unwrap_err()

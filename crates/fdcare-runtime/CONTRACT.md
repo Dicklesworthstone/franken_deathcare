@@ -245,7 +245,8 @@
     under `<dir>` that has a `plan.tsv`, commits the planned captures, forecasts, resolution and case record to a
     new `FilesystemStore` partition of the world and tenant the plan names, by default `sim:W-linked-reads` and
     `linked-reader`, and writes the forecast identities to `forecasts.tsv`. The captures are the files `xtask` wrote
-    for `e2e:m0-linked-reads`; an unknown event refuses.
+    for `e2e:m0-linked-reads`; an unknown event refuses. A planned refusal has to come with its code and leave
+    both ledger heads where they were.
   - `fdcare-lab --skeleton-m0-run <dir> <registries>` (BD-226, binary-private module `lab/skeleton_m0.rs`): runs
     the M0 Walking Skeleton v0 demonstration trace (`e2e:skeleton-m0`) across all eight §39.1 stages inside the
     sealed Sim world `sim:W-skel-m0` under explicitly `Synthetic` law (`US-TX-PRENEED-2026-SYNTH`), committing

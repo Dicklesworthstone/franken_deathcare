@@ -519,6 +519,8 @@ impl SourceAssessment {
         })
     }
 
+    /// Whether this capture may settle the forecast: registered before the release, and the
+    /// release no earlier than the forecast's vintage rule allows. A void waits like a count.
     pub(crate) fn validate_registration(
         &self,
         record: &CommittedForecast,
@@ -535,6 +537,16 @@ impl SourceAssessment {
             return Err(SourceResolutionRefusal::new(
                 221,
                 "registration did not precede the actual source availability bound",
+            ));
+        }
+        if record
+            .record
+            .outcome_release_lo()
+            .is_some_and(|earliest| self.manifest.release_available_lo < earliest)
+        {
+            return Err(SourceResolutionRefusal::new(
+                234,
+                "the source was released before the forecast's outcome vintage rule allows",
             ));
         }
         Ok(())

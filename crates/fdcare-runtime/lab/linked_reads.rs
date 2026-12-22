@@ -11,6 +11,7 @@
 //!   `captures/STEM.*`, recorded at the microsecond `RECORDED` give or take `BOUND`;
 //! - `resolve NAME AT`: such a forecast settled from its capture (Unix seconds), by the code behind
 //!   the operator's `forecast resolve`;
+//! - `refused NAME CODE AT`: the same attempt, which has to be refused with `CODE` and write nothing;
 //! - `case RECORDED BOUND`: a record in the case cell, which no source or forecast read is about.
 //!
 //! The identities of the registered forecasts go to the store's `forecasts.tsv`.
@@ -32,7 +33,8 @@ use fdcare_ledger::ledger::{
     AppendRequest, CellId, CellMacKey, LedgerWriter, NoopTraceSink, RecordKind, RecordTime,
 };
 use fdcare_ledger::source_resolver::{
-    SourceOutcomeDomain, SourceResolverBinding, SourceSnapshot, resolve_source_snapshot,
+    SourceOutcomeDomain, SourceResolutionRefusal, SourceResolverBinding, SourceSnapshot,
+    resolve_source_snapshot,
 };
 use fdcare_ledger::tape::{LaneId, LaneState, Section10Lane, SnapshotId, TapeEntry};
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
@@ -249,7 +251,14 @@ impl Seeder {
         Ok(())
     }
 
-    fn resolve(&mut self, root: &Path, name: &str, at: i64) -> Result<(), String> {
+    /// Settle a forecast from its capture. The outer error is the seed's own, the inner one the
+    /// ledger's refusal.
+    fn settle(
+        &mut self,
+        root: &Path,
+        name: &str,
+        at: i64,
+    ) -> Result<Result<(), SourceResolutionRefusal>, String> {
         let forecast = self.registered.get(name).ok_or("no such forecast")?;
         let id = forecast.forecast_id.clone();
         let settlement = self.settlements.remove(name);
@@ -258,7 +267,7 @@ impl Seeder {
             ["manifest", "content", "terms"].map(|kind| document(root, &stem, kind));
         let mut forecasts = self.writer(CellId::Forecast)?;
         let mut captures = self.writer(CellId::Tape)?;
-        resolve_source_snapshot(
+        let settled = resolve_source_snapshot(
             &mut self.store,
             &mut forecasts,
             &mut captures,
@@ -272,12 +281,38 @@ impl Seeder {
             DcInstant::from_secs(at).map_err(err)?,
             seconds(at)?,
             &mut NoopTraceSink,
-        )
-        .map_err(|e| format!("{}: {e}", e.code()))?;
+        );
         self.writers.insert(CellId::Forecast, forecasts);
         self.writers.insert(CellId::Tape, captures);
         self.forecasts =
             ForecastRegistry::open(&mut self.store, SIM, &mut NoopTraceSink).map_err(err)?;
+        Ok(settled.map(|_| ()))
+    }
+
+    fn resolve(&mut self, root: &Path, name: &str, at: i64) -> Result<(), String> {
+        self.settle(root, name, at)?
+            .map_err(|refusal| format!("{name}: {} {refusal}", refusal.code()))
+    }
+
+    fn refused(&mut self, root: &Path, name: &str, code: u16, at: i64) -> Result<(), String> {
+        let heads = |seeder: &Self| -> Vec<_> {
+            let writers = seeder.writers.iter();
+            writers
+                .map(|(cell, w)| (*cell, w.committed_head()))
+                .collect()
+        };
+        let before = heads(self);
+        let Err(refusal) = self.settle(root, name, at)? else {
+            return Err(format!(
+                "{name} was settled, though {code} had to refuse it"
+            ));
+        };
+        if refusal.code() != code {
+            return Err(format!("{name}: {} {refusal}, not {code}", refusal.code()));
+        }
+        if heads(self) != before {
+            return Err(format!("the refused settlement of {name} wrote records"));
+        }
         Ok(())
     }
 }
@@ -320,6 +355,9 @@ fn provision(root: &Path, home: &Path) -> Result<(), String> {
                 seeder.capture(root, stem, &time(recorded, bound)?)?;
             }
             ["resolve", name, at] => seeder.resolve(root, name, number(at)?)?,
+            ["refused", name, code, at] => {
+                seeder.refused(root, name, number(code)?, number(at)?)?;
+            }
             ["case", recorded, bound] => {
                 let body = b"unrelated synthetic case record".to_vec();
                 let at = time(recorded, bound)?;
