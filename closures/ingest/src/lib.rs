@@ -9,9 +9,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod assetbase_cli;
 pub mod assetbase_core;
 pub mod assetbase_odbl;
-mod delimited;
 pub mod edgar;
 pub mod lanes;
 pub mod law_source;

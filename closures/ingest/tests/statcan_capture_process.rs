@@ -8,12 +8,13 @@ use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fdcare_core::ids::{Digest32, Sha256};
+use fdcare_core::rights::source_manifest::wire::{JsonValue, parse_json};
 use fdcare_core::rights::source_manifest::{CaptureStatus, ManifestVersion};
 use fdcare_core::rights::{
     FreshnessState, InputRole, LicenceLane, LicenceObligation, LineageNode, OdblClass,
 };
 use fdcare_core::time::CivilDate;
-use fdcare_ingest::snapshot::{JsonValue, SnapshotStore, SourceManifest, parse_json};
+use fdcare_ingest::snapshot::{SnapshotStore, SourceManifest};
 use fdcare_ingest::statcan::{StatCanMetadata, StatCanValue};
 use fdcare_ingest::statcan_capture::{read_statcan_capture, statcan_revisions};
 

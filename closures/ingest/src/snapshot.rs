@@ -613,6 +613,27 @@ fn refuse_excluded_row(source_id: &str, row: &SourceRow) -> Result<(), SnapshotR
     Ok(())
 }
 
+/// A label may be narrower than its source's tier and never wider: public core takes T0 and T1, and
+/// the OpenStreetMap lane takes T1-SA and nothing else does (plan §32.4). Checked when a snapshot is
+/// admitted. The week-1 tape was admitted before this rule and is verified as it stands.
+fn refuse_wider_lane(manifest: &SourceManifest, row: &SourceRow) -> Result<(), SnapshotRefusal> {
+    let held = match manifest.lane {
+        LicenceLane::CoreT0T1 => matches!(row.tier.as_str(), "T0" | "T1"),
+        lane => (lane == LicenceLane::OdblT1Sa) == (row.tier == "T1-SA"),
+    };
+    if held {
+        return Ok(());
+    }
+    Err(SnapshotRefusal::rights_label_weakened(
+        Some(manifest.source_id.clone()),
+        format!(
+            "a {} source may not be admitted to {}",
+            row.tier,
+            manifest.lane.as_str()
+        ),
+    ))
+}
+
 // ============================================================================
 // GATE-TAPE-01 (f) ingest guards and their test-only mutation switch (BD-037)
 // ============================================================================
@@ -1429,6 +1450,9 @@ impl SnapshotStore {
             require_pop_vintage,
             guards,
         )?;
+        if let Some(row) = catalog.and_then(|catalog| catalog.rows.get(&manifest.source_id)) {
+            refuse_wider_lane(manifest, row)?;
+        }
 
         let history = self.read_history()?;
         let manifest_digest = manifest.canonical_digest();
@@ -1892,7 +1916,8 @@ pub fn week1_live_lane_specs() -> Vec<LiveLaneSpec> {
             source_id: "3.03",
             tape_lane: "tx-crematory-annual",
             domain: "cremation-mix",
-            lane: LicenceLane::CoreT0T1,
+            // T2: a regulator's counts are for internal calibration (plan §32, rights class R-08).
+            lane: LicenceLane::InternalT2,
             access: AccessState::PublicIndividualDocument,
             requires_operator_wonder: false,
             endpoint_url: Some(
@@ -2010,6 +2035,7 @@ pub fn run_live_week1_capture(
             LicenceLane::WonderSuppressed => {
                 SourceRights::wonder_suppressed(lineage, terms_b3, "NCHS-9")
             }
+            LicenceLane::InternalT2 => SourceRights::internal_t2(lineage, terms_b3),
             _ => SourceRights::public_core(lineage, terms_b3),
         }.for_source(spec.source_id);
         let edition = spec
@@ -3097,6 +3123,55 @@ mod tests {
         let hist = store.load_history().unwrap();
         assert_eq!(hist.len(), 1);
         assert_eq!(hist[0].canonical_digest(), d1);
+    }
+
+    /// A manifest agrees with its own rights whatever it is labelled, so the registry's tier decides.
+    #[test]
+    fn a_label_wider_than_its_sources_tier_is_not_admitted() {
+        let tmp = TempDir::new("wider-lane");
+        let store = SnapshotStore::open(&tmp.0).unwrap();
+        let catalog = SourceCatalog::load_from_path(&live_sources_path()).unwrap();
+        let bytes = b"{\"v\":1}\n";
+        let labelled = |source: &str, lane: LicenceLane, rights: SourceRights| {
+            let date = CivilDate::new(2026, 12, 1).unwrap();
+            let base = sample_cpi_manifest(bytes, date, 1_796_083_200_000_000, "2026-11", "terms");
+            SourceManifest {
+                source_id: source.to_owned(),
+                lane,
+                rights,
+                ..base
+            }
+        };
+        let (lineage, terms) = (Digest32::blake3(b"lineage"), Digest32::blake3(b"terms"));
+        let public = SourceRights::public_core(lineage, terms);
+        let share_alike = SourceRights::odbl_t1_sa(lineage, terms, Digest32::blake3(b"by"));
+        for (source, lane, rights) in [
+            ("3.03", LicenceLane::CoreT0T1, public.clone()),
+            ("4.03", LicenceLane::CoreT0T1, public),
+            ("2.04", LicenceLane::OdblT1Sa, share_alike),
+        ] {
+            let manifest = labelled(source, lane, rights);
+            let refusal = store
+                .admit_snapshot(&manifest, Some(bytes), Some(&catalog), false)
+                .unwrap_err();
+            assert_eq!(refusal.code, "FDCARE-REF-265", "{source}");
+        }
+        assert!(store.load_history().unwrap().is_empty());
+        let internal = SourceRights::internal_t2(lineage, terms);
+        store
+            .admit_snapshot(
+                &labelled("3.03", LicenceLane::InternalT2, internal),
+                Some(bytes),
+                Some(&catalog),
+                false,
+            )
+            .unwrap();
+        // The live capture asks for no more than that for any of its sources.
+        for spec in week1_live_lane_specs() {
+            let row = catalog.require_admitted(spec.source_id).unwrap();
+            let public = SourceRights::public_core(lineage, terms);
+            refuse_wider_lane(&labelled(spec.source_id, spec.lane, public), row).unwrap();
+        }
     }
 
     #[test]

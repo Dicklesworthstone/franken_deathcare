@@ -194,7 +194,9 @@ fn print_usage() {
            wonder-snapshot   --root DIR --sources REGISTRY --config META.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt --terms-confirmed --pii-stripped\n\
            wonder-revisions  --root DIR --sources REGISTRY --from MANIFEST_B3 --to MANIFEST_B3\n\
            snapshot          --root ABSOLUTE_DIRECTORY --config CONFIG.toml --data AGGREGATES.csv --terms TERMS.txt\n\
-           law-snapshot      --root DIR --sources REGISTRY --config CONFIG --data TEXT --terms TERMS"
+           law-snapshot      --root DIR --sources REGISTRY --config CONFIG --data TEXT --terms TERMS\n\
+           assetbase         --root STORE --sources REGISTRY --manifests MANIFESTS.jsonl --access ID=STATE[,ID=STATE] --rows ROWS.csv --out ATLAS_ROOT\n\
+           assetbase-odbl    --root STORE --sources REGISTRY --manifests MANIFESTS.jsonl --access ID=STATE[,ID=STATE] --rows ROWS.jsonl --core MANIFEST_B3 --core-manifests MANIFESTS.jsonl --core-access ID=STATE[,ID=STATE] --out ATLAS_ROOT"
     );
 }
 
@@ -263,7 +265,7 @@ fn run_edgar_reproduce(args: &[String]) -> i32 {
         return 2;
     }
     let mut options = BTreeMap::new();
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         if !FLAGS.contains(&pair[0].as_str()) || pair[1].is_empty()
             || pair[1].starts_with("--")
             || options.insert(pair[0].as_str(), pair[1].as_str()).is_some()
@@ -314,7 +316,7 @@ fn edgar_archive_options<'a>(
         return None;
     }
     let mut options = BTreeMap::new();
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         if !flags.contains(&pair[0].as_str()) || pair[1].is_empty()
             || pair[1].starts_with("--")
             || options.insert(pair[0].as_str(), pair[1].as_str()).is_some()
@@ -522,6 +524,8 @@ fn run(args: &[String]) -> i32 {
             0
         }
         "snapshot" => run_aggregate_snapshot(rest),
+        "assetbase" => fdcare_ingest::assetbase_cli::run_core_cli(rest),
+        "assetbase-odbl" => fdcare_ingest::assetbase_cli::run_odbl_cli(rest),
         "law-snapshot" => fdcare_ingest::law_source::run_cli(rest),
         "edgar-read" => fdcare_ingest::edgar::run_cli(rest),
         "edgar-reproduce" => run_edgar_reproduce(rest),

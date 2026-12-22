@@ -54,6 +54,24 @@
   shared catalog-gated identity mapping, reject personal/OSM identifier patterns and detect
   duplicate/colliding SiteIds within a batch. Static `AtlasWriterError` diagnostics preserve
   registered refusal codes without echoing source rows or keys.
+- **Atlas commands (`assetbase_cli`, BD-043):** `fdcare-ingest assetbase` writes a core and
+  `fdcare-ingest assetbase-odbl` writes the OpenStreetMap layer that joins it. Rows arrive in the
+  shared codec with claims main has already committed (`rights::assetbase::read_core_rows`,
+  `read_odbl_rows`); `--manifests` takes the same lines main reads through `FDCARE_ATLAS_SOURCES`,
+  and `--access` states each source's access independently of its capture (265 when they differ).
+  `--rows` may be repeated, up to 16 files; together they are one vintage, in any order, and sites
+  past one artifact's bounds are published as parts with a list of them, each part before the list.
+  Each file has at least one site and stays within those bounds itself (100,000 sites).
+  The producer is this build's closure digest, never an argument. One JSON line names the artifact,
+  content, catalog and producer digests, the number of parts (1 for one artifact) and both paths
+  relative to `--out`. Every check comes before the first write, so a refusal publishes no manifest,
+  except that a write that fails (235) can leave parts behind, each a sound core of its own sites;
+  the same command completes them. 235 a listed snapshot the store does not hold as given, a changed core or an unsafe
+  `--out`; 250 an absent input file or a source nobody listed; 251 malformed rows or manifests; 252 a
+  wrong vintage; 253/254 OpenStreetMap data in the core, or in its source list, or an unknown join;
+  514 a core from another build; 701 one site twice. Main accepts the result only while
+  `registries/airlocks.toml` admits this closure digest. `tests/assetbase_process.rs` runs the
+  executable on synthetic captures only.
 - **Implemented Day-1 snapshotter (`fdcare_ingest::snapshot`, `fdcare_ingest::vintage`, BD-009):**
   - `SourceManifest` (`FMT-VINTAGE-1`, `schema = "fdcare.vintage/2"`, strict canonical JSONL with sorted keys,
     publisher `content_sha256` / `terms_sha256` via pure-Rust FIPS 180-4 `sha256_bytes`, CAS `cas_blake3` via S0
@@ -201,7 +219,9 @@
   SHA-256 terms/county pins; `parse_export` checks the whole file before returning a `WonderBatch`. The shared
   delimited reader supports quoted cells, BOM and CRLF. Rows sort by county/month; duplicate or ragged rows,
   unknown county/month codes and metadata conflicts refuse `251`. Normalized BLAKE3 identity is independent
-  of row order; raw source and publisher-note digests remain separate.
+  of row order; raw source and publisher-note digests remain separate. The core contract lists what the shared
+  reader takes from the provisional database's own layout: basis-named place columns, states, `Total` lines,
+  confidence limits and the date the file states for itself.
 - **WONDER source semantics:** residence and occurrence remain separate lanes (`101`). Released zero,
   suppressed mortality `[0,9]`, ordinary missingness and not-applicable values remain distinct. Withheld
   population denominators have no invented numeric interval. Rates retain suppression/unreliability flags
@@ -226,7 +246,8 @@
   is held in quarantine (`260`) without modifying earlier vintages. Through `LaneGate::admit` the hold record is
   written to `quarantine/<source>-<manifest digest>.terms-drift.jsonl` and nothing reaches the CAS store.
 - **INV-DATA-1 / INV-DATA-4 / INV-DATA-6 / INV-DATA-8 / INV-DATA-11:** Stored lane agrees with `rights.derived_lane`
-  (`265`); mortality claims require `pop_vintage` (`252`); T3 excluded sources hard-block (`257`); cross-domain pooling
+  (`265`); admission also holds the lane to the source's tier in `registries/sources.toml`, so that only T0 and T1 enter
+  the public core and only T1-SA the ODbL lane (`265`); mortality claims require `pop_vintage` (`252`); T3 excluded sources hard-block (`257`); cross-domain pooling
   refuses (`226`); WONDER sources require `SourceEditionId` (`271`). `LaneGate::admit` additionally compares the
   manifest's stored lane with S0 `storage_lane` computed from the label (`265`) and refuses excluded sources before
   any byte is stored (`257`).

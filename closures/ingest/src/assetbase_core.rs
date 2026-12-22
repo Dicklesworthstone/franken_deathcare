@@ -8,15 +8,14 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use fdcare_core::ids::{Digest32, OriginId, SiteId, SourceId, VintageRef};
+use fdcare_core::ids::{Digest32, OriginId, SiteId, SourceId};
 use fdcare_core::rights::assetbase::{
     self, AssetbaseCatalog, AssetbaseCore, AssetbaseError, CatalogSource, CoreSiteRecord,
     MAX_CONTENT_BYTES, MAX_SITES, MAX_SOURCES,
 };
 use fdcare_core::rights::firewall::detect_personal_data;
 use fdcare_core::rights::{
-    AccessState, CrossingContract, ExportForm, InputRole, LicenceLane, LicenceObligation,
-    LineageNode, OdblClass, TermsStatus,
+    AccessState, CrossingContract, ExportForm, LicenceLane, LicenceObligation, TermsStatus,
 };
 
 use crate::snapshot::{SnapshotStore, SourceCatalog, SourceManifest, validate_manifest_semantics};
@@ -41,6 +40,10 @@ impl AtlasWriterError {
         self.code
     }
 
+    pub const fn reason(self) -> &'static str {
+        self.reason
+    }
+
     pub const fn exit_code(self) -> u8 {
         match self.code {
             235 | 251 | 514 => 8,
@@ -60,7 +63,7 @@ impl std::error::Error for AtlasWriterError {}
 
 impl From<AssetbaseError> for AtlasWriterError {
     fn from(error: AssetbaseError) -> Self {
-        Self::new(error.code(), "atlas crossing validation failed")
+        Self::new(error.code(), error.reason())
     }
 }
 
@@ -76,6 +79,22 @@ pub struct AtlasWriterContext<'a> {
 }
 
 impl AtlasWriterContext<'_> {
+    /// The catalog of a core. The artifact pins the whole list, and main refuses a core whose list
+    /// names an OpenStreetMap source, so a core sealed over one could never be read.
+    pub fn core_catalog(&self) -> Result<AssetbaseCatalog, AtlasWriterError> {
+        if self
+            .manifests
+            .iter()
+            .any(|manifest| manifest.lane == LicenceLane::OdblT1Sa)
+        {
+            return Err(AtlasWriterError::new(
+                253,
+                "the source list of a core names an OpenStreetMap source",
+            ));
+        }
+        self.verified_catalog()
+    }
+
     /// Derive the shared S0 catalog from actual admitted manifests and CAS bytes.
     /// Callers cannot independently choose a source's rights, access or lineage.
     /// Keep this catalog alongside the crossing when invoking the main reader;
@@ -101,7 +120,7 @@ impl AtlasWriterContext<'_> {
             if !seen.insert(source.clone()) {
                 return Err(AtlasWriterError::new(
                     235,
-                    "ambiguous atlas source snapshot",
+                    "the list names one source twice",
                 ));
             }
             let row = self
@@ -161,7 +180,10 @@ impl AtlasWriterContext<'_> {
                     .snapshots
                     .manifest_file_path(&manifest.source_id, manifest_digest),
                 MAX_SOURCE_MANIFEST_BYTES,
-            )?;
+            )
+            .map_err(|_| {
+                AtlasWriterError::new(235, "the store holds no such snapshot of a listed source")
+            })?;
             if stored != canonical.as_bytes() {
                 return Err(AtlasWriterError::new(
                     235,
@@ -171,7 +193,10 @@ impl AtlasWriterContext<'_> {
             let content = read_bounded(
                 &self.snapshots.cas_blob_path(manifest.cas_blake3),
                 MAX_CONTENT_BYTES,
-            )?;
+            )
+            .map_err(|_| {
+                AtlasWriterError::new(235, "the store lacks the bytes of a listed source")
+            })?;
             validate_manifest_semantics(manifest, Some(self.catalog), Some(&content), false)
                 .map_err(|error| {
                     AtlasWriterError::new(
@@ -182,30 +207,7 @@ impl AtlasWriterContext<'_> {
             if core {
                 lint_core_source(&content)?;
             }
-            let mut inputs = vec![
-                (manifest.rights.lineage, InputRole::ValueSource),
-                (manifest.cas_blake3, InputRole::ValueSource),
-                (manifest_digest, InputRole::Selection),
-            ];
-            inputs.sort();
-            inputs.dedup();
-            sources.push(CatalogSource {
-                source,
-                vintage: VintageRef::mint(&manifest.data_vintage)
-                    .map_err(|_| AtlasWriterError::new(252, "invalid atlas source vintage"))?,
-                manifest: manifest_digest,
-                access: manifest.access.clone(),
-                rights: manifest.rights.clone(),
-                lineage: LineageNode {
-                    inputs,
-                    transform: Digest32::blake3(b"fdcare:atlas:verified-source-snapshot:v1\0"),
-                    odbl: if core {
-                        OdblClass::NotDerived
-                    } else {
-                        OdblClass::DerivativeDatabase
-                    },
-                },
-            });
+            sources.push(CatalogSource::from_snapshot(manifest)?);
         }
         AssetbaseCatalog::new(sources).map_err(Into::into)
     }
@@ -270,7 +272,7 @@ impl CoreArtifact {
         sites: Vec<CoreSiteRecord>,
         context: &AtlasWriterContext<'_>,
     ) -> Result<Self, AtlasWriterError> {
-        let catalog = context.verified_catalog()?;
+        let catalog = context.core_catalog()?;
         for site in &sites {
             if site.id.as_u64() == 0
                 || site.loc.as_digest() == ZERO_DIGEST
@@ -288,7 +290,7 @@ impl CoreArtifact {
                 ));
             }
         }
-        let assetbase = AssetbaseCore::build(sites, &catalog, context.producer)?;
+        let assetbase = AssetbaseCore::build_vintage(sites, &catalog, context.producer)?;
         Ok(Self { assetbase, catalog })
     }
 
@@ -304,8 +306,19 @@ impl CoreArtifact {
         self.assetbase.contract()
     }
 
-    /// Persist the shared codec's exact bytes; no second manifest dialect exists.
+    /// Persist the shared codec's exact bytes; no second manifest dialect exists. The parts of a
+    /// vintage come first, so that a list never names one that is not there.
     pub fn write(&self, root: &Path) -> Result<ArtifactReceipt, AtlasWriterError> {
+        for part in self.assetbase.parts() {
+            publish(
+                root,
+                "core",
+                "csv",
+                part.content(),
+                &part.manifest_bytes(),
+                part.digest(),
+            )?;
+        }
         publish(
             root,
             "core",
@@ -499,7 +512,10 @@ fn create_directory(path: &Path) -> Result<(), AtlasWriterError> {
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Err(io_error());
+                return Err(AtlasWriterError::new(
+                    235,
+                    "the output folder or one above it is a link or not a folder",
+                ));
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -525,9 +541,9 @@ fn write_immutable(path: &Path, bytes: &[u8]) -> Result<(), AtlasWriterError> {
 pub(crate) mod tests {
     use super::*;
     use crate::snapshot::CaptureStatus;
-    use fdcare_core::ids::{ClaimId, Sha256};
+    use fdcare_core::ids::{ClaimId, Sha256, VintageRef};
     use fdcare_core::rights::assetbase::{AttributeRef, SiteKindTag};
-    use fdcare_core::rights::{FreshnessState, SourceRights, VerificationStatus};
+    use fdcare_core::rights::{FreshnessState, InputRole, SourceRights, VerificationStatus};
     use fdcare_core::time::{CivilDate, DcInstant};
     use std::sync::atomic::{AtomicU64, Ordering};
 

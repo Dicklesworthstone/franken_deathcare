@@ -646,7 +646,7 @@ pub fn wonder_revisions(
     new.batch.revisions_from(&old.batch)
 }
 
-fn options<'a>(
+pub(crate) fn options<'a>(
     args: &'a [String],
     flags: &[&str],
     declarations: bool,
