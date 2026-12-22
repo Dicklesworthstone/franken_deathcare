@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "e900d05dc326e37077cb3f9275df8b553120a569d0ea4c3fdccc5816f84bb53e"
+digest = "a4cea8a4325cf0f9a9e702f33ce2748294ecf8f5761bef284396eea9f9024872"
 
 [[verb]]
 id = "verb-doctor"
@@ -489,21 +489,21 @@ latency = "instant"
 default_timeout_s = 5
 pagination = true
 batch_stdin = false
-refusals = [325, 345, 346, 524]
-exits = [0, 4]
+refusals = [231, 232, 233, 235, 244, 248, 308, 325, 345, 346, 524, 618]
+exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--site", "--focus", "--limit", "--cursor", "--json", "--world"]
-summary = "Render static case board with custody state, clocks, and interlocks."
-examples = ["fdcare case board --json"]
-mistakes = ["omitting --json when scripting `case board`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
-mcp = { cluster = "surface", profile = "default" }
+flags = ["--site", "--focus", "--limit", "--cursor", "--protected-after", "--json", "--world"]
+summary = "List every open case with custody state, next clock and interlocks, the first clock to run out on top."
+examples = ["fdcare case board --json", "fdcare case board --focus clocks --json"]
+mistakes = ["reading an estimated holding clock as a statutory deadline"]
+dont = ["never treat a case missing from a filtered board as settled"]
+mcp = { cluster = "surface", profile = "extended" }
 bead = "BD-058"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-world-show"
@@ -585,7 +585,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = true
 batch_stdin = false
-refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701]
+refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701, 706]
 exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -1002,7 +1002,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = true
 batch_stdin = false
-refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701]
+refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701, 706]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -3512,7 +3512,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = true
 batch_stdin = false
-refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701]
+refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701, 706]
 exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -3544,7 +3544,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = true
 batch_stdin = false
-refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701]
+refusals = [102, 108, 232, 235, 238, 248, 250, 251, 252, 253, 254, 257, 260, 262, 265, 308, 325, 345, 346, 494, 514, 524, 526, 700, 701, 706]
 exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -3608,7 +3608,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [325, 346, 524, 700]
+refusals = [325, 346, 524]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -3616,13 +3616,14 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--json", "--world"]
-summary = "List the registered atlas filters and their definitions."
-examples = ["fdcare atlas rules list --json"]
-mistakes = ["omitting --json when scripting `atlas rules list`"]
-dont = ["never pass raw personal data or target Real worlds (325)"]
-mcp = { cluster = "atlas", profile = "default" }
+summary = "List the filters the atlas reads apply, the values each accepts and what a match means."
+examples = ["fdcare atlas rules list", "fdcare atlas rules list --json"]
+mistakes = ["expecting --kind Crematory to include a Combination site"]
+dont = ["never read an access state as permission to acquire the data"]
+next_action = "fdcare atlas gaps --json"
+mcp = { cluster = "atlas", profile = "extended" }
 bead = "BD-228"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-atlas-sameas-propose"
@@ -4635,23 +4636,24 @@ output_schema = "FMT-ENV-1"
 id_discovery = []
 latency = "instant"
 default_timeout_s = 5
-pagination = false
+pagination = true
 batch_stdin = false
-refusals = [325, 346, 524]
+refusals = [235, 325, 346, 524, 526]
 exits = [0]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--repo", "--json", "--world"]
-summary = "List upstream requests, fallbacks and milestones for a repository."
+flags = ["--repo", "--limit", "--cursor", "--json", "--world"]
+summary = "List the requests registered for one sibling repository, with priority, milestone needed and local fallback."
 examples = ["fdcare ask list --repo frankensim --json"]
-mistakes = ["assuming a proposed command is already admitted"]
-dont = ["never infer admission from a registry entry"]
+mistakes = ["reading a registered request as sent, accepted or delivered upstream"]
+dont = ["never infer upstream acceptance from a registry row"]
+next_action = "fdcare ask list --repo franken_accounting --json"
 mcp = { excluded = "Builder-facing upstream register read, CLI only." }
 bead = "BD-060"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-data-verify-firewall"

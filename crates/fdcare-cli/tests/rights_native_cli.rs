@@ -1,7 +1,10 @@
 //! Native rights inspection through the binary and the actual ingest layout.
 //! All originals are synthetic mechanism fixtures, not publisher or gate evidence.
 
-use std::collections::BTreeMap;
+#[path = "doc_examples/parse.rs"]
+mod documented;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -550,6 +553,64 @@ fn native_vintage_pages_link_the_first_visible_manifest_in_both_profiles() {
             assert!(missing.next_actions().is_empty());
         }
         assert_eq!(fingerprint(&fixture.root), before);
+    }
+}
+
+/// Runs the listing and then each command that a document shows for a native capture, with the digest
+/// the listing gave in place of the placeholder. Returns how many there were.
+fn follow_document(fixture: &Fixture, markdown: &str) -> Result<usize, String> {
+    let shown = documented::examples(markdown, &BTreeSet::from(["data", "demand"]));
+    let listing = ["demand", "vintage", "list"];
+    if !shown.iter().any(|example| example.args.iter().take(3).eq(listing)) {
+        return Err("the document does not show the listing".to_owned());
+    }
+    let (_, page) = decoded(fixture.command(&listing).arg("--json").output().unwrap());
+    let offered = page
+        .next_actions()
+        .iter()
+        .find(|action| action.command.verb == "data rights show")
+        .and_then(|action| action.command.argv.iter().find(|arg| arg.starts_with("native:")))
+        .ok_or("the listing offers no native capture")?;
+    let digest = offered.trim_start_matches("native:");
+    let mut followed = 0;
+    for example in &shown {
+        if !example.args.iter().any(|arg| arg.contains("<manifest-digest>")) {
+            continue;
+        }
+        let args: Vec<String> = example
+            .args
+            .iter()
+            .map(|arg| if arg == "S" { "public_release".to_owned() } else { arg.replace("<manifest-digest>", digest) })
+            .collect();
+        if !args.contains(offered) {
+            return Err(format!("line {}: not the listed {offered}: {args:?}", example.line));
+        }
+        let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+        if !args.contains(&"--json") {
+            args.push("--json");
+        }
+        let (_, envelope) = decoded(fixture.command(&args).output().unwrap());
+        if envelope.exit() != 0 || text(sources(&envelope), "artifact") != offered.as_str() {
+            return Err(format!("line {}: {args:?} left with {}", example.line, envelope.exit()));
+        }
+        followed += 1;
+    }
+    Ok(followed)
+}
+
+#[test]
+fn the_documented_native_commands_show_the_listed_capture() {
+    const README: &str = include_str!("../../../README.md");
+    const CONTRACT: &str = include_str!("../CONTRACT.md");
+    for capture in [Capture::wonder("2026-05-03", "residence"), Capture::statcan("2026-05-03")] {
+        let fixture = Fixture::new(vec![capture]);
+        assert_eq!(follow_document(&fixture, README), Ok(2));
+        assert_eq!(follow_document(&fixture, CONTRACT), Ok(1));
+        // A copy that links a Tape capture instead, and one without the listing.
+        let linked = README.replace("native:<manifest-digest>", "tape:<manifest-digest>");
+        assert!(follow_document(&fixture, &linked).unwrap_err().contains("not the listed"));
+        let unlisted = README.replace("demand vintage list", "demand vintages");
+        assert!(follow_document(&fixture, &unlisted).is_err());
     }
 }
 

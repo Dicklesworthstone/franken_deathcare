@@ -262,6 +262,97 @@ fn bytes(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     result
 }
 
+/// The fixture's vintage once more, beside the single artifact, as a list of parts of two sites and one.
+fn in_parts(fixture: &Fixture) -> AssetbaseCore {
+    let catalog = AssetbaseCatalog::new(vec![source(0).1]).unwrap();
+    let producer = fixture.core.contract().producer;
+    let parts = fixture.core.sites().chunks(2)
+        .map(|sites| AssetbaseCore::build(sites.to_vec(), &catalog, producer).unwrap()).collect();
+    let list = AssetbaseCore::join(parts, &catalog).unwrap();
+    for part in list.parts() { publish(&fixture.root, &part.manifest_bytes(), part.content()); }
+    publish(&fixture.root, &list.manifest_bytes(), list.content());
+    list
+}
+
+fn publish(root: &Path, manifest: &[u8], content: &[u8]) {
+    let name = |bytes: &[u8]| Digest32::blake3(bytes).to_hex();
+    fs::write(root.join("artifacts/core/manifests").join(format!("{}.json", name(manifest))), manifest).unwrap();
+    fs::write(root.join("artifacts/core/csv").join(format!("{}.csv", name(content))), content).unwrap();
+}
+
+#[test]
+fn a_vintage_in_parts_answers_like_one_artifact_or_not_at_all() {
+    let fixture = Fixture::new();
+    let list = in_parts(&fixture);
+    let pin = list.digest().to_hex();
+    let env = [("FDCARE_ATLAS_MANIFEST", pin.as_str())];
+    let whole = |args: &[&str], exit| fixture.call(args, exit).1;
+    let parted = |args: &[&str], exit| fixture.call_at(args, exit, SECONDS + 1, &env).1;
+    for args in [
+        vec!["atlas", "search"],
+        vec!["atlas", "search", "--state", "US-TX"],
+        vec!["atlas", "search", "--kind", "Combination"],
+        vec!["atlas", "node", "show", "S-2"],
+        vec!["atlas", "node", "show", "S-3", "--attr", "capacity"],
+        vec!["atlas", "gaps"],
+    ] {
+        let (one, many) = (whole(&args, 0), parted(&args, 0));
+        assert!(!rows(&one).is_empty(), "{args:?}");
+        assert_eq!(rows(&one), rows(&many), "{args:?}");
+        let digest = |env: &Envelope| text(obj(env.data(), "atlas"), "core_manifest_digest").to_owned();
+        assert_eq!((digest(&one), digest(&many)), (fixture.core.digest().to_hex(), pin.clone()));
+    }
+    let (raw, _) = fixture.call_at(&["atlas", "node", "show", "S-2"], 0, SECONDS + 1, &env);
+    let raw = String::from_utf8(raw).unwrap();
+    assert!(raw.contains("\"unknown\"") && !raw.contains("3000") && !raw.contains("9000"));
+
+    // Page by page over the seam between the parts, then refusals.
+    let pages = |call: &dyn Fn(&[&str], i32) -> Envelope| {
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut args = vec!["atlas", "search", "--limit", "1"];
+            if let Some(cursor) = &cursor { args.extend(["--cursor", cursor]); }
+            let page = call(&args, 0);
+            seen.extend(rows(&page).iter().map(JsonValue::to_canonical_json));
+            cursor = page.page().unwrap().list.as_ref().unwrap().next_cursor.clone();
+            if cursor.is_none() { return seen; }
+        }
+    };
+    assert_eq!(pages(&whole).len(), 3);
+    assert_eq!(pages(&whole), pages(&parted));
+    let first = whole(&["atlas", "search", "--limit", "1"], 0);
+    let cursor = first.page().unwrap().list.as_ref().unwrap().next_cursor.clone().unwrap();
+    let code = |env: Envelope| env.refusal().unwrap().code.as_u16();
+    assert_eq!(code(parted(&["atlas", "search", "--cursor", &cursor], 2)), 346);
+    for (args, exit, refusal) in [
+        (vec!["atlas", "node", "show", "S-999"], 3, 248),
+        (vec!["atlas", "node", "show", "S-3", "--attr", "inventory"], 3, 700),
+    ] {
+        assert_eq!(code(whole(&args, exit)), refusal);
+        assert_eq!(code(parted(&args, exit)), refusal);
+    }
+
+    // The second part holds S-3 alone. Without it, or with it changed, S-1 is not shown either.
+    let second = &list.parts()[1];
+    let manifest = fixture.root.join("artifacts/core/manifests").join(format!("{}.json", second.digest().to_hex()));
+    let content = fixture.root.join("artifacts/core/csv").join(format!("{}.csv", Digest32::blake3(second.content()).to_hex()));
+    for path in [content, manifest] {
+        let kept = fs::read(&path).unwrap();
+        let mut changed = kept.clone();
+        changed[20] ^= 1;
+        fs::write(&path, changed).unwrap();
+        for args in [vec!["atlas", "node", "show", "S-1"], vec!["atlas", "search"], vec!["atlas", "gaps"]] {
+            assert_eq!(code(parted(&args, 8)), 235, "{args:?}");
+        }
+        fs::remove_file(&path).unwrap();
+        assert_eq!(code(parted(&["atlas", "node", "show", "S-1"], 8)), 235);
+        assert!(!rows(&whole(&["atlas", "node", "show", "S-1"], 0)).is_empty());
+        fs::write(&path, kept).unwrap();
+    }
+    assert!(!rows(&parted(&["atlas", "node", "show", "S-1"], 0)).is_empty());
+}
+
 #[test]
 fn node_reads_real_claims_keeps_unknowns_and_estimates_and_never_writes() {
     let fixture = Fixture::new();

@@ -10,14 +10,11 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use fdcare_core::ids::{Digest32, SourceId, VintageRef};
+use fdcare_core::ids::{Digest32, VintageRef};
 use fdcare_core::registry::{Milestone, SourceRow, canonical_digest, load_sources, parse_toml};
 use fdcare_core::rights::assetbase::{AssetbaseCatalog, CatalogSource, MAX_SOURCES};
 use fdcare_core::rights::source_manifest::{CaptureStatus, SourceManifest};
-use fdcare_core::rights::{
-    AccessState, ExportForm, InputRole, LicenceLane, LicenceObligation, LineageNode, OdblClass,
-    TermsStatus,
-};
+use fdcare_core::rights::{AccessState, ExportForm, LicenceLane, LicenceObligation, TermsStatus};
 use fdcare_core::time::DcInstant;
 
 use super::{CliEnv, store_read::ReadError};
@@ -186,26 +183,7 @@ fn catalog_from_manifests(
         if matches!(manifest.capture_status, CaptureStatus::Fixture { .. }) {
             fixture_sources += 1;
         }
-        let pin = manifest.canonical_digest();
-        let mut inputs = vec![
-            (manifest.rights.lineage, InputRole::ValueSource),
-            (manifest.cas_blake3, InputRole::ValueSource),
-            (pin, InputRole::Selection),
-        ];
-        inputs.sort();
-        inputs.dedup();
-        sources.push(CatalogSource {
-            source: SourceId::mint(&manifest.source_id).map_err(|_| corrupt())?,
-            vintage: VintageRef::mint(&manifest.data_vintage).map_err(|_| corrupt())?,
-            manifest: pin,
-            access: manifest.access,
-            rights: manifest.rights,
-            lineage: LineageNode {
-                inputs,
-                transform: Digest32::blake3(b"fdcare:atlas:verified-source-snapshot:v1\0"),
-                odbl: OdblClass::NotDerived,
-            },
-        });
+        sources.push(CatalogSource::from_snapshot(&manifest).map_err(|_| corrupt())?);
     }
     let catalog = AssetbaseCatalog::new(sources)
         .map_err(|error| ReadError(error.code(), "atlas source catalog failed validation".into()))?;
@@ -276,7 +254,8 @@ pub(super) fn load(env: &CliEnv) -> Result<AtlasInputs, ReadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fdcare_core::rights::{SourceDisposition, SourceRights};
+    use fdcare_core::ids::SourceId;
+    use fdcare_core::rights::{InputRole, OdblClass, SourceDisposition, SourceRights};
 
     fn sources() -> Vec<SourceRow> {
         load_sources(

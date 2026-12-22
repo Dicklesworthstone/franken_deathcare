@@ -27,6 +27,8 @@ const OPS_SNAPSHOT_GOLDEN: &[u8] = include_bytes!("goldens/envelopes/ops_snapsho
 const OPS_CAPACITY_SHOW_GOLDEN: &[u8] =
     include_bytes!("goldens/envelopes/ops_capacity_show.golden.json");
 const WORLD: &str = "sim:W-custody";
+#[path = "custody_reads/board.rs"]
+mod board;
 #[path = "custody_reads/triage.rs"]
 mod triage;
 const TENANT: &str = "operator-custody";

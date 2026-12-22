@@ -894,6 +894,24 @@ fn render_exit_codes(catalog: &RefusalCatalog) -> RenderedRobotDoc {
 // Topic 4: refusals (all 360 active + 4 tombstones; paginated in JSON <=32KiB)
 // ============================================================================
 
+/// Add a refusal's registered fix under the name that says whether it can run.
+///
+/// `fix_cmd` holds only a command the active verb set admits. A registered
+/// command that is not active yet goes to `planned_fix_cmd`, because running it
+/// now would only earn a second refusal.
+pub fn insert_fix(
+    obj: &mut JsonObject,
+    live: Option<&CommandTemplate>,
+    planned: Option<&CommandTemplate>,
+) {
+    let (key, cmd) = match (live, planned) {
+        (Some(cmd), _) => ("fix_cmd", cmd),
+        (None, Some(cmd)) => ("planned_fix_cmd", cmd),
+        (None, None) => return,
+    };
+    obj.insert(key, JsonValue::Str(format_command_template(cmd)));
+}
+
 fn render_refusals(query: &RobotDocsQuery, catalog: &RefusalCatalog) -> RenderedRobotDoc {
     let active_entries: Vec<_> = catalog.active_entries().values().collect();
     let total = active_entries.len();
@@ -909,13 +927,18 @@ fn render_refusals(query: &RobotDocsQuery, catalog: &RefusalCatalog) -> Rendered
     ));
     for e in &active_entries {
         lines.push(format!(
-            "  {} {} [{} exit={} recovery={}] fix: {}",
+            "  {} {} [{} exit={} recovery={}] fix: {}{}",
             e.id,
             e.name,
             e.family,
             e.exit.as_u8(),
             e.recovery.kind_name(),
-            e.fix_hint
+            e.fix_hint,
+            if e.live_fix_cmd.is_none() && e.planned_fix_cmd.is_some() {
+                " (not available yet)"
+            } else {
+                ""
+            }
         ));
     }
     lines.push(format!("TOMBSTONES ({}):", tombstones.len()));
@@ -951,9 +974,7 @@ fn render_refusals(query: &RobotDocsQuery, catalog: &RefusalCatalog) -> Rendered
             JsonValue::Str(e.recovery.kind_name().to_owned()),
         );
         eo.insert("fix_hint", JsonValue::Str(e.fix_hint.clone()));
-        if let Some(fc) = e.live_fix_cmd.as_ref().or(e.planned_fix_cmd.as_ref()) {
-            eo.insert("fix_cmd", JsonValue::Str(format_command_template(fc)));
-        }
+        insert_fix(&mut eo, e.live_fix_cmd.as_ref(), e.planned_fix_cmd.as_ref());
         items_json.push(JsonValue::Object(eo));
     }
 

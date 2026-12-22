@@ -361,19 +361,24 @@ fn source_view(
     }
 }
 
+const NO_WORLD: &str = "no world is bound; run `fdcare world list`";
+const NO_STORE: &str =
+    "no ledger store is configured (FDCARE_STORE_ROOT, FDCARE_STORE_KEYS and FDCARE_TENANT)";
+
+fn store_unset(env: &CliEnv) -> bool {
+    ["FDCARE_STORE_ROOT", "FDCARE_STORE_KEYS", "FDCARE_TENANT"]
+        .iter()
+        .any(|key| env.get(key).is_none())
+}
+
 /// Due forecasts in the bound world: unresolved registrations past their cutoff (read-only).
 fn due_forecasts(ctx: &ProbeContext<'_>) -> (SourceState, Option<(String, NextAction)>) {
     let unavailable = |reason: String| (SourceState::Unavailable(reason), None);
     if ctx.parsed.bound_world.is_none() {
-        return unavailable("no world is bound; run `fdcare world list`".to_owned());
+        return unavailable(NO_WORLD.to_owned());
     }
-    if ["FDCARE_STORE_ROOT", "FDCARE_STORE_KEYS", "FDCARE_TENANT"]
-        .iter()
-        .any(|k| ctx.env.get(k).is_none())
-    {
-        return unavailable(
-            "no ledger store is configured (FDCARE_STORE_ROOT, FDCARE_STORE_KEYS and FDCARE_TENANT)".to_owned(),
-        );
+    if store_unset(ctx.env) {
+        return unavailable(NO_STORE.to_owned());
     }
     if ["verb-forecast-due", "verb-forecast-score"]
         .iter()
@@ -1393,11 +1398,16 @@ mod tests {
         let unknown = tiers[0]
             .sources
             .iter()
-            .find(|s| s.spec.id == "custody_unknown")
+            .find(|s| s.spec.id == "identity_discrepancies")
             .unwrap();
         match &unknown.state {
-            SourceState::Unavailable(reason) => assert!(reason.contains("BD-058"), "{reason}"),
-            SourceState::Live(_) => panic!("custody_unknown has no M0 data source"),
+            SourceState::Unavailable(reason) => {
+                assert!(
+                    reason.contains("`discrepancy show` is proposed"),
+                    "{reason}"
+                );
+            }
+            SourceState::Live(_) => panic!("nothing was gathered for this source"),
         }
 
         // --focus keeps the tier order and drops other subsystems; --actionable drops human gates.
@@ -1441,7 +1451,7 @@ mod tests {
                 vec!["C-1".to_owned(), "CaseAccepted".to_owned()],
             ),
             fdcare_cmd("forecast register", Vec::new()),
-            fdcare_cmd("case board", Vec::new()),
+            fdcare_cmd("job list", Vec::new()),
         ];
         for cmd in &planted {
             assert!(

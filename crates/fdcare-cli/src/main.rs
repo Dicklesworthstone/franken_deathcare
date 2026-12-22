@@ -26,8 +26,10 @@
 
 #![forbid(unsafe_code)]
 
+mod ask_read;
 mod atlas_nodes;
 mod atlas_read;
+mod atlas_rules;
 mod atlas_source;
 mod capabilities;
 mod claim_read;
@@ -74,7 +76,9 @@ use fdcare_claim::envelope::{
     AnchorFreshness, AnchorHead, EnvelopeAnchor, EnvelopeBuilder, EnvelopeRefusal, EnvelopeStatus,
     EnvelopeWorld, JsonObject, JsonValue, NextAction,
 };
-use fdcare_cli::robot_docs::{RobotDocsQuery, RobotDocsSources, render_topic, resolve_topic};
+use fdcare_cli::robot_docs::{
+    RobotDocsQuery, RobotDocsSources, insert_fix, render_topic, resolve_topic,
+};
 use fdcare_cli::scope::{PINNED_STACK_LOCK, ScopeError, crate_contract, scope_status, stack_show};
 use fdcare_cli::verbs::{
     FlagCheck, VerbRegistry, VerbResolution, VerbRow, fdcare_cmd, format_command_template,
@@ -218,16 +222,20 @@ impl CliRegistries {
 }
 
 fn main() -> ProcessExitCode {
+    let started = std::time::Instant::now();
     let args: Vec<String> = env::args().skip(1).collect();
     let cli_env = CliEnv::from_process_env();
     let reg_dir = cli_env.get("FDCARE_REGISTRIES_DIR").map(PathBuf::from);
     let regs = CliRegistries::load(reg_dir.as_deref());
     let result = dispatch_with_env(&args, &regs, &cli_env);
+    let took = started.elapsed();
 
     if let Ok(trace_path) = env::var("FDCARE_TRACE_LOG")
         && !trace_path.trim().is_empty()
     {
-        let _ = append_trace_line(Path::new(&trace_path), &result.trace_event);
+        let key = env::var("FDCARE_TRACE_KEY").unwrap_or_default();
+        let line = format!("{}\n{}", result.trace_event, result_event(&args, &result, took, &key));
+        let _ = append_trace_line(Path::new(&trace_path), &line);
     }
 
     if !result.stdout.is_empty() {
@@ -253,6 +261,56 @@ fn load_catalog_or_embedded(reg_dir: Option<&Path>) -> RefusalCatalog {
         return cat;
     }
     RefusalCatalog::embedded_m0().clone()
+}
+
+/// The arguments that ask something. `--json` only shapes the answer, and the world only says which
+/// files it is read from.
+fn asked(args: &[String]) -> Vec<&str> {
+    let mut asked = Vec::new();
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            "--world" => {
+                args.next();
+            }
+            "--json" => {}
+            _ if arg.starts_with("--world=") => {}
+            _ => asked.push(arg),
+        }
+    }
+    asked
+}
+
+/// How this process ended, the size of its answer and the time it took. With a key also which
+/// program it was, what it was asked and what it answered, as keyed digests, from which a harness
+/// can show that an answer follows its input. Without a key the log has none of them: a case id is
+/// short enough to be found again from a plain digest (`INV-ID-4`).
+fn result_event(args: &[String], result: &CliResult, took: std::time::Duration, key: &str) -> String {
+    let asked = asked(args);
+    let help = asked.iter().any(|arg| matches!(*arg, "-h" | "--help"));
+    let mut line = format!(
+        "{{\"event\":\"cli_result\",\"help\":{help},\"exit\":{},\"bytes\":{},\"micros\":{}",
+        result.exit_code,
+        result.stdout.len(),
+        took.as_micros(),
+    );
+    if !key.is_empty() {
+        let key = Digest32::blake3(key.as_bytes());
+        let digest = |text: &str| Digest32::blake3_keyed(key.as_bytes(), text.as_bytes()).to_hex();
+        let data = fdcare_claim::envelope::parse_json_bounded(&result.stdout, result.stdout.len())
+            .ok()
+            .and_then(|envelope| Some(envelope.as_object()?.get("data")?.to_canonical_json()))
+            .map_or_else(|| "null".to_owned(), |data| format!("\"{}\"", digest(&data)));
+        let program = env::current_exe()
+            .and_then(fs::canonicalize)
+            .map_or_else(|_| "null".to_owned(), |p| format!("\"{}\"", digest(&p.to_string_lossy())));
+        line.push_str(&format!(
+            ",\"program\":{program},\"args_digest\":\"{}\",\"data_digest\":{data}",
+            digest(&asked.join("\u{1f}")),
+        ));
+    }
+    line.push('}');
+    line
 }
 
 fn append_trace_line(path: &Path, line: &str) -> std::io::Result<()> {
@@ -298,6 +356,20 @@ struct ParsedArgs {
 }
 
 impl ParsedArgs {
+    /// Set `--focus` or `--count`; a second one is a usage error, since the first would be lost.
+    fn set_once(&mut self, flag: &str, value: &str) -> bool {
+        let (flag, slot) = if flag == "--focus" {
+            ("--focus", &mut self.focus)
+        } else {
+            ("--count", &mut self.count)
+        };
+        let fresh = slot.replace(value.to_owned()).is_none();
+        if !fresh {
+            self.missing_value_flag = Some((flag, "this flag may only be supplied once"));
+        }
+        fresh
+    }
+
     fn law_arg(&self, flag: &str) -> Option<&str> {
         self.law_options.get(flag).map(String::as_str)
     }
@@ -312,10 +384,10 @@ const LAW_VALUE_FLAGS: [&str; 6] = [
 ];
 /// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
 /// and the source-status, capacity, atlas, demand and rights reads (BD-059/BD-228/BD-306/BD-307).
-const READ_VALUE_FLAGS: [&str; 19] = [
+const READ_VALUE_FLAGS: [&str; 20] = [
     "--site", "--from", "--to", "--card", "--class", "--state", "--attr", "--access",
     "--geo", "--since", "--artifact", "--sink", "--kind", "--basis", "--domain",
-    "--attribute", "--matrix", "--out", "--protected-after",
+    "--attribute", "--matrix", "--out", "--protected-after", "--repo",
 ];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
@@ -540,17 +612,15 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                     parsed.missing_value_flag = Some(if arg == "--focus" {
                         (
                             "--focus",
-                            "--focus requires ops, custody, authority, gym or all",
+                            "--focus requires a value: ops, custody, authority, gym or all; for case board, clocks or custody",
                         )
                     } else {
                         ("--count", "--count requires a positive integer")
                     });
                     break;
                 };
-                if arg == "--focus" {
-                    parsed.focus = Some(value.clone());
-                } else {
-                    parsed.count = Some(value.clone());
+                if !parsed.set_once(arg, value) {
+                    break;
                 }
                 i += 2;
             }
@@ -568,8 +638,11 @@ fn parse_raw_args(args: &[String]) -> ParsedArgs {
                     "--cell" => parsed.cell = Some(value.to_owned()),
                     "--source" => parsed.source = Some(value.to_owned()),
                     "--limit" => parsed.limit = Some(value.to_owned()),
-                    "--focus" => parsed.focus = Some(value.to_owned()),
-                    "--count" => parsed.count = Some(value.to_owned()),
+                    "--focus" | "--count" => {
+                        if !parsed.set_once(flag, value) {
+                            break;
+                        }
+                    }
                     _ => parsed.cursor = Some(value.to_owned()),
                 }
                 i += 1;
@@ -782,7 +855,11 @@ fn dispatch_with_env(args: &[String], regs: &CliRegistries, cli_env: &CliEnv) ->
             &as_of,
             msg,
             Some(fdcare_cmd("robot-docs", vec!["guide".to_owned()])),
-            &format!("supply a value for {flag}"),
+            &if msg.ends_with("once") {
+                format!("supply {flag} only once")
+            } else {
+                format!("supply a value for {flag}")
+            },
             parsed.json_mode,
         );
     }
@@ -1049,6 +1126,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-key-show" => Some(key_read::handle),
         "verb-atlas-gaps" | "verb-data-gaps" => Some(atlas_read::handle),
         "verb-atlas-node-show" | "verb-atlas-search" => Some(atlas_nodes::handle),
+        "verb-atlas-rules-list" => Some(atlas_rules::handle),
         "verb-demand-lanes"
         | "verb-demand-vintage-list"
         | "verb-demand-show"
@@ -1058,15 +1136,17 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         "verb-data-verify-firewall" => Some(|row, rest, parsed, regs, env, _| {
             firewall_read::execute(row, rest, parsed, env, regs)
         }),
+        "verb-ask-list" => Some(ask_read::handle),
         "verb-refclass-list" | "verb-units-cards" | "verb-units-dialect-show"
         | "verb-calendar-show" | "verb-clock-explain" | "verb-verify" => {
             Some(reference_read::handle)
         }
         "verb-claim-show" | "verb-claim-why" | "verb-claim-trace" | "verb-claim-absence"
         | "verb-units-show" | "verb-time-show" => Some(claim_read::handle),
-        "verb-case-show" | "verb-ops-snapshot" | "verb-ops-capacity-show" => {
-            Some(custody_read::handle)
-        }
+        "verb-case-show"
+        | "verb-case-board"
+        | "verb-ops-snapshot"
+        | "verb-ops-capacity-show" => Some(custody_read::handle),
         "verb-scope-status" => Some(|row, rest, parsed, regs, _, as_of| {
             handle_scope_status(row, rest, parsed, regs, as_of)
         }),
@@ -1248,9 +1328,11 @@ fn render_why_ok(
             why_obj.insert("recovery_retryable", JsonValue::Bool(rec.retryable()));
         }
         why_obj.insert("fix_hint", JsonValue::Str(expl.fix_hint.clone()));
-        if let Some(cmd) = expl.live_fix_cmd.as_ref().or(expl.planned_fix_cmd.as_ref()) {
-            why_obj.insert("fix_cmd", JsonValue::Str(format_command_template(cmd)));
-        }
+        insert_fix(
+            &mut why_obj,
+            expl.live_fix_cmd.as_ref(),
+            expl.planned_fix_cmd.as_ref(),
+        );
         if let Some(sup) = expl.superseded_by {
             why_obj.insert(
                 "superseded_by",
@@ -2580,7 +2662,7 @@ mod tests {
         assert_eq!(demand_source::select(&env, "sim:W-demand").err().unwrap().0, 346);
     }
 
-    fn run(args: &[&str]) -> CliResult {
+    pub(super) fn run(args: &[&str]) -> CliResult {
         let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
         let regs = CliRegistries::embedded();
         dispatch_with_env(&owned, &regs, &CliEnv::default())
@@ -2616,7 +2698,61 @@ mod tests {
         assert_eq!(run(&command).exit_code, 0);
     }
 
-    fn verify_sealed_envelope(raw: &str) -> Envelope {
+    #[test]
+    fn a_repeated_focus_or_count_is_refused_and_not_silently_replaced() {
+        for args in [
+            &["case", "board", "--focus", "custody", "--focus", "clocks", "--json"][..],
+            &["triage", "--focus=ops", "--focus", "gym", "--json"],
+            &["next", "--count", "1", "--count=2", "--json"],
+        ] {
+            let refused = run(args);
+            assert_eq!(refused.exit_code, 2, "{args:?}");
+            let envelope = verify_sealed_envelope(&refused.stdout);
+            assert_eq!(envelope.refusal().unwrap().code.as_u16(), 346);
+            assert!(refused.stdout.contains("only once"), "{}", refused.stdout);
+            assert!(!refused.stdout.contains("supply a value"), "{}", refused.stdout);
+        }
+    }
+
+    /// A case id is short enough to be found from a plain digest, so the log only has keyed ones.
+    #[test]
+    fn a_trace_has_digests_of_input_and_answer_only_under_a_key() {
+        let args = ["case", "show", "C-1-3", "--json"].map(str::to_owned);
+        let result = CliResult {
+            exit_code: 0,
+            stdout: "{\"data\":{\"case\":\"C-1-3\"}}".to_owned(),
+            stderr: String::new(),
+            trace_event: String::new(),
+        };
+        let line = |key: &str, args: &[String]| {
+            result_event(args, &result, std::time::Duration::from_micros(5), key)
+        };
+        assert_eq!(
+            line("", &args),
+            "{\"event\":\"cli_result\",\"help\":false,\"exit\":0,\"bytes\":25,\"micros\":5}"
+        );
+        let keyed = line("one", &args);
+        assert!(keyed.contains("\"args_digest\":\"") && keyed.contains("\"data_digest\":\""));
+        let plain = Digest32::blake3("case\u{1f}show\u{1f}C-1-3".as_bytes()).to_hex();
+        assert!(!keyed.contains(&plain) && !keyed.contains("C-1-3"));
+        assert_ne!(keyed, line("two", &args));
+        let own = env::current_exe().and_then(fs::canonicalize).unwrap();
+        let program = Digest32::blake3_keyed(
+            Digest32::blake3(b"one").as_bytes(),
+            own.to_string_lossy().as_bytes(),
+        );
+        assert!(keyed.contains(&format!("\"program\":\"{}\"", program.to_hex())));
+        // `--json` changes the form of an answer and `--world` where it is read, not what was asked.
+        assert_eq!(keyed, line("one", &args[..3]));
+        for world in [&["--world", "sim-1"][..], &["--world=sim-1"]] {
+            let mut placed: Vec<String> = world.iter().map(|arg| (*arg).to_owned()).collect();
+            placed.extend(args.iter().cloned());
+            assert_eq!(keyed, line("one", &placed), "{world:?}");
+        }
+        assert_ne!(keyed, line("one", &args[..2]));
+    }
+
+    pub(super) fn verify_sealed_envelope(raw: &str) -> Envelope {
         Envelope::decode_and_verify(
             raw.trim(),
             &VerifyOptions {
@@ -2694,6 +2830,32 @@ mod tests {
         assert!(aj.stdout.contains("\"exit\":\"7\""));
     }
 
+    fn why_fixes(env: &Envelope) -> (Option<String>, Option<String>) {
+        let why = env.data().get("why").unwrap().as_object().unwrap();
+        let text = |key| why.get(key).and_then(JsonValue::as_str).map(str::to_owned);
+        (text("fix_cmd"), text("planned_fix_cmd"))
+    }
+
+    #[test]
+    fn why_names_a_fix_command_only_when_that_command_is_active() {
+        let fixes = |code: &str| {
+            let res = run(&["why", code, "--json"]);
+            assert_eq!(res.exit_code, 0, "why {code} failed: {}", res.stderr);
+            why_fixes(&verify_sealed_envelope(&res.stdout))
+        };
+        assert_eq!(
+            fixes("100"),
+            (Some("fdcare units dialect show <src>".to_owned()), None)
+        );
+        assert_eq!(fixes("101"), (None, None));
+        // `data snapshot` is registered but not active, so running it now refuses.
+        assert_eq!(
+            fixes("250"),
+            (None, Some("fdcare data snapshot --source <id>".to_owned()))
+        );
+        assert_eq!(run(&["data", "snapshot"]).exit_code, 8);
+    }
+
     #[test]
     fn why_golden_30_codes_across_all_exit_families_2_through_9() {
         let golden_30: [u16; 30] = [
@@ -2709,6 +2871,22 @@ mod tests {
             assert_eq!(env.verb(), "why");
             let expected = catalog.explain(&code.to_string()).expect("active code");
             assert!(res.stdout.contains(&format!("\"id\":\"{}\"", expected.id)));
+            let (fix, planned) = why_fixes(&env);
+            assert_eq!(
+                fix,
+                expected.live_fix_cmd.as_ref().map(format_command_template)
+            );
+            assert_eq!(
+                planned,
+                if fix.is_some() {
+                    None
+                } else {
+                    expected
+                        .planned_fix_cmd
+                        .as_ref()
+                        .map(format_command_template)
+                }
+            );
             covered_exits.insert(expected.exit.unwrap().as_u8());
         }
         assert_eq!(

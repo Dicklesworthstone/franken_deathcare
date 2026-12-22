@@ -20,7 +20,7 @@ The [v0 demonstration](crates/fdcare-runtime/lab/skeleton_m0.rs) exercises bilat
 replay and receipt generation. It uses stand-ins for the first call, reservation, human act, service
 completion and financial event. BD-251 requires the M1 run to replace those five stages.
 
-The 57 active CLI commands cover **55 of the 66 commands in §39.2**. The other two active commands are
+The 60 active CLI commands cover **58 of the 66 commands in §39.2**. The other two active commands are
 `completions` and `key show`. Use `xtask check-allowlist --json` for the current counts and add
 `--strict-m0-commands` to list each missing or proposed command with its owning bead. The strict check
 refuses incomplete coverage with code 524. Operator-only proposals such as `ledger anchor` and
@@ -143,7 +143,7 @@ atlas and the authenticated simulation inputs.
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
 | [`crates/fdcare-gym/`](crates/fdcare-gym/) | Crate shell and [contract](crates/fdcare-gym/CONTRACT.md) for policy scoring and exploit resistance. Forecast scoring (`GATE-SCORE-01`) lives in [fdcare-ledger](crates/fdcare-ledger/src/score.rs). |
-| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (57 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, atlas discovery/inspection/gaps, demand discovery/counts/revisions, source status, rights and gap inspection, executable firewall diagnostics |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (60 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, atlas discovery/inspection/gaps, demand discovery/counts/revisions, source status, rights and gap inspection, executable firewall diagnostics |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
 | [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |
@@ -192,6 +192,8 @@ Milestones exit on machinery (gate records), not on calendar dates.
 With a [provisioned world and ledger](crates/fdcare-cli/CONTRACT.md#finding-forecast-work-and-source-coverage),
 start with `fdcare ops snapshot --limit 20 --json`. Read the case IDs in
 `data.snapshot.cases`, then pass the selected ID to `fdcare case show <case> --json`.
+`fdcare case board --json` lists every open case, the one whose clock runs out first on top;
+add `--focus clocks` or `--focus custody` to keep only cases that need attention.
 Use `fdcare ops capacity show --json` to browse just the cooler sites.
 
 For the earliest pending handoff, follow the `case show` action in the snapshot.
@@ -237,7 +239,8 @@ fdcare atlas node show S-1 --attr capacity --limit 20 --json
 
 These commands reuse the atlas and ledger configuration below. Search accepts exact
 site kinds, including Combination as its own category, and evidenced jurisdictions
-such as `US-TX`, `CA-ON`, or `Unknown`. Each row retains source and access metadata;
+such as `US-TX`, `CA-ON`, or `Unknown`. `fdcare atlas rules list` prints every filter
+with the values it accepts and what a match means. Each row retains source and access metadata;
 node attributes carry their complete linked claims. Unknown and expired attributes
 have no numeric payload, and Estimated values remain intervals.
 
@@ -262,7 +265,7 @@ Configure the normal bound-world and read-only ledger inputs described in
 | Environment variable | Required value |
 |---|---|
 | `FDCARE_ATLAS_ROOT` | Absolute path to the immutable assetbase artifact tree containing `core/manifests/` and `core/csv/` |
-| `FDCARE_ATLAS_MANIFEST` | Exact BLAKE3 digest of the admitted core manifest |
+| `FDCARE_ATLAS_MANIFEST` | Exact BLAKE3 digest of the admitted core manifest; for a vintage in parts, of the list that names them |
 | `FDCARE_ATLAS_VINTAGE` | Vintage identity of that atlas snapshot |
 | `FDCARE_ATLAS_SOURCES` | Absolute path to canonical `FMT-VINTAGE-1` source-manifest JSONL used to reconstruct the catalog |
 

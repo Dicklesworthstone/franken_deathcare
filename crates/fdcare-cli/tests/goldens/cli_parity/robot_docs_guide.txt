@@ -1,4 +1,4 @@
-fdcare robot-docs guide (milestone=M0 verbs=e900d05dc326 refusals=9b4184a6a9c3)
+fdcare robot-docs guide (milestone=M0 verbs=a4cea8a4325c refusals=9b4184a6a9c3)
 
 HARD RULES:
   - Reserved human acts (41): agent prepares, human performs (INV-P8; 340).
@@ -6,7 +6,7 @@ HARD RULES:
   - Every --json output is a sealed FMT-ENV-1 envelope (12 §S12 flags false).
   - Never exit 1; non-TTY never prompts, pages, or emits ANSI color.
 
-ACTIVE VERBS (57, generated from registries/verbs.toml):
+ACTIVE VERBS (60, generated from registries/verbs.toml):
   doctor           Inspect substrate, anchor separation, and changes to pinned law sources.
   capabilities     List active milestone verbs, limits, flags, exits, and reachable refusals.
   robot-docs       Render the 12 deterministic robot-docs topics generated from registries.
@@ -21,6 +21,7 @@ ACTIVE VERBS (57, generated from registries/verbs.toml):
   key show         Inspect public verification key metadata and lifecycle status.
   triage           Fresh-agent orientation slice ranking custody, statutory clocks, and holds.
   next             List top runnable agent moves in priority order.
+  case board       List every open case with custody state, next clock and interlocks, the first clock to run out on top.
   world show       Show the selected world, binding source, data digest, and lane.
   data status      Inspect authenticated source captures, original-release freshness and rights for the seven retained tape lanes at one closed ledger anchor.
   data gaps        Inspect knowledge and access gaps in a provisioned authenticated atlas without imputing missing values.
@@ -51,6 +52,7 @@ ACTIVE VERBS (57, generated from registries/verbs.toml):
   ops capacity show Show cooler capacity per site: rated bays, refrigerated occupancy, free bays and whether the next admission refuses 123.
   atlas node show  Inspect authenticated atlas attributes, knowledge states, access metadata and complete linked claims for an exact site.
   atlas search     Discover provisioned atlas sites by exact kind and evidenced jurisdiction with pinned snapshot continuations.
+  atlas rules list List the filters the atlas reads apply, the values each accepts and what a match means.
   demand lanes     Discover mortality lanes and capture provenance from committed Tape or a pinned archive without inferring live freshness or release schedules.
   demand show      Inspect recorded mortality counts from committed Tape or a pinned archive for exact native geography and source support, with historical availability and whole-lane protection.
   demand vintage list List authenticated mortality captures from committed Tape or a pinned archive with source, edition, rights and original input pins.
@@ -63,6 +65,7 @@ ACTIVE VERBS (57, generated from registries/verbs.toml):
   replay           Re-run a stored replay certificate at its anchor; match, or 236 naming the kernels and class.
   clock explain    Explain a registered legal clock from a start time: the elapsed and wall-clock deadlines and which one binds.
   verify           Verify an FMT-EVIDBUNDLE-1 evidence bundle offline: every listed digest is recomputed from the bytes it names.
+  ask list         List the requests registered for one sibling repository, with priority, milestone needed and local fallback.
   data verify-firewall Execute the data firewall lane, terms, weakening and lineage checks with bounded results and optional local diagnostics.
 
 ROBOT-DOCS TOPICS (12): guide, schema, exit-codes, refusals, lexicon, interlocks, flags, autonomy, reserved-acts, worlds, degraded, examples

@@ -29,7 +29,7 @@ use super::{
 };
 
 const CURSOR_MAX_BYTES: usize = 128;
-const KINDS: [&str; 8] = [
+pub(super) const KINDS: [&str; 8] = [
     "Cemetery", "FuneralEstablishment", "Crematory", "HydrolysisFacility",
     "NorFacility", "CareCentre", "TransferService", "Combination",
 ];

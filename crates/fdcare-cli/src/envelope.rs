@@ -663,6 +663,10 @@ pub fn build_m0_seed_verb_envelopes(
             "data verify-firewall", "verify-firewall", "GATE-DATA-01;INV-DATA-9",
             "the supplied firewall registry does not match its digest",
         ),
+        (
+            "ask list", "upstream_asks", "INV-UA-1",
+            "registry digest does not match its contents",
+        ),
     ] {
         let missing_capture = catalog
             .raise(
@@ -997,6 +1001,14 @@ mod tests {
             (
                 "case show",
                 include_str!("../tests/goldens/envelopes/case_show.golden.json"),
+            ),
+            (
+                "case board",
+                include_str!("../tests/goldens/envelopes/case_board.golden.json"),
+            ),
+            (
+                "atlas rules list",
+                include_str!("../tests/goldens/envelopes/atlas_rules_list.golden.json"),
             ),
             (
                 "ops snapshot",

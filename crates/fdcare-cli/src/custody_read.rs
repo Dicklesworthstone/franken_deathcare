@@ -1,7 +1,8 @@
-//! BD-307 M0 reads over the bound world's case and custody registers (plan §15.7, §16.12).
+//! BD-307 M0 reads over the bound world's case and custody registers (plan §15.7, §16.12), and the
+//! `case board` of BD-058.
 //!
-//! `case show <case>`, `ops snapshot` and `ops capacity show [--site S] [--class C]` open the
-//! partition read-only and rebuild the five-register projection with
+//! `case show <case>`, `case board`, `ops snapshot` and `ops capacity show [--site S] [--class C]`
+//! open the partition read-only and rebuild the five-register projection with
 //! `FilesystemStore::register_projection`: the ledger verifies every record it replays, and a
 //! projection never grants authority (243). These reads display register state and nothing else.
 //! None of them records an act, moves custody, holds a bay or reserves capacity, and none offers a
@@ -10,6 +11,7 @@
 //! - `case show`: the episode, each of its remains units with custody state, bay and environment,
 //!   the holds its open discrepancies, objections and unknown custody raise, any open Give window
 //!   and the holding clock of an ambient unit.
+//! - `case board`: every open case in one list, see [`board`].
 //! - `ops snapshot`: the M0 planning basis (plan §16.4 `PlanningSnapshot`): its version (the
 //!   `CELL-OPJ` high-water sequence), the register state digests, the running holding clocks and
 //!   the cooler capacity of each site. No reservation register (`FMT-RESERVATION-1`) and no
@@ -23,6 +25,8 @@
 //! `custody_read_decision` trace line with counts and digests only. Case and unit ids are
 //! protected pseudonymous identifiers (`INV-ID-4`), so a trace names a case by a digest that
 //! includes its tenant-keyed decedent key, never by its label.
+
+mod board;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -137,8 +141,10 @@ pub(super) fn handle(
     let mut sink = VecTraceSink::new();
     let outcome = match row.id.as_str() {
         "verb-case-show" => case_show(row, rest, parsed, env, &mut sink),
+        "verb-case-board" => board::case_board(row, rest, parsed, env, &mut sink),
         "verb-ops-snapshot" => ops_snapshot(row, rest, parsed, env, &mut sink),
-        _ => capacity_show(row, rest, parsed, env, &mut sink),
+        "verb-ops-capacity-show" => capacity_show(row, rest, parsed, env, &mut sink),
+        other => Err(Refuse::new(346, format!("no custody read answers {other}"))),
     };
     let mut trace_tail = String::new();
     for event in &sink.events {
@@ -305,6 +311,15 @@ impl<'a> PageCut<'a> {
     }
 }
 
+/// The deadlines a page of rows stands or falls with. Under unchanged heads the set of deadlines is
+/// fixed, so their count grows exactly when time crosses one of them.
+fn breached(deadlines: &[DeadlineItem]) -> usize {
+    deadlines
+        .iter()
+        .filter(|d| d.state == DeadlineState::Breached)
+        .count()
+}
+
 #[derive(Default)]
 struct CaseCounts {
     units: usize,
@@ -383,7 +398,7 @@ impl ReadPage {
         selection: Vec<String>,
         total: usize,
         max_rows: usize,
-        deadlines: &[DeadlineItem],
+        passed: usize,
     ) -> Result<Self, Refuse> {
         let invalid = |detail: &str| {
             let mut argv = selection.clone();
@@ -413,13 +428,7 @@ impl ReadPage {
                 .filter(|n| (1..=MAX_PAGE_LIMIT).contains(n) && n.to_string() == raw)
                 .ok_or_else(|| invalid("--limit must be a decimal integer in 1..=1000"))?,
         };
-        // Under unchanged heads the pending set is fixed. Its breached count
-        // increases exactly when a recorded inclusive cutoff has been crossed.
-        let breached = deadlines
-            .iter()
-            .filter(|d| d.state == DeadlineState::Breached)
-            .count();
-        let query = PageCut::from_read(parsed, reg)?.query(&row.name, &selection, limit, breached);
+        let query = PageCut::from_read(parsed, reg)?.query(&row.name, &selection, limit, passed);
         let (start, at) = if let Some(raw) = &parsed.cursor {
             let stale = || invalid("invalid or stale custody cursor, restart the read");
             let cursor = RetainedCursor::parse("cu1", raw).map_err(|_| stale())?;
@@ -1036,7 +1045,7 @@ fn case_show(
         vec![label.clone()],
         units.len(),
         UNIT_ROWS,
-        &deadlines,
+        breached(&deadlines),
     )?;
     let mut rendered = Vec::with_capacity(page.end - page.start);
     let site = site_label(case.site);
@@ -1226,7 +1235,7 @@ fn ops_snapshot(
         Vec::new(),
         case_count + sites.len(),
         SNAPSHOT_ROWS,
-        &deadlines,
+        breached(&deadlines),
     )?;
     let shown_cases: Vec<_> = proj
         .cases
@@ -1487,7 +1496,7 @@ fn capacity_show(
     if let Some(class) = class {
         argv.extend(["--class".to_owned(), class.to_owned()]);
     }
-    let page = ReadPage::open(row, parsed, &reg, argv, shown.len(), CAPACITY_ROWS, &[])?;
+    let page = ReadPage::open(row, parsed, &reg, argv, shown.len(), CAPACITY_ROWS, 0)?;
     let sites = &shown[page.start..page.end];
     let full = shown.iter().filter(|c| c.at_capacity()).count();
     let mut text = String::new();

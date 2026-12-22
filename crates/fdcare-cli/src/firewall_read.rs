@@ -36,9 +36,9 @@ const MAX_DIAGNOSTIC_BYTES: usize = 2 * 1024 * 1024;
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
-struct Problem {
-    code: u16,
-    detail: &'static str,
+pub(super) struct Problem {
+    pub(super) code: u16,
+    pub(super) detail: &'static str,
 }
 
 fn invalid(detail: &'static str) -> Problem { Problem { code: 526, detail } }
@@ -77,7 +77,7 @@ impl Selection {
 }
 
 /// No parent traversal or symlink ancestor may redirect an input or output.
-fn absolute(raw: &str) -> Result<PathBuf, Problem> {
+pub(super) fn absolute(raw: &str) -> Result<PathBuf, Problem> {
     if raw.is_empty() || raw.len() > 4096 || raw.chars().any(char::is_control) {
         return Err(usage("a bounded filesystem path is required"));
     }
@@ -91,7 +91,33 @@ fn absolute(raw: &str) -> Result<PathBuf, Problem> {
     }
 }
 
-fn metadata(path: &Path, directory: bool) -> Result<fs::Metadata, Problem> {
+/// A folder the operator named in the environment. The loader of the other registries takes a
+/// leading `.` or `..` as it stands, so these reads resolve them too, from the working directory.
+pub(super) fn folder(raw: &str) -> Result<PathBuf, Problem> {
+    let mut parts = Path::new(raw).components().peekable();
+    let mut base: Option<PathBuf> = None;
+    while let Some(part @ (Component::CurDir | Component::ParentDir)) = parts.peek().copied() {
+        parts.next();
+        let mut at = match base.take() {
+            Some(at) => at,
+            None => std::env::current_dir()
+                .map_err(|_| invalid("cannot resolve the working directory"))?,
+        };
+        if part == Component::ParentDir {
+            at.pop();
+        }
+        base = Some(at);
+    }
+    match base {
+        None => absolute(raw),
+        Some(at) => {
+            let path = parts.fold(at, |path, part| path.join(part));
+            absolute(path.to_str().ok_or_else(|| usage("a filesystem path must be UTF-8"))?)
+        }
+    }
+}
+
+pub(super) fn metadata(path: &Path, directory: bool) -> Result<fs::Metadata, Problem> {
     let mut prefix = PathBuf::new();
     let parts: Vec<_> = path.components().collect();
     let mut last = None;
@@ -125,38 +151,38 @@ fn same_file(left: &fs::Metadata, right: &fs::Metadata) -> bool {
     left.len() == right.len() && left.modified().ok() == right.modified().ok()
 }
 
-fn read_registry(path: &Path) -> Result<String, Problem> {
+pub(super) fn read_registry(path: &Path) -> Result<String, Problem> {
     let before = metadata(path, false)?;
     if before.len() > MAX_REGISTRY_BYTES as u64 {
-        return Err(invalid("firewall registry exceeds its byte bound"));
+        return Err(invalid("registry exceeds its byte bound"));
     }
-    let mut file = File::open(path).map_err(|_| invalid("cannot open a firewall registry"))?;
+    let mut file = File::open(path).map_err(|_| invalid("cannot open a registry file"))?;
     let opened = file.metadata().map_err(|_| invalid("cannot inspect an open registry"))?;
     if !same_file(&before, &opened) {
-        return Err(invalid("firewall registry changed while opening"));
+        return Err(invalid("registry changed while opening"));
     }
     let mut bytes = Vec::new();
     (&mut file).take(MAX_REGISTRY_BYTES as u64 + 1).read_to_end(&mut bytes)
-        .map_err(|_| invalid("cannot read a firewall registry"))?;
+        .map_err(|_| invalid("cannot read a registry file"))?;
     let after = metadata(path, false)?;
     if bytes.len() > MAX_REGISTRY_BYTES || !same_file(&before, &after)
         || before.len() != after.len() || before.modified().ok() != after.modified().ok()
     {
-        return Err(invalid("firewall registry changed or exceeded its byte bound"));
+        return Err(invalid("registry changed or exceeded its byte bound"));
     }
-    String::from_utf8(bytes).map_err(|_| invalid("firewall registry is not UTF-8"))
+    String::from_utf8(bytes).map_err(|_| invalid("registry is not UTF-8"))
 }
 
-fn authenticate(raw: &str, schema: &str) -> Result<(TomlDocument, Digest32), Problem> {
-    if raw.len() > MAX_REGISTRY_BYTES { return Err(invalid("firewall registry exceeds its byte bound")); }
-    let doc = parse_toml(raw).map_err(|_| invalid("firewall registry is malformed"))?;
-    let meta = load_meta(&doc).map_err(|_| invalid("firewall registry metadata is malformed"))?;
+pub(super) fn authenticate(raw: &str, schema: &str) -> Result<(TomlDocument, Digest32), Problem> {
+    if raw.len() > MAX_REGISTRY_BYTES { return Err(invalid("registry exceeds its byte bound")); }
+    let doc = parse_toml(raw).map_err(|_| invalid("registry is malformed"))?;
+    let meta = load_meta(&doc).map_err(|_| invalid("registry metadata is malformed"))?;
     if meta.schema != schema || meta.milestone != Some(Milestone::M0) {
-        return Err(invalid("firewall registry schema or milestone is not the M0 policy"));
+        return Err(invalid("registry schema or milestone is not the M0 policy"));
     }
     let digest = canonical_digest(&doc);
     if meta.digest != Some(digest) {
-        return Err(Problem { code: 235, detail: "firewall registry digest does not match its contents" });
+        return Err(Problem { code: 235, detail: "registry digest does not match its contents" });
     }
     Ok((doc, digest))
 }
@@ -196,7 +222,7 @@ impl Inputs {
         match env.get("FDCARE_REGISTRIES_DIR") {
             None => Self::from_text(MATRIX, TARGETS),
             Some(raw) => {
-                let root = absolute(raw)?;
+                let root = folder(raw)?;
                 metadata(&root, true)?;
                 Self::from_text(&read_registry(&root.join("lane_sink_matrix.toml"))?,
                     &read_registry(&root.join("distribution_targets.toml"))?)
@@ -366,7 +392,7 @@ fn output_path(raw: &str, env: &CliEnv) -> Result<PathBuf, Problem> {
         "FDCARE_ATLAS_ROOT", "FDCARE_LAW_SNAPSHOT_ROOT"]
     {
         if let Some(root) = env.get(key)
-            && path.starts_with(absolute(root)?)
+            && path.starts_with(folder(root)?)
         {
             return Err(usage("--out must be outside registry and retained-data directories"));
         }
@@ -510,6 +536,20 @@ mod tests {
         let old = load_meta(&doc).unwrap().digest_raw.unwrap();
         raw.replacen(&format!("digest = \"{old}\""),
             &format!("digest = \"{}\"", canonical_digest(&doc).to_hex()), 1)
+    }
+
+    #[test]
+    fn a_folder_may_start_at_the_working_directory_but_not_climb_later() {
+        let here = std::env::current_dir().unwrap();
+        let name = here.file_name().unwrap().to_str().unwrap();
+        for raw in ["src", "./src", &format!("../{name}/src"), &format!("./../{name}/src")] {
+            assert_eq!(folder(raw).ok(), Some(here.join("src")), "{raw}");
+        }
+        assert_eq!(folder(".").ok(), Some(here.clone()));
+        assert_eq!(folder("..").ok(), here.parent().map(Path::to_path_buf));
+        for raw in ["", "src/../src", "./src/..", "/tmp/../tmp", "./a\nb"] {
+            assert_eq!(folder(raw).err().map(|problem| problem.code), Some(346), "{raw:?}");
+        }
     }
 
     #[test]

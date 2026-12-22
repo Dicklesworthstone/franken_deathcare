@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=57 verbs_digest=e900d05dc326e37077cb3f9275df8b553120a569d0ea4c3fdccc5816f84bb53e)
+fdcare robot-docs examples (active_verbs=60 verbs_digest=a4cea8a4325cf0f9a9e702f33ce2748294ecf8f5761bef284396eea9f9024872)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -52,6 +52,10 @@ fdcare robot-docs examples (active_verbs=57 verbs_digest=e900d05dc326e37077cb3f9
 [next] List top runnable agent moves in priority order.
   $ fdcare next --json
   avoid: omitting --json when scripting `next`
+[case board] List every open case with custody state, next clock and interlocks, the first clock to run out on top.
+  $ fdcare case board --json
+  $ fdcare case board --focus clocks --json
+  avoid: reading an estimated holding clock as a statutory deadline
 [world show] Show the selected world, binding source, data digest, and lane.
   $ fdcare world show --json
   avoid: omitting --json when scripting `world show`
@@ -167,6 +171,10 @@ fdcare robot-docs examples (active_verbs=57 verbs_digest=e900d05dc326e37077cb3f9
   $ fdcare atlas search --kind Cemetery --state US-TX --json
   $ fdcare atlas search --state Unknown --limit 20 --json
   avoid: treating a Combination site as an exact match for one component kind; inferring national coverage from a provisioned snapshot
+[atlas rules list] List the filters the atlas reads apply, the values each accepts and what a match means.
+  $ fdcare atlas rules list
+  $ fdcare atlas rules list --json
+  avoid: expecting --kind Crematory to include a Combination site
 [demand lanes] Discover mortality lanes and capture provenance from committed Tape or a pinned archive without inferring live freshness or release schedules.
   $ fdcare demand lanes --json
   $ fdcare demand lanes --source wonder-provisional-residence --json
@@ -211,6 +219,9 @@ fdcare robot-docs examples (active_verbs=57 verbs_digest=e900d05dc326e37077cb3f9
   $ fdcare verify <bundle> --json
   $ fdcare verify evidence/M0.toml --json
   avoid: verifying a bundle outside its <root>/evidence/ directory; listed paths resolve against <root>
+[ask list] List the requests registered for one sibling repository, with priority, milestone needed and local fallback.
+  $ fdcare ask list --repo frankensim --json
+  avoid: reading a registered request as sent, accepted or delivered upstream
 [data verify-firewall] Execute the data firewall lane, terms, weakening and lineage checks with bounded results and optional local diagnostics.
   $ fdcare data verify-firewall --matrix full --json
   $ fdcare data verify-firewall --matrix arm-b --json

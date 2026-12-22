@@ -134,7 +134,11 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
   Damerau-Levenshtein edit-distance-1 diagnostics, and `fuzz:fmt-verbs-1`), `fdcare-cli::robot_docs` (all 12 §28.5
   topics generated strictly from registries), sealed `FMT-ENV-1` JSON output for every CLI verb (`why` with aliases
   `explain` / `refusal explain`, `robot-docs`, `completions`, `doctor --component anchor`), and non-PII structured
-  CLI dispatch tracing (`FDCARE_TRACE_LOG`).
+  CLI dispatch tracing (`FDCARE_TRACE_LOG`). The last line of each process is `cli_result`: its exit, whether
+  help was asked for, the size of the output and the microseconds it took. Only with a non-empty `FDCARE_TRACE_KEY`,
+  which test harnesses set, it also has BLAKE3 digests under that key: of the program's own path, of the arguments
+  without `--json` and `--world`, and of the envelope's `data`.
+  A plain digest of a case id could be searched for.
 - **Does not own:** Domain kernels (`fdcare-law`, `fdcare-world`, `fdcare-gym`), runtime internals (`fdcare-runtime`),
   sealed truth (`fdcare-sealer`), reserved human-act execution (`fdcare-authd`, M2), or MCP server crate
   (`fdcare-mcp`, M2 — absent at M0 per `GATE-SCOPE-01`).
@@ -167,6 +171,9 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
   - `fdcare why <code|interlock> [--json]` (aliases `explain`, `refusal explain`, printing canonical verb `'why'` to
     stderr): queries `RefusalCatalog` and `registries/interlocks.toml`, emitting sealed `FMT-ENV-1` envelopes under
     `--json`.
+    `data.why.fix_cmd` holds a command only when the active verb set admits it. A registered fix that is not active yet
+    appears as `planned_fix_cmd`. `robot-docs refusals --json` uses the same two fields and its text page marks such a
+    fix `(not available yet)`.
   - `fdcare robot-docs <topic> [<target>] [--limit <n>] [--cursor <n>] [--json]` (`fdcare_cli::robot_docs`, BD-055):
     renders all 12 §28.5 topics (`guide` `< 80` lines + 4-line footer, `schema [<FMT|verb>]`, `exit-codes`,
     `refusals` paginated `<= 32,768 B`, `lexicon`, `interlocks`, `flags`, `autonomy`, `reserved-acts` listing all 41
@@ -459,6 +466,16 @@ supplies a fresh read of the same selection. Restart the collection with that co
   Reading an overdue handoff leaves the giver accountable. Only a register transition can end
   the pending state. This read grants no custody authority.
   An unknown case refuses `346` naming the nearest case; ids come from `ops snapshot`.
+- `fdcare case board [--site S] [--focus clocks|custody] --json` (§28.8, BD-058): one row under
+  `data.board.cases` per open case, with its units counted by custody state, its next running clock,
+  the number of running clocks, and its first two interlocks beside their full count. The case whose
+  clock runs out first is on top, then the others by clock; cases without a clock follow by id. That
+  order depends only on the registers. `--focus clocks` keeps cases with a running clock.
+  `--focus custody` keeps cases with a pending transfer, unknown custody, an open discrepancy or an
+  open objection. A filter changes no row, and `open_cases` still counts every open case.
+  `past_due_clocks` counts clocks past their due instant, estimated holding clocks included, and a
+  cursor from before one ran out refuses `346`. The board renders one ledger anchor and does not
+  update; `--live` and `--focus packets` arrive at M1. Each row's next step is `case show <case>`.
 - `fdcare ops snapshot --json` (§16.4 `PlanningSnapshot` at M0): `version` is the `CELL-OPJ`
   high-water sequence; `registers` holds the five register state digests and `state_digest` the
   combined one; `clocks` digests the running holding clocks; `counts`, per-site cooler capacity and
@@ -674,7 +691,7 @@ The command never creates a witness, backdates a registration, or enables Real.
   fix: `edit-distance-1 non-mutating command` (prints up to 5 nearest valid codes from the registry).
 - `FDCARE-REF-325` (`Real closed`, exit 7): command targets Real lane; fix: `fdcare world list`.
 - `FDCARE-REF-340` (`ReservedActByAgent`, exit 7): agent attempts reserved human act; fix:
-  `fdcare act packet <subject> <ActId>`.
+  `fdcare act packet <subject> <ActId>` (not available yet).
 - `FDCARE-REF-493` (`IndeterminateRenderedAsNumber`, exit 7): indeterminate claim rendered as number; fix:
   `render the state; fdcare claim why <id> names what would resolve it`.
 - `FDCARE-REF-494` (`NakedNumber`, exit 7): bare domain number in `data` (`G-NAKED`); fix:
@@ -743,8 +760,9 @@ The command never creates a witness, backdates a registration, or enables Real.
 provisioned atlas and regenerates its FMT-ATLAS-2 census. It requires the ordinary bound
 world and authenticated ledger configuration plus four operator-selected inputs:
 `FDCARE_ATLAS_ROOT` (the immutable assetbase artifact tree), `FDCARE_ATLAS_MANIFEST`
-(the exact core manifest BLAKE3), `FDCARE_ATLAS_VINTAGE` (snapshot identity), and
-`FDCARE_ATLAS_SOURCES` (absolute path to canonical FMT-VINTAGE-1 source-manifest JSONL).
+(the exact core manifest BLAKE3, or that of the list naming a vintage's parts), `FDCARE_ATLAS_VINTAGE`
+(snapshot identity), and `FDCARE_ATLAS_SOURCES` (absolute path to canonical FMT-VINTAGE-1
+source-manifest JSONL).
 The catalog is reconstructed independently of the CSV and must match the crossing's pin;
 the producer must match the compiled ingest airlock admission. Every referenced claim
 must already be committed and re-derive at the closed ledger anchor. No capture, import,
@@ -792,6 +810,12 @@ NorFacility, CareCentre, TransferService and Combination. A Combination is its o
 category and retains its components in output. Jurisdiction filters use exact evidenced
 codes such as `US-TX` or `CA-ON`. `--state Unknown` includes rows without a currently
 known factual jurisdiction while preserving their actual knowledge state.
+
+`atlas rules list [--json]` prints the filters of `atlas search`, `atlas gaps`, `atlas node
+show` and `data gaps`: the flag on each command, the accepted values with their meaning and
+what counts as a match. It opens no atlas. The "major cemetery"
+threshold is an open owner decision (OPEN-ATLAS-1), so it is listed as undecided and no
+command accepts it. An access state describes a source and permits nothing.
 
 Node rows retain source ID/vintage, core lane, access state, rights and complete linked
 claims. Location and operator remain authenticated claim references. Attributes render
@@ -1607,3 +1631,18 @@ retries. It refuses publication failures rather than reporting an unwritten file
 as successful. The path checks are not a sandbox for an adversary concurrently
 controlling the parent directory. Tests cover real evaluator counts, selected-arm
 scope, corrupt registries, false denials, existing paths and symlink destinations.
+
+`fdcare ask list --repo frankensim|franken_accounting [--limit N] [--cursor TOKEN] --json`
+lists the requests registered for one sibling repository in `registries/upstream_asks.toml`.
+Each row under `data.ask.asks` gives the priority, the milestone it is needed by, the local
+fallback, the citation, the consuming bead and the anchors in this repository. The command
+checks the registry digest on every call. A registry whose contents do not match its digest
+refuses 235; a missing or malformed one, including a field of the wrong type, refuses 526.
+`FDCARE_REGISTRIES_DIR` selects another registry directory; an invalid one
+refuses instead of falling back to the embedded copy.
+
+A page holds at most `--limit` rows (50 by default, 1000 at most) and 8 KiB of rows. A
+continuation names the registry digest, the repository and the world, and refuses 346 when any
+of them has changed. The command opens no sibling repository and sends nothing. The registry
+records no upstream answer, so a listed request is not evidence that anyone received or
+accepted it.

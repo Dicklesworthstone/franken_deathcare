@@ -608,3 +608,21 @@ fn fuzz_fmt_env_1_property_untrusted_fence_and_bounded_decoder() {
     assert!(report.valid_roundtrips >= 1_000);
     assert!(report.rejected_malformed >= 1_000);
 }
+
+/// Print every seeded envelope whose golden is missing or different, for remote builds. Nothing is
+/// written.
+#[test]
+#[ignore = "opt-in native export of changed GATE-ENV-DC-01 golden candidates"]
+fn export_seed_envelope_candidates() {
+    let root = repo_root();
+    let (catalog, active_verbs, _) = load_catalog_and_verbs(&root);
+    let dir = root.join("crates/fdcare-cli/tests/goldens/envelopes");
+    for (verb, envelope) in build_m0_seed_verb_envelopes(&catalog).expect("seed") {
+        let name = verb_golden_filename(&verb);
+        let want = envelope.to_canonical_json();
+        let filed = fs::read_to_string(dir.join(&name)).unwrap_or_default();
+        if active_verbs.contains(&verb) && filed.trim() != want {
+            println!("ENVELOPE_GOLDEN_BEGIN {name}\n{want}\nENVELOPE_GOLDEN_END {name}");
+        }
+    }
+}

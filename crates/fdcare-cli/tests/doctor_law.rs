@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use fdcare_cli::envelope::{Envelope, JsonObject, VerifyOptions};
+use fdcare_cli::envelope::{Envelope, JsonObject, VerifyOptions, parse_dc_instant_rfc3339};
 use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::registry::source_watch::source_identity;
 use fdcare_core::rights::source_manifest::{CaptureStatus, ManifestVersion, SourceManifest};
@@ -174,6 +174,17 @@ fn doctor(output: &Output, source_exit: i32) -> JsonObject {
     assert_ne!(verification.get("status").unwrap().as_str(), Some("healthy"));
     assert_eq!(envelope.flags().to_canonical_json().matches(":false").count(), 12);
     report
+}
+
+/// The microsecond at which the process read its clock, from the sealed envelope.
+fn law_clock(output: &Output) -> i64 {
+    let envelope = Envelope::decode_and_verify(
+        std::str::from_utf8(&output.stdout).unwrap().trim(),
+        &VerifyOptions { require_certificate: true, ..Default::default() },
+    )
+    .unwrap();
+    let as_of = envelope.anchor().as_of.clone().unwrap();
+    parse_dc_instant_rfc3339(&as_of, "law_clock").unwrap().as_micros()
 }
 
 #[test]
@@ -665,7 +676,15 @@ fn default_clock_accepts_an_observation_captured_within_the_current_second() {
             .output()
             .unwrap();
         let finished = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        if finished.as_secs() != captured.as_secs() {
+        let finished_us = i64::try_from(finished.as_micros()).unwrap();
+        // The process reports the clock it judged by. A busy host may take longer
+        // than a second to finish, so the reading decides, not the time of exit.
+        let observed_us = law_clock(&output);
+        assert!(
+            (captured_us..=finished_us).contains(&observed_us),
+            "clock {observed_us} fell outside {captured_us}..={finished_us}",
+        );
+        if observed_us.div_euclid(1_000_000) != captured_us.div_euclid(1_000_000) {
             continue;
         }
         // The exact same-second interval would be classified as future by a
@@ -683,5 +702,5 @@ fn default_clock_accepts_an_observation_captured_within_the_current_second() {
         }
         return;
     }
-    panic!("could not complete a real doctor invocation within one wall-clock second");
+    panic!("no doctor invocation read its clock within the second of its capture");
 }

@@ -1,4 +1,4 @@
-fdcare robot-docs schema (formats_total=63 active_verbs=57)
+fdcare robot-docs schema (formats_total=63 active_verbs=60)
 Use `fdcare robot-docs schema <FMT-ID|verb>` for full details.
 
 FROZEN/KEY M0 FORMATS:
@@ -25,9 +25,13 @@ FROZEN/KEY M0 FORMATS:
   FMT-CROSS-1        v=1 codec=text-jsonl-strict freeze=frozen bead=BD-009
   FMT-LINEAGE-1      v=1 codec=binary-le-handwritten freeze=frozen bead=BD-223
   FMT-TERMS-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-223
+  FMT-ASSETBASE-CORE-1 v=1 codec=text-csv-strict freeze=frozen bead=BD-043
+  FMT-ASSETBASE-ODBL-1 v=1 codec=text-jsonl-strict freeze=frozen bead=BD-043
+  FMT-ATLAS-2        v=1 codec=binary-le-handwritten freeze=frozen bead=BD-044
   FMT-VERBS-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-055
   FMT-CLOSURE-1      v=1 codec=text-toml-strict freeze=frozen bead=BD-225
   FMT-EVIDBUNDLE-1   v=1 codec=text-toml-strict freeze=frozen bead=BD-227
+  FMT-TRUSTBASE-1    v=1 codec=text-toml-strict freeze=frozen bead=BD-064
 
 ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
   doctor           in=fdcare.in.doctor/1 out=FMT-ENV-1 kind=read bead=BD-032
@@ -44,6 +48,7 @@ ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
   key show         in=fdcare.in.key.show/1 out=FMT-ENV-1 kind=read bead=BD-061
   triage           in=fdcare.in.triage/1 out=FMT-ENV-1 kind=read bead=BD-056
   next             in=fdcare.in.next/1 out=FMT-ENV-1 kind=read bead=BD-056
+  case board       in=fdcare.in.case.board/1 out=FMT-ENV-1 kind=read bead=BD-058
   world show       in=fdcare.in.world.show/1 out=FMT-ENV-1 kind=read bead=BD-057
   data status      in=fdcare.in.data.status/1 out=FMT-ENV-1 kind=read bead=BD-059
   data gaps        in=fdcare.in.data.gaps/1 out=FMT-ENV-1 kind=read bead=BD-059
@@ -74,6 +79,7 @@ ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
   ops capacity show in=fdcare.in.ops.capacity.show/1 out=FMT-ENV-1 kind=read bead=BD-307
   atlas node show  in=fdcare.in.atlas.node.show/1 out=FMT-ENV-1 kind=read bead=BD-306
   atlas search     in=fdcare.in.atlas.search/1 out=FMT-ENV-1 kind=read bead=BD-306
+  atlas rules list in=fdcare.in.atlas.rules.list/1 out=FMT-ENV-1 kind=read bead=BD-228
   demand lanes     in=fdcare.in.demand.lanes/1 out=FMT-ENV-1 kind=read bead=BD-306
   demand show      in=fdcare.in.demand.show/1 out=FMT-ENV-1 kind=read bead=BD-306
   demand vintage list in=fdcare.in.demand.vintage.list/1 out=FMT-ENV-1 kind=read bead=BD-306
@@ -86,4 +92,5 @@ ACTIVE M0 VERB SCHEMAS (from registries/verbs.toml):
   replay           in=fdcare.in.replay/1 out=FMT-ENV-1 kind=read bead=BD-058
   clock explain    in=fdcare.in.clock.explain/1 out=FMT-ENV-1 kind=explain bead=BD-058
   verify           in=fdcare.in.verify/1 out=FMT-ENV-1 kind=read bead=BD-058
+  ask list         in=fdcare.in.ask.list/1 out=FMT-ENV-1 kind=read bead=BD-060
   data verify-firewall in=fdcare.in.data.verify-firewall/1 out=FMT-ENV-1 kind=read bead=BD-059

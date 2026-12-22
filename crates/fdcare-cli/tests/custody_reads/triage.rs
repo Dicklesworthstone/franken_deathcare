@@ -20,7 +20,7 @@ use fdcare_world::registers::{
     ProviderCaseId, RemainsForm,
 };
 
-fn time(hour: i64) -> DcInstant {
+pub(super) fn time(hour: i64) -> DcInstant {
     DcInstant::from_micros(1_700_000_000_000_000 + hour * 3_600_000_000)
 }
 
@@ -43,7 +43,7 @@ fn settled(custody: &CustodyState) -> Option<(&RoleId, CustodyLocation)> {
     }
 }
 
-fn events() -> Vec<RegisterPayload> {
+pub(super) fn events() -> Vec<RegisterPayload> {
     let mut events = s0_prefix();
     // U-103 stays ambient; its estimated default deadline is hour 42.
     assert!(matches!(
@@ -577,7 +577,7 @@ fn follow(world: &World, epoch: &str, first: &Envelope, exit: i32) -> Envelope {
     execute_action(world, epoch, first, cmd, exit)
 }
 
-fn follow_rows(world: &World, epoch: &str, first: &Envelope, exit: i32) -> Envelope {
+pub(super) fn follow_rows(world: &World, epoch: &str, first: &Envelope, exit: i32) -> Envelope {
     let cursor = first
         .page()
         .unwrap()
@@ -858,7 +858,7 @@ fn capacity_continuation_retains_the_normalized_class_filter() {
     assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
 }
 
-fn wide_history() -> Vec<RegisterPayload> {
+pub(super) fn wide_history() -> Vec<RegisterPayload> {
     let mut history = Vec::new();
     let case_id = |n| ProviderCaseId::new(OperatorId::mint(9), CaseId::mint(n));
     let key = |n| TenantDecedentKey::derive_from_salt_and_nonce(&[0x75; 32], &[n; 32]);

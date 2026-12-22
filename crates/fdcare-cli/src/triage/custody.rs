@@ -34,13 +34,12 @@ fn unavailable(reason: String) -> (Sources, Option<JsonValue>) {
 
 pub(super) fn gather(ctx: &ProbeContext<'_>) -> (Sources, Option<JsonValue>) {
     let Some(bound) = ctx.parsed.bound_world.as_ref() else {
-        return (BTreeMap::new(), None);
+        return unavailable(super::NO_WORLD.to_owned());
     };
-    if ["FDCARE_STORE_ROOT", "FDCARE_STORE_KEYS", "FDCARE_TENANT"]
-        .iter()
-        .any(|key| ctx.env.get(key).is_none())
-        || ctx.regs.verbs.active_by_id("verb-case-show").is_none()
-    {
+    if super::store_unset(ctx.env) {
+        return unavailable(super::NO_STORE.to_owned());
+    }
+    if ctx.regs.verbs.active_by_id("verb-case-show").is_none() {
         return (BTreeMap::new(), None);
     }
     let (now, as_of) = match store_read::precise_clock(ctx.env) {
