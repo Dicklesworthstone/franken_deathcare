@@ -947,16 +947,16 @@ mod tests {
         let root = repo_root();
         let report = check_envelopes(&root)
             .unwrap_or_else(|e| panic!("live repo check-envelopes failed: {e}"));
-        assert_eq!(report.active_m0_verbs_checked, 57);
+        assert_eq!(report.active_m0_verbs_checked, 60);
         assert_eq!(report.reviewed_extras_checked, 3);
         assert_ne!(report.full_manifest_digest, report.goldens_manifest_digest);
         assert_eq!(
             report.goldens_manifest_digest,
-            "d8af82de6af6bac40175283bb3deba464cdd66bd5108c3ef9fee321ef9b33d6f"
+            "a5502d9349afd63488d9fca65c293c6d617fe1b768d266c6f018f3823c8424d2"
         );
         assert_eq!(
             report.full_manifest_digest,
-            "6e6816bc10c2c16901fb45f33e9283e4e07024285b6a8c5d8ead1b036b65518d"
+            "1e8963ae064811b1a544ce329801b67130bbad051d3b16d7245678d463952517"
         );
         assert_eq!(report.freeze_vectors_checked, 7);
         assert!(report.n_minus_1_verified);

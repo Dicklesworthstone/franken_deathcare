@@ -42,13 +42,16 @@ const EPOCH: &str = "8640000";
 /// Every `fdcare` call appends its decision trace here (evidence for the e2e log).
 pub const TRACE_LOG: &str = "m0-reads-custody/fdcare-trace.jsonl";
 /// Envelopes whose next actions and fixes `offered-verbs` screens.
-const SCREENED: [&str; 12] = [
+const SCREENED: [&str; 15] = [
     "snapshot",
     "snapshot-first",
     "snapshot-last",
     "capacity-site",
     "capacity-class",
     "case-show",
+    "case-show-last",
+    "board",
+    "board-custody",
     "unknown-case",
     "unknown-site",
     "unknown-class",
@@ -57,7 +60,7 @@ const SCREENED: [&str; 12] = [
     "next",
 ];
 
-const USAGE: &str = "Usage: xtask m0-reads-custody-fixture <seed|head-baseline|custody-fixture|snapshot|snapshot-first|snapshot-last|snapshot-crosscheck|capacity-site|capacity-class|case-show|unknown-case|unknown-site|unknown-class|unknown-flag|over-capacity|next|offered-verbs|head-after|audit>\n";
+const USAGE: &str = "Usage: xtask m0-reads-custody-fixture <seed|head-baseline|custody-fixture|snapshot|snapshot-first|snapshot-last|snapshot-crosscheck|capacity-site|capacity-class|case-show|case-show-last|board|board-custody|unknown-case|unknown-site|unknown-class|unknown-flag|over-capacity|next|offered-verbs|head-after|audit>\n";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -87,6 +90,9 @@ fn fdcare_argv(phase: &str) -> Option<Vec<String>> {
         "capacity-site" => vec!["ops", "capacity", "show", "--site", "S-10"],
         "capacity-class" => vec!["ops", "capacity", "show", "--class", "cooler-bay"],
         "case-show" => vec!["case", "show", "C-1-3"],
+        "case-show-last" => vec!["case", "show", "C-1-4"],
+        "board" => vec!["case", "board"],
+        "board-custody" => vec!["case", "board", "--focus", "custody"],
         "unknown-case" => vec!["case", "show", "C-1-9"],
         "unknown-site" => vec!["ops", "capacity", "show", "--site", "S-11"],
         "unknown-class" => vec!["ops", "capacity", "show", "--site", "S-10", "--class", "bariatric"],
@@ -116,6 +122,7 @@ fn invoke(root: &Path, binary: &Path, argv: &[String]) -> Result<(i32, String, S
         .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", root.join(TRACE_LOG))
+        .envs([crate::e2e::run::TRACE_KEY])
         .env("SOURCE_DATE_EPOCH", EPOCH)
         .output()
         .map_err(err)?;
@@ -555,7 +562,7 @@ pub fn e2e_script() -> Script {
     let f = JsonValue::Bool(false);
     Script {
         name: "m0-reads-custody".to_owned(),
-        description: "BD-307 custody and ops reads on a Sim partition holding the §15.2 S0 schedule through a full cooler: GATE-CUSTODY-00 checker flags S1 (EX-1 30 body-h) and S2 (IdentityMismatch) while the count-only control passes all three; ops snapshot cross-checked against an in-memory fold; ops capacity show by site and class; refusal 123's fix target run on the full site; case show; unknown case/site/class/flag 346 with nearest; every offered verb a read and no reserved act; head and partition bytes unchanged, check-envelopes".to_owned(),
+        description: "BD-307 custody and ops reads on a Sim partition holding the §15.2 S0 schedule through a full cooler: GATE-CUSTODY-00 checker flags S1 (EX-1 30 body-h) and S2 (IdentityMismatch) while the count-only control passes all three; ops snapshot cross-checked against an in-memory fold; ops capacity show by site and class; refusal 123's fix target run on the full site; case show and case board; unknown case/site/class/flag 346 with nearest; every offered verb a read and no reserved act; head and partition bytes unchanged, check-envelopes".to_owned(),
         world_id: "sim-m0-reads-custody-001".to_owned(),
         seed: 307,
         steps: vec![
@@ -690,6 +697,42 @@ pub fn e2e_script() -> Script {
                 ]),
             ),
             step(
+                "case-show-another",
+                "case-show-last",
+                expect(0, &[
+                    ("/data/case/case", s("C-1-4")),
+                    ("/data/custody/units/0/bay", s("B-3")),
+                ]),
+            ),
+            // Every S0 unit is refrigerated by now, so no clock runs and the board falls back to
+            // case order; nothing is in transfer, unknown, disputed or objected to.
+            step(
+                "case-board",
+                "board",
+                expect(0, &[
+                    ("/verb", s("case board")),
+                    ("/data/board/open_cases", s("4")),
+                    ("/data/board/matching", s("4")),
+                    ("/data/board/past_due_clocks", s("0")),
+                    ("/data/board/cases/0/case", s("C-1-1")),
+                    ("/data/board/cases/0/custody/InCustody", s("1")),
+                    ("/data/board/cases/3/case", s("C-1-4")),
+                    ("/data/board/cases/3/next_clock", JsonValue::Null),
+                    ("/next_actions/0/command/verb", s("case show")),
+                    ("/next_actions/0/command/argv/0", s("C-1-1")),
+                ]),
+            ),
+            step(
+                "case-board-nothing-blocked",
+                "board-custody",
+                expect(0, &[
+                    ("/data/board/focus", s("custody")),
+                    ("/data/board/open_cases", s("4")),
+                    ("/data/board/matching", s("0")),
+                    ("/next_actions/0/command/verb", s("ops snapshot")),
+                ]),
+            ),
+            step(
                 "unknown-case-346",
                 "unknown-case",
                 refuse(346, 2, &[
@@ -821,7 +864,7 @@ mod tests {
         }
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let (kinds, reserved) = registries(&repo).unwrap();
-        for verb in ["case show", "ops snapshot", "ops capacity show", "next", "ledger head"] {
+        for verb in ["case board", "case show", "ops snapshot", "ops capacity show", "next", "ledger head"] {
             assert_eq!(kinds.get(verb).map(String::as_str), Some("read"), "{verb}");
         }
         assert!(reserved.contains("CaseAccepted"));

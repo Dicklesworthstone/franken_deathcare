@@ -28,8 +28,9 @@ fn e2e_wonder_lane_runs_through_shared_harness_and_replays_byte_identically() {
         "e2e:wonder-lane failed; log={} detail={:?}",
         first.log_path, first.failure_message
     );
-    assert_eq!(first.summary.steps, 10, "log={}", first.log_path);
-    assert_eq!(first.summary.passed, 10, "log={}", first.log_path);
+    // Four reads and seven refusals: 255 twice, 252, 260, 258, and 101 for no basis and for the other one.
+    assert_eq!(first.summary.steps, 11, "log={}", first.log_path);
+    assert_eq!(first.summary.passed, 11, "log={}", first.log_path);
     assert_eq!(first.summary.failed, 0, "log={}", first.log_path);
     assert_eq!(first.log_path, "target/test-logs/wonder-lane.jsonl");
     assert!(first.full_log_path.is_file());

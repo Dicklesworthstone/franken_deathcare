@@ -5,7 +5,7 @@ schema = "fdcare.formats_manifest/1"
 format = "golden:formats-m0"
 owner = "§12.4"
 milestone = "M0"
-digest = "1ad376b5024c7c8fea5eccceb47b79c57a379add16bac16b24d866bdd5ba0bcb"
+digest = "8793005972b7c8059ef6caf7617372865c1e013183d74a64713721b5ca6ca490"
 
 [[golden]]
 format_id = "FMT-LEDGER-1"
@@ -232,3 +232,37 @@ path = "goldens/formats/FMT-CLOSURE-1.golden.toml"
 blake3 = "6d210ce9788dd5942bfd50f953dfa77a1d2a94f5b76b14ec343c2bf23c7d647c"
 schema_digest = "0d20bceb5ebf5766de20e2ffb3b0aeb5f94ea7cab6cdac8f6dcb86a84c539861"
 source_digest = "f1a0906dcc2fdee73cc39fcabb66833f8c770e19986a7b19b4082153c2724d02"
+
+[[golden]]
+format_id = "FMT-ASSETBASE-CORE-1"
+kind = "text_csv"
+path = "goldens/formats/FMT-ASSETBASE-CORE-1.golden.toml"
+blake3 = "1336d6e044df80113fe8c535c5e9bfd2c2648629124a935485fcb47b315a1103"
+schema_digest = "5ddc23b42737cc4983ba7888fc8526f922773da15c9f789bc6140dffdf1290bf"
+source_digest = "55c357e3ff4edfd462e259140bd22d61b9eb5172cfa77d59be0b511bf8ae6e3f"
+
+[[golden]]
+format_id = "FMT-ASSETBASE-ODBL-1"
+kind = "text_jsonl"
+path = "goldens/formats/FMT-ASSETBASE-ODBL-1.golden.toml"
+blake3 = "a0fe33f1d4d9bcc5b5b8d235d214f7059148e7e4e66abd81967878bed5d1858e"
+schema_digest = "331e8a03abf09481c998e3fdae4d9904574b3eab4f99382aabd446be451abae3"
+source_digest = "f913bfad0859e11783fae7548161b5721f827de5875c5c7cd22ab1600fb50a0a"
+
+[[golden]]
+format_id = "FMT-ATLAS-2"
+kind = "binary"
+path = "goldens/formats/FMT-ATLAS-2.golden.toml"
+blake3 = "746407aeb84284fff26f482530d094dca05f050e5c4e4e852f66b257bee69bfc"
+schema_digest = "760986e1e54938df85e4ca68e5e8282e8358eee9d807f060c805d94783cc4432"
+source_digest = "891cfeac0b1d5c9f6e010b10ac4a5a43b2bf85b894cf4fe74723c7fccc94b629"
+vector_count = 17
+fuzz_target = "fuzz:fmt-atlas-2"
+
+[[golden]]
+format_id = "FMT-TRUSTBASE-1"
+kind = "text_toml"
+path = "goldens/formats/FMT-TRUSTBASE-1.golden.toml"
+blake3 = "f3e8dec82ef64bbe54a355139fa90ff1d5c342d2c9b86ae7ead7df50b2369533"
+schema_digest = "331a4c4907a079e158cd29bae80ab7c41755c16508efc1d6a096e26c0dc6ae39"
+source_digest = "ac34ea171b4fd0cb42ad9281eda96e354194c0aad2db6e99dbeee4c77ca04a93"

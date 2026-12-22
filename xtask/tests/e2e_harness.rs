@@ -17,8 +17,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use xtask::e2e::{
-    Expect, LogRecord, RunOptions, Script, Step, StepResult, parse_test_log,
-    registered_script_names, run_script, zero_timing_fields,
+    Expect, IndexRecord, LogRecord, RunOptions, Script, Step, StepResult, parse_test_log,
+    registered_script_names, run_all, run_script, zero_timing_fields,
 };
 
 static IT_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -134,6 +134,71 @@ fn cli_e2e_all_writes_index_and_passes() {
         }
     }
     assert_eq!(names, registered_script_names());
+}
+
+#[test]
+fn all_index_lists_every_registered_script() {
+    let root = repo_root();
+    let tmp = TempDir::new("all-index");
+    // `check-envelopes` records which xtask binary it ran, so it needs the compiled one.
+    let opts = RunOptions {
+        log_dir: Some(tmp.path().to_path_buf()),
+        xtask_bin: Some(xtask_bin()),
+        ..RunOptions::standard()
+    };
+    let all = run_all(&root, &opts).expect("run_all");
+    let failed_scripts: Vec<_> = all.outcomes.iter()
+        .filter(|outcome| outcome.effective_exit_code != 0)
+        .map(|outcome| {
+            // Keep diagnostics limited to harness metadata and bounded expected assertions.
+            // Raw child stdout, stderr, and complete JSONL logs are intentionally omitted.
+            let failed_steps: Vec<_> = outcome.steps.iter()
+                .filter(|step| step.result == StepResult::Fail)
+                .take(8)
+                .map(|step| {
+                    let expectations: Vec<_> = step.assertions.iter()
+                        .filter(|assertion| !assertion.ok)
+                        .take(4)
+                        .map(|assertion| assertion.expect.to_canonical_json()
+                            .chars().take(384).collect::<String>())
+                        .collect();
+                    format!(
+                        "{}: exit={}, refusal={:?}, failed_expectations={expectations:?}",
+                        step.step, step.exit_code, step.refusal_code,
+                    )
+                })
+                .collect();
+            format!(
+                "{}: effective_exit={}, failed_steps={}/{}, golden_verified={}, first_failed_steps=[{}]",
+                outcome.script_name, outcome.effective_exit_code,
+                outcome.summary.failed, outcome.summary.steps, outcome.golden_verified,
+                failed_steps.join("; "),
+            )
+        })
+        .collect();
+    assert_eq!(
+        all.exit_code,
+        0,
+        "all registered scripts must pass; failed script diagnostics:\n{}",
+        failed_scripts.join("\n"),
+    );
+
+    let expected_names = registered_script_names();
+    let observed_names: Vec<String> = all.entries.iter().map(|e| e.name.clone()).collect();
+    assert_eq!(observed_names, expected_names);
+
+    let raw_idx = fs::read_to_string(&all.full_index_path).expect("read INDEX.jsonl");
+    let parsed: Vec<IndexRecord> = raw_idx
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(
+            |l| match LogRecord::from_json_line(l).expect("parse index line") {
+                LogRecord::Index(rec) => rec,
+                other => panic!("expected Index record, got {other:?}"),
+            },
+        )
+        .collect();
+    assert_eq!(parsed, all.entries);
 }
 
 #[test]

@@ -23,7 +23,7 @@ use crate::e2e::{Expect, JsonValue, RefusalCode, Script, Step};
 
 const DIR: &str = "world-binding";
 const EPOCH: &str = "1795996800";
-const USAGE: &str = "Usage: xtask world-binding-fixture <seed|unbound-show|list-page-1|open-sim-a|show-session|mismatch-flag-308|implicit-real-308|explicit-real-325|unadmitted-replay-524|readonly-guard-329|mutate-catalog|stale-session-308>\n";
+const USAGE: &str = "Usage: xtask world-binding-fixture <seed|unbound-show|list-page-1|list-page-2|open-sim-b|open-sim-a|show-session|mismatch-flag-308|implicit-real-308|explicit-real-325|unadmitted-replay-524|readonly-guard-329|mutate-catalog|stale-session-308>\n";
 
 fn write_catalog(dir: &Path, revision: &str) -> Result<String, String> {
     fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
@@ -59,6 +59,7 @@ fn invoke_fdcare(
         .env("FDCARE_WORLD_CATALOG", dir.join("worlds.toml"))
         .env("FDCARE_SESSION", dir.join("session.toml"))
         .env("FDCARE_TRACE_LOG", dir.join("fdcare-trace.jsonl"))
+        .envs([crate::e2e::run::TRACE_KEY])
         .args(argv)
         .arg("--json");
     if let Some(world) = world_env {
@@ -186,6 +187,21 @@ pub fn execute_in_sandbox(
                 .unwrap_or_else(|e| (5, String::new(), format!("{e}\n"))),
             Err(r) => r,
         },
+        "list-page-2" => match require_bin() {
+            Ok(bin) => invoke_fdcare(
+                sandbox_root,
+                bin,
+                &["world", "list", "--limit", "1", "--cursor", "1"],
+                None,
+            )
+            .unwrap_or_else(|e| (5, String::new(), format!("{e}\n"))),
+            Err(r) => r,
+        },
+        "open-sim-b" => match require_bin() {
+            Ok(bin) => invoke_fdcare(sandbox_root, bin, &["world", "open", "sim:W-b"], None)
+                .unwrap_or_else(|e| (5, String::new(), format!("{e}\n"))),
+            Err(r) => r,
+        },
         "open-sim-a" => match require_bin() {
             Ok(bin) => invoke_fdcare(sandbox_root, bin, &["world", "open", "sim:W-a"], None)
                 .unwrap_or_else(|e| (5, String::new(), format!("{e}\n"))),
@@ -282,6 +298,23 @@ pub fn e2e_script() -> Script {
                 expect_paths(
                     Expect::ok(),
                     &[("/verb", s("world list")), ("/data/worlds/0/id", s("sim:W-a"))],
+                ),
+            ),
+            step(
+                "world-binding-list-page-2",
+                "list-page-2",
+                expect_paths(
+                    Expect::ok(),
+                    &[("/verb", s("world list")), ("/data/worlds/0/id", s("sim:W-b"))],
+                ),
+            ),
+            // The next one replaces this session, as `world show` then tells.
+            step(
+                "world-binding-open-sim-b",
+                "open-sim-b",
+                expect_paths(
+                    Expect::ok(),
+                    &[("/verb", s("world open")), ("/world/kind", s("sim")), ("/world/instance", s("W-b"))],
                 ),
             ),
             step(

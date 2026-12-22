@@ -79,6 +79,7 @@ fn invoke_fdcare(
         .env("FDCARE_STORE_KEYS", skel_dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", skel_dir.join("fdcare-trace.jsonl"))
+        .envs([crate::e2e::run::TRACE_KEY])
         .env("SOURCE_DATE_EPOCH", EPOCH)
         .output()
         .map_err(err)?;

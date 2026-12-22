@@ -8,7 +8,12 @@ pub mod airlock;
 pub mod airlock_artifact;
 pub mod anchor;
 pub mod asks;
+pub mod atlas;
+pub mod cdc_editions;
+pub mod cli_reads;
+pub mod crossings;
 pub mod day1_manifest;
+pub mod demand;
 pub mod docschema;
 pub mod doctor_law;
 pub mod e2e;
@@ -20,6 +25,7 @@ pub mod forecast_register;
 pub mod formats;
 pub mod lab;
 pub mod lifts;
+pub mod linked_reads;
 pub mod m0_reads;
 pub mod m0_reads_claims;
 pub mod m0_reads_custody;
@@ -32,6 +38,7 @@ pub mod refusals;
 pub mod registries;
 pub mod reserved_acts;
 pub mod scalar;
+pub mod sci;
 pub mod scope;
 pub mod sealer_redteam;
 pub mod skeleton_m0;
@@ -40,6 +47,8 @@ pub mod statcan_stale;
 pub mod tape;
 pub mod tape_faults;
 pub mod toml_lite;
+pub mod trust_base;
+pub mod verb_behavior;
 pub mod verifier_route;
 pub mod wonder_lane;
 pub mod workspace;
@@ -49,6 +58,7 @@ pub mod wp03;
 pub mod wp04;
 pub mod wp05;
 pub mod wp06;
+pub mod wp09;
 pub mod wp11;
 pub mod wp13;
 pub mod wp14;
@@ -115,6 +125,11 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
                 );
             }),
         ),
+        "prepare-exit" => run_captured_subcommand(scope::admission::prepare(repo_root)),
+        "admission-fixture" => run_captured_subcommand(scope::transition::execute_subcommand(
+            &args[1..],
+            repo_root,
+        )),
         "check-allowlist" => {
             run_captured_subcommand(execute_check_allowlist_subcommand(&args[1..], repo_root))
         }
@@ -140,12 +155,18 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "check-features" => {
             run_captured_subcommand(execute_check_features_subcommand(&args[1..], repo_root))
         }
+        "check-trust-base" | "check-profile" => {
+            run_captured_subcommand(trust_base::execute_subcommand(&args[0], &args[1..], repo_root))
+        }
         "check-airlock" => run_captured_subcommand(
             airlock::execute_check_airlock_subcommand(&args[1..], repo_root),
         ),
         "verify-ingest-artifact" => run_captured_subcommand(
             airlock_artifact::execute_verify_ingest_artifact_subcommand(&args[1..], repo_root),
         ),
+        "check-crossings" => {
+            run_captured_subcommand(crossings::execute_subcommand(&args[1..], repo_root))
+        }
         "check-envelopes" => {
             run_captured_subcommand(execute_check_envelopes_subcommand(&args[1..], repo_root))
         }
@@ -186,6 +207,27 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         }
         "statcan-stale-fixture" => {
             run_captured_subcommand(statcan_stale::execute_subcommand(&args[1..], repo_root))
+        }
+        "atlas-fixture" => run_captured_subcommand(atlas::execute_subcommand(&args[1..], repo_root)),
+        "demand-fixture" => {
+            run_captured_subcommand(demand::execute_subcommand(&args[1..], repo_root))
+        }
+        "cdc-editions-fixture" => {
+            run_captured_subcommand(cdc_editions::execute_subcommand(&args[1..], repo_root))
+        }
+        "crossings-fixture" => {
+            run_captured_subcommand(crossings::bench::execute_subcommand(&args[1..], repo_root))
+        }
+        "sci-fixture" => run_captured_subcommand(sci::execute_subcommand(&args[1..], repo_root)),
+        "cli-reads-fixture" => {
+            run_captured_subcommand(cli_reads::execute_subcommand(&args[1..], repo_root))
+        }
+        "linked-reads-fixture" => {
+            run_captured_subcommand(linked_reads::execute_subcommand(&args[1..], repo_root))
+        }
+        "wp09-fixture" => run_captured_subcommand(wp09::execute_subcommand(&args[1..], repo_root)),
+        "m0-verb-behavior" => {
+            run_captured_subcommand(verb_behavior::execute_subcommand(&args[1..], repo_root))
         }
         "wonder-lane-fixture" => {
             run_captured_subcommand(wonder_lane::execute_subcommand(&args[1..], repo_root))
@@ -388,8 +430,12 @@ fn print_usage() {
            check-cx               GATE-SUB-01: verify no stray asupersync or foreign Cx types (511)\n\
            check-closure          GATE-SUB-01 / FMT-CLOSURE-1: verify closures or --verify-receipt <FILE> (510/511/512/513/514/529)\n\
            check-features         GATE-AS-RUN-01: verify asupersync feature parity across prod/lab/test (512)\n\
+           check-trust-base [--write|--print|--planted]  ADR-SUB-12: native, unsafe, clock, entropy, thread and lifetime boundaries of each closure (512/513/526)\n\
+           check-profile [--planted]  ADR-SUB-12: lab and shipped builds share features, panic, opt-level, target and allocator (512)\n\
            verify-ingest-artifact --binary ABS_PATH --manifest PATH --store PATH [--sources PATH] [--closure-receipt PATH [--allow-n-minus-1]] [--json]\n\
                                   Verify an exact pinned ingest executable, crossing/CAS, and optional FMT-CLOSURE-1 receipt\n\
+           check-crossings --store DIR [--crossing FILE] [--atlas DIR --catalog FILE...] [--closure-receipt FILE] [--json]\n\
+                                  INV-SUB-1: open what fdcare-ingest wrote, as main, against the airlock row (235/250/251/253/254/514/517)\n\
            check-airlock --inputs-only [--verify-receipt <FILE>]  Check current ingest inputs without building\n\
            check-airlock [--json [--stable]] [--planted <case>] [--measure [--alt-target [--verify-control | --emit-closure-receipt <FILE>]]]\n\
                                   BD-225 audit:ingest-airlock: fdcare-ingest airlock row, digests, ResourceBudget (514/524/529)\n\
@@ -414,6 +460,17 @@ fn print_usage() {
            skeleton-m0-fixture <phase> BD-226 offline Walking Skeleton v0 fixture (8 stages + replay + negatives)\n\
            world-binding-fixture <phase> BD-057 offline world binding & refusal probe fixture\n\
            forecast-register-fixture <phase> BD-061 offline forecast register/resolve/score & tape fixture\n\
+           atlas-fixture <phase> GATE-ATLAS-00 synthetic skeleton, render and census phases (BD-043, BD-044)\n\
+           demand-fixture <phase> GATE-DEMAND-00 vintage import, chain-ladder, export and stale phases (BD-045)\n\
+           prepare-exit           Print the active milestone's exit record for the owner to decide on (BD-064)\n\
+           admission-fixture <phase> The M0 to M1 transition with and without an owner's exit record (GATE-SCOPE-01)\n\
+           cdc-editions-fixture <phase> GATE-DATA-02 provisional exports read under their own editions (BD-222)\n\
+           crossings-fixture <phase> Sound and altered ingest crossings for check-crossings (INV-SUB-1)\n\
+           sci-fixture <phase>  KAT-DC-19 roll-forward through the fdcare-ingest binary (BD-006)\n\
+           cli-reads-fixture <phase> `ask list` and `data verify-firewall` through the fdcare binary (BD-059, BD-060)\n\
+           linked-reads-fixture <phase> Status, histories, captures and forecasts read by following printed commands (WP-23)\n\
+           wp09-fixture <phase> What the filed atlas census and the demand archives say of the same places (WP-09)\n\
+           m0-verb-behavior       Which active verbs answered in the command scenarios, from fdcare's own trace; --timing adds speed and size (BD-055)\n\
            statcan-stale-fixture <phase> BD-039 offline StatCan 13-10-0768 stale/resume fixture\n\
            wonder-lane-fixture <phase> BD-038 offline WONDER county x month TSV lane fixture\n\
            check-owner-m0         BD-229 verify owner M0 rulings & open-items registry\n\

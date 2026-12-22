@@ -864,6 +864,21 @@ pub fn validate_payload(payload: &str, allow_n_minus_1: bool) -> Result<bool, St
     check_doc(&doc, allow_n_minus_1).map_err(|(code, detail)| format!("{code}: {detail}"))
 }
 
+/// Refuse a filed bundle that is damaged, closes another milestone or leaves a criterion open. The
+/// tree it was built from may have moved on; [`verify`] compares the two while it has not.
+pub(crate) fn exit_ready(payload: &str, milestone: &str) -> Result<(), String> {
+    validate_payload(payload, false)?;
+    let doc = parse_toml(payload).map_err(|e| e.to_string())?;
+    let meta = |key: &str| doc.get_path(&["meta", key]);
+    if meta("milestone").and_then(TomlValue::as_str) != Some(milestone) {
+        return Err(format!("the evidence bundle is not one of {milestone}"));
+    }
+    if meta("exit_ready").and_then(TomlValue::as_bool) != Some(true) {
+        return Err("the evidence bundle leaves exit criteria open".to_owned());
+    }
+    Ok(())
+}
+
 /// One criterion as the verifier read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CriterionSummary {

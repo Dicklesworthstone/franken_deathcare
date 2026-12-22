@@ -69,13 +69,16 @@ fn argv(phase: &str, ids: &ClaimIds) -> Option<Vec<String>> {
         "claim-why" => vec!["claim", "why", &ids.derived],
         "claim-why-absence" => vec!["claim", "why", &ids.absence],
         "claim-trace" => vec!["claim", "trace", &ids.derived],
+        "claim-trace-leaf" => vec!["claim", "trace", &ids.leaf],
         "claim-absence" => vec!["claim", "absence", &ids.absence],
         "claim-absence-decayed" => vec!["claim", "absence", &ids.absence, "--as-of", &decayed],
         "claim-absence-none" => vec!["claim", "absence", &ids.leaf],
         "claim-forged" => vec!["claim", "show", &ids.forged],
         "claim-unknown" => vec!["claim", "why", &near],
         "units-show" => vec!["units", "show", &ids.derived],
-        "time-show" => vec!["time", "show", &ids.leaf],
+        "units-show-count" => vec!["units", "show", &ids.absence],
+        "time-show" => vec!["time", "show", &ids.derived],
+        "time-show-leaf" => vec!["time", "show", &ids.leaf],
         _ => return None,
     };
     Some(argv.into_iter().map(str::to_owned).collect())
@@ -217,6 +220,15 @@ pub fn claim_steps() -> Vec<Step> {
             ]),
         ),
         step(
+            "claim-trace-leaf",
+            "claim-trace-leaf",
+            expect(0, &[
+                ("/data/dag/0/measurand", s("tape.snapshot.age_at_cut")),
+                ("/data/dag/0/evidence", s("Measured")),
+                ("/data/dag/0/depth", s("0")),
+            ]),
+        ),
+        step(
             "claim-absence",
             "claim-absence",
             expect(0, &[
@@ -271,14 +283,36 @@ pub fn claim_steps() -> Vec<Step> {
             ]),
         ),
         step(
-            "time-show",
-            "time-show",
+            "units-show-count",
+            "units-show-count",
+            expect(0, &[
+                (
+                    "/data/quantity_kind",
+                    s("count[1] basis tape-captures-in-max-age-window vintage 2026-W01"),
+                ),
+                ("/data/additivity", s("extensive by count")),
+            ]),
+        ),
+        step(
+            "time-show-leaf",
+            "time-show-leaf",
             expect(0, &[
                 ("/verb", s("time show")),
                 ("/data/available", s("1970-04-10T12:53:20Z")),
                 ("/data/collected", s("1970-01-01T00:00:00Z")),
                 ("/data/recorded/cell", s("CELL-TAPE")),
                 ("/data/claim_record/cell", s("CELL-CLAIM")),
+                ("/data/decision_cut/available_at_decision", t.clone()),
+            ]),
+        ),
+        // A derived claim was collected by nobody and is recorded where it was derived.
+        step(
+            "time-show",
+            "time-show",
+            expect(0, &[
+                ("/data/available", s("1970-04-10T12:53:20Z")),
+                ("/data/collected", JsonValue::Null),
+                ("/data/recorded/cell", s("CELL-CLAIM")),
                 ("/data/decision_cut/available_at_decision", t),
             ]),
         ),

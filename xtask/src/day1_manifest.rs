@@ -1454,7 +1454,7 @@ fn copy_dir_ordinary(src: &Path, dst: &Path) -> Result<(), String> {
 /// Recompute the `FMT-CROSS-1` header line's `rows_blake3`, `manifest_count`, and (whenever rows
 /// decode cleanly as S0 `SourceManifest`) `contract.manifests`, `contract.rights`, and
 /// `contract.lineage` so isolated negative tests and synthetic positive fixtures have genuine seals.
-fn rewrite_cross_header(header_line: &str, row_lines: &[String]) -> Result<String, String> {
+pub(crate) fn rewrite_cross_header(header_line: &str, row_lines: &[String]) -> Result<String, String> {
     let mut rows_body = String::new();
     for r in row_lines {
         rows_body.push_str(r);

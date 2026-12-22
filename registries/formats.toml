@@ -1,9 +1,10 @@
 # Persisted & wire format freeze registry (ADR-LEDGER-03, App. K.2, BD-034, BD-054, BD-055).
-# Lists all 63 Appendix K.2 FMT-* formats: 13 frozen M0 binary formats, 13 frozen M0 text/registry
-# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), 5 pending M0 formats with
-# owning beads (BD-064 exit must find zero pending under `--strict-no-pending`), and 32 draft M1+
+# Lists all 63 Appendix K.2 FMT-* formats: 14 frozen M0 binary formats, 16 frozen M0 text/registry
+# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), 1 pending M0 format with
+# its owning bead (BD-064 exit must find zero pending under `--strict-no-pending`), and 32 draft M1+
 # formats. Rows frozen after BD-034 stay where they were listed (FMT-VINTAGE-1, FMT-CROSS-1,
-# FMT-LINEAGE-1, FMT-TERMS-1, FMT-CLOSURE-1, FMT-EVIDBUNDLE-1).
+# FMT-LINEAGE-1, FMT-TERMS-1, FMT-CLOSURE-1, FMT-EVIDBUNDLE-1, FMT-ASSETBASE-CORE-1,
+# FMT-ASSETBASE-ODBL-1, FMT-ATLAS-2, FMT-TRUSTBASE-1).
 
 [meta]
 schema = "fdcare.formats/1"
@@ -11,7 +12,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "ebeed7122718b90098d8e30e4512d3aff0519a89ada2c16f44b65c361008163f"
+digest = "dddeaa8a5016bf9b7458692c6dd5750e7ca4fd61eb990332075328c43d1b9259"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -29,15 +30,18 @@ decoder_crate = "fdcare-cli"
 decoder_module = "fdcare_cli::envelope"
 fuzz_target = "fuzz:fmt-env-1"
 golden_dir = "crates/fdcare-cli/tests/goldens/envelopes"
-golden_manifest_digest = "6e6816bc10c2c16901fb45f33e9283e4e07024285b6a8c5d8ead1b036b65518d"
+golden_manifest_digest = "1e8963ae064811b1a544ce329801b67130bbad051d3b16d7245678d463952517"
 golden_digests = [
+    "ask_list.golden.json:64bb90be98824e760a26497523403e0d35729cb12653273ef2848032d0374f59",
     "atlas_gaps.golden.json:90bfe4415e9c714e699689cdb90353b0eb98b8bf1d429ff7f38787e151b8446d",
     "atlas_node_show.golden.json:b37d05491e1219435369c7788c42452439832753cb018a5834e436d0499f3bac",
+    "atlas_rules_list.golden.json:ef3bb4cb92e3d0fd3c871488acc4503c6e936c195bcc31a3019816f5b6df56a4",
     "atlas_search.golden.json:0567f1060e83989e33cf26b18ee4d2bc2e57d0738758e23e2b1431f573c19dba",
     "calendar_show.golden.json:3f2b4b9423638e0cce750708ab1e0317f42c87d71ce48fb2f19128faaf6316f2",
     "capabilities.golden.json:b2950af8457280b6645ffa990e78d8e0a987b1333a22944f77a9837bc1ca2c49",
     "cas_get.golden.json:c8107caef129bdef34f4753ca4d4ca4d7eb181ae72b690e72c43fca842644e1f",
     "cas_verify.golden.json:b51b616f46071427984ed55ce1efc21ca82f1a8ffbff206be80be16e1097173a",
+    "case_board.golden.json:17e6c5e2353610e0308c66b1f4d27a7aacc65b13e25cbacf4c9f179eae5a9e48",
     "case_show.golden.json:222721f99c89c8de83a3a601bc5f8393702a450cd300daa88209870e0cfc541e",
     "cert_show.golden.json:6a22d44364d494c57e20ba4a65e2de254382501e2dc723b501bcf0c4ee00ae7a",
     "claim_absence.golden.json:7ef5adc267dcc1f54013350ebfc4eaf72c98ea8cb3fece8f360a65f7abddab8a",
@@ -73,7 +77,7 @@ golden_digests = [
     "ledger_anchor.golden.json:372feb247040ef0935e6700979f083c71219fb03b41b28b31fa90a61d930c2fe",
     "ledger_head.golden.json:a0aacfef00c4f6b16f9fdd4d66538e4d3addf9381f40c6b95fd2714ed9ce4492",
     "ledger_verify.golden.json:ea4ccee44696dfae003e88b4a5b2e743f37c537b0e0bc58a1e796a132f3adb38",
-    "next.golden.json:09199c05a757bae0a37996b83ea817226a35c480a47f7910e5f7fb139b37b42b",
+    "next.golden.json:be8d4b8226e74ab22b96202555c9a3367ca209ed3ec65ef4fc0352c6612bc7ed",
     "ops_capacity_show.golden.json:5d7fdc75ba580d8e47646be67b9cce6e68d70725a4fd8dd15c826a81e82f21bd",
     "ops_snapshot.golden.json:512b8f446ade1a57d05f861c43e2d4e9ba92328878087f2a09b409eb4675a1b8",
     "refclass_list.golden.json:6fe57068c2e306d544bbd4ba8626da3ea7077cf531cf7894630e01d66bd81af2",
@@ -89,7 +93,7 @@ golden_digests = [
     "tape_show.golden.json:c081db28fa5a6815bb34ed399fb5178bef0c0cfb059ecc447028f64457d8d427",
     "tape_status.golden.json:5fc62aae13e84116134ab27c387541b989e722143cbb0ffb52169e7b50fdb0c7",
     "time_show.golden.json:53054caa52623d0a8fa374210175c38fa7aa8eafa2c09c75adb09ce56a886297",
-    "triage.golden.json:8332dba2b286ac15d4d48e4c38053115ad302aaa1f221a7dd50b48ffe423fb94",
+    "triage.golden.json:3d6bbcfb045bf45f9f91fb41e4b4c5d8ff7e71b116adb9db4856ad20d5fd8775",
     "units_cards.golden.json:b3c3efbc285e62ad44bf10aa19ea09a2829354dc44f48c13799baa04d2bfaa54",
     "units_dialect_show.golden.json:9cae23530a788a14434243a1dcc739999b43d3a3039f64780fe414f5c71e47ae",
     "units_show.golden.json:a0ea8dcfaeca3bfb6515c1b54c2084c5d187ef689c2bfc48aa758ceac4379fa1",
@@ -563,45 +567,60 @@ id = "FMT-ASSETBASE-CORE-1"
 owner_section = "§32.4"
 owning_bead = "BD-043"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "none-initial-freeze"
 codec = "text-csv-strict"
 serde_permitted = false
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
 decoder_crate = "fdcare-core"
 decoder_module = "fdcare_core::rights::assetbase"
 fuzz_target = ""
+schema_digest = "5ddc23b42737cc4983ba7888fc8526f922773da15c9f789bc6140dffdf1290bf"
+golden_path = "goldens/formats/FMT-ASSETBASE-CORE-1.golden.toml"
+golden_digests = [
+    "FMT-ASSETBASE-CORE-1.golden.toml:1336d6e044df80113fe8c535c5e9bfd2c2648629124a935485fcb47b315a1103",
+]
 
 [[format]]
 id = "FMT-ASSETBASE-ODBL-1"
 owner_section = "§32.4"
 owning_bead = "BD-043"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "none-initial-freeze"
 codec = "text-jsonl-strict"
 serde_permitted = false
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
 decoder_crate = "fdcare-core"
 decoder_module = "fdcare_core::rights::assetbase"
 fuzz_target = ""
+schema_digest = "331e8a03abf09481c998e3fdae4d9904574b3eab4f99382aabd446be451abae3"
+golden_path = "goldens/formats/FMT-ASSETBASE-ODBL-1.golden.toml"
+golden_digests = [
+    "FMT-ASSETBASE-ODBL-1.golden.toml:a0fe33f1d4d9bcc5b5b8d235d214f7059148e7e4e66abd81967878bed5d1858e",
+]
 
 [[format]]
 id = "FMT-ATLAS-2"
 owner_section = "§13.4"
 owning_bead = "BD-044"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "none-initial-freeze"
 codec = "binary-le-handwritten"
 serde_permitted = false
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
 decoder_crate = "fdcare-world"
 decoder_module = "fdcare_world::atlas"
 fuzz_target = "fuzz:fmt-atlas-2"
+schema_digest = "760986e1e54938df85e4ca68e5e8282e8358eee9d807f060c805d94783cc4432"
+golden_path = "goldens/formats/FMT-ATLAS-2.golden.toml"
+golden_digests = [
+    "FMT-ATLAS-2.golden.toml:746407aeb84284fff26f482530d094dca05f050e5c4e4e852f66b257bee69bfc",
+]
 
 [[format]]
 id = "FMT-VERBS-1"
@@ -668,15 +687,20 @@ id = "FMT-TRUSTBASE-1"
 owner_section = "§29.3"
 owning_bead = "BD-064"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "none-initial-freeze"
 codec = "text-toml-strict"
 serde_permitted = true
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
 decoder_crate = "xtask"
 decoder_module = "xtask::trust_base"
 fuzz_target = ""
+schema_digest = "331a4c4907a079e158cd29bae80ab7c41755c16508efc1d6a096e26c0dc6ae39"
+golden_path = "goldens/formats/FMT-TRUSTBASE-1.golden.toml"
+golden_digests = [
+    "FMT-TRUSTBASE-1.golden.toml:f3e8dec82ef64bbe54a355139fa90ff1d5c342d2c9b86ae7ead7df50b2369533",
+]
 
 # --- 32 Draft M1+ formats (Appendix K.2) ---
 [[format]]

@@ -97,7 +97,8 @@ fn invoke_fdcare(
         .env("SOURCE_DATE_EPOCH", EPOCH)
         .env("FDCARE_WORLD_CATALOG", dir.join("worlds.toml"))
         .env("FDCARE_SESSION", session_file)
-        .env("FDCARE_TRACE_LOG", dir.join("fdcare-trace.jsonl"));
+        .env("FDCARE_TRACE_LOG", dir.join("fdcare-trace.jsonl"))
+        .envs([crate::e2e::run::TRACE_KEY]);
     if let Some(world) = world_env {
         cmd.env("FDCARE_WORLD", world);
     }

@@ -19,6 +19,9 @@ use crate::e2e::{Expect, JsonValue, RefusalCode, Step};
 /// The bundle root inside the sandbox; `fdcare` runs with the sandbox root as working directory.
 const BUNDLE_ROOT: &str = "m0-reads/bundle";
 const BUNDLE: &str = "m0-reads/bundle/evidence/M0.toml";
+/// The same tree with one more line in its plan file, bundled again.
+const SECOND_ROOT: &str = "m0-reads/bundle-2";
+const SECOND_BUNDLE: &str = "m0-reads/bundle-2/evidence/M0.toml";
 const MISSING_BUNDLE: &str = "m0-reads/bundle/evidence/M1.toml";
 const WAITING: &str = "US-TX-WAITING-2026-SYNTH";
 const HOLDING: &str = "US-TX-HOLDING-2026-ASSUMED";
@@ -30,8 +33,10 @@ fn fdcare_argv(phase: &str) -> Option<Vec<String>> {
     let argv: Vec<&str> = match phase {
         "refclass-list" => vec!["refclass", "list"],
         "units-cards" => vec!["units", "cards"],
+        "units-card" => vec!["units", "cards", "--card", "CONST-FT-TO-M"],
         "units-card-unknown" => vec!["units", "cards", "--card", "CONST-FT-TO-MM"],
         "units-dialect" => vec!["units", "dialect", "show", "1.02"],
+        "units-dialect-final" => vec!["units", "dialect", "show", "1.01"],
         "units-dialect-unknown" => vec!["units", "dialect", "show", "1.02x"],
         "calendar-mmwr" => vec!["calendar", "show", "--mmwr"],
         "calendar-source" => vec!["calendar", "show", "--source", "1.02"],
@@ -42,6 +47,7 @@ fn fdcare_argv(phase: &str) -> Option<Vec<String>> {
         "clock-gap" => vec!["clock", "explain", HOLDING, "--from", "2026-03-08T02:30"],
         "clock-unknown-rule" => vec!["clock", "explain", "US-TX-WAITING-2026-SYNT", "--from", FROM],
         "bundle-verify" | "bundle-tampered" => vec!["verify", BUNDLE],
+        "bundle-verify-second" => vec!["verify", SECOND_BUNDLE],
         "bundle-unknown" => vec!["verify", MISSING_BUNDLE],
         _ => return None,
     };
@@ -72,10 +78,40 @@ pub fn run(
     crate::m0_reads::invoke(root, binary, &argv)
 }
 
-/// Build this tree's bundle, check it with the registered decoder, and lay it out with copies of
-/// every file it lists.
+/// Lay out this tree's bundle, then a second one of the same files with a changed plan.
 fn seed_bundle(root: &Path, repo_root: &Path) -> Result<String, String> {
-    let bundle = crate::evidence::build(repo_root).map_err(|violations| {
+    let (first, summary) = lay_out(repo_root, root, BUNDLE_ROOT)?;
+    let changed = root.join("m0-reads/bundle-2-source");
+    copy_tree(&root.join(BUNDLE_ROOT), &changed)?;
+    let plan = changed.join(crate::evidence::PLAN_PART);
+    let mut text = fs::read_to_string(&plan).map_err(|e| e.to_string())?;
+    text.push('\n');
+    fs::write(&plan, text).map_err(|e| e.to_string())?;
+    let (second, _) = lay_out(&changed, root, SECOND_ROOT)?;
+    if first == second {
+        return Err("a changed plan file gave the same evidence bundle".into());
+    }
+    Ok(summary)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(from).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let next = to.join(entry.file_name());
+        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+            copy_tree(&entry.path(), &next)?;
+        } else {
+            fs::copy(entry.path(), &next).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Build the bundle of `source`, check it with the registered decoder, and write it under
+/// `root/at` with copies of every file it lists. Returns its text and a summary line.
+fn lay_out(source: &Path, root: &Path, at: &str) -> Result<(String, String), String> {
+    let bundle = crate::evidence::build(source).map_err(|violations| {
         let first = violations
             .first()
             .map_or_else(String::new, |v| format!("{} {}: {}", v.code, v.path, v.detail));
@@ -83,22 +119,23 @@ fn seed_bundle(root: &Path, repo_root: &Path) -> Result<String, String> {
     })?;
     let text = crate::evidence::render(&bundle);
     crate::evidence::validate_payload(&text, false)?;
-    let base = root.join(BUNDLE_ROOT);
+    let base = root.join(at);
     for file in &bundle.files {
         let to = base.join(&file.path);
         if let Some(dir) = to.parent() {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        fs::copy(repo_root.join(&file.path), &to).map_err(|e| format!("{}: {e}", file.path))?;
+        fs::copy(source.join(&file.path), &to).map_err(|e| format!("{}: {e}", file.path))?;
     }
     fs::create_dir_all(base.join("evidence")).map_err(|e| e.to_string())?;
-    fs::write(root.join(BUNDLE), &text).map_err(|e| e.to_string())?;
-    Ok(format!(
+    fs::write(base.join("evidence/M0.toml"), &text).map_err(|e| e.to_string())?;
+    let summary = format!(
         "{{\"ok\":true,\"phase\":\"bundle-seed\",\"format\":\"{}\",\"decoder_accepts\":true,\"files\":{},\"scripts\":{}}}\n",
         crate::evidence::FORMAT,
         bundle.files.len(),
         bundle.scripts.len()
-    ))
+    );
+    Ok((text, summary))
 }
 
 /// Flip the low bit of the first byte of the bundle's plan file copy.
@@ -162,6 +199,15 @@ pub fn steps() -> Vec<Step> {
             ]),
         ),
         step(
+            "units-card",
+            "units-card",
+            expect(0, &[
+                ("/data/count", s("1")),
+                ("/data/cards/0/id", s("CONST-FT-TO-M")),
+                ("/data/cards/0/to_unit", s("m")),
+            ]),
+        ),
+        step(
             "unknown-card-346",
             "units-card-unknown",
             refuse(346, 2, &[
@@ -179,6 +225,14 @@ pub fn steps() -> Vec<Step> {
                 ("/data/lanes/0/lane", s("wonder-provisional-residence")),
                 ("/data/lanes/1/lane", s("wonder-provisional-occurrence")),
                 ("/data/registered_columns", s("0")),
+            ]),
+        ),
+        step(
+            "units-dialect-show-final",
+            "units-dialect-final",
+            expect(0, &[
+                ("/data/source/id", s("1.01")),
+                ("/data/lanes/0/lane", s("wonder-final-annual")),
             ]),
         ),
         step(
@@ -277,9 +331,17 @@ pub fn steps() -> Vec<Step> {
             "bundle-verify",
             expect(0, &[
                 ("/verb", s("verify")),
-                ("/data/verified", t),
+                ("/data/verified", t.clone()),
                 ("/data/format", s("FMT-EVIDBUNDLE-1")),
                 ("/data/network", s("none")),
+            ]),
+        ),
+        step(
+            "verify-second-bundle",
+            "bundle-verify-second",
+            expect(0, &[
+                ("/data/verified", t),
+                ("/data/format", s("FMT-EVIDBUNDLE-1")),
             ]),
         ),
         step(

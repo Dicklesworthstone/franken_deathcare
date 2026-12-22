@@ -10,7 +10,9 @@
 
 #![forbid(unsafe_code)]
 
+pub(crate) mod admission;
 pub(crate) mod command_scope;
+pub(crate) mod transition;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -840,7 +842,26 @@ pub fn parse_allowlist_file(repo_root: &Path) -> Result<ParsedAllowlist, Vec<Che
     })
 }
 
-/// Full `GATE-SCOPE-01` check (`xtask check-allowlist`):
+/// `GATE-SCOPE-01`: the workspace has the structure of the active row, and the owner's exit records
+/// put that milestone in force.
+pub(crate) fn check_allowlist(
+    repo_root: &Path,
+) -> Result<(AllowlistCheckReport, admission::Admission), Vec<CheckFailure>> {
+    let structure = check_allowlist_full(repo_root);
+    let admitted = parse_allowlist_file(repo_root)
+        .and_then(|parsed| admission::check(repo_root, &parsed, &admission::owner_record));
+    match (structure, admitted) {
+        (Ok(report), Ok(admission)) => Ok((report, admission)),
+        (structure, admitted) => {
+            let mut failures = structure.err().unwrap_or_default();
+            failures.extend(admitted.err().unwrap_or_default());
+            dedup_failures(&mut failures);
+            Err(failures)
+        }
+    }
+}
+
+/// The structural half of `GATE-SCOPE-01`, which admits nothing by itself (see [`admission`]):
 /// verifies workspace members, `crates/*`, `closures/*`, bins (including `[[bin]]`, `src/main.rs`,
 /// `src/bin/*.rs`, `src/bin/*/main.rs`), `<= 12` main crates through M1, inert future-milestone
 /// rows, atlas rows, and `registries/verbs.toml` against `verb_ceiling` (`INV-SCOPE-1`).
@@ -1964,9 +1985,10 @@ pub fn execute_check_allowlist_subcommand(
     if strict {
         cmd.push_str(" --strict-m0-commands");
     }
-    let receipt = match check_allowlist_full(repo_root) {
-        Ok(report) => {
+    let receipt = match check_allowlist(repo_root) {
+        Ok((report, admission)) => {
             let mut counts = BTreeMap::new();
+            counts.insert("owner_exits".to_owned(), admission.exits.len());
             if let Some(inventory) = &report.command_inventory {
                 counts.insert("required_m0".into(), command_scope::REQUIRED.len());
                 counts.insert("active_required_m0".into(), inventory.active);
@@ -3335,7 +3357,13 @@ fn clone_scope_temp_repo(src_root: &Path, label: &str) -> Result<ScopeTempRepo, 
     let pid = std::process::id();
     let root = base.join(format!("fdcare-scope-test-{pid}-{seq}-{label}"));
     fs::create_dir_all(&root).map_err(|e| format!("create temp dir: {e}"))?;
+    let repo = ScopeTempRepo { root };
+    copy_scope_tree(src_root, repo.path())?;
+    Ok(repo)
+}
 
+/// Copy what the scope checks read.
+fn copy_scope_tree(src_root: &Path, root: &Path) -> Result<(), String> {
     for rel in [
         "Cargo.toml",
         "rust-toolchain.toml",
@@ -3352,20 +3380,18 @@ fn clone_scope_temp_repo(src_root: &Path, label: &str) -> Result<ScopeTempRepo, 
     ] {
         let src = src_root.join(rel);
         if src.is_file() {
-            copy_file_rel(src_root, &root, Path::new(rel))?;
+            copy_file_rel(src_root, root, Path::new(rel))?;
         }
     }
     if src_root.join(".github/CODEOWNERS").is_file() {
-        copy_file_rel(src_root, &root, Path::new(".github/CODEOWNERS"))?;
+        copy_file_rel(src_root, root, Path::new(".github/CODEOWNERS"))?;
     }
     copy_dir_tree(&src_root.join("xtask/src"), &root.join("xtask/src"))?;
     copy_dir_tree(
         &src_root.join("closures/ingest/src"),
         &root.join("closures/ingest/src"),
     )?;
-    copy_dir_tree(&src_root.join("crates"), &root.join("crates"))?;
-
-    Ok(ScopeTempRepo { root })
+    copy_dir_tree(&src_root.join("crates"), &root.join("crates"))
 }
 
 fn copy_file_rel(src_root: &Path, dst_root: &Path, rel: &Path) -> Result<(), String> {
@@ -3592,40 +3618,13 @@ mod tests {
         // at M1, `milestone = "M3"` verb at M1, and a 13th main crate at M1 all fail 524.
         let t_m1 = clone_scope_temp_repo(&repo, "neg-m1-suite").expect("clone");
         let m1_root = t_m1.path();
-        for extra in ["fdcare-acct", "fdcare-bridge"] {
-            let dir = m1_root.join("crates").join(extra);
-            fs::create_dir_all(dir.join("src")).expect("mkdir m1 crate");
-            fs::write(
-                dir.join("Cargo.toml"),
-                format!("[package]\nname = \"{extra}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
-            )
-            .expect("write Cargo.toml");
-            fs::write(dir.join("src/lib.rs"), "").expect("write lib.rs");
-        }
-        let root_toml_p = m1_root.join("Cargo.toml");
-        let root_toml = fs::read_to_string(&root_toml_p).expect("read root Cargo.toml");
-        fs::write(
-            &root_toml_p,
-            root_toml.replacen(
-                "    \"crates/fdcare-cli\",\n",
-                "    \"crates/fdcare-cli\",\n    \"crates/fdcare-acct\",\n    \"crates/fdcare-bridge\",\n",
-                1,
-            ),
-        )
-        .expect("write root Cargo.toml");
-
-        let allow_p = m1_root.join("registries/allowlist.toml");
-        let mut allow_text = fs::read_to_string(&allow_p).expect("read allowlist");
-        allow_text =
-            allow_text.replacen("active_milestone = \"M0\"", "active_milestone = \"M1\"", 1);
-        allow_text = allow_text.replacen("status = \"proposed\"", "status = \"active\"", 1);
-        allow_text.push_str(
-            "\n[[crate]]\nid = \"crate-fdcare-acct\"\nname = \"fdcare-acct\"\nclosure = \"main\"\npath = \"crates/fdcare-acct\"\nlayer = \"K\"\ncreated = \"M1\"\nstatus = \"active\"\nowner = \"§25\"\nmodules = []\n\n[[crate]]\nid = \"crate-fdcare-bridge\"\nname = \"fdcare-bridge\"\nclosure = \"main\"\npath = \"crates/fdcare-bridge\"\nlayer = \"E\"\ncreated = \"M1\"\nstatus = \"active\"\nowner = \"§29, §33\"\nmodules = []\n",
-        );
-        fs::write(&allow_p, allow_text).expect("write m1 allowlist");
+        transition::advance_to_m1(m1_root).expect("M1 layout");
         let m1_ok = check_allowlist_full(m1_root).expect("clean M1 workspace must pass");
         assert_eq!(m1_ok.active_milestone, Milestone::M1);
         assert_eq!(m1_ok.main_crates.len(), 12);
+        // Structure is not authority: no owner's record puts this M1 in force.
+        let errs = check_allowlist(m1_root).expect_err("an unratified M1 must fail 524");
+        assert!(errs.iter().all(|e| e.code == "FDCARE-REF-524" && e.exit_code == 8));
 
         // M1 + `crates/fdcare-demand` -> 524.
         fs::create_dir_all(m1_root.join("crates/fdcare-demand/src")).expect("mkdir demand");

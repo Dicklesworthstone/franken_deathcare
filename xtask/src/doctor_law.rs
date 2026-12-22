@@ -216,6 +216,11 @@ fn invoke_doctor(root: &Path, binary: &Path) -> Result<(i32, String, String), St
             root.join("doctor-law/snapshots"),
         )
         .env("SOURCE_DATE_EPOCH", (FIXTURE_EPOCH + 100).to_string())
+        .env(
+            "FDCARE_TRACE_LOG",
+            root.join("doctor-law/fdcare-trace.jsonl"),
+        )
+        .envs([crate::e2e::run::TRACE_KEY])
         .args(["doctor", "--component", "law_pack", "--json"])
         .output()
         .map_err(|error| error.to_string())?;

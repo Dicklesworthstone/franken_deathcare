@@ -25,13 +25,14 @@ const EPOCH: &str = "8640000";
 /// Every `fdcare` call appends its decision trace here (evidence for the e2e log).
 pub const TRACE_LOG: &str = "m0-reads/fdcare-trace.jsonl";
 
-const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|unknown-flag|cas-get|cas-verify|cas-unknown|cert-show|cert-not-certificate|replay-good|replay-tampered|anchor|rules-show|rules-coverage|rules-evaluate-08|rules-evaluate-09|rules-stale|rules-unknown-topic|rules-invalid-input|claim-show|claim-show-card|claim-show-as-of|claim-show-not-available|claim-show-outside-validity|claim-why|claim-why-absence|claim-trace|claim-absence|claim-absence-decayed|claim-absence-none|claim-forged|claim-unknown|units-show|time-show|head-after|audit> (reference-read phases: xtask::m0_reads_ref)\n";
+const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|head-cell|unknown-flag|cas-get|cas-verify|cas-get-certificate|cas-verify-certificate|cas-unknown|cert-show|cert-show-altered|cert-not-certificate|replay-good|replay-whole|replay-tampered|anchor|rules-show|rules-show-waiting|rules-coverage|rules-coverage-elsewhere|rules-evaluate-08|rules-evaluate-09|rules-stale|rules-unknown-topic|rules-invalid-input|claim-show|claim-show-card|claim-show-as-of|claim-show-not-available|claim-show-outside-validity|claim-why|claim-why-absence|claim-trace|claim-trace-leaf|claim-absence|claim-absence-decayed|claim-absence-none|claim-forged|claim-unknown|units-show|units-show-count|time-show|time-show-leaf|head-after|audit> (reference-read phases: xtask::m0_reads_ref)\n";
 
 /// Digests the `seed` phase stored, read back by later phases.
 struct Ids {
     body: String,
     good: String,
     tampered: String,
+    whole: String,
     law08: String,
     law09: String,
 }
@@ -54,6 +55,7 @@ fn read_ids(root: &Path) -> Result<Ids, String> {
         body: get("body")?,
         good: get("good")?,
         tampered: get("tampered")?,
+        whole: get("whole")?,
         law08: get("law08")?,
         law09: get("law09")?,
     })
@@ -130,19 +132,26 @@ fn fdcare_argv(phase: &str, ids: &Ids) -> Option<Vec<String>> {
     let argv: Vec<&str> = match phase {
         "head-baseline" | "head-after" => vec!["ledger", "head"],
         "verify" => vec!["ledger", "verify"],
+        "head-cell" => vec!["ledger", "head", "--cell", "CELL-TAPE"],
         "verify-cell" => vec!["ledger", "verify", "--cell", "CELL-TAPE"],
         "verify-unknown-cell" => vec!["ledger", "verify", "--cell", "CELL-TAPX"],
         "unknown-flag" => vec!["cas", "verify", &ids.body, "--wrld"],
         "cas-get" => vec!["cas", "get", &ids.body],
         "cas-verify" => vec!["cas", "verify", &ids.body],
+        "cas-get-certificate" => vec!["cas", "get", &ids.good],
+        "cas-verify-certificate" => vec!["cas", "verify", &ids.good],
         "cas-unknown" => vec!["cas", "get", &near],
         "cert-show" => vec!["cert", "show", &ids.good],
+        "cert-show-altered" => vec!["cert", "show", &ids.tampered],
         "cert-not-certificate" => vec!["cert", "show", &ids.body],
         "replay-good" => vec!["replay", &ids.good],
+        "replay-whole" => vec!["replay", &ids.whole],
         "replay-tampered" => vec!["replay", &ids.tampered],
         "anchor" => vec!["ledger", "anchor"],
         "rules-show" => vec!["rules", "show", "--jur", "US-TX", "--topic", "preneed-deposit", "--date", "2026-12-01"],
         "rules-coverage" => vec!["rules", "coverage", "--jur", "US-TX", "--as-of", "2026-12-01"],
+        "rules-show-waiting" => vec!["rules", "show", "--jur", "US-TX", "--topic", "waiting", "--date", "2026-12-01"],
+        "rules-coverage-elsewhere" => vec!["rules", "coverage", "--jur", "US-OK", "--as-of", "2026-12-01"],
         "rules-evaluate-08" => vec!["rules", "evaluate", "--edition", "US-TX-PRENEED-2026-SYNTH", "--inputs", &ids.law08],
         "rules-evaluate-09" => vec!["rules", "evaluate", "--edition", "US-TX-PRENEED-2026-SYNTH", "--inputs", &ids.law09],
         "rules-stale" => vec!["rules", "show", "--jur", "US-TX", "--topic", "preneed", "--date", "2027-01-01"],
@@ -194,6 +203,7 @@ fn invoke_with_selector(
         .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", root.join(TRACE_LOG))
+        .envs([crate::e2e::run::TRACE_KEY])
         .env("SOURCE_DATE_EPOCH", EPOCH);
     if !argv.iter().any(|arg| arg == "--json") {
         command.arg("--json");
@@ -275,6 +285,8 @@ pub fn execute_in_sandbox(
     let result = match phase.as_str() {
         "seed" => seed(&root, repo_root, &repo_root.join("registries")),
         "demand-navigation" => demand_navigation(&root.join("documented"), repo_root, fdcare_bin),
+        "source-missing" => source_missing(&root.join("documented"), fdcare_bin),
+        "source-rights" => source_rights(&root.join("documented"), fdcare_bin),
         "archive-resume" | "archive-skip" => {
             archive_page(&root.join("documented"), fdcare_bin, phase == "archive-skip")
         }
@@ -353,6 +365,60 @@ fn demand_navigation(
     }
     if actions.next().is_some() { return Err("extra vintage action".into()); }
     residence.ok_or_else(|| "missing residence result".into())
+}
+
+/// The documented partition holds no Statistics Canada capture, and the status read must say so.
+fn source_missing(root: &Path, fdcare_bin: Option<&Path>) -> Result<(i32, String, String), String> {
+    let binary = fdcare_bin.ok_or("source status requires FDCARE_BIN")?;
+    invoke(root, binary, &["data", "status", "--source", "statcan-13-10-0768"].map(str::to_owned))
+}
+
+/// Ask for the rights of the latest capture of each retained lane. Each answer must describe that
+/// capture: its identifier, its lane and the vintage the documents were filed under.
+fn source_rights(root: &Path, fdcare_bin: Option<&Path>) -> Result<(i32, String, String), String> {
+    use crate::e2e::{JsonValue, parse_json};
+
+    let binary = fdcare_bin.ok_or("source rights require FDCARE_BIN")?;
+    let read = |args: &[&str]| -> Result<JsonValue, String> {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let (exit, out, stderr) = invoke(root, binary, &args)?;
+        if exit != 0 {
+            return Err(format!("{args:?} left with {exit}: {out}{stderr}"));
+        }
+        parse_json(out.trim()).map_err(err)
+    };
+    let field = |value: &JsonValue, key: &str| {
+        value.as_object().and_then(|value| value.get(key)).and_then(JsonValue::as_str).map(str::to_owned)
+    };
+    let sources = |reply: &JsonValue| {
+        reply.as_object()?.get("data")?.as_object()?.get("sources").cloned()
+    };
+    let rows = |sources: &JsonValue, key: &str| -> Vec<JsonValue> {
+        sources.as_object().and_then(|sources| sources.get(key))
+            .and_then(JsonValue::as_array).map(<[JsonValue]>::to_vec).unwrap_or_default()
+    };
+    let status = sources(&read(&["data", "status", "--source", "cdc-wonder-1.02"])?)
+        .ok_or("the status names no sources")?;
+    let mut described = Vec::new();
+    for lane in rows(&status, "lanes") {
+        let (name, artifact) = field(&lane, "lane").zip(field(&lane, "latest_artifact"))
+            .ok_or("a retained lane names no artifact")?;
+        let shown = sources(&read(&["data", "rights", "show", "--artifact", &artifact])?)
+            .ok_or("the rights name no source")?;
+        let manifests = rows(&shown, "source_manifests");
+        let [manifest] = manifests.as_slice() else {
+            return Err("one artifact must have one source manifest".into());
+        };
+        if field(&shown, "artifact").as_deref() != Some(artifact.as_str())
+            || field(manifest, "entry_id").as_deref() != Some(artifact.as_str())
+            || field(manifest, "resolver_lane").as_deref() != Some(name.as_str())
+        {
+            return Err(format!("the rights of {artifact} describe another capture"));
+        }
+        described.push(format!("\"{name}\":\"{}\"",
+            field(manifest, "data_vintage").ok_or("a manifest has no vintage")?));
+    }
+    Ok((0, format!("{{\"ok\":true,\"latest\":{{{}}}}}\n", described.join(",")), String::new()))
 }
 
 // Follow the archive's own continuation. An edited position would skip the
@@ -490,6 +556,7 @@ mod tests {
             body: "0".repeat(64),
             good: "a".repeat(64),
             tampered: "b".repeat(64),
+            whole: "e".repeat(64),
             law08: "c".repeat(64),
             law09: "d".repeat(64),
         };
@@ -526,6 +593,11 @@ mod tests {
             let (code, _, stderr) = execute_in_sandbox(&[phase.into()], &dir, &dir, None);
             assert_eq!(code, 5);
             assert!(stderr.contains("archive paging requires FDCARE_BIN"));
+        }
+        for phase in ["source-missing", "source-rights"] {
+            let (code, _, stderr) = execute_in_sandbox(&[phase.into()], &dir, &dir, None);
+            assert_eq!(code, 5);
+            assert!(stderr.contains("FDCARE_BIN"), "{stderr}");
         }
     }
 

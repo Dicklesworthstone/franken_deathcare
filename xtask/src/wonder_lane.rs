@@ -33,10 +33,10 @@ use crate::e2e::{Expect, JsonValue, RefusalCode, Script, Step, parse_json};
 const DIR: &str = "wonder-lane";
 const COUNTIES: &[u8] = b"01001\n01003\n01005\n01007\n01009\n";
 const TERMS: &[u8] = b"Synthetic statistical-use terms for e2e:wonder-lane; not a live capture.";
-const HEADER: &str = "Notes\tCounty\tCounty Code\tMonth\tMonth Code\tDeaths\tPopulation\tCrude Rate\n";
-const QUERY: &str = "---\nQuery Parameters:\nGroup By: County; Month\nAll Causes\n";
+const TOTAL: &str = "\"Total\"\t\"Synthetic County\"\t\"01001\"\t\t\t12\t100,000\tUnreliable\n";
+const JANUARY: &str = "January 15, 2025";
 
-const USAGE: &str = "Usage: xtask wonder-lane-fixture <seed|read-residence|read-occurrence|refuse-255-small-cell|refuse-255-rate-leak|refuse-252-missing-vintage|refuse-260-terms-drift|refuse-258-pii|refuse-101-invalid-basis|snapshot-and-revisions>\n";
+const USAGE: &str = "Usage: xtask wonder-lane-fixture <seed|read-residence|read-occurrence|refuse-255-small-cell|refuse-255-rate-leak|refuse-252-missing-vintage|refuse-260-terms-drift|refuse-258-pii|refuse-101-invalid-basis|refuse-101-other-basis|snapshot-and-revisions>\n";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -44,6 +44,21 @@ fn err(e: impl std::fmt::Display) -> String {
 
 fn row(county: &str, deaths: &str, pop: &str, rate: &str) -> String {
     format!("\tSynthetic County\t{county}\tJanuary\t2025/01\t{deaths}\t{pop}\t{rate}\n")
+}
+
+/// An export laid out as the provisional database writes it. The headings and closing notes are the
+/// publisher's; every row between them is made up.
+fn export(basis: &str, rows: &str, as_of: &str) -> String {
+    format!(
+        "{}{rows}\"---\"\n\"Dataset: Provisional Mortality Statistics, 2018 through Last Week\"\n\"Query Parameters:\"\n\"Title: monthly pull of {as_of}\"\n\"Group By: {basis} County; Month\"\n\"Show Totals: True\"\n\"Show Zero Values: True\"\n\"Show Suppressed: True\"\n\"Calculate Rates Per: 100,000\"\n\"Rate Options: Default intercensal populations for years 2001-2009 (except Infant Age Groups)\"\n\"---\"\n\"Help: See http://wonder.cdc.gov/wonder/help/mcd-provisional.html for more information.\"\n\"---\"\n\"Query Date: {as_of} 6:43:49 AM\"\n\"---\"\nCaveats:\n\"1. Population and rates are labeled 'Not Applicable' when location of Death's Occurrence, Autopsy, Place of Death, Weekday or\"\n\"Month are grouped by or limited, due to lack of a valid population. More information:\"\n\"http://wonder.cdc.gov/wonder/help/mcd-provisional.html#NotApplicableRates.\"\n\"2. Deaths occurring through January 04, 2025 as of {as_of}.\"\n",
+        header(basis)
+    )
+}
+
+fn header(basis: &str) -> String {
+    format!(
+        "\"Notes\"\t\"{basis} County\"\t\"{basis} County Code\"\t\"Month\"\t\"Month Code\"\tDeaths\tPopulation\tCrude Rate\n"
+    )
 }
 
 fn meta_toml(basis: &str, data_vintage: &str, include_pop: bool) -> String {
@@ -107,46 +122,64 @@ fn seed_fixtures(dir: &Path, repo_root: &Path) -> Result<(i32, String, String), 
         row("01007", "0", "100,000", "0.0"),
         row("01009", "Missing", "Not Applicable", "Not Applicable"),
     ];
-    let res_v1 = format!("{HEADER}{}{QUERY}", rows_v1.concat());
-    let res_v1_perm = format!(
-        "{HEADER}{}{}{}{}{QUERY}",
-        rows_v1[3], rows_v1[1], rows_v1[2], rows_v1[0]
+    // The database sums each county's months in a `Total` line, which is no month of the county.
+    let table_v1 = format!("{}{TOTAL}{}", rows_v1[0], rows_v1[1..].concat());
+    let res_v1 = export("Residence", &table_v1, JANUARY);
+    let res_v1_perm = export(
+        "Residence",
+        &format!("{}{}{}{TOTAL}{}", rows_v1[3], rows_v1[1], rows_v1[2], rows_v1[0]),
+        JANUARY,
     );
     fs::write(dir.join("res_v1.tsv"), &res_v1).map_err(err)?;
     fs::write(dir.join("res_v1_perm.tsv"), &res_v1_perm).map_err(err)?;
 
     // v2 residence: 01001 revised 12->11 (ObservedDelta -1), 01003 Suppressed->10 (ProtectedOrMissing),
     // 01005 newly published Observed(0), 01007 omitted (NoLongerPublished), 01009 Missing->14 (ProtectedOrMissing).
-    let res_v2 = format!(
-        "{HEADER}{}{}{}{}{QUERY}",
-        row("01001", "11", "100,000", "Unreliable"),
-        row("01003", "10", "100,000", "Unreliable"),
-        row("01005", "0", "100,000", "0.0"),
-        row("01009", "14", "100,000", "Unreliable"),
+    // The file's own title and dates change with every pull; the query does not.
+    let res_v2 = export(
+        "Residence",
+        &[
+            row("01001", "11", "100,000", "Unreliable"),
+            row("01003", "10", "100,000", "Unreliable"),
+            row("01005", "0", "100,000", "0.0"),
+            row("01009", "14", "100,000", "Unreliable"),
+        ]
+        .concat(),
+        "February 15, 2025",
     );
     fs::write(dir.join("res_v2.tsv"), &res_v2).map_err(err)?;
 
-    // Occurrence lane uses the same TSV structure under basis="occurrence".
-    fs::write(dir.join("occ_v1.tsv"), &res_v1).map_err(err)?;
+    // The same rows by place of death: a file of its own, headed so.
+    fs::write(
+        dir.join("occ_v1.tsv"),
+        export("Occurrence", &table_v1, JANUARY),
+    )
+    .map_err(err)?;
 
     // Planted refusal inputs.
     fs::write(
         dir.join("bad_small_cell.tsv"),
-        format!("{HEADER}{}{QUERY}", row("01001", "5", "100,000", "Unreliable")),
+        export(
+            "Residence",
+            &row("01001", "5", "100,000", "Unreliable"),
+            JANUARY,
+        ),
     )
     .map_err(err)?;
     fs::write(
         dir.join("bad_rate_leak.tsv"),
-        format!(
-            "{HEADER}{}{QUERY}",
-            row("01001", "Suppressed", "100,000", "7")
+        export(
+            "Residence",
+            &row("01001", "Suppressed", "100,000", "7"),
+            JANUARY,
         ),
     )
     .map_err(err)?;
     fs::write(
         dir.join("bad_pii.tsv"),
         format!(
-            "{HEADER}{}---\nNotes: contact 123-45-6789\n",
+            "{}{}---\nNotes: contact 123-45-6789\n",
+            header("Residence"),
             row("01001", "12", "100,000", "Unreliable")
         ),
     )
@@ -172,7 +205,7 @@ fn validate_ingest_bin(bin: &Path) -> Result<std::path::PathBuf, String> {
     Ok(resolved)
 }
 
-fn invoke_ingest(bin: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
+pub(crate) fn invoke_ingest(bin: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
     let resolved = validate_ingest_bin(bin)?;
     let out = Command::new(&resolved)
         .env_clear()
@@ -217,7 +250,7 @@ fn run_wonder_read(
     )
 }
 
-fn json_str<'a>(v: &'a JsonValue, key: &str) -> Option<&'a str> {
+pub(crate) fn json_str<'a>(v: &'a JsonValue, key: &str) -> Option<&'a str> {
     v.as_object().and_then(|o| o.get(key)).and_then(JsonValue::as_str)
 }
 
@@ -329,7 +362,7 @@ fn run_read_occurrence(bin: &Path, dir: &Path) -> Result<(i32, String, String), 
     Ok((if ok { 0 } else { 8 }, out, String::new()))
 }
 
-fn capture_snapshot(
+pub(crate) fn capture_snapshot(
     bin: &Path,
     dir: &Path,
     config: &str,
@@ -551,6 +584,9 @@ pub fn execute_in_sandbox(
         "refuse-101-invalid-basis" => {
             run_wonder_read(&bin, &dir, "meta_bad_basis.toml", "res_v1.tsv", "terms.txt")
         }
+        "refuse-101-other-basis" => {
+            run_wonder_read(&bin, &dir, "meta_occ_v1.toml", "res_v1.tsv", "terms.txt")
+        }
         "snapshot-and-revisions" => run_snapshot_and_revisions(&bin, &dir),
         other => {
             return (
@@ -675,6 +711,14 @@ pub fn e2e_script() -> Script {
             step(
                 "wonder-lane-refuse-101-invalid-basis",
                 "refuse-101-invalid-basis",
+                expect_paths(
+                    Expect::ok().with_exit(3).with_refusal(RefusalCode::from_u16(101)),
+                    &[("/refusal_code", s("FDCARE-REF-101"))],
+                ),
+            ),
+            step(
+                "wonder-lane-refuse-101-other-basis",
+                "refuse-101-other-basis",
                 expect_paths(
                     Expect::ok().with_exit(3).with_refusal(RefusalCode::from_u16(101)),
                     &[("/refusal_code", s("FDCARE-REF-101"))],

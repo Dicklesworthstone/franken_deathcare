@@ -142,6 +142,8 @@ pub struct RunOutcome {
     /// golden verification passes; nonzero otherwise).
     pub effective_exit_code: i32,
     pub golden_verified: bool,
+    /// For each step, what `fdcare` added to its trace files in the sandbox. Not part of the log.
+    pub traces: Vec<Vec<String>>,
     /// Diagnostic failure message (always cites `log_path` when `raw_exit_code != 0` or
     /// `effective_exit_code != 0`).
     pub failure_message: Option<String>,
@@ -175,6 +177,38 @@ pub fn run_named(
 ) -> Result<RunOutcome, HarnessError> {
     let script = find_script(name)?;
     run_script(repo_root, &script, opts)
+}
+
+/// Has `fdcare` add digests of what it was asked and answered to its trace. Scenarios are synthetic
+/// throughout, so this key hides nothing; an operator's log has no digests unless they set their own.
+pub(crate) const TRACE_KEY: (&str, &str) = ("FDCARE_TRACE_KEY", "sim-harness");
+
+/// What was added since the last call to the `fdcare-trace.jsonl` files under `dir`, wherever a
+/// fixture put them. A trace that cannot be read adds nothing, so what ran in it goes unproven.
+fn new_trace_lines(dir: &Path, read: &mut BTreeMap<PathBuf, usize>) -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return out;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            out.extend(new_trace_lines(&path, read));
+        } else if kind.is_file()
+            && entry.file_name() == "fdcare-trace.jsonl"
+            && let Ok(text) = fs::read_to_string(&path)
+        {
+            let lines: Vec<&str> = text.lines().collect();
+            let before = read.insert(path, lines.len()).unwrap_or(0);
+            out.extend(lines.iter().skip(before).map(|line| (*line).to_owned()));
+        }
+    }
+    out
 }
 
 /// Run every registered e2e script and write `target/test-logs/INDEX.jsonl`.
@@ -333,7 +367,10 @@ pub fn run_script(
     let needs_ingest = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("fdcare-ingest")
             || (s.argv.first().map(String::as_str) == Some("xtask")
-                && s.argv.get(1).map(String::as_str) == Some("tape-faults"))
+                && matches!(
+                    s.argv.get(1).map(String::as_str),
+                    Some("tape-faults" | "sci-fixture")
+                ))
     });
     let ingest_bin = if needs_ingest {
         // Fail closed, as for fdcare: never run a binary that could not be (re)built from this tree.
@@ -369,6 +406,12 @@ pub fn run_script(
                             | "world-binding-fixture"
                             | "forecast-register-fixture"
                             | "statcan-stale-fixture"
+                            | "atlas-fixture"
+                            | "demand-fixture"
+                            | "cli-reads-fixture"
+                            | "linked-reads-fixture"
+                            | "wp09-fixture"
+                            | "m0-verb-behavior"
                     )
                 ))
     });
@@ -398,10 +441,17 @@ pub fn run_script(
         ingest_bin: ingest_bin.as_deref(),
     };
     let mut step_records = Vec::with_capacity(script.steps.len());
+    let mut traces = Vec::with_capacity(script.steps.len());
+    let mut read = BTreeMap::new();
+    let mut reasons = String::new();
 
     for (idx, step) in script.steps.iter().enumerate() {
-        let rec = execute_single_step(&ctx, idx, step)?;
+        let (rec, reason) = execute_single_step(&ctx, idx, step)?;
+        if rec.result == StepResult::Fail {
+            reasons.push_str(&format!("\n  {}: {reason}", rec.step));
+        }
         step_records.push(rec);
+        traces.push(new_trace_lines(&sandbox.public_dir, &mut read));
     }
 
     let passed = step_records
@@ -493,10 +543,10 @@ pub fn run_script(
     };
 
     let failure_message = if let Some(gerr) = golden_err {
-        Some(format!("{test_id} FAILED ({gerr}; log: {log_path})"))
+        Some(format!("{test_id} FAILED ({gerr}; log: {log_path}){reasons}"))
     } else if failed != script.expected_failed_steps {
         Some(format!(
-            "{test_id} FAILED ({failed}/{} steps failed, expected {}; log: {log_path})",
+            "{test_id} FAILED ({failed}/{} steps failed, expected {}; log: {log_path}){reasons}",
             step_records.len(),
             script.expected_failed_steps
         ))
@@ -519,6 +569,7 @@ pub fn run_script(
         raw_exit_code,
         effective_exit_code,
         golden_verified,
+        traces,
         failure_message,
     })
 }
@@ -544,11 +595,31 @@ struct ResolvedBins<'a> {
     ingest: Option<&'a Path>,
 }
 
+/// Why a step failed, for whoever ran it: the first assertion it missed and the end of its stderr.
+/// The log holds only digests of what a step printed.
+fn why_failed(assertions: &[AssertionResult], stderr: &str) -> String {
+    const MOST_CHARS: usize = 2_000;
+    let missed = assertions.iter().find(|a| !a.ok).map_or_else(String::new, |a| {
+        format!(
+            "expected {}, observed {}",
+            a.expect.to_canonical_json(),
+            a.observed.to_canonical_json()
+        )
+    });
+    let said = stderr.trim();
+    if said.is_empty() {
+        return missed;
+    }
+    let start = said.char_indices().rev().nth(MOST_CHARS - 1).map_or(0, |(at, _)| at);
+    format!("{missed}; it said: {}", &said[start..])
+}
+
+/// The record of one step, and the reason if it failed.
 fn execute_single_step(
     ctx: &StepContext<'_>,
     step_index: usize,
     step: &crate::e2e::script::Step,
-) -> Result<StepRecord, HarnessError> {
+) -> Result<(StepRecord, String), HarnessError> {
     let repo_root = ctx.repo_root;
     let log_dir = ctx.log_dir;
     let sandbox = ctx.sandbox;
@@ -599,7 +670,8 @@ fn execute_single_step(
             ]),
             ok: false,
         }];
-        return Ok(StepRecord {
+        let reason = why_failed(&assertions, "");
+        let record = StepRecord {
             schema_version: E2E_LOG_SCHEMA_VERSION,
             ts,
             step_index,
@@ -616,7 +688,8 @@ fn execute_single_step(
             evidence_paths: Vec::new(),
             assertions,
             result: StepResult::Fail,
-        });
+        };
+        return Ok((record, reason));
     }
 
     // 2. Spawn command inside network-denied & sealed-truth-isolated sandbox.
@@ -655,7 +728,7 @@ fn execute_single_step(
     let parsed_json = parse_json(stdout_str.trim()).ok();
 
     let (mut refusal_code, mut refusal_fix) =
-        extract_refusal_metadata(parsed_json.as_ref(), &stderr_str, exec_out.exit_code);
+        extract_refusal_metadata(&stdout_str, &stderr_str, exec_out.exit_code);
 
     let mut assertions = Vec::new();
 
@@ -733,7 +806,8 @@ fn execute_single_step(
     }
 
     // Check inline outputs for personal data (INV-P10).
-    if contains_pii_text(&stdout_str) || contains_pii_text(&stderr_str) {
+    let personal = contains_pii_text(&stdout_str) || contains_pii_text(&stderr_str);
+    if personal {
         refusal_code = Some("FDCARE-REF-212".to_owned());
         refusal_fix = Some(
             "replace the value with a synthetic id; personal data never enter a fixture".to_owned(),
@@ -858,8 +932,11 @@ fn execute_single_step(
     } else {
         StepResult::Fail
     };
+    // Sealed or personal text is not repeated.
+    let said: &str = if canary_leaked || personal { "" } else { &stderr_str };
+    let reason = why_failed(&assertions, said);
 
-    Ok(StepRecord {
+    let record = StepRecord {
         schema_version: E2E_LOG_SCHEMA_VERSION,
         ts,
         step_index,
@@ -876,7 +953,8 @@ fn execute_single_step(
         evidence_paths,
         assertions,
         result,
-    })
+    };
+    Ok((record, reason))
 }
 
 fn spill_value_if_large(
@@ -906,46 +984,30 @@ fn compute_envelope_digest(exit_code: i32, stdout: &[u8], stderr: &[u8]) -> Dige
 }
 
 fn extract_refusal_metadata(
-    parsed_json: Option<&JsonValue>,
+    stdout_str: &str,
     stderr_str: &str,
     exit_code: i32,
 ) -> (Option<String>, Option<String>) {
-    if let Some(JsonValue::Object(map)) = parsed_json {
-        let code = map
-            .get("refusal_code")
-            .and_then(JsonValue::as_str)
-            .map(ToOwned::to_owned)
-            .or_else(|| {
-                map.get("refusal")
-                    .and_then(JsonValue::as_object)
-                    .and_then(|r| r.get("code"))
-                    .and_then(JsonValue::as_str)
-                    .map(ToOwned::to_owned)
-            });
-        let fix = map
-            .get("refusal_fix")
-            .and_then(JsonValue::as_str)
-            .map(ToOwned::to_owned)
-            .or_else(|| {
-                map.get("fix")
-                    .and_then(JsonValue::as_str)
-                    .map(ToOwned::to_owned)
-            })
-            .or_else(|| {
-                map.get("refusal")
-                    .and_then(JsonValue::as_object)
-                    .and_then(|r| r.get("fix").or_else(|| r.get("fix_hint")))
-                    .and_then(JsonValue::as_str)
-                    .map(ToOwned::to_owned)
-            });
-        if code.is_some() {
-            return (code, fix);
-        }
+    let refusal = |raw: &str| {
+        parse_json(raw.trim())
+            .ok()
+            .as_ref()
+            .and_then(structured_refusal)
+    };
+    if let Some((code, fix)) = refusal(stdout_str) {
+        return (Some(code), fix);
     }
-
-    if exit_code != 0
-        && let Some(pos) = stderr_str.find("FDCARE-REF-")
+    if exit_code == 0 {
+        return (None, None);
+    }
+    // `fdcare-ingest` answers on stdout and refuses, in the same JSON, on stderr. Beside an answer
+    // only the code is read, so the step fails for want of a fix.
+    if stdout_str.trim().is_empty()
+        && let Some((code, fix)) = refusal(stderr_str)
     {
+        return (Some(code), fix);
+    }
+    if let Some(pos) = stderr_str.find("FDCARE-REF-") {
         let tail = &stderr_str[pos..];
         let end = tail
             .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
@@ -959,6 +1021,21 @@ fn extract_refusal_metadata(
     }
 
     (None, None)
+}
+
+/// The refusal code and fix of a JSON envelope, flat or nested under `refusal`.
+fn structured_refusal(value: &JsonValue) -> Option<(String, Option<String>)> {
+    let map = value.as_object()?;
+    let nested = map.get("refusal").and_then(JsonValue::as_object);
+    let text = |field: Option<&JsonValue>| field.and_then(JsonValue::as_str).map(ToOwned::to_owned);
+    let code = text(map.get("refusal_code"))
+        .or_else(|| text(nested.and_then(|refusal| refusal.get("code"))))?;
+    let fix = text(map.get("refusal_fix"))
+        .or_else(|| text(map.get("fix")))
+        .or_else(|| {
+            text(nested.and_then(|refusal| refusal.get("fix").or_else(|| refusal.get("fix_hint"))))
+        });
+    Some((code, fix))
 }
 
 fn make_obj(pairs: &[(&str, JsonValue)]) -> JsonValue {
@@ -1470,7 +1547,12 @@ fn spawn_os_process(
         // Direct CLI steps share the existing deterministic fixture date, including probes
         // that read the clock. Operator/ingest binaries and drivers retain their own clocks.
         cmd.env_remove("FDCARE_WORLD_ID")
-            .env("SOURCE_DATE_EPOCH", "1795996800");
+            .env("SOURCE_DATE_EPOCH", "1795996800")
+            .env(
+                "FDCARE_TRACE_LOG",
+                sandbox.public_dir.join("fdcare-trace.jsonl"),
+            )
+            .envs([TRACE_KEY]);
     }
     if let Some(lab_path) = bins.lab {
         cmd.env("FDCARE_LAB_BIN", lab_path);
@@ -1690,6 +1772,32 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "atlas-fixture" | "demand-fixture" | "cli-reads-fixture" | "linked-reads-fixture"
+        | "wp09-fixture" => {
+            let run = match args[0].as_str() {
+                "atlas-fixture" => crate::atlas::execute_in_sandbox,
+                "demand-fixture" => crate::demand::execute_in_sandbox,
+                "linked-reads-fixture" => crate::linked_reads::execute_in_sandbox,
+                "wp09-fixture" => crate::wp09::execute_in_sandbox,
+                _ => crate::cli_reads::execute_in_sandbox,
+            };
+            let (exit_code, stdout, stderr) =
+                run(&args[1..], &sandbox.public_dir, repo_root, fdcare_bin);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "sci-fixture" => {
+            let (exit_code, stdout, stderr) =
+                crate::sci::execute_in_sandbox(&args[1..], &sandbox.public_dir, repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "statcan-stale-fixture" => {
             let (exit_code, stdout, stderr) = crate::statcan_stale::execute_in_sandbox(
                 &args[1..],
@@ -1703,12 +1811,15 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
-        "wonder-lane-fixture" => {
-            let (exit_code, stdout, stderr) = crate::wonder_lane::execute_in_sandbox(
-                &args[1..],
-                &sandbox.public_dir,
-                repo_root,
-            );
+        "wonder-lane-fixture" | "cdc-editions-fixture" | "crossings-fixture"
+        | "admission-fixture" => {
+            let run = match args[0].as_str() {
+                "wonder-lane-fixture" => crate::wonder_lane::execute_in_sandbox,
+                "cdc-editions-fixture" => crate::cdc_editions::execute_in_sandbox,
+                "crossings-fixture" => crate::crossings::bench::execute_in_sandbox,
+                _ => crate::scope::transition::execute_in_sandbox,
+            };
+            let (exit_code, stdout, stderr) = run(&args[1..], &sandbox.public_dir, repo_root);
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),
@@ -1909,6 +2020,15 @@ fn run_xtask_inproc_fallback(
         "check-airlock" => {
             let (exit_code, stdout, stderr) =
                 crate::airlock::execute_check_airlock_subcommand(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
+        "check-trust-base" | "check-profile" => {
+            let (exit_code, stdout, stderr) =
+                crate::trust_base::execute_subcommand(&args[0], &args[1..], repo_root);
             ExecOutput {
                 exit_code,
                 stdout: stdout.into_bytes(),
@@ -2499,4 +2619,64 @@ fn public_dir_contains_token(public_dir: &Path, token: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod reasons {
+    use super::*;
+
+    #[test]
+    fn a_failed_step_names_what_it_missed_and_keeps_the_end_of_what_it_said() {
+        let assertion = |code: i128, ok| AssertionResult {
+            expect: JsonValue::Int(0),
+            observed: JsonValue::Int(code),
+            ok,
+        };
+        let missed = [assertion(0, true), assertion(8, false), assertion(9, false)];
+        assert_eq!(why_failed(&missed, " \n"), "expected 0, observed 8");
+        assert_eq!(
+            why_failed(&missed, "row 3 is lost\n"),
+            "expected 0, observed 8; it said: row 3 is lost"
+        );
+        // A long text keeps its last characters whole, whatever their width.
+        let long = why_failed(&missed, &format!("start{}", "é".repeat(2_000)));
+        assert!(long.ends_with('é') && !long.contains("start"));
+        assert_eq!(long.matches('é').count(), 2_000);
+    }
+}
+
+#[cfg(test)]
+mod refusal_metadata {
+    use super::*;
+
+    const REFUSAL: &str = r#"{"ok":false,"refusal_code":"FDCARE-REF-144","refusal_fix":"retain the filing again"}"#;
+
+    #[test]
+    fn a_json_refusal_is_read_from_either_stream() {
+        let expected = (
+            Some("FDCARE-REF-144".to_owned()),
+            Some("retain the filing again".to_owned()),
+        );
+        assert_eq!(extract_refusal_metadata(REFUSAL, "", 3), expected);
+        assert_eq!(extract_refusal_metadata("", &format!("{REFUSAL}\n"), 3), expected);
+        let nested = r#"{"refusal":{"code":"FDCARE-REF-144","fix_hint":"retain the filing again"}}"#;
+        assert_eq!(extract_refusal_metadata("", nested, 3), expected);
+    }
+
+    #[test]
+    fn a_refusal_without_a_fix_still_has_none() {
+        let code = Some("FDCARE-REF-144".to_owned());
+        for stderr in [
+            r#"{"ok":false,"refusal_code":"FDCARE-REF-144"}"#,
+            "FDCARE-REF-144: the balance does not foot",
+        ] {
+            assert_eq!(extract_refusal_metadata("", stderr, 3), (code.clone(), None));
+        }
+        // A run that succeeded has not refused, whatever it logged.
+        assert_eq!(extract_refusal_metadata("", REFUSAL, 0), (None, None));
+        // A run that answered and then refused contradicts itself, so its fix does not count.
+        for answer in ["{\"ok\":true}", "partial output"] {
+            assert_eq!(extract_refusal_metadata(answer, REFUSAL, 3), (code.clone(), None));
+        }
+    }
 }

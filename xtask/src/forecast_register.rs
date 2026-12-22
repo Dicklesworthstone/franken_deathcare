@@ -34,7 +34,7 @@ const FRESH_EPOCH: Option<&str> = Some("8640000");
 /// Stale clock (`T0 + 10_000_000s` ≈ 115.7 days, past 45-day max age).
 const STALE_EPOCH: Option<&str> = Some("18600000");
 
-const USAGE: &str = "Usage: xtask forecast-register-fixture <seed|hist-retry-1|hist-retry-2|late-221|no-baseline-222|low-mass-228|live-idempotent|pooled-score-226|score-fresh|tape-show-live|tape-status-stale|score-stale-234|key-show-and-audit>\n";
+const USAGE: &str = "Usage: xtask forecast-register-fixture <seed|hist-retry-1|hist-retry-2|late-221|no-baseline-222|low-mass-228|live-idempotent|pooled-score-226|score-fresh|tape-show-live|tape-status-stale|score-stale-234|resolve-refused-318|queue-filters|lanes|key-show-and-audit>\n";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -87,6 +87,7 @@ fn invoke_fdcare(
         .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", dir.join("fdcare-trace.jsonl"))
+        .envs([crate::e2e::run::TRACE_KEY])
         .envs(epoch.map(|value| ("SOURCE_DATE_EPOCH", value)))
         .output()
         .map_err(err)?;
@@ -301,6 +302,8 @@ fn run_live_idempotent(
         .parse::<i64>()
         .map_err(err)?;
     let due_count = check_due_handoff(root, fdcare_bin, &ledger, [baseline_id, id], cutoff)?;
+    let after = (cutoff / 1_000_000 + 1).to_string();
+    fs::write(root.join(DIR).join("after-cutoff.txt"), after).map_err(err)?;
     let ok =
         byte_identical && same_id && same_digest && eligible && ledger_count == 3 && due_count == 2;
     let summary = format!(
@@ -462,6 +465,14 @@ fn run_key_show_and_audit(root: &Path, fdcare_bin: &Path) -> Result<(i32, String
         .and_then(JsonValue::as_str)
         .unwrap_or("");
 
+    let (c_tpk, o_tpk, e_tpk) =
+        invoke_fdcare(root, fdcare_bin, &["key", "show", "TPK-0001"], FRESH_EPOCH)?;
+    if c_tpk != 0 || !o_tpk.contains("\"key_space\":\"TenantPartyKey\"") {
+        return Err(format!(
+            "key show TPK-0001 answered ({c_tpk}): {o_tpk} {e_tpk}"
+        ));
+    }
+
     let sealed_wdk_id = "WDK-SEALER-PROBE-999";
     let (c_wdk, o_wdk, e_wdk) =
         invoke_fdcare(root, fdcare_bin, &["key", "show", sealed_wdk_id], FRESH_EPOCH)?;
@@ -486,6 +497,76 @@ fn run_key_show_and_audit(root: &Path, fdcare_bin: &Path) -> Result<(i32, String
         && tape_unchanged;
     let out = format!(
         "{{\"ok\":{ok},\"phase\":\"key-show-and-audit\",\"tdk_kind\":\"{tdk_kind}\",\"wdk_exit\":{c_wdk},\"wdk_code\":\"{wdk_code}\",\"zero_echo\":{zero_echo},\"tape_unchanged\":{tape_unchanged}}}\n"
+    );
+    Ok((if ok { 0 } else { 8 }, out, String::new()))
+}
+
+/// The seed has two authors on one lane, with one resolved baseline, one open baseline and one open
+/// forecast. Each filter must keep exactly its own rows of the unfiltered queue.
+fn run_queue_filters(root: &Path, fdcare_bin: &Path) -> Result<(i32, String, String), String> {
+    let verify = VerifyOptions {
+        require_certificate: true,
+        ..VerifyOptions::default()
+    };
+    let read = |args: &[&str], epoch: Option<&str>| {
+        let (exit, out, stderr) = invoke_fdcare(root, fdcare_bin, args, epoch)?;
+        if exit != 0 {
+            return Err(format!("{args:?} left with {exit}: {out} {stderr}"));
+        }
+        Envelope::decode_and_verify(out.trim(), &verify).map_err(err)
+    };
+    // Registration IDs and author kinds, in the order of the reply.
+    let rows = |page: &Envelope| -> Result<Vec<(String, String)>, String> {
+        page.data()
+            .get("registrations")
+            .and_then(Field::as_array)
+            .ok_or("missing registrations")?
+            .iter()
+            .map(|row| {
+                let field = |key: &str| {
+                    row.as_object()
+                        .and_then(|row| row.get(key))
+                        .and_then(Field::as_str)
+                        .map(str::to_owned)
+                };
+                field("forecast_id")
+                    .zip(field("author_kind"))
+                    .ok_or_else(|| "incomplete registration".to_owned())
+            })
+            .collect()
+    };
+    let of = |all: &[(String, String)], kind: &str| -> Vec<(String, String)> {
+        all.iter().filter(|row| row.1 == kind).cloned().collect()
+    };
+    let (baseline, agent) = ("baseline:seasonal-naive", "agent:sim-forecaster");
+
+    let all = rows(&read(&["forecast", "ledger"], None)?)?;
+    let baselines = rows(&read(&["forecast", "ledger", "--author", baseline], None)?)?;
+    let agents = rows(&read(&["forecast", "ledger", "--author", agent], None)?)?;
+
+    // Past the shared cutoff both open slots are due and the resolved one is not.
+    let epoch = fs::read_to_string(root.join(DIR).join("after-cutoff.txt")).map_err(err)?;
+    let due = rows(&read(&["forecast", "due"], Some(&epoch))?)?;
+    let due_agent = rows(&read(
+        &["forecast", "due", "--author", agent],
+        Some(&epoch),
+    )?)?;
+
+    let ok = all.len() == 3
+        && baselines.len() == 2
+        && agents.len() == 1
+        && baselines == of(&all, "baseline")
+        && agents == of(&all, "agent")
+        && due.len() == 2
+        && due_agent == agents
+        && due.iter().all(|row| all.contains(row));
+    let out = format!(
+        "{{\"ok\":{ok},\"phase\":\"queue-filters\",\"ledger\":{},\"by_baseline\":{},\"by_agent\":{},\"due\":{},\"due_by_agent\":{}}}\n",
+        all.len(),
+        baselines.len(),
+        agents.len(),
+        due.len(),
+        due_agent.len()
     );
     Ok((if ok { 0 } else { 8 }, out, String::new()))
 }
@@ -625,6 +706,17 @@ pub fn execute_in_sandbox(
             &["forecast", "score", fx.resolved_forecast_id.as_str()],
             STALE_EPOCH,
         ),
+        // Only the operator can provision what this command reads, so whoever runs the harness is
+        // refused: root and other platforms at once, an ordinary Linux user for owning the store.
+        "resolve-refused-318" => invoke_fdcare(
+            sandbox_root,
+            bin,
+            &["forecast", "resolve", fx.resolved_forecast_id.as_str()],
+            None,
+        ),
+        "queue-filters" => run_queue_filters(sandbox_root, bin),
+        // `e2e:statcan-stale` asks the same of its own world, which has another lane.
+        "lanes" => invoke_fdcare(sandbox_root, bin, &["forecast", "lanes", "--world", WORLD], None),
         "key-show-and-audit" => run_key_show_and_audit(sandbox_root, bin),
         other => {
             return (
@@ -760,6 +852,14 @@ pub fn e2e_script() -> Script {
                 ),
             ),
             step(
+                "forecast-register-resolve-refused-318",
+                "resolve-refused-318",
+                expect_paths(
+                    Expect::ok().with_exit(7).with_refusal(RefusalCode::from_u16(318)),
+                    &[("/verb", s("forecast resolve")), ("/refusal/code", s("FDCARE-REF-318"))],
+                ),
+            ),
+            step(
                 "forecast-register-live-idempotent",
                 "live-idempotent",
                 expect_paths(
@@ -772,6 +872,35 @@ pub fn e2e_script() -> Script {
                         ("/score_exit", JsonValue::Int(4)),
                         ("/ledger_entries", JsonValue::Int(3)),
                         ("/triage_due_count", JsonValue::Int(2)),
+                    ],
+                ),
+            ),
+            step(
+                "forecast-register-queue-filters",
+                "queue-filters",
+                expect_paths(
+                    Expect::ok(),
+                    &[
+                        ("/ok", t.clone()),
+                        ("/ledger", JsonValue::Int(3)),
+                        ("/by_baseline", JsonValue::Int(2)),
+                        ("/by_agent", JsonValue::Int(1)),
+                        ("/due", JsonValue::Int(2)),
+                        ("/due_by_agent", JsonValue::Int(1)),
+                    ],
+                ),
+            ),
+            step(
+                "forecast-register-lanes",
+                "lanes",
+                expect_paths(
+                    Expect::ok().with_exit(4),
+                    &[
+                        ("/verb", s("forecast lanes")),
+                        ("/data/lanes/0/lane", s("wonder-provisional-residence")),
+                        ("/data/lanes/0/registration_count", s("3")),
+                        ("/data/lanes/0/unresolved_count", s("2")),
+                        ("/data/lanes/0/source_state", s("Stale")),
                     ],
                 ),
             ),

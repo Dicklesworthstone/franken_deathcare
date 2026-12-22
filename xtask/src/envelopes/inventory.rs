@@ -18,13 +18,16 @@ use std::path::Path;
 // Reviewed M0 dispatch identities, independent of load_verbs and the golden
 // directory. Change only alongside review of an active command transition.
 pub(crate) const REVIEWED_ACTIVE_M0: &[&str] = &[
+    "ask list",
     "atlas gaps",
     "atlas node show",
+    "atlas rules list",
     "atlas search",
     "calendar show",
     "capabilities",
     "cas get",
     "cas verify",
+    "case board",
     "case show",
     "cert show",
     "claim absence",
@@ -258,12 +261,13 @@ fn check_fix(env: &Envelope, catalog: &RefusalCatalog) -> Result<(), Error> {
             RaiseContext::new(&r.what, r.where_.clone(), r.basis.clone()),
         )
         .map_err(|e| Error::contract_violation("refusal", e.to_string()))?;
-    // The data readers redirect a missing source or digest mismatch to
-    // 'why <code>' without turning a planned command into a live fix.
+    // The data and register readers redirect a missing source or digest mismatch to
+    // 'why <code>': 'ledger verify' checks a cell, not what they read, and a planned
+    // command is no live fix.
     let redirected = matches!(r.code.as_u16(), 235 | 250)
         && matches!(
             env.verb().split(' ').next(),
-            Some("atlas" | "data" | "demand")
+            Some("ask" | "atlas" | "data" | "demand")
         );
     let mut projected = EnvelopeRefusal::from_core_refusal(&expected);
     if redirected {
@@ -545,7 +549,7 @@ mod tests {
     fn active_bijection_rejects_unsafe_duplicate_and_substituted_names() -> Result<(), Error> {
         let names = REVIEWED_ACTIVE_M0.iter().copied();
         let good = active_files(names.clone().rev())?;
-        assert_eq!(good.len(), 57);
+        assert_eq!(good.len(), 60);
         for &name in REVIEWED_ACTIVE_M0 {
             assert_eq!(good.get(&verb_golden_filename(name)), Some(&name));
             let missing = names.clone().filter(|&candidate| candidate != name);

@@ -2010,11 +2010,13 @@ pub fn scope_status_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/data/scope/max_main_crates", JsonValue::str("12")))
         .and_then(|e| e.with_json_path("/data/scope/within_ceiling", JsonValue::Bool(true)))
         .expect("scope-status expectation");
-    let contract = Expect::ok()
-        .with_json_path("/verb", JsonValue::str("crate contract"))
-        .and_then(|e| e.with_json_path("/data/contract/crate", JsonValue::str("fdcare-cli")))
-        .and_then(|e| e.with_json_path("/data/contract/headings", JsonValue::str("9")))
-        .expect("crate-contract expectation");
+    let contract = |name: &str| {
+        Expect::ok()
+            .with_json_path("/verb", JsonValue::str("crate contract"))
+            .and_then(|e| e.with_json_path("/data/contract/crate", JsonValue::str(name)))
+            .and_then(|e| e.with_json_path("/data/contract/headings", JsonValue::str("9")))
+            .expect("crate-contract expectation")
+    };
     let refuse_524 = || {
         Expect::ok()
             .with_exit(8)
@@ -2046,7 +2048,8 @@ pub fn scope_status_e2e_script() -> Script {
         seed: 60,
         steps: vec![
             Step::new("scope-status", f(&["scope", "status", "--json"]), status),
-            Step::new("crate-contract-fdcare-cli", f(&["crate", "contract", "fdcare-cli", "--json"]), contract),
+            Step::new("crate-contract-fdcare-cli", f(&["crate", "contract", "fdcare-cli", "--json"]), contract("fdcare-cli")),
+            Step::new("crate-contract-fdcare-core", f(&["crate", "contract", "fdcare-core", "--json"]), contract("fdcare-core")),
             Step::new("crate-contract-unlisted-524", f(&["crate", "contract", "fdcare-mcp", "--json"]), refuse_524()),
             Step::new("planted-verb-above-row-524", f(&["mandate", "show", "--json"]), refuse_524()),
             Step::new("stack-show-read-only", f(&["stack", "show", "--json"]), stack),
@@ -2218,6 +2221,51 @@ pub fn orientation_m0_e2e_script() -> Script {
                     ("/data/capabilities/versions/fmt_env_1", s("1.0")),
                 ]),
             ),
+            Step::new(
+                "capabilities-first-verb",
+                f(&["capabilities", "--limit", "1", "--json"]),
+                expect(0, &[
+                    ("/data/capabilities/limits/max_page", s("1000")),
+                    ("/page/limit", JsonValue::Int(1)),
+                    ("/page/truncated", JsonValue::Bool(true)),
+                ]),
+            ),
+            Step::new(
+                "why-346",
+                f(&["why", "346", "--json"]),
+                expect(0, &[("/verb", s("why")), ("/data/why/id", s("FDCARE-REF-346"))]),
+            ),
+            Step::new(
+                "why-340",
+                f(&["why", "340", "--json"]),
+                expect(0, &[
+                    ("/data/why/id", s("FDCARE-REF-340")),
+                    ("/data/why/name", s("ReservedActByAgent")),
+                ]),
+            ),
+            Step::new(
+                "robot-docs-guide",
+                f(&["robot-docs", "guide", "--json"]),
+                expect(0, &[("/verb", s("robot-docs")), ("/data/robot_docs/topic", s("guide"))]),
+            ),
+            Step::new(
+                "robot-docs-refusals",
+                f(&["robot-docs", "refusals", "--limit", "5", "--json"]),
+                expect(0, &[
+                    ("/data/robot_docs/topic", s("refusals")),
+                    ("/page/limit", JsonValue::Int(5)),
+                ]),
+            ),
+            Step::new(
+                "completions-bash",
+                f(&["completions", "bash", "--json"]),
+                expect(0, &[("/verb", s("completions")), ("/data/completions/shell", s("bash"))]),
+            ),
+            Step::new(
+                "completions-zsh",
+                f(&["completions", "zsh", "--json"]),
+                expect(0, &[("/data/completions/shell", s("zsh"))]),
+            ),
             Step::new("doctor-twelve-components", f(&["doctor", "--json"]), expect(4, &doctor)),
             Step::new(
                 "doctor-component-mirrors",
@@ -2264,9 +2312,10 @@ pub fn orientation_m0_e2e_script() -> Script {
 
 /// Built-in e2e script `m0-reads-core` (`BD-058`, plan §12.6, `GATE-ENV-DC-01`).
 ///
-/// `fdcare-lab` provisions a Sim partition with the real week-1 tape and two stored replay
-/// certificates (minted, and one certified-output bit flipped). The real `fdcare` binary then
-/// runs `ledger verify`, `cas get|verify`, `cert show` and `replay` (match, then 236 for the
+/// `fdcare-lab` provisions a Sim partition with the real week-1 tape and three stored replay
+/// certificates (over the tape, over the claims as well, and the first with one certified-output
+/// bit flipped). The real `fdcare` binary then
+/// runs `ledger verify`, `cas get|verify`, `cert show` and `replay` (match twice, then 236 for the
 /// altered certificate), refuses `ledger anchor` for the agent (524: an operator-kind verb whose
 /// row stays `proposed` at M0), and answers an unknown cell,
 /// flag, digest and certificate with 346 and the nearest match. The head envelope and every
@@ -2316,7 +2365,7 @@ pub fn m0_reads_core_e2e_script() -> Script {
                     ("/ok", t.clone()),
                     ("/provenance", s("Sim")),
                     ("/world", s("sim:W-reads")),
-                    ("/certificates", JsonValue::Int(2)),
+                    ("/certificates", JsonValue::Int(3)),
                 ]),
             ),
             step(
@@ -2349,6 +2398,16 @@ pub fn m0_reads_core_e2e_script() -> Script {
                 expect(0, &[("/data/cells/0/cell", s("CELL-TAPE"))]),
             ),
             step(
+                "head-one-cell",
+                "head-cell",
+                expect(0, &[
+                    ("/verb", s("ledger head")),
+                    ("/data/cells", JsonValue::Array(vec![s("CELL-TAPE")])),
+                    // The anchor still binds every cell of the partition.
+                    ("/anchor/heads/0/cell", s("CELL-CLAIM")),
+                ]),
+            ),
+            step(
                 "unknown-cell-346",
                 "verify-unknown-cell",
                 refuse(346, 2, &[
@@ -2377,6 +2436,16 @@ pub fn m0_reads_core_e2e_script() -> Script {
                 expect(0, &[("/verb", s("cas verify")), ("/data/verified", t.clone())]),
             ),
             step(
+                "cas-get-certificate",
+                "cas-get-certificate",
+                expect(0, &[("/verb", s("cas get")), ("/data/verified", t.clone())]),
+            ),
+            step(
+                "cas-verify-certificate",
+                "cas-verify-certificate",
+                expect(0, &[("/verb", s("cas verify")), ("/data/verified", t.clone())]),
+            ),
+            step(
                 "unknown-digest-346",
                 "cas-unknown",
                 refuse(346, 2, &[("/refusal/fix_cmd/verb", s("cas get"))]),
@@ -2388,6 +2457,16 @@ pub fn m0_reads_core_e2e_script() -> Script {
                     ("/verb", s("cert show")),
                     ("/data/class", s("Exact")),
                     ("/data/kernels/2/id", s("kernel-ledger-ops-proj")),
+                    ("/next_actions/0/command/verb", s("replay")),
+                ]),
+            ),
+            // The altered certificate is still a stored one; only replay can tell that it is wrong.
+            step(
+                "cert-show-altered",
+                "cert-show-altered",
+                expect(0, &[
+                    ("/verb", s("cert show")),
+                    ("/data/class", s("Exact")),
                     ("/next_actions/0/command/verb", s("replay")),
                 ]),
             ),
@@ -2404,6 +2483,18 @@ pub fn m0_reads_core_e2e_script() -> Script {
                     ("/data/result", s("match")),
                     ("/data/class", s("Exact")),
                     ("/data/anchor_is_current", t.clone()),
+                ]),
+            ),
+            // Certified over the claims as well as the tape they were made from.
+            step(
+                "replay-whole-ledger",
+                "replay-whole",
+                expect(0, &[
+                    ("/verb", s("replay")),
+                    ("/data/result", s("match")),
+                    ("/data/anchor_is_current", t.clone()),
+                    ("/anchor/heads/0/cell", s("CELL-CLAIM")),
+                    ("/anchor/heads/1/cell", s("CELL-TAPE")),
                 ]),
             ),
             step(
@@ -2433,6 +2524,15 @@ pub fn m0_reads_core_e2e_script() -> Script {
                 ]),
             ),
             step(
+                "rules-show-waiting",
+                "rules-show-waiting",
+                expect(0, &[
+                    ("/data/rules/edition", s("US-TX-WAITING-2026-SYNTH")),
+                    ("/data/rules/topic", s("waiting")),
+                    ("/data/rules/verification", s("Synthetic")),
+                ]),
+            ),
+            step(
                 "rules-coverage-preserves-gaps",
                 "rules-coverage",
                 expect(4, &[
@@ -2440,6 +2540,15 @@ pub fn m0_reads_core_e2e_script() -> Script {
                     // The persisted registry expands 41 act IDs into 50 jurisdiction/basis rows.
                     ("/data/rules/reserved_act_count", s("50")),
                     ("/flags/regulatory_compliance_claim", JsonValue::Bool(false)),
+                ]),
+            ),
+            step(
+                "rules-coverage-elsewhere",
+                "rules-coverage-elsewhere",
+                expect(4, &[
+                    ("/data/rules/jurisdiction", s("US-OK")),
+                    ("/data/rules/aspect_count", s("1")),
+                    ("/data/rules/gaps/0", s("JurisdictionUnsupported")),
                 ]),
             ),
             step(
@@ -3340,19 +3449,19 @@ pub fn check_envelopes_e2e_script() -> Script {
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-ENV-DC-01")))
         .and_then(|e| e.with_json_path("/format", JsonValue::str("FMT-ENV-1")))
-        .and_then(|e| e.with_json_path("/active_m0_verbs_checked", JsonValue::Int(57)))
+        .and_then(|e| e.with_json_path("/active_m0_verbs_checked", JsonValue::Int(60)))
         .and_then(|e| e.with_json_path("/freeze_vectors_checked", JsonValue::Int(7)))
         .and_then(|e| e.with_json_path("/reviewed_extras_checked", JsonValue::Int(3)))
         .and_then(|e| {
             e.with_json_path(
                 "/goldens_manifest_digest",
-                JsonValue::str("d8af82de6af6bac40175283bb3deba464cdd66bd5108c3ef9fee321ef9b33d6f"),
+                JsonValue::str("a5502d9349afd63488d9fca65c293c6d617fe1b768d266c6f018f3823c8424d2"),
             )
         })
         .and_then(|e| {
             e.with_json_path(
                 "/full_manifest_digest",
-                JsonValue::str("6e6816bc10c2c16901fb45f33e9283e4e07024285b6a8c5d8ead1b036b65518d"),
+                JsonValue::str("1e8963ae064811b1a544ce329801b67130bbad051d3b16d7245678d463952517"),
             )
         })
         .and_then(|e| e.with_json_path("/n_minus_1_verified", JsonValue::Bool(true)))
@@ -6790,6 +6899,16 @@ fn demand_source_selection_script() -> Script {
         ("/data/demand/returned_rows", JsonValue::str("1")),
         ("/data/demand/rows/0/capture/vintage", JsonValue::str("res-2")),
     ]).with_evidence(PathPat::Exact(format!("documented/{}", crate::m0_reads::TRACE_LOG)))));
+    steps.push(step("source-missing", expect_with_paths(Expect::ok().with_exit(4), &[
+        ("/verb", JsonValue::str("data status")),
+        ("/data/sources/lanes/0/lane", JsonValue::str("statcan-13-10-0768")),
+        ("/data/sources/lanes/0/availability", JsonValue::str("MissingAtAnchor")),
+        ("/data/sources/lanes/0/retained_captures", JsonValue::str("0")),
+    ])));
+    steps.push(step("source-rights", expect_with_paths(Expect::ok(), &[
+        ("/latest/wonder-provisional-residence", JsonValue::str("res-2")),
+        ("/latest/wonder-provisional-occurrence", JsonValue::str("occ-1")),
+    ])));
     steps.push(step("archive-skip", Expect::ok().with_exit(2)
         .with_refusal(RefusalCode::from_u16(346))
         .with_json_path("/verb", JsonValue::str("demand vintage list")).expect("archive verb")
@@ -6898,6 +7017,19 @@ pub fn registered_scripts() -> Vec<Script> {
     let mut scripts = vec![
         anchor_e2e_script(),
         asks_e2e_script(),
+        crate::atlas::gaps_script(),
+        crate::atlas::skeleton_script(),
+        crate::demand::e2e_script(),
+        crate::cdc_editions::e2e_script(),
+        crate::crossings::bench::e2e_script(),
+        crate::scope::transition::e2e_script(),
+        crate::sci::e2e_script(),
+        crate::cli_reads::ask_script(),
+        crate::cli_reads::firewall_script(),
+        crate::linked_reads::e2e_script(),
+        crate::wp09::e2e_script(),
+        crate::trust_base::script(),
+        crate::verb_behavior::e2e_script(),
         check_envelopes_e2e_script(),
         check_features_e2e_script(),
         cli_parity_e2e_script(),

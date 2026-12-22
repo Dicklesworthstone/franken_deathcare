@@ -1036,7 +1036,11 @@ struct CargoLockPkg {
 
 fn parse_cargo_lock_packages(path: &Path) -> Result<Vec<CargoLockPkg>, String> {
     let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let doc = toml_lite::parse(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse_cargo_lock_text(&raw).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn parse_cargo_lock_text(raw: &str) -> Result<Vec<CargoLockPkg>, String> {
+    let doc = toml_lite::parse(raw).map_err(|e| e.to_string())?;
     let mut pkgs = Vec::new();
     if let Some(arr) = doc.get("package").and_then(Value::as_array) {
         for item in arr {
@@ -2379,7 +2383,26 @@ pub fn check_cargo_lock_closure(
     lock: &StackLock,
     require_exactly_one_asupersync: bool,
 ) -> Result<(usize, usize), Vec<StackFailure>> {
-    let pkgs = parse_cargo_lock_packages(cargo_lock_path).map_err(|err| {
+    let raw = fs::read_to_string(cargo_lock_path).map_err(|err| {
+        vec![StackFailure::runtime_id_not_unique(
+            None,
+            format!(
+                "failed to inspect closure '{closure_name}' lockfile: {}: {err}",
+                cargo_lock_path.display()
+            ),
+        )]
+    })?;
+    check_cargo_lock_text(closure_name, &raw, lock, require_exactly_one_asupersync)
+}
+
+/// [`check_cargo_lock_closure`] on the text of a `Cargo.lock`.
+pub fn check_cargo_lock_text(
+    closure_name: &str,
+    cargo_lock: &str,
+    lock: &StackLock,
+    require_exactly_one_asupersync: bool,
+) -> Result<(usize, usize), Vec<StackFailure>> {
+    let pkgs = parse_cargo_lock_text(cargo_lock).map_err(|err| {
         vec![StackFailure::runtime_id_not_unique(
             None,
             format!("failed to inspect closure '{closure_name}' lockfile: {err}"),

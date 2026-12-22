@@ -6,7 +6,7 @@ use fdcare_claim::envelope::{
     Envelope, EnvelopeStatus, EnvelopeVersion, JsonObject, JsonValue, MAX_ENVELOPE_BYTES,
     VerifyOptions,
 };
-use fdcare_core::refusal::RefusalCatalog;
+use fdcare_core::refusal::{CommandTemplate, RefusalCatalog};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -120,11 +120,12 @@ fn check_refusals(
     }
     for (value, entry) in items.iter().zip(active.values().skip(offset)) {
         let row = value.as_object().ok_or("invalid refusal row")?;
-        let fix = entry
-            .live_fix_cmd
-            .as_ref()
-            .or(entry.planned_fix_cmd.as_ref())
-            .map(|cmd| JsonValue::Str(cmd.render_display()));
+        let text = |cmd: &CommandTemplate| JsonValue::Str(cmd.render_display());
+        let fix = entry.live_fix_cmd.as_ref().map(text);
+        let planned = match fix {
+            Some(_) => None,
+            None => entry.planned_fix_cmd.as_ref().map(text),
+        };
         if field(row, "id")? != entry.id
             || field(row, "code")? != entry.code.as_u16().to_string()
             || field(row, "name")? != entry.name
@@ -133,6 +134,7 @@ fn check_refusals(
             || field(row, "recovery")? != entry.recovery.kind_name()
             || field(row, "fix_hint")? != entry.fix_hint
             || row.get("fix_cmd") != fix.as_ref()
+            || row.get("planned_fix_cmd") != planned.as_ref()
         {
             return Err(format!("refusal catalog mismatch at {}", entry.id));
         }
@@ -332,7 +334,14 @@ mod tests {
         assert_eq!(check_refusals(&valid, &catalog, 0, 3).unwrap(), 3);
         let mut duplicate = array(doc, "items").unwrap().to_vec();
         duplicate[1] = duplicate[0].clone();
+        // A command that is not active yet must not pass as a fix to run now.
+        let mut runnable = array(doc, "items").unwrap().to_vec();
+        let mut row = runnable[2].as_object().unwrap().clone();
+        let planned = row.get("planned_fix_cmd").unwrap().clone();
+        row.insert("fix_cmd", planned);
+        runnable[2] = JsonValue::Object(row);
         for (key, value) in [
+            ("items", JsonValue::Array(runnable)),
             ("items", JsonValue::Array(duplicate)),
             ("refusals_digest", JsonValue::Str("0".repeat(64))),
             ("families_digest", JsonValue::Str("0".repeat(64))),

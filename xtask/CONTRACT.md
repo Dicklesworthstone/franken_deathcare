@@ -9,7 +9,7 @@
   (`check-cx`), per-closure `cargo metadata` & lock verification (`check-closure`), `GATE-LIFT-01` origin-archive /
   P-9 receipt / provenance / golden verification (`check-lifts`), `FMT-STACK-1` lock parsing, drift
   detection, and `GATE-PIN-BUMP` dry runs (`stack drift|show|pin-bump-dry-run`), toolchain pin verification
-  (`check-toolchain`), App. H.1 registry lints/generator (`registries`, `check-registry-owners`), the deterministic
+  (`check-toolchain`), App. H.1 registry lints/generator (`registries`, `check-registry-owners`, which also refuses anything in `.github/workflows`), the deterministic
   `LabRuntime` harness runner (`lab-run`), the shared deterministic e2e harness (`e2e`), close-reason linting
   (`close-reason-lint`), and `GATE-TOOLCHAIN-01` receipt recording (plan §17.4, §29.1, §29.4–§29.9, §30.4–§30.9,
   §34.3, §41.1).
@@ -62,6 +62,18 @@
     `check_seals`, `check_layers_full`, `check_contracts_full`, `execute_check_allowlist_subcommand`,
     `execute_check_layers_subcommand`, `execute_check_seals_subcommand`, `execute_check_contracts_subcommand`,
     `run_planted_allowlist`, `run_planted_layers`, `run_planted_seals`, `run_planted_contracts`.
+  - `scope::admission` (`xtask/src/scope/admission.rs`, `GATE-SCOPE-01`, BD-064, `prepare-exit`): `check-allowlist`
+    accepts a milestone after M0 only with an exit record of every earlier one. The record is
+    `/etc/fdcare/exits/<milestone>.toml` (`/private/etc` on macOS), which root alone may write, as may every directory
+    above it, and which this process cannot open for writing. Its one `[exit]` table names the ended milestone and its
+    immediate successor, the decision `ratified`, owner, lead and date, both allowlist rows and
+    `evidence/<milestone>.toml` by BLAKE3, and an empty list of open Sev-0 stops. Anything missing or changed refuses
+    `524`, exit 8. `check_allowlist_full` is the structural half and admits nothing. `prepare-exit` prints a record
+    marked `prepared`, which admits nothing either, and only while the bundle verifies with no criterion open.
+    No-claim: on a machine where an agent can act as root, the record proves nothing.
+  - `scope::transition` (`xtask/src/scope/transition.rs`, `admission-fixture`, `e2e:m0-admission-transition`): both
+    registries, two M1 crates and the bundle rewritten together in a sandbox, refused by the real runner; then the
+    same tree with a sandbox record, which only this fixture reads, and one refusal per altered part.
   - `evidence` (`xtask/src/evidence.rs`, `FMT-EVIDBUNDLE-1` v1 frozen with N-1 reader, `audit:evidence-bundle-m0`,
     BD-227; BitwisePortable text): `Bundle`, `BundleFile`, `ScriptRun`, `ClaimEntry`, `Req`, `CLAIM_RULES`,
     `Violation`, `Report`, `CriterionSummary`, `parse_m0_plan`, `build`, `render`, `verify`, `validate_payload`,
@@ -107,8 +119,8 @@
     M0 verb rows in `registries/verbs.toml` against `FMT-ENV-1` / `INV-ENV-1..4`, verifies BD-034 freeze vectors and
     N−1 `"0.9"` reader digests against `registries/formats.toml`, exercises `R3-M22` streams / 81-pair exit precedence
     / >32 KiB `ProtectedContinuation` paging and bounded `fuzz:fmt-env-1`). Both `check-envelopes` and
-    `freeze-formats` check the same 57 reviewed active names, seven freeze files and three additional scenarios.
-    The required digest covers 64 files. The full registry digest for the envelope manifest covers 67.
+    `freeze-formats` check the same 59 reviewed active names, seven freeze files and three additional scenarios.
+    The required digest covers 66 files. The full registry digest for the envelope manifest covers 69.
     Both hash sorted filename and lowercase BLAKE3 pairs with the original v1 domain and LF framing.
     Missing, duplicate, unclassified or symlinked inputs fail with 526, digest drift with 235 (exit 8).
     The harness retains the nine original negative checks and exercises inventory defects on isolated copies.
@@ -247,6 +259,53 @@
     `e2e:m0-reads-law`), `skeleton_m0` (`xtask/src/skeleton_m0.rs`, BD-226, `e2e:skeleton-m0`), and `wonder_lane`
     (`xtask/src/wonder_lane.rs`, BD-038, `e2e:wonder-lane`): composed and offline sandbox fixtures driving compiled
     `fdcare`, `fdcare-lab`, and `fdcare-ingest` binaries.
+  - `atlas` (`xtask/src/atlas.rs`, BD-043/BD-044, `GATE-ATLAS-00`, `atlas-fixture`): `e2e:atlas-skeleton` imports a
+    1,000-site synthetic core artifact through `fdcare-lab`, checks 10,000 factual renders and 40 planted scenario
+    values against a truth table written before import, and runs the INV-ATLAS-4 negatives through the `fdcare`
+    binary; `e2e:atlas-gaps` compares the CLI census, page by page, with a census counted here from that truth table.
+  - `demand` (`xtask/src/demand.rs`, BD-045, `GATE-DEMAND-00`, `demand-fixture`, `e2e:demand-importer`): vintage
+    import and replay, chain-ladder and revision known answers, reliability class boundaries, 10,000 rendered rows,
+    withheld ones among them, audited for exact counts of 1 to 9 (direct and by complement), and `Stale` CLI reads.
+  - `cdc_editions` (`xtask/src/cdc_editions.rs`, BD-222, `GATE-DATA-02`, `cdc-editions-fixture`, `e2e:cdc-editions`):
+    synthetic exports in the provisional database's own layout, captured by the `fdcare-ingest` binary and read back
+    from its store under the edition in force at each vintage; the gate's seven cases, one step each, against a table
+    of deaths and one of exact Poisson limits. The day the later rule took effect is not published and is made up here.
+  - `crossings` (`xtask/src/crossings.rs`, `crossings/bench.rs`, `INV-SUB-1`, `check-crossings`, `crossings-fixture`,
+    `e2e:m0-crossings`): opens what `fdcare-ingest` wrote with `fdcare-core`'s readers. The producer comes from the
+    airlock row, a source's lane and admission from `registries/sources.toml`; every digest is taken again, down to
+    the stored snapshots an atlas names. Any file of another kind refuses `517`. The scenario writes its crossings
+    with the compiled binary, except the OpenStreetMap snapshot, which no command captures yet, then changes one
+    thing in each of 27 copies. It passes only while the airlock row admits the build of this tree. The stricter
+    rights a published atlas needs are checked by `fdcare atlas`, not here.
+  - `cli_reads` (`xtask/src/cli_reads.rs`, BD-059/BD-060, `cli-reads-fixture`): `e2e:m0-ask-list` pages `ask list`
+    against identities scanned from the registry text, through a later and a forged registry; `e2e:m0-firewall-cli`
+    compares `data verify-firewall` with the builder's own arm runs, then with a planted false allow and false denial.
+  - `linked_reads` (`xtask/src/linked_reads.rs`, WP-23, `linked-reads-fixture`, `e2e:m0-linked-reads`): files synthetic
+    WONDER releases of two bases and four forecasts from literal tables, then follows the printed commands from source
+    status to histories, the last revision and rights, from Tape status to captures, and from forecast lanes to the due
+    queue and the ledger, whose scored row names the forecast that `forecast score` is asked about. Rows are compared
+    in order with the tables, and the followed lists at three page sizes. The same reads meet a clock one
+    microsecond short, the second at which a release stops being current, a shifted cursor, another tenant, world or ledger, changed terms, a later suppression, a stale
+    or missing source and a configured archive. The scored forecast is settled by the seed, through the library call
+    behind the operator's command; `forecast resolve` itself is only seen to refuse `318`, because its permitted path
+    needs an operator's own host.
+  - `wp09` (`xtask/src/wp09.rs`, bead 1.87, `wp09-fixture`, `e2e:wp-09-m0`): the atlas skeleton, its census and the
+    demand importer in one sandbox, seven synthetic sites whose places meet the synthetic releases in every way they
+    can. The steps of BD-043, BD-044 and BD-045 file what the next one reads; the phases of this module then ask for
+    deaths at the places of the filed census, put an unmeasured inventory beside a measured zero, and rebuild whole
+    listings from filtered pages of one row. Four altered copies of the crossing, one attribute each, show what the
+    importer refuses. Seven sites are no evidence about a national atlas, and no source is read.
+  - `verb_behavior` (`xtask/src/verb_behavior.rs`, BD-055, `m0-verb-behavior`, `e2e:m0-verb-behavior`): runs the
+    command scenarios with one `fdcare` and counts, from the `cli_dispatch` and `cli_result` lines it traces, the
+    active verbs that answered. Help, refusals, failed or unchecked steps and an answer that ignores its input give
+    no credit, and two different inputs have to meet in one scenario, since another scenario reads other files. How much of an answer a scenario compares is not measured. `forecast resolve` reads files that only
+    root can provision, so here it has to refuse `318` and is reported as `operator_open` until the operator runs
+    `fdcare-cli`'s ignored test `forecast_resolve_operator`. `--timing` adds a line with the slowest
+    first and repeated run of each verb and its largest answer, and exits 8 when a run exceeds the row's
+    `default_timeout_s`. That is a few runs of an unoptimized build on one machine, not a throughput figure.
+  - `sci` (`xtask/src/sci.rs`, BD-006, `KAT-DC-19`, `sci-fixture`, `e2e:sci-rollforward`): SCI's published FY2025
+    amounts in a synthetic carrier document, retained, rolled forward and replayed by the `fdcare-ingest` binary. The
+    10-K is not filed here, so the scenario is not an SEC reproduction and does not pass `GATE-PUB-01`.
   - `day1_manifest` (`xtask/src/day1_manifest.rs`, `[H] BD-003`, `check-day1-manifest`), `pool_read`
     (`xtask/src/pool_read.rs`, `[H] BD-017`, `check-pool-read`), and `sealer_redteam`
     (`xtask/src/sealer_redteam.rs`, `[H] BD-053`, `sealer-redteam-prep`): agent-prepared fail-closed validators and
@@ -269,6 +328,17 @@
     must append no operation, segment byte or head move. Modes: suite (default, one `ok:` line or `--json`, exit
     `0`, `8` when any expectation fails), `--control`, `--fault <id>`, `--combo <id,id...>` (exit = the refusal's
     exit), `--scratch <dir>`; an unknown flag or fault id refuses `346` (exit `2`), a harness failure exits `5`.
+  - `trust_base` (`xtask/src/trust_base.rs`, `trust_base/{observe,second_runtime}.rs`, ADR-SUB-12, `FMT-TRUSTBASE-1`,
+    `e2e:trust-base-profile`): `TRUST_BASE_REGISTRY`, `CLOSURES`, `ClosureTrust`, `Profile`, `encode`, `decode`,
+    `execute_subcommand`, `script`. `check-trust-base` compares `registries/trust_base.toml` with the packages, lock
+    files and sources that would be compiled for the main and ingest closures on `x86_64-unknown-linux-gnu`: `unsafe`
+    and native capsules, build scripts, platform calls, clocks, entropy, threads and lifetime boundaries. A boundary
+    nobody recorded refuses `512`, any other difference `513`, a registry in any but its one spelling `526`, and an
+    observation that cannot be made fails closed. `--write` records what was found, `--print` shows it, `--planted`
+    drops, changes or swaps each part. `check-profile` compares Cargo's build plan of the lab and the shipped programs
+    (features, panic strategy, optimization, target, allocator; `512`). `--planted` changes each in turn, and puts the
+    ingest closure's older `asupersync` into main's graph and lock file, beside the pinned one and instead of it
+    (KILL-SUB-1, `510`). No claim: a recorded boundary is not a sound one, and only this target is read.
   - `formats` (`xtask/src/formats.rs`, `BD-034`, `ADR-LEDGER-03`, `golden:formats-m0`, `e2e:formats-freeze`):
     `DEFAULT_FORMATS_LOG_RELPATH`, `FORMATS_REGISTRY_RELPATH`, `FORMATS_GOLDENS_RELDIR`,
     `FORMATS_MANIFEST_RELPATH`, `FROZEN_M0_TEXT_FORMATS`, `BINARY_FORMAT_CRATES`, `PERSISTED_FORMAT_CRATES`,
@@ -276,17 +346,22 @@
     `FormatMigrationRow`, `FormatFreezeLogRecord`, `FreezeFormatsOptions`, `FreezeFormatsReport`,
     `validate_text_format_payload`, `check_serde_absent_from_binary_crates`, `check_no_sibling_persisted_types`,
     `check_frozen_formats`, `render_formats_table`, `execute_freeze_formats_subcommand`,
-    `execute_formats_subcommand` (verifies all 63 Appendix K `FMT-*` entries in `registries/formats.toml`, 13
-    frozen binary + 12 frozen text/registry goldens, `N+1` migration rules, exact binary-decoder <-> `fuzz:<format>`
+    `execute_formats_subcommand` (verifies all 63 Appendix K `FMT-*` entries in `registries/formats.toml`, 14
+    frozen binary + 16 frozen text/registry goldens, `N+1` migration rules, exact binary-decoder <-> `fuzz:<format>`
     list equality, bounded fuzzing, `FMT-SCALAR-1` fixtures, zero `serde` in binary crates, zero sibling persisted
     types, `--strict-no-pending` for BD-064 M0 exit, and structured JSONL to `target/test-logs/formats-freeze.jsonl`).
     fdc-97uu adds `FMT_TERMS_1_GOLDEN_RELPATH`, `TextGoldenVector`, `fmt_terms_1_golden_documents`,
     `fmt_terms_1_golden_vectors`, `fmt_terms_1_golden_toml` (`FMT-TERMS-1`, decoded by `fdcare_core::rights::terms`)
     and `render_format_golden`; `FMT-CLOSURE-1` adds `FMT_CLOSURE_1_GOLDEN_RELPATH`,
     `fmt_closure_1_golden_receipts`, `fmt_closure_1_golden_vectors`, and `fmt_closure_1_golden_toml` (decoded by
-    `xtask::stack::ClosureReceipt`); `freeze-formats --emit-golden <FMT-ID>` writes a missing
-    `goldens/formats/<FMT-ID>.golden.toml` from its live generator (a frozen binary bundle, `FMT-TERMS-1`, or
-    `FMT-CLOSURE-1`), reports an equal filed golden unchanged, and refuses (exit `8`, `formats.golden.emit_refused`)
+    `xtask::stack::ClosureReceipt`); `formats::assetbase` adds the goldens of `FMT-ASSETBASE-CORE-1` and
+    `FMT-ASSETBASE-ODBL-1` (BD-043, read by `AssetbaseCore::open` and `AssetbaseOdbl::open`), and
+    `formats::trust_base` the golden of `FMT-TRUSTBASE-1` (read by `trust_base::decode`). Among text formats
+    only these three may have the registry say `n_minus_1_version = "none-initial-freeze"` and hold no `n_minus_1`
+    vector; the golden must say the same and must hold a `malformed_version_0` vector that the reader refuses and
+    would read with version 1. `freeze-formats --emit-golden <FMT-ID>`
+    writes a missing `goldens/formats/<FMT-ID>.golden.toml` from its live generator (a frozen binary bundle,
+    `FMT-TERMS-1`, `FMT-CLOSURE-1`, `FMT-TRUSTBASE-1`, or an assetbase format) or, with `--print`, writes it to stdout only, reports an equal filed golden unchanged, and refuses (exit `8`, `formats.golden.emit_refused`)
     to rewrite one that differs.
   - `scalar` (`xtask/src/scalar.rs`, `BD-220`, `GATE-SCALAR-01`, `FMT-SCALAR-1`, `OPEN-DET-2`,
     `e2e:scalar-goldens`): `execute_check_scalar_subcommand` (executes the `fdcare-ledger::scalar` cross-decoder
@@ -342,6 +417,8 @@
     step JSONL lines), `replay_command` (argv-only `["xtask", "e2e", "<name>", "--world", "<world_id>", "--seed", "<seed>"]`).
   - `index` record (`record: "index"`, written to `target/test-logs/INDEX.jsonl` by `xtask e2e --all`):
     `schema_version` (`1`), `name`, `test`, `world_id`, `seed`, `steps`, `passed`, `failed`, `log_path`, `log_digest`.
+  - A failed run also prints, for each failed step, its name, the first assertion it missed and the end of its
+    stderr. The log keeps digests only. Output with personal or sealed text is not repeated.
 - **Formats read/emitted:** `franken-stack.lock` (`FMT-STACK-1`), App. H.1–H.17 `registries/*.toml` (`FMT-ALLOW-1`,
   `FMT-VERBS-1`, `FMT-RESACT-1`, `FMT-LIFT-1`, `FMT-ASK-1`), `FMT-E2E-LOG-1` (`target/test-logs/<name>.jsonl`,
   `target/test-logs/INDEX.jsonl`), `gate_records/GATE-{SUB-01,PIN-BUMP}.toml`, `.github/CODEOWNERS`,
@@ -644,7 +721,7 @@ and expects 346 when only the row position changes. It records steps in
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
   `gate_records/GATE-ENV-DC-01.toml`), `GATE-PARITY-DC-01` (`check-parity`, `e2e:cli-parity`,
   `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-02-m0` (`wp02-m0`, `target/test-logs/wp-02-m0.jsonl`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-06-m0` (`wp06-m0`, `target/test-logs/wp-06-m0.jsonl`), `e2e:wp-11-m0` (`wp11-m0`, `target/test-logs/wp-11-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
-  (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `e2e:wp-37-m0` (`wp37-m0`, `target/test-logs/wp-37-m0.jsonl`), `e2e:wp-38-m0` (`wp38-m0`, `target/test-logs/wp-38-m0.jsonl`), `e2e:m0-reads-law` (`m0-reads-law-fixture`, `target/test-logs/m0-reads-law.jsonl`, `gate_records/GATE-ENV-DC-01-law.toml`), `e2e:skeleton-m0` (`skeleton-m0-fixture`, `target/test-logs/skeleton-m0.jsonl`, `gate_records/E2E-SKELETON-M0.toml`), `e2e:wonder-lane` (`wonder-lane-fixture`, `target/test-logs/wonder-lane.jsonl`), `e2e:statcan-stale` (`statcan-stale-fixture`, `target/test-logs/statcan-stale.jsonl`), `GATE-SUB-01`,
+  (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `e2e:wp-37-m0` (`wp37-m0`, `target/test-logs/wp-37-m0.jsonl`), `e2e:wp-38-m0` (`wp38-m0`, `target/test-logs/wp-38-m0.jsonl`), `e2e:m0-reads-law` (`m0-reads-law-fixture`, `target/test-logs/m0-reads-law.jsonl`, `gate_records/GATE-ENV-DC-01-law.toml`), `e2e:skeleton-m0` (`skeleton-m0-fixture`, `target/test-logs/skeleton-m0.jsonl`, `gate_records/E2E-SKELETON-M0.toml`), `e2e:wonder-lane` (`wonder-lane-fixture`, `target/test-logs/wonder-lane.jsonl`), `e2e:statcan-stale` (`statcan-stale-fixture`, `target/test-logs/statcan-stale.jsonl`), `GATE-ATLAS-00` (`e2e:atlas-skeleton`, `e2e:atlas-gaps`, `target/test-logs/atlas-{skeleton,gaps}.jsonl`), `GATE-DEMAND-00` (`e2e:demand-importer`, `target/test-logs/demand-importer.jsonl`), `e2e:sci-rollforward` (`target/test-logs/sci-rollforward.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`; `verify-firewall --matrix
   arm-a`, `e2e:firewall-arm-a`, `target/test-logs/firewall-arm-a.jsonl`; no gate record is written), `GATE-DATA-01`
   Arms B, C, D (`verify-firewall --matrix arm-b|arm-c|arm-d`, `e2e:firewall-arms-bcd`,

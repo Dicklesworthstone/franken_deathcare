@@ -149,6 +149,7 @@ fn invoke_fdcare(
         .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", root.join(TRACE_LOG))
+        .envs([crate::e2e::run::TRACE_KEY])
         .env("SOURCE_DATE_EPOCH", EPOCH);
     if let Some(regs) = registries_dir_override {
         cmd.env("FDCARE_REGISTRIES_DIR", regs);

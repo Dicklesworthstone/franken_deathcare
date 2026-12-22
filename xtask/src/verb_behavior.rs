@@ -1,0 +1,988 @@
+//! Which active M0 verbs have been seen to answer, from what the compiled `fdcare` wrote about its
+//! own dispatches (`e2e:m0-verb-behavior`, plan §28.11, BD-055).
+//!
+//! `check-parity` finds handler names in source text, and a refusal golden needs no handler at all.
+//! Here the command scenarios run again with one binary, and [`reduce`] credits a verb only when
+//!
+//! - a dispatch of it left with an exit its registry row allows, without a refusal, and carried data;
+//! - the harness step that ran it passed and compared values in its output; and
+//! - for a verb that takes input, two different inputs gave two different answers in one scenario,
+//!   where both read the same files. The world is no input: it selects those files.
+//!
+//! A verb without arguments has nothing to vary, so those are listed apart as `fixed_input`.
+//!
+//! A credited verb is one whose answer follows its input and was checked by its scenario. How much
+//! of the answer the scenario compares is the scenario's business and is not measured here.
+
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+use fdcare_core::ids::Digest32;
+use fdcare_core::registry::{Milestone, RowStatus, TomlValue, parse_toml, row_is_compiled};
+
+use crate::e2e::run::TRACE_KEY;
+use crate::e2e::{
+    Expect, JsonValue, RunOptions, Script, Step, StepRecord, StepResult, find_script, parse_json,
+    run_script,
+};
+
+type Output = (i32, String, String);
+
+/// The scenarios that drive `fdcare` over known inputs.
+const SCENARIOS: [&str; 17] = [
+    "atlas-gaps",
+    "atlas-skeleton",
+    "demand-importer",
+    "demand-source-selection",
+    "doctor-law",
+    "forecast-register",
+    "m0-ask-list",
+    "m0-firewall-cli",
+    "m0-linked-reads",
+    "m0-reads-core",
+    "m0-reads-custody",
+    "m0-reads-law",
+    "orientation-m0",
+    "scope-status",
+    "skeleton-m0",
+    "statcan-stale",
+    "world-binding",
+];
+
+/// Verbs whose permitted path starts from files that root has provisioned, which no agent may do.
+/// Here they can only be seen to refuse. The permitted path is taken by `fdcare-cli`'s ignored test
+/// `forecast_resolve_operator` on the operator's own host, so these stay open and are listed apart.
+const OPERATOR_ONLY: [&str; 1] = ["forecast resolve"];
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// One admitted row of `registries/verbs.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveVerb {
+    pub name: String,
+    /// Exits with which this verb may answer: `0`, and `4` where degraded data is an answer.
+    pub exits: Vec<i32>,
+    /// It has an argument or a flag other than `--json` and `--world`.
+    pub takes_input: bool,
+    /// The row's `default_timeout_s`.
+    pub limit_s: u8,
+}
+
+/// The rows compiled at M0. A name that occurs twice is an error, since it would be counted once.
+pub fn active_verbs(raw: &str) -> Result<Vec<ActiveVerb>, String> {
+    let doc = parse_toml(raw).map_err(err)?;
+    let rows = doc
+        .root
+        .get("verb")
+        .and_then(TomlValue::as_array)
+        .ok_or("the verb registry has no rows")?;
+    let mut out: Vec<ActiveVerb> = Vec::new();
+    for row in rows {
+        let text = |key: &str| {
+            row.as_table()
+                .and_then(|row| row.get(key))
+                .and_then(TomlValue::as_str)
+                .ok_or_else(|| format!("a verb row has no {key}"))
+        };
+        let list = |key: &str| {
+            row.as_table()
+                .and_then(|row| row.get(key))
+                .and_then(TomlValue::as_array)
+                .ok_or_else(|| format!("a verb row has no {key}"))
+        };
+        let name = text("name")?.to_owned();
+        let status = RowStatus::parse(text("status")?).ok_or("a verb row has an unknown status")?;
+        let milestone =
+            Milestone::parse(text("milestone")?).ok_or("a verb row has an unknown milestone")?;
+        if !row_is_compiled(status, milestone, Milestone::M0) {
+            continue;
+        }
+        if out.iter().any(|verb| verb.name == name) {
+            return Err(format!("`{name}` has two active rows"));
+        }
+        out.push(ActiveVerb {
+            exits: list("exits")?
+                .iter()
+                .filter_map(TomlValue::as_u8)
+                .map(i32::from)
+                .collect(),
+            takes_input: !list("args")?.is_empty()
+                || list("flags")?
+                    .iter()
+                    .filter_map(TomlValue::as_str)
+                    .any(|flag| !matches!(flag, "--json" | "--world")),
+            limit_s: row
+                .as_table()
+                .and_then(|row| row.get("default_timeout_s"))
+                .and_then(TomlValue::as_u8)
+                .ok_or("a verb row has no default_timeout_s")?,
+            name,
+        });
+    }
+    Ok(out)
+}
+
+/// One finished `fdcare` process, as it recorded itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dispatch {
+    pub verb: String,
+    pub exit: i32,
+    pub refusal: Option<String>,
+    pub help: bool,
+    pub input: String,
+    /// Digest of the envelope's `data`, when it had any.
+    pub answer: Option<String>,
+    /// The harness step that ran it passed and compared at least one value.
+    pub checked: bool,
+    /// The program that ran, as it named itself: see [`program`].
+    pub program: String,
+    /// `scenario/step`.
+    pub step: String,
+    /// Bytes on standard output, and microseconds from the start of the process to its answer.
+    pub bytes: u64,
+    pub micros: u64,
+}
+
+/// Pair each `cli_result` line with the `cli_dispatch` line of the same process. Lines of other
+/// events are skipped; a result without a dispatch before it is an error.
+pub fn dispatches(lines: &[String], checked: bool, step: &str) -> Result<Vec<Dispatch>, String> {
+    let mut out = Vec::new();
+    let mut open: Option<(String, Option<String>)> = None;
+    for line in lines {
+        let event = parse_json(line).map_err(|e| format!("{step}: trace line: {e}"))?;
+        let field = |key: &str| event.as_object().and_then(|event| event.get(key));
+        let text = |key: &str| field(key).and_then(JsonValue::as_str).map(str::to_owned);
+        let number = |key: &str| {
+            field(key)
+                .and_then(JsonValue::as_i128)
+                .and_then(|n| u64::try_from(n).ok())
+                .ok_or_else(|| format!("{step}: a result has no {key}"))
+        };
+        match text("event").as_deref() {
+            Some("cli_dispatch") => {
+                let verb = text("verb").ok_or("a dispatch names no verb")?;
+                open = Some((verb, text("code")));
+            }
+            Some("cli_result") => {
+                let (verb, refusal) = open
+                    .take()
+                    .ok_or_else(|| format!("{step}: a result without a dispatch"))?;
+                let exit = field("exit")
+                    .and_then(JsonValue::as_i128)
+                    .and_then(|exit| i32::try_from(exit).ok())
+                    .ok_or("a result has no exit")?;
+                out.push(Dispatch {
+                    verb,
+                    // Every refusal family leaves with its own exit, and none of them is 0. The
+                    // code beside exit 0 is the one that `why` explained.
+                    refusal: refusal.filter(|_| exit != 0),
+                    exit,
+                    help: field("help").and_then(JsonValue::as_bool).unwrap_or(true),
+                    input: text("args_digest").ok_or("a result has no input digest")?,
+                    answer: text("data_digest"),
+                    checked,
+                    program: text("program").ok_or("a result names no program")?,
+                    step: step.to_owned(),
+                    bytes: number("bytes")?,
+                    micros: number("micros")?,
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Why a verb is or is not credited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Verdict {
+    Proven,
+    /// No process with this verb ran.
+    Unseen,
+    /// Only its help page was printed.
+    HelpOnly,
+    /// It refused every time.
+    RefusalOnly,
+    /// It answered, in no step that passed and compared values.
+    Unchecked,
+    /// It takes input, and no scenario has its answer to more than one.
+    OneInput,
+    /// It gave the same answer to different inputs.
+    Constant,
+}
+
+impl Verdict {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Proven => "proven",
+            Self::Unseen => "unseen",
+            Self::HelpOnly => "help-only",
+            Self::RefusalOnly => "refusal-only",
+            Self::Unchecked => "unchecked",
+            Self::OneInput => "one-input",
+            Self::Constant => "constant-answer",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerbResult {
+    pub verb: String,
+    pub verdict: Verdict,
+    pub runs: usize,
+    pub refusals: usize,
+    /// Different inputs and different answers among its checked answers.
+    pub inputs: usize,
+    pub answers: usize,
+    /// The step of its first checked answer.
+    pub step: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coverage {
+    pub verbs: Vec<VerbResult>,
+    /// Names that dispatches recorded and no active row has: refused spellings, for example.
+    pub unmatched: BTreeSet<String>,
+}
+
+impl Coverage {
+    #[must_use]
+    pub fn proven(&self) -> usize {
+        self.verbs
+            .iter()
+            .filter(|verb| verb.verdict == Verdict::Proven)
+            .count()
+    }
+
+    /// The verbs without credit: first those this run should have shown to answer, then those that
+    /// refused as they must here and wait for the operator's host.
+    #[must_use]
+    pub fn open(&self) -> (Vec<&str>, Vec<&str>) {
+        let (mut unproven, mut operator) = (Vec::new(), Vec::new());
+        for result in &self.verbs {
+            let name = result.verb.as_str();
+            match result.verdict {
+                Verdict::Proven => {}
+                Verdict::RefusalOnly if OPERATOR_ONLY.contains(&name) => operator.push(name),
+                _ => unproven.push(name),
+            }
+        }
+        (unproven, operator)
+    }
+}
+
+/// The active verb that a recorded name belongs to. `robot-docs` and `completions` record their
+/// first argument with their name, so what follows a verb that takes input is left off.
+fn row_name<'a>(active: &'a [ActiveVerb], recorded: &'a str) -> &'a str {
+    let exact = active.iter().find(|verb| verb.name == recorded);
+    exact
+        .or_else(|| {
+            active.iter().find(|verb| {
+                verb.takes_input
+                    && recorded
+                        .strip_prefix(verb.name.as_str())
+                        .is_some_and(|rest| rest.starts_with(' '))
+            })
+        })
+        .map_or(recorded, |verb| verb.name.as_str())
+}
+
+fn scenario(step: &str) -> &str {
+    step.split('/').next().unwrap_or_default()
+}
+
+/// One result for each active row, in registry order. Every dispatch must come from `program`.
+pub fn reduce(active: &[ActiveVerb], seen: &[Dispatch], program: &str) -> Result<Coverage, String> {
+    if let Some(other) = seen.iter().find(|run| run.program != program) {
+        return Err(format!(
+            "{} ran another fdcare than the one under test",
+            other.step
+        ));
+    }
+    let mut by_verb: BTreeMap<&str, Vec<&Dispatch>> = BTreeMap::new();
+    for run in seen {
+        by_verb
+            .entry(row_name(active, &run.verb))
+            .or_default()
+            .push(run);
+    }
+    let mut names = BTreeSet::new();
+    let mut verbs = Vec::with_capacity(active.len());
+    for verb in active {
+        if !names.insert(verb.name.as_str()) {
+            return Err(format!("`{}` is listed twice", verb.name));
+        }
+        let runs = by_verb.remove(verb.name.as_str()).unwrap_or_default();
+        let answered: Vec<_> = runs
+            .iter()
+            .filter(|run| !run.help && run.refusal.is_none() && verb.exits.contains(&run.exit))
+            .filter_map(|run| run.answer.as_deref().map(|answer| (*run, answer)))
+            .collect();
+        let checked: Vec<_> = answered.iter().filter(|(run, _)| run.checked).collect();
+        let inputs = checked
+            .iter()
+            .map(|(run, _)| run.input.as_str())
+            .collect::<BTreeSet<_>>()
+            .len();
+        let answers = checked
+            .iter()
+            .map(|(_, answer)| *answer)
+            .collect::<BTreeSet<_>>()
+            .len();
+        // Two scenarios read different files, so their answers differ whatever was asked.
+        let mut each: BTreeMap<&str, [BTreeSet<&str>; 2]> = BTreeMap::new();
+        for (run, answer) in &checked {
+            let [inputs, answers] = each.entry(scenario(&run.step)).or_default();
+            inputs.insert(run.input.as_str());
+            answers.insert(answer);
+        }
+        let varied = each.values().filter(|[inputs, _]| inputs.len() > 1);
+        let answers_varied = varied.clone().any(|[_, answers]| answers.len() > 1);
+        let verdict = if runs.is_empty() {
+            Verdict::Unseen
+        } else if runs.iter().all(|run| run.help) {
+            Verdict::HelpOnly
+        } else if answered.is_empty() {
+            Verdict::RefusalOnly
+        } else if checked.is_empty() {
+            Verdict::Unchecked
+        } else if verb.takes_input && varied.count() == 0 {
+            Verdict::OneInput
+        } else if verb.takes_input && !answers_varied {
+            Verdict::Constant
+        } else {
+            Verdict::Proven
+        };
+        verbs.push(VerbResult {
+            verb: verb.name.clone(),
+            verdict,
+            runs: runs.len(),
+            refusals: runs.iter().filter(|run| run.refusal.is_some()).count(),
+            inputs,
+            answers,
+            step: checked.first().map(|(run, _)| run.step.clone()),
+        });
+    }
+    Ok(Coverage {
+        verbs,
+        unmatched: by_verb.into_keys().map(str::to_owned).collect(),
+    })
+}
+
+/// What `fdcare` writes as `program` in its trace: a digest, under the harness's key, of the path it
+/// was started from. Reading so large a file in every process would take longer than most answers.
+fn program(path: &Path) -> Result<String, String> {
+    let path = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let key = Digest32::blake3(TRACE_KEY.1.as_bytes());
+    let text = path.to_string_lossy();
+    Ok(Digest32::blake3_keyed(key.as_bytes(), text.as_bytes()).to_hex())
+}
+
+fn digest_file(path: &Path) -> Result<String, String> {
+    fs::read(path)
+        .map(|bytes| Digest32::blake3(&bytes).to_hex())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn texts<'a>(items: impl Iterator<Item = &'a str>) -> JsonValue {
+    JsonValue::Array(items.map(JsonValue::str).collect())
+}
+
+fn count(n: usize) -> JsonValue {
+    JsonValue::Int(i128::try_from(n).unwrap_or(i128::MAX))
+}
+
+fn object<const N: usize>(fields: [(&str, JsonValue); N]) -> JsonValue {
+    JsonValue::Object(
+        fields
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    )
+}
+
+/// How long a verb took over what its scenarios asked, and its largest answer. The first run of an
+/// input in a scenario is kept apart from the later ones. These are a few runs of an unoptimized
+/// build: enough to hold against the row's own limit, and no measure of throughput.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Timing {
+    pub verb: String,
+    pub limit_s: u8,
+    pub first: Vec<u64>,
+    pub again: Vec<u64>,
+    pub largest: u64,
+}
+
+impl Timing {
+    #[must_use]
+    pub fn over_limit(&self) -> bool {
+        let limit = u64::from(self.limit_s) * 1_000_000;
+        self.first.iter().chain(&self.again).any(|run| *run > limit)
+    }
+}
+
+/// One entry for each active row that ran, in registry order. Help pages are left out.
+#[must_use]
+pub fn timings(active: &[ActiveVerb], seen: &[Dispatch]) -> Vec<Timing> {
+    let mut out = Vec::new();
+    for verb in active {
+        let mut timing = Timing {
+            verb: verb.name.clone(),
+            limit_s: verb.limit_s,
+            first: Vec::new(),
+            again: Vec::new(),
+            largest: 0,
+        };
+        let mut asked = BTreeSet::new();
+        for run in seen
+            .iter()
+            .filter(|run| !run.help && row_name(active, &run.verb) == verb.name)
+        {
+            if asked.insert((scenario(&run.step), run.input.as_str())) {
+                timing.first.push(run.micros);
+            } else {
+                timing.again.push(run.micros);
+            }
+            timing.largest = timing.largest.max(run.bytes);
+        }
+        if !timing.first.is_empty() {
+            out.push(timing);
+        }
+    }
+    out
+}
+
+fn timing_report(timings: &[Timing]) -> JsonValue {
+    let runs = |micros: &[u64]| {
+        let slowest = micros.iter().max();
+        object([
+            ("runs", count(micros.len())),
+            (
+                "slowest_us",
+                slowest.map_or(JsonValue::Null, |us| JsonValue::Int(i128::from(*us))),
+            ),
+        ])
+    };
+    let rows = timings.iter().map(|timing| {
+        object([
+            ("verb", JsonValue::str(&timing.verb)),
+            ("limit_s", JsonValue::Int(i128::from(timing.limit_s))),
+            ("first", runs(&timing.first)),
+            ("again", runs(&timing.again)),
+            ("largest_bytes", JsonValue::Int(i128::from(timing.largest))),
+        ])
+    });
+    object([
+        ("build", JsonValue::str("unoptimized")),
+        (
+            "over_limit",
+            texts(
+                timings
+                    .iter()
+                    .filter(|timing| timing.over_limit())
+                    .map(|timing| timing.verb.as_str()),
+            ),
+        ),
+        ("timing", JsonValue::Array(rows.collect())),
+    ])
+}
+
+/// What went wrong in a scenario, nothing when it passed, and what its steps dispatched.
+type Scenario = Result<(Vec<String>, Vec<Dispatch>), String>;
+
+/// The first comparison a failed step missed, short enough for one line.
+fn miss(step: &StepRecord) -> String {
+    let text = step.assertions.iter().find(|check| !check.ok).map_or_else(
+        || "no comparison was recorded".to_owned(),
+        |check| {
+            format!(
+                "expected {}, observed {}",
+                check.expect.to_canonical_json(),
+                check.observed.to_canonical_json()
+            )
+        },
+    );
+    text.chars().take(600).collect()
+}
+
+fn run_scenario(repo_root: &Path, name: &str, opts: &RunOptions) -> Scenario {
+    let script = find_script(name).map_err(|e| e.fix)?;
+    let outcome = run_script(repo_root, &script, opts).map_err(err)?;
+    let mut seen = Vec::new();
+    for ((step, record), trace) in script.steps.iter().zip(&outcome.steps).zip(&outcome.traces) {
+        let checked = record.result == StepResult::Pass && !step.expect.json_paths.is_empty();
+        let at = format!("{name}/{}", step.name);
+        seen.extend(dispatches(trace, checked, &at)?);
+    }
+    let mut missed: Vec<_> = outcome
+        .steps
+        .iter()
+        .filter(|step| step.result == StepResult::Fail)
+        .map(|step| format!("{name}/{}: {}", step.step, miss(step)))
+        .collect();
+    if outcome.effective_exit_code == 0 {
+        missed.clear();
+    } else if missed.is_empty() {
+        missed.push(format!(
+            "{name}: {}",
+            outcome.failure_message.unwrap_or_default()
+        ));
+    }
+    Ok((missed, seen))
+}
+
+/// Every scenario, four at a time, in the order of [`SCENARIOS`]. Each has its own sandbox.
+fn run_scenarios(repo_root: &Path, opts: &RunOptions) -> Vec<Scenario> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(name) = SCENARIOS.get(index) else {
+                return done;
+            };
+            done.push((index, run_scenario(repo_root, name, opts)));
+        }
+    };
+    let mut done: Vec<(usize, Scenario)> = thread::scope(|scope| {
+        let workers = [(); 4].map(|()| scope.spawn(work));
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a scenario thread panicked"))
+            .collect()
+    });
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, scenario)| scenario).collect()
+}
+
+/// This run's own name for the program under test. The scenarios take most of an hour, and a build
+/// or a clean-up beside them must not replace or remove what they are running.
+fn held(fdcare: &Path, log_dir: &Path) -> Result<PathBuf, String> {
+    let dir = log_dir.join(format!("program-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(err)?;
+    let own = dir.join(fdcare.file_name().ok_or("the program has no name")?);
+    if own.exists() {
+        return Err(format!("{} already exists", own.display()));
+    }
+    fs::hard_link(fdcare, &own)
+        .or_else(|_| fs::copy(fdcare, &own).map(drop))
+        .map_err(|e| format!("{}: {e}", own.display()))?;
+    Ok(own)
+}
+
+/// Run the scenarios with one `fdcare` and reduce what it recorded.
+fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<Output, String> {
+    let raw = fs::read_to_string(repo_root.join("registries/verbs.toml")).map_err(err)?;
+    let active = active_verbs(&raw)?;
+    let build = digest_file(fdcare)?;
+    let opts = RunOptions {
+        log_dir: Some(log_dir.to_path_buf()),
+        fdcare_bin: Some(fdcare.to_path_buf()),
+        ..RunOptions::standard()
+    };
+    let mut seen = Vec::new();
+    let mut failed = Vec::new();
+    let mut failures = Vec::new();
+    for (name, outcome) in SCENARIOS.iter().zip(run_scenarios(repo_root, &opts)) {
+        let (missed, dispatches) = outcome?;
+        if !missed.is_empty() {
+            failed.push(*name);
+        }
+        failures.extend(missed);
+        seen.extend(dispatches);
+    }
+    if digest_file(fdcare)? != build {
+        return Err("fdcare was rebuilt while its scenarios ran".into());
+    }
+    let coverage = reduce(&active, &seen, &program(fdcare)?)?;
+    let (unproven, operator_open) = coverage.open();
+    let ok = failed.is_empty() && unproven.is_empty();
+    let rows = coverage.verbs.iter().map(|verb| {
+        object([
+            ("verb", JsonValue::str(&verb.verb)),
+            ("verdict", JsonValue::str(verb.verdict.as_str())),
+            ("runs", count(verb.runs)),
+            ("refusals", count(verb.refusals)),
+            ("inputs", count(verb.inputs)),
+            ("answers", count(verb.answers)),
+            (
+                "step",
+                verb.step.as_ref().map_or(JsonValue::Null, JsonValue::str),
+            ),
+        ])
+    });
+    let report = object([
+        ("ok", JsonValue::Bool(ok)),
+        ("provenance", JsonValue::str("Sim")),
+        (
+            "verbs_digest",
+            JsonValue::str(Digest32::blake3(raw.as_bytes()).to_hex()),
+        ),
+        ("active", count(active.len())),
+        ("proven", count(coverage.proven())),
+        ("runs", count(seen.len())),
+        ("failed_scenarios", texts(failed.iter().copied())),
+        ("failures", texts(failures.iter().map(String::as_str))),
+        ("unproven", texts(unproven.into_iter())),
+        ("operator_open", texts(operator_open.into_iter())),
+        (
+            "fixed_input",
+            texts(
+                active
+                    .iter()
+                    .filter(|verb| !verb.takes_input)
+                    .map(|verb| verb.name.as_str()),
+            ),
+        ),
+        (
+            "unmatched",
+            texts(coverage.unmatched.iter().map(String::as_str)),
+        ),
+        ("verbs", JsonValue::Array(rows.collect())),
+    ]);
+    let mut stdout = format!("{}\n", report.to_canonical_json());
+    let mut slow = false;
+    if timed {
+        let timings = timings(&active, &seen);
+        slow = timings.iter().any(Timing::over_limit);
+        stdout = format!("{stdout}{}\n", timing_report(&timings).to_canonical_json());
+    }
+    // The binary differs between machines, so its digest stays out of the replayed output.
+    Ok((
+        i32::from(!ok || slow) * 8,
+        stdout,
+        format!("fdcare blake3 {build}\n"),
+    ))
+}
+
+/// CLI entry point for `xtask m0-verb-behavior`.
+#[must_use]
+pub fn execute_subcommand(args: &[String], repo_root: &Path) -> Output {
+    let timed = match args {
+        [] => false,
+        [flag] if flag == "--timing" => true,
+        _ => {
+            return (
+                2,
+                String::new(),
+                "Usage: xtask m0-verb-behavior [--timing]\n".to_owned(),
+            );
+        }
+    };
+    let log_dir = std::env::var_os("FDCARE_WORLD_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(|| repo_root.join("target/test-logs"), PathBuf::from)
+        .join("verb-behavior");
+    crate::refusals::resolve_or_build_fdcare_bin(repo_root)
+        .and_then(|fdcare| held(&fdcare, &log_dir))
+        .and_then(|fdcare| run(repo_root, &log_dir, &fdcare, timed))
+        .unwrap_or_else(|e| (5, String::new(), format!("m0-verb-behavior: {e}\n")))
+}
+
+/// `e2e:m0-verb-behavior`.
+///
+/// # Panics
+/// Never: the JSON pointers are literals.
+#[must_use]
+pub fn e2e_script() -> Script {
+    let expect = Expect::ok()
+        .with_json_path("/unproven", JsonValue::Array(Vec::new()))
+        .and_then(|expect| {
+            expect.with_json_path("/operator_open", texts(OPERATOR_ONLY.into_iter()))
+        })
+        .and_then(|expect| expect.with_json_path("/failed_scenarios", JsonValue::Array(Vec::new())))
+        .and_then(|expect| expect.with_json_path("/ok", JsonValue::Bool(true)))
+        .expect("verb behavior expectation");
+    Script {
+        name: "m0-verb-behavior".to_owned(),
+        description: "Every active M0 verb answers through the compiled fdcare: the command scenarios run with one binary, and each verb needs a checked, unrefused answer that changes with its input; a verb whose permitted path is the operator's must refuse and is listed as open".to_owned(),
+        world_id: "sim-m0-verb-behavior-001".to_owned(),
+        seed: 1105,
+        steps: vec![Step::new(
+            "every-active-verb-answers",
+            vec!["xtask".into(), "m0-verb-behavior".into()],
+            expect,
+        )],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROGRAM: &str = "p1";
+
+    fn verb(name: &str, takes_input: bool) -> ActiveVerb {
+        ActiveVerb {
+            name: name.to_owned(),
+            exits: vec![0, 4],
+            takes_input,
+            limit_s: 5,
+        }
+    }
+
+    fn answer(name: &str, input: &str, answer: &str) -> Dispatch {
+        Dispatch {
+            verb: name.to_owned(),
+            exit: 0,
+            refusal: None,
+            help: false,
+            input: input.to_owned(),
+            answer: Some(answer.to_owned()),
+            checked: true,
+            program: PROGRAM.to_owned(),
+            step: "s/one".to_owned(),
+            bytes: 10,
+            micros: 20,
+        }
+    }
+
+    fn verdict(takes_input: bool, seen: &[Dispatch]) -> Verdict {
+        reduce(&[verb("units show", takes_input)], seen, PROGRAM)
+            .unwrap()
+            .verbs[0]
+            .verdict
+    }
+
+    #[test]
+    fn a_checked_answer_that_follows_its_input_is_counted_once() {
+        let mut seen = vec![
+            answer("units show", "a", "1"),
+            answer("units show", "b", "2"),
+        ];
+        assert_eq!(verdict(true, &seen), Verdict::Proven);
+        // Repeating both runs adds runs and no credit.
+        seen.extend(seen.clone());
+        let coverage = reduce(&[verb("units show", true)], &seen, PROGRAM).unwrap();
+        assert_eq!(coverage.proven(), 1);
+        let row = &coverage.verbs[0];
+        assert_eq!((row.runs, row.inputs, row.answers), (4, 2, 2));
+        assert_eq!(row.step.as_deref(), Some("s/one"));
+        // A degraded answer is one where the row allows its exit.
+        seen[0].exit = 4;
+        assert_eq!(verdict(true, &seen), Verdict::Proven);
+    }
+
+    #[test]
+    fn the_held_program_outlives_the_built_one() {
+        let dir = std::env::temp_dir().join(format!("fdcare-held-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let built = dir.join("fdcare");
+        fs::write(&built, "first build").unwrap();
+        let own = held(&built, &dir).unwrap();
+        // Cargo removes a program before it writes the next one.
+        fs::remove_file(&built).unwrap();
+        fs::write(&built, "second build").unwrap();
+        assert_eq!(own.file_name(), built.file_name());
+        assert_eq!(fs::read_to_string(&own).unwrap(), "first build");
+        assert!(held(&built, &dir).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_is_not_an_answer_gives_no_credit() {
+        let seen = [
+            answer("units show", "a", "1"),
+            answer("units show", "b", "2"),
+        ];
+        let changed = |change: fn(&mut Dispatch)| {
+            let mut seen = seen.clone();
+            seen.iter_mut().for_each(change);
+            verdict(true, &seen)
+        };
+        assert_eq!(verdict(true, &[]), Verdict::Unseen);
+        assert_eq!(changed(|run| run.help = true), Verdict::HelpOnly);
+        assert_eq!(
+            changed(|run| run.refusal = Some("FDCARE-REF-346".into())),
+            Verdict::RefusalOnly
+        );
+        assert_eq!(changed(|run| run.exit = 8), Verdict::RefusalOnly);
+        assert_eq!(changed(|run| run.answer = None), Verdict::RefusalOnly);
+        // A step whose expectation failed, a wrong value for example, proves nothing.
+        assert_eq!(changed(|run| run.checked = false), Verdict::Unchecked);
+        assert_eq!(
+            changed(|run| run.answer = Some("canned".into())),
+            Verdict::Constant
+        );
+        assert_eq!(changed(|run| run.input = "a".into()), Verdict::OneInput);
+        assert_eq!(verdict(false, &seen[..1]), Verdict::Proven);
+        // One good answer beside refusals still leaves the changed input unproven.
+        let mut half = seen.clone();
+        half[1].refusal = Some("FDCARE-REF-237".into());
+        assert_eq!(verdict(true, &half), Verdict::OneInput);
+        // One input each in two scenarios: their files differ, so the answers would anyway.
+        let mut apart = seen.to_vec();
+        apart[1].step = "t/one".into();
+        assert_eq!(verdict(true, &apart), Verdict::OneInput);
+        // Nor does a scenario that got one answer to two inputs borrow the other's.
+        apart.push(answer("units show", "c", "1"));
+        assert_eq!(verdict(true, &apart), Verdict::Constant);
+        apart.push(answer("units show", "d", "3"));
+        assert_eq!(verdict(true, &apart), Verdict::Proven);
+    }
+
+    #[test]
+    fn an_operator_verb_stays_open_and_has_to_refuse() {
+        let active = [verb("forecast resolve", true), verb("units show", true)];
+        let refused = |name: &str| Dispatch {
+            exit: 7,
+            refusal: Some("FDCARE-REF-318".to_owned()),
+            answer: None,
+            ..answer(name, "a", "")
+        };
+        let open = |seen: &[Dispatch]| {
+            let coverage = reduce(&active, seen, PROGRAM).unwrap();
+            let (unproven, operator) = coverage.open();
+            let owned = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            (coverage.proven(), owned(unproven), owned(operator))
+        };
+        let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        // A refusal opens nothing for an ordinary verb, and an operator verb has to be seen refusing.
+        assert_eq!(
+            open(&[refused("forecast resolve"), refused("units show")]),
+            (0, names(&["units show"]), names(&["forecast resolve"]))
+        );
+        assert_eq!(
+            open(&[]),
+            (0, names(&["forecast resolve", "units show"]), vec![])
+        );
+        // Once it answers it is counted like any other, and the script's expectation has to change.
+        let answered = ["1", "2"].map(|n| answer("forecast resolve", n, n));
+        assert_eq!(open(&answered), (1, names(&["units show"]), vec![]));
+    }
+
+    #[test]
+    fn another_program_or_a_repeated_row_stops_the_count() {
+        let mut other = answer("units show", "a", "1");
+        other.program = "p0".to_owned();
+        assert!(reduce(&[verb("units show", true)], &[other], PROGRAM).is_err());
+        let twice = [verb("units show", true), verb("units show", true)];
+        assert!(reduce(&twice, &[], PROGRAM).is_err());
+    }
+
+    #[test]
+    fn a_verb_without_a_row_and_a_row_without_a_run_are_both_named() {
+        let seen = [answer("units shwo", "a", "1")];
+        let coverage = reduce(&[verb("units show", true)], &seen, PROGRAM).unwrap();
+        assert_eq!(coverage.verbs[0].verdict, Verdict::Unseen);
+        assert_eq!(
+            coverage.unmatched,
+            BTreeSet::from(["units shwo".to_owned()])
+        );
+        assert_eq!(coverage.proven(), 0);
+    }
+
+    #[test]
+    fn first_and_repeated_runs_are_timed_apart_and_held_to_the_row() {
+        let run = |step: &str, input: &str, micros, bytes| Dispatch {
+            step: step.to_owned(),
+            bytes,
+            micros,
+            ..answer("units show", input, "1")
+        };
+        let mut seen = vec![
+            run("s/one", "a", 900, 40),
+            run("s/two", "a", 300, 40),
+            run("s/three", "b", 800, 70),
+            // Another scenario has its own store, so the same words are a new question there.
+            run("t/one", "a", 700, 50),
+        ];
+        let rows = [verb("units show", true), verb("units list", true)];
+        let timing = timings(&rows, &seen);
+        assert_eq!(timing.len(), 1);
+        assert_eq!(timing[0].first, [900, 800, 700]);
+        assert_eq!(timing[0].again, [300]);
+        assert_eq!(timing[0].largest, 70);
+        assert!(!timing[0].over_limit());
+        seen[1].micros = 5_000_001;
+        assert!(timings(&rows, &seen)[0].over_limit());
+        seen.iter_mut().for_each(|run| run.help = true);
+        assert!(timings(&rows, &seen).is_empty());
+    }
+
+    #[test]
+    fn a_topic_counts_for_the_verb_that_took_it() {
+        let rows = [verb("units", true), verb("scope", false)];
+        let seen = [
+            answer("units guide", "a", "1"),
+            answer("units list", "b", "2"),
+            answer("unitsx", "c", "3"),
+            answer("scope guide", "d", "4"),
+        ];
+        let coverage = reduce(&rows, &seen, PROGRAM).unwrap();
+        assert_eq!(coverage.verbs[0].verdict, Verdict::Proven);
+        assert_eq!(coverage.verbs[0].runs, 2);
+        // `scope` takes no argument, so a longer name is another command.
+        assert_eq!(coverage.verbs[1].verdict, Verdict::Unseen);
+        assert_eq!(
+            coverage.unmatched,
+            BTreeSet::from(["unitsx".to_owned(), "scope guide".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_trace_pairs_each_result_with_its_own_dispatch() {
+        let line = |raw: &str| raw.to_owned();
+        let trace = [
+            line(r#"{"event":"cli_dispatch","verb":"units show","exit":0,"code":null}"#),
+            line(r#"{"event":"something_else","verb":"time show","code":"FDCARE-REF-346"}"#),
+            line(
+                r#"{"event":"cli_result","help":false,"program":"p1","args_digest":"a","exit":0,"data_digest":"1","bytes":10,"micros":20}"#,
+            ),
+            line(
+                r#"{"event":"cli_dispatch","verb":"units show","exit":2,"code":"FDCARE-REF-346"}"#,
+            ),
+            line(
+                r#"{"event":"cli_result","help":false,"program":"p1","args_digest":"b","exit":2,"data_digest":null,"bytes":7,"micros":8}"#,
+            ),
+        ];
+        let seen = dispatches(&trace, true, "s/one").unwrap();
+        assert_eq!(seen[0], answer("units show", "a", "1"));
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].refusal.as_deref(), Some("FDCARE-REF-346"));
+        assert_eq!(seen[1].answer, None);
+        // `why 346` answers with the code it was asked about.
+        let why = [
+            line(r#"{"event":"cli_dispatch","verb":"why","exit":0,"code":"FDCARE-REF-346"}"#),
+            trace[2].clone(),
+        ];
+        let seen = dispatches(&why, true, "s/one").unwrap();
+        assert_eq!(seen[0].refusal, None);
+        assert!(dispatches(&trace[2..3], true, "s/one").is_err());
+        assert!(dispatches(&["{".to_owned()], true, "s/one").is_err());
+    }
+
+    /// The denominator is the registry's own; `check-scope` compares it with the scope tables.
+    #[test]
+    fn the_registry_gives_every_active_row_once() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../registries/verbs.toml");
+        let raw = fs::read_to_string(path).unwrap();
+        let active = active_verbs(&raw).unwrap();
+        let names: BTreeSet<_> = active.iter().map(|verb| verb.name.as_str()).collect();
+        assert_eq!(names.len(), active.len());
+        assert!(active.iter().all(|verb| verb.exits.contains(&0)));
+        let of = |name: &str| active.iter().find(|verb| verb.name == name).unwrap();
+        assert!(of("units show").takes_input);
+        assert!(!of("scope status").takes_input);
+        assert!(OPERATOR_ONLY.iter().all(|name| names.contains(name)));
+        let row = raw.split("[[verb]]").nth(1).unwrap();
+        assert!(active_verbs(&format!("{raw}\n[[verb]]{row}")).is_err());
+    }
+
+    #[test]
+    fn every_scenario_is_registered() {
+        for name in SCENARIOS {
+            assert!(find_script(name).is_ok(), "{name}");
+        }
+    }
+}

@@ -21,7 +21,9 @@
 
 #![forbid(unsafe_code)]
 
+mod assetbase;
 pub(crate) mod inventory;
+mod trust_base;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -42,7 +44,7 @@ use fdcare_core::rights::terms::{
 };
 use fdcare_core::rights::{LicenceObligation, ShareAlikeLicence};
 use fdcare_ledger::formats::{
-    FROZEN_M0_BINARY_FORMATS, FrozenFormatBundle, VecFormatTraceSink,
+    FROZEN_M0_BINARY_FORMATS, FrozenFormatBundle, N_MINUS_1_NONE_TOKEN, VecFormatTraceSink,
     build_all_frozen_binary_bundles, bytes_to_hex, run_all_binary_fuzzers,
     verify_bd034_scalar_fixtures, verify_pinned_golden_toml,
 };
@@ -59,8 +61,9 @@ pub const FORMATS_GOLDENS_RELDIR: &str = "goldens/formats";
 /// Relative path to the `golden:formats-m0` manifest recording inputs and source digests.
 pub const FORMATS_MANIFEST_RELPATH: &str = "goldens/formats/manifest.toml";
 
-/// The 11 text/registry/JSONL M0 formats frozen directly (`BD-034`, `BD-055` `FMT-VERBS-1`,
-/// `BD-009` `FMT-VINTAGE-1` + `FMT-CROSS-1`, fdc-97uu `FMT-TERMS-1`, `BD-225` `FMT-CLOSURE-1`;
+/// The 14 text/registry/JSONL M0 formats frozen directly (`BD-034`, `BD-055` `FMT-VERBS-1`,
+/// `BD-009` `FMT-VINTAGE-1` + `FMT-CROSS-1`, fdc-97uu `FMT-TERMS-1`, `BD-225` `FMT-CLOSURE-1`,
+/// `BD-043` `FMT-ASSETBASE-CORE-1` + `FMT-ASSETBASE-ODBL-1`, ADR-SUB-12 `FMT-TRUSTBASE-1`;
 /// plus `FMT-ENV-1` frozen by `BD-054` and `FMT-EVIDBUNDLE-1` frozen by `BD-227`).
 pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-STACK-1",
@@ -74,6 +77,9 @@ pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-CROSS-1",
     "FMT-TERMS-1",
     "FMT-CLOSURE-1",
+    "FMT-ASSETBASE-CORE-1",
+    "FMT-ASSETBASE-ODBL-1",
+    trust_base::FORMAT,
 ];
 
 /// Binary-format crates where `serde` is unconditionally forbidden (`ADR-LEDGER-03`).
@@ -776,6 +782,12 @@ pub fn validate_text_format_payload(
             .map(|(_, version)| version == TermsWireVersion::V0)
             .map_err(|e| e.to_string());
     }
+    if assetbase::FORMATS.contains(&format_id) {
+        return assetbase::validate(format_id, payload);
+    }
+    if format_id == trust_base::FORMAT {
+        return trust_base::validate(payload);
+    }
     if format_id == "FMT-CLOSURE-1" {
         return ClosureReceipt::decode_with_compat(payload, allow_n_minus_1)
             .map(|(_, version)| version == ClosureWireVersion::V0)
@@ -1051,6 +1063,11 @@ fn decode_hex_bytes(hex: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Whether a text format has no older version.
+fn starts_at_version_1(format_id: &str) -> bool {
+    assetbase::FORMATS.contains(&format_id) || format_id == trust_base::FORMAT
+}
+
 fn verify_text_golden_file(
     row: &FormatRegistryRow,
     raw: &str,
@@ -1137,6 +1154,26 @@ fn verify_text_golden_file(
     let mut saw_boundary = false;
     let mut saw_n_minus_1 = false;
     let mut saw_malformed = false;
+    let mut refused_version_0 = false;
+    // These formats start at version 1, so they have no older bytes to read. The golden has to
+    // say so, and has to show that the reader refuses version 0 for its version. Any other text
+    // format keeps its older reader, whatever its registry row claims.
+    let no_older_version = row.n_minus_1_version == N_MINUS_1_NONE_TOKEN;
+    let declared = fmt_tbl.get("n_minus_1_version").and_then(TomlValue::as_str);
+    if no_older_version
+        && !(starts_at_version_1(&row.id) && declared == Some(N_MINUS_1_NONE_TOKEN))
+    {
+        return Err(FormatFreezeViolation::new(
+            &row.id,
+            "formats.text.n_minus_1",
+            8,
+            format!(
+                "only {} and {} may claim n_minus_1_version = \"{N_MINUS_1_NONE_TOKEN}\", and the golden must say it too",
+                assetbase::FORMATS.join(", "),
+                trust_base::FORMAT
+            ),
+        ));
+    }
 
     for (idx, item) in vectors.iter().enumerate() {
         let vt = item.as_table().ok_or_else(|| {
@@ -1237,6 +1274,16 @@ fn verify_text_golden_file(
             (false, Err(_)) => {
                 if vkind == "malformed" {
                     saw_malformed = true;
+                    // The version has to be all that is wrong with it.
+                    if vname == "malformed_version_0" {
+                        let current = if row.id == trust_base::FORMAT {
+                            trust_base::at_current_version(&payload)
+                        } else {
+                            payload.replacen("\"version\":0,", "\"version\":1,", 1)
+                        };
+                        refused_version_0 |= current != payload
+                            && validate_text_format_payload(&row.id, &current, false).is_ok();
+                    }
                 }
             }
             (false, Ok(_)) => {
@@ -1253,14 +1300,20 @@ fn verify_text_golden_file(
         }
     }
 
-    if !(saw_minimal && saw_typical && saw_boundary && saw_n_minus_1 && saw_malformed) {
+    let older_version_covered = if no_older_version {
+        refused_version_0 && !saw_n_minus_1
+    } else {
+        saw_n_minus_1
+    };
+    if !(saw_minimal && saw_typical && saw_boundary && older_version_covered && saw_malformed) {
         return Err(FormatFreezeViolation::new(
             &row.id,
             "formats.text.coverage",
             8,
             format!(
-                "text golden for {} must cover minimal/typical/boundary/n_minus_1/malformed",
-                row.id
+                "text golden for {} must cover minimal/typical/boundary/{}/malformed",
+                row.id,
+                if no_older_version { "malformed_version_0" } else { "n_minus_1" }
             ),
         ));
     }
@@ -2185,6 +2238,7 @@ fn live_workspace_file_for_text_format(format_id: &str) -> Option<&'static str> 
         "FMT-VINTAGE-1" => Some("data/snapshots/week1/week1_rows.jsonl"),
         "FMT-CROSS-1" => Some("data/snapshots/week1/week1_manifest.jsonl"),
         "FMT-EVIDBUNDLE-1" => Some(crate::evidence::BUNDLE_PATH),
+        trust_base::FORMAT => Some(crate::trust_base::TRUST_BASE_REGISTRY),
         _ => None,
     }
 }
@@ -2708,7 +2762,8 @@ pub fn fmt_closure_1_golden_toml() -> Result<String, String> {
 }
 
 /// The golden fixture text for `format_id` from its live generator: a frozen binary bundle's
-/// `render_golden_toml`, [`fmt_terms_1_golden_toml`], or [`fmt_closure_1_golden_toml`].
+/// `render_golden_toml`, [`fmt_terms_1_golden_toml`], [`fmt_closure_1_golden_toml`], or the
+/// assetbase or trust-base generator.
 pub fn render_format_golden(format_id: &str) -> Result<String, String> {
     if format_id == "FMT-TERMS-1" {
         return fmt_terms_1_golden_toml();
@@ -2716,19 +2771,27 @@ pub fn render_format_golden(format_id: &str) -> Result<String, String> {
     if format_id == "FMT-CLOSURE-1" {
         return fmt_closure_1_golden_toml();
     }
+    if assetbase::FORMATS.contains(&format_id) {
+        return assetbase::golden_toml(format_id);
+    }
+    if format_id == trust_base::FORMAT {
+        return trust_base::golden_toml();
+    }
     build_all_frozen_binary_bundles()?
         .iter()
         .find(|b| b.format_id == format_id)
         .map(FrozenFormatBundle::render_golden_toml)
         .ok_or_else(|| {
-            format!("no golden generator for '{format_id}' (frozen binary formats, FMT-TERMS-1, FMT-CLOSURE-1)")
+            format!("no golden generator for '{format_id}' (frozen binary formats, FMT-TERMS-1, FMT-CLOSURE-1, FMT-ASSETBASE-CORE-1, FMT-ASSETBASE-ODBL-1, FMT-TRUSTBASE-1)")
         })
 }
 
 /// `freeze-formats --emit-golden <FMT-ID>`: write `goldens/formats/<FMT-ID>.golden.toml` from its
 /// live generator when the file is absent; report it unchanged when the filed bytes are equal;
 /// refuse (exit 8) when a filed golden differs, since a frozen golden is never rewritten in place.
-fn emit_format_golden(repo_root: &Path, format_id: &str) -> (i32, String, String) {
+/// With `print`, write nothing: the golden goes to stdout and its digests to stderr, for builds
+/// that run on another machine.
+fn emit_format_golden(repo_root: &Path, format_id: &str, print: bool) -> (i32, String, String) {
     let text = match render_format_golden(format_id) {
         Ok(t) => t,
         Err(e) => return (2, String::new(), format!("freeze-formats --emit-golden: {e}\n")),
@@ -2752,6 +2815,9 @@ fn emit_format_golden(repo_root: &Path, format_id: &str) -> (i32, String, String
         field("vector_count"),
         field("n_minus_1_version")
     );
+    if print {
+        return (0, text, format!("freeze-formats: printed {rel} ({summary})\n"));
+    }
     match fs::read_to_string(&path) {
         Ok(filed) if filed == text => (
             0,
@@ -3065,6 +3131,7 @@ pub fn execute_freeze_formats_subcommand(
     let mut log_path: Option<PathBuf> = None;
     let mut defect_case: Option<String> = None;
     let mut emit_golden: Option<String> = None;
+    let mut print_golden = false;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -3095,6 +3162,7 @@ pub fn execute_freeze_formats_subcommand(
                 emit_golden = Some(val.clone());
                 i += 1;
             }
+            "--print" => print_golden = true,
             "--log-file" => {
                 let Some(val) = args.get(i + 1) else {
                     return (
@@ -3114,7 +3182,7 @@ pub fn execute_freeze_formats_subcommand(
             "-h" | "--help" => {
                 return (
                     0,
-                    "Usage: xtask freeze-formats --check [--strict-no-pending] [--json] [--no-fuzz] [--defect-case <case>] [--log-file <path>]\n       xtask freeze-formats --emit-golden <FMT-ID>   (writes a missing golden; never rewrites a filed one)\n".to_owned(),
+                    "Usage: xtask freeze-formats --check [--strict-no-pending] [--json] [--no-fuzz] [--defect-case <case>] [--log-file <path>]\n       xtask freeze-formats --emit-golden <FMT-ID> [--print]   (writes a missing golden, or prints it; never rewrites a filed one)\n".to_owned(),
                     String::new(),
                 );
             }
@@ -3130,7 +3198,10 @@ pub fn execute_freeze_formats_subcommand(
     }
 
     if let Some(format_id) = emit_golden {
-        return emit_format_golden(repo_root, &format_id);
+        return emit_format_golden(repo_root, &format_id, print_golden);
+    }
+    if print_golden {
+        return (2, String::new(), "--print needs --emit-golden <FMT-ID>\n".to_owned());
     }
     if let Some(case) = defect_case {
         return execute_negative_defect_case(repo_root, &case, json_mode);
@@ -3523,6 +3594,64 @@ mod tests {
             fmt_closure_1_golden_toml().expect("generate closure"),
             "regenerate with `cargo run -p xtask -- freeze-formats --emit-golden FMT-CLOSURE-1`"
         );
+        for id in assetbase::FORMATS.into_iter().chain([trust_base::FORMAT]) {
+            let filed = fs::read_to_string(root.join(format!("goldens/formats/{id}.golden.toml")))
+                .expect("filed golden");
+            assert_eq!(filed, render_format_golden(id).expect("render"), "{id}");
+        }
+    }
+
+    #[test]
+    fn unit_xtask_formats_no_older_version_needs_a_version_0_refusal() {
+        let raw = fs::read_to_string(repo_root().join(FORMATS_REGISTRY_RELPATH)).expect("registry");
+        let (_, rows, _) = parse_format_registry(&raw).expect("parse formats.toml");
+        for id in assetbase::FORMATS.into_iter().chain([trust_base::FORMAT]) {
+            let mut row = rows.iter().find(|r| r.id == id).expect("row").clone();
+            let golden = render_format_golden(id).expect("render");
+            assert!(verify_text_golden_file(&row, &golden).is_ok(), "{id}");
+            // Hiding the version-0 case, or claiming an older version, must both fail.
+            let hidden = golden.replacen("name = \"malformed_version_0\"", "name = \"other\"", 1);
+            assert_eq!(
+                verify_text_golden_file(&row, &hidden).unwrap_err().rule,
+                "formats.text.coverage"
+            );
+            let claims = golden.replacen(N_MINUS_1_NONE_TOKEN, "0", 1);
+            assert_eq!(
+                verify_text_golden_file(&row, &claims).unwrap_err().rule,
+                "formats.text.n_minus_1"
+            );
+            // Nor will another malformed payload do under the version-0 name.
+            let renamed = hidden
+                .split_inclusive("[[vector]]\n")
+                .map(|vector| {
+                    if vector.contains("kind = \"malformed\"") && !vector.contains("name = \"other\"") {
+                        let name = vector.lines().find(|l| l.starts_with("name = ")).expect("name");
+                        vector.replacen(name, "name = \"malformed_version_0\"", 1)
+                    } else {
+                        vector.to_owned()
+                    }
+                })
+                .collect::<String>();
+            assert!(renamed.contains("name = \"malformed_version_0\""));
+            assert_eq!(
+                verify_text_golden_file(&row, &renamed).unwrap_err().rule,
+                "formats.text.coverage"
+            );
+            row.n_minus_1_version = "0".to_owned();
+            assert_eq!(
+                verify_text_golden_file(&row, &golden).unwrap_err().rule,
+                "formats.text.coverage"
+            );
+        }
+        // A format with an older version cannot claim to have none.
+        let mut terms = rows.iter().find(|r| r.id == "FMT-TERMS-1").expect("row").clone();
+        let golden = fmt_terms_1_golden_toml().expect("render");
+        assert!(verify_text_golden_file(&terms, &golden).is_ok());
+        terms.n_minus_1_version = N_MINUS_1_NONE_TOKEN.to_owned();
+        assert_eq!(
+            verify_text_golden_file(&terms, &golden).unwrap_err().rule,
+            "formats.text.n_minus_1"
+        );
     }
 
     #[test]
@@ -3571,13 +3700,30 @@ mod tests {
     fn unit_xtask_formats_emit_golden_writes_absent_and_never_rewrites() {
         let sb = make_temp_sandbox("emit-golden");
         let args = |id: &str| vec!["--emit-golden".to_owned(), id.to_owned()];
-        for id in ["FMT-TERMS-1", "FMT-LINEAGE-1", "FMT-CLOSURE-1"] {
+        for id in [
+            "FMT-TERMS-1",
+            "FMT-LINEAGE-1",
+            "FMT-CLOSURE-1",
+            "FMT-ASSETBASE-CORE-1",
+            "FMT-ASSETBASE-ODBL-1",
+            "FMT-ATLAS-2",
+            "FMT-TRUSTBASE-1",
+        ] {
+            let path = sb.join(format!("goldens/formats/{id}.golden.toml"));
+            let mut print = args(id);
+            print.push("--print".to_owned());
+            let (code, printed, err) = execute_freeze_formats_subcommand(&print, &sb);
+            assert_eq!(code, 0, "{err}");
+            let digest = Digest32::blake3(printed.as_bytes()).to_hex();
+            let expected = format!("freeze-formats: printed goldens/formats/{id}.golden.toml (blake3={digest},");
+            assert!(err.starts_with(&expected), "{err}");
+            assert!(!path.exists(), "--print must not write {id}");
             let (code, out, err) = execute_freeze_formats_subcommand(&args(id), &sb);
             assert_eq!(code, 0, "{err}");
             let wrote = format!("freeze-formats: wrote goldens/formats/{id}.golden.toml (blake3=");
             assert!(out.starts_with(&wrote), "{out}");
-            let path = sb.join(format!("goldens/formats/{id}.golden.toml"));
             let written = fs::read_to_string(&path).expect("written golden");
+            assert_eq!(written, printed);
             assert_eq!(written, render_format_golden(id).expect("render"));
             let (code, out, _) = execute_freeze_formats_subcommand(&args(id), &sb);
             assert_eq!(code, 0);
@@ -3589,11 +3735,13 @@ mod tests {
             assert!(err.starts_with("formats.golden.emit_refused:"), "{err}");
             assert_eq!(fs::read_to_string(&path).expect("kept"), tampered);
         }
-        let (code, _, err) = execute_freeze_formats_subcommand(&args("FMT-ATLAS-2"), &sb);
+        let (code, _, err) = execute_freeze_formats_subcommand(&args("FMT-ATLAS-3"), &sb);
         assert_eq!(code, 2);
-        assert!(err.contains("no golden generator for 'FMT-ATLAS-2'"), "{err}");
+        assert!(err.contains("no golden generator for 'FMT-ATLAS-3'"), "{err}");
         let (code, _, err) = execute_freeze_formats_subcommand(&["--emit-golden".to_owned()], &sb);
         assert_eq!((code, err.as_str()), (2, "missing value for --emit-golden\n"));
+        let (code, _, err) = execute_freeze_formats_subcommand(&["--print".to_owned()], &sb);
+        assert_eq!((code, err.as_str()), (2, "--print needs --emit-golden <FMT-ID>\n"));
     }
 
     #[test]

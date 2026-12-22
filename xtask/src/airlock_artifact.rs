@@ -35,13 +35,13 @@ use crate::stack::{ClosureReceipt, ClosureReceiptError, SiblingTreeDigest};
 // Linux x86_64 ELF debug builds of the 190-crate `fdcare-ingest` closure embed full DWARF
 // debuginfo and exceed 512 MiB (macOS Mach-O leaves DWARF in object files); keep a hard 1 GiB cap.
 const MAX_BINARY_BYTES: u64 = 1 << 30;
-const MAX_CROSSING_BYTES: u64 = 16 << 20;
-const MAX_REGISTRY_BYTES: u64 = 2 << 20;
+pub(crate) const MAX_CROSSING_BYTES: u64 = 16 << 20;
+pub(crate) const MAX_REGISTRY_BYTES: u64 = 2 << 20;
 const MAX_RECEIPT_BYTES: u64 = 1 << 20;
 const MAX_HEADER_BYTES: usize = 1 << 20;
-const MAX_MANIFEST_BYTES: usize = 64 << 10;
+pub(crate) const MAX_MANIFEST_BYTES: usize = 64 << 10;
 const MAX_ROWS: usize = 10_000;
-const MAX_CAS_BLOB_BYTES: u64 = 256 << 20;
+pub(crate) const MAX_CAS_BLOB_BYTES: u64 = 256 << 20;
 const MAX_CAS_TOTAL_BYTES: u64 = 1 << 30;
 
 /// The selected artifact and the submitted crossing/store; none is discovered from stdout.
@@ -243,7 +243,7 @@ fn mismatch(stage: &'static str, detail: impl Into<String>) -> ArtifactFailure {
     AirlockFailure::digest_mismatch(stage, detail).into()
 }
 
-fn absolute(path: &Path) -> Result<PathBuf, ArtifactFailure> {
+pub(crate) fn absolute(path: &Path) -> Result<PathBuf, ArtifactFailure> {
     if path.as_os_str().is_empty() {
         return Err(limit("path", "an input path is empty"));
     }
@@ -267,7 +267,7 @@ fn absolute(path: &Path) -> Result<PathBuf, ArtifactFailure> {
 }
 
 /// Reject symlinks in every component, not only the last path element.
-fn metadata(
+pub(crate) fn metadata(
     path: &Path,
     directory: bool,
     stage: &'static str,
@@ -349,7 +349,7 @@ fn check_read(
     Ok(())
 }
 
-fn read_input(
+pub(crate) fn read_input(
     path: &Path,
     maximum: u64,
     stage: &'static str,
@@ -542,13 +542,13 @@ fn validate_row(row: &AirlockRow) -> Result<(), ArtifactFailure> {
     Ok(())
 }
 
-struct CrossingInputs {
+pub(crate) struct CrossingInputs {
     digest: String,
-    manifests: Vec<SourceManifest>,
-    missing_lanes: usize,
+    pub(crate) manifests: Vec<SourceManifest>,
+    pub(crate) missing_lanes: usize,
 }
 
-fn crossing_inputs(bytes: &[u8], producer: &str) -> Result<CrossingInputs, ArtifactFailure> {
+pub(crate) fn crossing_inputs(bytes: &[u8], producer: &str) -> Result<CrossingInputs, ArtifactFailure> {
     let raw = std::str::from_utf8(bytes)
         .map_err(|e| ArtifactFailure::corrupt("crossing", format!("crossing is not UTF-8: {e}")))?;
     if !raw.ends_with('\n') || raw.contains('\r') {
@@ -694,7 +694,7 @@ fn path_arg(path: &Path) -> Result<String, ArtifactFailure> {
         .ok_or_else(|| limit("path", "verifier arguments require UTF-8 paths"))
 }
 
-fn verify_closure_receipt_for_row(
+pub(crate) fn verify_closure_receipt_for_row(
     row: &AirlockRow,
     receipt_path: &Path,
     allow_n_minus_1: bool,

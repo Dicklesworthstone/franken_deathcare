@@ -400,8 +400,8 @@ fn step_bd019(args: &[String], repo_root: &Path, world_dir: &Path) -> (i32, Stri
         );
     };
 
-    let allow = match scope::check_allowlist_full(repo_root) {
-        Ok(r) => r,
+    let allow = match scope::check_allowlist(repo_root) {
+        Ok((report, _)) => report,
         Err(f) => return check_failures("BD-019 check-allowlist", &f),
     };
     let layers = match scope::check_layers_full(repo_root) {

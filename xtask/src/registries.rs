@@ -212,7 +212,7 @@ pub fn check_registry_owners(repo_root: &Path) -> Result<OwnersReport, Vec<Regis
         rules.push((pattern.to_owned(), owners));
     }
 
-    let mut failures = Vec::new();
+    let mut failures = hosted_workflows(repo_root);
     let mut verified = 0usize;
     let rel_codeowners = codeowners_path
         .strip_prefix(repo_root)
@@ -271,6 +271,41 @@ pub fn check_registry_owners(repo_root: &Path) -> Result<OwnersReport, Vec<Regis
     } else {
         Err(failures)
     }
+}
+
+/// This repository runs no hosted workflow, so its folder may hold nothing: not a definition with
+/// another extension or trigger, not a link to one, and not a folder that cannot be read.
+fn hosted_workflows(repo_root: &Path) -> Vec<RegistryLintFinding> {
+    const FOLDER: &str = ".github/workflows";
+    let folder = repo_root.join(FOLDER);
+    let found: Vec<String> = match fs::symlink_metadata(&folder) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Ok(meta) if meta.is_dir() => match fs::read_dir(&folder) {
+            Ok(entries) => entries
+                .map(|entry| match entry {
+                    Ok(entry) => format!("{FOLDER}/{}", entry.file_name().to_string_lossy()),
+                    Err(e) => format!("{FOLDER} (unreadable: {e})"),
+                })
+                .collect(),
+            Err(e) => vec![format!("{FOLDER} (unreadable: {e})")],
+        },
+        Ok(_) => vec![format!("{FOLDER} (not a folder)")],
+        Err(e) => vec![format!("{FOLDER} (unreadable: {e})")],
+    };
+    let mut findings: Vec<RegistryLintFinding> = found
+        .into_iter()
+        .map(|file| RegistryLintFinding {
+            detail: format!("{file} would run on a hosted runner"),
+            file,
+            row_id: "-".to_owned(),
+            rule: "owner.no_hosted_workflow",
+            refusal_code: "FDCARE-REF-524",
+            exit_code: 8,
+            fix: "run the check through scripts/owner-verification.yaml instead",
+        })
+        .collect();
+    findings.sort_by(|a, b| a.file.cmp(&b.file));
+    findings
 }
 
 fn is_human_codeowner(owner: &str) -> bool {
@@ -2833,7 +2868,7 @@ mod tests {
         // Compare the compiled identities to the reviewed set, including both
         // BD-059 additions. Counts alone cannot detect a proposed substitution.
         let names: BTreeSet<_> = compiled.verbs.iter().map(|v| v.name.as_str()).collect();
-        assert_eq!(compiled.verbs.len(), 57);
+        assert_eq!(compiled.verbs.len(), 60);
         assert_eq!(names.len(), compiled.verbs.len());
         assert_eq!(
             names,
@@ -3051,6 +3086,50 @@ mod tests {
             }),
             "expected h1.protected.codeowners for no_claim_words.toml, got {errs:?}"
         );
+    }
+
+    #[test]
+    fn no_hosted_workflow_survives_in_any_form() {
+        let sandbox =
+            RegistrySandbox::clone_from(&real_repo_root(), "hosted-workflow").expect("sandbox");
+        let folder = sandbox.path().join(".github/workflows");
+        // Neither an empty folder nor prose about workflows elsewhere is one.
+        fs::create_dir_all(&folder).expect("folder");
+        fs::write(sandbox.path().join(".github/ci.yml"), "on: [push]\n").expect("prose");
+        check_registry_owners(sandbox.path()).expect("nothing is hosted");
+        let files = |root: &Path| -> Vec<String> {
+            check_registry_owners(root)
+                .expect_err("a hosted workflow must fail")
+                .into_iter()
+                .inspect(|e| {
+                    assert_eq!(e.rule, "owner.no_hosted_workflow");
+                    assert_eq!((e.refusal_code, e.exit_code), ("FDCARE-REF-524", 8));
+                })
+                .map(|e| e.file)
+                .collect()
+        };
+        // The three this repository once had, and shapes a list of names would miss.
+        for (name, text) in [
+            ("forecast-sources.yml", "on: [push]\n"),
+            ("ingest-remeasurement.yml", "on: [push]\n"),
+            ("mortality-sources.yml", "on: [push]\n"),
+            ("nightly.YAML", "on: workflow_dispatch\n"),
+            ("rch.yaml", "jobs: { a: { steps: [{ run: rch exec -- cargo test }] } }\n"),
+            ("notes.md", ""),
+        ] {
+            fs::write(folder.join(name), text).expect("workflow");
+            assert_eq!(files(sandbox.path()), [format!(".github/workflows/{name}")]);
+            fs::remove_file(folder.join(name)).expect("remove");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("../ci.yml", folder.join("ci.yml")).expect("link");
+            assert_eq!(files(sandbox.path()), [".github/workflows/ci.yml"]);
+            fs::remove_file(folder.join("ci.yml")).expect("remove");
+        }
+        fs::remove_dir(&folder).expect("remove");
+        fs::write(&folder, "on: [push]\n").expect("file");
+        assert_eq!(files(sandbox.path()), [".github/workflows (not a folder)"]);
     }
 
     #[test]

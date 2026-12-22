@@ -398,9 +398,9 @@ fn discover_crates(
 
 /// GATE-SCOPE-01 (`xtask check-allowlist`): verify workspace members, `crates/*` directories,
 /// excluded satellite closures, binary targets, `verbs.toml` ceiling, and `<= 12` main-crate
-/// ceiling against `registries/allowlist.toml` (delegates to [`crate::scope::check_allowlist_full`]).
+/// ceiling against `registries/allowlist.toml`, and the owner exits that put the active milestone in force.
 pub fn check_allowlist(repo_root: &Path) -> Result<AllowlistReport, Vec<CheckFailure>> {
-    let report = crate::scope::check_allowlist_full(repo_root)?;
+    let (report, _) = crate::scope::check_allowlist(repo_root)?;
     Ok(AllowlistReport {
         active_milestone: report.active_milestone.as_str().to_owned(),
         max_main_crates: report.max_main_crates,
