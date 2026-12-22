@@ -122,7 +122,12 @@ def _read_browser(folder, edition):
                 yield what+" guide link refused", [p.is_visible("#obsolete"), p.locator("a").count()], [True, 0]
             p.goto(start+"?edition="+edition)
             live = folder == Path("/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT")
-            yield "edition marker", p.inner_text("#mode"), "CURRENT" if live else "Research replay"
+            # The browser renders this label in capitals. Check both the source text
+            # and what the reader sees, including the treatment of archived copies.
+            yield "edition marker", p.text_content("#mode"), "CURRENT" if live else "Research replay"
+            yield "visible edition marker", [p.is_visible("#mode"), p.inner_text("#mode")], [
+                True, "CURRENT" if live else "RESEARCH REPLAY"]
+            yield "current edition style", p.locator("#mode").evaluate("el => el.classList.contains('live')"), live
             for width in (1440, 1050, 951, 950, 760, 701, 700, 390, 320):
                 p.set_viewport_size({"width": width, "height": 844})
                 sizes = p.evaluate("""()=>[document.documentElement.scrollWidth<=innerWidth,
@@ -176,10 +181,19 @@ def _read_browser(folder, edition):
                     yield title+" controls", [page.input_value("#"+k) for k in ("code", "scale", "measure")], [
                         view["origin"], view["level"], view["measure"]]
                     if view["roads"]:
+                        # A newly opened study has never had a reader. A failed
+                        # attachment, tested separately, deliberately sets it to null.
                         yield title+" awaiting local graph", [
                             page.input_value("#impactWays"), page.is_visible("#impactResult"),
-                            page.evaluate("()=>street.current()===null")], [
-                                ", ".join(str(i) for i in view["roads"]["ids"]), False, True]
+                            page.evaluate("()=>street.current()===undefined"),
+                            page.locator("#streetFile").evaluate("el => el.files.length"),
+                            page.locator("#impactFile").evaluate("el => el.files.length")], [
+                                ", ".join(str(i) for i in view["roads"]["ids"]), False, True, 0, 0]
+                        page.click("#impactRun")
+                        yield title+" refuses to calculate without file", [
+                            page.inner_text("#impactStatus"), page.is_visible("#impactResult"),
+                            page.get_attribute("#impactPanel", "data-run")], [
+                                "Choose roads.fdc from this CURRENT directory first.", False, None]
                     if room := view["room"]:
                         yield title+" recovery settings", [
                             page.input_value("#"+k) for k in ("growth", "reserve", "allocationRegion", "allocationRoads")

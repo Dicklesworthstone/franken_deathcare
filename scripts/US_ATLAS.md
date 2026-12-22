@@ -1,8 +1,8 @@
 # US deathcare atlas field guide
-
+[Open and verify](#open-the-current-edition) · [Sites](#ways-to-investigate) · [Counties](#reading-the-county-histories) · [Listings](#compare-named-services) · [Winter](#winter-lab) · [Workforce](#workforce-and-payroll) · [Straight-line paths](#service-paths) · [Road access](#road-access) · [Service journeys](#service-journeys) · [Evidence](#evidence-and-rebuild)
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **US · Facility networks** with **Road access**, **Service paths**, **Workforce** and **Winter lab**. Only CURRENT selects the national atlas. It works offline without a server, account or installation.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **CURRENT · dd02b4912ea2e1f4f9f8** and open [**Service journeys**](#service-journeys) for two-leg road trips and disruption tests. Select **Field guide** from either page for a searchable copy of this document with 13 worked examples. You can also open `guide.html` beside `index.html`. After an update open a fresh tab from `CURRENT`. Only this folder selects the national atlas. All three pages work offline without a server, account or installation. For an inspection or a population road test, choose `roads.fdc` from this same folder.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -10,17 +10,17 @@ The owner-only derivative includes © [OpenStreetMap contributors](https://www.o
 
 ### Verify before using
 
-Run from the repository root. These pins identify the Road access edition with the 2026-12-19 US map and road graph, Overture Places 2026-12-16.0, 2020 population centers, Census Vintage 2025 histories, BLS employment histories from 2019 through 2025 and 2025 NOAA daily observations. A mismatch means stop and check the drive and edition before relying on the view.
+Run from the repository root. This index identifies the Service journeys edition with the 2026-12-19 US map and road graph, Overture Places 2026-12-16.0, 2020 population centers, Census Vintage 2025 histories, BLS employment histories from 2019 through 2025 and 2025 NOAA daily observations. Check all four atlas files against the [published digests](#verify-the-journey-evidence). A mismatch means stop and check the drive and edition before relying on the view.
 
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=c5335b5e3a3e844adf450dd8fce08397c9b999c037561c39e6cc4b3e4c6820c7
-html=4620fafd3ead10835034a40fbb3b668d2b5fe4e76dbbca94134144cd80c68d3e
-printf '%s  %s\n' "$index" "$current/index.json" "$html" "$current/index.html" | shasum -a 256 -c -
+index=7e1d1a5031e1c334f89ff15b9f84f28199d892f58d8c40fbdd9a2a54644fe5d3
+printf '%s  %s\n' "$index" "$current/index.json" | shasum -a 256 -c - &&
+  (cd "$current" && jq -er '.provenance.journeys as $j | "\(.html_sha256)  index.html", "\($j.html_sha256)  journeys.html", "\($j.road_file_sha256)  roads.fdc"' index.json | shasum -a 256 -c -)
 ```
 
-The same folder contains three previews. `preview.png` shows the national map, `trip.png` traces the Socorro detour and `loss.png` shows the Dallas cemetery loss. Old links to `field-atlas`, `national-atlas` or district builds are obsolete. Superseded browsers, previews and replay outputs are preserved under `run-20261220082150/Archive/` in separate government and ODbL directories. The public cemetery explorer in `us-sites-20261220T080511Z/` is part of a checksummed source capture. Keep it there alongside its records. Like the credential, licensing and historical VA readers, it answers narrower source questions.
+Seven previews sit beside the atlas and the [offline guide](#the-offline-field-guide). `journey.png` shows the Florida example, `closure.png` the replacement after a road exclusion, `impact.png` the Florida population test and `radius.png` the Colorado backup test. `preview.png` shows the national road map, `trip.png` traces the Socorro detour and `loss.png` shows the Dallas cemetery loss. Superseded atlas pages, previews and replays stay under `run-20261220082150/Archive/L-ODBL/`. Old links to `field-atlas`, `national-atlas` or district builds are obsolete. Government archives stay separate. The public cemetery explorer in `us-sites-20261220T080511Z/` belongs to its checksummed source capture. Keep it there alongside its records. Like the credential, licensing and historical VA readers, it answers narrower source questions.
 
 ## Ways to investigate
 
@@ -697,6 +697,18 @@ The [offline view](us_roads.html) stores the measured pairs, the changes at 250 
 
 [Road access](#road-access) measures one trip. [Service paths](#service-paths) tests two straight lines. Here the same funeral listing must be reachable from the center and have an onward road trip to a qualifying second listing. These are geographic possibilities. They provide no evidence of actual referrals, availability, licensed activity, prices, capacity or personal choices. A name can describe an intermediary, several names can describe one site, and a missing listing can hide a real option.
 
+| I want to investigate | Where to start | What to check |
+|---|---|---|
+| Whether two trips fit | [Try four cases](#try-four-cases) and [check the rules](#what-qualifies) | The funeral listing must work on both legs. |
+| Why an estimate changed | [Compare the same residents](#follow-the-same-residents-across-scenarios) | The same national total can hide losses and gains at different centers. |
+| How many backups are distinct | [Count independent pairs](#how-many-alternatives-are-independent) and [measure separation](#how-close-are-the-backups) | Distinct IDs can share a site. |
+| What happens if a region loses several listings | [Remove a county](#what-if-a-county-loses-all-its-listings) or [a fixed circle](#try-a-single-fixed-circle) | Distinguish the residence of a person from the location of a listing. |
+| Whether alternatives share a road | [Inspect one route](#inspect-a-road-closure) and [test the whole population](#who-depends-on-the-same-roads) | A lost backup can leave the preferred journey intact. |
+| How two shocks interact | [Compare four cases](#four-comparisons-for-one-closure) and [replay 2025 weather](#when-two-stages-fail-together) | A suspension is a modeling assumption even when the weather observation is real. |
+| Whether the estimate depends on the measurement | [Compare 16 settings](#which-residents-recur-across-assumptions) and [match both Census scales](#when-the-two-scales-disagree) | A tighter rule can hide losses by making a center ineligible before the disruption. |
+| How many people could be reassigned | [Limit room at both stops](#how-much-can-both-stops-absorb) | Residents without a route cannot be helped by more room alone. |
+| How to revisit the calculation | [Save an input link](#save-and-reopen-a-scenario), [use the CLI](#reproduce-a-service-journey) or [check the evidence](#verify-the-journey-evidence) | Confirm the edition before comparing results. |
+
 ### Try four cases
 
 1. **Hillsborough County, FL** opens at `120570140071`. The center represents 11,002 residents. Three first stops yield eight complete pairs. Switch from **Nearest first** to **Shortest total**. A longer first trip saves 10.48 miles overall. Then [inspect a road closure](#inspect-a-road-closure).
@@ -817,7 +829,7 @@ With the January 23 cold scenario below, 125,573,062 residents retain a pair. An
 
 ### Inspect a road closure
 
-**Inspect roads and test a closure** opens the local road graph for a selected qualifying pair. Choose `roads.fdc` from the same `L-ODBL/CURRENT` directory when prompted. The browser reads the header and the compressed blocks it needs, verifies their hashes and keeps the selection for the open page. All aggregate experiments and built-in examples work without granting access to that file. Use [the full integrity check](#verify-before-using) before relying on the edition.
+**Inspect roads and test a closure** opens the local road graph for a selected qualifying pair. Choose `roads.fdc` from the same `L-ODBL/CURRENT` directory when prompted. The browser reads the header and the compressed blocks it needs, verifies their hashes and keeps the selection for the open page. The precomputed journey comparisons and illustrations work without the road file. Inspecting streets, [testing a road loss across the map](#who-depends-on-the-same-roads) and carrying it into recovery require the file. Use [the full integrity check](#verify-before-using) before relying on the edition.
 
 1. At the default Florida example, select **Nearest first**. The two legs measure 11,440 and 28,498 m. The onward leg retraces about 245 m of the same physical road spans in the opposite direction. A shared span counts once in the overlap figure. Separate lanes can look identical when zoomed out. The dashed approaches at the markers stay separate.
 2. Search for way `763602322`. Select its ID to zoom to that part of the original journey. Check **Exclude**. The first leg grows to 13,393 m and the second stays at 28,498 m. The pair still fits at 41,891 m total. Select **Check every first stop** to compare it with other surviving pairs. The nearest viable first listing changes.
@@ -825,9 +837,141 @@ With the January 23 cold scenario below, 125,573,062 residents retain a pair. An
 
 An OSM way is a mapped line made of consecutive segments. Checking an ID excludes **every directed arc of that way on both legs**, including pieces beyond the portion originally used. Several checks act together. The experiment fixes the original approach points and costs, even if an excluded way touches one. It does not search for a new driveway or infer the extent of a real closure. A missing leg means no path within its bound under this model. Another path may exist farther away.
 
-[The road reader](us_journey_trace.py) first reconstructs both legs and checks the measured costs against the stored tables. With exclusions, it solves the same two bounded searches again. **Check every first stop** considers every originally feasible pair for the center, retaining listing suspensions. Removing arcs cannot make an initially out-of-range trip shorter. A reverse search from eligible ends finds the closest surviving transfer for each first listing. The first trip must fit its own limit and the remaining total budget. The table gives one best transfer per surviving first listing. Only this center changes. The national map, assignment totals and capacity model continue to use the original roads.
+[The road reader](us_journey_trace.py) first reconstructs both legs and checks the measured costs against the stored tables. With exclusions, it solves the same two bounded searches again. **Check every first stop** considers every originally feasible pair for the center, retaining listing suspensions. Removing arcs cannot make an initially out-of-range trip shorter. A reverse search from eligible ends finds the closest surviving transfer for each first listing. The first trip must fit its own limit and the remaining total budget. The table gives one best transfer per surviving first listing. The inspector changes only the selected center. Choose **Test across the map** to compare the same loss at every center in scope.
 
 The illustrated cases in **Examples** select the greatest positive population times distance saved by a shorter total in each jurisdiction. Alaska and South Dakota have no positive example under these defaults. Forty-nine examples each contain two pairs and four measured legs. The view labels other connections as schematic until you open the road file. A faint backdrop samples nearby roads. [Road evidence and assumptions](#road-evidence-and-assumptions) describes access tags, direction, map boundaries and the missing turn, traffic and timing information. The graphic supplies no navigation instructions.
+
+### Who depends on the same roads?
+
+**Who depends on the same roads?** repeats a road exclusion for every center in the selected population. Start in [Service journeys](#service-journeys). In the road inspector, check one or more ways and choose **Test across the map**. Or open the panel directly, choose **Florida · backups**, select `roads.fdc` from `CURRENT` and press **Test roads**. The four named examples start from default settings. For your own test, apply the journey controls first, then enter one or more distinct OSM way IDs. Editing the inputs clears the previous results.
+
+The panel has its own map and four comparisons. The rest of the chapter remains available with the original roads. To carry a completed road test into the capacity calculation, select [**Test limited room**](#can-displaced-residents-still-find-room). Select **Save this experiment** for a [link to the inputs](#save-and-reopen-a-scenario).
+
+#### Four comparisons for one closure
+
+In **Florida · backups**, the selected residential way `10978146` comprises nine physical spans covering about 625 m. Eighteen directed arcs become unavailable. At the selected center `120570140071`, five of the original eight pairs survive. The nearest viable funeral listing moves 1,783 m farther away, but the onward leg gets 1,791 m shorter. The chosen total falls from 39,938 to 39,930 m. Removing roads can make a *different* pair preferable. It cannot shorten the route between the same two stops.
+
+Open **Which listing losses matter more now?** Find Lewers Funeral Home and select **Test**, or use **Florida · two losses**. The road loss and this listing suspension together give the following national results. The population is fixed at 331,449,281 across 238,437 block groups. The final column counts combinations of IDs at centers, with no population weighting.
+
+| Experiment | Residents with a pair | Of these, residents who need one particular listing | Pairs |
+|---|---:|---:|---:|
+| No losses | 214,009,524 | 44,057,765 | 31,195,407 |
+| Listing only | 214,009,524 | 44,127,993 | 31,195,299 |
+| Roads only | 214,004,609 | 44,123,078 | 31,195,269 |
+| Both | 213,934,381 | 44,075,004 | 31,195,161 |
+
+The Florida road loss leaves **4,915 residents** with no qualifying pair and **70,228 more** with a pair that now requires Lewers. With that listing suspended as well, 75,143 lose all options. Select **Only together** and inspect `120570141192`. Its 5,766 residents have six combinations intact, three if only the listing is lost, three if only the road is lost and zero if both are lost. The surviving sets have no pair in common. These are stress tests of listed choices, with no information about a real closure or the operations of this business.
+
+Two comparisons separate the causes of a lost journey.
+
+- **What caused the whole loss?** Start with all intact journeys. For residents who lose every pair, determine whether the listing suspension alone suffices, the road exclusion alone suffices, either alone suffices, or only their combination suffices. These four exclusive groups sum to the total loss. The headline **Lose coverage** compares both with listings alone. It counts the second and fourth groups.
+- **Which leg did the road change break?** Hold the listing suspensions fixed. Try the altered roads only on the first leg, then only on the second. At `120570141192`, either leg alone can now break every remaining trip. That is compatible with needing *both* the listing and the road loss in the first question.
+
+#### Read the map and the tables
+
+Choose **Origin county** and **Show centers** to filter the map and the table. The filters leave the totals unchanged. Find a GEOID among the changed rows or choose **Use main selection** to check a center even when it has no change. The map draws the excluded geometry and a sample of nearby roads. Use the table to reach coincident points. Open **Best remaining journey at each first stop** and click a total to follow the remeasured trip. **Independent pairs and one minimum removal set** shows how many pairs can avoid sharing a listing and one equally small set of listings that breaks them all.
+
+- A changed row can have a different pair count, number of first stops, dependence on a listing, selected IDs or rounded distances in either comparison with the original roads. The display can miss a change of route with identical costs and choices. **Fewer viable pairs** includes loss of the last pair. **Lost independent backup** still has coverage but has newly become vulnerable to one listing loss. These categories overlap.
+- **Which listing losses matter more now?** tries one further listing loss at a time. For each ID, the change in dependence equals **Only together** minus **Overlap**. The latter counts residents who needed that listing before the road change and now have no pair. Someone already reliant on a first stop can also become reliant on a second stop. Adding rows across IDs can count the same resident twice.
+- **How do assignments move?** follows selected IDs. Departures include residents who lose coverage. At either stage, total arrivals minus total departures equals the negative of the incremental road loss. **Which origin counties change?** groups by residence. A listing can gain assignments from many counties.
+- **Distance changes** compares chosen totals for people still covered. Extra and saved resident-metres weight each difference by the center population and keep the two directions separate. [Resident death weights](#what-the-death-weights-mean) use a third denominator. Under proportional allocation, the Florida road loss corresponds to 40.741 of the 2025 resident deaths. The county data by themselves allow 0 to 12,100. No one in this calculation is identified as having used either stop.
+
+#### What changes the estimate?
+
+Change one control at a time and rerun way `10978146` without any listing suspension. Each row starts from its own intact coverage. The longer leg limits change both distances together. Switching between block groups and tracts keeps the same US population, represented at different points.
+
+| Rule | Initially covered | Lose last pair | Switch pair | Fewer pairs | Newly reliant on one listing |
+|---|---:|---:|---:|---:|---:|
+| Default | 214,009,524 | 4,915 | 45,403 | 139,588 | 70,228 |
+| Shortest total | 214,009,524 | 4,915 | 18,370 | 139,588 | 70,228 |
+| Tract centers | 214,510,576 | 1,553 | 60,745 | 146,805 | 62,115 |
+| 250 m approaches | 206,761,258 | 4,915 | 32,904 | 123,451 | 65,093 |
+| No service road at origin | 218,061,585 | 4,915 | 45,403 | 139,588 | 70,228 |
+| 15 and 30 miles | 236,998,391 | 1,982 | 50,516 | 226,371 | 23,097 |
+| 20 miles combined | 180,476,457 | 7,516 | 0 | 7,516 | 0 |
+
+The choice rule changes who switches while leaving the set of possible pairs intact. The longer leg limits reduce outright losses but expose more residents to the loss of *some* options. A smaller loss count need not imply more independent routes.
+
+**Ohio · detours** excludes ways `542874375` and `702324593` together. Under the defaults no one loses the last pair. Across 326 changed centers, 433,081 residents keep both listings and travel farther. Another 41,779 switch pairs. Altogether 471,681 travel farther and 3,179 travel less. There are 800,345,423 additional and 13,971,705 saved resident-metres. Start instead with the [January 23 cold scenario](#when-two-stages-fail-together). The same road change adds 198,705 same-pair detours and no switches or additional losses. Look at the pairs themselves to see why.
+
+The Ohio roads alone eliminate **185** combinations of a center and two listings. The cold scenario already rules out **156** of those same combinations. Starting from the 6,712,209 pairs that survive the cold, the road exclusions remove 29 more. The 6,712,180 remaining pairs preserve at least one choice wherever the cold scenario left one. Centers representing **21,369 residents** still lose some of their choices. A count of people left completely without service options would miss that change.
+
+#### Does closing the road act like losing one listing?
+
+Start at `120570140071`. The initial trip uses Sun City Center Funeral Home. Follow the last two road spans of the first leg and the first two spans of the second leg. Both use service way `761417974` in opposite directions. The modeled approach to the listing is about 20.24 m. In the trace the gap is 20,238,421 micrometres. The approach table rounds up to 20.239 m to preserve the [inclusive distance test](#road-evidence-and-assumptions). Follow the service road to its connection with the excluded residential way.
+
+**Removing way `10978146` cuts off one mapped entry.** With the way excluded, the part of the graph containing the listing has four vertices. Two spans connected it to the outside. Both run along the excluded way. No other listing, population center or alternate center entry attaches to those four vertices. Every trip through this funeral listing must cross that boundary on both legs.
+
+Count those journeys directly in the intact distance tables. At default limits, 46 block groups with **139,588 residents** have three qualifying pairs each through that first stop. That accounts for all 138 lost pairs. Among those residents, 50,318 had this stop as their first choice. Of them, 30,659 move to Lewers, 14,744 to Southern Funeral Care and 4,915 lose the last pair. The remaining 89,270 keep their chosen pair but lose alternatives.
+
+| Experiment paired with the same road loss | Pairs lost to road alone, safe from listing loss | Pairs lost to listing alone, safe from road loss | Pairs lost to either alone | Residents who need both shocks to lose coverage |
+|---|---:|---:|---:|---:|
+| Suspend Sun City Center | 0 | 0 | 138 | 0 |
+| Suspend Lewers | 138 | 108 | 0 | 70,228 |
+
+Here a pair means one combination of a center and two listing IDs. Each of the 138 combinations through Sun City Center depends on the road. Each of the 108 through Lewers survives the road change. That explains why joint loss is possible at a center even though a particular pair can never require both shocks to fail. Several pairs can break for different reasons.
+
+**Repeat with Sun City Center suspended.** In every one of the 16 settings below, the way exclusion alone and the listing suspension alone leave exactly the same pairs. The preferred listings and rounded leg distances also agree. This is a property of the mapped access point and the chosen limits. It does not establish the location or condition of any actual entrance. To investigate locally, check the listing coordinates, whether the modeled service road is usable and whether there is another entrance. The graph holds the attachment fixed throughout. [Repeat the two tests](#repeat-the-measurement-choices).
+
+#### Which residents recur across assumptions?
+
+The [sensitivity calculation](us_journey_sensitivity.py) tests what happens when measurement choices vary **together**. Keep the Florida road exclusion and Lewers suspension fixed. At each scale, cross two approach limits, two center entry rules and two pairs of leg limits. The combined limit stays at 45 miles. Each row remeasures all trips affected by the road change under that rule and compares the four scenarios above. Use the same 2020 weights throughout. “Exclude service” changes where a center joins the road network. Service roads are still available for travel. The eight cases have no assigned probabilities.
+
+The **Road** columns count residents who lose their last pair when only the road is removed. The **Joint** columns count those who lose their last pair only if *both* the road and listing are removed. A stricter distance rule can reduce the measured loss by taking away a journey even before the disruption. Check intact coverage when interpreting the result.
+
+| Case | Approach | Entry at center | Miles | Block group road | Block group joint | Tract road | Tract joint |
+|---|---:|---|---|---:|---:|---:|---:|
+| 1 | 1,000 m | Nearest | 10 and 25 | 4,915 | 70,228 | 1,553 | 62,115 |
+| 2 | 1,000 m | Nearest | 15 and 30 | 1,982 | 23,097 | 0 | 30,172 |
+| 3 | 1,000 m | Exclude service | 10 and 25 | 4,915 | 70,228 | 3,616 | 62,115 |
+| 4 | 1,000 m | Exclude service | 15 and 30 | 859 | 23,097 | 0 | 30,172 |
+| 5 | 250 m | Nearest | 10 and 25 | 4,915 | 65,093 | 1,553 | 62,115 |
+| 6 | 250 m | Nearest | 15 and 30 | 859 | 21,899 | 0 | 28,109 |
+| 7 | 250 m | Exclude service | 10 and 25 | 4,915 | 65,093 | 1,553 | 62,115 |
+| 8 | 250 m | Exclude service | 15 and 30 | 859 | 21,899 | 0 | 28,109 |
+
+Compare cases 1 and 5. Tightening the approach limit to 250 m reduces the block-group joint loss by **5,135 residents**. All three centers that leave the count now fail the approach test **before** either shock. Nationally, the population with a qualifying trip on the intact map falls from 214,009,524 to 206,761,258. A smaller measured loss here reflects worse initial access.
+
+| Block group in Hillsborough County | Residents | Distance to nearest road in the model | Road class |
+|---|---:|---:|---|
+| `120570140021` | 1,198 | 687.767 m | Service |
+| `120570140113` | 1,497 | 370.679 m | Residential |
+| `120570141212` | 2,440 | 303.797 m | Residential |
+
+These are modeled straight approaches, rounded up to millimetres to preserve the two threshold tests. They do not describe the precision of the source coordinates or the way someone travels from home. To check a center, use `analyze` with its `--origin` and inspect `.origin.approach` first at the default, then with `--cap 250`.
+
+Within each scale, match the GEOIDs. For residents with a joint-only loss at least once, count how often that happens. A resident contributes to just one column.
+
+| Scale | 1 case | 2 | 3 | 4 | 5 | 6 | 7 | All 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Block groups | 0 | 3,937 | 0 | 51,814 | 0 | 0 | 0 | 18,188 |
+| Tracts | 0 | 2,063 | 0 | 37,112 | 0 | 0 | 0 | 26,556 |
+
+For block groups, **73,939 residents** have a joint-only loss in at least one case and **18,188** in all eight. Those are 32 and eight centers respectively, all in Hillsborough County. For tracts the corresponding populations are **65,731** and **26,556**. The same people are represented at both scales. Adding the two totals would count some residents twice.
+
+Even the direction of the change can be misleading. Move from case 1 to case 2 at block-group centers. The joint-only count falls by 47,131. Of the original 70,228 residents, 19,386 remain in that category and 50,842 now have a replacement pair. Another 3,711 enter the category. At `120570139141` and `120570140031` the road loss alone was sufficient to cut access under case 1. The longer limits restore an option when the road alone is lost. That option disappears when Lewers is also suspended. Those residents still have no trip under the combined loss in either case.
+
+#### When the two scales disagree
+
+To compare the estimates, give each block group both its own result and the result at the parent tract center. The first 11 digits of the 12-digit block group GEOID identify the tract. Across the 238,437 populated block groups, every sum agrees with the population of its parent tract. All 83,848 populated tracts are accounted for. The origin county must also agree after the Connecticut crosswalk. The comparison counts each of the 331,449,281 residents once. It cannot place a person at a particular address.
+
+| Florida losses | Block group only in case 1 | Tract only in case 1 | Both scales in case 1 | Any of 16 | All 16 |
+|---|---:|---:|---:|---:|---:|
+| Road alone | 3,362 | 0 | 1,553 | 6,897 | 0 |
+| Only when both are lost | 10,271 | 2,158 | 59,957 | 76,002 | 18,188 |
+| Additional loss when the road closes after the suspension | 11,475 | 0 | 63,668 | 77,125 | 19,741 |
+
+The rows describe overlapping events. A **joint-only** loss is also a loss after suspending the listing. For this Florida test, the listing alone costs no one their last pair in any of the 16 cases. The last row therefore gives the entire loss under both shocks here. In other scenarios, the listing alone may already remove the last pair.
+
+**Nine block groups representing 19,741 residents** lose coverage after the road change in all 16 settings. Eight of them, representing 18,188 residents, need both shocks every time. The remaining 1,553 residents also lose coverage in every setting, but the cause changes. No block group loses the last pair to the road alone in all 16. These results apply to the specified inventories and rule choices. They are a reason to inspect listings and road attachments locally before treating any one map as decisive. [Reproduce the comparison](#repeat-the-measurement-choices).
+
+#### Two independent pairs share a road
+
+The [border test](test_us_journey_borders.py) selects its example from intact trips. Look for centers with exactly two viable first listings, both out of state, and at least two pairs sharing no listing. Eight block groups representing 15,980 residents qualify. Take the largest population, breaking ties by GEOID. On the preferred first leg choose the way with the greatest total distance, breaking ties by smaller way ID.
+
+Choose **Carolinas · shared road**. At `371190059261` in Mecklenburg County, NC, both first listings are in South Carolina. Four pairs fit. The two pairs with no common listing both use about 969 m of way `16676785`. Excluding it lengthens the chosen trip from 37,621 to 39,420 m. Two pairs remain, both through the same first stop. Across the four changed centers, **12,313 residents** have a detour, none lose the last pair and 4,828 lose their independent backup. With **Origin state only**, the selected center already has no pair.
+
+Select **Test** for Palmetto Funeral Home under **Which listing losses matter more now?** This also suspends the remaining first listing. The listing alone costs 2,241 residents their last pair. The road alone costs zero. Together they cost 7,069. The extra 4,828 all come from the selected center. This illustrates shared road dependence among distinct listings. The example was selected to study border crossings and cannot estimate how typical that dependence is.
 
 ### When two stages fail together
 
@@ -873,17 +1017,34 @@ The allocation groups centers with the same surviving first choices. Each unit m
 
 The focused region’s highest allocation is the maximum it could get on its own. Its lowest is the total maximum less the maximum for everyone else. A partial optimum can be extended to a total optimum by augmenting paths without reducing flow entering the network from the already served groups. The range describes different allocations of a fixed maximum. It gives no claim to priority.
 
-A binding combined mileage limit can leave two centers reaching the same first stop with different onward budgets. Merging their flows there could send one through an unavailable transfer. The capacity calculation therefore requires a combined limit at least as large as the two leg limits added together. The other journey calculations, including the county and radius tests, accept a tighter budget.
+A binding combined mileage limit can leave two centers reaching the same first stop with different onward budgets. Merging their flows there could send one through an unavailable transfer. The capacity calculation therefore requires a combined limit at least as large as the two leg limits added together. The other journey calculations, including the county, radius and population road tests, accept a tighter budget.
+
+#### Can displaced residents still find room?
+
+**Test limited room** carries a completed population road test into the same national allocation. Check **Use road test** and the displayed way IDs. A surviving original assignment keeps its place even if the trip lengthens or a different pair has become preferable. Only residents whose original pair no longer fits are displaced. The coverage comparison counts everyone whose preferred pair changes. Those two counts can differ.
+
+Keep the default choice rule and zero fixed reserve. All four rows below use national competition. “Reachable” counts displaced residents with at least one qualifying alternative. The next two columns show how many of them can simultaneously fit at both stops. The last column gives the shortfall one percentage point below the first sufficient increase.
+
+| Experiment | Displaced | Reachable | Recovered at 10% | Recovered at 25% | First sufficient growth | Shortfall one point below |
+|---|---:|---:|---:|---:|---:|---:|
+| Florida road | 50,318 | 45,403 | 21,716 | 39,360 | 37% | 53 |
+| Florida road and Lewers | 104,774 | 29,631 | 16,271 | 29,631 | 19% | 342 |
+| Ohio roads | 41,779 | 41,779 | 32,004 | 41,779 | 14% | 171 |
+| Carolina road and Palmetto | 76,362 | 69,293 | 38,917 | 69,293 | 25% | 1,474 |
+
+For the Florida road alone, 4,915 have no route in range and 6,043 more cannot fit at 25% growth. The resulting loss is 10,958. At 36% the best feasible assignment recovers 45,350 of 45,403. At 37% the last 53 can also fit. Removing Lewers lowers the threshold to 19% because only 29,631 still have geographic alternatives. The other 75,143 residents remain outside the distance limits at every growth level in that example.
+
+The threshold is the smallest whole percentage from 0 through 500 that accommodates **all geographically reachable displaced residents** under the selected reserve. Larger allowances cannot invalidate an existing allocation. The solver therefore searches between the last insufficient and the first sufficient increase, verifies the boundary and reports any shortfall there. Zero can mean nobody was displaced. A null threshold means even 500% left a shortage. This exercise cannot estimate staff availability, vehicle schedules, cremator throughput or open appointments.
 
 ### Save and reopen a scenario
 
-**Save view** gives a local link for the applied controls, reference rule, selected GEOID and map measure. Open the link and bookmark it or copy it into a private research note with the edition. The link can contain listing IDs for manual removals, a fixed outage and the chosen map radius. Its path refers to this drive and requires the matching edition. Keep it private. Reopen the link to return to the saved inputs. Changing an applied view clears its saved marker. Nothing writes a duplicate atlas or stores a scenario on a server.
+**Save view** gives a local link for the applied controls, reference rule, selected GEOID and map measure. Open the link and bookmark it or copy it into a private research note with the edition. The link can contain manual listing removals, a fixed outage, the chosen map radius and the way IDs and inspected center from a completed population road test. Use **Save settings** in the recovery panel to include growth, extra room, the focus area and the choice between original roads and tested exclusions. The other save buttons include those settings too when the panel is open or the inputs differ from their defaults. Its path refers to this drive and requires the matching edition. Keep it private. Reopen the link to return to the saved inputs. Changing an applied view clears its saved marker. Nothing writes a duplicate atlas or stores a scenario on a server.
 
-The link preserves model inputs. It does not preserve an open dialog, a scroll or zoom position, an annual chart, a capacity allocation, a street-file permission or a way exclusion. For these experiments record the additional settings or the equivalent command below. The reader rejects an incompatible edition, unknown fields, invalid removals and centers outside the requested scope. If a saved view fails, open the verified `CURRENT/index.html` and re-evaluate the assumptions against the current evidence. Never strip the edition check from a link.
+For a saved road test, reselect `roads.fdc` and press **Test roads**. A study that uses the exclusions for recovery will wait for this check. Click **Test recovery** to compute a new allocation with the restored settings. The link omits file access, results, untested edits inside the road inspector, open dialogs, scroll and zoom positions and annual charts. The reader rejects an incompatible edition, unknown fields, invalid removals and centers outside the requested scope. If a saved view fails, open the verified `CURRENT/index.html` and re-evaluate the assumptions against the current evidence. Never strip the edition check from a link.
 
 ### Reproduce a service journey
 
-Run the [integrity checks](#verify-before-using) first. Use the little-endian Python environment in [Rebuild from the pinned capture](#rebuild-from-the-pinned-capture) with NumPy. Capacity also requires SciPy. Each [journey command](us_journeys.py) reads the external index pin and checks the two pages and decoded measurements. `verify` additionally streams the whole road file. `trace` checks the blocks it reads. All output is one JSON object per command. The examples below use `jq` to select fields.
+Run the [integrity checks](#verify-before-using) first. Use the little-endian Python environment in [Rebuild from the pinned capture](#rebuild-from-the-pinned-capture) with NumPy. Capacity also requires SciPy. Each [journey command](us_journeys.py) reads the external index pin and checks the two pages and decoded measurements. `verify` additionally streams the whole road file. `trace`, `impact` and `capacity` with excluded ways check the road blocks they read. All output is one JSON object per command. The examples below use `jq` to select fields.
 
 ```sh
 journey=scripts/us_journeys.py
@@ -926,12 +1087,62 @@ python3 -IB "$journey" analyze "$current" "$index" --area 42091 --origin 4209120
 python3 -IB "$journey" calendar "$current" "$index" --cold-days 3 | jq '{peak,totals}'
 python3 -IB "$journey" calendar "$current" "$index" --snow-mm 150 | jq '{peak,totals}'
 python3 -IB "$journey" analyze "$current" "$index" --day 2025-01-23 --withhold-unknown | jq '.totals'
-python3 -IB "$journey" capacity "$current" "$index" --day 2025-01-23 --focus PA | jq '{totals,scenarios}'
+python3 -IB "$journey" capacity "$current" "$index" --day 2025-01-23 --focus PA | jq '{totals,scenarios,threshold}'
 ```
 
 For `trace`, specify both `--home` and `--endpoint` to force a particular qualifying pair. Otherwise the rule chooses it. Add `--surviving` for a pair available after listing losses. `--avoid-way` accepts an ID on the original two legs and can be repeated. `--reconsider` keeps the listing suspensions and road exclusions when choosing alternatives. `--geometry` adds ordered positions and directed spans. `_um` fields use micrometres and `_m` fields use metres.
 
 Repeat `--remove` for simultaneous listing losses. Combine `--drop-county`, `--drop-at` with `--radius-m`, and `--day` as needed for shared losses. `--stages homes` or `--stages ends` restricts those common losses to one stage. Cold thresholds are one, three or five days. Snow thresholds are 50, 150 or 300 mm. `calendar` supplies every date and both treatments of missing readings. `capacity` accepts `--growth` with up to ten distinct integer percentages from 0 through 500, `--reserve` in resident equivalents per listing, and `--focus` inside the chosen origin scope.
+
+#### Reproduce a population road test
+
+Use `impact` for an exclusion anywhere on the measured graph. Repeat `--avoid-way` for simultaneous losses. Each ID must be present and unique. Use `capacity` with the same exclusions to test limited room. The two commands keep the original approach pins. Both verify the directory of ways and each block read. They do not need a routing service.
+
+```sh
+lewers=ov:8d48a802-d74a-4c2e-a385-9c8ad40c93a2
+palmetto=ov:ddcea681-0b1c-443c-819e-bc1488b7fd21
+python3 -IB "$journey" impact "$current" "$index" --avoid-way 10978146 --origin 120570140071 | jq '{totals,exclusions,search,origin,dependencies}'
+python3 -IB "$journey" impact "$current" "$index" --avoid-way 10978146 --remove "$lewers" --origin 120570141192 | jq '{totals,origin,county:.counties["12057"]}'
+python3 -IB "$journey" impact "$current" "$index" --avoid-way 542874375 --avoid-way 702324593 | jq '{totals,movements,centers:(.changed_centers|length)}'
+python3 -IB "$journey" impact "$current" "$index" --avoid-way 542874375 --avoid-way 702324593 --day 2025-01-23 | jq '{totals,resident_death_weights}'
+python3 -IB "$journey" impact "$current" "$index" --avoid-way 16676785 --origin 371190059261 | jq '{totals,origin,dependencies}'
+python3 -IB "$journey" impact "$current" "$index" --avoid-way 16676785 --remove "$palmetto" --origin 371190059261 | jq '{totals,origin}'
+python3 -IB "$journey" capacity "$current" "$index" --avoid-way 10978146 --growth 25 36 37 --focus 12057 | jq '{totals,scenarios,threshold}'
+python3 -IB "$journey" capacity "$current" "$index" --avoid-way 10978146 --remove "$lewers" | jq '{totals,threshold}'
+python3 -IB "$journey" capacity "$current" "$index" --avoid-way 542874375 --avoid-way 702324593 --focus 39165 | jq '{totals,scenarios,threshold}'
+python3 -IB "$journey" capacity "$current" "$index" --avoid-way 16676785 --remove "$palmetto" | jq '{totals,scenarios,threshold}'
+```
+
+To reproduce the [sensitivity rows](#what-changes-the-estimate), take the first `impact` command and omit `--origin 120570140071`. In turn add `--priority total`, `--level TR`, `--cap 250`, `--entry no-service`, `--first 15 --second 30` or `--budget 20`. Leave the other options at their defaults. A block group GEOID is invalid when the unit is a tract.
+
+`totals` and `counties` count everyone in scope. `changed_centers` contains only the rows changed by adding road exclusions to the intact or listing-only case. `origin` can also describe an unchanged center. It includes all four choices, the best transfer for each surviving first listing, the number of options there, a set of independent journeys and a minimum removal set. `movements` and `dependencies` group by marker role. `search` describes national leg checks before narrowing to the requested origin area. The number of changed rows in a leg table can differ from the number of changed centers. One onward row can serve many centers or none.
+
+#### Repeat the measurement choices
+
+For [the same road loss under all 16 measurement choices](#which-residents-recur-across-assumptions), use this command with the same folder, index and listing ID. It runs all the cases in one process. The output can be large. Keep any saved copies in a private ODbL directory on the research drive.
+
+```sh
+python3 -IB -Werror scripts/us_journey_sensitivity.py "$current" "$index" --avoid-way 10978146 --remove "$lewers" |
+  jq '{all_settings:.cross_scale.events.joint_only, by_scale:(.levels | map_values({residents, centers, cases: [.cases[] | {case, initial:.totals.intact, road:(.totals.intact - .totals.roads), joint:.totals.joint_only, pair_losses}], joint:.events.joint_only, example:.members["120570141192"]}))}'
+```
+
+For the [single-entry check](#does-closing-the-road-act-like-losing-one-listing), change the suspended listing and read the fields for each case.
+
+```sh
+sun_city=ov:c6b89701-ddcb-4766-88ae-d3fd3d763030
+python3 -IB -Werror scripts/us_journey_sensitivity.py "$current" "$index" --avoid-way 10978146 --remove "$sun_city" |
+  jq '.levels | map_values([.cases[] | {case, pair_losses, residents:.totals.either_alone}])'
+```
+
+Read `pair_losses` separately from the resident-weighted causes. Suspending listings filters by ID. Excluding roads can only lengthen an eligible leg or make it unreachable. The pairs surviving both shocks therefore form the intersection of the two surviving sets. Subtract the intersection from each count to get the pairs lost exclusively to the other shock. Subtract the union from the intact count to get the pairs lost to either shock alone.
+
+Equal counts can hide different pairs. `same_pairs` requires *both* exclusive losses to be zero. If that holds, applying the listing loss on the altered graph removes no further pair. The test for `same_pairs_and_trips` then checks that no one switches preferred pairs or takes a longer trip on the same pair. Equal rounded costs can still hide a different road geometry.
+
+To repeat the exercise elsewhere, change the way and listing IDs. Repeat either flag for simultaneous removals. Omit `--remove` for a test with roads alone. The additional switches are `--area` for the origin scope, `--local` for state boundaries, `--day` for the three-day cold test and `--withhold-unknown` for missing weather readings. The default funeral and cremation screens and the nearest viable first-stop rule remain fixed.
+
+Within each scale, `events` gives the totals for loss from roads alone (`road_loss_alone`), additional loss after suspending listings (`lost`), loss requiring both (`joint_only`), new dependence on a single listing (`newly_exposed`), switches, same-pair detours and fewer options. The last four also hold listing suspensions fixed. The categories can overlap. `members` gives the case numbers for each affected GEOID. `counties` groups the union and intersection by residence. In `comparisons`, each row changes one factor. Use `only_left`, `only_right` and `both` to distinguish turnover from a net change. Repeat one row with `impact` using its `settings` to inspect individual journeys.
+
+Use `cross_scale.events` to compare resolutions without double counting. In each frequency table, row *i* and column *j* give the count with the event in *i* block-group cases and *j* tract cases. The indices run from zero through eight. The cell at `[8][8]` is the intersection across the 16 cases. The population less the cell at `[0][0]` gives the union. The matched comparisons use a single common rule at both scales.
 
 ## Evidence and rebuild
 
@@ -998,6 +1209,15 @@ The distance engine needs only the base layers of its atlas input. For a reconst
 
 ### Verify the journey evidence
 
+The [opening check](#verify-before-using) verifies the index first, then reads the three file digests from that verified index. Look for four successful checks. These four files contain the data and both research chapters for edition `dd02b4912ea2e1f4f9f8`.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| `index.json` | 46,833 | `7e1d1a5031e1c334f89ff15b9f84f28199d892f58d8c40fbdd9a2a54644fe5d3` |
+| `index.html` | 245,408,960 | `a70408abac1e05559fe659be21cc48f3857d081733b7257b790e38f59f8168b7` |
+| `journeys.html` | 217,312,851 | `2605792e61c1c7236dadd9bcf0c0cbb03c3f7485d5899767639ddde32724db34` |
+| `roads.fdc` | 2,789,154,611 | `e6f1ac6d80d2dce3679e9f491ce340f3cdc31b3ea1fc9ac6caeaf5db33e99821` |
+
 Start with the four verified files under `CURRENT` and the variables in [Verify the road evidence](#verify-the-road-evidence). The journey tables, street graph and example geometry are reproducible inputs to the same two-page edition. The map, layer order, eligibility masks, dimensions and checksums are part of its identity. Treat every join by observation ID as specific to this capture.
 
 ```sh
@@ -1016,8 +1236,28 @@ python3 -IB -Werror scripts/test_us_journey_trace.py --graph "$network" "$networ
 python3 -IB -Werror scripts/test_us_journey_capacity.py --flow
 python3 -IB -Werror scripts/test_us_journey_counties.py --national "$current" "$index"
 python3 -IB -Werror scripts/test_us_journey_footprint.py --national "$current" "$index"
+python3 -IB -Werror scripts/test_us_journey_ways.py --national "$current" "$index"
+python3 -IB -Werror scripts/test_us_journey_impact.py --national "$graph" "$graph_pin" "$current" "$index"
+python3 -IB -Werror scripts/test_us_journey_borders.py --national "$graph" "$graph_pin" "$current" "$index"
+python3 -IB -Werror scripts/test_us_journey_sensitivity.py --national "$current" "$index" "$run/cenpop2020"
 python3 -IB -Werror scripts/test_us_journeys.py --verify "$current" "$index" --chrome
 ```
+
+#### From source records to an estimate
+
+A row of the trip table is a measurement. Eligibility, assignment and hypothetical room are separate calculations. To investigate a surprising result, start from the experiment and work back to a pair and its two measurements.
+
+| Question | Implementation | Evidence to inspect |
+|---|---|---|
+| Which records entered the test? | [Inventory and assembly](us_journeys.py) and [scenario rules](us_journey_model.py) | Source IDs, inventory masks, coordinates and removal causes. A duplicate ID and two IDs at the same site are different problems. |
+| Was a qualifying pair omitted? | [Directed measurements](us_journey_routes.py) and [pair calculation](us_journey_model.py) | The first and second tables contain every in-range leg under the outer limits. Try the center with a larger limit or a different approach. Check both legs of each surviving pair. |
+| Why do two rules give different results? | [Same-center comparison](us_journey_compare.py), [county losses](us_journey_counties.py) and [circular losses](us_journey_footprint.py) | Compare which pairs survive for the same residents. A gain elsewhere can conceal a local loss. |
+| Did a road change remove every alternative? | [Street file](us_journey_graph.py), [route inspector](us_journey_trace.py), [way lookup](us_journey_ways.py) and [population analysis](us_journey_impact.py) | Inspect the two directed legs, way IDs and replacement, then check the changed centers and the origin-county ledger. |
+| Is the result sensitive to how the trip is measured? | [Repeated experiments](us_journey_sensitivity.py) and [independent sets](test_us_journey_sensitivity.py) | Match the same residents across entry rules and Census scales. Test whether two shocks remove the same pairs. |
+| Why can a surviving pair fail to absorb all demand? | [Two-stage allocation](us_journey_capacity.py) | Verify the original assignments, geographic exclusions, achievable flow, cut and focus interval. |
+| Does the browser answer the same question? | [Service journeys](us_journeys.html), [road analysis](us_journey_impact.js), [recovery](us_journey_capacity.js) and [browser tests](test_us_journey_browser.py) | The browser recomputes from embedded measurements plus selected road blocks. The offline tests compare the results to separate command runs and refuse mismatched files. |
+
+This research atlas stays on the owner’s drive in the ODbL area. Its listing IDs, simulated suspensions and hypothetical assignments carry no authority in the Rust simulation. The authenticated core atlas has separate inputs and admission checks.
 
 **Build the candidate trips.** [The measurement engine](us_journey_routes.py) runs bounded shortest-path searches from each of 32,788 candidate first listings. It reverses road arcs for the incoming search and keeps the original direction for onward travel. Each target contributes its own approach. The search stops when the next distance cannot round into the limit even with a zero exit cost. It keeps every target that fits. There is no fixed number of alternatives per origin.
 
@@ -1036,11 +1276,46 @@ The [DC audit](test_us_journey_routes.py) uses an independent forward SciPy solv
 
 **Inspect the road file.** [The graph packer](us_journey_graph.py) writes 784,534 entry and listing attachment records and 4,510 compressed blocks of up to 8,192 vertices. Each directed arc retains its mapped way, physical span, orientation, cost, class and intermediate shape points. `roads.fdc` is 2,789,154,611 bytes. [The geometry audit](test_us_journey_trace.py) recomputes all 88,130,318 directed arc lengths, reading 329,401,191 intermediate positions counted in directed order. The largest absolute discrepancy from the stored cost is below 0.014 m. It also checks every attachment and solves all 196 illustrated legs again from the local file. The coordinates have finite precision. Agreement between representations is no estimate of real-world spatial accuracy.
 
+**Check every way lookup.** The [way directory](us_journey_ways.py) adds 16,977,596 bytes before compression inside `journeys.html`. Its SHA-256 is `52d0cbc85b4e69afe36b05d9deb51cd186ef1a7edb15cb7614b94c1dde882a7d`. One table points from ranges of 1,024 way IDs to blocks that may contain them. A second points from blocks of starting vertices to blocks of ending vertices. Both readers compare the full ID, including every disconnected piece. The [directory audit](test_us_journey_ways.py) checks both tables against all 88,130,318 directed arcs, including cross-block links. The smaller checks cover collisions within a range, one-way edges, rounding and rank changes within one metre.
+
+**Which distances need a new search?** Any previously shortest path affected by an exclusion has a prefix up to and including its first removed arc, and a suffix after its last removed arc. Both outside portions can be bounded on the surviving graph. Search backward from the starts of the removed arcs with their lengths already charged. Search forward from the ends with zero initial cost. The two minima, plus the two unchanged approaches, are a lower bound even if the minima came from different arcs. A previously stored distance of `m` metres can represent at most `m × 1,000,000 + 499,999` micrometres. When the bound exceeds that number, the path could not have used a removed arc. An excluded road can never bring a formerly ineligible leg into range.
+
+[The population calculation](us_journey_impact.py) reruns every unresolved leg with all selected arcs absent. It groups searches by the smaller set of distinct starts or ends. It resolves any new metre ties against exact costs and IDs before ranking. For each first listing, the usable second trips form a prefix of the sorted choices up to the remaining combined budget. Counting those prefixes yields all viable pairs without keeping a separate copy for every center. The [browser](us_journey_impact.js) computes its own results from the same measurements.
+
+**Compare with unsimplified roads.** The [Florida and Ohio audit](test_us_journey_impact.py) and [Carolina audit](test_us_journey_borders.py) remove the requested IDs on the original directed graph. Each checks that the entire way fits inside a measured window. The surrounding margin includes the full length of any candidate detour plus the approach search. Reverse searches check trips into first listings and forward searches check all transfers. The counts below include every eligible default leg in the audited rows, even where no complete journey results.
+
+| Original graph | Vertices | Arcs intact | Arcs after | First legs intact → after | First rows changed / checked | Transfer legs intact → after | Transfer rows changed / checked |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Florida | 2,478,021 | 4,811,865 | 4,811,843 | 206 → 160 | 46 / 85 | 503 → 500 | 1 / 69 |
+| Ohio | 3,050,898 | 6,143,802 | 6,143,666 | 21,795 → 21,610 | 167 / 821 | 107 → 106 | 12 / 169 |
+| Carolinas | 3,790,421 | 7,534,655 | 7,534,621 | 2,189 → 2,188 | 4 / 264 | 143 → 143 | 0 / 72 |
+
+The audits substitute these independent rows and enumerate the original 31,195,407 pairs and the surviving choices across 3,144 counties. The four [limited-room examples](#can-displaced-residents-still-find-room) are also checked by an independent linear program with one variable for each complete alternative at a displaced center. It verifies an integer feasible allocation at the optimum, including the growth boundary and the preceding percentage. These checks cover three regions and specific combinations of losses. They share the map, eligibility screens and attachment assumptions. They cannot validate travel conditions or availability.
+
+**Check repeated exposure.** For each scale the [sensitivity test](test_us_journey_sensitivity.py) launches eight separate `impact` commands. It compares the entire changed-center output by digest and checks every total, then reconstructs the affected sets from the four route results at each center. It reconciles all case memberships, frequency bins, affected counties and one-factor comparisons. The portable tests include all 256 possible subsets of the eight rules. A separate calculation reads `CenPop2020_Mean_BG.txt` and `CenPop2020_Mean_TR.txt` from the pinned Census capture. It checks the population for every GEOID against the values in the atlas, then expands the tract sets into their constituent block groups. Every cell of the frequency tables and all eight matched comparisons for each event must agree. See `us-journey-sensitivity.jsonl`.
+
+**Check the cut at Sun City Center.** The same test walks the incoming arcs left at the fixed attachment and checks every possible exit block. It verifies all four vertices, the two boundary crossings, the way on each crossing and the absence of any other attachment. It finds the first stop in both intact distance tables, independently counts qualifying combinations in each of the 16 cases and checks every affected GEOID. The second 16-case run compares the Sun City Center suspension with the road exclusion. The portable test covers all 256 ways to select two surviving sets from four pairs, including equal counts with different members.
+
 **Check alternatives and common losses.** [The county audit](test_us_journey_counties.py) enumerates all 31,195,407 default pairs across all populated block groups, taking the intersection of the two listing counties across the possible journeys at each center. It checks all 3,144 origin totals, all 3,144 service-county results and 2,612 nonzero residence-to-service links. Separate replays remove Allegheny and Harris counties individually and check the seven assignment and loss measures in every origin county. The smaller exhaustive checks include every graph on three first and three second stops, the two-by-two cases under every pair of suspension sets and 8,192 combinations of county assignments, connections, priorities and budgets on a two-by-three network. [The weather checks](test_us_journeys.py) compare annual sets with individual days and both treatments of unknowns. [The capacity checks](test_us_journey_capacity.py) compare maximum flows and cuts with direct enumeration.
 
 [The radius audit](test_us_journey_footprint.py) independently enumerates every eligible pair from raw table rows under the defaults. It computes separations with the great-circle cross product and dot product, then compares all seven radii, both anchor roles, their union and intersection, additional exposure, the 3,144 county tables and the example selections. The small tests compare explicit removals at the failure radius and one metre short, across all 64 two-by-three networks under both priorities and three budgets. The [offline browser tests](test_us_journey_browser.py) use the installed Chrome engine with networking disabled. They check county and radius tables against CLI output, inspect way loss and reassignment, restore saved inputs and reject stale or malformed links.
 
-The logged tests write `us-journey-routes.jsonl`, `us-journey-dc.jsonl`, `us-journey-closures.jsonl`, `us-journey-geometry.jsonl`, `us-journey-capacity.jsonl`, `us-journey-counties.jsonl`, `us-journey-footprint.jsonl` and `us-journeys-verify.jsonl` under `target/test-logs/`. Check each final summary, the failed steps, and the index digest for the installed-page run. The CLI and offline browser use separate implementations of selection, comparison, reassignment, county and circular loss, allocation and on-demand road search over the same evidence.
+The logged tests write `us-journey-routes.jsonl`, `us-journey-dc.jsonl`, `us-journey-closures.jsonl`, `us-journey-geometry.jsonl`, `us-journey-capacity.jsonl`, `us-journey-counties.jsonl`, `us-journey-footprint.jsonl`, `us-journey-ways.jsonl`, `us-journey-impact.jsonl`, `us-journey-borders.jsonl` and `us-journeys-verify.jsonl` under `target/test-logs/`. Check each final summary, the failed steps, and the index digest for the installed-page run. The CLI and offline browser use separate implementations of selection, comparison, reassignment, county and circular loss, population road loss, allocation and on-demand road search over the same evidence. The browser checks include full changed-center, movement and listing-dependence comparisons, case-by-case route proofs and the first sufficient growth under the same road exclusions.
+
+### The offline field guide
+
+Inside `L-ODBL/CURRENT`, open `guide.html` for a searchable rendering of [this document](#open-the-current-edition). It works offline. Select a study in the menu to jump to the explanation. **Open study** opens Service journeys in a new tab with the corresponding inputs. The guide carries the same edition ID in all its atlas links. Look for **CURRENT** at the top. A guide in an archive or copied elsewhere says **Research replay**. A tab left open across an update may still show the earlier page. Reopen from the fixed folder and compare the edition with the index.
+
+The 13 studies restore their own original settings, including the relevant comparison rule, approach or listing suspension. Four also carry road exclusions. For those, grant access to the matching `roads.fdc` and select **Test roads**. The link includes no permission to read files. The Florida road loss and cold spell recovery studies also set the allowances and focus area. Run **Test recovery** to calculate the results. Search the guide by GEOID, place, rule or command. On a small screen choose **Find**. Select a result to jump to its paragraph. Press Escape to clear the search. External source citations need a connection. References to `scripts/` identify the implementation in this repository.
+
+[The guide builder](us_atlas_guide.py) first verifies both chapters, the measured data and all road blocks. It checks that the source names this edition and gives the exact sizes and digests of the four atlas files. It renders the Markdown with Pandoc 3.9.0.2 into one self-contained page. Edit only `scripts/US_ATLAS.md` for changes to the text. In the same environment as the atlas, verify the page by regenerating it in memory and comparing every byte. The guide and seven PNG previews are companions to the four atlas files.
+
+```sh
+python3 -IB -Werror scripts/us_atlas_guide.py verify "$current" "$index"
+python3 -IB -Werror scripts/test_us_atlas_guide.py --verify "$current" "$index" --chrome
+```
+
+The [guide tests](test_us_atlas_guide.py) check the source and index bindings, navigation, search, narrow layouts, actual chapter links and every saved example with networking disabled. Check `target/test-logs/us-atlas-guide.jsonl` for the terminal result. For a fresh, verified replay, use `us_atlas_guide.py build` once on the new external directory. An existing guide is never overwritten. A new edition needs its own verified index, updated field guide, rendered reader and previews before replacing `CURRENT`.
 
 ### Recompute the journey inputs
 
@@ -1067,7 +1342,7 @@ The leg tables reproduced byte for byte with two and three workers. Independent 
 
 ### Rebuild from the pinned capture
 
-Use the existing external inputs. The reference build used Python 3.13.9, NumPy 2.5.5, SciPy 1.18.1, Shapely 2.2.0 and Playwright 1.56.0 with installed Chrome. Places capture and replay use PyArrow 26.0.1. For raw map extraction only, the environment also included osmium 4.4.0 and pyproj 3.8.0. Use an external scratch directory for browser profiles. Every output below requires a fresh destination.
+Use the existing external inputs. The guide uses Pandoc 3.9.0.2. The reference build used Python 3.13.9, NumPy 2.5.5, SciPy 1.18.1, Shapely 2.2.0 and Playwright 1.56.0 with installed Chrome. Places capture and replay use PyArrow 26.0.1. For raw map extraction only, the environment also included osmium 4.4.0 and pyproj 3.8.0. Use an external scratch directory for browser profiles. Every output below requires a fresh destination.
 
 ```sh
 run="$base/run-20261220082150"
@@ -1084,7 +1359,11 @@ for file in index.json index.html journeys.html roads.fdc
 do
   cmp "$build/$file" "$replay/$file" || exit 1
 done
-printf '%s  %s\n' "$index" "$build/index.json" | shasum -a 256 -c -
+printf '%s  %s\n' "$index" "$build/index.json" | shasum -a 256 -c - || exit 1
+python3 -IB -Werror scripts/us_atlas_guide.py build "$build" "$index"
+python3 -IB -Werror scripts/us_atlas_guide.py build "$replay" "$index"
+cmp "$build/guide.html" "$replay/guide.html" || exit 1
+python3 -IB -Werror scripts/test_us_atlas_guide.py --verify "$build" "$index" --chrome
 python3 -IB -Werror -m unittest discover -s scripts -p 'test_us_*.py'
 ```
 
@@ -1105,4 +1384,4 @@ Use [us_journeys.py build](us_journeys.py) for the complete atlas. It reads `roa
 
 Check the replay receipt and logged Chrome steps in `target/test-logs/us-journeys.jsonl`. The replay checks source projections, group and individual distances at both scales, county controls, loss scenarios, all eight earlier browser layers offline and both chapters together. It verifies workforce disclosure, monthly values, year changes, county filters and navigation from a named facility. An independent calculation compares every New York origin with all eligible cremation listings in a five-day cold scenario. It checks block groups with state crossings and tracts without them. The service path checks compare the browser with CLI partitions for all six second-service inventories, test tied providers and compare Albany block groups with a separate enumeration of every qualifying pair. The road checks cover nine destination inventories, both entry rules, alternate approaches, intact and missing listings and comparisons of first and backup choices. Discovery runs the portable cases only.
 
-Gzip and numeric library differences may change bytes across environments. Investigate a changed digest. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update both digests here. Never select an edition by modification time.
+Gzip and numeric library differences may change bytes across environments. Investigate a changed digest. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update the edition, index and all file digests here. Check that `CURRENT` is the only atlas folder beside the top-level ODbL entry and that it contains just the four atlas files, the offline guide and seven previews above. Older builds and screenshots belong in the separate archive. Never select an edition by modification time.

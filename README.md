@@ -29,8 +29,10 @@ refuses incomplete coverage with code 524. Operator-only proposals such as `ledg
 ## US deathcare atlas
 
 Open **`/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html`** from the mounted research
-drive. This is the single current edition. See the [field guide and reproducible examples](scripts/US_ATLAS.md)
-for input versions, integrity checks, assumptions, replay commands and archived editions.
+drive. This is the single current edition. Select **Field guide** from either atlas page or
+open `guide.html` in the same folder. The searchable [field guide](scripts/US_ATLAS.md) covers
+source versions, integrity checks, assumptions, replay commands and archived editions. Each of its
+13 worked examples opens the matching study settings in the offline atlas.
 
 Search **US · Facility networks** across the 50 states and DC. Follow a named listing to its source,
 compare it with agency records and mapped outlines, then open **County trends** for five years of
@@ -60,11 +62,12 @@ trip. Remove a listing to see whether a backup is too far away, disconnected or 
 direction. The [offline commands](scripts/US_ATLAS.md#reproduce-a-comparison) read the same
 research edition. The Rust `fdcare atlas` commands use a separate, authenticated core atlas.
 
-Open [**Service paths**](scripts/US_ATLAS.md#service-paths) to follow a population center to a funeral
-listing and then to a cemetery or cremation service. Remove either stop to see which alternatives
-remain. With the default 10-mile and 25-mile limits, centers representing 34.4 million residents
-have several funeral listings that all depend on the same qualifying cremation listing. Change the
-screen or the distance limits to see how much of that result comes from the available records.
+Open [**Service paths**](scripts/US_ATLAS.md#service-paths) to measure straight-line distances from a
+population center to a funeral listing and then to a cemetery or cremation service. Remove either
+stop to see which alternatives remain. With the default 10-mile and 25-mile limits, centers
+representing 34.4 million residents have several funeral listings that all depend on the same
+qualifying cremation listing. Change the screen or the distance limits to see how much of that
+result comes from the available records.
 
 Open [**Service journeys**](scripts/US_ATLAS.md#service-journeys) to test both legs over directed
 roads. The default 10-mile and 25-mile limits admit a complete pair for centers representing
@@ -76,8 +79,19 @@ to measure nearby losses, then apply one fixed outage across the map.
 Compare two scenarios at the same centers, replay a year of weather or limit growth at both stops.
 For a [road closure](scripts/US_ATLAS.md#inspect-a-road-closure), choose `roads.fdc` from the same
 `CURRENT` folder when prompted. The inspector can recalculate the original trip and check every
-remaining first stop for an alternative. **Save view** records the applied research settings in
-a local link tied to that edition. These experiments cannot establish service or operating status.
+remaining first stop for an alternative. Then select [**Test across the map**](scripts/US_ATLAS.md#who-depends-on-the-same-roads)
+to measure which residents would lose a journey, change stops, face a detour or lose an independent
+backup. In the Florida example a road exclusion cuts off [one modeled access point](scripts/US_ATLAS.md#does-closing-the-road-act-like-losing-one-listing)
+and leaves 4,915 residents without a pair. Suspending a second listing alone costs no one their
+last pair. Together the two losses leave **75,143** without a pair. The [16-case comparison](scripts/US_ATLAS.md#which-residents-recur-across-assumptions)
+changes the population centers, road entries, approaches and travel limits. Centers representing
+**19,741 residents** lose coverage under both shocks in every tested setting.
+
+[**Test limited room**](scripts/US_ATLAS.md#can-displaced-residents-still-find-room) asks how many
+displaced residents could fit at both stops while everyone whose original trip still works keeps
+their place. **Save this experiment** keeps the center, road IDs, growth, extra room and focus
+area in an edition-specific link. Reopen it, choose the road file again and repeat the tests.
+These geographic scenarios cannot establish availability, actual demand or operating status.
 
 Open **Winter lab** to test a widespread disruption on any day of 2025. Compare cold spells and
 snow depth, follow a population center to its next available destination and inspect the sites
@@ -86,7 +100,7 @@ result depends on uncertain weather. **Daily station history** on a mapped recor
 stations, distances and observations behind the scenario. These are hypothetical disruptions.
 See [how Winter lab works](scripts/US_ATLAS.md#winter-lab) for the data and assumptions.
 
-The [capacity experiment](scripts/US_ATLAS.md#how-much-could-nearby-alternatives-absorb) uses the
+The [single-stop capacity experiment](scripts/US_ATLAS.md#how-much-could-nearby-alternatives-absorb) uses the
 same atlas from the command line. Set a growth limit per destination, compare the nearest available
 site with all options within range, and see how much a state or county could gain or lose when
 several allocations produce the same national result.
