@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use fdcare_claim::guards::RenderSink;
 use fdcare_claim::lift::epistemic::KuKind;
 use fdcare_claim::{
-    Additivity, AoaStatus, Bound, Claim, ClaimConfidentiality, CodeClass, EpistemicStatus, ExtBy,
-    IntervalKind, KnowledgeState, LeafClaimInput, LeafEvidenceSource, MeasurandFamily, Producer,
-    ProvenanceNode, QtySpec, Representation, SensitivityTier, Support, SupportUnit,
-    TemporalSupport, Validity,
+    AbsenceClass, Additivity, AoaStatus, Bound, Claim, ClaimConfidentiality, CodeClass,
+    EpistemicStatus, ExtBy, IntervalKind, KnowledgeState, LeafClaimInput, LeafEvidenceSource,
+    MeasurandFamily, Producer, ProvenanceNode, QtySpec, RefClassId, Representation,
+    SensitivityTier, Support, SupportUnit, TemporalSupport, UuTerm, Validity,
 };
 use fdcare_core::ids::{
     ClaimId, Digest32, MeasurandId, ScenarioId, SiteId, SourceId, SubjectId, VintageRef,
@@ -175,7 +175,7 @@ impl Fixture {
         let catalog = AssetbaseCatalog::new(vec![source]).unwrap();
         Self {
             vintage,
-            core: AssetbaseCore::build(sites, &catalog, producer()).unwrap(),
+            core: AssetbaseCore::build_vintage(sites, &catalog, producer()).unwrap(),
             claims,
             catalog,
         }
@@ -513,6 +513,138 @@ fn assumptions_and_numeric_operating_status_cannot_be_laundered_as_observations(
             .code(),
         262
     );
+}
+
+#[test]
+fn remaining_space_is_a_number_only_for_a_site_classed_by_evidence() {
+    #[derive(Clone, Copy)]
+    enum Value {
+        Known,
+        Unknown,
+        NotObservable,
+        Estimated,
+        Classed,
+        Category(&'static str),
+    }
+    use Value::*;
+    let vintage = VintageRef::mint("synthetic-v1").unwrap();
+    let site = SiteId::mint(1);
+    let claim = |attribute: &str, value: Value| {
+        let mut input = claim_input(site, &vintage, attribute);
+        let bounds = |kind| Representation::Interval {
+            lo: Bound::Finite(3_000.0),
+            hi: Bound::Finite(9_000.0),
+            kind,
+        };
+        let credible = || bounds(IntervalKind::Credible { level_bps: 9_000 });
+        match value {
+            Known => {}
+            Unknown => {
+                input.epistemic = EpistemicStatus::KnownUnknown(KuKind::Parametric);
+                input.repr = bounds(IntervalKind::Manski);
+            }
+            NotObservable => {
+                input.absence = Some(AbsenceClass::A0NotLooked);
+                input.repr = bounds(IntervalKind::Manski);
+            }
+            Estimated => input.repr = credible(),
+            Classed => {
+                input.repr = credible();
+                input.uu = Some(UuTerm::ReferenceClass {
+                    refclass: RefClassId::parse("REFCLASS-SYNTHETIC-DENSITY").unwrap(),
+                    epsilon_bps: 500,
+                });
+            }
+            Category(scheme) => {
+                input.repr = Representation::Category(CodeClass::new(scheme, "lawn"))
+            }
+        }
+        Claim::derive_leaf(input).unwrap()
+    };
+    let import = |attributes: &[(&str, Value)]| {
+        let mut fixture = Fixture::new("synthetic-v1", 1);
+        let mut sites = fixture.core.sites().to_vec();
+        for (attribute, value) in attributes {
+            let claim = claim(attribute, *value);
+            let mut reference = sites[0].attrs["capacity"].clone();
+            reference.claim = claim.id();
+            sites[0].attrs.insert((*attribute).into(), reference);
+            fixture.claims.insert(claim.id(), claim);
+        }
+        fixture.core = AssetbaseCore::build(sites, &fixture.catalog, producer()).unwrap();
+        let mut atlas = Atlas::new(world()).unwrap();
+        atlas
+            .import_core(
+                fixture.vintage.clone(),
+                &fixture.core.manifest_bytes(),
+                fixture.core.digest(),
+                fixture.core.content(),
+                &fixture.catalog,
+                &fixture.claims,
+            )
+            .map(|_| atlas)
+            .map_err(|refusal| (refusal.code(), refusal.exit_code()))
+    };
+    let archetype = ("archetype", Category("archetype"));
+    let rendered = |atlas: &Atlas, attribute: &str| {
+        let at = instant(1_700_000_000);
+        let sink = RenderSink::AgentEnvelope;
+        let value = atlas
+            .render_attribute(&vintage, site, attribute, at, sink)
+            .unwrap()
+            .value;
+        let scalar = atlas.known_number(&vintage, site, attribute, at, sink);
+        assert_eq!(scalar.unwrap_err().code(), 700, "{attribute}");
+        value
+    };
+
+    // The state of what nobody has seen is kept, with or without an archetype.
+    for attributes in [
+        &[("inventory", Unknown)][..],
+        &[("inventory", NotObservable)][..],
+        &[archetype, ("inventory", Unknown)][..],
+    ] {
+        let atlas = import(attributes).unwrap();
+        assert!(matches!(
+            rendered(&atlas, "inventory"),
+            AttributeValue::State(KnowledgeState::Unknown | KnowledgeState::NotObservable)
+        ));
+    }
+    let atlas = import(&[archetype, ("inventory", Classed)]).unwrap();
+    assert!(matches!(
+        rendered(&atlas, "inventory"),
+        AttributeValue::Interval { .. }
+    ));
+
+    for (attributes, code) in [
+        (&[("inventory", Known)][..], 262),
+        (&[archetype, ("inventory", Known)][..], 262),
+        (&[("inventory", Classed)][..], 706),
+        (&[("archetype", Unknown), ("inventory", Classed)][..], 706),
+        (
+            &[
+                ("archetype", Category("denomination")),
+                ("inventory", Classed),
+            ][..],
+            706,
+        ),
+        (&[archetype, ("inventory", Estimated)][..], 706),
+    ] {
+        assert_eq!(import(attributes).err(), Some((code, 3)));
+    }
+    for attribute in ["columbarium-capacity", "mausoleum-capacity"] {
+        let atlas = import(&[(attribute, NotObservable)]).unwrap();
+        assert_eq!(
+            rendered(&atlas, attribute),
+            AttributeValue::State(KnowledgeState::NotObservable)
+        );
+        for value in [Known, Unknown, Estimated, Classed] {
+            assert_eq!(
+                import(&[archetype, (attribute, value)]).err(),
+                Some((262, 3))
+            );
+        }
+    }
 }
 
 #[test]
@@ -918,4 +1050,104 @@ fn site_claim_keeps_exact_snapshot_support_and_provenance() {
     assert_eq!(atlas.site_claim(&later.vintage, site.id, site.loc).unwrap_err().code(), 248);
     assert_eq!(atlas.site_claim(&fixture.vintage, SiteId::mint(999), site.loc).unwrap_err().code(), 248);
     assert_eq!(atlas.site_claim(&VintageRef::mint("unavailable-vintage").unwrap(), site.id, site.loc).unwrap_err().code(), 235);
+}
+
+/// One site past the bound of one artifact. The vintage arrives in two parts, and what is asked of it
+/// is answered over all of it, on both sides of the seam.
+#[test]
+fn a_vintage_in_parts_is_one_atlas() {
+    let count = 100_001;
+    let fixture = Fixture::new("synthetic-national-v1", count);
+    assert_eq!(fixture.core.parts().len(), 2);
+    let mut atlas = Atlas::new(world()).unwrap();
+
+    // Neither the list alone nor the list under another catalog is an atlas.
+    assert_eq!(
+        atlas
+            .import_core(
+                fixture.vintage.clone(),
+                &fixture.core.manifest_bytes(),
+                fixture.core.digest(),
+                fixture.core.content(),
+                &fixture.catalog,
+                &fixture.claims,
+            )
+            .unwrap_err()
+            .code(),
+        251
+    );
+    let other = AssetbaseCatalog::new(vec![source(&VintageRef::mint("other-v1").unwrap())]).unwrap();
+    assert_eq!(
+        atlas
+            .import_opened(
+                fixture.vintage.clone(),
+                fixture.core.clone(),
+                &other,
+                &fixture.claims,
+            )
+            .unwrap_err()
+            .code(),
+        235
+    );
+    // One reference the ledger cannot resolve, in the second part, keeps out all of it.
+    let mut missing = fixture.claims.clone();
+    missing.remove(&fixture.core.sites()[100_000].loc);
+    assert_eq!(
+        atlas
+            .import_opened(
+                fixture.vintage.clone(),
+                fixture.core.clone(),
+                &fixture.catalog,
+                &missing,
+            )
+            .unwrap_err()
+            .code(),
+        235
+    );
+    assert!(atlas.vintages().is_empty());
+
+    atlas
+        .import_opened(
+            fixture.vintage.clone(),
+            fixture.core.clone(),
+            &fixture.catalog,
+            &fixture.claims,
+        )
+        .unwrap();
+    let sites = atlas.sites(&fixture.vintage).unwrap();
+    assert_eq!(sites.len() as u64, count);
+    assert!(sites.is_sorted_by(|a, b| a.id < b.id));
+    let at = instant(1_700_000_000);
+    let capacity = |site: u64| {
+        atlas
+            .render_attribute(
+                &fixture.vintage,
+                SiteId::mint(site),
+                "capacity",
+                at,
+                RenderSink::AgentEnvelope,
+            )
+            .unwrap()
+            .value
+    };
+    // Sites 99,998 to 100,001 are unknown, estimated, known, unknown.
+    let unknown = AttributeValue::State(KnowledgeState::Unknown);
+    assert_eq!(capacity(99_998), unknown);
+    assert!(matches!(capacity(99_999), AttributeValue::Interval { .. }));
+    assert_eq!(capacity(100_000), AttributeValue::Point(40.0));
+    assert_eq!(capacity(100_001), unknown);
+
+    let census = atlas
+        .gaps_census(&fixture.vintage, at, &BTreeSet::new())
+        .unwrap();
+    assert_eq!(census.core_digest(), fixture.core.digest());
+    let [cell] = census.rows() else {
+        panic!("one cell: {:?}", census.rows())
+    };
+    assert_eq!(
+        (cell.counts.known, cell.counts.unknown, cell.counts.estimated),
+        (33_334, 33_334, 33_333)
+    );
+    let bytes = census.canonical_bytes();
+    assert_eq!(fdcare_world::atlas::GapsCensus::decode(&bytes).unwrap(), census);
 }

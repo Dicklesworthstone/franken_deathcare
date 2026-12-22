@@ -12,7 +12,7 @@ use std::fmt;
 use fdcare_claim::guards::{RenderSink, guard_consumer_sink_forbidden};
 use fdcare_claim::{
     Bound, Claim, CodeClass, EvidenceClass, IntervalKind, KnowledgeState, MeasurandFamily,
-    Producer, Representation, SensitivityTier, SupportUnit,
+    Producer, Representation, SensitivityTier, SupportUnit, UuTerm,
 };
 use fdcare_core::ids::{
     ClaimId, Digest32, ScenarioId, SiteId, SourceId, VintageRef, WorldKind, WorldRef,
@@ -27,7 +27,10 @@ use fdcare_core::units::ExactQty;
 
 mod gaps;
 
-pub use gaps::{CountRatio, GapsCensus, GapsFilter, IgnoranceCell, JurisdictionFilter};
+pub use gaps::{
+    CountRatio, FMT_ATLAS_2_MAGIC, FMT_ATLAS_2_VERSION, GapsCensus, GapsFilter, IgnoranceCell,
+    JurisdictionFilter,
+};
 pub use fdcare_core::rights::assetbase::SiteKindTag as SiteKind;
 
 /// Refusals contain fixed diagnostics, never source text or private claim values.
@@ -228,6 +231,24 @@ impl Atlas {
         resolver: &impl ClaimResolver,
     ) -> Result<VintageRef, AtlasError> {
         let core = AssetbaseCore::open(manifest, expected_manifest, csv, catalog)?;
+        self.import_opened(vintage, core, catalog, resolver)
+    }
+
+    /// The same import for a core its caller has opened, which is how a vintage in parts arrives.
+    /// An [`AssetbaseCore`] exists only verified, so what remains is that this is its catalog.
+    pub fn import_opened(
+        &mut self,
+        vintage: VintageRef,
+        core: AssetbaseCore,
+        catalog: &AssetbaseCatalog,
+        resolver: &impl ClaimResolver,
+    ) -> Result<VintageRef, AtlasError> {
+        if core.catalog_digest() != catalog.digest() {
+            return Err(AtlasError::new(
+                235,
+                "the core was sealed over another source catalog",
+            ));
+        }
         let mut claims = BTreeMap::new();
         let mut by_site = BTreeMap::new();
         for (index, site) in core.sites().iter().enumerate() {
@@ -274,6 +295,7 @@ impl Atlas {
                     ));
                 }
             }
+            check_space(site, &claims)?;
         }
         if let Some(existing) = self.snapshots.get(&vintage) {
             if existing.core.digest() != core.digest() {
@@ -700,6 +722,53 @@ impl Atlas {
             }
         }
         Ok(cells.into_values().collect())
+    }
+}
+
+/// Space that only the operator's own records show.
+const OPERATOR_SPACE: [&str; 2] = ["columbarium-capacity", "mausoleum-capacity"];
+
+/// INV-ATLAS-7. No public source says how much space a cemetery has left. A number for it stands
+/// only at a site that evidence classes into an archetype, and then as an interval that names the
+/// reference class it is taken from.
+fn check_space(site: &CoreSiteRecord, claims: &BTreeMap<ClaimId, Claim>) -> Result<(), AtlasError> {
+    let held = |name: &str| {
+        site.attrs
+            .get(name)
+            .map(|reference| &claims[&reference.claim])
+    };
+    if OPERATOR_SPACE
+        .iter()
+        .filter_map(|name| held(name))
+        .any(|claim| claim.state() != KnowledgeState::NotObservable)
+    {
+        return Err(AtlasError::new(
+            262,
+            "mausoleum and columbarium space is not observable from public sources",
+        ));
+    }
+    let Some(inventory) = held("inventory") else {
+        return Ok(());
+    };
+    match inventory.state() {
+        KnowledgeState::Known => Err(AtlasError::new(
+            262,
+            "no public source observes remaining inventory",
+        )),
+        KnowledgeState::Estimated
+            if !matches!(inventory.uu(), Some(UuTerm::ReferenceClass { .. }))
+                || !held("archetype").is_some_and(|claim| {
+                    claim.state() == KnowledgeState::Known
+                        && matches!(claim.repr(), Representation::Category(code)
+                            if code.scheme == "archetype")
+                }) =>
+        {
+            Err(AtlasError::new(
+                706,
+                "an inventory interval needs an evidenced archetype and its reference class",
+            ))
+        }
+        _ => Ok(()),
     }
 }
 

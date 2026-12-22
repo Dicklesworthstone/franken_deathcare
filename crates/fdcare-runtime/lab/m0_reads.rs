@@ -4,8 +4,9 @@
 //!
 //! `<dir>` receives `catalog.toml` (world `sim:W-reads`), `keys.toml`, the partition under
 //! `ledger/`, and `ids.txt` with the digests later phases read. The partition holds the real
-//! §10.4 week-1 tape in `CELL-TAPE`, an empty `CELL-CASE`, two replay certificates stored as CAS
-//! objects (one minted from a real replay of that tape, and the same certificate with one bit of
+//! §10.4 week-1 tape in `CELL-TAPE`, an empty `CELL-CASE`, three replay certificates stored as CAS
+//! objects (one minted from a real replay of that tape, one from a replay of the claims as well,
+//! and the first with one bit of
 //! its certified output flipped), and `CELL-CLAIM`: claims derived from that tape through
 //! `fdcare_ledger::claims::seed_week_1_claims` with source metadata from
 //! `registries/sources.toml` (snapshot-age leaves, their oldest-age derived claim, an A2
@@ -156,6 +157,26 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
     .map_err(err)?;
     let good = store_replay_certificate(&mut store, WorldKind::Sim, &certificate, &anchor_bytes)
         .map_err(err)?;
+    // The first replays the tape alone. This one adds the claims made from it.
+    let every_cell = LedgerReader::new(WorldKind::Sim)
+        .snapshot_closed_anchor(
+            &mut store,
+            &[CellId::Case, CellId::Claim, CellId::Tape],
+            &mut NoopTraceSink,
+        )
+        .map_err(err)?;
+    let (_, whole, whole_anchor) = replay_and_certify(
+        &mut store,
+        WorldKind::Sim,
+        &every_cell,
+        &LEDGER_PROJECTION_KERNEL_IDS,
+        &registry,
+        &build,
+        &mut NoopTraceSink,
+    )
+    .map_err(err)?;
+    let whole = store_replay_certificate(&mut store, WorldKind::Sim, &whole, &whole_anchor)
+        .map_err(err)?;
     let mut altered = certificate;
     let mut output = altered.output.into_bytes();
     output[0] ^= 1;
@@ -186,15 +207,16 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
     fs::write(
         dir.join("ids.txt"),
         format!(
-            "body={}\ngood={}\ntampered={}\n{claim_ids}",
+            "body={}\ngood={}\ntampered={}\n{claim_ids}whole={}\n",
             body.to_hex(),
             good.to_hex(),
-            tampered.to_hex()
+            tampered.to_hex(),
+            whole.to_hex()
         ),
     )
     .map_err(err)?;
     Ok(format!(
-        "{{\"ok\":true,\"phase\":\"seed\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"tape_entries\":{},\"replayed_records\":{},\"certificates\":2,\"claims\":{},\"claim_lanes_skipped\":{}}}",
+        "{{\"ok\":true,\"phase\":\"seed\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"tape_entries\":{},\"replayed_records\":{},\"certificates\":3,\"claims\":{},\"claim_lanes_skipped\":{}}}",
         committed.len(),
         replayed.replayed_records,
         claims.claims.len(),
@@ -373,10 +395,10 @@ mod tests {
     }
 
     #[test]
-    fn seed_provisions_a_partition_with_two_distinct_certificates_once() {
+    fn seed_provisions_a_partition_with_three_distinct_certificates_once() {
         let (root, dir) = test_paths();
         let summary = seed(&dir, &root.join("registries")).unwrap_or_else(|e| panic!("seed: {e}"));
-        assert!(summary.contains("\"certificates\":2"));
+        assert!(summary.contains("\"certificates\":3"));
         // Six admitted lane leaves, the derived claim, one absence and the forged copy; the
         // Texas lane (3.03) has no admitted source policy (265).
         assert!(summary.contains("\"claims\":9,\"claim_lanes_skipped\":1"));
@@ -385,8 +407,9 @@ mod tests {
             .lines()
             .map(|l| l.split_once('=').unwrap().1)
             .collect();
-        assert_eq!(digests.len(), 7);
+        assert_eq!(digests.len(), 8);
         assert_ne!(digests[1], digests[2]);
+        assert!(!digests[1..3].contains(&digests[7]), "the third certificate has its own anchor");
         assert_ne!(digests[5], digests[6], "the forged claim has its own address");
         let store = open_seed(&dir);
         for d in &digests {

@@ -30,6 +30,14 @@
   query support; changed population provenance refuses `726 ExposureVintageMismatch`
   (exit 3), even for identical county/month rows. The ingest compatibility reexport
   and authenticated `wonder-revisions` command share this check.
+  It reads the provisional database's own layout: place columns headed `Residence` or
+  `Occurrence` (the other basis than the sidecar's refuses `101`), a state beside or
+  instead of the counties, both 95% limits of a rate or neither, and the criteria from
+  which `WonderBatch::age_scope` tells all ages, infants and other selections apart. A
+  state is its FIPS code with county `000`, listed in the pinned catalog. Of the
+  `Total` lines only a state's own total for one month is a cell. The file's `Title:`
+  is no part of the query's identity, and a "Deaths occurring through … as of …"
+  caveat must name the sidecar's data vintage (`251`).
   `rights::native_delimited` supplies the shared bounded CSV/TSV record reader;
   the ingest compatibility path also serves its existing StatCan adapter.
   `rights::native_statcan` now owns the same native WDS/weekly CSV parser,
@@ -184,11 +192,24 @@
     - `rights::assetbase` (BD-043) supplies bounded v1 core CSV and separate ODbL JSONL crossings, `AssetbaseCatalog`,
       `CatalogSource`, `CoreSiteRecord`, `AttributeRef`, `AssetbaseCore`, `AssetbaseOdbl`, and deterministic opaque
       `SiteId`/`OriginId` minting. Core records contain ClaimIds, never caller-assigned knowledge states or values.
+      `read_core_rows` and `read_odbl_rows` decode proposed rows for the ingest writer; they are no crossing until built.
+      `CatalogSource::from_snapshot` is the one recipe from a source snapshot to its catalog entry, for the writer and
+      every reader; it admits nothing by itself.
+      A vintage past one artifact's bounds (`MAX_SITES`, `MAX_CONTENT_BYTES`) is a core whose content lists its parts
+      (`PARTS_HEADER`, then each part's manifest digest and site count) in place of rows: 2 to `MAX_PARTS` ordinary
+      artifacts of one catalog and one producer, in ascending and disjoint ranges of site ids. `build_vintage` divides
+      sites, `join` seals a list, and `open_with` verifies every part before it returns a row; `open` refuses a list
+      251. Refusals: 235 a changed part or list; 251 one part, an overlap, wrong order, a false count or a list in a
+      list; 514 different producers; 701 one site in two parts. `join` refuses
+      parts of different source vintages 252; in a list such a part is already another catalog's, 235. A part that is
+      not there is the caller's own refusal. An ODbL layer joins the whole vintage by the list's digest.
       Opening rehashes manifest, content and catalog, reconstructs the complete `CrossingContract`, and rejects
       noncanonical metadata. Catalog access, terms, rights and lineage are pinned; ODbL geometry is separately
       bound to one core digest and joins only through typed opaque site IDs. Refusals include 235 (digest mismatch),
-      253/254 (ODbL taint/non-opaque joins), 250/252 (source/vintage), and 257/260/265 (rights). These proposed
-      assetbase v1 formats have no invented legacy encoding and do not activate additional CLI capabilities.
+      253/254 (ODbL taint/non-opaque joins), 250/252 (source/vintage), and 257/260/265 (rights). Version 1 of
+      `FMT-ASSETBASE-CORE-1` and `FMT-ASSETBASE-ODBL-1` is frozen (`CORE_SCHEMA_SIGNATURE`, `ODBL_SCHEMA_SIGNATURE`,
+      `goldens/formats/`). It is their first version, so there is no `N-1` reader and version 0 refuses 251. Freezing
+      the bytes does not activate additional CLI capabilities.
     - `rights::firewall` (BD-036; pure functions, no I/O): `Sensitivity` (App. F.4 `Public < Internal < Tenant <
       Vault`), `LaneLabel` (`SourceRights` + sensitivity + §7.4 tenant set (BD-223) + distribution riders; `join`
       unions tenants and riders, `dominates` also requires the other label's tenants as a subset, `join_labels`),

@@ -4,8 +4,10 @@
 //! never caller-supplied knowledge states or imputed observations. The world reader
 //! resolves references through the claim algebra. Source access and rights come from
 //! a pinned catalog. ODbL point geometry lives in a separate JSONL artifact pinned to
-//! one exact core artifact. Version 1 is proposed; no legacy version or CLI admission
-//! is implied by these library types.
+//! one exact core artifact. A vintage too large for one core artifact is a list of its
+//! parts ([`AssetbaseCore::build_vintage`]). Version 1 is the first frozen version of both
+//! formats, so there are no older bytes and version 0 is refused. No CLI admission is
+//! implied by these library types.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -13,12 +15,16 @@ use std::fmt;
 use crate::ids::{ClaimId, Digest32, OriginId, SiteId, SourceId, VintageRef};
 use crate::kernelctl::DeterminismClass;
 
+use super::source_manifest::SourceManifest;
 use super::{
     AccessState, CrossingContract, InputRole, LicenceLane, LicenceObligation, LineageNode,
     OdblClass, SourceRights, TermsStatus, UncertaintyForm, VerificationStatus,
 };
 
 mod codec;
+mod parts;
+
+pub use parts::{CorePart, MAX_PARTS, PARTS_HEADER};
 
 pub const CORE_FORMAT: &str = "FMT-ASSETBASE-CORE-1";
 pub const ODBL_FORMAT: &str = "FMT-ASSETBASE-ODBL-1";
@@ -28,6 +34,20 @@ pub const MAX_ATTRIBUTES: usize = 64;
 pub const MAX_SOURCES: usize = 512;
 pub const CORE_HEADER: &str =
     "record,site_id,kind,location_claim,operator_claim,attribute,claim,source_id,source_vintage";
+/// Frozen schema signature of `FMT-ASSETBASE-CORE-1`; its BLAKE3 is the registry's `schema_digest`.
+pub const CORE_SCHEMA_SIGNATURE: &str = "FMT-ASSETBASE-CORE-1|v1|text-csv-strict\
+|manifest=json-line:format,version,lane,content_blake3,catalog_blake3,core_blake3(null),row_count,producer,contract\
+|header=record,site_id,kind,location_claim,operator_claim,attribute,claim,source_id,source_vintage\
+|rows=site(attribute,claim empty);attribute(kind,location_claim,operator_claim empty)\
+|order=site_id asc,site row first,attribute asc|ids=SiteId:<u64>|claims=lower-hex blake3\
+|or header=part_manifest,site_rows|rows=lower-hex blake3 of a manifest,sites in it\
+|parts=2..=16,none itself a list,same catalog and producer,site ranges asc and disjoint\
+|text=ascii,lf-terminated,no quoting";
+/// Frozen schema signature of `FMT-ASSETBASE-ODBL-1`; its BLAKE3 is the registry's `schema_digest`.
+pub const ODBL_SCHEMA_SIGNATURE: &str = "FMT-ASSETBASE-ODBL-1|v1|text-jsonl-strict\
+|manifest=json-line:format,version,lane,content_blake3,catalog_blake3,core_blake3,row_count,producer,contract\
+|row=site_id,source_id,source_vintage,feature(Node|Way|Relation),osm_id:u64>0,latitude_e7:i32,longitude_e7:i32\
+|order=site_id asc,unique|join=core site ids|text=ascii,lf-terminated,no whitespace,no escapes";
 
 /// Static diagnostics never echo source rows or potentially sensitive external identifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,10 +71,16 @@ impl AssetbaseError {
         self.code
     }
 
+    /// What did not hold, in fixed words that repeat nothing from a row.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        self.reason
+    }
+
     #[must_use]
     pub const fn exit_code(self) -> u8 {
         match self.code {
-            235 | 251 => 8,
+            235 | 251 | 514 => 8,
             250 | 252 | 701 => 3,
             _ => 7,
         }
@@ -153,6 +179,40 @@ pub struct CatalogSource {
     pub access: AccessState,
     pub rights: SourceRights,
     pub lineage: LineageNode,
+}
+
+impl CatalogSource {
+    /// The entry a source snapshot takes in an atlas catalog. Writer and readers share this recipe,
+    /// because the catalog digest pinned by every artifact covers it. It grants nothing: whether the
+    /// source may enter a lane is for the caller and [`AssetbaseCatalog::new`] to decide.
+    pub fn from_snapshot(manifest: &SourceManifest) -> Result<Self, AssetbaseError> {
+        let pin = manifest.canonical_digest();
+        let mut inputs = vec![
+            (manifest.rights.lineage, InputRole::ValueSource),
+            (manifest.cas_blake3, InputRole::ValueSource),
+            (pin, InputRole::Selection),
+        ];
+        inputs.sort();
+        inputs.dedup();
+        Ok(Self {
+            source: SourceId::mint(&manifest.source_id)
+                .map_err(|_| AssetbaseError::new(251, "invalid atlas source identifier"))?,
+            vintage: VintageRef::mint(&manifest.data_vintage)
+                .map_err(|_| AssetbaseError::new(252, "invalid atlas source vintage"))?,
+            manifest: pin,
+            access: manifest.access.clone(),
+            rights: manifest.rights.clone(),
+            lineage: LineageNode {
+                inputs,
+                transform: Digest32::blake3(b"fdcare:atlas:verified-source-snapshot:v1\0"),
+                odbl: if manifest.lane == LicenceLane::OdblT1Sa {
+                    OdblClass::DerivativeDatabase
+                } else {
+                    OdblClass::NotDerived
+                },
+            },
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -383,6 +443,21 @@ pub fn lint_core_artifact(bytes: &[u8]) -> Result<(), AssetbaseError> {
     Ok(())
 }
 
+/// Proposed rows in the shared CSV, without a manifest. They are no crossing until
+/// [`AssetbaseCore::build`] has checked and sealed them.
+pub fn read_core_rows(
+    csv: &[u8],
+    catalog: &AssetbaseCatalog,
+) -> Result<Vec<CoreSiteRecord>, AssetbaseError> {
+    lint_core_artifact(csv)?;
+    codec::decode_core(csv, catalog)
+}
+
+/// Proposed geometry rows in the shared JSONL; [`AssetbaseOdbl::build`] checks them against a core.
+pub fn read_odbl_rows(jsonl: &[u8]) -> Result<Vec<(SiteId, OdblGeom)>, AssetbaseError> {
+    codec::decode_odbl(jsonl)
+}
+
 /// Mint from a core source's stable key. Vintage is excluded; build rejects duplicate IDs.
 pub fn mint_site_id(
     catalog: &AssetbaseCatalog,
@@ -499,8 +574,11 @@ fn make_manifest(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetbaseCore {
     manifest: ArtifactManifest,
+    /// Ascending by site id, across every part.
     sites: Vec<CoreSiteRecord>,
     content: Vec<u8>,
+    /// Empty when the content holds the site rows itself.
+    parts: Vec<CorePart>,
 }
 
 impl AssetbaseCore {
@@ -555,10 +633,12 @@ impl AssetbaseCore {
             manifest,
             sites,
             content,
+            parts: Vec::new(),
         })
     }
 
-    /// Verify the exact manifest, catalog, and CSV digests before exposing records.
+    /// Verify the exact manifest, catalog, and CSV digests before exposing records. A list of parts is
+    /// refused, because it says nothing without them: [`Self::open_with`] opens it.
     pub fn open(
         manifest_bytes: &[u8],
         expected_manifest: Digest32,
@@ -585,6 +665,11 @@ impl AssetbaseCore {
     #[must_use]
     pub fn sites(&self) -> &[CoreSiteRecord] {
         &self.sites
+    }
+    /// The source catalog this artifact was sealed over.
+    #[must_use]
+    pub fn catalog_digest(&self) -> Digest32 {
+        self.manifest.catalog
     }
     #[must_use]
     pub fn digest(&self) -> Digest32 {

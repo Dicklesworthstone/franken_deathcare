@@ -11,6 +11,7 @@
 //! never silently interpreted as an age, sex or calendar field.
 
 pub mod chain_ladder;
+mod edition;
 mod importer;
 mod native;
 pub mod release;
@@ -18,6 +19,7 @@ pub mod reliability;
 pub mod revision;
 mod statcan;
 
+pub use edition::{EditionCells, WonderEdition, WonderEditions, garwood_limits, reliable_from};
 pub use importer::{
     DemandArchive, DemandCellKey, DemandCount, DemandError, DemandSeries, DemandSeriesRequest,
     DemandSnapshot, DemandSource, DemandTimeline, ExpectedVintage, ImportedChainLadder,

@@ -11,7 +11,8 @@
 //! jurisdiction (tag plus `u32`-length UTF-8), `u32`-length attribute, nine `u64`
 //! state counts, `u32` access count, sorted (S0 AccessState, `u64` count) pairs,
 //! and `u64` decision-linked count. The header vintage applies to every row.
-//! Version 1 is implemented, not declared frozen by this module.
+//! Version 1 is the first version and is frozen (`goldens/formats/FMT-ATLAS-2.golden.toml`,
+//! `fuzz:fmt-atlas-2`); there are no older bytes, so version 0 is refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,15 +22,21 @@ use fdcare_core::ids::{
 };
 use fdcare_core::lift::hash::Blake3;
 use fdcare_core::rights::AccessState;
-use fdcare_core::rights::assetbase::{MAX_ATTRIBUTES, MAX_CONTENT_BYTES, MAX_SITES, MAX_SOURCES};
+use fdcare_core::rights::assetbase::{
+    MAX_ATTRIBUTES, MAX_CONTENT_BYTES, MAX_PARTS, MAX_SITES, MAX_SOURCES,
+};
 use fdcare_core::time::DcInstant;
 
 use super::{Atlas, AtlasError, GapsCell, StateCounts, valid_jurisdiction};
 
-const MAGIC: &[u8; 4] = b"FDAG";
-const VERSION: u16 = 1;
-const MAX_ROWS: usize = MAX_SITES * MAX_ATTRIBUTES;
-const MAX_CELLS: u64 = (MAX_SITES * MAX_ATTRIBUTES) as u64;
+/// Leading bytes of a frozen `FMT-ATLAS-2` census.
+pub const FMT_ATLAS_2_MAGIC: &[u8; 4] = b"FDAG";
+/// Frozen wire version of `FMT-ATLAS-2`.
+pub const FMT_ATLAS_2_VERSION: u16 = 1;
+/// A census covers every part of its vintage.
+const MAX_ATLAS_SITES: usize = MAX_SITES * MAX_PARTS;
+const MAX_ROWS: usize = MAX_ATLAS_SITES * MAX_ATTRIBUTES;
+const MAX_CELLS: u64 = (MAX_ATLAS_SITES * MAX_ATTRIBUTES) as u64;
 // Unknown jurisdiction, one-byte attribute, nine counts, no access entries, decision count.
 const MIN_ROW_BYTES: usize = 1 + 4 + 1 + 9 * 8 + 4 + 8;
 const MAX_ATTRIBUTE_BYTES: usize = 128;
@@ -218,8 +225,8 @@ impl GapsCensus {
     #[must_use]
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(FMT_ATLAS_2_MAGIC);
+        out.extend_from_slice(&FMT_ATLAS_2_VERSION.to_le_bytes());
         self.world.encode_canonical(&mut out);
         out.extend_from_slice(self.core_digest.as_bytes());
         out.extend_from_slice(self.catalog_digest.as_bytes());
@@ -262,7 +269,7 @@ impl GapsCensus {
             return Err(malformed());
         }
         let mut reader = Reader { rest: bytes };
-        if reader.take(4)? != MAGIC || reader.u16()? != VERSION {
+        if reader.take(4)? != FMT_ATLAS_2_MAGIC || reader.u16()? != FMT_ATLAS_2_VERSION {
             return Err(malformed());
         }
         let kind = match reader.byte()? {
@@ -393,11 +400,11 @@ impl GapsCensus {
             }
             prior = Some(key);
             let counts = state_counts(&row.counts);
-            if counts.iter().any(|count| *count > MAX_SITES as u64) {
+            if counts.iter().any(|count| *count > MAX_ATLAS_SITES as u64) {
                 return Err(malformed());
             }
             let total: u64 = counts.iter().sum();
-            if total == 0 || total > MAX_SITES as u64 {
+            if total == 0 || total > MAX_ATLAS_SITES as u64 {
                 return Err(malformed());
             }
             total_cells = total_cells.checked_add(total).ok_or_else(malformed)?;
@@ -407,7 +414,7 @@ impl GapsCensus {
             let non_known = total - row.counts.known;
             let mut access_total = 0_u64;
             for (access, count) in &row.by_access {
-                if *count == 0 || *count > MAX_SITES as u64 {
+                if *count == 0 || *count > MAX_ATLAS_SITES as u64 {
                     return Err(malformed());
                 }
                 access_total = access_total.checked_add(*count).ok_or_else(malformed)?;

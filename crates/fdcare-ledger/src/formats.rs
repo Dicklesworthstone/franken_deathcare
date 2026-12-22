@@ -14,8 +14,12 @@
 //! - Structured non-PII tracing (`FormatTraceEvent` / `FormatTraceSink`) records format ids,
 //!   digests, and verdicts at every verification decision point.
 
+mod atlas;
+
 use std::collections::BTreeSet;
 use std::fmt;
+
+pub use atlas::build_fmt_atlas_2_bundle;
 
 use fdcare_claim::claim::{
     Claim, ClaimConfidentiality, Color, DerivedClaimInput, FMT_CLAIM_1_DOMAIN, FmtClaim1Wire,
@@ -80,8 +84,8 @@ pub const FMT_SEALER_VERSION: u16 = 1;
 /// Frozen 1 MiB body limit for `FMT-SEALER-1`.
 pub const FMT_SEALER_MAX_FRAME_LEN: usize = 1024 * 1024;
 
-/// Exact canonical roster of all 13 frozen M0 binary formats and their fuzz targets (12 frozen in
-/// BD-034 and its successors, `FMT-LINEAGE-1` by fdc-97uu).
+/// Exact canonical roster of all 14 frozen M0 binary formats and their fuzz targets (12 frozen in
+/// BD-034 and its successors, `FMT-LINEAGE-1` by fdc-97uu, `FMT-ATLAS-2` by BD-044).
 pub const FROZEN_M0_BINARY_FORMATS: &[(&str, &str)] = &[
     ("FMT-LEDGER-1", "fuzz:fmt-ledger-1"),
     ("FMT-CAS-1", "fuzz:fmt-cas-1"),
@@ -96,6 +100,7 @@ pub const FROZEN_M0_BINARY_FORMATS: &[(&str, &str)] = &[
     ("FMT-CLAIM-1", "fuzz:fmt-claim-1"),
     ("FMT-SUPP-CELL-1", "fuzz:fmt-supp-cell-1"),
     ("FMT-LINEAGE-1", "fuzz:fmt-lineage-1"),
+    ("FMT-ATLAS-2", "fuzz:fmt-atlas-2"),
 ];
 
 /// `n_minus_1_version` token of a frozen format with no `N−1` wire version that was frozen at M0
@@ -666,7 +671,7 @@ pub fn decode_fmt_claim_1_wire_bytes(input: &[u8]) -> Result<(u16, Vec<u8>, Dige
 }
 
 // ============================================================================
-// Canonical Builders for All 13 Frozen M0 Binary Formats
+// Canonical Builders for All 14 Frozen M0 Binary Formats
 // ============================================================================
 
 fn deterministic_mac_key() -> CellMacKey {
@@ -2181,7 +2186,7 @@ pub fn build_fmt_lineage_1_bundle() -> Result<FrozenFormatBundle, String> {
     Ok(bundle)
 }
 
-/// Build all 13 frozen M0 binary format bundles in canonical order.
+/// Build all 14 frozen M0 binary format bundles in canonical order.
 pub fn build_all_frozen_binary_bundles() -> Result<Vec<FrozenFormatBundle>, String> {
     Ok(vec![
         build_fmt_ledger_1_bundle()?,
@@ -2197,6 +2202,7 @@ pub fn build_all_frozen_binary_bundles() -> Result<Vec<FrozenFormatBundle>, Stri
         build_fmt_claim_1_bundle()?,
         build_fmt_supp_cell_1_bundle()?,
         build_fmt_lineage_1_bundle()?,
+        build_fmt_atlas_2_bundle()?,
     ])
 }
 
@@ -2250,6 +2256,7 @@ pub fn run_real_binary_decoder(format_id: &str, bytes: &[u8], vector_name: &str)
         "FMT-LINEAGE-1" => LineageNode::decode_canonical(bytes)
             .map(|_| ())
             .map_err(|e| e.to_string()),
+        "FMT-ATLAS-2" => atlas::decode(bytes),
         other => Err(format!("unknown binary format_id '{other}'")),
     }
 }
@@ -2788,6 +2795,7 @@ pub fn run_binary_fuzzer(
         "FMT-SUPP-CELL-1" => FMT_SUPP_CELL_MAGIC,
         // The first four bytes of the `fdcare:lineage-node:v1\0` domain.
         "FMT-LINEAGE-1" => *b"fdca",
+        "FMT-ATLAS-2" => atlas::MAGIC,
         other => return Err(format!("no binary fuzzer registered for '{other}'")),
     };
     let seed_vecs: Vec<&[u8]> = bundle
@@ -2817,7 +2825,7 @@ pub fn run_binary_fuzzer(
     Ok(rep)
 }
 
-/// Run ALL 13 frozen M0 binary fuzzers (`fuzz:fmt-*-1`), proving zero panics and bounded
+/// Run ALL 14 frozen M0 binary fuzzers (`fuzz:fmt-*-1`), proving zero panics and bounded
 /// allocations across every single decoder.
 pub fn run_all_binary_fuzzers(
     iterations_per_decoder: usize,
@@ -2846,8 +2854,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_13_frozen_binary_bundles_encode_decode_n_and_n_minus_1_and_refuse_negatives() {
-        let bundles = build_all_frozen_binary_bundles().expect("build all 13 bundles");
+    fn every_frozen_binary_bundle_encodes_decodes_n_and_n_minus_1_and_refuses_negatives() {
+        let bundles = build_all_frozen_binary_bundles().expect("build all 14 bundles");
         assert_eq!(bundles.len(), FROZEN_M0_BINARY_FORMATS.len());
 
         let mut sink = VecFormatTraceSink::new();
@@ -2906,7 +2914,7 @@ mod tests {
             assert_eq!(err_s.format_id, bundle.format_id);
             assert_eq!(err_s.rule, "fmt.golden.schema_drift");
         }
-        assert_eq!(sink.events.len(), 13);
+        assert_eq!(sink.events.len(), 14);
     }
 
     #[test]
@@ -2915,11 +2923,11 @@ mod tests {
     }
 
     #[test]
-    fn all_13_binary_fuzzers_run_bounded_with_zero_panics() {
+    fn every_binary_fuzzer_runs_bounded_with_zero_panics() {
         let mut sink = VecFormatTraceSink::new();
         let reports = run_all_binary_fuzzers(200, 0xBD34_0001, &mut sink)
-            .expect("all 13 binary fuzzers must complete cleanly");
-        assert_eq!(reports.len(), 13);
+            .expect("all 14 binary fuzzers must complete cleanly");
+        assert_eq!(reports.len(), 14);
         for rep in &reports {
             assert_eq!(rep.iterations, 200);
             assert!(

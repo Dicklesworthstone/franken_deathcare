@@ -11,7 +11,7 @@
 //! Paths reject symlinks and lexical escapes; as with the filesystem store, the
 //! directory must be operator-controlled (this is not a hostile-owner sandbox).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::Read;
@@ -19,8 +19,10 @@ use std::path::{Component, Path, PathBuf};
 
 use fdcare_claim::envelope::parse_json_bounded;
 use fdcare_claim::ClaimDecodeError;
-use fdcare_core::ids::{Digest32, VintageRef};
-use fdcare_core::rights::assetbase::{AssetbaseCatalog, AssetbaseCore, MAX_CONTENT_BYTES};
+use fdcare_core::ids::{ClaimId, Digest32, VintageRef};
+use fdcare_core::rights::assetbase::{
+    AssetbaseCatalog, AssetbaseCore, AssetbaseError, CorePart, CoreSiteRecord, MAX_CONTENT_BYTES,
+};
 use fdcare_ledger::claims::{ClaimLedgerView, ClaimReadError};
 use fdcare_ledger::ledger::{Anchor, CellId, TraceSink};
 use fdcare_world::atlas::Atlas;
@@ -29,7 +31,8 @@ use crate::filesystem::FilesystemStore;
 
 /// Same bound as the shared assetbase manifest decoder.
 pub const MAX_ATLAS_MANIFEST_BYTES: usize = 64 * 1024;
-/// Aggregate canonical claim-body budget, independent of the CSV's byte bound.
+/// Canonical claim-body budget of one artifact, independent of the CSV's byte bound. A vintage in
+/// parts has this budget for each of them.
 pub const MAX_ATLAS_CLAIM_BYTES: usize = 256 * 1024 * 1024;
 
 /// Independent operator inputs, not assertions recovered from the artifact being opened.
@@ -86,6 +89,16 @@ impl fmt::Display for AtlasReadError {
 
 impl std::error::Error for AtlasReadError {}
 
+impl From<AssetbaseError> for AtlasReadError {
+    fn from(error: AssetbaseError) -> Self {
+        Self::new(
+            error.code(),
+            error.exit_code(),
+            "atlas crossing failed authentication or validation",
+        )
+    }
+}
+
 fn corrupt() -> AtlasReadError {
     AtlasReadError::new(235, 8, "atlas artifact is missing or failed authentication")
 }
@@ -97,9 +110,10 @@ fn malformed() -> AtlasReadError {
 /// Read a core atlas and all referenced, committed claims without writing any file.
 ///
 /// A manifest pin authenticates the complete manifest before any path is derived.
-/// The only path-bearing value recovered from it is a validated 32-byte digest.
-/// `AssetbaseCore::open` then verifies its entire canonical encoding, content,
-/// source catalog, lanes and crossing contract before claims are read.
+/// The only path-bearing values recovered from it are validated 32-byte digests.
+/// `AssetbaseCore::open_with` then verifies its entire canonical encoding, content,
+/// source catalog, lanes and crossing contract before claims are read. When the
+/// manifest is a vintage in parts, every part is held to the same checks first.
 pub fn load_atlas(
     store: &mut FilesystemStore,
     cells: &[CellId],
@@ -128,33 +142,26 @@ pub fn load_atlas(
         ));
     }
     checked_directory(request.artifact_root)?;
-    let manifest_path = request
-        .artifact_root
-        .join("core/manifests")
-        .join(format!("{}.json", request.manifest.to_hex()));
-    let manifest_bytes = read_bounded(&manifest_path, MAX_ATLAS_MANIFEST_BYTES)?;
-    if Digest32::blake3(&manifest_bytes) != request.manifest {
-        return Err(corrupt());
-    }
-    let content = content_digest(&manifest_bytes)?;
-    let content_path = request
-        .artifact_root
-        .join("core/csv")
-        .join(format!("{}.csv", content.to_hex()));
-    let content_bytes = read_bounded(&content_path, MAX_CONTENT_BYTES)?;
-    let core = AssetbaseCore::open(
-        &manifest_bytes,
-        request.manifest,
-        &content_bytes,
-        request.catalog,
-    )
-    .map_err(|error| {
-        AtlasReadError::new(
-            error.code(),
-            error.exit_code(),
-            "atlas crossing failed authentication or validation",
-        )
+    let (manifests, contents) = (
+        request.artifact_root.join("core/manifests"),
+        request.artifact_root.join("core/csv"),
+    );
+    let core = AssetbaseCore::open_with(request.manifest, request.catalog, |digest| {
+        let manifest = read_bounded(
+            &manifests.join(format!("{}.json", digest.to_hex())),
+            MAX_ATLAS_MANIFEST_BYTES,
+        )?;
+        if Digest32::blake3(&manifest) != digest {
+            return Err(corrupt());
+        }
+        let content = content_digest(&manifest)?;
+        let content = read_bounded(
+            &contents.join(format!("{}.csv", content.to_hex())),
+            MAX_CONTENT_BYTES,
+        )?;
+        Ok((manifest, content))
     })?;
+    let content = Digest32::blake3(core.content());
     if core.contract().producer != request.producer {
         return Err(AtlasReadError::new(
             514,
@@ -170,44 +177,28 @@ pub fn load_atlas(
             "atlas claim ledger failed anchor verification",
         )
     })?;
-    let mut claims = BTreeMap::new();
-    let mut claim_bytes = 0usize;
-    for site in core.sites() {
-        for id in std::iter::once(site.loc)
-            .chain(site.operator)
-            .chain(site.attrs.values().map(|reference| reference.claim))
-        {
-            if claims.contains_key(&id) {
-                continue;
-            }
-            // A missing reference is a corrupt crossing, not an empty atlas.
-            if view.record(id).is_none() {
-                return Err(AtlasReadError::new(
-                    235,
-                    8,
-                    "an atlas claim is not committed at the selected anchor",
-                ));
-            }
-            let claim = view.read(store, id).map_err(claim_error)?;
-            claim_bytes = claim_bytes
-                .checked_add(claim.canonical_body_bytes().len())
-                .filter(|total| *total <= MAX_ATLAS_CLAIM_BYTES)
-                .ok_or_else(malformed)?;
-            claims.insert(id, claim);
-        }
+    let mut counts: Vec<_> = core.parts().iter().map(CorePart::site_count).collect();
+    if counts.is_empty() {
+        counts.push(core.sites().len());
     }
+    let claims = load_claims(core.sites(), &counts, MAX_ATLAS_CLAIM_BYTES, |id| {
+        // A missing reference is a corrupt crossing, not an empty atlas.
+        if view.record(id).is_none() {
+            return Err(AtlasReadError::new(
+                235,
+                8,
+                "an atlas claim is not committed at the selected anchor",
+            ));
+        }
+        let claim = view.read(store, id).map_err(claim_error)?;
+        let size = claim.canonical_body_bytes().len();
+        Ok((claim, size))
+    })?;
     let mut atlas = Atlas::new(world).map_err(|error| {
         AtlasReadError::new(error.code(), error.exit_code(), "atlas world is not admitted")
     })?;
     atlas
-        .import_core(
-            request.vintage,
-            &manifest_bytes,
-            request.manifest,
-            &content_bytes,
-            request.catalog,
-            &claims,
-        )
+        .import_opened(request.vintage, core, request.catalog, &claims)
         .map_err(|error| {
             AtlasReadError::new(
                 error.code(),
@@ -222,6 +213,45 @@ pub fn load_atlas(
         content,
         catalog: request.catalog.digest(),
     })
+}
+
+/// Read every claim the sites name once, with its size. The sites stand in artifacts of `counts`
+/// sites each, and each artifact may name `most` bytes, those another has already named included.
+fn load_claims<C>(
+    sites: &[CoreSiteRecord],
+    counts: &[usize],
+    most: usize,
+    mut read: impl FnMut(ClaimId) -> Result<(C, usize), AtlasReadError>,
+) -> Result<BTreeMap<ClaimId, C>, AtlasReadError> {
+    let mut claims = BTreeMap::new();
+    let mut sizes = BTreeMap::new();
+    let mut sites = sites.iter();
+    for count in counts {
+        let mut named = BTreeSet::new();
+        let mut used = 0usize;
+        for site in sites.by_ref().take(*count) {
+            for id in std::iter::once(site.loc)
+                .chain(site.operator)
+                .chain(site.attrs.values().map(|reference| reference.claim))
+                .filter(|id| named.insert(*id))
+            {
+                let size = match sizes.get(&id) {
+                    Some(size) => *size,
+                    None => {
+                        let (claim, size) = read(id)?;
+                        claims.insert(id, claim);
+                        sizes.insert(id, size);
+                        size
+                    }
+                };
+                used = used
+                    .checked_add(size)
+                    .filter(|used| *used <= most)
+                    .ok_or_else(malformed)?;
+            }
+        }
+    }
+    Ok(claims)
 }
 
 fn claim_error(error: ClaimReadError) -> AtlasReadError {
@@ -340,5 +370,52 @@ fn same_file(before: &fs::Metadata, after: &fs::Metadata) -> bool {
     #[cfg(not(unix))]
     {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fdcare_core::ids::{SiteId, SourceId};
+    use fdcare_core::rights::assetbase::SiteKindTag;
+
+    use super::*;
+
+    fn claim(name: u8) -> ClaimId {
+        ClaimId::from_digest(Digest32::blake3(&[name]))
+    }
+
+    fn site(id: u64, name: u8) -> CoreSiteRecord {
+        CoreSiteRecord {
+            id: SiteId::mint(id),
+            kind: SiteKindTag::Cemetery,
+            loc: claim(name),
+            operator: Some(claim(0)),
+            attrs: BTreeMap::new(),
+            source: SourceId::mint("synthetic").unwrap(),
+            source_vintage: VintageRef::mint("synthetic-v1").unwrap(),
+        }
+    }
+
+    /// One part cannot spend what another leaves over, and a claim two parts name is read once.
+    #[test]
+    fn each_part_has_the_claim_budget_of_one_artifact() {
+        let sites = [site(1, 1), site(2, 2), site(3, 3)];
+        // The claim all three share has 1 byte, the others 4, 5 and 9.
+        let sizes =
+            BTreeMap::from([(0, 1), (1, 4), (2, 5), (3, 9)].map(|(n, size)| (claim(n), size)));
+        let load = |counts: &[usize], most| {
+            let mut reads = Vec::new();
+            let claims = load_claims(&sites, counts, most, |id| {
+                reads.push(id);
+                Ok((id, sizes[&id]))
+            });
+            claims.map(|claims| (claims.len(), reads.len()))
+        };
+        assert_eq!(load(&[2, 1], 10), Ok((4, 4)), "10 bytes each");
+        assert_eq!(load(&[2, 1], 9).unwrap_err().code(), 251, "either is over");
+        let second = load(&[1, 2], 10).unwrap_err();
+        assert_eq!(second.code(), 251, "15 in the second");
+        assert_eq!(load(&[3], 19), Ok((4, 4)));
+        assert_eq!(load(&[3], 18).unwrap_err().code(), 251);
     }
 }

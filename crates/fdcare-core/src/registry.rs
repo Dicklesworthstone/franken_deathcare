@@ -569,6 +569,10 @@ pub struct UpstreamAskRow {
     pub priority: String,
     pub fallback: String,
     pub needed: String,
+    /// `<repo-relative file>:<line>` of the local path that stands in for the request.
+    pub citation: Option<String>,
+    pub consumed_by_bead: Option<String>,
+    pub anchors: Vec<String>,
     pub status: RowStatus,
     pub milestone: Milestone,
 }
@@ -1758,6 +1762,9 @@ pub fn load_upstream_asks(
             priority: req_str(tbl, &ctx, "priority")?,
             fallback: req_str(tbl, &ctx, "fallback")?,
             needed: req_str(tbl, &ctx, "needed")?,
+            citation: opt_str(tbl, &ctx, "citation")?,
+            consumed_by_bead: opt_str(tbl, &ctx, "consumed_by_bead")?,
+            anchors: whole_str_list(tbl, &ctx, "anchors")?,
             status,
             milestone,
         });
@@ -2125,6 +2132,40 @@ fn req_str(
         });
     }
     Ok(val.to_owned())
+}
+
+/// A string that may be absent, but may not be anything else.
+fn opt_str(
+    tbl: &BTreeMap<String, TomlValue>,
+    context: &str,
+    field: &str,
+) -> Result<Option<String>, RegistryError> {
+    if tbl.contains_key(field) {
+        req_str(tbl, context, field).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// A list of strings that may be absent. Unlike [`opt_str_list`] it drops nothing: any other type,
+/// in it or in its place, is an error.
+fn whole_str_list(
+    tbl: &BTreeMap<String, TomlValue>,
+    context: &str,
+    field: &str,
+) -> Result<Vec<String>, RegistryError> {
+    let found = opt_str_list(tbl, field);
+    let declared = tbl
+        .get(field)
+        .map_or(Some(0), |value| value.as_array().map(<[_]>::len));
+    if declared == Some(found.len()) {
+        return Ok(found);
+    }
+    Err(RegistryError::InvalidValue {
+        context: context.to_owned(),
+        field: field.to_owned(),
+        detail: "must be a list of strings".to_owned(),
+    })
 }
 
 fn opt_str_list(tbl: &BTreeMap<String, TomlValue>, field: &str) -> Vec<String> {

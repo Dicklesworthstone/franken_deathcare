@@ -74,19 +74,19 @@ fn keys_toml() -> String {
     )
 }
 
-struct RecordSpec<'a> {
-    question: &'a str,
-    slot: &'a str,
-    author: Principal,
-    lane: Section10Lane,
-    region: &'a str,
-    purpose: ForecastPurpose,
-    cutoff_secs: i64,
-    registered_secs: i64,
-    required_baselines: Vec<String>,
+pub(super) struct RecordSpec<'a> {
+    pub(super) question: &'a str,
+    pub(super) slot: &'a str,
+    pub(super) author: Principal,
+    pub(super) lane: Section10Lane,
+    pub(super) region: &'a str,
+    pub(super) purpose: ForecastPurpose,
+    pub(super) cutoff_secs: i64,
+    pub(super) registered_secs: i64,
+    pub(super) required_baselines: Vec<String>,
 }
 
-fn make_record(spec: RecordSpec<'_>) -> Result<ForecastRecord, String> {
+pub(super) fn make_record(spec: RecordSpec<'_>) -> Result<ForecastRecord, String> {
     Ok(ForecastRecord {
         question: QuestionId::parse(spec.question).map_err(err)?,
         slot: SlotId::parse(spec.slot).map_err(err)?,
@@ -102,6 +102,7 @@ fn make_record(spec: RecordSpec<'_>) -> Result<ForecastRecord, String> {
         },
         measurand: MeasurandId::mint(match spec.lane {
             Section10Lane::StatCan13100768 => "deaths.statcan.weekly",
+            Section10Lane::WonderProvisionalOccurrence => "deaths.provisional.occurrence",
             _ => "deaths.provisional.residence",
         })
         .map_err(err)?,

@@ -17,10 +17,19 @@
 //!
 //! `--skeleton-m0-run <dir> <registries>` provisions and runs the Walking Skeleton v0 trace
 //! (`e2e:skeleton-m0`, `BD-226`, plan §39.1) across all eight stages in a sealed Sim world.
+//!
+//! `--atlas-seed <dir> <registries> <sites|places>` and
+//! `--atlas-renders <dir> <registries> <count> <seed>` provision the synthetic national skeleton, or
+//! seven sites written out by hand, and record real renders of it (`GATE-ATLAS-00`, `BD-043`, `BD-044`).
+//!
+//! `--linked-reads-seed <dir>` commits the captures and forecasts planned in each store's `plan.tsv`
+//! (`e2e:m0-linked-reads`).
 
 #![forbid(unsafe_code)]
 
+mod atlas;
 mod forecast_register;
+mod linked_reads;
 mod m0_reads;
 mod m0_reads_custody;
 mod skeleton_m0;
@@ -41,6 +50,15 @@ fn main() {
     }
     if args.first().map(String::as_str) == Some("--statcan-stale-release") {
         std::process::exit(forecast_register::run_statcan_stale_release(&args[1..]));
+    }
+    if args.first().map(String::as_str) == Some("--atlas-seed") {
+        std::process::exit(atlas::run_seed(&args[1..]));
+    }
+    if args.first().map(String::as_str) == Some("--atlas-renders") {
+        std::process::exit(atlas::run_renders(&args[1..]));
+    }
+    if args.first().map(String::as_str) == Some("--linked-reads-seed") {
+        std::process::exit(linked_reads::run(&args[1..]));
     }
     if args.first().map(String::as_str) == Some("--skeleton-m0-run") {
         std::process::exit(skeleton_m0::run(&args[1..]));

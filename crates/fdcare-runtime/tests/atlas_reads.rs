@@ -666,3 +666,86 @@ fn symlinked_roots_directories_and_manifests_are_refused() {
         assert_eq!(error.code(), 235);
     }
 }
+
+#[test]
+fn a_vintage_in_parts_loads_every_part_or_nothing() {
+    let mut fixture = Fixture::new();
+    let single = fixture.read().unwrap_or_else(|error| panic!("{error}"));
+    let sites = fixture.core.sites().to_vec();
+    let part = |site: &CoreSiteRecord, producer| {
+        AssetbaseCore::build(vec![site.clone()], &fixture.catalog, producer).unwrap()
+    };
+    let parts = [&sites[0], &sites[1]].map(|site| part(site, fixture.producer));
+    let stranger = part(&sites[1], Digest32::blake3(b"another closure"));
+    let list = AssetbaseCore::join(parts.to_vec(), &fixture.catalog).unwrap();
+    for core in [&parts[0], &parts[1], &stranger, &list] {
+        fixture.core = core.clone();
+        fixture.publish();
+    }
+
+    let before = snapshot(&fixture.root);
+    let loaded = fixture.read().unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(loaded.manifest, list.digest());
+    assert_eq!(loaded.content, Digest32::blake3(list.content()));
+    assert_eq!(loaded.anchor, single.anchor);
+    assert_eq!(loaded.atlas.sites(&fixture.vintage).unwrap(), sites);
+    let gaps = |loaded: &LoadedAtlas| {
+        loaded
+            .atlas
+            .gaps(&fixture.vintage, instant(AT_SECONDS), &BTreeSet::new())
+            .unwrap()
+    };
+    assert_eq!(gaps(&loaded), gaps(&single));
+    let error = fixture
+        .read_at(
+            &fixture.artifact_root(),
+            list.digest(),
+            Digest32::blake3(b"another closure"),
+            &fixture.catalog,
+            &CELLS,
+        )
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), 514, "the list is held to the admitted closure");
+    assert_eq!(snapshot(&fixture.root), before);
+
+    // Either file of the second part gone, then another's in its place.
+    fixture.core = parts[1].clone();
+    let (manifest, content) = (fixture.manifest_path(), fixture.content_path());
+    fixture.core = list.clone();
+    for (path, other) in [
+        (manifest, stranger.manifest_bytes()),
+        (content, parts[0].content().to_vec()),
+    ] {
+        let own = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(fixture.read().err().unwrap().code(), 235);
+        fs::write(&path, other).unwrap();
+        assert_eq!(fixture.read().err().unwrap().code(), 235);
+        fs::write(&path, own).unwrap();
+        assert!(fixture.read().is_ok());
+    }
+
+    // A list that names another build's part, and is sealed as if it were sound.
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+    let hex = |text: &str| Digest32::blake3(text.as_bytes()).to_hex();
+    let sound = text(list.content());
+    let mixed = sound.replace(&parts[1].digest().to_hex(), &stranger.digest().to_hex());
+    let sealed = text(&list.manifest_bytes()).replace(&hex(&sound), &hex(&mixed));
+    assert!(mixed != sound && sealed.contains(&hex(&mixed)));
+    let folder = fixture.artifact_root().join("core");
+    fs::write(folder.join(format!("csv/{}.csv", hex(&mixed))), &mixed).unwrap();
+    let name = format!("manifests/{}.json", hex(&sealed));
+    fs::write(folder.join(name), &sealed).unwrap();
+    let error = fixture
+        .read_at(
+            &fixture.artifact_root(),
+            Digest32::blake3(sealed.as_bytes()),
+            fixture.producer,
+            &fixture.catalog,
+            &CELLS,
+        )
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), 514, "two builds in one vintage");
+}

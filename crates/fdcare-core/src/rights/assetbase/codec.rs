@@ -11,36 +11,43 @@ pub(super) fn encode_core(
 ) -> Result<Vec<u8>, AssetbaseError> {
     let mut text = format!("{CORE_HEADER}\n");
     for site in sites {
-        text.push_str(&format!(
-            "site,SiteId:{},{},{},{},,,{},{}\n",
-            site.id.as_u64(),
-            kind_text(&site.kind),
-            site.loc.as_digest().to_hex(),
-            site.operator
-                .map(|claim| claim.as_digest().to_hex())
-                .unwrap_or_default(),
-            site.source.as_str(),
-            site.source_vintage.as_str(),
-        ));
-        for (attribute, reference) in &site.attrs {
-            let source = catalog.source(&reference.source)?;
-            text.push_str(&format!(
-                "attribute,SiteId:{},,,,{},{},{},{}\n",
-                site.id.as_u64(),
-                attribute,
-                reference.claim.as_digest().to_hex(),
-                reference.source.as_str(),
-                source.vintage.as_str(),
-            ));
-            if text.len() > MAX_CONTENT_BYTES {
-                return Err(invalid());
-            }
-        }
+        encode_site(&mut text, site, catalog)?;
         if text.len() > MAX_CONTENT_BYTES {
             return Err(invalid());
         }
     }
     Ok(text.into_bytes())
+}
+
+/// One site row, then its attribute rows.
+pub(super) fn encode_site(
+    text: &mut String,
+    site: &CoreSiteRecord,
+    catalog: &AssetbaseCatalog,
+) -> Result<(), AssetbaseError> {
+    text.push_str(&format!(
+        "site,SiteId:{},{},{},{},,,{},{}\n",
+        site.id.as_u64(),
+        kind_text(&site.kind),
+        site.loc.as_digest().to_hex(),
+        site.operator
+            .map(|claim| claim.as_digest().to_hex())
+            .unwrap_or_default(),
+        site.source.as_str(),
+        site.source_vintage.as_str(),
+    ));
+    for (attribute, reference) in &site.attrs {
+        let source = catalog.source(&reference.source)?;
+        text.push_str(&format!(
+            "attribute,SiteId:{},,,,{},{},{},{}\n",
+            site.id.as_u64(),
+            attribute,
+            reference.claim.as_digest().to_hex(),
+            reference.source.as_str(),
+            source.vintage.as_str(),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn decode_core(
@@ -359,7 +366,7 @@ fn number_field<T: std::str::FromStr + ToString>(
     Ok(value)
 }
 
-fn parse_digest(text: &str) -> Result<Digest32, AssetbaseError> {
+pub(super) fn parse_digest(text: &str) -> Result<Digest32, AssetbaseError> {
     let digest = Digest32::from_hex(text).map_err(|_| invalid())?;
     if digest.to_hex() != text {
         return Err(invalid());
@@ -392,7 +399,7 @@ fn vintage_ref(text: &str) -> Result<VintageRef, AssetbaseError> {
     VintageRef::mint(text).map_err(|_| invalid())
 }
 
-fn bounded_text(bytes: &[u8]) -> Result<&str, AssetbaseError> {
+pub(super) fn bounded_text(bytes: &[u8]) -> Result<&str, AssetbaseError> {
     if bytes.is_empty()
         || bytes.len() > MAX_CONTENT_BYTES
         || bytes.last() != Some(&b'\n')

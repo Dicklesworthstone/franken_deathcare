@@ -425,6 +425,18 @@ impl SourceRights {
         }
     }
 
+    /// A T2 source, kept internal (rights class R-08): aggregate moments may leave, for calibration
+    /// and licensing spot checks, and nothing may be redistributed.
+    #[must_use]
+    pub fn internal_t2(lineage: Digest32, terms_digest: Digest32) -> Self {
+        Self {
+            obligations: BTreeSet::from([LicenceObligation::NoRedistribution]),
+            purposes: BTreeSet::from([Purpose::Calibration, Purpose::LicensingSpotCheck]),
+            export: BTreeSet::from([ExportForm::Moments]),
+            ..Self::public_core(lineage, terms_digest)
+        }
+    }
+
     /// T3 / policy-excluded source rights (refused `257` before entering any lane or claim).
     #[must_use]
     pub fn excluded_t3(lineage: Digest32, reason: &str) -> Self {

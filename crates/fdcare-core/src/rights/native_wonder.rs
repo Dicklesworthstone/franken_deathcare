@@ -6,6 +6,10 @@
 //! Reads operator exports only. No web scraping, capture attestation, witness or
 //! forecast eligibility is created. The sidecar declares edition and vintages;
 //! independent county and terms pins constrain the interpretation.
+//!
+//! The provisional database heads its place columns `Residence County` or `Occurrence County`, sums
+//! rows in `Total` lines unless told not to, and dates itself in a caveat ("Deaths occurring through
+//! ... as of ..."). A heading or date that disagrees with the sidecar refuses.
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::count::CountCell;
@@ -204,7 +208,19 @@ pub struct WonderRow {
     pub deaths: SourceCount,
     pub population: SourceCount,
     pub crude_rate: SourceRate,
+    /// The publisher's 95% confidence limits in micros per 100,000, when the export carries both.
+    pub crude_rate_ci95: Option<(i64, i64)>,
     pub source_notes_digest: Digest32,
+}
+
+/// The ages a query selects, read from its published criteria.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgeScope {
+    /// No age criterion: the publisher prints none for all ages.
+    All,
+    Infant,
+    /// Any other selection, one that merely includes infants among them.
+    Groups,
 }
 
 /// Changes are signed only when both vintages publish exact observations.
@@ -222,6 +238,7 @@ pub struct WonderBatch {
     pub raw_sha256: Sha256,
     pub publisher_notes_digest: Digest32,
     query_support_digest: Option<Digest32>,
+    ages: AgeScope,
     rows: Vec<WonderRow>,
 }
 
@@ -233,6 +250,14 @@ impl WonderBatch {
     /// Present only when the export carries a publisher query-criteria section.
     pub const fn query_support_digest(&self) -> Option<Digest32> {
         self.query_support_digest
+    }
+
+    /// Known only together with the criteria it is read from.
+    pub const fn age_scope(&self) -> Option<AgeScope> {
+        match self.query_support_digest {
+            Some(_) => Some(self.ages),
+            None => None,
+        }
     }
 
     /// Identity of sorted cells and their interpretation. Raw identity is separate.
@@ -416,7 +441,100 @@ fn month(text: &str) -> Result<String, SnapshotRefusal> {
     Ok(format!("{year:04}-{month:02}"))
 }
 
+/// One line of the query criteria, if it selects ages.
+fn age_criterion(note: &str) -> Option<AgeScope> {
+    let (key, value) = note.split_once(':')?;
+    let (key, value) = (key.trim(), value.trim());
+    if key != "Age" && !key.ends_with("Age Groups") && !key.ends_with("Ages") {
+        return None;
+    }
+    Some(match value {
+        "All" | "All Ages" => AgeScope::All,
+        "< 1 year" | "under 1 year" => AgeScope::Infant,
+        _ if key == "Infant Age Groups" => AgeScope::Infant,
+        _ => AgeScope::Groups,
+    })
+}
+
+/// One line of the query criteria, if it selects places inside a state: by county, each with its
+/// five-digit code as in "Autauga County, AL (01001)", or by how urban a county is. A whole state has
+/// two digits, as in "Alabama (01)".
+fn narrows_states(note: &str) -> bool {
+    let Some((key, value)) = note.split_once(':') else {
+        return false;
+    };
+    let county = value.split('(').skip(1).any(|rest| {
+        rest.split_once(')')
+            .is_some_and(|(code, _)| code.len() == 5 && code.bytes().all(|b| b.is_ascii_digit()))
+    });
+    county || (key.trim().ends_with("Urbanization") && !value.trim().starts_with("All"))
+}
+
+/// The date the database states for itself: "Deaths occurring through October 07, 2023 as of
+/// October 15, 2023."
+fn stated_vintage(note: &str) -> Result<Option<CivilDate>, SnapshotRefusal> {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let Some((_, date)) = note
+        .split_once("Deaths occurring through ")
+        .and_then(|(_, rest)| rest.split_once(" as of "))
+    else {
+        return Ok(None);
+    };
+    let unreadable = || invalid("the publisher's own date is unreadable");
+    let words: Vec<&str> = date
+        .trim()
+        .trim_end_matches('.')
+        .split([' ', ','])
+        .filter(|word| !word.is_empty())
+        .collect();
+    let [month, day, year] = words[..] else {
+        return Err(unreadable());
+    };
+    let month = MONTHS
+        .iter()
+        .position(|name| *name == month)
+        .ok_or_else(unreadable)?;
+    CivilDate::new(
+        year.parse().map_err(|_| unreadable())?,
+        month as u8 + 1,
+        day.parse().map_err(|_| unreadable())?,
+    )
+    .map(Some)
+    .map_err(|_| unreadable())
+}
+
+/// A heading without its basis, and the basis it states.
+fn split_basis(name: &str) -> (Option<WonderBasis>, &str) {
+    for (word, basis) in [
+        ("Residence ", WonderBasis::Residence),
+        ("Occurrence ", WonderBasis::Occurrence),
+    ] {
+        if let Some(plain) = name.strip_prefix(word) {
+            return (Some(basis), plain);
+        }
+    }
+    (None, name)
+}
+
 /// Validate the entire export before returning any rows, never partial success.
+///
+/// A place is a county or a whole state, from an export grouped by state or from a state's `Total`
+/// beside its counties. The county catalog lists a state as its FIPS code with county `000`. Where the
+/// criteria select places inside a state, its row sums only those: its `Total` is then no cell, and an
+/// export grouped by state refuses.
 pub fn parse_export(
     bytes: &[u8],
     metadata: WonderMetadata,
@@ -458,25 +576,48 @@ pub fn parse_export(
     let header = reader
         .next_record()?
         .ok_or_else(|| invalid("missing header"))?;
-    let required = [
-        "County",
-        "County Code",
-        "Month",
-        "Month Code",
-        "Deaths",
-        "Population",
-        "Crude Rate",
+    let required = ["Month", "Month Code", "Deaths", "Population", "Crude Rate"];
+    let limits = [
+        "Crude Rate Lower 95% Confidence Interval",
+        "Crude Rate Upper 95% Confidence Interval",
     ];
     let mut columns = BTreeMap::new();
+    let mut stated_basis = None;
     for (i, name) in header.iter().enumerate() {
-        if (!required.contains(&name.as_str()) && name != "Notes")
-            || columns.insert(name.as_str(), i).is_some()
-        {
+        let (basis, plain) = split_basis(name);
+        let known = if matches!(plain, "County" | "County Code" | "State" | "State Code") {
+            if stated_basis.is_some_and(|stated| stated != basis) {
+                return Err(invalid("WONDER columns name places on different bases"));
+            }
+            stated_basis = Some(basis);
+            true
+        } else {
+            basis.is_none()
+                && (plain == "Notes" || required.contains(&plain) || limits.contains(&plain))
+        };
+        if !known || columns.insert(plain, i).is_some() {
             return Err(invalid("unknown or duplicate WONDER column"));
         }
     }
-    if required.iter().any(|key| !columns.contains_key(key)) {
+    // Both columns of a pair, or neither.
+    let pair = |names: [&str; 2]| match names.map(|name| columns.contains_key(name)) {
+        [true, true] => Ok(true),
+        [false, false] => Ok(false),
+        _ => Err(invalid("missing WONDER column")),
+    };
+    let has_limits = pair(limits)?;
+    let has_county = pair(["County", "County Code"])?;
+    let has_state = pair(["State", "State Code"])?;
+    if !(has_county || has_state) || required.iter().any(|key| !columns.contains_key(key)) {
         return Err(invalid("missing WONDER column"));
+    }
+    if let Some(Some(basis)) = stated_basis
+        && basis != metadata.basis
+    {
+        return Err(special_refusal(
+            101,
+            "the export's columns state another basis than its metadata",
+        ));
     }
     let mut rows = BTreeMap::new();
     let mut notes = Vec::new();
@@ -485,6 +626,9 @@ pub fn parse_export(
     let mut query_section_open = false;
     let mut query_entries = 0usize;
     let mut ambiguous_query_support = false;
+    let mut ages = None;
+    let mut parts_of_states = false;
+    let mut state_totals = Vec::new();
     let mut in_notes = false;
     while let Some(record) = reader.next_record()? {
         if record.iter().all(|s| s.is_empty()) {
@@ -516,14 +660,24 @@ pub fn parse_export(
                     query_section_open = false;
                 } else if query_section_open
                     && !note.is_empty()
+                    && !note.starts_with("Title:")
                     && !note.starts_with("Data Vintage:")
                     && !note.starts_with("Population Vintage:")
                 {
                     query_entries += 1;
+                    parts_of_states |= narrows_states(note);
+                    if let Some(scope) = age_criterion(note) {
+                        ambiguous_query_support |= ages.is_some();
+                        ages = Some(scope);
+                    }
                     // Bind filters such as age, cause, sex and race, not the
-                    // retrieval date in a separate citation section. Edition,
+                    // operator's title for the file or the retrieval date in
+                    // a separate citation section. Edition,
                     // basis, county support and terms are checked independently.
                     put_string(&mut query_support, note);
+                }
+                if stated_vintage(note)?.is_some_and(|date| date != metadata.data_vintage) {
+                    return Err(invalid("publisher notes disagree with metadata"));
                 }
                 if let Some((key, value)) = value.split_once(':') {
                     let expected = match key.trim() {
@@ -549,21 +703,55 @@ pub fn parse_export(
             return Err(invalid("ragged or oversized WONDER table"));
         }
         let at = |key: &str| record[columns[key]].trim();
-        let county = at("County Code");
-        if !county_set.contains(county) {
+        let total = columns.contains_key("Notes") && at("Notes") == "Total";
+        let place = if has_county && !(total && has_state && at("County Code").is_empty()) {
+            at("County Code").to_owned()
+        } else {
+            format!("{}000", at("State Code"))
+        };
+        // A state's own total for one month is a cell of that state, if the catalog lists it. Every
+        // other total sums a row's months or places and has no cell; the raw bytes keep it.
+        if total
+            && (!place.ends_with("000")
+                || at("Month Code").is_empty()
+                || !county_set.contains(place.as_str()))
+        {
+            continue;
+        }
+        if has_state && (at("State Code").len() != 2 || !place.starts_with(at("State Code"))) {
+            return Err(invalid("state and county codes disagree"));
+        }
+        if !county_set.contains(place.as_str()) {
             return Err(invalid("county absent from pinned catalog"));
         }
         let period = month(at("Month Code"))?;
         let deaths = parse_count(at("Deaths"), true)?;
         let population = parse_count(at("Population"), false)?;
         let crude_rate = parse_rate(at("Crude Rate"))?;
+        let crude_rate_ci95 = if has_limits {
+            match (parse_rate(at(limits[0]))?, parse_rate(at(limits[1]))?) {
+                (SourceRate::Per100kMicros(lo), SourceRate::Per100kMicros(hi)) => Some((lo, hi)),
+                (SourceRate::Per100kMicros(_), _) | (_, SourceRate::Per100kMicros(_)) => {
+                    return Err(invalid("one confidence limit without the other"));
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         if !matches!(deaths, SourceCount::Count(CountCell::Observed(_)))
-            && matches!(crude_rate, SourceRate::Per100kMicros(_))
+            && (matches!(crude_rate, SourceRate::Per100kMicros(_)) || crude_rate_ci95.is_some())
         {
             return Err(special_refusal(
                 255,
                 "numeric rate cannot expose a protected or missing count",
             ));
+        }
+        if let Some((lo, hi)) = crude_rate_ci95
+            && (lo > hi
+                || matches!(crude_rate, SourceRate::Per100kMicros(rate) if !(lo..=hi).contains(&rate)))
+        {
+            return Err(invalid("a rate lies outside its confidence limits"));
         }
         let source_notes_digest = Digest32::blake3(
             columns
@@ -571,15 +759,30 @@ pub fn parse_export(
                 .map_or(b"".as_slice(), |i| record[*i].as_bytes()),
         );
         let row = WonderRow {
-            county_fips: county.into(),
+            county_fips: place.clone(),
             month: period.clone(),
             deaths,
             population,
             crude_rate,
+            crude_rate_ci95,
             source_notes_digest,
         };
-        if rows.insert((county.to_owned(), period), row).is_some() {
+        if total {
+            state_totals.push((place.clone(), period.clone()));
+        }
+        if rows.insert((place, period), row).is_some() {
             return Err(invalid("duplicate county/month"));
+        }
+    }
+    // The criteria stand below the table.
+    if parts_of_states {
+        for key in &state_totals {
+            rows.remove(key);
+        }
+        if rows.keys().any(|(place, _)| place.ends_with("000")) {
+            return Err(invalid(
+                "a state's row sums only the places its criteria select",
+            ));
         }
     }
     if rows.is_empty() {
@@ -591,6 +794,7 @@ pub fn parse_export(
         publisher_notes_digest: Digest32::blake3(&notes),
         query_support_digest: (has_query_support && query_entries > 0 && !ambiguous_query_support)
             .then(|| Digest32::blake3(&query_support)),
+        ages: ages.unwrap_or(AgeScope::All),
         rows: rows.into_values().collect(),
     })
 }
@@ -631,13 +835,16 @@ fn row_json(row: &WonderRow) -> String {
         SourceRate::Missing => "{\"kind\":\"missing\"}".into(),
         SourceRate::NotApplicable => "{\"kind\":\"not-applicable\"}".into(),
     };
+    // Only an export with limits has the field, so the others keep their recorded digests.
+    let limits = row.crude_rate_ci95.map_or_else(String::new, |(lo, hi)| {
+        format!(",\"crude_rate_ci95\":{{\"lo_micros_per_100k\":\"{lo}\",\"hi_micros_per_100k\":\"{hi}\"}}")
+    });
     format!(
-        "{{\"county_fips\":{},\"month\":{},\"deaths\":{},\"population\":{},\"crude_rate\":{},\"source_notes_digest\":\"{}\"}}",
+        "{{\"county_fips\":{},\"month\":{},\"deaths\":{},\"population\":{},\"crude_rate\":{rate}{limits},\"source_notes_digest\":\"{}\"}}",
         quoted(&row.county_fips),
         quoted(&row.month),
         count_json(row.deaths),
         count_json(row.population),
-        rate,
         row.source_notes_digest
     )
 }
@@ -970,5 +1177,284 @@ mod tests {
             WonderMetadata::from_toml(format!("{config}basis = \"occurrence\"\n").as_bytes())
                 .is_err()
         );
+    }
+
+    /// The layout and closing notes of an export of the provisional database as its site writes
+    /// them; every number is made up.
+    fn published(place: &str, columns: &str, rows: &str, criteria: &str) -> String {
+        format!(
+            "\"Notes\"\t{columns}\t\"Month\"\t\"Month Code\"\tDeaths\tPopulation\tCrude Rate\tCrude Rate Lower 95% Confidence Interval\tCrude Rate Upper 95% Confidence Interval\n{rows}\"---\"\n\"Dataset: Provisional Mortality Statistics, 2018 through Last Week\"\n\"Query Parameters:\"\n\"Title: monthly pull\"\n{criteria}\"Group By: {place}; Month\"\n\"Show Totals: True\"\n\"Show Zero Values: True\"\n\"Show Suppressed: True\"\n\"Calculate Rates Per: 100,000\"\n\"Rate Options: Default intercensal populations for years 2001-2009 (except Infant Age Groups)\"\n\"---\"\n\"Help: See http://wonder.cdc.gov/wonder/help/mcd-provisional.html for more information.\"\n\"---\"\n\"Query Date: Dec 4, 2026 6:43:49 AM\"\n\"---\"\n\"Suggested Citation: Centers for Disease Control and Prevention, National Center for Health Statistics. National Vital Statistics\"\n\"System, Provisional Mortality on CDC WONDER Online Database. Data are from the final Multiple Cause of Death Files, 2018-2024,\"\n\"and from provisional data for years 2025-2026, as compiled from data provided by the 57 vital statistics jurisdictions through\"\n\"the Vital Statistics Cooperative Program. Accessed at http://wonder.cdc.gov/mcd-icd10-provisional.html on Dec 4, 2026 6:43:49\"\n\"AM\"\n\"---\"\nCaveats:\n\"1. Population and rates are labeled 'Not Applicable' when location of Death's Occurrence, Autopsy, Place of Death, Weekday or\"\n\"Month are grouped by or limited, due to lack of a valid population. More information:\"\n\"http://wonder.cdc.gov/wonder/help/mcd-provisional.html#NotApplicableRates.\"\n\"2. Deaths occurring through November 21, 2026 as of November 30, 2026.\"\n"
+        )
+    }
+    const BY_COUNTY: &str = "\"Residence County\"\t\"Residence County Code\"";
+    fn county_line(code: &str, count: &str, rate: [&str; 3]) -> String {
+        format!(
+            "\t\"Synthetic County, AL\"\t\"{code}\"\t\"Jan., 2026 (provisional)\"\t\"2026/01\"\t{count}\t{}\t{}\t{}\t{}\n",
+            if rate[0] == "Not Applicable" {
+                "Not Applicable"
+            } else {
+                "100000"
+            },
+            rate[0],
+            rate[1],
+            rate[2]
+        )
+    }
+    fn read(raw: &str) -> Result<WonderBatch, SnapshotRefusal> {
+        parse_export(raw.as_bytes(), metadata(), COUNTIES, TERMS)
+    }
+
+    #[test]
+    fn the_provisional_databases_own_layout_is_read() {
+        let rows = [
+            county_line("01001", "12", ["Not Applicable"; 3]),
+            "\"Total\"\t\"Synthetic County, AL\"\t\"01001\"\t\t\t12\tNot Applicable\tNot Applicable\tNot Applicable\tNot Applicable\n".to_owned(),
+            county_line("01003", "Suppressed", ["Not Applicable"; 3]),
+            county_line("01005", "0", ["Not Applicable"; 3]),
+        ]
+        .concat();
+        let raw = published("Residence County", BY_COUNTY, &rows, "");
+        let batch = read(&raw).unwrap();
+        // The total of the first county is no month of it.
+        let cells: Vec<_> = batch
+            .rows()
+            .iter()
+            .map(|row| (row.county_fips.as_str(), row.month.as_str(), row.deaths))
+            .collect();
+        assert_eq!(
+            cells,
+            [
+                (
+                    "01001",
+                    "2026-01",
+                    SourceCount::Count(CountCell::Observed(12))
+                ),
+                (
+                    "01003",
+                    "2026-01",
+                    SourceCount::Count(CountCell::wonder_suppressed())
+                ),
+                (
+                    "01005",
+                    "2026-01",
+                    SourceCount::Count(CountCell::Observed(0))
+                ),
+            ]
+        );
+        assert!(
+            batch
+                .rows()
+                .iter()
+                .all(|row| row.crude_rate == SourceRate::NotApplicable
+                    && row.population == SourceCount::NotApplicable
+                    && row.crude_rate_ci95.is_none())
+        );
+        assert_eq!(batch.age_scope(), Some(AgeScope::All));
+
+        // A new title for the file is no new query; another cause is.
+        let support = |raw: &str| read(raw).unwrap().query_support_digest().unwrap();
+        assert_eq!(
+            support(&raw),
+            support(&raw.replace("monthly pull", "December pull"))
+        );
+        assert_ne!(
+            support(&raw),
+            support(&raw.replace("\"Show Totals: True\"", "\"UCD - ICD-10 Codes: C00-C97\""))
+        );
+        // The date the database gives for itself has to be the one the sidecar declares.
+        for date in [
+            "as of December 07, 2026.",
+            "as of Smarch 30, 2026.",
+            "as of November 2026.",
+        ] {
+            assert_eq!(
+                read(&raw.replace("as of November 30, 2026.", date))
+                    .unwrap_err()
+                    .code_num,
+                251,
+                "{date}"
+            );
+        }
+    }
+
+    #[test]
+    fn place_columns_state_their_basis_and_may_name_a_state() {
+        let row = county_line("01001", "12", ["Not Applicable"; 3]);
+        let occurrence = published(
+            "Occurrence County",
+            &BY_COUNTY.replace("Residence", "Occurrence"),
+            &row,
+            "",
+        );
+        assert_eq!(read(&occurrence).unwrap_err().code_num, 101);
+        let mut elsewhere = metadata();
+        elsewhere.basis = WonderBasis::Occurrence;
+        assert!(parse_export(occurrence.as_bytes(), elsewhere, COUNTIES, TERMS).is_ok());
+
+        let with_state = format!("\"Residence State\"\t\"Residence State Code\"\t{BY_COUNTY}");
+        let both = |state: &str| {
+            published(
+                "Residence State; Residence County",
+                &with_state,
+                &row.replacen('\t', &format!("\t\"Alabama\"\t\"{state}\"\t"), 1),
+                "",
+            )
+        };
+        assert_eq!(read(&both("01")).unwrap().rows()[0].county_fips, "01001");
+        for state in ["02", "0", ""] {
+            assert_eq!(read(&both(state)).unwrap_err().code_num, 251, "{state}");
+        }
+
+        // A state's total for the month is its own cell where the catalog lists the state; its
+        // total over all months never is one.
+        let totals = format!(
+            "{}\"Total\"\t\"Alabama\"\t\"01\"\t\t\t\"Jan., 2026 (provisional)\"\t\"2026/01\"\t99\t100000\t99.0\t80.5\t120.5\n\"Total\"\t\"Alabama\"\t\"01\"\t\t\t\t\t99\t100000\t99.0\t80.5\t120.5\n\"Total\"\t\t\t\t\t\t\t99\t100000\t99.0\t80.5\t120.5\n",
+            row.replacen('\t', "\t\"Alabama\"\t\"01\"\t", 1)
+        );
+        let beside = published(
+            "Residence State; Month; Residence County",
+            &with_state,
+            &totals,
+            "",
+        );
+        assert_eq!(read(&beside).unwrap().rows().len(), 1);
+        let catalog = b"01000\n01001\n";
+        let mut listed = metadata();
+        listed.county_catalog_sha256 = Sha256::digest(catalog);
+        let batch = parse_export(beside.as_bytes(), listed.clone(), catalog, TERMS).unwrap();
+        let places: Vec<_> = batch
+            .rows()
+            .iter()
+            .map(|row| row.county_fips.as_str())
+            .collect();
+        assert_eq!(places, ["01000", "01001"]);
+        assert_eq!(
+            batch.rows()[0].crude_rate_ci95,
+            Some((80_500_000, 120_500_000))
+        );
+
+        // The same for an export grouped by state.
+        let whole = published(
+            "Residence State",
+            "\"Residence State\"\t\"Residence State Code\"",
+            &county_line("01", "99", ["Not Applicable"; 3]),
+            "",
+        );
+        assert_eq!(read(&whole).unwrap_err().code_num, 251);
+        let batch = parse_export(whole.as_bytes(), listed.clone(), catalog, TERMS).unwrap();
+        assert_eq!(batch.rows()[0].county_fips, "01000");
+
+        // A query for some counties of a state has a `Total` of those counties, not of the state.
+        let query = "\"Query Parameters:\"\n";
+        for (criterion, whole_state) in [
+            ("Residence States: Alabama (01)", true),
+            ("Residence States: Autauga County, AL (01001)", false),
+            ("Residence 2013 Urbanization: Large Central Metro", false),
+        ] {
+            let places = |raw: &str| {
+                assert!(raw.contains(query));
+                let raw = raw.replacen(query, &format!("{query}\"{criterion}\"\n"), 1);
+                parse_export(raw.as_bytes(), listed.clone(), catalog, TERMS)
+                    .map(|batch| {
+                        let rows = batch.rows().iter();
+                        rows.map(|row| row.county_fips.clone()).collect::<Vec<_>>()
+                    })
+                    .map_err(|refusal| refusal.code_num)
+            };
+            let (both, alone) = if whole_state {
+                (vec!["01000", "01001"], Ok(vec!["01000".to_owned()]))
+            } else {
+                (vec!["01001"], Err(251))
+            };
+            assert_eq!(places(&beside).unwrap(), both, "{criterion}");
+            assert_eq!(places(&whole), alone, "{criterion}");
+        }
+
+        for columns in [
+            "\"Residence County\"\t\"Occurrence County Code\"",
+            "\"Residence County\"\t\"Residence County\"",
+            "\"Residence County\"\t\"County Code\"",
+            "\"Residence County\"\t\"Residence Month\"",
+        ] {
+            let raw = published("Residence County", columns, &row, "");
+            assert_eq!(read(&raw).unwrap_err().code_num, 251, "{columns}");
+        }
+    }
+
+    #[test]
+    fn confidence_limits_stay_with_their_rate_and_expose_nothing() {
+        let limits = |rate: [&str; 3], count: &str| {
+            read(&published(
+                "Residence County",
+                BY_COUNTY,
+                &county_line("01001", count, rate),
+                "",
+            ))
+        };
+        let batch = limits(["12.0", "6.2", "21.0"], "12").unwrap();
+        assert_eq!(
+            batch.rows()[0].crude_rate_ci95,
+            Some((6_200_000, 21_000_000))
+        );
+        let json = batch.rows()[0].to_json_line();
+        assert!(json.contains("\"crude_rate_ci95\":{\"lo_micros_per_100k\":\"6200000\",\"hi_micros_per_100k\":\"21000000\"}"));
+        assert_ne!(
+            batch.normalized_digest(),
+            limits(["12.0", "6.2", "21.1"], "12")
+                .unwrap()
+                .normalized_digest()
+        );
+        // An unreliable rate may still show its limits.
+        let flagged = limits(["Unreliable", "6.2", "21.0"], "12").unwrap();
+        assert_eq!(flagged.rows()[0].crude_rate, SourceRate::Unreliable);
+        assert!(flagged.rows()[0].crude_rate_ci95.is_some());
+        for (rate, count, code) in [
+            (["12.0", "12.1", "21.0"], "12", 251),
+            (["12.0", "6.2", "11.9"], "12", 251),
+            (["Unreliable", "21.0", "6.2"], "12", 251),
+            (["12.0", "6.2", "Unreliable"], "12", 251),
+            (["Suppressed", "1.2", "9.9"], "Suppressed", 255),
+        ] {
+            assert_eq!(limits(rate, count).unwrap_err().code_num, code, "{rate:?}");
+        }
+        // Without the columns the row reads as it always did.
+        assert!(
+            !parse(&row("01001", "12", "12.0")).unwrap().rows()[0]
+                .to_json_line()
+                .contains("ci95")
+        );
+    }
+
+    #[test]
+    fn ages_are_read_from_the_criteria() {
+        let row = county_line("01001", "12", ["Not Applicable"; 3]);
+        for (criteria, expected) in [
+            ("", Some(AgeScope::All)),
+            ("\"Age: All Ages\"\n", Some(AgeScope::All)),
+            (
+                "\"Five-Year Age Groups: < 1 year\"\n",
+                Some(AgeScope::Infant),
+            ),
+            ("\"Single-Year Ages: < 1 year\"\n", Some(AgeScope::Infant)),
+            (
+                "\"Infant Age Groups: 1 - 6 days; 7 - 27 days\"\n",
+                Some(AgeScope::Infant),
+            ),
+            (
+                "\"Ten-Year Age Groups: < 1 year; 1-4 years\"\n",
+                Some(AgeScope::Groups),
+            ),
+            (
+                "\"Ten-Year Age Groups: 85+ years\"\n",
+                Some(AgeScope::Groups),
+            ),
+            // Two selections: which one the counts answer is not said.
+            ("\"Age: All Ages\"\n\"Single-Year Ages: < 1 year\"\n", None),
+        ] {
+            let batch = read(&published("Residence County", BY_COUNTY, &row, criteria)).unwrap();
+            assert_eq!(batch.age_scope(), expected, "{criteria}");
+        }
+        let raw = format!("{HEADER}{}", self::row("01001", "12", "Unreliable"));
+        assert_eq!(read(&raw).unwrap().age_scope(), None);
     }
 }

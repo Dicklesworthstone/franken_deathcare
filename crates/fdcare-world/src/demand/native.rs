@@ -196,6 +196,15 @@ impl NativeWonderSnapshot {
     }
 
     #[must_use]
+    pub fn source(&self) -> DemandSource {
+        source(self.batch.metadata.basis)
+    }
+
+    pub(super) const fn batch(&self) -> &WonderBatch {
+        &self.batch
+    }
+
+    #[must_use]
     pub fn normalized_digest(&self) -> Digest32 {
         self.batch.normalized_digest()
     }
@@ -242,7 +251,7 @@ impl NativeWonderSnapshot {
         )
     }
 
-    fn matches_support(
+    pub(super) fn matches_support(
         &self,
         expected_source: DemandSource,
         query_support: Digest32,
@@ -1049,5 +1058,49 @@ fn capture_manifest(
         capture_status: CaptureStatus::OperatorProvided {
             byte_len: inputs[0].len() as u64,
         },
+    })
+}
+
+/// The snapshot that importing this export would keep, for the tests of its readers. `sidecar`
+/// lacks only its two input digests.
+#[cfg(test)]
+pub(super) fn captured(
+    data: &str,
+    sidecar: &str,
+    counties: &str,
+) -> Result<NativeWonderSnapshot, DemandError> {
+    let terms = "Synthetic terms for the adapter's own tests, not a live capture";
+    captured_under(terms, data, sidecar, counties)
+}
+
+#[cfg(test)]
+pub(super) fn captured_under(
+    terms: &str,
+    data: &str,
+    sidecar: &str,
+    counties: &str,
+) -> Result<NativeWonderSnapshot, DemandError> {
+    let sidecar = format!(
+        "{sidecar}terms_sha256 = \"{}\"\ncounty_catalog_sha256 = \"{}\"\n",
+        Sha256::digest(terms.as_bytes()),
+        Sha256::digest(counties.as_bytes()),
+    );
+    let batch = parse_export(
+        data.as_bytes(),
+        WonderMetadata::from_toml(sidecar.as_bytes()).map_err(source_error)?,
+        counties.as_bytes(),
+        terms.as_bytes(),
+    )
+    .map_err(source_error)?;
+    let noon = batch.metadata.data_vintage.to_unix_days() * 86_400 + 43_200;
+    let manifest = capture_manifest(
+        &batch,
+        [data, &sidecar, counties, terms, "synthetic registry"].map(str::as_bytes),
+        DcInstant::from_secs(noon).map_err(|_| invalid())?,
+    )?;
+    Ok(NativeWonderSnapshot {
+        digest: Digest32::blake3(format!("{}\n", manifest.to_canonical_json()).as_bytes()),
+        manifest,
+        batch,
     })
 }

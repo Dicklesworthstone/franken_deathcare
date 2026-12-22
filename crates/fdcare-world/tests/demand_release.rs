@@ -420,6 +420,34 @@ fn source_reliability_and_program_floor_both_control_numeric_rate_projection() {
     assert_eq!(view.rows()[0].rate, ReleaseRate::Withheld(RateWithholding::ProgramMinimumDeaths));
 }
 
+/// The floor is 20 deaths, and what the source calls unreliable stays withheld on either side of it.
+#[test]
+fn rates_are_released_from_20_deaths_and_only_where_the_source_calls_them_reliable() {
+    let names = ["reliable-19", "reliable-20", "unreliable-19", "unreliable-20"];
+    let history = CountReleaseHistory::new(plan(&names, &[], &names));
+    let mut cells = [19, 20, 19, 20]
+        .iter()
+        .zip(names)
+        .map(|(deaths, name)| input(name, CountCell::Observed(*deaths), "v1"))
+        .collect::<Vec<_>>();
+    for flagged in &mut cells[2..] {
+        flagged.cell.rate = RateCell::UnreliableBySource;
+    }
+    let view = history.preview(batch("v1", &cells)).unwrap();
+    let withheld = |why| ReleaseRate::Withheld(why);
+    for (name, deaths, rate) in [
+        ("reliable-19", 19, withheld(RateWithholding::ProgramMinimumDeaths)),
+        ("reliable-20", 20, ReleaseRate::Source {
+            value_per_100k_micros: 1_000, ci95_lo_micros: 900, ci95_hi_micros: 1_100,
+        }),
+        ("unreliable-19", 19, withheld(RateWithholding::SourceReliability)),
+        ("unreliable-20", 20, withheld(RateWithholding::SourceReliability)),
+    ] {
+        assert_eq!(row(&view, name).count, ReleaseCount::Exact(deaths), "{name}");
+        assert_eq!(row(&view, name).rate, rate, "{name}");
+    }
+}
+
 #[test]
 fn complete_input_identity_and_rights_survive_complementary_hiding_and_new_vintages() {
     let mut history = CountReleaseHistory::new(coarse_plan());

@@ -489,3 +489,213 @@ fn parsers_reject_truncation_and_bounded_adversarial_input_without_panicking() {
     }
     assert!(AssetbaseCore::build(vec![too_many], &catalog, producer()).is_err());
 }
+
+/// What [`AssetbaseCore::open_with`] fetches from: every artifact of a vintage by its digest.
+fn stored(core: &AssetbaseCore) -> BTreeMap<Digest32, (Vec<u8>, Vec<u8>)> {
+    let mut files: BTreeMap<_, _> = core
+        .parts()
+        .iter()
+        .map(|part| {
+            (
+                part.digest(),
+                (part.manifest_bytes(), part.content().to_vec()),
+            )
+        })
+        .collect();
+    files.insert(
+        core.digest(),
+        (core.manifest_bytes(), core.content().to_vec()),
+    );
+    files
+}
+
+fn reopen(
+    files: &BTreeMap<Digest32, (Vec<u8>, Vec<u8>)>,
+    digest: Digest32,
+) -> Result<AssetbaseCore, AssetbaseError> {
+    AssetbaseCore::open_with(digest, &catalog(), |digest| {
+        files
+            .get(&digest)
+            .cloned()
+            .ok_or(AssetbaseError::new(250, "not stored"))
+    })
+}
+
+fn part(ids: &[u64]) -> AssetbaseCore {
+    let sites = ids.iter().map(|id| site(*id)).collect();
+    AssetbaseCore::build(sites, &catalog(), producer()).unwrap()
+}
+
+fn joined(parts: Vec<AssetbaseCore>) -> Result<AssetbaseCore, u16> {
+    AssetbaseCore::join(parts, &catalog()).map_err(AssetbaseError::code)
+}
+
+#[test]
+fn a_vintage_past_one_artifact_is_split_in_site_order_and_opens_whole() {
+    let catalog = catalog();
+    let ids = [6, 2, 7, 1, 4, 3, 5];
+    let sites: Vec<_> = ids.map(site).into();
+    let whole = AssetbaseCore::build(sites.clone(), &catalog, producer()).unwrap();
+    let split = |sites_most, bytes_most| {
+        AssetbaseCore::split(sites.clone(), &catalog, producer(), sites_most, bytes_most).unwrap()
+    };
+    // Rows that fit one artifact stay the artifact they always were.
+    assert_eq!(split(7, whole.content().len()), whole);
+    assert_eq!(
+        AssetbaseCore::build_vintage(sites.clone(), &catalog, producer()).unwrap(),
+        whole
+    );
+
+    let by_count = split(3, MAX_CONTENT_BYTES);
+    let by_bytes = split(MAX_SITES, whole.content().len() - 1);
+    for (list, held) in [(&by_count, vec![3, 3, 1]), (&by_bytes, vec![6, 1])] {
+        assert_eq!(list.sites(), whole.sites());
+        assert_eq!(list.contract().manifests, whole.contract().manifests);
+        let rows: Vec<usize> = String::from_utf8(list.content().to_vec())
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(|line| line.split_once(',').unwrap().1.parse().unwrap())
+            .collect();
+        assert_eq!(rows, held);
+        let files = stored(list);
+        assert_eq!(files.len(), held.len() + 1);
+        assert_eq!(&reopen(&files, list.digest()).unwrap(), list);
+        // Each part is an ordinary artifact, and a list is not one.
+        for part in list.parts() {
+            assert!(reopen(&files, part.digest()).unwrap().parts().is_empty());
+        }
+        let (manifest, content) = &files[&list.digest()];
+        assert_eq!(
+            AssetbaseCore::open(manifest, list.digest(), content, &catalog)
+                .unwrap_err()
+                .code(),
+            251
+        );
+    }
+
+    // An OpenStreetMap layer joins the vintage, whichever part holds its site.
+    let point = vec![(SiteId::mint(7), geometry())];
+    let layer = AssetbaseOdbl::build(&by_count, point, &catalog, producer()).unwrap();
+    assert_eq!(layer.core_digest(), by_count.digest());
+}
+
+#[test]
+fn parts_that_do_not_make_one_vintage_never_join() {
+    assert!(joined(vec![part(&[1, 2]), part(&[3])]).is_ok());
+    assert_eq!(joined(vec![]), Err(251));
+    assert_eq!(joined(vec![part(&[1])]), Err(251));
+    assert_eq!(joined((1..=17).map(|id| part(&[id])).collect()), Err(251));
+    assert_eq!(joined(vec![part(&[3]), part(&[1, 2])]), Err(251), "order");
+    assert_eq!(joined(vec![part(&[1, 3]), part(&[2])]), Err(251), "overlap");
+    assert_eq!(joined(vec![part(&[1, 2]), part(&[2, 3])]), Err(701));
+    let list = joined(vec![part(&[1]), part(&[2])]).unwrap();
+    assert_eq!(joined(vec![list, part(&[3])]), Err(251), "a list in a list");
+
+    let other_build = AssetbaseCore::build(
+        vec![site(2)],
+        &catalog(),
+        Digest32::blake3(b"another build"),
+    );
+    assert_eq!(joined(vec![part(&[1]), other_build.unwrap()]), Err(514));
+
+    // The same source at a later vintage: each part is sound, the two together are not one atlas.
+    let mut later = source("source-core", false);
+    later.vintage = VintageRef::mint("synthetic-v2").unwrap();
+    let later = AssetbaseCatalog::new(vec![later, source("source-geometry", true)]).unwrap();
+    let mut moved = site(2);
+    moved.source_vintage = VintageRef::mint("synthetic-v2").unwrap();
+    let moved = AssetbaseCore::build(vec![moved], &later, producer()).unwrap();
+    assert_eq!(joined(vec![part(&[1]), moved]), Err(252));
+}
+
+#[test]
+fn a_list_exposes_nothing_unless_every_part_is_the_one_it_names() {
+    let list = joined(vec![part(&[1, 2]), part(&[3])]).unwrap();
+    let mut sound = stored(&list);
+    let point = vec![(SiteId::mint(3), geometry())];
+    let layer = AssetbaseOdbl::build(&list, point, &catalog(), producer()).unwrap();
+    let osm = (layer.manifest_bytes(), layer.content().to_vec());
+    sound.insert(layer.digest(), osm);
+    let [first, second] = [0, 1].map(|at| list.parts()[at].digest());
+    let refused = |files: &BTreeMap<_, _>, digest| reopen(files, digest).unwrap_err().code();
+
+    let mut files = sound.clone();
+    files.remove(&second);
+    assert_eq!(refused(&files, list.digest()), 250, "a part is missing");
+
+    let mut files = sound.clone();
+    files.get_mut(&second).unwrap().1[60] ^= 1;
+    assert_eq!(refused(&files, list.digest()), 235, "a part has changed");
+
+    let mut files = sound.clone();
+    files.insert(second, sound[&first].clone());
+    assert_eq!(refused(&files, list.digest()), 235, "a part is another one");
+
+    // Lists that fit their manifests, so that only what they say is wrong.
+    let text = String::from_utf8(list.content().to_vec()).unwrap();
+    let manifest = String::from_utf8(list.manifest_bytes()).unwrap();
+    let hex = |text: &str| Digest32::blake3(text.as_bytes()).to_hex();
+    let row = |digest: Digest32, sites: &str| format!("{},{sites}\n", digest.to_hex());
+    let (one, two) = (row(first, "2"), row(second, "1"));
+    assert_eq!(text, format!("{PARTS_HEADER}\n{one}{two}"));
+    let uppercase = format!("{},2\n", first.to_hex().to_ascii_uppercase());
+    for (rows, why) in [
+        (format!("{two}{one}"), "out of order"),
+        (one.clone(), "one part"),
+        (format!("{one}{one}"), "a part twice"),
+        (format!("{one}{}", row(second, "2")), "a false count"),
+        (format!("{one}{}", row(second, "01")), "a second spelling"),
+        (format!("{one}{}", row(second, "0")), "an empty part"),
+        (format!("{one}{}", row(second, "1,1")), "a third column"),
+        (format!("{uppercase}{two}"), "uppercase hex"),
+        (format!("{one}{two}\n"), "a blank line"),
+        (format!("{one}{}", row(layer.digest(), "1")), "another lane"),
+    ] {
+        let content = format!("{PARTS_HEADER}\n{rows}");
+        let sealed = manifest.replace(&hex(&text), &hex(&content));
+        assert_ne!(sealed, manifest);
+        let mut files = sound.clone();
+        let digest = Digest32::blake3(sealed.as_bytes());
+        files.insert(digest, (sealed.into_bytes(), content.into_bytes()));
+        assert_eq!(refused(&files, digest), 251, "{why}");
+    }
+
+    // The right parts under a manifest that says something else about them.
+    let (ours, other) = (producer().to_hex(), hex("another build"));
+    let contract = manifest.rfind('"').unwrap();
+    let mut flipped = manifest.clone();
+    let zero = flipped[..contract].ends_with('0');
+    flipped.replace_range(contract - 1..contract, if zero { "1" } else { "0" });
+    for (forged, why) in [
+        (manifest.replace(&ours, &other), "another producer"),
+        (
+            manifest.replace("\"row_count\":2", "\"row_count\":3"),
+            "three parts",
+        ),
+        (flipped, "another contract"),
+    ] {
+        assert_ne!(forged, manifest, "{why}");
+        let mut files = sound.clone();
+        let digest = Digest32::blake3(forged.as_bytes());
+        files.insert(digest, (forged.into_bytes(), text.clone().into_bytes()));
+        assert_eq!(refused(&files, digest), 251, "{why}");
+    }
+}
+
+#[test]
+fn one_site_past_the_bound_makes_a_second_part() {
+    let last = MAX_SITES as u64 + 1;
+    let sites: Vec<_> = (1..=last).map(site).collect();
+    assert_eq!(
+        AssetbaseCore::build(sites.clone(), &catalog(), producer())
+            .unwrap_err()
+            .code(),
+        251
+    );
+    let list = AssetbaseCore::build_vintage(sites, &catalog(), producer()).unwrap();
+    assert_eq!(list.parts().len(), 2);
+    let opened = reopen(&stored(&list), list.digest()).unwrap();
+    assert_eq!(opened.sites().len(), MAX_SITES + 1);
+    assert_eq!(opened.sites()[MAX_SITES], site(last));
+}

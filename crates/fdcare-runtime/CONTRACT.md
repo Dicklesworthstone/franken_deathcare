@@ -55,12 +55,14 @@
   snapshot vintage, independently supplied manifest and admitted-producer pins, and a trusted
   `AssetbaseCatalog`. The adapter authenticates the canonical crossing before resolving its
   claim references through `ClaimLedgerView`, then applies the world's site, source, vintage,
-  rights and evidence checks. Outputs include the atlas and its exact anchor, manifest,
-  content and catalog digests. This adds no persisted format or authority.
+  rights and evidence checks. The pin may name one core or the list of a vintage's parts; every
+  part is read and verified first, and one missing or changed part refuses the whole (235). Outputs
+  include the atlas and its exact anchor, manifest, content and catalog digests. This adds no persisted format or authority.
   - Reads reject writable handles (346), missing/uncommitted/corrupt artifacts or claims (235),
     malformed or oversized inputs (251), and an absent or mismatched producer (514); other
     ledger and atlas refusals retain their code. Symlinked paths, traversal and changed file
-    identities fail closed. Canonical loaded claim bodies have a 256 MiB aggregate bound.
+    identities fail closed. Canonical loaded claim bodies are bounded at 256 MiB for each artifact
+    that holds sites.
   - Store locks remain shared during the complete load; corruption reporting cannot persist
     quarantine or repair files. The reader never provisions cells, captures sources or mints
     claims, and does not broaden the claim decoder's admitted producer types. Operator-owned
@@ -215,8 +217,8 @@
   - `fdcare-lab --m0-reads-seed <dir> <registries>` (BD-058, binary-private module `lab/m0_reads.rs`): provisions
     the Sim partition `e2e:m0-reads-core` reads, since `xtask` never links this crate (`INV-CX-1`). It writes
     `catalog.toml` (`sim:W-reads`), `keys.toml`, a `FilesystemStore` partition holding the real §10.4 week-1 tape
-    and an empty `CELL-CASE`, two stored replay certificates (minted from a real replay, and the same with one
-    certified-output bit flipped) and `ids.txt`. It fetches nothing and refuses an already-provisioned directory.
+    and an empty `CELL-CASE`, three stored replay certificates (one minted from a real replay of the tape, one over
+    the claims as well, and the first with one certified-output bit flipped) and `ids.txt`. It fetches nothing and refuses an already-provisioned directory.
     It also commits `CELL-CLAIM` through `fdcare_ledger::claims::seed_week_1_claims` with `registries/sources.toml`
     rows (six lane leaves, the derived claim, an A2 none-found claim and a forged copy; Texas skipped `265`) and
     records the leaf, derived, absence and forged claim ids in `ids.txt`.
@@ -234,6 +236,16 @@
     (BD-061 / BD-039, binary-private module `lab/forecast_register.rs`): provisions Sim forecast and vintage-tape
     `FilesystemStore` partitions (`CELL-FCST` + `CELL-TAPE`) and appends follow-on StatCan releases for
     `e2e:forecast-register` and `e2e:statcan-stale`, since `xtask` never links `fdcare-runtime` (`INV-CX-1`).
+  - `fdcare-lab --atlas-seed <dir> <registries> <sites|places>` (BD-043, binary-private module `lab/atlas.rs`): writes
+    what is true of each synthetic site to `truth.tsv`, commits its claims to a new Sim `FilesystemStore` partition
+    and publishes the AssetbaseCore crossing over them. A number takes the first sites of the national rule;
+    `places` takes seven written out by hand for `e2e:wp-09-m0`, and files beside them four altered copies that the
+    importer has to refuse.
+  - `fdcare-lab --linked-reads-seed <dir>` (WP-23, binary-private module `lab/linked_reads.rs`): for every store folder
+    under `<dir>` that has a `plan.tsv`, commits the planned captures, forecasts, resolution and case record to a
+    new `FilesystemStore` partition of the world and tenant the plan names, by default `sim:W-linked-reads` and
+    `linked-reader`, and writes the forecast identities to `forecasts.tsv`. The captures are the files `xtask` wrote
+    for `e2e:m0-linked-reads`; an unknown event refuses.
   - `fdcare-lab --skeleton-m0-run <dir> <registries>` (BD-226, binary-private module `lab/skeleton_m0.rs`): runs
     the M0 Walking Skeleton v0 demonstration trace (`e2e:skeleton-m0`) across all eight §39.1 stages inside the
     sealed Sim world `sim:W-skel-m0` under explicitly `Synthetic` law (`US-TX-PRENEED-2026-SYNTH`), committing
