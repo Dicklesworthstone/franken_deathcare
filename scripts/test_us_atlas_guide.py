@@ -14,15 +14,27 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent/"planning/plan_parts/tools")]
 from planning_test_log import CommandLog
 import us_atlas_guide as guide
+import us_atlas_previews as previews
 import us_sites as site
 
 
 class GuideTests(unittest.TestCase):
+    def test_preview_headers_and_destinations(self):
+        self.assertEqual(previews.NAMES, ("preview", "trip", "loss", "journey", "closure", "radius", "impact",
+                                         "calendar", "slots"))
+        for wrong in (b"", b"not an image", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"):
+            with self.assertRaises(ValueError):
+                previews.dimensions(wrong)
+        with self.assertRaisesRegex(previews.PreviewError, "original L-ODBL"):
+            previews.inputs(HERE)
+
     def test_all_examples_are_edition_bound(self):
         cases = guide._cases()
-        self.assertEqual(len(cases), 13)
+        self.assertEqual(len(cases), 17)
+        self.assertEqual(sum("timing" not in view for *_, view in cases), 13)
         self.assertEqual(len({case[0] for case in cases}), len(cases))
-        self.assertEqual(sum(view["roads"] is not None for *_, view in cases), 4)
+        self.assertEqual(sum(view["roads"] is not None for *_, view in cases if "timing" not in view), 4)
+        self.assertEqual(sum(view["roads"] is not None for *_, view in cases), 5)
         version = guide.journeys._edition()
         for *_, view in cases:
             link = urlsplit(guide._case_link(view, version))
@@ -31,8 +43,8 @@ class GuideTests(unittest.TestCase):
             self.assertEqual(list(fields), ["edition", "view"])
             self.assertEqual(fields["edition"], [version])
             self.assertEqual(json.loads(fields["view"][0]), view)
-            self.assertEqual(list(view), ["v", "roads", "room", "area", "level", "year", "origin", "measure",
-                                          "reach", "rule", "reference"])
+            keys = ["v", "roads", "room", "area", "level", "year", "origin", "measure", "reach", "rule", "reference"]
+            self.assertEqual(list(view), keys+(["timing"] if "timing" in view else []))
             self.assertEqual((view["v"], view["year"]), (3, 2025))
             if view["room"]:
                 self.assertEqual(view["room"]["roads"], bool(view["roads"]))
@@ -49,6 +61,28 @@ class GuideTests(unittest.TestCase):
         for key, reach in (("radiusExtra", None), ("shared", 5000)):
             with self.assertRaises(ValueError):
                 guide._view("391650319073", key, reach=reach)
+
+    def test_calendar_cases_and_refusals(self):
+        views = [v for *_, v in guide._cases() if "timing" in v]
+        self.assertEqual([v["area"] for v in views], ["US", "FL", "US", "PA"])
+        for v in views:
+            x = v["timing"]
+            self.assertEqual(list(x), ["arrival", "lag", "first_wait", "second_wait", "weekdays_only",
+                                       "site_window", "road_window", "roads", "intake"])
+            self.assertEqual(list(x["intake"]), ["days", "seed", "growth", "reserve", "national", "replays"])
+            self.assertEqual(bool(v["roads"]), x["roads"])
+        self.assertEqual(views[1]["timing"]["road_window"], ["2025-01-25"]*2)
+        self.assertEqual(views[1]["timing"]["site_window"], ["2025-01-23"]*2)
+        self.assertEqual(views[2]["timing"]["intake"]["replays"], 3)
+        self.assertTrue(views[-1]["timing"]["intake"]["national"])
+        d = "2025-01-23"
+        for settings in (dict(area="CA"), dict(intake=guide.Intake()), dict(replays=3),
+                         dict(schedule=guide.Schedule(d, site_window=(d, d))),
+                         dict(schedule=guide.Schedule(d, road_window=(d, d))),
+                         dict(schedule=guide.Schedule("2025-12-26"), intake=guide.Intake(days=2)),
+                         dict(schedule=guide.Schedule(d), intake=guide.Intake(seed=2**32-1), replays=2)):
+            with self.assertRaises(ValueError):
+                guide._view("420912010042", "covered", **settings)
 
     def test_edition_pin_table_and_refusals(self):
         edition, pin = "b"*20, "a"*64
@@ -199,9 +233,15 @@ def _read_browser(folder, edition):
                             page.input_value("#"+k) for k in ("growth", "reserve", "allocationRegion", "allocationRoads")
                         ], [str(room["growth"]), str(room["reserve"]), room["focus"], "closed" if room["roads"] else "open"]
                         yield title+" no cached result", page.inner_text("#capacityResults"), ""
+                    if timing := view.get("timing"):
+                        yield title+" applied area", page.evaluate("world.r.area"), view["area"]
+                        yield title+" calendar controls", page.evaluate("timingView.snapshot()"), timing
+                        yield title+" awaiting replay", [
+                            page.is_visible("#timeRun"), page.is_visible("#calendarResult"),
+                            page.is_visible("#slotResult")], [True, False, False]
                     initial = {"120570140071": 8, "391650319073": 6, "09001035400": 20, "420034090013": 33,
                                "081230021051": 6, "120570141192": 6, "371190059261": 4, "420912010042": 84,
-                               "480291619021": 2}
+                               "480291619021": 2, "550939603003": 4}
                     yield title+" intact pairs", page.locator("#centerDetail .pairs dd").first.inner_text(), str(
                         initial[view["origin"]])
                     # These are the main map totals before any optional road test runs.
@@ -215,7 +255,11 @@ def _read_browser(folder, edition):
                                  "what-changes-the-estimate": 33109062,
                                  "two-independent-pairs-share-a-road": 10563537,
                                  "when-two-stages-fail-together": 1076232,
-                                 "how-much-can-both-stops-absorb": 88436462}
+                                 "how-much-can-both-stops-absorb": 88436462,
+                                 "how-do-the-service-dates-change-access": 88436462,
+                                 "when-outages-fall-on-different-days": 54456,
+                                 "who-can-fit-into-the-same-dates": 39857606,
+                                 "who-gets-the-available-room": 9879987}
                     yield title+" map residents", page.inner_text("#mapKey strong"), f"{residents[key]:,} residents"
                     if key == "follow-the-same-residents-across-scenarios":
                         yield title+" exclusive sets", page.inner_text("#mapKey strong"), "5,309 residents"
@@ -233,7 +277,7 @@ def _read_browser(folder, edition):
             ctx.close()
 
 
-def _national(folder, pin, log, chrome):
+def _national(folder, pin, log, chrome, capture=False):
     class VerifiedReader(unittest.TestCase):
         def test_bound_reader_and_studies(self):
             ok = dict(exit=0, rows=1, stderr="")
@@ -245,13 +289,17 @@ def _national(folder, pin, log, chrome):
             self.assertEqual((version, info["index_sha256"], info["source_sha256"]),
                              (guide.journeys._edition(), pin, site.digest(guide.SOURCE.read_bytes())))
             content = site.checked(folder/guide.FILE, info["guide_sha256"])
+            identities = previews.inputs(folder)
+            self.assertEqual(len(identities), 5)
+            with self.assertRaisesRegex(previews.PreviewError, "inputs changed during verification"):
+                previews.create(folder, version, {}, identities[:-1])
             reader = _Reader()
             reader.feed(content.decode())
             reader.close()
             self.assertFalse(reader.resources)
             self.assertEqual(len(reader.ids), len(set(reader.ids)))
             self.assertEqual(reader.commands, guide.SOURCE.read_text().count("\n```sh\n"))
-            self.assertEqual(len(reader.studies), 13)
+            self.assertEqual(len(reader.studies), 17)
             self.assertEqual(reader.studies, {k: guide._case_link(v, version) for k, *_, v in guide._cases()})
             for url in reader.links:
                 if url.startswith("#"):
@@ -270,6 +318,29 @@ def _national(folder, pin, log, chrome):
                 for name, actual, expected in _read_browser(folder, version):
                     log.events.append(dict(step="Chrome guide "+name, observed=actual, expected=expected))
                     self.assertEqual(actual, expected, name)
+            if capture:
+                raw, observed, _ = log.run("capture fresh offline previews", ["previews", str(folder), pin], ok, 1800)
+                self.assertEqual(observed, ok)
+                report = site.decode(raw)
+                self.assertEqual(report["edition"], version)
+                images = report["previews"]
+                self.assertEqual(set(images), {name+".png" for name in previews.NAMES})
+                for name, row in images.items():
+                    data = site.checked(folder/name, row["sha256"])
+                    size = list(previews.dimensions(data))
+                    expected = [row["width"], row["height"], row["bytes"]]
+                    log.events.append(dict(step="preview "+name, observed=[*size, len(data)], expected=expected,
+                                           result_sha256=row["sha256"]))
+                    self.assertEqual([*size, len(data)], expected)
+                with self.assertRaises(ValueError):
+                    previews.destinations(folder)
+                attempt = subprocess.run([sys.executable, "-IB", "-Werror", log.script, "previews", str(folder), pin],
+                                         cwd=HERE.parent, capture_output=True, timeout=120)
+                self.assertEqual((attempt.returncode, attempt.stdout), (2, b""))
+                self.assertIn(b"preview.png already exists", attempt.stderr)
+                self.assertEqual(previews.inputs(folder), identities)
+                for name, row in images.items():
+                    site.checked(folder/name, row["sha256"])
 
     return unittest.defaultTestLoader.loadTestsFromTestCase(VerifiedReader)
 
@@ -278,13 +349,16 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
         unittest.main(verbosity=2)
     args = sys.argv[1:]
-    with_browser = args[-1] == "--chrome"
+    capture = args[-1:] == ["--previews"]
+    if capture:
+        args.pop()
+    with_browser = args[-1:] == ["--chrome"]
     if with_browser:
         args.pop()
     if len(args) != 3 or args[0] != "--verify":
-        sys.exit("Use --verify DIRECTORY PIN [--chrome]")
+        sys.exit("Use --verify DIRECTORY PIN [--chrome] [--previews]")
     runner = CommandLog(HERE/"us_atlas_guide.py")
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(GuideTests)
-    suite.addTests(_national(Path(args[1]).resolve(strict=True), args[2], runner, with_browser))
+    suite.addTests(_national(Path(args[1]).resolve(strict=True), args[2], runner, with_browser, capture))
     sys.exit(runner.run_suite(suite, HERE.parent/"target/test-logs/us-atlas-guide.jsonl",
-                              chrome=with_browser, index_sha256=args[2]))
+                              chrome=with_browser, previews=capture, index_sha256=args[2]))

@@ -10,8 +10,11 @@ from urllib.parse import urlencode
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import us_atlas_previews as previews
 import us_journeys as journeys
-from us_sites import checked, decode, digest, encoded, require, write_new
+from us_journey_slots import Intake
+from us_journey_timing import Schedule
+from us_sites import STATES, checked, decode, digest, encoded, require, write_new
 
 FILE = "guide.html"
 SOURCE = HERE / "US_ATLAS.md"
@@ -38,7 +41,8 @@ def _rule(*, entry="nearest", cap=1000, county=None, radius=None, day=None, remo
     return recipe
 
 
-def _view(code, measure, *, rule=None, reference=None, reach=None, ways=(), room=None):
+def _view(code, measure, *, rule=None, reference=None, reach=None, ways=(), room=None,
+          area="US", schedule=None, intake=None, replays=1):
     level = "TR" if len(code) == 11 else "BG"
     require(len(code) in (11, 12) and code.isascii() and code.isdigit()
             and (measure == "radiusExtra") == (reach is not None), "invalid example center or radius")
@@ -52,8 +56,24 @@ def _view(code, measure, *, rule=None, reference=None, reach=None, ways=(), room
                 and type(room["roads"]) is bool and (not room["roads"] or ways)
                 and isinstance(room["focus"], str) and re.fullmatch(r"(?:[A-Z]{2}|[0-9]{5})?", room["focus"]),
                 "invalid example recovery inputs")
-    return dict(v=3, roads=roads, room=room, area="US", level=level, year=2025, origin=code, measure=measure,
+    require(area == "US" or area == STATES.get(code[:2]), "center outside study state")
+    view = dict(v=3, roads=roads, room=room, area=area, level=level, year=2025, origin=code, measure=measure,
                 reach=reach, rule=_rule() if rule is None else rule, reference=reference)
+    if schedule is None:
+        require(intake is None and replays == 1, "dated trial needs a schedule")
+        return view
+    settings = dict(view["rule"])
+    settings["remove"] = tuple(settings.get("remove", ()))
+    applied = journeys.model.Rule(area=area, level=level, **settings)
+    schedule.validate(applied, bool(roads))
+    trial = intake if intake is not None else Intake()
+    trial.validate(schedule, applied, replays)
+    view["timing"] = dict(arrival=schedule.arrival, lag=schedule.lag, first_wait=schedule.first_wait,
+                          second_wait=schedule.second_wait, weekdays_only=schedule.weekdays_only,
+                          site_window=list(schedule.site_window) if schedule.site_window else None,
+                          road_window=list(schedule.road_window) if schedule.road_window else None,
+                          roads=bool(roads), intake=dict(**vars(trial), replays=replays))
+    return view
 
 
 def _cases():
@@ -100,6 +120,21 @@ def _cases():
          "Run Test recovery with 25% growth and Pennsylvania in focus.",
          _view("420912010042", "lost", rule=_rule(day="2025-01-23"),
                room=dict(growth=25, reserve=0, focus="PA", roads=False))),
+        ("how-do-the-service-dates-change-access", "Pierce County, Wisconsin", "Both waits required",
+         "Replay the calendar for January 23. Inspect the January 24 and 27 readings, then withhold unknowns.",
+         _view("550939603003", "lost", rule=_rule(day="2025-01-23"), schedule=Schedule("2025-01-23"))),
+        ("when-outages-fall-on-different-days", "Hillsborough County, Florida", "Two separate one-day losses",
+         "Compare a January 23 listing loss with a January 25 road loss. Replay the calendar after testing the road.",
+         _view("120570141192", "rerouted", area="FL", rule=_rule(removed=LEWERS), ways=(10978146,),
+               schedule=Schedule("2025-01-23", site_window=("2025-01-23", "2025-01-23"),
+                                 road_window=("2025-01-25", "2025-01-25")))),
+        ("who-can-fit-into-the-same-dates", "Seven US arrival cohorts", "Three seed replays",
+         "Select Test daily slots. Compare fixed dates with both waits, then inspect the timetable.",
+         _view("420912010042", "lost", rule=_rule(day="2025-01-21"), schedule=Schedule("2025-01-21"), replays=3)),
+        ("who-gets-the-available-room", "Pennsylvania in the national pool", "394 to 410 recover",
+         "Test daily slots with the entire US competing. Switch to the selected area and run the trial again.",
+         _view("420912010042", "covered", area="PA", rule=_rule(day="2025-01-21"),
+               schedule=Schedule("2025-01-21"), intake=Intake(national=True))),
     ]
 
 
@@ -195,7 +230,7 @@ def _verified(directory, pin):
 
 def _main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("build", "verify"))
+    parser.add_argument("command", choices=("build", "verify", "previews"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("pin", help="verified SHA-256 of index.json")
     args = parser.parse_args()
@@ -203,10 +238,18 @@ def _main():
         path = args.directory/FILE
         if args.command == "build":
             require(not path.exists() and not path.is_symlink(), "guide already present")
+        if args.command == "previews":
+            previews.destinations(args.directory)
+            before = previews.inputs(args.directory)
         rendered, report = _verified(args.directory, args.pin)
         if args.command == "build":
             write_new(path, rendered)
         require(checked(path, report["guide_sha256"]) == rendered, "guide differs from source")
+        if args.command == "previews":
+            studies = {k: _case_link(view, report["edition"]) for k, *_, view in _cases()}
+            report["previews"] = previews.create(args.directory, report["edition"], studies, before)
+    except previews.PreviewError as exc:
+        parser.error(f"preview verification failed ({exc})")
     except (ValueError, OSError, KeyError, TypeError, IndexError, ImportError, subprocess.SubprocessError) as exc:
         parser.error(f"guide verification failed ({type(exc).__name__})")
     sys.stdout.buffer.write(encoded(report))

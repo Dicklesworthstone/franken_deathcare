@@ -255,7 +255,8 @@ def _check_traces(result):
             and result["graph"] == graph.CAPTURE, "incompatible journey shapes")
 
 
-CHAPTER_SCRIPTS = ("capacity", "compare", "graph", "counties", "footprint", "view", "impact", "impact_view")
+CHAPTER_SCRIPTS = ("capacity", "compare", "graph", "counties", "footprint", "view", "impact", "impact_view",
+                   "timing", "slots", "timing_view")
 
 
 def _edition():
@@ -401,9 +402,63 @@ def _scope(cmd, *, yearly, capacity=False):
         cmd.add_argument("--focus", help="bound priority for a state or county inside the origin scope")
 
 
+def _timing_options(cmd, slots):
+    cmd.add_argument("--arrival", required=True, help="2025-MM-DD, first intake date or day to inspect")
+    cmd.add_argument("--lag", type=int, default=2, help="days from actual first stop to planned second, 0 to 14")
+    cmd.add_argument("--first-wait", type=int, default=1, help="additional days before first stop, 0 to 7")
+    cmd.add_argument("--second-wait", type=int, default=2, help="additional days after lag, 0 to 7")
+    cmd.add_argument("--weekdays-only", choices=("homes", "ends", "both"), help="close on Saturday and Sunday")
+    for kind in ("site", "road"):
+        cmd.add_argument("--"+kind+"-window", nargs=2, metavar=("BEGIN", "END"),
+                         help="inclusive 2025 dates of "+kind+" exclusions, default all dates")
+    cmd.add_argument("--withhold-unknown", action="store_true", help="require known clear weather if screened")
+    cmd.add_argument("--year", type=int, choices=demo.YEARS, default=2025, help="annual county death weights")
+    if slots:
+        cmd.add_argument("--days", type=int, default=7, help="consecutive intake dates, 1 to 14")
+        cmd.add_argument("--seed", type=int, default=1, help="unsigned 32-bit calendar seed")
+        cmd.add_argument("--growth", type=int, default=25, help="extra annual room in percent, 0 to 500")
+        cmd.add_argument("--reserve", type=int, default=0, help="additional slots per listing per day, 0 to 1000")
+        cmd.add_argument("--national", action="store_true", help="let all US cohorts compete with the chosen area")
+        cmd.add_argument("--replays", type=int, default=1, help="consecutive seeds to report, 1 to 32")
+    else:
+        cmd.add_argument("--origin", help="inspect actual appointment dates at one center in scope")
+
+
+def _appointment_inputs(args, rule):
+    """Reject bad calendar settings before reading the two large offline chapters."""
+    import us_journey_timing as timing
+    plan = timing.Schedule(args.arrival, args.lag, args.first_wait, args.second_wait,
+                           tuple(args.site_window) if args.site_window else None,
+                           tuple(args.road_window) if args.road_window else None, args.weekdays_only)
+    plan.validate(rule, bool(args.avoid_way))
+    intake = None
+    if args.command == "slots":
+        import us_journey_slots as slots
+        intake = slots.Intake(args.days, args.seed, args.growth, args.reserve, args.national)
+        intake.validate(plan, rule, args.replays)
+    return plan, intake
+
+
+def _timing(args, rule, study, detail, lookup, plan, intake):
+    import us_journey_timing as timing
+    if args.avoid_way:
+        with trace.open_graph(args.directory/trace.FILE, detail) as reader:
+            cut = ways.Closures(reader, lookup, args.avoid_way, max(rule.limits[:2]))
+            ctx = timing.prepare(study, rule, plan, closures=cut)
+    else:
+        ctx = timing.prepare(study, rule, plan)
+    if intake is not None:
+        import us_journey_slots as slots
+        return slots.analyze(ctx, intake, args.replays)
+    return timing.analyze(ctx, args.origin)
+
+
 def _rule(args):
     settings = vars(args)
-    day = weather.DATES[0] if args.command == "calendar" else args.day
+    if args.command in ("timing", "slots"):
+        day = args.arrival if args.snow_mm or args.cold_days else None
+    else:
+        day = weather.DATES[0] if args.command == "calendar" else args.day
     require(day is not None or not (args.snow_mm or args.cold_days), "weather trigger requires a date")
     kwargs = {k: v for k, v in settings.items() if k in model.Rule.__dataclass_fields__}
     kwargs.update(remove=tuple(args.remove or ()), day=day, element="SNWD" if args.snow_mm else "TMAX",
@@ -427,16 +482,20 @@ def _main():
                        ("impact", "exclude mapped ways across the full origin scope and test listing losses"),
                        ("trace", "inspect one qualifying pair and test road losses on the same two listings"),
                        ("capacity", "bound recovery under hypothetical growth limits at both stops"),
+                       ("timing", "compare appointment dates and waiting allowances across 2025"),
+                       ("slots", "test overlapping synthetic arrivals against daily room at both stops"),
                        ("calendar", "replay the same disruption screen on every day of 2025")):
         cmd = commands.add_parser(name, help=text)
         cmd.add_argument("directory", type=Path)
         cmd.add_argument("pin", help="SHA-256 of index.json from the field guide")
         if name != "verify":
-            _scope(cmd, yearly=name == "calendar", capacity=name == "capacity")
+            _scope(cmd, yearly=name in ("calendar", "timing", "slots"), capacity=name == "capacity")
+        if name in ("timing", "slots"):
+            _timing_options(cmd, name == "slots")
         if name == "compare":
             cmd.add_argument("--reference", default="{}", metavar="JSON",
                              help="changes to default reference rule. Shares current area and level")
-        if name in ("impact", "capacity"):
+        if name in ("impact", "capacity", "timing", "slots"):
             cmd.add_argument("--avoid-way", action="append", type=int, required=name == "impact",
                              help="exclude this complete mapped OSM way on both legs, repeat for a joint loss")
         if name == "trace":
@@ -459,6 +518,11 @@ def _main():
                            evidence(args.network, "journey-network-261219", trace.CAPTURE))
         else:
             rule = _rule(args) if args.command != "verify" else None
+            if args.command in ("timing", "slots"):
+                try:
+                    appointments = _appointment_inputs(args, rule)
+                except ValueError as exc:
+                    parser.error(str(exc))
             if args.command == "compare":
                 import us_journey_compare
                 reference = us_journey_compare.reference_rule(rule, args.reference)
@@ -473,6 +537,8 @@ def _main():
                 study = _study(payload, tables, rule)
                 if args.command == "analyze":
                     result = model.analyze(study, rule, args.origin)
+                elif args.command in ("timing", "slots"):
+                    result = _timing(args, rule, study, detail, lookup, *appointments)
                 elif args.command == "county-loss":
                     import us_journey_counties
                     result = us_journey_counties.analyze(study, rule, args.origin)

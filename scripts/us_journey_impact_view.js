@@ -26,6 +26,7 @@ const roadTest=(()=>{
   }
   function clear(carry=null){
     token++;lock(false);
+    timingView.clear();
     if($("allocationRoads").value==="closed")clearAllocation();
     if(!carry)$("allocationRoads").value="open";
     $("allocationChoice").hidden=$("allocationRoads").value==="open";
@@ -102,6 +103,7 @@ const roadTest=(()=>{
       const next=await roadImpact.analyze(w,graph,ids,active,text=>{active();status(text)});
       active();result=next;
       render(selected);saved=preferred=null;
+      timingView.describe();
       status("Checked "+fmt(w.rows.length)+" centers. Every road block used passed verification.");
       $("impactPanel").dataset.run=String(1+Number($("impactPanel").dataset.run||0));
       if(definition&&selected!==current.row.p[0])savedView.clear();

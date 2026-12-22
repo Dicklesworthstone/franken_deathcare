@@ -1,8 +1,8 @@
 # US deathcare atlas field guide
-[Open and verify](#open-the-current-edition) · [Sites](#ways-to-investigate) · [Counties](#reading-the-county-histories) · [Listings](#compare-named-services) · [Winter](#winter-lab) · [Workforce](#workforce-and-payroll) · [Straight-line paths](#service-paths) · [Road access](#road-access) · [Service journeys](#service-journeys) · [Evidence](#evidence-and-rebuild)
+[Open and verify](#open-the-current-edition) · [Sites](#ways-to-investigate) · [Counties](#reading-the-county-histories) · [Listings](#compare-named-services) · [Winter](#winter-lab) · [Workforce](#workforce-and-payroll) · [Straight-line paths](#service-paths) · [Road access](#road-access) · [Service journeys](#service-journeys) · [Dates](#how-do-the-service-dates-change-access) · [Daily slots](#who-can-fit-into-the-same-dates) · [Evidence](#evidence-and-rebuild)
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **CURRENT · dd02b4912ea2e1f4f9f8** and open [**Service journeys**](#service-journeys) for two-leg road trips and disruption tests. Select **Field guide** from either page for a searchable copy of this document with 13 worked examples. You can also open `guide.html` beside `index.html`. After an update open a fresh tab from `CURRENT`. Only this folder selects the national atlas. All three pages work offline without a server, account or installation. For an inspection or a population road test, choose `roads.fdc` from this same folder.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **CURRENT · 958329b86e9e6a7ba690** and open [**Service journeys**](#service-journeys) for two-leg road trips and disruption tests. Select **Field guide** from either page for a searchable copy of this document with 17 worked examples. You can also open `guide.html` beside `index.html`. After an update open a fresh tab from `CURRENT`. Only this folder selects the national atlas. All three pages work offline without a server, account or installation. For an inspection or a population road test, choose `roads.fdc` from this same folder.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -15,12 +15,12 @@ Run from the repository root. This index identifies the Service journeys edition
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=7e1d1a5031e1c334f89ff15b9f84f28199d892f58d8c40fbdd9a2a54644fe5d3
+index=3645926a04acfdb0df72957caee1bb1f16f055f4f2fc4253cb76d11f3074e83b
 printf '%s  %s\n' "$index" "$current/index.json" | shasum -a 256 -c - &&
   (cd "$current" && jq -er '.provenance.journeys as $j | "\(.html_sha256)  index.html", "\($j.html_sha256)  journeys.html", "\($j.road_file_sha256)  roads.fdc"' index.json | shasum -a 256 -c -)
 ```
 
-Seven previews sit beside the atlas and the [offline guide](#the-offline-field-guide). `journey.png` shows the Florida example, `closure.png` the replacement after a road exclusion, `impact.png` the Florida population test and `radius.png` the Colorado backup test. `preview.png` shows the national road map, `trip.png` traces the Socorro detour and `loss.png` shows the Dallas cemetery loss. Superseded atlas pages, previews and replays stay under `run-20261220082150/Archive/L-ODBL/`. Old links to `field-atlas`, `national-atlas` or district builds are obsolete. Government archives stay separate. The public cemetery explorer in `us-sites-20261220T080511Z/` belongs to its checksummed source capture. Keep it there alongside its records. Like the credential, licensing and historical VA readers, it answers narrower source questions.
+Nine previews sit beside the atlas and the [offline guide](#the-offline-field-guide). `calendar.png` shows the January appointment comparison and `slots.png` shows overlapping arrival cohorts. `journey.png` shows the Florida example, `closure.png` the replacement after a road exclusion, `impact.png` the Florida population test and `radius.png` the Colorado backup test. `preview.png` shows the national road map, `trip.png` traces the Socorro detour and `loss.png` shows the Dallas cemetery loss. Superseded atlas pages, previews and replays stay under `run-20261220082150/Archive/L-ODBL/`. Old links to `field-atlas`, `national-atlas` or district builds are obsolete. Government archives stay separate. The public cemetery explorer in `us-sites-20261220T080511Z/` belongs to its checksummed source capture. Keep it there alongside its records. Like the credential, licensing and historical VA readers, it answers narrower source questions.
 
 ## Ways to investigate
 
@@ -1036,11 +1036,136 @@ For the Florida road alone, 4,915 have no route in range and 6,043 more cannot f
 
 The threshold is the smallest whole percentage from 0 through 500 that accommodates **all geographically reachable displaced residents** under the selected reserve. Larger allowances cannot invalidate an existing allocation. The solver therefore searches between the last insufficient and the first sufficient increase, verifies the boundary and reports any shortfall there. Zero can mean nobody was displaced. A null threshold means even 500% left a shortage. This exercise cannot estimate staff availability, vehicle schedules, cremator throughput or open appointments.
 
+### How do the service dates change access?
+
+Open **What if the stops happen on different days?** in Service journeys. Choose **Try the January cold spell** to load the national default and the Wisconsin example. This example resets the main controls. For your own test, make changes on the map, select **Apply**, then set the dates and select **Replay the calendar**. The chart has its own arrival date. The main map keeps its single-day comparison.
+
+The experiment starts from the **214,009,524 residents** with an intact geographic option. It compares three questions for each center on each complete arrival date.
+
+1. **Same day.** Can both stops be used on arrival?
+2. **Scheduled.** Can the first be used on arrival and the second exactly two calendar days later?
+3. **Flexible.** Can the first move back by up to one day and the second by up to two more days? The two-day gap starts when the first stop actually takes place.
+
+The gap can be 0–14 days and each wait 0–7 days. A wait allowance includes zero. For arrival `t`, the first date `d` runs from `t` through `t + first_wait`. The second date `e` runs from `d + lag` through `d + lag + second_wait`. The last possible second date must be in 2025. The defaults admit January 1 through December 26, or 360 complete arrival dates. The last five dates still count as potential **service** dates. Zero gap and zero waits reproduce the 365-day single-date comparison. There is no wrap into another weather year.
+
+For every candidate, the same funeral listing has to connect the two legs. The first road trip and first listing must work on `d`. The onward road trip and second listing must work on `e`. Both leg limits and the actual combined cost still apply, even when only one leg takes a detour. A first listing open on Tuesday cannot borrow a different listing’s onward options. **Weekdays only** removes Saturdays and Sundays at the selected stages without moving the calendar forward automatically. Holidays, hours, staffing, transit time and real appointments are unknown.
+
+#### January 23 at three different schedules
+
+Use the default three-day cold trigger at both stages and keep unmeasured readings. On January 23, centers representing **88,436,462** residents lose every same-day option. Moving just the second stop to January 25 reopens an option for 10,772,903 and removes the last option for another 138,259. The scheduled loss is **77,801,818**. Both changes matter.
+
+| Outcome among residents with no scheduled pair | Residents |
+|---|---:|
+| Only a first wait suffices on its own | 31,485,335 |
+| Only a second wait suffices on its own | 478,945 |
+| Either wait would suffice by itself | 1,225,815 |
+| The solution needs both waits | 19,601 |
+| No option even after both waits | 44,592,122 |
+
+Each row counts a resident once. The first four recover 33,209,696 in total. Of those, 33,106,400 can finish one day late and 103,296 first regain an option two days late. The 136,207,706 who already had a scheduled pair can finish on time. A geographic option here says nothing about how many could use it on the same day.
+
+Choose **Both waits required** to inspect block group `550939603003` in Pierce County, Wisconsin, population 3,236. Neither the January 23 same-day test nor the January 23 and 25 schedule works there. The first feasible finish uses January 24 and 27. The three daily highs at River Falls through January 23 are −21.7, −11.7 and −2.2 °C. January 24 is missing. Keeping that unknown admits the first stop. Withholding unknowns removes the entire flexible solution. Open **Check all 6 date combinations** to see pair counts, preferred listings and distance for each combination. The earliest finish wins, then the earlier first date, then the applied journey priority.
+
+Across the US, withholding unknowns increases January 23 remaining loss from **44,592,122** to **51,687,267**. The difference of 7,095,145 measures sensitivity to unobserved weather. A known warm day rules out a cold spell even inside a partial window. The two policies bound this trigger screen only. The observations cannot tell us whether a business actually closed.
+
+#### Which date looks worst?
+
+The peak changes with the question. In the same replay the largest same-day loss is January 23. The largest scheduled loss is **89,661,529 on January 21**. Waiting moves the largest remaining loss to **49,920,885 on January 7**. Select the two peak buttons, click the chart or move the slider with the arrow keys. The teal and rust portions together give the scheduled loss. The line gives the same-day count.
+
+Across the 360 arrival dates, 73,530,352 residents have at least one date without any option after waiting. Counting repeated days gives 1,400,502,181 same-day resident-days lost, 1,779,540,777 scheduled and 1,094,878,789 after waits. An annual count of resident-days can exceed the population. The gap can help on one date and hurt over the year.
+
+**County comparisons, annual exposure and missing readings** ranks the first 100 matching reporting counties by remaining loss on the selected date. Search by name, state or FIPS. The CLI includes every county in scope. To estimate annual exposure, spread a reporting county’s annual all-cause death estimate uniformly over the included arrival dates. Within the county, first weight centers by population. Then allow the whole annual estimate to lie at the least or most exposed center, including centers already outside intact reach. This bounds the location assumption with a fixed center distribution over time. The 2025 proportional estimate after waits is 28,431.346, with bounds 410.808 to 53,855.486. These are annual weights applied to a hypothetical loss screen. The separate daily trial below uses integer arrivals.
+
+#### When outages fall on different days
+
+Choose **Florida · two losses** in the road experiment, select Florida as the origin state and apply. Use `roads.fdc` from this edition and **Test roads** for way `10978146`. In the calendar choose **Use road test**, with the Lewers listing loss limited to January 23 and the road exclusion limited to January 25. Enter the same day in both fields of each date range. Leave weather off. The guide link supplies the settings and still requires a local road test.
+
+For January 23 arrivals, no Florida resident with an intact pair loses all same-day options. With the two-day gap, **75,143** lose all options on the planned dates. One loss affects the first appointment and the other affects the trip on the second date. They never have to occur on the same date. At `120570141192` the same-day test has three pairs, the scheduled test has zero, and the earliest alternative finishes January 26. Either waiting allowance alone restores a path for all 75,143. Compare this with the [simultaneous closure](#four-comparisons-for-one-closure).
+
+A listing window applies to the combined individual, county and circle suspensions. The stage control applies to county, circle and weather losses. Individual removals always affect their own listings. A road window applies to all ways from the verified road test. Both windows are inclusive and default to all dates. The station tests and weekday rule continue outside those ranges. The map’s single-date screen and the undated road and room experiments keep their original assumptions.
+
+### Who can fit into the same dates?
+
+In **Synthetic arrivals · daily room**, set arrival to January 21, intake to seven days, annual growth to 25%, extra slots to zero and starting seed to 1. Use the national three-day cold experiment described above. Select **Test daily slots**. The cohort includes January 21 through January 27. The last possible service date is February 1.
+
+Each arrival is one **synthetic unit**. The 2025 county estimates sum to 3,101,603. Under the selected geography 1,830,270 of the annual synthetic units have an intact pair. The seven intake days contain 59,339 arrivals, 35,036 with intact bookings. Of these, 25,502 keep their appointments and 9,534 must find another pair or go unserved by this model. The remaining 24,303 arrivals started outside intact coverage and never enter the recovery calculation.
+
+| Extra wait allowed | With a geographic path | No path | No path with room | Lost to competition | Recovered | Still displaced |
+|---|---:|---:|---:|---:|---:|---:|
+| Neither | 2,047 | 7,487 | 713 | 742 | 592 | 8,942 |
+| First only | 4,959 | 4,575 | 1,297 | 2,406 | 1,256 | 8,278 |
+| Second only | 3,564 | 5,970 | 756 | 822 | 1,986 | 7,548 |
+| Both | 5,905 | 3,629 | 1,131 | 2,111 | 2,663 | 6,871 |
+
+All four rows use exactly the same arrivals, disruptions and original bookings. A first wait restores more geographic options than a second wait here, yet a second wait fits more arrivals into the available slots. **Both** adds 2,071 recoveries over fixed dates. The 1,131 in the fourth column have no journey with positive room at both stops before any replacement work is booked. Among the 4,774 that do, shared slots leave a further 2,111 without room. The model maximizes completed journeys. It does not assign priority to particular arrivals or minimize waits or miles.
+
+Read **Which arrivals use each service day?** across a row to see how an arrival date spreads across service dates. Read down a column to find dates shared by several cohorts. Switch between first and second stops and between the four allowances. The detailed timetable gives both dates and the delay for each group of recovered arrivals. Every count belongs to one feasible maximum. Other maxima may have different peaks and timetables.
+
+#### Where the slots come from
+
+The trial uses the selected annual county death estimates across all causes and dispositions. It does not estimate a cremation rate, actual funeral business or demand observed at a listing.
+
+- **Arrivals.** Within each reporting county, apportion its annual estimate to centers by population in stored order. Round cumulative quotas with one seeded offset. Each center is within one unit of its proportional share and each county balances exactly. The Connecticut crosswalk uses reporting areas. A seeded counter then places each whole unit on one of 365 dates. The same county, year and seed have the same daily totals across center scales, areas, travel screens and disruptions.
+- **Existing work.** Assign each covered unit to its intact preferred pair on arrival and after the planned gap. Use the full-year intact assignments as the annual base at each stage. Keep all bookings outside the competing area and intake dates reserved. Within the pool keep every pair still feasible on both dates, including pairs that only take a detour. A disrupted booking releases its two original slots together. Released room at an ineligible listing or on a closed date cannot be used.
+- **Growth.** At each listing, round its annual base times the requested growth percentage down to whole units. Start on a listing-specific date and advance by 64 days modulo 365 for every extra slot. This traverses every date before repeating. A larger percentage preserves every slot already added on every date. The annual base only sizes this synthetic allowance. The year-end limit on intake still applies.
+- **Daily reserve.** Add the fixed extra to every eligible listing on every service date, including listings with no original assignments. The three possible sources of room are a released booking, annual growth and the daily reserve. Unused slots expire. Setting the daily extra to one in the national trial raises recovery from 2,663 to **5,474** with the same arrivals and geographic options.
+
+The allocation connects arrivals to eligible first listings on specific dates, splits each first listing and date into an inlet and outlet with finite room, then connects to eligible second listings on specific dates. A single second-stage limit serves all incoming assignments on that date. Two cohorts that can use the same first date may compete even if they arrived on different dates. A listing eligible at both stages has distinct stage allowances. The inputs contain no evidence about staff or equipment shared across stages, duplicate listings or physical properties.
+
+**Why require a nonbinding combined limit?** After two arrivals enter the same first listing on the same date, they must be able to use the same onward choices. A tighter joint mileage limit can make one second leg legal for just one arrival. The daily trial refuses that setting. The calendar can still answer it because it keeps the distance left after each first leg. A trial above five million network links also stops explicitly. Shorten the intake or narrow the trip screen.
+
+#### Who gets the available room?
+
+Set the state to Pennsylvania and apply. Select **Entire US** under **Competing origins**. Pennsylvania has 2,600 synthetic arrivals, 1,925 intact bookings and 1,145 displaced. Of those displaced, 803 have a geographic option with both waits. The national maximum stays at 2,663. Among all allocations attaining that maximum, **394 to 410** displaced Pennsylvania arrivals can recover. The timetable shows one allocation within the range. Use **Recovered in** to inspect only the state’s share.
+
+Switch to **Selected area** and run the trial again. **409** recover in Pennsylvania. This second experiment holds the rest of the country’s bookings in place, so other states neither release broken bookings nor compete for replacements. A local maximum can lie below the high end of the national range because the available room changes with the pool.
+
+For each maximum, the solver checks integer flow conservation and finds a cut of equal size. Every completed assignment must use at least one constrained resource crossing that cut. In the national trial, **1,301 arrivals + 1,269 first slots + 93 second slots = 2,663**. This proves the upper bound for this model. It does not uniquely identify what to expand. To obtain the area extremes, maximize recovery for the area alone and for the remainder alone on the same released-slot network. Either solution can be extended to a total maximum by augmenting paths without canceling its source flow. The area maximum gives the upper bound. Subtracting the remainder maximum from the total gives the lower bound. The independent test also fixes the national total and optimizes the area count directly in both directions.
+
+#### How sensitive is the result to the seed?
+
+Choose three consecutive seeds starting at 1. The first produces the detailed trial. Every row repeats the entire experiment, including population rounding, daily draws, retained work and released slots.
+
+| Seed | US arrivals | Intact | Displaced | Recovered on schedule | Recovered with both waits |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 59,339 | 35,036 | 9,534 | 592 | 2,663 |
+| 2 | 59,538 | 34,990 | 9,630 | 569 | 2,613 |
+| 3 | 59,716 | 35,388 | 9,649 | 578 | 2,666 |
+
+The seeds are reproducible sensitivity checks. They provide no confidence interval or forecast. The intake can run 1–14 days. Growth ranges from 0% to 500% and daily extras from 0 to 1,000. Use 1–32 consecutive seeds within the unsigned 32-bit range. No service assignment uses an incomplete year-end window.
+
+#### Reproduce the dated experiments
+
+Use the verified `current` and `index` from the [opening check](#verify-before-using). The calendar uses the selected arrival for the detailed witness and tests every complete arrival date. The slot command uses that date as the first intake day. Add `--withhold-unknown` to a weather test to require measured clear conditions.
+
+```sh
+journey=scripts/us_journeys.py
+python3 -IB "$journey" timing "$current" "$index" --arrival 2025-01-23 \
+  --cold-days 3 --origin 550939603003 |
+  jq '{period,totals,selected,peak,grid:.origin.grid,earliest:.origin.earliest}'
+python3 -IB "$journey" timing "$current" "$index" --area FL --arrival 2025-01-23 \
+  --origin 120570141192 --remove ov:8d48a802-d74a-4c2e-a385-9c8ad40c93a2 \
+  --site-window 2025-01-23 2025-01-23 --avoid-way 10978146 \
+  --road-window 2025-01-25 2025-01-25 |
+  jq '{selected,grid:.origin.grid,original:.origin.incumbent}'
+python3 -IB "$journey" slots "$current" "$index" --arrival 2025-01-21 \
+  --cold-days 3 --lag 2 --first-wait 1 --second-wait 2 \
+  --days 7 --growth 25 --reserve 0 --seed 1 --replays 3 |
+  jq '{totals,replays,both:.scenarios.both}'
+python3 -IB "$journey" slots "$current" "$index" --area PA --national \
+  --arrival 2025-01-21 --cold-days 3 |
+  jq '{totals,range:.scenarios.both.area,cut:.scenarios.both.cut}'
+```
+
+For the local comparison omit `--national`. Try `--weekdays-only ends` to bar Saturday and Sunday appointments at the second stop. Use `--snow-mm 150` instead of `--cold-days 3` for a snow-depth test. Both commands accept the map’s inventory, area, scale, approach, priority, stage, individual, county, circle and road settings. `--year` selects the annual weights. It never changes the 2025 weather record.
+
 ### Save and reopen a scenario
 
 **Save view** gives a local link for the applied controls, reference rule, selected GEOID and map measure. Open the link and bookmark it or copy it into a private research note with the edition. The link can contain manual listing removals, a fixed outage, the chosen map radius and the way IDs and inspected center from a completed population road test. Use **Save settings** in the recovery panel to include growth, extra room, the focus area and the choice between original roads and tested exclusions. The other save buttons include those settings too when the panel is open or the inputs differ from their defaults. Its path refers to this drive and requires the matching edition. Keep it private. Reopen the link to return to the saved inputs. Changing an applied view clears its saved marker. Nothing writes a duplicate atlas or stores a scenario on a server.
 
 For a saved road test, reselect `roads.fdc` and press **Test roads**. A study that uses the exclusions for recovery will wait for this check. Click **Test recovery** to compute a new allocation with the restored settings. The link omits file access, results, untested edits inside the road inspector, open dialogs, scroll and zoom positions and annual charts. The reader rejects an incompatible edition, unknown fields, invalid removals and centers outside the requested scope. If a saved view fails, open the verified `CURRENT/index.html` and re-evaluate the assumptions against the current evidence. Never strip the edition check from a link.
+
+The date and slot panels have their own **Save view** controls. Editing or running the dated experiment also includes its settings in the main save action. Use **Reset dates & slots** to remove them from the next link. To reproduce a saved result choose **Replay the calendar** or **Test daily slots**. If the saved inputs specify a road test, reconnect the file and rerun the road test first. The reader refuses to substitute original roads for an unverified exclusion.
 
 ### Reproduce a service journey
 
@@ -1209,13 +1334,13 @@ The distance engine needs only the base layers of its atlas input. For a reconst
 
 ### Verify the journey evidence
 
-The [opening check](#verify-before-using) verifies the index first, then reads the three file digests from that verified index. Look for four successful checks. These four files contain the data and both research chapters for edition `dd02b4912ea2e1f4f9f8`.
+The [opening check](#verify-before-using) verifies the index first, then reads the three file digests from that verified index. Look for four successful checks. These four files contain the data and both research chapters for edition `958329b86e9e6a7ba690`.
 
 | File | Bytes | SHA-256 |
 |---|---:|---|
-| `index.json` | 46,833 | `7e1d1a5031e1c334f89ff15b9f84f28199d892f58d8c40fbdd9a2a54644fe5d3` |
-| `index.html` | 245,408,960 | `a70408abac1e05559fe659be21cc48f3857d081733b7257b790e38f59f8168b7` |
-| `journeys.html` | 217,312,851 | `2605792e61c1c7236dadd9bcf0c0cbb03c3f7485d5899767639ddde32724db34` |
+| `index.json` | 46,833 | `3645926a04acfdb0df72957caee1bb1f16f055f4f2fc4253cb76d11f3074e83b` |
+| `index.html` | 245,408,960 | `1eb058f554f8261551281f5dbab6c4c46252bea6431d03389e00270b0efe3281` |
+| `journeys.html` | 217,381,454 | `a40abc4c2d40e856506601e309dc18ae381ed8956b68de2fb19cb475d0f0c9c5` |
 | `roads.fdc` | 2,789,154,611 | `e6f1ac6d80d2dce3679e9f491ce340f3cdc31b3ea1fc9ac6caeaf5db33e99821` |
 
 Start with the four verified files under `CURRENT` and the variables in [Verify the road evidence](#verify-the-road-evidence). The journey tables, street graph and example geometry are reproducible inputs to the same two-page edition. The map, layer order, eligibility masks, dimensions and checksums are part of its identity. Treat every join by observation ID as specific to this capture.
@@ -1234,6 +1359,9 @@ python3 -IB -Werror scripts/test_us_journey_routes.py --dc "$graph" "$graph_pin"
 python3 -IB -Werror scripts/test_us_journey_routes.py --closures "$graph" "$graph_pin" "$current" "$index"
 python3 -IB -Werror scripts/test_us_journey_trace.py --graph "$network" "$network_pin" "$current" "$index"
 python3 -IB -Werror scripts/test_us_journey_capacity.py --flow
+python3 -IB -Werror scripts/test_us_journey_timing.py
+python3 -IB -Werror scripts/test_us_journey_slots.py --flow
+python3 -IB -Werror scripts/test_us_journey_timing_national.py --verify "$current" "$index" --chrome
 python3 -IB -Werror scripts/test_us_journey_counties.py --national "$current" "$index"
 python3 -IB -Werror scripts/test_us_journey_footprint.py --national "$current" "$index"
 python3 -IB -Werror scripts/test_us_journey_ways.py --national "$current" "$index"
@@ -1300,22 +1428,36 @@ The audits substitute these independent rows and enumerate the original 31,195,4
 
 [The radius audit](test_us_journey_footprint.py) independently enumerates every eligible pair from raw table rows under the defaults. It computes separations with the great-circle cross product and dot product, then compares all seven radii, both anchor roles, their union and intersection, additional exposure, the 3,144 county tables and the example selections. The small tests compare explicit removals at the failure radius and one metre short, across all 64 two-by-three networks under both priorities and three budgets. The [offline browser tests](test_us_journey_browser.py) use the installed Chrome engine with networking disabled. They check county and radius tables against CLI output, inspect way loss and reassignment, restore saved inputs and reject stale or malformed links.
 
-The logged tests write `us-journey-routes.jsonl`, `us-journey-dc.jsonl`, `us-journey-closures.jsonl`, `us-journey-geometry.jsonl`, `us-journey-capacity.jsonl`, `us-journey-counties.jsonl`, `us-journey-footprint.jsonl`, `us-journey-ways.jsonl`, `us-journey-impact.jsonl`, `us-journey-borders.jsonl` and `us-journeys-verify.jsonl` under `target/test-logs/`. Check each final summary, the failed steps, and the index digest for the installed-page run. The CLI and offline browser use separate implementations of selection, comparison, reassignment, county and circular loss, population road loss, allocation and on-demand road search over the same evidence. The browser checks include full changed-center, movement and listing-dependence comparisons, case-by-case route proofs and the first sufficient growth under the same road exclusions.
+The logged tests write `us-journey-routes.jsonl`, `us-journey-dc.jsonl`, `us-journey-closures.jsonl`, `us-journey-geometry.jsonl`, `us-journey-capacity.jsonl`, `us-journey-counties.jsonl`, `us-journey-footprint.jsonl`, `us-journey-ways.jsonl`, `us-journey-impact.jsonl`, `us-journey-borders.jsonl`, `us-journey-slots.jsonl`, `us-journey-timing.jsonl` and `us-journeys-verify.jsonl` under `target/test-logs/`. Check each final summary, the failed steps, and the index digest for the installed-page run. The CLI and offline browser use separate implementations of selection, comparison, reassignment, county and circular loss, population road loss, allocation and on-demand road search over the same evidence. The browser checks include full changed-center, movement and listing-dependence comparisons, case-by-case route proofs and the first sufficient growth under the same road exclusions.
+
+#### Check the appointment dates and daily room
+
+The [calendar tests](test_us_journey_timing.py) enumerate individual pairs and actual service dates in small networks with alternative routes. They cover binding joint costs, circle expiry, weekday exclusions, incomplete measurements, cross-county weights and year-end cutoffs. The [daily slot tests](test_us_journey_slots.py) exhaustively assign individual arrivals or leave them out. They check both regional extrema and each service date. The annual growth check visits every percentage from 0 through 500 and verifies that no existing day loses a slot.
+
+The [national check](test_us_journey_timing_national.py) reads both ordered trip matrices and the station series separately. For the three-day cold experiment it takes unions over qualifying neighbors for each service gap, then checks 14 population counts and four earliest-finish counts per date. It also compares all 365 dates in the zero-wait, zero-gap experiment with the existing calendar. A separate allocation calculation uses cumulative county quotas, explicit slot placement and one variable per admissible arrival and pair of dated listings with room. It separates independent sets of constraints and checks the dual bound against **every** eligible column. It also fixes the optimum and solves directly for the minimum and maximum Pennsylvania allocation.
+
+The [offline browser checks](test_us_journey_timing_browser.py) compare all dates and reporting counties with the CLI, including evidence at the chosen centers. They check the four optima and cuts, then reconcile each solver’s own timetable. They also exercise temporary site and road windows, the alternate road entry, tracts, local restrictions, incomplete measurements, canceled work, invalid bookmarks, restored inputs and narrow screens. The JavaScript solver and SciPy can return different feasible timetables with the same maximum. A matching upper bound, valid dated choices and conservation at both stops are required in each.
 
 ### The offline field guide
 
 Inside `L-ODBL/CURRENT`, open `guide.html` for a searchable rendering of [this document](#open-the-current-edition). It works offline. Select a study in the menu to jump to the explanation. **Open study** opens Service journeys in a new tab with the corresponding inputs. The guide carries the same edition ID in all its atlas links. Look for **CURRENT** at the top. A guide in an archive or copied elsewhere says **Research replay**. A tab left open across an update may still show the earlier page. Reopen from the fixed folder and compare the edition with the index.
 
-The 13 studies restore their own original settings, including the relevant comparison rule, approach or listing suspension. Four also carry road exclusions. For those, grant access to the matching `roads.fdc` and select **Test roads**. The link includes no permission to read files. The Florida road loss and cold spell recovery studies also set the allowances and focus area. Run **Test recovery** to calculate the results. Search the guide by GEOID, place, rule or command. On a small screen choose **Find**. Select a result to jump to its paragraph. Press Escape to clear the search. External source citations need a connection. References to `scripts/` identify the implementation in this repository.
+The 17 studies restore their own original settings, including the relevant comparison rule, approach or listing suspension. Five also carry road exclusions. For those, grant access to the matching `roads.fdc` and select **Test roads**. The link includes no permission to read files. The Florida road loss and cold spell recovery studies also set the allowances and focus area. Run **Test recovery** to calculate the results. Four studies open the dated experiment. Use **Replay the calendar** for the Wisconsin and Florida examples and **Test daily slots** for the two intake examples. Search the guide by GEOID, place, rule or command. On a small screen choose **Find**. Select a result to jump to its paragraph. Press Escape to clear the search. External source citations need a connection. References to `scripts/` identify the implementation in this repository.
 
-[The guide builder](us_atlas_guide.py) first verifies both chapters, the measured data and all road blocks. It checks that the source names this edition and gives the exact sizes and digests of the four atlas files. It renders the Markdown with Pandoc 3.9.0.2 into one self-contained page. Edit only `scripts/US_ATLAS.md` for changes to the text. In the same environment as the atlas, verify the page by regenerating it in memory and comparing every byte. The guide and seven PNG previews are companions to the four atlas files.
+[The guide builder](us_atlas_guide.py) first verifies both chapters, the measured data and all road blocks. It checks that the source names this edition and gives the exact sizes and digests of the four atlas files. It renders the Markdown with Pandoc 3.9.0.2 into one self-contained page. Edit only `scripts/US_ATLAS.md` for changes to the text. In the same environment as the atlas, verify the page by regenerating it in memory and comparing every byte. The guide and nine PNG previews are companions to the four atlas files.
 
 ```sh
 python3 -IB -Werror scripts/us_atlas_guide.py verify "$current" "$index"
 python3 -IB -Werror scripts/test_us_atlas_guide.py --verify "$current" "$index" --chrome
 ```
 
-The [guide tests](test_us_atlas_guide.py) check the source and index bindings, navigation, search, narrow layouts, actual chapter links and every saved example with networking disabled. Check `target/test-logs/us-atlas-guide.jsonl` for the terminal result. For a fresh, verified replay, use `us_atlas_guide.py build` once on the new external directory. An existing guide is never overwritten. A new edition needs its own verified index, updated field guide, rendered reader and previews before replacing `CURRENT`.
+The [guide tests](test_us_atlas_guide.py) check the source and index bindings, navigation, search, narrow layouts, actual chapter links and every saved example with networking disabled. Check `target/test-logs/us-atlas-guide.jsonl` for the terminal result. For a fresh, verified replay, use `us_atlas_guide.py build` once on the new external directory. An existing guide is never overwritten. A new edition needs its own verified index, updated field guide, rendered reader and previews. Rehearse all nine views on the replay first. After promotion, capture them once in the fixed folder so the screenshots show the current location.
+
+The [preview command](us_atlas_previews.py) verifies the edition and reader, then drives Chrome offline through the regular controls. It checks the example results and the dimensions of the images. It refuses to overwrite any of them. The receipt includes sizes and SHA-256 digests. Browser versions, fonts and the location label can affect the pixels. On a fresh replay, use either the command below or the guide test with `--chrome --previews`. Rerun the guide test without `--previews` to leave existing images in place.
+
+```sh
+python3 -IB -Werror scripts/us_atlas_guide.py previews "$replay" "$index"
+```
 
 ### Recompute the journey inputs
 
@@ -1363,7 +1505,9 @@ printf '%s  %s\n' "$index" "$build/index.json" | shasum -a 256 -c - || exit 1
 python3 -IB -Werror scripts/us_atlas_guide.py build "$build" "$index"
 python3 -IB -Werror scripts/us_atlas_guide.py build "$replay" "$index"
 cmp "$build/guide.html" "$replay/guide.html" || exit 1
-python3 -IB -Werror scripts/test_us_atlas_guide.py --verify "$build" "$index" --chrome
+python3 -IB -Werror scripts/test_us_atlas_guide.py --verify "$replay" "$index" --chrome --previews
+python3 -IB -Werror scripts/test_us_journey_slots.py --flow
+python3 -IB -Werror scripts/test_us_journey_timing_national.py --verify "$build" "$index" --chrome
 python3 -IB -Werror -m unittest discover -s scripts -p 'test_us_*.py'
 ```
 
@@ -1384,4 +1528,4 @@ Use [us_journeys.py build](us_journeys.py) for the complete atlas. It reads `roa
 
 Check the replay receipt and logged Chrome steps in `target/test-logs/us-journeys.jsonl`. The replay checks source projections, group and individual distances at both scales, county controls, loss scenarios, all eight earlier browser layers offline and both chapters together. It verifies workforce disclosure, monthly values, year changes, county filters and navigation from a named facility. An independent calculation compares every New York origin with all eligible cremation listings in a five-day cold scenario. It checks block groups with state crossings and tracts without them. The service path checks compare the browser with CLI partitions for all six second-service inventories, test tied providers and compare Albany block groups with a separate enumeration of every qualifying pair. The road checks cover nine destination inventories, both entry rules, alternate approaches, intact and missing listings and comparisons of first and backup choices. Discovery runs the portable cases only.
 
-Gzip and numeric library differences may change bytes across environments. Investigate a changed digest. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update the edition, index and all file digests here. Check that `CURRENT` is the only atlas folder beside the top-level ODbL entry and that it contains just the four atlas files, the offline guide and seven previews above. Older builds and screenshots belong in the separate archive. Never select an edition by modification time.
+Gzip and numeric library differences may change bytes across environments. Investigate a changed digest. Keep replays with the run archive after verification. For an update, preserve the previous current folder under a unique archive name on the same disk, promote only the verified new folder to the fixed path and update the edition, index and all file digests here. Check that `CURRENT` is the only atlas folder beside the top-level ODbL entry and that it contains just the four atlas files, the offline guide and nine previews above. Older builds and screenshots belong in the separate archive. Never select an edition by modification time.

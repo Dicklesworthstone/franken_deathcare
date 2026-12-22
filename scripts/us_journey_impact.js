@@ -448,5 +448,5 @@ const roadImpact=(()=>{
       &&exact(best[0]?.p??null,v.combined.p)&&(pairs.length===1)===v.combined.single,"Closure witness differs");
     return {best,cut,pairs:pairs.map(([h,j])=>[h,costs.get(h),j,graph.get(h).get(j)])};
   }
-  return {init,analyze,witness,cases,entries};
+  return {init,analyze,witness,cases,entries,transfersAt};
 })();

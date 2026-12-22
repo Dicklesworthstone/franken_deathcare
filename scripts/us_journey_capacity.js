@@ -10,6 +10,7 @@ const recovery=(()=>{
       check(Number.isInteger(m)&&m>=0&&m<2**31&&used<to.length,"Capacity outside graph bounds");
       to[used]=b;cap[used]=m;next[used]=adj[a];adj[a]=used++;
       to[used]=a;next[used]=adj[b];adj[b]=used++;
+      return used-2;
     }
     const sink=n-1;
     function breadth(){
@@ -54,7 +55,14 @@ const recovery=(()=>{
       }
       check(cut===value&&balance[0]===value&&balance[sink]===-value&&
         balance.subarray(1,sink).every(x=>x===0),"Two-stage allocation does not balance");
-      return {value,reached:i=>level[i]>=0};
+      function outgoing(u,offset){
+        const rows=[];
+        for(let e=adj[u];e>=0;e=next[e]){
+          if(!(e&1)&&cap[e^1])rows.push([to[e]-offset,cap[e^1]]);
+        }
+        return rows;
+      }
+      return {value,reached:i=>level[i]>=0,sent:e=>cap[e^1],outgoing};
     }
     return {add,maximum};
   }
@@ -292,5 +300,5 @@ const recovery=(()=>{
       box.textContent="Capacity check failed. Use the verified command line for this scenario.";console.error(e);
     }finally{busy=false;$("app").inert=false;box.setAttribute("aria-busy","false")}
   }
-  return {explore,regions,note,snapshot,canonical,restore};
+  return {explore,regions,note,snapshot,canonical,restore,network};
 })();

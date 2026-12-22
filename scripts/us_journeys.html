@@ -349,6 +349,56 @@ footer p+p{margin-top:8px}
 #countyRanking button[aria-pressed=true]{text-decoration:underline;background:transparent;color:#103b36}
 #countyRanking td:first-child{min-width:98px}
 #countyImpact td:first-child{min-width:98px}
+#timingPanel{margin:0 0 12px}
+#timingPanel>summary{padding:13px 18px;background:#e8f2ec}
+#timingLabel{margin-left:8px;font-size:.8rem;font-weight:500;color:var(--sub)}
+#timingPanel .pad{padding-top:14px}
+#timingPanel p:not(.cap,.value),#timingPanel .row,.timeFields,#timeWindows>div{margin:9px 0}
+#timingPanel .timeNote,#timeBridge{border-left:3px solid #c89444;background:#fff4dd;padding:10px 14px}
+.timeFields,#timeWindows,#timeWindows>div,.timeSplit{display:grid;gap:12px;min-width:0;align-items:end}
+.timeFields{grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}
+#timeWindows,.timeSplit{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+#timeWindows>div{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));align-items:end}
+#timingPanel :is(input,select){min-width:0;max-width:100%}
+#timingPanel .table{margin:9px 0}
+#timingPanel .table:focus-visible{outline-offset:0}
+#timingPanel tr.picked{background:#dceee6}
+#calendarResult,#slotResult,#intake{border-top:1px solid #bdd0c9;padding-top:12px;margin-top:14px}
+#timingPanel .kicker{margin-bottom:5px}
+#timeChart{display:block;width:100%;height:192px;cursor:crosshair;touch-action:pan-y}
+#timeRange{padding:0;min-height:20px;accent-color:var(--green)}
+#timingPanel label[for=timeRange]{display:block}
+.timeInset{padding:14px 16px;border-radius:9px;background:#f3f7f1;margin:12px 0;overflow-wrap:anywhere}
+#timingPanel .tone{font-weight:625}
+#timeStatus:empty,#slotStatus:empty{display:none}
+.timeSplit{margin-top:15px;gap:18px}
+#timingPanel .timeSplit>section{min-width:0}
+#timingPanel .line{grid-template-columns:minmax(0,1.6fr) 1fr minmax(78px,.8fr)}
+#timingPanel .line button{overflow-wrap:anywhere}
+#timingPanel .timeList{margin:10px 0;display:grid;gap:8px}
+#timingPanel .timeList>div{background:var(--paper);border-left:3px solid var(--green);padding:9px 11px}
+#timingPanel .timeList>div.out{border-color:var(--clay)}
+#slotResult .timeList{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+#timingPanel .timeList small{display:block;margin-top:4px}
+#timingPanel .line .link{min-height:24px}
+#slotMatrix :is(td,th){padding:6px 9px;white-space:nowrap;border:2px solid var(--paper)}
+#slotMatrix tr:last-child,#slotMatrix td:last-child{font-weight:650;background:#e3ede7}
+#slotMatrix :is(td,th):first-child{position:sticky;left:0;background:#e8efea;font-weight:650}
+#slotMatrix th:first-child{z-index:2}
+@media(max-width:980px){
+ #timeWindows,.timeSplit{grid-template-columns:minmax(0,1fr);gap:6px}
+ #timingPanel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:610px){
+ #timingPanel .pad,.timeInset{padding:12px}
+ #timingPanel .metrics>section{padding:11px}
+ #timingPanel .value{font-size:clamp(1.18rem,5.7vw,1.55rem)}
+ #timingLabel{display:block;margin:3px 0 0}
+ #timingPanel>summary{padding:12px}
+ #timingPanel .timeFields,#timeWindows>div{grid-template-columns:repeat(auto-fit,minmax(min(100%,138px),1fr));gap:8px}
+ #timingPanel .line{grid-template-columns:minmax(0,1.65fr) minmax(12px,.55fr) 78px}
+ #timeChart{height:158px}
+}
 </style>
 </head>
 <body>
@@ -442,6 +492,87 @@ footer p+p{margin-top:8px}
 <details><summary>Reference settings for the compare command</summary><code id="referenceRecipe"></code></details>
 </section>
 <section class="card metrics" id="metrics" aria-label="Residents at selected population centers"></section>
+<details id="timingPanel" class="card">
+<summary>What if the stops happen on different days? <span id="timingLabel">2025 calendar &amp; daily slots</span></summary>
+<div class="pad">
+<div class="row"><h2 class="fill">Two appointments, one journey</h2>
+<button id="timingExample">Try the January cold spell</button>
+<button id="timingReset">Reset dates &amp; slots</button></div>
+<p id="timingRule" class="sub wrap"></p>
+<p class="timeNote">Use the applied map rules. Weather follows each stop’s service date. Arrival, waiting, weekday limits and outages are assumptions. The records do not establish operating hours, closures or bookings.</p>
+<form id="timingForm">
+<div class="timeFields">
+<label>Arrival in 2025<input id="arrival" type="date" min="2025-01-01" max="2025-12-31" required value="2025-01-23"></label>
+<label>Planned gap · days<input id="lag" type="number" min="0" max="14" value="2" required></label>
+<label>Wait before first · days<input id="firstWait" type="number" min="0" max="7" value="1" required></label>
+<label>Wait after gap · days<input id="secondWait" type="number" min="0" max="7" value="2" required></label>
+<label>Weekdays only<select id="weekdays"><option value="">Neither stop</option><option value="homes">First only</option><option value="ends">Second only</option><option value="both">Both stops</option></select></label>
+<label>Road network<select id="timingRoads"><option value="open">Original</option><option value="closed">Use road test</option></select></label>
+</div>
+<div id="timeWindows">
+<div id="siteDates" hidden>
+<label>Applied listing losses<select id="siteSpan"><option value="all">All year</option><option value="some">Date range</option></select></label>
+<label>First day<input id="siteStart" type="date" min="2025-01-01" max="2025-12-31" required value="2025-01-23"></label>
+<label>Last day<input id="siteStop" type="date" min="2025-01-01" max="2025-12-31" required value="2025-01-25"></label>
+</div>
+<div id="roadDates" hidden>
+<label>Tested way losses<select id="roadSpan"><option value="all">All year</option><option value="some">Date range</option></select></label>
+<label>First day<input id="roadStart" type="date" min="2025-01-01" max="2025-12-31" required value="2025-01-23"></label>
+<label>Last day<input id="roadStop" type="date" min="2025-01-01" max="2025-12-31" required value="2025-01-25"></label>
+</div>
+</div>
+<p class="sub wrap" id="timeSpan"></p>
+<div class="row">
+<button id="timeRun" class="primary" type="submit">Replay the calendar</button>
+<button id="timeSave" type="button">Save view</button>
+<button id="timeToRoads" type="button" hidden>Open road test</button>
+<button id="timeCancel" type="button" hidden>Cancel</button>
+</div></form>
+<p id="timeStatus" role="status"></p>
+<section id="calendarResult" hidden>
+<div class="row"><div class="fill"><div class="kicker" id="calendarScope"></div><h2 id="calendarDate"></h2></div>
+<button id="peakScheduled">Peak scheduled loss</button><button id="peakFlexible">Peak remaining loss</button></div>
+<div id="timeCards" class="card metrics"></div>
+<div class="legend"><span><i style="--c:#b7d7cb"></i>Recovered by waiting</span>
+<span><i style="--c:#af4b2b"></i>Still out of reach</span><span><i style="--c:#2b497d"></i>Same day</span></div>
+<canvas id="timeChart" aria-label="Residents losing all journeys on each arrival date. Use the slider below for exact counts."></canvas>
+<label for="timeRange">Inspect arrival · <span id="timeRangeDate"></span></label>
+<input id="timeRange" type="range" min="0" max="364" step="1" value="22">
+<p id="timeBridge" aria-live="polite"></p>
+<div class="timeSplit"><section><h3>Which waits help?</h3><div id="waitReasons"></div></section>
+<section><h3>Earliest completion</h3><div id="timeDelays"></div></section></div>
+<section id="timeCenter" class="timeInset"></section>
+<details id="timeMore"><summary>County comparisons, annual exposure and missing readings</summary>
+<div id="annualDetails"></div>
+<label class="compact">Reporting county<input type="search" id="timeSearch" placeholder="Name, state or FIPS"></label>
+<div id="timeCounties"></div></details>
+</section>
+<section id="intake">
+<div class="kicker">Synthetic arrivals · daily room</div>
+<h2>Who can fit into the same dates?</h2>
+<p>Simulate arrivals starting on the date above. Reserve every intact US booking, including work outside the pool or intake dates. Release both original slots only when a booking in the pool breaks. New room expires each day.</p>
+<form id="intakeForm">
+<div class="timeFields">
+<label>Intake · days<input id="intakeDays" type="number" required min="1" max="14" value="7"></label>
+<label>Annual growth · %<input id="slotGrowth" type="number" required min="0" max="500" value="25"></label>
+<label>Extra per site per day<input id="slotReserve" type="number" required min="0" max="1000" value="0"></label>
+<label>Competing origins<select id="slotPool"><option value="area">Selected area</option><option value="national">Entire US</option></select></label>
+<label>Starting seed<input id="slotSeed" type="number" required min="0" max="4294967295" value="1"></label>
+<label>Consecutive seeds<input id="slotRuns" type="number" required min="1" max="32" value="1"></label>
+</div>
+<p class="sub" id="slotSpan"></p>
+<div class="row"><button class="primary" type="submit" id="slotRun">Test daily slots</button>
+<button type="button" id="slotSave">Save view</button><button type="button" id="slotCancel" hidden>Cancel</button></div></form>
+<p role="status" id="slotStatus"></p>
+<section id="slotResult" hidden></section>
+<details><summary>How the trial works</summary>
+<p>Start with annual county death estimates for the map year. Split each county’s whole count across populated centers by resident share with seeded rounding. Spread those units across 365 dates using the seed. Centers outside intact reach never enter the allocation. These totals include all causes and dispositions.</p>
+<p>Book the preferred intact pair on arrival and after the planned gap. Keep it if both stops still work, even with a detour. For a displaced arrival, search every feasible pair of listings and dates. A first stop on a given date can serve several arrival cohorts. All must face the same onward choices, so the combined mileage limit must cover the sum of both leg limits.</p>
+<p>At each listing, round annual intact load times growth down to a whole count. Spread it over the calendar, advancing 64 dates with wraparound from a listing-specific start. Add released slots and the fixed daily extra. Appointments still need an eligible listing and road on the service day. Room never carries forward. The trial omits staffing, travel time and storage.</p>
+<p>Maximize the number of complete journeys. A matching upper bound checks each maximum. Distances and waits may differ between equally good allocations. Seeds show sensitivity to simulated dates. These are research scenarios, with no individual cases or observed daily capacity.</p>
+</details></section>
+</div>
+</details>
 <details class="card" id="countyPanel">
 <summary>What if a county loses all its listings? <span id="countyLabel"></span></summary>
 <div class="pad">
@@ -585,7 +716,7 @@ footer p+p{margin-top:8px}
 <p><a id="savedOpen">Open this view</a> and bookmark it, or copy the selected link into a private note. Keep this link with the research drive. It includes your filters and removed listing IDs.</p>
 </div>
 <p class="callout" id="savedLimit" hidden>This selection is too large for a saved link. Reduce individual removals first.</p>
-<p class="sub">The link restores applied rules, the reference, the map measure, the selected center, tested road exclusions and any recovery settings shown above. Reconnect roads.fdc and rerun Test roads before using exclusions. Run Test recovery to recompute the allocation. Single-pair inspection and the open annual chart stay in this session. A different edition will refuse this link.</p>
+<p class="sub">The link restores applied rules, the reference, the map measure, the selected center, tested road exclusions and any timing or recovery settings shown above. Reconnect roads.fdc and rerun Test roads before using exclusions. Recompute the calendar and allocations with their buttons. Single-pair inspection and the open annual chart stay in this session. A different edition will refuse this link.</p>
 </dialog>
 <dialog id="streetLab" aria-labelledby="streetHeading">
 <div class="row topline"><h2 class="fill" id="streetHeading">Road inspection</h2><button id="streetClose">Close</button></div>
@@ -1598,7 +1729,7 @@ function showCenter(){
 }
 function choose(row,scroll=false){
   if(!ready())return;
-  savedView.clear();focus=row;showCenter();drawMap();
+  savedView.clear();focus=row;showCenter();drawMap();timingView.center();
   if(scroll)$("routeCard").scrollIntoView({block:"start"});
 }
 
@@ -1631,6 +1762,7 @@ function setArea(k){
   run({prefer:focus?.p[0]});
 }
 function defaults(){
+  timingView.reset();
   roadTest.reset();
   $("countyPanel").open=false;$("countyOrder").value="lost";
   $("radiusPanel").open=false;$("reachRadius").value=250;
@@ -1714,7 +1846,7 @@ async function run({year=false,reuse=false,prefer=null,restoredMeasure=null,rest
       });
     }
     focus=selected;
-    paintManual();explain();drawMap();showCenter();roadTest.describe();
+    paintManual();explain();drawMap();showCenter();roadTest.describe();timingView.describe();
     if(r.county&&rankTab==="counties")rankTab="centers";
     else if(!r.county&&previous?.county&&rankTab==="centers")rankTab="counties";
     switchRank(rankTab);
@@ -1732,12 +1864,15 @@ const measures={...baseMeasures,...comparison.measures};
 /*__IMPACT__*/
 /*__IMPACT_VIEW__*/
 /*__CAPACITY__*/
+/*__TIMING__*/
+/*__SLOTS__*/
+/*__TIMING_VIEW__*/
 function clearAllocation(){
   $("capacityResults").replaceChildren();$("capacityResults").dataset.recovered="";
 }
 let countyNames;
 function init(){
-  countyRisk.init();circleRisk.init();roadTest.init();
+  countyRisk.init();circleRisk.init();roadTest.init();timingView.init();
   $("allocate").onclick=recovery.explore;
   const changeRoom=()=>{savedView.clear();clearAllocation()};
   $("growth").oninput=changeRoom;$("reserve").oninput=changeRoom;
@@ -1832,13 +1967,14 @@ function init(){
   let resize=0;
   window.addEventListener("resize",()=>{
     cancelAnimationFrame(resize);
-    resize=requestAnimationFrame(()=>{if(world&&!busy){drawMap();drawTrace();yearPlot();roadTest.paint()}});
+    resize=requestAnimationFrame(()=>{if(world&&!busy){drawMap();drawTrace();yearPlot();roadTest.paint();timingView.paint()}});
   });
 }
 async function start(){
   await load();init();
   const saved=savedView.init();await run(saved);
   if(saved.roads&&world)roadTest.restore(saved.roads);
+  if(saved.timing&&world)timingView.restore(saved.timing);
 }
 start().catch(errorState);
 </script>

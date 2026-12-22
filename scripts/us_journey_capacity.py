@@ -96,7 +96,7 @@ def _problem(study, rule, focus, *, changes=None):
     return Problem(demand, group, onward, baseline, fixed, totals)
 
 
-def _solve(demand, onward, homes, ends):
+def _solve(demand, onward, homes, ends, *, observe=None):
     """Solve a layered flow with a separate inlet and outlet at every first stop."""
     import numpy as np
     from scipy.sparse import csr_array
@@ -167,6 +167,36 @@ def _solve(demand, onward, homes, ends):
     second_cost = sum(min(ends[j], n) for j in blocked_ends)
     bound = origin_cost+first_cost+second_cost
     require(bound == value <= n, "capacity cut differs from recovery")
+    if observe is not None:
+        # Net usage of every site, after cancellations along augmenting paths.
+        # Callers may audit one optimum without assuming the allocation is unique.
+        positive = flow.maximum(0).tocsr()
+        positive.eliminate_zeros()
+        used = np.asarray(positive.sum(axis=1, dtype=np.int64)).ravel()
+
+        def outgoing(u, base):
+            for slot in range(positive.indptr[u], positive.indptr[u+1]):
+                yield int(positive.indices[slot])-base, int(positive.data[slot])
+
+        def paths():
+            # After the first stop every entrant has the same onward choices.
+            # Pair incoming units with actual outgoing flow without solving a new problem.
+            first, second = list(indices), list(exits)
+            remaining = {h: list(outgoing(mid+i, last)) for h, i in indices.items() if used[mid+i]}
+            for i, group in enumerate(demand, 1):
+                for u, count in outgoing(i, start):
+                    h = first[u]
+                    while count:
+                        v, available = remaining[h].pop()
+                        amount = min(count, available)
+                        yield group, h, second[v], amount
+                        count -= amount
+                        if available > amount:
+                            remaining[h].append((v, available-amount))
+            require(not any(remaining.values()), "incomplete path decomposition")
+
+        observe({h: int(used[mid+i]) for h, i in indices.items()},
+                {j: int(used[i]) for j, i in exits.items()}, blocked_homes, blocked_ends, paths())
     return dict(recovered=value, min_cut=bound,
                 cut=dict(residents=origin_cost, funeral_room=first_cost, endpoint_room=second_cost,
                          funeral_listings=len(blocked_homes), endpoints=len(blocked_ends)))

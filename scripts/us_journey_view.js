@@ -2,10 +2,10 @@
 const savedView=(()=>{
   const limit=65536;
   let restored=false;
-  function snapshot(code,measure,current,reference,roads=roadTest.snapshot(),room=recovery.snapshot()){
+  function snapshot(code,measure,current,reference,roads,room,timing){
     const r=current.r;
     return {v:3,roads,room,area:r.area,level:r.level,year:r.year,origin:code,measure,
-      reach:circleRisk.metric(measure)?circleRisk.radius():null,rule:current.recipe,reference};
+      reach:circleRisk.metric(measure)?circleRisk.radius():null,rule:current.recipe,reference,...(timing?{timing}:{})};
   }
   function present(){
     if(!ready())return;
@@ -14,7 +14,10 @@ const savedView=(()=>{
       if($("growth").reportValidity())$("reserve").reportValidity();
       return;
     }
-    const current=comparison.capture(),obj=snapshot(focus.p[0],$("measure").value,current,comparison.reference());
+    const timing=timingView.snapshot();
+    if(timing===undefined)return;
+    const current=comparison.capture(),obj=snapshot(focus.p[0],$("measure").value,current,comparison.reference(),
+      roadTest.snapshot(),recovery.snapshot(),timing);
     const raw=JSON.stringify(obj),url=new URL(location.href);
     url.hash=new URLSearchParams({edition,view:raw}).toString();
     const fits=raw.length<=limit;
@@ -25,6 +28,9 @@ const savedView=(()=>{
     if(obj.room)$("savedSummary").textContent+=" · Recovery with "+obj.room.growth+"% growth, "+
       fmt(obj.room.reserve)+" extra per listing, "+(obj.room.focus?"focus "+obj.room.focus:"no focus")+
       (obj.room.roads?", using road exclusions.":", using original roads.");
+    if(timing)$("savedSummary").textContent+=" · Arrival "+timing.arrival+" · "+timing.lag+
+      " days between stops · waits "+timing.first_wait+" and "+timing.second_wait+" · "+
+      timing.intake.days+" intake days from seed "+timing.intake.seed+(timing.roads?" · road test required":" · original roads");
     $("savedReference").textContent=obj.reference?"Reference · "+$("referenceText").textContent:"";
     $("savedLink").hidden=!fits;
     $("savedLimit").hidden=fits;
@@ -92,10 +98,11 @@ const savedView=(()=>{
     field("measure",obj.measure);
     if(circleRisk.metric(obj.measure))field("reachRadius",obj.reach);
     // Reject duplicate keys, coercions, unknown fields, or removals lost in a Set.
-    validate(raw===JSON.stringify(snapshot(obj.origin,obj.measure,current,comparison.reference(),roads,room)));
+    const timing=timingView.canonical(obj.timing,current.r,roads);
+    validate(raw===JSON.stringify(snapshot(obj.origin,obj.measure,current,comparison.reference(),roads,room,timing)));
     expand("shock",hasLoss(current.r));
     expand("options",true);
-    return {prefer:obj.origin,restoredMeasure:obj.measure,roads,restoredRoom:room};
+    return {prefer:obj.origin,restoredMeasure:obj.measure,roads,restoredRoom:room,timing};
   }
   function mark(){
     restored=true;

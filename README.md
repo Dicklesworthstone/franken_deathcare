@@ -32,7 +32,7 @@ Open **`/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html`** from
 drive. This is the single current edition. Select **Field guide** from either atlas page or
 open `guide.html` in the same folder. The searchable [field guide](scripts/US_ATLAS.md) covers
 source versions, integrity checks, assumptions, replay commands and archived editions. Each of its
-13 worked examples opens the matching study settings in the offline atlas.
+17 worked examples opens the matching study settings in the offline atlas.
 
 Search **US · Facility networks** across the 50 states and DC. Follow a named listing to its source,
 compare it with agency records and mapped outlines, then open **County trends** for five years of
@@ -92,6 +92,19 @@ displaced residents could fit at both stops while everyone whose original trip s
 their place. **Save this experiment** keeps the center, road IDs, growth, extra room and focus
 area in an edition-specific link. Reopen it, choose the road file again and repeat the tests.
 These geographic scenarios cannot establish availability, actual demand or operating status.
+
+Open [**What if the stops happen on different days?**](scripts/US_ATLAS.md#how-do-the-service-dates-change-access)
+to compare the same-day route with two appointments on their actual simulated dates. Select
+**Try the January cold spell** to inspect a Wisconsin center where both appointments must move.
+The national calendar shows 77.8 million residents without a pair on the planned dates for a
+January 23 arrival. Waiting up to one day before the first stop and two more after the planned
+gap brings that count down to 44.6 million. Withholding unknown weather raises it to 51.7 million.
+
+[**Test daily slots**](scripts/US_ATLAS.md#who-can-fit-into-the-same-dates) asks a different question.
+In the January 21–27 trial, 9,534 synthetic arrivals lose their original pair. Waiting gives 5,905
+of them a geographic option. Only 2,663 fit the modeled room at both stops. Inspect the timetable,
+change the competing region or repeat the trial across seeds. These are simulated arrivals and
+allowances. The underlying observations provide no daily booking or availability records.
 
 Open **Winter lab** to test a widespread disruption on any day of 2025. Compare cold spells and
 snow depth, follow a population center to its next available destination and inspect the sites
