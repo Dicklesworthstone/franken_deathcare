@@ -557,32 +557,40 @@ html:not(.js) .lab-wait,
 }
 
 /* ---------- Two stops ---------- */
-.on-twin .reach {
+.reach {
+  display: grid;
   grid-template-columns: minmax(14rem, 17rem) minmax(0, 1fr) minmax(16rem, 21rem);
   gap: clamp(1.2rem, 2.6vw, 2.4rem);
+  align-items: center;
 }
-.on-twin .people {
+.people {
+  display: grid;
+  grid-template-columns: repeat(28, 1fr);
   gap: 0.26rem;
 }
-.on-twin .people .ok {
+.people i {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transition: background-color 0.6s;
+}
+.people .ok {
   background: rgb(240 186 108);
 }
-.on-twin .people .dim,
-.on-twin .reach-key .dim i {
+.people .dim,
+.reach-key .dim i {
   background: #3d475b;
 }
-.on-twin .people .warm,
-.on-twin .reach-key .warm i {
+.people .warm,
+.reach-key .warm i {
   background: #4b7dc4;
 }
-.on-twin .people .rose,
-.on-twin .reach-key .rose i {
+.people .rose,
+.reach-key .rose i {
   background: rgb(255 72 92);
 }
-.on-twin .people .ring,
-.on-twin .reach-key .ring i {
+.people .ring,
+.reach-key .ring i {
   background: rgb(176 140 255);
-  box-shadow: none;
 }
 .reach-steps {
   display: grid;
@@ -635,28 +643,41 @@ html:not(.js) .lab-wait,
   margin-top: 0.4rem;
   font-size: 1.02rem;
 }
-.on-twin .reach-key {
+.reach-key {
+  display: grid;
   gap: 0.6rem;
   margin-top: 1.1rem;
 }
-.on-twin .reach-key li {
+.reach-key li {
+  display: grid;
   grid-template-columns: 0.7rem 1fr;
+  column-gap: 0.8rem;
 }
-.on-twin .reach-key i {
+.reach-key i {
   align-self: start;
   width: 0.7rem;
   height: 0.7rem;
   margin-top: 0.36rem;
+  border-radius: 50%;
 }
-.on-twin .reach-key p {
+.reach-key p {
   color: var(--soft);
   font-size: 0.9rem;
   line-height: 1.42;
 }
-.on-twin .reach-key b {
+.reach-key b {
   color: var(--text);
+  font-weight: 760;
   font-size: 1em;
+  line-height: 1.25;
   letter-spacing: -0.02em;
+}
+.reach-say {
+  margin-top: 1.2rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--line-2);
+  color: var(--soft);
+  font-size: 0.95rem;
 }
 @media (min-width: 1001px) {
   .reach-out {
@@ -664,7 +685,7 @@ html:not(.js) .lab-wait,
   }
 }
 @media (max-width: 1000px) {
-  .on-twin .reach {
+  .reach {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   .reach-steps {
@@ -682,7 +703,7 @@ html:not(.js) .lab-wait,
   }
 }
 @media (max-width: 640px) {
-  .on-twin .reach {
+  .reach {
     grid-template-columns: minmax(0, 1fr);
   }
   .reach-steps {

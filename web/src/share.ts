@@ -1,7 +1,7 @@
 /**
  * Renders the share images: media/share/<id>.jpg (1200x630, Open Graph) and <id>-wide.jpg (1200x600, X)
- * for the overview and each chapter. Every card is a fresh photograph of the miniature (src/stills.ts) or the
- * county lights, the chapter's headline, and one of its figures, answered by the same engine as the page.
+ * for the overview and each chapter. Every card is a fresh photograph of the miniature (src/stills.ts), the county
+ * lights or the national twin, the chapter's headline, and one of its figures, answered by the same engine as the page.
  *
  *   bun run build && CHROME=/path/to/chrome bun src/share.ts [ids...]
  *

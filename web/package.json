@@ -5,10 +5,13 @@
   "scripts": {
     "counties": "python3 -I tools/counties.py",
     "deaths": "python3 -I tools/deaths.py",
+    "outline": "python3 -I tools/outline.py",
+    "twin": "python3 -IB tools/twin.py",
     "build": "bun src/build.ts && bun src/check.ts",
     "dev": "bun run build && bun src/serve.ts",
     "serve": "bun src/serve.ts",
     "share": "bun src/share.ts",
+    "stills": "bun src/stills.ts",
     "wasm": "bun src/wasm.ts",
     "test": "tsc && bun test src",
     "deploy": "bun run build && wrangler deploy"

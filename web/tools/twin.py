@@ -12,7 +12,7 @@ The page gets census tracts, and listings only as counts per hundredth of a degr
 identifier or exact position leaves this machine. Before writing anything, the same solvers run at full
 detail, block groups and single listings, and have to land on the results US_ATLAS.md publishes.
 
-Run: python3 -I tools/twin.py PLACES_INDEX_SHA256 [RUN_DIR]     (needs NumPy and SciPy)
+Run: bun run twin PLACES_INDEX_SHA256 [RUN_DIR]     (needs NumPy and SciPy)
 """
 
 import gzip
