@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="atlas-index-sha256" content="@@INDEX@@">
+<meta name="field-guide-sha256" content="@@SOURCE@@">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>US deathcare atlas · Field guide · @@EDITION@@</title>
+<style>
+:root{--paper:#fffdf7;--surface:#f6f4e9;--ink:#102f34;--green:#005a50;--soft:#dceae0;--rule:#ccd6c9;
+ --quiet:#45605e;--amber:#a64417;--top:76px;--serif:Georgia,'Times New Roman',serif;
+ font:16px/1.58 system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+ color:var(--ink);background:var(--paper);scroll-padding-top:calc(var(--top) + 12px)}
+*{box-sizing:border-box}
+body,h1,h2,h3,h4,p,ul,ol,pre,figure{margin:0}
+a{color:var(--green);text-decoration-thickness:1px;text-underline-offset:.18em}
+a:hover{color:var(--amber)}
+:focus-visible{outline:3px solid #ba4b16;outline-offset:3px;border-radius:2px}
+button,input,select{font:inherit;color:inherit;max-width:100%}
+button,select{cursor:pointer}
+[hidden]{display:none!important}
+.skip{position:fixed;z-index:8;top:8px;left:8px;padding:8px;background:var(--paper);transform:translateY(-165%)}
+.skip:focus{transform:none}
+.bar{position:sticky;z-index:5;top:0;background:#103438;color:#fffdf7;border-bottom:3px solid #c9ae75}
+.tools,.layout{width:min(1340px,100%);margin:auto}
+.tools{display:flex;gap:20px;align-items:center;justify-content:space-between;min-height:73px;padding:10px 30px}
+.brand{display:flex;align-items:center;gap:12px;color:inherit;text-decoration:none;font:21px var(--serif)}
+.brand:hover{color:#fdd894}
+.symbol{display:grid;position:relative;align-items:center;width:38px;flex:none;height:29px}
+.symbol::before{content:"";border-top:2px solid #f4c584;transform:rotate(-24deg)}
+.symbol i{height:9px;width:9px;border-radius:50%;background:#f4c584;position:absolute;top:10px;left:15px;box-shadow:14px -6px #f4c584,-14px 6px #f4c584}
+.actions{display:flex;gap:10px}
+.action{display:inline-flex;text-decoration:none;padding:9px 14px;border-radius:6px;gap:9px;align-items:center;
+ justify-content:center;color:white;background:var(--green);font-size:.9rem;font-weight:650;line-height:1.4;min-height:42px}
+.action:hover{background:#123235;color:#fff}
+.bar .action{color:#143135;background:#fff4d6}
+.bar .action:first-child{background:none;color:white;border:1px solid #a7beb7}
+.bar .action:hover{color:#092528;background:white}
+.bar :focus-visible{outline-color:#ffca73}
+#show{display:none;background:transparent;border:1px solid #aec7bf;border-radius:6px;padding:5px 10px}
+.layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:clamp(32px,5vw,85px);padding:0 30px 5rem}
+#side{align-self:start;position:sticky;top:var(--top);padding:28px 14px 25px 5px;max-height:calc(100dvh - var(--top));overflow:auto}
+.eyebrow,.kicker{font-weight:750;font-size:.72rem;text-transform:uppercase;letter-spacing:.095em;line-height:1.6;color:var(--quiet)}
+#side label{display:block;margin:0 0 6px}
+#side input,select{width:100%;padding:10px 12px;border:1px solid #859d91;background:#fff;border-radius:6px;font-size:1rem}
+#side input{padding-right:6px;font-size:.95rem}
+#side .kicker{display:block;margin:24px 0 10px}
+#toc{display:grid;gap:3px}
+#toc a{border-left:2px solid var(--rule);padding:6px 11px;color:var(--quiet);line-height:1.4;font-size:.91rem;text-decoration:none}
+#toc a:hover,#toc a[aria-current]{border-color:var(--green);background:#eaf1e8;color:#064e46}
+#toc a[aria-current]{font-weight:650}
+#amount{font-size:.87rem;color:var(--quiet);margin:7px 0}
+#matches button{display:block;text-align:left;background:none;border:0;border-bottom:1px solid var(--rule);padding:10px 2px;font-size:.84rem;line-height:1.45;width:100%;overflow-wrap:anywhere}
+#matches button strong{display:block;margin-bottom:3px;color:var(--green)}
+#matches button:hover{background:var(--surface)}
+mark{background:#f4d086;color:var(--ink)}
+.hit{outline:3px solid #d4a755;outline-offset:3px}
+main{width:100%;max-width:960px;min-width:0;padding-top:32px;font-size:1.035rem;overflow-wrap:anywhere}
+.status{display:flex;align-items:center;flex-wrap:wrap;gap:9px;color:var(--quiet);font-size:.86rem}
+#mode{background:var(--surface);padding:3px 10px;border-radius:5px;color:var(--amber)}
+#mode.live{background:var(--soft);color:#004c43}
+main h1,main h2{font-family:var(--serif);font-weight:500;line-height:1.09;letter-spacing:-.03em;text-wrap:balance}
+main h1{font-size:clamp(2.05rem,4.2vw,3.7rem);margin:.4em 0 .35em}
+article .level1>p:has(a[href="#open-the-current-edition"]){display:none}
+main h2{margin:1.55em 0 .55em;padding-top:.6em;border-top:1px solid #9eb6a4;font-size:clamp(1.8rem,3vw,2.5rem)}
+#open-the-current-edition h2{margin-top:.85em;border-top:0}
+main h3,main h4{line-height:1.22;text-wrap:balance;margin:1.7em 0 .65em;letter-spacing:-.018em}
+main h3{font-size:1.47rem}
+main h4{font-size:1.2rem}
+main p,main ul,main ol{margin:.9em 0;max-width:84ch}
+main li+li{margin-top:.65em}
+main ul,main ol{padding-left:1.4em}
+main li::marker{font-weight:650;color:var(--green)}
+main code{font: .88em/1.48 ui-monospace,'SFMono-Regular',Consolas,monospace;background:#f0f0e6;padding:2px 4px;border-radius:4px}
+main pre{background:#13363b;color:#edfbf2;padding:18px 20px;border-radius:8px;margin:1.1em 0;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+main pre code{font-size:.835rem;color:inherit;background:none;padding:0}
+.source{font-size:.84rem;color:var(--quiet)}
+.web::after{content:" ↗";font-size:.78em}
+.wide{max-width:100%;overflow-x:auto;margin:1.35em 0;border:1px solid var(--rule);border-radius:8px}
+table{border-collapse:collapse;font-size:.89rem;line-height:1.45;min-width:100%;font-variant-numeric:tabular-nums}
+td,th{border-bottom:1px solid var(--rule);padding:10px 12px;min-width:100px;vertical-align:top;overflow-wrap:normal}
+td code,th code{overflow-wrap:anywhere}
+th{color:#113a3c;background:#e3ede4;text-align:left;font-weight:670}
+tr:last-child td{border-bottom:0}
+tr:nth-child(even) td{background:#f7f7ef}
+tbody tr:hover td{background:#fcf1d4}
+.study{display:flex;flex-wrap:wrap;align-items:center;gap:13px 20px;background:#edf3e8;padding:16px 20px;
+ margin:1em 0 1.3em;border:1px solid #c4d5c7;border-left:4px solid var(--green);border-radius:7px}
+.study>div{flex:1 1 380px}
+.study strong{display:block;letter-spacing:-.02em;font:1.5rem/1.25 var(--serif);margin:3px 0}
+.study p{margin:4px 0 0;font-size:.94rem;color:var(--quiet)}
+#launch{display:grid;grid-template-columns:1fr minmax(230px,42%);align-items:center;gap:22px;
+ background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:20px}
+#launch p{margin:4px 0 0;font-size:.94rem}
+#launch label{display:block;margin-bottom:6px}
+#launch strong{font-size:1.08rem}
+footer{margin:3rem 0 1rem;border-top:1px solid var(--rule);padding-top:1.1rem;color:var(--quiet);font-size:.86rem;overflow-wrap:anywhere}
+@media(max-width:950px){
+ .layout{display:block;padding-inline:clamp(15px,4vw,30px)}
+ .tools{padding-inline:clamp(12px,3vw,30px);gap:12px}
+ #side{display:none}
+ #side.open{display:block;position:fixed;inset:var(--top) 0 auto;background:var(--paper);z-index:4;padding:15px 24px;max-height:calc(100dvh - var(--top));box-shadow:0 12px 26px #102f3430}
+ #show{display:block;margin-left:auto}
+ main{padding-top:20px}
+}
+@media(max-width:700px){
+ :root{--top:105px}
+ .tools{min-height:102px;flex-wrap:wrap;gap:8px}
+ .actions{width:100%}
+ .actions a{flex:1;padding:8px 5px;white-space:nowrap;font-size:.83rem;min-height:38px;gap:5px}
+ .brand{font-size:1.05rem;gap:6px}
+ #show{font-size:.9rem}
+ .symbol{width:29px;margin-right:3px;transform:scale(.8)}
+ .layout{padding-bottom:1rem}
+ #launch{display:block;padding:15px}
+ #launch label{margin-top:12px}
+ main h2{font-size:1.8rem}
+ main h3{font-size:1.29rem}
+ main pre{padding:13px}
+ .study{padding:14px}
+ .study .action{width:100%}
+}
+@media print{
+ .bar,#side,.skip,#launch,.study .action{display:none}
+ .layout{display:block;padding:0}
+ main{font-size:10pt;max-width:none}
+ main pre{background:none;color:black;padding:4px}
+ main h2,main h3,main h4,.study{break-after:avoid}
+ .wide{overflow:visible}
+ table{table-layout:fixed;width:100%;font-size:8pt}
+ td,th{padding:3px;min-width:0;overflow-wrap:anywhere}
+ tr{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#guide">Skip to guide</a>
+<header class="bar">
+<div class="tools">
+<a class="brand" href="#guide"><span class="symbol" aria-hidden="true"><i></i></span>US deathcare atlas</a>
+<button id="show" aria-controls="side" aria-expanded="false">Find</button>
+<nav class="actions" aria-label="Open offline atlas">
+<a class="action" id="atlas" target="_blank" rel="noopener" href="index.html#edition=@@EDITION@@">Open atlas <span aria-hidden="true">↗</span></a>
+<a class="action" id="journeys" target="_blank" rel="noopener" href="journeys.html#edition=@@EDITION@@">Service journeys <span aria-hidden="true">↗</span></a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<aside id="side" aria-label="Find in the guide">
+<label for="find" class="eyebrow">Search the guide</label>
+<input id="find" type="search" autocomplete="off" placeholder="Place, rule, ID or command">
+<div id="amount" role="status"></div>
+<div id="matches"></div>
+<nav id="chapters" aria-label="Guide chapters"><span class="kicker">Chapters</span><div id="toc">@@TOPICS@@</div></nav>
+</aside>
+<main id="guide" tabindex="-1">
+<div class="status"><strong class="eyebrow" id="mode">Local copy</strong>Edition @@EDITION@@</div>
+<div id="launch">
+<div><strong>Try a worked example</strong><p>Jump to a study, then open its settings in a new tab. The atlas and guide work offline. External citations need a connection.</p></div>
+<div><label for="examples" class="eyebrow">In this edition</label>
+<select id="examples"><option value="">Choose a study</option>@@MENU@@</select></div>
+</div>
+<article>@@GUIDE@@</article>
+<footer>Research use only · © OpenStreetMap contributors · ODbL 1.0<br>
+Source file <code>scripts/US_ATLAS.md</code> · SHA-256 <code>@@SOURCE@@</code></footer>
+</main>
+</div>
+<script>
+"use strict";
+const query=new URLSearchParams(location.search);
+if(query.size&&(query.size!==1||query.get("edition")!=="@@EDITION@@")){
+  const error=document.createElement("p");error.setAttribute("role","alert");error.id="obsolete";
+  error.textContent="This link and the field guide belong to different editions. Open L-ODBL/CURRENT/index.html and select Field guide.";
+  document.body.replaceChildren(error);
+}else{
+const el=id=>document.getElementById(id);
+const current=location.protocol==="file:"&&location.pathname==="/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/guide.html";
+el("mode").textContent=current?"CURRENT":"Research replay";
+el("mode").classList.toggle("live",current);
+const title=document.querySelector("article h1");
+el("launch").before(title);
+const mobile=matchMedia("(max-width:950px)");
+function sidebar(open){
+  el("side").classList.toggle("open",open);
+  el("show").setAttribute("aria-expanded",String(open));
+}
+el("show").onclick=()=>{
+  const open=!el("side").classList.contains("open");
+  sidebar(open);
+  if(open)el("find").focus();
+};
+el("side").addEventListener("click",e=>{if(e.target.closest("a"))sidebar(false)});
+el("examples").onchange=e=>{
+  const key=e.target.value;
+  if(!key)return;
+  location.hash=key;
+  const link=document.querySelector('a[data-case="'+CSS.escape(key)+'"]');
+  link.focus({preventScroll:true});
+  e.target.value="";
+};
+const sections=[...document.querySelectorAll("article section.level2")];
+const chapters=[...el("toc").querySelectorAll("a")];
+function highlight(){
+  let selected=0;
+  const edge=document.querySelector(".bar").getBoundingClientRect().bottom+60;
+  for(let i=0;i<sections.length;i++)if(sections[i].getBoundingClientRect().top<=edge)selected=i;
+  for(let i=0;i<chapters.length;i++){
+    if(i===selected)chapters[i].setAttribute("aria-current","location");
+    else chapters[i].removeAttribute("aria-current");
+  }
+}
+highlight();
+let frame=false;
+addEventListener("scroll",()=>{
+  if(!frame)requestAnimationFrame(()=>{highlight();frame=false});
+  frame=true;
+},{passive:true});
+const words=node=>node.textContent.replace(/\s+/g," ").trim();
+const entries=[...document.querySelectorAll("article h2,article h3,article h4,article p,article li,article tr,article pre")]
+  .filter(node=>!node.matches(".level1>p")&&(!node.closest("li")||node.matches("li"))).map(node=>({
+    node,text:words(node),heading:words(node.closest("section").querySelector("h2,h3,h4")||title)
+  }));
+let hit;
+function search(){
+  const key=el("find").value.trim().toLowerCase();
+  const output=el("matches");
+  output.replaceChildren();
+  el("chapters").hidden=!!key;
+  if(hit)hit.classList.remove("hit");
+  if(!key){el("amount").textContent="";return}
+  let count=0;
+  for(const {node,text,heading} of entries){
+    const start=text.toLowerCase().indexOf(key);
+    if(start<0)continue;
+    count++;
+    if(count>30)continue;
+    const btn=document.createElement("button"),label=document.createElement("strong"),match=document.createElement("mark");
+    label.textContent=heading;
+    match.textContent=text.slice(start,start+key.length);
+    const end=start+key.length;
+    btn.append(label,(start>40?"…":"")+text.slice(Math.max(0,start-40),start),match,text.slice(end,end+74)+(text.length>end+74?"…":""));
+    btn.onclick=()=>{
+      if(hit)hit.classList.remove("hit");
+      hit=node;node.classList.add("hit");
+      sidebar(false);node.tabIndex=-1;node.focus({preventScroll:true});
+      node.scrollIntoView({block:"center",inline:"nearest"});
+    };
+    output.append(btn);
+  }
+  el("amount").textContent=count>30?"First 30 of "+count+" matches":count+(count===1?" match":" matches");
+}
+el("find").oninput=search;
+el("find").onkeydown=e=>{
+  if(e.key==="Enter")el("matches").querySelector("button")?.click();
+};
+addEventListener("keydown",e=>{
+  if(e.key==="Escape"){
+    if(el("find").value){el("find").value="";search()}
+    else if(mobile.matches){sidebar(false);el("show").focus()}
+  }
+});
+}
+</script>
+</body>
+</html>
