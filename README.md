@@ -66,6 +66,19 @@ remain. With the default 10-mile and 25-mile limits, centers representing 34.4 m
 have several funeral listings that all depend on the same qualifying cremation listing. Change the
 screen or the distance limits to see how much of that result comes from the available records.
 
+Open [**Service journeys**](scripts/US_ATLAS.md#service-journeys) to test both legs over directed
+roads. The default 10-mile and 25-mile limits admit a complete pair for centers representing
+214.0 million residents. Of those, 44.1 million depend on one listing. Another 92.9 million have
+individual backups, yet a [single county loss](scripts/US_ATLAS.md#what-if-a-county-loses-all-its-listings)
+could remove every pair. Each center faces its own test. Use [**How close are the backups?**](scripts/US_ATLAS.md#how-close-are-the-backups)
+to measure nearby losses, then apply one fixed outage across the map.
+
+Compare two scenarios at the same centers, replay a year of weather or limit growth at both stops.
+For a [road closure](scripts/US_ATLAS.md#inspect-a-road-closure), choose `roads.fdc` from the same
+`CURRENT` folder when prompted. The inspector can recalculate the original trip and check every
+remaining first stop for an alternative. **Save view** records the applied research settings in
+a local link tied to that edition. These experiments cannot establish service or operating status.
+
 Open **Winter lab** to test a widespread disruption on any day of 2025. Compare cold spells and
 snow depth, follow a population center to its next available destination and inspect the sites
 receiving the largest increases. Switch the treatment of missing readings to see how much the
