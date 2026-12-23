@@ -42,16 +42,38 @@ const copyAttributes = new Set([
   "content", "aria-label", "aria-description", "aria-valuetext", "aria-roledescription", "alt", "title", "placeholder",
 ]);
 const copySelector = [...copyAttributes].map((name) => "[" + name + "]").join(",");
+const cardFields = [
+  "description", "og:description", "og:image", "og:image:alt",
+  "twitter:description", "twitter:image", "twitter:image:alt",
+];
 
 function checkMarkup(markup: string) {
   const text: string[] = [];
   const labels: string[] = [];
+  const fields: string[] = [];
+  const card = new Map<string, string>();
   const hidden: string[] = [];
   const badges: string[] = [];
   const figures: string[] = [];
   new HTMLRewriter()
     .on(copySelector, { element(el) {
       for (const [name, value] of el.attributes) if (copyAttributes.has(name.toLowerCase())) labels.push(value);
+    } })
+    // Count conflicting declarations anywhere, but read only the active
+    // head fields. A template or unrelated attribute cannot supply a card.
+    .on("meta", { element(el) {
+      for (const [attr, value] of el.attributes) {
+        const key = value.trim().toLowerCase();
+        if (/^(name|property)$/i.test(attr) && cardFields.includes(key)) fields.push(key);
+      }
+    } })
+    .on("head > meta", { element(el) {
+      const content = el.getAttribute("content");
+      if (!content?.trim()) return;
+      for (const attr of ["name", "property"]) {
+        const key = el.getAttribute(attr);
+        if (key && cardFields.includes(key) && key.startsWith("og:") === (attr === "property")) card.set(key, content);
+      }
     } })
     .on("[data-scope]", { element(el) { badges.push(el.getAttribute("data-scope")!); } })
     .on("[data-fig]", { element(el) { figures.push(el.getAttribute("data-fig")!); } })
@@ -66,7 +88,9 @@ function checkMarkup(markup: string) {
   checkCopy(text.join(""));
   assert.equal(hidden.length, 0, "Hidden scope for " + hidden.join(", "));
   assert.deepEqual(figures.sort(), expectedFigures, "Missing or unreviewed demo");
-  return badges;
+  assert.deepEqual(fields.sort(), cardFields, "Missing or ambiguous card metadata");
+  assert.deepEqual([...card.keys()].sort(), cardFields, "Missing active card metadata in head");
+  return { badges, card };
 }
 
 export function checkRoutes(pages: string[], sitemap: string) {
@@ -98,7 +122,7 @@ export function checkFinder(rows: Entry[], home: string) {
 export function checkPage(id: string, html: string) {
   assert(Object.hasOwn(chaptersByScope, id));
   const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "").replace(/<!--[\s\S]*?-->/g, "");
-  const badges = checkMarkup(markup);
+  const { badges, card } = checkMarkup(markup);
   // Keep the generated markup canonical as well as checking parsed elements.
   const figures = [...markup.matchAll(/\sdata-fig="([^"]+)"/g)].map((m) => m[1]!);
   assert.deepEqual(figures.sort(), expectedFigures, "Missing or unreviewed demo");
@@ -111,10 +135,12 @@ export function checkPage(id: string, html: string) {
   assert.equal(start, id === "home" ? undefined : id, "Wrong entry chapter");
   const prefix = id === "home" ? escape(overview) : scopeAt(id) + ". ";
   for (const name of ["description", "og:description", "twitter:description"]) {
+    assert(card.get(name)?.startsWith(prefix), `Missing scope in card metadata for ${name}`);
     assert(markup.includes(`"${name}" content="${prefix}`), `Missing scope for ${name}`);
   }
   for (const key of ["og:image:alt", "twitter:image:alt"]) {
     const alt = id === "home" ? "A funeral home at night. Scripted Sim practice" : prefix;
+    assert(card.get(key)?.startsWith(alt), `Missing scope in card metadata for ${key}`);
     assert(markup.includes(`"${key}" content="${alt}`), `Missing scope for ${key}`);
   }
   for (const required of [
@@ -129,6 +155,7 @@ export function checkPage(id: string, html: string) {
     assert(markup.includes(`data-move="${move}"`), "Missing practice move " + move);
   }
   assert(markup.includes("data-restart") && markup.includes('data-run="ops capacity show --site S-10"'), "Practice controls missing");
+  return card;
 }
 
 export function checkSiteScope(out: string, paths: string[]) {
@@ -174,12 +201,13 @@ export function checkSiteScope(out: string, paths: string[]) {
   const comparison = compareNetworks(packed.bytes, network.meta);
   for (const id of ["home", ...chapters]) {
     const html = id === "home" ? home : doc(id + "/index.html");
-    checkPage(id, html);
+    const card = checkPage(id, html);
     for (const [tag] of modules) assert(html.includes(tag), `${id} does not use the packaged worker or module`);
     assert(html.includes(`data-index="${finder.path}"`) && html.includes(`data-twin="${index.path}"`), "Stale map or finder");
     for (const [key, suffix] of [["og", ""], ["twitter", "-wide"]] as const) {
       const path = `media/share/${id}${suffix}.jpg`;
       const version = assetHash(read(path));
+      assert.equal(card.get(key + ":image"), `${origin}/${path}?v=${version}`, "Stale card metadata for " + id);
       assert(html.includes(`"${key}:image" content="${origin}/${path}?v=${version}"`), "Stale card for " + id);
     }
     for (const [name, row] of [["tract", comparison.tract], ["block", comparison.fine]] as const) {

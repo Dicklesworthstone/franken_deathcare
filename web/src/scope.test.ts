@@ -109,3 +109,20 @@ test("unreviewed demos and conflicting labels cannot hide behind alternate attri
   expect(() => append('<span data-scope="home">Other</span>')).toThrow("ambiguous scope");
   expect(() => append("<span data-scope='trader'>Other</span>")).toThrow("ambiguous scope");
 });
+
+test("each preview reads one qualified description, image and alternative from the document head", () => {
+  const page = readFileSync(join(out, "company/index.html"), "utf8");
+  const tag = page.match(/<meta property="og:description" [^>]*>/)![0];
+  expect(tag).toContain('content="Sim practice. ');
+  expect(() => checkPage("company", page)).not.toThrow();
+  for (const replacement of [
+    '<meta property="og:description" content="Operating results">' + tag,
+    tag.replace("property=", "id="),
+    tag.replace("property=", "name="),
+    "<template>" + tag + "</template>",
+    tag + "<meta NAME='TWITTER:IMAGE' content='missing.jpg'>",
+    tag + '<meta name="twitter:image:alt" content="Practice">',
+  ]) expect(() => checkPage("company", page.replace(tag, replacement))).toThrow(/card metadata/i);
+  const outside = page.replace(tag, "").replace("</body>", tag + "</body>");
+  expect(() => checkPage("company", outside)).toThrow(/card metadata/i);
+});
