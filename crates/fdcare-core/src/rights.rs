@@ -25,6 +25,7 @@ use crate::time::{CivilDate, DcInstant};
 pub mod assetbase;
 pub mod closure;
 pub mod firewall;
+pub mod issuer_mirror;
 pub mod label_classes;
 pub mod lineage;
 #[doc(hidden)]

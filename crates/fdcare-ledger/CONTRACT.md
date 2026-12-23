@@ -294,6 +294,13 @@
     The application must select bytes through the ingest operator's immutable first-capture marker in its
     protected filesystem. Public measurements and operator clock records provide the source evidence for
     this Sim path.
+    `forecast::kpi::KpiVector` builds the quarterly batch for one public operator (BD-042) from an
+    `FMT-ISSUER-MIRROR-1` history and an author's quantiles: one question, resolver and set of references per
+    figure. `commitment` is the batch a witness accepts, `register` checks all of it before the first write,
+    and `observations` takes the outcome from the first filing that prints the quarter. A quarter already
+    published refuses 221, time bounds that reach the release 225, a reference the history cannot give 222,
+    a single number instead of a distribution 228, and a figure on another comparable base 261. It says nothing
+    about skill: eight releases take two years.
     `read_source_capture` also reopens those original documents without a forecast or a write.
     It requires an authenticated `TapeRegistry` view paired with the same store/world/tenant snapshot,
     rejects metadata-only entries without committed document dependencies, rechecks every tape field
@@ -414,7 +421,8 @@
 - **INV-FCST-1..6 (`GATE-TAPE-01 (e)`, `ADR-FCST-08..10`):** Idempotent registration by `(question, slot, author)`;
   zero eligible registrations after or overlapping cutoff (`221` / `Descriptive`); `ForecastAssessment` computed
   fields are private and wire-verified (`238`); `Log { min_mass }` refuses `< min_mass` on any admissible outcome
-  at registration (`228`, zero post-resolution clipping); scores never pool across authors or lanes (`226`);
+  at registration (`228`, zero post-resolution clipping); scores never pool across authors or lanes (`226`),
+  nor interval and quantile losses of two measurands, which are in two units;
   `NullContract` requires conditional filtration, matching `lambda` sign, and valid error allocation (`247`);
   void/suppressed slots preserve denominators and require `"on eligible public cells"` wording (`229`).
 - **INV-DET-1:** Replay at the same anchor reproduces bit-identical output digests; any divergence refuses `236
@@ -457,7 +465,7 @@
   `hindcasts admit models only`.
 - `FDCARE-REF-225` (`UnwitnessedForGate`, exit `3`): non-Sim forecast lacks verified witness or cutoff bound; fix:
   `kept descriptive; witness or cutoff bound missing or overlapping`.
-- `FDCARE-REF-226` (`PooledAuthorsOrLanes`, exit `3`): scoring attempted across multiple authors or lanes; fix:
+- `FDCARE-REF-226` (`PooledAuthorsOrLanes`, exit `3`): scoring attempted across multiple authors, lanes or units of loss; fix:
   `` `fdcare forecast score <id> --author A` or `--lane L`; never pooled ``.
 - `FDCARE-REF-227` (`MixedTestRegime`, exit `3`): e-process and fixed-n test regimes mixed in one study; fix:
   `split into an e-process study and a fixed-n study`.

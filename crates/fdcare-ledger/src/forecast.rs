@@ -169,6 +169,7 @@ use fdcare_core::time::{DcInstant, MICROS_PER_DAY};
 
 mod cut;
 mod evidence;
+pub mod kpi;
 mod observation;
 mod reopen;
 mod scoring;
@@ -3019,7 +3020,8 @@ pub enum LedgerGuard {
     /// `221 RegisteredAfterAvailability` in [`ForecastRegistry::register`]: a
     /// `ProspectivePrimary` whose recorded or witnessed upper bound reaches the cutoff.
     RegisteredBeforeCutoff,
-    /// `226 PooledAuthorsOrLanes` in [`ForecastRegistry::score_lane_author`]: one author, one lane.
+    /// `226 PooledAuthorsOrLanes` in [`ForecastRegistry::score_lane_author`]: one author, one lane,
+    /// and one unit of loss.
     SingleAuthorLane,
 }
 
@@ -4005,7 +4007,8 @@ impl ForecastRegistry {
     ///
     /// Enforces:
     /// - Every `ForecastId` is registered (`220 UnregisteredForecast`).
-    /// - Zero pooling across authors or lanes (`226 PooledAuthorsOrLanes`).
+    /// - Zero pooling across authors or lanes (`226 PooledAuthorsOrLanes`), or across measurands where
+    ///   the loss is in the unit of the measurand: one lane holds the dollars and counts of two issuers.
     /// - Non-stale lane at `now` (`234 SourceStale`, no waiver!).
     /// - Witnessed & eligible (`225 UnwitnessedForGate` / `221`).
     /// - Registered precision floor met (`223 PrecisionPolicyUnmet`).
@@ -4032,6 +4035,7 @@ impl ForecastRegistry {
 
         let mut single_author: Option<Principal> = None;
         let mut single_lane: Option<LaneId> = None;
+        let mut single_unit: Option<Option<MeasurandId>> = None;
         let mut req_epochs: u32 = 1;
         let mut req_clusters: u32 = 1;
         let mut distinct_regions: BTreeSet<String> = BTreeSet::new();
@@ -4084,6 +4088,29 @@ impl ForecastRegistry {
                 }
             } else {
                 single_lane = Some(committed.record.lane.clone());
+            }
+
+            // A categorical loss has no unit. Any other is as large as the figure it is about.
+            let unit = (!matches!(
+                committed.record.distribution,
+                ForecastDistribution::Categorical { .. }
+            ))
+            .then(|| committed.record.measurand.clone());
+            let pooled = single_unit.get_or_insert_with(|| unit.clone());
+            if pooling_guard && *pooled != unit {
+                let name = |unit: &Option<MeasurandId>| {
+                    unit.as_ref()
+                        .map_or("categories".to_owned(), |id| id.as_str().to_owned())
+                };
+                let err = ForecastRefusal::PooledAuthorsOrLanes {
+                    detail: format!(
+                        "cannot average losses in the units of `{}` and `{}`",
+                        name(pooled),
+                        name(&unit)
+                    ),
+                };
+                self.emit_fcst_refusal(sink, 0, Some(committed.content_digest), &err);
+                return Err(err);
             }
 
             let elig = evaluate_eligibility(

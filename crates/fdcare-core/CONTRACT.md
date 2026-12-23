@@ -210,6 +210,16 @@
       `FMT-ASSETBASE-CORE-1` and `FMT-ASSETBASE-ODBL-1` is frozen (`CORE_SCHEMA_SIGNATURE`, `ODBL_SCHEMA_SIGNATURE`,
       `goldens/formats/`). It is their first version, so there is no `N-1` reader and version 0 refuses 251. Freezing
       the bytes does not activate additional CLI capabilities.
+    - `rights::issuer_mirror` (BD-040) is the codec of `FMT-ISSUER-MIRROR-1`: SCI and Carriage figures, each with
+      its filing, byte range and digests. `IssuerMirror::build` checks `Parts`, orders them and derives the lineage
+      and `CrossingContract`; `open` takes the file and its pinned digest and accepts only bytes that `encode` would
+      write. Each published identity is added up again from the rows in exact decimals: `exact`, `last_digit` (one
+      unit of the total's last digit, recorded) or `conflicted` (carried, `degraded`). A comparable series has one
+      base year and every row repeats it; `history` needs that year named. Refusals: 235 pinned file or rows changed;
+      251 shape, version, unknown issuer, period after filing, repeated cell; 261 two bases in a series or a sum, or no
+      base named; 144 an identity that does not foot or a residual that is not the one left; 250 no such history; 265
+      lane or rights other than public core. A mirror says what was read from a filing's bytes. It does not say who
+      published them, and it converts, rounds and fills in nothing. Version 1 is the first, so version 0 refuses 251.
     - `rights::firewall` (BD-036; pure functions, no I/O): `Sensitivity` (App. F.4 `Public < Internal < Tenant <
       Vault`), `LaneLabel` (`SourceRights` + sensitivity + §7.4 tenant set (BD-223) + distribution riders; `join`
       unions tenants and riders, `dominates` also requires the other label's tenants as a subset, `join_labels`),
