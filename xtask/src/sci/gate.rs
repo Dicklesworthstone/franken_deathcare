@@ -57,11 +57,13 @@ type Row = (
     &'static str,
 );
 
-/// Comparable services in the FY2025 report, where the 2024 figure is restated on the 2025 base.
+/// Comparable services in the FY2025 report, where the 2024 figure is restated on the 2025 base. The
+/// report already has a cell `services` (a flow of its contract liability), and a recipe's cells are
+/// one per id.
 #[rustfmt::skip]
 const RESTATED: [Row; 2] = [
-    ("services", "comparable-services", WHOLE, "count", Y2025, Some(2025), "347,696"),
-    ("services-restated", "comparable-services", WHOLE, "count", Y2024, Some(2025), "350,607"),
+    ("comparable-services", "comparable-services", WHOLE, "count", Y2025, Some(2025), "347,696"),
+    ("comparable-services-restated", "comparable-services", WHOLE, "count", Y2024, Some(2025), "350,607"),
 ];
 
 #[rustfmt::skip]
@@ -873,11 +875,14 @@ mod tests {
     fn every_figure_is_an_exact_decimal_of_one_series_and_period() {
         let mut figures = 0;
         let mut places = BTreeSet::new();
+        let mut ids = BTreeSet::new();
         for (document, cells) in library().expect("library") {
             for cell in cells {
                 Published::parse(&plain(&cell.value)).expect("decimal");
                 Unit::parse(cell.unit).expect("unit");
                 assert!(places.insert((document.accession, series_id(&cell), cell.end)));
+                // The reader takes one cell for each id of a recipe and refuses a second (251).
+                assert!(ids.insert((document.name, cell.id)), "{} {}", document.name, cell.id);
                 figures += 1;
             }
         }
