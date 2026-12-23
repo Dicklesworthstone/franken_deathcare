@@ -122,6 +122,29 @@ struct CliEnv {
     vars: BTreeMap<String, String>,
 }
 
+/// The native and web manifests compile this same binary. Match only their
+/// known suffixes, without searching the working directory or probing parents
+/// for a registry that happens to exist.
+fn checkout_root(manifest: &Path) -> Option<&Path> {
+    if !manifest.is_absolute()
+        || manifest
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return None;
+    }
+    ["crates/fdcare-cli", "web/wasm/fdcare"]
+        .into_iter()
+        .map(Path::new)
+        .find(|suffix| manifest.ends_with(suffix))
+        .and_then(|suffix| manifest.ancestors().nth(suffix.components().count()))
+}
+
+fn repository_root() -> Result<&'static Path, &'static str> {
+    checkout_root(Path::new(env!("CARGO_MANIFEST_DIR")))
+        .ok_or("unrecognized fdcare-cli package layout")
+}
+
 impl CliEnv {
     fn from_process_env() -> Self {
         Self::from_lookup(|key| env::var_os(key))
@@ -129,10 +152,13 @@ impl CliEnv {
 
     fn from_lookup(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let mut vars = BTreeMap::new();
-        // Only absence selects Tape. A non-Unicode selector is an explicit
-        // invalid archive, just like the empty path. Never lossily convert it
-        // into a different, potentially readable pathname.
-        for selector in ["FDCARE_DEMAND_CONFIG", "FDCARE_REGISTRIES_DIR"] {
+        // Only absence selects a default. A non-Unicode selector is an explicit
+        // invalid path. Never lossily convert it into a different pathname.
+        for selector in [
+            "FDCARE_DEMAND_CONFIG",
+            "FDCARE_REGISTRIES_DIR",
+            "FDCARE_LAW_SNAPSHOT_ROOT",
+        ] {
             if let Some(raw) = lookup(selector) {
                 vars.insert(selector.to_owned(), raw.into_string().unwrap_or_default());
             }
@@ -146,7 +172,6 @@ impl CliEnv {
             "FDCARE_ATLAS_MANIFEST",
             "FDCARE_ATLAS_VINTAGE",
             "FDCARE_ATLAS_SOURCES",
-            "FDCARE_LAW_SNAPSHOT_ROOT",
             "FDCARE_TENANT",
             "FDCARE_WORLD_ID",
             "FDCARE_WORLD",
@@ -169,7 +194,6 @@ impl CliEnv {
                             | "FDCARE_WORLD_ID"
                             | "FDCARE_WORLD_CATALOG"
                             | "FDCARE_SESSION"
-                            | "FDCARE_LAW_SNAPSHOT_ROOT"
                     ))
             {
                 vars.insert(key.to_owned(), val);
@@ -180,6 +204,18 @@ impl CliEnv {
 
     fn get(&self, key: &str) -> Option<&str> {
         self.vars.get(key).map(String::as_str)
+    }
+
+    fn law_registry_dir(&self) -> Result<PathBuf, store_read::ReadError> {
+        match self.get("FDCARE_REGISTRIES_DIR") {
+            Some(dir) if dir.trim().is_empty() => Err(store_read::ReadError::usage(
+                "FDCARE_REGISTRIES_DIR must name a registry directory",
+            )),
+            Some(dir) => Ok(PathBuf::from(dir)),
+            None => Ok(repository_root()
+                .map_err(|detail| store_read::ReadError(526, detail.into()))?
+                .join("registries")),
+        }
     }
 
     fn as_of_timestamp(&self) -> String {
@@ -2637,6 +2673,96 @@ mod tests {
     use fdcare_claim::envelope::{Envelope, VerifyOptions};
     use fdcare_cli::robot_docs::ROBOT_DOCS_TOPICS;
     use fdcare_cli::verbs::verify_help_budget_and_footer;
+
+    #[test]
+    fn only_the_two_cli_manifest_layouts_select_a_checkout() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("nested checkout");
+        for package in ["crates/fdcare-cli", "web/wasm/fdcare"] {
+            assert_eq!(checkout_root(&root.join(package)), Some(root.as_path()));
+        }
+        for other in [
+            root.join("web/wasm/engine"),
+            root.join("other/wasm/fdcare"),
+            root.join("crates/fdcare-cli/src"),
+            root.join("../crates/fdcare-cli"),
+            PathBuf::from("web/wasm/fdcare"),
+        ] {
+            assert_eq!(checkout_root(&other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn both_cli_builds_read_the_historical_law_pack_without_promoting_it() {
+        let args = ["doctor", "--component", "law_pack", "--json"].map(String::from);
+        let env =
+            CliEnv::from_lookup(|key| (key == "SOURCE_DATE_EPOCH").then(|| "1796169600".into()));
+        let result = dispatch_with_env(&args, &CliRegistries::embedded(), &env);
+        assert_eq!(result.exit_code, 4, "{}", result.stdout);
+        let envelope = verify_sealed_envelope(&result.stdout);
+        let report = envelope.data().get("doctor").unwrap().as_object().unwrap();
+        assert_eq!(
+            report.get("capture_origin").and_then(JsonValue::as_str),
+            Some("historical_tx_archive")
+        );
+        assert_eq!(
+            report
+                .get("original_unavailable_count")
+                .and_then(JsonValue::as_str),
+            Some("0")
+        );
+        assert!(
+            !report
+                .get("sources")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(report.get("missing_count"), report.get("source_checks"));
+        let verification = report.get("verification").unwrap().as_object().unwrap();
+        assert_eq!(
+            verification.get("state").and_then(JsonValue::as_str),
+            Some("unverified_editions")
+        );
+    }
+
+    #[test]
+    fn invalid_law_selectors_never_choose_the_checkout_or_working_directory() {
+        let args = ["doctor", "--component", "law_pack", "--json"].map(String::from);
+        let regs = CliRegistries::embedded();
+        for key in ["FDCARE_REGISTRIES_DIR", "FDCARE_LAW_SNAPSHOT_ROOT"] {
+            let inputs = [
+                std::ffi::OsString::new(),
+                "  ".into(),
+                #[cfg(unix)]
+                {
+                    use std::os::unix::ffi::OsStringExt;
+                    std::ffi::OsString::from_vec(b"/invalid\xff".to_vec())
+                },
+            ];
+            for input in inputs {
+                let env = CliEnv::from_lookup(|name| (name == key).then(|| input.clone()));
+                let result = dispatch_with_env(&args, &regs, &env);
+                assert_eq!(result.exit_code, 2, "{key} {input:?}: {}", result.stdout);
+                let refusal = verify_sealed_envelope(&result.stdout);
+                assert_eq!(refusal.refusal().unwrap().code.as_u16(), 346);
+            }
+            // A file cannot be a registry or a snapshot directory. Its
+            // presence must never trigger a second attempt at the default.
+            let file = repository_root().unwrap().join("Cargo.toml");
+            let env =
+                CliEnv::from_lookup(|name| (name == key).then(|| file.clone().into_os_string()));
+            let result = dispatch_with_env(&args, &regs, &env);
+            let refusal = verify_sealed_envelope(&result.stdout);
+            assert_eq!(refusal.refusal().unwrap().code.as_u16(), 251);
+            if key == "FDCARE_REGISTRIES_DIR" {
+                assert!(matches!(
+                    rules_read::load_catalog(&env),
+                    Err(store_read::ReadError(526, _))
+                ));
+            }
+        }
+    }
 
     #[test]
     fn demand_selector_preserves_presence_and_exact_path_without_changing_other_keys() {

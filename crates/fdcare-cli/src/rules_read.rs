@@ -139,16 +139,7 @@ fn read_text(path: &Path) -> Result<String, ReadError> {
 /// Shared by the rule commands and the live law-pack probe. No built-in synthetic fixture is
 /// used as a substitute for a missing, corrupt or stale operator registry.
 pub(super) fn load_catalog(env: &CliEnv) -> Result<LawCatalog, ReadError> {
-    let directory = env.get("FDCARE_REGISTRIES_DIR").map_or_else(
-        || {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .and_then(Path::parent)
-                .expect("workspace crate path")
-                .join("registries")
-        },
-        PathBuf::from,
-    );
+    let directory = env.law_registry_dir()?;
     let mut pending = vec![(directory.join("editions"), 0usize)];
     let mut paths = Vec::new();
     let mut directories = 0;

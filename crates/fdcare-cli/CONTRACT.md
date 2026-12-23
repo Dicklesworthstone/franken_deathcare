@@ -19,7 +19,10 @@ per-row cadence, missing/overdue captures, and original-text replayability. Chan
 exit 4; the live verification report is composed alongside source health as described below; malformed editions refuse 110, missing source bindings/files 250, corruption or unsafe paths 251,
 excluded source rows 257, bad arguments 346, and unavailable clock 248. Lists paginate in edition/source order.
 Reads reject symlinks, traversal, oversized inputs, future observations and inconsistent capture dates.
-An explicitly empty snapshot root refuses instead of falling back to historical evidence.
+Both the native manifest and the host build of `web/wasm/fdcare` resolve the defaults from the same
+checkout, independent of the working directory. The law readers reject empty or non-Unicode registry
+and snapshot paths. A missing or invalid operator selection never triggers a retry with the defaults.
+Compiling the CLI for WASI supplies no filesystem access to the checkout.
 Source text is never returned. There is no source capture,
 edition verification, automatic review, Shadow packet invalidation, or other state-changing effect.
 
@@ -1650,7 +1653,10 @@ Normal bound-world admission still applies.
 Optional JSONL diagnostics contain bounded case identities and verdicts, with no
 source payloads. Choose a fresh file in a stable directory controlled by the
 operator. The writer rejects symlinks, existing destinations and protected source
-or registry directories; it synchronizes a private staging file and publishes by
+or registry directories. The checkout's `registries/` and `data/law/tx/` remain protected
+even when the operator selects different inputs. On Unix the writer checks the directory
+identities of the destination's ancestors so another spelling cannot bypass the guard.
+It synchronizes a private staging file and publishes by
 an atomic no-clobber hard link, verifying file identity and bounding staging-name
 retries. It refuses publication failures rather than reporting an unwritten file
 as successful. The path checks are not a sandbox for an adversary concurrently

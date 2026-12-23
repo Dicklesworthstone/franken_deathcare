@@ -153,16 +153,6 @@ fn text_file(path: &Path, limit: usize) -> Result<String, ReadError> {
         .map_err(|_| corrupt("source diagnostic metadata is not UTF-8"))
 }
 
-fn repository_root() -> PathBuf {
-    // Compile-time Cargo paths are trusted; remove their two known trailing
-    // directory components without allowing traversal in operator input paths.
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("workspace crate path")
-        .to_path_buf()
-}
-
 fn read_editions(directory: &Path) -> Result<Vec<Edition>, ReadError> {
     let mut pending = vec![(directory.to_path_buf(), 0usize)];
     let mut files = Vec::new();
@@ -467,7 +457,12 @@ fn describe(source: &SourceDiagnostic, captures: &VerifiedCaptures) -> JsonValue
     JsonValue::Object(item)
 }
 
-fn read_report(row: &VerbRow, parsed: &ParsedArgs, regs: &CliRegistries, env: &CliEnv) -> Result<CliResult, ReadError> {
+fn read_report(
+    row: &VerbRow,
+    parsed: &ParsedArgs,
+    regs: &CliRegistries,
+    env: &CliEnv,
+) -> Result<CliResult, ReadError> {
     if parsed.remote.is_some() {
         return Err(ReadError::usage(
             "--remote applies to the anchor component only",
@@ -488,10 +483,7 @@ fn read_report(row: &VerbRow, parsed: &ParsedArgs, regs: &CliRegistries, env: &C
         .parse::<usize>()
         .map_err(|_| ReadError::usage("--cursor must be a nonnegative offset"))?;
     let (now, as_of) = diagnostic_clock(env)?;
-    let registry_dir = env
-        .get("FDCARE_REGISTRIES_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repository_root().join("registries"));
+    let registry_dir = env.law_registry_dir()?;
     let raw = text_file(&registry_dir.join("sources.toml"), 2 * 1024 * 1024)?;
     let catalog = SourceWatchCatalog::from_sources_toml(&raw).map_err(source_error)?;
     let editions = read_editions(&registry_dir.join("editions"))?;
@@ -510,8 +502,9 @@ fn read_report(row: &VerbRow, parsed: &ParsedArgs, regs: &CliRegistries, env: &C
             "immutable_snapshot_store",
         )
     } else {
+        let archive = repository_root().map_err(corrupt)?.join("data/law/tx");
         (
-            read_historical_archive(&repository_root().join("data/law/tx"), &catalog)?,
+            read_historical_archive(&archive, &catalog)?,
             "historical_tx_archive",
         )
     };

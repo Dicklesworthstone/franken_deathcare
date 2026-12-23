@@ -384,6 +384,22 @@ impl Run {
     }
 }
 
+/// The report does not exist yet. Compare its already checked ancestors to
+/// the input directory itself, including case aliases on macOS and an
+/// operator-selected link that names the same directory.
+fn under_input(path: &Path, root: &Path) -> bool {
+    if path.starts_with(root) {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Ok(input) = fs::metadata(root) {
+        return path.ancestors().skip(1).any(|ancestor| {
+            fs::symlink_metadata(ancestor).is_ok_and(|dir| same_file(&input, &dir))
+        });
+    }
+    root.canonicalize().is_ok_and(|dir| path.starts_with(dir))
+}
+
 fn output_path(raw: &str, env: &CliEnv) -> Result<PathBuf, Problem> {
     let path = absolute(raw)?;
     let parent = path.parent().ok_or_else(|| usage("--out requires a file in an existing directory"))?;
@@ -392,14 +408,18 @@ fn output_path(raw: &str, env: &CliEnv) -> Result<PathBuf, Problem> {
         "FDCARE_ATLAS_ROOT", "FDCARE_LAW_SNAPSHOT_ROOT"]
     {
         if let Some(root) = env.get(key)
-            && path.starts_with(folder(root)?)
+            && under_input(&path, &folder(root)?)
         {
             return Err(usage("--out must be outside registry and retained-data directories"));
         }
     }
-    let compiled_registries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registries");
-    if compiled_registries.canonicalize().is_ok_and(|root| path.starts_with(root)) {
-        return Err(usage("--out must be outside the protected registry directory"));
+    let checkout = super::repository_root().map_err(invalid)?;
+    for root in [checkout.join("registries"), checkout.join("data/law/tx")] {
+        if under_input(&path, &root) {
+            return Err(usage(
+                "--out must be outside registry and retained-data directories",
+            ));
+        }
     }
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path),
@@ -623,6 +643,62 @@ mod tests {
             assert_eq!(Selection::parse(bad).err().unwrap().code, 346);
         }
         assert_eq!(Selection::parse(Some("full")).unwrap(), Selection::Full);
+    }
+
+    #[test]
+    fn checkout_inputs_remain_protected_with_explicit_directories() {
+        let root = crate::repository_root().unwrap();
+        let overrides = CliEnv::from_lookup(|key| match key {
+            "FDCARE_REGISTRIES_DIR" | "FDCARE_LAW_SNAPSHOT_ROOT" => {
+                Some(root.join("crates").into_os_string())
+            }
+            _ => None,
+        });
+        for relative in ["registries/editions", "data/law/tx/cas"] {
+            let path = root.join(relative).join("firewall-report.jsonl");
+            assert!(!path.exists());
+            for env in [&CliEnv::default(), &overrides] {
+                let error = output_path(path.to_str().unwrap(), env).unwrap_err();
+                assert_eq!(error.code, 346);
+            }
+            assert!(!path.exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_cannot_enter_an_aliased_input_but_can_use_its_sibling() {
+        let root = crate::repository_root()
+            .unwrap()
+            .join("target/test-tmp/firewall-input")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+            ));
+        let retained = root.join("retained");
+        let alias = root.join("selected");
+        let sibling = root.join("retained-reports");
+        fs::create_dir_all(retained.join("entries")).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        std::os::unix::fs::symlink(&retained, &alias).unwrap();
+        let env = CliEnv::from_lookup(|key| {
+            (key == "FDCARE_LAW_SNAPSHOT_ROOT").then(|| alias.clone().into_os_string())
+        });
+        let inside = retained.join("entries/report.jsonl");
+        assert_eq!(
+            output_path(inside.to_str().unwrap(), &env)
+                .unwrap_err()
+                .code,
+            346
+        );
+        assert!(!inside.exists());
+        let outside = sibling.join("report.jsonl");
+        assert_eq!(
+            output_path(outside.to_str().unwrap(), &env).unwrap(),
+            outside
+        );
+        assert!(!outside.exists());
     }
 
     #[test]
