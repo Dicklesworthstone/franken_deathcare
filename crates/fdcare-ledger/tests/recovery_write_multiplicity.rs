@@ -457,6 +457,15 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
     denied.entry.decision = CommitDecision::Refused(191);
     denied.write_specs.clear();
 
+    // A genuine refusal has no publication specs but still identifies
+    // the attempted writes. Neither request could enter the sequencer.
+    let mut recursive = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+    recursive.entry.decision = CommitDecision::Refused(191);
+    recursive.write_specs.clear();
+    recursive.entry.writes[0].0 = journal;
+    let mut empty = recursive.clone();
+    empty.entry.writes.clear();
+
     // Both head digests are genuine. The new observation, however, already
     // depends on a case update that the older case head cannot include.
     let mut advanced = baseline.clone();
@@ -480,6 +489,8 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
         (wrong_digest.to_canonical_bytes().unwrap(), true, &baseline),
         (stale.to_canonical_bytes().unwrap(), true, &baseline),
         (denied.to_canonical_bytes().unwrap(), false, &baseline),
+        (recursive.to_canonical_bytes().unwrap(), false, &baseline),
+        (empty.to_canonical_bytes().unwrap(), false, &baseline),
         (mixed.to_canonical_bytes().unwrap(), true, &advanced),
     ] {
         let mut scenario = source.clone();

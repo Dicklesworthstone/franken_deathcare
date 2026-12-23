@@ -95,7 +95,12 @@
       decision. Even a refusal witnesses its reads under the journal lease. A damaged
       read or transitive source is quarantined before recording that refusal. Later
       decisions cannot precede those heads, although a corrected request may reuse
-      the refused ID. Each publication must advance its cell beyond the observed
+      the refused ID. A refusal retains the proposed targets and digests, issues
+      no publications and cannot name the journal as a target. Verify ownership
+      on the proposed cells and on first use of a new target, even when the
+      journal has never committed a write there. Inspection alone neither
+      discards a direct writer's tail nor adds its head to the recovery anchor.
+      Each publication must advance its cell beyond the observed
       sequence. Each decision's reads must agree with the transitive dependencies of
       every record in the observed prefixes. An implied version binds subsequent
       decisions even when only a refusal or a publication established it. An

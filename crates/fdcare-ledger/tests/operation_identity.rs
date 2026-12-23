@@ -189,6 +189,110 @@ fn refused_and_stale_attempts_do_not_consume_the_operation() {
     );
 }
 
+fn rejected_first_credit(target: CellId) -> InMemoryFaultStore {
+    let mut store = InMemoryFaultStore::default();
+    let mut denied = request(&mut store, "first-credit");
+    denied.writes.truncate(1);
+    denied.writes[0].cell = target;
+    let refusal = sequencer()
+        .submit(&mut store, denied, |_, _| Err(191), &mut NoopTraceSink)
+        .unwrap_err();
+    assert_eq!(refusal.code(), 231);
+    store
+}
+
+#[test]
+fn a_refusal_cannot_own_the_first_trust_posting() {
+    // Recovery sees the refusal's proposed cells. A new target has
+    // to be checked at first use, before the corrected decision.
+    for (target, recover) in [
+        (CellId::Trust, true),
+        (CellId::Trust, false),
+        (CellId::Reservation, false),
+    ] {
+        let mut store = rejected_first_credit(target);
+        let credit = request(&mut store, "first-credit").writes.remove(0);
+        // A real writer can cite the decision because it exists. Its MAC,
+        // body and time are all authentic, but no decision issued the gain.
+        let mut writer =
+            LedgerWriter::open(&mut store, SIM, CellId::Trust, 1, &mut NoopTraceSink).unwrap();
+        writer
+            .append(
+                &mut store,
+                AppendRequest {
+                    world: SIM,
+                    kind: credit.kind,
+                    body_bytes: credit.body_bytes,
+                    deps: vec![(JOURNAL, 0)],
+                    recorded: credit.recorded,
+                    metadata: credit.metadata,
+                    expected_seq: Some(0),
+                },
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+        writer.close(&mut store).unwrap();
+        let mut corrected = request(&mut store, "first-credit");
+        corrected.writes.truncate(1);
+        store.append_raw_tail(SIM, JOURNAL, 1, &[1, 2, 3]);
+        let segments = |s: &InMemoryFaultStore| {
+            [JOURNAL, CellId::Trust].map(|cell| s.raw_segment_bytes(SIM, cell, 1))
+        };
+        let before = segments(&store);
+        store.simulate_restart();
+        store.clear_op_log();
+        let error = if recover {
+            sequencer()
+                .recover_and_republish(&mut store, &mut NoopTraceSink)
+                .unwrap_err()
+        } else {
+            submit(&mut store, corrected).unwrap_err()
+        };
+        assert_eq!((error.code(), error.exit_code()), (235, 8));
+        assert!(matches!(
+            error,
+            LedgerRefusal::DigestMismatch {
+                cell: CellId::Trust,
+                ..
+            }
+        ));
+        assert!(store.op_log().is_empty());
+        assert_eq!(segments(&store), before);
+    }
+}
+
+#[test]
+fn a_refused_target_stays_outside_recovery_until_a_real_commit() {
+    let mut store = rejected_first_credit(CellId::Trust);
+    post_evidence(&mut store, CellId::Trust, vec![], 0);
+    store.append_raw_tail(SIM, CellId::Trust, 1, &[1, 2, 3]);
+    let retained = store.raw_segment_bytes(SIM, CellId::Trust, 1);
+    for _ in 0..2 {
+        store.simulate_restart();
+        let report = sequencer()
+            .recover_and_republish(&mut store, &mut NoopTraceSink)
+            .unwrap();
+        assert_eq!(report.committed_entries, 0);
+        assert_eq!(report.already_published_writes, 0);
+        assert_eq!(report.republished_writes, 0);
+        assert_eq!(report.closed_anchor.hwm(CellId::Trust), None);
+        assert_eq!(store.raw_segment_bytes(SIM, CellId::Trust, 1), retained);
+    }
+    let mut corrected = request(&mut store, "first-credit");
+    corrected.writes.truncate(1);
+    corrected.writes[0].extra_deps.push((JOURNAL, 0));
+    let accepted = submit(&mut store, corrected.clone()).unwrap();
+    assert_eq!(accepted.journal_entry.seq, 1);
+    assert_eq!(accepted.published_records[0].record.seq, 1);
+    store.simulate_restart();
+    let report = sequencer()
+        .recover_and_republish(&mut store, &mut NoopTraceSink)
+        .unwrap();
+    assert_eq!(report.already_published_writes, 1);
+    assert_eq!(report.republished_writes, 0);
+    assert_eq!(submit(&mut store, corrected).unwrap(), accepted);
+}
+
 #[test]
 fn every_publication_cut_recovers_one_ordered_multiset_and_one_decision() {
     let mut clean = InMemoryFaultStore::default();

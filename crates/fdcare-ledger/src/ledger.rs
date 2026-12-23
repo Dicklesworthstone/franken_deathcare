@@ -2659,16 +2659,22 @@ impl PlannedOpEnvelope {
                 ));
             }
         }
+        // Even a refusal records the proposed digests. An empty operation or
+        // one targeting the journal itself cannot pass request validation.
+        if plan.entry.writes.is_empty()
+            || plan
+                .entry
+                .writes
+                .iter()
+                .any(|(cell, _)| *cell == CellId::OperationJournal)
+        {
+            return Err(inconsistent_decision(seq, "invalid proposed write targets"));
+        }
         if plan.entry.decision == CommitDecision::Committed {
-            if plan.write_specs.is_empty()
-                || !plan.entry.writes.iter().copied().eq(plan
-                    .write_specs
-                    .iter()
-                    .map(|spec| (spec.cell, spec.body_digest)))
-                || plan
-                    .write_specs
-                    .iter()
-                    .any(|spec| spec.cell == CellId::OperationJournal)
+            if !plan.entry.writes.iter().copied().eq(plan
+                .write_specs
+                .iter()
+                .map(|spec| (spec.cell, spec.body_digest)))
             {
                 return Err(inconsistent_decision(
                     seq,
@@ -6013,13 +6019,14 @@ impl CommitSequencer {
             exit_code: None,
             detail: format!("current_before_lease={fresh}"),
         });
+        let targets = req.writes.iter().map(|write| write.cell).collect();
         LedgerWriter::with_writer(
             store,
             self.world,
             CellId::OperationJournal,
             self.opj_epoch,
             sink,
-            |store, sink| self.verified_operations(store, &owner, false, sink),
+            |store, sink| self.verified_operations(store, &owner, Some(targets), sink),
             |writer, store, sink, history| {
                 writer.check_write_authority(store, sink)?;
                 let stale = self.stale_read(store, &req)?;
@@ -6657,7 +6664,7 @@ impl CommitSequencer {
             CellId::OperationJournal,
             self.opj_epoch,
             sink,
-            |store, sink| self.verified_operations(store, &owner, true, sink),
+            |store, sink| self.verified_operations(store, &owner, None, sink),
             |writer, store, sink, history| {
                 writer.check_write_authority(store, sink)?;
                 self.republish_missing(store, history, sink)
@@ -6699,7 +6706,7 @@ impl CommitSequencer {
         &self,
         store: &mut S,
         owner: &InvariantScopeId,
-        recovering: bool,
+        submit_targets: Option<BTreeSet<CellId>>,
         sink: &mut dyn TraceSink,
     ) -> Result<VerifiedOperations, LedgerRefusal> {
         guard_action_authority(store, self.world, CellId::OperationJournal, sink)?;
@@ -6713,6 +6720,8 @@ impl CommitSequencer {
 
         let mut by_operation = BTreeMap::new();
         let mut decisions = BTreeMap::new();
+        let recovering = submit_targets.is_none();
+        let mut inspect_cells = submit_targets.unwrap_or_default();
         let mut touched_cells = BTreeSet::new();
         if !opj_records.is_empty() {
             touched_cells.insert(CellId::OperationJournal);
@@ -6744,6 +6753,9 @@ impl CommitSequencer {
                     "more than one decision after commitment",
                 ));
             }
+            // A refusal can be the only mention of a target. No record in
+            // that cell can claim the refusal as its publication authority.
+            inspect_cells.extend(envelope.entry.writes.iter().map(|&(cell, _)| cell));
             // A refusal witnessed the read versions under the same lease. It
             // neither consumes the operation ID nor owns any publications.
             if envelope.entry.decision == CommitDecision::Committed {
@@ -6776,8 +6788,12 @@ impl CommitSequencer {
         // Decode all plans first so a later operation's publications are recognised
         // while recovering an earlier one.
         let mut published: BTreeMap<(u64, CellId), Vec<LedgerRecord>> = BTreeMap::new();
-        for &cell in &touched_cells {
-            if cell == CellId::OperationJournal {
+        for cell in inspect_cells {
+            // Check first-use targets before making their first decision
+            // irrevocable. Inspection gives no right to discard a tail or
+            // add a direct writer's head to the recovery anchor.
+            let owned = touched_cells.contains(&cell);
+            if !owned && store.read_committed_head(self.world, cell)?.is_none() {
                 continue;
             }
             let target_epoch = self.resolve_cell_epoch(store, cell)?;
@@ -6826,7 +6842,9 @@ impl CommitSequencer {
                     .or_default()
                     .push(record.clone());
             }
-            verified.insert(cell, (target_epoch, records));
+            if owned {
+                verified.insert(cell, (target_epoch, records));
+            }
         }
 
         let verified_heads = self.verify_decision_prefixes(store, &plans, &mut verified, sink)?;
