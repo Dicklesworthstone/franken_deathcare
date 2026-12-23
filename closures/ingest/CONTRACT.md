@@ -618,15 +618,22 @@ Each cell requires `id`, `start`, `end`, `cell_blake3`, `context_start`, `contex
 `unit`, `support`, `period_start`, `period_end`, and `comparable_base_year`. Byte ranges use inclusive starts
 and exclusive ends. Each range selects a complete explicit `td` or `th` within an HTML table row; numeric
 and context cells are distinct. Offsets inside attributes, comments or raw script/style text cannot select
-cells. The conservative grammar accepts balanced `span`, `b`, `strong`, `i`, `em`, and `font` wrappers,
-with quoted, explicitly supported presentation attributes. Unknown attributes/styles, hidden content,
-block wrappers, footnotes within numeric cells, and ambiguous entities refuse instead of being guessed.
-The whole-document scanner also refuses executable scripts, plaintext, noscript/select/template contexts,
-foreign-content roots, and internal DTD subsets. Quoted external doctype identifiers cannot contribute cells.
-Accepted font sizes are 1–200 pt/px; decimal scaling is applied to both bounds.
+cells, and neither can a cell inside an element that is not displayed. The grammar accepts balanced `div`,
+`p`, `span`, `b`, `strong`, `i`, `em`, and `font` wrappers with the quoted styles that filings give their
+figures: fonts, colours, borders, padding, margins, line height and indents, each within bounds. Text in the
+colour of its background, unknown attributes and styles, two lines or a raised mark in a number, and ambiguous
+entities refuse instead of being guessed. A label may have line breaks, `sup` marks and a hanging indent.
+A number in `ix:nonFraction` is read as printed, and refuses when its `scale` is not that of the declared unit.
+The whole-document scanner skips `script` and `noscript` outside tables, which sec.gov adds to the pages it
+serves, and refuses them inside one or around a comment. It refuses a style sheet that can hide or add text,
+plaintext, select/template contexts, foreign-content roots, and internal DTD subsets. Quoted external doctype
+identifiers cannot contribute cells. Accepted font sizes are 1–200 pt/px; decimal scaling is applied to both bounds.
+Seven public filings from 2023 to 2026 were measured for this, 2,133 figures in all. The earlier profile
+refused every one of them. The filings are not in the repository; the tests copy their markup.
 The module documentation defines the complete recipe shape and accepted presentation profile.
 
-Units are exactly `USD`, `USD_thousands`, `USD_millions`, or `USD_billions`; there is no implicit conversion.
+Units are exactly `USD`, `USD_thousands`, `USD_millions`, `USD_billions`, or `count`; there is no implicit conversion.
+A `count` is a whole number of things, such as services performed: a currency mark, a sign or decimals refuse `251`.
 Signed amounts, parentheses, comma grouping, and 0–18 displayed decimal places use checked i128 arithmetic.
 The output retains original text, exact decimal strings, trailing-zero precision, context labels, source
 rights, cell/context hashes, and extraction hashes bound to the recipe and parser. Unknown, absent or
@@ -653,6 +660,20 @@ visually interpret a rendered document, prove first publication, confer binary a
 The output explicitly marks these limits and never claims `GATE-PUB-01` passed. Tests use synthetic filing
 fragments and exercise the real API and executable; they do not supply the still-required actual FY2025 or
 9M-2026 pinned-cell corpus. This command performs no capture, ledger write, publication or repair.
+
+## Finding a filing's figures by label (BD-040)
+
+`edgar-locate --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed DATE --as-of DATE`
+writes a reproduction recipe to stdout. The template (`fdcare.edgar-cell-template/1`, in the documentation of
+`edgar::locate`) names each figure by texts of its table, the row's label, the heading the row stands under and
+the headings of its column. It holds no amount, so it can be pinned before a filing exists. Extra keys refuse.
+
+A figure is taken only when exactly one place answers. stderr has one JSON line for every cell of the template,
+in its order: `found` with the amount and unit, or `no_table`, `no_row`, `no_column`, `ambiguous`, `unreadable` or
+`repeated`. Each identity that needed a missing cell follows as `left_out`. When cells are missing, the recipe holds
+the others and the exit code is `4`. `235` is a template or filing other than the pinned one; `251` a
+malformed template or a filing with none of its figures. Nothing is stored, and `edgar-retain` reads every
+figure again from its bytes. `tests/edgar_locate.rs` runs the binary from a page through to the archive.
 
 ## Durable SEC reproduction retention and exact replay (BD-006/BD-040)
 
@@ -747,6 +768,25 @@ The existing reproduction reader and archive format remain byte-identical. This
 command provides extraction coverage evidence; it does not grant binary admission,
 supply the actual SCI filing corpus, or complete a publisher witness or
 `GATE-PUB-01`.
+
+## Issuer mirror of retained filings (BD-040, `FMT-ISSUER-MIRROR-1`)
+
+`edgar-mirror --root DIR --recipe PATH --recipe-digest BLAKE3` writes one issuer mirror to stdout and
+stores nothing. The recipe has schema `fdcare.issuer-mirror-recipe/1` and a `series` array of
+`{"id","measure","cells":[{"bundle","cell"}]}`. It only groups cells. Each bundle it names is replayed
+from the original filing, and values, units, supports, periods, base years and identities come from
+that replay. Every cell of a named bundle has to be in exactly one series, so none is dropped quietly.
+
+The codec is `fdcare_core::rights::issuer_mirror`, reachable here as `fdcare_ingest::issuer_mirror`. It
+adds every identity up again before a byte is written. Refusals: `261` when figures on two comparable
+base years meet in a series; `251` for an unlisted, absent or repeated cell, for two issuers, supports
+or units in a series, and for a malformed recipe; `235` for a recipe that is not the pinned one; `250`
+for a bundle that is not retained; `260` when filings were retained under different terms; `144` for an
+identity that does not foot. Exit `4` still writes the mirror and says that a filing was stale or that
+the issuer's own figures disagree. The mirror's digest is the BLAKE3 of the file.
+
+No SEC filing is retained in this repository. `tests/edgar_mirror.rs` and `e2e:gate-pub-01` use
+synthetic documents that carry published figures, so `GATE-PUB-01` stays open until the real ones are.
 
 ## Retained SEC balance roll-forwards (BD-006 / BD-040)
 

@@ -436,3 +436,119 @@ fn offline_cli_requires_exact_flags_and_an_independent_recipe_pin() {
     assert_eq!(output.status.code(), Some(2));
     assert!(!String::from_utf8_lossy(&output.stdout).contains("\"record\":\"cell\""));
 }
+
+const REAL_FONT: &str = "color:#000000;font-family:'Times New Roman',sans-serif;font-size:10pt;font-weight:400;line-height:100%";
+
+/// `f` with text around its page, every offset moved along and every pin renewed.
+fn surrounded(mut f: Fixture, prefix: &str, suffix: &str) -> Fixture {
+    f.filing = format!("{prefix}{}{suffix}", f.filing);
+    for cell in list(fields(&mut f.recipe).get_mut("cells").unwrap()) {
+        let fields = fields(cell);
+        for name in ["start", "end", "context_start", "context_end"] {
+            let offset = fields[name].as_i64().unwrap();
+            fields.insert(name.into(), JsonValue::Int(offset + prefix.len() as i64));
+        }
+    }
+    f.repin_document();
+    f
+}
+
+/// Seven filings from 2023 to 2026 were measured, 2,133 figures in all. Every figure had styles like these.
+#[test]
+fn figures_in_the_markup_of_real_filings_are_read() {
+    let plain = format!("<font style=\"{REAL_FONT}\">2,405,530&#160;</font>");
+    let block = format!("<div style=\"margin-bottom:0.08pt;text-align:right\"><font style=\"{REAL_FONT}\">1,903,704</font></div>");
+    let tagged = format!("<span style=\"{REAL_FONT};text-decoration:underline\">$<ix:nonFraction unitRef=\"usd\" contextRef=\"c-1\" decimals=\"-3\" name=\"us-gaap:Revenues\" format=\"ixt:num-dot-decimal\" scale=\"3\" id=\"f-1\">4,309,234</ix:nonFraction></span>");
+    let f = Fixture::new(&[("funeral", plain.as_str()), ("cemetery", block.as_str()), ("total", tagged.as_str())]);
+    let report = f.read().unwrap();
+    assert_eq!(report.identities()[0].total().coefficient(), 4_309_234);
+    assert_eq!(report.identities()[0].residual().coefficient(), 0);
+    // White on dark blue is legible, and an inline-XBRL file starts with an XML declaration. The scripts
+    // are the ones sec.gov adds to the pages it serves.
+    let dark = "<font style=\"background-color:#003366;color:#ffffff\">3</font>";
+    let f = Fixture::new(&[("funeral", "2"), ("cemetery", dark), ("total", "5")]);
+    let prefix = "<?xml version='1.0' encoding='ASCII'?>\n<!--Synthetic--><script type=\"text/javascript\" src=\"/Ywbw0/TjZ\"></script><noscript><img src=\"/pixel\" style=\"visibility: hidden\"/></noscript><div style=\"display:none\"><table><tr><td>9</td></tr></table></div><style>td{color:#000}</style>";
+    assert_eq!(surrounded(f, prefix, "<script>1 < 2</script>").read().unwrap().cells().len(), 3);
+}
+
+#[test]
+fn a_figure_that_shows_as_something_else_is_refused() {
+    let ix = |attributes: &str, text: &str| format!("<ix:nonFraction {attributes}>{text}</ix:nonFraction>");
+    let tagged = [
+        // In another scale, twice, or in a form this reader does not parse.
+        ix("scale=\"6\"", "1"), ix("", "1"), ix("scale=\"3\" xsi:nil=\"true\"", "1"),
+        ix("scale=\"3\" format=\"ixt:num-comma-decimal\"", "1"),
+        ix("scale=\"3\"", "1") + &ix("scale=\"3\"", "0"),
+    ];
+    let shown = [
+        // Not to be seen, or not where the text stands.
+        "<font style=\"color:#ffffff\">1</font>",
+        "<font style=\"background-color:#000000\">1</font>",
+        "<font style=\"background-color:#cceeff;color:#cfeeff\">1</font>",
+        "<font style=\"color:transparent\">1</font>",
+        "<font style=\"line-height:0%\">1</font>",
+        "<font style=\"text-indent:-9pt\">1</font>",
+        "<font style=\"position:relative;top:-3pt\">1</font>",
+        "<font style=\"text-decoration:line-through\">1</font>",
+        "<font style=\"margin-left:-20pt\">1</font>",
+        "<font style=\"border-top:900pt solid #000000\">1</font>",
+        // Two lines, or a raised mark, are not one number.
+        "<div>1</div><div>0</div>", "1<sup>0</sup>", "1<br>0", "<p>1</p>0",
+    ];
+    for bad in shown.into_iter().chain(tagged.iter().map(String::as_str)) {
+        let f = Fixture::new(&[("funeral", bad), ("cemetery", "0"), ("total", "1")]);
+        assert_eq!(f.read().unwrap_err().code_num, 251, "{bad}");
+    }
+}
+
+/// A cremation rate is printed as `64.4%`, with the sign in the cell or in the next one, and tagged as 0.644.
+#[test]
+fn a_percentage_is_read_as_printed_and_never_as_money() {
+    let read = |text: &str, unit: &str| {
+        let mut f = Fixture::new(&[("funeral", text), ("cemetery", "0"), ("total", "0")]);
+        f.cell_mut("funeral").insert("unit".into(), s(unit));
+        fields(&mut f.recipe).insert("identities".into(), JsonValue::Array(Vec::new()));
+        f.read().map(|report| {
+            let cell = report.cells().iter().find(|cell| cell.id() == "funeral").unwrap();
+            (cell.value().coefficient(), cell.value().decimal_places(), cell.unit().to_owned())
+        })
+    };
+    let ix = |scale: &str| format!("<ix:nonFraction scale=\"{scale}\">64.4</ix:nonFraction>%");
+    let (tagged, unscaled) = (ix("-2"), ix("0"));
+    for text in ["64.4", "64.4%", "64.4 %", tagged.as_str()] {
+        assert_eq!(read(text, "percent").unwrap(), (644, 1, "percent".to_owned()), "{text}");
+    }
+    for text in ["(2.3%)", "(2.3)%", "-2.3%"] {
+        assert_eq!(read(text, "percent").unwrap().0, -23, "{text}");
+    }
+    for (text, unit) in [
+        ("$64.4%", "percent"), ("$64.4", "percent"), ("64.4%%", "percent"), ("%", "percent"),
+        (unscaled.as_str(), "percent"), ("64.4%", "USD"), ("64%", "count"), ("64.4%", "USD_millions"),
+        ("64.4", "percentage"), ("64.4", "%"),
+    ] {
+        assert_eq!(read(text, unit).unwrap_err().code_num, 251, "{text} as {unit}");
+    }
+}
+
+#[test]
+fn nothing_around_a_table_can_hide_it_unnoticed() {
+    for (prefix, suffix) in [
+        ("<div style=\"display: none\">", "</div>"), ("<section hidden>", "</section>"),
+        ("<div style=\"display:none\"><div></div>", "</div>"), ("<div style=\"visibility:hidden\">", ""),
+        ("<div style=\"display:/**/none\">", "</div>"), ("<style>table{display:none}</style>", ""),
+        ("<style>td:before{content:'9'}</style>", ""), ("<script><!-- x --></script>", ""),
+        ("<table><tr><td style=\"display:none\">", "</td></tr></table>"),
+        ("<table><tr style=\"display:none\"><td>", "</td></tr></table>"),
+        ("<table><tbody hidden><tr><td>", "</td></tr></tbody></table>"),
+        ("<table><tr><td><script></script>", "</td></tr></table>"),
+    ] {
+        let f = surrounded(Fixture::ordinary(), prefix, suffix);
+        assert_eq!(f.read().unwrap_err().code_num, 251, "{prefix}");
+    }
+    // The same page behind markup that hides nothing.
+    for (prefix, suffix) in [("<div>", "</div>"), ("<table><tr><td>", "</td></tr></table>"),
+        ("<div style=\"display:none\"><div></div></div>", "")]
+    {
+        assert_eq!(surrounded(Fixture::ordinary(), prefix, suffix).read().unwrap().cells().len(), 3, "{prefix}");
+    }
+}

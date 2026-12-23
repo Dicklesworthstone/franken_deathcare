@@ -9,6 +9,8 @@
 
 pub mod archive;
 pub mod corpus;
+pub mod locate;
+pub mod mirror;
 pub mod reproduce;
 pub mod rollforward;
 

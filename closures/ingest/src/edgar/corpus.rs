@@ -11,7 +11,7 @@
 //! `context_digest`, `extraction_digest`, `value`, `unit`, `support`,
 //! `period_start`, `period_end`, and `comparable_base_year`. Dates use YYYY-MM-DD;
 //! the start and comparable base may be null. Values are canonical signed
-//! decimals in their explicit USD unit, retaining displayed decimal precision.
+//! decimals in their explicit unit, retaining displayed decimal precision.
 //! No amounts, units, periods, comparable bases, or source clocks are inferred.
 //!
 //! Missing cells remain in the denominator. Every discrepancy is listed, and
@@ -206,8 +206,8 @@ fn recipe(bytes: &[u8], pin: Digest32) -> Result<Recipe, SnapshotRefusal> {
         { return Err(invalid("corpus expected cells repeat or alias evidence, or name an unlisted bundle")); }
         for key in ["cell_digest", "context_digest", "extraction_digest"] { digest(value, key)?; }
         canonical_decimal(text(value, "value")?)?;
-        if !matches!(text(value, "unit")?, "USD" | "USD_thousands" | "USD_millions" | "USD_billions") {
-            return Err(invalid("unsupported corpus monetary unit"));
+        if super::reproduce::unit_scale(text(value, "unit")?).is_none() {
+            return Err(invalid("unsupported corpus unit"));
         }
         identifier(value, "support")?;
         let start = match value.get("period_start") {

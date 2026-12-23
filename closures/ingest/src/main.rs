@@ -18,6 +18,10 @@
 //!   (check exact opening balances, period flows and closing balances from retained cells)
 //! - `edgar-corpus --root DIR --recipe PATH --recipe-digest BLAKE3`
 //!   (compare a complete pinned expected-cell corpus against retained filing bundles)
+//! - `edgar-locate --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed DATE --as-of DATE`
+//!   (find a filing's figures by table, row label and column heading, and write the recipe that pins them)
+//! - `edgar-mirror --root DIR --recipe PATH --recipe-digest BLAKE3`
+//!   (write one `FMT-ISSUER-MIRROR-1` file from every cell of the retained filings a recipe names)
 //! - `sqlite-index --db <path>`
 //! - `statcan-read --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]`
 //! - `wonder-read --config METADATA.toml --data EXPORT.tsv --counties FIPS.txt --terms TERMS.txt`
@@ -185,6 +189,8 @@ fn print_usage() {
            edgar-replay      --root DIR --bundle BLAKE3\n\
            edgar-rollforward --root DIR --recipe PATH --recipe-digest BLAKE3\n\
            edgar-corpus      --root DIR --recipe PATH --recipe-digest BLAKE3\n\
+           edgar-locate      --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed DATE --as-of DATE\n\
+           edgar-mirror      --root DIR --recipe PATH --recipe-digest BLAKE3\n\
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
            statcan-snapshot  --root DIR --sources REGISTRY --metadata WDS.json --data TABLE.csv --terms TERMS.txt --pop-vintage VINTAGE --terms-confirmed --pii-stripped\n\
@@ -512,6 +518,98 @@ fn run_edgar_corpus(args: &[String]) -> i32 {
     }
 }
 
+/// Write the recipe to stdout, and to stderr a line for every cell of the template, found or not.
+fn run_edgar_locate(args: &[String]) -> i32 {
+    use fdcare_ingest::edgar::MAX_MANIFEST_BYTES;
+    use fdcare_ingest::edgar::locate::{MAX_TEMPLATE_BYTES, locate_cells};
+    use fdcare_ingest::edgar::reproduce::MAX_FILING_BYTES;
+
+    const USAGE: &str = "usage: fdcare-ingest edgar-locate --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed YYYY-MM-DD --as-of YYYY-MM-DD";
+    const FLAGS: [&str; 6] = [
+        "--manifest", "--data", "--template", "--template-digest", "--filed", "--as-of",
+    ];
+    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        eprintln!("{USAGE}");
+        return 0;
+    }
+    let Some(options) = edgar_archive_options(args, &FLAGS) else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let located = (|| {
+        let read = |flag: &str, limit| read_bounded(Path::new(options[flag]), limit)
+            .map_err(|_| SnapshotRefusal::manifest_corrupt(None, "cannot read a bounded filing input"));
+        locate_cells(
+            &read("--manifest", MAX_MANIFEST_BYTES)?,
+            &read("--data", MAX_FILING_BYTES)?,
+            &read("--template", MAX_TEMPLATE_BYTES)?,
+            edgar_archive_digest(options["--template-digest"])?,
+            parse_civil_date_iso(options["--filed"], None)?,
+            parse_civil_date_iso(options["--as-of"], None)?,
+        )
+    })();
+    match located {
+        Ok(located) => {
+            eprint!("{}", located.to_jsonl());
+            let Some(recipe) = &located.recipe else {
+                let refusal = SnapshotRefusal::manifest_corrupt(
+                    None, "no cell of the template is in this filing",
+                );
+                eprintln!("{}", refusal.to_json_line());
+                return refusal.exit_code;
+            };
+            // The recipe is pinned by its digest, so it is written without a line end of its own.
+            if std::io::stdout().lock().write_all(recipe.as_bytes()).is_err() {
+                eprintln!("cannot write the reproduction recipe");
+                return 5;
+            }
+            located.exit_code()
+        }
+        Err(refusal) => {
+            eprintln!("{}", refusal.to_json_line());
+            refusal.exit_code
+        }
+    }
+}
+
+/// Write the mirror to stdout. Exit 4 means a filing was stale or its own figures disagree.
+fn run_edgar_mirror(args: &[String]) -> i32 {
+    const USAGE: &str =
+        "usage: fdcare-ingest edgar-mirror --root DIR --recipe PATH --recipe-digest BLAKE3";
+    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        eprintln!("{USAGE}");
+        return 0;
+    }
+    let Some(options) = edgar_archive_options(args, &["--root", "--recipe", "--recipe-digest"])
+    else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let mirror = edgar_archive_digest(options["--recipe-digest"]).and_then(|pin| {
+        let recipe = read_bounded(
+            Path::new(options["--recipe"]),
+            fdcare_ingest::edgar::mirror::MAX_RECIPE_BYTES,
+        )
+        .map_err(|_| {
+            SnapshotRefusal::manifest_corrupt(None, "cannot read a bounded mirror recipe")
+        })?;
+        fdcare_ingest::edgar::mirror::mirror_filings(Path::new(options["--root"]), &recipe, pin)
+    });
+    match mirror {
+        Ok(mirror) => {
+            if std::io::stdout().lock().write_all(&mirror.encode()).is_err() {
+                eprintln!("cannot write the issuer mirror");
+                return 5;
+            }
+            if mirror.degraded() { 4 } else { 0 }
+        }
+        Err(refusal) => {
+            eprintln!("{}", refusal.to_json_line());
+            refusal.exit_code
+        }
+    }
+}
+
 fn run(args: &[String]) -> i32 {
     let Some(cmd) = args.first().map(String::as_str) else {
         print_usage();
@@ -532,6 +630,8 @@ fn run(args: &[String]) -> i32 {
         "edgar-retain" => run_edgar_retain(rest),
         "edgar-replay" => run_edgar_replay(rest),
         "edgar-corpus" => run_edgar_corpus(rest),
+        "edgar-locate" => run_edgar_locate(rest),
+        "edgar-mirror" => run_edgar_mirror(rest),
         "edgar-rollforward" => run_edgar_rollforward(rest),
         "statcan-read" => fdcare_ingest::statcan::run_cli(rest),
         "statcan-snapshot" => fdcare_ingest::statcan_capture::run_snapshot_cli(rest),

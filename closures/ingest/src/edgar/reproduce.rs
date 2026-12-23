@@ -23,14 +23,23 @@
 //! ```
 //!
 //! Both ranges must select complete, explicit `td`/`th` elements within a table
-//! row, not substrings, attributes, comments or script/style contents. The context
-//! cell retains the source label. Simple inline tags and a conservative set of
-//! presentation attributes are accepted; scripts, links, hidden content, classes,
-//! IDs, unknown styles, footnotes in numeric cells, and ambiguous entities refuse.
+//! row, not substrings, attributes, comments or script/style contents, and not anything
+//! inside an element that is not displayed. The context cell retains the source label.
+//! Accepted are the markup and styles that filings use for figures, with the values
+//! that leave the text in place and legible: see `safe_style`. Text in the colour of its
+//! background, links, classes, IDs, unknown styles, raised marks or two lines in a
+//! number, and ambiguous entities refuse. A figure tagged in inline XBRL has to carry
+//! the scale of the unit the recipe declares. Scripts that sec.gov adds outside the
+//! tables are skipped and never run; one inside a table refuses the filing.
+//!
+//! [`super::locate`] writes such a recipe from labels and headings.
+//!
 //! There is no claim that a pinned context proves the recipe's interpretation.
 //!
-//! Units are exactly `USD`, `USD_thousands`, `USD_millions`, or `USD_billions`;
-//! no implicit conversion occurs. An instant has `period_start:null`. A
+//! Units are exactly `USD`, `USD_thousands`, `USD_millions`, `USD_billions`, `count`
+//! for a whole number of things, such as services performed, or `percent`; no implicit
+//! conversion occurs. A count with a `$`, a sign or decimals refuses, and so does a percent
+//! with a `$` or a percent sign on anything else. An instant has `period_start:null`. A
 //! comparable series must declare its base year; `null` denotes no comparable
 //! basis and cannot be combined with a declared one.
 //!
@@ -65,11 +74,11 @@ pub const MAX_CELL_BYTES: usize = 16 * 1024;
 pub const MAX_DECIMAL_PLACES: u8 = 18;
 pub const ADAPTER_VERSION: &str = "fdcare.edgar-pinned-cells/1";
 
-fn invalid(detail: &'static str) -> SnapshotRefusal {
+pub(super) fn invalid(detail: &'static str) -> SnapshotRefusal {
     SnapshotRefusal::manifest_corrupt(None, detail)
 }
 
-fn digest_mismatch() -> SnapshotRefusal {
+pub(super) fn digest_mismatch() -> SnapshotRefusal {
     SnapshotRefusal {
         code: "FDCARE-REF-235", code_num: 235, name: "DigestMismatch", exit_code: 8,
         fix: "never repaired in place; verify the original bytes and independent pins",
@@ -93,9 +102,9 @@ fn splice() -> SnapshotRefusal {
     }
 }
 
-fn keys(fields: &BTreeMap<String, JsonValue>, names: &[&str]) -> Result<(), SnapshotRefusal> {
+pub(super) fn keys(fields: &BTreeMap<String, JsonValue>, names: &[&str]) -> Result<(), SnapshotRefusal> {
     if fields.len() != names.len() || names.iter().any(|name| !fields.contains_key(*name)) {
-        return Err(invalid("reproduction recipe has missing or unsupported fields"));
+        return Err(invalid("a recipe or template has missing or unsupported fields"));
     }
     Ok(())
 }
@@ -109,7 +118,7 @@ fn digest(fields: &BTreeMap<String, JsonValue>, name: &str) -> Result<Digest32, 
     Ok(value)
 }
 
-fn identifier(fields: &BTreeMap<String, JsonValue>, name: &str) -> Result<String, SnapshotRefusal> {
+pub(super) fn identifier(fields: &BTreeMap<String, JsonValue>, name: &str) -> Result<String, SnapshotRefusal> {
     let value = string(fields, name)?;
     if !token(value, 128) {
         return Err(invalid("invalid reproduction identifier"));
@@ -117,7 +126,7 @@ fn identifier(fields: &BTreeMap<String, JsonValue>, name: &str) -> Result<String
     Ok(value.to_owned())
 }
 
-fn array<'a>(fields: &'a BTreeMap<String, JsonValue>, name: &str)
+pub(super) fn array<'a>(fields: &'a BTreeMap<String, JsonValue>, name: &str)
     -> Result<&'a [JsonValue], SnapshotRefusal>
 {
     fields.get(name).and_then(JsonValue::as_array)
@@ -129,7 +138,7 @@ fn index(fields: &BTreeMap<String, JsonValue>, name: &str) -> Result<usize, Snap
         .map_err(|_| invalid("negative or overflowing filing byte offset"))
 }
 
-/// Exact displayed coefficient in its declared USD unit, retaining trailing
+/// Exact displayed coefficient in its declared unit, retaining trailing
 /// decimal zeroes as precision. No binary float enters the reproduction path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExactDecimal {
@@ -202,6 +211,21 @@ fn parse_decimal(raw: &str) -> Result<ExactDecimal, SnapshotRefusal> {
     Ok(ExactDecimal { coefficient, decimal_places: fraction.len() as u8 })
 }
 
+/// Whether a cell's text is a number at all.
+pub(super) fn readable_number(text: &str) -> bool {
+    parse_decimal(text).is_ok() || parse_percent(text).is_ok()
+}
+
+/// A percentage, whose sign may stand in the cell or in the next one.
+fn parse_percent(raw: &str) -> Result<ExactDecimal, SnapshotRefusal> {
+    if raw.contains('$') { return Err(invalid("a percentage is not an amount of money")); }
+    let raw = raw.trim();
+    match raw.strip_suffix("%)") {
+        Some(inside) => parse_decimal(&format!("{inside})")),
+        None => parse_decimal(raw.strip_suffix('%').unwrap_or(raw)),
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ExtractedCell {
     id: String,
@@ -231,6 +255,11 @@ impl ExtractedCell {
     pub const fn value(&self) -> ExactDecimal { self.value }
     pub const fn comparable_base_year(&self) -> Option<i16> { self.comparable_base_year }
     pub const fn cell_digest(&self) -> Digest32 { self.cell_digest }
+    pub const fn context_digest(&self) -> Digest32 { self.context_digest }
+    /// Byte range of the numeric table cell in the filing.
+    pub const fn range(&self) -> (usize, usize) { (self.start, self.end) }
+    /// Start and end; an instant has no start.
+    pub const fn period(&self) -> (Option<CivilDate>, CivilDate) { (self.period_start, self.period_end) }
     pub const fn extraction_digest(&self) -> Digest32 { self.extraction_digest }
 }
 
@@ -257,6 +286,11 @@ pub struct ReproducedIdentity {
 
 impl ReproducedIdentity {
     pub fn id(&self) -> &str { &self.check.id }
+    pub fn total_cell(&self) -> &str { &self.check.total }
+    /// Cells and their signs, by cell name.
+    pub fn terms(&self) -> &[(String, i8)] { &self.check.terms }
+    /// Whether the recipe declares the total rounded.
+    pub const fn last_digit(&self) -> bool { self.check.last_digit }
     pub const fn total(&self) -> ExactDecimal { self.total }
     pub const fn sum(&self) -> ExactDecimal { self.sum }
     pub const fn residual(&self) -> ExactDecimal { self.residual }
@@ -284,6 +318,12 @@ impl ReproductionReport {
     pub fn identities(&self) -> &[ReproducedIdentity] { &self.identities }
     pub fn residuals(&self) -> &[ReproducedIdentity] { &self.residuals }
     pub const fn recipe_digest(&self) -> Digest32 { self.recipe_digest }
+    pub const fn manifest(&self) -> &SourceManifest { &self.manifest }
+    pub const fn as_of(&self) -> CivilDate { self.as_of }
+    pub const fn issuer_cik(&self) -> u32 { self.cik }
+    pub fn accession(&self) -> &str { &self.accession }
+    pub const fn filed(&self) -> CivilDate { self.filed }
+    pub fn form(&self) -> &str { &self.form }
     /// A recorded stale source remains degraded. Conflicted residuals also
     /// remain visible and degraded, including an explicitly preserved zero.
     pub fn exit_code(&self) -> i32 {
@@ -530,16 +570,12 @@ pub fn reproduce_filing(
         if cell_digest != digest(fields, "cell_blake3")? || context_digest != digest(fields, "context_blake3")? {
             return Err(digest_mismatch());
         }
-        let raw_text = cell_text(&filing[start..end])?;
-        let context_text = cell_text(&filing[context_start..context_end])?;
+        let (context_text, _) = cell_text(&filing[context_start..context_end], Part::Label)?;
         if context_text.trim().is_empty() || context_text.len() > 4096 {
             return Err(invalid("filing context label is absent or too long"));
         }
-        let value = parse_decimal(&raw_text)?;
         let unit = string(fields, "unit")?.to_owned();
-        if !matches!(unit.as_str(), "USD" | "USD_thousands" | "USD_millions" | "USD_billions") {
-            return Err(invalid("unsupported or ambiguous filing unit"));
-        }
+        let (raw_text, value) = figure(&filing[start..end], &unit)?;
         let support = identifier(fields, "support")?;
         let period_start = match fields.get("period_start") {
             Some(JsonValue::Null) => None,
@@ -583,16 +619,16 @@ pub fn reproduce_filing(
 }
 
 #[derive(Debug)]
-struct HtmlTag<'a> {
-    name: String,
-    closing: bool,
-    self_closing: bool,
-    attributes: &'a str,
-    end: usize,
+pub(super) struct HtmlTag<'a> {
+    pub(super) name: String,
+    pub(super) closing: bool,
+    pub(super) self_closing: bool,
+    pub(super) attributes: &'a str,
+    pub(super) end: usize,
 }
 
 /// Read one tag without interpreting `<` or `>` inside quoted attributes.
-fn html_tag(input: &str, start: usize) -> Result<HtmlTag<'_>, SnapshotRefusal> {
+pub(super) fn html_tag(input: &str, start: usize) -> Result<HtmlTag<'_>, SnapshotRefusal> {
     let bytes = input.as_bytes();
     let mut at = start + 1;
     let closing = bytes.get(at) == Some(&b'/');
@@ -640,23 +676,83 @@ fn doctype_end(input: &str, start: usize) -> Result<usize, SnapshotRefusal> {
     Err(invalid("unterminated HTML doctype declaration"))
 }
 
-/// Index actual explicit cells once. Raw-text elements and comments never
-/// contribute cell locations; optional/implicit HTML cell closures are refused
-/// as selectors instead of guessed. Nested tables keep their own row/cell state.
-fn cell_ranges(input: &str) -> Result<BTreeSet<(usize, usize)>, SnapshotRefusal> {
-    let mut ranges = BTreeSet::new();
-    let mut tables: Vec<(bool, Option<(usize, String)>)> = Vec::new();
-    let mut at = 0;
-    let mut raw: Option<String> = None;
+/// One table of a filing, with the complete cells a browser would show, row by row.
+pub(super) struct Table {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) rows: Vec<Vec<(usize, usize)>>,
+}
+
+struct OpenTable {
+    index: usize,
+    /// The table, or the row group that is open, is not displayed.
+    hidden: bool,
+    hidden_group: bool,
+    in_row: bool,
+    cell: Option<(usize, String)>,
+}
+
+/// The value of one attribute as a browser reads it: the first of a repeated name, quoted or not.
+pub(super) fn attribute<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
+    let mut rest = raw;
+    loop {
+        rest = rest.trim_start_matches(|ch: char| ch.is_ascii_whitespace() || ch == '/');
+        let first = rest.chars().next()?.len_utf8();
+        let end = rest[first..].find(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '=' | '/'))
+            .map_or(rest.len(), |at| at + first);
+        let key = &rest[..end];
+        rest = rest[end..].trim_start();
+        let mut value = "";
+        if let Some(after) = rest.strip_prefix('=') {
+            let after = after.trim_start();
+            (value, rest) = match after.chars().next() {
+                Some(quote @ ('"' | '\'')) => after[1..].split_once(quote).unwrap_or((&after[1..], "")),
+                _ => after.split_at(after.find(|ch: char| ch.is_ascii_whitespace()).unwrap_or(after.len())),
+            };
+        }
+        if key.eq_ignore_ascii_case(name) { return Some(value); }
+    }
+}
+
+/// Whether an element takes itself and its contents off the page. A comment or an escape in a style can
+/// spell anything, so it counts as hiding.
+fn hides(attributes: &str) -> bool {
+    if attribute(attributes, "hidden").is_some() { return true; }
+    let style: String = attribute(attributes, "style").unwrap_or("")
+        .chars().filter(|ch| !ch.is_ascii_whitespace()).map(|ch| ch.to_ascii_lowercase()).collect();
+    ["display:none", "visibility:hidden", "visibility:collapse", "/*", "\\"].iter().any(|part| style.contains(part))
+}
+
+/// Index actual explicit cells once. Raw-text elements, comments and anything that is not displayed
+/// never contribute cell locations; optional/implicit HTML cell closures are refused as selectors
+/// instead of guessed. Nested tables keep their own row/cell state.
+pub(super) fn tables(input: &str) -> Result<Vec<Table>, SnapshotRefusal> {
+    let mut found: Vec<Table> = Vec::new();
+    let mut open: Vec<OpenTable> = Vec::new();
+    // The outermost hidden element around the current position, and how many of its name are open.
+    let mut hidden: Option<(String, usize)> = None;
+    let mut count = 0;
+    let mut raw: Option<(String, usize)> = None;
+    // SEC serves inline XBRL with an XML declaration, which HTML reads as a comment.
+    let mut at = if input.starts_with("<?xml") {
+        input.find('>').ok_or_else(|| invalid("unterminated XML declaration"))? + 1
+    } else { 0 };
     while at < input.len() {
         if input.as_bytes()[at] != b'<' { at += 1; continue; }
-        if let Some(name) = &raw {
+        if let Some((name, from)) = &raw {
             let ending = format!("</{name}");
             if !input[at..].get(..ending.len()).is_some_and(|v| v.eq_ignore_ascii_case(&ending)) {
                 at += 1; continue;
             }
             let tag = html_tag(input, at)?;
-            if tag.closing && tag.name == *name { raw = None; }
+            if tag.closing && tag.name == *name {
+                let body = input[*from..at].to_ascii_lowercase();
+                // A comment inside a script can move its end, and a style sheet can hide a table.
+                if matches!(name.as_str(), "script" | "noscript") && body.contains("<!--")
+                    || name == "style" && ["display", "visibility", "content", "\\"].iter().any(|word| body.contains(word))
+                { return Err(invalid("a script or style sheet that can change what the filing shows")); }
+                raw = None;
+            }
             at = tag.end; continue;
         }
         if input[at..].starts_with("<!--") {
@@ -668,43 +764,78 @@ fn cell_ranges(input: &str) -> Result<BTreeSet<(usize, usize)>, SnapshotRefusal>
             continue;
         }
         let tag = html_tag(input, at)?;
+        if let Some((name, depth)) = &mut hidden && *name == tag.name {
+            if tag.closing { *depth -= 1; } else { *depth += 1; }
+            if *depth == 0 { hidden = None; }
+        }
         match (tag.name.as_str(), tag.closing) {
-            // Stateful browser parsing is deliberately outside this profile.
-            // Script double-escape rules cannot be reduced to the first
-            // </script> byte sequence, and plaintext consumes the remainder.
+            // sec.gov adds its own scripts around the filings it serves. One outside every table is
+            // skipped as the raw text it is; inside a table it could be part of a figure.
+            ("script" | "noscript", false) if open.is_empty() => raw = Some((tag.name.clone(), tag.end)),
+            // Stateful browser parsing is deliberately outside this profile, and plaintext consumes the
+            // remainder.
             ("script" | "plaintext" | "noscript" | "select" | "template" | "frameset" | "frame" | "svg" | "math", false) => {
                 return Err(invalid("executable or ambiguous HTML parsing context is unsupported"));
             }
             ("style" | "textarea" | "title" | "xmp" | "iframe" | "noembed" | "noframes", false) => {
-                raw = Some(tag.name.clone());
+                raw = Some((tag.name.clone(), tag.end));
             }
             ("table", false) if !tag.self_closing => {
-                if tables.len() >= 64 { return Err(invalid("HTML table nesting exceeds the supported bound")); }
+                if open.len() >= 64 { return Err(invalid("HTML table nesting exceeds the supported bound")); }
                 // A selected outer cell may not contain a nested table.
-                if let Some((_, active)) = tables.last_mut() { *active = None; }
-                tables.push((false, None));
+                if let Some(outer) = open.last_mut() { outer.cell = None; }
+                let hidden = hidden.is_some() || hides(tag.attributes)
+                    || open.last().is_some_and(|outer| outer.hidden || outer.hidden_group || !outer.in_row);
+                open.push(OpenTable { index: found.len(), hidden, hidden_group: false, in_row: false, cell: None });
+                found.push(Table { start: at, end: input.len(), rows: Vec::new() });
             }
-            ("table", true) => { tables.pop(); }
-            ("tr", false) => if let Some(state) = tables.last_mut() { *state = (true, None); },
-            ("tr", true) => if let Some(state) = tables.last_mut() { *state = (false, None); },
-            ("td" | "th", false) if !tag.self_closing => {
-                if let Some((true, active)) = tables.last_mut() { *active = Some((at, tag.name.clone())); }
-            }
+            ("table", true) => if let Some(table) = open.pop() { found[table.index].end = tag.end; },
+            ("thead" | "tbody" | "tfoot", _) => if let Some(table) = open.last_mut() {
+                table.hidden_group = !tag.closing && hides(tag.attributes);
+                (table.in_row, table.cell) = (false, None);
+            },
+            ("tr", closing) => if let Some(table) = open.last_mut() {
+                table.in_row = !closing && !table.hidden && !table.hidden_group && !hides(tag.attributes);
+                table.cell = None;
+                if table.in_row { found[table.index].rows.push(Vec::new()); }
+            },
+            ("td" | "th", false) if !tag.self_closing => if let Some(table) = open.last_mut() {
+                let unseen = hides(tag.attributes);
+                table.cell = (table.in_row && !unseen).then(|| (at, tag.name.clone()));
+                if unseen && hidden.is_none() { hidden = Some((tag.name.clone(), 1)); }
+            },
             ("td" | "th", true) => {
-                if let Some((true, active)) = tables.last_mut()
-                    && let Some((start, name)) = active.take()
+                if let Some(table) = open.last_mut()
+                    && let Some((start, name)) = table.cell.take()
                     && name == tag.name
+                    && let Some(row) = found[table.index].rows.last_mut()
                 {
-                    if ranges.len() >= 100_000 { return Err(invalid("too many HTML table cells")); }
-                    ranges.insert((start, tag.end));
+                    count += 1;
+                    if count > 100_000 { return Err(invalid("too many HTML table cells")); }
+                    row.push((start, tag.end));
                 }
+            }
+            (name, false) if hidden.is_none() && hides(tag.attributes)
+                && !matches!(name, "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link"
+                    | "meta" | "source" | "track" | "wbr") =>
+            {
+                hidden = Some((tag.name.clone(), 1));
             }
             _ => {}
         }
         at = tag.end;
     }
-    Ok(ranges)
+    Ok(found)
 }
+
+fn cell_ranges(input: &str) -> Result<BTreeSet<(usize, usize)>, SnapshotRefusal> {
+    Ok(tables(input)?.into_iter().flat_map(|table| table.rows).flatten().collect())
+}
+
+/// What a selected cell is read as. A label may carry a raised footnote mark or a line break. In a
+/// number either could change the figure.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Part { Number, Label }
 
 fn entities(input: &str, out: &mut String) -> Result<(), SnapshotRefusal> {
     let mut rest = input;
@@ -722,6 +853,8 @@ fn entities(input: &str, out: &mut String) -> Result<(), SnapshotRefusal> {
                 } else if let Some(dec) = entity.strip_prefix('#') { dec.parse::<u32>().ok() } else { None };
                 match number.and_then(char::from_u32) {
                     Some('\u{a0}') => ' ',
+                    // Dashes and curly quotes, which labels use. No number contains one.
+                    Some(ch @ ('\u{2013}' | '\u{2014}' | '\u{2018}'..='\u{201d}')) => ch,
                     Some(ch) if ch.is_ascii_graphic() || ch == ' ' => ch,
                     _ => return Err(invalid("unsupported HTML entity in a selected cell")),
                 }
@@ -733,7 +866,46 @@ fn entities(input: &str, out: &mut String) -> Result<(), SnapshotRefusal> {
     Ok(())
 }
 
-fn presentation_attributes(raw: &str) -> Result<(), SnapshotRefusal> {
+/// Text and background colour, as inherited so far.
+#[derive(Clone, Copy)]
+struct Look { text: [u8; 3], background: [u8; 3] }
+
+impl Look {
+    /// Text in nearly the colour of its background is on the page but not to be seen.
+    fn visible(self) -> bool {
+        self.text.iter().zip(self.background).any(|(a, b)| a.abs_diff(b) >= 64)
+    }
+}
+
+fn colour(value: &str) -> Option<[u8; 3]> {
+    let digits = value.strip_prefix('#').filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let channel = |at: usize| match digits.len() {
+        6 => u8::from_str_radix(&digits[2 * at..2 * at + 2], 16).ok(),
+        3 => u8::from_str_radix(&digits[at..at + 1], 16).ok().map(|digit| digit * 17),
+        _ => None,
+    };
+    Some([channel(0)?, channel(1)?, channel(2)?])
+}
+
+/// A plain decimal between two whole bounds: no expressions, escapes or scientific notation.
+fn between(number: &str, least: i128, most: i128) -> bool {
+    let (sign, digits) = number.strip_prefix('-').map_or((1, number), |digits| (-1, digits));
+    digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && parse_decimal(digits).is_ok_and(|n| {
+            let scale = 10i128.pow(u32::from(n.decimal_places));
+            (least * scale..=most * scale).contains(&(n.coefficient * sign))
+        })
+}
+
+/// A CSS length in `pt` or `px`, or a bare zero.
+fn length(value: &str, least: i128, most: i128) -> bool {
+    match value.strip_suffix("pt").or_else(|| value.strip_suffix("px")) {
+        Some(number) => between(number, least, most),
+        None => value == "0" && least <= 0,
+    }
+}
+
+fn presentation_attributes(raw: &str, part: Part, look: &mut Look) -> Result<(), SnapshotRefusal> {
     let mut rest = raw;
     let mut names = BTreeSet::new();
     while !rest.trim().is_empty() {
@@ -756,7 +928,7 @@ fn presentation_attributes(raw: &str) -> Result<(), SnapshotRefusal> {
             "align" => matches!(value.to_ascii_lowercase().as_str(), "left" | "right" | "center"),
             "valign" => matches!(value.to_ascii_lowercase().as_str(), "top" | "middle" | "bottom" | "baseline"),
             "colspan" | "rowspan" => value.parse::<u16>().is_ok_and(|n| (1..=1000).contains(&n)),
-            "style" => safe_style(value),
+            "style" => safe_style(value, part, look),
             _ => false,
         };
         if !valid { return Err(invalid("unsupported or potentially hidden selected-cell presentation")); }
@@ -768,67 +940,201 @@ fn presentation_attributes(raw: &str) -> Result<(), SnapshotRefusal> {
     Ok(())
 }
 
-fn safe_style(raw: &str) -> bool {
+/// The style properties filings use in figures, each with the values that leave the text where it is
+/// and legible. Anything else refuses.
+fn safe_style(raw: &str, part: Part, look: &mut Look) -> bool {
     let mut seen = BTreeSet::new();
-    raw.split(';').filter(|part| !part.trim().is_empty()).all(|part| {
-        let Some((key, value)) = part.split_once(':') else { return false; };
+    raw.split(';').filter(|part| !part.trim().is_empty()).all(|property| {
+        let Some((key, value)) = property.split_once(':') else { return false; };
         let key = key.trim().to_ascii_lowercase();
         let value = value.trim().to_ascii_lowercase();
         if !seen.insert(key.clone()) { return false; }
+        let label = part == Part::Label;
         match key.as_str() {
             "text-align" => matches!(value.as_str(), "left" | "right" | "center"),
             "vertical-align" => matches!(value.as_str(), "top" | "middle" | "bottom" | "baseline"),
             "font-weight" => matches!(value.as_str(), "normal" | "bold" | "100" | "200" | "300" | "400" | "500" | "600" | "700" | "800" | "900"),
             "font-style" => matches!(value.as_str(), "normal" | "italic"),
             "white-space" => matches!(value.as_str(), "normal" | "nowrap"),
+            "text-decoration" => matches!(value.as_str(), "none" | "underline"),
             "font-family" => !value.is_empty() && value.len() <= 128 && value.bytes().all(|b| b.is_ascii_alphabetic() || matches!(b, b' ' | b'-' | b',' | b'\'' | b'"')),
-            "font-size" | "padding-left" | "padding-right" | "padding-top" | "padding-bottom" => {
-                let Some(number) = value.strip_suffix("pt").or_else(|| value.strip_suffix("px")) else { return false; };
-                // Parse using the same exact grammar; no CSS expressions, escapes,
-                // percentages, scientific notation or negative sizes.
-                number.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                    && parse_decimal(number).is_ok_and(|n| {
-                        let scale = 10i128.pow(u32::from(n.decimal_places));
-                        let minimum = if key == "font-size" { scale } else { 0 };
-                        n.coefficient >= minimum && n.coefficient <= 200 * scale
-                    })
+            "font-size" => length(&value, 1, 200),
+            "line-height" => value.strip_suffix('%').map_or_else(|| length(&value, 1, 200), |percent| between(percent, 50, 400)),
+            "color" => colour(&value).is_some_and(|text| { look.text = text; true }),
+            "background-color" => colour(&value).is_some_and(|background| { look.background = background; true }),
+            "padding" | "margin" => (1..=4).contains(&value.split_ascii_whitespace().count())
+                && value.split_ascii_whitespace().all(|side| length(side, 0, 200)),
+            "padding-left" | "padding-right" | "padding-top" | "padding-bottom"
+            | "margin-left" | "margin-right" | "margin-top" | "margin-bottom" => length(&value, 0, 200),
+            "border" | "border-left" | "border-right" | "border-top" | "border-bottom" => {
+                !value.is_empty() && value.split_ascii_whitespace().all(|word| {
+                    matches!(word, "none" | "solid" | "double" | "dashed" | "dotted")
+                        || length(word, 0, 20) || colour(word).is_some()
+                })
             }
+            "text-indent" => length(&value, if label { -200 } else { 0 }, 200),
+            "position" => label && value == "relative",
+            "top" | "bottom" => label && length(&value, -20, 20),
             _ => false,
         }
     })
 }
 
-fn cell_text(input: &str) -> Result<String, SnapshotRefusal> {
+/// The scale an inline-XBRL figure is tagged with, as a power of ten.
+fn tagged_scale(raw: &str) -> Result<i64, SnapshotRefusal> {
+    if raw.contains(['<', '>']) || attribute(raw, "style").is_some() || attribute(raw, "xsi:nil").is_some()
+        || !matches!(attribute(raw, "format"), None | Some("ixt:num-dot-decimal" | "ixt:numdotdecimal"))
+    {
+        return Err(invalid("an inline-XBRL figure in an unsupported form"));
+    }
+    match attribute(raw, "scale") {
+        None => Ok(0),
+        Some(scale) => scale.parse().map_err(|_| invalid("malformed inline-XBRL scale")),
+    }
+}
+
+/// The text of one selected cell, and the scale its filer tagged it with when it is inline XBRL.
+/// Blocks and line breaks read as a space, so two printed lines never run into one number.
+pub(super) fn cell_text(input: &str, part: Part) -> Result<(String, Option<i64>), SnapshotRefusal> {
     let mut out = String::new();
-    let mut stack = Vec::new();
+    let mut scale = None;
+    let mut stack: Vec<(String, Look)> = Vec::new();
     let mut at = 0;
     while at < input.len() {
         if input.as_bytes()[at] == b'<' {
             let tag = html_tag(input, at)?;
-            if !matches!(tag.name.as_str(), "td" | "th" | "span" | "b" | "strong" | "i" | "em" | "font")
+            let name = tag.name.as_str();
+            at = tag.end;
+            if part == Part::Label && name == "br" && !stack.is_empty() { out.push(' '); continue; }
+            let figure = part == Part::Number && name == "ix:nonfraction";
+            let label = part == Part::Label && name == "sup";
+            if !matches!(name, "td" | "th" | "div" | "p" | "span" | "b" | "strong" | "i" | "em" | "font") && !figure && !label
                 || tag.self_closing
             { return Err(invalid("unsupported markup in a selected filing cell")); }
+            if matches!(name, "div" | "p") { out.push(' '); }
             if tag.closing {
-                if !tag.attributes.is_empty() || stack.pop().as_deref() != Some(tag.name.as_str()) {
+                if !tag.attributes.is_empty() || stack.pop().is_none_or(|(open, _)| open != name) {
                     return Err(invalid("unbalanced selected-cell markup"));
                 }
             } else {
-                if (stack.is_empty() && !matches!(tag.name.as_str(), "td" | "th"))
-                    || (!stack.is_empty() && matches!(tag.name.as_str(), "td" | "th")) || stack.len() >= 32
+                let cell = matches!(name, "td" | "th");
+                if stack.is_empty() != cell || stack.len() >= 32
                 { return Err(invalid("nested or excessively deep selected-cell markup")); }
-                presentation_attributes(tag.attributes)?;
-                stack.push(tag.name);
+                let mut look = stack.last().map_or(Look { text: [0; 3], background: [255; 3] }, |(_, look)| *look);
+                if figure {
+                    if scale.replace(tagged_scale(tag.attributes)?).is_some() {
+                        return Err(invalid("two inline-XBRL figures in one cell"));
+                    }
+                } else {
+                    presentation_attributes(tag.attributes, part, &mut look)?;
+                }
+                stack.push((tag.name, look));
             }
-            at = tag.end;
         } else {
-            if stack.is_empty() { return Err(invalid("text outside the selected cell")); }
+            let Some((_, look)) = stack.last() else { return Err(invalid("text outside the selected cell")); };
             let end = input[at..].find('<').map_or(input.len(), |offset| at + offset);
+            let from = out.len();
             entities(&input[at..end], &mut out)?;
+            if !look.visible() && !out[from..].trim().is_empty() {
+                return Err(invalid("text in the colour of its background"));
+            }
             at = end;
         }
     }
     if !stack.is_empty() || out.chars().any(|ch| ch.is_control() && !matches!(ch, '\t' | '\n' | '\r')) {
         return Err(invalid("invalid selected-cell text"));
     }
-    Ok(out.trim().to_owned())
+    Ok((out.trim().to_owned(), scale))
+}
+
+/// The power of ten a unit stands for, or `None` for a unit this reader does not know.
+pub(super) fn unit_scale(unit: &str) -> Option<i64> {
+    match unit {
+        "USD" | "count" => Some(0),
+        // A filer tags 64.4% as 0.644, printed two places up.
+        "percent" => Some(-2),
+        "USD_thousands" => Some(3),
+        "USD_millions" => Some(6),
+        "USD_billions" => Some(9),
+        _ => None,
+    }
+}
+
+/// Read a number cell in the unit its recipe declares.
+pub(super) fn figure(cell: &str, unit: &str) -> Result<(String, ExactDecimal), SnapshotRefusal> {
+    let (raw_text, tagged) = cell_text(cell, Part::Number)?;
+    let value = if unit == "percent" { parse_percent(&raw_text)? } else { parse_decimal(&raw_text)? };
+    let scale = unit_scale(unit).ok_or_else(|| invalid("unsupported or ambiguous filing unit"))?;
+    if tagged.is_some_and(|tagged| tagged != scale) {
+        return Err(invalid("the filing tags this figure in another scale than the recipe's unit"));
+    }
+    if unit == "count" && (raw_text.contains('$') || value.decimal_places != 0 || value.coefficient < 0) {
+        return Err(invalid("a count is a whole number without a sign or a currency"));
+    }
+    Ok((raw_text, value))
+}
+
+#[cfg(test)]
+mod fuzz {
+    use super::*;
+
+    /// Pieces a filing can contain, and ones it should not.
+    const PIECES: [&str; 40] = [
+        "<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "<th>", "</th>", "<td colspan=\"2\">",
+        "<td style=\"text-align:right\">", "<td/>", "<TD>", "<span>", "</span>", "<!--", "-->", "<!DOCTYPE html>",
+        "<!doctype", "<style>", "</style>", "</styl", "<title>", "</title>", "<script>", "<", ">", "</", "\"", "'",
+        "=", "&amp;", "&#160;", "&#x;", "&", "1,234", "$", "(5)", "\u{a0}", "é", "\u{1f600}",
+    ];
+
+    /// Every range the scanner reports is a cell of the text it was given, whatever that text is, and
+    /// neither it nor the cell reader panics.
+    #[test]
+    fn edgar_table_reader_survives_any_markup() {
+        // SplitMix64 with a fixed seed: the same documents on every machine.
+        let mut state = 0x6564_6761_725f_3432_u64;
+        let mut next = |bound: usize| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            usize::try_from((z ^ (z >> 31)) % bound as u64).expect("small")
+        };
+        let (mut accepted, mut refused, mut cells, mut read) = (0, 0, 0, 0);
+        for round in 0..20_000 {
+            // Half the documents start as a sound table, so the deeper states are reached too.
+            let mut text = String::new();
+            if round % 2 == 0 {
+                text.push_str("<table><tr><th>Revenue</th><td>1,234</td></tr>");
+            }
+            for _ in 0..next(24) {
+                text.push_str(PIECES[next(PIECES.len())]);
+            }
+            if round % 3 == 0 {
+                let mut cut = next(text.len() + 1);
+                while !text.is_char_boundary(cut) { cut -= 1; }
+                text.truncate(cut);
+            }
+            match cell_ranges(&text) {
+                Ok(ranges) => {
+                    accepted += 1;
+                    for (start, end) in ranges {
+                        cells += 1;
+                        let cell = text.get(start..end).expect("a range inside the document");
+                        let lower = cell.to_ascii_lowercase();
+                        assert!(lower.starts_with("<td") || lower.starts_with("<th"), "{text:?}: {cell:?}");
+                        assert!(lower.ends_with('>'), "{text:?}: {cell:?}");
+                        read += usize::from(cell_text(cell, Part::Number).is_ok() && cell_text(cell, Part::Label).is_ok());
+                    }
+                }
+                Err(refusal) => {
+                    assert_eq!(refusal.code_num, 251, "{text:?}");
+                    refused += 1;
+                }
+            }
+            let _ = (cell_text(&text, Part::Number), cell_text(&text, Part::Label));
+        }
+        // Both outcomes and both readers have to be reached often, or the run shows nothing.
+        assert!(accepted > 1_000 && refused > 1_000, "accepted {accepted}, refused {refused}");
+        assert!(cells > 1_000 && read > 1_000, "cells {cells}, read {read}");
+    }
 }

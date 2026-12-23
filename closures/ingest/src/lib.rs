@@ -31,6 +31,9 @@ pub use snapshot as vintage;
 /// Alias matching `registries/formats.toml` `decoder_module = "fdcare_ingest::crossing"` (FMT-CROSS-1, BD-009).
 pub use snapshot as crossing;
 
+/// The `FMT-ISSUER-MIRROR-1` codec, shared with the main closure through S0 only (BD-040).
+pub use fdcare_core::rights::issuer_mirror;
+
 /// The operator aggregate manifest codec, shared with the main closure through S0 only.
 pub mod aggregate_vintage {
     pub use fdcare_core::rights::vintage::*;
