@@ -14,7 +14,8 @@ use std::process::Command;
 use fdcare_cli::envelope::{Envelope, HoldKind, JsonObject, JsonValue, VerifyOptions};
 use fdcare_core::ids::{Digest32, TenantId, WorldKind};
 use fdcare_ledger::ledger::{CellId, CellMacKey, NoopTraceSink, OperationId, RecordTime};
-use fdcare_ledger::registers::RegisterLedgerEngine;
+use fdcare_ledger::registers::{FiveRegisterReplayKernel, RegisterLedgerEngine};
+use fdcare_ledger::replay::replay_at_anchor;
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
 use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
 use fdcare_world::registers::{
@@ -100,6 +101,12 @@ fn provision() -> World {
     provision_events(&s0_prefix())
 }
 
+fn cell_keys() -> BTreeMap<CellId, CellMacKey> {
+    KEYS.iter()
+        .map(|&(cell, _, byte)| (cell, CellMacKey::from_bytes([byte; 32])))
+        .collect()
+}
+
 fn provision_events(events: &[RegisterPayload]) -> World {
     let dir = sandbox();
     let selector = WorldSelector::parse(WORLD).unwrap();
@@ -113,15 +120,11 @@ fn provision_events(events: &[RegisterPayload]) -> World {
         .map(|&(_, name, byte)| format!("{name} = \"{}\"\n", format!("{byte:02x}").repeat(32)))
         .collect();
     fs::write(dir.join("keys.toml"), key_file).unwrap();
-    let keys: BTreeMap<CellId, CellMacKey> = KEYS
-        .iter()
-        .map(|&(cell, _, byte)| (cell, CellMacKey::from_bytes([byte; 32])))
-        .collect();
     let tenant = TenantId::mint(TENANT).unwrap();
     let mut store = FilesystemStore::create(
         &dir.join("ledger"),
         StoreIdentity::new(selector.world().clone(), tenant.clone()),
-        keys,
+        cell_keys(),
     )
     .unwrap();
     let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
@@ -337,6 +340,46 @@ fn holding_breach_survives_refrigeration_without_a_spurious_running_deadline() {
     }
 }
 
+/// Reopen the partition independently of the CLI. The public read runs the unified kernel
+/// alone. The writer's diagnostic replay includes five additional kernels in its digest.
+fn assert_snapshot_replay(world: &World, snapshot: &Envelope) {
+    let selector = WorldSelector::parse(WORLD).unwrap();
+    let tenant = TenantId::mint(TENANT).unwrap();
+    let mut store = FilesystemStore::open_read_only(
+        &world.dir.join("ledger"),
+        StoreIdentity::new(selector.world().clone(), tenant.clone()),
+        cell_keys(),
+    )
+    .unwrap();
+    let engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
+    let anchor = engine
+        .snapshot_anchor(&mut store, &mut NoopTraceSink)
+        .unwrap();
+    let mut kernel = FiveRegisterReplayKernel::for_world(WorldKind::Sim);
+    let replay = replay_at_anchor(
+        &mut store,
+        WorldKind::Sim,
+        &anchor,
+        &engine.reader(),
+        &mut [&mut kernel],
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    assert_eq!(
+        kernel.rebuild_projection().unwrap().state_digest(),
+        world.expected.state_digest()
+    );
+    let snap = obj(snapshot.data(), "snapshot");
+    assert_eq!(
+        text(snap, "anchor_ref"),
+        anchor.to_anchor_ref().unwrap().to_string()
+    );
+    assert_eq!(
+        text(snap, "projection_digest"),
+        replay.combined_digest.to_hex()
+    );
+}
+
 #[test]
 fn custody_reads_show_the_s0_registers_and_refuse_without_writing() {
     let world = provision();
@@ -346,6 +389,8 @@ fn custody_reads_show_the_s0_registers_and_refuse_without_writing() {
 
     // ops snapshot: version is the CELL-OPJ head; digests match the independent fold.
     let (snapshot_bytes, snapshot) = call(&world, &["ops", "snapshot"], 0);
+    assert_eq!(snapshot.anchor().heads, head.anchor().heads);
+    assert_snapshot_replay(&world, &snapshot);
     let snap = obj(snapshot.data(), "snapshot");
     let opj = head
         .anchor()

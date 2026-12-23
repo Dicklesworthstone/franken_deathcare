@@ -76,6 +76,7 @@ pub const NEGATIVE_ENVELOPE_CASES: &[&str] = &[
     "wrong-stream",
     "wrong-why-code",
     "wrong-retry",
+    "stale-snapshot-anchor",
     "uncertified",
     "stale-manifest",
     "changed-pin",
@@ -98,7 +99,7 @@ pub fn expected_negative_code_and_exit(case: &str) -> Option<(u16, u8)> {
         "untrusted-escape" => Some((526, 8)),
         "bad-fix-cmd" => Some((526, 8)),
         "recovery-mismatch" => Some((526, 8)),
-        "stale-manifest" | "changed-pin" => Some((235, 8)),
+        "stale-manifest" | "changed-pin" | "stale-snapshot-anchor" => Some((235, 8)),
         name if NEGATIVE_ENVELOPE_CASES.contains(&name) && defects::field(name).is_some() => {
             Some((526, 8))
         }
@@ -952,11 +953,11 @@ mod tests {
         assert_ne!(report.full_manifest_digest, report.goldens_manifest_digest);
         assert_eq!(
             report.goldens_manifest_digest,
-            "4d97241bb4f18628949c8572b063aab459a11bc6b1905cf941299f10630fb3e8"
+            "16792344cfde4b51da20a7f68179e6eb76ac4a114483c64118d1fedf09140715"
         );
         assert_eq!(
             report.full_manifest_digest,
-            "20edec412e81723769cf955eb9c9d0af661da067b5cf2e16b85654e566874058"
+            "003b1f8eba62a2d71b83fa71d5476324bc70af3112d15deffbc5f7d43c3e81bd"
         );
         assert_eq!(report.freeze_vectors_checked, 7);
         assert!(report.n_minus_1_verified);

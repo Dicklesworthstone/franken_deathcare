@@ -11,6 +11,8 @@ use fdcare_claim::noclaim::NoClaimFlags;
 use fdcare_core::ids::Digest32;
 use fdcare_core::refusal::{CommandTemplate, RaiseContext, RefusalCatalog};
 use fdcare_core::registry::{Milestone, TomlValue, load_verbs, parse_toml};
+use fdcare_ledger::ledger::{Anchor, CellId};
+use fdcare_ledger::registers::FIVE_REGISTER_CELLS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -286,6 +288,55 @@ fn check_fix(env: &Envelope, catalog: &RefusalCatalog) -> Result<(), Error> {
     Ok(())
 }
 
+/// Re-sealing the envelope and replacing its pins can hide a stale reference to the
+/// preceding journal. Derive the reference from the heads of the reviewed S0 read.
+fn check_snapshot_anchor(env: &Envelope) -> Result<(), Error> {
+    let snapshot = env
+        .data()
+        .get("snapshot")
+        .and_then(|v| v.as_object())
+        .filter(|_| env.status() == EnvelopeStatus::Ok)
+        .ok_or_else(|| Error::contract_violation("data.snapshot", "expected the S0 snapshot"))?;
+    // Only populated cells appear, once each in ledger order.
+    let mut cells = FIVE_REGISTER_CELLS
+        .into_iter()
+        .chain([CellId::OperationJournal]);
+    let mut entries = Vec::new();
+    for head in &env.anchor().heads {
+        let cell = cells
+            .find(|c| c.canonical_id() == head.cell)
+            .ok_or_else(|| {
+                Error::contract_violation("anchor.heads", "invalid register order or cell")
+            })?;
+        let digest = Digest32::from_hex(&head.digest)
+            .map_err(|e| Error::contract_violation("anchor.heads", e.to_string()))?;
+        entries.push((cell, head.seq, digest));
+    }
+    let anchor = Anchor(entries);
+    let (seq, _) = anchor
+        .hwm(CellId::OperationJournal)
+        .ok_or_else(|| Error::contract_violation("anchor.heads", "missing S0 journal head"))?;
+    let field = |key: &str| snapshot.get(key).and_then(|v| v.as_str());
+    if field("version_cell") != Some(CellId::OperationJournal.canonical_id())
+        || field("version") != Some(seq.to_string().as_str())
+    {
+        return Err(Error::contract_violation(
+            "data.snapshot.version",
+            "expected the journal high-water mark",
+        ));
+    }
+    let expected = anchor
+        .to_anchor_ref()
+        .map_err(|e| Error::contract_violation("anchor.heads", e.to_string()))?;
+    if field("anchor_ref") != Some(expected.to_string().as_str()) {
+        return Err(Error::digest_mismatch(
+            "data.snapshot.anchor_ref",
+            "snapshot does not name the envelope heads",
+        ));
+    }
+    Ok(())
+}
+
 fn check_wire(
     raw: &str,
     verb: &str,
@@ -338,6 +389,9 @@ fn check_wire(
                 "expected constant-false flags",
             ));
         }
+    }
+    if verb == "ops snapshot" {
+        check_snapshot_anchor(&decoded)?;
     }
     // Several different freeze vectors are valid envelopes for 'doctor'.
     // A substituted stream or page must not get credit for another scenario.
@@ -544,6 +598,58 @@ pub(crate) fn verify_inventory(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fdcare_claim::envelope::{EnvelopeAnchor, EnvelopeBuilder, JsonValue};
+    use fdcare_core::kernelctl::DeterminismClass;
+
+    #[test]
+    fn snapshot_requires_ordered_heads_and_the_same_journal_cut() -> Result<(), Error> {
+        let raw = include_str!(
+            "../../../crates/fdcare-cli/tests/goldens/envelopes/ops_snapshot.golden.json"
+        );
+        let golden = Envelope::decode_and_verify(raw.trim_end(), &VerifyOptions::default())?;
+        check_snapshot_anchor(&golden)?;
+        let snapshot = golden.data().get("snapshot").expect("S0 snapshot");
+        let reject = |anchor: EnvelopeAnchor,
+                      data: JsonValue,
+                      code: u16,
+                      field: &str|
+         -> Result<(), Error> {
+            let env = EnvelopeBuilder::new("ops snapshot", EnvelopeStatus::Ok, 0)
+                .world(golden.world().expect("S0 world").clone())
+                .anchor(anchor)
+                .data_extension("snapshot", data)
+                .seal(DeterminismClass::Exact)
+                .build()?;
+            let err = check_snapshot_anchor(&env).expect_err("inconsistent snapshot");
+            assert_eq!(err.code(), code);
+            assert_eq!(err.field(), field);
+            Ok(())
+        };
+        let anchor = golden.anchor();
+        reject(anchor.clone(), JsonValue::Null, 526, "data.snapshot")?;
+        let mut missing = anchor.clone();
+        missing.heads.retain(|h| h.cell != "CELL-OPJ");
+        reject(missing, snapshot.clone(), 526, "anchor.heads")?;
+        let mut reordered = anchor.clone();
+        reordered.heads.reverse();
+        reject(reordered, snapshot.clone(), 526, "anchor.heads")?;
+        let mut changed = anchor.clone();
+        let journal = changed
+            .heads
+            .iter_mut()
+            .find(|h| h.cell == "CELL-OPJ")
+            .expect("journal");
+        journal.seq += 1;
+        reject(changed, snapshot.clone(), 526, "data.snapshot.version")?;
+        let mut changed = anchor.clone();
+        let case = changed
+            .heads
+            .iter_mut()
+            .find(|h| h.cell == "CELL-CASE")
+            .expect("case");
+        case.digest = Digest32::blake3(b"different case head").to_hex();
+        reject(changed, snapshot.clone(), 235, "data.snapshot.anchor_ref")
+    }
 
     #[test]
     fn active_bijection_rejects_unsafe_duplicate_and_substituted_names() -> Result<(), Error> {

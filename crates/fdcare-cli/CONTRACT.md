@@ -500,9 +500,12 @@ supplies a fresh read of the same selection. Restart the collection with that co
   `past_due_clocks` counts clocks past their due instant, estimated holding clocks included, and a
   cursor from before one ran out refuses `346`. The board renders one ledger anchor and does not
   update; `--live` and `--focus packets` arrive at M1. Each row's next step is `case show <case>`.
-- `fdcare ops snapshot --json` (§16.4 `PlanningSnapshot` at M0): `version` is the `CELL-OPJ`
-  high-water sequence; `registers` holds the five register state digests and `state_digest` the
-  combined one; `clocks` digests the running holding clocks; `counts`, per-site cooler capacity and
+- `fdcare ops snapshot --json` (§16.4 `PlanningSnapshot` at M0) reports the `CELL-OPJ`
+  high-water sequence as `version`. The envelope heads determine `anchor_ref`. The
+  `projection_digest` binds that anchor to the replay of the unified five-register kernel.
+  A journal change can therefore change both values while leaving the five register state
+  digests in `registers` and their combined `state_digest` intact.
+  The `clocks` field digests the running holding clocks. The `counts`, per-site cooler capacity and
   the case list follow. No reservation register (`FMT-RESERVATION-1`) or arrival forecast exists
   before M1, so `reservations.provisioned` is `false` and `arrivals` is `null`. A full site raises a
   `G-HOLD:<site>` interlock hold across the snapshot. The page listing the site also offers

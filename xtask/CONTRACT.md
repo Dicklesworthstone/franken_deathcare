@@ -119,9 +119,11 @@
     M0 verb rows in `registries/verbs.toml` against `FMT-ENV-1` / `INV-ENV-1..4`, verifies BD-034 freeze vectors and
     N−1 `"0.9"` reader digests against `registries/formats.toml`, exercises `R3-M22` streams / 81-pair exit precedence
     / >32 KiB `ProtectedContinuation` paging and bounded `fuzz:fmt-env-1`). Both `check-envelopes` and
-    `freeze-formats` check the same 59 reviewed active names, seven freeze files and three additional scenarios.
-    The required digest covers 66 files. The full registry digest for the envelope manifest covers 69.
+    `freeze-formats` check the same 60 reviewed active names, seven freeze files and three additional scenarios.
+    The required digest covers 67 files. The full registry digest for the envelope manifest covers 70.
     Both hash sorted filename and lowercase BLAKE3 pairs with the original v1 domain and LF framing.
+    Both derive the S0 `ops snapshot` anchor from the ordered register and journal heads and check the
+    journal version. A stale nested reference fails with 235 even after resealing and updating all pins.
     Missing, duplicate, unclassified or symlinked inputs fail with 526, digest drift with 235 (exit 8).
     The harness retains the nine original negative checks and exercises inventory defects on isolated copies.
     Refusal examples demonstrate wire coverage only. The ledger anchor proposal remains unavailable to agents.

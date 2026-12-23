@@ -11,6 +11,7 @@ pub(super) const ATLAS: &str = "atlas_gaps.golden.json";
 const LAW: &str = "rules_evaluate_09.golden.json";
 const LEGACY: &str = "fmt_env_1_legacy_v0_9.golden.json";
 const STREAM: &str = "fmt_env_1_stream_item.golden.json";
+const SNAPSHOT: &str = "ops_snapshot.golden.json";
 
 pub(super) fn field(case: &str) -> Option<&'static str> {
     Some(match case {
@@ -23,6 +24,7 @@ pub(super) fn field(case: &str) -> Option<&'static str> {
         "wrong-legacy" => LEGACY,
         "wrong-stream" => STREAM,
         "wrong-why-code" | "wrong-retry" => ATLAS,
+        "stale-snapshot-anchor" => SNAPSHOT,
         "stale-manifest" => "formats.toml#golden_manifest_digest",
         "removed-active" | "proposed-swap" | "name-collision" => "data_gaps.golden.json",
         "inapplicable-anchor" => "ledger_anchor.golden.json",
@@ -135,18 +137,19 @@ pub(super) fn plant(root: &Path, case: &str) -> Result<(), String> {
         "unsafe-dir" => raw = raw.replacen(ENVELOPE_GOLDENS_RELDIR, "../envelopes", 1),
         "stale-manifest" => raw = raw.replacen(old_manifest, &zeros, 1),
         "swapped-verb" | "wrong-law-case" | "wrong-legacy" | "wrong-stream" | "wrong-why-code"
-        | "wrong-retry" | "uncertified" | "changed-pin" => {
+        | "wrong-retry" | "stale-snapshot-anchor" | "uncertified" | "changed-pin" => {
             // The diagnostic field for a path-escape plant may itself be a
             // hostile name. Never use a diagnostic as a write destination.
             let (name, dest) = match case {
                 "wrong-law-case" => (LAW, dir.join(LAW)),
                 "wrong-legacy" => (LEGACY, dir.join(LEGACY)),
                 "wrong-stream" => (STREAM, dir.join(STREAM)),
+                "stale-snapshot-anchor" => (SNAPSHOT, dir.join(SNAPSHOT)),
                 _ => (ATLAS, atlas),
             };
             let digest = match case {
                 "changed-pin" => zeros,
-                "uncertified" | "wrong-why-code" | "wrong-retry" => {
+                "uncertified" | "wrong-why-code" | "wrong-retry" | "stale-snapshot-anchor" => {
                     let mut data = fs::read_to_string(&dest).map_err(io)?;
                     let start = data
                         .find("\"certificate\":{")
@@ -157,17 +160,23 @@ pub(super) fn plant(root: &Path, case: &str) -> Result<(), String> {
                     }
                     data.replace_range(start..end, "\"certificate\":null");
                     if case != "uncertified" {
-                        // Well-formed, freshly sealed recovery advice that is wrong.
-                        let (original, changed) = if case == "wrong-retry" {
-                            ("\"retryable\":false", "\"retryable\":true")
-                        } else {
-                            (
+                        // Keep the wire well-formed and freshly sealed even when its content is wrong.
+                        let (original, changed) = match case {
+                            "stale-snapshot-anchor" => {
+                                let prefix = r#""anchor_ref":"AnchorRef:"#;
+                                let (_, tail) = data.split_once(prefix).ok_or("missing snapshot reference")?;
+                                let (digest, _) = tail.split_once('"').ok_or("unterminated snapshot reference")?;
+                                // The genuine S0 reference before operation ownership was journaled.
+                                (digest, "72cd747de40859b571b45e2319ca83c52d04d38a6f511be22eac8476653c8c54")
+                            }
+                            "wrong-retry" => ("\"retryable\":false", "\"retryable\":true"),
+                            _ => (
                                 r#""fix_cmd":{"verb":"why","argv":["250"]}"#,
                                 r#""fix_cmd":{"verb":"why","argv":["235"]}"#,
-                            )
+                            ),
                         };
-                        if data.matches(original).count() != 1 {
-                            return Err("expected exactly one recovery field".into());
+                        if original == changed || data.matches(original).count() != 1 {
+                            return Err("expected exactly one field to change".into());
                         }
                         data = data.replacen(original, changed, 1);
                         let mut env = fdcare_claim::envelope::Envelope::decode_and_verify(
@@ -224,6 +233,11 @@ pub(super) fn check_both(root: &Path, field: &str, err: &EnvelopeError) -> Resul
     };
     if err.field().split(':').next() != Some(field) || err.name() != name || err.fix_hint() != fix {
         return Err(format!("expected failure at {field} with fix, got {err}"));
+    }
+    if field == SNAPSHOT && err.field() != format!("{SNAPSHOT}:data.snapshot.anchor_ref") {
+        return Err(format!(
+            "expected the stale snapshot reference to fail, got {err}"
+        ));
     }
     let opts = FreezeFormatsOptions::default();
     let Err(freeze) = formats::check_frozen_formats(root, &opts) else {
