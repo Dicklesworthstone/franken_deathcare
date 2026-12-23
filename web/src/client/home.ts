@@ -104,22 +104,48 @@ for (const el of document.querySelectorAll<HTMLElement>("[data-fig]")) {
 // A link within the page glides there (site.css), half a second past chapters still waiting for their entrances, and
 // arrived with the place it leads to still hidden, coming in for most of a second after; on a busy phone the screen
 // stayed nearly black meanwhile. As the link is followed, all the glide passes and a screen and a bit of the place it
-// leads to start their entrances, so they have come in by the time the page gets there; the pictures of the place
-// itself are made ready to draw.
+// leads to start their entrances, so they have come in by the time the page gets there.
+const within = (el: Element, from: number, to: number) => {
+  const r = el.getBoundingClientRect();
+  return r.bottom > from && r.top < to;
+};
+/** The place in this page a link leads to, for an event on or in the link. */
+const destination = (event: Event) => {
+  const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href^="#"]');
+  return link && link.hash.length > 1 ? document.getElementById(link.hash.slice(1)) : null;
+};
+// The pictures of the place a link leads to are fetched and made ready to draw from the moment the reader points at
+// the link, presses it or tabs to it. Followed at once (reduced motion), a link to the custody chapter on a phone
+// slowed four times showed the chapter with an empty frame where its picture goes for 0.3 s, the picture being
+// fetched and decoded only as the page got there.
+const prepare = (target: Element) => {
+  const top = target.getBoundingClientRect().top;
+  for (const img of document.querySelectorAll("img")) {
+    if (!within(img, top, top + innerHeight * 1.25)) continue;
+    img.loading = "eager";
+    void img.decode().catch(() => {});
+  }
+};
+let pointed: Element | null = null;
+addEventListener("pointerover", (event) => {
+  const target = destination(event);
+  if (target && target !== pointed) prepare((pointed = target));
+});
+for (const kind of ["pointerdown", "focusin"]) {
+  addEventListener(kind, (event) => {
+    const target = destination(event);
+    if (target) prepare(target);
+  });
+}
 addEventListener("click", (event: MouseEvent) => {
   // Only a click that moves this page: not one handled already, nor one opening the link in another tab or window.
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href^="#"]');
-  const target = link && link.hash.length > 1 ? document.getElementById(link.hash.slice(1)) : null;
+  const target = destination(event);
   if (!target) return;
   const top = target.getBoundingClientRect().top;
   const end = top + innerHeight * 1.25;
-  const within = (el: Element, from: number, to: number) => {
-    const r = el.getBoundingClientRect();
-    return r.bottom > from && r.top < to;
-  };
   for (const el of document.querySelectorAll(".reveal:not(.seen)")) if (within(el, Math.min(0, top), Math.max(innerHeight, end))) el.classList.add("seen");
-  for (const img of document.querySelectorAll("img")) if (within(img, top, end)) void img.decode().catch(() => {});
+  prepare(target);
 });
 
 // The search dialog and its index load on first use.
