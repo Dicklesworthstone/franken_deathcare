@@ -1,13 +1,14 @@
 /**
- * Checks the built site before it ships: every page has one h1 and a title, no template leaked
+ * Checks a private build. Every page has one h1 and a title, no template leaked
  * `undefined` or `NaN`, ids are unique, every in-page anchor has a target, and every local href or
  * src resolves to a built file.
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative } from "node:path";
+import { currentSite } from "./distribution";
 
-const root = resolve(import.meta.dir, "..");
-const out = resolve(root, process.env.OUT_DIR ?? "out");
+const root = join(import.meta.dir, "..");
+const out = currentSite(root);
 const problems: string[] = [];
 
 const walk = (dir: string): string[] =>
@@ -23,6 +24,7 @@ const resolves = (url: string) => {
   const path = decodeURI(url.split(/[?#]/)[0]!);
   if (path === "" || path === "/") return existsSync(join(out, "index.html"));
   const target = join(out, path);
+  if (relative(out, target).startsWith("..")) return false;
   return existsSync(target) && (statSync(target).isFile() || existsSync(join(target, "index.html")));
 };
 

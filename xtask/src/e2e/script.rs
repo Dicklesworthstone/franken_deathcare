@@ -7077,6 +7077,7 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::m0_reads_custody::e2e_script(),
         crate::m0_reads_law::e2e_script(),
         orientation_m0_e2e_script(),
+        crate::owner_m0::distribution_script(),
         owner_verification_script(),
         registries_e2e_script(),
         scalar_goldens_e2e_script(),

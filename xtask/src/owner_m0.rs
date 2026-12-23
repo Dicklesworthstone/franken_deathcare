@@ -174,20 +174,14 @@ pub fn check_owner_m0(
     match fs::read_to_string(&dist_path) {
         Ok(dist_raw) => match parse_toml(&dist_raw) {
             Ok(doc) => {
-                let count = doc
-                    .get("target")
-                    .and_then(TomlValue::as_array)
-                    .map_or(0, |arr| arr.len());
-                if count == 0 {
+                if distribution_closed(&doc) {
                     dist_empty = true;
                 } else {
                     findings.push(OwnerM0Finding {
                         rule: "owner_m0.distribution_open",
                         refusal_code: "FDCARE-REF-259",
                         exit_code: 7,
-                        detail: format!(
-                            "registries/distribution_targets.toml has {count} entries (ODR-07 requires 0 through M4)"
-                        ),
+                        detail: "ODR-07 requires a valid distribution_targets/1 registry with zero targets through M4".into(),
                     });
                 }
             }
@@ -570,6 +564,197 @@ pub fn execute_check_owner_m0_subcommand(args: &[String], repo_root: &Path) -> (
     }
 }
 
+fn distribution_closed(doc: &fdcare_core::registry::TomlDocument) -> bool {
+    doc.get_path(&["meta", "schema"])
+        .and_then(TomlValue::as_str)
+        == Some("fdcare.distribution_targets/1")
+        && doc
+            .root
+            .keys()
+            .all(|key| matches!(key.as_str(), "meta" | "target"))
+        && doc
+            .get("target")
+            .is_none_or(|entry| entry.as_array().is_some_and(<[_]>::is_empty))
+}
+
+// Bind the two actions to the same reviewed build and entry points, even when
+// the worker has no .git directory. The site manifest also covers all module bytes.
+const DISTRIBUTION_INPUTS: &[(&str, &[u8])] = &[
+    (
+        "registries/distribution_targets.toml",
+        include_bytes!("../../registries/distribution_targets.toml"),
+    ),
+    ("web/package.json", include_bytes!("../../web/package.json")),
+    (
+        "web/wrangler.jsonc",
+        include_bytes!("../../web/wrangler.jsonc"),
+    ),
+    (
+        "web/src/distribution.ts",
+        include_bytes!("../../web/src/distribution.ts"),
+    ),
+    ("web/src/build.ts", include_bytes!("../../web/src/build.ts")),
+    ("web/src/check.ts", include_bytes!("../../web/src/check.ts")),
+    ("web/src/serve.ts", include_bytes!("../../web/src/serve.ts")),
+    (
+        "web/src/verify-distribution.ts",
+        include_bytes!("../../web/src/verify-distribution.ts"),
+    ),
+    (
+        "web/src/client/practice.ts",
+        include_bytes!("../../web/src/client/practice.ts"),
+    ),
+    (
+        "web/src/client/wasi.ts",
+        include_bytes!("../../web/src/client/wasi.ts"),
+    ),
+];
+
+fn distribution_revision() -> String {
+    let hashes: Vec<u8> = DISTRIBUTION_INPUTS
+        .iter()
+        .flat_map(|(_, bytes)| Digest32::blake3(bytes).to_hex().into_bytes())
+        .collect();
+    Digest32::blake3(&hashes).to_hex()
+}
+
+pub(crate) fn distribution_script() -> crate::e2e::Script {
+    use crate::e2e::{Expect, JsonValue, PathPat, RefusalCode, Script, Step};
+    let action = |flag: &str, expected: Expect, checks: &[(&str, JsonValue)]| {
+        let mut expect = expected
+            .with_json_path("/role", JsonValue::str("owner-local"))
+            .and_then(|e| e.with_json_path("/revision", JsonValue::str(distribution_revision())))
+            .and_then(|e| e.with_json_path("/registry_unchanged", JsonValue::Bool(true)))
+            .expect("valid owner checks");
+        for ((path, bytes), field) in DISTRIBUTION_INPUTS.iter().zip([
+            "/registry_sha256",
+            "/package_sha256",
+            "/config_sha256",
+        ]) {
+            expect = expect
+                .with_json_path(field, JsonValue::str(crate::workspace::sha256_hex(bytes)))
+                .expect("input identity")
+                .with_evidence(PathPat::Exact((*path).into()));
+        }
+        for (path, value) in checks {
+            expect = expect
+                .with_json_path(path, value.clone())
+                .expect("valid site check");
+        }
+        let name = format!("owner-distribution-{}", flag.trim_start_matches('-'));
+        Step::new(
+            name.clone(),
+            vec!["xtask".into(), "owner-distribution".into(), flag.into()],
+            expect.with_evidence(PathPat::Exact(format!("{name}.json"))),
+        )
+    };
+    Script {
+        name: "owner-distribution".into(),
+        description: "Check refusal 259 and replay the packaged Sim ledger offline".into(),
+        world_id: "sim-owner-distribution-001".into(),
+        seed: 183,
+        steps: vec![
+            action(
+                "--refusal",
+                Expect::ok()
+                    .with_exit(7)
+                    .with_refusal(RefusalCode::from_u16(259)),
+                &[
+                    ("/ok", JsonValue::Bool(false)),
+                    ("/refusal/code", JsonValue::str("FDCARE-REF-259")),
+                    ("/refusal/exit", JsonValue::Int(7)),
+                    (
+                        "/refusal/fix",
+                        JsonValue::str("Keep internal (ODR-07: internal through M4)"),
+                    ),
+                    ("/output_created", JsonValue::Bool(false)),
+                    ("/extra_script_rejected", JsonValue::Bool(true)),
+                ],
+            ),
+            action(
+                "--package",
+                Expect::ok(),
+                &[
+                    ("/ok", JsonValue::Bool(true)),
+                    ("/modules", JsonValue::str("company,engine,fdcare,works")),
+                    ("/renamed_module_rejected", JsonValue::Bool(true)),
+                    ("/raw_research_absent", JsonValue::Bool(true)),
+                    ("/retained_outputs", JsonValue::Bool(true)),
+                    ("/loopback_only", JsonValue::Bool(true)),
+                    ("/preview_transport", JsonValue::str("offline-handler")),
+                    ("/replay_matches", JsonValue::Bool(true)),
+                ],
+            ),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
+pub(crate) fn distribution_in_sandbox(
+    args: &[String],
+    public: &Path,
+    root: &Path,
+) -> (i32, String, String) {
+    use crate::e2e::{JsonValue, format_json, parse_json};
+    let [flag] = args else {
+        return (2, String::new(), "Expected one owner check".into());
+    };
+    let expected = match flag.as_str() {
+        "--package" => 0,
+        "--refusal" => 7,
+        _ => return (2, String::new(), "Unknown owner check".into()),
+    };
+    let fail = |why: &str| (8, String::new(), why.to_owned());
+    let intact = || {
+        DISTRIBUTION_INPUTS.iter().all(|(path, bytes)| {
+            fs::read(root.join(path)).is_ok_and(|actual| actual.as_slice() == *bytes)
+        })
+    };
+    if !intact() || check_owner_m0(root, None).is_err() {
+        return fail("Verify owner scope and rebuild xtask with the current site policy");
+    }
+    let run = std::process::Command::new("bun")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .current_dir(root.join("web"))
+        .args([
+            "--no-install",
+            "--no-env-file",
+            "src/verify-distribution.ts",
+            flag,
+        ])
+        .output();
+    let Ok(out) = run else {
+        return fail("Owner verification requires Bun and locally installed site dependencies");
+    };
+    if out.status.code() != Some(expected) || !intact() {
+        return fail(
+            "Private site verification failed or the inputs changed. Inspect bun run verify:owner locally.",
+        );
+    }
+    let Ok(JsonValue::Object(mut result)) = parse_json(String::from_utf8_lossy(&out.stdout).trim())
+    else {
+        return fail("Invalid site verification output");
+    };
+    result.insert("revision".into(), JsonValue::str(distribution_revision()));
+    let json = format_json(&JsonValue::Object(result));
+    let evidence = public.join(format!(
+        "owner-distribution-{}.json",
+        flag.trim_start_matches('-')
+    ));
+    if OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(evidence)
+        .and_then(|mut file| file.write_all(json.as_bytes()))
+        .is_err()
+    {
+        return fail("Cannot write isolated owner evidence");
+    }
+    (expected, json, String::new())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,6 +764,31 @@ mod tests {
             .parent()
             .expect("xtask under workspace root")
             .to_path_buf()
+    }
+
+    #[test]
+    fn empty_registry_requires_the_correct_shape_and_closed_entry_points() {
+        let meta = "[meta]\nschema = \"fdcare.distribution_targets/1\"\n";
+        assert!(distribution_closed(&parse_toml(meta).unwrap()));
+        assert!(distribution_closed(
+            &parse_toml(&format!("target = []\n{meta}")).unwrap()
+        ));
+        for raw in [
+            "".into(),
+            format!("target = 0\n{meta}"),
+            format!("{meta}[[target]]\nid=\"web\""),
+            format!("{meta}[[targets]]\nid=\"shadow\""),
+        ] {
+            assert!(!distribution_closed(&parse_toml(&raw).unwrap()), "{raw}");
+        }
+        let root = real_repo_root();
+        for argv in [
+            vec![],
+            vec!["--publish".into()],
+            vec!["--package".into(), "--refusal".into()],
+        ] {
+            assert_eq!(distribution_in_sandbox(&argv, &root, &root).0, 2);
+        }
     }
 
     #[test]

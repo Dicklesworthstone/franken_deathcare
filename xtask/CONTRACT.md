@@ -249,6 +249,11 @@
     The original Give and Receive evidence must decode from the signed handoff,
     verify as a pair and match the case receipt before any 342 trial. After all
     22 refusals the unchanged Receive leg must reproduce the recorded holder and bay.
+  - `e2e:owner-distribution` checks the original M0 rulings, empty distribution registry and
+    reviewed site entry points. With Bun and the installed web dependencies on an owner machine it
+    requires 259 before packaging on the release path, then builds privately, checks the four
+    modules and replays the Sim ledger through the offline preview handler. The standalone
+    `bun run verify:owner` verifies the loopback listener. Neither checks a live service.
   - `e2e:owner-verification` invokes `check-airlock --measure --alt-target --verify-control`
     on the Linux build worker. Two fresh targets must produce identical ingest binaries.
     The first writes the control crossing under the active budget. The second verifies the

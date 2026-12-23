@@ -23,10 +23,11 @@ import { moves } from "./model/shift";
 import { outcome, recovery } from "./nation";
 import { grouped, ICONS, title } from "./parts";
 import { serve } from "./serve";
+import { currentSite } from "./distribution";
 import { studio, working, type MachineShot, type Still } from "./stills";
 
 const root = resolve(import.meta.dir, "..");
-const site = join(root, "out");
+const site = currentSite(root);
 const into = resolve(root, process.env.SHARE_OUT ?? "media/share");
 const only = new Set(process.argv.slice(2));
 if (!existsSync(join(site, "index.html"))) throw Error(`${site} has no build: run \`bun run build\` first.`);
@@ -222,7 +223,7 @@ const server = serve(site, 0);
 const { browser, shoot, bench, lights, country, close } = await studio();
 const failures: string[] = [];
 try {
-  const base = `http://localhost:${server.port}`;
+  const base = `http://127.0.0.1:${server.port}`;
   const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
   for (const j of jobs) {
     const card = cards[j.id]!;

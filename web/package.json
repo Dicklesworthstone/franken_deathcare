@@ -7,15 +7,19 @@
     "deaths": "python3 -I tools/deaths.py",
     "outline": "python3 -I tools/outline.py",
     "twin": "python3 -IB tools/twin.py",
-    "build": "bun src/build.ts && bun src/check.ts",
-    "dev": "bun run build && bun src/serve.ts",
+    "build": "bun src/build.ts",
+    "dev": "bun src/build.ts --serve",
     "serve": "bun src/serve.ts",
     "share": "bun src/share.ts",
     "stills": "bun src/stills.ts",
     "wasm": "bun src/wasm.ts",
     "works": "bun src/works.ts",
     "test": "tsc && bun test src",
-    "deploy": "bun run build && wrangler deploy"
+    "verify:owner": "bun src/verify-distribution.ts",
+    "deploy": "bun src/distribution.ts",
+    "preview": "bun src/distribution.ts",
+    "publish": "bun src/distribution.ts",
+    "prepublishOnly": "bun src/distribution.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.2.8",

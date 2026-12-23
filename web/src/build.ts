@@ -1,6 +1,7 @@
-/** Builds the site into `out/`: one document per chapter address, hashed assets, and the files a crawler asks for. */
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+/** Build a fresh private site. Existing builds and their contents stay untouched. */
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { assetHash as hash, checkLocalPolicy, denyDistribution, freshOutput, sealSite, webRoot as root } from "./distribution";
 import { geoAlbersUsa } from "d3-geo";
 import { commandItems, refusalItems } from "./chapters/agents";
 import { actViews, lockViews } from "./chapters/boundary";
@@ -15,18 +16,21 @@ import { moduleBytes, modules } from "./kernel";
 import { origin, shell, type Shell } from "./layout";
 import { icon, introduced } from "./parts";
 
-const root = resolve(import.meta.dir, "..");
-// OUT_DIR lets a preview build sit beside the real one.
-const out = resolve(root, process.env.OUT_DIR ?? "out");
-if (!out.startsWith(root) || out === root) throw Error("OUT_DIR has to be a folder inside web/");
-rmSync(out, { recursive: true, force: true });
+const args = process.argv.slice(2);
+if (args.length && (args.length !== 1 || args[0] !== "--serve")) denyDistribution();
+const registry = checkLocalPolicy();
+const out = freshOutput(root, process.env.OUT_DIR);
+const emitted = new Set<string>();
 
 function emit(path: string, data: string | Uint8Array) {
   const dest = join(out, path);
+  const name = relative(out, dest);
+  if (!name || name.startsWith("..") || emitted.has(name)) throw Error("Unexpected output path " + path);
   mkdirSync(dirname(dest), { recursive: true });
-  writeFileSync(dest, data);
+  if (realpathSync(dirname(dest)) !== dirname(dest)) throw Error("Linked output directory");
+  writeFileSync(dest, data, { flag: "wx" });
+  emitted.add(name);
 }
-const hash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart(16, "0").slice(0, 10);
 function hashed(name: string, data: string | Uint8Array, type = "json") {
   const path = `/data/${name}.${hash(data)}.${type}`;
   emit(path, data);
@@ -191,8 +195,23 @@ emit(
 );
 
 /* ---------- Files ---------- */
-cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !/(home|engine|figures|twin)\.css$|\.DS_Store$/.test(from) });
-cpSync(join(root, "media"), join(out, "media"), { recursive: true, filter: (from) => !from.endsWith(".DS_Store") });
+// Copy only the named assets. A local research file placed next to one of them
+// must never join the package through a recursive directory copy.
+function copyAsset(source: string, target = source) {
+  const file = join(root, source);
+  if (!lstatSync(file).isFile() || realpathSync(file) !== file) throw Error("Invalid site asset " + source);
+  emit(target, readFileSync(file));
+}
+for (const name of ["site.js", "site.css", "icon.svg"]) copyAsset("static/" + name, name);
+for (const name of ["hero", "hero-tall", "bench-hoist", "bench-lift", "bench-lowering", "twin-map", ...chapters.map(c => c.id)]) {
+  copyAsset("media/scene/" + name + ".webp");
+}
+for (const name of ["home", ...chapters.map(c => c.id)]) {
+  for (const suffix of ["", "-wide"]) {
+    const image = "media/share/" + name + suffix + ".jpg";
+    if (existsSync(join(root, image))) copyAsset(image);
+  }
+}
 for (const [font, pkg, file] of [
   ["serif-italic", "source-serif-4", "source-serif-4-latin-opsz-italic"],
   ["inter-latin", "inter", "inter-latin-wght-normal"],
@@ -211,4 +230,12 @@ emit(
   "_headers",
   `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: DENY\n${["/assets/*", "/fonts/*", "/data/*", "/home.*"].map((p) => `${p}\n  Cache-Control: public, max-age=31536000, immutable\n`).join("")}/assets/*.wasm\n  Content-Type: application/wasm\n`,
 );
-console.log(`Built ${out} with ${names.length} figures; client ${client}`);
+process.env.OUT_DIR = out;
+await import("./check");
+if (checkLocalPolicy() !== registry) throw Error("Distribution scope changed during the build");
+sealSite(root, out, emitted);
+console.log(`Built ${out} with ${names.length} figures and client ${client}`);
+if (args[0] === "--serve") {
+  const server = (await import("./serve")).serve(out, Number(process.env.PORT ?? 8788));
+  console.log(`Serving ${out} at http://127.0.0.1:${server.port}/`);
+}

@@ -1812,11 +1812,12 @@ fn run_xtask_inproc_fallback(
             }
         }
         "wonder-lane-fixture" | "cdc-editions-fixture" | "crossings-fixture"
-        | "admission-fixture" => {
+        | "admission-fixture" | "owner-distribution" => {
             let run = match args[0].as_str() {
                 "wonder-lane-fixture" => crate::wonder_lane::execute_in_sandbox,
                 "cdc-editions-fixture" => crate::cdc_editions::execute_in_sandbox,
                 "crossings-fixture" => crate::crossings::bench::execute_in_sandbox,
+                "owner-distribution" => crate::owner_m0::distribution_in_sandbox,
                 _ => crate::scope::transition::execute_in_sandbox,
             };
             let (exit_code, stdout, stderr) = run(&args[1..], &sandbox.public_dir, repo_root);

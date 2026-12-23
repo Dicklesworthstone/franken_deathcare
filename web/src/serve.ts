@@ -1,28 +1,51 @@
-/** Serves the built site locally the way the Worker does. PORT and OUT_DIR choose the port and the folder. */
-import { existsSync, statSync } from "node:fs";
-import { join, normalize, resolve } from "node:path";
+/** Serve only the files verified for this private build on IPv4 loopback. */
+import { readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { checkLocalPolicy, currentSite, denyDistribution, digest, localOnly, verifiedSite, webRoot } from "./distribution";
+
+export function siteHandler(out: string) {
+  const root = currentSite(webRoot, out);
+  const { files } = verifiedSite(webRoot, root);
+  const registry = checkLocalPolicy();
+  return (request: Request): Response => {
+    const host = request.headers.get("host");
+    if (host && !localOnly(registry, "http://" + host)) return new Response(null, { status: 403 });
+    if (!localOnly(registry, request.url)) return new Response(null, { status: 403 });
+    if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
+    let path: string;
+    try {
+      path = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, "");
+    } catch {
+      return new Response(null, { status: 400 });
+    }
+    if (path.split(/[\\/]/).some(p => p === ".." || p.startsWith("."))) return new Response(null, { status: 404 });
+    const name = Object.hasOwn(files, path) ? path : join(path, "index.html");
+    const found = Object.hasOwn(files, name);
+    const asset = found ? name : "404.html";
+    const file = join(root, asset);
+    try {
+      if (realpathSync(file) !== file) throw Error("Linked asset");
+      const data = readFileSync(file);
+      if (digest(data) !== files[asset]) throw Error("Changed asset");
+      const headers = new Headers({ "content-type": Bun.file(file).type, "cache-control": "no-store" });
+      // A share-image render starts with an opaque local document.
+      if (request.headers.get("origin") === "null" && /^(fonts|media)\//.test(asset)) {
+        headers.set("access-control-allow-origin", "null");
+      }
+      return new Response(request.method === "HEAD" ? null : data, { headers, status: found ? 200 : 404 });
+    } catch {
+      return new Response("Build changed. Rebuild locally.", { status: 409 });
+    }
+  };
+}
 
 export function serve(out: string, port: number) {
-  const find = (path: string) => {
-    const target = normalize(join(out, decodeURIComponent(path)));
-    if (!target.startsWith(out)) return undefined;
-    if (existsSync(target) && statSync(target).isFile()) return target;
-    const index = join(target, "index.html");
-    return existsSync(index) ? index : undefined;
-  };
-  return Bun.serve({
-    port,
-    fetch(request) {
-      const found = find(new URL(request.url).pathname);
-      // The share-image page is set from a string, so its fonts and pictures are cross-origin requests.
-      if (found) return new Response(Bun.file(found), { headers: { "access-control-allow-origin": "*", "cache-control": "no-store" } });
-      return new Response(Bun.file(join(out, "404.html")), { status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
-    },
-  });
+  return Bun.serve({ hostname: "127.0.0.1", port, fetch: siteHandler(out) });
 }
 
 if (import.meta.main) {
-  const out = resolve(import.meta.dir, "..", process.env.OUT_DIR ?? "out");
+  if (process.argv.length > 2) denyDistribution();
+  const out = currentSite();
   const server = serve(out, Number(process.env.PORT ?? 8788));
-  console.log(`Serving ${out} at http://localhost:${server.port}/`);
+  console.log("Serving " + out + " at http://127.0.0.1:" + server.port + "/");
 }
