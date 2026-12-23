@@ -1166,6 +1166,7 @@ fn space_contract_and_trust_register_invariants_and_roundtrips() {
         &mut sink,
     )
     .expect("record payment");
+    assert_eq!(proj.applied_for(RegisterCellKind::Contract), 2);
     assert_eq!(
         proj.apply_payload(
             &RegisterPayload::Contract(ContractEvent::RecordMaturityMatch {
@@ -1230,6 +1231,11 @@ fn space_contract_and_trust_register_invariants_and_roundtrips() {
         &mut sink,
     )
     .expect("observe the completed Sim match");
+    // The observation is a separate contract event. Only the subsequent
+    // match can bind the case and change the status.
+    assert_eq!(proj.applied_for(RegisterCellKind::Contract), 3);
+    assert_eq!(proj.contracts[&contract].status, ContractStatusTag::Open);
+    assert_eq!(proj.contracts[&contract].matched_case, None);
     proj.apply_payload(
         &RegisterPayload::Contract(ContractEvent::RecordMaturityMatch {
             contract,
@@ -1243,6 +1249,8 @@ fn space_contract_and_trust_register_invariants_and_roundtrips() {
     )
     .expect("attested maturity succeeds");
     assert_eq!(proj.contracts[&contract].status, ContractStatusTag::Matured);
+    assert_eq!(proj.contracts[&contract].matched_case, Some(pc));
+    assert_eq!(proj.contracts[&contract].matched_at, Some(t_h(4)));
 
     // Trust: PerpetualCare principal inviolable -> distribution exceeding net income refuses 142.
     let est_trust = RegisterPayload::Trust(TrustEvent::EstablishTrust {
@@ -1316,8 +1324,10 @@ fn space_contract_and_trust_register_invariants_and_roundtrips() {
     assert_eq!(proj.trusts[&trust].balance_minor(), 101_000);
 
     // Verify all 5 register cell kinds are distinct and accounted for.
+    assert_eq!(proj.applied_for(RegisterCellKind::Case), 1);
+    assert_eq!(proj.applied_for(RegisterCellKind::Custody), 0);
     assert_eq!(proj.applied_for(RegisterCellKind::Space), 4);
-    assert_eq!(proj.applied_for(RegisterCellKind::Contract), 3);
+    assert_eq!(proj.applied_for(RegisterCellKind::Contract), 4);
     assert_eq!(proj.applied_for(RegisterCellKind::Trust), 4);
     // Unused status variant roundtrip check.
     let st = RegisterPayload::Case(CaseEvent::UpdateStatus {
