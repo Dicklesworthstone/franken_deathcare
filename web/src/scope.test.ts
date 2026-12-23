@@ -71,3 +71,41 @@ test("local Sim, static road and historical replay qualifications survive direct
   expect(home).toContain("Precomputed study");
   expect(home).toContain("Shared Sim company");
 });
+
+test("the same operating claim is refused in rendered copy, accessible names and card metadata", () => {
+  const { home } = built;
+  const append = (fragment: string) => checkPage("home", home.replace("</body>", fragment + "</body>"));
+  for (const fragment of [
+    "<p aria-label='AI agents can run a funeral company'></p>",
+    '<img ALT = "AI agents can run a funeral company">',
+    "<meta name='description' content='AI agents can r&#117;n a funeral company'>",
+    "<input title=production&#45;ready>",
+    "<span aria-description='Live&#x20;operations'></span>",
+    "<p>AI agents can r&#117;n a funeral company</p>",
+    "<p>AI agents can ru<em>n</em> a funeral company</p>",
+    "<p>AI agents&Tab;can&#8239;run a fun&shy;eral company</p>",
+  ]) expect(() => append(fragment)).toThrow("Unsupported operating claim");
+  expect(() => append("<p title='Local simulation'>Scripted <em>Sim</em> practice</p>")).not.toThrow();
+  expect(() => append('<script type="application/json">"Live operations"</script>')).not.toThrow();
+});
+
+test("a commented or hidden qualification cannot stand in for a visible scope", () => {
+  const { home } = built;
+  const badge = '<span data-scope="home">Local simulation</span>';
+  expect(home).toContain(badge);
+  for (const replacement of [
+    "<!--" + badge + "-->",
+    "<span hidden>" + badge + "</span>",
+    '<span aria-hidden="true">' + badge + "</span>",
+    "<template>" + badge + "</template>",
+  ]) expect(() => checkPage("home", home.replace(badge, replacement))).toThrow(/scope for home/i);
+});
+
+test("unreviewed demos and conflicting labels cannot hide behind alternate attribute syntax", () => {
+  const { home } = built;
+  const append = (fragment: string) => checkPage("home", home.replace("</body>", fragment + "</body>"));
+  expect(() => append("<div data-fig='trader'></div>")).toThrow("unreviewed demo");
+  expect(() => append("<div DATA-FIG = lab></div>")).toThrow("unreviewed demo");
+  expect(() => append('<span data-scope="home">Other</span>')).toThrow("ambiguous scope");
+  expect(() => append("<span data-scope='trader'>Other</span>")).toThrow("ambiguous scope");
+});

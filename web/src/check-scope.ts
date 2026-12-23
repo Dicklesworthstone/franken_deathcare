@@ -14,6 +14,7 @@ import { chaptersByScope, overview, scopeAt, scopes, searchEntry } from "./scope
 const chapters = Object.keys(chaptersByScope).filter((id) => id !== "home");
 const routes = ["index.html", ...chapters.map((id) => id + "/index.html"), "404.html"];
 const expectedFigures = ["night", "lights", ...Object.keys(scopes)].sort();
+const expectedScopes = [...Object.keys(chaptersByScope), ...Object.keys(scopes)].sort();
 const moduleLabels = [...kernels, "worker", "twin", "stage"];
 const demoOnly = [
   /\b(?:ai |autonomous )?agents? (?:can |now |already )?(?:runs?|operates?|manages?|drives?) (?:a |the |your )?(?:whole |full |live )?(?:funeral|company|vans|coolers|crematory)\b/i,
@@ -23,11 +24,49 @@ const demoOnly = [
 ];
 
 function checkCopy(text: string) {
-  const visible = text.replace(/&(?:nbsp|#160);/gi, " ").replace(/\s+/g, " ");
+  // HTMLRewriter returns source spelling for character references. Decode
+  // once, including numeric references with an omitted final semicolon.
+  const visible = text.replace(/&(?:#(x[\da-f]+|\d+);?|(?:nbsp|NonBreakingSpace|ensp|emsp|ThinSpace|Tab|NewLine|shy|ZeroWidthSpace);)/gi,
+    (entity: string, code?: string) => {
+      if (!code) return /^&(?:shy|ZeroWidthSpace);$/i.test(entity) ? "" : " ";
+      const point = Number(/^x/i.test(code) ? "0" + code : code);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : "\ufffd";
+    }).normalize("NFKC").replace(/[\u00ad\u200b\ufeff]/g, "").replace(/\s+/g, " ");
   for (const pattern of demoOnly) {
     const claim = visible.match(pattern);
     if (claim) throw Error("Unsupported operating claim in local demo — " + claim[0]);
   }
+}
+
+const copyAttributes = new Set([
+  "content", "aria-label", "aria-description", "aria-valuetext", "aria-roledescription", "alt", "title", "placeholder",
+]);
+const copySelector = [...copyAttributes].map((name) => "[" + name + "]").join(",");
+
+function checkMarkup(markup: string) {
+  const text: string[] = [];
+  const labels: string[] = [];
+  const hidden: string[] = [];
+  const badges: string[] = [];
+  const figures: string[] = [];
+  new HTMLRewriter()
+    .on(copySelector, { element(el) {
+      for (const [name, value] of el.attributes) if (copyAttributes.has(name.toLowerCase())) labels.push(value);
+    } })
+    .on("[data-scope]", { element(el) { badges.push(el.getAttribute("data-scope")!); } })
+    .on("[data-fig]", { element(el) { figures.push(el.getAttribute("data-fig")!); } })
+    .on('[hidden] [data-scope], [aria-hidden="true"] [data-scope], template [data-scope]', {
+      element(el) { hidden.push(el.getAttribute("data-scope")!); },
+    })
+    .onDocument({ text(chunk) { text.push(chunk.text); } })
+    .transform(markup);
+  for (const value of labels) checkCopy(value);
+  // Markup can separate words or style just part of one word.
+  checkCopy(markup.replace(/<[^>]*>/g, " "));
+  checkCopy(text.join(""));
+  assert.equal(hidden.length, 0, "Hidden scope for " + hidden.join(", "));
+  assert.deepEqual(figures.sort(), expectedFigures, "Missing or unreviewed demo");
+  return badges;
 }
 
 export function checkRoutes(pages: string[], sitemap: string) {
@@ -58,15 +97,16 @@ export function checkFinder(rows: Entry[], home: string) {
  * qualifiers and working interactive targets as the overview. */
 export function checkPage(id: string, html: string) {
   assert(Object.hasOwn(chaptersByScope, id));
-  const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
-  checkCopy(markup.replace(/<[^>]*>/g, " "));
-  for (const [, value] of markup.matchAll(/\s(?:content|aria-label|alt|title)="([^"]*)"/gi)) checkCopy(value!);
+  const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "").replace(/<!--[\s\S]*?-->/g, "");
+  const badges = checkMarkup(markup);
+  // Keep the generated markup canonical as well as checking parsed elements.
   const figures = [...markup.matchAll(/\sdata-fig="([^"]+)"/g)].map((m) => m[1]!);
   assert.deepEqual(figures.sort(), expectedFigures, "Missing or unreviewed demo");
-  for (const key of [...Object.keys(chaptersByScope), ...Object.keys(scopes)]) {
+  for (const key of expectedScopes) {
     const badge = `<span data-scope="${key}">${escape(scopeAt(key))}</span>`;
     if (markup.split(badge).length !== 2) throw Error(`Missing, hidden or ambiguous scope for ${key}`);
   }
+  assert.deepEqual(badges.sort(), expectedScopes, "Extra or ambiguous scope label");
   const start = markup.match(/<body [^>]*data-start="([^"]+)"/)?.[1];
   assert.equal(start, id === "home" ? undefined : id, "Wrong entry chapter");
   const prefix = id === "home" ? escape(overview) : scopeAt(id) + ". ";
@@ -107,21 +147,31 @@ export function checkSiteScope(out: string, paths: string[]) {
     assert.equal(dataName(webRoot, path, bytes), name);
     return { path: "/" + path, bytes };
   };
-  const finder = data("find.json");
-  const entries: Entry[] = JSON.parse(finder.bytes.toString());
-  checkFinder(entries, home);
-  const index = data("twin.json");
-  const network: TwinFile = JSON.parse(index.bytes.toString());
-  const packed = data("twin.bin");
-  assert.equal(network.data, packed.path);
-  const comparison = compareNetworks(packed.bytes, network.meta);
+  function parse<T>(asset: ReturnType<typeof data>): T {
+    try {
+      return JSON.parse(asset.bytes.toString("utf8"));
+    } catch (cause) {
+      throw new Error("Invalid demo data in " + asset.path, { cause });
+    }
+  }
+  // An incomplete package cannot run the demos. Refuse it before solving
+  // the winter network or traversing the chapter copies.
   const modules = [...home.matchAll(/<meta name="wasm-([\w-]+)" content="\/(assets\/[\w-]+\.\w+)">/g)];
   assert.deepEqual(modules.map(([, key]) => key!).sort(), [...moduleLabels].sort(), "Missing worker or WebAssembly capability");
   for (const [, key, path] of modules) {
-    const bytes = read(path!);
-    if (path!.endsWith(".wasm")) assert.equal(moduleName(path!, bytes), key);
-    else assert(["worker", "twin", "stage"].includes(key!) && path!.startsWith("assets/" + key + "-") && bytes.length > 0);
+    assert(key && path, "Missing module name or path");
+    const bytes = read(path);
+    if (path.endsWith(".wasm")) assert.equal(moduleName(path, bytes), key);
+    else assert(["worker", "twin", "stage"].includes(key) && path.startsWith("assets/" + key + "-") && bytes.length > 0);
   }
+  const finder = data("find.json");
+  const entries = parse<Entry[]>(finder);
+  checkFinder(entries, home);
+  const index = data("twin.json");
+  const network = parse<TwinFile>(index);
+  const packed = data("twin.bin");
+  assert.equal(network.data, packed.path);
+  const comparison = compareNetworks(packed.bytes, network.meta);
   for (const id of ["home", ...chapters]) {
     const html = id === "home" ? home : doc(id + "/index.html");
     checkPage(id, html);
