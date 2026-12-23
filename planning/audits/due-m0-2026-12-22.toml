@@ -1,0 +1,263 @@
+# The defaults and decisions due by the M0 exit (plan §38), answered for `xtask evidence-m0 --due`.
+#
+# `default`: the plan's conservative default is applied as written. It is no one's ruling and it opens nothing.
+#   With an empty `record`, this file is the record.
+# `ruling`: the row's owner, or the owner's delegate under ODR-01 to ODR-08, decided in `record`.
+# `open`: not answered. The default stays in force until the person named has done the work.
+
+schema = "fdcare.due_m0/1"
+milestone = "M0"
+bead = "fdc-program-upi.1.129"
+prepared_by = "CoralLynx"
+# BLAKE3 of the due rows as the plan has them: `id|owner|stage|default` a line, in order.
+schedule = "22735509b429d83f41e2ffe138f2ad7dac2ae802322e53463e1d5f12a5113a15"
+
+[[item]]
+id = "OPEN-ATLAS-4"
+owner = "data lead"
+stage = "M0"
+default = "Recompute at ingest"
+answer = "default"
+by = "agent"
+date = "2026-12-22"
+record = ""
+blake3 = ""
+
+[[item]]
+id = "OPEN-DATA-1"
+owner = "data lead"
+stage = "M0 wk 2"
+default = "Store [0, 9]; support apart"
+answer = "default"
+by = "owner-delegate"
+date = "2026-12-02"
+record = "planning/audits/data-open-m0-2026-12-02.toml"
+blake3 = "9fd5f7595a3fcb1d2297b0270f34f793bb6768566cc4c68ef1edae49f29207ee"
+
+[[item]]
+id = "OPEN-DATA-11"
+owner = "data lead"
+stage = "M0 mo. 2"
+default = "Held (260); not admitted"
+answer = "default"
+by = "owner-delegate"
+date = "2026-11-30"
+record = "planning/audits/open-m0b-2026-11-30.toml"
+blake3 = "8213e070b494e38dce5be456f7c6c9203448830021b0ce1b1b1f3bcab7e2004d"
+
+[[item]]
+id = "OPEN-DATA-2"
+owner = "data lead"
+stage = "M0 wk 2"
+default = "National API + TSVs"
+answer = "ruling"
+by = "owner-delegate"
+date = "2026-12-02"
+record = "planning/audits/data-open-m0-2026-12-02.toml"
+blake3 = "9fd5f7595a3fcb1d2297b0270f34f793bb6768566cc4c68ef1edae49f29207ee"
+
+[[item]]
+id = "OPEN-DATA-3"
+owner = "data lead"
+stage = "M0 mo. 2"
+default = "T1 internal; no export (260)"
+answer = "ruling"
+by = "owner-delegate"
+date = "2026-12-02"
+record = "planning/audits/data-open-m0-2026-12-02.toml"
+blake3 = "9fd5f7595a3fcb1d2297b0270f34f793bb6768566cc4c68ef1edae49f29207ee"
+
+[[item]]
+id = "OPEN-DATA-6"
+owner = "data lead"
+stage = "M0 mo. 2"
+default = "Pin new URL; manual check"
+answer = "ruling"
+by = "owner-delegate"
+date = "2026-12-02"
+record = "planning/audits/data-open-m0-2026-12-02.toml"
+blake3 = "9fd5f7595a3fcb1d2297b0270f34f793bb6768566cc4c68ef1edae49f29207ee"
+
+[[item]]
+id = "OPEN-DATA-7"
+owner = "data lead"
+stage = "M0 mo. 3"
+default = "OGC API only"
+answer = "default"
+by = "owner-delegate"
+date = "2026-12-02"
+record = "planning/audits/data-open-m0-2026-12-02.toml"
+blake3 = "9fd5f7595a3fcb1d2297b0270f34f793bb6768566cc4c68ef1edae49f29207ee"
+
+[[item]]
+id = "OPEN-DATA-9"
+owner = "counsel"
+stage = "M0 mo. 1"
+default = "Sim/gym calibration only"
+answer = "default"
+by = "owner-delegate"
+date = "2026-12-02"
+record = "planning/audits/data-open-m0-2026-12-02.toml"
+blake3 = "9fd5f7595a3fcb1d2297b0270f34f793bb6768566cc4c68ef1edae49f29207ee"
+
+[[item]]
+id = "OPEN-DEMAND-1"
+owner = "owner"
+stage = "M0"
+default = "Monthly; gaps `Missing`"
+answer = "ruling"
+by = "owner-delegate"
+date = "2026-11-29"
+record = "planning/audits/owner-m0-2026-11-29.md"
+blake3 = "77585edf54ea627445f85b9602e2102a2fa2e4f11d305b1c0f1ecaf860055581"
+
+[[item]]
+id = "OPEN-DEMAND-6"
+owner = "data lead"
+stage = "M0"
+default = "< 20 rule; `Unknown`"
+answer = "ruling"
+by = "owner-delegate"
+date = "2026-11-30"
+record = "planning/audits/open-m0b-2026-11-30.toml"
+blake3 = "8213e070b494e38dce5be456f7c6c9203448830021b0ce1b1b1f3bcab7e2004d"
+
+[[item]]
+id = "OPEN-DET-2"
+owner = "lead operator, §29"
+stage = "M0 wk 1"
+default = "One ISA; cross-ISA sel"
+answer = "default"
+by = "agent"
+date = "2026-11-30"
+record = "gate_records/GATE-SCALAR-01.toml"
+blake3 = "9b70bfe983d52b9efc6a2a437c1f9a44e2b33dd42196f76b0e61309ffd8051bc"
+
+[[item]]
+id = "OPEN-FCST-1"
+owner = "§14"
+stage = "M0"
+default = "12 weeks"
+answer = "default"
+by = "agent"
+date = "2026-12-22"
+record = ""
+blake3 = ""
+
+[[item]]
+id = "OPEN-FCST-4"
+owner = "§32"
+stage = "M0"
+default = "Monthly operator TSV only"
+answer = "default"
+by = "agent"
+date = "2026-12-22"
+record = ""
+blake3 = ""
+
+[[item]]
+id = "OPEN-GYM-14"
+owner = "gym lead"
+stage = "M0"
+default = "222/400; yearly rotation"
+answer = "default"
+by = "owner-delegate"
+date = "2026-11-30"
+record = "planning/audits/open-m0b-2026-11-30.toml"
+blake3 = "8213e070b494e38dce5be456f7c6c9203448830021b0ce1b1b1f3bcab7e2004d"
+
+[[item]]
+id = "OPEN-GYM-9"
+owner = "gym lead"
+stage = "M0"
+default = "Ids only; no real-looking names"
+answer = "default"
+by = "agent"
+date = "2026-11-30"
+record = "gate_records/AUDIT-DECEDENT-GEN.toml"
+blake3 = "6171ad47523849cb440c6234f86791e1b50320974285339140f264f33ff25395"
+
+[[item]]
+id = "OPEN-LAW-1"
+owner = "law curator"
+stage = "M0 wk 1"
+default = "Synthetic only"
+answer = "default"
+by = "agent"
+date = "2026-11-30"
+record = "planning/audits/tx-rows-2026-11-30.md"
+blake3 = "b0f513c9952674752f58a1ab93d5fb1fe05b2ca8795599ccf3eace308d3b64a3"
+
+[[item]]
+id = "OPEN-PN-8"
+owner = "law verifier"
+stage = "M0 wk 1"
+default = "Per-contract rule"
+answer = "default"
+by = "agent"
+date = "2026-11-30"
+record = "planning/audits/tx-rows-2026-11-30.md"
+blake3 = "b0f513c9952674752f58a1ab93d5fb1fe05b2ca8795599ccf3eace308d3b64a3"
+
+[[item]]
+id = "OPEN-SUB-4"
+owner = "owner"
+stage = "M0"
+default = "Yes: GATE-AS-RUN-01"
+answer = "ruling"
+by = "owner-delegate"
+date = "2026-11-29"
+record = "planning/audits/owner-m0-2026-11-29.md"
+blake3 = "77585edf54ea627445f85b9602e2102a2fa2e4f11d305b1c0f1ecaf860055581"
+
+[[item]]
+id = "OPEN-SUB-5"
+owner = "owner"
+stage = "M0"
+default = "Local `xtask` only"
+answer = "ruling"
+by = "owner-delegate"
+date = "2026-11-30"
+record = "planning/audits/open-m0b-2026-11-30.toml"
+blake3 = "8213e070b494e38dce5be456f7c6c9203448830021b0ce1b1b1f3bcab7e2004d"
+
+[[item]]
+id = "OPEN-TIME-1"
+owner = "§14"
+stage = "M0"
+default = "Source MMWR labels only; 109"
+answer = "default"
+by = "agent"
+date = "2026-11-30"
+record = "planning/audits/constants-2026-11-30.md"
+blake3 = "3a608e0cafba7c4bfe032047a233e575693a2db46efcdeb34c653e20633867cc"
+
+[[item]]
+id = "OPEN-TIME-2"
+owner = "§24"
+stage = "M0 TX"
+default = "Both readings; stricter binds"
+answer = "default"
+by = "agent"
+date = "2026-11-30"
+record = "planning/audits/tx-rows-2026-11-30.md"
+blake3 = "b0f513c9952674752f58a1ab93d5fb1fe05b2ca8795599ccf3eace308d3b64a3"
+
+[[item]]
+id = "OPEN-TRUST-1"
+owner = "curator"
+stage = "M0 wk 2 (Assumed)"
+default = "One each"
+answer = "open"
+waits_for = "the law curator's read of the care-fund statutes (BD-017, fdc-program-upi.1.18)"
+
+[[item]]
+id = "OPEN-UNIT-1"
+owner = "§32"
+stage = "M0"
+default = "No conversion"
+answer = "default"
+by = "agent"
+date = "2026-11-30"
+record = "planning/audits/constants-2026-11-30.md"
+blake3 = "3a608e0cafba7c4bfe032047a233e575693a2db46efcdeb34c653e20633867cc"

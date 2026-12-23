@@ -98,6 +98,8 @@ pub enum Req {
     M0Commands,
     /// Every kernel in `registries/kernels.toml` lists at least one ISA (OPEN-DET-2's `isas` entry).
     KernelIsas,
+    /// Every default or decision that §38 makes due by M0 is answered, and the code follows it.
+    DueDefaults,
     /// `registries/allowlist.toml` carries a row for this milestone.
     AllowlistRow(&'static str),
 }
@@ -120,6 +122,7 @@ pub const CLAIM_RULES: [&[Req]; 6] = [
         Req::Record { id: "GATE-LAW-VERIFIER-00", hint: "§24.8" },
         Req::KernelIsas,
         Req::Record { id: "AUDIT-OWNER-M0", hint: "audit:owner-m0, BD-018" },
+        Req::DueDefaults,
     ],
     &[Req::AllowlistRow("M1"), Req::Record { id: "GATE-SCOPE-01", hint: "§30.9" }],
     &[Req::Record { id: "E2E-SKELETON-M0", hint: "e2e:skeleton-m0, BD-226" }],
@@ -241,6 +244,7 @@ pub fn parse_m0_plan(text: &str) -> Result<(Vec<String>, Vec<String>), String> {
 }
 
 pub(crate) mod bounds;
+pub(crate) mod due;
 mod records;
 mod tape;
 use records::RecordFile;
@@ -344,6 +348,8 @@ fn str_of<'a>(t: &'a BTreeMap<String, TomlValue>, key: &str) -> Option<&'a str> 
 
 struct Ctx<'a> {
     format_gaps: Vec<String>,
+    due_gaps: Vec<String>,
+    due_inputs: BTreeSet<String>,
     files: &'a BTreeMap<String, BundleFile>,
     records: &'a [RecordFile],
     gates: &'a [String],
@@ -444,6 +450,11 @@ impl Ctx<'_> {
                     }
                 }
                 VerificationStatus::SourceInspected
+            }
+            Req::DueDefaults => {
+                evidence.extend(self.due_inputs.iter().map(|rel| self.digest(rel)));
+                missing.extend(self.due_gaps.iter().cloned());
+                VerificationStatus::ContractTested
             }
             Req::AllowlistRow(m) => {
                 evidence.insert(self.digest("registries/allowlist.toml"));
@@ -559,6 +570,11 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
         put(repo_root, &mut files, rel, "source", &mut v);
     }
 
+    let due_inputs = due::inputs(repo_root);
+    for rel in &due_inputs {
+        put(repo_root, &mut files, rel, "source", &mut v);
+    }
+
     let mut env = String::new();
     for rel in ENV_FILES {
         if let Some(bytes) = put(repo_root, &mut files, rel, "environment", &mut v) {
@@ -583,7 +599,15 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
         command_blake3: b3(r.command.as_bytes()),
         log_path: r.log_path.clone(),
     }).collect();
-    let ctx = Ctx { format_gaps: gaps, files: &files, records: &records, gates: &gates, docs: &docs };
+    let ctx = Ctx {
+        format_gaps: gaps,
+        due_gaps: due::gaps(repo_root),
+        due_inputs,
+        files: &files,
+        records: &records,
+        gates: &gates,
+        docs: &docs,
+    };
     let claims = criteria.iter().enumerate().map(|(i, text)| ctx.criterion(i, text)).collect();
 
     Ok(Bundle {
@@ -1270,7 +1294,7 @@ pub fn golden_toml() -> String {
     out
 }
 
-const USAGE: &str = "usage: xtask evidence-m0 [--check|--write|--golden|--inspect|--local-logs|--bounds]\n";
+const USAGE: &str = "usage: xtask evidence-m0 [--check|--write|--golden|--inspect|--local-logs|--bounds|--due [case]]\n";
 
 fn write_file(repo_root: &Path, rel: &str, text: &str) -> Result<(), String> {
     let path = repo_root.join(rel);
@@ -1290,6 +1314,12 @@ pub fn execute_evidence_subcommand(args: &[String], repo_root: &Path) -> (i32, S
             Ok(report) => (0, report, String::new()),
             Err(reason) => (1, String::new(), format!("{reason}\n")),
         };
+    }
+    if let [flag, case @ ..] = args
+        && flag == "--due"
+        && case.len() < 2
+    {
+        return due::execute(repo_root, case.first().map(String::as_str));
     }
     if let [one] = args && matches!(one.as_str(), "--inspect" | "--local-logs") {
         return match records::inspect(repo_root, one == "--local-logs") {
@@ -1416,6 +1446,8 @@ mod tests {
         copy_tree(&real.join("planning/audits"), &root.join("planning/audits"));
         let mut files: BTreeSet<&str> = SCHEMA_FILES.iter().chain(ENV_FILES).copied().collect();
         files.insert(PLAN_PART);
+        let due = due::inputs(&real);
+        files.extend(due.iter().map(String::as_str));
         files.extend(crate::docschema::REGIONS.iter().map(|r| r.source));
         for rel in files {
             let dst = root.join(rel);

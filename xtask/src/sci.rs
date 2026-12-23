@@ -10,6 +10,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod blind;
+pub mod gate;
+pub mod kpi;
+mod release;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,9 +29,8 @@ use crate::e2e::{Expect, JsonValue, RefusalCode, Script, Step, parse_json};
 const DIR: &str = "sci";
 /// A filed SEC manifest supplies the source identity, rights and adapter fields.
 const MANIFEST: &str = "data/snapshots/week1/manifests/7.02/f01df0b660fbad25fa5cc506b1f16107af87c39dda782a702b9a427ae1ef6c89.jsonl";
-const DOCUMENT_URL: &str =
-    "https://www.sec.gov/Archives/edgar/data/89089/000008908926000001/synthetic-kat-dc-19.htm";
 const AS_OF: &str = "2026-11-30";
+const TERMS: &[u8] = b"Synthetic public filing terms for the offline KAT-DC-19 scenario";
 const PHASES: [&str; 9] = [
     "retain",
     "rollforward",
@@ -269,8 +273,10 @@ const IDENTITIES: [Sum; 13] = [
     ),
 ];
 
+type Gap = (&'static str, &'static str, &'static str, i64);
+
 /// Published gaps nobody has explained. They are carried as `Conflicted`, never closed.
-const RESIDUALS: [(&str, &str, &str, i64); 2] = [
+const RESIDUALS: [Gap; 2] = [
     ("care-gap", "care-investments", "care-corpus", 17_106),
     (
         "preneed-gap",
@@ -341,126 +347,197 @@ struct Filing {
     recipe: Vec<u8>,
 }
 
-/// `edit(cell, value)` gives the printed amount and the declared unit of each cell.
+/// One figure as a document prints it, and what the recipe says it measures.
+struct Printed {
+    id: &'static str,
+    measure: &'static str,
+    support: &'static str,
+    unit: &'static str,
+    /// `None` for a balance at `end`.
+    start: Option<&'static str>,
+    end: &'static str,
+    /// Base year of a comparable-location figure.
+    base: Option<i64>,
+    value: String,
+}
+
+/// A synthetic filing and the checks its recipe makes.
+struct Document {
+    name: &'static str,
+    accession: &'static str,
+    form: &'static str,
+    filed: &'static str,
+    issuer: i128,
+    sums: &'static [Sum],
+    /// The sums whose total is printed rounded.
+    rounded: &'static [&'static str],
+    gaps: &'static [Gap],
+}
+
+const KAT: Document = Document {
+    name: "kat-dc-19",
+    accession: "0000089089-26-000001",
+    form: "10-K",
+    filed: "2026-02-12",
+    issuer: 89_089,
+    sums: &IDENTITIES,
+    rounded: &[],
+    gaps: &RESIDUALS,
+};
+
+/// The published FY2025 table. `edit(cell, value)` gives the printed amount and its declared unit.
+fn annual(
+    edit: impl Fn(&str, &str) -> Result<(String, &'static str), String>,
+) -> Result<Vec<Printed>, String> {
+    cells()
+        .map(|(id, support, when, value)| {
+            let (value, unit) = edit(id, value)?;
+            Ok(Printed {
+                id,
+                measure: id,
+                support,
+                unit,
+                start: (when == When::Year).then_some("2025-01-01"),
+                end: if when == When::Opening {
+                    "2024-12-31"
+                } else {
+                    "2025-12-31"
+                },
+                base: None,
+                value,
+            })
+        })
+        .collect()
+}
+
 fn filing(
     repo_root: &Path,
     edit: impl Fn(&str, &str) -> Result<(String, &'static str), String>,
 ) -> Result<Filing, String> {
+    carrier(repo_root, &KAT, &annual(edit)?)
+}
+
+/// Lay the figures out as an HTML table and write the recipe that finds them again.
+fn carrier(repo_root: &Path, of: &Document, cells: &[Printed]) -> Result<Filing, String> {
     let mut document = String::from("<!DOCTYPE html><html><body><table>");
     let mut selected = Vec::new();
-    for (id, basis, when, value) in cells() {
-        let (value, unit) = edit(id, value)?;
+    for cell in cells {
         document.push_str("<tr>");
         let context_start = document.len();
         document.push_str(&format!(
-            "<th>Synthetic carrier of a published amount: {id}</th>"
+            "<th>Synthetic carrier of a published amount: {}</th>",
+            cell.id
         ));
         let context_end = document.len();
-        document.push_str(&format!("<td>{value}</td>"));
+        document.push_str(&format!("<td>{}</td>", cell.value));
         let end = document.len();
         document.push_str("</tr>");
         let digest =
             |from: usize, to: usize| s(&Digest32::blake3(&document.as_bytes()[from..to]).to_hex());
         selected.push(object([
-            ("id", s(id)),
+            ("id", s(cell.id)),
             ("start", int(context_end)),
             ("end", int(end)),
             ("cell_blake3", digest(context_end, end)),
             ("context_start", int(context_start)),
             ("context_end", int(context_end)),
             ("context_blake3", digest(context_start, context_end)),
-            ("unit", s(unit)),
-            ("support", s(basis)),
+            ("unit", s(cell.unit)),
+            ("support", s(cell.support)),
+            ("period_start", cell.start.map_or(JsonValue::Null, s)),
+            ("period_end", s(cell.end)),
             (
-                "period_start",
-                if when == When::Year {
-                    s("2025-01-01")
-                } else {
-                    JsonValue::Null
-                },
+                "comparable_base_year",
+                cell.base
+                    .map_or(JsonValue::Null, |year| JsonValue::Int(year.into())),
             ),
-            (
-                "period_end",
-                s(if when == When::Opening {
-                    "2024-12-31"
-                } else {
-                    "2025-12-31"
-                }),
-            ),
-            ("comparable_base_year", JsonValue::Null),
         ]));
     }
     document.push_str("</table></body></html>");
     let document = document.into_bytes();
-    let terms = b"Synthetic public filing terms for the offline KAT-DC-19 scenario".to_vec();
+    let manifest = capture(repo_root, of, &document)?;
+    let (identities, residuals) = checks(of);
+    let recipe = object([
+        ("schema", s("fdcare.edgar-reproduction/1")),
+        ("manifest_digest", s(&manifest.canonical_digest().to_hex())),
+        ("document_blake3", s(&manifest.cas_blake3.to_hex())),
+        ("document_sha256", s(&manifest.content_sha256.to_hex())),
+        ("issuer_cik", JsonValue::Int(of.issuer)),
+        ("accession", s(of.accession)),
+        ("filed", s(of.filed)),
+        ("form", s(of.form)),
+        ("document_url", s(&url(of))),
+        ("cells", JsonValue::Array(selected)),
+        ("identities", identities),
+        ("residuals", residuals),
+    ]);
+    Ok(Filing {
+        manifest: manifest.to_canonical_json().into_bytes(),
+        document,
+        terms: TERMS.to_vec(),
+        recipe: recipe.to_canonical_json().into_bytes(),
+    })
+}
+
+fn url(of: &Document) -> String {
+    format!(
+        "https://www.sec.gov/Archives/edgar/data/89089/{}/synthetic-{}.htm",
+        of.accession.replace('-', ""),
+        of.name
+    )
+}
+
+/// The manifest of a synthetic filing.
+fn capture(repo_root: &Path, of: &Document, document: &[u8]) -> Result<SourceManifest, String> {
     let line =
         fs::read_to_string(repo_root.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?;
     let mut manifest = SourceManifest::from_json_line(line.trim_end()).map_err(err)?;
-    manifest.data_vintage = "synthetic-kat-dc-19".into();
-    manifest.cas_blake3 = Digest32::blake3(&document);
-    manifest.content_sha256 = Sha256::digest(&document);
-    manifest.terms_sha256 = Sha256::digest(&terms);
-    manifest.rights.terms = TermsStatus::Confirmed(Digest32::blake3(&terms));
+    manifest.data_vintage = format!("synthetic-{}", of.name);
+    manifest.cas_blake3 = Digest32::blake3(document);
+    manifest.content_sha256 = Sha256::digest(document);
+    manifest.terms_sha256 = Sha256::digest(TERMS);
+    manifest.rights.terms = TermsStatus::Confirmed(Digest32::blake3(TERMS));
     manifest.capture_status = CaptureStatus::Captured {
-        url: DOCUMENT_URL.into(),
+        url: url(of),
         http_status: 200,
         byte_len: document.len() as u64,
     };
+    Ok(manifest)
+}
+
+/// The sums and gaps of a filing as its recipe states them.
+fn checks(of: &Document) -> (JsonValue, JsonValue) {
     let term = |(cell, sign): &(&str, i64)| {
         object([
             ("cell", s(cell)),
             ("sign", JsonValue::Int(i128::from(*sign))),
         ])
     };
-    let recipe = object([
-        ("schema", s("fdcare.edgar-reproduction/1")),
-        ("manifest_digest", s(&manifest.canonical_digest().to_hex())),
-        ("document_blake3", s(&manifest.cas_blake3.to_hex())),
-        ("document_sha256", s(&manifest.content_sha256.to_hex())),
-        ("issuer_cik", JsonValue::Int(89_089)),
-        ("accession", s("0000089089-26-000001")),
-        ("filed", s("2026-02-12")),
-        ("form", s("10-K")),
-        ("document_url", s(DOCUMENT_URL)),
-        ("cells", JsonValue::Array(selected)),
-        (
-            "identities",
-            JsonValue::Array(
-                IDENTITIES
-                    .iter()
-                    .map(|(id, total, terms)| {
-                        object([
-                            ("id", s(id)),
-                            ("total", s(total)),
-                            ("terms", JsonValue::Array(terms.iter().map(term).collect())),
-                            ("rounding", s("exact")),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "residuals",
-            JsonValue::Array(
-                RESIDUALS
-                    .iter()
-                    .map(|(id, total, part, _)| {
-                        object([
-                            ("id", s(id)),
-                            ("total", s(total)),
-                            ("terms", JsonValue::Array(vec![term(&(part, 1))])),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-    ]);
-    Ok(Filing {
-        manifest: manifest.to_canonical_json().into_bytes(),
-        document,
-        terms,
-        recipe: recipe.to_canonical_json().into_bytes(),
-    })
+    let identities = of
+        .sums
+        .iter()
+        .map(|(id, total, terms)| {
+            let rounded = of.rounded.contains(id);
+            object([
+                ("id", s(id)),
+                ("total", s(total)),
+                ("terms", JsonValue::Array(terms.iter().map(term).collect())),
+                ("rounding", s(if rounded { "last_digit" } else { "exact" })),
+            ])
+        })
+        .collect();
+    let residuals = of
+        .gaps
+        .iter()
+        .map(|(id, total, part, _)| {
+            object([
+                ("id", s(id)),
+                ("total", s(total)),
+                ("terms", JsonValue::Array(vec![term(&(part, 1))])),
+            ])
+        })
+        .collect();
+    (JsonValue::Array(identities), JsonValue::Array(residuals))
 }
 
 fn unit_of(cell: &str) -> &'static str {
@@ -507,6 +584,11 @@ impl Ingest {
     }
 
     fn retain(&self, filing: &Filing) -> Result<Output, String> {
+        self.retain_on(filing, AS_OF)
+    }
+
+    /// File a document as somebody would who saw it on that day.
+    fn retain_on(&self, filing: &Filing, as_of: &str) -> Result<Output, String> {
         self.call(&[
             "edgar-retain",
             "--root",
@@ -522,7 +604,33 @@ impl Ingest {
             "--recipe-digest",
             &Digest32::blake3(&filing.recipe).to_hex(),
             "--as-of",
-            AS_OF,
+            as_of,
+        ])
+    }
+
+    /// Have the binary find the cells of a template in a release.
+    fn locate(
+        &self,
+        manifest: &[u8],
+        document: &[u8],
+        template: &[u8],
+        filed: &str,
+        as_of: &str,
+    ) -> Result<Output, String> {
+        self.call(&[
+            "edgar-locate",
+            "--manifest",
+            &self.put("release-manifest.jsonl", manifest)?,
+            "--data",
+            &self.put("release.htm", document)?,
+            "--template",
+            &self.put("release-template.json", template)?,
+            "--template-digest",
+            &Digest32::blake3(template).to_hex(),
+            "--filed",
+            filed,
+            "--as-of",
+            as_of,
         ])
     }
 
@@ -738,13 +846,44 @@ fn one_unit(ingest: &Ingest, repo_root: &Path) -> Result<(bool, String), String>
     ))
 }
 
+/// `--name value` pairs: every required name, no other but the optional ones, and none twice.
+fn options<'a>(
+    args: &'a [String],
+    required: &[&str],
+    optional: &[&str],
+) -> Option<BTreeMap<&'a str, &'a str>> {
+    let (pairs, rest) = args.as_chunks::<2>();
+    let options: BTreeMap<&str, &str> = pairs
+        .iter()
+        .map(|[name, value]| (name.as_str(), value.as_str()))
+        .collect();
+    let known = |name: &&str| required.contains(name) || optional.contains(name);
+    (rest.is_empty()
+        && options.len() == pairs.len()
+        && required.iter().all(|name| options.contains_key(name))
+        && options.keys().all(known))
+    .then_some(options)
+}
+
+fn verdict((ok, out): (bool, String)) -> Output {
+    (i32::from(!ok) * 8, out, String::new())
+}
+
 fn run(phase: &str, root: &Path, repo_root: &Path) -> Result<Output, String> {
-    let verdict = |(ok, out): (bool, String)| (i32::from(!ok) * 8, out, String::new());
-    if !PHASES.contains(&phase) {
+    if !PHASES.contains(&phase)
+        && !gate::PHASES.contains(&phase)
+        && !blind::PHASES.contains(&phase)
+        && !kpi::PHASES.contains(&phase)
+    {
         return Ok((
             2,
             String::new(),
-            format!("FDCARE-REF-346: unknown phase '{phase}'\n{USAGE}"),
+            format!(
+                "FDCARE-REF-346: unknown phase '{phase}'\n{USAGE}       or one of: {} {} {}\n",
+                gate::PHASES.join(" "),
+                blind::PHASES.join(" "),
+                kpi::PHASES.join(" ")
+            ),
         ));
     }
     let dir = root.join(DIR);
@@ -754,6 +893,15 @@ fn run(phase: &str, root: &Path, repo_root: &Path) -> Result<Output, String> {
             .map_err(err)?,
         dir: dir.clone(),
     };
+    if gate::PHASES.contains(&phase) {
+        return gate::run(phase, &main, repo_root);
+    }
+    if blind::PHASES.contains(&phase) {
+        return blind::run(phase, &main, repo_root);
+    }
+    if kpi::PHASES.contains(&phase) {
+        return kpi::run(phase, &main, repo_root);
+    }
     // Altered filings never share an archive with the known answer.
     let scratch = |name: &str| Ingest {
         binary: main.binary.clone(),

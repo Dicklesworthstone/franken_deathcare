@@ -13,32 +13,36 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use fdcare_core::constants::{ConstantsRegistry, PINNED_CONSTANTS_TOML};
 use fdcare_core::count::{CountCell, CountLane};
 use fdcare_core::ids::{Digest32, EditionId, SourceId};
+use fdcare_core::money::{Rounding, RoundingRule};
 use fdcare_core::refusal::RefusalCatalog;
-use fdcare_core::registry::{DataEncoding, DataPath, SinkKind, TomlDocument, TomlValue, parse_toml};
+use fdcare_core::registry::{
+    DataEncoding, DataPath, SinkKind, TomlDocument, TomlValue, parse_toml,
+};
 use fdcare_core::rights::firewall::guard_260_export_terms;
 use fdcare_core::rights::lineage::route_overture;
 use fdcare_core::rights::vintage::source_policy;
 use fdcare_core::rights::{
-    DistributionPolicy, FirewallVerdict, Flow, FlowCheck, LaneLabel, Sensitivity, Shape,
-    SourceRights, StoragePlacement, evaluate_flow, storage_lane,
+    DistributionPolicy, FirewallVerdict, Flow, FlowCheck, LaneLabel, ReliabilityRule, Sensitivity,
+    Shape, SourceEditionId, SourceRights, StoragePlacement, evaluate_flow, storage_lane,
 };
 use fdcare_core::time::{
-    CivilDate, ClockEvidence, DcInstant, Duration, Interval, LegalClock, MmwrOraclePin, MmwrWeek,
+    CivilDate, ClockEvidence, DcInstant, Interval, LegalClock, MmwrOraclePin, MmwrWeek,
 };
-use fdcare_core::units::{ExactQty, Rounding, UnitRef};
+use fdcare_core::units::constants::{ConstantReadStatus, pinned_constants_registry};
+use fdcare_core::units::{ExactQty, UnitRef};
 use fdcare_law::edition::{CoverageGap, Edition, RuleAspect, decode_fmt_edition_1};
 use fdcare_ledger::scalar::parse_kernels_toml_host_isas;
 use fdcare_ledger::tape::{OutcomeVintageRule, Section10Lane};
 use fdcare_world::demand::{
-    DemandArchive, DemandCellKey, DemandSeries, DemandSource, ExpectedVintage, reliable_from,
+    DemandArchive, DemandCellKey, DemandSeries, DemandSource, ExpectedVintage, WonderEdition,
+    WonderEditions, reliable_from,
 };
-use fdcare_world::demand::{WonderEdition, WonderEditions};
 
 use super::{b3, keys_exactly, req_str, rows, str_of, tables};
 use crate::e2e::log::JsonValue;
+use crate::scope::admission::civil_date;
 
 /// The plan part holding the OPEN tables of §38.
 const SCHEDULE: &str = "planning/plan_parts/P6_lead.md";
@@ -48,7 +52,8 @@ const SCHEMA: &str = "fdcare.due_m0/1";
 
 const AS_RUN: &str = "gate_records/GATE-AS-RUN-01.toml";
 const DECEDENTS: &str = "crates/fdcare-sealer/src/decedent_gen.rs";
-const POOL_READ: &str = "planning/audits/pool-read-template.toml";
+/// Where the curator files the care-fund read, beside the blank one that agents prepared.
+const AUDITS: &str = "planning/audits";
 const DATA_RULINGS: &str = "planning/audits/data-open-m0-2026-12-02.toml";
 const M0B_RULINGS: &str = "planning/audits/open-m0b-2026-11-30.toml";
 const HOLDING: &str = "registries/editions/US-TX/holding/tx-holding-2026-assumed.toml";
@@ -57,12 +62,11 @@ const SIGNERS: &str = "registries/editions/US-TX/signers/tx-signers-2026-synth.t
 const WAITING: &str = "registries/editions/US-TX/waiting/tx-waiting-2026-synth.toml";
 
 /// Files read here beyond the filed answers' own records.
-const READS: [&str; 12] = [
+const READS: [&str; 11] = [
     SCHEDULE,
     FILED,
     AS_RUN,
     DECEDENTS,
-    POOL_READ,
     DATA_RULINGS,
     M0B_RULINGS,
     HOLDING,
@@ -74,10 +78,30 @@ const READS: [&str; 12] = [
 
 /// The rows that the planning tool's older M0 query lists, which BD-064 was written against.
 const FIRST_LIST: [&str; 25] = [
-    "OPEN-ATLAS-4", "OPEN-DATA-1", "OPEN-DATA-11", "OPEN-DATA-2", "OPEN-DATA-3", "OPEN-DATA-6",
-    "OPEN-DATA-7", "OPEN-DATA-9", "OPEN-DEMAND-1", "OPEN-DEMAND-6", "OPEN-FCST-1", "OPEN-FCST-4",
-    "OPEN-GYM-14", "OPEN-GYM-7", "OPEN-GYM-9", "OPEN-LAW-1", "OPEN-LEDGER-1", "OPEN-LIC-1a",
-    "OPEN-PN-8", "OPEN-SUB-4", "OPEN-SUB-5", "OPEN-TIME-1", "OPEN-TIME-2", "OPEN-TRUST-1",
+    "OPEN-ATLAS-4",
+    "OPEN-DATA-1",
+    "OPEN-DATA-11",
+    "OPEN-DATA-2",
+    "OPEN-DATA-3",
+    "OPEN-DATA-6",
+    "OPEN-DATA-7",
+    "OPEN-DATA-9",
+    "OPEN-DEMAND-1",
+    "OPEN-DEMAND-6",
+    "OPEN-FCST-1",
+    "OPEN-FCST-4",
+    "OPEN-GYM-14",
+    "OPEN-GYM-7",
+    "OPEN-GYM-9",
+    "OPEN-LAW-1",
+    "OPEN-LEDGER-1",
+    "OPEN-LIC-1a",
+    "OPEN-PN-8",
+    "OPEN-SUB-4",
+    "OPEN-SUB-5",
+    "OPEN-TIME-1",
+    "OPEN-TIME-2",
+    "OPEN-TRUST-1",
     "OPEN-UNIT-1",
 ];
 /// The one row of that list whose own table gives it a later milestone.
@@ -115,34 +139,48 @@ fn schedule(text: &str) -> Result<Schedule, String> {
     let mut found = Schedule::default();
     let mut seen = BTreeSet::new();
     for line in text.lines().filter(|line| line.starts_with("| OPEN-")) {
-        let cells: Vec<&str> = line.trim().trim_matches('|').split('|').map(str::trim).collect();
+        let cells: Vec<&str> = line
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
         let [id, _, owner_due, default] = cells[..] else {
-            return Err(format!("an OPEN row has {} cells, not 4: {line}", cells.len()));
+            return Err(format!(
+                "an OPEN row has {} cells, not 4: {line}",
+                cells.len()
+            ));
         };
         if !seen.insert(id) {
             return Err(format!("{id} has two rows"));
         }
-        let (owner, due) = owner_due
-            .split_once('·')
-            .ok_or_else(|| format!("{id} has no due stage"))?;
-        let mut stages = owner_due
-            .split([',', ';', '·'])
-            .filter_map(|part| part.trim().split_once("M0").map(|(role, rest)| (role.trim(), rest)));
-        match (due.trim(), stages.next()) {
-            ("closed", None) => {
+        // `owner · stage`, or a stage for each role as in `curator M0 wk 2 (Assumed); verifier ≤ M1`.
+        let separated = owner_due.split_once('·');
+        let mut stages = owner_due.split([',', ';', '·']).filter_map(|part| {
+            part.trim()
+                .split_once("M0")
+                .map(|(role, rest)| (role.trim(), rest))
+        });
+        match (separated, stages.next()) {
+            (None, None) => return Err(format!("{id} has no due stage")),
+            (Some((_, due)), None) if due.trim() == "closed" => {
                 found.closed.insert(id.to_owned(), default.to_owned());
             }
-            (_, None) => {
+            (Some(_), None) => {
                 found.later.insert(id.to_owned());
             }
             (_, Some((role, rest))) => {
+                let named = separated.map_or("", |(owner, _)| owner.trim());
+                let owner = if role.is_empty() { named } else { role };
+                if owner.is_empty() {
+                    return Err(format!("{id} names no owner"));
+                }
                 if stages.next().is_some() {
                     return Err(format!("{id} names M0 twice"));
                 }
                 found.due.push(Due {
                     id: id.to_owned(),
-                    // `curator M0 wk 2 (Assumed); verifier ≤ M1` names a role per stage.
-                    owner: if role.is_empty() { owner.trim() } else { role }.to_owned(),
+                    owner: owner.to_owned(),
                     stage: format!("M0{rest}"),
                     default: default.to_owned(),
                 });
@@ -165,7 +203,9 @@ enum Answer {
     Ruling,
     /// The row's owner decided against what the default allows.
     Denial,
-    Open { waits_for: String },
+    Open {
+        waits_for: String,
+    },
 }
 
 impl Answer {
@@ -218,11 +258,19 @@ fn filed(text: &str) -> Result<Filed, String> {
             "default" => Answer::Default,
             "ruling" => Answer::Ruling,
             "denial" => Answer::Denial,
-            "open" => Answer::Open { waits_for: text("waits_for")? },
+            "open" => Answer::Open {
+                waits_for: text("waits_for")?,
+            },
             other => return Err(format!("{id}: unknown answer `{other}`")),
         };
         let recorded = !matches!(answer, Answer::Open { .. });
-        let filled = |key: &str| if recorded { text(key) } else { Ok(String::new()) };
+        let filled = |key: &str| {
+            if recorded {
+                text(key)
+            } else {
+                Ok(String::new())
+            }
+        };
         items.push(Item {
             due: Due {
                 id: id.to_owned(),
@@ -237,7 +285,10 @@ fn filed(text: &str) -> Result<Filed, String> {
             blake3: filled("blake3")?,
         });
     }
-    Ok(Filed { schedule: top("schedule").to_owned(), items })
+    Ok(Filed {
+        schedule: top("schedule").to_owned(),
+        items,
+    })
 }
 
 /// The profession a row's owner must hold in person. The owner's delegate rules on every other row.
@@ -256,7 +307,8 @@ fn may_answer(item: &Item) -> bool {
     match item.answer {
         Answer::Open { .. } => true,
         Answer::Default => {
-            matches!(by, "agent" | "owner" | "owner-delegate") || profession(&item.due.owner) == Some(by)
+            matches!(by, "agent" | "owner" | "owner-delegate")
+                || profession(&item.due.owner) == Some(by)
         }
         Answer::Ruling | Answer::Denial => match profession(&item.due.owner) {
             Some(role) => by == role,
@@ -284,14 +336,29 @@ fn judge(
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut find = |id: &str, kind, refusal, detail: String| {
-        findings.push(Finding { id: id.to_owned(), kind, refusal, detail });
+        findings.push(Finding {
+            id: id.to_owned(),
+            kind,
+            refusal,
+            detail,
+        });
     };
     if filed.schedule != schedule.digest() {
-        find("*", "schedule", Some(235), "the answers were filed against another schedule".to_owned());
+        find(
+            "*",
+            "schedule",
+            Some(235),
+            "the answers were filed against another schedule".to_owned(),
+        );
     }
     for due in &schedule.due {
         if !filed.items.iter().any(|item| item.due.id == due.id) {
-            find(&due.id, "missing", Some(232), format!("due {} and not answered", due.stage));
+            find(
+                &due.id,
+                "missing",
+                Some(232),
+                format!("due {} and not answered", due.stage),
+            );
         }
     }
     let mut answered = BTreeSet::new();
@@ -310,42 +377,89 @@ fn judge(
             find(id, "repeated", Some(526), "answered twice".to_owned());
         }
         if (&item.due.owner, &item.due.stage) != (&due.owner, &due.stage) {
-            find(id, "stage", Some(526), format!(
-                "answered for {} {}; due from {} {}",
-                item.due.owner, item.due.stage, due.owner, due.stage
-            ));
+            find(
+                id,
+                "stage",
+                Some(526),
+                format!(
+                    "answered for {} {}; due from {} {}",
+                    item.due.owner, item.due.stage, due.owner, due.stage
+                ),
+            );
         }
         if item.due.default != due.default {
-            find(id, "default", Some(526), format!("the plan's default is `{}`", due.default));
+            find(
+                id,
+                "default",
+                Some(526),
+                format!("the plan's default is `{}`", due.default),
+            );
         }
         if !may_answer(item) {
-            find(id, "role", Some(526), format!(
-                "a {} on this row is for {} to give, not `{}`",
-                item.answer.label(), profession(&due.owner).unwrap_or(&due.owner), item.by
-            ));
+            find(
+                id,
+                "role",
+                Some(526),
+                format!(
+                    "a {} on this row is for {} to give, not `{}`",
+                    item.answer.label(),
+                    profession(&due.owner).unwrap_or(&due.owner),
+                    item.by
+                ),
+            );
         }
         match &item.answer {
             Answer::Open { waits_for } => {
                 if waits_for.trim().is_empty() {
-                    find(id, "open", Some(526), "an open row must say whom it waits for".to_owned());
+                    find(
+                        id,
+                        "open",
+                        Some(526),
+                        "an open row must say whom it waits for".to_owned(),
+                    );
                 }
             }
             answer => {
-                if CivilDate::parse_iso(&item.date).is_err() {
-                    find(id, "date", Some(526), format!("`{}` is not a date", item.date));
+                if civil_date(&item.date).is_none() {
+                    find(
+                        id,
+                        "date",
+                        Some(526),
+                        format!("`{}` is not a date", item.date),
+                    );
                 }
                 if item.record.is_empty() {
                     if *answer != Answer::Default || !item.blake3.is_empty() {
-                        find(id, "record", Some(232), "a decision needs its record".to_owned());
+                        find(
+                            id,
+                            "record",
+                            Some(232),
+                            "a decision needs its record".to_owned(),
+                        );
                     }
                 } else {
                     match read(&item.record) {
-                        None => find(id, "record", Some(232), format!("{} cannot be read", item.record)),
+                        None => find(
+                            id,
+                            "record",
+                            Some(232),
+                            format!("{} cannot be read", item.record),
+                        ),
                         Some(bytes) if b3(&bytes) != item.blake3 => {
-                            find(id, "digest", Some(235), format!("{} is not the file answered from", item.record));
+                            find(
+                                id,
+                                "digest",
+                                Some(235),
+                                format!("{} is not the file answered from", item.record),
+                            );
                         }
                         Some(bytes) if !String::from_utf8_lossy(&bytes).contains(id) => {
-                            find(id, "record", Some(232), format!("{} does not name this row", item.record));
+                            find(
+                                id,
+                                "record",
+                                Some(232),
+                                format!("{} does not name this row", item.record),
+                            );
                         }
                         Some(_) => {}
                     }
@@ -356,23 +470,41 @@ fn judge(
     for probe in &PROBES {
         match observed.get(probe.id) {
             Some(Ok(seen)) if seen == probe.expected => {}
-            Some(Ok(seen)) => find(probe.id, "code", None, format!("the code gives `{seen}`, not `{}`", probe.expected)),
+            Some(Ok(seen)) => find(
+                probe.id,
+                "code",
+                None,
+                format!("the code gives `{seen}`, not `{}`", probe.expected),
+            ),
             Some(Err(e)) => find(probe.id, "code", None, format!("cannot be observed: {e}")),
             None => find(probe.id, "code", None, "was not observed".to_owned()),
         }
     }
     for due in &schedule.due {
         if !PROBES.iter().any(|probe| probe.id == due.id) {
-            find(&due.id, "code", None, "no probe asks the code about this row".to_owned());
+            find(
+                &due.id,
+                "code",
+                None,
+                "no probe asks the code about this row".to_owned(),
+            );
         }
     }
     for id in FIRST_LIST {
         let due = schedule.due.iter().any(|due| due.id == id);
         let accounted = due
-            || schedule.closed.get(id).is_some_and(|by| by.starts_with("ODR-"))
+            || schedule
+                .closed
+                .get(id)
+                .is_some_and(|by| by.starts_with("ODR-"))
             || id == MOVED_LATER && schedule.later.contains(id);
         if !accounted {
-            find(id, "first-list", Some(232), "was due when BD-064 was written and is not accounted for".to_owned());
+            find(
+                id,
+                "first-list",
+                Some(232),
+                "was due when BD-064 was written and is not accounted for".to_owned(),
+            );
         }
     }
     findings
@@ -449,10 +581,15 @@ impl Scan {
             for entry in entries {
                 let entry = entry.map_err(|e| format!("{rel}: {}", e.kind()))?;
                 let child = format!("{rel}/{}", entry.file_name().to_string_lossy());
-                if entry.file_type().map_err(|e| format!("{child}: {}", e.kind()))?.is_dir() {
+                if entry
+                    .file_type()
+                    .map_err(|e| format!("{child}: {}", e.kind()))?
+                    .is_dir()
+                {
                     stack.push(child);
                 } else if child.ends_with(".rs") || child.ends_with(".toml") {
-                    let text = fs::read_to_string(entry.path()).map_err(|e| format!("{child}: {}", e.kind()))?;
+                    let text = fs::read_to_string(entry.path())
+                        .map_err(|e| format!("{child}: {}", e.kind()))?;
                     scan.add(&child, &text);
                 }
             }
@@ -476,9 +613,8 @@ impl Scan {
 /// Whether `number` stands alone in `text`, not inside a digest or a longer number.
 fn holds_number(text: &str, number: &str) -> bool {
     let part = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
-    text.match_indices(number).any(|(at, _)| {
-        !text[..at].ends_with(part) && !text[at + number.len()..].starts_with(part)
-    })
+    text.match_indices(number)
+        .any(|(at, _)| !text[..at].ends_with(part) && !text[at + number.len()..].starts_with(part))
 }
 
 fn said<T, E: std::fmt::Display>(result: Result<T, E>) -> Result<T, String> {
@@ -494,15 +630,22 @@ fn placeholder() -> Digest32 {
     Digest32::blake3(b"fdcare:due-m0:probe")
 }
 
-const WONDER_LANES: [DemandSource; 2] =
-    [DemandSource::WonderProvisionalResidence, DemandSource::WonderProvisionalOccurrence];
+const WONDER_LANES: [DemandSource; 2] = [
+    DemandSource::WonderProvisionalResidence,
+    DemandSource::WonderProvisionalOccurrence,
+];
 
-const PROBES: [Probe; 23] = [
+static PROBES: [Probe; 23] = [
     Probe {
         id: "OPEN-ATLAS-4",
         expected: "0 files hold a national unit count",
         drifted: "1 files hold a national unit count",
-        look: |tree| Ok(format!("{} files hold a national unit count", tree.scan.unit_counts)),
+        look: |tree| {
+            Ok(format!(
+                "{} files hold a national unit count",
+                tree.scan.unit_counts
+            ))
+        },
     },
     Probe {
         id: "OPEN-DATA-1",
@@ -513,10 +656,12 @@ const PROBES: [Probe; 23] = [
             let CountCell::Suppressed { lo, hi } = CountCell::wonder_suppressed() else {
                 return Err("a suppressed cell is not an interval".to_owned());
             };
-            let stated = said(edition_stating((1, 9)))?.suppressed;
+            let stated = edition_stating((1, 9))?.suppressed;
             Ok(format!(
                 "[1, 9] {}; stored [{lo}, {hi}]; the publisher's [{}, {}] kept apart",
-                verdict(narrow.err().and_then(|e| e.refusal_code())), stated.0, stated.1
+                verdict(narrow.err().and_then(|e| e.refusal_code())),
+                stated.0,
+                stated.1
             ))
         },
     },
@@ -526,7 +671,10 @@ const PROBES: [Probe; 23] = [
         drifted: "without terms allowed",
         look: |_| {
             let route = route_overture(&[], "places", "2026-12-16.0", Shape::RecordLevel);
-            Ok(format!("without terms {}", verdict(route.err().map(|r| r.code_u16()))))
+            Ok(format!(
+                "without terms {}",
+                verdict(route.err().map(|r| r.code_u16()))
+            ))
         },
     },
     Probe {
@@ -538,8 +686,16 @@ const PROBES: [Probe; 23] = [
             Ok(format!(
                 "final annual {}; monthly county exports {}; the ViSER dashboard {}",
                 state(source_policy("1.01", "wonder-final-annual").is_ok()),
-                state(WONDER_LANES.iter().all(|lane| source_policy("1.02", lane.lane()).is_ok())),
-                state(WONDER_LANES.iter().any(|lane| source_policy("1.04", lane.lane()).is_ok())),
+                state(
+                    WONDER_LANES
+                        .iter()
+                        .all(|lane| source_policy("1.02", lane.lane()).is_ok())
+                ),
+                state(
+                    WONDER_LANES
+                        .iter()
+                        .any(|lane| source_policy("1.04", lane.lane()).is_ok())
+                ),
             ))
         },
     },
@@ -559,12 +715,21 @@ const PROBES: [Probe; 23] = [
                 .into_iter()
                 .map(|sink| {
                     let flow = Flow::new(sink, DataEncoding::Derived, DataPath::Read);
-                    guard_260_export_terms(&FlowCheck::new(&label, Shape::RecordLevel, flow, &policy))
-                        .map(|r| r.code_u16())
+                    guard_260_export_terms(&FlowCheck::new(
+                        &label,
+                        Shape::RecordLevel,
+                        flow,
+                        &policy,
+                    ))
+                    .map(|r| r.code_u16())
                 })
                 .collect();
             let sinks: Vec<String> = codes.into_iter().map(verdict).collect();
-            Ok(format!("stored in {}; every sink {}", lane.as_str(), sinks.join(" or ")))
+            Ok(format!(
+                "stored in {}; every sink {}",
+                lane.as_str(),
+                sinks.join(" or ")
+            ))
         },
     },
     Probe {
@@ -587,15 +752,26 @@ const PROBES: [Probe; 23] = [
         id: "OPEN-DATA-7",
         expected: "0 files name the retired host",
         drifted: "1 files name the retired host",
-        look: |tree| Ok(format!("{} files name the retired host", tree.scan.retired_host)),
+        look: |tree| {
+            Ok(format!(
+                "{} files name the retired host",
+                tree.scan.retired_host
+            ))
+        },
     },
     Probe {
         id: "OPEN-DATA-9",
         expected: "suppressed counts reach agent_context, mcp_payload",
         drifted: "suppressed counts reach agent_context, mcp_payload, public_release",
         look: |_| {
-            let policy = said(source_policy("1.02", DemandSource::WonderProvisionalResidence.lane()))?;
-            let label = LaneLabel::new(policy.rights(placeholder(), placeholder()), Sensitivity::Internal);
+            let policy = said(source_policy(
+                "1.02",
+                DemandSource::WonderProvisionalResidence.lane(),
+            ))?;
+            let label = LaneLabel::new(
+                policy.rights(placeholder(), placeholder()),
+                Sensitivity::Internal,
+            );
             let closed = DistributionPolicy::closed();
             let mut reached = BTreeSet::new();
             for sink in SinkKind::ALL {
@@ -630,7 +806,10 @@ const PROBES: [Probe; 23] = [
                     horizon_days: 31,
                 },
             };
-            let month = ExpectedVintage { data_vintage: "2026-11".to_owned(), report_lag: 1 };
+            let month = ExpectedVintage {
+                data_vintage: "2026-11".to_owned(),
+                report_lag: 1,
+            };
             let timeline = said(DemandArchive::new().timeline(&series, &[month]))?;
             let [entry] = timeline.entries() else {
                 return Err("one month gave another number of entries".to_owned());
@@ -640,7 +819,9 @@ const PROBES: [Probe; 23] = [
                 _ => "a count".to_owned(),
             };
             let days = said(source_policy("1.02", source.lane()))?.max_age_seconds / 86_400;
-            Ok(format!("a missed month has {missed}; a lane is stale after {days} days"))
+            Ok(format!(
+                "a missed month has {missed}; a lane is stale after {days} days"
+            ))
         },
     },
     Probe {
@@ -648,13 +829,15 @@ const PROBES: [Probe; 23] = [
         expected: "under 20 deaths is unreliable; without a rule no threshold is assumed",
         drifted: "under 20 deaths is unreliable; without a rule 20 is assumed",
         look: |_| {
-            use fdcare_core::rights::terms::ReliabilityRule::MinDeaths;
-            let from = reliable_from(MinDeaths(20)).ok_or("the rule gives no threshold")?;
-            let unstated = match said(edition_stating((1, 9)))?.all_age.and_then(reliable_from) {
+            let from = reliable_from(ReliabilityRule::MinDeaths(20))
+                .ok_or("the rule gives no threshold")?;
+            let unstated = match edition_stating((1, 9))?.all_age.and_then(reliable_from) {
                 None => "no threshold".to_owned(),
                 Some(deaths) => deaths.to_string(),
             };
-            Ok(format!("under {from} deaths is unreliable; without a rule {unstated} is assumed"))
+            Ok(format!(
+                "under {from} deaths is unreliable; without a rule {unstated} is assumed"
+            ))
         },
     },
     Probe {
@@ -664,10 +847,14 @@ const PROBES: [Probe; 23] = [
         look: |tree| {
             const KERNELS: &str = "registries/kernels.toml";
             let isas = parse_kernels_toml_host_isas(&tree.text(KERNELS)?)?;
+            // A kernel's `target` is its goal. Its `class` is what it claims today.
             let across = rows(&tree.toml(KERNELS)?, "kernel")
                 .filter(|kernel| str_of(kernel, "class") == Some("BitwisePortable"))
                 .count();
-            Ok(format!("{} host ISA; {across} kernels claim equality across ISAs", isas.len()))
+            Ok(format!(
+                "{} host ISA; {across} kernels claim equality across ISAs",
+                isas.len()
+            ))
         },
     },
     Probe {
@@ -690,7 +877,12 @@ const PROBES: [Probe; 23] = [
         id: "OPEN-FCST-4",
         expected: "0 ingest sources fetch from WONDER",
         drifted: "1 ingest sources fetch from WONDER",
-        look: |tree| Ok(format!("{} ingest sources fetch from WONDER", tree.scan.wonder_fetchers)),
+        look: |tree| {
+            Ok(format!(
+                "{} ingest sources fetch from WONDER",
+                tree.scan.wonder_fetchers
+            ))
+        },
     },
     Probe {
         id: "OPEN-GYM-14",
@@ -699,11 +891,17 @@ const PROBES: [Probe; 23] = [
         drifted: "240 of 400, yearly rotation, recorded; GATE-SEAL-01 not run",
         look: |tree| {
             let ruling = tree.ruling(M0B_RULINGS, "OPEN-GYM-14")?;
-            let number = |key: &str| ruling.get(key).and_then(TomlValue::as_int).ok_or(format!("no {key}"));
+            let number = |key: &str| {
+                ruling
+                    .get(key)
+                    .and_then(TomlValue::as_i128)
+                    .ok_or(format!("no {key}"))
+            };
             let run = tree.root.join("gate_records/GATE-SEAL-01.toml").exists();
             Ok(format!(
                 "{} of {}, {} rotation, recorded; GATE-SEAL-01 {}",
-                number("max_correct")?, number("observations")?,
+                number("max_correct")?,
+                number("observations")?,
                 req_str(&ruling, "OPEN-GYM-14", "rotation")?,
                 if run { "run" } else { "not run" },
             ))
@@ -720,14 +918,21 @@ const PROBES: [Probe; 23] = [
             let (_, rest) = source
                 .split_once("pub struct SyntheticDecedentRecord {")
                 .ok_or("the generated record is gone")?;
-            let (fields, _) = rest.split_once("\n}").ok_or("the generated record has no end")?;
+            let (fields, _) = rest
+                .split_once("\n}")
+                .ok_or("the generated record has no end")?;
             let types: Option<Vec<&str>> = fields
                 .lines()
                 .map(str::trim)
                 .filter(|line| !line.is_empty() && !line.starts_with("//"))
-                .map(|line| line.split_once(": ").map(|(_, kind)| kind.trim_end_matches(',')))
+                .map(|line| {
+                    line.split_once(": ")
+                        .map(|(_, kind)| kind.trim_end_matches(','))
+                })
                 .collect();
-            Ok(types.ok_or("the generated record has an unreadable field")?.join(", "))
+            Ok(types
+                .ok_or("the generated record has an unreadable field")?
+                .join(", "))
         },
     },
     Probe {
@@ -749,7 +954,11 @@ const PROBES: [Probe; 23] = [
         drifted: "PerItem, Synthetic",
         look: |tree| {
             let edition = tree.edition(PRENEED)?;
-            Ok(format!("{}, {}", edition.aggregation.as_str(), edition.verification.label()))
+            Ok(format!(
+                "{}, {}",
+                edition.aggregation.as_str(),
+                edition.verification.label()
+            ))
         },
     },
     Probe {
@@ -758,15 +967,27 @@ const PROBES: [Probe; 23] = [
         drifted: "GATE-AS-RUN-01 Failed",
         look: |tree| {
             let doc = tree.toml(AS_RUN)?;
-            let gate = doc.get("gate").and_then(TomlValue::as_table).ok_or("no [gate]")?;
-            Ok(format!("{} {}", req_str(gate, "gate", "id")?, req_str(gate, "gate", "outcome")?))
+            let gate = doc
+                .get("gate")
+                .and_then(TomlValue::as_table)
+                .ok_or("no [gate]")?;
+            Ok(format!(
+                "{} {}",
+                req_str(gate, "gate", "id")?,
+                req_str(gate, "gate", "outcome")?
+            ))
         },
     },
     Probe {
         id: "OPEN-SUB-5",
         expected: "0 hosted workflows",
         drifted: "1 hosted workflows",
-        look: |tree| Ok(format!("{} hosted workflows", crate::registries::hosted_workflows(tree.root).len())),
+        look: |tree| {
+            Ok(format!(
+                "{} hosted workflows",
+                crate::registries::hosted_workflows(tree.root).len()
+            ))
+        },
     },
     Probe {
         id: "OPEN-TIME-1",
@@ -794,7 +1015,9 @@ const PROBES: [Probe; 23] = [
             // 31 October 2026, 12:00 UTC. Chicago's clocks go back the next night.
             let earliest = said(DcInstant::from_secs(1_793_448_000))?;
             let latest = DcInstant::from_micros(earliest.as_micros() + HOUR);
-            let clock = said(LegalClock::tx_cremation_wait_48h(said(EditionId::mint("US-TX-716-004"))?))?;
+            let clock = said(LegalClock::tx_cremation_wait_48h(said(EditionId::mint(
+                "US-TX-716-004",
+            ))?))?;
             let mut evidence = ClockEvidence::point(earliest, latest);
             evidence.anchor_window = said(Interval::new(earliest, latest))?;
             let deadlines = said(clock.compute_deadlines(&evidence))?;
@@ -802,16 +1025,27 @@ const PROBES: [Probe; 23] = [
             let (Some(elapsed), Some(wall)) = (deadlines.elapsed, deadlines.wall_clock) else {
                 return Err("only one reading was computed".to_owned());
             };
-            let cutoff = tree.edition(WAITING)?.aspects.remove("waiting_period_clock_cutoff");
+            let cutoff = tree
+                .edition(WAITING)?
+                .aspects
+                .remove("waiting_period_clock_cutoff");
             let hard = match cutoff {
-                Some(RuleAspect::Indeterminate { reason: CoverageGap::ClockSemanticsUnread }) => "Indeterminate",
+                Some(RuleAspect::Indeterminate {
+                    reason: CoverageGap::ClockSemanticsUnread,
+                }) => "Indeterminate",
                 _ => "decided",
             };
             Ok(format!(
                 "{} h elapsed and {} h by the wall clock over the clock change; {} h binds from the {} start; \
                  the cutoff is {hard}",
-                hours(elapsed), hours(wall), hours(deadlines.binding),
-                if deadlines.anchor_used == latest { "latest" } else { "earliest" },
+                hours(elapsed),
+                hours(wall),
+                hours(deadlines.binding),
+                if deadlines.anchor_used == latest {
+                    "latest"
+                } else {
+                    "earliest"
+                },
             ))
         },
     },
@@ -821,13 +1055,18 @@ const PROBES: [Probe; 23] = [
         expected: "no curator has signed the care-fund read",
         drifted: "a curator has signed the care-fund read",
         look: |tree| {
-            let doc = tree.toml(POOL_READ)?;
-            let signed = doc.root.iter().any(|(key, value)| {
-                let table = value.as_table();
-                key == "performed_by" && value.as_str().is_some_and(|by| !by.is_empty())
-                    || table.and_then(|t| str_of(t, "performed_by")).is_some_and(|by| !by.is_empty())
-            });
-            Ok(format!("{} curator has signed the care-fund read", if signed { "a" } else { "no" }))
+            let mut signed = false;
+            for read in curators_reads(tree.root)? {
+                let doc = tree.toml(&read)?;
+                signed |= doc
+                    .get("performed_by")
+                    .and_then(TomlValue::as_str)
+                    .is_some_and(|by| !by.is_empty());
+            }
+            Ok(format!(
+                "{} curator has signed the care-fund read",
+                if signed { "a" } else { "no" }
+            ))
         },
     },
     Probe {
@@ -835,30 +1074,46 @@ const PROBES: [Probe; 23] = [
         expected: "ft to m is converted from its read source; from an unread one it is refused 104",
         drifted: "ft to m is converted from its read source; from an unread one it is allowed",
         look: |_| {
-            let feet = said(ExactQty::new(10, 0, said(UnitRef::new("ft", 1))?))?;
-            let metres = said(UnitRef::new("m", 1))?;
-            let convert = |text: &str| -> Result<_, String> {
-                Ok(said(ConstantsRegistry::from_toml_str(text))?
-                    .convert_definitional(&feet, &metres, &Rounding::exact()))
-            };
-            said(convert(PINNED_CONSTANTS_TOML)?)?;
-            // The first row is the foot.
-            let unread = PINNED_CONSTANTS_TOML.replacen("\"Read\"", "\"Unread\"", 1);
+            let feet = said(ExactQty::parse_decimal("10", UnitRef::feet()))?;
+            let rounding = said(Rounding::new(RoundingRule::HalfEven, 4, "due-m0"))?;
+            let mut constants = said(pinned_constants_registry())?.clone();
+            said(constants.convert_definitional(&feet, &UnitRef::meters(), &rounding))?;
+            for row in &mut constants.rows {
+                row.read_status = ConstantReadStatus::Unread;
+            }
+            let unread = constants.convert_definitional(&feet, &UnitRef::meters(), &rounding);
             Ok(format!(
                 "ft to m is converted from its read source; from an unread one it is {}",
-                verdict(convert(&unread)?.err().map(|e| e.code()))
+                verdict(unread.err().map(|e| e.code()))
             ))
         },
     },
 ];
 
+/// The blank care-fund read, and any that a curator has filed beside it under its own date.
+fn curators_reads(root: &Path) -> Result<Vec<String>, String> {
+    let folder = fs::read_dir(root.join(AUDITS)).map_err(|e| format!("{AUDITS}: {}", e.kind()))?;
+    let mut reads = Vec::new();
+    for entry in folder {
+        let name = entry
+            .map_err(|e| format!("{AUDITS}: {}", e.kind()))?
+            .file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("pool-read-") && name.ends_with(".toml") {
+            reads.push(format!("{AUDITS}/{name}"));
+        }
+    }
+    if reads.is_empty() {
+        return Err("no care-fund read is prepared".to_owned());
+    }
+    reads.sort();
+    Ok(reads)
+}
+
 /// An edition of WONDER that prints `suppressed` for its counts and states no reliability rule.
 fn edition_stating(suppressed: (u64, u64)) -> Result<WonderEdition, String> {
     let edition = WonderEdition {
-        id: fdcare_core::rights::terms::SourceEditionId {
-            source: said(SourceId::mint("cdc-wonder-1.02"))?,
-            label: "due-m0-probe".to_owned(),
-        },
+        id: said(SourceEditionId::new("cdc-wonder-1.02", "due-m0-probe"))?,
         effective_from: said(CivilDate::new(2026, 1, 1))?,
         suppressed,
         all_age: None,
@@ -869,18 +1124,35 @@ fn edition_stating(suppressed: (u64, u64)) -> Result<WonderEdition, String> {
 }
 
 fn observe(root: &Path) -> Result<(Observed, Scan), String> {
-    let tree = Tree { root, scan: Scan::of(root)? };
-    Ok((PROBES.iter().map(|probe| (probe.id, (probe.look)(&tree))).collect(), tree.scan))
+    let tree = Tree {
+        root,
+        scan: Scan::of(root)?,
+    };
+    Ok((
+        PROBES
+            .iter()
+            .map(|probe| (probe.id, (probe.look)(&tree)))
+            .collect(),
+        tree.scan,
+    ))
 }
 
 /// Everything the check reads, so that a bundle can list it.
 pub(super) fn inputs(root: &Path) -> BTreeSet<String> {
     let mut paths: BTreeSet<String> = READS.iter().map(|&rel| rel.to_owned()).collect();
-    if let Some(filed) = fs::read_to_string(root.join(FILED)).ok().and_then(|text| filed(&text).ok()) {
-        paths.extend(filed.items.into_iter().map(|item| item.record).filter(|rel| {
-            !rel.is_empty() && root.join(rel).is_file()
-        }));
+    if let Some(filed) = fs::read_to_string(root.join(FILED))
+        .ok()
+        .and_then(|text| filed(&text).ok())
+    {
+        paths.extend(
+            filed
+                .items
+                .into_iter()
+                .map(|item| item.record)
+                .filter(|rel| !rel.is_empty() && root.join(rel).is_file()),
+        );
     }
+    paths.extend(curators_reads(root).unwrap_or_default());
     paths
 }
 
@@ -889,9 +1161,16 @@ pub(super) fn gaps(root: &Path) -> Vec<String> {
     match Check::load(root) {
         Ok(check) => {
             let findings = check.judge();
-            let mut gaps: Vec<String> =
-                findings.iter().map(|f| format!("{}: {} ({})", f.id, f.detail, f.kind)).collect();
-            gaps.extend(check.unmet().into_iter().map(|(id, why)| format!("{id}: {why}")));
+            let mut gaps: Vec<String> = findings
+                .iter()
+                .map(|f| format!("{}: {} ({})", f.id, f.detail, f.kind))
+                .collect();
+            gaps.extend(
+                check
+                    .unmet()
+                    .into_iter()
+                    .map(|(id, why)| format!("{id}: {why}")),
+            );
             gaps
         }
         Err(e) => vec![format!("the defaults due at M0 cannot be checked: {e}")],
@@ -908,7 +1187,9 @@ struct Check<'a> {
 
 impl<'a> Check<'a> {
     fn load(root: &'a Path) -> Result<Self, String> {
-        let text = |rel: &str| fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {}", e.kind()));
+        let text = |rel: &str| {
+            fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {}", e.kind()))
+        };
         let (observed, scan) = observe(root)?;
         Ok(Self {
             root,
@@ -920,7 +1201,9 @@ impl<'a> Check<'a> {
     }
 
     fn judge(&self) -> Vec<Finding> {
-        judge(&self.schedule, &self.filed, &self.observed, &|rel| fs::read(self.root.join(rel)).ok())
+        judge(&self.schedule, &self.filed, &self.observed, &|rel| {
+            fs::read(self.root.join(rel)).ok()
+        })
     }
 
     /// Well-formed answers that still leave their row unmet.
@@ -929,7 +1212,9 @@ impl<'a> Check<'a> {
             .items
             .iter()
             .filter_map(|item| match &item.answer {
-                Answer::Open { waits_for } => Some((item.due.id.as_str(), format!("waits for {waits_for}"))),
+                Answer::Open { waits_for } => {
+                    Some((item.due.id.as_str(), format!("waits for {waits_for}")))
+                }
                 Answer::Denial => Some((
                     item.due.id.as_str(),
                     format!("{} decided against the default in {}", item.by, item.record),
@@ -940,7 +1225,11 @@ impl<'a> Check<'a> {
     }
 
     fn item(&mut self, id: &str) -> &mut Item {
-        self.filed.items.iter_mut().find(|item| item.due.id == id).expect("a filed row")
+        self.filed
+            .items
+            .iter_mut()
+            .find(|item| item.due.id == id)
+            .expect("a filed row")
     }
 
     /// Exit and canonical JSON. A refusal is worded as the registry has it.
@@ -959,7 +1248,9 @@ impl<'a> Check<'a> {
             JsonValue::Array(
                 pairs
                     .into_iter()
-                    .map(|(id, why)| object([("id", JsonValue::str(id)), ("why", JsonValue::str(why))]))
+                    .map(|(id, why)| {
+                        object([("id", JsonValue::str(id)), ("why", JsonValue::str(why))])
+                    })
                     .collect(),
             )
         };
@@ -967,14 +1258,24 @@ impl<'a> Check<'a> {
             object([
                 ("answer", JsonValue::str(item.answer.label())),
                 ("by", JsonValue::str(&item.by)),
-                ("code", match self.observed.get(item.due.id.as_str()) {
-                    Some(Ok(seen)) => JsonValue::str(seen),
-                    _ => JsonValue::Null,
-                }),
+                (
+                    "code",
+                    match self.observed.get(item.due.id.as_str()) {
+                        Some(Ok(seen)) => JsonValue::str(seen),
+                        _ => JsonValue::Null,
+                    },
+                ),
                 ("default", JsonValue::str(&item.due.default)),
                 ("id", JsonValue::str(&item.due.id)),
                 ("owner", JsonValue::str(&item.due.owner)),
-                ("record", JsonValue::str(if item.record.is_empty() { FILED } else { &item.record })),
+                (
+                    "record",
+                    JsonValue::str(if item.record.is_empty() {
+                        FILED
+                    } else {
+                        &item.record
+                    }),
+                ),
                 ("stage", JsonValue::str(&item.due.stage)),
             ])
         });
@@ -982,32 +1283,60 @@ impl<'a> Check<'a> {
             ("case", case.map_or(JsonValue::Null, JsonValue::str)),
             ("due", count(self.schedule.due.len())),
             ("exit_code", JsonValue::Int(i128::from(exit))),
-            ("findings", JsonValue::Array(
-                findings
-                    .iter()
-                    .map(|f| object([
-                        ("detail", JsonValue::str(&f.detail)),
-                        ("id", JsonValue::str(&f.id)),
-                        ("kind", JsonValue::str(f.kind)),
-                    ]))
-                    .collect(),
-            )),
-            ("met", JsonValue::Bool(findings.is_empty() && unmet.is_empty())),
+            (
+                "findings",
+                JsonValue::Array(
+                    findings
+                        .iter()
+                        .map(|f| {
+                            object([
+                                ("detail", JsonValue::str(&f.detail)),
+                                ("id", JsonValue::str(&f.id)),
+                                ("kind", JsonValue::str(f.kind)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "met",
+                JsonValue::Bool(findings.is_empty() && unmet.is_empty()),
+            ),
             ("ok", JsonValue::Bool(findings.is_empty())),
-            ("refusal_code", refusal.map_or(JsonValue::Null, |code| JsonValue::str(format!("FDCARE-REF-{code:03}")))),
-            ("refusal_fix", entry.map_or(JsonValue::Null, |e| JsonValue::str(&e.fix_hint))),
-            ("refusal_name", entry.map_or(JsonValue::Null, |e| JsonValue::str(&e.name))),
+            (
+                "refusal_code",
+                refusal.map_or(JsonValue::Null, |code| {
+                    JsonValue::str(format!("FDCARE-REF-{code:03}"))
+                }),
+            ),
+            (
+                "refusal_fix",
+                entry.map_or(JsonValue::Null, |e| JsonValue::str(&e.fix_hint)),
+            ),
+            (
+                "refusal_name",
+                entry.map_or(JsonValue::Null, |e| JsonValue::str(&e.name)),
+            ),
             ("rows", JsonValue::Array(rows.collect())),
             ("scanned", count(self.scan.files)),
             ("schedule", JsonValue::str(self.schedule.digest())),
             ("unmet", list(unmet)),
         ]);
-        (exit, format!("{}\n", body.to_canonical_json()), String::new())
+        (
+            exit,
+            format!("{}\n", body.to_canonical_json()),
+            String::new(),
+        )
     }
 }
 
 fn object(fields: impl IntoIterator<Item = (&'static str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(fields.into_iter().map(|(name, value)| (name.to_owned(), value)).collect())
+    JsonValue::Object(
+        fields
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+    )
 }
 
 fn count(n: usize) -> JsonValue {
@@ -1015,15 +1344,27 @@ fn count(n: usize) -> JsonValue {
 }
 
 /// One altered submission: its name, the refusal it earns, and every finding it must produce.
-pub(crate) type Case = (&'static str, Option<u16>, &'static [(&'static str, &'static str)]);
+pub(crate) type Case = (
+    &'static str,
+    Option<u16>,
+    &'static [(&'static str, &'static str)],
+);
 
 /// `code-drift` is separate: it alters what the code answers, once per row.
 pub(crate) const CASES: [Case; 14] = [
-    ("same-count-substitution", Some(232), &[("OPEN-FCST-1", "missing"), ("OPEN-FCST-2", "not-due")]),
+    (
+        "same-count-substitution",
+        Some(232),
+        &[("OPEN-FCST-1", "missing"), ("OPEN-FCST-2", "not-due")],
+    ),
     ("missing-row", Some(232), &[("OPEN-FCST-4", "missing")]),
     ("other-default", Some(526), &[("OPEN-FCST-1", "default")]),
     ("agent-ruling", Some(526), &[("OPEN-DATA-2", "role")]),
-    ("delegate-for-counsel", Some(526), &[("OPEN-DATA-9", "role")]),
+    (
+        "delegate-for-counsel",
+        Some(526),
+        &[("OPEN-DATA-9", "role")],
+    ),
     ("unknown-role", Some(526), &[("OPEN-ATLAS-4", "role")]),
     ("missing-record", Some(232), &[("OPEN-DATA-1", "record")]),
     ("altered-record", Some(235), &[("OPEN-DEMAND-6", "digest")]),
@@ -1040,7 +1381,10 @@ pub(crate) const CASES: [Case; 14] = [
 fn alter(check: &mut Check<'_>, case: &str) -> bool {
     match case {
         "same-count-substitution" => check.item("OPEN-FCST-1").due.id = "OPEN-FCST-2".to_owned(),
-        "missing-row" => check.filed.items.retain(|item| item.due.id != "OPEN-FCST-4"),
+        "missing-row" => check
+            .filed
+            .items
+            .retain(|item| item.due.id != "OPEN-FCST-4"),
         "other-default" => check.item("OPEN-FCST-1").due.default = "4 weeks".to_owned(),
         "agent-ruling" => check.item("OPEN-DATA-2").by = "agent".to_owned(),
         "delegate-for-counsel" => {
@@ -1049,7 +1393,9 @@ fn alter(check: &mut Check<'_>, case: &str) -> bool {
             item.by = "owner-delegate".to_owned();
         }
         "unknown-role" => check.item("OPEN-ATLAS-4").by = "contractor".to_owned(),
-        "missing-record" => check.item("OPEN-DATA-1").record = "planning/audits/absent.toml".to_owned(),
+        "missing-record" => {
+            check.item("OPEN-DATA-1").record = "planning/audits/absent.toml".to_owned()
+        }
         "altered-record" => check.item("OPEN-DEMAND-6").blake3 = "0".repeat(64),
         "other-schedule" => check.filed.schedule = "0".repeat(64),
         "verifier-stage" => {
@@ -1069,8 +1415,10 @@ fn alter(check: &mut Check<'_>, case: &str) -> bool {
             item.by = "counsel".to_owned();
         }
         "covered-control" => {
-            let record = POOL_READ.to_owned();
-            let blake3 = fs::read(check.root.join(POOL_READ)).map(|bytes| b3(&bytes)).unwrap_or_default();
+            let record = FILED.to_owned();
+            let blake3 = fs::read(check.root.join(FILED))
+                .map(|bytes| b3(&bytes))
+                .unwrap_or_default();
             let item = check.item("OPEN-TRUST-1");
             *item = Item {
                 due: item.due.clone(),
@@ -1090,7 +1438,9 @@ fn alter(check: &mut Check<'_>, case: &str) -> bool {
 fn drift(check: &mut Check<'_>) -> (i32, String, String) {
     let mut missed = Vec::new();
     for probe in &PROBES {
-        let kept = check.observed.insert(probe.id, Ok(probe.drifted.to_owned()));
+        let kept = check
+            .observed
+            .insert(probe.id, Ok(probe.drifted.to_owned()));
         let findings = check.judge();
         if !matches!(&findings[..], [only] if only.id == probe.id && only.kind == "code") {
             missed.push(JsonValue::str(probe.id));
@@ -1106,7 +1456,11 @@ fn drift(check: &mut Check<'_>) -> (i32, String, String) {
         ("missed", JsonValue::Array(missed)),
         ("ok", JsonValue::Bool(exit == 0)),
     ]);
-    (exit, format!("{}\n", body.to_canonical_json()), String::new())
+    (
+        exit,
+        format!("{}\n", body.to_canonical_json()),
+        String::new(),
+    )
 }
 
 /// `evidence-m0 --due [CASE]`.
@@ -1122,7 +1476,11 @@ pub(super) fn execute(root: &Path, case: Option<&str>) -> (i32, String, String) 
             if alter(&mut check, name) {
                 check.answer(case)
             } else {
-                (2, String::new(), format!("evidence-m0 --due: no case `{name}`\n"))
+                (
+                    2,
+                    String::new(),
+                    format!("evidence-m0 --due: no case `{name}`\n"),
+                )
             }
         }
     }
@@ -1133,7 +1491,9 @@ mod tests {
     use super::*;
 
     fn root() -> &'static Path {
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("repository root")
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("repository root")
     }
 
     fn table() -> String {
@@ -1143,10 +1503,25 @@ mod tests {
     #[test]
     fn the_register_gives_each_role_its_own_stage() {
         let found = schedule(&table()).expect("the register parses");
-        assert_eq!((found.due.len(), found.closed.len(), found.later.len()), (23, 6, 151));
+        assert_eq!(
+            (found.due.len(), found.closed.len(), found.later.len()),
+            (23, 6, 151)
+        );
         let due = |id: &str| found.due.iter().find(|due| due.id == id).expect("due");
-        assert_eq!((due("OPEN-TRUST-1").owner.as_str(), due("OPEN-TRUST-1").stage.as_str()), ("curator", "M0 wk 2 (Assumed)"));
-        assert_eq!((due("OPEN-TIME-2").owner.as_str(), due("OPEN-TIME-2").stage.as_str()), ("§24", "M0 TX"));
+        assert_eq!(
+            (
+                due("OPEN-TRUST-1").owner.as_str(),
+                due("OPEN-TRUST-1").stage.as_str()
+            ),
+            ("curator", "M0 wk 2 (Assumed)")
+        );
+        assert_eq!(
+            (
+                due("OPEN-TIME-2").owner.as_str(),
+                due("OPEN-TIME-2").stage.as_str()
+            ),
+            ("§24", "M0 TX")
+        );
         assert_eq!(due("OPEN-DET-2").owner, "lead operator, §29");
         assert!(found.later.contains(MOVED_LATER));
         assert!(found.closed["OPEN-LIC-1a"].starts_with("ODR-08"));
@@ -1155,12 +1530,31 @@ mod tests {
     #[test]
     fn a_damaged_register_is_refused() {
         let table = table();
-        let row = table.lines().find(|line| line.starts_with("| OPEN-FCST-1 ")).expect("a row");
+        let row = table
+            .lines()
+            .find(|line| line.starts_with("| OPEN-FCST-1 "))
+            .expect("a row");
         for (damaged, why) in [
             (table.replace(row, &format!("{row}\n{row}")), "two rows"),
-            (table.replace(row, "| OPEN-FCST-1 | WONDER | 12 weeks |"), "3 cells"),
-            (table.replace(row, "| OPEN-FCST-1 | WONDER | §14, M0 | 12 weeks |"), "no due stage"),
-            (table.replace(row, "| OPEN-FCST-1 | WONDER | §14 · M0 TX; M0 FL | 12 weeks |"), "M0 twice"),
+            (
+                table.replace(row, "| OPEN-FCST-1 | WONDER | 12 weeks |"),
+                "3 cells",
+            ),
+            (
+                table.replace(row, "| OPEN-FCST-1 | WONDER | §14 | 12 weeks |"),
+                "no due stage",
+            ),
+            (
+                table.replace(row, "| OPEN-FCST-1 | WONDER | §14, M0 | 12 weeks |"),
+                "names no owner",
+            ),
+            (
+                table.replace(
+                    row,
+                    "| OPEN-FCST-1 | WONDER | §14 · M0 TX; M0 FL | 12 weeks |",
+                ),
+                "M0 twice",
+            ),
             (String::new(), "no OPEN row"),
         ] {
             let refused = schedule(&damaged).expect_err(why);
@@ -1174,7 +1568,10 @@ mod tests {
         assert_eq!(check.judge(), []);
         assert!(check.scan.files > 100, "{:?}", check.scan);
         let unmet = check.unmet();
-        assert_eq!(unmet.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ["OPEN-TRUST-1"]);
+        assert_eq!(
+            unmet.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            ["OPEN-TRUST-1"]
+        );
         assert_eq!(gaps(root()), [format!("OPEN-TRUST-1: {}", unmet[0].1)]);
     }
 
@@ -1184,7 +1581,8 @@ mod tests {
             let mut check = Check::load(root()).expect("the check loads");
             assert!(alter(&mut check, name), "{name}");
             let findings = check.judge();
-            let seen: Vec<(&str, &str)> = findings.iter().map(|f| (f.id.as_str(), f.kind)).collect();
+            let seen: Vec<(&str, &str)> =
+                findings.iter().map(|f| (f.id.as_str(), f.kind)).collect();
             assert_eq!(seen, expected, "{name}: {findings:?}");
             assert_eq!(findings.first().and_then(|f| f.refusal), refusal, "{name}");
         }
@@ -1197,8 +1595,14 @@ mod tests {
     fn a_denial_and_an_open_row_both_keep_the_exit_closed() {
         let mut check = Check::load(root()).expect("the check loads");
         assert!(alter(&mut check, "counsel-denies"));
-        let unmet: Vec<String> = check.unmet().into_iter().map(|(id, _)| id.to_owned()).collect();
-        assert!(unmet.contains(&"OPEN-DATA-9".to_owned()) && unmet.contains(&"OPEN-TRUST-1".to_owned()));
+        let unmet: Vec<String> = check
+            .unmet()
+            .into_iter()
+            .map(|(id, _)| id.to_owned())
+            .collect();
+        assert!(
+            unmet.contains(&"OPEN-DATA-9".to_owned()) && unmet.contains(&"OPEN-TRUST-1".to_owned())
+        );
         let mut check = Check::load(root()).expect("the check loads");
         assert!(alter(&mut check, "covered-control"));
         assert!(check.unmet().is_empty());
@@ -1210,7 +1614,10 @@ mod tests {
         let mut check = Check::load(root()).expect("the check loads");
         let (exit, out, _) = drift(&mut check);
         assert_eq!(exit, 0, "{out}");
-        assert!(out.contains("\"altered\":23") && out.contains("\"missed\":[]"), "{out}");
+        assert!(
+            out.contains("\"altered\":23") && out.contains("\"missed\":[]"),
+            "{out}"
+        );
         assert_eq!(check.judge(), [], "every answer was put back");
         check.observed.remove("OPEN-DATA-7");
         assert_eq!(check.judge().len(), 1);
@@ -1222,9 +1629,17 @@ mod tests {
         assert!(filed(&text).is_ok());
         for (from, to, why) in [
             ("answer = \"open\"", "answer = \"waived\"", "waits_for"),
-            ("answer = \"ruling\"", "answer = \"approved\"", "unknown answer"),
+            (
+                "answer = \"ruling\"",
+                "answer = \"approved\"",
+                "unknown answer",
+            ),
             ("milestone = \"M0\"", "milestone = \"M1\"", "for M0"),
-            ("answer = \"default\"\n", "answer = \"default\"\npermission = \"granted\"\n", "unknown key"),
+            (
+                "answer = \"default\"\n",
+                "answer = \"default\"\npermission = \"granted\"\n",
+                "unknown key",
+            ),
         ] {
             let refused = filed(&text.replacen(from, to, 1)).expect_err(why);
             assert!(refused.contains(why), "{refused}");
@@ -1241,7 +1656,18 @@ mod tests {
         let mut scan = Scan::default();
         scan.add("crates/x/src/a.rs", "const BLOCK_GROUPS: u32 = 242_335;");
         scan.add("closures/ingest/src/a.rs", "\"https://wonder.cdc.gov/\"");
-        scan.add("registries/a.toml", concat!("host = \"water", "services.usgs.gov\""));
-        assert_eq!(scan, Scan { files: 3, retired_host: 1, wonder_fetchers: 1, unit_counts: 1 });
+        scan.add(
+            "registries/a.toml",
+            concat!("host = \"water", "services.usgs.gov\""),
+        );
+        assert_eq!(
+            scan,
+            Scan {
+                files: 3,
+                retired_host: 1,
+                wonder_fetchers: 1,
+                unit_counts: 1
+            }
+        );
     }
 }

@@ -185,7 +185,7 @@ fn read_record(bytes: &[u8], pins: &Pins) -> Result<(), String> {
     }
 }
 
-fn civil_date(text: &str) -> Option<CivilDate> {
+pub(crate) fn civil_date(text: &str) -> Option<CivilDate> {
     let mut parts = text.splitn(3, '-');
     CivilDate::new(
         parts.next()?.parse().ok()?,

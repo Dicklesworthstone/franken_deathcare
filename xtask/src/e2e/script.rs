@@ -7184,6 +7184,57 @@ fn demand_source_selection_script() -> Script {
 
 // Reuse WP-37's real builder, isolated tree, CLI verifier and restamped
 // forgery probes. The inspection step never replaces the checkout bundle.
+fn due_default_steps() -> Vec<Step> {
+    use crate::evidence::due;
+    let run = |case: Option<&str>| {
+        let mut args = vec!["xtask".to_owned(), "evidence-m0".to_owned(), "--due".to_owned()];
+        args.extend(case.map(str::to_owned));
+        args
+    };
+    let with = |expect: Expect, fields: Vec<(String, JsonValue)>| {
+        fields.into_iter().fold(expect, |expect, (at, value)| {
+            expect.with_json_path(&at, value).expect("due-default pointer")
+        })
+    };
+    let field = |at: &str, value: JsonValue| (at.to_owned(), value);
+    let open = JsonValue::str("OPEN-TRUST-1");
+    let mut steps = vec![
+        Step::new("due-defaults", run(None), with(Expect::ok(), vec![
+            field("/due", JsonValue::Int(23)),
+            field("/ok", JsonValue::Bool(true)),
+            field("/met", JsonValue::Bool(false)),
+            field("/findings", JsonValue::Array(Vec::new())),
+            field("/unmet/0/id", open.clone()),
+        ])),
+        Step::new("due-code-drift", run(Some("code-drift")), with(Expect::ok(), vec![
+            field("/altered", JsonValue::Int(23)),
+            field("/missed", JsonValue::Array(Vec::new())),
+        ])),
+    ];
+    for (case, refusal, findings) in due::CASES {
+        let mut fields = vec![field("/case", JsonValue::str(case)), field("/ok", JsonValue::Bool(findings.is_empty()))];
+        for (i, (id, kind)) in findings.iter().enumerate() {
+            fields.push((format!("/findings/{i}/id"), JsonValue::str(*id)));
+            fields.push((format!("/findings/{i}/kind"), JsonValue::str(*kind)));
+        }
+        match case {
+            "counsel-denies" => fields.extend([
+                field("/met", JsonValue::Bool(false)),
+                field("/unmet/0/id", JsonValue::str("OPEN-DATA-9")),
+                field("/unmet/1/id", open.clone()),
+            ]),
+            "covered-control" => fields.push(field("/met", JsonValue::Bool(true))),
+            _ => {}
+        }
+        let expect = refusal.map_or_else(Expect::ok, |code| {
+            // STALE exits 6; VERIFY and SCOPE-VERIFY exit 8.
+            Expect::ok().with_exit(if code == 232 { 6 } else { 8 }).with_refusal(RefusalCode::from_u16(code))
+        });
+        steps.push(Step::new(format!("due-{case}"), run(Some(case)), with(expect, fields)));
+    }
+    steps
+}
+
 fn m0_evidence_claims_script() -> Script {
     let mut steps = vec![Step::new(
         "inspect-current-claims",
@@ -7200,6 +7251,7 @@ fn m0_evidence_claims_script() -> Script {
             | "bd227-fdcare-verify" | "neg-235-region-source-byte" | "neg-232-gate-record-withheld"
             | "neg-490-banned-criterion-wording" | "neg-claim-map-restamped-stale")
     }));
+    steps.extend(due_default_steps());
     Script {
         name: "m0-evidence-claims".into(),
         description: "Rebuild the claim map twice, verify with both readers and reject altered evidence".into(),
@@ -7282,6 +7334,9 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::crossings::bench::e2e_script(),
         crate::scope::transition::e2e_script(),
         crate::sci::e2e_script(),
+        crate::sci::gate::e2e_script(),
+        crate::sci::blind::e2e_script(),
+        crate::sci::kpi::e2e_script(),
         crate::cli_reads::ask_script(),
         crate::cli_reads::firewall_script(),
         crate::linked_reads::e2e_script(),

@@ -23,6 +23,7 @@
 
 mod assetbase;
 pub(crate) mod inventory;
+mod issuer_mirror;
 mod trust_base;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,9 +62,9 @@ pub const FORMATS_GOLDENS_RELDIR: &str = "goldens/formats";
 /// Relative path to the `golden:formats-m0` manifest recording inputs and source digests.
 pub const FORMATS_MANIFEST_RELPATH: &str = "goldens/formats/manifest.toml";
 
-/// The 14 text/registry/JSONL M0 formats frozen directly (`BD-034`, `BD-055` `FMT-VERBS-1`,
+/// The 15 text/registry/JSONL M0 formats frozen directly (`BD-034`, `BD-055` `FMT-VERBS-1`,
 /// `BD-009` `FMT-VINTAGE-1` + `FMT-CROSS-1`, fdc-97uu `FMT-TERMS-1`, `BD-225` `FMT-CLOSURE-1`,
-/// `BD-043` `FMT-ASSETBASE-CORE-1` + `FMT-ASSETBASE-ODBL-1`, ADR-SUB-12 `FMT-TRUSTBASE-1`;
+/// `BD-040` `FMT-ISSUER-MIRROR-1`, `BD-043` `FMT-ASSETBASE-CORE-1` + `FMT-ASSETBASE-ODBL-1`, ADR-SUB-12 `FMT-TRUSTBASE-1`;
 /// plus `FMT-ENV-1` frozen by `BD-054` and `FMT-EVIDBUNDLE-1` frozen by `BD-227`).
 pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-STACK-1",
@@ -77,6 +78,7 @@ pub const FROZEN_M0_TEXT_FORMATS: &[&str] = &[
     "FMT-CROSS-1",
     "FMT-TERMS-1",
     "FMT-CLOSURE-1",
+    issuer_mirror::FORMAT,
     "FMT-ASSETBASE-CORE-1",
     "FMT-ASSETBASE-ODBL-1",
     trust_base::FORMAT,
@@ -788,6 +790,9 @@ pub fn validate_text_format_payload(
     if format_id == trust_base::FORMAT {
         return trust_base::validate(payload);
     }
+    if format_id == issuer_mirror::FORMAT {
+        return issuer_mirror::validate(payload);
+    }
     if format_id == "FMT-CLOSURE-1" {
         return ClosureReceipt::decode_with_compat(payload, allow_n_minus_1)
             .map(|(_, version)| version == ClosureWireVersion::V0)
@@ -1065,7 +1070,8 @@ fn decode_hex_bytes(hex: &str) -> Result<Vec<u8>, String> {
 
 /// Whether a text format has no older version.
 fn starts_at_version_1(format_id: &str) -> bool {
-    assetbase::FORMATS.contains(&format_id) || format_id == trust_base::FORMAT
+    assetbase::FORMATS.contains(&format_id)
+        || [issuer_mirror::FORMAT, trust_base::FORMAT].contains(&format_id)
 }
 
 fn verify_text_golden_file(
@@ -1168,8 +1174,9 @@ fn verify_text_golden_file(
             "formats.text.n_minus_1",
             8,
             format!(
-                "only {} and {} may claim n_minus_1_version = \"{N_MINUS_1_NONE_TOKEN}\", and the golden must say it too",
+                "only {}, {} and {} may claim n_minus_1_version = \"{N_MINUS_1_NONE_TOKEN}\", and the golden must say it too",
                 assetbase::FORMATS.join(", "),
+                issuer_mirror::FORMAT,
                 trust_base::FORMAT
             ),
         ));
@@ -2763,7 +2770,7 @@ pub fn fmt_closure_1_golden_toml() -> Result<String, String> {
 
 /// The golden fixture text for `format_id` from its live generator: a frozen binary bundle's
 /// `render_golden_toml`, [`fmt_terms_1_golden_toml`], [`fmt_closure_1_golden_toml`], or the
-/// assetbase or trust-base generator.
+/// assetbase, issuer-mirror or trust-base generator.
 pub fn render_format_golden(format_id: &str) -> Result<String, String> {
     if format_id == "FMT-TERMS-1" {
         return fmt_terms_1_golden_toml();
@@ -2777,12 +2784,15 @@ pub fn render_format_golden(format_id: &str) -> Result<String, String> {
     if format_id == trust_base::FORMAT {
         return trust_base::golden_toml();
     }
+    if format_id == issuer_mirror::FORMAT {
+        return issuer_mirror::golden_toml();
+    }
     build_all_frozen_binary_bundles()?
         .iter()
         .find(|b| b.format_id == format_id)
         .map(FrozenFormatBundle::render_golden_toml)
         .ok_or_else(|| {
-            format!("no golden generator for '{format_id}' (frozen binary formats, FMT-TERMS-1, FMT-CLOSURE-1, FMT-ASSETBASE-CORE-1, FMT-ASSETBASE-ODBL-1, FMT-TRUSTBASE-1)")
+            format!("no golden generator for '{format_id}' (frozen binary formats, FMT-TERMS-1, FMT-CLOSURE-1, FMT-ISSUER-MIRROR-1, FMT-ASSETBASE-CORE-1, FMT-ASSETBASE-ODBL-1, FMT-TRUSTBASE-1)")
         })
 }
 
@@ -3594,7 +3604,10 @@ mod tests {
             fmt_closure_1_golden_toml().expect("generate closure"),
             "regenerate with `cargo run -p xtask -- freeze-formats --emit-golden FMT-CLOSURE-1`"
         );
-        for id in assetbase::FORMATS.into_iter().chain([trust_base::FORMAT]) {
+        for id in assetbase::FORMATS
+            .into_iter()
+            .chain([issuer_mirror::FORMAT, trust_base::FORMAT])
+        {
             let filed = fs::read_to_string(root.join(format!("goldens/formats/{id}.golden.toml")))
                 .expect("filed golden");
             assert_eq!(filed, render_format_golden(id).expect("render"), "{id}");
@@ -3605,7 +3618,10 @@ mod tests {
     fn unit_xtask_formats_no_older_version_needs_a_version_0_refusal() {
         let raw = fs::read_to_string(repo_root().join(FORMATS_REGISTRY_RELPATH)).expect("registry");
         let (_, rows, _) = parse_format_registry(&raw).expect("parse formats.toml");
-        for id in assetbase::FORMATS.into_iter().chain([trust_base::FORMAT]) {
+        for id in assetbase::FORMATS
+            .into_iter()
+            .chain([issuer_mirror::FORMAT, trust_base::FORMAT])
+        {
             let mut row = rows.iter().find(|r| r.id == id).expect("row").clone();
             let golden = render_format_golden(id).expect("render");
             assert!(verify_text_golden_file(&row, &golden).is_ok(), "{id}");
@@ -3706,6 +3722,7 @@ mod tests {
             "FMT-CLOSURE-1",
             "FMT-ASSETBASE-CORE-1",
             "FMT-ASSETBASE-ODBL-1",
+            "FMT-ISSUER-MIRROR-1",
             "FMT-ATLAS-2",
             "FMT-TRUSTBASE-1",
         ] {

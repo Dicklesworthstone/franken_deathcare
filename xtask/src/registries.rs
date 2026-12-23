@@ -275,7 +275,7 @@ pub fn check_registry_owners(repo_root: &Path) -> Result<OwnersReport, Vec<Regis
 
 /// This repository runs no hosted workflow, so its folder may hold nothing: not a definition with
 /// another extension or trigger, not a link to one, and not a folder that cannot be read.
-fn hosted_workflows(repo_root: &Path) -> Vec<RegistryLintFinding> {
+pub(crate) fn hosted_workflows(repo_root: &Path) -> Vec<RegistryLintFinding> {
     const FOLDER: &str = ".github/workflows";
     let folder = repo_root.join(FOLDER);
     let found: Vec<String> = match fs::symlink_metadata(&folder) {

@@ -34,7 +34,7 @@ const FRESH_EPOCH: Option<&str> = Some("8640000");
 /// Stale clock (`T0 + 10_000_000s` ≈ 115.7 days, past 45-day max age).
 const STALE_EPOCH: Option<&str> = Some("18600000");
 
-const USAGE: &str = "Usage: xtask forecast-register-fixture <seed|hist-retry-1|hist-retry-2|late-221|no-baseline-222|low-mass-228|live-idempotent|pooled-score-226|score-fresh|tape-show-live|tape-status-stale|score-stale-234|resolve-refused-318|queue-filters|lanes|key-show-and-audit>\n";
+const USAGE: &str = "Usage: xtask forecast-register-fixture <seed|hist-retry-1|hist-retry-2|late-221|no-baseline-222|low-mass-228|live-idempotent|pooled-score-226|score-fresh|tape-show-live|tape-status-stale|score-stale-234|resolve-refused-318|queue-filters|lanes|key-show-and-audit|kpi-vector>\n";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -718,6 +718,10 @@ pub fn execute_in_sandbox(
         // `e2e:statcan-stale` asks the same of its own world, which has another lane.
         "lanes" => invoke_fdcare(sandbox_root, bin, &["forecast", "lanes", "--world", WORLD], None),
         "key-show-and-audit" => run_key_show_and_audit(sandbox_root, bin),
+        // `e2e:kpi-register` freezes a batch and registers it in this store.
+        "kpi-vector" => crate::sci::kpi::live(sandbox_root, &dir.join("ledger"), |argv| {
+            invoke_fdcare(sandbox_root, bin, argv, FRESH_EPOCH)
+        }),
         other => {
             return (
                 2,

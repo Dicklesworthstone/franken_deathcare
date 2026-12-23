@@ -222,6 +222,10 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
             run_captured_subcommand(crossings::bench::execute_subcommand(&args[1..], repo_root))
         }
         "sci-fixture" => run_captured_subcommand(sci::execute_subcommand(&args[1..], repo_root)),
+        "decide-pub-01" => {
+            run_captured_subcommand(sci::blind::execute_subcommand(&args[1..], repo_root))
+        }
+        "kpi-register" => run_captured_subcommand(sci::kpi::execute_subcommand(&args[1..])),
         "cli-reads-fixture" => {
             run_captured_subcommand(cli_reads::execute_subcommand(&args[1..], repo_root))
         }
@@ -487,7 +491,9 @@ fn print_usage() {
            admission-fixture <phase> The M0 to M1 transition with and without an owner's exit record (GATE-SCOPE-01)\n\
            cdc-editions-fixture <phase> GATE-DATA-02 provisional exports read under their own editions (BD-222)\n\
            crossings-fixture <phase> Sound and altered ingest crossings for check-crossings (INV-SUB-1)\n\
-           sci-fixture <phase>  KAT-DC-19 roll-forward through the fdcare-ingest binary (BD-006)\n\
+           sci-fixture <phase>  KAT-DC-19 roll-forward and GATE-PUB-01's clauses through the fdcare-ingest binary (BD-006, BD-040)\n\
+           decide-pub-01 freeze|check|score  The blind test of the filing reader on SCI's fourth quarter of 2026 (BD-041)\n\
+           kpi-register freeze|outcome  Forecasts of an operator's next quarter as `fdcare forecast register` takes them, and their outcome (BD-042)\n\
            cli-reads-fixture <phase> `ask list` and `data verify-firewall` through the fdcare binary (BD-059, BD-060)\n\
            linked-reads-fixture <phase> Status, histories, captures and forecasts read by following printed commands (WP-23)\n\
            wp09-fixture <phase> What the filed atlas census and the demand archives say of the same places (WP-09)\n\
@@ -502,7 +508,7 @@ fn print_usage() {
                                   GATE-DATA-01 arms B-D: 384 label-class cells, 47 drop-one mutants,\n\
                                   9 lineage/terms fixtures through the real guards\n\
            docschema [--write]    GATE-DOCSCHEMA-01: generated plan snippets, tables, examples equal source\n\
-           evidence-m0 [--check|--write|--golden|--inspect|--local-logs|--bounds]\n\
+           evidence-m0 [--check|--write|--golden|--inspect|--local-logs|--bounds|--due [case]]\n\
                                   audit:evidence-bundle-m0: M0 evidence bundle and claim map (FMT-EVIDBUNDLE-1)\n\
            lab-run [flags]        Run never-shipped LabRuntime harness (fdcare-lab) with 12 fed oracles\n\
            wp02-m0 <step>         WP-02 M0 composed driver (workspace/toolchain -> scope gates & stack lock -> scope/stack verbs & ingest airlock row)\n\

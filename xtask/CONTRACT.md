@@ -402,6 +402,28 @@
   - `sci` (`xtask/src/sci.rs`, BD-006, `KAT-DC-19`, `sci-fixture`, `e2e:sci-rollforward`): SCI's published FY2025
     amounts in a synthetic carrier document, retained, rolled forward and replayed by the `fdcare-ingest` binary. The
     10-K is not filed here, so the scenario is not an SEC reproduction and does not pass `GATE-PUB-01`.
+    `sci::gate` (BD-040, `e2e:gate-pub-01`, phases `pub-*`) runs that gate's clauses over three such documents with
+    79 published figures: extraction coverage, the issuer mirror, the eight identities, nine months of 2026 and
+    comparable services on their own base years. The nine-month release (`sci::release`) is laid out like a filed
+    exhibit and read by `edgar-locate` from labels. It reads the mirror with the codec in `fdcare-core` and writes each
+    figure, expected and extracted, to `target/test-logs/gate-pub-01-figures.jsonl`. The gate needs the real filings.
+    `sci::blind` (BD-041, `decide-pub-01 freeze|check|score`, `e2e:decide-pub-01`, phases `blind-*`) is the blind test of
+    that reader on SCI's fourth quarter of 2026. `freeze` prints a registration of the question, the cells, the
+    digests of the reader's source and the four-fifths rule. `check` derives it again and refuses what changed
+    (`235`) and a registration witnessed no earlier than the filing or a capture that may hold it (`221`). `score`
+    counts exact matches over every cell asked for. The command takes the witness's time and the filing's as given
+    and verifies no receipt. No registration is filed: the template has to be proven on a
+    real release first, and the witness must be one this repository does not control. The scenario's stand-in is
+    refused where a gate asks for a witness (`239`; without any receipt, `225`).
+    `sci::kpi` (BD-042, `GATE-TAPE-01` clause (c), `kpi-register freeze|outcome`, `e2e:kpi-register`, phases `kpi-*`)
+    forecasts an operator's next quarter with `fdcare-ledger::forecast::kpi`. `freeze` reads an issuer mirror and a
+    plan (`fdcare.kpi-plan/1`: seven quantiles for each figure, and the references it stands next to) and writes the
+    slot templates, resolver bindings and predictions, the arguments of `fdcare forecast register` line by line, and
+    the digest a witness accepts first. `outcome` prints the observations of the first filing that states the
+    quarter. The scenario reads six synthetic releases, registers twelve forecasts under the local stand-in, settles
+    them at scores worked out beforehand and takes a batch through the compiled `fdcare forecast register`. Its
+    numbers are made up and its witness is no evidence to anyone else, so clause (c) stays open. `fdcare forecast
+    register` takes Sim worlds only, so a Shadow batch can be frozen and witnessed but not yet registered with it.
   - `day1_manifest` (`xtask/src/day1_manifest.rs`, `[H] BD-003`, `check-day1-manifest`), `pool_read`
     (`xtask/src/pool_read.rs`, `[H] BD-017`, `check-pool-read`), and `sealer_redteam`
     (`xtask/src/sealer_redteam.rs`, `[H] BD-053`, `sealer-redteam-prep`): agent-prepared fail-closed validators and
@@ -443,7 +465,7 @@
     `validate_text_format_payload`, `check_serde_absent_from_binary_crates`, `check_no_sibling_persisted_types`,
     `check_frozen_formats`, `render_formats_table`, `execute_freeze_formats_subcommand`,
     `execute_formats_subcommand` (verifies all 63 Appendix K `FMT-*` entries in `registries/formats.toml`, 14
-    frozen binary + 16 frozen text/registry goldens, `N+1` migration rules, exact binary-decoder <-> `fuzz:<format>`
+    frozen binary + 17 frozen text/registry goldens, `N+1` migration rules, exact binary-decoder <-> `fuzz:<format>`
     list equality, bounded fuzzing, `FMT-SCALAR-1` fixtures, zero `serde` in binary crates, zero sibling persisted
     types, `--strict-no-pending` for BD-064 M0 exit, and structured JSONL to `target/test-logs/formats-freeze.jsonl`).
     fdc-97uu adds `FMT_TERMS_1_GOLDEN_RELPATH`, `TextGoldenVector`, `fmt_terms_1_golden_documents`,
@@ -452,12 +474,13 @@
     `fmt_closure_1_golden_receipts`, `fmt_closure_1_golden_vectors`, and `fmt_closure_1_golden_toml` (decoded by
     `xtask::stack::ClosureReceipt`); `formats::assetbase` adds the goldens of `FMT-ASSETBASE-CORE-1` and
     `FMT-ASSETBASE-ODBL-1` (BD-043, read by `AssetbaseCore::open` and `AssetbaseOdbl::open`), and
-    `formats::trust_base` the golden of `FMT-TRUSTBASE-1` (read by `trust_base::decode`). Among text formats
-    only these three may have the registry say `n_minus_1_version = "none-initial-freeze"` and hold no `n_minus_1`
+    `formats::trust_base` the golden of `FMT-TRUSTBASE-1` (read by `trust_base::decode`), and
+    `formats::issuer_mirror` that of `FMT-ISSUER-MIRROR-1` (BD-040, read by `IssuerMirror::open`). Among text formats
+    only these four may have the registry say `n_minus_1_version = "none-initial-freeze"` and hold no `n_minus_1`
     vector; the golden must say the same and must hold a `malformed_version_0` vector that the reader refuses and
     would read with version 1. `freeze-formats --emit-golden <FMT-ID>`
     writes a missing `goldens/formats/<FMT-ID>.golden.toml` from its live generator (a frozen binary bundle,
-    `FMT-TERMS-1`, `FMT-CLOSURE-1`, `FMT-TRUSTBASE-1`, or an assetbase format) or, with `--print`, writes it to stdout only, reports an equal filed golden unchanged, and refuses (exit `8`, `formats.golden.emit_refused`)
+    `FMT-TERMS-1`, `FMT-CLOSURE-1`, `FMT-TRUSTBASE-1`, `FMT-ISSUER-MIRROR-1`, or an assetbase format) or, with `--print`, writes it to stdout only, reports an equal filed golden unchanged, and refuses (exit `8`, `formats.golden.emit_refused`)
     to rewrite one that differs.
   - `scalar` (`xtask/src/scalar.rs`, `BD-220`, `GATE-SCALAR-01`, `FMT-SCALAR-1`, `OPEN-DET-2`,
     `e2e:scalar-goldens`): `execute_check_scalar_subcommand` (executes the `fdcare-ledger::scalar` cross-decoder
@@ -599,6 +622,17 @@
   digests in its gate record's `[qualification]` table. The arithmetic field reports
   `<unit>=<passed>/<total>, failures=0`. Historical records remain listed. Rebuilding the bundle cannot
   supply a missing producer receipt. The FMT-EVIDBUNDLE-1 wire and reader stay unchanged.
+- `evidence-m0 --due` holds every OPEN row that §38 makes due by M0 against `planning/audits/due-m0-2026-12-22.toml`
+  and against the shipped code. A row is met by its owner's ruling in a record pinned by BLAKE3, or by the plan's
+  default applied as written; a row that waits for a person is reported open. Counsel's and the law curator's or
+  verifier's rows take a ruling from no one else. The check then runs what each default governs (a refusal, a
+  lane's rule, an edition's label, a source scan) and reports code that does otherwise. It exits 0 with
+  `"met":false` while a row is open or was decided against its default, and EXIT-M0-4 names each such row. A row for
+  another stage or milestone, a missing or altered record, a role that may not rule and answers filed against
+  another schedule refuse 526, 232 or 235; code that departs from a default exits 1. `--due <case>` judges one
+  altered submission in memory, and `--due code-drift` alters the code's answer to each row in turn. Neither writes.
+  No care fund, sealed binary or block-group count exists at M0, so OPEN-TRUST-1, OPEN-GYM-14 and OPEN-ATLAS-4 are
+  checked only for what is recorded or absent.
 - `evidence-m0 --bounds` reports conditional one-sided 95% comparisons with certified brackets in parts
   per billion. The decision compares the unrounded rational threshold. For M0 only a separately registered
   IID firewall family can submit a zero-escape rate claim through `[sample]` and `[[draw]]`. Each sample
@@ -823,7 +857,7 @@ and expects 346 when only the row position changes. It records steps in
   (`check-envelopes`, `e2e:check-envelopes`, `target/test-logs/check-envelopes.jsonl`,
   `gate_records/GATE-ENV-DC-01.toml`), `GATE-PARITY-DC-01` (`check-parity`, `e2e:cli-parity`,
   `target/test-logs/cli-parity.jsonl`, `gate_records/GATE-PARITY-DC-01.toml`), `e2e:wp-02-m0` (`wp02-m0`, `target/test-logs/wp-02-m0.jsonl`), `e2e:wp-03-m0` (`wp03-m0`, `target/test-logs/wp-03-m0.jsonl`), `e2e:wp-04-m0` (`wp04-m0`, `target/test-logs/wp-04-m0.jsonl`), `e2e:wp-05-m0` (`wp05-m0`, `target/test-logs/wp-05-m0.jsonl`), `e2e:wp-06-m0` (`wp06-m0`, `target/test-logs/wp-06-m0.jsonl`), `e2e:wp-11-m0` (`wp11-m0`, `target/test-logs/wp-11-m0.jsonl`), `e2e:wp-13-m0` (`wp13-m0`, `target/test-logs/wp-13-m0.jsonl`), `e2e:wp-14-m0`
-  (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `e2e:wp-37-m0` (`wp37-m0`, `target/test-logs/wp-37-m0.jsonl`), `e2e:wp-38-m0` (`wp38-m0`, `target/test-logs/wp-38-m0.jsonl`), `e2e:m0-reads-law` (`m0-reads-law-fixture`, `target/test-logs/m0-reads-law.jsonl`, `gate_records/GATE-ENV-DC-01-law.toml`), `e2e:skeleton-m0` (`skeleton-m0-fixture`, `target/test-logs/skeleton-m0.jsonl`, `gate_records/E2E-SKELETON-M0.toml`), `e2e:wonder-lane` (`wonder-lane-fixture`, `target/test-logs/wonder-lane.jsonl`), `e2e:statcan-stale` (`statcan-stale-fixture`, `target/test-logs/statcan-stale.jsonl`), `GATE-ATLAS-00` (`e2e:atlas-skeleton`, `e2e:atlas-gaps`, `target/test-logs/atlas-{skeleton,gaps}.jsonl`), `GATE-DEMAND-00` (`e2e:demand-importer`, `target/test-logs/demand-importer.jsonl`), `e2e:sci-rollforward` (`target/test-logs/sci-rollforward.jsonl`), `GATE-SUB-01`,
+  (`wp14-m0`, `target/test-logs/wp-14-m0.jsonl`), `e2e:wp-37-m0` (`wp37-m0`, `target/test-logs/wp-37-m0.jsonl`), `e2e:wp-38-m0` (`wp38-m0`, `target/test-logs/wp-38-m0.jsonl`), `e2e:m0-reads-law` (`m0-reads-law-fixture`, `target/test-logs/m0-reads-law.jsonl`, `gate_records/GATE-ENV-DC-01-law.toml`), `e2e:skeleton-m0` (`skeleton-m0-fixture`, `target/test-logs/skeleton-m0.jsonl`, `gate_records/E2E-SKELETON-M0.toml`), `e2e:wonder-lane` (`wonder-lane-fixture`, `target/test-logs/wonder-lane.jsonl`), `e2e:statcan-stale` (`statcan-stale-fixture`, `target/test-logs/statcan-stale.jsonl`), `GATE-ATLAS-00` (`e2e:atlas-skeleton`, `e2e:atlas-gaps`, `target/test-logs/atlas-{skeleton,gaps}.jsonl`), `GATE-DEMAND-00` (`e2e:demand-importer`, `target/test-logs/demand-importer.jsonl`), `e2e:sci-rollforward` (`target/test-logs/sci-rollforward.jsonl`), `e2e:decide-pub-01` (`target/test-logs/decide-pub-01.jsonl`), `e2e:kpi-register` (`target/test-logs/kpi-register.jsonl`), `GATE-PUB-01` (`e2e:gate-pub-01`, `target/test-logs/gate-pub-01.jsonl`), `GATE-SUB-01`,
   `GATE-PIN-BUMP`, `GATE-LIFT-01`, `GATE-DATA-01` Arm A (`golden:lane-sink-matrix`; `verify-firewall --matrix
   arm-a`, `e2e:firewall-arm-a`, `target/test-logs/firewall-arm-a.jsonl`; no gate record is written), `GATE-DATA-01`
   Arms B, C, D (`verify-firewall --matrix arm-b|arm-c|arm-d`, `e2e:firewall-arms-bcd`,
