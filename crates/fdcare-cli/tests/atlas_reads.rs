@@ -22,7 +22,8 @@ use fdcare_core::ids::{
 use fdcare_core::kernelctl::DeterminismClass;
 use fdcare_core::registry::parse_toml;
 use fdcare_core::rights::assetbase::{
-    AssetbaseCatalog, AssetbaseCore, AttributeRef, CatalogSource, CoreSiteRecord, SiteKindTag,
+    ArtifactProvenance, AssetbaseCatalog, AssetbaseCore, AssetbaseOdbl, AttributeRef, CatalogSource,
+    CoreSiteRecord, OdblGeom, OsmFeatureKind, SiteKindTag,
 };
 use fdcare_core::rights::source_manifest::{CaptureStatus, ManifestVersion, SourceManifest};
 use fdcare_core::rights::{AccessState, FreshnessState, InputRole, LicenceLane, LineageNode, OdblClass, SourceRights};
@@ -134,6 +135,15 @@ fn leaf(site: SiteId, attribute: &str, source: &CatalogSource, world: &WorldRef)
 
 struct Fixture { root: PathBuf, core: AssetbaseCore, vintage: VintageRef }
 
+/// File the lineage node of an artifact of this lane, as the writer does, and say where it is.
+fn record(lane: &Path, provenance: &ArtifactProvenance) -> PathBuf {
+    let node = provenance.lineage().to_canonical_bytes();
+    fs::create_dir_all(lane.join("lineage")).unwrap();
+    let path = lane.join("lineage").join(format!("{}.bin", Digest32::blake3(&node)));
+    fs::write(&path, node).unwrap();
+    path
+}
+
 impl Fixture {
     fn new() -> Self {
         let root = scratch();
@@ -197,7 +207,34 @@ impl Fixture {
         fs::create_dir_all(root.join("artifacts/core/csv")).unwrap();
         fs::write(root.join("artifacts/core/manifests").join(format!("{}.json", core.digest().to_hex())), core.manifest_bytes()).unwrap();
         fs::write(root.join("artifacts/core/csv").join(format!("{}.csv", Digest32::blake3(core.content()).to_hex())), core.content()).unwrap();
+        record(&root.join("artifacts/core"), core.provenance());
         Self { root, core, vintage: source.vintage }
+    }
+
+    /// A share-alike layer with one made-up coordinate, and the file that lists its source.
+    fn layer(&self) -> (AssetbaseOdbl, PathBuf) {
+        let (mut manifest, _) = source();
+        manifest.source_id = "4.03".to_owned();
+        manifest.lane = LicenceLane::OdblT1Sa;
+        manifest.access = AccessState::BulkDownload;
+        manifest.rights = SourceRights::odbl_t1_sa(manifest.cas_blake3,
+            Digest32::blake3(b"synthetic terms; test only"), Digest32::blake3(b"synthetic attribution"));
+        let listed = CatalogSource::from_snapshot(&manifest).unwrap();
+        let geometry = OdblGeom { source: listed.source.clone(), source_vintage: listed.vintage.clone(),
+            feature: OsmFeatureKind::Node, osm_id: 987_654_321, latitude_e7: 312_345_678, longitude_e7: -987_612_345 };
+        let catalog = AssetbaseCatalog::new(vec![listed]).unwrap();
+        let layer = AssetbaseOdbl::build(&self.core, vec![(SiteId::mint(1), geometry)], &catalog,
+            self.core.contract().producer).unwrap();
+        let folder = self.root.join("artifacts/odbl");
+        for (kind, bytes) in [("json", layer.manifest_bytes()), ("jsonl", layer.content().to_vec())] {
+            let folder = folder.join(if kind == "json" { "manifests" } else { kind });
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(format!("{}.{kind}", Digest32::blake3(&bytes))), bytes).unwrap();
+        }
+        record(&folder, layer.provenance());
+        let list = self.root.join("odbl-sources.jsonl");
+        fs::write(&list, format!("{}\n", manifest.to_canonical_json())).unwrap();
+        (layer, list)
     }
 
     fn call(&self, args: &[&str], exit: i32) -> (Vec<u8>, Envelope) {
@@ -285,6 +322,119 @@ fn atlas_pages_pin_time_filters_and_full_census_without_duplicates() {
     let cursor = first.page().unwrap().list.as_ref().unwrap().next_cursor.as_deref().unwrap();
     let (_, changed) = fixture.call(&["atlas", "gaps", "--cursor", cursor, "--attr", "capacity"], 2);
     assert_eq!(changed.refusal().unwrap().code.as_u16(), 346);
+}
+
+fn first<'a>(value: &'a JsonObject, key: &str) -> &'a JsonObject {
+    value.get(key).and_then(JsonValue::as_array).unwrap()[0].as_object().unwrap()
+}
+
+#[test]
+fn the_census_leads_to_the_rights_and_lineage_of_the_core_it_counted() {
+    let fixture = Fixture::new();
+    let before = bytes(&fixture.root);
+    let (_, census) = fixture.call(&["atlas", "gaps"], 0);
+    let action = &census.next_actions().last().unwrap().command;
+    let mut argv: Vec<_> = action.verb.split_whitespace().collect();
+    argv.extend(action.argv.iter().map(String::as_str));
+    let (raw, shown) = fixture.call(&argv, 0);
+    let sources = obj(shown.data(), "sources");
+    assert_eq!(text(sources, "artifact"), format!("atlas:{}", fixture.core.digest()));
+    assert_eq!(text(sources, "layer"), "Core");
+    assert_eq!(text(sources, "row_count"), "3");
+    assert_eq!(text(sources, "observed_at"), census.anchor().as_of.as_deref().unwrap());
+    let (manifest, _) = source();
+    let listed = first(sources, "source_manifests");
+    assert_eq!(text(listed, "source_id"), "2.04");
+    assert_eq!(text(listed, "data_vintage"), "synthetic-atlas-v1");
+    assert_eq!(text(listed, "manifest_digest"), manifest.canonical_digest().to_hex());
+    assert_eq!(text(listed, "access"), "PublicOnRequest");
+    let rights = first(sources, "rights");
+    assert_eq!(text(rights, "stored_lane"), "CoreT0T1");
+    assert_eq!(text(rights, "odbl_class"), "NotDerived");
+    assert_eq!(text(obj(rights, "public_use"), "verdict"), "BundleNotRequired");
+    // The one node on file is the node the answer names.
+    let node = fs::read_dir(fixture.root.join("artifacts/core/lineage")).unwrap().next().unwrap().unwrap().path();
+    let digest = Digest32::blake3(&fs::read(&node).unwrap()).to_hex();
+    assert_eq!(text(obj(rights, "lineage_node"), "digest"), digest);
+    assert_eq!(node.file_stem().unwrap().to_str().unwrap(), digest);
+    assert_eq!(rights.get("flow_checks").and_then(JsonValue::as_array).unwrap().len(), 16);
+    assert!(!String::from_utf8_lossy(&raw).contains("SiteId"));
+    assert_eq!(shown.next_actions()[0].command.verb, "atlas gaps");
+    let (_, release) = fixture.call(&[&argv[..], &["--sink", "public_release"]].concat(), 0);
+    assert_eq!(first(obj(release.data(), "sources"), "rights").get("flow_checks").and_then(JsonValue::as_array).unwrap().len(), 2);
+    assert_eq!(before, bytes(&fixture.root));
+}
+
+#[test]
+fn a_share_alike_layer_shows_its_class_and_is_not_released_without_a_bundle() {
+    let fixture = Fixture::new();
+    let (layer, list) = fixture.layer();
+    let env = [("FDCARE_ATLAS_ODBL_SOURCES", list.to_str().unwrap())];
+    let before = bytes(&fixture.root);
+    let id = format!("atlas:{}", layer.digest());
+    let ask = ["data", "rights", "show", "--artifact", id.as_str()];
+    let (raw, shown) = fixture.call_at(&ask, 0, SECONDS + 1, &env);
+    let sources = obj(shown.data(), "sources");
+    let core = format!("atlas:{}", fixture.core.digest());
+    assert_eq!((text(sources, "artifact"), text(sources, "layer")), (id.as_str(), "Odbl"));
+    assert_eq!(text(sources, "core_artifact"), core);
+    assert_eq!(text(first(sources, "source_manifests"), "source_id"), "4.03");
+    let rights = first(sources, "rights");
+    assert_eq!(text(rights, "stored_lane"), "OdblT1Sa");
+    assert_eq!(text(rights, "odbl_class"), "DerivativeDatabase");
+    assert_eq!(text(obj(rights, "public_use"), "refusal_code"), "267");
+    let inputs = obj(rights, "lineage_node").get("inputs").and_then(JsonValue::as_array).unwrap();
+    let joined = inputs.iter().filter_map(JsonValue::as_object).find(|input| text(input, "role") == "KeyOnlyJoin").unwrap();
+    assert_eq!(text(joined, "digest"), fixture.core.digest().to_hex());
+    let printed = String::from_utf8_lossy(&raw);
+    for hidden in ["987654321", "312345678", "987612345"] { assert!(!printed.contains(hidden), "{hidden}"); }
+    let action = &shown.next_actions()[0].command;
+    assert_eq!((action.verb.as_str(), action.argv.contains(&core)), ("data rights show", true));
+
+    let (_, release) = fixture.call_at(&[&ask[..], &["--sink", "public_release"]].concat(), 7, SECONDS + 1, &env);
+    assert_eq!(release.refusal().unwrap().code.as_u16(), 267);
+    fixture.call_at(&[&ask[..], &["--sink", "agent_context"]].concat(), 0, SECONDS + 1, &env);
+    // Without the list of its sources the layer cannot be read at all, and the core still can.
+    assert_eq!(fixture.call(&ask, 2).1.refusal().unwrap().code.as_u16(), 346);
+    fixture.call(&["data", "rights", "show", "--artifact", &core], 0);
+    assert_eq!(before, bytes(&fixture.root));
+}
+
+#[test]
+fn an_artifact_without_its_own_lineage_node_is_refused_and_not_described() {
+    let fixture = Fixture::new();
+    let (layer, list) = fixture.layer();
+    let env = [("FDCARE_ATLAS_ODBL_SOURCES", list.to_str().unwrap())];
+    let lane = fixture.root.join("artifacts/core");
+    let node = record(&lane, fixture.core.provenance());
+    let own = fs::read(&node).unwrap();
+    let core = format!("atlas:{}", fixture.core.digest());
+    let ask = ["data", "rights", "show", "--artifact", core.as_str()];
+    let code = |exit, seconds, env: &[(&str, &str)]| {
+        fixture.call_at(&ask, exit, seconds, env).1.refusal().unwrap().code.as_u16()
+    };
+
+    fs::remove_file(&node).unwrap();
+    assert_eq!(code(7, SECONDS + 1, &[]), 266);
+    // Another artifact's node, sound and under its own digest, does not stand in for it.
+    let other = record(&lane, layer.provenance());
+    assert_eq!(code(7, SECONDS + 1, &[]), 266);
+    // Nor do its bytes under the name of the missing one.
+    fs::write(&node, fs::read(&other).unwrap()).unwrap();
+    assert_eq!(code(8, SECONDS + 1, &[]), 235);
+    fs::write(&node, own).unwrap();
+    fixture.call(&ask, 0);
+
+    assert_eq!(code(3, SECONDS - 1, &[]), 108);
+    let missing = format!("atlas:{}", Digest32::blake3(b"no such artifact"));
+    let (_, refused) = fixture.call_at(&["data", "rights", "show", "--artifact", &missing], 8, SECONDS + 1, &env);
+    assert_eq!(refused.refusal().unwrap().code.as_u16(), 235);
+    for wrong in ["atlas:", "atlas:zz", &core.to_uppercase().replace("ATLAS", "atlas")] {
+        let (_, refused) = fixture.call(&["data", "rights", "show", "--artifact", wrong], 2);
+        assert_eq!(refused.refusal().unwrap().code.as_u16(), 346, "{wrong}");
+    }
+    let (_, real) = fixture.call(&[&ask[..], &["--world", "real:production"]].concat(), 7);
+    assert_eq!(real.refusal().unwrap().code.as_u16(), 325);
 }
 
 #[test]

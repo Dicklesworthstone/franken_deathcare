@@ -47,9 +47,12 @@ values such as `--topic=--json` do not change the output format.
 
 - `rules show --jur J --topic T [--date YYYY-MM-DD]` resolves the governing edition, retaining
   its citations, effective interval, verification horizon, lifecycle status, kernel closure,
-  aspect classifications and KAT references. The published topic `preneed` also accepts the
-  documented CLI alias `preneed-deposit`. Imported citation prose is fenced under
-  `x-fdcare-untrusted.citations`. Unknown topics/options refuse 346; stale dates refuse 114
+  aspect classifications and KAT references. The published topics `preneed`, `holding` and `waiting`
+  also accept the plan's longer names: `preneed-deposit` and `preneed-refund`, `holding-clock`, and
+  `waiting-period`. Imported citation prose is fenced under `x-fdcare-untrusted.citations`.
+  Unknown topics/options refuse 346; the refusal of a misspelt topic carries a runnable command
+  with the nearest topic that has an edition in that jurisdiction. `ftc-civil-penalty` belongs to
+  a later milestone and refuses 524 (exit 8). Stale dates refuse 114
   (exit 6); a future AdoptedScheduled edition refuses 117 (exit 3).
 - `rules coverage --jur J [--as-of YYYY-MM-DD] [--limit N] [--cursor TOKEN]` reports
   verified/total editions and Computable, Reserved and Indeterminate aspect counts per topic.
@@ -789,6 +792,34 @@ The command never creates a witness, backdates a registration, or enables Real.
   M2 allowlist) while `fdcare-mcp` launches as a separate satellite workspace (`closures/mcp`).
 
 
+## Atlas artifact rights and recorded lineage (BD-228)
+
+`data rights show --artifact atlas:<manifest-digest> [--sink S]` reads what a filed atlas
+artifact was made from. It needs the four `FDCARE_ATLAS_*` inputs of `atlas gaps` and a bound
+world, and opens no ledger: claims are not read, and no site, claim or coordinate is printed.
+The digest is that of the configured core, of one part of it, or of an ODbL layer joined to it.
+A layer also needs `FDCARE_ATLAS_ODBL_SOURCES`, the absolute path of the canonical
+`FMT-VINTAGE-1` lines of its share-alike sources (tier T1-SA); without it such a digest refuses
+346 and names the variable.
+
+The crossing is opened by the operator's pins and the compiled ingest admission first. Its
+`FMT-LINEAGE-1` node is then read from `<lane>/lineage/<node digest>.bin` and held to the node its
+rows and pinned sources call for. `data.sources` has `capture_profile` `AtlasCrossing`, `layer`
+(`Core`, `CorePart` or `Odbl`), the content, catalog and producer digests, the sources the rows
+use with vintage, manifest digest and access, and for a layer its `core_artifact`. `rights[0]`
+has the joined rights, stored and derived lane, `odbl_class`, `lineage_node` with every input's
+role and licence standing, `public_use` and the same flow checks as the other branches. Lists stop
+at 24 entries and state both the listed number and the total.
+
+Refusals: 266 (exit 7) no node on file for the artifact, or one that does not describe it; 235 a
+changed manifest, content or node; 251 malformed bytes; 253, 254 share-alike data in the core or
+a key that is not opaque; 257, 260 a source that may not be acquired or whose terms changed; 265 a
+lane its rights do not admit; 267 (exit 7) `--sink public_release` on a share-alike layer, since
+no ODbL release bundle can be recorded at M0 (without that sink the read succeeds and reports the
+267 under `public_use`); 514 a producer other than the admitted closure; 108 a clock before a
+source's capture; 308 fixture sources outside Sim or Replay; 325 the Real world. `atlas gaps`
+prints this command for the core it counted whenever it shows a row.
+
 ## M0 atlas gaps (BD-044; atlas portion of BD-306)
 
 `atlas gaps [--state J] [--attr A] [--access K] [--limit N] [--cursor TOKEN]` reads a
@@ -1449,8 +1480,8 @@ M0 distribution targets remain closed under ODR-07.
 
 The Tape branch supports the admitted aggregate capture profile. That profile
 contains no FMT-LINEAGE-1 derivation node or ODbL release bundle, so `lineage_node`
-and `odbl_class` remain null with an explicit scope explanation. It does not claim
-the general ODbL artifact/bundle inspection portion of BD-228 is complete.
+and `odbl_class` remain null with an explicit scope explanation. Artifacts that do
+have a node are read with `atlas:<manifest-digest>`, below.
 
 Historical selections, stale source availability or non-current source states
 return Degraded with exit 4 while retaining their original rights. A recent

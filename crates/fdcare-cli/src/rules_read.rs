@@ -14,9 +14,11 @@ use fdcare_claim::claim::{CalibrationFlag, Color};
 use fdcare_claim::envelope::{EnvelopeClaim, EnvelopeClaimProvenance, ListPage};
 use fdcare_claim::lift::epistemic::{EvidenceClass, KnowledgeState};
 use fdcare_claim::measurand::FamilyKind;
+use fdcare_cli::verbs::{damerau_levenshtein, fdcare_cmd};
 use fdcare_core::ids::{EditionId, WorldRef};
 use fdcare_core::kernelctl::KernelRegistry;
 use fdcare_core::money::{FaUnitRef, Money};
+use fdcare_core::refusal::CommandTemplate;
 use fdcare_core::registry::{TomlDocument, TomlValue, parse_toml};
 use fdcare_core::time::{CivilDate, DcInstant};
 use fdcare_law::{
@@ -36,6 +38,15 @@ use super::{
     WorldKind, build_refusal_cli_result, format_trace,
 };
 
+/// What the plan calls a topic, where the edition that answers has a shorter name.
+const TOPIC_NAMES: [(&str, &str); 4] = [
+    ("holding-clock", "holding"),
+    ("preneed-deposit", "preneed"),
+    ("preneed-refund", "preneed"),
+    ("waiting-period", "waiting"),
+];
+/// Topics of a later milestone. They exist, so asking for one is no spelling mistake.
+const LATER_TOPICS: [&str; 1] = ["ftc-civil-penalty"];
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_CATALOG_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDITIONS: usize = 512;
@@ -381,7 +392,7 @@ pub(super) fn handle(
                     RefusalBasis::EpistemicRule { rule: "G-LAW-EDITION".into() }),
             ).expect("law read refusal exists in catalogue");
             build_refusal_cli_result(&regs.catalog, &row.name, Some(&parsed.world_id), as_of,
-                &refusal, None, parsed.json_mode, None)
+                &refusal, corrected(row, parsed, env, code), parsed.json_mode, None)
         }
     };
     for (index, event) in sink.events.iter().enumerate() {
@@ -389,6 +400,47 @@ pub(super) fn handle(
         result.trace_event.push_str(&event.to_jsonl(index, "rules_read", &row.name));
     }
     result
+}
+
+fn edition_topic(topic: &str) -> &str {
+    TOPIC_NAMES.iter().find(|(name, _)| *name == topic).map_or(topic, |(_, edition)| *edition)
+}
+
+fn has_topic(catalog: &LawCatalog, topic: &str) -> bool {
+    catalog.editions.editions().iter().any(|edition| edition.topic.as_str() == topic)
+}
+
+/// The name closest to `topic` among those with an edition in this jurisdiction.
+fn nearest_topic<'a>(
+    topic: &str, jurisdiction: &fdcare_law::Jurisdiction, catalog: &'a LawCatalog,
+) -> Option<&'a str> {
+    let topics: BTreeSet<&str> = catalog.editions.editions().iter()
+        .filter(|edition| edition.jurisdiction == *jurisdiction)
+        .map(|edition| edition.topic.as_str()).collect();
+    let names = TOPIC_NAMES.iter()
+        .filter(|(_, edition)| topics.contains(edition)).map(|(name, _)| *name);
+    topics.iter().copied().chain(names)
+        .min_by_key(|name| (damerau_levenshtein(topic, name), *name))
+}
+
+/// The same read with the closest topic, when no edition has the one asked for.
+fn corrected(row: &VerbRow, parsed: &ParsedArgs, env: &CliEnv, code: u16) -> Option<CommandTemplate> {
+    if code != 346 || row.id != "verb-rules-show" {
+        return None;
+    }
+    let jurisdiction = required(parsed, "--jur").ok()?;
+    let topic = required(parsed, "--topic").ok()?;
+    let catalog = load_catalog(env).ok()?;
+    if has_topic(&catalog, edition_topic(topic)) {
+        return None;
+    }
+    let place = fdcare_law::Jurisdiction::parse(jurisdiction).ok()?;
+    let mut args = ["--jur", jurisdiction, "--topic", nearest_topic(topic, &place, &catalog)?]
+        .map(str::to_owned).to_vec();
+    if let Some(date) = parsed.law_arg("--date") {
+        args.extend(["--date", date].map(str::to_owned));
+    }
+    Some(fdcare_cmd("rules show", args))
 }
 
 fn read(
@@ -417,12 +469,16 @@ fn show(
 ) -> Result<Reply, ReadError> {
     let jurisdiction = fdcare_law::Jurisdiction::parse(required(parsed, "--jur")?)
         .map_err(|_| ReadError::usage("invalid jurisdiction slug"))?;
-    let topic = match required(parsed, "--topic")? {
-        "preneed-deposit" => "preneed",
-        topic => topic,
-    };
-    if !catalog.editions.editions().iter().any(|edition| edition.topic.as_str() == topic) {
-        return Err(ReadError::usage("unknown law topic; use rules coverage to inspect available topics"));
+    let asked = required(parsed, "--topic")?;
+    if LATER_TOPICS.contains(&asked) {
+        return Err(ReadError(524, format!("law topic '{asked}' belongs to M1, above the active milestone M0")));
+    }
+    let topic = edition_topic(asked);
+    if !has_topic(catalog, topic) {
+        let nearest = nearest_topic(asked, &jurisdiction, catalog)
+            .map_or(String::new(), |name| format!(" the nearest is '{name}';"));
+        return Err(ReadError(346, format!(
+            "unknown law topic;{nearest} use rules coverage to inspect available topics")));
     }
     let topic = LawTopic::parse(topic).map_err(law_error)?;
     let at = query_date(parsed.law_arg("--date"), now)?;

@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=60 verbs_digest=a4cea8a4325cf0f9a9e702f33ce2748294ecf8f5761bef284396eea9f9024872)
+fdcare robot-docs examples (active_verbs=60 verbs_digest=13eb6f072de7e2e733551e3ee45c6b87b241efb7efa6fbd8692cdac4095ca616)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -69,10 +69,11 @@ fdcare robot-docs examples (active_verbs=60 verbs_digest=a4cea8a4325cf0f9a9e702f
   $ fdcare data gaps --geo US-TX --attribute capacity --json
   $ fdcare data gaps --geo Unknown --limit 20 --json
   avoid: treating the selected atlas snapshot as national coverage; treating missing attributes as zero
-[data rights show] Inspect authenticated retained capture rights, provenance and destination label checks.
+[data rights show] Inspect the authenticated rights, provenance and destination label checks of a capture or atlas artifact.
   $ fdcare data rights show --artifact <tape-entry-id> --json
   $ fdcare data rights show --artifact <tape-entry-id> --sink agent_context --json
   $ fdcare data rights show --artifact <tape-entry-id> --sink public_release --json
+  $ fdcare data rights show --artifact atlas:<manifest-digest> --json
   avoid: omitting --json when scripting `data rights show`
 [tape show] Display vintage tape captures for a forecast lane.
   $ fdcare tape show --json

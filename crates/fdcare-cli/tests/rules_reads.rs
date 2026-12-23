@@ -410,7 +410,25 @@ fn show_exposes_persisted_citations_and_preserves_synthetic_and_assumed_labels()
     assert!(array(data, "kats").contains(&JsonValue::Str("KAT-DC-08".into())));
     let assumed = fixture.call(&["rules", "show", "--jur", "US-TX", "--topic", "holding"], 0);
     assert_eq!(text(rules(&assumed), "verification"), "Assumed");
-    refusal(&fixture.call(&["rules", "show", "--jur", "US-TX", "--topic", "preneeed"], 2), 346);
+    let misspelt = fixture.call(&["rules", "show", "--jur", "US-TX", "--topic", "preneeed", "--date", "2026-12-01"], 2);
+    refusal(&misspelt, 346);
+    // The refusal's own command is the same read with the topic it meant.
+    let fix = misspelt.refusal().unwrap().fix_cmd.as_ref().unwrap();
+    assert_eq!((fix.verb.as_str(), fix.argv.join(" ").as_str()),
+        ("rules show", "--jur US-TX --topic preneed --date 2026-12-01"));
+    let mut argv = vec!["rules", "show"];
+    argv.extend(fix.argv.iter().map(String::as_str));
+    assert_eq!(text(rules(&fixture.call(&argv, 0)), "edition"), EDITION);
+    for (named, topic) in [("preneed-refund", "preneed"), ("holding-clock", "holding"), ("waiting-period", "waiting")] {
+        let named = fixture.call(&["rules", "show", "--jur", "US-TX", "--topic", named], 0);
+        assert_eq!(text(rules(&named), "topic"), topic);
+    }
+    // No edition of this jurisdiction could answer, so none is suggested.
+    let elsewhere = fixture.call(&["rules", "show", "--jur", "US-OH", "--topic", "preneeed"], 2);
+    refusal(&elsewhere, 346);
+    let suggested = elsewhere.refusal().unwrap().fix_cmd.as_ref();
+    assert!(suggested.is_none_or(|command| command.verb != "rules show"));
+    refusal(&fixture.call(&["rules", "show", "--jur", "US-TX", "--topic", "ftc-civil-penalty"], 8), 524);
     refusal(&fixture.call(&["rules", "show", "--jur", "US-TX", "--topic", "preneed", "--date", "2027-01-01"], 6), 114);
     refusal(&fixture.call(&["rules", "show", "--jur", "US-TX", "--topic", "preneed", "--date", "2026-02-30"], 2), 346);
     refusal(&fixture.call(&["rules", "show", "--jur", "US-TX", "--topic", "preneed", "--topic", "holding"], 2), 346);

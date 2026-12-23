@@ -378,6 +378,16 @@ fn read(
             requires: "the same provisioned atlas and ledger snapshot".to_owned(),
         });
     }
+    if selected_count != 0 {
+        builder = builder.add_next_action(NextAction {
+            command: fdcare_cmd("data rights show", vec![
+                "--world".to_owned(), parsed.world_id.clone(), "--json".to_owned(),
+                "--artifact".to_owned(), format!("atlas:{}", loaded.manifest),
+            ]),
+            why: "see the sources and rights these counts rest on".to_owned(),
+            requires: "the same provisioned atlas".to_owned(),
+        });
+    }
     let envelope = builder.seal(DeterminismClass::Exact).build()
         .map_err(|error| ReadError(error.code(), error.to_string()))?;
     let mut text = format!("{} {}: {} matching rows, showing {}..{}\n", view.verb(), inputs.vintage.as_str(), rows.len(), offset, end);

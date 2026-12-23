@@ -35,6 +35,13 @@ pub(super) struct AtlasInputs {
     pub latest_source_fetched: DcInstant,
 }
 
+/// One canonical list of source manifests, admitted to one layer of the atlas.
+pub(super) struct SourceList {
+    pub catalog: AssetbaseCatalog,
+    pub fixture_sources: usize,
+    pub latest_source_fetched: DcInstant,
+}
+
 fn corrupt() -> ReadError {
     ReadError(251, "atlas source manifests are malformed, ambiguous, or changed".into())
 }
@@ -119,10 +126,13 @@ fn read_sources(path: &Path) -> Result<Vec<u8>, ReadError> {
     Ok(bytes)
 }
 
+/// `lane` is the layer the list is for: `CoreT0T1`, or `OdblT1Sa` for share-alike geometry.
 fn catalog_from_manifests(
     bytes: &[u8],
     admitted: &[SourceRow],
-) -> Result<(AssetbaseCatalog, usize, DcInstant), ReadError> {
+    lane: LicenceLane,
+) -> Result<SourceList, ReadError> {
+    let odbl = lane == LicenceLane::OdblT1Sa;
     if bytes.is_empty() || bytes.len() > MAX_CATALOG_BYTES || !bytes.ends_with(b"\n") {
         return Err(corrupt());
     }
@@ -151,13 +161,14 @@ fn catalog_from_manifests(
         {
             return Err(ReadError(257, "excluded sources cannot enter the atlas".into()));
         }
-        if row.tier == "T1-SA" || manifest.lane == LicenceLane::OdblT1Sa {
+        let share_alike = row.tier == "T1-SA";
+        if !odbl && (share_alike || manifest.lane == LicenceLane::OdblT1Sa) {
             return Err(ReadError(253, "ODbL sources require the separate atlas store".into()));
         }
-        if !matches!(row.tier.as_str(), "T0" | "T1")
-            || manifest.lane != LicenceLane::CoreT0T1
+        if manifest.lane != lane
+            || !(if odbl { share_alike } else { matches!(row.tier.as_str(), "T0" | "T1") })
         {
-            return Err(ReadError(265, "source rights do not admit a public core atlas".into()));
+            return Err(ReadError(265, "source rights do not admit this layer of the atlas".into()));
         }
         if manifest.capture_status.is_missing() {
             return Err(ReadError(250, "an uncaptured source cannot supply an atlas snapshot".into()));
@@ -168,7 +179,8 @@ fn catalog_from_manifests(
         if manifest.cas_blake3 == ZERO || manifest.rights.lineage == ZERO {
             return Err(ReadError(235, "atlas source content or lineage pin is absent".into()));
         }
-        if !manifest.rights.export.contains(&ExportForm::Raw)
+        if manifest.rights.export.is_empty()
+            || (!odbl && !manifest.rights.export.contains(&ExportForm::Raw))
             || manifest.rights.purposes.is_empty()
             || matches!(manifest.access, AccessState::Licensed | AccessState::RestrictedPartner)
             || manifest.rights.obligations.iter().any(|obligation| {
@@ -187,7 +199,26 @@ fn catalog_from_manifests(
     }
     let catalog = AssetbaseCatalog::new(sources)
         .map_err(|error| ReadError(error.code(), "atlas source catalog failed validation".into()))?;
-    Ok((catalog, fixture_sources, latest_source_fetched.ok_or_else(corrupt)?))
+    Ok(SourceList {
+        catalog,
+        fixture_sources,
+        latest_source_fetched: latest_source_fetched.ok_or_else(corrupt)?,
+    })
+}
+
+/// Read the list `key` names, against the compiled source registry.
+fn source_list(env: &CliEnv, key: &str, lane: LicenceLane) -> Result<SourceList, ReadError> {
+    let path = absolute(required(env, key)?)?;
+    let sources = load_sources(
+        &parse_toml(include_str!("../../../registries/sources.toml")).map_err(|_| corrupt())?,
+        Milestone::M0,
+    ).map_err(|_| corrupt())?;
+    catalog_from_manifests(&read_sources(&path)?, &sources, lane)
+}
+
+/// The share-alike sources of the ODbL layer. No core read needs them.
+pub(super) fn load_odbl(env: &CliEnv) -> Result<SourceList, ReadError> {
+    source_list(env, "FDCARE_ATLAS_ODBL_SOURCES", LicenceLane::OdblT1Sa)
 }
 
 /// Only the compiled, admitted ingest closure may supply a new core crossing.
@@ -234,12 +265,8 @@ pub(super) fn load(env: &CliEnv) -> Result<AtlasInputs, ReadError> {
     }
     let vintage = VintageRef::mint(required(env, "FDCARE_ATLAS_VINTAGE")?)
         .map_err(|_| ReadError(346, "FDCARE_ATLAS_VINTAGE must be a valid vintage identifier".into()))?;
-    let source_path = absolute(required(env, "FDCARE_ATLAS_SOURCES")?)?;
-    let sources = load_sources(
-        &parse_toml(include_str!("../../../registries/sources.toml")).map_err(|_| corrupt())?,
-        Milestone::M0,
-    ).map_err(|_| corrupt())?;
-    let (catalog, fixture_sources, latest_source_fetched) = catalog_from_manifests(&read_sources(&source_path)?, &sources)?;
+    let SourceList { catalog, fixture_sources, latest_source_fetched } =
+        source_list(env, "FDCARE_ATLAS_SOURCES", LicenceLane::CoreT0T1)?;
     Ok(AtlasInputs {
         root,
         manifest,
@@ -290,13 +317,14 @@ mod tests {
     }
 
     fn refusal(bytes: &[u8]) -> u16 {
-        catalog_from_manifests(bytes, &sources()).err().unwrap().0
+        catalog_from_manifests(bytes, &sources(), LicenceLane::CoreT0T1).err().unwrap().0
     }
 
     #[test]
     fn source_catalog_preserves_ingest_lineage_access_and_snapshot_pins() {
         let manifest = manifest();
-        let (catalog, fixtures, fetched) = catalog_from_manifests(&bytes(&manifest), &sources()).unwrap();
+        let read = || catalog_from_manifests(&bytes(&manifest), &sources(), LicenceLane::CoreT0T1).unwrap();
+        let SourceList { catalog, fixture_sources: fixtures, latest_source_fetched: fetched } = read();
         let source = catalog.source(&SourceId::mint("2.04").unwrap()).unwrap();
         assert_eq!(fixtures, 1);
         assert_eq!(fetched, manifest.fetched);
@@ -306,7 +334,7 @@ mod tests {
         assert_eq!(source.lineage.odbl, OdblClass::NotDerived);
         assert!(source.lineage.inputs.contains(&(manifest.cas_blake3, InputRole::ValueSource)));
         assert!(source.lineage.inputs.contains(&(manifest.canonical_digest(), InputRole::Selection)));
-        assert_eq!(catalog.digest(), catalog_from_manifests(&bytes(&manifest), &sources()).unwrap().0.digest());
+        assert_eq!(catalog.digest(), read().catalog.digest());
         assert_ne!(admitted_producer().unwrap(), ZERO);
     }
 
@@ -345,6 +373,29 @@ mod tests {
             ground: fdcare_core::rights::ExclusionGround::PolicyForbidden { reason: "synthetic policy".into() },
         };
         assert_eq!(refusal(&bytes(&excluded)), 257);
+    }
+
+    #[test]
+    fn the_share_alike_list_takes_share_alike_sources_and_no_others() {
+        let read = |manifest: &SourceManifest|
+            catalog_from_manifests(&bytes(manifest), &sources(), LicenceLane::OdblT1Sa);
+        let mut osm = manifest();
+        osm.source_id = "4.03".into();
+        osm.lane = LicenceLane::OdblT1Sa;
+        osm.rights = SourceRights::odbl_t1_sa(osm.cas_blake3,
+            Digest32::blake3(b"synthetic-atlas-terms"), Digest32::blake3(b"synthetic-attribution"));
+        let list = read(&osm).unwrap();
+        let source = list.catalog.source(&SourceId::mint("4.03").unwrap()).unwrap();
+        assert_eq!(source.lineage.odbl, OdblClass::DerivativeDatabase);
+        assert_eq!(read(&manifest()).err().unwrap().0, 265, "a core source is no geometry source");
+        // The label alone does not make a source share-alike, or a share-alike source core.
+        osm.lane = LicenceLane::CoreT0T1;
+        assert_eq!(read(&osm).err().unwrap().0, 265);
+        assert_eq!(refusal(&bytes(&osm)), 253);
+        let mut relabelled = manifest();
+        relabelled.lane = LicenceLane::OdblT1Sa;
+        assert_eq!(read(&relabelled).err().unwrap().0, 265);
+        assert_eq!(load_odbl(&CliEnv::default()).err().unwrap().0, 346);
     }
 
     #[test]

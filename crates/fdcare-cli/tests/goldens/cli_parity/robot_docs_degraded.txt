@@ -1,4 +1,4 @@
-fdcare robot-docs degraded (verbs_digest=a4cea8a4325cf0f9a9e702f33ce2748294ecf8f5761bef284396eea9f9024872)
+fdcare robot-docs degraded (verbs_digest=13eb6f072de7e2e733551e3ee45c6b87b241efb7efa6fbd8692cdac4095ca616)
 DEGRADED & RECOVERY MODES:
   exit 4 (Partial/Degraded): Non-fatal component warning or partial batch completion; inspect envelope warnings/holds.
   exit 6 (Stale): Anchor/snapshot/edition drifted (233); refresh anchor before retrying.
@@ -12,7 +12,7 @@ ACTIVE DIAGNOSTIC VERBS (from registries/verbs.toml):
   next             List top runnable agent moves in priority order.
   data status      Inspect authenticated source captures, original-release freshness and rights for the seven retained tape lanes at one closed ledger anchor.
   data gaps        Inspect knowledge and access gaps in a provisioned authenticated atlas without imputing missing values.
-  data rights show Inspect authenticated retained capture rights, provenance and destination label checks.
+  data rights show Inspect the authenticated rights, provenance and destination label checks of a capture or atlas artifact.
   tape show        Display vintage tape captures for a forecast lane.
   tape status      Check vintage tape freshness and paused-source state.
   forecast score   Read the proper loss for one first-capture resolution, or its pending or void status.

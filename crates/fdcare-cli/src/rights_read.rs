@@ -1,11 +1,11 @@
-//! Read-only rights inspection of retained Tape and pinned native captures.
+//! Read-only rights inspection of retained Tape captures, pinned native captures and atlas artifacts.
 //!
 //! The artifact selector identifies a committed capture, not arbitrary CAS bytes.
 //! Source policy, original manifest, payload and terms are verified at one closed
 //! world/tenant anchor. Flow results concern labels only: they do not verify a
 //! release view, declassify data, authorize execution or publish any source rows.
-//! Explicit native selectors dispatch to the complete native archive reader
-//! before a Tape store is opened.
+//! Explicit native and atlas selectors dispatch to their own readers before a
+//! Tape store is opened.
 
 use fdcare_claim::envelope::{format_dc_instant_rfc3339, parse_json_bounded};
 use fdcare_core::ids::WorldKind;
@@ -91,6 +91,13 @@ pub(super) fn distribution_policy() -> Result<DistributionPolicy, ReadError> {
     Ok(DistributionPolicy::from_targets(&targets))
 }
 
+pub(super) fn selected_sink(parsed: &ParsedArgs) -> Result<Option<SinkKind>, ReadError> {
+    parsed.read_options.get("--sink").map(|value| {
+        SinkKind::parse(value).ok_or_else(|| ReadError::usage(
+            "--sink requires fixture, fa_outbox, mcp_payload, log, error_text, agent_context, public_release or upstream_patch"))
+    }).transpose()
+}
+
 fn shape(manifest: &SourceManifest) -> Shape {
     if manifest.lane == LicenceLane::WonderSuppressed { Shape::CountTable } else { Shape::Matrix }
 }
@@ -168,15 +175,15 @@ fn read(
         return Err(ReadError::usage("data rights show takes --artifact, without positional arguments"));
     }
     let raw = parsed.read_options.get("--artifact")
-        .ok_or_else(|| ReadError::usage("data rights show requires --artifact tape:<digest> or native:<manifest-digest>"))?;
+        .ok_or_else(|| ReadError::usage("data rights show requires --artifact tape:<digest>, native:<manifest-digest> or atlas:<manifest-digest>"))?;
     if raw.starts_with("native:") {
         return super::rights_native::read(row, rest, parsed, regs, env);
     }
+    if raw.starts_with("atlas:") {
+        return super::rights_atlas::read(row, rest, parsed, regs, env);
+    }
     let id = artifact_id(raw)?;
-    let selected_sink = parsed.read_options.get("--sink").map(|value| {
-        SinkKind::parse(value).ok_or_else(|| ReadError::usage(
-            "--sink requires fixture, fa_outbox, mcp_payload, log, error_text, agent_context, public_release or upstream_patch"))
-    }).transpose()?;
+    let selected_sink = selected_sink(parsed)?;
     let bound = parsed.bound_world.as_ref()
         .ok_or_else(|| ReadError(345, "data rights show requires a bound world".into()))?;
     if bound.world().kind() == WorldKind::Real {

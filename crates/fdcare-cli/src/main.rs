@@ -55,6 +55,7 @@ mod key_read;
 mod law_pack;
 mod ledger_read;
 mod reference_read;
+mod rights_atlas;
 mod rights_native;
 mod rights_read;
 mod rules_read;
@@ -182,6 +183,7 @@ impl CliEnv {
             "FDCARE_ATLAS_MANIFEST",
             "FDCARE_ATLAS_VINTAGE",
             "FDCARE_ATLAS_SOURCES",
+            "FDCARE_ATLAS_ODBL_SOURCES",
             "FDCARE_TENANT",
             "FDCARE_WORLD_ID",
             "FDCARE_WORLD",

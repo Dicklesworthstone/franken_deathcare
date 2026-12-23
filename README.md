@@ -274,10 +274,11 @@ Configure the normal bound-world and read-only ledger inputs described in
 
 | Environment variable | Required value |
 |---|---|
-| `FDCARE_ATLAS_ROOT` | Absolute path to the immutable assetbase artifact tree containing `core/manifests/` and `core/csv/` |
+| `FDCARE_ATLAS_ROOT` | Absolute path to the immutable assetbase artifact tree containing `core/manifests/`, `core/csv/` and `core/lineage/` |
 | `FDCARE_ATLAS_MANIFEST` | Exact BLAKE3 digest of the admitted core manifest; for a vintage in parts, of the list that names them |
 | `FDCARE_ATLAS_VINTAGE` | Vintage identity of that atlas snapshot |
 | `FDCARE_ATLAS_SOURCES` | Absolute path to canonical `FMT-VINTAGE-1` source-manifest JSONL used to reconstruct the catalog |
+| `FDCARE_ATLAS_ODBL_SOURCES` | Only to inspect an ODbL layer with `data rights show`: absolute path to the same kind of file for its share-alike sources |
 
 ```bash
 fdcare atlas gaps --json
@@ -549,6 +550,20 @@ Destination results explain label checks for Raw and Derived encodings. They gra
 execution or publication authority; payload and release-view validation remain explicit
 requirements. Aggregate captures leave lineage nodes and ODbL release bundles unavailable
 when the retained evidence cannot establish them.
+
+For the artifacts of a filed atlas, run `fdcare atlas gaps --json` and follow its
+`data rights show` action, or name the manifest digest of the core, of a part of it, or
+of an ODbL layer joined to it:
+
+```bash
+fdcare data rights show --artifact "atlas:<manifest-digest>" --json
+fdcare data rights show --artifact "atlas:<manifest-digest>" --sink public_release --json
+```
+
+The answer names the sources the rows use, their joined rights and the recorded lineage
+node with every input's role. An artifact whose node is missing or belongs to another one
+is refused (266). An ODbL layer is a derivative database: its public release is refused
+(267) until an ODbL release bundle exists, and none can be recorded at M0.
 
 For native WONDER and StatCan archives, keep the same `FDCARE_DEMAND_CONFIG`,
 world and tenant. Run `fdcare demand vintage list --json` and follow the
