@@ -160,11 +160,19 @@ pub fn execute_in_sandbox(args: &[String], repo_root: &Path) -> (i32, String, St
     }
 }
 
-/// Socket directories stay below the 104-byte macOS `sun_path` limit, so they live under the temp dir, as the
-/// sealer crate's own socket tests do.
+/// Socket paths must stay below `sun_path` (104 bytes on macOS, 108 on Linux): under the temp dir when it is
+/// short, else under `/tmp`, as the sealer crate's own socket tests do. A build worker's per-project TMPDIR is long
+/// enough that `serve` refused at bind (exit 7) before any probe ran.
 fn socket_dir() -> PathBuf {
     let n = RUN.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("fdsl-{}-{n}", std::process::id()))
+    let name = format!("fdsl-{}-{n}", std::process::id());
+    let tmp = std::env::temp_dir();
+    let root = if tmp.as_os_str().len() + name.len() + "/c.sock/".len() < 100 {
+        tmp
+    } else {
+        PathBuf::from("/tmp")
+    };
+    root.join(name)
 }
 
 fn wait_within(child: &mut Child, limit: Duration, what: &str) -> Result<ExitStatus, String> {
