@@ -112,6 +112,29 @@ const shown = new IntersectionObserver(
 );
 for (const el of document.querySelectorAll(".reveal")) shown.observe(el);
 
+// A link within the page glides there (site.css), half a second past chapters still waiting for their entrances, and
+// arrived with the place it leads to still hidden, coming in for most of a second after; on a busy phone the screen
+// stayed nearly black meanwhile. As the link is followed, all the glide passes and a screen and a bit of the place it
+// leads to start their entrances, so they have come in by the time the page gets there; the pictures of the place
+// itself are made ready to draw.
+addEventListener("click", (event) => {
+  const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href^="#"]');
+  const target = link && link.hash.length > 1 ? document.getElementById(link.hash.slice(1)) : null;
+  if (!target) return;
+  const top = target.getBoundingClientRect().top;
+  const end = top + innerHeight * 1.25;
+  const within = (el: Element, from: number, to: number) => {
+    const r = el.getBoundingClientRect();
+    return r.bottom > from && r.top < to;
+  };
+  for (const el of document.querySelectorAll(".reveal:not(.seen)")) {
+    if (!within(el, Math.min(0, top), Math.max(innerHeight, end))) continue;
+    shown.unobserve(el);
+    el.classList.add("seen");
+  }
+  for (const img of document.querySelectorAll("img")) if (within(img, top, end)) void img.decode().catch(() => {});
+});
+
 // The search dialog and its index load on first use.
 const find = () => void import("../figures/_find").then((m) => m.open()).catch((error) => console.error("Search did not open", error));
 for (const b of document.querySelectorAll("[data-find]")) b.addEventListener("click", find);
