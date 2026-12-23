@@ -183,30 +183,44 @@ impl Scenario {
         stamp: RecordTime,
         deps: Vec<(CellId, u64)>,
     ) {
-        let mut writer = LedgerWriter::open(
-            &mut self.store,
-            WorldKind::Sim,
+        self.append_record(
             cell_id_for_register(payload.cell_kind()),
-            1,
-            &mut NoopTraceSink,
-        )
-        .unwrap();
-        writer
-            .append(
-                &mut self.store,
-                AppendRequest {
-                    world: WorldKind::Sim,
-                    kind,
-                    body_bytes: payload.to_canonical_bytes(),
-                    deps,
-                    recorded: stamp,
-                    metadata: metadata_for_register_payload(payload),
-                    expected_seq: None,
-                },
-                &mut NoopTraceSink,
-            )
-            .expect("actual writer authenticates planted publication");
+            AppendRequest {
+                world: WorldKind::Sim,
+                kind,
+                body_bytes: payload.to_canonical_bytes(),
+                deps,
+                recorded: stamp,
+                metadata: metadata_for_register_payload(payload),
+                expected_seq: None,
+            },
+        );
+    }
+
+    fn append_record(&mut self, cell: CellId, request: AppendRequest) -> Digest32 {
+        let mut writer =
+            LedgerWriter::open(&mut self.store, WorldKind::Sim, cell, 1, &mut NoopTraceSink)
+                .unwrap();
+        let committed = writer
+            .append(&mut self.store, request, &mut NoopTraceSink)
+            .expect("actual writer authenticates the retained record");
         writer.close(&mut self.store).unwrap();
+        committed.digest
+    }
+
+    fn append_journal(&mut self, seq: u64, body_bytes: Vec<u8>) {
+        self.append_record(
+            CellId::OperationJournal,
+            AppendRequest {
+                world: WorldKind::Sim,
+                kind: RecordKind::ClaimCommit,
+                body_bytes,
+                deps: vec![],
+                recorded: recorded(2),
+                metadata: MetadataContract::non_personal(),
+                expected_seq: Some(seq),
+            },
+        );
     }
 
     fn assert_recovery_conflict_preserves_bytes(&mut self) {
@@ -455,8 +469,12 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
     );
     let (pos, digest) = advanced.anchor().hwm(CellId::Custody).unwrap();
     let mut mixed = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
-    *mixed.entry.reads.iter_mut().find(|r| r.0 == CellId::Custody).unwrap() =
-        (CellId::Custody, pos, digest);
+    *mixed
+        .entry
+        .reads
+        .iter_mut()
+        .find(|r| r.0 == CellId::Custody)
+        .unwrap() = (CellId::Custody, pos, digest);
     for (body_bytes, published, source) in [
         (bytes[..6].to_vec(), true, &baseline),
         (wrong_digest.to_canonical_bytes().unwrap(), true, &baseline),
@@ -465,30 +483,7 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
         (mixed.to_canonical_bytes().unwrap(), true, &advanced),
     ] {
         let mut scenario = source.clone();
-        let mut writer = LedgerWriter::open(
-            &mut scenario.store,
-            WorldKind::Sim,
-            journal,
-            1,
-            &mut NoopTraceSink,
-        )
-        .unwrap();
-        writer
-            .append(
-                &mut scenario.store,
-                AppendRequest {
-                    world: WorldKind::Sim,
-                    kind: RecordKind::ClaimCommit,
-                    body_bytes,
-                    deps: vec![],
-                    recorded: recorded(2),
-                    metadata: MetadataContract::non_personal(),
-                    expected_seq: Some(1),
-                },
-                &mut NoopTraceSink,
-            )
-            .unwrap();
-        writer.close(&mut scenario.store).unwrap();
+        scenario.append_journal(1, body_bytes);
         if published {
             scenario.append_publication(
                 &observation(1),
@@ -542,6 +537,93 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
         advanced.replay().units[&RemainsUnitId::mint(1)].observation_count,
         2
     );
+}
+
+#[test]
+fn register_replay_checks_visible_external_evidence_without_expanding_a_receipt() {
+    let mut baseline = Scenario::ready();
+    let (_, old_case) = baseline.anchor().hwm(CellId::Case).unwrap();
+    baseline.append_publication(&status(), RecordKind::ClaimCommit, recorded(2), vec![]);
+    let site = baseline.append_record(
+        CellId::Site,
+        AppendRequest {
+            world: WorldKind::Sim,
+            kind: RecordKind::ClaimCommit,
+            body_bytes: b"site:observed-case-schedule".to_vec(),
+            deps: vec![(CellId::Case, 1)],
+            recorded: recorded(2),
+            metadata: MetadataContract::non_personal(),
+            expected_seq: Some(0),
+        },
+    );
+    let mut valid = baseline.clone();
+    let mut sequencer = CommitSequencer::new(WorldKind::Sim, tenant(), 1);
+    let mut request = raw_request(&sequencer, &mut valid.store, "scan", &[observation(1)], &[]);
+    request.reads.push((CellId::Site, 0, site));
+    let receipt = sequencer
+        .submit(&mut valid.store, request, |_, _| Ok(()), &mut NoopTraceSink)
+        .unwrap();
+    assert_eq!(receipt.closed_anchor.hwm(CellId::Site), None);
+    let complete = |scenario: &mut Scenario| {
+        let mut cells = FIVE_REGISTER_CELLS.to_vec();
+        cells.extend([CellId::OperationJournal, CellId::Site]);
+        engine()
+            .reader()
+            .snapshot_closed_anchor(&mut scenario.store, &cells, &mut NoopTraceSink)
+            .unwrap()
+    };
+    let expected = valid.replay();
+    assert_eq!(expected.units[&RemainsUnitId::mint(1)].observation_count, 1);
+    let full = complete(&mut valid);
+    assert_eq!(
+        engine()
+            .verify_bit_identical_replay(&mut valid.store, &full, &mut NoopTraceSink)
+            .unwrap()
+            .1
+            .state,
+        expected
+    );
+
+    let bytes = read_cas_verified(
+        &valid.store,
+        WorldKind::Sim,
+        CellId::OperationJournal,
+        receipt.opj_record.record.body,
+    )
+    .unwrap();
+    for wrong_digest in [false, true] {
+        let mut scenario = baseline.clone();
+        let mut plan = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+        if wrong_digest {
+            plan.entry.reads.last_mut().unwrap().2 = Digest32::blake3(b"wrong site");
+        } else {
+            *plan
+                .entry
+                .reads
+                .iter_mut()
+                .find(|r| r.0 == CellId::Case)
+                .unwrap() = (CellId::Case, 0, old_case);
+        }
+        scenario.append_journal(1, plan.to_canonical_bytes().unwrap());
+        scenario.append_publication(
+            &observation(1),
+            RecordKind::ClaimCommit,
+            recorded(2),
+            vec![(CellId::OperationJournal, 1)],
+        );
+        let anchor = complete(&mut scenario);
+        scenario.store.clear_op_log();
+        let error = engine()
+            .replay_at_anchor(&mut scenario.store, &anchor, &mut NoopTraceSink)
+            .unwrap_err();
+        assert!(
+            matches!(error, RegisterLedgerError::Ledger(LedgerRefusal::DigestMismatch {
+            cell: CellId::OperationJournal, detail, quarantined: false,
+        }) if detail.contains("CELL-OPJ#1"))
+        );
+        assert!(scenario.store.op_log().is_empty());
+        scenario.assert_recovery_conflict_preserves_bytes();
+    }
 }
 
 #[test]

@@ -5600,13 +5600,73 @@ type PublicationPrefixes = BTreeMap<CellId, (u64, Vec<(LedgerRecord, Digest32)>)
 /// decision order. Direct writers can advance a head between decisions, so
 /// equality to the last journal publication would be too strong.
 #[derive(Default)]
-pub(crate) struct DecisionOrder(BTreeMap<CellId, u64>);
+pub(crate) struct DecisionOrder {
+    observed: BTreeMap<CellId, u64>,
+    pending: BTreeMap<CellId, u64>,
+}
 
 impl DecisionOrder {
-    pub(crate) fn observe(&mut self, entry: &OperationJournalEntry) -> Result<(), LedgerRefusal> {
+    fn require(&mut self, cell: CellId, pos: u64) {
+        let end = self.pending.entry(cell).or_default();
+        *end = (*end).max(pos);
+    }
+
+    // Close each decision separately. The union of all the reads can be a
+    // valid cut even when a single decision names contradictory versions.
+    // Publications left pending by the preceding decision are now visible.
+    pub(crate) fn observe<'a>(
+        &mut self,
+        entry: &OperationJournalEntry,
+        version: impl Fn(CellId, u64) -> Result<Option<(&'a LedgerRecord, Digest32)>, LedgerRefusal>,
+    ) -> Result<(), LedgerRefusal> {
+        for &(cell, pos, digest) in &entry.reads {
+            if pos == SEQ_EMPTY_CELL || cell == CellId::OperationJournal {
+                // from_journal_record checks empty digests and the prior journal head.
+                continue;
+            }
+            if version(cell, pos)?.is_some_and(|(_, actual)| actual != digest) {
+                return Err(inconsistent_decision(
+                    entry.seq,
+                    "recorded read digest changed",
+                ));
+            }
+            self.require(cell, pos);
+        }
+
+        // A cell prefix can contain dependencies absent from its last record.
+        // Advance before visiting its edges so cycles terminate. Each visible
+        // record is visited at most once during the entire journal walk.
+        while let Some((cell, end)) = self.pending.pop_last() {
+            if cell == CellId::OperationJournal {
+                if end >= entry.seq {
+                    return Err(inconsistent_decision(
+                        entry.seq,
+                        "read depends on its own or a later decision",
+                    ));
+                }
+                continue;
+            }
+            let start = match self.observed.get(&cell) {
+                Some(&prior) if prior >= end => continue,
+                Some(&prior) => prior + 1,
+                None => 0,
+            };
+            self.observed.insert(cell, end);
+            for pos in start..=end {
+                // Replay may have only a receipt's prefix of a read-only cell.
+                // The sequencer authenticates all required prefixes up front.
+                let Some((record, _)) = version(cell, pos)? else {
+                    break;
+                };
+                for &(dependency, required) in &record.deps {
+                    self.require(dependency, required);
+                }
+            }
+        }
+        // Check after closure so read-vector order cannot hide a contradiction.
         for &(cell, pos, _) in &entry.reads {
             if self
-                .0
+                .observed
                 .get(&cell)
                 .is_some_and(|&prior| pos == SEQ_EMPTY_CELL || pos < prior)
             {
@@ -5614,9 +5674,6 @@ impl DecisionOrder {
                     entry.seq,
                     &format!("read of {cell} precedes an established head"),
                 ));
-            }
-            if pos != SEQ_EMPTY_CELL {
-                self.0.insert(cell, pos);
             }
         }
         Ok(())
@@ -5628,8 +5685,9 @@ impl DecisionOrder {
         record: &LedgerRecord,
     ) -> Result<(), LedgerRefusal> {
         if self
-            .0
+            .pending
             .get(&record.cell)
+            .or_else(|| self.observed.get(&record.cell))
             .is_some_and(|&prior| record.seq <= prior)
         {
             return Err(inconsistent_decision(
@@ -5640,7 +5698,7 @@ impl DecisionOrder {
                 ),
             ));
         }
-        self.0.insert(record.cell, record.seq);
+        self.pending.insert(record.cell, record.seq);
         Ok(())
     }
 }
@@ -6138,7 +6196,8 @@ impl CommitSequencer {
             .iter()
             .flat_map(|spec| spec.extra_deps.iter().copied())
             .filter(|(cell, _)| *cell != CellId::OperationJournal && !targets.contains_key(cell));
-        let (_, mut prefixes) = self.verify_publication_cut(store, &prior, external, sink)?;
+        let mut prefixes = PublicationPrefixes::new();
+        self.verify_publication_cut(store, &prior, external, &mut prefixes, sink)?;
         for (cell, epoch) in targets {
             prefixes.entry(cell).or_insert_with(|| (epoch, Vec::new()));
         }
@@ -6399,8 +6458,7 @@ impl CommitSequencer {
         heads: &BTreeMap<CellId, (u64, Digest32)>,
         sink: &mut dyn TraceSink,
     ) -> Result<Anchor, LedgerRefusal> {
-        self.verify_publication_cut(store, heads, [], sink)
-            .map(|(cut, _)| cut)
+        self.verify_publication_cut(store, heads, [], &mut PublicationPrefixes::new(), sink)
     }
 
     fn verify_publication_cut<S: Store>(
@@ -6408,8 +6466,9 @@ impl CommitSequencer {
         store: &mut S,
         heads: &BTreeMap<CellId, (u64, Digest32)>,
         external: impl IntoIterator<Item = (CellId, u64)>,
+        prefixes: &mut PublicationPrefixes,
         sink: &mut dyn TraceSink,
-    ) -> Result<(Anchor, PublicationPrefixes), LedgerRefusal> {
+    ) -> Result<Anchor, LedgerRefusal> {
         // Repeated references to a cell only require its highest sequence.
         // Keep the work list bounded by the number of cells.
         let mut pending: BTreeMap<_, _> = heads.iter().map(|(&c, &(seq, _))| (c, seq)).collect();
@@ -6420,7 +6479,6 @@ impl CommitSequencer {
                 .or_insert(seq);
         }
         let mut resolved = BTreeMap::<CellId, (u64, Digest32)>::new();
-        let mut prefixes = BTreeMap::new();
         while let Some((cell, seq)) = pending.pop_last() {
             if resolved.get(&cell).is_some_and(|&(done, _)| done >= seq) {
                 continue;
@@ -6469,13 +6527,12 @@ impl CommitSequencer {
                 }
             }
         }
-        let cut = Anchor(
+        Ok(Anchor(
             resolved
                 .into_iter()
                 .map(|(cell, (seq, digest))| (cell, seq, digest))
                 .collect(),
-        );
-        Ok((cut, prefixes))
+        ))
     }
 
     fn publish_occurrence<S: Store>(
@@ -6538,37 +6595,28 @@ impl CommitSequencer {
     // Read versions are the evidence used to make a decision, not necessarily
     // dependencies of its publications. A later head cannot replace an earlier
     // read. Verify the needed prefixes together and keep the receipt's cut intact.
-    fn verify_decision_reads<S: Store>(
+    fn verify_decision_prefixes<S: Store>(
         &self,
         store: &mut S,
         plans: &BTreeMap<u64, PlannedOpEnvelope>,
+        prefixes: &mut PublicationPrefixes,
         sink: &mut dyn TraceSink,
-    ) -> Result<PublicationPrefixes, LedgerRefusal> {
+    ) -> Result<(), LedgerRefusal> {
+        // Previously published records also establish lower bounds. Include
+        // their transitive sources even when no read explicitly names them.
+        let heads = prefixes
+            .iter()
+            .filter_map(|(&cell, (_, records))| {
+                let (record, digest) = records.last()?;
+                Some((cell, (record.seq, *digest)))
+            })
+            .collect();
         let reads = plans.values().flat_map(|plan| &plan.entry.reads);
         let required = reads.filter_map(|&(cell, seq, _)| {
             (cell != CellId::OperationJournal && seq != SEQ_EMPTY_CELL).then_some((cell, seq))
         });
-        let (_, prefixes) = self.verify_publication_cut(store, &BTreeMap::new(), required, sink)?;
-        for (&decision, plan) in plans {
-            for &(cell, seq, expected) in &plan.entry.reads {
-                // These two cases were checked against the journal record itself.
-                if cell == CellId::OperationJournal || seq == SEQ_EMPTY_CELL {
-                    continue;
-                }
-                let records = &prefixes
-                    .get(&cell)
-                    .ok_or_else(|| inconsistent_decision(decision, "missing read prefix"))?
-                    .1;
-                let actual = usize::try_from(seq).ok().and_then(|n| records.get(n));
-                if actual.is_none_or(|(_, digest)| *digest != expected) {
-                    return Err(inconsistent_decision(
-                        decision,
-                        "recorded read digest changed",
-                    ));
-                }
-            }
-        }
-        Ok(prefixes)
+        self.verify_publication_cut(store, &heads, required, prefixes, sink)?;
+        Ok(())
     }
 
     // Submission and recovery use the very same verified decision index, ordered
@@ -6646,7 +6694,8 @@ impl CommitSequencer {
             plans.insert(seq, envelope);
         }
 
-        let mut verified = self.verify_decision_reads(store, &plans, sink)?;
+        let mut verified = PublicationPrefixes::new();
+        verified.insert(CellId::OperationJournal, (self.opj_epoch, opj_records));
 
         // An operation may depend on earlier CELL-OPJ entries. Attribute a record
         // to its unique matching write plan, not to every journal entry it cites.
@@ -6658,7 +6707,7 @@ impl CommitSequencer {
                 continue;
             }
             let target_epoch = self.resolve_cell_epoch(store, cell)?;
-            let existing = if recovering {
+            let (_, records) = if recovering {
                 LedgerWriter::with_writer(
                     store,
                     self.world,
@@ -6675,16 +6724,11 @@ impl CommitSequencer {
                         )
                     },
                 )?
-                .1
-            } else if let Some((_, records)) = verified.remove(&cell) {
-                // Normal lookup can use the already verified history. Recovery
-                // above must still take the writer and inspect its durable tail.
-                records
             } else {
-                verify_committed_prefix_internal(store, self.world, cell, target_epoch, sink)?.1
+                verify_committed_prefix_internal(store, self.world, cell, target_epoch, sink)?
             };
             let mut previous_owner = None;
-            for (record, _) in existing {
+            for (record, _) in &records {
                 let journal_refs: BTreeSet<_> = record
                     .deps
                     .iter()
@@ -6700,7 +6744,7 @@ impl CommitSequencer {
                         plans.get(seq).is_some_and(|plan| {
                             plan.write_specs
                                 .iter()
-                                .any(|spec| spec.matches_publication(&record, *seq))
+                                .any(|spec| spec.matches_publication(record, *seq))
                         })
                     })
                     .collect();
@@ -6721,10 +6765,15 @@ impl CommitSequencer {
                     ));
                 }
                 previous_owner = Some(owners[0]);
-                published.entry((owners[0], cell)).or_default().push(record);
+                published
+                    .entry((owners[0], cell))
+                    .or_default()
+                    .push(record.clone());
             }
+            verified.insert(cell, (target_epoch, records));
         }
 
+        self.verify_decision_prefixes(store, &plans, &mut verified, sink)?;
         let mut incomplete = None;
         let mut order = DecisionOrder::default();
         // Publication identity is a planned occurrence, not a body digest. Two
@@ -6737,7 +6786,14 @@ impl CommitSequencer {
                     "another decision follows an unfinished publication",
                 ));
             }
-            order.observe(&envelope.entry)?;
+            order.observe(&envelope.entry, |cell, pos| {
+                let records = verified.get(&cell).map(|(_, records)| records);
+                let (record, digest) = usize::try_from(pos)
+                    .ok()
+                    .and_then(|index| records?.get(index))
+                    .ok_or_else(|| inconsistent_decision(seq, "missing read prefix"))?;
+                Ok(Some((record, *digest)))
+            })?;
             let mut planned_by_cell: BTreeMap<CellId, Vec<&PlannedWriteMeta>> = BTreeMap::new();
             for spec in &envelope.write_specs {
                 planned_by_cell.entry(spec.cell).or_default().push(spec);

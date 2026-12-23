@@ -675,6 +675,9 @@ pub struct FiveRegisterReplayKernel {
     id: KernelId,
     world: Option<WorldKind>,
     staged: Vec<StagedReplayEntry>,
+    // A register observation can depend on evidence from another cell in
+    // the replay anchor. Retain its header and digest, never its raw body.
+    evidence: Vec<(LedgerRecord, Digest32)>,
     journals: BTreeMap<u64, PlannedOpEnvelope>,
 }
 
@@ -691,6 +694,7 @@ impl FiveRegisterReplayKernel {
             id: KernelId::parse("kernel-ledger-five-reg-proj").expect("valid static KernelId"),
             world: None,
             staged: Vec::new(),
+            evidence: Vec::new(),
             journals: BTreeMap::new(),
         }
     }
@@ -783,10 +787,17 @@ impl FiveRegisterReplayKernel {
         ordered: &[StagedReplayEntry],
     ) -> Result<(), RegisterLedgerError> {
         let mut published: BTreeMap<u64, Vec<&StagedReplayEntry>> = BTreeMap::new();
-        let mut versions = BTreeMap::new();
+        let mut versions: BTreeMap<_, _> = self
+            .evidence
+            .iter()
+            .map(|(record, digest)| ((record.cell, record.seq), (record, *digest)))
+            .collect();
         for entry in ordered {
             published.entry(entry.opj_seq).or_default().push(entry);
-            versions.insert((entry.record.cell, entry.cell_seq), entry.record_digest);
+            versions.insert(
+                (entry.record.cell, entry.cell_seq),
+                (&entry.record, entry.record_digest),
+            );
         }
         let mut committed = BTreeSet::new();
         let mut order = DecisionOrder::default();
@@ -798,17 +809,11 @@ impl FiveRegisterReplayKernel {
                 )
                 .into());
             }
-            order.observe(&envelope.entry)?;
             // A receipt need not include a read-only source. Check every version
             // in this cut. Retry and recovery check the complete read vector.
-            for &(cell, pos, digest) in &envelope.entry.reads {
-                if versions
-                    .get(&(cell, pos))
-                    .is_some_and(|actual| *actual != digest)
-                {
-                    return Err(inconsistent_decision(seq, "recorded read digest changed").into());
-                }
-            }
+            order.observe(&envelope.entry, |cell, pos| {
+                Ok(versions.get(&(cell, pos)).copied())
+            })?;
             if envelope.entry.decision != CommitDecision::Committed {
                 // The refusal witnessed its reads but did not spend the ID.
                 continue;
@@ -901,6 +906,7 @@ impl ReplayKernel for FiveRegisterReplayKernel {
             return Ok(());
         }
         let Some(kind) = register_kind_for_cell(record.cell) else {
+            self.evidence.push((record.clone(), record.digest()?));
             return Ok(());
         };
         let payload =

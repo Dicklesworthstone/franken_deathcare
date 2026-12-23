@@ -803,6 +803,74 @@ fn authentic_reads_must_describe_one_dependency_closed_cut() {
 }
 
 #[test]
+fn implied_versions_survive_a_refusal_or_a_publication_without_an_explicit_read() {
+    for refusal in [true, false] {
+        let mut store = InMemoryFaultStore::default();
+        let old = post_evidence(&mut store, CellId::Market, vec![], 0);
+        let current = post_evidence(&mut store, CellId::Market, vec![], 1);
+        post_evidence(&mut store, CellId::Claim, vec![(CellId::Market, 1)], 0);
+        post_evidence(&mut store, CellId::Site, vec![(CellId::Claim, 0)], 0);
+        let mut prior = request(&mut store, "first");
+        if refusal {
+            let error = sequencer()
+                .submit(&mut store, prior, |_, _| Err(191), &mut NoopTraceSink)
+                .unwrap_err();
+            assert_eq!(error.code(), 231);
+        } else {
+            prior.reads.clear();
+            prior.writes[0].extra_deps.push((CellId::Site, 0));
+            submit(&mut store, prior).unwrap();
+        }
+
+        // The only link between the two decisions is Market#1, reached
+        // indirectly from Site#0 via Claim#0. Neither was a Market write.
+        let mut next = request(&mut store, "next");
+        next.reads = vec![(CellId::Market, 1, current.digest)];
+        let mut valid = store.clone();
+        let receipt = submit(&mut valid, next.clone()).unwrap();
+        let bytes =
+            read_cas_verified(&valid, SIM, JOURNAL, receipt.opj_record.record.body).unwrap();
+        let mut plan = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+        plan.entry.reads[0] = (CellId::Market, 0, old.digest);
+        append_retained_decision(&mut store, &plan, next.recorded.clone());
+        assert_inconsistent_history(&mut store, &next, 1);
+
+        valid.simulate_restart();
+        let recovered = sequencer()
+            .recover_and_republish(&mut valid, &mut NoopTraceSink)
+            .unwrap();
+        assert_eq!(recovered.republished_writes, 0);
+        assert_eq!(submit(&mut valid, next).unwrap(), receipt);
+    }
+}
+
+#[test]
+fn a_read_cannot_depend_indirectly_on_the_decision_that_observed_it() {
+    let mut store = InMemoryFaultStore::default();
+    let req = request(&mut store, "first");
+    let mut valid = store.clone();
+    let first = submit(&mut valid, req.clone()).unwrap();
+    let bytes = read_cas_verified(&valid, SIM, JOURNAL, first.opj_record.record.body).unwrap();
+    let mut plan = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+    post_evidence(&mut valid, CellId::Claim, vec![(JOURNAL, 0)], 0);
+    let site = post_evidence(&mut valid, CellId::Site, vec![(CellId::Claim, 0)], 0);
+    plan.entry.reads[2] = (CellId::Site, 0, site.digest);
+    append_retained_decision(&mut store, &plan, req.recorded.clone());
+    post_evidence(&mut store, CellId::Claim, vec![(JOURNAL, 0)], 0);
+    let retained = post_evidence(&mut store, CellId::Site, vec![(CellId::Claim, 0)], 0);
+    assert_eq!(retained.digest, site.digest);
+    assert_inconsistent_history(&mut store, &req, 0);
+
+    // The very same evidence can be used once the decision really is prior.
+    let next = request(&mut valid, "next");
+    let receipt = submit(&mut valid, next.clone()).unwrap();
+    assert_eq!(receipt.journal_entry.seq, 1);
+    valid.simulate_restart();
+    assert_eq!(submit(&mut valid, next).unwrap(), receipt);
+    assert_eq!(submit(&mut valid, req).unwrap(), first);
+}
+
+#[test]
 fn a_real_older_version_cannot_undo_an_earlier_decision_or_publication() {
     let mut store = InMemoryFaultStore::default();
     let old_site = post_evidence(&mut store, CellId::Site, vec![], 0);

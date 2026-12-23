@@ -96,7 +96,11 @@
       read or transitive source is quarantined before recording that refusal. Later
       decisions cannot precede those heads, although a corrected request may reuse
       the refused ID. Each publication must advance its cell beyond the observed
-      sequence. A genuine digest from the wrong point in that order refuses 235.
+      sequence. Each decision's reads must agree with the transitive dependencies of
+      every record in the observed prefixes. An implied version binds subsequent
+      decisions even when only a refusal or a publication established it. An
+      observation cannot depend on its own decision or a later journal position.
+      A genuine digest from the wrong point in that order refuses 235.
     - High-water witness & recovery quarantine (`ADR-LEDGER-08`, `INV-LEDGER-8`): `WitnessedState`
       (`SpentAuthority | CampaignAlpha | HumanActNonce | EffectDedup | ErasureTombstone`), `HighWaterWitness`,
       `RestoreReconciliation` (bound strictly to Appendix J row 41 `RestoreReconciled` + enrolled `HumanRoleKey`),
@@ -121,8 +125,10 @@
       committed through lower-level storage APIs. It matches every planned register publication against the
       committed journal's exact bodies, record kinds, clocks, dependencies and within-cell order; partial
       publication, including a crash before the first write, cannot appear as a complete operation.
-      Replay checks the journal frame, decision order and every register read digest
-      available in the cut. An unreadable plan refuses 235 at its journal sequence.
+      Replay checks the journal frame, decision order and each read digest and
+      dependency available in the cut, including evidence outside the five
+      registers. A historical receipt need not include a read-only source.
+      An unreadable plan refuses 235 at its journal sequence.
       Historical reuse of a custody leg refuses 126 at the offending register
       sequence and body digest. Earlier valid prefixes remain readable.
     - Paired interment also requires a right effective at the physical instant and
