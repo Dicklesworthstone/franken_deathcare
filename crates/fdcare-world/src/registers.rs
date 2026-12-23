@@ -64,7 +64,8 @@ pub const REGISTER_CELL_MAGIC: [u8; 4] = *b"FDRC";
 /// Canonical wire format version for `FMT-REG-CELL-1`.
 pub const REGISTER_CELL_VERSION: u16 = 1;
 
-/// Default legal unrefrigerated holding-clock limit (hours) for §15.2 counterexample schedules.
+/// Fixed Sim intake assumption for §15.2. An event can tighten this limit
+/// for its transition but cannot establish legal compliance or extend it.
 pub const DEFAULT_HOLDING_CLOCK_LIMIT_HOURS: u32 = 24;
 
 const REGISTER_PAYLOAD_DIGEST_DOMAIN: &[u8] = b"FDCARE-REG-CELL-PAYLOAD-V1\0";
@@ -1557,6 +1558,49 @@ pub struct ProjectedCaseEpisode {
     pub linked_transfers: Vec<(TransferId, Digest32)>,
 }
 
+/// First observed breach of the provisional Sim holding limit. A performed
+/// custody recovery is evidence of location, never clearance of this history.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HoldingBreach {
+    pub started_at: DcInstant,
+    pub due_at: DcInstant,
+    pub observed_at: DcInstant,
+    pub limit_hours: u32,
+}
+
+impl HoldingBreach {
+    pub(crate) fn deadline(start: DcInstant, hours: u32) -> Result<DcInstant, RegisterRefusal> {
+        i64::from(hours)
+            .checked_mul(crate::custody::MICROS_PER_HOUR)
+            .and_then(|duration| start.as_micros().checked_add(duration))
+            .map(DcInstant::from_micros)
+            .ok_or_else(|| RegisterRefusal::CustodyConservation {
+                cell: RegisterCellKind::Custody,
+                detail: "holding clock deadline outside representable time".to_owned(),
+            })
+    }
+
+    pub(crate) fn assess(
+        started_at: DcInstant,
+        at: DcInstant,
+        hours: u32,
+    ) -> Result<Option<Self>, RegisterRefusal> {
+        let limit_hours = hours.min(DEFAULT_HOLDING_CLOCK_LIMIT_HOURS);
+        let due_at = Self::deadline(started_at, limit_hours)?;
+        Ok((at > due_at).then_some(Self {
+            started_at,
+            due_at,
+            observed_at: at,
+            limit_hours,
+        }))
+    }
+
+    pub(crate) fn elapsed_hours(self) -> u64 {
+        self.observed_at.as_micros().abs_diff(self.started_at.as_micros())
+            .div_ceil(crate::custody::MICROS_PER_HOUR as u64)
+    }
+}
+
 /// Projected state of one physical remains unit (`CELL-CUST`).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ProjectedRemainsUnit {
@@ -1572,6 +1616,8 @@ pub struct ProjectedRemainsUnit {
     /// Effective time of the current physical custody state, in event time.
     /// Separate from a scan, the record time and any inherited holding clock.
     pub custody_since: DcInstant,
+    /// The first missed Sim deadline remains blocking even after cold recovery.
+    pub holding_breach: Option<HoldingBreach>,
     pub container_id: Option<u64>,
     pub destination_digest: Option<Digest32>,
     /// Current-container scan indicator for reads. Disposition also checks its time.
@@ -1586,6 +1632,53 @@ pub struct ProjectedRemainsUnit {
 }
 
 impl ProjectedRemainsUnit {
+    fn breach_at(&self, at: DcInstant, hours: u32) -> Result<Option<HoldingBreach>, RegisterRefusal> {
+        if let Some(breach) = self.holding_breach {
+            return Ok(Some(breach));
+        }
+        let started = match self.custody {
+            CustodyState::InCustody { ambient_since, .. }
+            | CustodyState::InTransfer { ambient_since, .. } => ambient_since,
+            CustodyState::CustodyUnknown { last_ambient_since, .. } => last_ambient_since,
+            _ => None,
+        };
+        let Some(started_at) = started else {
+            return Ok(None);
+        };
+        HoldingBreach::assess(started_at, at, hours)
+    }
+
+    fn require_timely(&self, at: DcInstant, hours: u32) -> Result<(), RegisterRefusal> {
+        if let Some(breach) = self.breach_at(at, hours)? {
+            return Err(RegisterRefusal::HoldingClockExceeded {
+                unit: self.unit,
+                elapsed_hours: breach.elapsed_hours(),
+                limit_hours: breach.limit_hours,
+                detail: format!(
+                    "missed Sim holding deadline at {} us, observed at {} us on {}",
+                    breach.due_at.as_micros(),
+                    breach.observed_at.as_micros(),
+                    self.unit,
+                ),
+            });
+        }
+        if hours > DEFAULT_HOLDING_CLOCK_LIMIT_HOURS {
+            return Err(RegisterRefusal::CustodyConservation {
+                cell: RegisterCellKind::Custody,
+                detail: "an event cannot extend the Sim intake holding limit".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Receive, loss and reconciliation describe what happened. Inspect
+    /// the old interval before replacing it with the attested physical state.
+    fn record_evidence(&mut self, custody: CustodyState, at: DcInstant) -> Result<(), RegisterRefusal> {
+        self.holding_breach = self.breach_at(at, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)?;
+        self.transition(custody, at);
+        Ok(())
+    }
+
     fn current_container_since(&self) -> DcInstant {
         self.container_changed_at.unwrap_or(self.origin_at)
     }
@@ -1618,7 +1711,7 @@ impl ProjectedRemainsUnit {
                 detail: format!("lineage step predates the current input {}", self.unit),
             });
         }
-        Ok(())
+        self.require_timely(at, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)
     }
 
     fn require_stage2_at(&self, at: DcInstant) -> Result<(), RegisterRefusal> {
@@ -2026,7 +2119,8 @@ impl WorldRegisterProjection {
         self.combine_cells(b"FDCARE-REG-STATE-DIGEST-V2\0", Self::cell_state_digest_v2)
     }
 
-    /// Bind the effective physical transition times without changing v1/v2 read digests.
+    /// Bind physical transition times and retained breaches. The optional
+    /// fixed-width suffix leaves all earlier breach-free summaries intact.
     #[must_use]
     pub fn cell_state_digest_v3(&self, cell: RegisterCellKind) -> Digest32 {
         let base = self.cell_state_digest_v2(cell);
@@ -2040,6 +2134,16 @@ impl WorldRegisterProjection {
         for (id, unit) in &self.units {
             h.update(&id.as_u64().to_le_bytes());
             h.update(&unit.custody_since.as_micros().to_le_bytes());
+        }
+        for (id, unit) in &self.units {
+            if let Some(breach) = unit.holding_breach {
+                h.update(b"FDCARE-REG-HOLDING-BREACH-V1\0");
+                h.update(&id.as_u64().to_le_bytes());
+                h.update(&breach.started_at.as_micros().to_le_bytes());
+                h.update(&breach.due_at.as_micros().to_le_bytes());
+                h.update(&breach.observed_at.as_micros().to_le_bytes());
+                h.update(&breach.limit_hours.to_le_bytes());
+            }
         }
         Digest32::from_bytes(h.finalize().0)
     }
@@ -2231,28 +2335,18 @@ impl WorldRegisterProjection {
         Ok(u)
     }
 
-    fn check_holding_clock(
-        unit_id: RemainsUnitId,
-        ambient_since: Option<DcInstant>,
+    /// Physical storage, separate from evidence of a qualifying temperature.
+    fn next_ambient(
+        previous: Option<DcInstant>,
+        refrigerated: bool,
         at: DcInstant,
-        limit_hours: u32,
-    ) -> Result<(), RegisterRefusal> {
-        if let Some(since) = ambient_since {
-            let delta_us = at.as_micros().saturating_sub(since.as_micros());
-            let limit_us = i64::from(limit_hours).saturating_mul(3_600_000_000);
-            if delta_us > limit_us {
-                let elapsed_hours = (delta_us as u64) / 3_600_000_000;
-                return Err(RegisterRefusal::HoldingClockExceeded {
-                    unit: unit_id,
-                    elapsed_hours,
-                    limit_hours,
-                    detail: format!(
-                        "unit {unit_id} unrefrigerated for {elapsed_hours}h (exceeds {limit_hours}h limit)"
-                    ),
-                });
-            }
+    ) -> Result<Option<DcInstant>, RegisterRefusal> {
+        if refrigerated {
+            return Ok(None);
         }
-        Ok(())
+        let start = previous.unwrap_or(at);
+        HoldingBreach::deadline(start, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)?;
+        Ok(Some(start))
     }
 
     /// A lineage operation cannot stand in for a bilateral handoff between sites,
@@ -2483,6 +2577,7 @@ impl WorldRegisterProjection {
                             origin_event: *event_id,
                             origin_at: *at,
                             custody_since: *at,
+                            holding_breach: None,
                             container_id: None,
                             destination_digest: Some(child.destination_digest),
                             // Identity verification binds the input unit and tag, not a new child.
@@ -2600,6 +2695,7 @@ impl WorldRegisterProjection {
                             origin_event: *event_id,
                             origin_at: *at,
                             custody_since: *at,
+                            holding_breach: None,
                             container_id: None,
                             destination_digest: inherited.or(out_spec.destination_digest),
                             stage2_verified: false,
@@ -2693,6 +2789,7 @@ impl WorldRegisterProjection {
                         origin_event: *event_id,
                         origin_at: *at,
                         custody_since: *at,
+                        holding_breach: None,
                         container_id: None,
                         destination_digest,
                         stage2_verified: false,
@@ -2798,6 +2895,7 @@ impl WorldRegisterProjection {
                     });
                 }
                 u.require_physical_at(*at)?;
+                u.require_timely(*at, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)?;
                 let u_mut = self.units.get_mut(unit).expect("checked");
                 u_mut.container_id = Some(*to_container);
                 u_mut.container_changed_at = Some(*at);
@@ -2871,6 +2969,7 @@ impl WorldRegisterProjection {
                         detail: format!("Give leg predates current custody or container on {unit}"),
                     });
                 }
+                u.require_timely(*at, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)?;
                 let u_mut = self.units.get_mut(unit).expect("checked");
                 u_mut.transition(CustodyState::InTransfer {
                     from_holder: from_holder.clone(),
@@ -2955,17 +3054,13 @@ impl WorldRegisterProjection {
                 let already_refrig_same_site =
                     prev_loc.refrigerated && prev_loc.site == to_location.site;
                 self.check_cooler_capacity_for_admission(*to_location, already_refrig_same_site)?;
-                let next_ambient = if to_location.refrigerated {
-                    None
-                } else {
-                    prev_ambient.or(Some(*at))
-                };
+                let next_ambient = Self::next_ambient(prev_ambient, to_location.refrigerated, *at)?;
                 let u_mut = self.units.get_mut(unit).expect("checked");
-                u_mut.transition(CustodyState::InCustody {
+                u_mut.record_evidence(CustodyState::InCustody {
                     holder: receiver_holder.clone(),
                     location: *to_location,
                     ambient_since: next_ambient,
-                }, *at);
+                }, *at)?;
                 Ok("custody_receive_leg_recorded")
             }
             CustodyEvent::MoveStorage {
@@ -3005,15 +3100,11 @@ impl WorldRegisterProjection {
                     });
                 }
                 u.require_physical_at(*at)?;
-                Self::check_holding_clock(*unit, cur_ambient, *at, *holding_limit_hours)?;
+                u.require_timely(*at, *holding_limit_hours)?;
                 let already_refrig_same_site =
                     cur_loc.refrigerated && cur_loc.site == to_location.site;
                 self.check_cooler_capacity_for_admission(*to_location, already_refrig_same_site)?;
-                let next_ambient = if to_location.refrigerated {
-                    None
-                } else {
-                    cur_ambient.or(Some(*at))
-                };
+                let next_ambient = Self::next_ambient(cur_ambient, to_location.refrigerated, *at)?;
                 let u_mut = self.units.get_mut(unit).expect("checked");
                 u_mut.transition(CustodyState::InCustody {
                     holder: holder.clone(),
@@ -3161,14 +3252,14 @@ impl WorldRegisterProjection {
                     };
                     if let Some((last_holder, last_location, last_leg, last_ambient_since)) = last_attested {
                         u.require_physical_at(*at)?;
-                        u.transition(CustodyState::CustodyUnknown {
+                        u.record_evidence(CustodyState::CustodyUnknown {
                             since: *at,
                             last_holder,
                             last_location,
                             last_leg,
                             investigation: *discrepancy_id,
                             last_ambient_since,
-                        }, *at);
+                        }, *at)?;
                     }
                 }
                 self.discrepancies.insert(
@@ -3250,17 +3341,16 @@ impl WorldRegisterProjection {
                             // Partial reconciliation cannot discharge a clock. A newly
                             // attested ambient location does start one, even while another
                             // custody gap remains unresolved.
-                            last_ambient_since: last_ambient_since
-                                .or((!loc.refrigerated).then_some(*at)),
+                            last_ambient_since: if loc.refrigerated {
+                                *last_ambient_since
+                            } else {
+                                Self::next_ambient(*last_ambient_since, false, *at)?
+                            },
                         },
                         None => CustodyState::InCustody {
                             holder,
                             location: loc,
-                            ambient_since: if loc.refrigerated {
-                                None
-                            } else {
-                                last_ambient_since.or(Some(*at))
-                            },
+                            ambient_since: Self::next_ambient(*last_ambient_since, loc.refrigerated, *at)?,
                         },
                     })
                 } else {
@@ -3273,7 +3363,7 @@ impl WorldRegisterProjection {
                 closed.closed_by_act = Some(*act_ref);
                 closed.closed_at = Some(*at);
                 if let Some(custody) = recovered_custody {
-                    self.units.get_mut(unit).expect("checked").transition(custody, *at);
+                    self.units.get_mut(unit).expect("checked").record_evidence(custody, *at)?;
                 }
                 Ok("custody_discrepancy_closed")
             }
@@ -3323,14 +3413,14 @@ impl WorldRegisterProjection {
                     },
                 );
                 let u_mut = self.units.get_mut(unit).expect("checked");
-                u_mut.transition(CustodyState::CustodyUnknown {
+                u_mut.record_evidence(CustodyState::CustodyUnknown {
                     since: *at,
                     last_holder: from_holder,
                     last_location: location,
                     last_leg: give_leg,
                     investigation: *discrepancy_id,
                     last_ambient_since,
-                }, *at);
+                }, *at)?;
                 Ok("custody_transfer_expired_to_unknown")
             }
             CustodyEvent::ReleaseToDisposition {
@@ -3343,8 +3433,8 @@ impl WorldRegisterProjection {
                 ..
             } => {
                 let u = self.ensure_unit_actionable_custody(*unit)?.clone();
-                let ambient_since = match &u.custody {
-                    CustodyState::InCustody { ambient_since, .. } => *ambient_since,
+                match &u.custody {
+                    CustodyState::InCustody { .. } => {}
                     CustodyState::InTransfer { .. } => {
                         return Err(RegisterRefusal::UnilateralCustodyLeg {
                             unit: *unit,
@@ -3372,8 +3462,8 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                Self::check_holding_clock(*unit, ambient_since, *at, *holding_limit_hours)?;
                 u.require_physical_at(*at)?;
+                u.require_timely(*at, *holding_limit_hours)?;
                 self.units.get_mut(unit).expect("checked").transition(CustodyState::Released {
                     to_role: to_role.clone(),
                     destination_digest: *destination_digest,
@@ -3389,8 +3479,8 @@ impl WorldRegisterProjection {
                 ..
             } => {
                 let u = self.ensure_unit_actionable_custody(*unit)?.clone();
-                let ambient_since = match &u.custody {
-                    CustodyState::InCustody { ambient_since, .. } => *ambient_since,
+                match &u.custody {
+                    CustodyState::InCustody { .. } => {}
                     CustodyState::InTransfer { .. } => {
                         return Err(RegisterRefusal::UnilateralCustodyLeg {
                             unit: *unit,
@@ -3406,8 +3496,8 @@ impl WorldRegisterProjection {
                 }
                 self.check_irreversible_holds(&u, *at)?;
                 u.require_stage2_at(*at)?;
-                Self::check_holding_clock(*unit, ambient_since, *at, *holding_limit_hours)?;
                 u.require_physical_at(*at)?;
+                u.require_timely(*at, *holding_limit_hours)?;
                 self.units.get_mut(unit).expect("checked")
                     .transition(CustodyState::Interred { space: *space }, *at);
                 Ok("custody_unit_interred")
@@ -3497,7 +3587,7 @@ impl WorldRegisterProjection {
             });
         }
         self.check_cooler_capacity_for_admission(location, false)?;
-        let ambient_since = if location.refrigerated { None } else { Some(at) };
+        let ambient_since = Self::next_ambient(None, location.refrigerated, at)?;
         self.units.insert(
             unit,
             ProjectedRemainsUnit {
@@ -3509,6 +3599,7 @@ impl WorldRegisterProjection {
                 origin_event: event_id,
                 origin_at: at,
                 custody_since: at,
+                holding_breach: None,
                 container_id: None,
                 destination_digest,
                 stage2_verified: false,
