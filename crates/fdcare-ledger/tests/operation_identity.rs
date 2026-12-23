@@ -757,6 +757,52 @@ fn a_signed_decision_cannot_substitute_a_read_version_or_a_fictitious_empty_cut(
 }
 
 #[test]
+fn authentic_reads_must_describe_one_dependency_closed_cut() {
+    let mut store = InMemoryFaultStore::default();
+    let initial = request(&mut store, "first");
+    let first = submit(&mut store, initial.clone()).unwrap();
+    let old = post_evidence(&mut store, CellId::Market, vec![], 0);
+    let required = post_evidence(&mut store, CellId::Market, vec![], 1);
+    post_evidence(&mut store, CellId::Claim, vec![(CellId::Market, 1)], 0);
+    post_evidence(&mut store, CellId::Site, vec![(CellId::Claim, 0)], 0);
+    // Neither the head itself nor the new decision names the intermediate claim.
+    post_evidence(&mut store, CellId::Site, vec![], 1);
+    let mut req = request(&mut store, "pending");
+    req.reads.push((CellId::Market, 1, required.digest));
+    let mut reference = store.clone();
+    let valid = submit(&mut reference, req.clone()).unwrap();
+    let bytes = read_cas_verified(&reference, SIM, JOURNAL, valid.opj_record.record.body).unwrap();
+    let plan = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+    // Advancing the independent market must neither rescue the wrong cut nor
+    // invalidate the earlier, correct one.
+    post_evidence(&mut store, CellId::Market, vec![], 2);
+    for (pos, digest) in [(0, old.digest), (SEQ_EMPTY_CELL, GENESIS_PREV)] {
+        for refused in [false, true] {
+            let mut retained = store.clone();
+            let mut invalid = plan.clone();
+            *invalid.entry.reads.last_mut().unwrap() = (CellId::Market, pos, digest);
+            invalid.entry.reads.reverse();
+            if refused {
+                invalid.entry.decision = fdcare_ledger::ledger::CommitDecision::Refused(191);
+                invalid.write_specs.clear();
+            }
+            append_retained_decision(&mut retained, &invalid, req.recorded.clone());
+            assert_inconsistent_history(&mut retained, &initial, 1);
+        }
+    }
+    append_retained_decision(&mut store, &plan, req.recorded.clone());
+    for count in [req.writes.len(), 0] {
+        store.simulate_restart();
+        let recovered = sequencer()
+            .recover_and_republish(&mut store, &mut NoopTraceSink)
+            .unwrap();
+        assert_eq!(recovered.republished_writes, count);
+        assert_eq!(submit(&mut store, req.clone()).unwrap(), valid);
+        assert_eq!(submit(&mut store, initial.clone()).unwrap(), first);
+    }
+}
+
+#[test]
 fn a_real_older_version_cannot_undo_an_earlier_decision_or_publication() {
     let mut store = InMemoryFaultStore::default();
     let old_site = post_evidence(&mut store, CellId::Site, vec![], 0);

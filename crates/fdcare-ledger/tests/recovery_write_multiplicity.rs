@@ -186,7 +186,7 @@ impl Scenario {
         let mut writer = LedgerWriter::open(
             &mut self.store,
             WorldKind::Sim,
-            CellId::Custody,
+            cell_id_for_register(payload.cell_kind()),
             1,
             &mut NoopTraceSink,
         )
@@ -442,13 +442,29 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
     let mut denied = wrong_digest.clone();
     denied.entry.decision = CommitDecision::Refused(191);
     denied.write_specs.clear();
-    for (body_bytes, published) in [
-        (bytes[..6].to_vec(), true),
-        (wrong_digest.to_canonical_bytes().unwrap(), true),
-        (stale.to_canonical_bytes().unwrap(), true),
-        (denied.to_canonical_bytes().unwrap(), false),
+
+    // Both head digests are genuine. The new observation, however, already
+    // depends on a case update that the older case head cannot include.
+    let mut advanced = baseline.clone();
+    advanced.append_publication(&status(), RecordKind::ClaimCommit, recorded(2), vec![]);
+    advanced.append_publication(
+        &observation(2),
+        RecordKind::ClaimCommit,
+        recorded(2),
+        vec![(CellId::Case, 1)],
+    );
+    let (pos, digest) = advanced.anchor().hwm(CellId::Custody).unwrap();
+    let mut mixed = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+    *mixed.entry.reads.iter_mut().find(|r| r.0 == CellId::Custody).unwrap() =
+        (CellId::Custody, pos, digest);
+    for (body_bytes, published, source) in [
+        (bytes[..6].to_vec(), true, &baseline),
+        (wrong_digest.to_canonical_bytes().unwrap(), true, &baseline),
+        (stale.to_canonical_bytes().unwrap(), true, &baseline),
+        (denied.to_canonical_bytes().unwrap(), false, &baseline),
+        (mixed.to_canonical_bytes().unwrap(), true, &advanced),
     ] {
-        let mut scenario = baseline.clone();
+        let mut scenario = source.clone();
         let mut writer = LedgerWriter::open(
             &mut scenario.store,
             WorldKind::Sim,
@@ -520,6 +536,11 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
     assert_eq!(
         valid.replay().units[&RemainsUnitId::mint(1)].observation_count,
         1
+    );
+    advanced.commit("scan", &[observation(1)], 2);
+    assert_eq!(
+        advanced.replay().units[&RemainsUnitId::mint(1)].observation_count,
+        2
     );
 }
 
