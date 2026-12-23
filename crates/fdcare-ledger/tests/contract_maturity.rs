@@ -17,8 +17,8 @@ use fdcare_ledger::registers::{
     metadata_for_register_payload,
 };
 use fdcare_world::registers::{
-    CaseChannel, CaseEvent, ContractEvent, ContractStatusTag, ProviderCaseId, RegisterPayload,
-    SimMaturityEvidence, WorldRegisterProjection,
+    CaseChannel, CaseEpisodeStatus, CaseEvent, ContractEvent, ContractStatusTag, ProviderCaseId,
+    RegisterPayload, SimMaturityEvidence, WorldRegisterProjection,
 };
 
 fn engine(world: WorldKind) -> RegisterLedgerEngine {
@@ -199,6 +199,74 @@ fn atomic_case_and_contract_match_or_reject_without_consuming_payment() {
     assert_eq!((conflicting.code(), conflicting.exit_code()), (176, 3));
     assert_eq!(anchor(&mut store), after);
     assert_eq!(read(&mut store, &after), observed);
+}
+
+#[test]
+fn disputed_intervals_survive_atomic_retry_and_later_registration() {
+    use CaseEpisodeStatus::{Disputed, Open};
+    let mut store = initial();
+    let before = anchor(&mut store);
+    let proof = proof();
+    let status = |status, t| {
+        RegisterPayload::Case(CaseEvent::UpdateStatus {
+            provider_case: proof.provider_case,
+            status,
+            recorded_at: DcInstant::from_micros(t),
+        })
+    };
+    let events = |start, end| {
+        let mut events = batch(proof.occurrence);
+        events.extend([status(Disputed, start), status(Open, end)]);
+        events
+    };
+    let bounded = || RecordTime::new(44, "bounded", 2).unwrap();
+    for (start, end, code) in [
+        (19, 25, 120),
+        (25, 24, 120),
+        (29, 31, 179),
+        (39, 41, 179),
+        (41, 43, 120),
+    ] {
+        let err = commit(&mut store, "match", &events(start, end), bounded()).unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), (code, 3));
+        assert_eq!(anchor(&mut store), before);
+    }
+    let good = events(41, 42);
+    let receipt = commit(&mut store, "match", &good, bounded()).unwrap();
+    let after = anchor(&mut store);
+    let matched = read(&mut store, &after);
+    assert_eq!(matched.cases[&proof.provider_case].status, Open);
+    assert_eq!(matched.contracts[&proof.contract].payments_minor_total, 500);
+    let settle = |t| {
+        [RegisterPayload::Contract(ContractEvent::UpdateStatus {
+            contract: proof.contract,
+            status: ContractStatusTag::Fulfilled,
+            act_ref: proof.act_ref,
+            at: DcInstant::from_micros(t),
+        })]
+    };
+    let err = commit(&mut store, "settle", &settle(41), recorded(50)).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), (179, 3));
+    assert_eq!(anchor(&mut store), after);
+    let paid = commit(&mut store, "settle", &settle(42), recorded(50)).unwrap();
+    let final_point = anchor(&mut store);
+    for _ in 0..2 {
+        assert_eq!(
+            commit(&mut store, "match", &good, bounded()).unwrap(),
+            receipt
+        );
+        assert_eq!(
+            commit(&mut store, "settle", &settle(42), recorded(50)).unwrap(),
+            paid
+        );
+    }
+    assert_eq!(read(&mut store, &after), matched);
+    assert_eq!(anchor(&mut store), final_point);
+    let final_state = read(&mut store, &final_point);
+    let c = &final_state.contracts[&proof.contract];
+    assert_eq!(c.status, ContractStatusTag::Fulfilled);
+    assert_eq!(c.payments_minor_total, 500);
+    assert_eq!(c.payment_ids.len(), 1);
 }
 
 #[test]

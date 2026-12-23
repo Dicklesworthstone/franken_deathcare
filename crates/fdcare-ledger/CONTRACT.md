@@ -121,6 +121,8 @@
       publication, including a crash before the first write, cannot appear as a complete operation.
       Replay checks the journal frame, decision order and every register read digest
       available in the cut. An unreadable plan refuses 235 at its journal sequence.
+      Historical reuse of a custody leg refuses 126 at the offending register
+      sequence and body digest. Earlier valid prefixes remain readable.
     - Paired interment also requires a right effective at the physical instant and
       its exact unit and stage-2 tag in the occupied slot. A late registration
       cannot supply missing legal time. Cold replay reports the source cell,
@@ -138,7 +140,10 @@
       The observation, match and fulfilment require a committed operation in Sim and effective
       times no later than the earliest possible ledger registration. `FiveRegisterReplayKernel::for_world`
       binds replay to the store world. An unbound kernel refuses synthetic maturity authority (179).
-      The evidence retains protected contract metadata for the beneficiary, case and decedent.
+      A case status must also be available by the earliest possible registration (120).
+      Replay reconstructs disputes from the ordered case records before applying the contract
+      writes in each operation. The evidence retains protected contract metadata for the
+      beneficiary, case and decedent.
       Existing operation-journal recovery republishes the matching pair without creating a second occupancy.
   - `fdcare-ledger::replay`:
     - Deterministic replay engine: `ReplayKernel`, `KernelStepDigest`, `ReplayResult`, `replay_at_anchor`,

@@ -5,8 +5,8 @@
 #![forbid(unsafe_code)]
 
 use fdcare_core::ids::{
-    CaseId, Digest32, OperatorId, RemainsUnitId, ResourceId, RoleId, SiteId, TagDigest,
-    TenantDecedentKey, TenantId, WorldKind,
+    CaseId, CustodyLegId, Digest32, OccurrenceId, OperatorId, RemainsUnitId, ResourceId, RoleId,
+    SiteId, TagDigest, TenantDecedentKey, TenantId, WorldKind,
 };
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::cas::{MetadataContract, read_cas_verified};
@@ -515,6 +515,91 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
         valid.replay().units[&RemainsUnitId::mint(1)].observation_count,
         1
     );
+}
+
+#[test]
+fn historical_same_leg_transfer_identifies_the_receipt_and_preserves_the_prefix() {
+    let unit = RemainsUnitId::mint(1);
+    let occurrence = OccurrenceId::mint(6);
+    let receiver = RoleId::mint("receiver").unwrap();
+    let give = RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(60),
+        occurrence,
+        unit,
+        from_holder: RoleId::mint("director").unwrap(),
+        to_holder: receiver.clone(),
+        tag: tag(),
+        from_location: location(),
+        countersign_by: time(3),
+        at: time(1),
+    });
+    for id in [60, 61] {
+        let receive = RegisterPayload::Custody(CustodyEvent::RecordReceiveLeg {
+            leg_id: CustodyLegId::mint(id),
+            occurrence,
+            unit,
+            receiver_holder: receiver.clone(),
+            tag: tag(),
+            to_location: location(),
+            at: time(2),
+        });
+        let mut scenario = Scenario::ready();
+        let initial = scenario.anchor();
+        let before = scenario.replay();
+        // Retain a pre-guard history through the real sequencer and cell writers.
+        let mut sequencer = CommitSequencer::new(WorldKind::Sim, tenant(), 1);
+        let request = raw_request(
+            &sequencer,
+            &mut scenario.store,
+            "handoff",
+            &[give.clone(), receive],
+            &[],
+        );
+        let receipt = sequencer
+            .submit(
+                &mut scenario.store,
+                request,
+                |_, _| Ok(()),
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+        let received = &receipt.published_records[1].record;
+        assert_eq!(received.seq, 2);
+        let anchor = scenario.anchor();
+        let segments = scenario.segments();
+        scenario.store.simulate_restart();
+        scenario.store.clear_op_log();
+        let reader = engine();
+        reader
+            .verify_all_cells(&mut scenario.store, &mut NoopTraceSink)
+            .unwrap();
+        let replay =
+            reader.verify_bit_identical_replay(&mut scenario.store, &anchor, &mut NoopTraceSink);
+        if id == 60 {
+            let error = replay.unwrap_err();
+            assert_eq!((error.code(), error.exit_code()), (126, 3));
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("CELL-CUST#2 body={}", received.body))
+            );
+        } else {
+            let view = replay.unwrap().1.state;
+            assert_eq!(view.custody_legs.len(), 2);
+            assert!(view.custody_legs.contains_key(&CustodyLegId::mint(61)));
+        }
+        assert_eq!(
+            reader
+                .replay_at_anchor(&mut scenario.store, &initial, &mut NoopTraceSink)
+                .unwrap()
+                .1
+                .state,
+            before
+        );
+        assert!(scenario.store.op_log().is_empty());
+        assert_eq!(scenario.segments(), segments);
+        assert_eq!(scenario.anchor(), anchor);
+    }
 }
 
 #[test]

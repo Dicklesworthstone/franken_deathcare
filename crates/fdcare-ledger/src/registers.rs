@@ -524,16 +524,24 @@ fn maturity_boundary(payload: &RegisterPayload) -> Option<(ContractId, i64)> {
 
 // The domain layer checks the effective chronology. Only the ledger knows
 // the world and the recording clock. Apply the same limit to sealed history.
-fn check_maturity_record(
+fn check_case_and_maturity_record(
     world: Option<WorldKind>,
     payload: &RegisterPayload,
     recorded: &RecordTime,
 ) -> Result<(), RegisterRefusal> {
+    // Evidence must be available even at the earliest possible recording time.
+    let lower = i128::from(recorded.instant_us) - i128::from(recorded.evidence.offset_bound_us);
+    if let RegisterPayload::Case(CaseEvent::UpdateStatus { recorded_at, .. }) = payload
+        && lower < i128::from(recorded_at.as_micros())
+    {
+        return Err(RegisterRefusal::CustodyConservation {
+            cell: RegisterCellKind::Case,
+            detail: "case status is unavailable at ledger registration".into(),
+        });
+    }
     let Some((contract, effective)) = maturity_boundary(payload) else {
         return Ok(());
     };
-    // Evidence must be available even at the earliest possible recording time.
-    let lower = i128::from(recorded.instant_us) - i128::from(recorded.evidence.offset_bound_us);
     if world != Some(WorldKind::Sim) || lower < i128::from(effective) {
         return Err(RegisterRefusal::MaturityMatchUnattested {
             contract,
@@ -850,7 +858,7 @@ impl FiveRegisterReplayKernel {
         let mut sink = NoopRegisterTraceSink;
         for operation in ordered.chunk_by(|a, b| a.opj_seq == b.opj_seq) {
             for entry in operation {
-                check_maturity_record(self.world, &entry.payload, &entry.record.recorded)?;
+                check_case_and_maturity_record(self.world, &entry.payload, &entry.record.recorded)?;
                 proj.apply_payload(&entry.payload, &mut sink)
                     .map_err(|mut err| {
                         // Reporting the authenticated location allows a historical violation
@@ -858,6 +866,7 @@ impl FiveRegisterReplayKernel {
                         if let RegisterRefusal::SpaceNotSaleable { detail, .. }
                         | RegisterRefusal::RightDoubleIssue { detail, .. }
                         | RegisterRefusal::InterOverCapacity { detail, .. }
+                        | RegisterRefusal::UnilateralCustodyLeg { detail, .. }
                         | RegisterRefusal::TrustDepositShort { detail, .. } = &mut err
                         {
                             detail.push_str(&format!(
@@ -1228,7 +1237,7 @@ impl RegisterLedgerEngine {
                 let mut candidate = view.state;
                 for (&idx, write) in sorted_indices.iter().zip(&req.writes) {
                     let payload = &payloads[idx];
-                    check_maturity_record(Some(self.world), payload, &write.recorded)?;
+                    check_case_and_maturity_record(Some(self.world), payload, &write.recorded)?;
                     candidate.apply_canonical_bytes(
                         payload.cell_kind(),
                         &write.body_bytes,
