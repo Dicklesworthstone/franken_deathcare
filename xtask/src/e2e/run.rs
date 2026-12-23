@@ -393,6 +393,7 @@ pub fn run_script(
                             | "wp03-m0"
                             | "wp05-m0"
                             | "wp06-m0"
+                            | "wp07-fixture"
                             | "wp11-m0"
                             | "wp13-m0"
                             | "wp37-m0"
@@ -1784,7 +1785,7 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
-        "atlas-fixture" | "demand-fixture" | "cli-reads-fixture" | "linked-reads-fixture"
+        "atlas-fixture" | "demand-fixture" | "wp07-fixture" | "cli-reads-fixture" | "linked-reads-fixture"
         | "reads-access-fixture" | "reads-atlas-fixture" | "wp09-fixture" | "public-fixture" => {
             let run = match args[0].as_str() {
                 "atlas-fixture" => crate::atlas::execute_in_sandbox,
@@ -1792,6 +1793,7 @@ fn run_xtask_inproc_fallback(
                 "linked-reads-fixture" => crate::linked_reads::execute_in_sandbox,
                 "reads-access-fixture" => crate::reads_access::execute_in_sandbox,
                 "reads-atlas-fixture" => crate::reads_atlas::execute_in_sandbox,
+                "wp07-fixture" => crate::wp07::execute_in_sandbox,
                 "wp09-fixture" => crate::wp09::execute_in_sandbox,
                 "public-fixture" => crate::sci::public::execute_in_sandbox,
                 _ => crate::cli_reads::execute_in_sandbox,

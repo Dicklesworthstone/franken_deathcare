@@ -91,7 +91,7 @@ fn default_null_contract() -> NullContract {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn make_sim_forecast(
+pub(crate) fn make_sim_forecast(
     question: &str,
     slot: &str,
     author_kind: PrincipalKind,

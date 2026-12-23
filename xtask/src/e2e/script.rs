@@ -7344,6 +7344,7 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::reads_access::e2e_script(),
         crate::reads_access::data_verbs_script(),
         crate::reads_atlas::e2e_script(),
+        crate::wp07::e2e_script(),
         crate::wp09::e2e_script(),
         crate::trust_base::script(),
         crate::verb_behavior::e2e_script(),

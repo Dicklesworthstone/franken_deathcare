@@ -451,7 +451,7 @@ fn run_git_isolated(cwd: &Path, args: &[&str]) -> Result<String, String> {
 
 /// RAII cleanup guard for tiny local bare/working git fixtures so nested `.git`
 /// directories are never left inside the repository checkout (which would block `rch` sync).
-struct AnchorScratchGuard(PathBuf);
+pub(crate) struct AnchorScratchGuard(pub(crate) PathBuf);
 
 impl Drop for AnchorScratchGuard {
     fn drop(&mut self) {

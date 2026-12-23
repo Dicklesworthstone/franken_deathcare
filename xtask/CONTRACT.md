@@ -398,6 +398,16 @@
     `e2e:data-verbs` (BD-059) puts the firewall, atlas and demand fixtures in one sandbox. Its phase `matrix-cells`
     holds the 32 label checks `data rights show` prints for a core and for the layer beside it to the labels written
     in `registries/lane_sink_matrix.toml`; `neg-unconfirmed-terms` refuses `260`.
+  - `wp07` (`xtask/src/wp07.rs`, bead 1.85, `wp07-fixture`, `e2e:wp-07-m0`): the forecast ledger as one, over the
+    store `forecast-register-fixture` seeds. Its files are followed frame by frame without the ledger's reader. A
+    copy in memory takes everything that would change them: the next registration torn at every byte and
+    interrupted at every durable step of its two writes, a write through the operation journal, and at one closed
+    cut a retry, a witness at the very cutoff, a swapped lane and an anchor without its tape. The witness is the
+    local stand-in's receipt for the registration in those files, and the loss `fdcare` prints is worked out again
+    from the stored distribution. Twenty-two refusals come from the libraries, each with the number of records left
+    behind it, and nine through `fdcare`. After the last registration the files still begin with their first bytes.
+    The questions, outcomes and operator are made up, and the stand-in is no independent witness: `/at_a_gate`
+    stays `239`.
   - `wp09` (`xtask/src/wp09.rs`, bead 1.87, `wp09-fixture`, `e2e:wp-09-m0`): the atlas skeleton, its census and the
     demand importer in one sandbox, seven synthetic sites whose places meet the synthetic releases in every way they
     can. The steps of BD-043, BD-044 and BD-045 file what the next one reads; the phases of this module then ask for

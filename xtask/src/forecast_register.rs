@@ -30,7 +30,7 @@ const DIR: &str = "forecast-register";
 const WORLD: &str = "sim:W-fcst-e2e";
 const TENANT: &str = "operator-fcst";
 /// Fresh clock (`T0 + 40_000s`, well inside 45-day max age).
-const FRESH_EPOCH: Option<&str> = Some("8640000");
+pub(crate) const FRESH_EPOCH: Option<&str> = Some("8640000");
 /// Stale clock (`T0 + 10_000_000s` ≈ 115.7 days, past 45-day max age).
 const STALE_EPOCH: Option<&str> = Some("18600000");
 
@@ -68,7 +68,7 @@ fn load_fixtures(dir: &Path) -> Result<Fixtures, String> {
     })
 }
 
-fn invoke_fdcare(
+pub(crate) fn invoke_fdcare(
     root: &Path,
     fdcare_bin: &Path,
     argv: &[&str],
