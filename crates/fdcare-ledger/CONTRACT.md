@@ -104,7 +104,11 @@
       The journal lease covers these checks before any tail cleanup. An
       inconsistent history preserves even uncommitted bytes. Recovery verifies
       the entire missing suffix before discarding tails, then rechecks each
-      target head under its own lease. An intervening change refuses 231.
+      target head under its own lease. Submission and recovery retain the
+      verified sequence and digest until each actual append, advancing the
+      expected head only with their own committed occurrence. A direct writer
+      finishing an occurrence during this interval causes refusal 231. Recovery
+      then counts the matching publication once and resumes the remaining suffix.
     - High-water witness & recovery quarantine (`ADR-LEDGER-08`, `INV-LEDGER-8`): `WitnessedState`
       (`SpentAuthority | CampaignAlpha | HumanActNonce | EffectDedup | ErasureTombstone`), `HighWaterWitness`,
       `RestoreReconciliation` (bound strictly to Appendix J row 41 `RestoreReconciled` + enrolled `HumanRoleKey`),

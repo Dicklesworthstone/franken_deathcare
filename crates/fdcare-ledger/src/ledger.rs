@@ -5633,6 +5633,7 @@ impl PlannedWriteMeta {
 
 // Epoch and contiguous verified records, scoped to one preflight or receipt.
 type PublicationPrefixes = BTreeMap<CellId, (u64, Vec<(LedgerRecord, Digest32)>)>;
+type PublicationHeads = BTreeMap<CellId, (u64, Digest32)>;
 
 /// Lower bounds established by earlier observations and publications, in
 /// decision order. Direct writers can advance a head between decisions, so
@@ -5749,6 +5750,7 @@ struct VerifiedOperations {
     committed_plans: BTreeMap<u64, PlannedOpEnvelope>,
     published: BTreeMap<(u64, CellId), Vec<LedgerRecord>>,
     touched_cells: BTreeSet<CellId>,
+    verified_heads: PublicationHeads,
     incomplete: Option<(u64, Vec<PlannedWriteMeta>)>,
 }
 
@@ -6187,7 +6189,7 @@ impl CommitSequencer {
         submitted: Option<&[PlannedCellWrite]>,
         cover: impl IntoIterator<Item = CellId>,
         sink: &mut dyn TraceSink,
-    ) -> Result<(), LedgerRefusal> {
+    ) -> Result<PublicationHeads, LedgerRefusal> {
         let mut targets = BTreeMap::new();
         for spec in specs {
             if spec.extra_deps.len() == MAX_DEPS_PER_RECORD
@@ -6314,7 +6316,7 @@ impl CommitSequencer {
                 );
             }
         }
-        Ok(())
+        Ok(prior)
     }
 
     fn publish_new<S: Store>(
@@ -6395,7 +6397,7 @@ impl CommitSequencer {
             });
         }
 
-        self.check_publications(
+        let mut heads = self.check_publications(
             store,
             opj_seq,
             &write_specs,
@@ -6420,8 +6422,8 @@ impl CommitSequencer {
             decision: CommitDecision::Committed,
         };
         let envelope = PlannedOpEnvelope {
-            entry: journal_entry.clone(),
-            write_specs: write_specs.clone(),
+            entry: journal_entry,
+            write_specs,
         };
         let env_bytes = envelope.to_canonical_bytes()?;
         let opj_record = opj_writer.append(
@@ -6439,9 +6441,14 @@ impl CommitSequencer {
         )?;
 
         // Publish journal-committed writes to every target cell (citing CELL-OPJ seq).
-        let mut published_records = Vec::with_capacity(write_specs.len());
+        let mut published_records = Vec::with_capacity(envelope.write_specs.len());
 
-        for (idx, (w, spec)) in req.writes.iter().zip(write_specs.iter()).enumerate() {
+        for (idx, (w, spec)) in req
+            .writes
+            .into_iter()
+            .zip(&envelope.write_specs)
+            .enumerate()
+        {
             if let Some(limit) = max_cell_publishes_before_crash
                 && idx >= limit
             {
@@ -6449,16 +6456,16 @@ impl CommitSequencer {
                     op: "sequencer_publish_cell",
                     detail: format!(
                         "simulated crash after {idx}/{} cell publication(s) post-CELL-OPJ seq {opj_seq}",
-                        write_specs.len()
+                        envelope.write_specs.len()
                     ),
                 });
             }
             let committed =
-                self.publish_occurrence(store, opj_seq, spec, w.body_bytes.clone(), sink)?;
+                self.publish_occurrence(store, opj_seq, spec, w.body_bytes, &mut heads, sink)?;
             published_records.push(committed);
         }
 
-        self.receipt(store, journal_entry, opj_record, published_records, sink)
+        self.receipt(store, envelope.entry, opj_record, published_records, sink)
     }
 
     fn receipt<S: Store>(
@@ -6493,7 +6500,7 @@ impl CommitSequencer {
     fn close_publication_cut<S: Store>(
         &self,
         store: &mut S,
-        heads: &BTreeMap<CellId, (u64, Digest32)>,
+        heads: &PublicationHeads,
         sink: &mut dyn TraceSink,
     ) -> Result<Anchor, LedgerRefusal> {
         self.verify_publication_cut(store, heads, [], &mut PublicationPrefixes::new(), sink)
@@ -6502,7 +6509,7 @@ impl CommitSequencer {
     fn verify_publication_cut<S: Store>(
         &self,
         store: &mut S,
-        heads: &BTreeMap<CellId, (u64, Digest32)>,
+        heads: &PublicationHeads,
         external: impl IntoIterator<Item = (CellId, u64)>,
         prefixes: &mut PublicationPrefixes,
         sink: &mut dyn TraceSink,
@@ -6573,22 +6580,47 @@ impl CommitSequencer {
         ))
     }
 
+    // A journal lease serializes sequencers, but not a direct cell writer.
+    // Check the preflight position under the actual target lease, before
+    // recovery can discard a tail or an append can duplicate an occurrence.
+    fn check_target_head<S: Store>(
+        &self,
+        store: &mut S,
+        cell: CellId,
+        heads: &PublicationHeads,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(), LedgerRefusal> {
+        guard_action_authority(store, self.world, cell, sink)?;
+        let current = store.read_committed_head(self.world, cell)?;
+        if current.map(|head| (head.seq, head.digest)) != heads.get(&cell).copied() {
+            return Err(LedgerRefusal::StaleBasis {
+                cell,
+                detail: "target changed after publication preflight".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     fn publish_occurrence<S: Store>(
         &self,
         store: &mut S,
         seq: u64,
         spec: &PlannedWriteMeta,
         body_bytes: Vec<u8>,
+        heads: &mut PublicationHeads,
         sink: &mut dyn TraceSink,
     ) -> Result<CommittedRecord, LedgerRefusal> {
         let epoch = self.resolve_cell_epoch(store, spec.cell)?;
-        LedgerWriter::with_writer(
+        let next = heads
+            .get(&spec.cell)
+            .map_or(0, |(seq, _)| seq.saturating_add(1));
+        let committed = LedgerWriter::with_writer(
             store,
             self.world,
             spec.cell,
             epoch,
             sink,
-            |_, _| Ok(()),
+            |store, sink| self.check_target_head(store, spec.cell, heads, sink),
             |writer, store, sink, ()| {
                 writer.append(
                     store,
@@ -6599,12 +6631,14 @@ impl CommitSequencer {
                         deps: spec.publication_deps(seq),
                         recorded: spec.recorded.clone(),
                         metadata: spec.metadata.clone(),
-                        expected_seq: None,
+                        expected_seq: Some(next),
                     },
                     sink,
                 )
             },
-        )
+        )?;
+        heads.insert(spec.cell, (committed.record.seq, committed.digest));
+        Ok(committed)
     }
 
     /// Recover after a crash between sequencer decision (`CELL-OPJ` commit) and target cell
@@ -6640,7 +6674,7 @@ impl CommitSequencer {
         plans: &BTreeMap<u64, PlannedOpEnvelope>,
         prefixes: &mut PublicationPrefixes,
         sink: &mut dyn TraceSink,
-    ) -> Result<(), LedgerRefusal> {
+    ) -> Result<PublicationHeads, LedgerRefusal> {
         // Previously published records also establish lower bounds. Include
         // their transitive sources even when no read explicitly names them.
         let heads = prefixes
@@ -6655,7 +6689,7 @@ impl CommitSequencer {
             (cell != CellId::OperationJournal && seq != SEQ_EMPTY_CELL).then_some((cell, seq))
         });
         self.verify_publication_cut(store, &heads, required, prefixes, sink)?;
-        Ok(())
+        Ok(heads)
     }
 
     // Submission and recovery use the very same verified decision index, ordered
@@ -6795,7 +6829,7 @@ impl CommitSequencer {
             verified.insert(cell, (target_epoch, records));
         }
 
-        self.verify_decision_prefixes(store, &plans, &mut verified, sink)?;
+        let verified_heads = self.verify_decision_prefixes(store, &plans, &mut verified, sink)?;
         let mut incomplete = None;
         let mut order = DecisionOrder::default();
         // Publication identity is a planned occurrence, not a body digest. Two
@@ -6866,6 +6900,7 @@ impl CommitSequencer {
             committed_plans: plans,
             published,
             touched_cells,
+            verified_heads,
             incomplete,
         };
         if recovering {
@@ -6898,25 +6933,20 @@ impl CommitSequencer {
             if cell == CellId::OperationJournal {
                 continue;
             }
-            let (epoch, records) = &verified[&cell];
-            let expected = records.last().map(|(r, digest)| (r.seq, *digest));
+            let (epoch, _) = verified
+                .get(&cell)
+                .ok_or_else(|| LedgerRefusal::DigestMismatch {
+                    cell,
+                    detail: "missing verified recovery target".to_owned(),
+                    quarantined: false,
+                })?;
             LedgerWriter::with_writer(
                 store,
                 self.world,
                 cell,
                 *epoch,
                 sink,
-                |store, sink| {
-                    guard_action_authority(store, self.world, cell, sink)?;
-                    let current = store.read_committed_head(self.world, cell)?;
-                    if current.map(|head| (head.seq, head.digest)) != expected {
-                        return Err(LedgerRefusal::StaleBasis {
-                            cell,
-                            detail: "target changed during recovery validation".to_owned(),
-                        });
-                    }
-                    Ok(())
-                },
+                |store, sink| self.check_target_head(store, cell, &history.verified_heads, sink),
                 |_, _, _, ()| Ok::<_, LedgerRefusal>(()),
             )?;
         }
@@ -6933,6 +6963,7 @@ impl CommitSequencer {
             committed_plans,
             published,
             touched_cells,
+            mut verified_heads,
             incomplete,
             ..
         } = history;
@@ -6943,23 +6974,22 @@ impl CommitSequencer {
                 // Republish idempotently from durable CAS body.
                 let body_bytes =
                     crate::cas::read_cas_verified(store, self.world, spec.cell, spec.body_digest)?;
-                self.publish_occurrence(store, seq, spec, body_bytes, sink)?;
+                self.publish_occurrence(store, seq, spec, body_bytes, &mut verified_heads, sink)?;
                 republished_writes += 1;
             }
         }
 
-        let mut heads = BTreeMap::new();
         for cell in touched_cells {
-            let head = store
-                .read_committed_head(self.world, cell)?
-                .ok_or_else(|| LedgerRefusal::DigestMismatch {
+            if !verified_heads.contains_key(&cell) {
+                return Err(LedgerRefusal::DigestMismatch {
                     cell,
                     detail: "missing cell after operation recovery".to_owned(),
                     quarantined: false,
-                })?;
-            heads.insert(cell, (head.seq, head.digest));
+                });
+            }
+            self.check_target_head(store, cell, &verified_heads, sink)?;
         }
-        let closed_anchor = self.close_publication_cut(store, &heads, sink)?;
+        let closed_anchor = self.close_publication_cut(store, &verified_heads, sink)?;
 
         Ok(OpjRecoveryReport {
             committed_entries: committed_plans.len(),

@@ -7,7 +7,8 @@ use fdcare_ledger::cas::{
     read_cas_verified,
 };
 use fdcare_ledger::ledger::{
-    AppendRequest, LedgerWriter, OperationId, RecordKind, RecordTime, WitnessedState,
+    AppendRequest, CommitSequencer, LedgerWriter, OperationId, PlannedCellWrite, RecordKind,
+    RecordTime, SequencedOperationRequest, WitnessedState,
 };
 use fdcare_ledger::registers::RegisterLedgerEngine;
 use fdcare_world::registers::{CaseChannel, CaseEvent, ProviderCaseId, RegisterPayload};
@@ -1122,18 +1123,13 @@ fn verify_register_decision(
     }
 }
 
-#[test]
-fn recovery_rechecks_a_direct_write_between_verification_and_the_target_lease() {
-    use fdcare_ledger::ledger::{CommitSequencer, PlannedCellWrite, SequencedOperationRequest};
-
-    let (base, mut store) = provision("recovery-target-lease");
-    let mut other = FilesystemStore::open_read_write(&base, test_identity(), keys()).unwrap();
-    let mut sequencer = CommitSequencer::new(WorldKind::Sim, test_identity().tenant().clone(), 1);
+fn forecast_operation(store: &mut FilesystemStore) -> (CommitSequencer, SequencedOperationRequest) {
+    let sequencer = CommitSequencer::new(WorldKind::Sim, test_identity().tenant().clone(), 1);
     let cell = CellId::Forecast;
     let initial = SequencedOperationRequest {
         op: OperationId::from_label("sequenced-before-direct"),
         reads: sequencer
-            .snapshot_read_vector(&mut store, &[cell], &mut NoopTraceSink)
+            .snapshot_read_vector(store, &[cell], &mut NoopTraceSink)
             .unwrap(),
         scopes: vec![],
         writes: vec![PlannedCellWrite {
@@ -1147,6 +1143,15 @@ fn recovery_rechecks_a_direct_write_between_verification_and_the_target_lease() 
         lease: None,
         recorded: register_time(),
     };
+    (sequencer, initial)
+}
+
+#[test]
+fn recovery_rechecks_a_direct_write_between_verification_and_the_target_lease() {
+    let (base, mut store) = provision("recovery-target-lease");
+    let mut other = FilesystemStore::open_read_write(&base, test_identity(), keys()).unwrap();
+    let cell = CellId::Forecast;
+    let (mut sequencer, initial) = forecast_operation(&mut store);
     let receipt = sequencer
         .submit(
             &mut store,
@@ -1188,6 +1193,91 @@ fn recovery_rechecks_a_direct_write_between_verification_and_the_target_lease() 
         .unwrap();
     assert_eq!(retry, receipt);
     assert_eq!(snapshot(&base), before);
+}
+
+#[test]
+fn an_occurrence_finished_after_preflight_is_never_posted_twice() {
+    for recovering in [false, true] {
+        let (base, mut store) = provision("target-published-during-handoff");
+        let mut other = FilesystemStore::open_read_write(&base, test_identity(), keys()).unwrap();
+        let (mut sequencer, initial) = forecast_operation(&mut store);
+        let journal = CellId::OperationJournal;
+        let target = CellId::Forecast;
+        if recovering {
+            let stop = sequencer.submit_with_crash_after_publishes(
+                &mut store,
+                initial.clone(),
+                |_, _| Ok(()),
+                Some(0),
+                &mut NoopTraceSink,
+            );
+            assert!(matches!(stop, Err(LedgerRefusal::StoreIo { .. })));
+        }
+        // In both windows the decision is durable and the journal lease is
+        // held. An independent target writer can still finish the occurrence.
+        let mut direct = None;
+        let mut sink = AtCell {
+            cell: journal,
+            event: if recovering {
+                "writer_opened"
+            } else {
+                "append_committed"
+            },
+            once: Some(|| {
+                let mut writer =
+                    LedgerWriter::open(&mut other, WorldKind::Sim, target, 1, &mut NoopTraceSink)
+                        .unwrap();
+                let mut publication = request(&initial.writes[0].body_bytes);
+                publication.deps.push((journal, 0));
+                publication.expected_seq = Some(0);
+                direct = Some(
+                    writer
+                        .append(&mut other, publication, &mut NoopTraceSink)
+                        .unwrap(),
+                );
+                writer.close(&mut other).unwrap();
+            }),
+        };
+        let error = if recovering {
+            sequencer
+                .recover_and_republish(&mut store, &mut sink)
+                .unwrap_err()
+        } else {
+            sequencer
+                .submit(&mut store, initial.clone(), |_, _| Ok(()), &mut sink)
+                .unwrap_err()
+        };
+        assert!(matches!(error, LedgerRefusal::StaleBasis { cell, .. } if cell == target));
+        let direct = direct.expect("the competing publication must finish");
+        let before = snapshot(&base);
+        let mut reopened =
+            FilesystemStore::open_read_write(&base, test_identity(), keys()).unwrap();
+        let mut fresh = CommitSequencer::new(WorldKind::Sim, test_identity().tenant().clone(), 1);
+        for _ in 0..2 {
+            let report = fresh
+                .recover_and_republish(&mut reopened, &mut NoopTraceSink)
+                .unwrap();
+            assert_eq!(report.committed_entries, 1);
+            assert_eq!(report.already_published_writes, 1);
+            assert_eq!(report.republished_writes, 0);
+            assert_eq!(report.closed_anchor.hwm(target), Some((0, direct.digest)));
+            let receipt = fresh
+                .submit(
+                    &mut reopened,
+                    initial.clone(),
+                    |_, _| Ok(()),
+                    &mut NoopTraceSink,
+                )
+                .unwrap();
+            assert_eq!(receipt.opj_record.record.seq, 0);
+            assert_eq!(
+                receipt.published_records.as_slice(),
+                std::slice::from_ref(&direct)
+            );
+            assert_eq!(receipt.closed_anchor, report.closed_anchor);
+            assert_eq!(snapshot(&base), before);
+        }
+    }
 }
 
 #[test]
