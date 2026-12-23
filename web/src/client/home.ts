@@ -117,7 +117,9 @@ for (const el of document.querySelectorAll(".reveal")) shown.observe(el);
 // stayed nearly black meanwhile. As the link is followed, all the glide passes and a screen and a bit of the place it
 // leads to start their entrances, so they have come in by the time the page gets there; the pictures of the place
 // itself are made ready to draw.
-addEventListener("click", (event) => {
+addEventListener("click", (event: MouseEvent) => {
+  // Only a click that moves this page: not one handled already, nor one opening the link in another tab or window.
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href^="#"]');
   const target = link && link.hash.length > 1 ? document.getElementById(link.hash.slice(1)) : null;
   if (!target) return;
