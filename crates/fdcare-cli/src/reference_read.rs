@@ -37,6 +37,7 @@ use super::{
 
 mod bundle;
 mod calendar;
+mod classes;
 mod clock;
 mod units;
 
@@ -364,14 +365,27 @@ fn resolver_lanes(source_id: &str) -> Vec<JsonValue> {
 /// registered at M0, so the list is empty and an ε `UuTerm` cannot cite one (G-UU refuses 491).
 fn refclass_list(ctx: &Ctx<'_>) -> Result<Done, Refuse> {
     no_args(ctx.rest, &ctx.row.name)?;
-    // The registered set is empty: `registries/` carries no `refclass.toml` until OPEN-CLAIM-2
-    // (M1). Its digest is the digest of that empty registered set.
-    let digest = Digest32::blake3(b"");
+    let catalogue = classes::Catalogue::registered()?;
+    let mut rows = Vec::new();
+    let mut text = String::new();
+    for id in catalogue.ids() {
+        let row = catalogue.inspect(id)?;
+        rows.push(row.data);
+        text.push_str(&row.summary);
+    }
+    let count = rows.len();
+    let registry = if rows.is_empty() {
+        text.push_str("no reference class is registered at M0 (OPEN-CLAIM-2, due M1)\n");
+        JsonValue::Null
+    } else {
+        s("registries/refclass.toml")
+    };
+    text.push_str("epsilon admissible: no; default: No ε form; FlipMargin only\n");
     let json = seal(
-        ok_envelope(ctx, digest)
-            .data_extension("classes", JsonValue::Array(Vec::new()))
-            .data_extension("count", int(0))
-            .data_extension("registry", JsonValue::Null)
+        ok_envelope(ctx, catalogue.digest)
+            .data_extension("classes", JsonValue::Array(rows))
+            .data_extension("count", int(count))
+            .data_extension("registry", registry)
             .data_extension("epsilon_admissible", JsonValue::Bool(false))
             .data_extension("open", s("OPEN-CLAIM-2"))
             .data_extension("open_due", s("M1"))
@@ -381,13 +395,10 @@ fn refclass_list(ctx: &Ctx<'_>) -> Result<Done, Refuse> {
                 s("an ε UuTerm must cite a listed REFCLASS id (INV-CLAIM-2); G-UU refuses any other (491)"),
             ),
     )?;
-    let text = "no reference class is registered at M0 (OPEN-CLAIM-2, due M1)\n\
-                epsilon admissible: no; default: No ε form; FlipMargin only\n"
-        .to_owned();
     Ok(Done {
         json,
         text,
-        decision: decision(&ctx.row.name, "listed", &[("count", "0".to_owned())]),
+        decision: decision(&ctx.row.name, "listed", &[("count", count.to_string())]),
     })
 }
 

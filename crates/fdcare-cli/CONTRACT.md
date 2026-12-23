@@ -225,6 +225,10 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
         Its `state_digest_v2` also binds each unit's creation instant and optional recipient
         constraint without emitting the recipient. The existing `state_digest` remains
         available for version 1 comparisons. Neither grants disposition authority.
+        When a provisional Sim holding limit was missed, `custody_digest_v3` matches the
+        custody digest in `ops snapshot`. A single running interval gives one alert even
+        after the breach is recorded. After cooling, the unresolved breach stays in
+        `clock_breaches` with null `time_left_s`. Both `triage` and `next` offer the case read.
         Missing or corrupt evidence makes the sources unavailable, never successfully empty.
         Every custody action uses read-only `case show`. No read performs reconciliation.
         A unit alert opens the 16-row page containing that unit in its provider's case.
@@ -357,7 +361,13 @@ store, take no claim, and read only data pinned into the binary. Each call appen
 - `fdcare refclass list --json` lists the registered `REFCLASS-` reference classes. None is
   registered at M0 (OPEN-CLAIM-2, due M1), so `data.classes` is empty, `data.epsilon_admissible`
   is `false` and the default is "No ε form; FlipMargin only". `refclass show <id>` stays
-  `proposed` until a class exists.
+  `proposed` and returns 524 before dispatch. The list and internal lookup use one build-pinned
+  catalogue. The locked L-05 parser checks any edition before inspection. Its digest binds the
+  registry, source bytes and units in class ID order. The population, period, count, document
+  and evidence IDs must agree with the retained cohort. An unknown ID at lookup returns 346
+  with `refclass list`. No verification witness exists. The catalogue rejects verified rows
+  and grants no calibration, decision or disclosure authority. Local files and lab examples
+  cannot register a class.
 - `fdcare units cards [--card <id>] --json` lists the conversion cards: the exact definitional
   constants of `registries/constants.toml` with law, factor, offsets, standard, source digest and
   admission. No validity-boxed card is registered at M0. An unknown `--card` refuses `346` naming
@@ -481,8 +491,9 @@ supplies a fresh read of the same selection. Restart the collection with that co
   the number of running clocks, and its first two interlocks beside their full count. The case whose
   clock runs out first is on top, then the others by clock; cases without a clock follow by id. That
   order depends only on the registers. `--focus clocks` keeps cases with a running clock.
-  `--focus custody` keeps cases with a pending transfer, unknown custody, an open discrepancy or an
-  open objection. A filter changes no row, and `open_cases` still counts every open case.
+  `--focus custody` keeps cases with a pending transfer, unknown custody, a retained holding
+  breach, an open discrepancy or an open objection. A filter changes no row, and `open_cases`
+  still counts every open case.
   `past_due_clocks` counts clocks past their due instant, estimated holding clocks included, and a
   cursor from before one ran out refuses `346`. The board renders one ledger anchor and does not
   update; `--live` and `--focus packets` arrive at M1. Each row's next step is `case show <case>`.

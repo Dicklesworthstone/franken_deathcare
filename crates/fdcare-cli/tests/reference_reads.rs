@@ -165,6 +165,34 @@ fn assert_goldens(produced: &[(&str, Vec<u8>)]) {
 }
 
 #[test]
+fn local_lab_files_cannot_register_classes_or_admit_show() {
+    let dir = sandbox();
+    let (pinned, env) = call(&dir, &dir, &["refclass", "list"], 0);
+    assert_eq!(env.data().get("registry"), Some(&JsonValue::Null));
+    assert!(arr(env.data(), "classes").is_empty());
+    assert_eq!(text(env.data(), "open_due"), "M1");
+    assert_eq!(
+        text(env.data(), "open_default"),
+        "No ε form; FlipMargin only"
+    );
+
+    let lab = include_bytes!("../../fdcare-runtime/lab/atlas_inventory.toml");
+    let path = dir.join("registries/refclass.toml");
+    fs::create_dir(dir.join("registries")).unwrap();
+    fs::write(&path, lab).unwrap();
+    let (after, _) = call(&dir, &dir, &["refclass", "list"], 0);
+    assert_eq!(after, pinned);
+    let (_, blocked) = call(
+        &dir,
+        &dir,
+        &["refclass", "show", "REFCLASS-SYNTHETIC-DENSITY"],
+        8,
+    );
+    assert_eq!(blocked.refusal().unwrap().code.as_u16(), 524);
+    assert_eq!(fs::read(path).unwrap().as_slice(), lab);
+}
+
+#[test]
 fn reference_reads_show_registered_data_and_refuse_with_the_nearest_match() {
     let dir = sandbox();
     let mut produced = Vec::new();

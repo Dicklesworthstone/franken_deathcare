@@ -107,6 +107,59 @@ fn priority<'a>(envelope: &'a Envelope, id: &str) -> &'a JsonObject {
         .expect("priority exists")
 }
 
+pub(super) fn assert_recovery_priorities(world: &World, epoch: &str, late: bool) {
+    let count = usize::from(late);
+    let (_, custody) = call_at(world, epoch, &["case", "board", "--focus", "custody"], 0);
+    let (_, running) = call_at(world, epoch, &["case", "board", "--focus", "clocks"], 0);
+    assert!(arr(obj(running.data(), "board"), "cases").is_empty());
+    assert!(custody.deadlines().is_empty());
+    let rows = arr(obj(custody.data(), "board"), "cases");
+    assert_eq!(rows.len(), count);
+    assert_eq!(custody.holds().len(), count);
+
+    let (_, triage) = call_at(world, epoch, &["triage", "--focus", "custody"], 4);
+    let breaches = source(&triage, "clock_breaches");
+    assert_eq!(text(breaches, "state"), "live");
+    assert_eq!(text(breaches, "items_count"), count.to_string());
+    assert_eq!(text(source(&triage, "clocks_due_24h"), "items_count"), "0");
+    let (_, next) = call_at(world, epoch, &["next", "--count", "1"], 4);
+    assert_eq!(
+        text(obj(next.data(), "next"), "reserved_acts_proposed"),
+        "0"
+    );
+    let alerts = case_links(&triage);
+    assert_eq!(alerts.len(), count);
+    assert_eq!(case_links(&next), alerts);
+    let snapshot = obj(obj(triage.data(), "context"), "custody_snapshot");
+    if !late {
+        assert!(snapshot.get("custody_digest_v3").is_none());
+        return;
+    }
+    let row = item(&rows[0]);
+    assert_eq!(text(row, "case"), "C-1-3");
+    assert_eq!(text(row, "running_clocks"), "0");
+    assert_eq!(row.get("next_clock"), Some(&JsonValue::Null));
+    assert_eq!(
+        text(item(&arr(row, "interlocks")[0]), "id"),
+        "HOLDING-U-103"
+    );
+    assert_eq!(
+        text(snapshot, "custody_digest_v3"),
+        world
+            .expected
+            .cell_state_digest_v3(RegisterCellKind::Custody)
+            .to_hex()
+    );
+    let alert = priority(&triage, "holding-breach-U-103");
+    assert_eq!(text(alert, "source"), "clock_breaches");
+    assert_eq!(alert.get("time_left_s"), Some(&JsonValue::Null));
+    assert!(text(alert, "why").contains("FDCARE-REF-122"));
+    assert_eq!(alerts[0].argv[0], "C-1-3");
+    let linked = run_action(world, epoch, alerts[0], 0);
+    assert_eq!(linked.holds(), custody.holds());
+    assert!(linked.deadlines().is_empty());
+}
+
 fn assert_pending_transfer(
     world: &World,
     epoch: &str,
@@ -560,6 +613,14 @@ fn unknown_custody_and_reconciliation_retain_the_original_holding_deadline() {
     let holding = priority(&triage, "holding-U-103");
     assert_eq!(text(holding, "source"), "clock_breaches");
     assert_eq!(text(holding, "time_left_s"), "-7200");
+    assert_eq!(text(holding, "clock"), "recorded Sim holding breach");
+    // The other breach belongs to U-104's separate transfer. A retained
+    // breach and the running clock on U-103 must not count twice.
+    assert_eq!(text(source(&triage, "clock_breaches"), "items_count"), "2");
+    assert_eq!(
+        text(priority(&triage, "transfer-U-104"), "source"),
+        "clock_breaches"
+    );
     let (_, case) = call_at(
         &reconciled, &(time(44).as_micros() / 1_000_000).to_string(),
         &["case", "show", "C-1-3"], 0,

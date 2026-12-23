@@ -8,7 +8,8 @@ use fdcare_core::time::DcInstant;
 use fdcare_ledger::ledger::{CellId, NoopTraceSink};
 use fdcare_ledger::registers::FIVE_REGISTER_CELLS;
 use fdcare_world::registers::{
-    CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind, WorldRegisterProjection,
+    CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind, RegisterCellKind,
+    WorldRegisterProjection,
 };
 use std::collections::BTreeMap;
 
@@ -85,6 +86,21 @@ pub(super) fn gather(ctx: &ProbeContext<'_>) -> (Sources, Option<JsonValue>) {
         "state_digest_v2",
         JsonValue::Str(view.state.state_digest_v2().to_hex()),
     );
+    if view
+        .state
+        .units
+        .values()
+        .any(|unit| unit.holding_breach.is_some())
+    {
+        evidence.insert(
+            "custody_digest_v3",
+            JsonValue::Str(
+                view.state
+                    .cell_state_digest_v3(RegisterCellKind::Custody)
+                    .to_hex(),
+            ),
+        );
+    }
     evidence.insert(
         "projection_digest",
         JsonValue::Str(view.output_digest.to_hex()),
@@ -196,6 +212,24 @@ fn project(
             }
             _ => None,
         };
+        if let Some(missed) = unit.holding_breach {
+            // A performed recovery can stop the clock without resolving the
+            // breach. Count the same exposure only once while it still runs.
+            let running = ambient_since == Some(missed.started_at);
+            let kind = if running { "holding" } else { "holding-breach" };
+            push(item(
+                "clock_breaches",
+                format!("{kind}-U-{}", unit.unit.as_u64()),
+                command(),
+                "recorded Sim holding breach",
+                running
+                    .then(|| i128::from(missed.due_at.as_micros()) - i128::from(now.as_micros())),
+                "the provisional Sim holding limit was missed (FDCARE-REF-122) and remains blocking. Inspect the case and its recovery evidence",
+            ));
+            if running {
+                continue;
+            }
+        }
         if let Some(since) = ambient_since {
             let due = DcInstant::from_micros(
                 since

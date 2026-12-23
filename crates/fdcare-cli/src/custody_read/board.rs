@@ -98,10 +98,11 @@ fn blocked(proj: &WorldRegisterProjection) -> BTreeSet<ProviderCaseId> {
         proj.units
             .values()
             .filter(|u| {
-                matches!(
-                    u.custody,
-                    CustodyState::InTransfer { .. } | CustodyState::CustodyUnknown { .. }
-                )
+                u.holding_breach.is_some()
+                    || matches!(
+                        u.custody,
+                        CustodyState::InTransfer { .. } | CustodyState::CustodyUnknown { .. }
+                    )
             })
             .map(|u| u.provider_case),
     );

@@ -332,6 +332,7 @@ fn holding_breach_survives_refrigeration_without_a_spurious_running_deadline() {
             assert!(unit.get("holding_breach").is_none());
             assert!(clocks.get("unresolved_holding_breaches").is_none());
         }
+        triage::assert_recovery_priorities(&world, "1700300000", late);
         assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
     }
 }
