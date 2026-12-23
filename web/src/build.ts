@@ -122,7 +122,10 @@ for (const c of chapters) {
   if (end < 0 || opener.includes("<section", 1) || !opener.includes(`id="${c.id}"`) || body.split(`id="${c.id}"`).length !== 2) {
     throw new Error(`chapter ${c.id}: expected one opener section holding the chapter's anchor`);
   }
-  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";document.getElementById(${JSON.stringify(c.id)})?.scrollIntoView({block:"start",behavior:"instant"})}}finally{document.body.classList.add("at")}</script>`;
+  // The opener's entrances start here too, two frames on, so the first frame has them out and they come in as on the
+  // home page: left to home.ts, which runs once the whole page is parsed, the chapter's headline and text came in two
+  // seconds after its picture on a phone slowed four times. The script follows the opener, its previous sibling.
+  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";document.getElementById(${JSON.stringify(c.id)})?.scrollIntoView({block:"start",behavior:"instant"});const o=document.currentScript?.previousElementSibling;if(o)requestAnimationFrame(()=>requestAnimationFrame(()=>{for(const e of o.querySelectorAll(".reveal"))e.classList.add("seen")}))}}finally{document.body.classList.add("at")}</script>`;
   // The first picture the reader sees here is the chapter's own, not the opening scene's still far above it: that one
   // is fetched first and at once, the still after it (still eagerly, so scrolling up never finds the scene blank).
   const art = `/media/scene/${c.id}.webp`;
