@@ -433,15 +433,19 @@ export default async function mount(root: HTMLElement) {
   // The words beside the map change length from day to day, and a readout that grew would push the controls and the
   // page below down while a winter plays. At each width the readout and the plan, where they sit above the controls,
   // hold the height of the longest they can say: a hidden copy, filled with the widest numbers the twin gives, is
-  // measured once. Anything taller raises the hold. The first hold is set before the twin's first answer replaces
-  // the words the page was built with, so no frame shows the shorter ones.
+  // measured afresh whenever the window's width changes (the big number's size follows it, not only the column's).
+  // The first hold is set before the twin's first answer replaces the words the page was built with, so no frame
+  // shows the shorter ones.
   const side = $(root, ".lab-side");
   const held = [out, plan];
-  const room = [0, 0];
-  let across = 0;
+  let measured = "";
   const keep = () => {
-    if (out.clientWidth !== across) {
-      across = out.clientWidth;
+    // Narrower than any reader's screen makes it (a full-page capture passes through a window one pixel wide): the
+    // words would wrap to no real height, so nothing is measured or held from it.
+    if (out.clientWidth < 200) return;
+    const now = `${innerWidth} ${out.clientWidth}`;
+    if (now !== measured) {
+      measured = now;
       const copy = side.cloneNode(true) as HTMLElement;
       copy.setAttribute("aria-hidden", "true");
       for (const named of copy.querySelectorAll("[id]")) named.removeAttribute("id");
@@ -458,19 +462,15 @@ export default async function mount(root: HTMLElement) {
       // Below the controls, as the plan is on a phone and both are on a tablet, a change moves nothing the reader is
       // using: there nothing is held, and no room is kept empty.
       const controls = decks.find((d) => !d.hidden)?.getBoundingClientRect().top ?? Infinity;
-      pairs.forEach(([live, wide], i) => (room[i] = live.getBoundingClientRect().top < controls ? wide.getBoundingClientRect().height : Infinity));
+      // Exact heights, fractions and all: a rounded one could hold a pixel more than the words need.
+      const room = pairs.map(([live, wide]) => (live.getBoundingClientRect().top < controls ? `${wide.getBoundingClientRect().height}px` : ""));
       copy.remove();
-      held.forEach((e, i) => (e.style.minHeight = room[i] === Infinity ? "" : `${room[i]}px`));
+      held.forEach((e, i) => (e.style.minHeight = room[i]!));
     }
-    // Exact heights, fractions and all: a rounded one could hold a pixel more than the words need.
-    held.forEach((e, i) => {
-      const height = e.getBoundingClientRect().height;
-      if (height > room[i]!) e.style.minHeight = `${(room[i] = height)}px`;
-    });
   };
   keep();
-  const hold = new ResizeObserver(keep);
-  for (const e of held) hold.observe(e);
+  // The figure's own size changes with the window's width even where the held parts' sizes don't.
+  new ResizeObserver(keep).observe(root);
   setDay(PEAK);
   await answer();
   wait.hidden = true;

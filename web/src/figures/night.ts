@@ -42,9 +42,15 @@ export default async function mount(root: HTMLElement) {
 
   const small = matchMedia("(max-width: 860px)");
   const pinned = new Map<string, HTMLElement>();
+  /** What each pin last showed, so a frame writes only what moved. */
+  const placed = new WeakMap<HTMLElement, { look: string; stem: string; move: string }>();
   /** On a wide screen the words lie over the scene, and pins stay clear of them. */
   let words: DOMRect[] = [];
+  /** The scene's width, read when it changes: pins move every frame, and a read after their writes would lay the
+   * page out again each time. */
+  let across = 0;
   const measure = () => {
+    across = scene.clientWidth;
     const box = scene.getBoundingClientRect();
     words = small.matches
       ? []
@@ -62,7 +68,7 @@ export default async function mount(root: HTMLElement) {
       const [px, py, inside] = at;
       // A label near an edge or under the header moves inward, and its stem still points at the place.
       const half = Math.max(76, (6.4 * Math.max(head.length, text.length) + 26) / 2);
-      const x = clamp(px, half + 8, scene.clientWidth - half - 12);
+      const x = clamp(px, half + 8, across - half - 12);
       const y = Math.max(py, small.matches ? 70 : 134);
       if (!inside || Math.abs(px - x) > half - 14 || y - py > 60) continue;
       if (words.some((r) => x > r.left && x < r.right && y > r.top && y < r.bottom)) continue;
@@ -78,9 +84,14 @@ export default async function mount(root: HTMLElement) {
         el.dataset.html = html;
         el.innerHTML = html;
       }
-      el.className = `pin ${tone}`;
-      el.style.setProperty("--stem", `${(px - x).toFixed(1)}px`);
-      el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`;
+      // Only what moved is written: an unchanged class or style still costs the page a fresh look at the pin.
+      const look = `pin ${tone}`;
+      const [stem, move] = [`${(px - x).toFixed(1)}px`, `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`];
+      const was = placed.get(el);
+      if (was?.look !== look) el.className = look;
+      if (was?.stem !== stem) el.style.setProperty("--stem", stem);
+      if (was?.move !== move) el.style.transform = move;
+      placed.set(el, { look, stem, move });
     }
     for (const [spot, el] of pinned)
       if (!seen.has(spot)) {
@@ -90,11 +101,16 @@ export default async function mount(root: HTMLElement) {
   };
 
   let shown = -1;
+  let said = "";
   const draw = () => {
-    face.textContent = clock(minutes);
+    // The clock's words change once a minute of the night; the handle moves every frame.
+    const time = clock(minutes);
+    if (time !== said) {
+      face.textContent = said = time;
+      scrub.setAttribute("aria-valuetext", time);
+    }
     scrub.value = String(minutes);
     scrub.style.setProperty("--p", `${(minutes / NIGHT) * 100}%`);
-    scrub.setAttribute("aria-valuetext", clock(minutes));
     const count = until(entries, minutes).length;
     if (count !== shown) {
       list.classList.toggle("step", count === shown + 1);
