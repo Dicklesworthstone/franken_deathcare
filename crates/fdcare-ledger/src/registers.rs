@@ -17,11 +17,11 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::fmt;
 
-use fdcare_core::ids::{Digest32, TenantId, WorldKind};
+use fdcare_core::ids::{ContractId, Digest32, TenantId, WorldKind};
 use fdcare_core::kernelctl::{DeterminismClass, KernelId};
 use fdcare_core::lift::hash::Blake3;
 use fdcare_world::registers::{
-    CaseEvent, ContractEvent, CustodyEvent, CustodyState, NoopRegisterTraceSink, RegisterCellKind,
+    CaseEvent, ContractEvent, ContractStatusTag, CustodyEvent, CustodyState, NoopRegisterTraceSink, RegisterCellKind,
     RegisterPayload, RegisterRefusal, SpaceEvent, TrustEvent, WorldRegisterProjection,
     audit_payload_bytes_for_pii, payload_bytes_digest,
 };
@@ -236,6 +236,11 @@ pub fn metadata_for_register_payload(payload: &RegisterPayload) -> MetadataContr
                     m.bind_protected_key(&provider_case.case_id);
                     m.bind_protected_key(decedent);
                 }
+                ContractEvent::ObserveSimMaturity(evidence) => {
+                    m.bind_protected_key(&evidence.beneficiary);
+                    m.bind_protected_key(&evidence.provider_case.case_id);
+                    m.bind_protected_key(&evidence.decedent);
+                }
                 ContractEvent::RecordPayment { .. } | ContractEvent::UpdateStatus { .. } => {}
             }
             m
@@ -405,6 +410,36 @@ fn is_interment(payload: &RegisterPayload) -> bool {
     )
 }
 
+fn maturity_boundary(payload: &RegisterPayload) -> Option<(ContractId, i64)> {
+    let RegisterPayload::Contract(event) = payload else { return None; };
+    let (contract, effective) = match event {
+        ContractEvent::ObserveSimMaturity(e) => (e.contract, e.performed_at),
+        ContractEvent::RecordMaturityMatch { contract, at, .. }
+        | ContractEvent::UpdateStatus { contract, status: ContractStatusTag::Fulfilled | ContractStatusTag::Matured, at, .. } => (*contract, *at),
+        _ => return None,
+    };
+    Some((contract, effective.as_micros()))
+}
+
+// The domain layer checks the effective chronology. Only the ledger knows
+// the world and the recording clock. Apply the same limit to sealed history.
+fn check_maturity_record(
+    world: Option<WorldKind>,
+    payload: &RegisterPayload,
+    recorded: &RecordTime,
+) -> Result<(), RegisterRefusal> {
+    let Some((contract, effective)) = maturity_boundary(payload) else { return Ok(()); };
+    // Evidence must be available even at the earliest possible recording time.
+    let lower = i128::from(recorded.instant_us) - i128::from(recorded.evidence.offset_bound_us);
+    if world != Some(WorldKind::Sim) || lower < i128::from(effective) {
+        return Err(RegisterRefusal::MaturityMatchUnattested {
+            contract,
+            detail: "M0 requires performed Sim evidence available by registration".into(),
+        });
+    }
+    Ok(())
+}
+
 fn matches_planned_publication(record: &LedgerRecord, spec: &PlannedWriteMeta, seq: u64) -> bool {
     let mut deps = spec.extra_deps.clone();
     if !deps.contains(&(CellId::OperationJournal, seq)) {
@@ -517,6 +552,7 @@ struct StagedReplayEntry {
 #[derive(Clone, Debug)]
 pub struct FiveRegisterReplayKernel {
     id: KernelId,
+    world: Option<WorldKind>,
     staged: Vec<StagedReplayEntry>,
     journals: BTreeMap<u64, (RecordKind, Option<PlannedOpEnvelope>)>,
 }
@@ -532,9 +568,17 @@ impl FiveRegisterReplayKernel {
     pub fn new() -> Self {
         Self {
             id: KernelId::parse("kernel-ledger-five-reg-proj").expect("valid static KernelId"),
+            world: None,
             staged: Vec::new(),
             journals: BTreeMap::new(),
         }
+    }
+
+    /// Bind replay to its actual store world. An unbound kernel cannot use
+    /// synthetic Sim evidence to establish a performed maturity.
+    #[must_use]
+    pub fn for_world(world: WorldKind) -> Self {
+        Self { world: Some(world), ..Self::new() }
     }
 
     /// Number of register cell records observed during replay.
@@ -580,6 +624,11 @@ impl FiveRegisterReplayKernel {
             }
             if let Some(owner) = owner {
                 entry.opj_seq = owner;
+            } else if let Some((contract, _)) = maturity_boundary(&entry.payload) {
+                return Err(RegisterRefusal::MaturityMatchUnattested {
+                    contract,
+                    detail: "maturity evidence or transition lacks its own committed operation".into(),
+                });
             }
         }
         ordered.sort_by_key(|entry| {
@@ -672,6 +721,7 @@ impl FiveRegisterReplayKernel {
         let mut sink = NoopRegisterTraceSink;
         for operation in ordered.chunk_by(|a, b| a.opj_seq == b.opj_seq) {
             for entry in operation {
+                check_maturity_record(self.world, &entry.payload, &entry.record.recorded)?;
                 proj.apply_payload(&entry.payload, &mut sink)?;
             }
             validate_interment_bindings(&proj, operation.iter().map(|entry| &entry.payload))?;
@@ -881,7 +931,7 @@ impl RegisterLedgerEngine {
         let mut k_space = SingleCellRegisterKernel::new(RegisterCellKind::Space);
         let mut k_contract = SingleCellRegisterKernel::new(RegisterCellKind::Contract);
         let mut k_trust = SingleCellRegisterKernel::new(RegisterCellKind::Trust);
-        let mut k_five = FiveRegisterReplayKernel::new();
+        let mut k_five = FiveRegisterReplayKernel::for_world(self.world);
 
         let reader = self.reader();
         let result = replay_at_anchor(
@@ -1031,6 +1081,7 @@ impl RegisterLedgerEngine {
         let mut scopes = Vec::new();
         for idx in sorted_indices {
             let p = &payloads[idx];
+            check_maturity_record(Some(self.world), p, &recorded)?;
             let body_bytes = p.to_canonical_bytes();
             let _ =
                 candidate_proj.apply_canonical_bytes(p.cell_kind(), &body_bytes, &mut reg_sink)?;
