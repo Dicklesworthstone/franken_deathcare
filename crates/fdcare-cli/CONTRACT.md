@@ -794,7 +794,7 @@ The command never creates a witness, backdates a registration, or enables Real.
 
 ## Atlas artifact rights and recorded lineage (BD-228)
 
-`data rights show --artifact atlas:<manifest-digest> [--sink S]` reads what a filed atlas
+`data rights show --artifact atlas:<digest> [--sink S]` reads what a filed atlas
 artifact was made from. It needs the four `FDCARE_ATLAS_*` inputs of `atlas gaps` and a bound
 world, and opens no ledger: claims are not read, and no site, claim or coordinate is printed.
 The digest is that of the configured core, of one part of it, or of an ODbL layer joined to it.
@@ -1511,7 +1511,7 @@ M0 distribution targets remain closed under ODR-07.
 The Tape branch supports the admitted aggregate capture profile. That profile
 contains no FMT-LINEAGE-1 derivation node or ODbL release bundle, so `lineage_node`
 and `odbl_class` remain null with an explicit scope explanation. Artifacts that do
-have a node are read with `atlas:<manifest-digest>`, below.
+have a node are read with `atlas:<digest>`, below.
 
 Historical selections, stale source availability or non-current source states
 return Degraded with exit 4 while retaining their original rights. A recent

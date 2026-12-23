@@ -556,8 +556,8 @@ For the artifacts of a filed atlas, run `fdcare atlas gaps --json` and follow it
 of an ODbL layer joined to it:
 
 ```bash
-fdcare data rights show --artifact "atlas:<manifest-digest>" --json
-fdcare data rights show --artifact "atlas:<manifest-digest>" --sink public_release --json
+fdcare data rights show --artifact "atlas:<digest>" --json
+fdcare data rights show --artifact "atlas:<digest>" --sink public_release --json
 ```
 
 The answer names the sources the rows use, their joined rights and the recorded lineage
