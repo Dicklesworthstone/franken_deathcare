@@ -100,8 +100,9 @@ fn outcome(result: TradeOutcome) -> Answer {
             ("cost", int(plan.total_cost.mantissa())),
             (
                 "inHouse",
-                array(plan.routes.iter().filter_map(|(id, route)| {
-                    (*route == TradeRoute::Internal).then(|| string(id.clone()))
+                array(plan.routes.iter().filter_map(|(id, route)| match route {
+                    TradeRoute::Internal => Some(string(id.clone())),
+                    TradeRoute::Trade => None,
                 })),
             ),
         ]),
