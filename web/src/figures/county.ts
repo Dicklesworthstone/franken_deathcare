@@ -1,6 +1,6 @@
 /** Put a funeral home in any US county: Census deaths and CDC seasons go in, and the project's queueing kernels size its cooler. */
 import { counties, latest, nearest, type Seasons } from "./_counties";
-import { countyLight, lightMap } from "./_glow";
+import { countyLight, lightMap, lightMapSoon } from "./_glow";
 import { $, esc, fit, fmt, kernel, plural, range, seg, soon } from "./lib";
 
 export interface Lever {
@@ -111,7 +111,8 @@ export function view(l: Lever, place: string, deaths: number, season: Seasons[st
 }
 
 export default async function mount(root: HTMLElement) {
-  const canvas = $<HTMLCanvasElement>(root, "canvas");
+  const map = $(root, ".county-map");
+  const canvas = $<HTMLCanvasElement>(map, "canvas");
   const input = $<HTMLInputElement>(root, "input[role=combobox]");
   const list = $(root, "[role=listbox]");
   const out = $(root, "[data-out]");
@@ -136,7 +137,11 @@ export default async function mount(root: HTMLElement) {
   let ratio = 1;
   let [w, h] = [0, 0];
   let hover = -1;
+  /** Which size the map being built is for. */
+  let built = 0;
   const draw = () => {
+    // Nothing shows until the map does: a ring and a name in an empty box would be all there was.
+    if (!picture) return;
     const g = canvas.getContext("2d")!;
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, w, h);
@@ -172,15 +177,24 @@ export default async function mount(root: HTMLElement) {
     const scale = Math.min(w * 0.98, (h * 0.97) / data.height);
     const [left, top] = [(w - scale) / 2, (h - scale * data.height) / 2];
     at = (i) => [left + data.x[i]! * scale, top + data.y[i]! * scale];
-    picture = lightMap(
-      canvas.width,
-      canvas.height,
-      rank.map((i) => {
-        const [x, y] = at(i);
-        return countyLight(x * ratio, y * ratio, latest(data, i), scale * ratio, 0);
-      }),
-    );
-    draw();
+    const lit = rank.map((i) => {
+      const [x, y] = at(i);
+      return countyLight(x * ratio, y * ratio, latest(data, i), scale * ratio, 0);
+    });
+    const mine = ++built;
+    // A new size once the map shows is drawn at once: setting the size cleared the canvas. The first is built a few
+    // milliseconds a frame: built at once, it held a phone slowed four times for 130 ms as the reader scrolled to it.
+    if (picture) {
+      picture = lightMap(canvas.width, canvas.height, lit);
+      draw();
+      return;
+    }
+    void lightMapSoon(canvas.width, canvas.height, lit, () => mine !== built).then((made) => {
+      if (!made || mine !== built) return;
+      picture = made;
+      draw();
+      map.classList.add("drawn");
+    });
   });
   const under = (event: MouseEvent) => {
     const box = canvas.getBoundingClientRect();

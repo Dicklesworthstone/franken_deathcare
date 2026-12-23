@@ -1219,6 +1219,11 @@ mark {
   width: 100%;
   aspect-ratio: 1.6;
   cursor: crosshair;
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+.county-map.drawn canvas {
+  opacity: 1;
 }
 .finder-box label {
   display: block;
