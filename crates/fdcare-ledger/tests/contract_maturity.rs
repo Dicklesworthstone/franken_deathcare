@@ -62,17 +62,29 @@ fn issue() -> RegisterPayload {
     })
 }
 
-fn batch(occurrence: OccurrenceId) -> Vec<RegisterPayload> {
+fn payment() -> RegisterPayload {
+    RegisterPayload::Contract(ContractEvent::RecordPayment {
+        contract: proof().contract,
+        payment_id: 27,
+        amount: money(500),
+        deposit_due_at: DcInstant::from_micros(50),
+        at: DcInstant::from_micros(15),
+    })
+}
+
+fn status(status: ContractStatusTag, at: i64) -> RegisterPayload {
+    RegisterPayload::Contract(ContractEvent::UpdateStatus {
+        contract: proof().contract,
+        status,
+        act_ref: proof().act_ref,
+        at: DcInstant::from_micros(at),
+    })
+}
+
+fn maturity(occurrence: OccurrenceId) -> [RegisterPayload; 3] {
     let e = proof();
     // Supply the case last. Its cell must be applied before the contract cell on both paths.
-    vec![
-        RegisterPayload::Contract(ContractEvent::RecordPayment {
-            contract: e.contract,
-            payment_id: 27,
-            amount: money(500),
-            deposit_due_at: DcInstant::from_micros(50),
-            at: DcInstant::from_micros(15),
-        }),
+    [
         RegisterPayload::Contract(ContractEvent::ObserveSimMaturity(e)),
         RegisterPayload::Contract(ContractEvent::RecordMaturityMatch {
             contract: e.contract,
@@ -93,6 +105,12 @@ fn batch(occurrence: OccurrenceId) -> Vec<RegisterPayload> {
             opened_at: DcInstant::from_micros(20),
         }),
     ]
+}
+
+fn batch(occurrence: OccurrenceId) -> Vec<RegisterPayload> {
+    let mut events = vec![payment()];
+    events.extend(maturity(occurrence));
+    events
 }
 
 fn commit(
@@ -128,6 +146,113 @@ fn initial() -> InMemoryFaultStore {
     let mut store = InMemoryFaultStore::new(b"maturity-integration-sim");
     commit(&mut store, "issue", &[issue()], recorded(11)).unwrap();
     store
+}
+
+// Include the payment in the operation under test where possible. Payment must
+// precede PaidUp, and the match already included it on the way to fulfilment.
+fn prepare_transition(
+    store: &mut InMemoryFaultStore,
+    from: ContractStatusTag,
+) -> Vec<RegisterPayload> {
+    use ContractStatusTag::{Matured, Open, PaidUp};
+    match from {
+        PaidUp => {
+            commit(
+                store,
+                "paid",
+                &[payment(), status(PaidUp, 16)],
+                recorded(18),
+            )
+            .unwrap();
+        }
+        Matured => {
+            commit(store, "match", &batch(proof().occurrence), recorded(42)).unwrap();
+        }
+        _ => {
+            if from != Open {
+                commit(store, "prepare", &[status(from, 12)], recorded(13)).unwrap();
+            }
+            return vec![payment()];
+        }
+    }
+    Vec::new()
+}
+
+#[test]
+fn every_legal_transition_replays_twice_and_rejects_conflicting_intent() {
+    use ContractStatusTag::{
+        Cancelled, Defaulted, Dormant, Fulfilled, Matured, Open, PaidUp, Transferred,
+    };
+    let paths: &[(ContractStatusTag, &[ContractStatusTag])] = &[
+        (
+            Open,
+            &[PaidUp, Defaulted, Dormant, Cancelled, Transferred, Matured],
+        ),
+        (PaidUp, &[Dormant, Cancelled, Transferred, Matured]),
+        (
+            Defaulted,
+            &[Open, PaidUp, Dormant, Cancelled, Transferred, Matured],
+        ),
+        (
+            Dormant,
+            &[Open, PaidUp, Defaulted, Cancelled, Transferred, Matured],
+        ),
+        (Matured, &[Fulfilled]),
+    ];
+    let e = proof();
+    for &(from, destinations) in paths {
+        for &to in destinations {
+            let mut store = initial();
+            let mut events = prepare_transition(&mut store, from);
+            let before = anchor(&mut store);
+            let prior = read(&mut store, &before);
+            assert_eq!(prior.contracts[&e.contract].status, from);
+
+            let mut conflicting = events.clone();
+            let transition = if to == Matured {
+                let [observe, matched, case] = maturity(e.occurrence);
+                events.extend([observe, matched.clone(), case]);
+                conflicting.extend(maturity(OccurrenceId::mint(8)));
+                matched
+            } else {
+                events.push(status(to, 50));
+                conflicting.push(status(to, 51));
+                status(to, 50)
+            };
+            let receipt = commit(&mut store, "change", &events, recorded(60)).unwrap();
+            assert_eq!(receipt.published_records.len(), events.len());
+            let after = anchor(&mut store);
+            let observed = read(&mut store, &after);
+            let c = &observed.contracts[&e.contract];
+            assert_eq!(c.status, to, "{from:?} to {to:?}");
+            assert_eq!(c.status_at.as_micros(), if to == Matured { 40 } else { 50 });
+            assert_eq!(c.payments_minor_total, 500);
+            assert_eq!(c.payment_ids, std::collections::BTreeSet::from([27]));
+            let bound = matches!(to, Matured | Fulfilled);
+            assert_eq!(c.matched_case, bound.then_some(e.provider_case));
+            assert_eq!(c.matched_at, bound.then_some(DcInstant::from_micros(40)));
+            assert_eq!(c.maturity_evidence, bound.then_some(e));
+
+            for _ in 0..2 {
+                store.simulate_restart();
+                assert_eq!(
+                    commit(&mut store, "change", &events, recorded(60)).unwrap(),
+                    receipt
+                );
+                assert_eq!(anchor(&mut store), after);
+            }
+            let conflict = commit(&mut store, "change", &conflicting, recorded(60)).unwrap_err();
+            assert_eq!((conflict.code(), conflict.exit_code()), (231, 6));
+            assert_eq!(anchor(&mut store), after);
+            // A new operation must reach the domain refusal without a duplicate payment
+            // or a duplicate case opening masking the repeated transition.
+            let repeat = commit(&mut store, "repeat", &[transition], recorded(61)).unwrap_err();
+            assert_eq!((repeat.code(), repeat.exit_code()), (176, 3));
+            assert_eq!(anchor(&mut store), after);
+            assert_eq!(read(&mut store, &before), prior);
+            assert_eq!(read(&mut store, &after), observed);
+        }
+    }
 }
 
 #[test]
