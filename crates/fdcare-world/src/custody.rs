@@ -1330,6 +1330,7 @@ pub struct ActiveRemainsUnit {
     id: RemainsUnitId,
     holder: RoleId,
     location: CustodyLocation,
+    custody_since: DcInstant,
     tag: TagDigest,
     lineage_head: LineageEventId,
 }
@@ -1349,12 +1350,13 @@ impl ActiveRemainsUnit {
                 detail: "transfer unit does not match ActiveRemainsUnit".to_owned(),
             });
         }
-        if transfer.give.from_role != self.holder {
+        if transfer.give.from_role != self.holder || transfer.give.from_location != self.location {
             return Err(CustodyRefusal::UnilateralCustodyLeg {
                 unit: self.id,
-                detail: "transfer giver does not match current accountable holder".to_owned(),
+                detail: "transfer giver or location differs from the current custody".to_owned(),
             });
         }
+        check_give_time(self.id, self.custody_since, transfer.give.signed_at)?;
         if transfer.give.tag != self.tag || transfer.receive.tag != self.tag {
             return Err(CustodyRefusal::IdentityChainBroken {
                 unit: self.id,
@@ -1363,6 +1365,7 @@ impl ActiveRemainsUnit {
         }
         self.holder = transfer.receive.to_role;
         self.location = transfer.receive.to_location;
+        self.custody_since = transfer.receive.signed_at;
         Ok(self)
     }
 
@@ -2092,6 +2095,22 @@ impl BilateralLegPair {
     }
 }
 
+// A valid signed pair can still predate the giver's own receipt. A tie is
+// possible only after the earlier transition has been applied for this unit.
+fn check_give_time(
+    unit: RemainsUnitId,
+    custody_since: DcInstant,
+    given_at: DcInstant,
+) -> Result<(), CustodyRefusal> {
+    if given_at < custody_since {
+        return Err(CustodyRefusal::UnilateralCustodyLeg {
+            unit,
+            detail: "Give signature predates the current holder and location".to_owned(),
+        });
+    }
+    Ok(())
+}
+
 /// Tracked custody unit inside [`BilateralCustodyLedger`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TrackedCustodyUnit {
@@ -2101,6 +2120,8 @@ pub struct TrackedCustodyUnit {
     pub form: RemainsForm,
     pub tag: TagDigest,
     pub state: BilateralCustodyState,
+    /// Intake, Give, Receive or escalation time. Independent of the holding clock.
+    pub custody_since: DcInstant,
     pub clock_started_at: DcInstant,
     pub embalmed_at: Option<DcInstant>,
     pub open_discrepancies: Vec<(DiscrepancyId, DiscrepancyKind)>,
@@ -2142,7 +2163,7 @@ impl TrackedCustodyUnit {
 }
 
 /// Pure deterministic bilateral custody state machine enforcing `F-DC-1` and `KA-DC-8`.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct BilateralCustodyLedger {
     pub units: BTreeMap<RemainsUnitId, TrackedCustodyUnit>,
     pub intake_count_by_site: BTreeMap<SiteId, usize>,
@@ -2196,6 +2217,7 @@ impl BilateralCustodyLedger {
                 form,
                 tag,
                 state: BilateralCustodyState::InCustody { holder, location },
+                custody_since: at,
                 clock_started_at: at,
                 embalmed_at: None,
                 open_discrepancies: Vec::new(),
@@ -2290,6 +2312,7 @@ impl BilateralCustodyLedger {
                         detail: "give leg location does not match current unit location".to_owned(),
                     });
                 }
+                check_give_time(give.unit, rec.custody_since, give.signed_at)?;
             }
         }
 
@@ -2323,6 +2346,7 @@ impl BilateralCustodyLedger {
             return Err(err);
         }
 
+        rec.custody_since = give.signed_at;
         rec.state = BilateralCustodyState::InTransfer {
             from: give.from_role,
             to: give.to_role,
@@ -2460,6 +2484,7 @@ impl BilateralCustodyLedger {
             return Err(err);
         }
 
+        rec.custody_since = receive.signed_at;
         rec.state = BilateralCustodyState::InCustody {
             holder: receive.to_role,
             location: receive.to_location,
@@ -2650,6 +2675,7 @@ impl BilateralCustodyLedger {
                 let digest = *give_leg_digest;
                 rec.open_discrepancies
                     .push((disc_id, DiscrepancyKind::UnilateralLeg));
+                rec.custody_since = now;
                 rec.state = BilateralCustodyState::CustodyUnknown {
                     since: now,
                     last_holder,
@@ -3517,6 +3543,102 @@ mod tests {
             ),
             "setpoint without reading past 24h must breach, got {status_26:?}"
         );
+    }
+
+    #[test]
+    fn a_signed_pair_cannot_give_before_intake_or_a_previous_receipt() {
+        let mut ledger = BilateralCustodyLedger::new();
+        let mut sink = VecCustodyTraceSink::new();
+        let unit = RemainsUnitId::mint(508);
+        let tag = sample_tag(8);
+        let from = sample_loc(1, 1, false);
+        let middle = sample_loc(2, 2, true);
+        let end = sample_loc(3, 3, true);
+        let at = DcInstant::from_micros;
+        ledger
+            .intake_unit(
+                unit,
+                sample_decedent(8),
+                ProviderCaseId::new(OperatorId::mint(8), CaseId::mint(508)),
+                RemainsForm::Body,
+                tag,
+                sample_role("director"),
+                from,
+                at(0),
+                &mut sink,
+            )
+            .unwrap();
+        let transfer = |id, giver, receiver, origin, destination, start, finish| {
+            let occurrence = OccurrenceId::mint(id);
+            let give = GiveLegEvidence::new_signed(
+                unit,
+                occurrence,
+                sample_role(giver),
+                sample_role(receiver),
+                tag,
+                origin,
+                at(start),
+                at(30),
+            );
+            let receive = ReceiveLegEvidence::new_signed(
+                unit,
+                occurrence,
+                sample_role(giver),
+                sample_role(receiver),
+                tag,
+                destination,
+                at(finish),
+                give.leg_digest,
+            );
+            BilateralLegPair::pair(give, receive).expect("internally consistent signed pair")
+        };
+        let first = |t| transfer(1, "director", "driver", from, middle, t, 10);
+        let second = |t| transfer(2, "driver", "receiver", middle, end, t, t);
+        let refuse = |state: &mut BilateralCustodyLedger, pair: BilateralLegPair| {
+            let before = state.clone();
+            let err = state
+                .apply_two_leg_transfer(pair, &mut NoopCustodyTraceSink)
+                .unwrap_err();
+            assert_eq!((err.code(), err.exit_code()), (126, 3));
+            assert_eq!(*state, before);
+        };
+        refuse(&mut ledger, first(-1));
+        for start in [0, 1, 5] {
+            let mut trial = ledger.clone();
+            trial
+                .apply_two_leg_transfer(first(start), &mut sink)
+                .unwrap();
+            assert_eq!(trial.units[&unit].custody_since, at(10));
+            for early in [7, 9] {
+                refuse(&mut trial, second(early));
+            }
+            for next in [10, 11] {
+                let mut accepted = trial.clone();
+                accepted
+                    .apply_two_leg_transfer(second(next), &mut sink)
+                    .unwrap();
+                let record = &accepted.units[&unit];
+                assert_eq!(record.custody_since, at(next));
+                assert_eq!(record.clock_started_at, at(0));
+                assert_eq!(record.accountable_holder(), Some(&sample_role("receiver")));
+                assert_eq!(record.occupied_location(), Some(end));
+                for site in [from.site, middle.site, end.site] {
+                    assert_eq!(
+                        accepted
+                            .audit_conservation(site, None, &mut sink)
+                            .unwrap()
+                            .residual,
+                        0
+                    );
+                }
+            }
+        }
+        ledger
+            .record_give_leg(first(5).give().clone(), &mut sink)
+            .unwrap();
+        assert_eq!(ledger.units[&unit].custody_since, at(5));
+        assert_eq!(ledger.sweep_expired_open_legs(at(31), &mut sink), [unit]);
+        assert_eq!(ledger.units[&unit].custody_since, at(31));
     }
 
     #[test]

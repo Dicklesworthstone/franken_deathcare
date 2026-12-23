@@ -440,8 +440,18 @@
   creation times and optional recipient digests. Absence differs from a present
   all-zero digest. The other four cell digests are unchanged. `state_digest_v2`
   combines those five cells. Frozen reads retain `cell_state_digest` and `state_digest`
-  for compatibility. Only version 2 covers the new constraints. Neither digest
-  authorizes custody actions.
+  for compatibility. Version 3 adds each unit's `custody_since` to the version 2
+  custody summary in unit ID order. `cell_state_digest_v3` leaves the other four
+  cells alone. `state_digest_v3` combines all five. These summaries confer no authority.
+  Replaying the original FMT-REG-CELL-1 bytes reconstructs the effective custody
+  instant from intake or derivation, Give, Receive, storage movement, loss, each
+  reconciliation and terminal transition. An impossible history refuses on replay.
+  Event time governs physical control per unit. The signed ledger and register both
+  reject a Give before the current holder took custody (126). Moves, replacement,
+  recovery, release and interment cannot predate the physical state they change (120).
+  Every consumed lineage input must be available (754). Equal instants follow append
+  order. Older observation and scan evidence can still arrive for the relevant unit
+  and container. Neither its arrival nor a later record time advances physical control.
   A storage move (120) or Give leg (126) cannot use a unit's current container
   before that container entered custody, even if a replacement retained the tag.
   Transform and reunion inputs must share settled custody, holder, location, decedent and provider episode;

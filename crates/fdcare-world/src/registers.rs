@@ -1569,6 +1569,9 @@ pub struct ProjectedRemainsUnit {
     /// When this unit entered the register by intake, return or derivation.
     /// Independent of any ambient exposure inherited from its inputs.
     pub origin_at: DcInstant,
+    /// Effective time of the current physical custody state, in event time.
+    /// Separate from a scan, the record time and any inherited holding clock.
+    pub custody_since: DcInstant,
     pub container_id: Option<u64>,
     pub destination_digest: Option<Digest32>,
     /// Current-container scan indicator for reads. Disposition also checks its time.
@@ -1587,8 +1590,30 @@ impl ProjectedRemainsUnit {
         self.container_changed_at.unwrap_or(self.origin_at)
     }
 
+    fn physical_since(&self) -> DcInstant {
+        self.custody_since.max(self.current_container_since())
+    }
+
+    fn require_physical_at(&self, at: DcInstant) -> Result<(), RegisterRefusal> {
+        if at < self.physical_since() {
+            return Err(RegisterRefusal::CustodyConservation {
+                cell: RegisterCellKind::Custody,
+                detail: format!(
+                    "physical change predates current custody or container on {}",
+                    self.unit
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    fn transition(&mut self, custody: CustodyState, at: DcInstant) {
+        self.custody = custody;
+        self.custody_since = at;
+    }
+
     fn require_lineage_input_at(&self, at: DcInstant) -> Result<(), RegisterRefusal> {
-        if at < self.current_container_since() {
+        if at < self.physical_since() {
             return Err(RegisterRefusal::LineageIncomplete {
                 detail: format!("lineage step predates the current input {}", self.unit),
             });
@@ -1999,6 +2024,30 @@ impl WorldRegisterProjection {
     #[must_use]
     pub fn state_digest_v2(&self) -> Digest32 {
         self.combine_cells(b"FDCARE-REG-STATE-DIGEST-V2\0", Self::cell_state_digest_v2)
+    }
+
+    /// Bind the effective physical transition times without changing v1/v2 read digests.
+    #[must_use]
+    pub fn cell_state_digest_v3(&self, cell: RegisterCellKind) -> Digest32 {
+        let base = self.cell_state_digest_v2(cell);
+        if cell != RegisterCellKind::Custody {
+            return base;
+        }
+        let mut h = Blake3::new();
+        h.update(b"FDCARE-REG-CUSTODY-V3\0");
+        h.update(base.as_bytes());
+        h.update(&(self.units.len() as u64).to_le_bytes());
+        for (id, unit) in &self.units {
+            h.update(&id.as_u64().to_le_bytes());
+            h.update(&unit.custody_since.as_micros().to_le_bytes());
+        }
+        Digest32::from_bytes(h.finalize().0)
+    }
+
+    /// Combined summary including the per-unit physical custody boundary.
+    #[must_use]
+    pub fn state_digest_v3(&self) -> Digest32 {
+        self.combine_cells(b"FDCARE-REG-STATE-DIGEST-V3\0", Self::cell_state_digest_v3)
     }
 
     fn combine_cells(
@@ -2416,7 +2465,7 @@ impl WorldRegisterProjection {
                 self.check_cooler_capacity_for_replacement(location, 1, children.len())?;
                 // Consume parent, mint child units, record acyclic DAG edges.
                 if let Some(p) = self.units.get_mut(parent) {
-                    p.custody = CustodyState::Consumed { by: *event_id };
+                    p.transition(CustodyState::Consumed { by: *event_id }, *at);
                 }
                 for child in children {
                     self.lineage_children
@@ -2433,6 +2482,7 @@ impl WorldRegisterProjection {
                             tag: child.tag,
                             origin_event: *event_id,
                             origin_at: *at,
+                            custody_since: *at,
                             container_id: None,
                             destination_digest: Some(child.destination_digest),
                             // Identity verification binds the input unit and tag, not a new child.
@@ -2529,7 +2579,7 @@ impl WorldRegisterProjection {
                 self.check_cooler_capacity_for_replacement(location, inputs.len(), outputs.len())?;
                 for &inp in inputs {
                     if let Some(u) = self.units.get_mut(&inp) {
-                        u.custody = CustodyState::Consumed { by: *event_id };
+                        u.transition(CustodyState::Consumed { by: *event_id }, *at);
                     }
                 }
                 for out_spec in outputs {
@@ -2549,6 +2599,7 @@ impl WorldRegisterProjection {
                             tag: out_spec.tag,
                             origin_event: *event_id,
                             origin_at: *at,
+                            custody_since: *at,
                             container_id: None,
                             destination_digest: inherited.or(out_spec.destination_digest),
                             stage2_verified: false,
@@ -2627,7 +2678,7 @@ impl WorldRegisterProjection {
                 }
                 for &inp in inputs {
                     if let Some(u) = self.units.get_mut(&inp) {
-                        u.custody = CustodyState::Consumed { by: *event_id };
+                        u.transition(CustodyState::Consumed { by: *event_id }, *at);
                     }
                     self.lineage_children.entry(inp).or_default().insert(*output);
                 }
@@ -2641,6 +2692,7 @@ impl WorldRegisterProjection {
                         tag: *output_tag,
                         origin_event: *event_id,
                         origin_at: *at,
+                        custody_since: *at,
                         container_id: None,
                         destination_digest,
                         stage2_verified: false,
@@ -2745,14 +2797,7 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                if *at < u.current_container_since() {
-                    return Err(RegisterRefusal::CustodyConservation {
-                        cell: RegisterCellKind::Custody,
-                        detail: format!(
-                            "container change precedes the current container on {unit}"
-                        ),
-                    });
-                }
+                u.require_physical_at(*at)?;
                 let u_mut = self.units.get_mut(unit).expect("checked");
                 u_mut.container_id = Some(*to_container);
                 u_mut.container_changed_at = Some(*at);
@@ -2820,14 +2865,14 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                if *at < u.current_container_since() {
+                if *at < u.physical_since() {
                     return Err(RegisterRefusal::UnilateralCustodyLeg {
                         unit: *unit,
-                        detail: format!("Give leg predates the current container on {unit}"),
+                        detail: format!("Give leg predates current custody or container on {unit}"),
                     });
                 }
                 let u_mut = self.units.get_mut(unit).expect("checked");
-                u_mut.custody = CustodyState::InTransfer {
+                u_mut.transition(CustodyState::InTransfer {
                     from_holder: from_holder.clone(),
                     to_holder: to_holder.clone(),
                     give_leg: *leg_id,
@@ -2836,7 +2881,7 @@ impl WorldRegisterProjection {
                     given_at: *at,
                     countersign_by: *countersign_by,
                     ambient_since,
-                };
+                }, *at);
                 Ok("custody_give_leg_recorded")
             }
             CustodyEvent::RecordReceiveLeg {
@@ -2916,11 +2961,11 @@ impl WorldRegisterProjection {
                     prev_ambient.or(Some(*at))
                 };
                 let u_mut = self.units.get_mut(unit).expect("checked");
-                u_mut.custody = CustodyState::InCustody {
+                u_mut.transition(CustodyState::InCustody {
                     holder: receiver_holder.clone(),
                     location: *to_location,
                     ambient_since: next_ambient,
-                };
+                }, *at);
                 Ok("custody_receive_leg_recorded")
             }
             CustodyEvent::MoveStorage {
@@ -2959,12 +3004,7 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                if *at < u.current_container_since() {
-                    return Err(RegisterRefusal::CustodyConservation {
-                        cell: RegisterCellKind::Custody,
-                        detail: format!("storage move predates the current container on {unit}"),
-                    });
-                }
+                u.require_physical_at(*at)?;
                 Self::check_holding_clock(*unit, cur_ambient, *at, *holding_limit_hours)?;
                 let already_refrig_same_site =
                     cur_loc.refrigerated && cur_loc.site == to_location.site;
@@ -2975,11 +3015,11 @@ impl WorldRegisterProjection {
                     cur_ambient.or(Some(*at))
                 };
                 let u_mut = self.units.get_mut(unit).expect("checked");
-                u_mut.custody = CustodyState::InCustody {
+                u_mut.transition(CustodyState::InCustody {
                     holder: holder.clone(),
                     location: *to_location,
                     ambient_since: next_ambient,
-                };
+                }, *at);
                 Ok("custody_storage_moved")
             }
             CustodyEvent::RecordStage2Identity {
@@ -3100,17 +3140,6 @@ impl WorldRegisterProjection {
                         detail: format!("duplicate discrepancy id {discrepancy_id}"),
                     });
                 }
-                self.discrepancies.insert(
-                    *discrepancy_id,
-                    ProjectedDiscrepancy {
-                        id: *discrepancy_id,
-                        kind: *kind,
-                        unit: *unit,
-                        opened_at: *at,
-                        closed_by_act: None,
-                        closed_at: None,
-                    },
-                );
                 if matches!(kind, DiscrepancyKind::RestoreGap)
                     && let Some(u) = self.units.get_mut(unit)
                 {
@@ -3131,16 +3160,28 @@ impl WorldRegisterProjection {
                         _ => None,
                     };
                     if let Some((last_holder, last_location, last_leg, last_ambient_since)) = last_attested {
-                        u.custody = CustodyState::CustodyUnknown {
+                        u.require_physical_at(*at)?;
+                        u.transition(CustodyState::CustodyUnknown {
                             since: *at,
                             last_holder,
                             last_location,
                             last_leg,
                             investigation: *discrepancy_id,
                             last_ambient_since,
-                        };
+                        }, *at);
                     }
                 }
+                self.discrepancies.insert(
+                    *discrepancy_id,
+                    ProjectedDiscrepancy {
+                        id: *discrepancy_id,
+                        kind: *kind,
+                        unit: *unit,
+                        opened_at: *at,
+                        closed_by_act: None,
+                        closed_at: None,
+                    },
+                );
                 Ok("custody_discrepancy_opened")
             }
             CustodyEvent::CloseDiscrepancy {
@@ -3181,6 +3222,7 @@ impl WorldRegisterProjection {
                     } = &u.custody
                     && matches!(d.kind, DiscrepancyKind::RestoreGap | DiscrepancyKind::UnilateralLeg)
                 {
+                    u.require_physical_at(*at)?;
                     let holder = restored_holder.clone().unwrap_or_else(|| last_holder.clone());
                     let loc = restored_location.unwrap_or(*last_location);
                     let already_refrig_same_site =
@@ -3231,7 +3273,7 @@ impl WorldRegisterProjection {
                 closed.closed_by_act = Some(*act_ref);
                 closed.closed_at = Some(*at);
                 if let Some(custody) = recovered_custody {
-                    self.units.get_mut(unit).expect("checked").custody = custody;
+                    self.units.get_mut(unit).expect("checked").transition(custody, *at);
                 }
                 Ok("custody_discrepancy_closed")
             }
@@ -3281,14 +3323,14 @@ impl WorldRegisterProjection {
                     },
                 );
                 let u_mut = self.units.get_mut(unit).expect("checked");
-                u_mut.custody = CustodyState::CustodyUnknown {
+                u_mut.transition(CustodyState::CustodyUnknown {
                     since: *at,
                     last_holder: from_holder,
                     last_location: location,
                     last_leg: give_leg,
                     investigation: *discrepancy_id,
                     last_ambient_since,
-                };
+                }, *at);
                 Ok("custody_transfer_expired_to_unknown")
             }
             CustodyEvent::ReleaseToDisposition {
@@ -3331,10 +3373,11 @@ impl WorldRegisterProjection {
                     });
                 }
                 Self::check_holding_clock(*unit, ambient_since, *at, *holding_limit_hours)?;
-                self.units.get_mut(unit).expect("checked").custody = CustodyState::Released {
+                u.require_physical_at(*at)?;
+                self.units.get_mut(unit).expect("checked").transition(CustodyState::Released {
                     to_role: to_role.clone(),
                     destination_digest: *destination_digest,
-                };
+                }, *at);
                 Ok("custody_unit_released")
             }
             CustodyEvent::InterUnit {
@@ -3364,8 +3407,9 @@ impl WorldRegisterProjection {
                 self.check_irreversible_holds(&u, *at)?;
                 u.require_stage2_at(*at)?;
                 Self::check_holding_clock(*unit, ambient_since, *at, *holding_limit_hours)?;
-                self.units.get_mut(unit).expect("checked").custody =
-                    CustodyState::Interred { space: *space };
+                u.require_physical_at(*at)?;
+                self.units.get_mut(unit).expect("checked")
+                    .transition(CustodyState::Interred { space: *space }, *at);
                 Ok("custody_unit_interred")
             }
             CustodyEvent::RecordObservation {
@@ -3464,6 +3508,7 @@ impl WorldRegisterProjection {
                 tag,
                 origin_event: event_id,
                 origin_at: at,
+                custody_since: at,
                 container_id: None,
                 destination_digest,
                 stage2_verified: false,

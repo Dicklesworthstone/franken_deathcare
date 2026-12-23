@@ -618,6 +618,208 @@ fn receive_window_matches_signed_legs_without_spending_a_failed_handoff() {
 }
 
 #[test]
+fn physical_changes_wait_for_the_receiver_even_when_the_container_is_unchanged() {
+    let unit = RemainsUnitId::mint(1);
+    let at = DcInstant::from_micros;
+    let scenario = handed_off(10);
+    assert_eq!(scenario.state.units[&unit].custody_since, at(10));
+    let mut pending = scenario.clone();
+    pending.refused(next_give(location(true), at(7)), 126);
+    pending.refused(storage(1, "receiver", false, at(7)), 120);
+
+    // Evidence received out of order does not change the time control passed.
+    pending.record(CustodyEvent::RecordObservation {
+        unit,
+        observed_tag: tag(1),
+        observed_location: location(false),
+        reading_digest: act_ref(),
+        at: at(4),
+    });
+    pending.record(scan(at(3), act_ref()));
+    pending.record(storage(4, "director", false, at(2)));
+    assert_eq!(pending.state.units[&unit].custody_since, at(10));
+    assert_eq!(
+        pending.state.units[&RemainsUnitId::mint(4)].custody_since,
+        at(2)
+    );
+
+    for t in [9, 10, 11] {
+        let mut split_event = split();
+        let mut change = change_container(None, tag(9));
+        let mut transform_event = transform(&[1], &[2]);
+        for event in [&mut split_event, &mut change, &mut transform_event] {
+            match event {
+                CustodyEvent::SplitUnit { at: time, .. }
+                | CustodyEvent::ChangeContainer { at: time, .. }
+                | CustodyEvent::TransformUnit { at: time, .. } => *time = at(t),
+                _ => unreachable!(),
+            }
+        }
+        let [release, inter] = dispositions(at(t));
+        for (action, code) in [
+            (next_give(location(true), at(t)), 126),
+            (storage(1, "receiver", false, at(t)), 120),
+            (release, 120),
+            (inter, 120),
+            (change, 120),
+            (split_event, 754),
+            (transform_event, 754),
+        ] {
+            let mut trial = pending.clone();
+            if t < 10 {
+                trial.refused(action, code);
+                // ID 100 was not spent by an invalid derivation or container change.
+                trial.record(split());
+            } else {
+                trial.record(action);
+            }
+            trial.replay_matches();
+        }
+    }
+    pending.record(storage(1, "receiver", false, at(20)));
+    pending.refused(next_give(location(false), at(19)), 126);
+    pending.refused(storage(1, "receiver", true, at(19)), 120);
+    for instant in [20, 21] {
+        let mut moved = pending.clone();
+        moved.record(next_give(location(false), at(instant)));
+        assert_eq!(moved.state.units[&unit].custody_since, at(instant));
+        assert!(matches!(moved.state.units[&unit].custody,
+            CustodyState::InTransfer { ambient_since: Some(since), .. } if since == at(20)));
+        moved.replay_matches();
+    }
+}
+
+fn storage(id: u64, holder: &str, cooled: bool, at: DcInstant) -> CustodyEvent {
+    CustodyEvent::MoveStorage {
+        unit: RemainsUnitId::mint(id),
+        holder: role(holder),
+        tag: tag(id),
+        to_location: location(cooled),
+        holding_limit_hours: 24,
+        at,
+    }
+}
+
+fn next_give(from_location: CustodyLocation, at: DcInstant) -> CustodyEvent {
+    CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(3),
+        occurrence: OccurrenceId::mint(3),
+        unit: RemainsUnitId::mint(1),
+        from_holder: role("receiver"),
+        to_holder: role("courier"),
+        tag: tag(1),
+        from_location,
+        countersign_by: time(1),
+        at,
+    }
+}
+
+fn handed_off(received: i64) -> Scenario {
+    let mut scenario = Scenario::new();
+    scenario.capacity(3, 0);
+    scenario.intake(1, false);
+    scenario.intake(4, false);
+    let unit = RemainsUnitId::mint(1);
+    scenario.record(CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(1),
+        occurrence: OccurrenceId::mint(1),
+        unit,
+        from_holder: role("director"),
+        to_holder: role("receiver"),
+        tag: tag(1),
+        from_location: location(false),
+        countersign_by: time(1),
+        at: DcInstant::from_micros(5),
+    });
+    assert_eq!(
+        scenario.state.units[&unit].custody_since,
+        DcInstant::from_micros(5)
+    );
+    scenario.record(CustodyEvent::RecordReceiveLeg {
+        leg_id: CustodyLegId::mint(2),
+        occurrence: OccurrenceId::mint(1),
+        unit,
+        receiver_holder: role("receiver"),
+        tag: tag(1),
+        to_location: location(true),
+        at: DcInstant::from_micros(received),
+    });
+    scenario
+}
+
+#[test]
+fn recovery_preserves_the_effective_time_of_each_attested_location() {
+    let unit = RemainsUnitId::mint(1);
+    let at = DcInstant::from_micros;
+    let gap = |id, t| CustodyEvent::OpenDiscrepancy {
+        discrepancy_id: DiscrepancyId::mint(id),
+        kind: DiscrepancyKind::RestoreGap,
+        unit,
+        at: at(t),
+    };
+    let close = |id, t| CustodyEvent::CloseDiscrepancy {
+        discrepancy_id: DiscrepancyId::mint(id),
+        unit,
+        restored_holder: Some(role("receiver")),
+        restored_location: Some(location(false)),
+        act_ref: act_ref(),
+        at: at(t),
+    };
+    let mut scenario = handed_off(10);
+    scenario.refused(gap(1, 9), 120);
+    scenario.record(gap(1, 10));
+    scenario.record(gap(2, 11));
+    scenario.record(close(1, 15));
+    assert_eq!(scenario.state.units[&unit].custody_since, at(15));
+    scenario.refused(close(2, 14), 120);
+    for t in [15, 16] {
+        let mut recovered = scenario.clone();
+        recovered.record(close(2, t));
+        assert_eq!(recovered.state.units[&unit].custody_since, at(t));
+        recovered.refused(next_give(location(false), at(t - 1)), 126);
+        recovered.record(next_give(location(false), at(t)));
+        recovered.refused(gap(3, t - 1), 120);
+        recovered.record(gap(3, t + 1));
+        recovered.record(close(3, t + 2));
+        recovered.refused(storage(1, "receiver", true, at(t + 1)), 120);
+        recovered.record(storage(1, "receiver", true, at(t + 2)));
+        recovered.replay_matches();
+    }
+}
+
+#[test]
+fn custody_v3_distinguishes_receipt_boundaries_while_older_reads_remain_equal() {
+    let mut earlier = handed_off(10);
+    let mut later = handed_off(11);
+    assert_eq!(earlier.state.state_digest(), later.state.state_digest());
+    assert_eq!(
+        earlier.state.state_digest_v2(),
+        later.state.state_digest_v2()
+    );
+    assert_ne!(
+        earlier.state.state_digest_v3(),
+        later.state.state_digest_v3()
+    );
+    for cell in RegisterCellKind::ALL_FIVE {
+        assert_eq!(
+            earlier.state.cell_state_digest_v3(cell) == later.state.cell_state_digest_v3(cell),
+            cell != RegisterCellKind::Custody
+        );
+        if cell != RegisterCellKind::Custody {
+            assert_eq!(
+                earlier.state.cell_state_digest_v3(cell),
+                earlier.state.cell_state_digest_v2(cell)
+            );
+        }
+    }
+    let give = next_give(location(true), DcInstant::from_micros(10));
+    earlier.record(give.clone());
+    later.refused(give, 126);
+    earlier.replay_matches();
+    later.replay_matches();
+}
+
+#[test]
 fn open_handoff_preserves_the_container_and_tag_until_both_legs_match() {
     let mut scenario = Scenario::new();
     scenario.intake(1, false);

@@ -5031,6 +5031,18 @@ pub fn wp13_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/early_register_code", JsonValue::Int(126)))
         .and_then(|e| e.with_json_path("/early_register_exit", JsonValue::Int(3)))
         .and_then(|e| e.with_json_path("/early_anchor_unchanged", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/role", JsonValue::str("xtask")))
+        .and_then(|e| e.with_json_path("/register_source_blake3", JsonValue::str(
+            fdcare_core::ids::Digest32::blake3(include_bytes!("../../../crates/fdcare-world/src/registers.rs")).to_hex()
+        )))
+        .and_then(|e| e.with_json_path("/custody_source_blake3", JsonValue::str(
+            fdcare_core::ids::Digest32::blake3(include_bytes!("../../../crates/fdcare-world/src/custody.rs")).to_hex()
+        )))
+        .and_then(|e| e.with_json_path("/successor_give_code", JsonValue::Int(126)))
+        .and_then(|e| e.with_json_path("/successor_give_exit", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/successor_move_code", JsonValue::Int(120)))
+        .and_then(|e| e.with_json_path("/successor_move_exit", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/successor_reopened_prefixes", JsonValue::Int(4)))
         .and_then(|e| e.with_json_path("/receive_replayed", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/transfer_completed", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/after_transfer_residual", JsonValue::Int(0)))

@@ -200,6 +200,12 @@
     ledger and the on-disk register batch. Both must refuse with `126` (exit 3). The anchor
     must remain unchanged. A valid retry with the same operation ID must replay the receiving
     holder, location and exactly one matching case receipt. This exercise performs no human act.
+    BD-050 also reuses both intake identities and the transfer in a separate on-disk
+    Sim history. It reopens every prefix, interleaves earlier evidence on the second
+    unit, rejects a backdated move (120) and Give (126) despite a later record time,
+    then retries the same operation ID at the receipt instant. Fresh replay must match
+    the complete projection and independently expected holder, location, identity,
+    occupancy and time. The tamper step checks the version 3 digest alongside v1 and v2.
     The 108, 109, 114, 122, 342 and 754 trials check the original intake time against
     both reopened units. The 108 trial uses the verified custody head in the replay
     anchor. The simulated observation must refuse before availability and pass at

@@ -1163,6 +1163,217 @@ fn verified_intake<'a>(
     })
 }
 
+struct SuccessorTrial {
+    give: RegisterLedgerError,
+    storage: RegisterLedgerError,
+    prefixes: u64,
+    digest: Digest32,
+}
+
+/// Exercise a second handoff without changing the two signed witnesses that
+/// the later tamper test consumes. Reuse the actual BD-049 identities and
+/// BD-050 transfer. No held store, sequencer or in-memory view crosses a retry.
+fn check_successor_chronology(
+    world_dir: &Path,
+    seed: u64,
+    intake: &Wp13Intake<'_>,
+    first_transfer: &[RegisterPayload],
+    give: &GiveLegEvidence,
+    receive: &ReceiveLegEvidence,
+) -> Result<SuccessorTrial, Box<dyn std::error::Error>> {
+    let root = resolve_sandbox_rel(world_dir, "wp13/successor-ledger")?;
+    let key_seed = derive_key_seed(seed);
+    let tenant = TenantId::mint(WP13_TENANT_SLUG).map_err(|err| err.to_string())?;
+    let recorded_at = receive.signed_at.as_micros() + MICROS_PER_HOUR;
+    let mut expected = WorldRegisterProjection::new();
+    let mut prefixes = 0;
+    let unit = intake.first.unit;
+    let other = intake.second;
+    let mut submit = |step,
+                      events: &[RegisterPayload],
+                      refusal,
+                      holder: &RoleId,
+                      location: CustodyLocation,
+                      since: DcInstant|
+     -> Result<Option<RegisterLedgerError>, Box<dyn std::error::Error>> {
+        let mut store = Wp13FsStore::open(root.clone(), &key_seed)?;
+        let mut writer = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+        let mut sink = NoopTraceSink;
+        let before = writer.snapshot_anchor(&mut store, &mut sink)?;
+        let attempt = writer.commit_batch(
+            &mut store,
+            OperationId::from_seed_and_step(seed, step),
+            events,
+            sim_record_time(recorded_at + i64::try_from(step)?),
+            &mut sink,
+        );
+        let error = match (attempt, refusal) {
+            (Ok(_), None) => {
+                for event in events {
+                    expected.apply_canonical_bytes(
+                        event.cell_kind(),
+                        &event.to_canonical_bytes(),
+                        &mut NoopRegisterTraceSink,
+                    )?;
+                }
+                prefixes += 1;
+                None
+            }
+            (Err(err), Some(code)) if (err.code(), err.exit_code()) == (code, 3) => Some(err),
+            (Err(err), _) => return Err(err.into()),
+            (Ok(_), Some(code)) => {
+                return Err(format!("op {step} accepted instead of {code}").into());
+            }
+        };
+        drop(store);
+        let mut reopened = Wp13FsStore::open(root.clone(), &key_seed)?;
+        let reader = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+        let anchor = reader.snapshot_anchor(&mut reopened, &mut sink)?;
+        let (_, view) = reader.verify_bit_identical_replay(&mut reopened, &anchor, &mut sink)?;
+        if (before == anchor) != error.is_some() || view.state != expected {
+            return Err(format!("op {step} changed a refused prefix or diverged on reopen").into());
+        }
+        let current = view
+            .state
+            .units
+            .get(&unit)
+            .ok_or("missing transferred unit on reopen")?;
+        let second = view
+            .state
+            .units
+            .get(&other.unit)
+            .ok_or("missing second unit on reopen")?;
+        if second.custody != other.custody
+            || second.custody_since != other.origin_at
+            || second.tag != other.tag
+            || second.decedent != other.decedent
+        {
+            return Err(format!("op {step} changed independent custody or identity").into());
+        }
+        if current.tag != give.tag
+            || current.custody_since != since
+            || current.provider_case != intake.first.provider_case
+            || current.decedent != intake.first.decedent
+            || !matches!(&current.custody, CustodyState::InCustody {
+                holder: actual, location: bay, ambient_since: None
+            } if actual == holder && *bay == location)
+            || view.state.refrigerated_occupancy(location.site) != 2
+        {
+            return Err(
+                format!("op {step} lost identity, custody time, holder or occupancy").into(),
+            );
+        }
+        Ok(error)
+    };
+    let mut initial = vec![RegisterPayload::Custody(
+        CustodyEvent::RegisterCoolerCapacity {
+            site: give.from_location.site,
+            rated_bays: 2,
+            at: intake.first.origin_at,
+        },
+    )];
+    for (index, source) in [(1, intake.first), (2, other)] {
+        let CustodyState::InCustody {
+            holder, location, ..
+        } = &source.custody
+        else {
+            return Err("expected a settled BD-049 intake".into());
+        };
+        initial.push(RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: source.provider_case,
+            site: location.site,
+            decedent: source.decedent,
+            channel: CaseChannel::AtNeed,
+            authorizing_role: sim_role("authorizing_agent"),
+            opened_at: DcInstant::from_micros(WP13_BASE_MICROS),
+        }));
+        initial.push(RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+            event_id: source.origin_event,
+            unit: source.unit,
+            provider_case: source.provider_case,
+            decedent: source.decedent,
+            form: source.form,
+            tag: source.tag,
+            location: *location,
+            holder: holder.clone(),
+            destination_digest: source.destination_digest,
+            stage1_act_ref: sim_digest(b"wp13-stage1", seed, index),
+            at: source.origin_at,
+        }));
+    }
+    submit(
+        1,
+        &initial,
+        None,
+        &give.from_role,
+        give.from_location,
+        intake.first.origin_at,
+    )?;
+    let holder = &receive.to_role;
+    let here = receive.to_location;
+    let boundary = receive.signed_at;
+    submit(2, first_transfer, None, holder, here, boundary)?;
+    let late_evidence = RegisterPayload::Custody(CustodyEvent::RecordObservation {
+        unit: other.unit,
+        observed_tag: other.tag,
+        observed_location: here,
+        reading_digest: sim_digest(b"wp13-earlier-reading", seed, 2),
+        at: other.origin_at,
+    });
+    submit(3, &[late_evidence], None, holder, here, boundary)?;
+    let early = DcInstant::from_micros(boundary.as_micros() - 1);
+    let movement = RegisterPayload::Custody(CustodyEvent::MoveStorage {
+        unit,
+        holder: holder.clone(),
+        tag: receive.tag,
+        to_location: give.from_location,
+        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+        at: early,
+    });
+    let storage = submit(4, &[movement], Some(120), holder, here, boundary)?
+        .ok_or("early storage move was accepted")?;
+    let courier = sim_role("courier");
+    let occurrence = OccurrenceId::mint(13_702);
+    let next = |at| {
+        RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
+            leg_id: CustodyLegId::mint(13_802),
+            occurrence,
+            unit,
+            from_holder: holder.clone(),
+            to_holder: courier.clone(),
+            tag: receive.tag,
+            from_location: here,
+            countersign_by: give.countersign_by,
+            at,
+        })
+    };
+    let rejected = submit(5, &[next(early)], Some(126), holder, here, boundary)?
+        .ok_or("early second transfer was accepted")?;
+    let final_leg = RegisterPayload::Custody(CustodyEvent::RecordReceiveLeg {
+        leg_id: CustodyLegId::mint(13_802),
+        occurrence,
+        unit,
+        receiver_holder: courier.clone(),
+        tag: receive.tag,
+        to_location: give.from_location,
+        at: boundary,
+    });
+    submit(
+        5,
+        &[next(boundary), final_leg],
+        None,
+        &courier,
+        give.from_location,
+        boundary,
+    )?;
+    Ok(SuccessorTrial {
+        give: rejected,
+        storage,
+        prefixes,
+        digest: expected.state_digest_v3(),
+    })
+}
+
 fn step_bd050_custody(
     args: &[String],
     repo_root: &Path,
@@ -1671,6 +1882,25 @@ fn step_bd050_custody(
     if !receive_replayed {
         return catalog_refusal_json(526, "retry failed custody and case receipt replay", &[]);
     }
+    let successor = match check_successor_chronology(
+        world_dir,
+        seed,
+        &intake,
+        &transfer_events(&recv1),
+        &give1,
+        &recv1,
+    ) {
+        Ok(trial) => trial,
+        Err(err) => return catalog_refusal_json(526, &err.to_string(), &[]),
+    };
+    let register_source = match fs::read(repo_root.join("crates/fdcare-world/src/registers.rs")) {
+        Ok(source) => Digest32::blake3(&source),
+        Err(err) => return catalog_refusal_json(248, &err.to_string(), &[]),
+    };
+    let custody_source = match fs::read(repo_root.join("crates/fdcare-world/src/custody.rs")) {
+        Ok(source) => Digest32::blake3(&source),
+        Err(err) => return catalog_refusal_json(248, &err.to_string(), &[]),
+    };
 
     // 6. S0/S1/S2 §15.2 fixture vs. count-only control.
     let [(c0, v0), (c1, v1), (c2, v2)] = evaluate_s0_s1_s2_fixture(&mut custody_sink);
@@ -1763,6 +1993,15 @@ fn step_bd050_custody(
 \"early_register_code\":{},\
 \"early_register_exit\":{},\
 \"early_anchor_unchanged\":{},\
+\"role\":\"xtask\",\
+\"register_source_blake3\":\"{}\",\
+\"custody_source_blake3\":\"{}\",\
+\"successor_give_code\":{},\
+\"successor_give_exit\":{},\
+\"successor_move_code\":{},\
+\"successor_move_exit\":{},\
+\"successor_reopened_prefixes\":{},\
+\"successor_digest_v3\":\"{}\",\
 \"receive_replayed\":{},\
 \"transfer_completed\":{},\
 \"after_transfer_residual\":{},\
@@ -1774,6 +2013,7 @@ fn step_bd050_custody(
 \"post_anchor_digest\":\"{}\",\
 \"post_projection_digest\":\"{}\",\
 \"post_projection_digest_v2\":\"{}\",\
+\"post_projection_digest_v3\":\"{}\",\
 \"give_leg_digest\":\"{}\",\
 \"recv_leg_digest\":\"{}\"\
 }}\n",
@@ -1799,6 +2039,14 @@ fn step_bd050_custody(
         early_register_error.code(),
         early_register_error.exit_code(),
         early_anchor_unchanged,
+        register_source.to_hex(),
+        custody_source.to_hex(),
+        successor.give.code(),
+        successor.give.exit_code(),
+        successor.storage.code(),
+        successor.storage.exit_code(),
+        successor.prefixes,
+        successor.digest.to_hex(),
         receive_replayed,
         transfer_completed,
         after_receipt.residual,
@@ -1810,6 +2058,7 @@ fn step_bd050_custody(
         post_anchor_hex,
         post_view.state.state_digest().to_hex(),
         post_view.state.state_digest_v2().to_hex(),
+        post_view.state.state_digest_v3().to_hex(),
         give1.leg_digest.to_hex(),
         recv1.leg_digest.to_hex(),
     );
@@ -1914,6 +2163,7 @@ fn step_neg_tampered_give_342(
         let v2 = proj_before.state_digest_v2().to_hex();
         if json_str(&doc, "post_projection_digest") != Some(legacy.as_str())
             || json_str(&doc, "post_projection_digest_v2") != Some(v2.as_str())
+            || json_str(&doc, "post_projection_digest_v3") != Some(proj_before.state_digest_v3().to_hex().as_str())
             || json_str(&doc, "give_leg_digest") != Some(give.leg_digest.to_hex().as_str())
             || json_str(&doc, "recv_leg_digest") != Some(recv.leg_digest.to_hex().as_str())
         {
@@ -4749,6 +4999,37 @@ mod tests {
         );
         assert_eq!(c2, 0, "bd050-custody failed: stdout={out2} stderr={err2}");
         let handoff = parse_json(out2.trim()).expect("BD-050 custody evidence");
+        assert_eq!(json_u64(&handoff, "successor_give_code"), Some(126));
+        assert_eq!(json_u64(&handoff, "successor_move_code"), Some(120));
+        assert_eq!(json_u64(&handoff, "successor_reopened_prefixes"), Some(4));
+        let (after, _, _) = reopen_persisted_projection(&tmp, &doc, WP13_DEFAULT_SEED)
+            .expect("cold replay of both original legs");
+        assert_eq!(
+            json_str(&handoff, "post_projection_digest_v3"),
+            Some(after.state_digest_v3().to_hex().as_str())
+        );
+        let mut wrong_time = after.clone();
+        let first = verified_intake(&doc, &after).unwrap().first;
+        wrong_time.units.get_mut(&first.unit).unwrap().custody_since = first.origin_at;
+        assert_eq!(after.state_digest_v2(), wrong_time.state_digest_v2());
+        assert_ne!(after.state_digest_v3(), wrong_time.state_digest_v3());
+        let mut stale_time = handoff.as_object().unwrap().clone();
+        stale_time.insert(
+            "post_projection_digest_v3".to_owned(),
+            JsonValue::str(wrong_time.state_digest_v3().to_hex()),
+        );
+        write_sandbox_file(
+            &tmp.join("wp13/early.json"),
+            JsonValue::Object(stale_time).to_canonical_json().as_bytes(),
+        )
+        .unwrap();
+        let (exit, out, _) = step_neg_tampered_give_342(
+            &["--custody".to_owned(), "wp13/early.json".to_owned()],
+            &tmp,
+            WP13_DEFAULT_SEED,
+        );
+        assert_eq!(exit, 8, "{out}");
+        assert!(out.contains("FDCARE-REF-235"));
         for key in ["early_signed_code", "early_register_code"] {
             assert_eq!(json_u64(&handoff, key), Some(126), "{key}");
         }

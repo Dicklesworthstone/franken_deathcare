@@ -25,6 +25,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use xtask::e2e::log::JsonValue;
 use xtask::e2e::script::wp13_m0_e2e_script;
 use xtask::e2e::{
     RunOptions, StepResult, parse_test_log, registered_script_names, run_script, zero_timing_fields,
@@ -257,6 +258,23 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         "BD-050 step missing give-leg evidence path: {:?}",
         steps[1].evidence_paths
     );
+
+    for (path, value) in [
+        ("/successor_give_code", 126),
+        ("/successor_give_exit", 3),
+        ("/successor_move_code", 120),
+        ("/successor_move_exit", 3),
+        ("/successor_reopened_prefixes", 4),
+    ] {
+        let actual = steps[1].assertions.iter().filter(|a| {
+            a.ok && a.expect == a.observed
+                && a.observed.as_object().is_some_and(|fields| {
+                    fields.get("json_path").and_then(JsonValue::as_str) == Some(path)
+                        && fields.get("value") == Some(&JsonValue::Int(value))
+                })
+        });
+        assert_eq!(actual.count(), 1, "BD-050 must verify {path} exactly once");
+    }
 
     // Verify exact exit code, refusal code, and non-empty fix text on every negative & hard-rule step.
     let expected_refusals: [(usize, i32, &str); 34] = [
