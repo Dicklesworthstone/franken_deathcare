@@ -171,13 +171,37 @@ page({
 });
 const plain = (s: string) => s.replace(/[*`]/g, "");
 for (const c of chapters) {
+  // The chapter's page scrolls to it as soon as the parser has the chapter's opener whole (the anchor's place in the
+  // opener moves while the opener fills in), so the first frame shows the chapter, not the top of the site; home.css
+  // hides the page until then, and home.ts keeps the chapter in place as figures above it grow. The mark that shows
+  // the page is set even if the scroll throws.
+  const start = body.indexOf(`<section class="opener" aria-labelledby="${c.id}-title">`);
+  const end = start < 0 ? -1 : body.indexOf("</section>", start);
+  const opener = body.slice(start, end);
+  if (end < 0 || opener.includes("<section", 1) || !opener.includes(`id="${c.id}"`) || body.split(`id="${c.id}"`).length !== 2) {
+    throw new Error(`chapter ${c.id}: expected one opener section holding the chapter's anchor`);
+  }
+  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";document.getElementById(${JSON.stringify(c.id)})?.scrollIntoView({block:"start",behavior:"instant"})}}finally{document.body.classList.add("at")}</script>`;
+  // The first picture the reader sees here is the chapter's own, not the opening scene's still far above it: that one
+  // is fetched first and at once, the still after it (still eagerly, so scrolling up never finds the scene blank).
+  const art = `/media/scene/${c.id}.webp`;
+  const above = body.slice(0, start);
+  if (!opener.includes(`<img src="${art}"`) || opener.split(` loading="lazy"`).length !== 2 || above.split(` fetchpriority="high"`).length !== 2) {
+    throw new Error(`chapter ${c.id}: expected the opener's lazy ${art} and one high-priority picture above it`);
+  }
   page({
     path: `/${c.id}/`,
     title: plain(c.title).replace(/\.$/, ""),
     description: c.blurb,
     share: share(c.id, c.alt),
     ...common,
-    head,
+    body:
+      above.replace(` fetchpriority="high"`, ` fetchpriority="low"`) +
+      opener.replace(` loading="lazy"`, ` fetchpriority="high"`) +
+      body.slice(end, end + "</section>".length) +
+      pin +
+      body.slice(end + "</section>".length),
+    head: `<link rel="preload" as="image" href="${art}" fetchpriority="high">${head}`,
     start: c.id,
   });
 }

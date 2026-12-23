@@ -583,6 +583,12 @@
 }
 
 /* ---------- Entrances ---------- */
+/* A chapter's own page is the whole site opened at that chapter. Until the parser has the chapter's opener and a
+   script after it scrolls there (build.ts), the page shows nothing under the header, rather than the top of the site
+   for a frame and then a jump. Without scripts nothing is hidden. */
+.js body[data-start]:not(.at) main {
+  visibility: hidden;
+}
 @media (prefers-reduced-motion: no-preference) {
   .js .reveal {
     opacity: 0;

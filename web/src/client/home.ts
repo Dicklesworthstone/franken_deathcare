@@ -5,6 +5,8 @@ import { figures } from "virtual:figures";
 // A chapter's own page (/custody/ and so on) is the whole site, opened at that chapter. Figures above
 // it load meanwhile, so the chapter is held in place until the reader moves, or for a few seconds.
 const opening = document.body.dataset.start;
+// The page's own script at the chapter shows the page (build.ts); this is the backstop if it never ran.
+document.body.classList.add("at");
 if (opening && !location.hash) {
   const target = document.getElementById(opening);
   if (target) {
