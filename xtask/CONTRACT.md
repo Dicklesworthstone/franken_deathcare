@@ -284,6 +284,11 @@
     `DecodedSyntheticDecedent`, `decode_syndec_batch`, `resolve_or_build_fdcare_sealer_bin`,
     `execute_wp14_subcommand`, `execute_wp14_subcommand_in_sandbox` (composes out-of-process `fdcare-sealer`
     `decedent-gen`, `fdcare-world::ops`, `fdcare-world::authz`, and real on-disk `fdcare-ledger` cold replay).
+    The ops receipt checks the simultaneous KA-DC-28 control and two delayed large-job proposals.
+    The second job clears at minute 300 or 301. The respective starts of 60 and 91 preserve
+    the last warm minute and use 45 therms instead of 66. The second schedule finishes at 481
+    instead of 540. `wp14/ops-gate-01.json` records both timings, fuel, hold and preheat inputs,
+    the proposal role and scheduler source digest through the shared replay harness.
   - `wp37` (`xtask/src/wp37.rs`, `fdc-program-upi.1.94`, `e2e:wp-37-m0`): `WP37_DEFAULT_WORLD_ID`,
     `WP37_DEFAULT_SEED`, `wp37_usage`, `execute_wp37_subcommand`, `execute_wp37_subcommand_in_sandbox` (composes
     BD-221 `GATE-DOCSCHEMA-01` generated plan regions vs their sources -> BD-227 M0 `FMT-EVIDBUNDLE-1` bundle

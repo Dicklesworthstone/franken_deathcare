@@ -79,6 +79,8 @@ pub fn day(ask: &JsonObject) -> Result<Answer, Fault> {
         ("therms", int(best.total_therms)),
         ("hot", int(best.hot_loaded_cycles)),
         ("cold", int(best.cold_starts)),
+        // Count feasible pairs of job orders once, even when several
+        // timings were possible. Expose the FIFO control independently.
         ("evaluated", int(best.schedules_evaluated)),
         ("cycles", cycles(&best.schedule)),
         (
@@ -133,4 +135,48 @@ pub fn route(ask: &JsonObject) -> Result<Answer, Fault> {
         ("best", outcome(solve_trade_routing_exact(&cases, capacity).map_err(fault)?)),
         ("inOrder", outcome(evaluate_trade_fifo_order(&cases, &order, capacity).map_err(fault)?)),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delaying_a_large_job_keeps_the_second_hot_and_fifo_unchanged() -> Result<(), Fault> {
+        let jobs = array([("A", 0), ("B", 300)].map(|(id, ready)| {
+            object([
+                ("id", string(id)),
+                ("ready", int(ready)),
+                ("large", Answer::Bool(true)),
+            ])
+        }));
+        let mut input = JsonObject::new();
+        input.insert("jobs", jobs);
+        let result = day(&input)?;
+        let fields = result
+            .as_object()
+            .ok_or_else(|| Fault("missing day".into()))?;
+        let fifo = fields
+            .get("inOrder")
+            .and_then(Answer::as_object)
+            .ok_or_else(|| Fault("missing first-come result".into()))?;
+        for (side, fuel, first, second_hot) in
+            [(fields, 45_u32, 60_u32, true), (fifo, 66, 45, false)]
+        {
+            assert_eq!(whole::<u32>(side, "makespan")?, 480);
+            assert_eq!(whole::<u32>(side, "therms")?, fuel);
+            let cycles = rows(side, "cycles")?;
+            assert_eq!(cycles.len(), 2);
+            assert_eq!(whole::<u32>(cycles[0], "start")?, first);
+            assert_eq!(whole::<u32>(cycles[1], "start")?, 300);
+            assert_eq!(flag(cycles[1], "hot"), second_hot);
+            assert!(
+                cycles
+                    .iter()
+                    .all(|c| whole::<u32>(c, "retort").ok() == Some(0))
+            );
+        }
+        assert_eq!(whole::<u32>(fields, "evaluated")?, 2);
+        Ok(())
+    }
 }

@@ -582,6 +582,60 @@ fn step_decedent_gen(
 // Step 1: BD-051 Real `fdcare-world::ops` (`GATE-OPS-01` + synthetic batch)
 // ============================================================================
 
+// Check the emitted intervals independently of the search. These two public
+// Sim requests are proposals only. Neither can release or start a retort.
+fn delayed_loads(preheat: u32, hold: u32, ready: u32) -> Result<String, String> {
+    use fdcare_world::ops::retort::evaluate_single_retort;
+    let machines = [
+        RetortConfig {
+            cold_preheat_min: preheat,
+            warm_hold_window_min: hold,
+            ..RetortConfig::default_cold(true)
+        },
+        RetortConfig::default_cold(false),
+    ];
+    let jobs = [
+        CremationJob::bariatric("A", 0),
+        CremationJob::bariatric("B", ready),
+    ];
+    let plan = solve_two_retort_hot_loading(machines, &jobs).map_err(|e| e.to_string())?;
+    let (eager_finish, eager_fuel, ..) =
+        evaluate_single_retort(0, machines[0], &jobs, &[0, 1]).map_err(|e| e.to_string())?;
+    let [a, b] = plan.schedule.as_slice() else {
+        return Err("expected exactly two proposed cycles".to_owned());
+    };
+    let first = a.cycle_start_min;
+    let finish = b.cycle_end_min;
+    let expected_first = ready - 180 - hold;
+    if (a.retort_index, b.retort_index, a.job_index, b.job_index) != (0, 0, 0, 1)
+        || first != expected_first
+        || a.preheat_start_min.and_then(|t| t.checked_add(preheat)) != Some(first)
+        || a.cycle_end_min != first + 180
+        || b.cycle_start_min != ready
+        || b.cycle_start_min.checked_sub(a.cycle_end_min) != Some(hold)
+        || finish != ready + 180
+        || a.hot_loaded
+        || !b.hot_loaded
+        || b.preheat_start_min.is_some()
+        || (a.therms_used, b.therms_used) != (33, 12)
+        || (plan.makespan_min, plan.total_therms) != (finish, 45)
+        || (
+            plan.cold_starts,
+            plan.hot_loaded_cycles,
+            plan.schedules_evaluated,
+        ) != (1, 1, 2)
+        || (eager_finish, eager_fuel) != ((2 * preheat + 180).max(ready) + 180, 66)
+    {
+        return Err(format!(
+            "waiting or baseline failed for release {ready}: {plan:?}"
+        ));
+    }
+    Ok(format!(
+        r#"{{"preheat":{preheat},"hold":{hold},"ready":{ready},"first":{first},"finish":{finish},"therms":{},"eager_finish":{eager_finish},"eager_therms":{eager_fuel}}}"#,
+        plan.total_therms
+    ))
+}
+
 fn step_ops_gate(
     args: &[String],
     world_dir: &Path,
@@ -757,6 +811,14 @@ fn step_ops_gate(
     let ka_dc_28_ok = solve_two_retort_hot_loading(retorts, &ka28_jobs).is_ok_and(|sol| {
         sol.makespan_min == 405 && sol.total_therms == 102 && sol.hot_loaded_cycles == 3
     });
+    let [two_large, long_preheat] = match [delayed_loads(45, 60, 300), delayed_loads(90, 30, 301)] {
+        [Ok(a), Ok(b)] => [a, b],
+        [Err(error), _] | [_, Err(error)] => return (8, String::new(), error),
+    };
+    let retort_source = Digest32::blake3(include_bytes!(
+        "../../crates/fdcare-world/src/ops/retort.rs"
+    ))
+    .to_hex();
 
     let synth_retort_jobs: Vec<CremationJob> = decedents
         .iter()
@@ -930,7 +992,7 @@ fn step_ops_gate(
         && fl_trust_ok;
 
     let receipt_body = format!(
-        "{{\"ok\":{all_ok},\"gate_id\":\"GATE-OPS-01\",\"world_id\":\"{}\",\"seed\":{seed},\"decedents_input\":\"{}\",\"decedents_digest\":\"{decedents_digest}\",\"decedents_consumed\":{},\"synthetic_cases_scheduled\":{},\"synthetic_retort_makespan_min\":{},\"synthetic_retort_therms\":{},\"synthetic_trade_cost_minor\":{synth_trade_cost_minor},\"ka_dc_1_ok\":{ka_dc_1_ok},\"ka_dc_30_ok\":{ka_dc_30_ok},\"fs1_cooler_ok\":{fs1_cooler_ok},\"erlang_a_ok\":{erlang_a_ok},\"ka_dc_27_ok\":{ka_dc_27_ok},\"ka_dc_28_ok\":{ka_dc_28_ok},\"ka_dc_31_ok\":{ka_dc_31_ok},\"fl_trust_ok\":{fl_trust_ok}}}\n",
+        "{{\"ok\":{all_ok},\"gate_id\":\"GATE-OPS-01\",\"role\":\"proposal\",\"retort_source\":\"{retort_source}\",\"two_large\":{two_large},\"long_preheat\":{long_preheat},\"world_id\":\"{}\",\"seed\":{seed},\"decedents_input\":\"{}\",\"decedents_digest\":\"{decedents_digest}\",\"decedents_consumed\":{},\"synthetic_cases_scheduled\":{},\"synthetic_retort_makespan_min\":{},\"synthetic_retort_therms\":{},\"synthetic_trade_cost_minor\":{synth_trade_cost_minor},\"ka_dc_1_ok\":{ka_dc_1_ok},\"ka_dc_30_ok\":{ka_dc_30_ok},\"fs1_cooler_ok\":{fs1_cooler_ok},\"erlang_a_ok\":{erlang_a_ok},\"ka_dc_27_ok\":{ka_dc_27_ok},\"ka_dc_28_ok\":{ka_dc_28_ok},\"ka_dc_31_ok\":{ka_dc_31_ok},\"fl_trust_ok\":{fl_trust_ok}}}\n",
         json_escape(world_id),
         json_escape(&decedents_rel),
         decedents.len(),

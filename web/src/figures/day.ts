@@ -1,4 +1,4 @@
-/** A crematory's day on two retorts: the best order out of every order, beside first come, first served. */
+/** Compare a proposed two-retort schedule with first come, first served. */
 import { mulberry } from "../model/random";
 import { $, fmt, kernel, range, toggle } from "./lib";
 
@@ -74,6 +74,8 @@ export function view(l: Lever, a: Answer) {
   const [wide, narrow] = [rows(22), rows(62)];
   const saved = a.inOrder.makespan - a.makespan;
   const therms = a.inOrder.therms - a.therms;
+  const finish = saved ? "Time saved by the proposal" : "Same finish time";
+  const gas = therms > 0 ? "Gas saved by the proposal" : therms < 0 ? "Extra gas for the earlier finish" : "Same gas use";
   const lane = (retort: number) =>
     `<div class="lane"><p>${retort ? "Retort 2" : "Retort 1"}<span>${retort ? "standard" : "takes any size"}</span></p><div class="lane-track">${side.cycles
       .filter((c) => c.retort === retort)
@@ -85,7 +87,7 @@ export function view(l: Lever, a: Answer) {
   return `<div class="day"><div class="gantt" role="img" aria-label="${l.best ? "The exact schedule" : "First come, first served"} finishes at ${time(side.makespan)} and burns ${side.therms} therms.">
 <div class="lane ready"><p>Cleared to go</p><div class="lane-track" style="--wide:${Math.max(...wide)};--narrow:${Math.max(...narrow)}">${list.map((j, i) => `<u style="left:${x(j.ready)}%;--w:${wide[i]};--n:${narrow[i]}"${j.large ? ' class="large"' : ""}>${j.id}</u>`).join("")}</div></div>${lane(0)}${lane(1)}
 <div class="lane hours" aria-hidden="true"><p></p><div class="lane-track">${hours.map((h) => `<span style="left:${x(h)}%">${time(h).replace(":00", "")}</span>`).join("")}<em style="left:${x(side.makespan)}%"><b>${time(side.makespan)}</b></em></div></div></div>
-<dl class="day-out"><div class="${saved ? "good" : ""}"><dt>${saved ? "Home earlier than first come, first served" : "First come, first served is already best"}</dt><dd>${span(saved)}</dd></div><div class="${therms > 0 ? "good" : ""}"><dt>Gas saved</dt><dd>${therms > 0 ? `${therms} therms` : "None"}</dd></div><div><dt>Started from cold</dt><dd>${side.cycles.filter((c) => c.preheat !== null).length} of ${list.length}</dd></div><div><dt>Schedules compared</dt><dd>${fmt(a.evaluated)}</dd></div></dl></div>`;
+<dl class="day-out"><div class="${saved ? "good" : ""}"><dt>${finish}</dt><dd>${saved ? span(saved) : time(a.makespan)}</dd></div><div class="${therms > 0 ? "good" : ""}"><dt>${gas}</dt><dd>${therms ? Math.abs(therms) : a.therms} therms</dd></div><div><dt>Started from cold</dt><dd>${side.cycles.filter((c) => c.preheat !== null).length} of ${list.length}</dd></div><div><dt>Job orders covered</dt><dd>${fmt(a.evaluated)}</dd></div></dl></div>`;
 }
 
 export default async function mount(root: HTMLElement) {

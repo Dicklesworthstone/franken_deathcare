@@ -345,6 +345,13 @@
     `poisson_pmf`, `poisson_cdf`, `poisson_upper_tail`, `mt_g_inf_occupancy_tail` (`KA-DC-27`).
   - `ops::retort`: `ThermalState`, `RetortConfig`, `CremationJob`, `ScheduledCycle`, `TwoRetortSolution`,
     `evaluate_single_retort`, `solve_two_retort_hot_loading` (`KA-DC-28`, §16.8 `E283` integer minutes & therms).
+    The fixed-order evaluator starts as soon as possible. The two-retort proposal may wait. For up to eight
+    jobs it minimizes finish time, then fuel, then the chronological sequence of (start minute, retort
+    index, input index). A warm load requires a gap from turnaround through the inclusive hold limit.
+    A cold preheat must fit after turnaround. Release bounds propagate backwards along hot runs.
+    Each retort may use the full common deadline when choosing fuel and resolving ties. The reported
+    count covers feasible pairs of job orders once each. No scan depends on the size of the time horizon.
+    The schedule grants no authority to start a cycle.
   - `ops::trade`: `TradeRoute`, `TradeCase`, `TradeCapacity`, `TradeAllocation`, `InfeasibilityWitness`,
     `TradeOutcome::{Feasible, Infeasible}`, `local_uncoordinated_routes`, `solve_trade_routing_exact`,
     `evaluate_trade_fifo_order` (`KA-DC-31`, exact `i128` `Money`), `FlPreneedMerchandiseItem`, `FlPreneedContract`,

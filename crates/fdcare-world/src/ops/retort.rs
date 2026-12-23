@@ -126,11 +126,14 @@ pub struct TwoRetortSolution {
     pub hot_loaded_cycles: usize,
     pub cold_starts: usize,
     pub schedule: Vec<ScheduledCycle>,
+    /// Feasible pairs of per-retort job orders represented by the search.
+    /// Counts each order pair once, independent of possible start times.
     pub schedules_evaluated: u64,
 }
 
 /// Evaluate one fixed ordered job sequence on a single retort (`retort_index`), computing
-/// exact completion time, hot-loading count, cold starts, and §16.8 therm usage.
+/// earliest-start completion time, hot-loading count, cold starts, and §16.8 therm usage.
+/// This first-come baseline never deliberately waits to preserve a later hot load.
 pub fn evaluate_single_retort(
     retort_index: usize,
     retort: RetortConfig,
@@ -267,7 +270,10 @@ pub fn evaluate_single_retort(
 ///
 /// Exhaustively enumerates all valid partitions and per-retort orderings for `<= 8` jobs,
 /// minimizing makespan `C_max` first, breaking ties by lowest total therms, then lexicographically
-/// by schedule for deterministic `Exact` reproducibility.
+/// by the chronological sequence of (start minute, retort index, input job index).
+/// At most two scans of each subset's permutations, each trying at most n+1 thermal
+/// patterns in linear time. No loop depends on the magnitude of a timestamp.
+/// The result is a scheduling proposal and cannot start a cycle.
 pub fn solve_two_retort_hot_loading(
     retorts: [RetortConfig; 2],
     jobs: &[CremationJob],
@@ -335,88 +341,224 @@ pub fn solve_two_retort_hot_loading(
             continue;
         }
 
-        // Keep the full `(makespan, therms)` Pareto frontier per retort: a slightly slower
-        // hot-loaded ordering on the non-bottleneck retort can save a cold start (21 therms)
-        // without changing the two-retort makespan `max(C_max(R0), C_max(R1))`.
-        let (front_r0, eval0) = pareto_single_retort_orders(0, retorts[0], jobs, &r0_jobs)?;
-        let (front_r1, eval1) = pareto_single_retort_orders(1, retorts[1], jobs, &r1_jobs)?;
-        evaluated = evaluated.saturating_add(eval0.saturating_mul(eval1.max(1)));
-
-        for cand0 in &front_r0 {
-            for cand1 in &front_r1 {
-                let makespan = cand0.0.max(cand1.0);
-                let total_therms = cand0.1.checked_add(cand1.1).ok_or_else(|| {
-                    OpsError::invalid_input("total_therms", "combined therms overflowed u32")
-                })?;
-                let hot_loaded = cand0.2 + cand1.2;
-                let cold_starts = cand0.3 + cand1.3;
-
-                let is_better = match &best {
-                    None => true,
-                    Some(curr) => (makespan, total_therms) < (curr.makespan_min, curr.total_therms),
-                };
-                if is_better {
-                    let mut schedule = cand0.4.clone();
-                    schedule.extend(cand1.4.iter().cloned());
-                    schedule.sort_by_key(|c| (c.cycle_start_min, c.retort_index, c.job_index));
-                    best = Some(TwoRetortSolution {
-                        makespan_min: makespan,
-                        total_therms,
-                        hot_loaded_cycles: hot_loaded,
-                        cold_starts,
-                        schedule,
-                        schedules_evaluated: evaluated,
-                    });
-                }
-            }
+        // A partition's best finish is the slower of its independent minima.
+        // At that common deadline each side can minimize fuel independently.
+        // Do not prune a slower equal-fuel order here: it may have an earlier
+        // first cycle and still finish before the other machine.
+        let (end0, count0) = earliest_finish(retorts[0], jobs, &r0_jobs);
+        let (end1, count1) = earliest_finish(retorts[1], jobs, &r1_jobs);
+        evaluated += count0 * count1;
+        let makespan = end0.max(end1);
+        if count0 == 0
+            || count1 == 0
+            || best
+                .as_ref()
+                .is_some_and(|best| best.makespan_min < makespan)
+        {
+            continue;
+        }
+        let left = best_by(retorts[0], jobs, &r0_jobs, makespan)?;
+        let right = best_by(retorts[1], jobs, &r1_jobs, makespan)?;
+        let cold_starts = left.cold_starts + right.cold_starts;
+        let hot_loaded_cycles = n - cold_starts;
+        let mut schedule = Vec::with_capacity(n);
+        left.append_cycles(&mut schedule, 0, retorts[0], jobs, r0_jobs.len());
+        right.append_cycles(&mut schedule, 1, retorts[1], jobs, r1_jobs.len());
+        schedule.sort_unstable_by_key(cycle_key);
+        let total_therms = schedule.iter().map(|c| c.therms_used).sum();
+        // Merging two sorted lists preserves the lexicographic comparison
+        // when only one list changes. Compare merged keys across partitions.
+        if best.as_ref().is_none_or(|prior| {
+            (makespan, total_therms) < (prior.makespan_min, prior.total_therms)
+                || ((makespan, total_therms) == (prior.makespan_min, prior.total_therms)
+                    && schedule
+                        .iter()
+                        .map(cycle_key)
+                        .lt(prior.schedule.iter().map(cycle_key)))
+        }) {
+            best = Some(TwoRetortSolution {
+                makespan_min: makespan,
+                total_therms,
+                hot_loaded_cycles,
+                cold_starts,
+                schedule,
+                schedules_evaluated: evaluated,
+            });
         }
     }
 
     let mut solution = best.ok_or_else(|| {
-        OpsError::infeasible_retort("no feasible two-retort assignment exists for input jobs")
+        OpsError::invalid_input(
+            "duration_min",
+            "no compatible schedule finishes within u32 minutes",
+        )
     })?;
     solution.schedules_evaluated = evaluated;
     Ok(solution)
 }
 
-type SingleRetortEval = (u32, u32, usize, usize, Vec<ScheduledCycle>);
+fn cycle_key(c: &ScheduledCycle) -> (u32, usize, usize) {
+    (c.cycle_start_min, c.retort_index, c.job_index)
+}
 
-/// Return the non-dominated `(makespan, total_therms)` Pareto frontier over all permutations
-/// of `subset` on a single retort, sorted by `(makespan, total_therms)` for determinism.
-fn pareto_single_retort_orders(
-    retort_index: usize,
-    retort: RetortConfig,
+// Only compare orders on the same subset, so the unused suffix is identical.
+// No strings or per-cycle allocations in the permutation loop.
+#[derive(Clone, Copy)]
+struct TimedOrder {
+    slots: [(u32, usize); MAX_EXACT_ENUMERATION_JOBS],
+    cold_starts: usize,
+    finish: u32,
+}
+
+impl TimedOrder {
+    fn append_cycles(
+        &self,
+        schedule: &mut Vec<ScheduledCycle>,
+        retort_index: usize,
+        config: RetortConfig,
+        jobs: &[CremationJob],
+        count: usize,
+    ) {
+        let mut warm = config.initial_state == ThermalState::Warm;
+        let mut previous_end = 0;
+        for &(start, index) in &self.slots[..count] {
+            let job = &jobs[index];
+            let hot = warm && start - previous_end <= config.warm_hold_window_min;
+            previous_end = start + job.duration_min;
+            warm = true;
+            schedule.push(ScheduledCycle {
+                retort_index,
+                job_index: index,
+                job_id: job.job_id.clone(),
+                preheat_start_min: (!hot).then(|| start - config.cold_preheat_min),
+                cycle_start_min: start,
+                cycle_end_min: previous_end,
+                hot_loaded: hot,
+                therms_used: if hot {
+                    WARM_CYCLE_THERMS
+                } else {
+                    COLD_PREHEAT_THERMS + COLD_CYCLE_THERMS
+                },
+            });
+        }
+    }
+}
+
+// Each hot link puts an upper bound on the gap, hence a lower bound on
+// the *preceding* start. Propagate those bounds back through the whole run.
+// A cold link breaks that chain. Forward scheduling at these lower bounds
+// gives the componentwise earliest legal starts for this pattern. Delaying
+// a predecessor in the forward pass can only relax the hot upper bound.
+fn time_order(
+    config: RetortConfig,
+    jobs: &[CremationJob],
+    order: &[usize],
+    first_cold: usize,
+) -> Option<TimedOrder> {
+    let hold = config.warm_hold_window_min;
+    let turn = config.hot_load_turnaround_min;
+    let cold = |i: usize| i == first_cold || (i > 0 && turn > hold);
+    let mut slots = [(0_u32, 0); MAX_EXACT_ENUMERATION_JOBS];
+    for i in (0..order.len()).rev() {
+        let job = &jobs[order[i]];
+        let mut earliest = job.ready_at_min;
+        if i + 1 < order.len() && !cold(i + 1) {
+            earliest = earliest.max(
+                slots[i + 1]
+                    .0
+                    .saturating_sub(hold)
+                    .saturating_sub(job.duration_min),
+            );
+        }
+        slots[i] = (earliest, order[i]);
+    }
+
+    let mut finish = 0_u32;
+    let mut cold_starts = 0;
+    for (i, (start, index)) in slots[..order.len()].iter_mut().enumerate() {
+        let available = if i == 0 { 0 } else { finish.checked_add(turn)? };
+        if cold(i) {
+            cold_starts += 1;
+            *start = (*start).max(available.checked_add(config.cold_preheat_min)?);
+            if i > 0 || config.initial_state == ThermalState::Warm {
+                *start = (*start).max(finish.checked_add(hold)?.checked_add(1)?);
+            }
+        } else {
+            *start = (*start).max(available);
+            if *start - finish > hold {
+                return None;
+            }
+        }
+        finish = start.checked_add(jobs[*index].duration_min)?;
+    }
+    Some(TimedOrder {
+        slots,
+        cold_starts,
+        finish,
+    })
+}
+
+// If the turnaround exceeds the hold, every later cycle is forced cold.
+// Otherwise only the first cold start can matter. For any proposed second
+// cold start, pack the suffix from the first cold start backwards from its
+// final finish, with just the turnaround between jobs. This only delays
+// starts, so releases still hold and the first cold preheat still fits.
+// The finish is unchanged and every later cycle is now hot, strictly cheaper.
+// An initially warm machine may also run without any cold starts (cut = n).
+fn visit_orders(
+    config: RetortConfig,
     jobs: &[CremationJob],
     subset: &[usize],
-) -> Result<(Vec<SingleRetortEval>, u64), OpsError> {
-    if subset.is_empty() {
-        return Ok((vec![(0, 0, 0, 0, Vec::new())], 1));
-    }
-    let mut perm = subset.to_vec();
-    perm.sort_unstable();
-    let mut frontier: Vec<SingleRetortEval> = Vec::new();
-    let mut count: u64 = 0;
-
+    mut visit: impl FnMut(TimedOrder),
+) -> u64 {
+    let last_cut = if config.initial_state == ThermalState::Cold {
+        0
+    } else if config.hot_load_turnaround_min > config.warm_hold_window_min {
+        subset.len().min(1)
+    } else {
+        subset.len()
+    };
+    let mut order = subset.to_vec(); // partitions arrive in ascending input order
+    let mut represented = 0;
     loop {
-        let eval = evaluate_single_retort(retort_index, retort, jobs, &perm)?;
-        count += 1;
-        // Skip if any earlier/existing point weakly dominates `eval` on both makespan and therms.
-        let dominated = frontier.iter().any(|f| f.0 <= eval.0 && f.1 <= eval.1);
-        if !dominated {
-            frontier.retain(|f| !(eval.0 <= f.0 && eval.1 <= f.1));
-            frontier.push(eval);
+        let mut feasible = false;
+        for cut in 0..=last_cut {
+            if let Some(candidate) = time_order(config, jobs, &order, cut) {
+                visit(candidate);
+                feasible = true;
+            }
         }
-        if !next_permutation(&mut perm) {
+        represented += u64::from(feasible);
+        if !next_permutation(&mut order) {
             break;
         }
     }
-    frontier.sort_by_key(|f| (f.0, f.1));
-    if frontier.is_empty() {
-        return Err(OpsError::infeasible_retort(
-            "failed to evaluate retort permutations",
-        ));
-    }
-    Ok((frontier, count))
+    represented
+}
+
+fn earliest_finish(config: RetortConfig, jobs: &[CremationJob], subset: &[usize]) -> (u32, u64) {
+    let mut end = u32::MAX;
+    let count = visit_orders(config, jobs, subset, |order| end = end.min(order.finish));
+    (end, count)
+}
+
+fn best_by(
+    config: RetortConfig,
+    jobs: &[CremationJob],
+    subset: &[usize],
+    deadline: u32,
+) -> Result<TimedOrder, OpsError> {
+    let mut best: Option<TimedOrder> = None;
+    visit_orders(config, jobs, subset, |order| {
+        if order.finish <= deadline
+            && best.as_ref().is_none_or(|prior| {
+                (order.cold_starts, order.slots) < (prior.cold_starts, prior.slots)
+            })
+        {
+            best = Some(order);
+        }
+    });
+    best.ok_or_else(|| OpsError::infeasible_retort("no retort order meets the computed deadline"))
 }
 
 fn next_permutation(slice: &mut [usize]) -> bool {

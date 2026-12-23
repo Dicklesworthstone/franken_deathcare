@@ -1436,6 +1436,10 @@ pub fn lab_run_e2e_script() -> Script {
 ///    `325` (`Real closed`).
 #[must_use]
 pub fn wp14_m0_e2e_script() -> Script {
+    let retort_source = fdcare_core::ids::Digest32::blake3(include_bytes!(
+        "../../../crates/fdcare-world/src/ops/retort.rs"
+    ))
+    .to_hex();
     let decedents_expect = Expect::ok()
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/sealer_boundary", JsonValue::str("out_of_process")))
@@ -1456,6 +1460,20 @@ pub fn wp14_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/erlang_a_ok", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/ka_dc_27_ok", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/ka_dc_28_ok", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/role", JsonValue::str("proposal")))
+        .and_then(|e| e.with_json_path("/retort_source", JsonValue::str(retort_source)))
+        .and_then(|e| e.with_json_path("/two_large/ready", JsonValue::Int(300)))
+        .and_then(|e| e.with_json_path("/two_large/first", JsonValue::Int(60)))
+        .and_then(|e| e.with_json_path("/two_large/finish", JsonValue::Int(480)))
+        .and_then(|e| e.with_json_path("/two_large/therms", JsonValue::Int(45)))
+        .and_then(|e| e.with_json_path("/two_large/eager_therms", JsonValue::Int(66)))
+        .and_then(|e| e.with_json_path("/long_preheat/ready", JsonValue::Int(301)))
+        .and_then(|e| e.with_json_path("/long_preheat/preheat", JsonValue::Int(90)))
+        .and_then(|e| e.with_json_path("/long_preheat/hold", JsonValue::Int(30)))
+        .and_then(|e| e.with_json_path("/long_preheat/first", JsonValue::Int(91)))
+        .and_then(|e| e.with_json_path("/long_preheat/finish", JsonValue::Int(481)))
+        .and_then(|e| e.with_json_path("/long_preheat/therms", JsonValue::Int(45)))
+        .and_then(|e| e.with_json_path("/long_preheat/eager_finish", JsonValue::Int(540)))
         .and_then(|e| e.with_json_path("/ka_dc_31_ok", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/fl_trust_ok", JsonValue::Bool(true)))
         .map(|e| e.with_evidence(PathPat::Exact("wp14/ops-gate-01.json".to_owned())))

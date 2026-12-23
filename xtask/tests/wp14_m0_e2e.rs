@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use xtask::e2e::log::JsonValue;
 use xtask::e2e::script::wp14_m0_e2e_script;
 use xtask::e2e::{
     RunOptions, StepResult, parse_test_log, registered_script_names, run_script, zero_timing_fields,
@@ -202,6 +203,25 @@ fn cli_e2e_wp14_m0_passes_and_writes_complete_jsonl_log() {
             .iter()
             .any(|p| p == "wp14/ops-gate-01.json")
     );
+    for (path, value) in [
+        ("/two_large/first", 60),
+        ("/two_large/finish", 480),
+        ("/two_large/therms", 45),
+        ("/two_large/eager_therms", 66),
+        ("/long_preheat/first", 91),
+        ("/long_preheat/finish", 481),
+        ("/long_preheat/eager_finish", 540),
+    ] {
+        assert!(
+            steps[1].assertions.iter().any(|a| a.ok
+                && a.expect == a.observed
+                && a.observed.as_object().is_some_and(|fields| {
+                    fields.get("json_path").and_then(JsonValue::as_str) == Some(path)
+                        && fields.get("value") == Some(&JsonValue::Int(value))
+                })),
+            "missing or incorrect waiting witness {path}"
+        );
+    }
     assert!(
         steps[2]
             .evidence_paths

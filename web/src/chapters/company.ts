@@ -36,7 +36,7 @@ export const chapter: Chapter = {
     [String(night.entries.length), "ledger entries since six last night"],
     [String(moves.length), "moves to try"],
     [String(refused), "kinds of refusal waiting for you"],
-    [String(day.evaluated.toLocaleString("en-US")), "schedules compared for one crematory day"],
+    [String(day.evaluated.toLocaleString("en-US")), "eligible job orders for one crematory day"],
   ],
   sections: [
     ["shift", "Take the shift"],
@@ -78,8 +78,8 @@ export const render = () =>
   }) +
   section({
     id: "day",
-    title: "The best schedule, *out of every schedule*.",
-    kicker: "Two retorts, a list of cases, and paperwork that clears at different hours. A retort that is still warm needs less gas and no preheating. The kernel compares every order there is and returns the one that finishes first.",
+    title: "The same finish can take *less gas*.",
+    kicker: "Paperwork clears at different hours. Waiting a few minutes before one cycle can keep the retort warm for the next. The planner finds the earliest finish, then the least gas for that finish. An operator decides when to start each cycle.",
     body: figure({
       name: "day",
       todo: "Shuffle the morning",
