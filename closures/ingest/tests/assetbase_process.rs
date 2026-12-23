@@ -156,11 +156,15 @@ impl Bench {
         args
     }
 
-    /// Every file under the atlas root with its bytes.
+    /// Every file published under the atlas root with its bytes: a writer's `.pending` staging links,
+    /// left behind once their file is linked into place, are not published files.
     fn published(&self) -> BTreeMap<PathBuf, Vec<u8>> {
         fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
             for entry in fs::read_dir(dir).into_iter().flatten() {
                 let path = entry.unwrap().path();
+                if path.file_name().is_some_and(|name| name == ".pending") {
+                    continue;
+                }
                 if path.is_dir() {
                     walk(&path, out);
                 } else {
