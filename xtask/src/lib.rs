@@ -42,6 +42,7 @@ pub mod reserved_acts;
 pub mod scalar;
 pub mod sci;
 pub mod scope;
+pub mod sealer_lanes;
 pub mod sealer_redteam;
 pub mod skeleton_m0;
 pub mod stack;
@@ -207,6 +208,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         }
         "world-binding-fixture" => {
             run_captured_subcommand(world_binding::execute_subcommand(&args[1..], repo_root))
+        }
+        "sealer-lanes-fixture" => {
+            run_captured_subcommand(sealer_lanes::execute_subcommand(&args[1..], repo_root))
         }
         "forecast-register-fixture" => {
             run_captured_subcommand(forecast_register::execute_subcommand(&args[1..], repo_root))
@@ -497,6 +501,7 @@ fn print_usage() {
            m0-reads-law-fixture <phase> BD-308 offline law/rules-read fixture (TX Synthetic + coverage + reserved acts)\n\
            skeleton-m0-fixture <phase> BD-226 offline Walking Skeleton v0 fixture (8 stages + replay + negatives)\n\
            world-binding-fixture <phase> BD-057 offline world binding & refusal probe fixture\n\
+           sealer-lanes-fixture same-account  A real fdcare-sealer serve probed by this account (fdc-program-upi.1.179)\n\
            forecast-register-fixture <phase> BD-061 offline forecast register/resolve/score & tape fixture\n\
            atlas-fixture <phase> GATE-ATLAS-00 synthetic skeleton, render and census phases (BD-043, BD-044)\n\
            demand-fixture <phase> GATE-DEMAND-00 vintage import, chain-ladder, export and stale phases (BD-045)\n\

@@ -15,7 +15,7 @@
 
 ## Owns and Does Not Own
 
-- **Owns:** `fdcare-sealer` binary (`serve`, `doctor`, `health`, `decedent-gen`), `FMT-SEALER-1` Unix-socket frame server (client
+- **Owns:** `fdcare-sealer` binary (`serve`, `doctor`, `health`, `episode`, `decedent-gen`), `FMT-SEALER-1` Unix-socket frame server (client
   socket `0660` group `fdcare` and admin socket `0600` sealer uid only), isolated peer-uid FFI (`SO_PEERCRED` on
   Linux, `getpeereid` on macOS — the sole `unsafe` call in the crate), `G-SEAL` separation enforcement (`618`),
   state directory (`0700`), opaque M0 episode handles, M0 `HumanAct` `Pending` stub, deterministic Sim synthetic
@@ -61,8 +61,14 @@
       `DecedentGenRefusal`, `DecedentGenTraceEvent`, `DecedentGenTraceSink`: mechanical schema-allowlist auditor and
       `N >= 1,000`-seed audit harness writing non-PII JSONL to `target/test-logs/decedent-gen.jsonl`.
 - **M0 skeleton behaviour:** `Health` returns `Health { version: 1 }`; `Episode(Open|Close)` manages opaque handles
-  (no seed); `HumanAct` returns `HumanActOutcome::Pending`; all other properly authenticated calls on their matching
+  (no seed), and an `Open` whose world selector names a Real lane (`protocol::is_real_world_id`, the same forms the
+  CLI and `decedent-gen` refuse) is refused `FDCARE-REF-325` after peer and frame authentication and before an
+  episode id is taken or the open set changes; `HumanAct` returns `HumanActOutcome::Pending`; all other properly authenticated calls on their matching
   socket return typed `FDCARE-REF-524` (`NotOnAllowlist` / capability unavailable in M0).
+- **Local socket probe:** `fdcare-sealer episode --client-socket <PATH> --task <TASK> --world <WORLD-ID>` sends
+  `Health`, then `Episode(Open)`, then `Episode(Close)` for any handle it receives, so it leaves no episode open.
+  It prints one JSON line with the observed protocol version, the stage, and the episode id or the refusal's
+  code, exit and fix (never token material; the reason goes to stderr), and exits with the refusal's exit code.
 - **Determinism class:** `BitwisePortable` (`Exact`) deterministic canonical frame encoding, keyed BLAKE3 opaque
   handles, and `L-03` Philox4x32-10 / `L-01` BLAKE3 synthetic decedent generation (identical seed yields byte-identical
   `FMT-SYNDEC-1` output across runs and ISAs).
@@ -112,7 +118,8 @@
   payload; fix: `supply valid non-empty atlas id pools and canonical FMT-SYNDEC-1 bytes`.
 - `FDCARE-REF-257` (`ExcludedT3SourceBlocked`, exit 7): any T3-sourced attribute (`obituary`, `findagrave`, `legacy_com`,
   `FieldValue::T3Sourced`, etc.) on a synthetic decedent record; fix: ``Drop T3 source; inspect `fdcare data gaps` ``.
-- `FDCARE-REF-325` (`Real closed`, exit 7): any request for a Real lane; fix: `fdcare world list`.
+- `FDCARE-REF-325` (`Real closed`, exit 7): any request for a Real lane, from `decedent-gen --world-id` and from an
+  episode `Open` on the client socket; fix: `fdcare world list`.
 - `FDCARE-REF-340` (`ReservedActByAgent`, exit 7): unauthorized reserved-act attempt; fix:
   `fdcare act packet <subject> <ActId>`.
 - `FDCARE-REF-472` (`RelationshipToInterredAttribute`, exit 7): any relationship-to-interred / kinship / next-of-kin

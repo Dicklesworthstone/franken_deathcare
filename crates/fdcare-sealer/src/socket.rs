@@ -23,7 +23,7 @@ use crate::frame::{PROTOCOL_VERSION, read_frame, write_frame};
 use crate::peer_cred::{PeerCred, current_credentials, peer_credentials};
 use crate::protocol::{
     EpisodeCtl, EpisodeHandle, HumanActOutcome, SealerAdminCall, SealerClientCall, SealerRefusal,
-    SealerReply, WireMessage,
+    SealerReply, WireMessage, is_real_world_id,
 };
 
 /// Required POSIX mode for the client Unix socket (`0660`, group `fdcare`; §26.4).
@@ -447,6 +447,11 @@ impl SealerState {
                 version: PROTOCOL_VERSION,
             },
             SealerClientCall::Episode(EpisodeCtl::Open { task, world }) => {
+                // Peer and frame are already authenticated; classify the lane before any state changes, so
+                // a Real open neither takes an episode id nor joins the open set.
+                if is_real_world_id(&world) {
+                    return SealerReply::Refused(SealerRefusal::real_closed());
+                }
                 let id = self.next_episode_id;
                 self.next_episode_id = self.next_episode_id.saturating_add(1);
                 let mut material = Vec::with_capacity(8 + task.len() + world.len() + 2);
@@ -799,9 +804,10 @@ mod tests {
         encode_frame_with_header,
     };
     use crate::protocol::{
-        CanaryVerdict, CoarseStatus, EXIT_CAPABILITY_UNAVAILABLE, EXIT_SEALER_SEPARATION_ABSENT,
-        FIX_SEALER_SEPARATION, HumanActRequest, REFUSAL_CAPABILITY_UNAVAILABLE,
-        REFUSAL_SEALER_SEPARATION_ABSENT, ReceiptSummary,
+        CanaryVerdict, CoarseStatus, EXIT_CAPABILITY_UNAVAILABLE, EXIT_REAL_CLOSED,
+        EXIT_SEALER_SEPARATION_ABSENT, FIX_REAL_CLOSED, FIX_SEALER_SEPARATION, HumanActRequest,
+        REFUSAL_CAPABILITY_UNAVAILABLE, REFUSAL_REAL_CLOSED, REFUSAL_SEALER_SEPARATION_ABSENT,
+        ReceiptSummary,
     };
 
     fn digest(tag: &[u8]) -> Digest32 {
@@ -1133,6 +1139,212 @@ mod tests {
         }
     }
 
+    /// The Real forms the CLI (`fdcare-cli` `is_real_world`) and the decedent generator refuse, with case and
+    /// whitespace variants.
+    const REAL_FORMS: [&str; 15] = [
+        "real",
+        "REAL",
+        "real:W-night",
+        "Real:W-night",
+        " real:W-night ",
+        "\treal:W-night\n",
+        "\u{a0}REAL:W-night",
+        "real-prod-001",
+        "real_01",
+        "prod",
+        "PROD:W-01",
+        "prod-01",
+        "prod_01",
+        "us-production-01",
+        "Real",
+    ];
+
+    fn open(task: &str, world: &str) -> WireMessage {
+        WireMessage::ClientCall(Box::new(SealerClientCall::Episode(EpisodeCtl::Open {
+            task: task.to_string(),
+            world: world.to_string(),
+        })))
+    }
+
+    fn assert_real_closed(reply: &SealerReply, world: &str) {
+        match reply {
+            SealerReply::Refused(r) => {
+                assert_eq!(
+                    (r.code, r.exit_code, r.fix.as_str()),
+                    (REFUSAL_REAL_CLOSED, EXIT_REAL_CLOSED, FIX_REAL_CLOSED),
+                    "{world:?}"
+                );
+                assert_eq!(
+                    r.reason,
+                    SealerRefusal::real_closed().reason,
+                    "the selector is not echoed"
+                );
+            }
+            other => panic!("{world:?} must refuse 325, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_real_world_open_refuses_325_before_the_sealer_allocates_an_episode() {
+        let sealer_uid = 2000;
+        let agent = PeerCred {
+            uid: 1000,
+            gid: 1000,
+            pid: Some(50),
+        };
+        let mut state = SealerState::new();
+        for world in REAL_FORMS {
+            let reply = state.dispatch_authenticated(SocketKind::Client, open("KA-DC-08", world));
+            assert_real_closed(&reply, world);
+            let frame = open("KA-DC-08", world).encode_framed().unwrap();
+            let reply = state.handle_framed_request(SocketKind::Client, sealer_uid, agent, &frame);
+            assert_real_closed(&reply, world);
+            assert_eq!(
+                (state.next_episode_id, state.open_episode_count()),
+                (1, 0),
+                "{world:?}"
+            );
+        }
+
+        // Sim selectors, including ones that only contain the letters of a Real prefix, still open.
+        for (n, world) in [
+            "sim:W-night",
+            "sim-tx-m0",
+            "W1",
+            "sim:real-estate",
+            "reality-check",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            match state.dispatch_authenticated(SocketKind::Client, open("KA-DC-08", world)) {
+                SealerReply::Episode(handle) => assert_eq!(handle.id, n as u64 + 1, "{world:?}"),
+                other => panic!("{world:?} is a Sim selector and must open, got {other:?}"),
+            }
+        }
+        assert_eq!(state.open_episode_count(), 5);
+
+        // Socket, peer and frame checks still come first and still answer 618.
+        let before = (state.next_episode_id, state.open_episodes.clone());
+        let on_admin =
+            state.dispatch_authenticated(SocketKind::Admin, open("KA-DC-08", "real:W-night"));
+        let frame = open("KA-DC-08", "real:W-night").encode_framed().unwrap();
+        let as_sealer = PeerCred {
+            uid: sealer_uid,
+            ..agent
+        };
+        let same_uid =
+            state.handle_framed_request(SocketKind::Client, sealer_uid, as_sealer, &frame);
+        let truncated = state.handle_framed_request(
+            SocketKind::Client,
+            sealer_uid,
+            agent,
+            &frame[..frame.len() - 1],
+        );
+        let mut flipped = frame.clone();
+        let last = flipped.len() - 1;
+        flipped[last] ^= 0x01;
+        let bad_crc = state.handle_framed_request(SocketKind::Client, sealer_uid, agent, &flipped);
+        for (name, reply) in [
+            ("admin socket", on_admin),
+            ("sealer uid as client", same_uid),
+            ("truncated frame", truncated),
+            ("bad crc", bad_crc),
+        ] {
+            match reply {
+                SealerReply::Refused(r) => assert_refusal_618(&r),
+                other => panic!("{name}: expected 618, got {other:?}"),
+            }
+        }
+        assert_eq!((state.next_episode_id, state.open_episodes.clone()), before);
+    }
+
+    #[test]
+    fn refused_real_opens_leave_the_handle_sequence_and_open_set_unchanged() {
+        let mut plain = SealerState::new();
+        let mut interleaved = SealerState::new();
+        let mut handles = Vec::new();
+        for (n, world) in ["sim:W-night", "sim-tx-m0"].into_iter().enumerate() {
+            for real in REAL_FORMS.iter().skip(n * 7).take(7) {
+                let reply =
+                    interleaved.dispatch_authenticated(SocketKind::Client, open("T1", real));
+                assert_real_closed(&reply, real);
+            }
+            let a = plain.dispatch_authenticated(SocketKind::Client, open("T1", world));
+            let b = interleaved.dispatch_authenticated(SocketKind::Client, open("T1", world));
+            assert_eq!(a, b, "{world}: the same handle, id and opaque token");
+            match b {
+                SealerReply::Episode(handle) => handles.push(handle),
+                other => panic!("{world} must open, got {other:?}"),
+            }
+        }
+        assert_eq!(plain.next_episode_id, interleaved.next_episode_id);
+        assert_eq!(plain.open_episodes, interleaved.open_episodes);
+
+        // Close the first valid handle once; a second close and an unknown handle refuse 618.
+        let close = |episode| {
+            WireMessage::ClientCall(Box::new(SealerClientCall::Episode(EpisodeCtl::Close {
+                episode,
+            })))
+        };
+        assert_eq!(
+            interleaved.dispatch_authenticated(SocketKind::Client, close(handles[0])),
+            SealerReply::Episode(handles[0])
+        );
+        let unknown = EpisodeHandle {
+            id: 999,
+            opaque_token: digest(b"never issued"),
+        };
+        for episode in [handles[0], unknown] {
+            match interleaved.dispatch_authenticated(SocketKind::Client, close(episode)) {
+                SealerReply::Refused(r) => assert_refusal_618(&r),
+                other => panic!(
+                    "closing {} again must refuse 618, got {other:?}",
+                    episode.id
+                ),
+            }
+        }
+        assert_eq!(
+            interleaved
+                .open_episodes
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [handles[1]]
+        );
+
+        // Health, a post-M0 capability and HumanAct keep their M0 answers.
+        let call = |c: SealerClientCall| WireMessage::ClientCall(Box::new(c));
+        assert_eq!(
+            interleaved.dispatch_authenticated(SocketKind::Client, call(SealerClientCall::Health)),
+            SealerReply::Health {
+                version: PROTOCOL_VERSION
+            }
+        );
+        let estimate = SealerClientCall::Estimate {
+            policy: digest(b"pol"),
+            task: "T1".to_string(),
+        };
+        match interleaved.dispatch_authenticated(SocketKind::Client, call(estimate)) {
+            SealerReply::Refused(r) => assert_eq!(
+                (r.code, r.exit_code),
+                (REFUSAL_CAPABILITY_UNAVAILABLE, EXIT_CAPABILITY_UNAVAILABLE)
+            ),
+            other => panic!("Estimate is post-M0 and must refuse 524, got {other:?}"),
+        }
+        let act = SealerClientCall::HumanAct(Box::new(HumanActRequest {
+            act: "CustodyAcceptance".to_string(),
+            subject_digest: digest(b"s"),
+            packet_digest: digest(b"p"),
+            occurrence: "OCC-1".to_string(),
+            at_micros: 100,
+        }));
+        assert_eq!(
+            interleaved.dispatch_authenticated(SocketKind::Client, call(act)),
+            SealerReply::HumanAct(HumanActOutcome::Pending)
+        );
+    }
+
     #[test]
     fn m0_skeleton_health_episode_human_act_and_capability_unavailable() {
         let mut state = SealerState::new();
@@ -1411,9 +1623,15 @@ mod tests {
                 let _ = fs::remove_dir_all(&self.0);
             }
         }
-        let dir = CleanDir(
-            std::env::temp_dir().join(format!("fd-seal-hard-{}", std::process::id())),
-        );
+        // A long TMPDIR (a build worker's per-project one) would push the socket paths past `sun_path`.
+        let name = format!("fd-seal-hard-{}", std::process::id());
+        let tmp = std::env::temp_dir();
+        let root = if tmp.as_os_str().len() + name.len() + "/lc.sock/".len() < 100 {
+            tmp
+        } else {
+            std::path::PathBuf::from("/tmp")
+        };
+        let dir = CleanDir(root.join(name));
         let _ = fs::remove_dir_all(&dir.0);
         fs::create_dir_all(&dir.0).expect("mkdir");
 

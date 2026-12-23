@@ -8,6 +8,11 @@
 //! bad frames over live sockets, and logs structured JSONL (uids, modes,
 //! protocol version, isolation mode; zero secrets/PII) to
 //! `target/test-logs/sealer-separation.jsonl`.
+//!
+//! `e2e_episode_lanes_across_isolated_processes` (fdc-program-upi.1.179) runs a stand-in sealer as a separate
+//! process and the real `fdcare-sealer episode` probe as the client: Real-lane opens refuse `325` without
+//! moving the handle sequence, and a real same-account `serve` refuses the probe `618` first. It logs to
+//! `target/test-logs/sealer-episode-lanes-socket.jsonl`.
 
 #![forbid(unsafe_code)]
 
@@ -50,10 +55,18 @@ fn sealer_log_path() -> PathBuf {
 }
 
 fn short_socket_dir(tag: &str) -> PathBuf {
-    // Keep Unix domain socket paths strictly below macOS 104-byte `sun_path` limit.
+    // Keep Unix domain socket paths strictly below macOS 104-byte `sun_path` limit. A long TMPDIR, such as a build
+    // worker's per-project one, would push `<dir>/c.sock` past it, so such a run roots its sockets at /tmp.
     let seq = RUN_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    std::env::temp_dir().join(format!("fdcs-{pid}-{seq}-{tag}"))
+    let name = format!("fdcs-{pid}-{seq}-{tag}");
+    let tmp = std::env::temp_dir();
+    let root = if tmp.as_os_str().len() + name.len() + "/lc.sock/".len() < 100 {
+        tmp
+    } else {
+        PathBuf::from("/tmp")
+    };
+    root.join(name)
 }
 
 fn json_escape(input: &str) -> String {
@@ -593,4 +606,236 @@ fn crate_depends_on_std_and_s0_only() {
             "planted negative '{case_name}' unexpectedly passed std/S0-only dependency check"
         );
     }
+}
+
+// ----------------------------------------------------------------------------
+// fdc-program-upi.1.179: episode lanes across isolated processes.
+// ----------------------------------------------------------------------------
+
+const STANDIN_DIR_ENV: &str = "FDCARE_SEALER_STANDIN_DIR";
+const STANDIN_REQUESTS_ENV: &str = "FDCARE_SEALER_STANDIN_REQUESTS";
+
+/// Entry point for the stand-in sealer process that `e2e_episode_lanes_across_isolated_processes` starts from
+/// this test binary; it does nothing unless that test sets `FDCARE_SEALER_STANDIN_DIR`. It binds the documented
+/// unprivileged stand-in of Phase 2 (`sealer_uid = agent_uid + 1`, so the agent's client passes `G-SEAL`) and
+/// serves exactly `FDCARE_SEALER_STANDIN_REQUESTS` requests.
+#[test]
+#[ignore = "started as a separate process by e2e_episode_lanes_across_isolated_processes"]
+fn stand_in_sealer_process() {
+    let Some(dir) = std::env::var_os(STANDIN_DIR_ENV).map(PathBuf::from) else {
+        return;
+    };
+    let requests: usize = std::env::var(STANDIN_REQUESTS_ENV)
+        .expect("request budget")
+        .parse()
+        .expect("request budget is a number");
+    let cur = process_credentials().expect("kernel process credentials");
+    let mut server = SealerServer::bind(SeparationConfig {
+        sealer_uid: cur.uid.wrapping_add(1),
+        expected_client_gid: Some(cur.gid),
+        client_socket_path: dir.join("c.sock"),
+        admin_socket_path: dir.join("a.sock"),
+        state_dir: dir.join("state"),
+    })
+    .expect("bind the stand-in sealer");
+    let served = server.serve_loop(&Arc::new(AtomicBool::new(false)), Some(requests));
+    assert_eq!(served, requests);
+}
+
+/// Wait for `child` to exit within `limit`, killing it (it is this test's own child) if it does not.
+fn wait_within(
+    child: &mut std::process::Child,
+    limit: std::time::Duration,
+    what: &str,
+) -> std::process::ExitStatus {
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().expect("poll child") {
+            return status;
+        }
+        if start.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{what} did not finish within {limit:?}");
+        }
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn wait_for_socket(path: &Path, child: &mut std::process::Child, what: &str) {
+    let start = std::time::Instant::now();
+    while !path.exists() {
+        if let Some(status) = child.try_wait().expect("poll child") {
+            panic!(
+                "{what} exited with {status} before binding {}",
+                path.display()
+            );
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(60),
+            "{what} never bound {}",
+            path.display()
+        );
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Run the real `fdcare-sealer episode` probe as its own process; returns (exit code, stdout line).
+fn probe(socket: &Path, world: &str) -> (i32, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fdcare-sealer"))
+        .args(["episode", "--client-socket"])
+        .arg(socket)
+        .args(["--task", "KA-DC-08", "--world", world])
+        .env_clear()
+        .output()
+        .expect("run fdcare-sealer episode");
+    let stdout = String::from_utf8(out.stdout).expect("utf-8 probe output");
+    (out.status.code().unwrap_or(-1), stdout.trim().to_owned())
+}
+
+#[test]
+fn e2e_episode_lanes_across_isolated_processes() {
+    let log_path = sealer_log_path().with_file_name("sealer-episode-lanes-socket.jsonl");
+    fs::create_dir_all(log_path.parent().expect("log dir")).expect("create target/test-logs");
+    let mut log = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&log_path)
+        .expect("open the episode-lanes socket log");
+    let mut record = |step: &str,
+                      isolation: &str,
+                      world: &str,
+                      expected: &str,
+                      exit: i32,
+                      observed: &str| {
+        write_log_line(
+            &mut log,
+            &format!(
+                "{{\"bead\":\"fdc-program-upi.1.179\",\"test\":\"e2e:sealer-episode-lanes-socket\",\"step\":\"{step}\",\"isolation_mode\":\"{isolation}\",\"world\":\"{}\",\"expected\":\"{}\",\"exit\":{exit},\"observed\":{observed},\"status\":\"pass\"}}",
+                json_escape(world),
+                json_escape(expected)
+            ),
+        );
+    };
+
+    // 1. The production `serve` takes its own uid as the sealer uid, so a client of the same account is refused
+    //    618 at the peer check, before its frame is read and before any lane classification.
+    let real_dir = short_socket_dir("srv");
+    let mut serve = std::process::Command::new(env!("CARGO_BIN_EXE_fdcare-sealer"))
+        .arg("serve")
+        .arg("--state-dir")
+        .arg(real_dir.join("state"))
+        .arg("--client-socket")
+        .arg(real_dir.join("c.sock"))
+        .arg("--admin-socket")
+        .arg(real_dir.join("a.sock"))
+        .args(["--max-requests", "1"])
+        .env_clear()
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("start fdcare-sealer serve");
+    wait_for_socket(&real_dir.join("c.sock"), &mut serve, "fdcare-sealer serve");
+    let (exit, out) = probe(&real_dir.join("c.sock"), "real:W-night");
+    assert_eq!(exit, 7, "{out}");
+    assert!(
+        out.contains("\"stage\":\"health\"") && out.contains("\"refusal_code\":\"FDCARE-REF-618\""),
+        "a same-account client must be refused 618 before the episode boundary: {out}"
+    );
+    assert!(
+        wait_within(
+            &mut serve,
+            std::time::Duration::from_secs(60),
+            "fdcare-sealer serve"
+        )
+        .success()
+    );
+    record(
+        "same-account-serve",
+        "single_account_real_serve",
+        "real:W-night",
+        "618 at health",
+        exit,
+        &out,
+    );
+
+    // 2. A stand-in sealer in its own process; the real probe binary is the client. Two requests per refused
+    //    probe (Health, Open), three per opened one (Health, Open, Close).
+    let dir = short_socket_dir("lanes");
+    let steps: [(&str, Option<u64>); 7] = [
+        ("real:W-night", None),
+        (" REAL:W-night ", None),
+        ("prod-01", None),
+        ("sim:W-night", Some(1)),
+        ("us-production-01", None),
+        ("Real_W-night", None),
+        ("sim-tx-m0", Some(2)),
+    ];
+    let requests: usize = steps
+        .iter()
+        .map(|(_, id)| if id.is_some() { 3 } else { 2 })
+        .sum();
+    let mut standin =
+        std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "stand_in_sealer_process",
+                "--ignored",
+                "--test-threads",
+                "1",
+            ])
+            .env(STANDIN_DIR_ENV, &dir)
+            .env(STANDIN_REQUESTS_ENV, requests.to_string())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start the stand-in sealer process");
+    wait_for_socket(&dir.join("c.sock"), &mut standin, "stand-in sealer");
+    for (world, id) in steps {
+        let (exit, out) = probe(&dir.join("c.sock"), world);
+        assert!(
+            !out.contains("opaque") && !out.contains("token"),
+            "no token material: {out}"
+        );
+        match id {
+            Some(id) => {
+                let want = format!(
+                    "{{\"ok\":true,\"protocol_version\":{PROTOCOL_VERSION},\"episode_id\":{id},\"closed\":true}}"
+                );
+                assert_eq!((exit, out.as_str()), (0, want.as_str()), "{world:?}");
+                record(
+                    "sim-open-close",
+                    "unprivileged_standin_single_account",
+                    world,
+                    &format!("episode {id}"),
+                    exit,
+                    &out,
+                );
+            }
+            None => {
+                let want = format!(
+                    "{{\"ok\":false,\"stage\":\"open\",\"protocol_version\":{PROTOCOL_VERSION},\"refusal_code\":\"FDCARE-REF-325\",\"exit_code\":7,\"refusal_fix\":\"fdcare world list\"}}"
+                );
+                assert_eq!((exit, out.as_str()), (7, want.as_str()), "{world:?}");
+                record(
+                    "real-open-refused",
+                    "unprivileged_standin_single_account",
+                    world,
+                    "325 exit 7",
+                    exit,
+                    &out,
+                );
+            }
+        }
+    }
+    let status = wait_within(
+        &mut standin,
+        std::time::Duration::from_secs(60),
+        "stand-in sealer",
+    );
+    assert!(
+        status.success(),
+        "the stand-in served exactly {requests} requests and exited cleanly"
+    );
 }

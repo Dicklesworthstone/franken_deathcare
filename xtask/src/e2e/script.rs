@@ -7385,6 +7385,7 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::web_vintage::script(),
         why_e2e_script(),
         crate::wonder_lane::e2e_script(),
+        crate::sealer_lanes::e2e_script(),
         crate::world_binding::e2e_script(),
         workspace_checks_e2e_script(),
         wp02_m0_e2e_script(),

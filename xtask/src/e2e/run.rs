@@ -1759,6 +1759,15 @@ fn run_xtask_inproc_fallback(
                 stderr: stderr.into_bytes(),
             }
         }
+        "sealer-lanes-fixture" => {
+            let (exit_code, stdout, stderr) =
+                crate::sealer_lanes::execute_in_sandbox(&args[1..], repo_root);
+            ExecOutput {
+                exit_code,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            }
+        }
         "world-binding-fixture" => {
             let (exit_code, stdout, stderr) = crate::world_binding::execute_in_sandbox(
                 &args[1..],

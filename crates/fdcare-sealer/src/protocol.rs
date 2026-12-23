@@ -28,6 +28,29 @@ pub const EXIT_SEALER_SEPARATION_ABSENT: u8 = 7;
 /// Exit code for `SCOPE-VERIFY` (`FDCARE-REF-524`).
 pub const EXIT_CAPABILITY_UNAVAILABLE: u8 = 8;
 
+/// `FDCARE-REF-325`: Real closed (`AUTH-SAFE`, exit `7`): any request for a Real lane.
+pub const REFUSAL_REAL_CLOSED: u16 = 325;
+
+/// Exit code for `FDCARE-REF-325`.
+pub const EXIT_REAL_CLOSED: u8 = 7;
+
+/// Canonical fix command for `FDCARE-REF-325` (`registries/refusals.toml`).
+pub const FIX_REAL_CLOSED: &str = "fdcare world list";
+
+/// Whether a world selector names a Real lane, in any form the CLI or the decedent generator treats as one:
+/// `real` or `prod`, alone or followed by `:`, `-` or `_`, or anything containing `production`, ignoring ASCII
+/// case and surrounding whitespace. Every other selector keeps its existing handling; this classifies, it never
+/// admits.
+#[must_use]
+pub fn is_real_world_id(world_id: &str) -> bool {
+    let lower = world_id.trim().to_ascii_lowercase();
+    ["real", "prod"].into_iter().any(|lane| {
+        lower
+            .strip_prefix(lane)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '-', '_']))
+    }) || lower.contains("production")
+}
+
 /// Canonical fix command for `FDCARE-REF-618` (`registries/refusals.toml`, §26.16).
 pub const FIX_SEALER_SEPARATION: &str = "fdcare doctor --component sealer";
 
@@ -125,6 +148,18 @@ impl SealerRefusal {
             reason: format!(
                 "sealer capability '{call_name}' is unavailable in M0 skeleton (BD-010)"
             ),
+        }
+    }
+
+    /// Construct `FDCARE-REF-325` (`Real closed`, exit `7`, fix `fdcare world list`) for an episode whose
+    /// world selector names a Real lane. The selector itself is not echoed back.
+    #[must_use]
+    pub fn real_closed() -> Self {
+        Self {
+            code: REFUSAL_REAL_CLOSED,
+            exit_code: EXIT_REAL_CLOSED,
+            fix: FIX_REAL_CLOSED.to_string(),
+            reason: "Real deployment is closed: the episode world names a Real lane".to_string(),
         }
     }
 }

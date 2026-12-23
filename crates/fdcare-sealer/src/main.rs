@@ -19,7 +19,10 @@ use fdcare_sealer::decedent_gen::{
     DecedentGenConfig, FieldValue, NoopDecedentTraceSink, SyntheticDecedentGenerator, audit_record,
     derive_seed_bytes,
 };
-use fdcare_sealer::protocol::{EXIT_SEALER_SEPARATION_ABSENT, SealerClientCall, SealerReply};
+use fdcare_sealer::protocol::{
+    EXIT_SEALER_SEPARATION_ABSENT, EpisodeCtl, SealerClientCall, SealerRefusal, SealerReply,
+    is_real_world_id,
+};
 use fdcare_sealer::socket::{
     SealerServer, SeparationConfig, inspect_doctor_report, process_credentials, send_client_call,
 };
@@ -33,6 +36,7 @@ fn usage() -> &'static str {
        fdcare-sealer serve --state-dir <DIR> --client-socket <PATH> --admin-socket <PATH> [--client-gid <GID>] [--max-requests <N>]\n\
        fdcare-sealer doctor --state-dir <DIR> --client-socket <PATH> --admin-socket <PATH> [--sealer-uid <UID>] [--client-gid <GID>]\n\
        fdcare-sealer health --client-socket <PATH>\n\
+       fdcare-sealer episode --client-socket <PATH> --task <TASK> --world <WORLD-ID>\n\
        fdcare-sealer decedent-gen --world-id <SIM-ID> --seed <U64> --count <N> [--out <PATH>] [--planted-name]\n"
 }
 
@@ -151,6 +155,7 @@ fn main() -> ExitCode {
         "serve" => ExitCode::from(run_serve(&args[1..])),
         "doctor" => ExitCode::from(run_doctor(&args[1..])),
         "health" => ExitCode::from(run_health(&args[1..])),
+        "episode" => ExitCode::from(run_episode(&args[1..])),
         "decedent-gen" => ExitCode::from(run_decedent_gen(&args[1..])),
         other => {
             eprintln!("unknown subcommand '{other}'\n{}", usage());
@@ -477,17 +482,98 @@ fn run_health(args: &[String]) -> u8 {
     }
 }
 
-fn is_real_world_id(world_id: &str) -> bool {
-    let lower = world_id.trim().to_ascii_lowercase();
-    lower == "real"
-        || lower.starts_with("real:")
-        || lower.starts_with("real-")
-        || lower.starts_with("real_")
-        || lower == "prod"
-        || lower.starts_with("prod:")
-        || lower.starts_with("prod-")
-        || lower.starts_with("prod_")
-        || lower.contains("production")
+/// One local socket probe of the episode boundary: Health, then `EpisodeCtl::Open`, then `Close` for any handle
+/// received, so the probe leaves no episode open. Prints one JSON line with the observed protocol version, the
+/// stage and either the episode id or the refusal's code, exit and fix; never the opaque token, and the refusal
+/// reason (which can name uids) only on stderr. Exits with the refusal's exit code.
+fn run_episode(args: &[String]) -> u8 {
+    let mut client_socket_path: Option<PathBuf> = None;
+    let mut task: Option<String> = None;
+    let mut world: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let slot = match args[i].as_str() {
+            "-h" | "--help" | "help" => {
+                print!("{}", usage());
+                return 0;
+            }
+            "--client-socket" => None,
+            "--task" => Some(&mut task),
+            "--world" => Some(&mut world),
+            other => {
+                eprintln!("unknown flag '{other}' for `fdcare-sealer episode`");
+                return 2;
+            }
+        };
+        let flag = args[i].as_str();
+        let value = match next_flag_value(args, i, flag) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("{e}");
+                return 2;
+            }
+        };
+        let duplicate = match slot {
+            Some(slot) => slot.replace(value.to_owned()).is_some(),
+            None => client_socket_path.replace(PathBuf::from(value)).is_some(),
+        };
+        if duplicate {
+            eprintln!("duplicate {flag}");
+            return 2;
+        }
+        i += 2;
+    }
+    let (Some(client_socket_path), Some(task), Some(world)) = (client_socket_path, task, world)
+    else {
+        eprintln!("`fdcare-sealer episode` needs --client-socket, --task and --world");
+        return 2;
+    };
+
+    let refused = |stage: &str, version: Option<u16>, refusal: &SealerRefusal| -> u8 {
+        let version = version.map_or_else(|| "null".to_owned(), |v| v.to_string());
+        println!(
+            "{{\"ok\":false,\"stage\":\"{stage}\",\"protocol_version\":{version},\"refusal_code\":\"FDCARE-REF-{:03}\",\"exit_code\":{},\"refusal_fix\":\"{}\"}}",
+            refusal.code,
+            refusal.exit_code,
+            json_escape(&refusal.fix)
+        );
+        eprintln!("{refusal}");
+        refusal.exit_code
+    };
+    let unexpected = |stage: &str, reply: &SealerReply| -> u8 {
+        eprintln!("unexpected {stage} reply: {reply:?}");
+        EXIT_SEALER_SEPARATION_ABSENT
+    };
+
+    let version = match send_client_call(&client_socket_path, SealerClientCall::Health) {
+        Ok(SealerReply::Health { version }) => version,
+        Ok(SealerReply::Refused(refusal)) | Err(refusal) => {
+            return refused("health", None, &refusal);
+        }
+        Ok(other) => return unexpected("health", &other),
+    };
+    let open = SealerClientCall::Episode(EpisodeCtl::Open { task, world });
+    let handle = match send_client_call(&client_socket_path, open) {
+        Ok(SealerReply::Episode(handle)) => handle,
+        Ok(SealerReply::Refused(refusal)) | Err(refusal) => {
+            return refused("open", Some(version), &refusal);
+        }
+        Ok(other) => return unexpected("open", &other),
+    };
+    let close = SealerClientCall::Episode(EpisodeCtl::Close { episode: handle });
+    match send_client_call(&client_socket_path, close) {
+        Ok(SealerReply::Episode(closed)) if closed == handle => {
+            println!(
+                "{{\"ok\":true,\"protocol_version\":{version},\"episode_id\":{},\"closed\":true}}",
+                handle.id
+            );
+            0
+        }
+        Ok(SealerReply::Refused(refusal)) | Err(refusal) => {
+            refused("close", Some(version), &refusal)
+        }
+        Ok(other) => unexpected("close", &other),
+    }
 }
 
 fn run_decedent_gen(args: &[String]) -> u8 {
