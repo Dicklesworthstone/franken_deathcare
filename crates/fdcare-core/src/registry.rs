@@ -2512,6 +2512,9 @@ impl<'a> Parser<'a> {
                     self.bump();
                     return Ok(out);
                 }
+                if self.line_ending_backslash() {
+                    continue;
+                }
                 self.read_basic_char(&mut out)?;
             }
             return self.err("unterminated multiline basic string");
@@ -2529,6 +2532,36 @@ impl<'a> Parser<'a> {
             self.read_basic_char(&mut out)?;
         }
         self.err("unterminated basic string")
+    }
+
+    /// TOML 1.0's line-ending backslash, in a multi-line basic string only: a `\` that is the last thing on its line
+    /// (spaces and tabs may follow it) drops the line break and every space, tab and line break after it. Consumes
+    /// them and says so; anything else is left for [`Self::read_basic_char`].
+    fn line_ending_backslash(&mut self) -> bool {
+        if self.peek() != Some(b'\\') {
+            return false;
+        }
+        let mut at = self.pos + 1;
+        while matches!(self.bytes.get(at), Some(b' ' | b'\t')) {
+            at += 1;
+        }
+        if self.bytes.get(at) == Some(&b'\r') {
+            at += 1;
+        }
+        if self.bytes.get(at) != Some(&b'\n') {
+            return false;
+        }
+        while self.pos <= at {
+            self.bump();
+        }
+        loop {
+            match (self.peek(), self.peek_next()) {
+                (Some(b' ' | b'\t' | b'\n'), _) | (Some(b'\r'), Some(b'\n')) => {
+                    self.bump();
+                }
+                _ => return true,
+            }
+        }
     }
 
     fn read_basic_char(&mut self, out: &mut String) -> Result<(), RegistryError> {
@@ -2915,6 +2948,35 @@ fn insert_dotted_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_ending_backslash_joins_the_lines_of_a_multiline_string_only() {
+        let read = |text: &str| {
+            parse_toml(text).map(|doc| doc.get("a").and_then(TomlValue::as_str).map(str::to_owned))
+        };
+        let joined = Some("one two three".to_owned());
+        assert_eq!(
+            read("a = \"\"\"one \\\ntwo \\\n   \n\tthree\"\"\"\n").unwrap(),
+            joined
+        );
+        assert_eq!(
+            read("a = \"\"\"one \\  \r\n  two \\\r\n\r\nthree\"\"\"\r\n").unwrap(),
+            joined
+        );
+        // An escaped backslash at the end of a line is a backslash, and the line break stays.
+        assert_eq!(
+            read("a = \"\"\"one\\\\\ntwo\"\"\"\n").unwrap(),
+            Some("one\\\ntwo".to_owned())
+        );
+        // A backslash before anything but the end of the line is still an escape, and an unknown one is refused.
+        assert!(read("a = \"\"\"one \\ two\"\"\"\n").is_err());
+        assert!(read("a = \"one \\\ntwo\"\n").is_err());
+        let doc = parse_toml("a = \"\"\"x \\\n\n\ny\"\"\"\nb = 1\nc = \"\n").unwrap_err();
+        assert!(
+            matches!(doc, RegistryError::Parse { line: 6, .. }),
+            "{doc:?}"
+        );
+    }
 
     #[test]
     fn key_reorder_produces_identical_blake3_digest_and_canonical_toml() {
